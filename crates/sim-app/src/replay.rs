@@ -66,34 +66,49 @@ pub struct Pace {
     newest: f64,
     /// Simulated seconds per second of the screen's, as the newest scenes come.
     rate: f64,
+    /// How long no scene has come, and the longest wait for one of late, s of the screen's.
+    waited: f64,
+    gap: f64,
 }
 
-/// How far behind the newest scene the live view draws, s of the screen's: two scenes and a frame.
+/// How far behind the newest scene the live view draws at least, s of the screen's: two scenes and a frame. Where they come
+/// further apart (a slowed run's steps, a busy computer) it is one and a half times that, at most `BEHIND_MOST`.
 const BEHIND: f64 = 0.025;
+const BEHIND_MOST: f64 = 0.5;
 
 impl Pace {
-    /// A frame `dt` later: the moment to draw, `newest` being the newest scene's.
-    pub fn step(&mut self, newest: f64, dt: f64, running: bool) -> f64 {
+    /// A frame `dt` later: the moment to draw, `newest` being the newest scene's and `speed` what the run is asked to go at,
+    /// 0 when paused.
+    pub fn step(&mut self, newest: f64, dt: f64, speed: f64) -> f64 {
         let came = newest - self.newest;
         self.newest = newest;
+        self.waited += dt;
+        if came > 0.0 {
+            self.gap = self.waited.max(self.gap * (1.0 - self.waited).max(0.0));
+            self.waited = 0.0;
+        }
+        let behind = (1.5 * self.gap).clamp(BEHIND, BEHIND_MOST);
+        // Slowed down it goes slowly at once, not only when the scenes have shown it.
+        self.rate = self.rate.min(speed);
         let time = match self.time {
             // Stopped: to where it stopped, soon.
-            Some(t) if !running && t <= newest => {
+            Some(t) if speed == 0.0 && t <= newest => {
                 self.rate = 0.0;
                 if newest - t < 1e-5 { newest } else { t + (newest - t) * (dt / 0.03).min(1.0) }
             }
             Some(t)
                 if t <= newest
                     && self.rate > 0.0
-                    && newest - t < 10.0 * BEHIND * self.rate.max(came / dt.max(1e-3)) =>
+                    && newest - t < 10.0 * behind * self.rate.max(came / dt.max(1e-3)) =>
             {
-                self.rate += (came / dt.max(1e-6) - self.rate) * (dt / 0.5).min(1.0);
-                let target = newest - BEHIND * self.rate;
-                (t + self.rate * dt + (target - t) * (dt / 0.4).min(1.0)).clamp(t, newest)
+                self.rate += (came / dt.max(1e-6) - self.rate) * (dt / (5.0 * behind).max(0.5)).min(1.0);
+                self.rate = self.rate.min(speed);
+                let target = newest - behind * self.rate;
+                (t + self.rate * dt + (target - t) * (dt / (4.0 * behind).max(0.4)).min(1.0)).clamp(t, newest)
             }
-            _ => {
-                self.rate = if came > 0.0 { came / dt.max(1e-3) } else { 0.0 };
-                newest
+            before => {
+                self.rate = if came > 0.0 { (came / dt.max(1e-3)).min(speed) } else { 0.0 };
+                before.filter(|t| *t <= newest).map_or(newest, |t| (newest - behind * self.rate).max(t))
             }
         };
         self.time = Some(time);
@@ -156,18 +171,31 @@ mod tests {
         for speed in [1.0, 0.1] {
             let (mut pace, frame) = (Pace::default(), 1.0 / 60.0);
             let newest = |k: usize| speed * frame * (k - k % 2) as f64;
-            let drawn: Vec<f64> = (0..600).map(|k| pace.step(newest(k), frame, true)).collect();
+            let drawn: Vec<f64> = (0..600).map(|k| pace.step(newest(k), frame, speed)).collect();
             for (k, w) in drawn.windows(2).enumerate().skip(180) {
                 let step = (w[1] - w[0]) / (speed * frame);
                 assert!((0.5..1.5).contains(&step), "at {speed}, frame {k}: {step}");
                 assert!(w[1] <= newest(k + 1) && newest(k + 1) - w[1] < 4.0 * BEHIND * speed);
             }
-            (0..60).for_each(|_| _ = pace.step(newest(599), frame, false));
-            assert_eq!(pace.step(newest(599), frame, false), newest(599));
+            (0..60).for_each(|_| _ = pace.step(newest(599), frame, 0.0));
+            assert_eq!(pace.step(newest(599), frame, 0.0), newest(599));
         }
         // A run that starts anew is drawn from its start.
-        let mut pace = Pace { time: Some(9.0), newest: 9.0, rate: 1.0 };
-        assert_eq!(pace.step(0.01, 0.016, true), 0.01);
+        let mut pace = Pace { time: Some(9.0), newest: 9.0, rate: 1.0, ..Pace::default() };
+        assert_eq!(pace.step(0.01, 0.016, 1.0), 0.01);
+    }
+
+    /// Slowed from full speed to a fiftieth, the scenes then 0.1 s of the screen's apart (every sixth frame: steps of 2 ms, or
+    /// a busy computer): from half a second on every frame shows a later moment, never one that has not come.
+    #[test]
+    fn slowed_down_the_live_view_goes_on_in_every_frame() {
+        let (mut pace, frame, speed) = (Pace::default(), 1.0 / 60.0, 0.02);
+        (0..300).for_each(|k| _ = pace.step(frame * k as f64, frame, 1.0));
+        let newest = |k: usize| frame * 299.0 + speed * frame * (k - k % 6) as f64;
+        let drawn: Vec<f64> = (0..600).map(|k| pace.step(newest(k), frame, speed)).collect();
+        for (k, w) in drawn.windows(2).enumerate().skip(30) {
+            assert!(w[1] > w[0] && w[1] <= newest(k + 1), "frame {k}: {} to {} of {}", w[0], w[1], newest(k + 1));
+        }
     }
 
     /// A mark is whole up to an eighth of a turn a picture and gone from a quarter on, either way round.

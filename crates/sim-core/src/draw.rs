@@ -533,6 +533,14 @@ mod tests {
         assert_eq!(FLAT, facing([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]).map(|r| r.map(|v| v + 0.0)));
     }
 
+    /// A nut the screw would hold at 0.5 m stands 0.02 mm short of it: 100 times as large that is 2 mm. One that has slipped
+    /// 5 mm is drawn there and the first millimetre of it 99 times more, not all of it.
+    #[test]
+    fn a_drives_give_is_drawn_larger_and_a_slip_is_not() {
+        assert!((give(0.5, 0.49998, 100.0) - 0.498).abs() < 1e-12 && give(0.5, 0.49998, 1.0) == 0.49998);
+        assert!((give(0.5, 0.495, 100.0) - (0.495 - 0.099)).abs() < 1e-12);
+    }
+
     /// A chain of 1 m and a radius of 0.05 m: its runs are 1 - 0.05 pi = 0.842920 m. With the moving end 0.3 m on, the loop
     /// begins (0.842920 + 0.3) / 2 = 0.571460 m from the fixed end and reaches 0.621460 m; moved on by 0.2 m it goes 0.1 m.
     /// A line of 1.2 m between points 1 m apart level is as long (to the parabola's 32 chords).

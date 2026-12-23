@@ -188,4 +188,35 @@ mod tests {
         }
         assert!(hanging >= 3 && standing >= 5, "{hanging} machines hang, {standing} stand");
     }
+
+    /// A rod that breaks off falls to the floor the view draws, on every machine that knows that fault: the piece's floor is
+    /// that one to 2 mm, and after 4 s it lies still on it or higher up on the machine, never in it.
+    #[test]
+    fn a_broken_rod_lies_on_the_drawn_floor() {
+        let (mut seen, mut down) = (0, 0);
+        for entry in MACHINES {
+            let mut cfg = entry.config();
+            let mut runner = sim_app::session::Runner::new(entry, &cfg).unwrap();
+            let breaks = |f: &sim_core::FaultPart| f.kinds.iter().any(|kind| *kind == "rod_break");
+            let Some(rod) = runner.sim.machine.fault_parts().iter().find(|f| breaks(f)).map(|f| f.id.to_string())
+            else {
+                continue;
+            };
+            let floor = of(entry.id).2;
+            runner.sim.inject(entry, &mut cfg, &format!("{rod}:rod_break")).unwrap();
+            runner.sim.run(4.0, |_| {});
+            let mut scene = sim_core::Scene::default();
+            runner.sim.scene(&mut scene);
+            let pieces = scene.parts.iter().filter(|p| p.id == sim_components::fallen::FALLEN_PART);
+            let low = pieces.map(|p| extent(p).0.y).fold(f32::MAX, f32::min);
+            let kept = runner.sim.machine.breakage();
+            // A bar's 21 numbers, on some machines after which rod it is.
+            let piece = sim_components::fallen::Fallen::read(&mut &kept[kept.len() - 21..]).unwrap();
+            println!("{}: lies at {low}, floor {floor}, its own {}, {:?}", entry.id, piece.floor, piece.velocity);
+            assert!((piece.floor as f32 - floor).abs() < 2e-3, "{}: {} and {floor}", entry.id, piece.floor);
+            assert!(low > floor - 2e-3 && piece.velocity == [0.0; 3], "{}: {low}, {piece:?}", entry.id);
+            (seen, down) = (seen + 1, down + usize::from(low < floor + 2e-3));
+        }
+        assert!(seen >= 4 && down >= 1, "{seen} machines with rods that break, {down} rods on the floor");
+    }
 }

@@ -174,6 +174,9 @@ fn the_mode_shape_drawn_moves_the_flange_by_its_amplitude() {
         let shift = part(&drawn(&m, &moved, k), "flange", 0).pos[0] - part(&drawn(&m, &rest, k), "flange", 0).pos[0];
         let by_hand = 1e-3 * (shape[X] + k * (shape[Q] + tip * shape[U]));
         assert!((shift - by_hand).abs() < 1e-12, "x{k}: flange moves {shift}, by hand {by_hand}");
+        // The tool's mark and its trail go as far as the flange that carries it.
+        let tool = drawn(&m, &moved, k).tool.unwrap()[0] - drawn(&m, &rest, k).tool.unwrap()[0];
+        assert!((tool - by_hand).abs() < 1e-12, "x{k}: the tool's mark moves {tool}, by hand {by_hand}");
     }
 }
 

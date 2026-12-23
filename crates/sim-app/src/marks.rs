@@ -330,6 +330,9 @@ mod tests {
             let turns: Vec<bool> = (0..sim.machine.motors().len()).map(|k| !sim.machine.motor_linear(k)).collect();
             let mut met = vec![0; turns.len()];
             for _ in 0..60 {
+                if met.iter().zip(&turns).all(|(m, t)| *m > 1 || !t) {
+                    break;
+                }
                 sim.run(0.05, |_| {});
                 let (mut row, mut before, mut after) = (Vec::new(), Scene::default(), Scene::default());
                 sim.sample(&mut row);

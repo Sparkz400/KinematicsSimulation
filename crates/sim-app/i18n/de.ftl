@@ -1269,6 +1269,7 @@ node-field-across = Brücke liegt entlang Achse
 node-field-across_start_m = Beginn der Brücke [m]
 node-field-arms = Arme (Getriebe)
 node-field-at_m = Ort in der 3D-Ansicht [m]
+node-field-drawn_at_m = Ort nur für die 3D-Ansicht [m]
 node-field-axes = Achsen
 node-field-axis = Achse
 node-field-back_efficiency = Wirkungsgrad rückwärts

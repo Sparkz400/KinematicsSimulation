@@ -51,8 +51,13 @@ fn wrap(points: &[Vec3], part: &Part) -> Option<(usize, f32)> {
         let d = *p - centre;
         (d.length() - radius as f32).abs() < 1e-3 + 0.05 * radius as f32 && d.dot(axis).abs() < 0.05
     };
-    let first = points.iter().position(on)?;
-    let count = points[first..].iter().take_while(|p| on(p)).count();
+    // The longest piece: a belt's end may stand just as far from the axis as its round piece.
+    let mut first = 0;
+    let pieces = points.chunk_by(|a, b| on(a) == on(b)).map(|piece| {
+        first += piece.len();
+        (first - piece.len(), piece)
+    });
+    let (first, count) = pieces.filter(|(_, p)| on(&p[0])).map(|(i, p)| (i, p.len())).max_by_key(|p| p.1)?;
     let middle = first + count / 2;
     let along = points[..=middle].windows(2).map(|p| p[0].distance(p[1])).sum();
     (count > 2).then_some((middle, along))

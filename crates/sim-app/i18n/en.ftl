@@ -1269,6 +1269,7 @@ node-field-across = Bridge along axis
 node-field-across_start_m = Start of the bridge [m]
 node-field-arms = Arms (gearboxes)
 node-field-at_m = Place in the 3D view [m]
+node-field-drawn_at_m = Place in the 3D view only [m]
 node-field-axes = Axes
 node-field-axis = Axis
 node-field-back_efficiency = Efficiency driven back

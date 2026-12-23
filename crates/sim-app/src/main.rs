@@ -1128,7 +1128,8 @@ fn sync_scene(
         replay::arrive(&mut state.live, time, scene);
     }
     if let Some((newest, _)) = state.live.back() {
-        state.now = state.pace.step(*newest, clock.delta_secs_f64(), !state.model.paused);
+        let speed = if state.model.paused { 0.0 } else { state.model.speed };
+        state.now = state.pace.step(*newest, clock.delta_secs_f64(), speed);
     }
     let timeline = &mut state.timeline;
     if timeline.playing

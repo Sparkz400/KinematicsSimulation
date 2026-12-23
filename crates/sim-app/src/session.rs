@@ -661,7 +661,7 @@ mod tests {
         // Looked at, not read: the oldest sample waiting is of 0.5 s once the first 500 have been dropped.
         let time = |e: &Event| if let Event::Sample(s) = e { Some(s[0]) } else { None };
         while session.events.lock().unwrap().events.iter().find_map(time).is_none_or(|oldest| oldest < 0.5) {
-            assert!(session.events.lock().unwrap().events.len() <= BACKLOG + 2, "more waits than is kept");
+            assert!(session.events.lock().unwrap().events.len() <= BACKLOG + SCENES + 1, "more waits than is kept");
             patience();
         }
         session.send(Request::Speed(1.0));
