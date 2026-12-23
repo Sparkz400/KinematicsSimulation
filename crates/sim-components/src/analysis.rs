@@ -291,6 +291,9 @@ pub struct CycleLoad {
     /// tool's speed a millisecond apart, for the verdicts "gripper-hold", "product-tip" and "product-slip"
     /// (`gripper::Handling`). Empty on a machine without tool axes x, y or z in m.
     pub held_accelerations: Vec<crate::gripper::Held>,
+    /// With `[payload.liquid]`: the highest wave at the vessel's rim while the tool held it, m ("liquid-spill",
+    /// `liquid::Watch`). `None` where it never did.
+    pub liquid_wave: Option<f64>,
 }
 
 impl CycleLoad {
@@ -720,6 +723,7 @@ pub struct Tally {
     /// How the held part moves, and `CycleLoad::held_accelerations`.
     held_motion: crate::gripper::HeldMotion,
     held: Vec<crate::gripper::Held>,
+    liquid: Option<crate::liquid::Watch>,
     /// With `limit_plots`: what the held part is judged by, and per check the sample that has asked most so far; `held`
     /// then gets those alone.
     worst_hold: Option<(crate::gripper::Handling, [Option<(f64, crate::gripper::Held)>; 3])>,
@@ -952,6 +956,7 @@ impl Tally {
             missed_before: sim.control.conveyor().map_or(0, |(c, _)| c.missed),
             held_motion: crate::gripper::HeldMotion::new(sim.machine.axes()),
             held: Vec::new(),
+            liquid: sim.control.liquid.map(|l| crate::liquid::Watch::new(l, sim.machine.axes())),
             worst_hold: None,
             plot_limit: usize::MAX,
             thinning: vec![Thinning { stride: 1, seen: 0 }; motors + 1],
@@ -1064,6 +1069,9 @@ impl Tally {
                 *sum += axis.map_or(0.0, |a| rate[a].abs());
             }
             let held = sim.control.payload_attached && !sim.control.gripper_acting();
+            if let Some(liquid) = &mut self.liquid {
+                liquid.sample(&tool, &rate, held, self.every as f64 * sim.dt);
+            }
             if let Some(sample) = self.held_motion.sample(&tool, &rate, held, self.every as f64 * sim.dt) {
                 match &mut self.worst_hold {
                     None => self.held.push(sample),
@@ -1376,6 +1384,7 @@ impl Tally {
                     missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, sim.dt),
                 }
             }),
+            liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * sim.dt)),
             held_accelerations: match self.worst_hold {
                 Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
                 None => self.held,
@@ -1709,7 +1718,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 285] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 294] = [
     // The workpiece and the force control (`press`).
     "contact",
     "contact.axis",
@@ -1804,6 +1813,16 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 285] = [
     "payload.product.centre_height_m",
     "payload.product.support",
     "payload.product.friction_coefficient",
+    // The liquid in it (`liquid::Liquid`).
+    "payload.liquid",
+    "payload.liquid.shape",
+    "payload.liquid.radius_m",
+    "payload.liquid.size_m",
+    "payload.liquid.fill_m",
+    "payload.liquid.freeboard_m",
+    "payload.liquid.density_kg_m3",
+    "payload.liquid.damping",
+    "payload.liquid.shape_moves",
     "ratings.product_safety_factor",
     "ratings.gripper_safety_factor",
     // A path in place of the cycle (`sim::with_path`).
@@ -2334,6 +2353,9 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             out.push(at_most("product-tip", None, most[1], limit));
             out.push(at_most("product-slip", None, most[2], limit));
         }
+    }
+    if let (Some(wave), Some(liquid)) = (load.liquid_wave, crate::liquid::Liquid::from_config(cfg)?) {
+        out.push(at_most("liquid-spill", None, wave, liquid.limit()));
     }
     // Each motor's brake against what it holds when a balancer fails; one without a brake holds nothing.
     for (k, &torque) in load.held_alone.iter().enumerate().filter(|(_, t)| **t > 1e-9) {
@@ -6786,6 +6808,7 @@ line_module_efficiency = 0.9
             warm_start: None,
             conveyor: None,
             held_accelerations: Vec::new(),
+            liquid_wave: None,
         };
         close(guide_life_km(&cfg, &load).unwrap(), 6250.0, "guide km");
         close(guide_life_h(&cfg, &load).unwrap(), 6944.444, "guide h");

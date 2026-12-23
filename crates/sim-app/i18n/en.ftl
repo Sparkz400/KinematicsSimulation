@@ -991,6 +991,7 @@ simple-check-pick-tracking = The gripper does not follow the moving parts closel
 simple-check-parts-missed = Some parts pass by before the machine can pick them.
 simple-check-gripper-hold = The suction cup is too weak to hold the part.
 simple-check-product-tip = The product would tip over on the tray.
+simple-check-liquid-spill = The liquid in the gripper spills over the rim or swings higher than can be calculated.
 simple-check-product-slip = The product would slip on the tray.
 simple-check-cushion-energy = The air cylinder hits its end too hard.
 simple-check-load-factor = The air cylinder is too weak for this load.

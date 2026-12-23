@@ -475,6 +475,8 @@ pub struct Controller {
     /// `[force_control]`, what it keeps, and what each segment that presses or drives to a stop came to last.
     #[serde(default)]
     force_control: Option<press::ForceControl>,
+    /// The liquid the tool carries (`[payload.liquid]`).
+    pub liquid: Option<crate::liquid::Liquid>,
     #[serde(default)]
     pub pressing: press::State,
     #[serde(default)]
@@ -658,6 +660,7 @@ impl Controller {
             waits_for: Default::default(),
             pass_wait: 0.0,
             force_control: None,
+            liquid: None,
             pressing: Default::default(),
             pressed: Vec::new(),
         };
@@ -882,6 +885,7 @@ impl Controller {
         let mut segments: Vec<Segment> = Vec::new();
         let workpiece = press::Workpiece::from_config(cfg, machine)?;
         let force_control = press::ForceControl::from_config(cfg, workpiece.as_ref())?;
+        let liquid = crate::liquid::Liquid::from_config(cfg)?;
         let gripper = crate::gripper::Gripper::from_config(cfg)?;
         for (i, segment) in cfg.array("cycle.segment")?.iter().enumerate() {
             let bad = || ConfigError::Invalid(format!("cycle.segment[{i}]"));
@@ -1188,6 +1192,7 @@ impl Controller {
             .collect();
         (self.law, self.spline_c2, self.waits_for) = (law, spline_c2, waits_for);
         self.force_control = force_control;
+        self.liquid = liquid;
         self.pressed.retain(|p| self.segments.get(p.segment).is_some_and(|s| s.press.is_some() || s.stop.is_some()));
         (self.pending_shaper, self.fieldbus_delay, self.fieldbus_jitter) =
             (Some(shaper), fieldbus_delay, fieldbus_jitter);
@@ -3699,7 +3704,7 @@ fn named_axes(machine: &dyn Machine, ids: Option<&toml::Value>, path: &str) -> R
 /// (`profile.shaper_frequency_hz`, `shaper_damping`), the second (`shaper2_frequency_hz`, `shaper2_damping`; half period
 /// 0 at 0 Hz), both of `profile.shaper_type` on `profile.shaper_axes`, following the pose with
 /// `effects.shaper_follows_pose`; then each entry of `profile.shaper_modes` (`frequency_hz`, `damping`, and `type` and
-/// `axes` where it has them), fixed. A value out of its range is refused also with shaping off.
+/// `axes` where it has them), fixed; and with `payload.liquid.shape_moves` the liquid's first mode along x and y. A value out of its range is refused also with shaping off.
 fn shaper_modes(cfg: &Config, machine: &dyn Machine, profile_cycle: f64) -> Result<Option<Vec<ShaperMode>>> {
     let kind_of = |name: Option<&str>, path: &str| {
         name.and_then(shaper::Kind::from_name).ok_or_else(|| ConfigError::Invalid(path.into()))
@@ -3743,7 +3748,22 @@ fn shaper_modes(cfg: &Config, machine: &dyn Machine, profile_cycle: f64) -> Resu
         };
         modes.push(mode(kind, frequency, damping, named_axes(machine, entry.get("axes"), &path)?, None));
     }
-    Ok(cfg.bool("effects.input_shaping")?.then_some(modes))
+    let mut on = cfg.bool("effects.input_shaping")?;
+    // The liquid in the payload (`payload.liquid.shape_moves`), alone where the shaping is off otherwise.
+    if let Some(liquid) = crate::liquid::Liquid::from_config(cfg)?.filter(|l| l.shape_moves) {
+        if !on {
+            modes.clear();
+            modes.resize_with(2, || mode(kind, 0.0, 0.0, vec![false; machine.axes().len()], None));
+        }
+        for (id, first) in ["x", "y"].into_iter().zip(liquid.modes()) {
+            let axes: Vec<bool> = machine.axes().iter().map(|a| a.id == id && a.unit == "m").collect();
+            if axes.contains(&true) {
+                modes.push(mode(kind, first.frequency_hz(), liquid.damping, axes, None));
+                on = true;
+            }
+        }
+    }
+    Ok(on.then_some(modes))
 }
 
 /// The motion law of a config's moves (`profile.shape`, `deceleration_ratio`, and `vertical_axis` with

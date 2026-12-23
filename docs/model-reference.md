@@ -2619,6 +2619,7 @@ Per motor:
 | `press-overshoot` | The most the force went over its setpoint, as a share of it | `ratings.press_max_overshoot` |
 | `press-travel` | How far the setpoint went on for the force, or the tool to its stop, m. Fails wherever the force or the stop was not found | the segment's `max_travel_m`, or its way |
 | `press-margin` | The force loop's phase margin, degrees. Passes at or **above** the limit | `ratings.press_min_phase_margin_deg` |
+| `liquid-spill` | With `[payload.liquid]`: the highest wave at the rim while the tool held the vessel, m | `payload.liquid.freeboard_m`, and no more than a tenth of the vessel's width |
 | `pulley-bearing-life` | Rating life of the pulley shaft bearing, h. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-life` | Life of the gearbox's planet bearings, h; needs `gearbox_reference_speed_rpm` and the torque it is stated at, `gearbox_life_reference_torque_nm` or else `gearbox_rated_torque_nm`. Passes at or **above** the limit | `ratings.required_life_h` |
 | `gearbox-gearing-life` | Life of the gearbox's gearing, h (see the lives above); no row where the cycle never exceeds M2N. Passes at or **above** the limit | `ratings.required_life_h` |
@@ -2679,6 +2680,21 @@ Source: [`collision.rs`](../crates/sim-components/src/collision.rs), `Sim::check
 A box crossing the resting axis at 0.5 m/s meets it after 0.86 s and leaves it after 1.26 s; a cart pushing the carriage along loses nothing in the contact; a move waits 0.80 s for a gate that opens (`a_move_of_the_cycle_waits_until_the_obstacle_is_out_of_its_way`).
 
 Hand calculations in [`sim-machines/tests/collision.rs`](../crates/sim-machines/tests/collision.rs), [`sim-core/src/scene.rs`](../crates/sim-core/src/scene.rs), [`fault.rs`](../crates/sim-components/src/fault.rs) and [`machine-delta-d3/src/tests.rs`](../crates/machine-delta-d3/src/tests.rs): a box beside a straight move of the single axis keeps 0.13 m, planned and run; a move into a box at 1 m/s is blocked at its face at x = 0.47 with an impact speed of 1 m/s and trips on the following error 4 to 6 ms after the contact; unmonitored, it pushes the box with 950 N at its current limit; the xyz portal's X axis stops on OFF3 and OFF1 within v² / (2a) while its Z axis is blocked on a slab; a capsule slanted at 45 degrees keeps (0.2 − 0.1) / √2 − 0.006 = 64.711 mm from a cube; a D3 rod is no wider than its 6 mm radius plus 0.1 mm; a point inside a cube is as deep as its way out; each monitor trips at the step counted by hand; a box under the T-gantry's traverse keeps 0.048 m, which fails at the default 0.3 m and passes at 0.04 m.
+
+## Liquids
+
+Source: [`liquid.rs`](../crates/sim-components/src/liquid.rs)
+
+`[payload.liquid]`: the wave at the rim of an open vessel, from linear theory. The first sideways mode in each direction is a pendulum of the length l with the share m₁ of the liquid's mass; its angle is the slope of the wave.
+
+| | l | m₁/m | Part c of a steady slope |
+| --- | --- | --- | --- |
+| Round, radius R, ξ = 1.8412 | R / (ξ tanh(ξh/R)) | 2 tanh(ξh/R) / ((ξh/R)(ξ² − 1)) | 2/(ξ² − 1) = 0.837 |
+| Rectangular, side a | a / (π tanh(πh/a)) | 8 tanh(πh/a) / (π³h/a) | 8/π² = 0.811 |
+
+The angular frequency is √(g/l), g with the vessel's acceleration along its own axis. The height at the wall is half the width × (c θ + (1 − c) a/g): the higher modes follow at once. The two directions add as a vector in a round vessel and in the corner of a rectangular one. The pendulum runs along the simulated motion, turned with the tool, every millisecond, exactly for the acceleration held over it; the pass is run through twice, so that a vessel carried on from pass to pass still swings.
+
+**Limits.** Linear theory. Beyond a tenth of the width the liquid splashes and starts to turn round (F. T. Dodge, *The New "Dynamic Behavior of Liquids in Moving Containers"*, SwRI 2000, the revision of NASA SP-106, section 5.1), so no wave above that passes, whatever the freeboard; its number is then not a height to rely on. The liquid does not push back on the machine: that is right as long as m₁ is small beside what the axis moves. Near the first mode's own frequency a round vessel's wave turns round at less than that height too. No lid, foam or splashing.
 
 ## Pressing and fixed stops
 

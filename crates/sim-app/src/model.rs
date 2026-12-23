@@ -742,7 +742,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 71] = [
+pub const CHECKS: [&str; 75] = [
     "balancer-stroke",
     "balancer-rope",
     "brake-holds-alone",
@@ -804,6 +804,10 @@ pub const CHECKS: [&str; 71] = [
     "self-collision",
     "fits-space",
     "supply-power",
+    "gripper-hold",
+    "product-tip",
+    "product-slip",
+    "liquid-spill",
     "press-force",
     "press-overshoot",
     "press-travel",

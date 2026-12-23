@@ -39,6 +39,7 @@ pub mod induction;
 pub mod inject;
 pub mod joint;
 pub mod line;
+pub mod liquid;
 mod loop_search;
 pub mod loose;
 pub mod marks;

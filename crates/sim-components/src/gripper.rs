@@ -215,7 +215,8 @@ impl Handling {
             None => None,
         };
         let mass = if cup.is_some() { payload_mass(cfg)? } else { 0.0 };
-        Ok(Self { mass, g: gravity(cfg)?, cup, product })
+        let g = if cup.is_some() || product.is_some() { gravity(cfg)? } else { 0.0 };
+        Ok(Self { mass, g, cup, product })
     }
 
     pub fn judges(&self) -> bool {

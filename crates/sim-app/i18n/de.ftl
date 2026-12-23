@@ -991,6 +991,7 @@ simple-check-pick-tracking = Der Greifer folgt den laufenden Teilen nicht genau 
 simple-check-parts-missed = Einige Teile laufen vorbei, bevor die Maschine sie greifen kann.
 simple-check-gripper-hold = Der Sauger ist zu schwach, um das Teil zu halten.
 simple-check-product-tip = Das Produkt würde auf der Auflage umkippen.
+simple-check-liquid-spill = Die Flüssigkeit im Greifer schwappt über den Rand oder schlägt höher, als sich rechnen lässt.
 simple-check-product-slip = Das Produkt würde auf der Auflage verrutschen.
 simple-check-cushion-energy = Der Druckluftzylinder knallt am Ende zu hart an.
 simple-check-load-factor = Der Druckluftzylinder ist für diese Last zu schwach.
