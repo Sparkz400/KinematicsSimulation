@@ -1697,8 +1697,8 @@ impl Machine for CableRobot {
             let (drums, rates, _, speed) = self.winch_state(s, &spans);
             let (free, paid_rates) = self.paid(&drums, &rates);
             for k in 0..self.m() {
-                // With effects.cable_inertia the cable still on the drum, rho (capacity - l), turns with it. The l paid out runs
-                // along its span: like its weight (the potential's), its mass is not in the frame's, nor its momentum.
+                // With effects.cable_inertia the cable still on the drum, rho (capacity - l), turns with it; the l paid out has
+                // its mass and momentum below (`cable_momentum`).
                 let paid = if self.cable_moving > 0.0 { self.rope * (free[k] + self.runs[k]) } else { 0.0 };
                 let turning = self.drum_mass[k] - paid;
                 let spin = turning * self.drum_radius * rates[k] + self.winches[k].rotor_inertia * speed[k];
