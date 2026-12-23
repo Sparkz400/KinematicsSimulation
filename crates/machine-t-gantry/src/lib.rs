@@ -1857,7 +1857,15 @@ impl Machine for TGantry {
         } else {
             0.0
         };
+        // The carriage with the chain, the Z axis and the belt's vertical runs where they are; what the counterweight and
+        // the belt's horizontal runs change of it with the pose is small beside them and left out.
+        let mut inertia = [[0.0; 3]; 3];
+        for (m, at) in [(m_carriage, carriage.0), (m_z, z_axis.0), (belt_cross, [x + q, 0.0, z - w])] {
+            let more = sim_components::base::point_inertia(m, at);
+            inertia = std::array::from_fn(|i| std::array::from_fn(|j| inertia[i][j] + more[i][j]));
+        }
         Some(sim_core::FrameMomentum {
+            inertia,
             linear: [
                 carriage.1[0] + z_axis.1[0] + frame * vq + belt_cross * vx + belt * vq,
                 0.0,

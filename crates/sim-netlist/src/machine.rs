@@ -3558,6 +3558,7 @@ impl Machine for ConfigMachine {
                 f.first_moment[k] += moment * e[k];
             }
             f.mass += m;
+            sim_components::base::add_inertia(&mut f, &sim_components::base::point_inertia(m, at));
         }
         for (b, body) in self.bodies.iter().enumerate() {
             // Where the body is (straight axes, its offset turned by the rotaries it rides on) and how fast, by the

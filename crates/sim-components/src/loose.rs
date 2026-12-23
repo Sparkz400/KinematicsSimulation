@@ -118,6 +118,15 @@ impl Pose {
         let arm = mul(&self.rot, on);
         (add(self.at, arm), add(self.velocity, cross(self.spin, arm)))
     }
+
+    /// The upright box round a box that rides on the platform, given as it lies while the platform is level: its middle
+    /// turned with the platform, its size along i the sum of |R_ij| times the box's own along j.
+    pub fn round_box(&self, level: &sim_core::Aabb) -> sim_core::Aabb {
+        sim_core::Aabb {
+            centre: self.point(std::array::from_fn(|i| level.centre[i] - self.at[i])).0,
+            size: std::array::from_fn(|i| (0..3).map(|j| self.rot[i][j].abs() * level.size[j]).sum()),
+        }
+    }
 }
 
 /// Keeps the quaternion of the 13 states a unit one, once a step.
@@ -468,6 +477,27 @@ mod tests {
             floor: -2.0,
         };
         (loose, tops, Pose::level(at, [0.0; 3]))
+    }
+
+    /// The payload's box (0.1 x 0.1 x 0.08 m, its middle 0.06 m under the platform's) on a platform tipped about y: by 90
+    /// degrees its middle is 0.06 m beside the platform's, at -x, and its height lies along x; by 30 degrees its middle is at
+    /// -0.06 (sin 30, 0, cos 30) and it is 0.1 cos 30 + 0.08 sin 30 = 0.12660 m along x and 0.1 sin 30 + 0.08 cos 30 =
+    /// 0.11928 m high.
+    #[test]
+    fn a_tipped_platforms_boxes_turn_with_it() {
+        let at = [0.1, 0.2, -0.8];
+        let level = sim_core::Aabb { centre: [0.1, 0.2, -0.86], size: [0.1, 0.1, 0.08] };
+        let tipped = |degrees: f64| {
+            let mut s = Pose::level(at, [0.0; 3]);
+            (s[6], s[8]) = ((0.5 * degrees.to_radians()).cos(), (0.5 * degrees.to_radians()).sin());
+            Pose::of(&s).unwrap().round_box(&level)
+        };
+        let near = |b: sim_core::Aabb, centre: V3, size: V3| {
+            (0..3).all(|k| (b.centre[k] - centre[k]).abs() < 1e-5 && (b.size[k] - size[k]).abs() < 1e-5)
+        };
+        assert_eq!(tipped(0.0), level);
+        assert!(near(tipped(90.0), [0.04, 0.2, -0.8], [0.08, 0.1, 0.1]), "{:?}", tipped(90.0));
+        assert!(near(tipped(30.0), [0.07, 0.2, -0.85196], [0.12660, 0.1, 0.11928]), "{:?}", tipped(30.0));
     }
 
     /// `steps` Runge-Kutta steps of 15.625 us, the speeds times `keep` after each.

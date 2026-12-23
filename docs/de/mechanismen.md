@@ -342,14 +342,15 @@ Modellreferenz (docs/model-reference.md, Abschnitt „Delta picker D4“).
 
 Mit `effects.link_bending` (ausgeliefert aus) biegt sich jedes Glied eines Roboters mit einem Querschnitt in
 `[link_bending]` (ein rundes Rohr je Gelenk: Außendurchmesser, Wand, Elastizitätsmodul) als Kragarm von seinem Gelenk
-bis zum nächsten in seiner ersten Euler-Bernoulli-Eigenform, in der Ebene, in der sein Gelenk es dreht: modale Masse ein
-Viertel seiner URDF-Masse plus alles dahinter, Steifigkeit 1,875104^4 / 4 E I / L^3, angetrieben von dem, was die Körper
+bis zum nächsten in der Ebene, in der sein Gelenk es dreht, und zwar in den statischen Formen unter einer Kraft und
+unter einem Moment an der Spitze. Seine unterste Frequenz liegt damit höchstens 0,5 % neben der des genauen Balkens,
+was es auch trägt: seine URDF-Masse längs des Glieds verteilt plus alles dahinter, Steifigkeit 3 E I / L^3, angetrieben von dem, was die Körper
 dahinter von seiner Spitze brauchen (ihr m (a - g), ihr Moment über die Neigung der Spitze), und von seinem eigenen
 Gewicht und seiner Trägheit längs des Glieds. Das Werkzeug schwingt im Werkzeugraum mit; die Gelenke spüren es nicht
-(einseitig). Ein Stahlrohr 60 x 4 mm, 0,8 m lang und 4,5 kg schwer, schwingt allein mit den 88,96 Hz nach
-Euler-Bernoulli und hängt unter seinem Gewicht 49,2 um durch, 1,3 % über dem exakten q L^4 / (8 E I).
+(einseitig). Ein Stahlrohr 60 x 4 mm, 0,8 m lang und 4,5 kg schwer, schwingt allein mit 89,38 Hz
+(Euler-Bernoulli 88,96 Hz) und hängt unter seinem Gewicht um das exakte q L^4 / (8 E I) durch, 48,5 um.
 `link_bending.directions` fügt die Biegung quer zu dieser Ebene (`out_of_plane`) und die Verdrehung um die Länge des
-Glieds hinzu (`torsion`, Schubmodul `link_bending.shear_modulus_pa`), je eine erste Eigenform, die Körper dahinter als
+Glieds hinzu (`torsion`, Schubmodul `link_bending.shear_modulus_pa`), die Körper dahinter als
 Masse und Trägheit an der Spitze. Mit `effects.link_bending_reaction` wirkt die Biegung zurück: Gelenke, Getriebe und
 Glieder sind ein gekoppeltes System, die Motoren spüren das Schwingen der Glieder und regen es über ihre Regelkreise an,
 Energie und Dämpfung der Biegung gehören zur Maschine, und `modes` gibt die gekoppelten Eigenformen bei festgehaltenen
@@ -1152,7 +1153,7 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
 
 ## Grenzen
 
-- Ein Glied biegt sich in einer Eigenform je Richtung (in der Ebene seines Gelenks; quer dazu und in Torsion mit
+- Ein Glied biegt sich einseitig in zwei Eigenformen je Richtung, zweiseitig in einer (in der Ebene seines Gelenks; quer dazu und in Torsion mit
   `link_bending.directions`); mit `effects.link_bending_reaction` wirkt die Biegung auf die Gelenke zurück, ohne
   Lagranges Glieder zweiter Ordnung in der kleinen Biegung.
 - Die Steifigkeit einer Spindel folgt der Mutter nur mit `effects.screw_stiffness_with_position` (in den mitgelieferten

@@ -331,14 +331,15 @@ friction pulls on the platform along the shaft (`effects.telescope_friction`). S
 ## Bending links and the base under the machine
 
 With `effects.link_bending` (off as shipped) every link of an arm with a section in `[link_bending]` (a round tube per
-joint: outer diameter, wall, Young's modulus) bends as a cantilever from its joint to the next in its first
-Euler-Bernoulli mode, in the plane its joint turns it in: modal mass a quarter of its URDF mass plus everything beyond
-it, stiffness 1.875104^4 / 4 E I / L^3, driven by what the bodies beyond need from its tip (their m (a - g), its moment
+joint: outer diameter, wall, Young's modulus) bends as a cantilever from its joint to the next in the
+plane its joint turns it in, in the static shapes under a force and under a moment at its tip, its lowest frequency
+within 0.5 % of the exact beam's with whatever it carries: its URDF mass spread along it plus everything beyond it,
+stiffness 3 E I / L^3, driven by what the bodies beyond need from its tip (their m (a - g), its moment
 through the tip's slope) and its own weight and inertia spread along it. The tool rings with it in tool space; the
-joints do not feel it (one-way). A 60 x 4 mm steel tube of 0.8 m and 4.5 kg alone rings at the Euler-Bernoulli 88.96 Hz
-and sags under its weight by 49.2 um, 1.3 % above the exact q L^4 / (8 E I). `link_bending.directions` adds the bend
+joints do not feel it (one-way). A 60 x 4 mm steel tube of 0.8 m and 4.5 kg alone rings at 89.38 Hz
+(Euler-Bernoulli 88.96 Hz) and sags under its weight by the exact q L^4 / (8 E I), 48.5 um. `link_bending.directions` adds the bend
 across that plane (`out_of_plane`) and the twist about the link's length (`torsion`, shear modulus
-`link_bending.shear_modulus_pa`), a first mode each, with the bodies beyond as a tip mass and a tip inertia. With
+`link_bending.shear_modulus_pa`), with the bodies beyond as a tip mass and a tip inertia. With
 `effects.link_bending_reaction` the bending acts back: joints, gearboxes and links are one coupled system, the motors
 feel the links ring and excite them through their loops, the bending's energy and damping are in the machine's, and
 `modes` gives the coupled modes with the motors held (a link on a gearbox rings as the two springs in series).
@@ -1204,7 +1205,7 @@ just below its value. A category 2 stop and, in the middle of the roll, a catego
 - A pneumatic cylinder is no tool axis and does not act back on the axis that carries it; its valve switches on/off
   (no proportional valve, no servo-pneumatic position loop); a tube is a flow element whose volume goes into the dead
   volumes; Festo prints no ISO 6358 C and b for the VUVG valves, so the shipped valve's are estimates.
-- A link bends in one mode per direction (in its joint's plane; across it and in torsion with
+- A link bends in two modes per direction one-way and in one two-way (in its joint's plane; across it and in torsion with
   `link_bending.directions`); with `effects.link_bending_reaction` the bending acts back on the joints, without
   Lagrange's terms of second order in the small bending.
 - A worm gear driven back from the load loses as any gearbox does (1 / efficiency) and never locks itself.

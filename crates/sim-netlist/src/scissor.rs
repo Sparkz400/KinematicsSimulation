@@ -319,6 +319,11 @@ impl ScissorMachine {
             rest_slack: 0.0,
         };
         machine.rest_slack = machine.rest_sag();
+        // The least inertia the screw drives over the stroke, the platform empty (`Gearbox::fit_switch`).
+        machine.payload_share = 0.0;
+        let least = (0..=32).map(|i| machine.load(theta_max * f64::from(i) / 32.0, 0.0).0).fold(f64::INFINITY, f64::min);
+        machine.payload_share = 1.0;
+        machine.joint.gearbox.fit_switch(least);
         Ok(machine)
     }
 
@@ -589,20 +594,9 @@ impl Machine for ScissorMachine {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
     }
-    /// The gear's efficiency switch near zero power at the step's start (`mech::Gearbox::fade_damping`) on the screw's
-    /// inertia M(theta) there; and a stop met within the step (`HardStop::substeps`).
-    fn substeps_wanted(&self, s: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
-        let h = dt / f64::from(substeps);
-        let gear = &self.joint.gearbox;
-        let output = if self.elastic {
-            gear.torque(s[2], s[3], s[0], s[1]).rotor * gear.ratio
-        } else {
-            self.rigid_solve(s, torque[0]).2
-        };
-        let damping = gear.fade_damping(output, s[1]);
-        let fade =
-            if damping == 0.0 { 1 } else { sim_components::mech::fade_substeps(damping, h, self.load(s[0], s[1]).0) };
-        fade.max(self.stop(s[0]).substeps(s[0], s[1], self.joint.range.1, dt))
+    /// A stop met within the step (`HardStop::substeps`).
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+        self.stop(s[0]).substeps(s[0], s[1], self.joint.range.1, dt)
     }
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {

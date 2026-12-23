@@ -136,7 +136,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `tooth_meshing` | T E S | on | A small periodic force at the tooth-pass frequency |
 | `frame_compliance` | T E | on | One spring-mass mode of the frame in X: the portal's posts swaying under its beam, coupled to the belt both ways |
 | `base_compliance` | every machine and machine file | off | The base the whole machine stands on gives way ([`[base]`](#base)): up to six spring-mass directions under the motors' reactions and the moving masses, the tool moving with it. In series with `frame_compliance` |
-| `base_reaction` | every machine and machine file | off | With `base_compliance`: two-way. The machine feels the base's acceleration (its motors see the sway and hold against it), base and machine solved together; the base's energy is in `energy.*` and its damping in `power.*` (`power.base`). Off: one-way, the base sways under the machine |
+| `base_reaction` | every machine and machine file | off | With `base_compliance`: two-way. The machine feels the base's acceleration (its motors see the sway and hold against it), base and machine solved together; the base's energy is in `energy.*` and its damping in `power.*` (`power.base`). Off: one-way, the base sways under the machine; but where an obstacle can push (`effects.crash` with `obstacles`) the base is two-way whatever this says |
 | `z_axis_bending` | T E | off | The Z axis bends as a cantilever from the carriage (`tool_flex.z_axis_bending_stiffness_nm2`), in series with its guide's give; with `tool_flex` off it only bends. Elastic model |
 | `beam_sag` | T E | off | The X beam sags under the carriage and the Z axis as a simple span ([`[beam]`](#beam)), quasi-static, lowering the tool. Elastic model |
 | `beam_vertical_mode` | T E | off | The beam's first vertical mode with the carriage on it as one more coordinate ([`[beam]`](#beam)): rests at the `beam_sag` value, driven by the Z axis's acceleration and by the carriage's weight moving along the beam; supersedes `beam_sag`. Elastic model |
@@ -1370,8 +1370,8 @@ crank-cam machines and the mover track, which have the key too; off as shipped) 
 arms' configs): each link from its joint to the next joint (the flange after the last) bends as a cantilever, in the
 plane its joint turns it in; its own URDF mass spread along it, everything beyond at its tip. One-way each bend has two
 modes, a Ritz pair over the static shapes under a tip force and a tip moment (its first within 0.48 % of the exact
-beam's frequency, the static sag exact); two-way the exact first mode alone. Signals `link.<n>.bend` (m, the first
-mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the first mode's, in and across the joint's plane), `link.<n>.bend_across`,
+beam's frequency, the static sag exact); two-way one coordinate, which the second shape follows, as exact in both. Signals `link.<n>.bend` (m, the first
+mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the coordinate's, in and across the joint's plane), `link.<n>.bend_across`,
 `link.<n>.bend_across_2` (m) and `link.<n>.twist` (rad) for the other directions. Estimates: cast aluminium. `effects.link_bending_reaction` (in the same configs, off as shipped;
 acts only with `effects.link_bending`): the bending acts back on the joints, joints, gearboxes and links one coupled
 system, the bending's energy and its damping (`power.link_bending`) in the machine's; off, the bending is one-way.
@@ -1760,7 +1760,7 @@ Its own keys (estimates, each with a `[bounds]` entry where it is a part's prope
 | `effects.bridge_skew` | true/false | The bridge a rigid girder on two end carriages with a drive each (the bridge's command shared equally), the wheels' lateral stiffness holding the skew; signals `bridge.skew_angle`, `bridge.travel_a/b`, `bridge.torque_a/b` | false |
 | `crane.floor_friction_coefficient` | – | With `effects.floor_contact`: Coulomb friction of the standing load on the floor (smoothed over `rolling_smoothing_m_s`) | 0.3 |
 | `crane.hook_block_friction_coefficient` | – | With `effects.hook_block` and `effects.floor_contact`: Coulomb friction of the hook block rubbing along the payload's faces (smoothed over `rolling_smoothing_m_s`) | 0.3 |
-| `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass | 1.0 |
+| `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass. With `effects.floor_contact` a pick with the hook block higher over the floor (`crane.floor_height_m`) than this is refused | 1.0 |
 | `crane.bridge_gauge_m`, `bridge_wheelbase_m` | m | With `effects.bridge_skew`: the rails' distance and an end carriage's wheelbase | 5.6, 2.0 |
 | `crane.bridge_wheel_lateral_stiffness_n_m` | N/m | With `effects.bridge_skew`: the lateral stiffness of one carriage's wheels; the girder's yaw is held with k b^2 / 2 per rad | 2e6 |
 | `crane.bridge_skew_damping_ratio` | – | With `effects.bridge_skew` and `effects.guide_friction`: the flanges' damping of the yaw, as a share of the critical | 0.05 |
@@ -2155,10 +2155,10 @@ value below (`crates/sim-components/src/practice.toml`), an estimate that the re
 | `class` | `"m"` | Lengths without a tolerance of their own: the class `"f"`, `"m"`, `"c"` or `"v"` of ISO 2768-1 for the length's size (0.2, 0.5, 1.2, 2.5 mm from 120 to 400 mm) |
 | `distribution` | `"normal"` | `"normal"`: the tolerance is three standard deviations. `"uniform"`: every value between its ends is as likely |
 | `angle_rad` | 0.0029 | Angles of the config, ± |
-| `joint_place_m` | 0.0005 | A robot's joint against the one before, ± along x, y and z, where the config has no lengths because a URDF file has them |
+| `joint_place_m` | 0.0005 | How far a joint is off its place, ±: a robot's against the one before and its flange against the last joint, along x, y and z, where the config has no lengths because a URDF file has them; on the legs of a parallel machine (arm's axis or carriage, elbow, platform joint) in the directions in which no length of the config places it |
 | `zero_m`, `zero_rad` | 0.0001, 0.0003 | How exactly an axis is set to its zero, ±: a slide, and a joint at its output side |
 | `pitch_m_per_m` | 0.000167 | Pitch error of screw, rack, belt or scale per travel from zero, ±. The default is a rolled screw of class C7, 0.05 mm in 300 mm; a ground C3 has 0.008 mm |
-| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a robot's joint axis out of its direction, ± |
+| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a joint's axis out of its direction, ±: a robot's, and on a parallel machine that of an arm or a carriage's rail |
 | `straightness_m_per_m` | 0.000015 | How far an axis runs out of a straight line, from peak to peak per length of its travel. The default is the rail alone, class Normal |
 | `[[tolerances.of]]` | none | A dimension's own tolerance: `key`, its path in the config (`"geometry.rod_m"`, one of a list as `"geometry.offset_m[2]"`), and `plus_minus` in the unit of that key. A key that moves no tool is refused |
 

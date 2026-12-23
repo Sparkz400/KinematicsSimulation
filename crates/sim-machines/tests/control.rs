@@ -1838,7 +1838,9 @@ fn a_cam_changed_under_way_leaves_the_shaper_the_plan_as_it_ran() {
 /// The crane's cycle picks at segment 2 with the hook at 2.85 m. With its hook block and the floor, the payload stands on
 /// the floor under the hook block: with the floor 2.7 m high the hook block would hang 0.15 m over it, inside the payload
 /// (the two boxes' half heights are 0.28 m), and the cycle is refused with the segment and that reason; 2.5 m high, 0.35
-/// m over it, it is taken, and without the hook block (the hook alone) at 2.7 m too.
+/// m over it, it is taken, and without the hook block (the hook alone) at 2.7 m too. The sling is 1 m: over a floor at
+/// 1.8 m the hook block would hang 1.05 m high, 5 cm short of the payload, and the cycle is refused for that; at 1.9 m
+/// (0.95 m) it is taken. Before, a payload appeared on the sling in the air.
 #[test]
 fn a_pick_whose_hook_block_would_hang_inside_the_payload_is_refused() {
     let entry = sim_machines::find("overhead-crane").unwrap();
@@ -1856,6 +1858,9 @@ fn a_pick_whose_hook_block_would_hang_inside_the_payload_is_refused() {
     assert_eq!(with(2.7, true), Some(("error-pick-hook-in-payload", "cycle.segment[2]".to_string())));
     assert_eq!(with(2.5, true), None);
     assert_eq!(with(2.7, false), None);
+    assert_eq!(with(1.8, true), Some(("error-pick-out-of-sling-reach", "cycle.segment[2]".to_string())));
+    assert_eq!(with(1.9, true), None);
+    assert_eq!(with(1.8, false), None);
 }
 
 /// The margins at a pose of the cycle are taken in the payload state the cycle has there (`margin_payloads`), not the

@@ -24,7 +24,6 @@ struct Healthy {
     moving: Chain,
     payload: Inertial,
     bending: Vec<BentLink>,
-    statics: Vec<Static>,
     bars: Vec<Bar>,
     rocking: Option<Rocking>,
 }
@@ -139,7 +138,6 @@ impl Failures {
                 moving: arm.moving.clone(),
                 payload: arm.payload,
                 bending: arm.bending.clone(),
-                statics: arm.statics.clone(),
                 bars: arm.bars.clone(),
                 rocking: arm.rocking.clone(),
             },
@@ -148,7 +146,8 @@ impl Failures {
             mode_mass: if arm.bending.is_empty() {
                 Vec::new()
             } else {
-                arm.flex_modes().iter().map(|m| m.mass).collect()
+                let (zero, f) = (vec![0.0; arm.ratios.len()], arm.bending.len());
+                arm.modal(&arm.bodies(&zero, &zero)).2.into_iter().step_by(f + 1).collect()
             },
             state: vec![LinkState::default(); u],
             rod_gone: false,
@@ -229,16 +228,12 @@ impl Arm {
         let mut f = self.failures.take().expect("set by build");
         let h = &f.healthy;
         (self.chain, self.moving, self.payload) = (h.chain.clone(), h.moving.clone(), h.payload);
-        (self.bending, self.statics) = (h.bending.clone(), h.statics.clone());
-        (self.bars, self.rocking) = (h.bars.clone(), h.rocking.clone());
+        (self.bending, self.bars, self.rocking) = (h.bending.clone(), h.bars.clone(), h.rocking.clone());
         for (k, s) in f.state.iter().enumerate() {
             if s.crack > 0.0 {
                 let left = f.left(k);
                 for link in self.bending.iter_mut().filter(|link| link.body == k) {
                     (link.stiffness, link.bend) = (left * link.stiffness, left * link.bend);
-                }
-                for st in self.statics.iter_mut().filter(|st| st.poly.body == k) {
-                    (st.poly.bend, st.k22) = (left * st.poly.bend, left * st.k22);
                 }
             }
             if s.bent > 0.0 {
@@ -408,26 +403,12 @@ impl Arm {
     }
 
     /// The nominal bending stress at the root of link `k`, Pa, at the modes' deflections `d`: M D / (2 I), the two planes square
-    /// to each other, E I what the crack leaves. One-way M = E I w''(0) d / L^2 summed over a plane's two shapes, exact under a
-    /// tip force and a tip moment. Two-way the tip force F and moment N that load the exact mode and the static shape as they
-    /// are, Q_1 = F + w_1'(1) N / L and Q_p = F + 3/2 N / L, give M = F L + N: exact under those too, the link's own weight and
-    /// the mode's swinging within 12 %.
+    /// to each other, E I what the crack leaves; M = E I w''(0) / L^2 summed over a plane's two shapes, exact under a tip force
+    /// and a tip moment.
     fn root_stress(&self, k: usize, q: &[f64], d: &[f64]) -> f64 {
         let mut planes = [0.0; 2];
-        for (l, d) in self.bending.iter().zip(d).filter(|(l, _)| l.body == k && l.kind != FlexKind::Twist) {
-            planes[usize::from(l.in_plane)] += l.shape.map_or(0.0, |[a, _]| 2.0 * a) * d;
-        }
-        if self.statics.iter().any(|st| st.poly.body == k) {
-            let states = self.bodies(q, &vec![0.0; q.len()]);
-            for (st, (load, _)) in
-                self.statics.iter().zip(self.static_loads(&states)).filter(|(st, _)| st.poly.body == k)
-            {
-                // In E I / L^3.
-                let on_mode = self.bending[st.mode].stiffness / st.poly.bend * d[st.mode];
-                let on_static = load / st.poly.bend + st.c * on_mode;
-                let moment = (on_static - on_mode) / (1.5 - CANTILEVER_TIP_SLOPE);
-                planes[usize::from(st.poly.in_plane)] += on_mode - (CANTILEVER_TIP_SLOPE - 1.0) * moment;
-            }
+        for (l, x) in self.bending.iter().zip(self.amplitudes(q, d)).filter(|(l, _)| l.body == k) {
+            planes[usize::from(l.in_plane)] += 2.0 * l.shape[0] * x;
         }
         self.failed().left(k) * self.failed().fibre[k] * planes[0].hypot(planes[1])
     }

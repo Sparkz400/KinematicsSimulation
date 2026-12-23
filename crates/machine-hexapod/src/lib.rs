@@ -572,6 +572,20 @@ impl Mechanism for Hexapod {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The joints' radii and half angles place them in their planes: they can be off square to those.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let (r, legs) = (Geometry::rotation(tool), self.geo.legs(tool));
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: self.geo.base[i],
+            foot: add([tool[0], tool[1], tool[2]], legs.b[i]),
+            top_off: vec![[0.0, 0.0, 1.0]],
+            foot_off: vec![mul(&r, [0.0, 0.0, 1.0])],
+            pivot: self.geo.base[i],
+            leans: Vec::new(),
+        };
+        (0..6).map(leg).collect()
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
         let Some((m, jinv)) = self.motion(q, qd).and_then(|m| m.at.lu.inverse().map(|inv| (m, inv))) else {
             mass.fill(f64::NAN);
@@ -612,6 +626,7 @@ impl Mechanism for Hexapod {
         let iw = matmul(&matmul(&r, &self.platform_inertia()), &transpose(&r));
         let turning = mul(&iw, [xi[3], xi[4], xi[5]]);
         (0..3).for_each(|k| f.angular[k] += turning[k]);
+        sim_components::base::add_inertia(&mut f, &iw);
         for i in 0..6 {
             for part in &self.parts {
                 let moves = legs.leg(i).motion(part, ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]));

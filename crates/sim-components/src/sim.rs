@@ -229,7 +229,8 @@ pub struct Sim {
     /// plans with (feedforward, friction it expects, the torque it watches). Never stepped: it is given what the machine
     /// keeps between steps (`mirror_model`).
     model: Option<Box<dyn Machine>>,
-    /// Why the last pick was refused at the moment of the grip (`Machine::refuses_pick` at the tool's real pose).
+    /// Why the last pick was refused at the moment of the grip (`Machine::refuses_pick` at the tool's real pose); `None`
+    /// again once a cycle is started.
     pub pick_refused: Option<&'static str>,
     /// Axis limits that exceed what the drives allow, found when the config was applied.
     pub limit_violations: Vec<LimitViolation>,
@@ -1221,6 +1222,9 @@ impl Sim {
     pub fn command(&mut self, command: Command) -> Result<(), CommandError> {
         if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
             l.origin = Some(self.step);
+        }
+        if matches!(command, Command::StartCycle) {
+            self.pick_refused = None;
         }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.command(command, planner)

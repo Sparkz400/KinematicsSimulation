@@ -557,9 +557,9 @@ pub struct WaferHandler {
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
     brake_engaged: bool,
-    /// An obstacle's push on the tool in the plane, along its reach and its turn (`Machine::set_tool_force`), held
-    /// until changed; the lift's is the lift's.
-    push: V2,
+    /// An obstacle's push on the arm's coordinates (`Machine::set_tool_force`), held until changed; the lift's is the
+    /// lift's.
+    push: Q,
     dwelling: bool,
     max_condition: f64,
     axes: Vec<AxisInfo>,
@@ -665,7 +665,7 @@ impl WaferHandler {
             band_limit: cfg.positive("ratings.band_max_pretension_share")?,
             payload_share: 1.0,
             brake_engaged: false,
-            push: [0.0; 2],
+            push: [0.0; 4],
             dwelling: false,
             max_condition: cfg.positive("workspace.max_condition_number")?,
             axes,
@@ -872,15 +872,6 @@ impl WaferHandler {
 
     /// Rigid gearboxes: the arm's acceleration, and per joint the torque into its gearbox (after the rotor's own
     /// acceleration) and out of it.
-    /// The push at the tool in the plane on the arm's coordinates: its virtual power per unit of each one's rate
-    /// (`sim_core::tool_force_on_rates`, through `plane_tool`); zero without a push and beyond `nq`.
-    fn pushed(&self, s: &[f64]) -> Q {
-        let n = self.nq();
-        let force = [self.push[0], self.push[1], 0.0];
-        let q = sim_core::tool_force_on_rates(self, s, &force, n..2 * n);
-        q.map_or([0.0; 4], |q| std::array::from_fn(|k| q.get(k).copied().unwrap_or(0.0)))
-    }
-
     fn rigid_solve(&self, s: &[f64], torque: &[f64]) -> (Q, V2, V2) {
         let n = self.nq();
         let (q, qd) = self.coordinates(s);
@@ -891,7 +882,7 @@ impl WaferHandler {
         let drive: V2 = std::array::from_fn(|k| {
             self.joints[k].rigid_drive(torque[k], rotor[k], rotor_speed[k], brakes[k], self.brake_engaged).0
         });
-        let push = self.pushed(s);
+        let push = self.push;
         let rest: Q = std::array::from_fn(|k| {
             bands[k] - h[k] + push[k] + if k < 2 { self.joints[k].output_torque(q[k], qd[k]) } else { 0.0 }
         });
@@ -1233,7 +1224,7 @@ impl Machine for WaferHandler {
         }
         let (q, qd) = self.coordinates(s);
         let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_share);
-        let (mut rhs, push) = (self.band_forces(&q, &qd), self.pushed(s));
+        let (mut rhs, push) = (self.band_forces(&q, &qd), self.push);
         for r in 0..4 {
             rhs[r] += push[r] - h[r];
         }
@@ -1364,9 +1355,28 @@ impl Machine for WaferHandler {
     /// The push acts on the arm's coordinates beyond the gearboxes (`pushed`, on the bands' too where they are elastic)
     /// and on the lift's load, in either model; its power is the budget's crash row.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.push = [force[0], force[1]];
-        self.lift.push = force[2];
+        let n = self.nq();
+        self.push[..n].copy_from_slice(&force[..n]);
+        self.lift.push = force[n];
         true
+    }
+    /// The arm's own coordinates and the stroke: the effector turns out of the radial line through its wafer on the bands'
+    /// stretch and its middle moves at another speed than the wafer, so the tool's do not tell what a push works on.
+    fn contact_axes(&self) -> usize {
+        self.nq() + 1
+    }
+    fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let n = self.nq();
+        pos[..n].copy_from_slice(&s[..n]);
+        vel[..n].copy_from_slice(&s[n..2 * n]);
+        (pos[n], vel[n]) = (self.lift_state(s)[0], self.lift_state(s)[1]);
+    }
+    fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        let n = self.nq();
+        out.clear();
+        out.extend_from_slice(s);
+        out[..n].copy_from_slice(&at[..n]);
+        out[self.planar_len()] = at[n];
     }
     /// The lift alone runs on a guide of its own: a force along the arm's reach or turn is refused.
     fn set_axis_force(&mut self, force: &[f64]) -> bool {

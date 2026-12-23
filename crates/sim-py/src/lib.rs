@@ -411,7 +411,8 @@ const MAX_RUN_STEPS: f64 = sim_core::MOST_RUN_STEPS;
 const MAX_RUN_VALUES: f64 = 2.5e8;
 
 /// Simulates `time` seconds and returns every signal, sampled every `every` base steps, as
-/// `{signal id: numpy array}` (the first is "time"). `disable_at` switches the drives off at that time.
+/// `{signal id: numpy array}` (the first is "time"). `disable_at` switches the drives off at that time. A pick the
+/// machine refused during the run is told as a UserWarning.
 #[pyfunction]
 #[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, path_file=None, trajectory=None, time_optimal=false, time=2.0, every=16, disable_at=None))]
 #[allow(clippy::too_many_arguments)]
@@ -434,7 +435,7 @@ fn run(
     }
     let every = every as u64;
     let (entry, cfg) = (config.entry, config.cfg.clone());
-    let (ids, columns) = py
+    let (ids, columns, refused) = py
         .detach(|| -> Result<_, String> {
             let tr = texts(entry);
             let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
@@ -476,9 +477,13 @@ fn run(
                 }
                 sim.step();
             }
-            Ok((ids, columns))
+            Ok((ids, columns, sim.pick_refused.map(|why| tr.tr(why).to_string())))
         })
         .map_err(PyValueError::new_err)?;
+    if let Some(text) = refused {
+        let text = std::ffi::CString::new(text).unwrap_or_default();
+        PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(), &text, 1)?;
+    }
     let out = PyDict::new(py);
     for (id, column) in ids.into_iter().zip(columns) {
         out.set_item(id, PyArray1::from_vec(py, column))?;

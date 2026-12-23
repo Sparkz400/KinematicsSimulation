@@ -513,7 +513,7 @@ fn warm_pass(
     started_at: &[f64],
     load: &CycleLoad,
     passes: usize,
-    before: &mut Option<(Vec<f64>, Vec<f64>)>,
+    before: &mut Vec<(Vec<f64>, Vec<f64>)>,
     period: &mut usize,
     history: &mut Vec<Vec<f64>>,
     mut repeat: Option<&mut Option<(Vec<f64>, WarmStart)>>,
@@ -549,23 +549,27 @@ fn warm_pass(
         // The next span covers the period, from the mean of its passes' settled rises.
         let last = &history[history.len() - p..];
         let mean: Vec<f64> = (0..settled.len()).map(|i| last.iter().map(|s| s[i]).sum::<f64>() / p as f64).collect();
-        (*period, *before) = (p, None);
+        *period = p;
+        before.clear();
         set_rises(sim, &mean, load);
         return None;
     }
-    let next: Vec<f64> = (0..settled.len())
+    before.push((started_at.to_vec(), settled));
+    set_rises(sim, &next_start(before), load);
+    None
+}
+
+fn next_start(spans: &[(Vec<f64>, Vec<f64>)]) -> Vec<f64> {
+    let (started_at, settled) = spans.last().expect("a span was measured");
+    (0..settled.len())
         .map(|i| {
             let (r, s) = (started_at[i], settled[i]);
-            let slope = before
-                .as_ref()
+            let slope = (spans.len() > 1).then(|| &spans[spans.len() - 2])
                 .filter(|(r0, _)| (r - r0[i]).abs() > 1e-9)
                 .map_or(0.0, |(r0, s0)| ((s - s0[i]) / (r - r0[i])).clamp(-20.0, 0.5));
             (r + (s - r) / (1.0 - slope)).max(0.0)
         })
-        .collect();
-    *before = Some((started_at.to_vec(), settled));
-    set_rises(sim, &next, load);
-    None
+        .collect()
 }
 
 /// The period, in passes, of a warm start whose passes do not converge: from the settled rises of its passes in order
@@ -1559,12 +1563,16 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     let mut tally = Tally::new(sim, views);
     let (mut passes, mut last, mut start) = (0usize, sim.control.cycle_passes(), 0.0);
-    let (mut started_at, mut before) = (Vec::new(), None);
+    let (mut started_at, mut before) = (Vec::new(), Vec::new());
     // The warm spans measured so far, of `period` passes each, from the pass `span_from`; the settled rises per pass.
     let (mut spans, mut period, mut span_from, mut history) = (0usize, 1usize, 2usize, Vec::new());
     let (mut repeat, mut measured) = (None, None);
     loop {
         sim.step();
+        // A pick refused at the grip (`Sim::pick_refused`): the rest would be the cycle without its payload.
+        if let Some(key) = sim.pick_refused {
+            return Err(CommandError { key });
+        }
         // One cycle can take a minute: a job cancelled meanwhile does not run it to its end.
         if tally.steps.is_multiple_of(4096) {
             check_cancelled();
@@ -1659,7 +1667,7 @@ pub fn analyse_trajectory_with(
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     // Every pass starts from the machine's start state (a copy taken here), with the rises the previous one settled.
     let start_state = sim.snapshot();
-    let mut before = None;
+    let mut before = Vec::new();
     for passes in 0.. {
         let started_at = fed_back_rises(sim);
         sim.command(Command::Trajectory(points.clone()))?;

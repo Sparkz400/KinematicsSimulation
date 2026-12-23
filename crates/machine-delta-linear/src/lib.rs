@@ -1161,6 +1161,27 @@ impl Machine for LinearDelta {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The column's and the plate's radius and the columns' incline place the joints in the plane of column and axis: the
+    /// carriage's joint can be off across it, the plate's across it and in height, and the column lean out of it.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let p = [tool[0], tool[1], tool[2]];
+        let Some(h) = self.legs.inverse(p) else { return Vec::new() };
+        let leg = |i: usize| {
+            let (d, (c, s)) = (self.legs.dir[i], self.legs.azimuth[i]);
+            let across = [-s, c, 0.0];
+            let square = std::array::from_fn(|k| across[(k + 1) % 3] * d[(k + 2) % 3] - across[(k + 2) % 3] * d[(k + 1) % 3]);
+            sim_core::Leg {
+                motor: i,
+                top: self.legs.joint(i, h[i]),
+                foot: p,
+                top_off: vec![across],
+                foot_off: vec![across, [0.0, 0.0, 1.0]],
+                pivot: self.legs.joint(i, 0.0),
+                leans: vec![square],
+            }
+        };
+        (0..3).map(leg).collect()
+    }
     /// The plate (with the payload and the rods' share) at the tool, the carriages (with theirs) on their columns, moving
     /// along them, and each column's pulley and rotor at its top spinning about the horizontal across the column,
     /// positive as the carriage rises. What does not move is left out (see `FrameMomentum`).
@@ -1836,9 +1857,11 @@ impl Machine for LinearDelta {
         Some([tool_pose[0], tool_pose[1], tool_pose[2]])
     }
 
-    /// The plate and the payload under it, where `scene` draws them; the rods are left out.
+    /// The plate and the payload under it, where `scene` draws them (a loose plate's as it tumbles,
+    /// `loose::Pose::round_box`); the rods are left out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        sim_core::scene::scene_boxes(&self.on_plate(self.plate(s)), &["plate", "payload"])
+        let level = sim_core::scene::scene_boxes(&self.on_plate(self.plate(s)), &["plate", "payload"]);
+        self.loose_pose(s).map_or_else(|| level.clone(), |pose| level.iter().map(|b| pose.round_box(b)).collect())
     }
 }
 

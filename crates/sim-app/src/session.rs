@@ -196,6 +196,8 @@ pub struct Runner {
     sample_every: u64,
     /// A drive has tripped and this has been reported.
     tripped: bool,
+    /// The refused pick (`Sim::pick_refused`) that has been reported.
+    pick_refused: Option<&'static str>,
     /// A monitor's trip (`Controller::fault`) and the stop after it have been reported.
     fault_told: bool,
     stop_told: bool,
@@ -224,6 +226,7 @@ impl Runner {
             entry,
             sample_every,
             tripped: false,
+            pick_refused: None,
             fault_told: false,
             stop_told: false,
             trail: None,
@@ -370,6 +373,10 @@ impl Runner {
                 events.push(Event::Refused("ui-drive-tripped", String::new()));
             }
             self.tripped = tripped;
+            if let Some(why) = self.sim.pick_refused.filter(|_| self.pick_refused.is_none()) {
+                events.push(Event::Refused(why, String::new()));
+            }
+            self.pick_refused = self.sim.pick_refused;
             // A monitor's trip (effects.drive_monitoring): which, and each drive's fault reaction, at once while the
             // axes ramp down or coast; then how far each axis went until the machine stood.
             if let Some(fault) = &self.sim.control.fault {

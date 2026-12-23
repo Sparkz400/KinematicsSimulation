@@ -650,6 +650,7 @@ impl Machine for SingleAxis {
             angular: [0.0, self.j_pulley * pulley + self.j_rotor * rotor, 0.0],
             mass: self.m() + chain,
             first_moment: [self.m() * x + chain_moment, 0.0, 0.0],
+            inertia: sim_components::base::point_inertia(self.m() + chain, [x, 0.0, 0.0]),
             gravity: [-self.g_along, 0.0, -self.g_normal],
             // An obstacle's push is not in it: a compliant base takes it through the tool's shift (`base::Based`).
             external: [if self.dwelling { self.process } else { 0.0 }, 0.0, 0.0],

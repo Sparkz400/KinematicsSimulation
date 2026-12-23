@@ -942,7 +942,8 @@ fn a_lift_off_on_a_slack_sling_keeps_the_energy() {
 }
 
 /// Every new effect builds and runs: the shipped cycle for a moment with each of them and with all together (and the
-/// floor), finite, with the signal list as long as the samples.
+/// floor, at 1.9 m, 0.95 m under the hook block at the pick: from the shipped 0.5 m the 1 m sling does not reach the
+/// payload, and the cycle is refused), finite, with the signal list as long as the samples.
 #[test]
 fn the_new_effects_run_the_shipped_cycle_without_a_hitch() {
     let cases: [&[&str]; 5] = [
@@ -956,6 +957,7 @@ fn the_new_effects_run_the_shipped_cycle_without_a_hitch() {
             "effects.joint_elasticity = true",
             "effects.bridge_skew = true",
             "effects.floor_contact = true",
+            "crane.floor_height_m = 1.9",
         ],
     ];
     for edits in cases {
@@ -976,7 +978,10 @@ fn the_new_effects_run_the_shipped_cycle_without_a_hitch() {
     for e in ["effects.rope_stretch = false", "effects.rope_mass = true", "effects.hook_block = true"] {
         cfg.set_text(e).unwrap();
     }
-    for e in ["effects.joint_elasticity = true", "effects.bridge_skew = true", "effects.floor_contact = true"] {
+    for e in ["effects.joint_elasticity = true", "effects.bridge_skew = true"] {
+        cfg.set_text(e).unwrap();
+    }
+    for e in ["effects.floor_contact = true", "crane.floor_height_m = 1.9"] {
         cfg.set_text(e).unwrap();
     }
     let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
@@ -1189,7 +1194,46 @@ fn a_pick_commanded_with_the_hook_block_inside_the_payload_is_refused_at_the_gri
     assert!(refused.is_none() && held && energy == 0.0, "{refused:?} {energy} {held}");
 }
 
-/// With effects.gripper_time the refusal of the test above comes as the gripper starts to close, not when it is done:
+/// A pick whose sling falls short of the payload that was let go is refused at the grip. On a floor at 1.9 m the hook block
+/// hangs 0.95 m over the payload's point, the sling 1 m long: it reaches sqrt(1 - 0.95^2) = 0.312 m sideways. The hook
+/// block 0.30 m aside takes the payload (0.996 m away); 0.33 m aside (1.006 m) the pick is refused, the payload stays where
+/// it lies and the grip books nothing; 1.5 m aside, further than the sling is long, the payload was set down elsewhere, and
+/// the pick is the next payload's, standing under the hook block. Before, the second made a new payload appear too.
+#[test]
+fn a_pick_out_of_the_slings_reach_is_refused_at_the_grip() {
+    let grip = |aside: f64| {
+        let mut cfg = ENTRY.config();
+        for set in [
+            "effects.floor_contact = true",
+            "effects.hook_block = true",
+            "crane.floor_height_m = 1.9",
+            "start.pose = [3.0, 1.0, 2.85]",
+            "cycle.segment = [{ target = [3.0, 1.0, 2.85], dwell_s = 0.2, payload = false }]",
+        ] {
+            cfg.set_text(set).unwrap();
+        }
+        let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+        sim.control.payload_attached = false;
+        sim.step();
+        // The payload aside on the floor, both at rest: its span in the state.
+        let a0 = crane(&cfg).layout.sling.unwrap();
+        sim.state[a0..a0 + 6].copy_from_slice(&[aside, 0.0, -0.95, 0.0, 0.0, 0.0]);
+        sim.step();
+        let let_go = sim.payload_energy;
+        sim.control.payload_attached = true;
+        sim.step();
+        (sim.pick_refused, sim.payload_energy - let_go, sim.control.payload_attached, sim.state[a0])
+    };
+    let (refused, energy, held, at) = grip(0.30);
+    assert!(refused.is_none() && held && energy.abs() < 1e-9 && (at - 0.30).abs() < 1e-3, "{refused:?} {energy} {held} {at}");
+    let (refused, energy, held, at) = grip(0.33);
+    assert_eq!((refused, energy, held), (Some("error-pick-out-of-sling-reach"), 0.0, false));
+    assert!((at - 0.33).abs() < 1e-3, "{at}");
+    let (refused, _, held, at) = grip(1.5);
+    assert!(refused.is_none() && held && at.abs() < 1e-3, "{refused:?} {held} {at}");
+}
+
+/// With effects.gripper_time the refusal at the grip comes as the gripper starts to close, not when it is done:
 /// the hook block at 2.85 m hangs inside the payload on the floor at 2.7 m, and a cycle of one segment that holds the
 /// payload (which the config check, comparing it with itself, lets through) grips there from rest with the payload let
 /// go. The pick is refused within a step of the gripper's start (it was refused 0.3 s later, its close time, after the

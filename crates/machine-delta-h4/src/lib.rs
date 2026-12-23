@@ -650,8 +650,9 @@ pub struct H4 {
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
     brake_engaged: bool,
-    /// An obstacle's push on the tool (`Machine::set_tool_force`), held until changed.
-    push: V4,
+    /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`), as many as `contact_axes`, held until
+    /// changed.
+    push: [f64; 9],
     joints: [RotaryJoint; 4],
     thermal: Option<ThermalFeedback>,
     /// The working range: radius, top, bottom sphere's centre height and radius; the condition number refused above.
@@ -830,7 +831,7 @@ impl H4 {
             amplifier: cfg.bool("effects.amplifier_compliance")?.then_some(amplifier),
             payload_share: 1.0,
             brake_engaged: false,
-            push: [0.0; 4],
+            push: [0.0; 9],
             joints: [joint.clone(), joint.clone(), joint.clone(), joint],
             thermal: ThermalFeedback::from_config(cfg)?,
             radius,
@@ -969,10 +970,10 @@ impl H4 {
         ([s[at], s[at + 1], s[at + 2], s[at + 3]], [s[at + 4], s[at + 5], s[at + 6], s[at + 7]])
     }
 
-    /// The push at the tool on the N rates from `at` in the state: its virtual power per unit of each
+    /// The push on the N rates from `at` in the state: its virtual power per unit of each
     /// (`sim_core::tool_force_on_rates`); zero without a push.
     fn pushed<const N: usize>(&self, s: &[f64], at: usize) -> [f64; N] {
-        sim_core::tool_force_on_rates(self, s, &self.push, at..at + N)
+        sim_core::tool_force_on_rates(self, s, &self.push[..self.contact_axes()], at..at + N)
             .map_or([0.0; N], |q| std::array::from_fn(|i| q[i]))
     }
 
@@ -1312,7 +1313,7 @@ impl H4 {
         let (mass, velocity, gravity) = self.load_n::<8>(e, y, *pose, speeds, yv, self.carried(), spin, false);
         let torque = self.amplifier_torque_at(s, pose);
         let (_, j, jy) = *pose;
-        // The push at the tool on the elbows (its power per unit of their bend's rates, which move them) and their moves.
+        // The push on the elbows (its power per unit of their bend's rates, which move them) and their moves.
         let at = self.bend_at();
         let (on_elbows, on_moves): (V4, V4) = (self.pushed(s, at + 4), self.pushed(s, at + 12));
         let rhs = std::array::from_fn(|i| {
@@ -1827,6 +1828,27 @@ impl Machine for H4 {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The radii and the arm's and forearms' lengths place the joints in the arm's plane at the radius they have: the arm's
+    /// axis can be off along itself and in height, the elbow along it, the plate's joint across and in height, and the axis
+    /// can lean about the two lines square to it.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let x = self.coordinates(tool);
+        let Some(t) = self.legs.inverse(x) else { return Vec::new() };
+        let up = [0.0, 0.0, 1.0];
+        let leg = |i: usize| {
+            let (across, (c, s)) = (self.legs.tangent(i), self.legs.azimuth[i]);
+            sim_core::Leg {
+                motor: i,
+                top: self.legs.elbow(i, t[i])[0],
+                foot: self.legs.end(i, x),
+                top_off: vec![across, up, across],
+                foot_off: vec![across, up],
+                pivot: [self.legs.e * c, self.legs.e * s, 0.0],
+                leans: vec![[c, s, 0.0], up],
+            }
+        };
+        (0..4).map(leg).collect()
+    }
     /// In the tool's frame (z up): the plate's two parts at p -+ h d, the carriage with the payload at p, the rods'
     /// middles (effects.forearm_inertia) between elbow and plate as the dynamics has them; the arms turning about their
     /// joints at the base radius and their rotors about the elbows' axes; the tool's turn about z (its own angle with
@@ -2200,8 +2222,38 @@ impl Machine for H4 {
     /// arms on the elbows and their moves out of the arms' planes, and with the amplifier's compliance its turn on the
     /// tool's (`pushed`); its power is the budget's crash row.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.push = [force[0], force[1], force[2], force[3]];
+        let n = self.contact_axes();
+        self.push[..n].copy_from_slice(&force[..n]);
         true
+    }
+    /// The elbows' angles, with bending arms their moves out of the arms' planes, and with the amplifier's compliance the
+    /// tool's turn: the arms, rods and plate parts that can touch go with these, not with the tool's x, y, z and c alone
+    /// (the plate's slide is not the tool's turn over kappa while the amplifier is twisted).
+    fn contact_axes(&self) -> usize {
+        4 + if self.bending.is_some() { 4 } else { 0 } + usize::from(self.amplifier.is_some())
+    }
+    fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let ((e, ev), (y, yv), n) = (self.elbows(s), self.lateral(s), self.contact_axes());
+        (pos[..4].copy_from_slice(&e), vel[..4].copy_from_slice(&ev));
+        if self.bending.is_some() {
+            (pos[4..8].copy_from_slice(&y), vel[4..8].copy_from_slice(&yv));
+        }
+        if self.amplifier.is_some() {
+            (pos[n - 1], vel[n - 1]) = self.turn(s);
+        }
+    }
+    fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        out.clear();
+        out.extend_from_slice(s);
+        let (bend, _) = self.bend(s);
+        (0..4).for_each(|k| out[k] = at[k] - bend[k]);
+        if self.bending.is_some() {
+            let moves = self.bend_at() + 8;
+            out[moves..moves + 4].copy_from_slice(&at[4..8]);
+        }
+        if self.amplifier.is_some() {
+            out[self.turn_at()] = at[self.contact_axes() - 1];
+        }
     }
 
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {

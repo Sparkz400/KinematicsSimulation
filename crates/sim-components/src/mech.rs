@@ -1056,6 +1056,10 @@ pub struct Gearbox {
     /// The output angle at which the mesh friction's bristle is relaxed, where the last step ended (`commit`); NaN before
     /// the first step (no friction yet).
     pub mesh_anchor: f64,
+    /// The sub-step the machine is integrated with, s, and how wide over the power the efficiency's switch then is per
+    /// square of the torque passed, W / (N m)^2 (`fit_switch`): 0, the 0.5 W alone, until the machine tells the inertia.
+    pub sub_step: f64,
+    pub switch_width: f64,
     /// Behind a converter with a damper (`Converter::apply_back`): the damper bridges the gear's spring and not the
     /// converter's in series with it, a three-element (Zener) solid. It stands here in its Maxwell form, the series
     /// spring as above in parallel with an arm of a spring K_m (`relax_stiffness`, N/m) and a damper of time constant
@@ -1176,21 +1180,12 @@ pub struct GearTorque {
 /// Below this power the efficiency fades out, so a gearbox at rest has no torque step.
 const EFFICIENCY_FADE_W: f64 = 0.5;
 
-/// What a sub-step h may be of the efficiency switch's time J / c on the inertia J it acts on (`fade_substeps`), kappa:
-/// c h' / J = kappa within the refined sub-step h'. 1 gives the holds of 0.5 to 1e-8 of their force and the budgets to
-/// three digits at half the cuts; 2, inside RK4's bound of 2.8 for a pure damper, does not (a lift on a compliant base
-/// held 27 350.0 N instead of 27 346.75 N, its budget 1.5e-5 off).
-const FADE_KAPPA: f64 = 1.0;
-
-/// How far off zero power (in widths of the switch, 0.5 W) a gear's power counts as near it at a step's start, where the
-/// step is refined for the switch (`Gearbox::fade_damping`): a step can carry a gear that far into it.
-const FADE_NEAR: f64 = 40.0;
-
-/// The sub-steps a sub-step `h` (s) is to be cut into, at least 1, for a switch's damper `damping` (`Gearbox::
-/// fade_damping`) on the inertia `j` its gear drives (kg m^2, or kg on a travel): c h' / J within `FADE_KAPPA`.
-pub fn fade_substeps(damping: f64, h: f64, j: f64) -> u32 {
-    let n = (damping * h / (FADE_KAPPA * j)).ceil();
-    if n.is_finite() && n > 1.0 { n.min(u32::MAX as f64) as u32 } else { 1 }
+/// The sub-step (s) a config integrates with, sim.dt_s / sim.substeps; the shipped one where it names none.
+fn sub_step(cfg: &Config) -> Result<f64> {
+    if cfg.get("sim.dt_s").is_err() || cfg.get("sim.substeps").is_err() {
+        return Ok(62.5e-6 / 4.0);
+    }
+    Ok(cfg.positive("sim.dt_s")? / cfg.positive("sim.substeps")?)
 }
 
 /// A rigid solve's loss factors (`Gearbox::loss_factor`) at their fixed point: each is taken of the torque going into its
@@ -1262,6 +1257,8 @@ impl Gearbox {
                 0.0
             },
             mesh_anchor: f64::NAN,
+            sub_step: sub_step(cfg)?,
+            switch_width: 0.0,
             relax_stiffness: 0.0,
             relax_time: 0.0,
             travel: None,
@@ -1547,7 +1544,8 @@ impl Gearbox {
     /// Factor on a torque at the output: efficiency when driving, 1 / (back efficiency) when driven back, the back
     /// efficiency being the efficiency times `back_ratio` (the same, 1 / efficiency, for a gear that loses alike).
     pub fn loss_factor(&self, output_torque: f64, output_speed: f64) -> f64 {
-        let t = smooth_sign(output_torque * output_speed / EFFICIENCY_FADE_W);
+        let width = EFFICIENCY_FADE_W.max(self.switch_width * output_torque * output_torque);
+        let t = smooth_sign(output_torque * output_speed / width);
         let back = || (self.efficiency * self.back_ratio).min(1.0);
         // Beyond the fade, where a moving axis mostly is, without the library's power.
         match t {
@@ -1556,6 +1554,17 @@ impl Gearbox {
             t if t >= 0.0 => self.efficiency.powf(t),
             t => back().powf(t),
         }
+    }
+
+    /// The stick decision of the efficiency's switch, on the least inertia `j` its output drives (kg m^2, or kg on a
+    /// travel). The teeth's loss is a dry friction of up to T |ln eta| on the output, which stops it within a sub-step h
+    /// from any speed below T |ln eta| h / J: there the step can only say that it sticks. So the switch goes over from
+    /// driving to driven back within that speed (the power T^2 |ln eta| h / J) where that is more than the 0.5 W, and is a
+    /// damper of c = J / h at the most, which RK4 follows (c h / J = 1 of its 2.78) with no step cut.
+    pub fn fit_switch(&mut self, j: f64) {
+        let back = (self.efficiency * self.back_ratio).min(1.0);
+        let width = self.efficiency.ln().abs().max(back.ln().abs()) * self.sub_step / j;
+        self.switch_width = if width.is_finite() && width > 0.0 { width } else { 0.0 };
     }
 
     /// The torque at the rotor against `friction` at the output (along a positive speed) that a lossless gearbox carrying
@@ -1606,23 +1615,6 @@ impl Gearbox {
         } else {
             (1.0 / (self.efficiency * self.back_ratio) - 1.0).max(0.0)
         }
-    }
-
-    /// The damper the efficiency's switch puts on the output's speed while the gear passes `output_torque` near zero
-    /// power: the two flanks meet over tanh(T w / 0.5 W), so the factor changes with w by up to T^2 |ln eta| / 0.5 W
-    /// (N m s/rad, or N s/m on a travel). 0 while the power `output_torque` times `output_speed` stands more than
-    /// `FADE_NEAR` times the 0.5 W off zero, where the factor stands still (`fade_substeps` refines the step by it).
-    /// 0 too where the mesh friction holds (its anchor committed, `torque_arm`): the friction's bristle then sticks and
-    /// slides between the drive's and the driven-back bound, and the faded factor is not in the torque at all.
-    pub fn fade_damping(&self, output_torque: f64, output_speed: f64) -> f64 {
-        if self.mesh_stiffness > 0.0 && !self.mesh_anchor.is_nan() {
-            return 0.0;
-        }
-        if (output_torque * output_speed).abs() > FADE_NEAR * EFFICIENCY_FADE_W {
-            return 0.0;
-        }
-        let back = (self.efficiency * self.back_ratio).min(1.0);
-        output_torque * output_torque * self.efficiency.ln().abs().max(back.ln().abs()) / EFFICIENCY_FADE_W
     }
 
     /// The contact twist x: the twist beyond the dead zone with its sign, 0 inside it.
@@ -2338,6 +2330,8 @@ preload_n = 200.0
             upper: [1e4; 2],
             mesh_stiffness: 0.0,
             mesh_anchor: f64::NAN,
+            sub_step: 15.625e-6,
+            switch_width: 0.0,
             relax_stiffness: 0.0,
             relax_time: 0.0,
             travel: None,
@@ -3214,28 +3208,34 @@ preload_n = 200.0
         assert_eq!(faded.planned_friction_at_rotor(0.0, 100.0, 0.0, &mut held, 1e-3), 0.0);
     }
 
-    /// Where the mesh friction holds, the step is not cut for the efficiency's switch: the friction's bristle sticks and
-    /// slides between the drive's bound and the driven-back one, and the faded factor whose damper the cuts resolve is not
-    /// in the torque. Passing 100 N m at rest the faded gear's switch is a damper of 100^2 |ln 0.8| / 0.5 W =
-    /// 4462.87 N m s/rad, 70 cuts of a 15.625 us sub-step on 1e-3 kg m^2; with the friction's anchor committed none.
-    /// Measured on the moves into a slab (`collision.rs`, `assert_stops_at_the_face`), cut against uncut, 26 November
-    /// 2026: steps of the push cut 37114 of 40000 (SCARA), 41600 of 48000 (URDF arm), 43282 of 64000 (arm on a track),
-    /// 35276 of 48000 (palletiser), 36524 of 40000 (Stewart platform with effects.gearbox_mesh_friction), now 0 on
-    /// each, the track of movers none either way; every hold force, depth, crash row and budget the same to 1e-6
-    /// relative or better (palletiser 5853.6933 N against 5853.6968 N, unaccounted 2.547e-3 against 2.579e-3 J of
-    /// 2293 J; Stewart platform 52 710.6168 N both, 4.8907e-4 J of 1707 J both), its run 974 s against 2131 s beside
-    /// other jobs. Without the mesh friction (the shipped Stewart platform: 36629 of 40000 steps cut, 52 047.6 N,
-    /// 5.06e-4 J of 1728 J) the faded switch keeps its cuts.
+    /// The switch's width over the speed is what the teeth's friction stops within a sub-step (`Gearbox::fit_switch`), by
+    /// hand: at 100 N m and an efficiency of 0.8 on 1e-3 kg m^2 with h = 15.625 us, 100 |ln 0.8| h / J = 0.348662 rad/s,
+    /// so the power 34.8662 W in place of 0.5 W, and the torque's slope at rest 100 |ln 0.8| / 0.348662 = J / h = 64 N m
+    /// s/rad (with 0.5 W 4462.87 N m s/rad, 70 times what RK4 follows on that inertia: 70 cuts of the step). A small
+    /// torque keeps the 0.5 W: at 5 N m the friction's own width is 0.087 W. Then a spring's 100 N m on the inertia, an
+    /// opposing 100 N m on it: pushed off by 1 rad/s it comes to rest at the sub-step as it is, uncut.
     #[test]
-    fn the_mesh_friction_asks_no_cuts_for_the_efficiency_switch() {
-        let stuck = meshing();
-        assert_eq!(stuck.fade_damping(100.0, 0.0), 0.0);
-        assert_eq!(fade_substeps(stuck.fade_damping(100.0, 0.0), 15.625e-6, 1e-3), 1);
-        // Before the first step's commit the gear has the faded efficiency, and its switch is cut for.
-        let faded = Gearbox { mesh_anchor: f64::NAN, ..meshing() };
-        let damping = faded.fade_damping(100.0, 0.0);
-        assert!((damping - 1e4 * 0.8f64.ln().abs() / 0.5).abs() < 1e-9, "{damping}");
-        assert_eq!(fade_substeps(damping, 15.625e-6, 1e-3), 70);
+    fn the_efficiencys_switch_is_as_wide_as_its_friction_stops_in_a_sub_step() {
+        let (h, j) = (15.625e-6, 1e-3);
+        let mut g = Gearbox { mesh_stiffness: 0.0, ..meshing() };
+        let slope = |g: &Gearbox| 100.0 * (g.loss_factor(100.0, -1e-7) - g.loss_factor(100.0, 1e-7)) / 2e-7;
+        assert!((slope(&g) - 4462.87).abs() < 0.01, "{}", slope(&g));
+        g.fit_switch(j);
+        assert!((g.switch_width * 1e4 - 34.8662).abs() < 1e-4, "{}", g.switch_width);
+        assert!((slope(&g) - 64.0).abs() < 1e-4, "{}", slope(&g));
+        assert!((g.loss_factor(5.0, 0.05) - 0.8f64.powf(0.5f64.tanh())).abs() < 1e-15);
+        let settled = |g: &Gearbox| {
+            let mut w = [1.0];
+            let mut rk = sim_core::Rk4::new(1);
+            for _ in 0..4000 {
+                rk.step(|w, dw| dw[0] = 100.0 * (g.loss_factor(100.0, w[0]) - 1.0) / j, &mut w, h);
+            }
+            w[0]
+        };
+        assert!(settled(&g).abs() < 1e-9, "{} rad/s left", settled(&g));
+        // As it was, the 0.5 W alone, uncut, it rings on in its own switch.
+        g.switch_width = 0.0;
+        assert!(settled(&g).abs() > 1e-3, "{} rad/s left", settled(&g));
     }
 
     /// With the no-load running torque (`GearDrag`) at the input: a catalogue efficiency of 0.9 at 50 N m out with

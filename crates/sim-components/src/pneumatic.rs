@@ -790,6 +790,9 @@ impl Machine for Pneumatic {
     fn own_legs(&self) -> bool {
         self.inner.own_legs()
     }
+    fn leg_lines(&self, tool_pose: &[f64]) -> Vec<sim_core::Leg> {
+        self.inner.leg_lines(tool_pose)
+    }
     fn frame_momentum(&self, state: &[f64]) -> Option<sim_core::FrameMomentum> {
         self.inner.frame_momentum(&state[..self.n()])
     }

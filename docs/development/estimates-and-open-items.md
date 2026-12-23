@@ -106,7 +106,6 @@ Sizes are measured by a run where it says so, otherwise worked out by hand.
 | Left out | Machine | Size |
 | --- | --- | --- |
 | The sag model is a shallow parabola | cable robots | 8.7e-5 to 1.7e-4 N from the exact catenary (measured). The exact catenary is not worth its cost: a Newton solve with sinh/asinh per cable and evaluation, likely above 10 % of a cycle, for 1e-4 N (judged 25 November). |
-| Two-way bending (`effects.link_bending_reaction`): the own-weight sag and a static tip load are exact since 25 November (a static coordinate without inertia, `arm::Static`); the frequencies stay the first mode's: a massless coordinate cannot move them without moving the bare beam's, and one with inertia is the Ritz pair that RK4 does not hold beside a joint at 15.6 µs (largest rate eigenvalue 3.4e5 1/s against 5.0e4 with one mode) | joint kit | Two-way the frequency stands 1.2 % high with a tip mass, up to 15.7 % with a tip inertia (0.3 m L²) (measured, the test tube); the sag exact. |
 | An obstacle's push acts on contact coordinates (the tool's, the crane's load, the winder's dancer); since 26 November the T-gantry's acts with the lean on its elastic model's coordinates, at whichever part touches (`Machine::push_substeps`), and a compliant base takes the push through that part's slopes. Other machines whose touching part moves differently from their tool (a payload on a bending arm, the winder's roll) still take it at the tool or their contact coordinates. One-way base compliance (without `effects.base_reaction`) keeps its base outside the budget by design: the push's work on the base is in no row | obstacle contact | One-way: the push deflects the base by F / k_base all the same, the budget closes to 7e-7 (measured). Contact needs a load above c·h/2.79 (about 56 g) to stay stable. |
 
 Fixed since (22 November), each was a row of the table above:
@@ -116,7 +115,11 @@ Fixed since (22 November), each was a row of the table above:
   and tip inertias 0 to 0.3 m L² (+0.475 % bare, at most +0.11 % loaded), the sag under a tip load or the link's weight
   exact (`the_bend_modes_lowest_is_the_exact_beams_over_tip_masses_and_inertias`,
   `a_level_link_sags_under_its_weight_as_a_cantilever_does`). The brief's pair (the exact mode with the static shape)
-  would stand 1.4 to 3.9 % high with a tip inertia. Left: two-way, the row above.
+  would stand 1.4 to 3.9 % high with a tip inertia. Two-way since
+  23 December: the second shape follows the first (`Arm::lean`, an improved reduced system without a state of its own),
+  at most +0.475 % for one link, +0.143 % for two against both beams' exact boundary conditions
+  (`two_bending_links_ring_as_the_exact_beams_at_every_elbow`), the fastest rate of the arm at rest 8.0e4 1/s of the
+  1.78e5 a 15.6 µs step holds.
 - Joint kit, the forearm rocking on its parallelogram rod's spring as a motion of its own (`effects.bar_rocking`, off
   as shipped; `arm.bars_axial_damping_n_s_m`): a passive joint whose column is the carried motor joint's, the crank
   turning with the motor joint alone; the two-mass modes by hand to 1e-6, the rest sag by hand to 1e-6, energy and loss
@@ -156,8 +159,9 @@ Fixed since (22 November), each was a row of the table above:
   (`crane.hook_block_friction_coefficient`); a payload let go is a free body that falls, lands and rests on the floor
   or on or under the hook block's faces, its energy in the machine's books, picked again where it lies
   (`a_payload_let_go_in_the_air_falls_to_the_floor`, `the_hook_block_rubs_along_the_payloads_top`,
-  `the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). Left: a pick out of the sling's
-  reach makes a new load appear under the hook block (as the first pick does) instead of being refused.
+  `the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). A pick out of the sling's
+  reach is refused too (`error-pick-out-of-sling-reach`): in the config where the hook block would hang higher over the
+  floor than the sling is long, at the grip where the payload let go lies within the sling's circle but out of its reach.
 - The rotors' gyroscopic coupling with the legs' swing. Hexapod: in the equations (`effects.rotor_gyroscopic`, off
   as shipped, kept off on 28 November 2026: its 0.08 % on the peak torques is far inside the estimates' bounds, so it
   stays a switch for the frame's reaction; on, the platform no longer misses the moment the frame's reaction had): the leg passes h u' (h = J i q')
