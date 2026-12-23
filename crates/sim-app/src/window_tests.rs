@@ -13,6 +13,25 @@ use bevy::winit::WinitPlugin;
 use bevy_egui::{EguiContext, EguiOutput};
 use egui::accesskit::{Node, Role};
 
+mod usability;
+
+/// What was copied: caught before it reaches the clipboard, which is the user's.
+#[derive(Resource, Default)]
+struct Copied(Vec<String>);
+
+fn catch_copies(mut contexts: Query<&mut bevy_egui::EguiFullOutput>, mut copied: ResMut<Copied>) {
+    for mut output in contexts.iter_mut() {
+        let Some(output) = &mut output.0 else { continue };
+        output.platform_output.commands.retain(|command| match command {
+            egui::OutputCommand::CopyText(text) => {
+                copied.0.push(text.clone());
+                false
+            }
+            _ => true,
+        });
+    }
+}
+
 struct Driver {
     app: App,
     window: Entity,
@@ -85,6 +104,8 @@ impl Driver {
                 .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() }),
         );
         add_app(&mut app, model);
+        use bevy_egui::EguiPostUpdateSet::{EndPass, ProcessOutput};
+        app.init_resource::<Copied>().add_systems(PostUpdate, catch_copies.after(EndPass).before(ProcessOutput));
         // A frame is 16 ms of the clock egui goes by, however long it took: a click, a drag, a tooltip's delay and an
         // animation take the same frames on a busy machine as on an idle one. (By the wall clock a press and its
         // release a frame apart could be over 0.8 s apart there, and egui then saw no click.)
@@ -330,8 +351,8 @@ impl Driver {
         // A frame first: what a click did is applied after the panels are drawn, so the frame it was in shows the
         // panels from before it.
         self.frames(1);
-        let mut outputs = self.app.world_mut().query::<&EguiOutput>();
-        let output = outputs.iter(self.app.world()).next().expect("an egui context");
+        let mut outputs = self.app.world_mut().query_filtered::<&EguiOutput, With<PrimaryEguiContext>>();
+        let output = outputs.single(self.app.world()).expect("an egui context");
         let Some(update) = &output.platform_output.accesskit_update else { return Vec::new() };
         let parents: std::collections::HashMap<_, _> =
             update.nodes.iter().flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id))).collect();
@@ -1135,13 +1156,17 @@ fn nothing_is_cut_off_or_overlaps_in_either_language() {
 }
 
 #[test]
-fn space_and_the_arrows_over_the_view_replay_and_step_but_not_while_typing() {
+fn space_replays_the_past_and_the_arrows_over_the_view_step_but_not_while_typing() {
     let mut d = Driver::new();
     d.button_of("ui-start-cycle");
     d.wait("scenes recorded", |d| d.state().recorded.len() > 20);
     let view = d.in_view();
     d.move_to(view);
-    // Keys are taken in the frame they are sent in.
+    // Keys are taken in the frame they are sent in. Back from now, where Space only pauses, it replays;
+    // far enough back that the replay does not end in its first frame.
+    for _ in 0..15 {
+        d.key(KeyCode::ArrowLeft, Key::ArrowLeft);
+    }
     d.key(KeyCode::Space, Key::Space);
     assert!(d.state().timeline.playing && d.state().timeline.time.is_some(), "{:?}", d.state().timeline);
     d.key(KeyCode::Space, Key::Space);
@@ -1166,14 +1191,13 @@ fn space_and_the_arrows_over_the_view_replay_and_step_but_not_while_typing() {
     d.key(KeyCode::ArrowLeft, Key::ArrowLeft);
     d.wait("the text typed", |d| d.state().model.inputs.assignment == "a b");
     assert_eq!(d.state().timeline, timeline);
-    // Away from the view the keys do nothing either; back over it, the same key replays, the sign that it is taken.
+    // Away from the view the arrows do nothing either; Space replays from everywhere, the sign that keys are taken.
     d.key(KeyCode::Escape, Key::Escape);
     d.move_to(Vec2::new(5.0, 400.0));
-    d.key(KeyCode::Space, Key::Space);
+    d.key(KeyCode::ArrowLeft, Key::ArrowLeft);
     assert_eq!(d.state().timeline, timeline);
-    d.move_to(view);
     d.key(KeyCode::Space, Key::Space);
-    d.wait("the replay over the view", |d| d.state().timeline.playing);
+    d.wait("the replay", |d| d.state().timeline.playing);
 }
 
 /// Slowed to a fiftieth, live and replayed: every picture of the 3D view shows a moment later than the one before, though
@@ -3176,6 +3200,8 @@ fn an_axis_is_put_on_in_the_schematic() {
     });
     let mass = d.tr("param-mass_kg");
     d.settle();
+    let nameless: Vec<_> = usability::controls(&mut d).into_iter().filter(|(_, name, _)| name.is_empty()).collect();
+    assert!(nameless.is_empty(), "{nameless:#?}");
     let field = d.find_where("its mass", |w| w.role == Role::TextInput && w.label == mass).rect;
     d.type_into(field, "7.5");
     d.enter();

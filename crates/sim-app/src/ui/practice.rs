@@ -13,7 +13,7 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
 
     ui.horizontal_wrapped(|ui| {
         let name = ui.label(tr("ui-practice-samples"));
-        ui.add(DragValue::new(&mut form.samples).range(0..=1000))
+        ui.add(drag(&mut form.samples).range(0..=1000))
             .labelled_by(name.id)
             .on_hover_text(tr("ui-practice-samples-hint"));
     });
@@ -23,7 +23,7 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     settings(ui, model, "safety", actions);
     ui.horizontal_wrapped(|ui| {
         let name = ui.label(tr("ui-practice-stops"));
-        ui.add(DragValue::new(&mut form.stops).range(2..=200)).labelled_by(name.id);
+        ui.add(drag(&mut form.stops).range(2..=200)).labelled_by(name.id);
         ui.checkbox(&mut form.worst, tr("ui-practice-worst")).on_hover_text(tr("ui-practice-worst-hint"));
     });
     run(ui, model, ViewJob::Safety, "ui-practice-safety-run", actions);
@@ -70,7 +70,7 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     head(ui, model, "calibrate-title", "ui-practice-calibrate-hint");
     ui.horizontal_wrapped(|ui| {
         let name = ui.label(tr("ui-practice-poses"));
-        ui.add(DragValue::new(&mut form.poses).range(3..=500)).labelled_by(name.id);
+        ui.add(drag(&mut form.poses).range(3..=500)).labelled_by(name.id);
         if ui.button(tr("ui-practice-poses-write")).clicked() {
             actions.push(Action::Practice(PracticeAction::WritePoses));
         }
@@ -136,13 +136,13 @@ fn settings(ui: &mut Ui, model: &Model, table: &str, actions: &mut Vec<Action>) 
                         }
                     }
                     Value::Integer(mut n) => {
-                        if ui.add(DragValue::new(&mut n).range(0..=100)).labelled_by(name.id).changed() {
+                        if ui.add(drag(&mut n).range(0..=100)).labelled_by(name.id).changed() {
                             set(Value::Integer(n));
                         }
                     }
                     Value::Float(mut x) => {
                         let speed = if x == 0.0 { 1e-3 } else { x.abs() * 0.01 };
-                        let field = DragValue::new(&mut x).speed(speed).max_decimals(6).range(0.0..=f64::MAX);
+                        let field = drag(&mut x).speed(speed).max_decimals(6).range(0.0..=f64::MAX);
                         if ui.add(field).labelled_by(name.id).changed() {
                             set(Value::Float(x));
                         }
@@ -172,17 +172,21 @@ fn result(ui: &mut Ui, model: &Model, kind: ViewJob, form: &PracticeForm, action
     let name = format!("{kind:?}");
     let current = study.current(&model.config, form);
     if !current {
-        ui.colored_label(ink(NOTE), tr("ui-analysis-outdated"));
+        ui.colored_label(ink(noted()), tr("ui-analysis-outdated"));
     }
     let (titles, rows) = study.findings.table(&model.tr);
+    let copied = || std::iter::once(titles.clone()).chain(rows.iter().map(|(cells, _)| cells.clone())).collect();
+    copy_button(ui, model, "ui-copy-table", copied);
     ScrollArea::horizontal().id_salt(("study", &name)).show(ui, |ui| {
         Grid::new(("findings", &name)).striped(true).max_col_width(230.0).show(ui, |ui| {
             titles.into_iter().for_each(|title| drop(ui.weak(title)));
             ui.end_row();
             for (cells, failed) in rows {
-                for cell in cells {
+                for (i, cell) in cells.into_iter().enumerate() {
+                    let cell = numbers::shown(&cell);
                     if failed {
-                        ui.colored_label(ink(LIMIT), cell);
+                        let sign = if i == 0 { format!("{} ", sign(over_limit())) } else { String::new() };
+                        ui.colored_label(ink(over_limit()), format!("{sign}{cell}"));
                     } else {
                         ui.label(cell);
                     }
@@ -201,17 +205,18 @@ fn result(ui: &mut Ui, model: &Model, kind: ViewJob, form: &PracticeForm, action
             .allow_scroll(false)
             .show(ui, |ui| {
                 for (k, (name, points, dots)) in shown.series.into_iter().enumerate() {
-                    let colour = ink(PALETTE[k % PALETTE.len()]);
+                    let colour = ink(colours()[k % colours().len()]);
                     if dots {
                         ui.points(Points::new(name, points).color(colour).radius(2.5));
                     } else {
+                        shapes(ui, &points, colour);
                         ui.line(Line::new(name, points).color(colour));
                     }
                 }
             });
     }
     for note in study.findings.note_texts(&model.tr) {
-        ui.add(Label::new(RichText::new(note).color(dim())).wrap());
+        ui.add(Label::new(RichText::new(numbers::shown(&note)).color(dim())).wrap());
     }
     ui.horizontal_wrapped(|ui| {
         if study.found.is_some() {

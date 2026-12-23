@@ -48,11 +48,30 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     }
     // One column per variant, one row per requirement: the variants stand side by side.
     let colour = |ok: Option<bool>| match ok {
-        Some(true) => ink(PASS),
-        Some(false) => ink(LIMIT),
-        None => ink(NOTE),
+        Some(true) => passing(),
+        Some(false) => over_limit(),
+        None => noted(),
     };
     let currency = project.prices.as_ref().map_or("", |p| p.currency.as_str());
+    copy_button(ui, model, "ui-copy-table", || {
+        let row = |head: String, cell: &dyn Fn(usize) -> String| {
+            std::iter::once(head).chain((0..project.variants.len()).map(cell)).collect::<Vec<_>>()
+        };
+        let checks = |i: usize| match &opened.checked[i].facts {
+            Err(_) => tr("ui-project-not-run"),
+            Ok(facts) => tr(if facts.passed() { "project-met" } else { "project-not-met" }),
+        };
+        let mut rows = vec![
+            row(String::new(), &|i| project.variants[i].name.clone()),
+            row(tr("ui-project-status"), &|i| tr(&format!("variant-status-{}", project.variants[i].status))),
+            row(tr("ui-project-checks"), &checks),
+        ];
+        for (k, r) in project.requirements.iter().enumerate() {
+            let held = |i: usize| opened.checked[i].held[k].value.map_or("–".into(), |v| r.with_unit(v));
+            rows.push(row(r.name.clone(), &held));
+        }
+        rows
+    });
     ScrollArea::horizontal().id_salt("project-table").show(ui, |ui| {
         Grid::new("project").striped(true).spacing(vec2(14.0, 5.0)).show(ui, |ui| {
             ui.label("");
@@ -80,12 +99,12 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
             ui.weak(tr("ui-project-checks"));
             for (v, c) in project.variants.iter().zip(&opened.checked) {
                 match &c.facts {
-                    Err(e) => drop(ui.colored_label(ink(LIMIT), tr("ui-project-not-run")).on_hover_text(e)),
-                    Ok(facts) if facts.passed() => drop(ui.colored_label(ink(PASS), tr("project-met"))),
+                    Err(e) => drop(ui.colored_label(ink(over_limit()), tr("ui-project-not-run")).on_hover_text(e)),
+                    Ok(facts) if facts.passed() => drop(ui.colored_label(ink(passing()), tr("project-met"))),
                     Ok(facts) => {
                         let tr = sim_machines::translations(model.lang, v.entry);
                         let why = sim_components::report::check_labels(&facts.failing().join(", "), false, &tr);
-                        ui.colored_label(ink(LIMIT), tr.tr("project-not-met")).on_hover_text(why);
+                        ui.colored_label(ink(over_limit()), tr.tr("project-not-met")).on_hover_text(why);
                     }
                 }
             }
@@ -95,7 +114,8 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
                 for c in &opened.checked {
                     let held = &c.held[k];
                     let value = held.value.map_or("–".into(), |v| r.with_unit(v));
-                    ui.colored_label(colour(held.ok), value).on_hover_text(tr(met_key(held.ok)));
+                    let value = format!("{} {}", sign(colour(held.ok)), numbers::shown(&value));
+                    ui.colored_label(ink(colour(held.ok)), value).on_hover_text(tr(met_key(held.ok)));
                 }
                 ui.end_row();
             }

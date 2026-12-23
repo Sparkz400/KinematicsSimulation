@@ -90,7 +90,7 @@ fn line(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
                 actions.push(Action::RunView(kind));
             }
         }
-        ui.add(DragValue::new(&mut inputs.line.seconds).range(1.0..=60.0).speed(0.5).suffix(" s"))
+        named(ui.add(drag(&mut inputs.line.seconds).range(1.0..=60.0).speed(0.5).suffix(" s")), &tr("ui-line-length"))
             .on_hover_text(tr("ui-line-seconds"));
     });
     if let Some(r) = &model.views.recorded {
@@ -101,18 +101,18 @@ fn line(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
             }
             let (mut time, mut playing) = (r.time, r.playing);
             ui.checkbox(&mut playing, tr("ui-line-play"));
-            ui.add(Slider::new(&mut time, 0.0..=r.length()).suffix(" s").fixed_decimals(2));
+            ui.add(slide(&mut time, 0.0..=r.length()).suffix(" s").fixed_decimals(2));
             if (time, playing) != (r.time, r.playing) {
                 actions.push(Action::PlayLine(time, playing));
             }
         });
         for line in r.end.lock().unwrap_or_else(|e| e.into_inner()).sentences(&model.tr) {
-            ui.add(Label::new(line).wrap());
+            ui.add(Label::new(numbers::shown(&line)).wrap());
         }
     }
     if let Some(counted) = &model.views.line {
         for line in counted.found.sentences(&counted.line, &model.tr) {
-            ui.add(Label::new(line).wrap());
+            ui.add(Label::new(numbers::shown(&line)).wrap());
         }
     }
     if let Some(sized) = &model.views.line_size {
@@ -131,9 +131,9 @@ fn line(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
             let loss = t.loss.map_or("–".into(), percent);
             vec![t.machines.to_string(), format!("{:.2}", t.spacing), format!("{:.2}", t.speed), loss, fits]
         }));
-        table(ui, "line-size", &rows, None);
+        table(ui, model, "line-size", &rows, None);
         for line in sim_components::line::sized(&sized.tried, &model.tr) {
-            ui.add(Label::new(line).wrap());
+            ui.add(Label::new(numbers::shown(&line)).wrap());
         }
         if let Some(file) = &sized.written {
             ui.label(model.tr.tr_arg("ui-line-written", file));
@@ -160,7 +160,7 @@ pub(super) fn answer(ui: &mut Ui, model: &Model, most: usize, actions: &mut Vec<
     outdated_mark(ui, model, config);
     for line in answer.sentences(&model.session.axes, 0, &model.tr) {
         // Where there are levers, their heading comes last but one and the sentence that each stands alone last.
-        ui.add(Label::new(line).wrap());
+        ui.add(Label::new(numbers::shown(&line)).wrap());
     }
     Grid::new("why-levers").num_columns(2).spacing(vec2(10.0, 5.0)).show(ui, |ui| {
         for (i, lever) in answer.levers.iter().take(most).enumerate() {
@@ -181,7 +181,9 @@ fn order(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     outdated_mark(ui, model, config);
     let jobs: Vec<String> = found.order.iter().map(|job| (job + 1).to_string()).collect();
     ui.label(model.tr.tr_arg("ui-order-found", &jobs.join(" → ")));
-    ui.label(model.tr.tr_arg("ui-order-time", &format!("{:.3} s → {:.3} s", found.before, found.after)));
+    ui.label(
+        model.tr.tr_arg("ui-order-time", &numbers::shown(&format!("{:.3} s → {:.3} s", found.before, found.after))),
+    );
     ui.weak(tr(if found.proven { "ui-order-proven" } else { "ui-order-tried" }));
     if found.config != *config && ui.button(tr("ui-take-over")).on_hover_text(tr("ui-take-over-hint")).clicked() {
         actions.push(Action::TakeOver(TakeOver::Order));
@@ -208,7 +210,7 @@ fn place(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     ui.label(model.tr.tr_arg("ui-place-best", &moved));
     for (key, run) in [("ui-place-before", &found.places[0].run), ("ui-place-after", &best.run)] {
         if let Some(run) = run {
-            ui.label(model.tr.tr_arg(key, &run.text(&model.tr)));
+            ui.label(model.tr.tr_arg(key, &numbers::shown(&run.text(&model.tr))));
         }
     }
     if found.best != 0 && ui.button(tr("ui-take-over")).on_hover_text(tr("ui-take-over-hint")).clicked() {
@@ -250,9 +252,9 @@ fn place(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             Points::new(name, at(p)).color(color).shape(MarkerShape::Cross).radius(8.0)
         };
         plot.points(mark(tr("ui-place-now"), &found.places[0], chalk()));
-        plot.points(mark(tr("ui-place-there"), best, PASS));
+        plot.points(mark(tr("ui-place-there"), best, passing()));
     });
-    key_row(ui, &[(tr("ui-place-now"), chalk(), false), (tr("ui-place-there"), PASS, false)]);
+    key_row(ui, &[(tr("ui-place-now"), chalk(), false), (tr("ui-place-there"), passing(), false)]);
     if low.is_finite() {
         let unit = match goal {
             Goal::Cycle => "s",
@@ -272,7 +274,7 @@ fn stand(ui: &mut Ui, model: &Model, form: &mut StandForm, actions: &mut Vec<Act
         ui.label(tr("ui-stand-size"));
         for (axis, value) in ["x", "y", "z"].into_iter().zip(&mut form.size) {
             let mut mm = *value * 1e3;
-            if ui.add(DragValue::new(&mut mm).speed(5.0).range(50.0..=1e4).prefix(format!("{axis} "))).changed() {
+            if ui.add(drag(&mut mm).speed(5.0).range(50.0..=1e4).prefix(format!("{axis} "))).changed() {
                 *value = mm * 1e-3;
             }
         }
@@ -291,7 +293,7 @@ fn stand(ui: &mut Ui, model: &Model, form: &mut StandForm, actions: &mut Vec<Act
     if has_stand {
         ui.horizontal_wrapped(|ui| {
             ui.label(tr("ui-stand-least-hz"));
-            ui.add(DragValue::new(&mut form.least_hz).speed(0.5).range(1.0..=500.0).suffix(" Hz"));
+            ui.add(drag(&mut form.least_hz).speed(0.5).range(1.0..=500.0).suffix(" Hz"));
             view_button(ui, model, ViewJob::StandProfiles, actions);
         });
     }
@@ -299,7 +301,7 @@ fn stand(ui: &mut Ui, model: &Model, form: &mut StandForm, actions: &mut Vec<Act
         ui.horizontal_wrapped(|ui| {
             ui.label(tr("ui-stand-most-deflection"));
             let mut um = form.most_deflection_m * 1e6;
-            if ui.add(DragValue::new(&mut um).speed(1.0).range(1.0..=1e4).suffix(" µm")).changed() {
+            if ui.add(drag(&mut um).speed(1.0).range(1.0..=1e4).suffix(" µm")).changed() {
                 form.most_deflection_m = um * 1e-6;
             }
             view_button(ui, model, ViewJob::BeamProfiles, actions);
@@ -308,24 +310,31 @@ fn stand(ui: &mut Ui, model: &Model, form: &mut StandForm, actions: &mut Vec<Act
     let Some((config, beam, found)) = &model.views.profiles else { return };
     outdated_mark(ui, model, config);
     if !found.iter().any(|c| c.ok) {
-        ui.colored_label(ink(NOTE), tr("ui-stand-none"));
+        ui.colored_label(ink(noted()), tr("ui-stand-none"));
         return;
     }
+    let figure = if *beam { "ui-stand-deflection" } else { "ui-stand-hz" };
+    let heads = ["ui-stand-profile", "ui-design-weight", figure, "ui-stand-stress"];
+    let cells = |c: &sim_components::stand::Choice| {
+        let bends = match (c.hz, c.deflection) {
+            (_, Some(m)) => format!("{:.0} µm", m * 1e6),
+            (Some(hz), None) => format!("{hz:.1} Hz"),
+            (None, None) => String::new(),
+        };
+        vec![c.name.clone(), format!("{:.1}", c.weight), bends, format!("{:.1} MPa", c.stress * 1e-6)]
+    };
+    let listed = || found.iter().enumerate().filter(|(_, c)| c.ok).take(LISTED);
+    copy_button(ui, model, "ui-copy-table", || {
+        std::iter::once(heads.map(tr).to_vec()).chain(listed().map(|(_, c)| cells(c))).collect()
+    });
     Grid::new("stand-profiles").num_columns(5).striped(true).show(ui, |ui| {
-        let figure = if *beam { "ui-stand-deflection" } else { "ui-stand-hz" };
-        for key in ["ui-stand-profile", "ui-design-weight", figure, "ui-stand-stress"] {
+        for key in heads {
             ui.label(RichText::new(tr(key)).color(dim()));
         }
         ui.end_row();
-        for (i, c) in found.iter().enumerate().filter(|(_, c)| c.ok).take(LISTED) {
+        for (i, c) in listed() {
             ui.label(&c.name);
-            ui.label(format!("{:.1}", c.weight));
-            ui.label(match (c.hz, c.deflection) {
-                (_, Some(m)) => format!("{:.0} µm", m * 1e6),
-                (Some(hz), None) => format!("{hz:.1} Hz"),
-                (None, None) => String::new(),
-            });
-            ui.label(format!("{:.1} MPa", c.stress * 1e-6));
+            cells(c)[1..].iter().for_each(|cell| drop(ui.label(numbers::shown(cell))));
             let take = ui.push_id(("profile", i), |ui| ui.small_button(tr("ui-take-over"))).inner;
             if take.on_hover_text(tr("ui-take-over-hint")).clicked() {
                 actions.push(Action::TakeOver(TakeOver::Profile(i)));
@@ -344,7 +353,7 @@ pub(super) fn form(ui: &mut Ui, model: &Model, task: &mut TaskForm, all: bool) {
             for (axis, value) in ["x", "y", "z"].into_iter().zip(values) {
                 // Shown and typed in mm.
                 let mut mm = *value * 1e3;
-                let drag = DragValue::new(&mut mm).speed(1.0).range(least..=1e4).max_decimals(1);
+                let drag = drag(&mut mm).speed(1.0).range(least..=1e4).max_decimals(1);
                 let field = ui.add(drag.prefix(format!("{axis} ")));
                 if field.on_hover_text(format!("{} [mm]", tr(key))).changed() {
                     *value = mm * 1e-3;
@@ -361,7 +370,7 @@ pub(super) fn form(ui: &mut Ui, model: &Model, task: &mut TaskForm, all: bool) {
             let mut number = |key: &str, value: &mut f64, scale: f64, (low, high): (f64, f64), speed: f64| {
                 ui.label(tr(key)).on_hover_text(tr(&format!("{key}-hint")));
                 let mut shown = *value * scale;
-                let field = ui.add(DragValue::new(&mut shown).speed(speed).range(low..=high).max_decimals(3));
+                let field = ui.add(drag(&mut shown).speed(speed).range(low..=high).max_decimals(3));
                 if field.on_hover_text(tr(&format!("{key}-hint"))).changed() {
                     *value = shown / scale;
                 }
@@ -431,7 +440,7 @@ pub(super) fn proposals(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         }
     }
     if found.proposals.is_none() {
-        ui.colored_label(ink(NOTE), tr("design-none"));
+        ui.colored_label(ink(noted()), tr("design-none"));
         shown = found.near.iter().map(|i| (String::new(), *i)).collect();
     }
     for (name, i) in &shown {
@@ -447,15 +456,17 @@ pub(super) fn proposals(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             |plot| {
                 plot.points(Points::new(tr("ui-design-tried"), others).color(dim()).radius(2.0));
                 let front: Vec<[f64; 2]> = found.front.iter().map(at).collect();
-                plot.points(Points::new(tr("ui-design-front"), front).color(PALETTE[0]).radius(4.0));
+                plot.points(Points::new(tr("ui-design-front"), front).color(colours()[0]).radius(4.0));
                 for (k, (name, i)) in shown.iter().enumerate() {
                     let mark = Points::new(name.clone(), vec![at(i)]).shape(MarkerShape::Diamond).radius(6.0);
-                    plot.points(mark.color(PALETTE[(k + 1) % PALETTE.len()]));
+                    plot.points(mark.color(colours()[(k + 1) % colours().len()]));
                 }
             },
         );
-        let mut keys = vec![(tr("ui-design-tried"), dim(), false), (tr("ui-design-front"), PALETTE[0], false)];
-        keys.extend(shown.iter().enumerate().map(|(k, (n, _))| (n.clone(), PALETTE[(k + 1) % PALETTE.len()], false)));
+        let mut keys = vec![(tr("ui-design-tried"), dim(), false), (tr("ui-design-front"), colours()[0], false)];
+        keys.extend(
+            shown.iter().enumerate().map(|(k, (n, _))| (n.clone(), colours()[(k + 1) % colours().len()], false)),
+        );
         key_row(ui, &keys);
     }
     for note in found.notes(&model.tr) {
@@ -471,7 +482,7 @@ fn card(ui: &mut Ui, model: &Model, name: &str, i: usize, p: &Proposal, actions:
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let title = if name.is_empty() { machine } else { format!("{name}: {machine}") };
-        ui.add(Label::new(RichText::new(title).size(15.0).strong()).wrap());
+        ui.add(Label::new(RichText::new(title).size(sized(15.0)).strong()).wrap());
         ui.push_id(("proposal", i), |ui| {
             Grid::new("sizes").num_columns(2).spacing(vec2(12.0, 2.0)).show(ui, |ui| {
                 let mut row = |name: String, value: String| {
@@ -480,30 +491,31 @@ fn card(ui: &mut Ui, model: &Model, name: &str, i: usize, p: &Proposal, actions:
                     ui.end_row();
                 };
                 for (key, v) in &p.sizes {
-                    row(why::value_name(key, &model.tr), format!("{v:.3}"));
+                    row(why::value_name(key, &model.tr), numbers::shown(&format!("{v:.3}")));
                 }
                 // The parts list: each with how many.
                 for (part, count) in &p.parts {
                     row(tr("ui-design-part"), format!("{count} × {part}"));
                 }
-                row(tr("ui-design-weight"), format!("{:.1}", p.weight));
+                row(tr("ui-design-weight"), numbers::shown(&format!("{:.1}", p.weight)));
                 if let Some(price) = p.price {
-                    row(tr("ui-design-price"), format!("{price:.2}"));
+                    row(tr("ui-design-price"), numbers::shown(&format!("{price:.2}")));
                 }
-                let from = p.placed.origin.iter().map(|v| format!("{v:.3}")).collect::<Vec<_>>().join(", ");
+                let from =
+                    p.placed.origin.iter().map(|v| numbers::shown(&format!("{v:.3}"))).collect::<Vec<_>>().join(", ");
                 row(tr("ui-design-stands"), format!("{from}; {:.0}°", p.placed.turn.to_degrees()));
             });
         });
         ui.add(Label::new(p.standing.text(&model.tr)).wrap());
         if !p.standing.passes() {
             let fails = sim_components::report::check_labels(&p.standing.fails.join(", "), false, &model.tr);
-            ui.add(Label::new(RichText::new(model.tr.tr_arg("why-fails", &fails)).color(ink(LIMIT))).wrap());
+            ui.add(Label::new(RichText::new(model.tr.tr_arg("why-fails", &fails)).color(ink(over_limit()))).wrap());
         } else if name.is_empty() {
-            ui.colored_label(ink(NOTE), tr("design-too-slow"));
+            ui.colored_label(ink(noted()), tr("design-too-slow"));
         }
         if let Some(bands) = p.bands.as_ref().filter(|b| !b.is_empty()) {
             let checks = sim_components::report::check_labels(&bands.join(", "), false, &model.tr);
-            ui.add(Label::new(RichText::new(model.tr.tr_arg("design-bands", &checks)).color(ink(NOTE))).wrap());
+            ui.add(Label::new(RichText::new(model.tr.tr_arg("design-bands", &checks)).color(ink(noted()))).wrap());
         }
         if ui.button(tr("ui-design-open")).on_hover_text(tr("ui-design-open-hint")).clicked() {
             actions.push(Action::TakeOver(TakeOver::Proposal(i)));

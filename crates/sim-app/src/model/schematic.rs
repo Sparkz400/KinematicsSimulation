@@ -194,6 +194,16 @@ impl Model {
         }
     }
 
+    /// Opens the schematic with `text` drawn: a draft's, whether it is a whole machine or not.
+    pub(super) fn redraw(&mut self, text: String) {
+        self.open_drawing(true);
+        let Some(d) = &mut self.drawing else { return };
+        if d.text != text {
+            d.undone.push(std::mem::replace(&mut d.text, text));
+            self.take_drawing(false);
+        }
+    }
+
     /// The body drawn as the `nth` part `id` of the scene (`Machine::scene` draws a carriage for each in turn).
     pub fn body_of(&self, (id, nth): (&str, usize)) -> Option<String> {
         let bodies = self.config.array("machine.body").ok().filter(|_| id == "carriage")?;

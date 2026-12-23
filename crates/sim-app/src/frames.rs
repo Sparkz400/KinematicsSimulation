@@ -134,7 +134,7 @@ pub fn show(ui: &mut egui::Ui, times: &FrameTimes, tr: &dyn Fn(&str) -> String) 
         ui.end_row();
         for (key, row) in PARTS.iter().zip(table) {
             ui.label(tr(key)).on_hover_text(tr(&format!("{key}-hint")));
-            row.iter().for_each(|ms| drop(ui.monospace(format!("{ms:.1}"))));
+            row.iter().for_each(|ms| drop(ui.monospace(numbers::shown(&format!("{ms:.1}")))));
             ui.end_row();
         }
     });

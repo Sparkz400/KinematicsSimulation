@@ -2,21 +2,29 @@
 //! `main.rs` and `ui.rs` draw it with Bevy and egui.
 
 pub mod cad;
+pub mod clip;
+pub mod crash;
 pub mod design;
+pub mod draft;
+pub mod formula;
 pub mod frequency;
 pub mod insight;
 pub mod lesson;
 pub mod line;
 pub mod model;
+pub mod numbers;
+pub mod places;
 pub mod practice;
 pub mod project;
 pub mod replay;
 pub mod runs;
 pub mod schematic;
+pub mod scope_math;
 pub mod search_views;
 pub mod session;
 pub mod settings;
 pub mod simple;
+pub mod terminal;
 pub mod threads;
 pub mod video;
 

@@ -291,7 +291,7 @@ placeholder or a value no tag names, which a run with `--bands` tests at their b
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
 | `tracking-angle` | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (no shipped config sets it) | rad |
-| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m |a_xy| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
+| `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m \|a_xy\| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
 | `brake-reserve` | torque at rest a holding brake holds against gravity, at the worst pose with payload (with `effects.holding_brake`) | the low end of the brake's torque over `safety.brake_reserve` | N m |
 | `belt-tension` | highest belt tension | `ratings.belt_max_tension_n` | N |
 | `belt-least-tension` | lowest belt tension | `ratings.belt_min_tension_n` | N |
@@ -517,6 +517,21 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series
 | `tightest_utilisation` | Value over limit of that check |
 | `peak_torque_nm` | Highest peak torque of any motor of the machine; with `--motor-id` of that motor |
 | `winding_rise_k` | Highest settled winding rise of any motor; with `--motor-id` of that motor |
+
+**Other makers.** Since 14 November 2026 the catalogue has, beside Siemens, the servo motors and drives of eight more makers, every value from a public document of the maker (page or table in the table's metadata, no estimates). `--vendor all` tries them all together; the columns `vendor` and `supply` say whose a candidate is.
+
+| Maker | Motors, drives | Supplies | Pairing of motor and drive |
+| --- | --- | --- | --- |
+| Beckhoff | AM8000/AM8500, AX8000 and AX5000 | `beckhoff-400v`, `beckhoff-480v` | Not published: the smallest drive that carries the stall current |
+| B&R | 8LSA..-3, ACOPOS P3 | `br-400v` | From the 8LS manual |
+| Kollmorgen | AKM, AKM2G, AKD | `kollmorgen-240v`, `kollmorgen-400v` | AKM2G from the selection guide; AKM by stall current |
+| Lenze | MCS, m850, i950 | `lenze-400v` | From the selection tables |
+| Mitsubishi | HK-KT, HK-ST, MR-J5 | `mitsubishi-200v`, `mitsubishi-400v` | Combination table (standard torque) |
+| Rexroth | MS2N, ctrlX DRIVE | `rexroth-400v` | Not published: by stall current |
+| SEW | CMP, MOVIDRIVE system/modular | `sew-400v` | MOVIDRIVE system's motor-inverter assignment |
+| Yaskawa | SGM7J, SGM7A, SGD7S | `yaskawa-200v`, `yaskawa-400v` | Combination tables |
+
+What is missing and how the simulator fills the gaps (rated values SEW and Kollmorgen do not print, stall values Yaskawa and Mitsubishi do not print, the peak current of Mitsubishi's amplifiers, DC link data), the sources and the plausibility checks are in the [catalogue](catalogue.md#other-makers).
 
 Every candidate is simulated. Before 14 November the catalogue numbers were a screen first: the motor speed at the highest axis speeds against the shared rated speed, the rigid torque at the highest accelerations against the shared peak torque, every axis at its limits at once. That ruled out motors that pass every verdict (on EXCT-30 at 400 V 32 of 84, on the CoreXY 21), so the verdicts judge now: `motor-peak` against the torque-speed curve, `motor-speed` against the maximum speed. A candidate that cannot run (a part the config cannot take, a cycle refused) is listed with `NaN` and why. The error stream says how many candidates that were, with `--gearboxes` how many motors no gearbox of the series fits (they are tried with the config's own, `gearbox` empty), and how long the search took on how many cores.
 
@@ -1332,14 +1347,16 @@ payload. The tool pose is (x, y, z, c); paths are written `line,x,y,z,c`. The cy
 25 mm on the stroke, up, across 305 mm with the tool turned by 90°, down, up and back, the pick 20 mm above the place,
 so every axis moves on each traverse: 0.906 s.
 
-    $ sim-cli verdicts parallel-scara
-    motor-peak,1,0.4959,1.000,ok
-    gearbox-peak,1,137.4,347.0,ok
-    motor-peak,3,0.4585,1.000,ok
-    ...
-    settling,,0.0003347,0.0005000,ok
-    screw-speed,3,1513,5160,ok
-    singularity,,1.135,5.000,ok
+```text
+$ sim-cli verdicts parallel-scara
+motor-peak,1,0.4959,1.000,ok
+gearbox-peak,1,137.4,347.0,ok
+motor-peak,3,0.4585,1.000,ok
+...
+settling,,0.0003347,0.0005000,ok
+screw-speed,3,1513,5160,ok
+singularity,,1.135,5.000,ok
+```
 
 Every check passes, with `--bands` too. The plate carries 12.8 kg (the two units, the carriage and the payload) against
 the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearboxes are the D2's SP100 now, and at 50
@@ -1347,8 +1364,10 @@ the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearbox
 gearboxes at 225 N m of their T2B of 347 N m, motor 1 at 0.83 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
 targets and `start.pose` with as many values, e.g.
 
-    $ sim-cli verdicts parallel-scara --set tool_turn.enabled=false --set 'start.pose=[0.1525,-0.5,0.075]' \
-        --set 'cycle.segment=[{target=[0.1525,-0.5,0.05],dwell_s=0.035,payload=false}, ...]'
+```text
+$ sim-cli verdicts parallel-scara --set tool_turn.enabled=false --set 'start.pose=[0.1525,-0.5,0.075]' \
+    --set 'cycle.segment=[{target=[0.1525,-0.5,0.05],dwell_s=0.035,payload=false}, ...]'
+```
 
 ### The wafer handler
 
@@ -1361,16 +1380,18 @@ swaps a 300 mm wafer between a load port and a chamber 90° apart at r = 0.55 m 
 chamber while rising, extend and settle, lower the wafer onto it, draw back, turn back while lowering, extend under the
 next wafer and settle, lift it, draw it back to r = 0.05 m: 7.76 s.
 
-    $ sim-cli verdicts wafer-handler
-    motor-peak,1,0.06877,1.000,ok
-    ...
-    settling,,0.00004754,0.0001500,ok
-    settling-angle,,0.0001133,0.0002000,ok
-    wafer-slip,,1.830,2.452,ok
-    effector-direction,,0.00001268,0.0005000,ok
-    elbow-band-slack,,0.06467,0.5000,ok
-    wrist-band-slack,,0.01172,0.5000,ok
-    singularity,,1.226,4.000,ok
+```text
+$ sim-cli verdicts wafer-handler
+motor-peak,1,0.06877,1.000,ok
+...
+settling,,0.00004754,0.0001500,ok
+settling-angle,,0.0001133,0.0002000,ok
+wafer-slip,,1.830,2.452,ok
+effector-direction,,0.00001268,0.0005000,ok
+elbow-band-slack,,0.06467,0.5000,ok
+wrist-band-slack,,0.01172,0.5000,ok
+singularity,,1.226,4.000,ok
+```
 
 The motors are lightly loaded: what limits the cycle is the wafer on its friction pads (`wafer.hold = "pads"`, μ 0.3),
 `wafer-slip`, its in-plane acceleration against μ g over the safety factor 1.2. Turning fast pushes the wafer outwards
@@ -2644,9 +2665,24 @@ Limits for this task:
 - A sweep with a small amplitude finds no dip when friction is on. A sweep at 0.05 N m gives `No stiffness fitted: the measured sweep or the config's own shows no dip with both flanks inside the swept range.` That is a failure like any other: `fit` ends with exit code 2, after writing what a trace gave. The sweep also has to contain the dip and both its flanks. Its frequencies have to be above zero.
 - All of this was tested on traces the simulator made, with added noise. No trace of a real drive has been read.
 
-**Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. A template is in [datasets/template/map.toml](../datasets/template/map.toml).
+**Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. Read are:
 
-**Identification without a config.** `sim-cli identify --trace FILE --map FILE` fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
+| Format | Export | What it rests on |
+| --- | --- | --- |
+| `sinamics` | Trace in Startdrive / TIA Portal, "Export measurement" as CSV | Siemens does not describe the layout of the CSV file; it is assumed. Its own format `.ttrecx` is not described and is not read. |
+| `twincat` | TwinCAT 3 Scope View, export as CSV with the full header | The layout of real exports of Scope 3.4. `.svdx` is not described and is not read. |
+| `codesys` | CODESYS trace as `.trace`, `.txt` or `.trace.csv` | Real exports of an environment built on CODESYS V3.5 SP20. |
+| `csv` | any other table | |
+
+Separators (comma, semicolon, tab) and a decimal comma are recognised, and so are units in `[..]` or `(..)` after the name, a line of units, header lines above the table, counters that wrap (`wrap`), and signals with a sample time or a time offset of their own (`time_offset_s`). A template with one block per format is in [datasets/template/map.toml](../datasets/template/map.toml).
+
+**Identification without a config.**
+
+```text
+sim-cli identify --trace trace.csv --map map.toml --out report.csv --overlay compare.csv
+```
+
+fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
 
 ### How exact is my model?
 
@@ -3097,6 +3133,77 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Tuning: Measure step and frequency response | Step response and closed-loop response of one axis, with rise time, overshoot, settling time and bandwidth; below them the modes the machine reports over that axis's stroke, with the shaper frequencies dashed |
 | Loop response: Measure the velocity loops | Measures every motor's velocity loop as `sim-cli margins` does (the same measurement, refined around resonances), in the background on a copy of the machine: a progress bar counts the points measured of those planned (the refinement adds to them), and "Cancel" stops it. Per motor (picked at the top): crossover, phase margin, gain margin and peak sensitivity, green where the loop is stable and red where not; a Bode plot of magnitude and phase with the open loop L, the closed loop T = L / (1 + L) and the plant from the motor's air-gap torque to its speed (in dB of 1 rad/s per N m: the mechanics with friction, without current loop, filters and delays), the phase margin marked at the crossover and the gain margin where the phase crosses −180°, the machine's resonances at the start pose as grey dotted lines, and the input shaper's frequencies (amber) and the notch filter's (pink) dashed where they are on; under it the Nyquist plot of L where \|L\| is at most 4, with the critical point −1 and the unit circle. With friction on, the plant leads at low frequencies: at a tenth of the rated torque the friction's bristles hold the axis like a spring (the single axis +47° at 10 Hz); without friction it lags by 90°, an inertia |
 | Scope plots | One plot per quantity, one line per axis or motor; a motor has one colour in every plot of the app (the scopes, the operating points, the sweep, the runs). Setpoints are dashed in the colour of their actual value. Shared time axis and cursor; min, max, span and RMS per trace, the names in their colours below the plot (no legend over the lines); units switch to mm and µm by themselves unless rpm or mm is picked in the top bar. A long window is drawn with the lowest and highest sample of each of 3000 stretches, so a peak one sample wide still shows |
+
+### Settings, shortcuts and where files go
+
+**Settings** (the cog in the top bar, or Ctrl+,) has the text size from 85 % to 250 %, a second palette for colour blindness, the decimal
+comma for other programs, and the folders. All of it is kept in `settings.toml`.
+
+**Files.** Recordings go to `Kinematics Simulation` in your videos folder, exports and reports to the same name in your documents, as the
+system names these folders; "Other folder…" picks one of your own for both, and "Back to the usual folders" undoes that. The file dialogs
+start there, and a message about a written file has an "Open folder" button. A folder that cannot be written to is said, and nothing is
+recorded. If the app is started from its own folder, as the installed shortcut does, a file name typed without a folder means your documents.
+
+**Numbers.** In German the window shows a decimal comma. Every number field takes 1,5 and 1.5 in both languages, and thousands with a space
+(1 234.5), or 1.234,5 and 1,234.5. What could be two numbers is refused with a message, and the old value stays: 1.234 in the
+German window, 1,234 in the English one. Config and machine files, and "Set a value" with a list or a text, are TOML and keep the point. "Decimal
+comma in CSV files and copied text" is for an Excel set to German: 1,5 and semicolons between the columns. A trace written like that is read again.
+
+**Copying.** Ctrl+C, Ctrl+X and Ctrl+V work in every text field. "Copy table" under a table, "Copy" at the messages, and "Copy all values" and
+"Copy values here" (right click on a plot) copy text with tabs, which a spreadsheet puts into its cells.
+
+**Keys.** F1 lists them. In a text field the keys belong to the field.
+
+| Key | Does |
+| --- | --- |
+| Ctrl+S, Ctrl+Shift+S | Save the config to its file; save it to another one |
+| Ctrl+O, Ctrl+N | Open a file; New machine… |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo, redo |
+| Space | Run or pause; while the timeline shows the past: play or stop |
+| Esc | Close a dialog; else let go of what is picked |
+| F1, Ctrl+, | Help, settings |
+| Tab, Shift+Tab, Enter, arrows | To the next control and back, press it, change a slider |
+| Left, right | One recorded picture back or on, with the mouse over the 3D view |
+
+**Without telling colours apart.** The verdicts carry a sign beside their colour (✔ passes, ⚠ close to its limit or to be looked at,
+✖ over its limit), in the panels and in the 3D view. "Colours for colour blindness" picks ten colours that stay apart with red, green or blue
+blindness as well, and puts a shape on every line of the plots and beside its name. Every control has a name for a screen reader
+(tested in the panels' accessibility tree; not tried with a screen reader yet).
+
+**After a crash.** What you changed and did not save is kept as a draft two seconds after you stop changing it, and every 15 seconds while you
+go on. A proper end leaves none. After a crash the next start offers it: "Restore" opens the work as it was, not yet saved; "Discard" deletes
+it; "Later" asks again next time. Your own file is never written to. A crash also writes a log with version, system, machine, the last
+actions and where it happened; names of your folders are left out as far as possible, but read it before you send it to anybody. Drafts and logs are in the folder of the
+settings, not in the one for exports ("Drafts and crash logs" in the settings opens it). A calculation that crashes in the background is told and logged,
+and the app goes on. A crash inside a system driver leaves no log; the draft is there all the same.
+
+**From a terminal.** `sim-app --help` and `sim-app --version` print and end. On Windows the app opens no console window; started from a terminal it
+writes to that one. If it cannot start, it says so there, or in a message box where there is no terminal.
+
+### Cursors, formulas and a window for the plots
+
+**Cursors.** Tick "Cursors" in the scopes' bar: two lines, A and B, stand in every plot. Drag them, type their times, or right click a plot and take
+"Cursor A here". Under each plot stand for each line the value at A and at B, the difference, the slope, and between the two the lowest and highest value,
+mean, RMS and integral ("Copy table" beside the times takes those of all lines). They are worked out from every sample, not from the points drawn, with straight lines from sample to sample. While the
+simulation runs the cursors stay at their times, and once these have left the window the figures are "–": freeze the scopes first.
+
+**Formulas.** Tick "Formulas" and "Add a formula": a name and a text such as
+
+```text
+motor.a.torque * motor.a.speed
+mean(axis.x.following_error; 1) * 1000
+integral(max(motor.a.torque * motor.a.speed; 0))
+```
+
+"Insert" lists the functions and the machine's signals. There are `+ - * / ^`, brackets, `pi`, and `abs sqrt sin cos tan asin acos atan exp ln sign min max`,
+by time `derivative` and `integral` (from the left edge of the window), and `mean(value; seconds)`, the mean over so many seconds about each
+moment. Two values are parted by a semicolon. Signals are in SI units, whatever the plots show. The unit is worked out too: torque times
+speed is W, its integral J. Metres added to newtons, or a function that does not exist, is an error named with its place, and marked in the text. A moment
+without a value (the root of a negative number) is left out of the line. Formulas are kept in the settings for every machine; one that
+names a signal the machine shown does not have says so and draws nothing. They are the last columns of "Export CSV".
+
+**A window for the plots.** "Own window" in the scopes' bar moves the plots to a second window, for another screen. Everything in it works as
+before. Closing it, or "Bring them back", puts them under the view again. While it is closed it costs nothing.
 
 ### Build a machine without text
 

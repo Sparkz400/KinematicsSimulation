@@ -1,5 +1,7 @@
 # Installing a release
 
+Deutsche Fassung: [Eine Version installieren](de/installation.md).
+
 Each [release](https://github.com/Sparkz400/KinematicsSimulation/releases) has a Windows zip and MSI, a Linux tarball and .deb, a macOS tarball, FMUs and `SHA256SUMS`. Check a download with `sha256sum -c SHA256SUMS --ignore-missing`, and that the release workflow built it from the release's own tag:
 
 ```sh

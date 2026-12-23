@@ -43,7 +43,7 @@ fn values(ui: &mut Ui, model: &Model, course: &Course) {
             let before = course.lesson.against(course.step).and_then(|i| of(i, name));
             ui.label(RichText::new(before.map_or(String::new(), |v| written(model, name, v))).color(dim()));
             match of(course.step, name) {
-                Some(v) => ui.label(RichText::new(written(model, name, v)).size(16.0).strong()),
+                Some(v) => ui.label(RichText::new(written(model, name, v)).size(sized(16.0)).strong()),
                 None => ui.spinner(),
             };
             ui.end_row();
@@ -60,8 +60,7 @@ fn goal(ui: &mut Ui, model: &Model, course: &Course, id: &str, goal: &Goal, acti
     let kept = ui.make_persistent_id(("lesson-goal", id));
     let mut value = ui.data(|d| d.get_temp::<f64>(kept)).unwrap_or(course.value);
     ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(80.0);
-    let slider =
-        Slider::new(&mut value, goal.min..=goal.max).trailing_fill(true).logarithmic(goal.max > 40.0 * goal.min);
+    let slider = slide(&mut value, goal.min..=goal.max).trailing_fill(true).logarithmic(goal.max > 40.0 * goal.min);
     let response = ui.add(slider.max_decimals(if goal.max < 1.0 { 5 } else { 1 }));
     response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value, label.clone()));
     if response.is_pointer_button_down_on() || response.has_focus() {
@@ -83,7 +82,7 @@ fn goal(ui: &mut Ui, model: &Model, course: &Course, id: &str, goal: &Goal, acti
         ui.label(format!("{}: {wanted}", tr(&format!("lesson-measure-{}", goal.measure))));
         match course.reached {
             Some(v) => {
-                let color = if goal.met(v) { PASS } else { LIMIT };
+                let color = if goal.met(v) { passing() } else { over_limit() };
                 ui.label(RichText::new(written(model, &goal.measure, v)).strong().color(ink(color)));
             }
             None if course.measuring() => {
@@ -101,16 +100,16 @@ pub fn panel(ui: &mut Ui, model: &Model, course: &Course, actions: &mut Vec<Acti
     ScrollArea::vertical().id_salt("lesson").auto_shrink([false, false]).show(ui, |ui| {
         Frame::new().inner_margin(Margin { left: 5, right: 12, top: 5, bottom: 5 }).show(ui, |ui| {
             ui.label(RichText::new(format!("{}  {} / {steps}", tr("lesson"), i + 1)).color(dim()));
-            ui.add(Label::new(RichText::new(tr(&format!("lesson-{id}"))).size(20.0).strong()).wrap());
+            ui.add(Label::new(RichText::new(tr(&format!("lesson-{id}"))).size(sized(20.0)).strong()).wrap());
             ui.add_space(6.0);
-            ui.add(Label::new(RichText::new(tr(&format!("lesson-{id}-{}", i + 1))).size(15.0)).wrap());
+            ui.add(Label::new(RichText::new(tr(&format!("lesson-{id}-{}", i + 1))).size(sized(15.0))).wrap());
             ui.add_space(10.0);
             values(ui, model, course);
             if let Some(it) = course.goal() {
                 ui.add_space(10.0);
                 goal(ui, model, course, &format!("{id}-{i}"), it, actions);
                 if course.done() {
-                    let done = RichText::new(tr(&format!("lesson-{id}-{}-done", i + 1))).color(ink(PASS));
+                    let done = RichText::new(tr(&format!("lesson-{id}-{}-done", i + 1))).color(ink(passing()));
                     ui.add(Label::new(done).wrap());
                 } else if ui.button(tr("lesson-show-me")).on_hover_text(tr("lesson-show-me-hint")).clicked() {
                     actions.push(Action::LessonValue(it.solution));
@@ -120,7 +119,7 @@ pub fn panel(ui: &mut Ui, model: &Model, course: &Course, actions: &mut Vec<Acti
             ui.horizontal(|ui| {
                 let last = i + 1 == steps;
                 let next = RichText::new(tr(if last { "lesson-finish" } else { "lesson-next" })).strong();
-                let next = egui::Button::new(next.color(Color32::from_rgb(20, 24, 28))).fill(ACTUAL);
+                let next = egui::Button::new(next.color(Color32::from_rgb(20, 24, 28))).fill(measured());
                 if ui.add(next).clicked() {
                     actions.push(if last { Action::Lesson(None) } else { Action::LessonStep(i + 1) });
                 }

@@ -1,5 +1,7 @@
 # Validation
 
+Deutsche Fassung: [Validierung](de/validierung.md).
+
 What the simulator has been compared with, and what it has not.
 
 **The short version.** Every check below proves one of two things: that the equations are solved as documented, or that the catalogue data was read correctly. The independent implementations by other people (MuJoCo for the arms and the D3's mass split) can also catch a wrong equation for the model as documented. None proves that the parameters describe a real machine. The project has measured no machine of its own; one public measurement of a ball screw axis, made by ISW Stuttgart, is compared [below](#against-measured-data), and it is the only measured machine.
@@ -47,17 +49,29 @@ Test files, abbreviated in the tables:
 - [Hand calculations: arms in tool space](#hand-calculations-arms-in-tool-space)
 - [Hand calculations: tripod](#hand-calculations-tripod)
 - [Hand calculations: arm on a track](#hand-calculations-arm-on-a-track)
+- [Hand calculations: hexapod with rotary actuators](#hand-calculations-hexapod-with-rotary-actuators)
 - [Hand calculations: picking from a conveyor](#hand-calculations-picking-from-a-conveyor)
 - [Hand calculations: a line of several machines](#hand-calculations-a-line-of-several-machines)
 - [Hand calculations: pneumatic cylinder](#hand-calculations-pneumatic-cylinder)
-- [Hand calculations: toggle press](#hand-calculations-toggle-press)
 - [Hand calculations: winder with dancer](#hand-calculations-winder-with-dancer)
+- [Hand calculations: toggle press](#hand-calculations-toggle-press)
+- [Hand calculations: indexing table](#hand-calculations-indexing-table)
 - [Hand calculations: overhead crane](#hand-calculations-overhead-crane)
 - [Hand calculations: fault injection](#hand-calculations-fault-injection)
 - [Friction feedforward in the shipped configs](#friction-feedforward-in-the-shipped-configs)
 - [Vendor formulas and vendor documents](#vendor-formulas-and-vendor-documents)
 - [Self-consistency](#self-consistency)
 - [Against measured data](#against-measured-data)
+- [Hand calculations: positioning accuracy](#hand-calculations-positioning-accuracy)
+- [Hand calculations: global sensitivity](#hand-calculations-global-sensitivity)
+- [Hand calculations: balancers, products, stands and laws of size](#hand-calculations-balancers-products-stands-and-laws-of-size)
+- [Hand calculations: liquids](#hand-calculations-liquids)
+- [Hand calculations: pressing, fixed stops](#hand-calculations-pressing-fixed-stops)
+- [Hand calculations: linear model, learning, error budget](#hand-calculations-linear-model-learning-error-budget)
+- [Hand calculations: tolerances](#hand-calculations-tolerances)
+- [Hand calculations: safety distance, cabinet, calibration, measuring runs, CAD](#hand-calculations-safety-distance-cabinet-calibration-measuring-runs-cad)
+- [Hand calculations: strength](#hand-calculations-strength)
+- [Hand calculations: all loops together](#hand-calculations-all-loops-together)
 - [What is not validated](#what-is-not-validated)
 
 ## The standard suite, every machine
@@ -326,6 +340,7 @@ Induction motor (`motor.kind = "induction"`), in induction: four poles, 400 V, 5
 | Field-oriented flux build-up from no flux | L_r / R_r = 134.3 ms: 63.2 % at one, 95.0 % at three | 0.01 | `the_rotor_flux_builds_with_l_r_over_r_r` |
 | Field-oriented torque step of 5 N m, rotor held | 63.2 % after the current loop's T = σ L_s / Kp = 0.5 ms; 5 N m held | 0.05; 0.2 % | `under_field_orientation_a_torque_step_answers_with_the_current_loops_time_constant` |
 | The induction lift (`machines/induction-lift.toml`) field-oriented; flat on V/f | Every check passes, no `motor-s1`; on V/f the motor checks pass and the carriage stops 2 to 20 mm off its targets (open loop); the energy budgets close | 1e-6 (electrical), 1e-3 | `the_induction_lift_runs_its_cycle_field_oriented`, `the_induction_axis_runs_its_cycle_on_v_f`, motor_kinds |
+
 Thermal model of gearboxes and guides (`effects.part_heating`), in views:
 
 | What is compared | Against | Tolerance | Test |
@@ -487,12 +502,9 @@ The stop analysis (`sim-cli stop`, `stop::study`) reports a worst stop with fini
 | Payload picked at 3.5 s during a swing of the delta, all its effects | Factor 0 before, 1 after; the step at 3.5 s | Step within 5 ms, its error at most 5 ms (3.503 ± 0.001 s); factors within 3 standard errors, bands below 0.02 | `a_payload_picked_during_the_trace_is_found_with_when`, fit_joints |
 | Belt stiffness from a noisy simulated move's trace of the single axis with its belt × 0.7, by replaying the config with the stiffness scaled | 0.7; what the fitted replay leaves of the ringing is the noise, 0.005 × sqrt(20 / 21) N m; a move of 2 mm at 1 m/s³ and 0.2 m/s² refused | Within 3 standard errors, band below 0.03 (found 0.708 ± 0.015); 5 % | `the_belt_stiffness_is_fitted_to_a_moves_trace_and_a_tiny_move_is_refused`, move_stiffness |
 | The default sweep (5 to 500 Hz, 120 points, 1.5 N m or 40 % of the peak torque) on every motor of both default configs and `exct-30.toml` | A dip at 21.6, 20.8 and 89.2 Hz, the figures the simulation gives (the single axis 84.3 Hz before the guides' bristle damping faded with the speed, 13 December 2026) | 3 %, damping above 0 | `the_default_sweep_finds_the_lowest_dip_on_every_config`, sweep |
-
 | Energy budget of the cycle, 9 configs per machine (default, rigid, without DC link, with a shared one, every remaining effect on, the loss-free configs of the suite, and on the T-gantry the EXCT-30) | The supply equals copper loss, resistor, every loss of the machine and the change of every store; and on its own the electrical side: supply = copper + resistor + Δ windings + Δ capacitors + the shaft work integrated with the windings | 0.1 % of the supply on every config, loss-free ones included (measured at most 0.03 %, T-gantry loss-free elastic; 0.0005 % default T-gantry, `sim-cli analyze t-gantry --budget FILE`, 17 November 2026); the electrical side 1e-6 (measured at most 3.2e-7) | `the_energy_budget_closes_on_every_machine_and_config`, effects |
 | Step-size convergence of the supply: the same cycles at 4 and at 8 integrator sub-steps | Each other | 0.5 % (measured at most 0.06 %); the single axis's loss-free elastic inclined config at 4 against 16 sub-steps (undamped, it knocks through its backlash, and the run at 8 alone takes another path: 20.925, 20.804, 20.924 J at 4, 8, 16); no config runs into its torque limit since the velocity gains were lowered | `the_supply_converges_with_the_integration_step_on_every_config`, effects |
 | The four torque parts at every 5 ms of a cycle, same configs | Add up to the motor torque | 1e-9 relative | `the_torque_parts_add_up_to_the_motor_torque`, effects |
-
-The guide life row checks that the code computes the catalogue formula. It does not check the formula against a guide. The same holds for the life rows: they check that the code computes ISO 281 (a1 and a_ISO), Siemens' gearbox formula, Palmgren–Miner on Siemens' gearbox figures and Megadyne's tooth load method; no bearing, gearbox or belt was run to failure, and the load ratings of the EXCT-30's pulley shafts are estimates.
 | A slanted capsule's clearance to a box | A rod of radius 6 mm from (0, 0, 0) to (0.3, 0, 0.3) and a 0.1 m cube at (0.25, 0, 0.05): the cube's top edge through (0.2, y, 0.1) is (0.2 − 0.1) / √2 = 70.711 mm from the rod's line, so 64.711 mm; the cube at (0.15, 0, 0.1) holds the rod's point (0.125, 0, 0.125) 25 mm deep, an overlap of 31 mm | 1e-12 m | `a_slanted_capsule_keeps_the_hand_calculated_clearance_to_a_box`, sim-core |
 | A box inside another | A point at (0.02, 0, 0.01) in a 0.1 m cube leaves by the face at x = 0.05, 30 mm deep; a 0.02 m cube there 40 mm | 1e-12 m | `a_box_inside_another_is_as_deep_as_its_way_out`, sim-core |
 | Each drive monitor's trip, steps of 1/1024 s | Following error 1.01 rad beyond the 1 rad window at the first step; 0.2 rad beyond the 0.1 rad standstill window after 1 s (step 1024), never while moving; at the torque limit at standstill after 3 s (step 3072); torque 1.5 N m from the expected, beyond 0.3 · 3.8 N m, within 0.4 · 3.8 | exact | `each_monitor_trips_at_its_hand_counted_step`, fault |
@@ -500,6 +512,8 @@ The guide life row checks that the code computes the catalogue formula. It does 
 | A blocked axis at its current limit, single axis | F = T_max i / r = 3.8 · 5 / 0.02 = 950 N at rest against the box | 5 N (the motor's Coulomb friction, 0.02 N m) | `a_blocked_axis_pushes_with_the_hand_calculated_force_at_the_current_limit`, collision |
 | The axis not in contact stops on its fault reaction, xyz portal on a slab | Z blocked trips 1 / (0.25 · 10 / 0.02) = 8 ms after the contact; X from v = 0.8 m/s on OFF3 (3140 rad/s² at the motor, 12.56 m/s² at the carriage) in v² / (2a) = 25.48 mm, on OFF1 (1.256 m/s²) 254.8 mm; STO without a brake coasts more than 3 times as far | trip within 2 ms; distance within 2 ms at v of v² / (2a) | `the_axis_not_in_contact_stops_on_its_fault_reaction_ramp`, collision |
 | A D3 forearm rod's collision body | A 0.1 mm cube 20 mm from each rod's middle, square to it: clearance 20 − 6 = 14 mm, less the cube's half diagonal at most | 0.1 mm | `a_forearm_rod_is_no_wider_than_its_radius`, delta |
+
+The guide life row checks that the code computes the catalogue formula. It does not check the formula against a guide. The same holds for the life rows: they check that the code computes ISO 281 (a1 and a_ISO), Siemens' gearbox formula, Palmgren–Miner on Siemens' gearbox figures and Megadyne's tooth load method; no bearing, gearbox or belt was run to failure, and the load ratings of the EXCT-30's pulley shafts are estimates.
 
 ## Hand calculations: delta picker D3
 
@@ -595,7 +609,7 @@ inertias and centres of [its config](../crates/machine-wafer-handler/default.tom
 | The kinematics at φ = 60°, θ = 30° | Elbow (0, 0.32), wrist L u(90°) + L u(−30°) = (0.277128, 0.16) = 2 L cos φ u(θ) on the radial line, wafer centre (0.433013, 0.25), r = 0.5, the effector along θ; dr/dφ = −2 L sin φ = −0.554256 m/rad; condition 1 / sin φ = 1.154701; forward of inverse; motors 50 θ, 50 φ, 2π z / 0.01 | 1e-6; 1e-12 | `the_wrist_runs_on_the_radial_line_and_the_effector_keeps_its_direction` |
 | Refusals | Beyond 2 L + e out of reach; φ beyond 10° and 110° and θ beyond ±200° at a stop; 1 / sin φ above 5 (r above 0.806926 m) near the full extension | – | `targets_beyond_the_arm_its_stops_or_near_the_full_extension_are_refused` |
 | The R motor's inertia, retracted and extended | M_φφ = m₁ c₁² + I₁ + m₂ (L² + c₂² − 2 L c₂ cos 2φ) + I₂ + (m₃ + m_w) 4 L² sin² φ: 0.5499656 kg m² at r = 0.12 (1.354595 kg along r, 2.485862e-4 kg m² at the motor), 0.1876677 at r = 0.75 (2.215676 kg, 1.036671e-4); M_θφ = 0.13312 at every pose; the feedforward for r̈ = 1 m/s² | 1e-6 (the rounded figures 1e-5); 1e-9 | `the_r_motor_feels_the_hand_calculated_inertia_retracted_and_extended` |
-| The θ motor's inertia at two reaches | J_c + Σ (I + m |centre|²): 0.153033 kg m² at r = 0.12 (8.981318e-5 at the motor), 0.604751 at r = 0.75 (2.705002e-4), growing with r²; the feedforward for θ̈ = 1 rad/s² | 1e-5; 1e-9 | `the_theta_motor_feels_an_inertia_growing_with_the_reach` |
+| The θ motor's inertia at two reaches | J_c + Σ (I + m \|centre\|²): 0.153033 kg m² at r = 0.12 (8.981318e-5 at the motor), 0.604751 at r = 0.75 (2.705002e-4), growing with r²; the feedforward for θ̈ = 1 rad/s² | 1e-5; 1e-9 | `the_theta_motor_feels_an_inertia_growing_with_the_reach` |
 | The wafer pushed out in a turn | At r = 0.75 turning at √(μ g / r) = 1.980571 rad/s (μ 0.3) the wafer accelerates at μ g = 2.941995 m/s², 1.2 times the limit μ g / 1.2 = 2.451663; motor 2 holds the arm against −½ ∂M_θθ/∂φ θ̇² = 0.814776 N m (∂M_θθ/∂φ = −0.415420), 0.0162955 N m at the motor, and the rigid model under that feedforward does not accelerate | 1e-9; 1e-5 | `a_fast_turn_pushes_the_wafer_outwards_and_it_slips_at_the_hand_calculated_rate` |
 | Coriolis, extending during a turn | r = 0.5, ṙ = 0.5 m/s, θ̇ = 1 rad/s, no acceleration: the wafer at (r̈ − r θ̇², 2 ṙ θ̇ + r θ̈) = (−0.5, 1.0) m/s², 1.118034 | 1e-9; 1e-6 | `extending_during_a_turn_gives_the_wafer_the_coriolis_acceleration` |
 | The bands under 1 N m on the effector | K₁ = 2 k r₁² = 1692, K₂ = 2303 N m/rad; β = T / 2K₁ = 2.955083e-4, γ = T / 4K₁ + T / K₂ = 5.819704e-4 rad; the bands push back with exactly −T on γ and nothing on β; swings −T / (4 r₁ T₀) = −0.0555556 and −T / (2 r₂ T₀) = −0.0952381; at r = 0.75 the wafer centre at (0.750043, 1.889809e-4) and the effector 3.300103e-4 rad out of its radial line (the signal, and at a station only while dwelling) | 1e-6 | `the_bands_stretch_under_a_torque_and_turn_the_effector_out_of_its_line` |
@@ -709,7 +723,7 @@ Tests in `sim-machines/tests/line.rs`, unless said otherwise.
 | Machines needed for 1.2 times what one can do | 2 | – | `the_sizing_finds_how_many_machines_a_stream_needs` |
 | Two machines that lose nothing, parts at random, 4 runs of 10 min | The loss is at most −ln 0.05 × 1.67 parts on the belt at once / 403 parts = 1.24 % | 1e-9 | `runs_without_a_loss_bound_it_and_one_run_has_no_interval` |
 | The line of the first row, allowed 50 % and 40 %; one allowed exactly its mean | Fits; does not, both after 3 runs; undecided after 48 | – | `the_sizing_decides_by_the_interval_or_says_that_it_cannot` |
-| One machine that never lacks parts, MTBF 20 s, MTTR 5 s, 8 runs of 12,000 s | Available MTBF / (MTBF + MTTR) = 80 %, picks 0.8 of those without breakdowns | 1 % | `a_machine_that_breaks_down_is_available_for_mtbf_over_mtbf_and_mttr` |
+| One machine that never lacks parts, MTBF 20 s, MTTR 5 s, 8 runs of 12 000 s | Available MTBF / (MTBF + MTTR) = 80 %, picks 0.8 of those without breakdowns | 1 % | `a_machine_that_breaks_down_is_available_for_mtbf_over_mtbf_and_mttr` |
 | Two such machines with a buffer of 10 s of work between them | The Markov chain solved by hand: each works 4.5 / 6.125 = 73.5 % of the time, 8.2 % blocked or starved (66.7 % without a buffer, Buzacott; 80 % with an endless one) | 1 % of the time | `a_buffer_between_two_machines_carries_them_over_breakdowns_as_the_markov_chain_says` |
 | A buffer and breakdowns, the quick way against the full simulation | The same picks and breakdowns | one | `the_quick_line_with_a_buffer_and_breakdowns_is_the_full_one` |
 | Kinds with shares 1/4, 1/4, 1/2, the last taken by nobody | Lost: 1/2; picked 1/4 each | 5 %; 4 % | `kinds_go_where_they_are_taken_and_a_wrong_file_says_what` |
@@ -856,15 +870,15 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | A coil segment of the mover track weakened | half the force constant lost under a mover's whole plate: twice the holding current (0.049 A); a plate over the border of two segments loses 0.5 · 0.5 + 0.5 · 0.3 = 0.4; the other movers are bit for bit unchanged | 1 %, 1e-12 | `a_mover_over_a_weakened_segment_takes_the_current_the_lost_force_constant_asks`, `a_plate_over_two_segments_loses_the_shares_of_each` |
 | The palletiser's Z joint with its brake stuck open, drives disabled | it falls, by more than 1 cm and less than free fall 1/2 g t² = 0.44 m in 0.3 s; the working brake holds it within 0.1 mm | bounds | `an_arm_with_its_brakes_stuck_open_falls_and_the_working_brake_holds_it` |
 | A once-per-revolution load on the shaft (`eccentric_load`, 0.25 of the peak torque) | the drive holding at rest takes −A sin θ at the angle it rests at (2 % of A); over a move the load does A (cos θ0 − cos θ1) of work, the row `fault` (a source, negative), and the budget closes | 2 % of A; 0.3 % of the supply | `a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row` |
-| Ripples of a pitted race (3.585 and 5.415 per revolution), a shaft out of line (2), a pitted tooth face (14.4) | the strongest line of the motor's torque less J dω/dt at 60 rad/s | at 3.58, 5.42, 2.00, 14.40; heights 0.0763, 0.0762, 0.374, 0.0955 N m, by hand 0.0760, 0.0760, 0.380, 0.0950 |
-| A broken sun tooth, 2.4 passes per revolution | lines at its multiples only | strongest at 8 × 2.4 |
-| A dent of 10 × 15 N over 20 mm | work F w / 2 = 1.5 J | 1.500 J in the row `fault` |
-| A broken cord of the belt under the carriage at rest | 0.2 mm off, with EA of 200 kN as with the shipped one | 0.1998 and 0.1996 mm |
-| A screw 0.1 mm per metre long, 0.1 m beyond its middle | 0.01 mm further | within 0.2 µm, guide friction and gear efficiency off |
-| The wrong gearbox, 4 : 1 for 5 : 1 | 125 mm for 100 mm | 124.98 mm, following error 2e-6 rad |
-| A belt a tooth short | EA p / (2.2 travel) = 1136.4 N more | 1136.4 N |
-| A resolver of unequal amplitudes; a velocity loop with 0.3 of its gains | 1.5 mrad 8 times per revolution (4 pole pairs); a setpoint step jumps the torque by 0.3 Kp Δω | 1.51 mrad; 0.3000 Kp Δω, healthy 1.0000 |
-| Seven disturbances in one cycle | the budget closes | 1e-4 J of 123 J unaccounted |
+| Ripples of a pitted race (3.585 and 5.415 per revolution), a shaft out of line (2), a pitted tooth face (14.4) | the strongest line of the motor's torque less J dω/dt at 60 rad/s | 0.03 per revolution, heights 5 % (found at 3.58, 5.42, 2.00, 14.40; heights 0.0763, 0.0762, 0.374, 0.0955 N m, by hand 0.0760, 0.0760, 0.380, 0.0950) | `the_ripple_at_constant_speed_has_the_frequency_of_the_geometry` |
+| A broken sun tooth, 2.4 passes per revolution | lines at its multiples only | 0.02 of a pass (the strongest found at 8 × 2.4) | `a_broken_tooth_has_the_lines_of_its_passes` |
+| A dent of 10 × 15 N over 20 mm | work F w / 2 = 1.5 J | 0.01 J (found 1.500 J in the row `fault`) | `a_dent_in_the_rail_takes_its_friction_work_and_the_budget_has_it` |
+| A broken cord of the belt under the carriage at rest | 0.2 mm off, with EA of 200 kN as with the shipped one | 2 µm (found 0.1998 and 0.1996 mm) | `a_carriage_at_rest_stands_off_by_the_error_of_its_belt` |
+| A screw 0.1 mm per metre long, 0.1 m beyond its middle | 0.01 mm further | 0.2 µm, guide friction and gear efficiency off | `a_screw_with_a_lead_error_goes_wrong_with_the_travel` |
+| The wrong gearbox, 4 : 1 for 5 : 1 | 125 mm for 100 mm | 0.2 mm (found 124.98 mm, following error 2e-6 rad) | `a_wrong_gear_ratio_travels_wrong_by_the_ratio` |
+| A belt a tooth short | EA p / (2.2 travel) = 1136.4 N more | 2 % (found 1136.4 N) | `a_belt_a_tooth_short_has_the_pretension_of_the_missing_tooth` |
+| A resolver of unequal amplitudes; a velocity loop with 0.3 of its gains | 1.5 mrad 8 times per revolution (4 pole pairs); a setpoint step jumps the torque by 0.3 Kp Δω | 10 %; 0.01 (found 1.51 mrad; 0.3000 Kp Δω, healthy 1.0000) | `the_reading_the_winding_and_the_loop_gain_follow_their_laws` |
+| Seven disturbances in one cycle | the budget closes | 1e-3 of the supply (found 1e-4 J of 123 J unaccounted) | `the_energy_budget_closes_with_every_kind_of_disturbance` |
 | A cable snapped on the planar cable robot | its tension 0 and its strain 1/2 T² l / EA is the row `fault`; the platform leaves its place | 2 % | `a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row` |
 | A link of the SCARA bent by 0.02 rad | the flange at 0.1625 (1 + e^(0.02 i)) and 0.275 turned by 0.02 more, 5 to 8.75 mm off | 0.02 mm | `a_bent_link_puts_the_flange_off_by_its_kink_times_the_lever` |
 | The six-axis arm's forearm broken in its middle | the masses beyond times g and their heights are the row `fault`; the piece falls g t² / 2 = 0.110 m in 0.15 s | 0.02 J, 1 mm | `a_broken_link_drops_what_it_carried_and_books_its_energy` |
@@ -1153,7 +1167,7 @@ and the efficiency acts on the whole force the screw passes, inertial force incl
 (`Gearbox::loss_factor`). Neither is missing; both make the model heavier, not lighter. The efficiency was the wrong
 figure (above). The shaft: the remaining 54 kg is three fifths of the shaft's 88 kg, which fits a threaded part lighter
 than a solid shaft at the nominal diameter and journals thinner than it, but the source gives neither, and the three
-recordings do not pin it closer (moved mass 496 ± 3, 500 ± 135 and 510 ± 11 kg). A carriage of 342 kg would make the torques fit and
+recordings do not pin it closer (moved mass 496 ± 3, 499 ± 135 and 510 ± 11 kg). A carriage of 342 kg would make the torques fit and
 would contradict the sweeps. The first mode stays at 137.02 Hz (`sim-cli modes`): the efficiency does not enter it.
 Against it, the torque per force at the table (below) reads as an efficiency of 0.77 to 0.81; at that efficiency the
 table alone would be 494 to 519 kg at the motor, more than the fit's 496 kg for everything, so the inertia does not
@@ -1193,7 +1207,7 @@ in sim-components):
   level more slowly, a second, longer scale that one σ does not have.
 - **The held force.** It is the friction holding what the speed loop's integrator had when the axis stopped, so its sign
   depends on the last deceleration: the S-profile and the constant-speed run both stop moving backwards and hold −242 and
-  +354 N. The model holds the right sign and two thirds on the S-profile, the right sign on the sine, the wrong one on
+  +355 N. The model holds the right sign and two thirds on the S-profile, the right sign on the sine, the wrong one on
   the constant-speed run (−184 N): its last stop is a ramp at 0.1 m/s whose loop dynamics the stand-in loops do not
   reproduce. On that recording the rest rows (6 %) leave 3.29 N m RMS, the moving rows 0.347 N m (2.4 %); without the
   presliding state it held nothing, and its whole RMS was 0.66 N m (4.5 %): that check is worse with the new friction.
@@ -1422,7 +1436,7 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 - The test runs on a real axis (stage D2) have not been made.
 - Trace import, replay and fit have seen one real machine's recordings, converted to CSV by a script; a drive's own export (Startdrive, TwinCAT, CODESYS) with its column names, units and sampling is still untested.
 - The following error is compared on that one bench only, whose loops ran on a dSPACE board; drive vendors do not document their internal filters.
-- The screw's efficiency from its lead angle (`effects.screw_lead_efficiency`): μ = 0.003 is THK's general value, not measured on any screw; the bench's fit prefers it to 0.9 through the moved mass and friction, which does not measure the efficiency by itself. Driven back the screw loses by its own efficiency, THK's back-drive formula (1 − μ / tan β) / (1 + μ tan β) with the same μ (0.98963 at the bench's lead against 0.98972 driving). The screw shaft's inertia is a solid cylinder at the nominal diameter over `screw.length_m`, journals and threads not told apart; the bench's fit leaves 57 kg of it unexplained.
+- The screw's efficiency from its lead angle (`effects.screw_lead_efficiency`): μ = 0.003 is THK's general value, not measured on any screw; the bench's fit prefers it to 0.9 through the moved mass and friction, which does not measure the efficiency by itself. Driven back the screw loses by its own efficiency, THK's back-drive formula (1 − μ / tan β) / (1 + μ tan β) with the same μ (0.98963 at the bench's lead against 0.98972 driving). The screw shaft's inertia is a solid cylinder at the nominal diameter over `screw.length_m`, journals and threads not told apart; the bench's fit leaves 54 kg of it unexplained.
 
 **Faults and wear.**
 
@@ -1431,7 +1445,7 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 - The service life of 20 000 h rests on ball-screw L10 lives and on planetary gearbox catalogues (more than 20 000 h under stated load, bearings' L10 above 5 000 h at a service factor of 1); belt makers publish service factors, not hours, so the belt's share of it is an assumption, and a real life falls with the cube of the load.
 - What comes loose (`pulley/slip`, `clamp/slip`, `web/slip`, the plays) is checked against hand calculations and the energy budget (`faults_loose.rs`), not against a loose hub on a machine. The friction is Coulomb's with one level: no difference between sticking and sliding, no wear as it slides. A loose belt clamp lets belt out and never takes it back. The clearance of a pin is play at the drive, not the rod's rattle across itself.
 - No fault has been compared with a real failure. The drive monitors' time to detection is that of the model's monitors, which are not a vendor's.
-- A forced tooth skip is one pitch of the belt at the step the fault begins (by hand: 1/2 EA p^2 (1/L1 + 1/L2), 27.7 J on the shipped single axis, tested to -7 % / +1 %), and the stiff belt then jumps on by itself (4 jumps in all in the measured run); the budget closes to 0.12 % of that energy. A snapped cable is cut from the platform's forces, the drum's and the energy at once; the planar robot's fault row is checked against 1/2 T^2 l / EA to 2 %. A snap of one cable of the rigid model is refused by design (`error-fault-needs-effect`: `cable_stretch`): the rigid model has no state for a winch that no longer holds a cable, and its motor work would have nowhere to go. A brake that fails on a vertical axis is `brake/stuck_open` (falls), `motor/brake_wear` (slides by the torque left) and `brake/stuck_closed`; there is no further kind. The slip and play elements, the strain-wave tooth skip are not built: each needs a state for what slips or plays, which the shipped machines' states do not have (the once-per-revolution load is built as a torque on the shaft, `motor.<id>/eccentric_load`, with its work booked in the row `fault`; the bent screw's critical speed and the belt length are not).
+- A forced tooth skip is one pitch of the belt at the step the fault begins (by hand: 1/2 EA p^2 (1/L1 + 1/L2), 27.7 J on the shipped single axis, tested to -7 % / +1 %), and the stiff belt then jumps on by itself (4 jumps in all in the measured run); the budget closes to 0.12 % of that energy. A snapped cable is cut from the platform's forces, the drum's and the energy at once; the planar robot's fault row is checked against 1/2 T^2 l / EA to 2 %. A snap of one cable of the rigid model is refused by design (`error-fault-needs-effect`: `cable_stretch`): the rigid model has no state for a winch that no longer holds a cable, and its motor work would have nowhere to go. A brake that fails on a vertical axis is `brake/stuck_open` (falls), `motor/brake_wear` (slides by the torque left) and `brake/stuck_closed`; there is no further kind. The gearbox's tooth skip (`gearbox/tooth_skip`) is one jump of its input by `tooth_skip_rad`, not a strain wave gear ratcheting under overload; the once-per-revolution load is a torque on the shaft (`motor.<id>/eccentric_load`), with its work booked in the row `fault`. A bent screw's critical speed is not built.
 - The T-gantry's energy budget with a torn belt and the hard stops on is off by up to 1.5 % of the supply (0.9 % in the shipped run): the stop's damper switches on at the contact, a jump of 34 kW in the loss power, and the budget takes the losses at the end of each base step, so the jump costs up to its size times the step, of either sign by where the contact falls in a step (-0.43 J at 62.5 µs, +0.17 J at 31 µs, 0.0008 J at 15.6 µs; 0.013 J when the fall is integrated alone with the loss at every 2 µs, and nothing with the damper off). It is the budget's sampling, not the model; the budget does not refine at contacts. Without the stops a torn belt lets the carriage fall past its stroke, where the belt's geometry means nothing, and the gap grows with the time of that fall.
 - A broken delta's platform swings longer than a real one would: ball-joint friction, joints popping off at their end angle and rods, arms and platform meeting are not modelled, and the rods' stiffness and damping are estimates. What fell off pushes nothing. A broken rod of the D2, the tripod and the hexapods has no model.
 
@@ -1446,7 +1460,7 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 - idler, cable chain, hard stop and brake values; sensor noise levels
 - guide and pulley shaft ratings and the belt tension rating of the EXCT (Festo publishes none; the belt figure is from another maker's belts of the same build)
 
-The default configs of both machines are placeholders throughout.
+The default configs of the single axis and the T-gantry are placeholders throughout; the head of every other machine's config says which of its values are estimates.
 
 **Models that are implemented but not compared with anything outside the code:**
 
