@@ -3021,7 +3021,7 @@ fn switching_to_a_machine_with_fewer_motors_keeps_the_sweep_motor_in_range() {
 
 /// Parts typed by name, as `--motor`, `--supply` and `--gearbox` on the command line: the config they give
 /// is the one the command line runs, and the one the motor search's button gives for the same motor. Names
-/// the catalogue does not have are refused in words, and so is any name in a config without `[parts]`.
+/// the catalogue does not have are refused in words. A file without `[parts]` takes names too, as on the command line.
 #[test]
 fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() {
     use sim_components::catalog::resolve;
@@ -3079,7 +3079,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
         assert_eq!(typed.messages.last(), Some(&(key, name.to_string())));
         assert!(typed.config == before && typed.tr.tr_arg(key, name).contains(name));
     }
-    // A config without `[parts]` takes no names, as on the command line.
+    // A config without `[parts]` takes a name, as on the command line, and one the catalogue does not have is refused.
     let mut table: toml::Table = entry.default_config.parse().unwrap();
     table.remove("parts");
     let file = temp_file(entry, "no-parts.toml");
@@ -3087,10 +3087,15 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     typed.open_config(&file);
     assert_eq!(typed.inputs.parts, ["", "", "", "", "", "", ""].map(String::from));
     let opened = typed.config.clone();
+    typed.inputs.parts[0] = "1FK9999-9XX".into();
+    typed.apply_parts();
+    assert_eq!(typed.messages.last(), Some(&("error-config-part-motor", "1FK9999-9XX".to_string())));
+    assert!(typed.config == opened);
     typed.inputs.parts[0] = motor.into();
     typed.apply_parts();
-    assert_eq!(typed.messages.last(), Some(&("error-config-missing", "parts.motor".to_string())));
-    assert!(typed.config == opened);
+    let mut cli = sim_components::load_config(entry, &toml::to_string(&table).unwrap()).unwrap();
+    sim_components::set_config_text(entry, &mut cli, &format!("parts.motor = {motor:?}")).unwrap();
+    assert!(typed.config == cli && typed.config != opened, "{:?}", typed.messages.last());
 }
 
 /// The overlay of a replay in the app, as `sim-cli replay --out` writes it: per quantity and motor the trace and
