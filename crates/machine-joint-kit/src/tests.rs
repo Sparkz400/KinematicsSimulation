@@ -327,7 +327,7 @@ fn the_arm_reads_its_urdf_from_a_file() {
     let mut cfg = URDF_ARM.config();
     cfg.set_text("arm.urdf_file = \"no/such/file.urdf\"").unwrap();
     assert!((URDF_ARM.build)(&cfg).is_err());
-    let path = std::env::temp_dir().join("joint-kit-test-scara.urdf");
+    let path = std::env::temp_dir().join(format!("joint-kit-test-scara-{}.urdf", std::process::id()));
     std::fs::write(&path, include_str!("../urdf/scara.urdf")).unwrap();
     let mut cfg = SCARA.config();
     cfg.set_text(&format!("arm.urdf_file = {:?}", path.to_str().unwrap())).unwrap();
@@ -718,7 +718,7 @@ fn the_tool_space_cycles_pass_their_verdicts() {
 /// One steel tube of 60 x 4 mm, 0.8 m long and 4.5 kg, on a joint about y, lying along x: as a link that bends
 /// (effects.link_bending) it is a cantilever from its joint, with nothing at its tip.
 fn one_bending_link() -> Box<dyn Machine> {
-    let path = std::env::temp_dir().join("joint-kit-test-one-link.urdf");
+    let path = std::env::temp_dir().join(format!("joint-kit-test-one-link-{}.urdf", std::process::id()));
     std::fs::write(
         &path,
         r#"<?xml version="1.0"?>
@@ -853,7 +853,7 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does_two_way() {
         // The tube of `one_bending_link`, acting back on its joint.
         let one = one_bending_link();
         drop(one);
-        let path = std::env::temp_dir().join("joint-kit-test-one-link.urdf");
+        let path = std::env::temp_dir().join(format!("joint-kit-test-one-link-{}.urdf", std::process::id()));
         for edit in [
             format!("arm.urdf_file = {:?}", path.to_str().unwrap()),
             "arm.gear_ratios = [120.0]".into(),
@@ -899,7 +899,7 @@ fn tube_with_tip(
             r#"<inertial><origin xyz="{at} 0 0"/><mass value="{mass}"/><inertia ixx="{xx}" ixy="0" ixz="0" iyy="{yy}" iyz="0" izz="{zz}"/></inertial>"#
         )
     };
-    let path = std::env::temp_dir().join(format!("joint-kit-test-{name}.urdf"));
+    let path = std::env::temp_dir().join(format!("joint-kit-test-{name}-{}.urdf", std::process::id()));
     std::fs::write(
         &path,
         format!(
@@ -1147,7 +1147,7 @@ const TWO_LINKS: &str = r#"<robot name="two"><link name="b"/>
 /// zero there.
 #[test]
 fn the_joint_space_feedforward_has_the_coriolis_torques_of_a_two_link_arm() {
-    let path = std::env::temp_dir().join("joint-kit-test-two-links.urdf");
+    let path = std::env::temp_dir().join(format!("joint-kit-test-two-links-{}.urdf", std::process::id()));
     std::fs::write(&path, TWO_LINKS).unwrap();
     let mut cfg = rigid(&URDF_ARM);
     for edit in [
@@ -1328,7 +1328,7 @@ fn the_parallelogram_rod_stretches_in_series_with_motor_threes_gearbox() {
 /// the pivot turns with the forearm; the rod (8 kg) pinned on the forearm 0.3 m behind the pivot stays parallel to the
 /// post, its axial stiffness 2.14e8 N/m carrying the motor's joint. Loss-free, without gravity, plus `edits`.
 fn rocker(edits: &[&str]) -> Box<dyn Machine> {
-    let path = std::env::temp_dir().join("joint-kit-test-rocker.urdf");
+    let path = std::env::temp_dir().join(format!("joint-kit-test-rocker-{}.urdf", std::process::id()));
     std::fs::write(
         &path,
         r#"<?xml version="1.0"?>

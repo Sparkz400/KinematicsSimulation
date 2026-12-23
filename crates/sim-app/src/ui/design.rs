@@ -265,7 +265,7 @@ fn stand(ui: &mut Ui, model: &Model, form: &mut StandForm, actions: &mut Vec<Act
             }
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let name = ui.label(tr("ui-stand-profile"));
         ui.add(TextEdit::singleline(&mut form.profile).desired_width(110.0)).labelled_by(name.id);
         let names = || sim_components::catalog::profiles().iter().map(|p| p.name.to_string()).collect();

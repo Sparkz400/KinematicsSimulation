@@ -408,7 +408,10 @@ fn a_broken_gantry_or_tool_is_refused() {
         }
     };
     let gantry = read("dual-gantry.toml");
-    assert!(refused(&gantry, "drives = { mx1 = -0.6, mx2 = 0.6 }\n", "").starts_with("machine.rack[rack_x2].axis"));
+    assert!(
+        refused(&gantry, "drives = { mx1 = \"gantry.drive_lever_1_m\", mx2 = \"gantry.drive_lever_2_m\" }\n", "")
+            .starts_with("machine.rack[rack_x2].axis")
+    );
     let raised = gantry.replacen("axes = [\"x\"]\npos = [750, 0]", "axes = [\"x\"]\noffset_m = [0.0, 0.0, 0.1]", 1);
     assert_ne!(raised, gantry, "the change applies");
     let build = |text: &str| {
@@ -426,7 +429,7 @@ fn a_broken_gantry_or_tool_is_refused() {
     plain.derivatives(&state, &held, &mut da);
     high.derivatives(&state, &held, &mut db);
     assert_eq!(da, db);
-    let other = refused(&gantry, "mx2 = 0.6 }", "mx2 = 0.6, my = 0.0 }");
+    let other = refused(&gantry, "\"gantry.drive_lever_2_m\" }", "\"gantry.drive_lever_2_m\", my = 0.0 }");
     assert!(other.starts_with("machine.gantry[bridge_yaw].drives.my"), "{other}");
     let portal = read("portal-c.toml");
     let axes = refused(&portal, "axes = [\"x\", \"y\", \"z\"]\nrotaries", "axes = [\"y\", \"x\", \"z\"]\nrotaries");

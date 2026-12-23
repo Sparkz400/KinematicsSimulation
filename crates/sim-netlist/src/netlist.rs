@@ -2162,7 +2162,7 @@ mod tests {
     /// (refused, naming the key); with length 1.0 it is exactly 0 (refused), with 1.01 it is 0.01 m (accepted).
     #[test]
     fn a_section_that_gets_no_longer_within_the_stroke_is_refused() {
-        let length = |l: &str| shipped("single-axis.toml", |t| with(t, "length_m = 2.45", &format!("length_m = {l}")));
+        let length = |l: &str| shipped("single-axis.toml", |t| with(t, "belt_x_m = 2.45", &format!("belt_x_m = {l}")));
         assert!(length("2.45").is_ok());
         assert!(length("1.01").is_ok());
         for l in ["1.0", "0.5"] {

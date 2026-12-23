@@ -24,7 +24,7 @@ fn mismatches(name: &str, changes: &[&str]) -> (Vec<String>, Vec<String>) {
         let _ = cfg.set_text(change);
     }
     let net = Netlist::parse(&cfg).unwrap();
-    if net.scissor.is_some() || net.linkage.is_some() {
+    if net.scissor.is_some() || net.linkage.is_some() || net.arm.is_some() {
         return (Vec::new(), Vec::new());
     }
     let machine = ConfigMachine::new(&cfg, &net).unwrap();

@@ -2982,7 +2982,7 @@ fn a_machine_is_put_on_a_table_and_its_profile_chosen() {
     let mut d = Driver::new();
     d.tab("ui-design");
     let before = d.state().model.config.clone();
-    d.button_of("ui-stand-put");
+    press(&mut d, "ui-stand-put");
     d.wait("the stand", |d| sim_components::stand::given(&d.state().model.config));
     let members = |d: &Driver| {
         let mut scene = sim_core::Scene::default();
@@ -3178,10 +3178,12 @@ fn a_line_is_worked_out_and_played_in_the_view() {
     let folder = std::env::temp_dir().join(format!("sim-line-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let id = MACHINES[0].id;
-    let config = format!("{}/../machine-{id}/conveyor.toml", env!("CARGO_MANIFEST_DIR")).replace('\\', "/");
+    // Beside the line file: one from elsewhere is refused.
+    std::fs::copy(format!("{}/../machine-{id}/conveyor.toml", env!("CARGO_MANIFEST_DIR")), folder.join("cell.toml"))
+        .unwrap();
     let machine = |name: &str, at: f64| {
         format!(
-            "[[machine]]\nname = \"{name}\"\nmachine = \"{id}\"\nconfig = \"{config}\"\nbelt = \"in\"\nat_m = {at}\n"
+            "[[machine]]\nname = \"{name}\"\nmachine = \"{id}\"\nconfig = \"cell.toml\"\nbelt = \"in\"\nat_m = {at}\n"
         )
     };
     let belt = "[[belt]]\nname = \"in\"\nlength_m = 4.0\nspeed_m_s = 0.2\nparts_per_min = 20.0\n";

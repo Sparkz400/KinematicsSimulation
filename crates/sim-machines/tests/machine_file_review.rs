@@ -11,14 +11,23 @@ fn hbot() -> String {
         .unwrap()
         .replace("\r\n", "\n")
 }
-/// The H-bot's tables without its bridge's yaw: `[gantry]` and its bounds are values of the `[[machine.gantry]]` node
-/// the review's netlists do not have, and a file refuses a table no node reads.
+/// The H-bot's tables without its bridge's yaw and its sections' lengths: `[gantry]`, its bounds and the places of its
+/// belts are values of nodes the review's netlists do not have, and a file refuses a value no node reads.
 fn base() -> String {
     let t = hbot();
     let t = &t[..t.find("[machine]\n").unwrap()];
     let (head, rest) = t.split_at(t.find("[gantry]\n").unwrap());
     let rest = &rest[rest.find("\n\n").unwrap() + 2..];
-    format!("{head}{rest}").lines().filter(|l| !l.starts_with("gantry.")).map(|l| format!("{l}\n")).collect()
+    format!("{head}{rest}")
+        .lines()
+        .filter(|l| {
+            !l.starts_with("gantry.")
+                && !["belt_2_m", "belt_3_m", "far_end_m", "motor_b_m", "span_x_m", "span_y_m"]
+                    .iter()
+                    .any(|k| l.starts_with(k))
+        })
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 fn known() -> Vec<Config> {
     MACHINES.iter().map(|m| m.config()).collect()
