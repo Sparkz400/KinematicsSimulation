@@ -17,11 +17,12 @@
 
 pub use sim_components::chain::condition_number;
 use sim_components::chain::solve;
-use sim_components::rigid::{Chain, M3, V3, dot, log, matmul, transpose};
+use sim_components::rigid::{BodyMotion, Chain, IDENTITY, M3, V3, cross, dot, log, matmul, mul, room, transpose};
 use std::f64::consts::PI;
 use std::sync::Mutex;
 
 /// Which kinematics maps the tool pose to the joints.
+#[derive(Clone)]
 pub enum Tool {
     /// The tool pose is the joints (rad, m).
     Joints,
@@ -53,6 +54,7 @@ fn is_turn(a: usize) -> bool {
 pub type Forward<'a> = &'a dyn Fn(&[f64]) -> (M3, V3);
 
 /// The SCARA's geometry, read from its chain at zero.
+#[derive(Clone)]
 pub struct Scara {
     /// Joint 1's axis (x, y).
     base: [f64; 2],
@@ -186,6 +188,20 @@ pub struct Pose {
     last: Mutex<Option<Vec<f64>>>,
 }
 
+/// Without the last solution, as built.
+impl Clone for Pose {
+    fn clone(&self) -> Self {
+        Self {
+            axes: self.axes.clone(),
+            home: self.home.clone(),
+            goal: self.goal.clone(),
+            weight: self.weight.clone(),
+            last: Mutex::new(None),
+            ..*self
+        }
+    }
+}
+
 impl Pose {
     /// `None` where the home is not one position per joint, the axes are not a rising selection of the six (after
     /// `FIRST_JOINT`, where it leads), or there are more axes than joints or more than one joint to spare.
@@ -232,8 +248,12 @@ impl Pose {
     /// between them; its m-th part 0), whatever the joints turn the tool about d. The rotation vector's own parts would
     /// change with that turn, so that the same rx, ry pointed the tool elsewhere at another twist.
     fn coordinates(&self, fk: Forward, q: &[f64], scale: f64) -> Vec<f64> {
-        let (rot, pos) = fk(q);
-        let relative = matmul(&rot, &transpose(&self.zero_rot));
+        self.coordinates_of(&fk(q), q, scale)
+    }
+
+    /// `coordinates` with the flange at the joints known.
+    fn coordinates_of(&self, (rot, pos): &(M3, V3), q: &[f64], scale: f64) -> Vec<f64> {
+        let relative = matmul(rot, &transpose(&self.zero_rot));
         let held: Vec<usize> = (0..3).filter(|k| self.axes.contains(&(3 + k))).collect();
         let turn = match held[..] {
             [a, b] => {
@@ -271,73 +291,65 @@ impl Pose {
         let mut p = q.to_vec();
         for c in 0..n {
             p[c] = q[c] + 1e-6;
-            let a = self.coordinates(fk, &p, self.length);
-            let ra = fk(&p).0;
+            let (at_a, ja) = (fk(&p), p[0]);
             p[c] = q[c] - 1e-6;
-            let b = self.coordinates(fk, &p, self.length);
-            let spin = log(&matmul(&ra, &transpose(&fk(&p).0)));
+            let (at_b, jb) = (fk(&p), p[0]);
+            p[c] = q[c];
+            if geometric {
+                let spin = log(&matmul(&at_a.0, &transpose(&at_b.0)));
+                for r in 0..m {
+                    j[r * n + c] = match self.axes[r] {
+                        FIRST_JOINT => (ja - jb) / 2e-6,
+                        ax if is_turn(ax) => self.length * spin[ax - 3] / 2e-6,
+                        ax => (at_a.1[ax] - at_b.1[ax]) / 2e-6,
+                    };
+                }
+                continue;
+            }
+            p[c] = q[c] + 1e-6;
+            let a = self.coordinates_of(&at_a, &p, self.length);
+            p[c] = q[c] - 1e-6;
+            let b = self.coordinates_of(&at_b, &p, self.length);
             p[c] = q[c];
             for r in 0..m {
-                j[r * n + c] = match self.axes[r] {
-                    ax if geometric && is_turn(ax) => self.length * spin[ax - 3] / 2e-6,
-                    _ => (a[r] - b[r]) / 2e-6,
-                };
+                j[r * n + c] = (a[r] - b[r]) / 2e-6;
             }
         }
         j
     }
 
-    /// The flange's angular speed |w| (rad/s) and angular acceleration |dw/dt| (rad/s^2) at joints q moving at qd and qdd:
-    /// w = J_w(q) qd from the spin between the flange's orientations a microradian either side of each joint (the
-    /// geometric Jacobian's turn rows, without the weighting length), and dw/dt = J_w qdd + (d J_w / dt) qd, the second
-    /// term by a central difference of J_w along qd. What the tool axes' limits on rx, ry and rz have to bound: those
-    /// act on the rotation vector's rates, not on this.
+    /// The flange's angular speed |w| (rad/s) and angular acceleration |dw/dt| (rad/s^2) at the `chain`'s joints q moving
+    /// at qd and qdd, from the bodies' spins (`Chain::motions`): w = sum of a_i qd_i over the turning joints' axes a_i,
+    /// dw/dt = sum of a_i qdd_i + da_i/dt qd_i. What the tool axes' limits on rx, ry and rz have to bound: those act on
+    /// the rotation vector's rates, not on this.
     ///
     /// A tool with fewer than three turn axes (the five-axis arm's rx, ry) leaves the turn about the others to the
     /// joints: about where the tool points, which no limit of its own bounds. Only w's part about the flange's directions
     /// that the tool's turns stand for counts then, each that which lies along base x, y or z at zero joints, d_k =
-    /// R(q) R_0^T e_k; the turn about the others is the joints' (their speeds are judged on their own).
-    pub fn angular_motion(&self, fk: Forward, q: &[f64], qd: &[f64], qdd: &[f64]) -> (f64, f64) {
-        let held: Vec<usize> = (0..3).filter(|k| self.axes.contains(&(3 + k))).collect();
-        let spin = |at: &[f64], v: &[f64]| -> V3 {
-            let (mut w, mut p) = ([0.0; 3], at.to_vec());
-            for c in (0..v.len()).filter(|&c| v[c] != 0.0) {
-                p[c] = at[c] + 1e-6;
-                let ra = fk(&p).0;
-                p[c] = at[c] - 1e-6;
-                let rel = log(&matmul(&ra, &transpose(&fk(&p).0)));
-                p[c] = at[c];
-                for k in 0..3 {
-                    w[k] += rel[k] / 2e-6 * v[c];
+    /// R(q) R_0^T e_k, dd_k/dt = w x d_k; the turn about the others is the joints' (their speeds are judged on their own).
+    pub fn angular_motion(&self, chain: &Chain, q: &[f64], qd: &[f64], qdd: &[f64]) -> (f64, f64) {
+        let (rot, w, dw) = room::<BodyMotion, 12, _>(chain.len(), |on| {
+            chain.motions(q, qd, on);
+            let mut dw = on.last().map_or([0.0; 3], |b| b.turning);
+            for (b, a) in on.iter().zip(qdd).filter(|(b, _)| !b.prismatic) {
+                (0..3).for_each(|k| dw[k] += b.axis[k] * a);
+            }
+            on.last().map_or((IDENTITY, [0.0; 3], dw), |b| (matmul(&b.rot, &chain.tip_rot), b.spin, dw))
+        });
+        let (mut speed, mut rate) = (w, dw);
+        if !(3..6).all(|a| self.axes.contains(&a)) {
+            (speed, rate) = ([0.0; 3], [0.0; 3]);
+            for k in (0..3).filter(|k| self.axes.contains(&(3 + k))) {
+                // Row k of R_0 is R_0^T e_k.
+                let d = mul(&rot, self.zero_rot[k]);
+                let (along, turned) = (dot(w, d), cross(w, d));
+                for i in 0..3 {
+                    speed[i] += along * d[i];
+                    rate[i] += dot(dw, d) * d[i] + along * turned[i];
                 }
             }
-            if held.len() == 3 {
-                return w;
-            }
-            // Row k of R_0 is R_0^T e_k.
-            let r = fk(at).0;
-            let mut along = [0.0; 3];
-            for &k in &held {
-                let d: V3 = std::array::from_fn(|i| (0..3).map(|j| r[i][j] * self.zero_rot[k][j]).sum());
-                let part = dot(w, d);
-                (0..3).for_each(|i| along[i] += part * d[i]);
-            }
-            along
-        };
-        let w = spin(q, qd);
-        let mut a = spin(q, qdd);
-        let speed = qd.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if speed > 0.0 {
-            let step = |sign: f64| -> V3 {
-                let at: Vec<f64> = q.iter().zip(qd).map(|(q, v)| q + sign * 1e-3 * v / speed).collect();
-                spin(&at, qd)
-            };
-            let (plus, minus) = (step(1.0), step(-1.0));
-            for k in 0..3 {
-                a[k] += speed * (plus[k] - minus[k]) / 2e-3;
-            }
         }
-        (dot(w, w).sqrt(), dot(a, a).sqrt())
+        (dot(speed, speed).sqrt(), dot(rate, rate).sqrt())
     }
 
     /// J^T (J J^T + damping I)^-1 rhs, J of m rows and n columns.

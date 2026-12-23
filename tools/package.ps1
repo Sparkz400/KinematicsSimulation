@@ -1,10 +1,10 @@
-# Builds the release binaries (the profile `release` as Cargo.toml has it) and packs them into
+# Builds the binaries (Cargo.toml's profile `ship`) and packs them into
 # dist/kinematics-simulation-<version>-windows-x64.zip with README, licences, docs, the three example configs and
 # THIRD-PARTY-LICENSES.md, and the MSI from the same folder (tools/installer.wxs), when WiX 5 is installed:
 # dotnet tool install --global wix --version 5.0.2
 # Run from anywhere: pwsh tools/package.ps1 [build|sign|pack|sign-msi]. Honours CARGO_TARGET_DIR. One step alone, for the
 # release workflow, which signs on a machine that compiled nothing (docs/development/signing.md): build leaves the
-# programs in the target folder's release\, sign signs them there, pack packs them, sign-msi signs the MSI in dist. Without
+# programs in the target folder's ship\, sign signs them there, pack packs them, sign-msi signs the MSI in dist. Without
 # a word: all four. The two that sign take WINDOWS_CERTIFICATE (a PFX in base64) and WINDOWS_CERTIFICATE_PASSWORD, and
 # start signtool alone; where they are not set, the files stay unsigned.
 param([ValidateSet('all', 'build', 'sign', 'pack', 'sign-msi')][string]$Step = 'all')
@@ -79,14 +79,14 @@ FILETYPE $(if ($file -like '*.dll') { 2 } else { 1 })
 "@
             & $rc /nologo /fo "$resources/$package.res" "$resources/$package.rc"
             if ($LASTEXITCODE -ne 0) { throw "rc failed for $package" }
-            cargo rustc --release --locked -p $package @($what -split ' ') -- -C "link-arg=$resources\$package.res"
+            cargo rustc --profile ship --locked -p $package @($what -split ' ') -- -C "link-arg=$resources\$package.res"
             if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $package" }
         }
     } finally {
         $env:RUSTFLAGS = $flags
     }
 }
-if ($Step -in 'all', 'sign') { Add-Signature ($programs.Values | ForEach-Object { Join-Path $target "release/$($_[1])" }) }
+if ($Step -in 'all', 'sign') { Add-Signature ($programs.Values | ForEach-Object { Join-Path $target "ship/$($_[1])" }) }
 if ($Step -eq 'sign-msi') { Add-Signature $msi }
 if ($Step -notin 'all', 'pack') { return }
 
@@ -95,7 +95,7 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force "$stage/bin", "$stage/configs/t-gantry", "$stage/configs/single-axis" | Out-Null
 
 foreach ($package in $programs.Keys) {
-    Copy-Item (Join-Path $target "release/$($programs[$package][1])") "$stage/bin/"
+    Copy-Item (Join-Path $target "ship/$($programs[$package][1])") "$stage/bin/"
 }
 Copy-Item README.md, CHANGELOG.md, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-LICENSES.md $stage
 Copy-Item -Recurse docs "$stage/docs"

@@ -364,6 +364,9 @@ pub struct Controller {
     pub setpoint_offset: Vec<f64>,
     motor_pos: Vec<f64>,
     motor_vel: Vec<f64>,
+    /// Room for a cycle's tool poses and motor angles (`update`), so that no cycle allocates; nothing is kept in it.
+    #[serde(skip)]
+    room: [Vec<f64>; 4],
     /// The setpoints as planned. With input shaping, `set_pos` and its rates are these spread over time;
     /// without, the same.
     raw_pos: Vec<f64>,
@@ -617,6 +620,7 @@ impl Controller {
             setpoint_offset: vec![0.0; axes],
             motor_pos: vec![0.0; motors],
             motor_vel: vec![0.0; motors],
+            room: Default::default(),
             raw_pos: vec![0.0; axes],
             raw_vel: vec![0.0; axes],
             raw_acc: vec![0.0; axes],
@@ -2424,13 +2428,15 @@ impl Controller {
             // With a load-side encoder (effects.load_encoder) the position loop measures the tool axes, in whole
             // steps of the scale, as motor angles through the rigid kinematics; the speed loop keeps the motor's.
             // The scale is mounted on the frame: it reads `Machine::scale_state`, the carriage against the frame.
+            let [tool, rate, motors, actual] = &mut self.room;
+            [&mut *tool, &mut *rate].into_iter().for_each(|v| v.clone_from(&self.set_pos));
+            motors.resize(self.drives.len(), 0.0);
             let load = self.load_encoder.map(|scale| {
-                let axes = self.set_pos.len();
-                let (mut tool, mut rate, mut motors) = (vec![0.0; axes], vec![0.0; axes], vec![0.0; self.drives.len()]);
-                machine.scale_state(state, &mut tool, &mut rate);
+                [&mut *tool, &mut *rate, &mut *motors].into_iter().for_each(|v| v.fill(0.0));
+                machine.scale_state(state, tool, rate);
                 tool.iter_mut().for_each(|x| *x = quantise(*x + self.bus_faults.load_offset, scale));
-                machine.inverse(&tool, &mut motors);
-                motors
+                machine.inverse(tool, motors);
+                &*motors
             });
             let cycle = self.n_position as f64 * self.profile_cycle / self.n_profile as f64;
             let measured = |k: usize, drive: &Drive| load.as_ref().map_or(drive.encoder(), |l| l[k]);
@@ -2461,11 +2467,15 @@ impl Controller {
                 }
             }
             // Following error per motor, transformed back to the tool axes for display.
-            let (set, actual): (Vec<f64>, Vec<f64>) =
-                self.drives.iter().map(|d| (d.position_setpoint, d.position_setpoint - d.following_error)).unzip();
-            let (mut tool_set, mut tool_actual) = (self.set_pos.clone(), self.set_pos.clone());
-            machine.forward(&set, &mut tool_set);
-            machine.forward(&actual, &mut tool_actual);
+            motors.clear();
+            motors.extend(self.drives.iter().map(|d| d.position_setpoint));
+            actual.clear();
+            actual.extend(self.drives.iter().map(|d| d.position_setpoint - d.following_error));
+            let (tool_set, tool_actual) = (tool, rate);
+            tool_set.clone_from(&self.set_pos);
+            tool_actual.clone_from(&self.set_pos);
+            machine.forward(motors, tool_set);
+            machine.forward(actual, tool_actual);
             for i in 0..self.tool_error.len() {
                 self.tool_error[i] = tool_set[i] - tool_actual[i];
             }
@@ -2485,14 +2495,17 @@ impl Controller {
             // The friction the torque-band monitor expects: what the machine's own friction model takes of each motor's
             // torque at the machine's state (`friction_signals`), so with the guides' bristles and breakaway, the motor's
             // Stribeck curve and the gearbox's mesh friction as they act through a start or a reversal.
-            let mut friction = vec![0.0; self.drives.len()];
+            let [friction, torques, signals, _] = &mut self.room;
+            friction.clear();
+            friction.resize(self.drives.len(), 0.0);
             let banded = |k: usize| {
                 self.fault_settings[k].torque_band > 0.0 && self.friction_signals.get(k).copied().flatten().is_some()
             };
             if (0..self.drives.len()).any(banded) {
-                let torques: Vec<f64> = self.drives.iter().map(|d| d.torque).collect();
-                let mut signals = Vec::new();
-                machine.signals(state, &torques, &mut signals);
+                torques.clear();
+                torques.extend(self.drives.iter().map(|d| d.torque));
+                signals.clear();
+                machine.signals(state, torques, signals);
                 for (k, f) in friction.iter_mut().enumerate().filter(|(k, _)| banded(*k)) {
                     *f = self.friction_signals[k].and_then(|i| signals.get(i).copied()).unwrap_or(0.0);
                 }
@@ -3843,6 +3856,7 @@ impl CyclePlan {
     /// `None` where the cycle is not timed by the axis limits alone: a cam, a conveyor, a path, time-optimal timing, or a
     /// segment with more than a target, a dwell and the payload (via points, a corner, a shape of its own, waiting).
     pub fn of(cfg: &Config, machine: &dyn Machine) -> Result<Option<Self>> {
+        crate::analysis::heavy("CyclePlan::of");
         let list = cfg.array("cycle.segment").cloned().unwrap_or_default();
         let plain = |s: &toml::Value| {
             s.as_table().is_some_and(|t| t.keys().all(|k| ["target", "dwell_s", "payload"].contains(&k.as_str())))

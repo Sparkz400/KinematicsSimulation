@@ -16,6 +16,7 @@ pub mod search_views;
 pub mod session;
 pub mod settings;
 pub mod simple;
+pub mod threads;
 pub mod video;
 
 /// (language code, translation file contents) for the app's own labels.

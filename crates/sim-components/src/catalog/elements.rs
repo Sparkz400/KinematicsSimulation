@@ -261,7 +261,11 @@ fn valve(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), 
         set(cfg, &format!("{cylinder}.valve_c_dm3_s_bar"), in_unit(need("sonic_conductance_m3_s_pa")?, 1e8))?;
         set(cfg, &format!("{cylinder}.valve_b"), need("critical_pressure_ratio")?)?;
         if !proportional {
-            set(cfg, &format!("{cylinder}.valve_switch_time_s"), slowest.map_or_else(|| need("switch_off_time_s"), Ok)?)?;
+            set(
+                cfg,
+                &format!("{cylinder}.valve_switch_time_s"),
+                slowest.map_or_else(|| need("switch_off_time_s"), Ok)?,
+            )?;
             continue;
         }
         let of = |key: &str| format!("{cylinder}.{key}");

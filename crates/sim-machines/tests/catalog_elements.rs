@@ -270,9 +270,14 @@ fn a_closed_loop_stepper_of_the_catalogue_has_the_makers_two_curves() {
         has(&cfg, "drive.peak_torque_nm", 1.1);
         DriveParams::from_config(&cfg, 62.5e-6, 125.0e-6).unwrap().torque_curve(rpm * PI / 30.0).1
     };
-    for (weakening, rpm, torque) in
-        [(false, 0.0, 1.1), (false, 1915.0, 0.47), (false, 2600.0, 0.0), (true, 0.0, 1.1), (true, 1999.0, 0.6), (true, 3782.0, 0.242)]
-    {
+    for (weakening, rpm, torque) in [
+        (false, 0.0, 1.1),
+        (false, 1915.0, 0.47),
+        (false, 2600.0, 0.0),
+        (true, 0.0, 1.1),
+        (true, 1999.0, 0.6),
+        (true, 3782.0, 0.242),
+    ] {
         let found = curve(weakening, rpm);
         assert!((found - torque).abs() < 2e-3, "{found} N m at {rpm} r/min, field weakening {weakening}");
     }

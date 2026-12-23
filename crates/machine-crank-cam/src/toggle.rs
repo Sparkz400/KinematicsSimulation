@@ -269,8 +269,7 @@ impl TogglePress {
             required_life: cfg.positive("ratings.required_life_h").ok(),
         };
         let nut = cfg.non_negative("toggle.nut_mass_kg")?;
-        let mut press =
-            Self::links(cfg, knee, [reach, -a], swing, nut, cfg.positive("toggle.strokes_per_min")?)?;
+        let mut press = Self::links(cfg, knee, [reach, -a], swing, nut, cfg.positive("toggle.strokes_per_min")?)?;
         press.drive_force = drive_force;
         Ok(press)
     }
@@ -336,9 +335,7 @@ impl TogglePress {
                 let pin = [self.centre[0] + r * co, self.centre[1] + r * s];
                 (pin, [-r * s, r * co], [-r * co, -r * s], c, 0.0)
             }
-            Knee::Screw { reach, dead_centre, .. } => {
-                (self.centre, [0.0; 2], [0.0; 2], reach - dead_centre + q, 1.0)
-            }
+            Knee::Screw { reach, dead_centre, .. } => (self.centre, [0.0; 2], [0.0; 2], reach - dead_centre + q, 1.0),
         };
         let d = pin[0].hypot(pin[1]);
         let phi = pin[1].atan2(pin[0]) - ((a * a + d * d - c * c) / (2.0 * a * d)).acos() + FRAC_PI_2;
@@ -349,7 +346,8 @@ impl TogglePress {
         let den = dot(dk, kp);
         let phi1 = (dot(dk, pq) + c * cq) / den;
         let e = [kp[0] * phi1 - pq[0], kp[1] * phi1 - pq[1]];
-        let phi2 = -(dot(e, e) + dot(dk, [kpp[0] * phi1 * phi1 - pqq[0], kpp[1] * phi1 * phi1 - pqq[1]]) - cq * cq) / den;
+        let phi2 =
+            -(dot(e, e) + dot(dk, [kpp[0] * phi1 * phi1 - pqq[0], kpp[1] * phi1 * phi1 - pqq[1]]) - cq * cq) / den;
         let [x, xp, xpp] = slider_motion(a, self.b, phi);
         let swing = match self.knee_drive {
             Knee::Crank { t0, .. } => [t0 + q, 1.0, 0.0],
@@ -494,7 +492,7 @@ impl TogglePress {
         let at = |v: [f64; 2]| [v[0], 0.0, v[1]];
         let centre = at(self.centre);
         out.parts.push(Part::new("rod", Shape::Segment { to: at(p.knee), width: 0.025 }, at(p.pin), [0.6, 0.6, 0.64]));
-                out.parts.push(Part::new(
+        out.parts.push(Part::new(
             "crank",
             Shape::Cylinder { radius: 1.25 * r, length: 0.03 },
             centre,
@@ -543,9 +541,7 @@ impl TogglePress {
     fn screw_scene(&self, p: &Pose, screw: &BallScrew, (rotor, speed): (f64, f64), out: &mut Scene) {
         let (s, c) = p.swing[0].sin_cos();
         // A point `along` the screw from the trunnion, `up` across it, and the turn that lays x along the screw.
-        let at = |along: f64, up: f64| {
-            [self.centre[0] + along * c - up * s, 0.0, self.centre[1] + along * s + up * c]
-        };
+        let at = |along: f64, up: f64| [self.centre[0] + along * c - up * s, 0.0, self.centre[1] + along * s + up * c];
         let turn = p.swing[0];
         out.parts.push(Part::new(
             "screw",
@@ -625,9 +621,8 @@ impl Mechanism for TogglePress {
             * (-self.m_x() * p.x[1]
                 + (self.m_knee + self.m_upper / 2.0) * self.a * p.phi[0].sin() * p.phi[1]
                 + self.m_swing * self.swing_lever * p.swing[0].cos() * p.swing[1]);
-        let rise = self.j_knee() * p.phi[1] * p.phi[2]
-            + self.m_x() * p.x[1] * p.x[2]
-            + self.j_swing * p.swing[1] * p.swing[2];
+        let rise =
+            self.j_knee() * p.phi[1] * p.phi[2] + self.m_x() * p.x[1] * p.x[2] + self.j_swing * p.swing[1] * p.swing[2];
         bias[0] = rise * qd[0] * qd[0] + gravity;
     }
     fn potential(&self, q: &[f64]) -> f64 {

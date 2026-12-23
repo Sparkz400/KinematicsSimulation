@@ -558,7 +558,8 @@ Zahnradstufe mit Übersetzung i_p dreht das Werkzeug: c = kappa h, kappa = i_p /
 sind h = ±104,7 mm).
 
 Die Kinematik ist je Bein die des D3 am Unterarmende p -+ h d (geschlossene Rückwärtsrechnung; vorwärts nach Newton auf
-den vier Bedingungen, ausgehend von der Trilateration des D3), die Dynamik die des D3 nach dem Prinzip der virtuellen
+den vier Bedingungen, ausgehend von der Trilateration des D3; in der Dynamik von der Lage am nächsten Punkt eines
+1-mrad-Rasters der Armwinkel, mit der dort behaltenen Inversen), die Dynamik die des D3 nach dem Prinzip der virtuellen
 Arbeit mit der Jacobi-Matrix jedes Körpers: die beiden Teile, Schlitten und Nutzlast in p und die Drehung des Werkzeugs
 I_t c'^2 / 2 = I_t kappa^2 h'^2 / 2. Dieser letzte Term prägt die Maschine: Das Trägheitsmoment des Werkzeugs zählt in
 der Verschiebung mal kappa zum Quadrat (die 0,013 kg m^2 von Werkzeug und Nutzlast als 11,7 kg), und Verdrehung und
@@ -635,22 +636,25 @@ Hubenden und der Motor sind die der Kugelgewindeachse oben. Die Mechanik gibt Ki
   L_i = `leg.closed_length_m` + q_i. Die Gelenke sitzen paarweise: Basispaare bei 120 k ± `hexapod.base_half_angle_deg`,
   Plattformpaare bei 120 k ± (60 − `platform_half_angle_deg`), jedes Bein zum benachbarten Paar.
 - Vorwärtskinematik nach Newton über die Bewegung der Plattform, von der Mitte des Werkzeugquaders aus:
-  xi = J^-1 (q − q(x)), p += v, R = exp(w) R, bis die Beine um weniger als 1e-13 m verfehlen; Beinlängen, die keine
+  xi = J^-1 (q − q(x)), p += v, R = exp(w) R, bis einen Schritt nach dem ersten Fehler unter 1e-11 m; Beinlängen, die keine
   Lage erfüllt (keine Konvergenz in 40 Schritten), geben NaN, was jeder Aufrufer ablehnt. Die Dynamik, viermal je
   Integrationsschritt, beginnt Newton stattdessen bei der Lage am nächsten Punkt eines 1-mm-Rasters der Beinlängen (aus
-  der Quadermitte gefunden, behalten, bis die Beine seine Zelle verlassen), verschoben um J^-1 (q − q_Raster): zwei
-  Schritte statt etwa fünf. Diese Lage weicht von der aus der Quadermitte um Newtons Toleranz ab und hängt nur von q ab,
-  nicht davon, was vorher aufgerufen wurde (ein Lauf, seine Wiedergabe und die gestörten Läufe einer Anpassung geben
-  dieselben Zahlen); die Kennzahlen des Standardzyklus ändern sich damit so viel, wie eine Änderung in der Rundung der
-  Lage sie ohnehin bewegt.
+  der Quadermitte gefunden, behalten, bis die Beine seine Zelle verlassen), verschoben um J^-1 (q − q_Raster), und
+  rechnet mit J^-1 dieses Punkts weiter, solange jeder Schritt den Fehler auf ein Hundertstel bringt, sonst mit J an der
+  ersten Lage, wo das nicht gelingt: zwei Auswertungen der Beine statt etwa sechs. Diese Lage weicht von der aus der Quadermitte um Newtons Toleranz
+  ab und hängt nur von q ab, nicht davon, was vorher aufgerufen wurde (ein Lauf, seine Wiedergabe und die gestörten Läufe
+  einer Anpassung geben dieselben Zahlen); die zuletzt gefundene Lage wird für eine zweite Frage beim bitgleichen q
+  behalten (die Signale und die erste Stufe des nächsten Schritts). Die Kennzahlen des Standardzyklus ändern sich damit
+  so viel, wie eine Änderung in der Rundung der Lage sie ohnehin bewegt.
 - Die Zeilen von J sind (u_i, b_i × u_i), u_i die Richtung des Beins und b_i = R a_i. Dynamik über die Bewegung der
   Plattform: M_xi xi' + c + g = J^T f, also im Beinraum M_q = J^-T M_xi J^-1 und h = J^-T (c + g − M_xi J^-1 a0), a0
   die Längenbeschleunigung der Beine bei der Bewegung (gegen die Lagrange-Gleichungen von M_q mit Differenzen geprüft:
   gleich auf 1e-9). Jedes Bein sind zwei Körper, die mit seiner Richtung schwenken: das Stangenteil (`leg.platform_share` von
   `leg.mass_kg`, Schwerpunkt `leg.platform_part_centre_m` vom Plattformgelenk) und das Gehäuseteil (der Rest,
   Schwerpunkt `leg.base_part_centre_m` vom Basisgelenk), jedes mit seiner Trägheit um den Schwerpunkt quer zum Bein; ihre
-  kinetische Energie geht in M_xi und c ein, ihr Gewicht in g. Die Nutzlast kann eine eigene Trägheit haben
-  (`mass.payload_inertia_kgm2`, 0: eine Punktmasse).
+  kinetische Energie geht in M_xi und c ein, ihr Gewicht in g. Die Dynamik löst nach der Beschleunigung der Plattform
+  auf, M_xi xi' = J^T f − c − g, und nimmt die der Beine daraus, q'' = J xi' + a0: eine 6-x-6-Matrix der Gelenke entsteht
+  dabei nicht. Die Nutzlast kann eine eigene Trägheit haben (`mass.payload_inertia_kgm2`, 0: eine Punktmasse).
 - Abgelehnt: ein Bein über seinen Hub hinaus (`error-joint-beyond-stop`), ein Bein steiler gegen die Normale der Basis
   oder der Plattform als `workspace.max_joint_angle_deg` (`error-hexapod-joint-angle`), eine Lage, deren Jacobi-Matrix
   eine Konditionszahl über `workspace.max_condition_number` hat, die Drehungen mit dem Plattformradius gewichtet
@@ -736,7 +740,8 @@ positiv hebt die Spitze). Jede Kurbel ist ein Gelenk von `chain::JointMachine` m
   c = (|e|² + r² − L²) / 2r; θ = atan2(b, a) ∓ acos(c / √(a² + b²)), der Zweig einmal durch `crank.branch` festgelegt
   ("out": die Spitze vom Partner des Paars weg; "in" der andere); keine Lösung, wo |c| > √(a² + b²).
 - Vorwärtskinematik nach Newton über die Bewegung der Plattform, wie beim Hexapod; auch die Dynamik beginnt bei der
-  Lage am nächsten Punkt eines 1-mrad-Rasters der Kurbelwinkel, verschoben um K (q − q_Raster).
+  Lage am nächsten Punkt eines 1-mrad-Rasters der Kurbelwinkel, verschoben um K (q − q_Raster), rechnet mit der Inversen
+  dieses Punkts weiter und löst nach der Beschleunigung der Plattform auf.
 - Jacobi-Matrix: A ξ = diag(u_i · t_i) θ', die Zeilen von A (u_i, b_i × u_i), u_i die Richtung der Stange und t_i die
   Tangente der Kurbelspitze; u_i · t_i ist der Hebelarm des Motors. Die Konditionszahl der inversen Jacobi-Matrix
   (Drehungen mit dem Plattformradius gewichtet) zeigen die Arbeitsraumkarte und das Signal `kinematics.condition`; sie wächst
@@ -812,12 +817,10 @@ u der Einheitsvektor vom Anlenkpunkt zum Ablaufpunkt.
   Momentenvorsteuerung (die Kräfte der Verteilung für die Dyname der Plattform, dazu die Trägheit der Winden) dieselbe
   Vorspannung von den Seilen verlangen. Die Vorwärtskinematik ist Gauß-Newton über diese Längen; die Regelung braucht
   sie zweimal je Lagereglertakt (der Schleppfehler im Werkzeugraum), daher macht sie zuerst billige Schritte und nimmt
-  die numerische Jacobi-Matrix nur nahe am Rand des Arbeitsraums. Mit dehnbaren Seilen sucht sie danach die Ruhelage
-  der Plattform auf ihnen nach Newton; dieses Newton beginnt bei der Lage am nächsten Punkt eines 1-mm-Rasters der
-  freien Seillängen (wie zuvor gefunden, behalten, bis die Längen seine Zelle verlassen) mit deren Jacobi-Matrix
-  (Sehnenverfahren, die Matrix neu bestimmt, wo ein Schritt scheitert), was das Gauß-Newton und die meisten Residuen
-  spart. Die Lage weicht um Newtons Toleranz (1e-12 m) ab und hängt nur von den Motorwinkeln ab; die Kennzahlen der
-  Standardzyklen ändern sich damit um bis zu 1,5e-5.
+  die numerische Jacobi-Matrix nur nahe am Rand des Arbeitsraums. Mit dehnbaren Seilen hört sie 0,1 mm vor dieser Lage auf
+  und sucht nach Newton weiter die Ruhelage der Plattform auf den Seilen, die Steigung der Seilkräfte über der Lage
+  geschlossen gerechnet (`wrench_slope`; gegen Differenzen geprüft). Die Lage steht auf 1e-12 m fest und hängt nur von den
+  Motorwinkeln ab.
 - Signale je Seil: `cable.<k>.tension`, `cable.<k>.shortfall` (wie weit es unter der kleinsten Kraft liegt),
   `cable.<k>.length`; `platform.condition`, die Konditionszahl der Strukturmatrix. Prüfungen: `cable-max-tension`
   (höchste Seilkraft gegen die Nennkraft) und `cable-min-tension` (jedes Unterschreiten fällt durch), Motoren und

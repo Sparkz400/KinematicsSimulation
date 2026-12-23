@@ -413,8 +413,7 @@ impl Cylinder {
         let seal = cfg.bool("effects.cylinder_friction")?.then_some(seal);
         let temperature = pos("ambient_temperature_k")?;
         let proportional = text(cfg, &at("valve"))? == "proportional";
-        let spool =
-            proportional.then(|| Spool::from_config(cfg, path, [valve, tube, bleed], throttles)).transpose()?;
+        let spool = proportional.then(|| Spool::from_config(cfg, path, [valve, tube, bleed], throttles)).transpose()?;
         let cylinder = Self {
             id: id.to_string(),
             key: key.to_string(),
@@ -567,8 +566,7 @@ impl Cylinder {
             let to_end = if i == 0 { x } else { self.stroke - x };
             let ramp = (0.001f64).min(self.cushion);
             let w = if self.cushion > 0.0 { ((self.cushion - to_end) / ramp).clamp(0.0, 1.0) } else { 0.0 };
-            let [main, bleed] =
-                self.spool.and_then(|v| v.outflow(open, i)).unwrap_or([self.outflow[i], self.bleed[i]]);
+            let [main, bleed] = self.spool.and_then(|v| v.outflow(open, i)).unwrap_or([self.outflow[i], self.bleed[i]]);
             let out = (1.0 - w) * main.mass_flow(p, t, port) + w * bleed.mass_flow(p, t, port);
             -out
         };
@@ -623,8 +621,7 @@ impl Cylinder {
         out[H_OUT] = f.exhaust_enthalpy;
         out[HEAT] = heat[0] + heat[1];
         out[LOSS] = seal * v + self.stops.loss_power(x, v, self.stroke);
-        [out[SPOOL], out[SPOOL_SPEED]] =
-            self.spool.map_or([0.0; 2], |v| v.rates(s[SPOOL], s[SPOOL_SPEED], command));
+        [out[SPOOL], out[SPOOL_SPEED]] = self.spool.map_or([0.0; 2], |v| v.rates(s[SPOOL], s[SPOOL_SPEED], command));
     }
 
     /// At rest in the end the valve holds it at: the driven chamber at the supply pressure, the other at ambient, the
@@ -807,10 +804,9 @@ impl Cylinder {
                 let own = Self::SERVO_CHECKS.iter().zip(s.limits);
                 out.extend(own.map(|(&(check, signal, key), limit)| (check, signal, key, limit)));
             }
-            None => out.insert(
-                0,
-                ("cushion-energy", "impact_energy", "rated_cushion_energy_j", self.rated_cushion_energy),
-            ),
+            None => {
+                out.insert(0, ("cushion-energy", "impact_energy", "rated_cushion_energy_j", self.rated_cushion_energy))
+            }
         }
         out
     }

@@ -33,7 +33,9 @@ fn screw_toggle_press_passes_the_standard_suite() {
 #[test]
 fn the_nut_moves_the_ram_as_the_hand_worked_triangle() {
     let p = press(&[]);
-    for (before, phi, height, x1) in [(0.021, 0.1404860, 2.955582e-3, 0.2830365), (0.085, 0.6156138, 55.07426e-3, 1.554132)] {
+    for (before, phi, height, x1) in
+        [(0.021, 0.1404860, 2.955582e-3, 0.2830365), (0.085, 0.6156138, 55.07426e-3, 1.554132)]
+    {
         let q = DEAD_CENTRE - before;
         let pose = p.pose(q);
         assert!((pose.phi[0] - phi).abs() < 1e-7 && (0.3 - pose.x[0] - height).abs() < 1e-8, "{before}: {pose:?}");
@@ -43,11 +45,9 @@ fn the_nut_moves_the_ram_as_the_hand_worked_triangle() {
         assert!((p.joint_at(0.3 - pose.x[0], true).unwrap() - q).abs() < 1e-9, "{before}");
         let h = 1e-6;
         let (lo, hi) = (p.pose(q - h), p.pose(q + h));
-        for (of, name) in [
-            ((|p| p.phi) as fn(crate::toggle::Pose) -> [f64; 3], "phi"),
-            (|p| p.x, "x"),
-            (|p| p.swing, "alpha"),
-        ] {
+        for (of, name) in
+            [((|p| p.phi) as fn(crate::toggle::Pose) -> [f64; 3], "phi"), (|p| p.x, "x"), (|p| p.swing, "alpha")]
+        {
             let (lo, hi, at) = (of(lo), of(hi), of(pose));
             assert!(((hi[0] - lo[0]) / (2.0 * h) - at[1]).abs() < 1e-6 * at[1].abs().max(1.0), "{name}' at {before}");
             assert!(((hi[1] - lo[1]) / (2.0 * h) - at[2]).abs() < 1e-5 * at[2].abs().max(1.0), "{name}'' at {before}");
@@ -67,7 +67,9 @@ fn the_nut_moves_the_ram_as_the_hand_worked_triangle() {
 fn the_screw_s_thrust_by_the_forces_is_the_one_by_the_work() {
     let p = press(&[]);
     assert!((p.inertia(DEAD_CENTRE) - 3.1666667).abs() < 1e-6, "{}", p.inertia(DEAD_CENTRE));
-    for (q, speed, acc) in [(0.02, 0.3, -6.0), (0.06, 0.35, 5.0), (0.074, 0.1, 2.0), (0.09, 0.02, -8.0), (0.099, -0.1, 3.0)] {
+    for (q, speed, acc) in
+        [(0.02, 0.3, -6.0), (0.06, 0.35, 5.0), (0.074, 0.1, 2.0), (0.09, 0.02, -8.0), (0.099, -0.1, 3.0)]
+    {
         let (mut mass, mut bias, mut process) = ([0.0], [0.0], [0.0]);
         p.dynamics(&[q], &[speed], &mut mass, &mut bias);
         p.process_torque(&[q], &[speed], &mut process);
@@ -108,7 +110,12 @@ fn the_motor_holds_the_press_force_through_the_screw_and_the_knee() {
     let mut now = Vec::new();
     sim.sample(&mut now);
     assert!((now[force] - 9281.56 + 8.0).abs() < 1.0, "{} N", now[force]);
-    assert!((now[thrust] - 1515.07).abs() < 1.5 && (now[joint] - now[thrust]).abs() < 1e-3, "{} {}", now[thrust], now[joint]);
+    assert!(
+        (now[thrust] - 1515.07).abs() < 1.5 && (now[joint] - now[thrust]).abs() < 1e-3,
+        "{} {}",
+        now[thrust],
+        now[joint]
+    );
     assert!((sim.torque[0] - 2.41131).abs() < 3e-3, "{} N m", sim.torque[0]);
     let p = press(&still);
     assert!((1.0 / p.pose(DEAD_CENTRE - 0.002).x[1] - 37.5).abs() < 0.1);

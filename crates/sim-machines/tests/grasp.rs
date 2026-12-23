@@ -23,7 +23,8 @@ fn portal(edits: &[&str]) -> (&'static MachineEntry, Config) {
 #[test]
 fn the_portal_with_a_gripper_passes_its_checks_with_jaws_and_with_cups() {
     // The cups of rubber give ten times as much as the fingers.
-    let cups = ["gripper.kind = \"vacuum\"", "gripper.stiffness_lateral_n_m = 1e4", "gripper.stiffness_axial_n_m = 1e4"];
+    let cups =
+        ["gripper.kind = \"vacuum\"", "gripper.stiffness_lateral_n_m = 1e4", "gripper.stiffness_axial_n_m = 1e4"];
     for edits in [&[][..], &cups] {
         let (entry, cfg) = portal(edits);
         let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
@@ -50,7 +51,8 @@ fn a_free_carriage_and_its_part_swing_against_each_other() {
     let (gripper, _) = portal(&[]);
     let table = gripper.config();
     let entry = file("single-axis.toml");
-    let mut text = entry.default_config.replacen("[effects]\n", "[effects]\ngripper_time = true\ngripper_dynamics = true\n", 1);
+    let mut text =
+        entry.default_config.replacen("[effects]\n", "[effects]\ngripper_time = true\ngripper_dynamics = true\n", 1);
     text += "\n[gripper]\n";
     for (key, value) in table.get("gripper").unwrap().as_table().unwrap() {
         text += &format!("{key} = {value}\n");
@@ -121,7 +123,9 @@ fn the_gripper_s_names_are_there_in_every_language() {
         .flat_map(|s| [s.owner_key, s.quantity_key])
         .collect();
     assert_eq!(keys.len(), 12);
-    keys.extend(["check-part-slip", "check-part-placed", "effect-gripper_time", "effect-gripper_dynamics"].map(String::from));
+    keys.extend(
+        ["check-part-slip", "check-part-placed", "effect-gripper_time", "effect-gripper_dynamics"].map(String::from),
+    );
     let table = cfg.get("gripper").unwrap().as_table().unwrap().clone();
     keys.extend(table.keys().filter(|k| *k != "kind").map(|k| format!("param-{k}")));
     for lang in sim_machines::LANGUAGES {

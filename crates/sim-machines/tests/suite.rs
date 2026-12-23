@@ -173,3 +173,16 @@ fn the_scene_shows_pulleys_turning_teeth_travelling_and_motor_speeds() {
         assert!(!rotary || fastest > 10.0, "{}: {fastest} rpm at most", entry.id);
     }
 }
+
+/// What a machine's gears give way at rest is that of the machine as built, whenever it is first asked for: before the
+/// payload has changed or after (`JointMachine::rest_slack` works it out late, from the mechanism it kept).
+#[test]
+fn the_setpoint_slack_is_that_of_the_machine_as_built_whenever_it_is_asked_for() {
+    for id in ["hexapod", "hexapod-rotary", "tripod", "scara", "delta-d3"] {
+        let entry = sim_machines::find(id).unwrap();
+        let cfg = entry.config();
+        let (at_once, mut later) = ((entry.build)(&cfg).unwrap(), (entry.build)(&cfg).unwrap());
+        later.set_payload_attached(false);
+        assert_eq!(later.setpoint_slack(), at_once.setpoint_slack(), "{id}");
+    }
+}

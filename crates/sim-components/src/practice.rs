@@ -1,7 +1,10 @@
-//! The settings of `tolerances`, `safety` and `electrics`: a config's `[tolerances]`, `[safety]`, `[wiring]` and `[cabinet]`, and `practice.toml` for
-//! what it leaves out.
+//! The settings of `tolerances`, `safety`, `stop`, `electrics` and `performance`: a config's own tables,
+//! and `practice.toml` for what they leave out; which those were (`assumed`), and what the uncertain values do to a study
+//! (`banded`).
 
-use sim_core::{Config, ConfigError};
+use crate::finding::Findings;
+use crate::{StopCategory, accuracy, electrics, performance, safety, stop};
+use sim_core::{Config, ConfigError, MachineEntry};
 use std::sync::LazyLock;
 
 static DEFAULTS: LazyLock<Config> =
@@ -16,6 +19,138 @@ pub fn number(cfg: &Config, key: &str, least: f64) -> Result<f64, ConfigError> {
     let source = if cfg.get(key).is_ok() { cfg } else { &*DEFAULTS };
     let v = source.f64(key)?;
     if v.is_finite() && v >= least { Ok(v) } else { Err(ConfigError::Invalid(key.into())) }
+}
+
+/// Notes which of `keys` the config leaves to `practice.toml`, with the values taken.
+pub fn assumed(found: &mut Findings, cfg: &Config, keys: impl IntoIterator<Item = impl AsRef<str>>) {
+    let left: Vec<String> = keys
+        .into_iter()
+        .filter(|key| cfg.get(key.as_ref()).is_err())
+        .filter_map(|key| Some(format!("{} = {}", key.as_ref(), DEFAULTS.get(key.as_ref()).ok()?)))
+        .collect();
+    if !left.is_empty() {
+        found.note("practice-assumed", left.join(", "));
+    }
+}
+
+/// The studies of a machine as it is configured, as every front end asks for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Study {
+    Safety,
+    /// `None`: the category of `safety.stop_category`.
+    Stop(Option<StopCategory>),
+    Electrics,
+    Accuracy(accuracy::Settings),
+    Performance,
+}
+
+/// How a study is made: the moments of the cycle to stop at, whether a stop's worst case is looked for, and over how many
+/// samples of what is uncertain each row gets its lowest and highest value (0: none; `banded`), from which seed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct How {
+    pub stops: usize,
+    pub worst: bool,
+    pub samples: usize,
+    pub seed: u64,
+}
+
+impl Default for How {
+    fn default() -> Self {
+        Self { stops: 20, worst: true, samples: 0, seed: 1 }
+    }
+}
+
+/// `safety.stop_category`.
+pub fn stop_category(cfg: &Config) -> Result<StopCategory, ConfigError> {
+    let key = "safety.stop_category";
+    let number = value(cfg, key)?.as_integer().and_then(|c| u8::try_from(c).ok());
+    number.and_then(StopCategory::from_number).ok_or_else(|| ConfigError::Invalid(key.into()))
+}
+
+/// Makes a study of the config `cfg`. `named` is the config whose `[parts]` still name its drives: `cfg` itself, or the
+/// one it was made from.
+pub fn study(
+    entry: &MachineEntry,
+    named: &Config,
+    cfg: &Config,
+    what: Study,
+    how: How,
+) -> Result<Findings, ConfigError> {
+    let cfg = crate::catalog::resolve(entry, cfg)?;
+    let one = |cfg: &Config, worst: bool| match what {
+        Study::Safety => safety::study(entry, cfg, how.stops, worst),
+        Study::Stop(category) => {
+            let category = category.map_or_else(|| stop_category(cfg), Ok)?;
+            stop::findings(entry, cfg, category, how.stops, worst)
+        }
+        Study::Electrics => electrics::study(entry, named, cfg),
+        Study::Accuracy(settings) => accuracy::findings(entry, cfg, settings),
+        Study::Performance => performance::study(cfg),
+    };
+    let base = one(&cfg, how.worst)?;
+    if how.samples == 0 {
+        return Ok(base);
+    }
+    // The worst case is searched for once; the samples only stop as they are.
+    banded(base, &cfg, how.samples, how.seed, |cfg| one(cfg, false))
+}
+
+/// The keys of one table.
+pub fn keys_of(table: &str) -> impl Iterator<Item = String> {
+    keys().into_iter().filter(move |key| key.split('.').next() == Some(table))
+}
+
+/// The bounds of what is uncertain: the config's (`analysis::bounds`), and those of `practice.toml` for what the config
+/// leaves to it.
+pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+    let mut all = crate::analysis::bounds(cfg)?;
+    all.extend(crate::analysis::bounds(&DEFAULTS)?.into_iter().filter(|b| cfg.get(&b.0).is_err()));
+    Ok(all)
+}
+
+/// Sets a value of `bounds`; one the config leaves to `practice.toml` is added.
+pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), ConfigError> {
+    if cfg.get(path).is_ok() {
+        return crate::analysis::set_bounded(cfg, path, value);
+    }
+    crate::catalog::set_or_add(cfg, path, value)
+}
+
+/// `base`, a study of `cfg`, with the lowest and highest value of each row over it and `samples` runs of `study` with
+/// everything uncertain somewhere between its bounds at once (`analysis::sampled`, the sampling of the verdicts' bands).
+/// A row passes only if it does in every run. What `base` does not have is left out.
+pub fn banded(
+    base: Findings,
+    cfg: &Config,
+    samples: usize,
+    seed: u64,
+    study: impl Fn(&Config) -> Result<Findings, ConfigError> + Sync,
+) -> Result<Findings, ConfigError> {
+    let bounds = bounds(cfg)?;
+    let changed = crate::analysis::sampled(&bounds, samples, seed);
+    let runs = crate::analysis::on_all_cores(samples, |run| {
+        let mut with = cfg.clone();
+        for ((path, ..), value) in bounds.iter().zip(&changed[run]) {
+            set_bounded(&mut with, path, *value)?;
+        }
+        study(&with)
+    });
+    let mut out = base;
+    for run in runs {
+        let run = run?;
+        for row in &mut out.rows {
+            let Some(other) = run.get(row.quantity, &row.of) else { continue };
+            let [low, high] = row.band.unwrap_or([row.value; 2]);
+            // A run without a number (a stop that did not end) has no band to give: it shows as the highest.
+            let highest = if high.is_nan() || other.value.is_nan() { f64::NAN } else { high.max(other.value) };
+            row.band = Some([low.min(other.value), highest]);
+            if other.ok == Some(false) {
+                row.ok = Some(false);
+            }
+        }
+    }
+    out.note("practice-banded", samples.to_string());
+    Ok(out)
 }
 
 /// A number above 0.
@@ -53,6 +188,11 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "tolerances.class" => &crate::tolerances::CLASSES,
         "tolerances.distribution" => &crate::tolerances::DISTRIBUTIONS,
         "safety.device" => &crate::safety::DEVICES,
+        "safety.edition" => &crate::safety::EDITIONS,
+        "stop_function.severity" => &["S1", "S2"],
+        "stop_function.exposure" => &["F1", "F2"],
+        "stop_function.avoidance" => &["P1", "P2"],
+        "stop_input.category" | "stop_logic.category" | "stop_output.category" => &crate::performance::CATEGORIES,
         "wiring.method" => &crate::electrics::METHODS,
         "cabinet.placement" => &crate::electrics::PLACEMENTS,
         _ => &[],
@@ -63,6 +203,12 @@ pub fn choices(key: &str) -> &'static [&'static str] {
 pub fn choice_text(tr: &sim_core::Translations, choice: &str) -> String {
     let key = format!("practice-choice-{choice}");
     if tr.has(&key) { tr.tr(&key).to_string() } else { choice.to_string() }
+}
+
+/// What a row is of: a choice or a part of the safety function, with what follows it ("input PL d"), else as it is.
+pub fn of_text(tr: &sim_core::Translations, of: &str) -> String {
+    let (word, rest) = of.split_at(of.find(' ').unwrap_or(of.len()));
+    choice_text(tr, word) + rest
 }
 
 /// Every key, for the forms and the key check.

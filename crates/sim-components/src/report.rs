@@ -473,7 +473,7 @@ pub fn make(
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
     // The formulas, of a run of their own: the verdicts' keeps no figures.
-    let load = crate::analysis::analyse_cycle_with(&mut Sim::new(entry, &resolved)?, false);
+    let load = crate::analysis::configured_cycle(entry, &resolved);
     if let Ok(load) = load {
         let rows = crate::explain::blocks(&*sim.machine, &resolved, &load, &nominal, tr)?;
         blocks.push(Block::Heading(t("report-formulas")));

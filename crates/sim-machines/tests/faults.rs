@@ -261,9 +261,11 @@ fn a_belt_torn_mid_move_drops_the_z_axis_and_its_energy_is_booked() {
     let row = budget.rows.iter().find(|r| r.id == "fault").map(|r| r.energy).unwrap();
     assert!(row > 0.171 * 0.98 && row < 0.213 * 1.02, "{row} J held by section 2, by hand 0.171 to 0.213 J");
     assert!((sim.fault_energy + row).abs() < 1e-12, "{} {row}", sim.fault_energy);
-    assert!(budget.unaccounted().abs() < 0.015 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
+    println!("{} of {} J with the stops", budget.unaccounted(), budget.supply);
+    assert!(budget.unaccounted().abs() < 0.003 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
     let (_, load, _) = run(false);
     let budget = load.budget.unwrap();
+    println!("{} of {} J without", budget.unaccounted(), budget.supply);
     assert!(budget.unaccounted().abs() < 0.003 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
 }
 

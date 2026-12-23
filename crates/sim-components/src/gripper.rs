@@ -52,7 +52,8 @@ impl Gripper {
         // effects.gripper_dynamics: the times are those of the gripper as it moves (`grasp`).
         if crate::grasp::on(cfg)? {
             let [close_s, open_s] = crate::grasp::times(cfg)?;
-            let hold = vacuum(cfg).then(|| Ok((get("cup_area_m2")? * get("holding_pressure_pa")?, get("friction_coefficient")?)));
+            let hold = vacuum(cfg)
+                .then(|| Ok((get("cup_area_m2")? * get("holding_pressure_pa")?, get("friction_coefficient")?)));
             return Ok(Some(Self { close_s, open_s, hold: hold.transpose()? }));
         }
         match cfg.get("gripper.kind")?.as_str() {

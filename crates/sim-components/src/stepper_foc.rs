@@ -203,7 +203,7 @@ mod tests {
                 |y, dy| {
                     let at = from + speed * dt * [0.0, 0.5, 0.5, 1.0][stage];
                     stage += 1;
-                    p.motor_rates(&d, y, at, speed, dy);
+                    p.motor_rates(&d, d.held(&p), y, at, speed, dy);
                 },
                 &mut y,
                 dt,
@@ -280,7 +280,7 @@ mod tests {
             y.extend(d.winding_states(&p));
             rk.step(
                 |y, dy| {
-                    let torque = p.motor_rates(&d, &y[2..], y[0], y[1], &mut dy[2..]);
+                    let torque = p.motor_rates(&d, d.held(&p), &y[2..], y[0], y[1], &mut dy[2..]);
                     (dy[0], dy[1]) = (y[1], (torque - load) / 1e-4);
                 },
                 &mut y,

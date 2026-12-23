@@ -444,22 +444,22 @@ impl Cylinder {
             k.mean += (1.0 - (-servo.cycle * servo.wc / WASHOUT).exp()) * (felt - k.mean);
             let error = k.set[0] - place;
             let within = servo.window * if k.holding > 0.0 { 2.0 } else { 1.0 };
-            k.holding = (still && error.abs() <= within && (k.holding > 0.0 || k.speed.abs() * servo.settle <= servo.window))
-                as u8 as f64;
+            k.holding =
+                (still && error.abs() <= within && (k.holding > 0.0 || k.speed.abs() * servo.settle <= servo.window))
+                    as u8 as f64;
             let jerk = (k.set[2] - k.last_acc) / servo.cycle;
             k.last_acc = k.set[2];
-            let ask = jerk
-                + k2 * (k.set[2] - (felt - k.mean))
-                + k1 * (k.set[1] - k.speed)
-                + k0 * error
-                + spring * k.speed;
-            k.asked =
-                if k.on > 0.0 && k.holding == 0.0 { spool.opening_for(ask / self.drive(place, p, ask > 0.0)) } else { 0.0 };
+            let ask =
+                jerk + k2 * (k.set[2] - (felt - k.mean)) + k1 * (k.set[1] - k.speed) + k0 * error + spring * k.speed;
+            k.asked = if k.on > 0.0 && k.holding == 0.0 {
+                spool.opening_for(ask / self.drive(place, p, ask > 0.0))
+            } else {
+                0.0
+            };
             k.command = k.next;
-            k.play = k.play.clamp(
-                spool.place(k.asked) - 0.5 * spool.hysteresis,
-                spool.place(k.asked) + 0.5 * spool.hysteresis,
-            );
+            k.play = k
+                .play
+                .clamp(spool.place(k.asked) - 0.5 * spool.hysteresis, spool.place(k.asked) + 0.5 * spool.hysteresis);
             k.next = k.play;
         }
         self.servo = Some(servo);

@@ -417,6 +417,7 @@ fn section(check: &str) -> &'static str {
         "part-slip" | "part-placed" => "the-gripper-as-a-moving-body",
         "product-tip" | "product-slip" | "gripper-hold" => "a-product-that-tips-or-slips",
         "balancer-stroke" | "balancer-rope" | "brake-holds-alone" => "weight-balancers",
+        "brake-reserve" => "holding-brake-reserve",
         "beam-deflection" | "beam-stress" | "stand-first-mode" | "stand-stress" => "stands-and-beams-of-profiles",
         check if crate::strength::CHECKS.contains(&check) => "strength",
         "pick-tracking" | "parts-missed" => "picking-from-a-conveyor",

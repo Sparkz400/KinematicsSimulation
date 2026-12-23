@@ -204,7 +204,10 @@ impl Kind {
             if c.made >= c.vacuum {
                 return Err(ConfigError::Invalid("gripper.holding_pressure_pa".into()));
             }
-            return Ok([c.fill * (c.vacuum / (c.vacuum - c.made)).ln(), c.vent * (c.vacuum / c.released).ln().max(0.0)]);
+            return Ok([
+                c.fill * (c.vacuum / (c.vacuum - c.made)).ln(),
+                c.vent * (c.vacuum / c.released).ln().max(0.0),
+            ]);
         }
         let Kind::Jaws(j) = self else { return Ok([0.0; 2]) };
         // The last time it was not yet so, once it has been so for `KEPT`: a jaw may bounce off the part.
@@ -251,7 +254,9 @@ impl Kind {
                         c: DM3_S_BAR * get("valve_c_dm3_s_bar")?,
                         b: share("valve_b")?,
                     },
-                    Some("electric") => Drive::Electric { speed: get("drive_speed_m_s")?, force: get("drive_force_n")? },
+                    Some("electric") => {
+                        Drive::Electric { speed: get("drive_speed_m_s")?, force: get("drive_force_n")? }
+                    }
                     _ => return Err(ConfigError::Invalid("gripper.jaw_drive".into())),
                 };
                 let (mass, stiffness) = (get("jaw_mass_kg")?, get("finger_stiffness_n_m")?);
