@@ -3641,3 +3641,18 @@ fn loops_strength_and_full_physics_are_judged() {
     assert!(table.starts_with("quantity,") && table.lines().next().unwrap().contains(",before,note"), "{table}");
     assert!(table.lines().any(|l| l.starts_with("full_effect_share,")), "{table}");
 }
+
+/// The report takes the same on request, and says what it was made with. `--full-physics` was once read as an option
+/// with a value, so that the command refused it.
+#[test]
+fn a_report_holds_full_physics_and_what_it_was_made_with() {
+    let folder = own_folder("report");
+    let file = folder.join("r.html").display().to_string();
+    let done = cli(&["report", one_motor().id, "--full-physics", "--out", &file]);
+    assert!(done.status.code().unwrap() < 2, "{}", text(&done.stderr));
+    let page = std::fs::read_to_string(&file).unwrap();
+    for part in ["Full physics against the config as it is", env!("CARGO_PKG_VERSION"), "SHA-256"] {
+        assert!(page.contains(part), "{part}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

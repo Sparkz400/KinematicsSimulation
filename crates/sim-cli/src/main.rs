@@ -81,7 +81,7 @@ const COMMON: [&str; 17] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 16] = [
+const FLAGS: [&str; 17] = [
     "--faces",
     "--known-frame",
     "--curve",
@@ -91,6 +91,7 @@ const FLAGS: [&str; 16] = [
     "--worst",
     "--explain",
     "--axes",
+    "--full-physics",
     "--nominal",
     "--stiffness",
     "--shapes",
