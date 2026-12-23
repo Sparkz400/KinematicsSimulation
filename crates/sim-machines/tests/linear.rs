@@ -1,0 +1,94 @@
+//! The mechanics as a linear model (`sim_components::linear`).
+
+use sim_components::analysis::frequency_sweep;
+use sim_components::linear::{Friction, Linear, linearise};
+use sim_core::Config;
+use sim_machines::{LANGUAGES, MACHINES, find, translations};
+
+/// The belt axis with its belt's stretch and damping and nothing else.
+fn two_masses() -> Config {
+    let mut cfg = find("single-axis").unwrap().config();
+    let effects: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
+    for name in effects {
+        cfg.set(
+            &format!("effects.{name}"),
+            ["belt_stretch", "belt_damping", "payload"].contains(&name.as_str()).into(),
+        )
+        .unwrap();
+    }
+    cfg
+}
+
+/// Two masses on a spring by hand: the rotor with the pulley behind the ratio 5, J = 0.3e-4 + 1e-4 / 25 = 3.4e-5 kg m^2, and
+/// the carriage with its payload, m = 6 kg, at the lever r / i = 4 mm. Between them the belt (its k + jw c from the mode with
+/// the pulley held: k = m w^2, c = 2 d w m) in series with the gearbox's 1e4 N m/rad at the pulley's 20 mm, 2.5e7 N/m. From torque to motor speed G = (m s^2 + k) / (s (J m s^2 + (J + m l^2) k)). The
+/// model gives that from 5 to 500 Hz within 3 % (the pulley's inertia really lies between the two springs, which counts next to the resonance at 180 Hz), and so does the simulated sweep of the same machine at a small torque.
+#[test]
+fn the_belt_axis_is_the_two_masses_worked_out_by_hand_and_the_sweep_agrees() {
+    let entry = find("single-axis").unwrap();
+    let cfg = two_masses();
+    let model = linearise(entry, &cfg, None, Friction::None).unwrap();
+    let machine = (entry.build)(&cfg).unwrap();
+    let mode = machine.modes(&model.pose)[0];
+    let (j, m, l) = (3.4e-5, 6.0, 0.004);
+    let w0 = std::f64::consts::TAU * mode.hz;
+    let (belt, c, gearbox) = (m * w0 * w0, 2.0 * mode.damping * w0 * m, 1e4 / (0.02 * 0.02));
+    let by_hand = |hz: f64| {
+        let w = std::f64::consts::TAU * hz;
+        // (belt + j w c) in series with the gearbox, as re + j im.
+        let (sum, d) = (belt + gearbox, w * c);
+        let of = sum * sum + d * d;
+        let (re, im) = (gearbox * (belt * sum + d * d) / of, gearbox * gearbox * d / of);
+        let share = j + m * l * l;
+        (re - m * w * w).hypot(im) / (w * (share * re - j * m * w * w).hypot(share * im))
+    };
+    let speed = model.outputs.iter().position(|o| o.ends_with(".speed")).unwrap();
+    let hz = [5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 500.0];
+    let swept = frequency_sweep(entry, &cfg, 0, &hz, 0.05).unwrap();
+    for (f, point) in hz.iter().zip(&swept) {
+        let [re, im] = model.response(speed, 0, *f).unwrap();
+        let (gain, hand) = (re.hypot(im), by_hand(*f));
+        assert!((gain / hand - 1.0).abs() < 0.03, "{f} Hz: {gain} against {hand} by hand");
+        assert!((point.gain / gain - 1.0).abs() < 0.02, "{f} Hz: {gain} against {} swept", point.gain);
+        let phase = im.atan2(re).to_degrees() - point.phase_deg;
+        assert!((phase - 360.0 * (phase / 360.0).round()).abs() < 2.0, "{f} Hz: {phase} deg apart");
+    }
+}
+
+/// Stuck, the friction holds the carriage and the shaft like springs: pushed slowly the motor hardly turns, and without
+/// friction it runs away. The file says which of the two it is.
+#[test]
+fn friction_at_rest_is_a_spring_or_nothing_as_asked() {
+    let entry = find("single-axis").unwrap();
+    let cfg = entry.config();
+    let slow = |friction| {
+        let model = linearise(entry, &cfg, None, friction).unwrap();
+        let [re, im] = model.response(0, 0, 0.1).unwrap();
+        re.hypot(im)
+    };
+    let (stuck, free) = (slow(Friction::Stuck), slow(Friction::None));
+    assert!(free > 100.0 * stuck, "{stuck} rad per N m stuck, {free} free");
+    for lang in LANGUAGES {
+        let tr = translations(lang, entry);
+        let text = |f| linearise(entry, &cfg, None, f).unwrap().matlab(entry.id, &tr);
+        assert!(text(Friction::Stuck).contains(&*tr.tr("linear-friction-stuck")));
+        assert!(text(Friction::None).contains(&*tr.tr("linear-friction-none")));
+    }
+    assert!(linearise(entry, &cfg, Some(&[7.0]), Friction::None).is_err());
+}
+
+/// Every shipped machine gives a model of finite numbers whose widths fit and whose names are each there once.
+#[test]
+fn every_machine_has_a_linear_model() {
+    for entry in MACHINES {
+        for friction in [Friction::Stuck, Friction::None] {
+            let l: Linear = linearise(entry, &entry.config(), None, friction).unwrap();
+            let (n, m, p) = (l.states.len(), l.inputs.len(), l.outputs.len());
+            assert_eq!([l.a.len(), l.b.len(), l.c.len(), l.d.len()], [n * n, n * m, p * n, p * m], "{}", entry.id);
+            assert!([&l.a, &l.b, &l.c].iter().all(|x| x.iter().all(|x| x.is_finite())), "{}", entry.id);
+            let names: std::collections::BTreeSet<_> = l.states.iter().collect();
+            assert!(n > 0 && names.len() == n, "{}: {:?}", entry.id, l.states);
+            assert_eq!(l.drives.len(), m);
+        }
+    }
+}

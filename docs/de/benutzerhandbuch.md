@@ -2214,6 +2214,20 @@ Kein direkter Parameter, als `none` gelistet, und warum: `current_kp_v_a` (die V
 
 Ein Beispiel von Hand: mit `drive.kv_1_s` 50 1/s an einer S120 ist p2538 gleich 50 / 16,667 = 3,0; mit einer Kerbe von 60 Hz und einer Bandbreite von 20 Hz sind p1658 und p1660 gleich 60 Hz und p1659 gleich 20 / (2 × 60) = 0,167. `--set` gilt wie bei jedem Befehl über den aufgelösten Bauteilen: `--set drive.velocity_kp_nm_s_rad=0.3` zeigt 0,3 in der Liste, wo ein Motor per Name seine Verstärkung nachgeführt bekäme.
 
+### Einen eigenen Regler am linearen Modell entwerfen
+
+`sim-cli linearise single-axis --out achse.m` schreibt die Mechanik der Maschine um die Ruhelage als ẋ = A x + B u, y = C x + D u: hinein gehen
+die Motormomente, heraus kommen Winkel und Drehzahl jedes Motors sowie Ort und Geschwindigkeit des Werkzeugs, jeder Zustand, Eingang und
+Ausgang mit Namen. In MATLAB oder Octave erzeugt das Skript die Matrizen und `sys = ss(A, B, C, D, …)`; `--out achse.py` schreibt dasselbe
+für NumPy. Der Knopf Lineares Modell… in der App (Reiter Konfigurationsdatei), `linearise` in Python und `linear_model` über MCP liefern dasselbe.
+
+- `--friction none` (Standard) lässt die Reibung weg und mit ihr das Rasten: richtig für eine Maschine in Fahrt. `--friction stuck` behält
+  die Kontakte als die steifen Federn, die sie bei Mikrometern um die Ruhelage sind. Der Kopf der Datei nennt die Wahl.
+- `--pose 0.3` linearisiert an einer anderen Stelle als der Startlage. Ein Delta hat überall eine andere Trägheit: mehrere schreiben.
+- Getriebespiel gilt als geschlossen. Die Regler stehen **nicht** in den Matrizen, weil sie abgetastet und verzögert sind; ihre
+  Verstärkungen und Takte stehen daneben in `drives`.
+- Einen damit entworfenen Regler danach am vollen Modell prüfen (`step`, `margins`, `analyze`).
+
 ## Eine Antriebsaufzeichnung nachfahren und Parameter anpassen
 
 **Was eine Aufzeichnung ist.** Eine CSV-Datei mit einer Kopfzeile. Benötigte Spalten, bezogen auf die Motorwelle:

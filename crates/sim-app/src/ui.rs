@@ -15,6 +15,7 @@ use sim_app::model::{Analysis, Inputs, JobRef, Model, PARTS, Table, display_scal
 use sim_app::runs::{owner_slot, plot_line};
 use sim_components::Command;
 use sim_components::analysis::{AT_LEAST, Verdict, utilisation};
+use sim_components::linear::Friction;
 use sim_core::scene::MOTOR_PART;
 use sim_core::{MachineEntry, Scene};
 use sim_machines::{LANGUAGES, MACHINES};
@@ -431,6 +432,8 @@ pub enum Action {
     /// The sizing report goes to a file the system's dialog asks for.
     ExportReport,
     ExportCad,
+    /// The mechanics as a linear model at the start pose, with or without friction.
+    ExportLinear(Friction),
     TuningAxis(usize),
     RunTuning,
     CloseTuning,
@@ -2735,6 +2738,16 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         if ui.button(tr("ui-cad-export")).on_hover_text(tr("ui-cad-export-hint")).clicked() {
             actions.push(Action::ExportCad);
         }
+        ui.menu_button(tr("ui-linear-export"), |ui| {
+            for (key, friction) in [("ui-linear-none", Friction::None), ("ui-linear-stuck", Friction::Stuck)] {
+                if ui.button(tr(key)).clicked() {
+                    actions.push(Action::ExportLinear(friction));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(tr("ui-linear-export-hint"));
     });
     parts_fields(ui, model, &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {

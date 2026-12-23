@@ -824,6 +824,19 @@ async def stand_and_profiles(
 
 
 @mcp.tool()
+async def linear_model(
+    session: str, file_name: str, friction: str = "none", pose: list[float] | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """Writes the machine's mechanics as a linear model (A, B, C, D around a pose at rest) for controller design into the
+    server's output folder, .m for MATLAB or .py for Python. `friction`: "none" for a machine that moves, "stuck" for
+    micrometres about rest. The control loops are not in it; their gains and cycles are."""
+    path = str(_output_file(file_name, (".m", ".py")))
+    r = await _call(ctx, "linearise", ks.linearise, _config(session), pose=pose, friction=friction, path=path)
+    return {"written": path, "states": r["states"], "inputs": r["inputs"], "outputs": r["outputs"], "pose": r["pose"],
+            "notes": "The mechanics alone, linear around rest." }
+
+
+@mcp.tool()
 async def export_cad(
     session: str, file_name: str, pose: list[float] | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:

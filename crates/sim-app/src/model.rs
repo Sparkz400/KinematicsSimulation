@@ -2676,6 +2676,21 @@ impl Model {
         self.say(written.map_or_else(|e| ("ui-cad-failed", e), |()| ("cad-written", path.to_string())));
     }
 
+    /// Writes the mechanics as a linear model at the start pose (`sim_components::linear`), MATLAB or Python by the ending.
+    pub fn export_linear(&mut self, path: &str, friction: sim_components::linear::Friction) {
+        let said = match sim_components::linear::linearise(self.entry, &self.config, None, friction) {
+            Err(e) => (e.key(), e.detail().to_string()),
+            Ok(model) => match model.file(path, self.entry.id, &self.tr) {
+                None => ("ui-linear-failed", path.to_string()),
+                Some(text) => match sim_core::files::write_atomic(std::path::Path::new(path), text) {
+                    Ok(()) => ("ui-linear-written", path.to_string()),
+                    Err(e) => ("ui-linear-failed", format!("{path}: {e}")),
+                },
+            },
+        };
+        self.say(said);
+    }
+
     /// Writes the sizing report of the config as it is now (`sim_components::report`) to `path`, as PDF for a name
     /// ending in .pdf and as HTML otherwise, with the error bands where the analysis panel asks for them. In the
     /// background: the cycle and the bands take a while.

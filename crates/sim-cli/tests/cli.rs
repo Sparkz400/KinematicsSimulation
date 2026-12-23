@@ -3260,6 +3260,27 @@ fn cad_writes_the_bodies_where_the_pose_has_them() {
     assert_eq!(cli(&["cad", id, "--out", &path, "--pose", "0.1,0.2"]).status.code(), Some(2));
 }
 
+/// `linearise` writes a MATLAB script or a Python module by the ending, says which friction it holds, and refuses a pose the
+/// machine cannot stand at.
+#[test]
+fn linearise_writes_the_mechanics_for_matlab_and_python() {
+    let id = MACHINES[1].id;
+    let file = std::env::temp_dir().join(format!("sim-cli-linear-{}.py", std::process::id()));
+    let printed = cli(&["linearise", id, "--pose", "0.3"]);
+    assert!(printed.status.success(), "{}", text(&printed.stderr));
+    let script = text(&printed.stdout);
+    assert!(script.contains("[0.3]") && script.contains("Friction: none") && script.contains("sys = ss(A, B, C, D"));
+    let path = file.to_string_lossy().into_owned();
+    let out = cli(&["linearise", id, "--friction", "stuck", "--out", &path]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let module = std::fs::read_to_string(&file).unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert!(module.contains("Friction: stuck") && module.contains("A = np.array(["));
+    for wrong in [["--pose", "7"], ["--friction", "wet"], ["--out", "model.xls"]] {
+        assert_eq!(cli(&["linearise", id, wrong[0], wrong[1]]).status.code(), Some(2), "{wrong:?}");
+    }
+}
+
 /// `aas` writes a package with the shell and the FMU: the nameplate the user's words, the parts the config's, the FMU
 /// signed with the licence of the file. `tools/aas/check_shell.py` holds the same file to the IDTA's own templates.
 #[test]

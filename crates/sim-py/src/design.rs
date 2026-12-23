@@ -257,6 +257,62 @@ pub(super) fn profile_choices(py: Python<'_>, config: &PyConfig, what: &str) -> 
     Ok(out.unbind())
 }
 
+/// The mechanics as a linear model around rest at `pose` (default: the start pose), as `sim-cli linearise`: "A", "B", "C",
+/// "D" as arrays, the names "states", "inputs", "outputs", "pose", "friction", and "drives", each motor's gains and cycles.
+/// `friction`: "none" for a machine that moves, "stuck" for micrometres about rest. `path` (.m or .py) writes it as well.
+#[pyfunction]
+#[pyo3(signature = (config, *, pose=None, friction="none", path=None, lang="en"))]
+pub(super) fn linearise(
+    py: Python<'_>,
+    config: &PyConfig,
+    pose: Option<Vec<f64>>,
+    friction: &str,
+    path: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    language(lang)?;
+    use sim_components::linear::{self, Friction};
+    let how = Friction::from_name(friction)
+        .ok_or_else(|| PyValueError::new_err(format!("friction: {friction} (none, stuck)")))?;
+    let (entry, cfg) = (config.entry, &config.cfg);
+    let l = linear::linearise(entry, cfg, pose.as_deref(), how).map_err(|e| config_error(entry, e))?;
+    if let Some(path) = path {
+        let text = l
+            .file(path, entry.id, &translations(lang, entry))
+            .ok_or_else(|| PyValueError::new_err(format!("{path}: .m or .py")))?;
+        sim_core::files::write_atomic(std::path::Path::new(path), text)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    }
+    let out = PyDict::new(py);
+    let (n, m) = (l.states.len(), l.inputs.len());
+    for (name, values, width) in [("A", &l.a, n), ("B", &l.b, m), ("C", &l.c, n), ("D", &l.d, m)] {
+        let rows: Vec<Vec<f64>> = values.chunks(width).map(<[f64]>::to_vec).collect();
+        out.set_item(name, numpy::PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?)?;
+    }
+    out.set_item("states", l.states)?;
+    out.set_item("inputs", l.inputs)?;
+    out.set_item("outputs", l.outputs)?;
+    out.set_item("pose", l.pose)?;
+    out.set_item("friction", friction)?;
+    let drives = PyList::empty(py);
+    for d in &l.drives {
+        let row = PyDict::new(py);
+        row.set_item("motor", d.motor)?;
+        for (key, value) in [
+            ("kv", d.kv),
+            ("kp", d.kp),
+            ("ki", d.ki),
+            ("velocity_cycle", d.velocity_cycle),
+            ("position_cycle", d.position_cycle),
+        ] {
+            row.set_item(key, value)?;
+        }
+        drives.append(row)?;
+    }
+    out.set_item("drives", drives)?;
+    Ok(out.unbind())
+}
+
 /// Writes the machine as it is drawn to `path`, as `sim-cli cad`: STEP or GLB by the ending.
 #[pyfunction]
 #[pyo3(signature = (config, path, *, pose=None))]

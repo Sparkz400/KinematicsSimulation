@@ -418,6 +418,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
         Some("capability" | "cad") => &["--pose"],
+        Some("linearise") => &["--pose", "--friction"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
             "--machines",
@@ -492,6 +493,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("stand") => design::stand(args, tr),
         Some("capability") => design::capability(args, tr),
         Some("cad") => cad(args, tr),
+        Some("linearise") => linearise(args, tr),
         Some("urdf") => design::urdf(args),
         Some("line") => line::line(args, tr),
         Some("project") => project::project(args, tr),
@@ -3013,16 +3015,35 @@ fn fmi_version(args: &Args) -> Result<u8, Failure> {
     }
 }
 
+/// `--pose V1,V2,...`, if given.
+fn pose_option(args: &Args) -> Result<Option<Vec<f64>>, Failure> {
+    let Some(text) = args.option("--pose") else { return Ok(None) };
+    let values: Result<Vec<f64>, _> = text.split(',').map(|v| v.trim().parse()).collect();
+    values.map(Some).map_err(|_| Failure("cli-error-bad-argument", format!("--pose {text}")))
+}
+
+/// `linearise <machine> [--pose V1,V2,...] [--friction none|stuck] [--out FILE.m|.py]`: the mechanics as A, B, C, D around
+/// a pose at rest (`sim_components::linear`); without `--out` the MATLAB script on the output.
+fn linearise(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    use sim_components::linear::{Friction, linearise};
+    let (entry, cfg) = machine_and_config(args)?;
+    let name = args.option("--friction").unwrap_or("none");
+    let friction =
+        Friction::from_name(name).ok_or_else(|| Failure("cli-error-bad-argument", format!("--friction {name}")))?;
+    let model = linearise(entry, &cfg, pose_option(args)?.as_deref(), friction)?;
+    let path = args.option("--out").unwrap_or("model.m");
+    let text =
+        model.file(path, entry.id, tr).ok_or_else(|| Failure("cli-error-bad-argument", format!("--out {path}")))?;
+    let mut out = output(args, "--out")?;
+    write!(out, "{text}").and_then(|()| out.flush()).map_err(io)
+}
+
 /// `cad <machine> --out FILE.step|.glb [--pose V1,V2,...]`: the machine as it is drawn (`sim_components::cad`), at the
 /// pose or at the start.
 fn cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
-    let pose = args.option("--pose").map(|text| {
-        let values: Result<Vec<f64>, _> = text.split(',').map(|v| v.trim().parse()).collect();
-        values.map_err(|_| Failure("cli-error-bad-argument", format!("--pose {text}")))
-    });
-    let scene = sim_components::cad::drawn(entry, &cfg, pose.transpose()?.as_deref())?;
+    let scene = sim_components::cad::drawn(entry, &cfg, pose_option(args)?.as_deref())?;
     let file = sim_components::cad::file(path, entry.id, &scene)
         .ok_or_else(|| Failure("cli-error-bad-argument", format!("--out {path}")))?;
     write_file(path, &file)?;
