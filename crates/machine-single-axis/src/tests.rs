@@ -3295,7 +3295,7 @@ fn the_steady_friction_has_the_gearbox_loss_on_the_weight() {
 /// per value (mass, viscous and Coulomb friction) the mean and standard deviation of (fitted − config − expected) /
 /// error, which should be near 0 and 1. Then the trace without noise, a self-replay, whose error must not collapse.
 #[test]
-#[ignore]
+#[ignore = "an experiment of 40 fits that prints figures and checks nothing"]
 fn the_fit_s_errors_cover_its_noise() {
     let env = |key: &str, default: f64| std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
     let (seeds, speed_noise) = (env("FIT_SEEDS", 40.0) as u64, env("FIT_SPEED_NOISE", 0.1));

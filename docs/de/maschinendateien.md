@@ -648,7 +648,9 @@ diameter_m = 0.09                     # seine Trägheit als die eines Rundstabs;
 
 `sim-cli urdf arm.urdf --out arm.toml` schreibt eine solche Datei aus einer URDF-Datei: feste Gelenke gehen in ihre Glieder ein,
 jeder Motor, jedes Getriebe und jede Grenze ist eine Schätzung ([estimate]), die zu ersetzen ist. Die Netze einer URDF werden nicht
-übernommen. Gelenke mischen sich in einer Datei nicht mit Riemen oder Körpern.
+übernommen. Ein Glied, das ein Gelenk bewegt, braucht eine Masse (`<inertial><mass value="..."/>`): Fehlt sie oder ist sie 0 kg und nichts Schweres fest
+daran, wird die Datei abgelehnt und das Glied genannt, hier und überall, wo eine Konfiguration eine URDF nennt (`arm.urdf_file`). Ein bloßes Koordinatensystem an
+einem festen Gelenk braucht keine. Gelenke mischen sich in einer Datei nicht mit Riemen oder Körpern.
 
 ## Maßgesetze
 

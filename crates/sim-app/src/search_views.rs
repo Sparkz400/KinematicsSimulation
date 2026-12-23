@@ -51,6 +51,8 @@ pub struct SearchInputs {
     pub sweep_to: f64,
     pub sweep_count: usize,
     pub sweep_snap: String,
+    /// The kind of machine element to try (`catalog::ELEMENTS`); one the machine has no place for: the first it has.
+    pub element: String,
     /// Kinematics comparison: the task file (`search::Task`) and the machines' ids, separated by ","; "" for the
     /// machine shown.
     pub task_file: String,
@@ -71,6 +73,7 @@ impl Default for SearchInputs {
             sweep_to: 0.0,
             sweep_count: 9,
             sweep_snap: String::new(),
+            element: String::new(),
             task_file: String::new(),
             machines: String::new(),
         }
@@ -174,7 +177,7 @@ pub fn run_search(entry: &MachineEntry, config: &Config, inputs: &Inputs) -> Res
     let wanted = |article: &str| article.starts_with(series);
     let options = Options { gearboxes, axes: inputs.axes, motor, drives: s.drives, duties: &duties };
     let motors: Vec<&str> =
-        at.iter().flat_map(|supply| catalog::motor_articles_for(supply)).filter(|a| wanted(a)).collect();
+        at.iter().flat_map(|supply| catalog::articles_for(config, supply)).filter(|a| wanted(a)).collect();
     // A gearbox series with nothing for any of them: the search would try each with the config's own gearbox instead
     // (`catalog::search` since 14 November 2026), which is not what was asked.
     let fits_none =
@@ -566,6 +569,8 @@ pub enum ViewJob {
     /// Every profile of the catalogue in the stand, or as the beam (`stand`).
     StandProfiles,
     BeamProfiles,
+    /// Every machine element of a kind on the cycle (`catalog::search_elements`).
+    Elements(&'static str),
     /// The line of `Inputs::line`: its numbers, how many machines it needs, and a recording of it (`line`).
     Line,
     LineSize,
@@ -573,6 +578,7 @@ pub enum ViewJob {
     /// The project of `Inputs::project`, every variant checked (`project`).
     Project,
     /// The commissioning tab's (`practice::study`).
+    Tolerances,
     Safety,
     Electrics,
     Measure,
@@ -592,6 +598,7 @@ enum Done {
     LineSize(line::Sized),
     LineRecord(Box<line::Recorded>),
     Profiles(bool, Vec<Choice>),
+    Elements(&'static str, Vec<catalog::ElementCandidate>),
     Why(Answer),
     ErrorBudget(Budget),
     Learn(Box<(Learned, Vec<Verdict>)>),
@@ -631,6 +638,8 @@ pub struct Views {
     pub cad_shown: bool,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
+    /// The machine elements of a kind (`catalog::ELEMENTS`), tried on the cycle.
+    pub elements: Option<(Config, &'static str, Vec<catalog::ElementCandidate>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
     pub seen: Arc<Mutex<Vec<Proposal>>>,
     task: Option<Task>,
@@ -681,7 +690,11 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
-            ViewJob::Safety
+            ViewJob::Elements(kind) => {
+                catalog::search_elements(entry, &config, kind).map(|found| Done::Elements(kind, found)).map_err(refused)
+            }
+            ViewJob::Tolerances
+            | ViewJob::Safety
             | ViewJob::Electrics
             | ViewJob::Measure
             | ViewJob::Calibrate
@@ -761,6 +774,7 @@ impl Views {
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
                 Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
+                Ok(Done::Elements(part, found)) => self.elements = Some((config, part, found)),
                 Ok(Done::Studied(study)) => {
                     let (findings, found, form) = *study;
                     self.practice.retain(|s| s.kind != kind);

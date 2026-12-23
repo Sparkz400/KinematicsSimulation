@@ -1893,6 +1893,30 @@ fn a_belt_is_picked_from_the_catalogue_list() {
     d.wait("the belt in the field", |d| d.state().model.inputs.parts[4] == belt);
 }
 
+/// The search tab's other parts: every pulley bearing of the catalogue tried on the cycle; the first of those that pass,
+/// taken over with its button, is named in the config, in its field and in the parts list. A part the machine has no
+/// place for has no field.
+#[test]
+fn a_bearing_is_searched_and_taken_over() {
+    use sim_app::search_views::ViewJob;
+    let mut d = Driver::new();
+    let at = |kind: &str| sim_app::model::PARTS.iter().position(|k| *k == kind).unwrap();
+    d.tab("ui-search");
+    let model = &mut d.state_mut().model;
+    model.views.start(ViewJob::Elements("bearing"), model.entry, &model.config, &model.inputs);
+    d.wait_result("the bearings", |d| d.state().model.views.elements.is_some());
+    let (_, kind, found) = d.state().model.views.elements.clone().unwrap();
+    assert!(kind == "bearing" && found[0].passes(), "{:?}", found[0].tightest());
+    d.settle();
+    press(&mut d, "ui-take-over");
+    d.wait("the bearing in the field", |d| d.state().model.inputs.parts[at("bearing")] == found[0].name);
+    assert!(d.state().model.parts().iter().any(|p| p.kind == "bearing" && p.name == found[0].name));
+    d.tab("ui-config");
+    let [bearing, valve] = ["ui-parts-bearing", "ui-parts-valve"].map(|key| d.tr(key));
+    d.find_where(&bearing, |w| w.role == Role::Label && w.value == bearing);
+    assert!(!d.widgets().iter().any(|w| w.role == Role::Label && w.value == valve));
+}
+
 /// The aids of the 3D view switch on from its controls, each to its own overlay: the triad, the grid, the travel limits
 /// and the parallel camera. The parallel camera is Bevy's orthographic projection with the occlusion pass off, and
 /// back to perspective with it on when switched off again; the travel limits have lines to draw on the default machine.
@@ -2658,7 +2682,7 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
         let Some(found) = found else { return Err("no such widget".into()) };
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
-        // The panel's last widget comes no further than some 10 points above its edge.
+        // The panel's own margin: the last widget of a tab scrolled to its end stands right above it.
         if panel.shrink2(egui::vec2(4.0, 8.0)).contains_rect(found.rect) {
             d.frames(2);
             return if still { Ok(found.rect) } else { Err("still scrolling".into()) };
@@ -3435,4 +3459,13 @@ fn the_commissioning_tab_sizes_and_matches() {
     d.state_mut().model.write_study(ViewJob::Measure, &file("report.html"));
     assert!(std::fs::read_to_string(file("report.html")).unwrap().contains("mass.carriage_kg"));
     std::fs::remove_dir_all(folder).unwrap();
+
+    press(&mut d, "ui-practice-tolerances-run");
+    d.wait_result("the tolerances", |d| d.state().model.views.studied(ViewJob::Tolerances).is_some());
+    let said = |d: &Driver| {
+        let state = d.state();
+        let found = &state.model.views.studied(ViewJob::Tolerances).unwrap().findings;
+        found.get("tolerance_95", "workspace").is_some() && found.notes.iter().any(|n| n.0 == "tolerances-assumed")
+    };
+    assert!(said(&d));
 }

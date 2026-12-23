@@ -1,5 +1,6 @@
 <!-- The Windows installer, built by tools/package.ps1 with WiX 5 from the staged release folder (-d Stage=...).
-     Per machine, into Program Files; a Start menu entry for the app; bin/ on the system PATH for sim-cli. Unsigned. -->
+     Per machine, into Program Files; a Start menu entry for the app; bin/ on the system PATH for sim-cli.
+     Signed, where there is a certificate, by tools/package.ps1: docs/development/signing.md. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!-- The UpgradeCode never changes: a newer version replaces an older one. -->
   <Package Name="Kinematics Simulation" Manufacturer="Kinematics Simulation" Version="$(Version)"

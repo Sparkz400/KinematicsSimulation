@@ -1,0 +1,38 @@
+name: Verify release
+
+# When a release is published: every file of it must be attested by release.yml on the release's own tag. If one is not
+# (built from a side branch, or attached by hand), the release goes back to being a draft and this run is red.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Every file is attested by the tag
+        run: |
+          gh release download "$TAG" --dir files
+          cd files
+          rm -f attestation.sigstore.json
+          for file in *; do
+            gh attestation verify "$file" --repo "$GH_REPO" --source-ref "refs/tags/$TAG" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml"
+          done
+          sha256sum -c SHA256SUMS
+      - name: Back to a draft
+        if: failure()
+        run: |
+          echo "::error::a file of $TAG was not built by the release workflow on that tag: the release goes back to a draft; where GitHub refuses that (immutable releases), delete it by hand"
+          gh release edit "$TAG" --draft

@@ -20,7 +20,7 @@
 //! plans for the part that far ahead on each axis, and its grip and release are longer by the shaper's span; the grip
 //! as `Pass::holds` and `Conveyor::gripping` count it begins once the shaped setpoint is on the part.
 
-use crate::board::{Seat, Turn};
+use crate::board::{Board, Seat, Turn};
 use crate::parts::PartSource;
 use crate::profile::Move;
 use sim_core::{AxisInfo, Config, ConfigError};
@@ -150,6 +150,11 @@ impl Pass {
         let i = self.phases.partition_point(|p| p.start <= t).saturating_sub(1);
         let phase = &self.phases[i];
         phase.at(t - phase.start, pos, vel, acc);
+    }
+
+    /// Its start, and counted from there the start and the end of its grip, the end of its release and its own end.
+    fn marks(&self) -> [f64; 5] {
+        [self.start, self.grip.0, self.grip.1, self.release_end, self.duration()]
     }
 
     /// Whether the part is in the gripper `t` seconds after the pass began: from the end of the grip to the end of the
@@ -422,7 +427,8 @@ impl Conveyor {
 
     /// `plan` on a line: the first part this robot may take by the line's rule (`Board::turn`), of a kind it handles,
     /// that it can grip inside its window; the parts it cannot are left to the robots after it. A pass that reaches into
-    /// a zone starts when the zone is free for as long as it is in there.
+    /// a zone starts when the zone is free for as long as it is in there, one that places into a buffer so that it lets go
+    /// once there is room. A machine under repair waits; one that takes from a buffer takes its next part.
     #[allow(clippy::too_many_arguments)]
     fn plan_shared(
         &mut self,
@@ -435,6 +441,21 @@ impl Conveyor {
         shaping: &(Vec<f64>, f64),
     ) -> Planned {
         let mut board = seat.lock();
+        let there = match board.stands(seat.me, now) {
+            Ok(there) => there,
+            Err(until) => return Planned::Wait(until),
+        };
+        if board.robots[seat.me].from.is_some() {
+            // The part lies at the grip pose from then on (`Line::set_up`).
+            self.arrivals = vec![there];
+            let Some((pass, stays, held)) = self.booked(seat, &board, axes, (0, now), from, reachable, within, shaping)
+            else {
+                return Planned::Nothing;
+            };
+            board.take(seat.me, 0, now, pass.marks(), held, stays);
+            self.picked += 1;
+            return Planned::Pass(pass);
+        }
         let base = board.settle(seat.me, now, self);
         let mut wait = now + LOOK_AHEAD;
         for k in base.. {
@@ -458,32 +479,9 @@ impl Conveyor {
             }
             let kind = self.source.as_ref().and_then(|s| s.kind(k));
             let handled = kind.is_none_or(|k| seat.places.is_empty() || seat.places.iter().any(|(n, _)| *n == k.name));
-            let mut found = None;
-            let mut earliest = now;
-            // Each time a zone is taken the pass starts later, at most once for each stay in it that is booked.
-            for _ in 0..if handled { 100 } else { 0 } {
-                let Some(pass) = self.fitting(axes, k, earliest, from, reachable, shaping) else { break };
-                let stays: Vec<(usize, [f64; 2])> = seat
-                    .zones
-                    .iter()
-                    .filter_map(|(zone, room)| {
-                        let mut stay: Option<[f64; 2]> = None;
-                        for (t, _) in self.samples(&pass, 0.01).filter(|(_, pose)| within(room, pose)) {
-                            stay = Some([stay.map_or(t, |s| s[0]), t]);
-                        }
-                        // The machine lags its plan by some milliseconds, and the samples lie 10 ms apart.
-                        stay.map(|[a, b]| (*zone, [pass.start + a - 0.02, pass.start + b + 0.03]))
-                    })
-                    .collect();
-                match board.taken_until(seat.me, &stays) {
-                    None => {
-                        found = Some((pass, stays));
-                        break;
-                    }
-                    Some(later) => earliest = pass.start + later,
-                }
-            }
-            let Some((pass, stays)) = found else {
+            let found =
+                handled.then(|| self.booked(seat, &board, axes, (k, now), from, reachable, within, shaping)).flatten();
+            let Some((pass, stays, held)) = found else {
                 board.give_up(seat.me, k);
                 continue;
             };
@@ -491,11 +489,55 @@ impl Conveyor {
                 wait = wait.min(at);
                 continue;
             }
-            board.take(seat.me, k, now, [pass.start, pass.grip.0, pass.grip.1, pass.duration()], stays);
+            board.take(seat.me, k, now, pass.marks(), held, stays);
             self.picked += 1;
             return Planned::Pass(pass);
         }
         Planned::Wait(wait)
+    }
+
+    /// The pass for part `k` (`fitting`) no earlier than `now` that keeps out of the zones the others have booked and lets
+    /// go of the part once there is room for it, with its own stays in the zones and how long it waits for the room, s.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn booked(
+        &self,
+        seat: &Seat,
+        board: &Board,
+        axes: &[AxisInfo],
+        (k, now): (u64, f64),
+        from: &[f64],
+        reachable: &dyn Fn(&[f64]) -> bool,
+        within: &dyn Fn(&sim_core::Aabb, &[f64]) -> bool,
+        shaping: &(Vec<f64>, f64),
+    ) -> Option<(Pass, Vec<(usize, [f64; 2])>, f64)> {
+        let (mut earliest, mut held) = (now, 0.0);
+        // Each time a zone is taken the pass starts later, at most once for each stay in it that is booked.
+        for _ in 0..100 {
+            let pass = self.fitting(axes, k, earliest, from, reachable, shaping)?;
+            let full = board.room(seat.me) - (pass.start + pass.release_end);
+            if full > 1e-9 {
+                earliest = pass.start + full;
+                held += full;
+                continue;
+            }
+            let stays: Vec<(usize, [f64; 2])> = seat
+                .zones
+                .iter()
+                .filter_map(|(zone, room)| {
+                    let mut stay: Option<[f64; 2]> = None;
+                    for (t, _) in self.samples(&pass, 0.01).filter(|(_, pose)| within(room, pose)) {
+                        stay = Some([stay.map_or(t, |s| s[0]), t]);
+                    }
+                    // The machine lags its plan by some milliseconds, and the samples lie 10 ms apart.
+                    stay.map(|[a, b]| (*zone, [pass.start + a - 0.02, pass.start + b + 0.03]))
+                })
+                .collect();
+            match board.taken_until(seat.me, &stays) {
+                None => return Some((pass, stays, held)),
+                Some(later) => earliest = pass.start + later,
+            }
+        }
+        None
     }
 
     /// The pass for part `k`, starting no earlier than `earliest`, and later where the grip would begin before the

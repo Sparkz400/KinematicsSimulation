@@ -32,6 +32,8 @@ stop_stiffness_n_m = 2.0e6
 stop_damping_n_s_m = 2000.0
 
 # The rack and pinion (transmission::RackPinion). [estimate] module 2, 30 teeth, 19.5283 degrees: 200 mm per turn.
+# Catalogue parts in its place: parts.pinion = "PK1-2-26H-115" (Neugart, module 2, 26 teeth, 9534 N), parts.rack =
+# "NRS20-6B1000-R1", which is refused where it does not fit the pinion.
 [rack]
 module_m = 0.002
 teeth = 30.0

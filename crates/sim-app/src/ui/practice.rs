@@ -1,5 +1,5 @@
-//! The commissioning tab: safety distance, cables and cabinet, measuring runs with how exact the model is, and the geometry
-//! from measured poses (`sim_app::practice`).
+//! The commissioning tab: safety distance, cables and cabinet, measuring runs with how exact the model is, the geometry from
+//! measured poses, and the tolerances (`sim_app::practice`).
 
 use super::*;
 use sim_app::design::TakeOver;
@@ -56,6 +56,11 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     run(ui, model, ViewJob::Calibrate, "ui-practice-calibrate-run", actions);
     result(ui, model, ViewJob::Calibrate, form, actions);
 
+    ui.separator();
+    head(ui, model, "tolerances-title", "ui-practice-tolerances-hint");
+    settings(ui, model, "tolerances", actions);
+    run(ui, model, ViewJob::Tolerances, "ui-practice-tolerances-run", actions);
+    result(ui, model, ViewJob::Tolerances, form, actions);
     for (kind, title, name) in [
         (ViewJob::CoupledMargins, "mimo-title", "mimo"),
         (ViewJob::Strength, "strength-title", "strength"),

@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "machine-cable-robot"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "machine-crank-cam"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-d2"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-d3"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-d4"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "machine-delta-d3",
  "sim-components",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-h4"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-linear"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -168,7 +168,15 @@ dependencies = [
 
 [[package]]
 name = "machine-hexapod"
-version = "1.0.0"
+version = "1.2.0"
+dependencies = [
+ "sim-components",
+ "sim-core",
+]
+
+[[package]]
+name = "machine-hexapod-rotary"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -176,7 +184,23 @@ dependencies = [
 
 [[package]]
 name = "machine-joint-kit"
-version = "1.0.0"
+version = "1.2.0"
+dependencies = [
+ "sim-components",
+ "sim-core",
+]
+
+[[package]]
+name = "machine-mover-track"
+version = "1.2.0"
+dependencies = [
+ "sim-components",
+ "sim-core",
+]
+
+[[package]]
+name = "machine-overhead-crane"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -184,15 +208,16 @@ dependencies = [
 
 [[package]]
 name = "machine-parallel-scara"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
+ "sim-netlist",
 ]
 
 [[package]]
 name = "machine-single-axis"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -200,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "machine-t-gantry"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -208,7 +233,23 @@ dependencies = [
 
 [[package]]
 name = "machine-tripod"
-version = "1.0.0"
+version = "1.2.0"
+dependencies = [
+ "sim-components",
+ "sim-core",
+]
+
+[[package]]
+name = "machine-wafer-handler"
+version = "1.2.0"
+dependencies = [
+ "sim-components",
+ "sim-core",
+]
+
+[[package]]
+name = "machine-winder"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -276,9 +317,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -304,16 +345,17 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim-components"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "serde",
+ "serde_json",
  "sim-core",
  "toml",
 ]
 
 [[package]]
 name = "sim-core"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "toml",
@@ -321,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "sim-machines"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "machine-cable-robot",
  "machine-crank-cam",
@@ -331,11 +373,16 @@ dependencies = [
  "machine-delta-h4",
  "machine-delta-linear",
  "machine-hexapod",
+ "machine-hexapod-rotary",
  "machine-joint-kit",
+ "machine-mover-track",
+ "machine-overhead-crane",
  "machine-parallel-scara",
  "machine-single-axis",
  "machine-t-gantry",
  "machine-tripod",
+ "machine-wafer-handler",
+ "machine-winder",
  "serde_json",
  "sim-components",
  "sim-core",
@@ -345,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "sim-netlist"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "sim-components",
  "sim-core",

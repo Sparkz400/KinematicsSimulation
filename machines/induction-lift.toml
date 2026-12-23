@@ -216,6 +216,7 @@ preload_n = 200.0
 [motor]
 # "servo" (the default), "stepper" or "induction" (see docs/config-reference.md).
 kind = "induction"
+# A catalogue motor in its place: parts.motor = "1LE1003-0EB4" (Siemens, 1.5 kW, IE3).
 # Name plate [estimate]: 400 V, 50 Hz, 1440 rpm (drive.rated_speed_rad_s), 3.3 A, 10 N m (drive.rated_torque_nm).
 rated_voltage_v = 400.0
 rated_frequency_hz = 50.0

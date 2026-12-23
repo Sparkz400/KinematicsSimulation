@@ -1,0 +1,21 @@
+schema_version = 1
+class = "suction_cup"
+key = ["part_number"]
+default_source = "vas_2023"
+notes = '''
+Read by: parts.cup (sim-components catalog/elements.rs); the check festo_cups_and_ejectors_are_plausible.
+Suction cups VAS (flat) and VASB (bellows with 1.5 convolutions) of nitrile rubber (NBR), silicone (SI) and polyurethane (PUR).
+holding_force_n: "Holding force at nominal operating pressure -0.7 bar", theoretical, without a safety factor.
+effective_diameter_m: printed for NBR only. height_compensation_m: "Suction cup height compensator".
+Kept as printed: the VAS-8 and VASB-8 of NBR hold 1.6 N at 5.5 mm (0.7 bar on 5.5 mm is 1.66 N) and the VAS-10 4.5 N at 8 mm (3.5 N).
+Not here: the VAS-8 with the connection on its side; the modular cups ESG and ESS.
+'''
+
+[[sources]]
+id = "vas_2023"
+document = 'Festo, catalogue "Suction cups with connector VAS/VASB", English'
+date = "2023-05"
+locator = 'pages 8 to 18: general technical data and ordering data of VAS and VASB in NBR, SI and PUR'
+method = "script:tools/extract_festo_vacuum.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2024/EN/VAS_EN.PDF"
+retrieved = "2026-12-23"

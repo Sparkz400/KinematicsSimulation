@@ -87,6 +87,7 @@ pub mod stop;
 pub mod strength;
 pub mod synthesis;
 pub mod task;
+pub mod tolerances;
 pub mod trace;
 pub mod transmission;
 pub mod tune;

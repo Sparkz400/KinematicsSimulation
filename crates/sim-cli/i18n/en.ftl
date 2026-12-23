@@ -464,6 +464,13 @@ cli-help-from-cad-2 = Without a plan: the solids of the file with volume and cen
 cli-help-from-cad-3 = --faces  Instead every round or flat face with the joint axis it gives.
 cli-help-from-cad-4 = --plan FILE  Joints, and which solid belongs to which link with what density or mass (TOML; the app writes it too).
 cli-help-from-cad-5 = --out FILE  With --plan: the machine file; the links' meshes go into a folder beside it.
+cli-help-brief-tolerances = How far the tool stands off by manufacturing and assembly tolerances.
+cli-help-tolerances-1 = sim-cli tolerances MACHINE [OPTIONS]
+cli-help-tolerances-2 = The tolerances stand in [tolerances] of the config or come with --set tolerances.class='"f"'; what is missing is assumed and named.
+cli-help-tolerances-3 = --poses N  Poses over the workspace, 20 by default.
+cli-help-tolerances-4 = --samples N  Machines drawn by chance, 2000 by default.
+cli-help-tolerances-5 = --seed N  Another draw of the machines, 1 by default.
+cli-help-tolerances-6 = --report FILE  Also as a report (.pdf or .html).
 cli-help-brief-safety = Safety distance from the machine's own stopping time (ISO 13855); an estimate, no proof.
 cli-help-safety-1 = sim-cli safety MACHINE [OPTIONS]
 cli-help-safety-2 = The device and the response times stand in [safety] of the config or come with --set safety.stop_category=0.
@@ -525,3 +532,13 @@ cli-help-brief-full-physics = The cycle with every physical effect on, against t
 cli-help-full-physics-1 = sim-cli full-physics MACHINE [OPTIONS]
 cli-help-full-physics-2 = Switches on every physical effect the config has values for, runs the cycle, and shows each verdict and main figure before and after, then what each effect does alone, the strongest first. The notes name what could not be switched on and why, and what rests on estimates. Exit code 1 where a verdict fails with full physics.
 cli-help-full-physics-3 = --report FILE  The table as .pdf or .html; sim-cli report MACHINE --full-physics puts it into the machine's report.
+cli-help-options-20 = --coupling NAME  A catalogue coupling at a gearbox of ratio 1.
+cli-help-options-21 = --brake NAME  A catalogue holding brake on the motor.
+cli-help-options-22 = --pinion NAME  A catalogue pinion of a rack and pinion axis.
+cli-help-options-23 = --rack NAME  A catalogue rack, which has to fit the pinion.
+cli-help-options-24 = --valve NAME  A catalogue valve on the pneumatic cylinders.
+cli-help-options-25 = --cup NAME  A catalogue suction cup, NAMExN for N of them.
+cli-help-options-26 = --ejector NAME  A catalogue ejector of the vacuum gripper.
+cli-help-options-27 = --bearing NAME  A catalogue bearing of the belt pulleys.
+cli-help-options-28 = --chain NAME  A catalogue roller chain in place of the belt.
+cli-help-search-14 = --part KIND  Tries every coupling, brake, pinion, rack, valve, cup, ejector, bearing or chain of the catalogue instead of motors.

@@ -531,6 +531,8 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 /// row of:
 /// - a check whose ratings are there in part (`NEEDS`: a web unwind machine's gearbox life without a reference speed;
 ///   not the gearbox life of a strain wave gear, which "strain-wave-life" judges);
+/// - "gripper-hold" where the config has a vacuum gripper or a product hanging under a cup, but not all the hold needs
+///   (`gripper::hold_lacks`);
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
 ///   grips follow the belt), nor for "tracking" where its setpoint never moved (`CycleLoad::unmoved`);
@@ -573,6 +575,11 @@ pub fn not_judged<'a>(
                 out.push(NotJudged { check, motor, reason: "not-judged-missing", detail: missing.join(", ") });
             }
         }
+    }
+    let lacks = crate::gripper::hold_lacks(cfg)?;
+    if !lacks.is_empty() && !has_row("gripper-hold", None) {
+        let detail = lacks.join(", ");
+        out.push(NotJudged { check: "gripper-hold", motor: None, reason: "not-judged-missing", detail });
     }
     let axes = machine.axes();
     for (rad, reason, checks) in [

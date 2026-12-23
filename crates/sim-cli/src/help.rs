@@ -9,7 +9,7 @@ const WIDTH: usize = 100;
 const COLUMN: usize = 30;
 
 /// The commands, in the order of the overview.
-pub(super) const COMMANDS: [&str; 55] = [
+pub(super) const COMMANDS: [&str; 56] = [
     "list",
     "run",
     "analyze",
@@ -58,6 +58,7 @@ pub(super) const COMMANDS: [&str; 55] = [
     "parameters",
     "urdf",
     "from-cad",
+    "tolerances",
     "safety",
     "electrics",
     "calibrate",

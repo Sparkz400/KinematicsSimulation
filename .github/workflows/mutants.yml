@@ -1,0 +1,76 @@
+name: Mutation tests
+
+# Would a test notice? cargo-mutants changes the code one place at a time (a sign, a comparison, a function's result) and
+# runs the crate's tests: a change no test sees is "missed". By hand, before a release or after new physics. Without a list
+# of files some 11 000 changes, a night on twenty runners, ten at a time, so that pull requests still find one; a shard
+# that is not done in time says so. Finds nothing wrong by itself: read the list of the missed ones in the summary.
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "Files, separated by blanks (crates/sim-components/src/step.rs); empty: sim-core and the modules of sim-components added since the last release"
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  mutants:
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
+        with:
+          toolchain: "1.98.1"
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest,cargo-mutants@27.1.0
+      # A little under the job's limit, so that what is done by then is reported.
+      - name: Mutants
+        env:
+          # An input of the dispatch form: through the environment, not into the script's text.
+          WHAT: ${{ github.event.inputs.what }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ -n "$WHAT" ]; then read -ra files <<< "$WHAT"
+          else
+            last=$(git describe --tags --abbrev=0 --match 'v*')
+            mapfile -t files < <(git ls-files 'crates/sim-core/src/*.rs'
+              git diff --name-only --diff-filter=A "$last" HEAD -- 'crates/sim-components/src/*.rs' | grep -v tests)
+          fi
+          printf '%s\n' "${files[@]}"
+          args=()
+          for file in "${files[@]}"; do args+=(--file "$file"); done
+          # Ends with 2 where a mutant was missed and 3 where one ran out of time: findings, not failures.
+          status=0
+          timeout 330m cargo mutants --in-place --shard "$SHARD/20" --test-tool nextest --profile quick "${args[@]}" -- --profile ci ||
+            status=$?
+          for list in missed timeout; do
+            [ -s "mutants.out/$list.txt" ] || continue
+            { echo "### Shard $SHARD, $list: $(wc -l < "mutants.out/$list.txt")"; echo '```'; cat "mutants.out/$list.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          case $status in
+            0 | 2 | 3) ;;
+            124) echo "::warning::shard $SHARD ran out of time: name fewer files" ;;
+            *) exit "$status" ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out
+          retention-days: 30

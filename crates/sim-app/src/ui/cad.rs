@@ -40,6 +40,10 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
             ui.radio_value(&mut plan.up, i, axis);
         }
     });
+    // Not among the parts left out, which are folded away: with another unit every figure below is wrong.
+    if let Some((key, what)) = work.model.skipped.iter().find(|(key, _)| *key == "step-no-unit") {
+        ui.colored_label(ink(NOTE), format!("{}: {what}", tr(key)));
+    }
     if !work.model.skipped.is_empty() {
         egui::CollapsingHeader::new(format!("{} ({})", tr("ui-cad-skipped"), work.model.skipped.len())).show(
             ui,

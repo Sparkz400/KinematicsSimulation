@@ -73,6 +73,29 @@ fn told_with(
     Ok(out)
 }
 
+/// How far the tool stands off by manufacturing and assembly tolerances, and which matters most.
+#[pyfunction]
+#[pyo3(signature = (config, *, poses=20, samples=2000, seed=1, report=None, lang="en"))]
+pub(super) fn tolerances(
+    py: Python<'_>,
+    config: &PyConfig,
+    poses: usize,
+    samples: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::tolerances::{Settings, study};
+    language(lang)?;
+    if poses == 0 || samples == 0 {
+        return Err(PyValueError::new_err("poses, samples"));
+    }
+    let (entry, cfg) = (config.entry, resolved(config)?);
+    let found =
+        py.detach(|| study(entry, &cfg, Settings { poses, samples, seed })).map_err(|e| config_error(entry, e))?;
+    told(py, config, &found, lang, report)
+}
+
 /// The distance a protective device needs from the machine's own stopping time, stopped at `stops` moments of its cycle.
 #[pyfunction]
 #[pyo3(signature = (config, *, stops=20, report=None, lang="en"))]
@@ -216,15 +239,24 @@ pub(super) fn measure(
     told_with(py, config, (&done.findings, &done.config), lang, report)
 }
 
-fn read_step(path: &Path) -> PyResult<step::Model> {
+/// What was left out or taken for granted (a length unit the file does not name) comes as a warning.
+fn read_step(py: Python<'_>, path: &Path) -> PyResult<step::Model> {
     let bytes = std::fs::read(path).map_err(|e| wrong(format!("{}: {e}", path.display())))?;
-    step::read(&bytes, step::TOLERANCE_M).map_err(|e| wrong(format!("{}: {} {}", path.display(), e.key, e.detail)))
+    let model = step::read(&bytes, step::TOLERANCE_M)
+        .map_err(|e| wrong(format!("{}: {} {}", path.display(), e.key, e.detail)))?;
+    let mut tr = sim_core::Translations::default();
+    sim_components::I18N.iter().filter(|(l, _)| *l == "en").for_each(|(_, text)| tr.add(text));
+    for (key, what) in &model.skipped {
+        let said = std::ffi::CString::new(format!("{}: {}: {what}", path.display(), tr.tr(key)))?;
+        PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(), &said, 1)?;
+    }
+    Ok(model)
 }
 
 /// The solids of a STEP file, each with the axes its faces offer for joints.
 #[pyfunction]
 pub(super) fn cad_solids(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyList>> {
-    let model = read_step(&path)?;
+    let model = read_step(py, &path)?;
     let out = PyList::empty(py);
     for solid in &model.solids {
         let row = PyDict::new(py);
@@ -250,8 +282,8 @@ pub(super) fn cad_solids(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyList>> 
 /// Writes the machine file `machine_file` and its links' meshes beside it, from a STEP file and the text of a plan; the mass
 /// of what each joint carries.
 #[pyfunction]
-pub(super) fn from_cad(path: PathBuf, plan: &str, machine_file: PathBuf) -> PyResult<Vec<f64>> {
-    let model = read_step(&path)?;
+pub(super) fn from_cad(py: Python<'_>, path: PathBuf, plan: &str, machine_file: PathBuf) -> PyResult<Vec<f64>> {
+    let model = read_step(py, &path)?;
     let refused = |e: sim_core::ConfigError| wrong(format!("{} {}", e.key(), e.detail()));
     let plan = Plan::parse(plan).map_err(refused)?;
     let id = machine_file.file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());

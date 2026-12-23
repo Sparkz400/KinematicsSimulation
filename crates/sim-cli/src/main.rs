@@ -61,7 +61,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 17] = [
+const COMMON: [&str; 26] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -73,6 +73,15 @@ const COMMON: [&str; 17] = [
     "--belt",
     "--axis",
     "--beam",
+    "--coupling",
+    "--brake",
+    "--pinion",
+    "--rack",
+    "--valve",
+    "--cup",
+    "--ejector",
+    "--bearing",
+    "--chain",
     "--set",
     "--resize",
     "--fault",
@@ -103,7 +112,7 @@ const FLAGS: [&str; 17] = [
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
 const MOST: usize = 1_000_000_000;
 /// The parts of `[parts]` and the option that names each.
-const PART_OPTIONS: [(&str, &str); 7] = [
+const PART_OPTIONS: [(&str, &str); 16] = [
     ("motor", "--motor"),
     ("motor_supply", "--supply"),
     ("gearbox", "--gearbox"),
@@ -111,6 +120,15 @@ const PART_OPTIONS: [(&str, &str); 7] = [
     ("belt", "--belt"),
     ("axis", "--axis"),
     ("beam", "--beam"),
+    ("coupling", "--coupling"),
+    ("brake", "--brake"),
+    ("pinion", "--pinion"),
+    ("rack", "--rack"),
+    ("valve", "--valve"),
+    ("cup", "--cup"),
+    ("ejector", "--ejector"),
+    ("bearing", "--bearing"),
+    ("chain", "--chain"),
 ];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
@@ -383,6 +401,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--drives",
             "--rank-by",
             "--prices",
+            "--part",
             "--weights",
             "--robust",
             "--path",
@@ -438,6 +457,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("capability" | "cad") => &["--pose"],
         Some("linearise") => &["--pose", "--friction"],
         Some("error-budget") => &[],
+        Some("tolerances") => &["--poses", "--samples", "--seed", "--report"],
         Some("safety") => &["--points", "--report"],
         Some("electrics" | "coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
@@ -565,6 +585,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("learn") => precision::learn(args, tr),
         Some("urdf") => design::urdf(args),
         Some("from-cad") => practice::from_cad(args, tr),
+        Some("tolerances") => practice::tolerances(args, tr),
         Some("safety") => practice::safety(args, tr),
         Some("electrics") => practice::electrics(args, tr),
         Some("coupled-margins") => practice::coupled_margins(args, tr),
@@ -610,7 +631,18 @@ fn machine_and_config(args: &Args) -> Result<(&'static MachineEntry, Config), Fa
         return Err(Failure("error-drive-derating-none", key.to_string()));
     }
     // Parts by name from the catalogue, here and not only in the simulator, so that single values can be set on top.
-    Ok((entry, resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?))
+    Ok((entry, resized_and_set(args, entry, &resolved(args, entry, &cfg)?)?))
+}
+
+/// The config with its parts put in. A command that puts other motors into it, or the parts of `--part`, gets it with the
+/// brake or that part still named (`catalog::resolve_but`).
+fn resolved(args: &Args, entry: &MachineEntry, cfg: &Config) -> Result<Config, Failure> {
+    use sim_components::catalog::{resolve, resolve_but};
+    Ok(match args.positional(0) {
+        Some("search") => resolve_but(entry, cfg, args.option("--part").unwrap_or("brake")),
+        Some("transmission" | "design") => resolve_but(entry, cfg, "brake"),
+        _ => resolve(entry, cfg),
+    }?)
 }
 
 /// Refuses `--resize` where a command cannot take it.
@@ -1758,7 +1790,7 @@ fn duties(args: &Args, entry: &'static MachineEntry) -> Result<Vec<(Config, f64)
             sim_components::set_config_text(entry, &mut cfg, assignment)?;
         }
         before_parts(args, entry, &mut cfg)?;
-        out.push((resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?, weight));
+        out.push((resized_and_set(args, entry, &resolved(args, entry, &cfg)?)?, weight));
     }
     Ok(out)
 }
@@ -1768,7 +1800,49 @@ fn cell(names: &[&str]) -> String {
     names.join(";")
 }
 
+/// `search --part KIND`: every machine element of the kind (`catalog::ELEMENTS`) on the config's cycle, all else as it is
+/// (`catalog::search_elements`), one row each, those that pass first, the lightest at the top.
+fn search_part(args: &Args, kind: &str) -> Result<(), Failure> {
+    // Of the motor search only: beside a part they would be left out without a word.
+    const MOTORS: [&str; 10] = [
+        "--vendor",
+        "--series",
+        "--gearboxes",
+        "--axes",
+        "--motor-id",
+        "--drives",
+        "--rank-by",
+        "--weights",
+        "--robust",
+        "--prices",
+    ];
+    if let Some(other) = MOTORS.into_iter().find(|o| args.option(o).is_some() || args.flag(o)) {
+        return Err(Failure("cli-error-bad-argument", format!("--part {kind} {other}")));
+    }
+    if !sim_components::catalog::ELEMENTS.iter().any(|e| e.key == kind) {
+        return Err(Failure("cli-error-bad-argument", format!("--part {kind}")));
+    }
+    let (entry, cfg) = machine_and_config(args)?;
+    let cfg = path_instead(args, entry, cfg)?;
+    let found = sim_components::catalog::search_elements(entry, &cfg, kind)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "part,part_number,maker,mass_kg,result,tightest_check,tightest_utilisation,refused,estimated")
+        .map_err(io)?;
+    for c in &found {
+        let (check, utilisation) = c.tightest().map_or(("", String::new()), |t| (t.0, format!("{:.4}", t.1)));
+        let mass = c.mass_kg.map_or(String::new(), |m| m.to_string());
+        let result = if c.passes() { "ok" } else { "FAIL" };
+        let (refused, estimated) = (c.refused.replace(',', ";").replace('"', "'"), cell(&c.estimated));
+        writeln!(out, "{kind},{},{},{mass},{result},{check},{utilisation},{refused},{estimated}", c.name, c.maker)
+            .map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
 fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    if let Some(kind) = args.option("--part") {
+        return search_part(args, kind);
+    }
     use sim_components::catalog::{motor_config, resolve};
     use sim_components::search::{front, rank_by, robust_ranking};
     let (entry, cfg) = machine_and_config(args)?;
@@ -3216,13 +3290,27 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let prices = own_price_list(args)?;
     let list = sim_components::catalog::parts_list(entry, &named, &cfg)?;
     let mut out = output(args, "--out")?;
-    writeln!(out, "part,part_number,count,maker,mass_kg,table{}", if prices.is_some() { ",price" } else { "" })
-        .map_err(io)?;
+    writeln!(
+        out,
+        "part,part_number,count,maker,mass_kg,table,estimated{}",
+        if prices.is_some() { ",price" } else { "" }
+    )
+    .map_err(io)?;
     for p in &list {
         let mass = p.mass_kg.map_or(String::new(), |m| format!("{m:.2}"));
         let price = prices.as_ref().map(|l| l.of(p).map_or(String::new(), |v| format!("{v:.2}")));
         let price = price.map_or(String::new(), |v| format!(",{v}"));
-        writeln!(out, "{},{},{},{},{mass},{}{price}", p.kind, p.name, p.count, p.maker(), p.source()).map_err(io)?;
+        writeln!(
+            out,
+            "{},{},{},{},{mass},{},{}{price}",
+            p.kind,
+            p.name,
+            p.count,
+            p.maker(),
+            p.source(),
+            cell(&p.estimated)
+        )
+        .map_err(io)?;
     }
     if list.is_empty() {
         eprintln!("{}", tr.tr("cli-parts-none"));

@@ -147,6 +147,8 @@ pub enum TakeOver {
     Stand,
     /// A profile of the choice, by its place in it.
     Profile(usize),
+    /// A machine element of the last search, by its place in it.
+    Element(usize),
     /// A proposal of the design search, by its place in `Design::all`: opened as the machine shown.
     Proposal(usize),
     /// What a study of the commissioning tab found (`practice`).
