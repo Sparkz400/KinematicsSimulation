@@ -267,6 +267,16 @@ Columns: `part_number`, `axes`, `duty_type`, `rated_output_current_a`, `base_loa
 
 `apply_drive` (`ratings.drive_ambient_c`, `drive_altitude_m`, `drive_pulse_frequency_hz`; absent: the rated conditions, 40 °C, 1000 m, 4 kHz for an S120 and 8 kHz for an S210) multiplies the rated and the base load current by the factor, interpolated linearly between the table's points, and refuses a condition beyond the table (above 4000 m, above 50 °C for an S210 or 55 °C for an S120, an S210 pulse frequency other than 8 kHz, above 16 kHz, above 45 °C at 16 kHz). The S210's factor is its table of altitude against ambient temperature; the S120's is the product of the factors of altitude (10 % per 1000 m above 1000 m), ambient temperature (2.67 % per K above 40 °C) and pulse frequency. Siemens does not say that the factors multiply: that is the simulator's assumption on the safe side. Of the two ways Siemens offers to trade altitude (10 % less current per 1000 m, or 5 K less ambient per 1000 m) only the current reduction is implemented. Open points, not guessed: whether the derating reaches the maximum output current (it is left as printed, so `drive-peak-current` is not derated), and the C/D-type manual's 3.5 K per 500 m beside the 5 K per 1000 m in the same row. Two cells of the S210 table (the 1000 m row, and 2000 m at 45 °C) are read from a merged cell of the PDF's text layer as 100 %: their `basis` is `inferred`. The search's `estimated` names `drive-derating` when a factor other than 1 was applied. A drive of another maker has no derating data: its rows give their rated conditions only, and a condition set for it is refused. Sources and figures with pages: [vendor-facts](https://github.com/Sparkz400/KinematicsSimulation/blob/main/docs/development/vendor-facts.md).
 
+### `siemens/motor_cable_lengths.csv`
+
+| | |
+| --- | --- |
+| Source | S120: Catalog D 21.4 N 10/2017, chapter 7, Motor Modules in booksize format; S210: operating instructions 12/2017, section 5.4.1 |
+| A row is | One drive with the longest shielded motor cable it may have (`motor_cable_shielded_max_m`) and, where the document says so, the longest without an additional line filter (`motor_cable_without_filter_max_m`) |
+| Script | none: typed in from the documents |
+
+`sim-cli electrics` judges `motor_cable_length` against it. A drive without a row counts with `wiring.motor_cable_max_m`, and the result says so. The S210 converters for 400 V have none: the document read is of the 230 V edition.
+
 ### `siemens/parameters_s120.csv` and `siemens/parameters_s210.csv`
 
 | | |

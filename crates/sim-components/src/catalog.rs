@@ -38,6 +38,7 @@ const TABLES: &[(&str, &str)] = &tables![
     "siemens/encoders_1fk2_1ft2.csv",
     "siemens/dc_link_trip_s120.csv",
     "siemens/derating_s210.csv",
+    "siemens/motor_cable_lengths.csv",
     "siemens/derating_s120.csv",
     "siemens/motors_1fk2_s120.csv",
     "siemens/motors_1ft2_s120.csv",
@@ -2227,6 +2228,16 @@ pub fn drive_loss(cfg: &Config, id: &str) -> Result<Option<(String, f64, f64)>, 
         let row = rows(table(file)).into_iter().find(|r| r["part_number"] == article)?;
         let axes = if row.get("axes") == Some(&"2") { 2.0 } else { 1.0 };
         Some((article.clone(), number(&row, column)? / axes, number(&row, "rated_output_current_a")?))
+    }))
+}
+
+/// The longest shielded motor cable the maker prints for the drive of motor `id`, m (`motor_cable_lengths.csv`), and the
+/// longest without a further line filter where it has one. `None` for a drive the table does not have.
+pub fn motor_cable_limit(cfg: &Config, id: &str) -> Result<Option<(f64, Option<f64>)>, ConfigError> {
+    let article = part_of(cfg, id, "drive", Parts::of(cfg)?.drive);
+    let row = rows(table("siemens/motor_cable_lengths.csv")).into_iter().find(|r| r["part_number"] == article);
+    Ok(row.and_then(|r| {
+        Some((number(&r, "motor_cable_shielded_max_m")?, number(&r, "motor_cable_without_filter_max_m")))
     }))
 }
 
