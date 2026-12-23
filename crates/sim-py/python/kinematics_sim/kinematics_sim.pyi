@@ -392,7 +392,8 @@ def linearise(
 
 def error_budget(config: Config) -> list[dict[str, Any]]:
     """What the tool's error is made of at the cycle's worst stop and in the worst moment of a move, a dict each: moment,
-    time, pose, total, rest, scatter, and bars (columns cause, random, value, calculated, lever, factor, change)."""
+    time, pose, total, rest, scatter, geometry (what the `[tolerances]` of the config leave the tool off by with 95 %, beside
+    the sum; None without them), and bars (columns cause, random, value, calculated, lever, factor, change)."""
 
 def learn(
     config: Config,

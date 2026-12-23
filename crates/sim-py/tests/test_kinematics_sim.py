@@ -904,7 +904,7 @@ def test_the_tolerances_are_findings_and_a_bar(tmp_path):
     assert [r["value"] for r in again["rows"]] == [r["value"] for r in found["rows"]]
     with pytest.raises(ValueError):
         ks.tolerances(config, samples=0)
-    assert all(m["geometry"] > 0 for m in ks.error_budget(config)["moments"])
+    assert all(m["geometry"] > 0 for m in ks.error_budget(config))
 
 
 def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
