@@ -10,7 +10,7 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
-    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
+    "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "faults", "fault_run",
     "accuracy", "__version__",
 ]
@@ -320,6 +320,10 @@ def compare(config: Config, *, effect: str, signals: Sequence[str] | None = None
 def why(config: Config, *, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """Where the cycle's time goes ("shares"), how it stands ("base"), the single changes that help most ("levers", each
     with its "config"), and all of it in words ("sentences")."""
+
+def explain(config: Config, *, lang: Literal["en", "de"] = "en") -> list[dict[str, Any]]:
+    """Each verdict's formulas with this cycle's numbers: check, motor, value, limit, formula and limit_formula (text,
+    numbers, terms; None where there is none), section of the model reference, and lines in words."""
 
 def best_order(config: Config) -> dict[str, Any]:
     """The cycle's jobs in the order with the shortest ways between them: order, ways_before_s, ways_after_s, proven, config."""

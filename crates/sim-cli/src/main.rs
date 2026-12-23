@@ -77,11 +77,12 @@ const COMMON: [&str; 17] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 12] = [
+const FLAGS: [&str; 13] = [
     "--cycle",
     "--time-optimal",
     "--bands",
     "--worst",
+    "--explain",
     "--axes",
     "--nominal",
     "--stiffness",
@@ -371,7 +372,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         ],
         Some("transmission") => &["--key", "--from", "--to", "--count", "--gearboxes"],
         Some("compare-kinematics") => &["--machines", "--vendor", "--series", "--gearboxes", "--drives", "--rank-by"],
-        Some("verdicts") => &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal"],
+        Some("verdicts") => &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal", "--explain"],
         Some("sensitivity") => &["--delta", "--group", "--method", "--samples", "--seed", "--result"],
         Some("step") => &["--axis-index", "--size", "--time"],
         Some("bode") => &["--axis-index", "--from", "--to", "--count", "--amplitude"],
@@ -1996,6 +1997,9 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         let v = &band.verdict;
         format!(",{},{},{}", sim_components::marks::unit(&*machine, v), origins.verdict(v, &ids).id(), notes.join(";"))
     };
+    if args.flag("--explain") && args.flag("--bands") {
+        return Err(Failure("cli-error-explain", String::new()));
+    }
     if args.flag("--worst") {
         if !args.flag("--bands") || args.option("--samples").is_some() || args.option("--seed").is_some() {
             return Err(Failure("cli-error-worst", String::new()));
@@ -2092,6 +2096,13 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
             ",,".into()
         };
         writeln!(out, "{},{motor},{nominal}{worst}{share}{limits}{}", v.check, marks(band, banded)).map_err(io)?;
+    }
+    if args.flag("--explain") {
+        let load = analyse_cycle_with(&mut Sim::new(entry, &cfg)?, false).map_err(|e| Failure(e.key, String::new()))?;
+        let rows: Vec<_> = bands.iter().map(|b| b.verdict.clone()).collect();
+        for block in sim_components::explain::blocks(&*machine, &cfg, &load, &rows, tr)? {
+            writeln!(out, "\n{}", block.join("\n")).map_err(io)?;
+        }
     }
     tell_not_finite(tr, bands.iter().map(|b| &b.verdict));
     tell_not_judged(tr, entry, &cfg, &bands, &motors)?;

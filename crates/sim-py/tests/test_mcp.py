@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "export_shell",
+        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "export_shell",
         "tool_capability", "stand_and_profiles",
         "run_with_faults",
     }
@@ -499,6 +499,11 @@ def test_the_counts_that_multiply_the_work_are_bounded():
     assert runs[0] and f"limit of {server.MAX_RUNS}" in runs[1]
     assert points[0] and f"limit of {server.MAX_POINTS}" in points[1]
     assert repeats[0] and f"limit of {server.MAX_REPEATS}" in repeats[1]
+
+
+def test_a_check_is_explained_by_its_formula():
+    (_, one), (refused, no_such) = calls(("explain_checks", {"session": AXIS, "check": "motor-s1"}), ("explain_checks", {"session": AXIS, "check": "nothing"}))
+    assert "sqrt(A / T)" in one["rows"][0]["lines"][0] and refused and "no check nothing" in no_such
 
 
 def test_a_task_gives_a_machine_and_why_gives_a_change():

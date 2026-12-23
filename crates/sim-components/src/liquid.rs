@@ -133,11 +133,15 @@ impl Liquid {
 
     /// The highest wave that may be judged as staying in, m: the freeboard, and no more than linear theory holds for.
     pub fn limit(&self) -> f64 {
-        let width = match self.vessel {
+        self.freeboard.min(THEORY * self.width())
+    }
+
+    /// The vessel's width across its shorter side, m.
+    pub fn width(&self) -> f64 {
+        match self.vessel {
             Vessel::Round(r) => 2.0 * r,
             Vessel::Box([x, y]) => x.min(y),
-        };
-        self.freeboard.min(THEORY * width)
+        }
     }
 
     /// The force per kg the liquid's surface feels in the vessel's own frame, m/s^2.

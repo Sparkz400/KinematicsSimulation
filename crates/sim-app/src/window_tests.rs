@@ -1187,6 +1187,26 @@ fn every_tool_tab_starts_its_computation() {
     });
 }
 
+/// A check picked in the top bar says how its value and limit are worked out, with the numbers of the cycle analysed.
+#[test]
+fn a_picked_check_unfolds_its_formula() {
+    let mut d = Driver::new();
+    d.tab("ui-analysis");
+    let label = d.tr("ui-analysis-run-cycle");
+    let tools = d.regions()[TOOLS];
+    let run =
+        d.find_where("run the cycle", |w| w.role == Role::Button && w.label == label && tools.contains_rect(w.rect));
+    d.click_at(Vec2::new(run.rect.center().x, run.rect.center().y));
+    d.wait_result("the cycle's result", |d| d.state().model.cycle_report.is_some());
+    d.state_mut().panels.check = Some("motor-s1");
+    d.settle();
+    d.button_of("ui-verdict-formula");
+    d.settle();
+    let marks = d.state().model.cycle_marks.as_ref().unwrap();
+    let texts = marks.explained.iter().flatten().filter_map(|(e, _)| e.value.as_ref()).map(|f| f.text);
+    assert!(texts.into_iter().any(|t| t == "sqrt(A / T)"));
+}
+
 #[test]
 fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     let mut d = Driver::new();

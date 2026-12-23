@@ -29,6 +29,7 @@ pub mod diagnose;
 pub mod disturb;
 pub mod drive;
 pub mod dxf;
+pub mod explain;
 pub mod fallen;
 pub mod fault;
 pub mod frame;

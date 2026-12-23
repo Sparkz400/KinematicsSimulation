@@ -383,6 +383,25 @@ An unknown article is refused: `The catalogue has no such part: motor 1FK9`. A m
 
 Naming the axis of `exct-30.toml` gives its own numbers back (the test `an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30`): the carriage fitted again is 7.136 kg against the file's 7.16 kg, the belt's mass from the AT5 table 97.9 g/m against the file's estimate of 0.1 kg/m.
 
+### Where a check's number comes from
+
+`verdicts --explain` adds each check's formulas after the table, with this cycle's numbers and where each of them comes from:
+
+```console
+$ sim-cli verdicts single-axis --explain
+...
+RMS torque at the mean speed against the S1 curve [N m], Motor
+Value: sqrt(A / T) = sqrt(0.08863 / 2.202) = 0.2006 N m
+  A = 0.08863 N^2 m^2 s (torque squared, summed over the cycle)
+  T = 2.202 s (cycle time)
+Limit: 1.270 N m (torque motor and drive give at that speed)
+docs/model-reference.md#torque-speed-curve
+```
+
+A value that is no formula but was read off the simulated cycle says so; the gearing's life, a sum over the load spectrum, has none yet.
+The app unfolds the same under the check picked in the top bar, the sizing report lists it, Python has it as `explain`, MCP as
+`explain_checks`.
+
 ## Find the lightest motor
 
 ```text

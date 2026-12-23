@@ -2269,6 +2269,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmu, m)?)?;
     m.add_function(wrap_pyfunction!(accuracy, m)?)?;
     m.add_function(wrap_pyfunction!(design::why, m)?)?;
+    m.add_function(wrap_pyfunction!(design::explain, m)?)?;
     m.add_function(wrap_pyfunction!(design::best_order, m)?)?;
     m.add_function(wrap_pyfunction!(design::best_place, m)?)?;
     m.add_function(wrap_pyfunction!(design::design, m)?)?;

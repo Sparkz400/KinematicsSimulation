@@ -1050,15 +1050,25 @@ pub fn short_pair(value: f64, limit: f64, ok: bool) -> (String, String) {
 pub struct CycleMarks {
     pub sources: Vec<sim_components::marks::Source>,
     pub notes: Vec<Vec<sim_components::marks::Note>>,
+    /// The formulas of the value and the limit (`sim_components::explain`), and the unit of both.
+    pub explained: Vec<Option<(sim_components::explain::Explained, String)>>,
     pub not_judged: Vec<sim_components::marks::NotJudged>,
     pub counts: sim_components::marks::Counts,
 }
 
 impl CycleMarks {
     /// `None` where the config cannot be resolved or built: the verdicts are then shown without marks.
-    fn new(model: &Model, config: &Config, verdicts: &[Verdict], bands: Option<&[Band]>) -> Option<Self> {
-        use sim_components::marks::{Counts, Origins, not_judged, notes};
+    fn new(
+        model: &Model,
+        config: &Config,
+        load: &CycleLoad,
+        verdicts: &[Verdict],
+        bands: Option<&[Band]>,
+    ) -> Option<Self> {
+        use sim_components::explain::explain;
+        use sim_components::marks::{Counts, Origins, not_judged, notes, unit};
         let resolved = sim_components::catalog::resolve(model.entry, config).ok()?;
+        let machine = (model.entry.build)(&resolved).ok()?;
         let origins = Origins::new(model.entry, &model.config_text, config, &resolved).ok()?;
         let ids: Vec<&str> = model.session.motors.iter().map(|m| m.id).collect();
         let band = |v: &Verdict| {
@@ -1075,6 +1085,7 @@ impl CycleMarks {
         Some(CycleMarks {
             sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
             notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), &model.tr)).collect(),
+            explained: verdicts.iter().map(|v| Some((explain(&resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
             counts: Counts::of(&all, bands.is_some(), not_judged.len()),
             not_judged,
         })
@@ -2256,7 +2267,7 @@ impl Model {
                         self.say(("verdict-not-finite", String::new()));
                     }
                     let note = tripped(&load);
-                    self.cycle_marks = CycleMarks::new(self, &config, &verdicts, bands.as_deref());
+                    self.cycle_marks = CycleMarks::new(self, &config, &load, &verdicts, bands.as_deref());
                     (self.cycle_report, self.bands, self.band_samples, self.worst) =
                         (Some((load, verdicts, curve)), bands, samples, worst);
                     note

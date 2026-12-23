@@ -80,6 +80,64 @@ pub(super) fn why(py: Python<'_>, config: &PyConfig, lang: &str) -> PyResult<Py<
     Ok(out.unbind())
 }
 
+/// The formulas behind each verdict with this cycle's numbers, as `sim-cli verdicts --explain` prints them: rows "check",
+/// "motor", "value", "limit", "formula" and "limit_formula" ("text", "numbers", "terms": rows "symbol", "value", "unit",
+/// "from"; `None` where there is none), "section" of docs/model-reference.md and "lines", all of it in words in `lang`.
+#[pyfunction]
+#[pyo3(signature = (config, *, lang="en"))]
+pub(super) fn explain(py: Python<'_>, config: &PyConfig, lang: &str) -> PyResult<Py<PyList>> {
+    use sim_components::explain::{self, Formula, From};
+    use sim_components::{Sim, analysis};
+    language(lang)?;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let tr = translations(lang, entry);
+    let (machine, load, verdicts) = py
+        .detach(|| -> Result<_, ConfigError> {
+            let load = analysis::analyse_cycle_with(&mut Sim::new(entry, &cfg)?, false)
+                .map_err(|e| ConfigError::Part(e.key, String::new()))?;
+            let verdicts = analysis::verdicts(&cfg, &load)?;
+            Ok(((entry.build)(&cfg)?, load, verdicts))
+        })
+        .map_err(|e| config_error(entry, e))?;
+    let formula = |f: &Option<Formula>| -> PyResult<Option<Py<PyDict>>> {
+        let Some(f) = f else { return Ok(None) };
+        let out = PyDict::new(py);
+        out.set_item("text", f.text)?;
+        out.set_item("numbers", f.with_numbers())?;
+        let terms = PyList::empty(py);
+        for t in &f.terms {
+            let row = PyDict::new(py);
+            row.set_item("symbol", t.symbol)?;
+            row.set_item("value", t.value)?;
+            row.set_item("unit", t.unit)?;
+            let from = match &t.from {
+                From::Config(path) => path.clone(),
+                From::Label(key) => tr.tr(key).to_string(),
+                From::Signal(id) => tr.tr_arg("term-signal", id),
+            };
+            row.set_item("from", from)?;
+            terms.append(row)?;
+        }
+        out.set_item("terms", terms)?;
+        Ok(Some(out.unbind()))
+    };
+    let out = PyList::empty(py);
+    for v in &verdicts {
+        let e = explain::explain(&cfg, &load, v).map_err(|e| config_error(entry, e))?;
+        let row = PyDict::new(py);
+        row.set_item("check", v.check)?;
+        row.set_item("motor", v.motor.map(|k| machine.motors()[k].id))?;
+        row.set_item("value", v.value)?;
+        row.set_item("limit", v.limit)?;
+        row.set_item("formula", formula(&e.value)?)?;
+        row.set_item("limit_formula", formula(&e.limit)?)?;
+        row.set_item("section", e.section)?;
+        row.set_item("lines", e.lines(v, &sim_components::marks::unit(&*machine, v), &tr))?;
+        out.append(row)?;
+    }
+    Ok(out.unbind())
+}
+
 /// The cycle's jobs in the order with the shortest ways between them, as `sim-cli order` finds it: "order" (the jobs'
 /// numbers as they were, from 1), "ways_before_s", "ways_after_s", "proven" and "config".
 #[pyfunction]

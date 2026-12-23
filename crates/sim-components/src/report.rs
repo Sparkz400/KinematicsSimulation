@@ -472,6 +472,19 @@ pub fn make(
         )
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
+    // The formulas, of a run of their own: the verdicts' keeps no figures.
+    let load = crate::analysis::analyse_cycle_with(&mut Sim::new(entry, &resolved)?, false);
+    if let Ok(load) = load {
+        let rows = crate::explain::blocks(&*sim.machine, &resolved, &load, &nominal, tr)?;
+        blocks.push(Block::Heading(t("report-formulas")));
+        blocks.push(Block::Text(t("report-formulas-text")));
+        let rows = rows.into_iter().map(|mut lines| {
+            let head = lines.remove(0);
+            lines.pop();
+            (vec![head, lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join("; ")], false)
+        });
+        blocks.push(Block::Table(["report-check", "report-formula"].map(t).to_vec(), rows.collect()));
+    }
     if !unjudged.is_empty() {
         blocks.push(Block::Text(t("report-not-judged-text")));
         let rows = unjudged.iter().map(|n| {
