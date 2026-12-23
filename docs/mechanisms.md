@@ -907,7 +907,8 @@ within 0.35 mm of it, the valve opens at most 16 %, and the loop's sensitivity p
 it at 12 to 26 Hz, and only a valve several times faster can damp that. The lighter the load, the higher that frequency:
 with 0.5 kg moved the same valve is too slow.
 
-A cylinder that lies along an axis that carries it pushes that axis back (`effects.cylinder_reaction`).
+A cylinder that lies along an axis that carries it pushes that axis back, and every one a frame that gives way
+(`effects.base_compliance`); `effects.cylinder_reaction` switches both.
 
 ## Winder and unwinder with a dancer (`machine-winder`)
 

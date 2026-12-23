@@ -505,13 +505,10 @@ impl Ride {
         self.kept[4]
     }
 
-    fn along(&self, of: &[f64]) -> f64 {
-        self.along.iter().zip(of).map(|(a, v)| a * v).sum()
-    }
-
-    /// The step of `dt` done: the piston of mass `m` at the speed `piston`, the tool's axes at `pos` and `vel`.
-    pub fn stepped(&mut self, m: f64, piston: f64, pos: &[f64], vel: &[f64], dt: f64) {
-        let (carrier, place, force) = (self.along(vel), self.along(pos), self.kept[3]);
+    /// The step of `dt` done: the piston of mass `m` at the speed `piston`, the carrier along its stroke at the speed `carrier`
+    /// and at `place`.
+    pub fn stepped(&mut self, m: f64, piston: f64, carrier: f64, place: f64, dt: f64) {
+        let force = self.kept[3];
         self.kept = [
             carrier,
             (carrier - self.kept[0]) / dt,

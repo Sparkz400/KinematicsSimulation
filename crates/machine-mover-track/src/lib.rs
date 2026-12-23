@@ -1136,6 +1136,15 @@ impl Machine for MoverTrack {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
     }
+    fn set_tool_setpoint(&mut self, setpoint: Option<[&[f64]; 3]>) {
+        self.inner.set_tool_setpoint(setpoint)
+    }
+    fn own_errors(&self, out: &mut [f64]) {
+        self.inner.own_errors(out)
+    }
+    fn base_ride(&self, state: &[f64], along: &[f64], dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        self.inner.base_ride(state, along, dir)
+    }
     fn substeps_wanted(&self, state: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         self.inner.substeps_wanted(state, torque, dt, substeps)
     }

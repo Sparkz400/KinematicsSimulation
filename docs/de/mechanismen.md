@@ -878,7 +878,8 @@ auf 0,35 mm genau, das Ventil öffnet höchstens 16 %, und die Empfindlichkeit d
 Kolben schwingt auf ihr mit 12 bis 26 Hz, und nur ein um ein Mehrfaches schnelleres Ventil kann das dämpfen. Je
 leichter die Last, desto höher diese Frequenz: Mit 0,5 kg bewegter Masse ist dasselbe Ventil zu langsam.
 
-Ein Zylinder, der längs einer Achse liegt, die ihn trägt, drückt diese Achse zurück (`effects.cylinder_reaction`).
+Ein Zylinder, der längs einer Achse liegt, die ihn trägt, drückt diese Achse zurück, und jeder ein Gestell, das nachgibt
+(`effects.base_compliance`); `effects.cylinder_reaction` schaltet beides.
 
 ## Auf- und Abwickler mit Tänzer (`machine-winder`)
 

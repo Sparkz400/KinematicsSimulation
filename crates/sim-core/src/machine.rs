@@ -514,6 +514,13 @@ pub trait Machine: Send {
     /// Told every step the tool axes' setpoint as [place, speed, acceleration], or none while the drives are disabled: for a
     /// machine that moves an axis by a loop of its own and not by a motor (a servo-pneumatic cylinder). Nothing by default.
     fn set_tool_setpoint(&mut self, _setpoint: Option<[&[f64]; 3]>) {}
+    /// For what moves along `dir` (a unit vector) on the tool, on a machine that stands on a compliant base: how far each of
+    /// the base's coordinates, the last of `contact_axes`, takes the tool along `dir` per unit; and what to add to the tool
+    /// axes' place, speed and place again, weighted with `along`, for the tool's own along `dir`, the last without what
+    /// the base does outside the energy budget. None without such a base.
+    fn base_ride(&self, _state: &[f64], _along: &[f64], _dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        None
+    }
     /// Writes the following error of the axes it moves by a loop of its own into `out` (one per tool axis), leaving the others'.
     fn own_errors(&self, _out: &mut [f64]) {}
     /// Told every step whether the drives are disabled, for machines with holding brakes.

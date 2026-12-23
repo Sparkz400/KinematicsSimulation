@@ -3492,7 +3492,10 @@ it (leaning on it by an angle: by the cosine), or on a compliant base, feels the
 stroke, −m A, and pushes the carrier back by its piston's change of speed against it, −m dv/dt. Both are taken as the
 last base step had them, 62.5 µs late, so over a run each impulse is m times the change of speed exactly. The work goes
 through the budget's row `power.cylinder_reaction`. By hand: a rod of 0.5 kg going 100 mm out along a free carriage of 7.885 kg in
-all pushes it 6.341 mm back (`a_cylinder_along_its_carriage_pushes_it_back`). On a rotary axis, or on one that takes no force at its
+all pushes it 6.341 mm back (`a_cylinder_along_its_carriage_pushes_it_back`). A compliant base takes the push along the whole
+stroke, tilt included, also where no tool axis lies along it (`Machine::base_ride`): 2.5 kg at 0.3 m/s give the frame under a
+Z cylinder 0.75 N s (`a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`); the row holds that work only where the base is
+in the budget (`effects.base_reaction`). On a rotary axis, or on one that takes no force at its
 tool, a cylinder is refused.
 
 **Energy.** The cylinder is an open system: `Machine::energy` and the energy view leave it out. Its own balance: the

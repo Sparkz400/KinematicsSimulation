@@ -88,7 +88,6 @@ disc-cam	Disc cam with roller follower
 tripod	Tripod (3-RPS, 3 electric cylinders)
 wafer-handler	Wafer handler (R-theta-Z arm with banded links)
 toggle-press	Toggle press (knuckle-joint press)
-toggle-press-screw	Toggle press driven by a ball screw
 arm-on-track	Six-axis arm on a linear track (URDF, rack and pinion)
 winder	Winder and unwinder with dancer
 hexapod-rotary	Six-axis platform on cranks (6-RSS, rotary actuators)
@@ -96,6 +95,7 @@ geneva-drive	Indexing table with Geneva drive
 cam-indexer	Indexing table with cam index drive
 mover-track	Mover track (independent movers on a closed loop)
 overhead-crane	Overhead crane (bridge, trolley, hoist)
+toggle-press-screw	Toggle press driven by a ball screw
 ```
 
 A machine file is run like a registered machine: `sim-cli verdicts --machine-file machines/h-bot.toml`, or `sim-app --machine-file machines/h-bot.toml`.

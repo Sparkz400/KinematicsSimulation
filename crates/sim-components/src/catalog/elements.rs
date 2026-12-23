@@ -271,11 +271,11 @@ fn valve(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), 
         let of = |key: &str| format!("{cylinder}.{key}");
         for (key, value) in SPOOL_ESTIMATES {
             if cfg.get(&of(key)).is_err() {
-                cfg.set_text(&format!("{} = {value:?}", of(key)))?;
+                set_or_add(cfg, &of(key), value)?;
             }
         }
         for (key, column) in [("valve_bandwidth_hz", "bandwidth_hz"), ("valve_hysteresis", "hysteresis")] {
-            cfg.set_text(&format!("{} = {:?}", of(key), need(column)?))?;
+            set_or_add(cfg, &of(key), need(column)?)?;
         }
     }
     Ok(())

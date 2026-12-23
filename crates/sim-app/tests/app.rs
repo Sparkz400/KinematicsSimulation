@@ -54,7 +54,8 @@ macro_rules! per_machine {
     machine_28 28,
     machine_29 29,
     machine_30 30,
-    machine_31 31);
+    machine_31 31,
+    machine_32 32);
     };
     ($check:ident: $($test:ident $place:literal),*) => {
         mod $check {

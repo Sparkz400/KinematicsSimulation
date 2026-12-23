@@ -259,6 +259,77 @@ fn a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cann
     assert!(of(&hard, "cylinder-accuracy") > 5e-4);
 }
 
+/// The same axis on a frame that gives way along z (100 kg on 2.5e7 N/m, 80 Hz): the loop has its setpoint there too, and the
+/// rod's momentum is the frame's. Halfway through a stroke of 80 mm it goes at its 0.3 m/s with 2.5 kg, so the frame's spring
+/// has taken an impulse of 0.75 N s, less what the frame itself still moves with (2 %); at the end the rod stands and it is
+/// 0 again. Without effects.cylinder_reaction the frame feels nothing.
+#[test]
+fn a_servo_pneumatic_axis_pushes_the_frame_that_carries_it() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let impulses = |reaction: bool| {
+        let mut cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+        for change in [
+            "effects.base_compliance = true",
+            "base.stiffness_x_n_m = 0.0",
+            "base.stiffness_z_n_m = 2.5e7",
+            "effects.payload = false",
+            &format!("effects.cylinder_reaction = {reaction}"),
+        ] {
+            cfg.set_text(change).unwrap();
+        }
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let x = cfg.f64s("start.pose").unwrap()[0];
+        let [frame, rod, speed] =
+            ["base.z", "cylinder.z.position", "cylinder.z.velocity"].map(|id| sim.signal_index(id).unwrap());
+        sim.command(Command::MoveTo(vec![x, 0.01])).unwrap();
+        sim.run(1.5, |_| {});
+        let (mut now, dt) = (Vec::new(), sim.dt);
+        sim.command(Command::MoveTo(vec![x, 0.09])).unwrap();
+        let (mut impulse, mut halfway) = (0.0, None);
+        sim.run(1.5, |sim| {
+            sim.sample(&mut now);
+            impulse += 2.5e7 * now[frame] * dt;
+            if now[rod] > 0.05 {
+                halfway.get_or_insert((impulse, 2.5 * now[speed]));
+            }
+        });
+        let halfway = halfway.unwrap();
+        println!("{halfway:?} N s halfway, {impulse} N s and {} m at the end", now[rod]);
+        assert!((now[rod] - 0.09).abs() < 5e-4);
+        (halfway, impulse)
+    };
+    let ((taken, given), left) = impulses(true);
+    assert!((given - 0.75).abs() < 0.075 && (taken / given - 1.0).abs() < 0.05 && left.abs() < 0.02, "{taken} {given}");
+    let ((taken, _), _) = impulses(false);
+    assert!(taken.abs() < 1e-3, "{taken}");
+}
+
+/// Its pushes on a frame that gives way along x and z and tilts are in the energy budget: on a frame the machine feels
+/// (effects.base_reaction) with what they do to it, on one it does not feel, whose energy no row has, without. To 1e-6 of the
+/// supply: the row itself is 6e-6 of it, so one left out or taken twice shows.
+#[test]
+fn the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let shipped = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    for felt in [false, true] {
+        let mut cfg = shipped.clone();
+        for change in [
+            "effects.base_compliance = true",
+            &format!("effects.base_reaction = {felt}"),
+            "base.stiffness_x_n_m = 2.5e6",
+            "base.stiffness_z_n_m = 2.5e6",
+            "base.tilt_stiffness_y_nm_rad = 1.0e6",
+        ] {
+            cfg.set_text(change).unwrap();
+        }
+        let budget = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap().budget.unwrap();
+        let row = budget.rows.iter().find(|r| r.id == "power.cylinder_reaction").unwrap().energy;
+        let open = budget.unaccounted().abs() / budget.supply;
+        println!("felt {felt}: {row} J in the pushes, {open} of {} J open", budget.supply);
+        assert!((row.abs() > 1e-4) == felt && open < 1e-6, "{row} J, {open}");
+    }
+}
+
 /// A tool axis needs a valve that meters.
 #[test]
 fn a_cylinder_on_a_switching_valve_is_no_tool_axis() {

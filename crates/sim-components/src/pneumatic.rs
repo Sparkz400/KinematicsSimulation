@@ -479,6 +479,11 @@ impl Cylinder {
         if self.start_extended { 1.0 } else { -1.0 }
     }
 
+    /// The stroke's direction in the frame of the tool, a unit vector in the x-z plane.
+    fn direction(&self) -> [f64; 3] {
+        [self.incline.cos(), 0.0, self.incline.sin()]
+    }
+
     fn moved(&self) -> f64 {
         self.mass + self.payload_share * self.payload
     }
@@ -865,12 +870,15 @@ pub fn attach(
             return Err(ConfigError::Part("error-cylinder-turned", format!("{}.incline_deg: {axis}", n.values)));
         }
         if reacts && (along.is_some() || (on_a_base && takes)) {
-            let (sin, cos) = c.incline.sin_cos();
-            c.ride.along = carrying.iter().map(|(_, d)| d.map_or(0.0, |d| cos * d[0] + sin * d[2])).collect();
+            let [x, _, z] = c.direction();
+            c.ride.along = carrying.iter().map(|(_, d)| d.map_or(0.0, |d| x * d[0] + z * d[2])).collect();
         }
         if let Some(axis) = &n.axis {
             if c.spool.is_none() {
                 return Err(ConfigError::Part("error-cylinder-valve", format!("{}.valve", n.values)));
+            }
+            if c.supply <= c.ambient {
+                return Err(ConfigError::Invalid(format!("{}.supply_pressure_bar", n.values)));
             }
             let axis = AxisInfo { min: 0.0, max: c.stroke, ..axis.clone() };
             c.servo = Some(Servo::from_config(cfg, &n.values)?);
@@ -923,11 +931,21 @@ impl Pneumatic {
     /// The cylinders' forces on what carries them, on the machine's contact coordinates, and the push from outside.
     fn load(&mut self, state: &[f64]) {
         let mut force = vec![0.0; self.inner.axes().len()];
-        for c in self.cylinders.iter().filter(|c| !c.ride.along.is_empty()) {
+        let riding = || self.cylinders.iter().filter(|c| !c.ride.along.is_empty());
+        for c in riding() {
             force.iter_mut().zip(&c.ride.along).for_each(|(f, a)| *f += a * c.ride.force());
         }
         if self.push.len() > force.len() {
-            force = crate::sim::on_contacts(self.inner.as_ref(), &state[..self.inner.state_len()], &force);
+            let state = &state[..self.inner.state_len()];
+            force = crate::sim::on_contacts(self.inner.as_ref(), state, &force);
+            // On a base it acts along the whole stroke, whichever of that the tool's axes show.
+            for (nth, c) in riding().enumerate() {
+                let Some((by, _)) = self.inner.base_ride(state, &c.ride.along, c.direction()) else { break };
+                let base = force.len() - by.len();
+                for (f, by) in force[base..].iter_mut().zip(by) {
+                    *f = if nth == 0 { 0.0 } else { *f } + by * c.ride.force();
+                }
+            }
         }
         force.iter_mut().zip(&self.push).for_each(|(f, p)| *f += p);
         self.inner.set_tool_force(&force);
@@ -956,7 +974,7 @@ impl Machine for Pneumatic {
         let tool = self.inner.scene_point(&self.carrier(state)[0]).unwrap_or_default();
         // The moved masses are in the machine's; what they do beyond riding with it is their stroke.
         for (k, c) in self.cylinders.iter().enumerate() {
-            let (dir, s) = ([c.incline.cos(), 0.0, c.incline.sin()], self.of(state, k));
+            let (dir, s) = (c.direction(), self.of(state, k));
             let mut own = sim_core::FrameMomentum::default();
             crate::base::add_point(&mut own, c.moved(), tool, dir.map(|d| d * s[V]));
             for i in 0..3 {
@@ -1173,6 +1191,9 @@ impl Machine for Pneumatic {
             *e = self.cylinders[k].servo.as_ref().map_or(0.0, |s| s.kept.error());
         }
     }
+    fn base_ride(&self, state: &[f64], along: &[f64], dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        self.inner.base_ride(&state[..self.n()], self.own(along), dir)
+    }
     fn end_sensors(&self, valve: usize) -> [bool; 2] {
         self.cylinders.get(valve).map_or([false; 2], Cylinder::sensors)
     }
@@ -1186,7 +1207,11 @@ impl Machine for Pneumatic {
         if self.rides() {
             let [pos, vel] = self.carrier(state);
             for (k, c) in self.cylinders.iter_mut().enumerate().filter(|(_, c)| !c.ride.along.is_empty()) {
-                c.ride.stepped(c.moved(), state[n + STATES * k + V], &pos, &vel, dt);
+                let on = |of: &[f64]| of.iter().zip(&c.ride.along).map(|(v, a)| v * a).sum::<f64>();
+                let (place, speed) = (on(&pos), on(&vel));
+                let base = self.inner.base_ride(&state[..n], &c.ride.along, c.direction());
+                let [_, faster, booked] = base.map_or([0.0; 3], |(_, beyond)| beyond);
+                c.ride.stepped(c.moved(), state[n + STATES * k + V], speed + faster, place + booked, dt);
             }
             self.load(state);
         }
@@ -1314,7 +1339,7 @@ impl Machine for Pneumatic {
         let [pose, _] = self.carrier(state);
         let Some(tool) = self.inner.scene_point(&pose) else { return };
         for (k, c) in self.cylinders.iter().enumerate() {
-            let (dir, x) = ([c.incline.cos(), 0.0, c.incline.sin()], self.of(state, k)[X]);
+            let (dir, x) = (c.direction(), self.of(state, k)[X]);
             let at = |along: f64| std::array::from_fn(|i| tool[i] + along * dir[i]);
             let size = |length: f64, thick: f64| {
                 let s: [f64; 3] = std::array::from_fn(|i| (length * dir[i]).abs().max(thick));
