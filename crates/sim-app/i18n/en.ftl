@@ -316,6 +316,7 @@ ui-new-family-axis = Linear axis, one belt and one motor
 ui-new-family-gantry = Two-axis gantry, X and Z on one belt (T-type)
 ui-new-family-delta = Delta picker, three arms
 ui-new-family-portal = Portal in X, Y and Z, one belt each
+ui-new-family-gripper-portal = Portal in X, Y and Z with a moving gripper
 ui-new-family-screw-portal = Portal with a ball screw in Z
 ui-new-family-rack-gantry = Long gantry, rack in X and belt in Y
 ui-new-family-dual-gantry = Gantry with two X drives

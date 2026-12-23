@@ -194,7 +194,7 @@ fn a_cylinder_along_its_carriage_pushes_it_back() {
         let at = |sim: &Sim, id: &str| sim.signal_index(id).unwrap();
         let (x, rod) = (at(&sim, "axis.x.position"), at(&sim, "cylinder.z.position"));
         sim.command(Command::Disable).unwrap();
-        sim.machine.set_valve(0, 1.0);
+        sim.control.valves = vec![1.0];
         sim.run(1.5, |_| {});
         let mut now = Vec::new();
         sim.sample(&mut now);
@@ -221,7 +221,8 @@ fn the_energy_budget_closes_with_a_cylinder_along_its_carriage() {
 
 /// The servo-pneumatic Z (machines/servo-pneumatic-axis.toml, an MPYE by name) is a tool axis: the cycle takes it to any
 /// place of its stroke with X, it passes every check, follows its setpoint and rests within its tolerance at 40 mm, where
-/// no stop holds it. A loop asked for more damping than the valve can follow is called unstable, and swings.
+/// no stop holds it. A loop asked for more damping than the valve can follow is called unstable; it swings, follows worse and
+/// rests outside the tolerance.
 #[test]
 fn a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot() {
     let entry = file("servo-pneumatic-axis.toml");
@@ -250,7 +251,8 @@ fn a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cann
     let hard = judged(&hard);
     println!("{:?}", names.map(|name| of(&hard, name)));
     assert_eq!(of(&hard, "cylinder-stability"), sim_components::gripper::LIFTED);
-    assert!(of(&hard, "cylinder-valve") > 2.0 * of(&shipped, "cylinder-valve"));
+    assert!(of(&hard, "cylinder-following") > 1.5 * of(&shipped, "cylinder-following"));
+    assert!(of(&hard, "cylinder-accuracy") > 5e-4);
 }
 
 /// A tool axis needs a valve that meters.

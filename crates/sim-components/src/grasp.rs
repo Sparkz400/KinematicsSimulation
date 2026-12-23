@@ -51,6 +51,8 @@ const FINE: f64 = 0.05;
 const STEEP: f64 = 30.0;
 /// How long a grip may take before the config is refused, s.
 const LONGEST: f64 = 10.0;
+/// How long jaws have to keep their force, or their distance, to count as closed or open, s.
+const KEPT: f64 = 0.05;
 /// How long one that starts closed has had to come to its whole force, s.
 const SETTLED: f64 = 1.0;
 const AMBIENT_PA: f64 = 101_325.0;
@@ -205,18 +207,22 @@ impl Kind {
             return Ok([c.fill * (c.vacuum / (c.vacuum - c.made)).ln(), c.vent * (c.vacuum / c.released).ln().max(0.0)]);
         }
         let Kind::Jaws(j) = self else { return Ok([0.0; 2]) };
-        let mut now = self.open();
-        let until = |now: &mut Now, close: bool, key: &str, done: &dyn Fn(&Now) -> bool| {
-            let steps = (LONGEST / dt) as usize;
-            let k = (1..=steps).find(|_| {
-                self.step(now, close, dt);
-                done(now)
-            });
-            k.map(|k| k as f64 * dt).ok_or_else(|| ConfigError::Invalid(key.into()))
+        // The last time it was not yet so, once it has been so for `KEPT`: a jaw may bounce off the part.
+        let until = |mut now: Now, close: bool, key: &str, done: &dyn Fn(&Now) -> bool| {
+            let mut not_yet = 0.0;
+            for k in 1..=(LONGEST / dt) as usize {
+                self.step(&mut now, close, dt);
+                let t = k as f64 * dt;
+                if !done(&now) {
+                    not_yet = t;
+                } else if t - not_yet >= KEPT {
+                    return Ok(not_yet + dt);
+                }
+            }
+            Err(ConfigError::Invalid(key.into()))
         };
-        let close = until(&mut now, true, "gripper.grip_force_n", &|n| j.touch(n) >= j.made)?;
-        now = self.closed(dt);
-        let open = until(&mut now, false, "gripper.jaw_clearance_m", &|n| n.place <= j.travel - j.clearance)?;
+        let close = until(self.open(), true, "gripper.grip_force_n", &|n| j.touch(n) >= j.made)?;
+        let open = until(self.closed(dt), false, "gripper.jaw_clearance_m", &|n| n.place <= j.travel - j.clearance)?;
         Ok([close, open])
     }
 
@@ -642,7 +648,8 @@ mod tests {
     fn electric_jaws_run_onto_the_part_and_press_with_the_drive_s_force() {
         let kind = Kind::from_config(&config("mechanical", &["gripper.finger_damping_ratio = 0.0"])).unwrap();
         near(kind.times(DT).unwrap()[0], 0.10828, 4e-3, "grip");
-        near(kind.force(&kind.closed(DT)), 60.0, 1e-4, "held");
+        let damped = Kind::from_config(&config("mechanical", &[])).unwrap();
+        near(damped.force(&damped.closed(DT)), 60.0, 1e-4, "held");
     }
 
     /// A piston of 1e-4 m^2 per jaw at 6 bar presses with 60 N; friction of 3 N, which holds against its last rise, leaves 57 N.
@@ -700,14 +707,14 @@ mod tests {
 
     /// Cups that pull with 19.6133 N, twice the part's weight, hold 0.5 (19.6133 - 9.80665) = 4.90333 N sideways. At 4 m/s^2 the
     /// part stays (a well damped grip does not overshoot). At 6 it slips with 6 - 4.90333 = 1.09667 m/s^2 against the
-    /// cups: 0.5 * 1.09667 * 0.1^2 = 5.48 mm in 0.1 s, less the 49 um it took to load the spring; past 10 mm it is lost. Cups
+    /// cups: 0.5 * 1.09667 * 0.1^2 = 5.48 mm in 0.1 s, and 1 % more for the 0.3 ms in which the stiff grip loads up; past 10 mm it is lost. Cups
     /// that pull with 8 N lose it at once.
     #[test]
     fn a_part_slips_where_the_friction_does_not_hold_it() {
         let edits = [
             "gripper.leak_flow_m3_s = 0.0",
             "gripper.cup_area_m2 = 2.4516625e-4",
-            "gripper.stiffness_lateral_n_m = 1e5",
+            "gripper.stiffness_lateral_n_m = 1e7",
             "gripper.compliance_damping_ratio = 1.0",
         ];
         let cfg = config("vacuum", &edits);

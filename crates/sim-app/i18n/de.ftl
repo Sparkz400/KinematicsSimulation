@@ -316,6 +316,7 @@ ui-new-family-axis = Linearachse, ein Riemen und ein Motor
 ui-new-family-gantry = Zweiachsiges Portal, X und Z an einem Riemen (T-Form)
 ui-new-family-delta = Delta-Picker, drei Arme
 ui-new-family-portal = Portal in X, Y und Z, je ein Riemen
+ui-new-family-gripper-portal = Portal in X, Y und Z mit bewegtem Greifer
 ui-new-family-screw-portal = Portal mit Kugelgewindetrieb in Z
 ui-new-family-rack-gantry = Langes Portal, Zahnstange in X und Riemen in Y
 ui-new-family-dual-gantry = Portal mit zwei X-Antrieben

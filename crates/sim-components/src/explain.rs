@@ -403,6 +403,7 @@ fn section(check: &str) -> &'static str {
         "drive-overload" => "drive-overload",
         "stepper-synchronism" => "stepper-motor",
         "stepper-torque-reserve" => "closed-loop-stepper",
+        "cylinder-following" | "cylinder-accuracy" | "cylinder-valve" | "cylinder-stability" => "servo-pneumatics",
         "dc-link-energy" | "dc-link-overvoltage" | "braking-resistor-continuous" | "braking-resistor-peak" => {
             "dc-link-and-braking-chopper"
         }

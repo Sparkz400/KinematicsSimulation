@@ -37,11 +37,12 @@ const fn family(key: &'static str, template: &'static str) -> Family {
 }
 
 /// The families the dialog offers: every machine file of `machines/`.
-pub static FAMILIES: [Family; 20] = [
+pub static FAMILIES: [Family; 21] = [
     family("ui-new-family-axis", include_str!("../../../../machines/single-axis.toml")),
     family("ui-new-family-gantry", include_str!("../../../../machines/t-gantry.toml")),
     family("ui-new-family-delta", include_str!("../../../../machines/delta-d3.toml")),
     family("ui-new-family-portal", include_str!("../../../../machines/xyz-portal.toml")),
+    family("ui-new-family-gripper-portal", include_str!("../../../../machines/gripper-portal.toml")),
     family("ui-new-family-screw-portal", include_str!("../../../../machines/screw-portal.toml")),
     family("ui-new-family-rack-gantry", include_str!("../../../../machines/rack-gantry.toml")),
     family("ui-new-family-dual-gantry", include_str!("../../../../machines/dual-gantry.toml")),

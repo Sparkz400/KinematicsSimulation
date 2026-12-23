@@ -296,6 +296,7 @@ machine_file! {
     file_dual_gantry: "dual-gantry.toml";
     file_five_axis_table: "five-axis-table.toml";
     file_five_axis: "five-axis.toml";
+    file_gripper_portal: "gripper-portal.toml";
     file_h_bot: "h-bot.toml";
     file_induction_lift: "induction-lift.toml";
     file_planar_delta: "planar-delta.toml";

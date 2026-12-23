@@ -751,7 +751,7 @@ The cylinder of `sim_components::pneumatic` (unit tests there, a DSBC-32-like cy
 | The spool driven at its limit frequency by 1 % | amplitude 1 % / √2 | 0.2 % | the same |
 | Pressure behind a closed centre, and the piston's frequency on it, 0.5 kg in mid-stroke | 531 054 Pa; ω0² = κ (p1 A1²/V1 + p2 A2²/V2) / m = 39 025.7 1/s², 31.44 Hz | 1e-5; 1e-4; ringing 0.2 % | `the_piston_rings_at_the_frequency_the_loop_reckons_with` |
 | A rod of 0.5 kg that goes 100 mm out along a free carriage, 7.885 kg in all with belt and rotor | the carriage goes 100 · 0.5 / 7.885 = 6.341 mm back | 0.2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
-| The servo-pneumatic Z sent to x 0.3 m, z 40 mm | there within 0.1 mm and 0.5 mm; every check passes; with `loop_damping = 1.5` the stability check says 1000 and the valve works more than twice as hard | as said | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
+| The servo-pneumatic Z sent to x 0.3 m, z 40 mm | there within 0.1 mm and 0.5 mm; every check passes; with `loop_damping = 1.5` the stability check says 1000, it follows 1.8 times worse and rests 0.78 mm off | as said | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
 | A cylinder too stiff for the step | refused with `error-cylinder-unstable` (1e-9 m³ dead volume) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Hand calculations: winder with dancer
