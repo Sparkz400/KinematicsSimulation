@@ -194,7 +194,10 @@ pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
         Design::Screw(lead) => body(solid::screw(size.x / 2.0, size.y, lead)),
         Design::Plate(_) => {
             let Shape::Prism { outline, .. } = &part.shape else { return None };
-            body(solid::extruded(&outline.iter().map(|p| Vec2::new(p[0] as f32, p[1] as f32)).collect::<Vec<_>>(), size.y))
+            body(solid::extruded(
+                &outline.iter().map(|p| Vec2::new(p[0] as f32, p[1] as f32)).collect::<Vec<_>>(),
+                size.y,
+            ))
         }
         // A wheel, a drum, a table: bolted round its hub, so that its turn is seen.
         Design::Round if size.x > 0.03 && !is(part, &["hub", "coupling", "roller", "core", "base", "bearing"]) => {

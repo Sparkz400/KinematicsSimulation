@@ -71,8 +71,8 @@ use sim_components::mech::{HardStop, HoldingBrake, ShaftFriction, ThermalFeedbac
 use sim_components::transmission::Converter;
 use sim_core::draw::{self, Motor};
 use sim_core::{
-    Arrow, AxisInfo, Config, ConfigError, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape,
-    SignalInfo, TORQUE_PARTS, ThermalPart,
+    Arrow, AxisInfo, Config, ConfigError, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene,
+    Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
 pub static ENTRY: MachineEntry = MachineEntry {
@@ -620,7 +620,7 @@ const TUBE_WIDTH: f64 = 0.03;
 const INNER_WIDTH: f64 = 0.016;
 /// The tool motor and its gearbox on the base's axis as drawn and as collision boxes (centre and size, m).
 const MOTOR_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.16], size: [0.09, 0.09, 0.12] };
-const GEARBOX_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.07], size: [0.08, 0.08, 0.06] };
+const GEARBOX_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.065], size: [0.08, 0.08, 0.05] };
 
 impl Machine for Delta4 {
     fn own_legs(&self) -> bool {
@@ -955,7 +955,8 @@ impl Machine for Delta4 {
         // The motor stands on the base with its shaft down; its rotor's positive turn is the tool's, about z.
         let motor = Motor {
             size: [MOTOR_BOX.size[0], MOTOR_BOX.size[2], MOTOR_BOX.size[1]],
-            gearbox: Some([0.5 * GEARBOX_BOX.size[0], GEARBOX_BOX.size[2]]),
+            // Up to the motor's flange, 10 mm over the box the collisions have.
+            gearbox: Some([0.5 * GEARBOX_BOX.size[0], GEARBOX_BOX.size[2] + 0.01]),
             rotor,
             reversed: true,
             color: [0.9, 0.45, 0.1],

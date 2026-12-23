@@ -8,6 +8,8 @@ mod look;
 mod loop_view;
 mod marks;
 mod orbit;
+#[cfg(test)]
+mod pictures;
 mod solid;
 mod stage;
 mod stand;
@@ -15,8 +17,6 @@ mod ui;
 mod views;
 #[cfg(test)]
 mod window_tests;
-#[cfg(test)]
-mod pictures;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::asset::UnapprovedPathMode;
@@ -49,9 +49,9 @@ use sim_app::design::TakeOver;
 use sim_app::model::{Analysis, Draw, JobRef, Message, Model};
 use sim_app::practice::{File, PracticeAction};
 use sim_app::project::ProjectAction;
+use sim_app::replay::{self, Scenes};
 use sim_app::runs::{History, Run, RunKind, Units, trail_until};
 use sim_app::search_views::ViewJob;
-use sim_app::replay::{self, Scenes};
 use sim_app::session::{Event, Request, Session, TrailPoint};
 use sim_app::settings::{self, Settings};
 use sim_app::video;
@@ -564,9 +564,11 @@ fn part_transform(part: &Part) -> Transform {
     let at = Transform::from_translation(to_bevy(part.pos));
     let ([x, y, z], back) = (part.axes(), |v: [f64; 3]| v.map(|c| -c));
     match &part.shape {
-        Shape::Box { size } => at
-            .with_rotation(turn_of([x, z, back(y)]))
-            .with_scale(Vec3::new(size[0] as f32, size[2] as f32, size[1] as f32)),
+        Shape::Box { size } => at.with_rotation(turn_of([x, z, back(y)])).with_scale(Vec3::new(
+            size[0] as f32,
+            size[2] as f32,
+            size[1] as f32,
+        )),
         // A mesh of a turned or cut part stands along its y, its top where the scene has the part's front.
         Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => at
             .with_rotation(turn_of([x, back(y), back(z)]))

@@ -499,8 +499,7 @@ impl Mechanism for TogglePress {
     fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
         let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
         let p = self.pose(q[0]);
-        let ([upper, lower, rod], (press, _)) =
-            (self.link_forces(q[0], qd[0], qdd[0]), self.press_force(q[0], qd[0]));
+        let ([upper, lower, rod], (press, _)) = (self.link_forces(q[0], qd[0], qdd[0]), self.press_force(q[0], qd[0]));
         let ram = [0.0, -p.x[0]];
         let mut put = |at: [f64; 2], force: [f64; 2], owner_key| {
             out.push(sim_core::Arrow { pos: [at[0], 0.0, at[1]], force: [force[0], 0.0, force[1]], owner_key });

@@ -286,9 +286,10 @@ fn a_belt_runs_as_fast_as_its_pulleys() {
                         continue;
                     }
                     let face = add(cross(spin, arm), sub(later.pos, wheel.pos));
-                    let went = to.iter().map(|t| sub(t.pos, *tooth)).min_by(|a, b| {
-                        norm(sub(*a, face)).total_cmp(&norm(sub(*b, face)))
-                    });
+                    let went = to
+                        .iter()
+                        .map(|t| sub(t.pos, *tooth))
+                        .min_by(|a, b| norm(sub(*a, face)).total_cmp(&norm(sub(*b, face))));
                     let Some(went) = went else { continue };
                     (met, fastest) = (met + 1, fastest.max(norm(went)));
                     // A tooth on the drawn arc's chords, and the belt's own stretch.
@@ -377,9 +378,7 @@ fn the_arrows_on_the_tool_move_it_and_carry_it() {
             let share = seen[N].1;
             let needs = |place: &dyn Fn(&Scene) -> Option<V3>| -> Option<V3> {
                 let [p, q, r] = [place(a)?, place(b)?, place(c)?];
-                Some(std::array::from_fn(|i| {
-                    (p[i] - 2.0 * q[i] + r[i]) / (h * h) + if i == 2 { 9.81 } else { 0.0 }
-                }))
+                Some(std::array::from_fn(|i| (p[i] - 2.0 * q[i] + r[i]) / (h * h) + if i == 2 { 9.81 } else { 0.0 }))
             };
             let mut force = [0.0; 3];
             for (k, (scene, _)) in seen.iter().enumerate() {

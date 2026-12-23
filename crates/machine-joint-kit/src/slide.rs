@@ -115,6 +115,27 @@ pub fn build(cfg: &Config, kind: Kind) -> Result<Box<dyn Machine>, ConfigError> 
 }
 
 impl Slide {
+    /// Where the carriage is drawn along the axis: at `q`, and `exaggeration` times as far off what the motor's shaft gives.
+    fn carriage_at(&self, q: &[f64], rotors: &[f64], exaggeration: f64) -> f64 {
+        let give = |per_turn: f64| draw::give(rotors[0] / self.ratio * per_turn, q[0], exaggeration);
+        match &self.drive {
+            Drive::Screw(s) => give(s.lead / TAU),
+            Drive::Rack(r, _) => give(r.radius()),
+            Drive::Linear(..) => q[0],
+        }
+    }
+
+    /// The carriage at `x` and what it carries, the axis level.
+    fn carriage(&self, x: f64) -> Vec<Part> {
+        let carriage = Shape::Box { size: [0.15, 0.12, 0.06] };
+        let mut parts = vec![Part::new("carriage", carriage, [x, 0.0, 0.03], [0.2, 0.22, 0.26])];
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            let load = Shape::Box { size: [0.1, 0.1, 0.08] };
+            parts.push(Part::new("payload", load, [x, 0.0, 0.1], [0.2, 0.7, 0.3]));
+        }
+        parts
+    }
+
     fn moving(&self) -> f64 {
         self.mass + self.payload_share * self.payload
     }
@@ -204,16 +225,15 @@ impl Mechanism for Slide {
     /// Drawn level and then inclined as a whole: the frame with its rails, the screw with its bearings, coupling and motor
     /// at the start of the stroke, or the rack with the motor and pinion riding on the carriage, or the magnets; the
     /// carriage and the payload. Where the drive gives, the carriage is drawn `out.exaggeration` times as far off it.
+    /// The carriage and its payload alone: the live check of the obstacles looks at them every step.
+    fn solids(&self, q: &[f64], rotors: &[f64], _: &[f64], out: &mut Scene) {
+        let (tilt, x) = (draw::inclined(self.incline), self.carriage_at(q, rotors, out.exaggeration));
+        out.parts.extend(self.carriage(x).into_iter().map(|p| p.carried(&tilt, [0.0; 3])));
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         let (grey, steel, stroke) = ([0.62, 0.64, 0.68], [0.75, 0.75, 0.78], self.stroke);
         let (mut parts, half) = (Vec::new(), 0.5 * stroke);
-        let driven = |per_turn: f64| rotors[0] / self.ratio * per_turn;
-        let give = |held: f64| draw::give(held, q[0], out.exaggeration);
-        let x = match &self.drive {
-            Drive::Screw(s) => give(driven(s.lead / TAU)),
-            Drive::Rack(r, _) => give(driven(r.radius())),
-            Drive::Linear(..) => q[0],
-        };
+        let x = self.carriage_at(q, rotors, out.exaggeration);
         let bed = |size: [f64; 3], y: f64, z: f64| (Shape::Box { size }, [half, y, z]);
         let (shape, at) = bed([stroke + 0.3, 0.16, 0.05], 0.0, -0.085);
         parts.push(Part::new("frame", shape, at, grey));
@@ -273,15 +293,12 @@ impl Mechanism for Slide {
             let block = Shape::Box { size: [0.045, 0.034, 0.03] };
             parts.push(Part::new("guide-block", block, [x + along, y, -0.015], [0.35, 0.36, 0.4]).seen());
         }
-        let carriage = Shape::Box { size: [0.15, 0.12, 0.06] };
-        parts.push(Part::new("carriage", carriage, [x, 0.0, 0.03], [0.2, 0.22, 0.26]));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            let load = Shape::Box { size: [0.1, 0.1, 0.08] };
-            parts.push(Part::new("payload", load, [x, 0.0, 0.1], [0.2, 0.7, 0.3]));
-        }
+        parts.extend(self.carriage(x));
         match self.drive {
             // The motor stands: its cable down to the floor beside it.
-            Drive::Screw(_) => draw::motor_cable(&mut parts, &[plug[0], plug[1], [-0.32, 0.1, 0.0], [-0.34, 0.14, -0.1]]),
+            Drive::Screw(_) => {
+                draw::motor_cable(&mut parts, &[plug[0], plug[1], [-0.32, 0.1, 0.0], [-0.34, 0.14, -0.1]])
+            }
             // It rides: over a cable chain beside the frame, as long as the travel asks for.
             _ => {
                 let (radius, y) = (0.045, plug[1][1].max(0.0) + 0.06);

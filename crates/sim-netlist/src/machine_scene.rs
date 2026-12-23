@@ -3,7 +3,8 @@
 
 use super::*;
 use sim_core::draw::{
-    M3, Motor, UPRIGHT, V3, about, add, apply, columns, compose, facing, hanging, mix, motor, motor_cable, scale, sub, transpose,
+    M3, Motor, UPRIGHT, V3, about, add, apply, columns, compose, facing, hanging, mix, motor, motor_cable, scale, sub,
+    transpose,
 };
 
 const MOTOR_COLOR: [f32; 3] = [0.9, 0.45, 0.1];
@@ -241,7 +242,8 @@ impl ConfigMachine {
             let color = [shade, shade + 0.02, shade + 0.06];
             let mut rot = self.stands(body, q);
             // What leans turns about the level axis square to the way its tip goes.
-            if let Some(l) = self.lean.as_ref().filter(|l| body.axes[l.axis] && l.lever_axis.is_none_or(|z| body.axes[z]))
+            if let Some(l) =
+                self.lean.as_ref().filter(|l| body.axes[l.axis] && l.lever_axis.is_none_or(|z| body.axes[z]))
             {
                 let angle = out.exaggeration * tip_slope(l, q)[0] * self.leaning(s).0;
                 rot = compose(&about(cross(self.dirs[l.axis], [0.0, 0.0, 1.0]), angle), &rot);
@@ -270,8 +272,11 @@ impl ConfigMachine {
                 self.cable(&housing, kk, edge, q, out);
             }
             let linear = matches!(self.direct[kk], Some(Direct { kind: DirectKind::Linear { .. }, .. }));
-            let (value, unit_key, decimals) =
-                if linear { (rotor_speed[kk], "unit-m-per-s", 2) } else { (rotor_speed[kk] * 60.0 / TAU, "unit-rpm", 0) };
+            let (value, unit_key, decimals) = if linear {
+                (rotor_speed[kk], "unit-m-per-s", 2)
+            } else {
+                (rotor_speed[kk] * 60.0 / TAU, "unit-rpm", 0)
+            };
             out.labels.push(Label {
                 pos: [at[0], at[1], at[2] + 0.11],
                 owner_key: self.motors[kk].key,
@@ -432,7 +437,8 @@ impl ConfigMachine {
                 put(self.body_scene_at(body, q), scale(self.dirs[d.axis], push), key);
             }
         }
-        let (sway, sway_rate) = (self.sway_direction(), if self.frame.is_some() { rates[self.vel() + self.frame_at()] } else { 0.0 });
+        let (sway, sway_rate) =
+            (self.sway_direction(), if self.frame.is_some() { rates[self.vel() + self.frame_at()] } else { 0.0 });
         let up = self.g_along.first().zip(self.g_across.first()).map_or(0.0, |(a, b)| a.hypot(*b));
         for body in &self.bodies {
             let mut a = add(self.body_curve(body, q, v), scale(sway, sway_rate));
@@ -461,7 +467,8 @@ impl ConfigMachine {
         };
         let far = |to_end: bool| {
             let travel = |i: usize| if to_end { self.stroke[i] - q[i] } else { -q[i] };
-            let there = (0..self.stroke.len()).filter(|&i| rides[i]).fold(over, |p, i| add(p, scale(self.dirs[i], travel(i))));
+            let there =
+                (0..self.stroke.len()).filter(|&i| rides[i]).fold(over, |p, i| add(p, scale(self.dirs[i], travel(i))));
             sim_core::draw::norm(sub(there, edge))
         };
         let length = 1.08 * far(true).max(far(false)).max(sim_core::draw::norm(sub(over, edge)));

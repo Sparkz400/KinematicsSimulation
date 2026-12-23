@@ -174,6 +174,7 @@ struct Idler {
     speed: Vec<f64>,
     body: Option<usize>,
     at: Option<[f64; 3]>,
+    drawn_at: Option<[f64; 3]>,
 }
 
 struct FrameMode {
@@ -459,6 +460,8 @@ pub struct ConfigMachine {
     r_mat: Vec<f64>,
     j_pulley: Vec<f64>,
     pulley_at: Vec<Option<[f64; 3]>>,
+    /// Where the 3D view draws it instead (`drawn_at_m`); the model has it at `pulley_at`.
+    pulley_drawn_at: Vec<Option<[f64; 3]>>,
     /// Per motor: the body its pulley rides on, which `pulley_at` is from.
     pulley_body: Vec<Option<usize>>,
     /// Per motor: rotor and gearbox input inertia, the gearbox ratio, its gearbox, shaft friction, ripple and brake.
@@ -1051,6 +1054,7 @@ impl ConfigMachine {
                 speed: pad(&d.speed),
                 body: d.body,
                 at: d.at,
+                drawn_at: d.drawn_at,
             })
             .collect();
         let mut chain_axes: Vec<bool> = net.axes.iter().map(|a| a.cable_chain).collect();
@@ -1258,6 +1262,7 @@ impl ConfigMachine {
                 .map(|(d, x)| if x.is_some() { 0.0 } else { d.inertia + belt_mass * d.radius * d.radius })
                 .collect(),
             pulley_at: net.motors.iter().map(|d| d.at).collect(),
+            pulley_drawn_at: net.motors.iter().map(|d| d.drawn_at).collect(),
             pulley_body: net.motors.iter().map(|d| d.body).collect(),
             r,
             k,
@@ -3232,28 +3237,32 @@ impl ConfigMachine {
     /// Where the scene draws the pulley of motor `kk` at the pose `q`: its `at_m` (from its body where it rides on one),
     /// else at the ends of the first axis, two by two further down.
     fn pulley_scene_at(&self, kk: usize, q: &[f64]) -> [f64; 3] {
+        self.pulley_place(kk, q, true)
+    }
+
+    /// Where a motor's pulley stands: as the 3D view draws it (`drawn`), or as the wraps and the belt's runs have it. Without
+    /// a place in the file the view puts it at an end of the first axis, whichever way that runs; the model has it along x.
+    fn pulley_place(&self, kk: usize, q: &[f64], drawn: bool) -> [f64; 3] {
         let end = self.stroke[0];
-        let at = self.pulley_at[kk].unwrap_or_else(|| {
-            let (e, along) = (self.dirs[0], if kk.is_multiple_of(2) { -0.1 } else { end + 0.1 });
+        let given = if drawn { self.pulley_drawn_at[kk].or(self.pulley_at[kk]) } else { self.pulley_at[kk] };
+        let at = given.unwrap_or_else(|| {
+            let along = if kk.is_multiple_of(2) { -0.1 } else { end + 0.1 };
+            let e = if drawn { self.dirs[0] } else { [1.0, 0.0, 0.0] };
             [along * e[0], along * e[1] - 0.05, along * e[2] - 0.15 * (kk / 2) as f64]
         });
-        match self.pulley_body[kk] {
-            Some(b) => {
-                let body = self.scene_at(q, &self.bodies[b].axes);
-                [body[0] + at[0], body[1] + at[1], body[2] + at[2]]
-            }
-            None => at,
-        }
+        self.from_body(self.pulley_body[kk], at, q)
     }
+
     fn idler_scene_at(&self, d: &Idler, q: &[f64]) -> [f64; 3] {
-        let at = d.at.unwrap_or_default();
-        match d.body {
-            Some(b) => {
-                let body = self.scene_at(q, &self.bodies[b].axes);
-                [body[0] + at[0], body[1] + at[1], body[2] + at[2]]
-            }
-            None => at,
-        }
+        self.from_body(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q)
+    }
+
+    /// A place given from the body it rides on, where it rides on one.
+    fn from_body(&self, body: Option<usize>, at: [f64; 3], q: &[f64]) -> [f64; 3] {
+        body.map_or(at, |b| {
+            let body = self.scene_at(q, &self.bodies[b].axes);
+            std::array::from_fn(|k| body[k] + at[k])
+        })
     }
     /// The default plane of the belts in the 3D view (a section without `plane`), as the scene's coordinates [along, up,
     /// depth]: x-z seen from the front, or x-y seen from above where the belt lies flat, a section's length changing with
@@ -3286,14 +3295,25 @@ impl ConfigMachine {
     fn wheel(&self, w: Waypoint, q: &[f64], plane: [usize; 3]) -> (Wheel, [f64; 3]) {
         let sense = |clockwise: bool| if clockwise { -1.0 } else { 1.0 };
         let (at, radius) = match w {
-            Waypoint::Pulley(kk) => (self.pulley_scene_at(kk, q), self.r[kk] * sense(self.clockwise.0[kk])),
+            Waypoint::Pulley(kk) => (self.pulley_place(kk, q, false), self.r[kk] * sense(self.clockwise.0[kk])),
             Waypoint::Idler(d) => {
                 let idler = &self.idlers[d];
-                (self.idler_scene_at(idler, q), idler.radius * sense(self.clockwise.1[d]))
+                (self.from_body(idler.body, idler.at.unwrap_or_default(), q), idler.radius * sense(self.clockwise.1[d]))
             }
             Waypoint::Body(b) => (self.scene_at(q, &self.bodies[b].axes), 0.0),
         };
         (Wheel { centre: [at[plane[0]], at[plane[1]]], radius }, at)
+    }
+
+    /// `wheel` where the 3D view draws it.
+    fn drawn_wheel(&self, w: Waypoint, q: &[f64], plane: [usize; 3]) -> (Wheel, [f64; 3]) {
+        let (wheel, at) = self.wheel(w, q, plane);
+        let at = match w {
+            Waypoint::Pulley(kk) => self.pulley_scene_at(kk, q),
+            Waypoint::Idler(d) => self.idler_scene_at(&self.idlers[d], q),
+            Waypoint::Body(_) => at,
+        };
+        (Wheel { centre: [at[plane[0]], at[plane[1]]], ..wheel }, at)
     }
 
     /// Where each span (a straight run of the belt) lies at the pose `q`: the tangent points on the two wheels of its
@@ -3330,22 +3350,27 @@ impl ConfigMachine {
     /// Where the free pulley of a machine without idler nodes and with one belt motor stands: beyond the far end of the
     /// first axis, as the motor's stands before its start.
     pub(super) fn far_idler(&self) -> Option<[f64; 3]> {
-        (self.m() == 1 && self.idlers.is_empty() && self.direct[0].is_none() && self.pulley_body[0].is_none()).then(|| {
-            let (at, along) = (self.pulley_scene_at(0, &[]), self.stroke[0] + 0.2);
-            std::array::from_fn(|k| at[k] + along * self.dirs[0][k])
-        })
+        (self.m() == 1 && self.idlers.is_empty() && self.direct[0].is_none() && self.pulley_body[0].is_none()).then(
+            || {
+                let (at, along) = (self.pulley_scene_at(0, &[]), self.stroke[0] + 0.2);
+                std::array::from_fn(|k| at[k] + along * self.dirs[0][k])
+            },
+        )
     }
 
     /// What the belt of section `s` runs round as the 3D view draws it: its route's wheels, the free pulley of
     /// `far_idler` in the section that grows shorter as the first axis goes out, and at a body where its clamp holds it.
     fn drawn_wheels(&self, s: usize, q: &[f64]) -> Vec<(Wheel, [f64; 3])> {
         let (route, plane) = (self.route_waypoints(s), self.plane(s));
-        let mut wheels: Vec<(Wheel, [f64; 3])> = route.iter().map(|&w| self.wheel(w, q, plane)).collect();
+        let mut wheels: Vec<(Wheel, [f64; 3])> = route.iter().map(|&w| self.drawn_wheel(w, q, plane)).collect();
         let mut rides: Vec<Vec<bool>> = route.iter().map(|w| self.rides_on(*w)).collect();
         if let ([_, _], Some(at)) = (&route[..], self.far_idler())
             && self.sections[s].c[0] < 0.0
         {
-            let far = Wheel { centre: [at[plane[0]], at[plane[1]]], radius: self.wheel(Waypoint::Pulley(0), q, plane).0.radius };
+            let far = Wheel {
+                centre: [at[plane[0]], at[plane[1]]],
+                radius: self.wheel(Waypoint::Pulley(0), q, plane).0.radius,
+            };
             wheels.insert(1, (far, at));
             rides.insert(1, vec![false; self.n()]);
         }
@@ -3379,7 +3404,15 @@ impl ConfigMachine {
     /// leaves the wheel the way the body moves against it, which keeps the run parallel to the guide, beside the body; where
     /// the body would come nearer than the wheel's rim, as far out as it needs. `None` where nothing moves the one against
     /// the other.
-    fn clamp_at(&self, s: usize, body: [f64; 2], wheel: Wheel, first: bool, rides: [&[bool]; 2], q: &[f64]) -> Option<[f64; 2]> {
+    fn clamp_at(
+        &self,
+        s: usize,
+        body: [f64; 2],
+        wheel: Wheel,
+        first: bool,
+        rides: [&[bool]; 2],
+        q: &[f64],
+    ) -> Option<[f64; 2]> {
         let (c, plane) = (&self.sections[s].c, self.plane(s));
         let i = (0..self.n().min(self.stroke.len())).find(|&i| c[i] != 0.0 && rides[0][i] && !rides[1][i])?;
         let out = [plane[0], plane[1]].map(|k| c[i].signum() * self.dirs[i][k]);
@@ -3436,7 +3469,7 @@ impl ConfigMachine {
                 let (come, go) = (self.drawn_wheels(section, q), self.drawn_wheels(next, q));
                 let (from, to) = (come.iter().rev().nth(1)?.0, go.get(1)?.0);
                 let plane = self.plane(section);
-                let (wheel, at) = self.wheel(me, q, plane);
+                let (wheel, at) = self.drawn_wheel(me, q, plane);
                 let points = arc(wheel, contacts(from, wheel)[1], contacts(wheel, to)[0], ARC_PIECES);
                 Some((section, points.into_iter().map(|p| Self::in_view(p, at[plane[2]], plane)).collect()))
             })

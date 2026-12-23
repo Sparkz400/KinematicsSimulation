@@ -1181,7 +1181,10 @@ impl Mechanism for RotaryPlatform {
             };
             let plug = draw::swing_drive(&mut out.parts, b, k, [0.0, 0.0, 1.0], 0.05, 0.0, motor);
             let foot = |f: f64, z: f64| [f * b[0] - 0.2 * k[0], f * b[1] - 0.2 * k[1], b[2] + z];
-            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], foot(1.25, 0.05), foot(1.4, -0.07), foot(1.7, -0.07)]);
+            draw::motor_cable(
+                &mut out.parts,
+                &[plug[0], plug[1], foot(1.25, 0.05), foot(1.4, -0.07), foot(1.7, -0.07)],
+            );
             out.labels.push(Label {
                 pos: add(b, add(scale(k, -0.3), [0.0, 0.0, -0.05])),
                 owner_key: MOTOR_KEYS[i],

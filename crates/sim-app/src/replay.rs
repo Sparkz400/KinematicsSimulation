@@ -82,7 +82,11 @@ impl Pace {
                 self.rate = 0.0;
                 if newest - t < 1e-5 { newest } else { t + (newest - t) * (dt / 0.03).min(1.0) }
             }
-            Some(t) if t <= newest && self.rate > 0.0 && newest - t < 10.0 * BEHIND * self.rate.max(came / dt.max(1e-3)) => {
+            Some(t)
+                if t <= newest
+                    && self.rate > 0.0
+                    && newest - t < 10.0 * BEHIND * self.rate.max(came / dt.max(1e-3)) =>
+            {
                 self.rate += (came / dt.max(1e-6) - self.rate) * (dt / 0.5).min(1.0);
                 let target = newest - BEHIND * self.rate;
                 (t + self.rate * dt + (target - t) * (dt / 0.4).min(1.0)).clamp(t, newest)

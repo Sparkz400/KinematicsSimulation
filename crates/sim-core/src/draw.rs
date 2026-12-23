@@ -318,9 +318,8 @@ impl Motor {
     /// stands as `motor` draws it.
     pub fn plug(&self, rot: &M3, at: V3) -> [V3; 2] {
         let geared = self.gearbox.map_or(0.0, |[_, length]| length);
-        [0.5, 0.5 + 0.06 / self.size[2]].map(|up| {
-            add(apply(rot, [0.0, geared + 0.86 * self.size[1], up * self.size[2]]), at)
-        })
+        [0.5, 0.5 + 0.06 / self.size[2]]
+            .map(|up| add(apply(rot, [0.0, geared + 0.86 * self.size[1], up * self.size[2]]), at))
     }
 }
 
@@ -332,8 +331,7 @@ pub fn motor(out: &mut Vec<Part>, m: Motor, rot: &M3, at: V3) {
     let geared = m.gearbox.map_or(0.0, |[_, length]| length);
     let back = geared + m.size[1];
     let hub = 0.32 * m.size[0].min(m.size[2]);
-    let mut housing =
-        Part::new(MOTOR_PART, Shape::Box { size: m.size }, [0.0, geared + 0.5 * m.size[1], 0.0], m.color);
+    let mut housing = Part::new(MOTOR_PART, Shape::Box { size: m.size }, [0.0, geared + 0.5 * m.size[1], 0.0], m.color);
     housing.reversed = m.reversed;
     let turned = if m.reversed { -m.rotor } else { m.rotor };
     let mut parts = vec![housing];
@@ -383,7 +381,14 @@ pub fn bent_bar(from: V3, straight: V3, to: V3, pieces: usize) -> Vec<V3> {
 /// its housing `width` across and its rod half that. Its motor stands beside it, towards `side`, and drives the screw over a
 /// belt at the foot: a positive turn of a screw with a right-hand thread, anticlockwise seen from the joint below, pushes the
 /// rod out. Gives the motor's plug.
-pub fn electric_cylinder(out: &mut Vec<Part>, [base, end]: [V3; 2], closed: f64, width: f64, side: V3, m: Motor) -> [V3; 2] {
+pub fn electric_cylinder(
+    out: &mut Vec<Part>,
+    [base, end]: [V3; 2],
+    closed: f64,
+    width: f64,
+    side: V3,
+    m: Motor,
+) -> [V3; 2] {
     let u = unit(sub(end, base));
     let (rot, silver) = (facing(u, side), [0.85, 0.86, 0.9]);
     let at = |up: f64, beside: f64| add(base, apply(&rot, [0.0, up, beside]));
@@ -535,15 +540,7 @@ mod tests {
     fn chains_and_hoses_keep_their_length() {
         let far = |way: f64| {
             let mut parts = Vec::new();
-            let end = cable_chain(
-                &mut parts,
-                [0.0; 3],
-                [way, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                0.05,
-                1.0,
-            );
+            let end = cable_chain(&mut parts, [0.0; 3], [way, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.05, 1.0);
             assert!(near(end, [way, 0.0, 0.1]) && parts.len() == 33 && parts.iter().all(|p| p.visual));
             parts.iter().map(|p| p.pos[0]).fold(0.0, f64::max)
         };

@@ -434,14 +434,14 @@ fn an_arms_own_gearbox_table_is_read_by_that_arm_alone() {
 }
 
 /// The tool motor and its gearbox above the base's centre are collision boxes where `scene` draws them: the pair at
-/// (0, 0, 0.16) and, from the motor's flange at 0.1 down to 0.04, (0, 0, 0.07), whatever the pose.
+/// (0, 0, 0.16) and (0, 0, 0.065), whatever the pose.
 #[test]
 fn the_motor_and_gearbox_above_the_base_are_collision_bodies() {
     let m = Delta4::new(&ENTRY.config()).unwrap();
     let (mut state, mut torque) = (Vec::new(), vec![0.0; 4]);
     m.equilibrium(&[0.0, 0.0, -0.75, 0.0], &mut state, &mut torque);
     let boxes = m.collision_bodies(&state);
-    for at in [[0.0, 0.0, 0.16], [0.0, 0.0, 0.07]] {
+    for at in [[0.0, 0.0, 0.16], [0.0, 0.0, 0.065]] {
         assert!(boxes.iter().any(|b| b.centre == at), "no body at {at:?}");
     }
 }

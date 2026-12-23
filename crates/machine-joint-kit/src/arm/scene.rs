@@ -38,7 +38,13 @@ impl Arm {
         let last = i > self.chain.len() - 1;
         match i.checked_sub(1).and_then(tube) {
             Some(d) => d,
-            None if known().next().is_none() => if last { 0.03 } else { PLAIN_WIDTH },
+            None if known().next().is_none() => {
+                if last {
+                    0.03
+                } else {
+                    PLAIN_WIDTH
+                }
+            }
             None if (0..i.saturating_sub(1)).any(|b| tube(b).is_some()) => 0.8 * known().fold(f64::INFINITY, f64::min),
             None => known().fold(0.0, f64::max),
         }
@@ -141,7 +147,8 @@ impl Arm {
         } else if along(before) || along(after) || self.chain.bodies[b].prismatic {
             // Beside the link, away from where the next one goes; two at one seat behind each other.
             let square = |v: V3| sub(v, scale(axis, dot(v, axis)));
-            let beyond = (seat + 1..ends.len()).map(|i| square(sub(ends[i][1], ends[seat][1]))).find(|v| draw::norm(*v) > 1e-3);
+            let beyond =
+                (seat + 1..ends.len()).map(|i| square(sub(ends[i][1], ends[seat][1]))).find(|v| draw::norm(*v) > 1e-3);
             let aside = match (draw::norm(square(before)) > 1e-3, beyond) {
                 (true, _) => scale(unit(square(before)), -1.0),
                 (_, Some(v)) => scale(unit(v), -1.0),
@@ -149,7 +156,8 @@ impl Arm {
             };
             let far = half + 0.045 + if on_slide { 0.08 } else { 0.0 };
             // It stands on the side of the joint its link comes from; at a joint that only slides, above.
-            let (way, up) = if along(before) { (dot(before, axis).signum(), 0.03) } else { (dot(after, axis).signum(), half) };
+            let (way, up) =
+                if along(before) { (dot(before, axis).signum(), 0.03) } else { (dot(after, axis).signum(), half) };
             let place = add(at, add(scale(aside, far), scale(axis, -up * way)));
             let (m, rot) = motor(scale(axis, way), aside);
             draw::motor(out, m, &rot, place);
@@ -188,8 +196,7 @@ impl Arm {
         let full = self.full(&q);
         let frames = self.chain.frames(&full);
         let (tip_rot, tip) = self.chain.tip(&full);
-        let mut amounts: Vec<_> =
-            self.bending.iter().zip(d).map(|(l, d)| (*l, l.tip(), l.tip_turn(), k * d)).collect();
+        let mut amounts: Vec<_> = self.bending.iter().zip(d).map(|(l, d)| (*l, l.tip(), l.tip_turn(), k * d)).collect();
         let modes = amounts.len();
         if modes > 0 && !self.statics.is_empty() && self.g != 0.0 && self.cut().is_none() {
             let states = self.bodies(&q, &vec![0.0; q.len()]);
@@ -377,7 +384,10 @@ impl Arm {
         for (m, (body, [plug, out_of])) in plugs.iter().enumerate() {
             let mut way = trunk(*body, 0.02 + 0.004 * m as f64);
             // The way past the motor's own plug is left out.
-            while way.len() > 2 && draw::norm(sub(way[way.len() - 1], way[way.len() - 2])) > draw::norm(sub(*out_of, way[way.len() - 2])) {
+            while way.len() > 2
+                && draw::norm(sub(way[way.len() - 1], way[way.len() - 2]))
+                    > draw::norm(sub(*out_of, way[way.len() - 2]))
+            {
                 way.pop();
             }
             way.extend([*out_of, *plug]);

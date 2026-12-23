@@ -234,7 +234,9 @@ pub fn round_bar(radius: f32, length: f32, bevel: f32) -> Solid {
 /// A cylinder about y with a ring of bolts round the middle of either face.
 pub fn bolted_disc(radius: f32, length: f32, bevel: f32) -> Pieces {
     let thread = (0.08 * radius).clamp(0.002, 0.012);
-    let ring = |y: f32| (0..6).map(move |i| Quat::from_rotation_y(TAU * i as f32 / 6.0) * Vec3::X * 0.55 * radius + Vec3::Y * y);
+    let ring = |y: f32| {
+        (0..6).map(move |i| Quat::from_rotation_y(TAU * i as f32 / 6.0) * Vec3::X * 0.55 * radius + Vec3::Y * y)
+    };
     let mut heads = bolts(thread, Vec3::Y, ring(length / 2.0));
     heads.add(&bolts(thread, Vec3::NEG_Y, ring(-length / 2.0)), Transform::IDENTITY);
     vec![(Skin::Body, round_bar(radius, length, bevel)), (Skin::Bolt, heads)]

@@ -59,8 +59,8 @@ use crate::netlist::Netlist;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{GearTorque, ShaftFriction, ThermalFeedback};
 use sim_core::{
-    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene, Shape,
-    SignalInfo, TORQUE_PARTS, ThermalPart,
+    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene,
+    Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
 mod broken;
@@ -483,8 +483,13 @@ impl Delta {
             let at = |r: f64, z: f64| [r * c, r * sn, z];
             // A positive arm angle lowers the arm: right-handed about its tangent.
             let color = [0.9, 0.45, 0.1];
-            let motor =
-                Motor { size: [0.07, 0.11, 0.07], gearbox: Some([0.035, 0.05]), rotor: rotor[k], reversed: false, color };
+            let motor = Motor {
+                size: [0.07, 0.11, 0.07],
+                gearbox: Some([0.035, 0.05]),
+                rotor: rotor[k],
+                reversed: false,
+                color,
+            };
             let plug = draw::swing_drive(&mut out.parts, shoulder, tangent, up, 1.2 * ARM_WIDTH, 0.08, motor);
             draw::motor_cable(&mut out.parts, &[plug[0], plug[1], at(0.75 * self.base_radius, 0.15), [0.0, 0.0, 0.16]]);
             let bent = draw::bent_bar(shoulder, straight, arm_end, if self.bending.is_some() { 6 } else { 1 });

@@ -1370,7 +1370,14 @@ impl Machine for Winder {
             draw::motor(&mut out.parts, motor, &UPRIGHT, output);
             let plug = motor.plug(&UPRIGHT, output);
             let over = |y: f64, z: f64| [centre, wall + y, z];
-            let way = [plug[0], plug[1], over(-0.03, top - 0.02), over(0.02, top + 0.03), over(0.03, top - 0.1), over(0.03, bottom)];
+            let way = [
+                plug[0],
+                plug[1],
+                over(-0.03, top - 0.02),
+                over(0.02, top + 0.03),
+                over(0.03, top - 0.1),
+                over(0.03, bottom),
+            ];
             draw::motor_cable(&mut out.parts, &way);
             out.parts.push(seen("bracket", [0.12, 0.29, 0.02], [centre, wall - 0.155, -0.062], grey));
         }
@@ -1388,7 +1395,8 @@ impl Machine for Winder {
         }
         let rolled = (gone[0] - e.y) / rd;
         out.parts.iter_mut().filter(|p| p.id == "dancer-roller").for_each(|p| p.angle = rolled);
-        out.parts.push(Part::new("idler-bar", bar(width + 0.026), [0.0, 0.0, middle - e.y], [0.9; 3]).turned(rolled).seen());
+        out.parts
+            .push(Part::new("idler-bar", bar(width + 0.026), [0.0, 0.0, middle - e.y], [0.9; 3]).turned(rolled).seen());
         // The slide's guide, off the wall.
         let (long, behind) = (2.0 * self.stroke + 0.2, 0.5 * width + 0.07);
         out.parts.push(seen("rail", [0.03, 0.02, long], [0.0, behind, middle], [0.7, 0.7, 0.74]));
@@ -1397,7 +1405,11 @@ impl Machine for Winder {
         }
         let foot = middle - 0.07 - self.stroke - 0.06;
         out.parts.push(seen("bracket", [0.07, 0.3, 0.03], [0.0, wall - 0.16, foot], grey));
-        let hose = [[0.025, 0.5 * width + 0.04, foot - 0.04], [0.08, 0.5 * width + 0.12, foot - 0.05], [0.1, wall - 0.01, foot - 0.02]];
+        let hose = [
+            [0.025, 0.5 * width + 0.04, foot - 0.04],
+            [0.08, 0.5 * width + 0.12, foot - 0.05],
+            [0.1, wall - 0.01, foot - 0.02],
+        ];
         draw::hose(&mut out.parts, &hose);
         let set = self.tension_setpoint(e.r[1]).max(1.0);
         let shade = e.t.map(|t| ((t - set) / set).clamp(-1.0, 1.0) as f32);

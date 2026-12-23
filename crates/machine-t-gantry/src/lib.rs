@@ -1050,7 +1050,8 @@ impl TGantry {
                 [0.2, 0.7, 0.3],
             ));
         }
-        let hose = [[cx + 0.012, y - 0.022, top + 0.02], [cx + 0.012, y - 0.022, bottom], [cx, y - 0.02, bottom - 0.035]];
+        let hose =
+            [[cx + 0.012, y - 0.022, top + 0.02], [cx + 0.012, y - 0.022, bottom], [cx, y - 0.02, bottom - 0.035]];
         sim_core::draw::hose(&mut hanging, &hose);
         sim_core::scene::idler(&mut hanging, [cx, bottom], y, half - 0.002, -2.0 * x / half);
         let u = if self.elastic { s[U] } else { 0.0 };
@@ -1105,7 +1106,7 @@ impl TGantry {
     /// along the beam: m (Z Vx - X Vz) each. The wheels stand as `belt_wraps` has them (and the 3D view and the machine
     /// file draw them): the motor pulleys at the posts, level with the carriage's idlers' middle, the four carriage idlers
     /// 0.03 m + r_i beside the carriage and r + r_i above and below that level, so the runs from them to the pulleys leave
-    /// level at +-r; the bottom idler the Z stroke and s under the Z axis's point, the length of the runs to it. That level is the Z axis's at z = 0, the place the
+    /// level at +-r; the bottom idler 0.08 m under the Z axis's point. That level is the Z axis's at z = 0, the place the
     /// frame's momentum takes moments about (the machine file's carriage, its centre of mass `z_com_drop` above it).
     fn belt_angular(&self, xc: f64, sway: f64, z: f64, v: [f64; 3]) -> f64 {
         let (mu, s, sx, sz) = (self.belt.mass_per_m, self.span_min, self.axes[0].max, self.axes[1].max);
@@ -1156,7 +1157,7 @@ impl TGantry {
             wheel(xc - side, up, -ri),
             wheel(sway - s, 0.0, r),
             wheel(xc - side, -up, -ri),
-            wheel(xc, z - self.axes[1].max - s, ri),
+            wheel(xc, z - 0.08, ri),
             wheel(xc + side, -up, -ri),
             wheel(sway + s + sx, 0.0, r),
             wheel(xc + side, up, -ri),
@@ -2599,7 +2600,8 @@ impl Machine for TGantry {
         // The buffers stand on arms along the beam's front, out past its ends.
         for x in [0.5 * (span - 0.14 + 0.1), end - 0.5 * (span - 0.14 + 0.1)] {
             let size = [(0.1 - (span - 0.14)).abs().max(0.03), 0.016, 0.014];
-            out.parts.push(part("limit-stop-bracket", Shape::Box { size }, [x, 0.002, 0.043], [0.6, 0.62, 0.65]).seen());
+            out.parts
+                .push(part("limit-stop-bracket", Shape::Box { size }, [x, 0.002, 0.043], [0.6, 0.62, 0.65]).seen());
         }
         let from = out.parts.len();
         cable_chain(&mut out.parts, end, x, cx, beam_half, self.chain.length0);

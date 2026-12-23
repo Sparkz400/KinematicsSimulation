@@ -45,8 +45,8 @@
 
 use crate::stand::Stand;
 use sim_core::{
-    Arrow, AxisInfo, BASE_AXES, BeltSection, Config, ConfigError, ENERGY_PARTS, FrameMomentum, FrictionContact, LOSS_PREFIX,
-    Machine, Mode, MotorInfo, RatingCheck, Scene, SignalInfo, ThermalPart,
+    Arrow, AxisInfo, BASE_AXES, BeltSection, Config, ConfigError, ENERGY_PARTS, FrameMomentum, FrictionContact,
+    LOSS_PREFIX, Machine, Mode, MotorInfo, RatingCheck, Scene, SignalInfo, ThermalPart,
 };
 
 /// The base's directions: translation along x, y, z, tilt about x, y, z.

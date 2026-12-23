@@ -204,7 +204,8 @@ impl Mechanism for FlyingSaw {
         let x = q[0];
         for y in [-0.1, 0.1] {
             out.parts.push(block("frame", [-0.3, y - 0.03, 0.2], [end, y + 0.03, 0.29], GREY));
-            out.parts.push(block("rail", [-0.25, y - 0.01, 0.29], [end - 0.05, y + 0.01, CARRIAGE_Z - 0.04], STEEL).seen());
+            out.parts
+                .push(block("rail", [-0.25, y - 0.01, 0.29], [end - 0.05, y + 0.01, CARRIAGE_Z - 0.04], STEEL).seen());
             for (post, foot) in [(-0.3, 0.06), (end - 0.06, 0.06)] {
                 let y = 2.0 * y;
                 out.parts.push(block("post", [post, y - 0.03, -0.1], [post + foot, y + 0.03, 0.25], GREY));
@@ -219,12 +220,7 @@ impl Mechanism for FlyingSaw {
         out.parts.push(block("material", material[0], material[1], [0.7, 0.7, 0.75]));
         out.parts.push(block("material-table", [-0.45, -0.13, -0.05], [end + 0.45, 0.13, -0.02], [0.4, 0.42, 0.45]));
         let start = self.home + self.sync_distance;
-        out.parts.push(block(
-            "window",
-            [start, -0.14, 0.24],
-            [start + self.window, -0.13, 0.25],
-            [0.85, 0.3, 0.2],
-        ));
+        out.parts.push(block("window", [start, -0.14, 0.24], [start + self.window, -0.13, 0.25], [0.85, 0.3, 0.2]));
         let carriage = Shape::Box { size: [0.25, 0.25, 0.08] };
         out.parts.push(Part::new("carriage", carriage, [x, 0.0, CARRIAGE_Z], DARK));
         if self.payload_share > 0.0 && self.payload > 0.0 {
@@ -248,7 +244,9 @@ impl Mechanism for FlyingSaw {
         let place = [x, y + 0.0125, 0.31 + radius];
         out.parts.push(Part::new("pinion-gear", pinion, place, [0.55, 0.55, 0.6]).turned(-x / radius));
         let at = [x, y + 0.026, 0.31 + radius];
-        out.parts.push(block("bracket", [x - 0.06, 0.1, CARRIAGE_Z + 0.04], [x + 0.06, 0.2, CARRIAGE_Z + 0.05], DISC).seen());
+        out.parts.push(
+            block("bracket", [x - 0.06, 0.1, CARRIAGE_Z + 0.04], [x + 0.06, 0.2, CARRIAGE_Z + 0.05], DISC).seen(),
+        );
         let m = sim_core::draw::Motor {
             size: [0.09, 0.13, 0.09],
             gearbox: Some([0.045, 0.06]),

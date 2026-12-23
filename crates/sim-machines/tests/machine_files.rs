@@ -989,7 +989,7 @@ fn the_t_gantry_files_tilting_runs_turn_with_the_beam_as_the_crates() {
 /// first moment with it on too (the runs' first moment, mu sum (L0 + c q / 2) V q, has no place in it). The belt's
 /// angular momentum too, since 22 November: both take each run's mass at the middle of its straight piece between the
 /// wheels where the 3D view draws them (the carriage idlers 0.042 m beside and 0.032 m above and below the carriage's
-/// point, the bottom idler 0.65 m, the stroke and the 0.15 m left at its end, under the Z axis's point, the clamp at it, the motor pulleys at the posts; the crate's
+/// point, the bottom idler 0.08 m under the Z axis's point, the clamp at it, the motor pulleys at the posts; the crate's
 /// `runs`), and neither has the belt lumped on the pulleys spinning. Before, the crate took its runs on another path (the
 /// horizontal ones at the carriage's centre of mass, the
 /// vertical ones at its x up to a clamp s + z above it) and its lumps spinning, and the two stood 1.29e-3 N m s apart about

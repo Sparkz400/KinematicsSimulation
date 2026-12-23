@@ -1120,7 +1120,11 @@ impl Machine for Pneumatic {
             put("valve", Shape::Box { size: [0.03, 0.05, 0.024] }, -0.5 * long, valve, [0.15, 0.35, 0.75], true);
             for end in [-0.5, 0.5] {
                 let port = -0.5 * long + end * (long - 0.018);
-                let way = [at(-0.5 * long + 0.05 * end, valve), at(0.5 * (port - 0.5 * long), valve + 0.02), at(port, 0.5 * wide)];
+                let way = [
+                    at(-0.5 * long + 0.05 * end, valve),
+                    at(0.5 * (port - 0.5 * long), valve + 0.02),
+                    at(port, 0.5 * wide),
+                ];
                 hose(&mut out.parts, &way);
             }
         }

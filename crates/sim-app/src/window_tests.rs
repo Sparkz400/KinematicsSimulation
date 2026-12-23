@@ -1148,7 +1148,9 @@ fn slow_motion_moves_in_every_picture() {
         assert!(still <= shown.len() / 20, "{what}: {still} of {} pictures stand still: {shown:?}", shown.len());
     };
     d.app.world_mut().resource_mut::<State>().model.set_speed(0.02);
-    d.wait("slowed down", |d| d.state().live.iter().rev().take(9).map(|s| s.0).fold(f64::MAX, f64::min) + 2e-3 > d.state().model.scene.time);
+    d.wait("slowed down", |d| {
+        d.state().live.iter().rev().take(9).map(|s| s.0).fold(f64::MAX, f64::min) + 2e-3 > d.state().model.scene.time
+    });
     let live = pictures(&mut d);
     steady(&live, "live");
     let first = d.state().recorded.iter().find(|s| s.0 > 0.3).unwrap().0;

@@ -91,8 +91,8 @@ use sim_components::fallen::Fallen;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
 use sim_core::{
-    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo, Part,
-    Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
+    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo,
+    Part, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
 pub static ENTRY: MachineEntry = MachineEntry {
@@ -2474,7 +2474,8 @@ impl Machine for H4 {
         let rows = self.legs.constraint_moved(t, y, x).0;
         let Some(push) = solve4(&std::array::from_fn(|i| std::array::from_fn(|k| rows[k][i])), needed) else { return };
         for k in 0..4 {
-            let [(from, to), (other, end)] = self.legs.rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing);
+            let [(from, to), (other, end)] =
+                self.legs.rods_moved(k, t[k], y[k], x, self.plate_radius, self.rod_spacing);
             let along = unit([rows[k][0], rows[k][1], rows[k][2]]);
             let force = scale(along, push[k] * sim_core::draw::norm([rows[k][0], rows[k][1], rows[k][2]]));
             out.push(Arrow { pos: mix(to, end, 0.5), force, owner_key: "force-rod" });

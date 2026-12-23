@@ -350,7 +350,13 @@ mod tests {
                 assert!(gaps.fold(f32::MAX, f32::min) < 2e-3);
             }
         }
-        assert!(mesh_turn(&[Vec3::ZERO, Vec3::X, Vec3::Y], &Part::new("pulley", Shape::Cylinder { radius: 0.1, length: 0.1 }, [5.0; 3], [0.5; 3])).is_none());
+        assert!(
+            mesh_turn(
+                &[Vec3::ZERO, Vec3::X, Vec3::Y],
+                &Part::new("pulley", Shape::Cylinder { radius: 0.1, length: 0.1 }, [5.0; 3], [0.5; 3])
+            )
+            .is_none()
+        );
     }
 
     /// By hand: a belt round a square of 0.1 m, counter-clockwise, has its teeth towards the square's middle: the tops of

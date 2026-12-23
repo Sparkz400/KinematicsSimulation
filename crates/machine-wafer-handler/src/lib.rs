@@ -1789,7 +1789,8 @@ impl Machine for WaferHandler {
             out.parts.push(part);
         }
         let gearbox = |k: usize| (!self.joints[k].gearbox.is_coupling()).then_some([0.036, 0.04]);
-        let motor = |gearbox, rotor, reversed| Motor { size: [0.07, 0.09, 0.07], gearbox, rotor, reversed, color: orange };
+        let motor =
+            |gearbox, rotor, reversed| Motor { size: [0.07, 0.09, 0.07], gearbox, rotor, reversed, color: orange };
         // Motor 1 under the column and motor 2 under the shoulder point up and turn as their joints do; so does the Z motor,
         // whose nut climbs the other way round.
         let stands = facing(down, front);

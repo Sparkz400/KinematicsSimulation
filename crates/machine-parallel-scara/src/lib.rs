@@ -1529,7 +1529,14 @@ impl Machine for ParallelScara {
             let foot = [p[0] + SIDE[0] * 0.05, p[1], 0.0];
             let away = [0.0, 0.11 + z, 0.13];
             let rods = [above(mix(foot, elbow, 0.4), clear + z), above(elbow, clear + z)];
-            [from[0], from[1], rods[0], rods[1], above(mix(elbow, shoulder, 0.7), clear + z), add(mix(shoulder, [0.0; 3], 0.4), away)]
+            [
+                from[0],
+                from[1],
+                rods[0],
+                rods[1],
+                above(mix(elbow, shoulder, 0.7), clear + z),
+                add(mix(shoulder, [0.0; 3], 0.4), away),
+            ]
         };
         for (e, x) in self.extras.iter().enumerate() {
             let k = 2 + e;

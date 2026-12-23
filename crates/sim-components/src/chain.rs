@@ -2528,7 +2528,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         }
         let (scene, ids) = (self.stiff_scene(s), self.mechanism.collision_parts());
         let boxes = scene.parts.iter().filter(|part| ids.contains(&part.id));
-        boxes.filter_map(|p| if let sim_core::Shape::Box { size } = p.shape { Some((size, p.rot)) } else { None }).collect()
+        boxes
+            .filter_map(|p| if let sim_core::Shape::Box { size } = p.shape { Some((size, p.rot)) } else { None })
+            .collect()
     }
 
     /// The links of the mechanism (`Mechanism::collision_links`) as capsules, for the check of the machine's own parts.

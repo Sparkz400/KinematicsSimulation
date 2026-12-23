@@ -192,7 +192,8 @@ impl DiscCam {
         let at = |i: usize| {
             let theta = TAU * i as f64 / CONTOUR as f64;
             let ((s, c), (sp, cp)) = (theta.sin_cos(), self.pressure_angle(theta).sin_cos());
-            let (x, z) = (self.offset + self.roller_radius * sp, self.s0() + self.lift.at(theta)[0] - self.roller_radius * cp);
+            let (x, z) =
+                (self.offset + self.roller_radius * sp, self.s0() + self.lift.at(theta)[0] - self.roller_radius * cp);
             [x * c + z * s, z * c - x * s]
         };
         // Clockwise as theta grows.
@@ -471,7 +472,9 @@ impl Mechanism for DiscCam {
         let bed = -most - 0.04;
         out.parts.push(block("frame", [-most, -0.06, bed - 0.03], [most, 0.12, bed], GREY));
         let collar = roller[2] + foot + 0.004;
-        out.parts.push(block("spring-collar", [e - 0.016, -0.016, collar - 0.004], [e + 0.016, 0.016, collar], STEEL).seen());
+        out.parts.push(
+            block("spring-collar", [e - 0.016, -0.016, collar - 0.004], [e + 0.016, 0.016, collar], STEEL).seen(),
+        );
         let turns = 6;
         let coil: Vec<_> = (0..=8 * turns)
             .map(|i| {

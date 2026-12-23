@@ -1700,7 +1700,9 @@ impl Machine for Crane {
         let across = facing([1.0, 0.0, 0.0], up);
         for x in [-1.0, 1.0] {
             let hanger = Shape::Box { size: [0.02, 0.5, on + 0.04 - h - 0.3] };
-            parts.push(Part::new("trolley-side", hanger, place(0.18 * x, 0.0, 0.5 * (on + 0.04 + h + 0.3)), dark).seen());
+            parts.push(
+                Part::new("trolley-side", hanger, place(0.18 * x, 0.0, 0.5 * (on + 0.04 + h + 0.3)), dark).seen(),
+            );
             for along in [-0.2, 0.2] {
                 let (at, angle) = (place(0.12 * x, along, on), s[1] / trolley_wheel);
                 let disc = Part::new("wheel", wheel(trolley_wheel, 0.05), at, steel).facing(across);
@@ -1725,7 +1727,9 @@ impl Machine for Crane {
         }
         let guide = Shape::Box { size: [0.06, 0.32, 0.012] };
         parts.push(Part::new("rope-guide", guide, place(-0.045, 0.0, h), steel).seen());
-        parts.push(Part::new("rope-guide", Shape::Box { size: [0.02, 0.32, 0.27] }, place(-0.07, 0.0, h + 0.135), dark).seen());
+        parts.push(
+            Part::new("rope-guide", Shape::Box { size: [0.02, 0.32, 0.27] }, place(-0.07, 0.0, h + 0.135), dark).seen(),
+        );
         // The drives: each behind the wheel or drum it turns, the bridge's outside the first rail.
         let drive = |k: usize, size: V3, gearbox: [f64; 2]| {
             let j = &self.drives[k];
@@ -1765,7 +1769,13 @@ impl Machine for Crane {
         loops(&mut out.parts, start, [festoon[0], y - 0.25, festoon[1]], span + 0.6, 8);
         for (motor, rot, at) in &units[1..] {
             let plug = motor.plug(rot, *at);
-            let way = [plug[0], plug[1], place(0.2, 0.28, h + 0.33), place(-0.1, 0.27, h + 0.31), [festoon[0], y - 0.25, festoon[1]]];
+            let way = [
+                plug[0],
+                plug[1],
+                place(0.2, 0.28, h + 0.33),
+                place(-0.1, 0.27, h + 0.31),
+                [festoon[0], y - 0.25, festoon[1]],
+            ];
             draw::motor_cable(&mut out.parts, &way);
         }
         let (motor, rot, at) = &units[0];
@@ -1786,7 +1796,8 @@ impl Machine for Crane {
         // Longer than the way to the load, a slack rope hangs through.
         let slack = if self.elastic && rope.stretch < 0.0 { -rope.stretch } else { 0.0 };
         let way = hanging(sheave, eye, draw::norm(sub(eye, sheave)) + slack, 8);
-        for pair in std::iter::once([add(sheave, [0.0, 0.0, 0.15]), sheave]).chain(way.windows(2).map(|p| [p[0], p[1]])) {
+        for pair in std::iter::once([add(sheave, [0.0, 0.0, 0.15]), sheave]).chain(way.windows(2).map(|p| [p[0], p[1]]))
+        {
             let shape = Shape::Segment { to: pair[1], width: ROPE_WIDTH };
             parts.push(Part::new("rope", shape, pair[0], sim_core::scene::BELT_COLOR).highlighted(shade));
         }

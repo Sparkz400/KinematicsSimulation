@@ -759,7 +759,8 @@ impl Tripod {
         [0.0, 0.0, m * self.g, self.g * s[1], -self.g * s[0], 0.0]
     }
 
-    /// How the platform is held as it moves (the module's head): the legs, G and M_xi with M_xi beta + c + g, the wrench it takes at q'' = 0.
+    /// How the platform is held as it moves (the module's head): the legs, G and M_xi with M_xi beta + c + g, the wrench it
+    /// takes at q'' = 0.
     fn held(&self, q: &[f64], qd: &[f64]) -> Option<(Legs, Lu, Vec<f64>, [f64; 6])> {
         let (_, place, legs) = self.pose(q)?;
         let lu = Lu::new(&self.geo.constraint_matrix(&legs))?;
@@ -783,7 +784,7 @@ impl Tripod {
         let (lin, gyro) = (cross(w, cross(w, s)), cross(w, mul(&ip, w)));
         let (weight, mbeta) = (self.weight(m, s), apply(&mx, &beta));
         let own = [lin[0], lin[1], lin[2], gyro[0], gyro[1], gyro[2]];
-        Some((legs, lu, mx, std::array::from_fn(|k| mbeta[k] + own[k] + parts_held[k] + weight[k])))
+        Some((legs, lu, mx, std::array::from_fn(|k| mbeta[k] + (own[k] + parts_held[k]) + weight[k])))
     }
 
     /// The forces the legs push the platform with to hold it at rest at a tool pose: A^T g, N.
@@ -1018,7 +1019,10 @@ impl Mechanism for Tripod {
             let motor = Motor { size, gearbox: None, rotor: rotors[i], reversed: false, color };
             let plug = draw::electric_cylinder(&mut out.parts, [b, top[i]], self.geo.closed, 0.06, outward, motor);
             let foot = |f: f64, z: f64| [f * b[0], f * b[1], b[2] + z];
-            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.05), foot(2.0, -0.05)]);
+            draw::motor_cable(
+                &mut out.parts,
+                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.05), foot(2.0, -0.05)],
+            );
             out.labels.push(Label {
                 pos: add(b, [0.0, 0.0, -0.1]),
                 owner_key: MOTOR_KEYS[i],

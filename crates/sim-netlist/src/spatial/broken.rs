@@ -37,7 +37,9 @@ impl Broken {
         let rods: Vec<Rod> = joints.map(|on| Rod { on, length: delta.legs.lb, mass: 0.5 * delta.m_forearms }).collect();
         let platform = delta.m_platform - 3.0 * ((1.0 - delta.forearm_share) * delta.m_forearms - delta.m_rod_middle);
         let kinds = ["rod_break", "arm_break"];
-        let Some(loose) = Loose::from_config(cfg, &kinds, rods, platform, [0.5 * ROD_WIDTH, delta.ground()])? else { return Ok(None) };
+        let Some(loose) = Loose::from_config(cfg, &kinds, rods, platform, [0.5 * ROD_WIDTH, delta.ground()])? else {
+            return Ok(None);
+        };
         let break_at = sim_components::inject::law(cfg, "link_break_at")?.min(1.0);
         Ok(Some(Self { loose, stub: [false; 3], break_at, arm }))
     }

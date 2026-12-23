@@ -2480,13 +2480,15 @@ impl Machine for CableRobot {
             draw::motor(&mut out.parts, drive, &stand, output);
             let plug = drive.plug(&stand, output);
             let down = |z: f64| add(post(z), add(scale(side, 0.04), scale(outward(at), 0.02)));
-            let way = [plug[0], plug[1], down(centre[2] - 0.12), down(mix(centre, post(floor), 0.6)[2]), down(floor + 0.03)];
+            let way =
+                [plug[0], plug[1], down(centre[2] - 0.12), down(mix(centre, post(floor), 0.6)[2]), down(floor + 0.03)];
             motor_cable(&mut out.parts, &way);
             // What holds the drum's bearings and the pulley's swivel, off the post.
             for offset in [-0.036, 0.036] {
                 let end = add(centre, scale(side, offset));
                 let arm = Shape::Segment { to: end, width: 0.014 };
-                out.parts.push(Part::new("winch-arm", arm, add(post(centre[2]), scale(side, 0.5 * offset)), grey).seen());
+                out.parts
+                    .push(Part::new("winch-arm", arm, add(post(centre[2]), scale(side, 0.5 * offset)), grey).seen());
             }
             let sleeve = add(c.exit, scale(c.axis, 0.03));
             let arm = Shape::Segment { to: sleeve, width: 0.02 };
@@ -2517,7 +2519,8 @@ impl Machine for CableRobot {
             let (from, straight) = (spans[k].exit, spans[k].straight);
             let slack = if self.elastic { free[k] - spans[k].length } else { 0.0 };
             if tension[k] > 1e-3 * self.t_ref || slack <= 0.0 {
-                let hang = out.exaggeration * self.rope * self.g * straight * straight / (8.0 * tension[k].max(1e-3 * self.t_ref));
+                let hang = out.exaggeration * self.rope * self.g * straight * straight
+                    / (8.0 * tension[k].max(1e-3 * self.t_ref));
                 way.extend((1..=8).map(|i| {
                     let f = f64::from(i) / 8.0;
                     let on = mix(from, anchor, f);

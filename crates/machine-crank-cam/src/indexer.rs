@@ -391,19 +391,18 @@ impl Mechanism for Indexer {
         let (x, xd) = (q.get(1).copied().unwrap_or(0.0), qd.get(1).copied().unwrap_or(0.0));
         let (wheel, table) = (p1 * qd[0], p1 * qd[0] + xd);
         let mut f = sim_core::FrameMomentum::default();
-        // The table is level: it turns back about z as the driver goes forwards (`scene`).
-        add_spin(&mut f, [0.0, 0.0, -1.0], self.j_wheel, wheel);
-        add_spin(&mut f, [0.0, 0.0, -1.0], self.j_wheel_table - self.j_wheel, table);
+        add_spin(&mut f, [0.0, 1.0, 0.0], self.j_wheel, wheel);
+        add_spin(&mut f, [0.0, 1.0, 0.0], self.j_wheel_table - self.j_wheel, table);
         let (parts, r) = (self.payload_share * self.payload, self.station_radius);
         for i in 0..self.stations {
-            // The angle from +x towards +y: the table turns it back by phi.
+            // The scene's angle from +x towards +z: the table turns it back by phi.
             let a = self.step() * i as f64 - phi - x;
             let (s, c) = a.sin_cos();
-            add_point(&mut f, parts / self.stations as f64, [r * c, r * s, 0.0], [r * s * table, -r * c * table, 0.0]);
+            add_point(&mut f, parts / self.stations as f64, [r * c, 0.0, r * s], [r * s * table, 0.0, -r * c * table]);
         }
         let shaft = match self.drive {
-            Drive::Geneva { .. } => [0.0, 0.0, 1.0],
-            Drive::Cam { .. } => [0.0, 1.0, 0.0],
+            Drive::Geneva { .. } => [0.0, -1.0, 0.0],
+            Drive::Cam { .. } => [0.0, 0.0, 1.0],
         };
         add_spin(&mut f, shaft, self.j_driver, qd[0]);
         add_spin(&mut f, shaft, 1.0, rotor_spin[0]);
@@ -531,14 +530,9 @@ impl Mechanism for Indexer {
         &["station", "payload"]
     }
 
-    /// The table level, its stations with their parts on top, on a column that the wheel sits on beneath it; beside the
-    /// wheel the driver at its true distance, the Geneva's crank with pin and locking disc, or the cam lying across with
-    /// its rib between the wheel's rollers; the motor on the driver's shaft. Put together standing, with the front up
-    /// (angles from +x towards +z, the depth down), and laid flat.
     /// What the driver's pin or rib pushes the wheel with where they touch, square to the wheel's radius there.
     fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
         let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
-        use sim_core::draw::{FLAT, apply};
         let mut row = Vec::new();
         self.signals(q, qd, qdd, &[], &mut row);
         let (torque, contact) = (row[3], row[4].abs());
@@ -549,11 +543,14 @@ impl Mechanism for Indexer {
         };
         let push = contact * torque.signum() / at[0].hypot(at[1]);
         out.push(sim_core::Arrow {
-            pos: apply(&FLAT, [at[0], 0.1, at[1]]),
-            force: apply(&FLAT, [push * at[1], 0.0, -push * at[0]]),
+            pos: [at[0], 0.1, at[1]],
+            force: [push * at[1], 0.0, -push * at[0]],
             owner_key: "force-contact",
         });
     }
+    /// Seen from the front, turning about the axes `frame_momentum` has: the table with its stations and their parts, behind
+    /// it on the same column the wheel; beside the wheel the driver at its true distance, the Geneva's crank with pin and
+    /// locking disc, or the cam lying across with its rib between the wheel's rollers; the motor on the driver's shaft.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         use crate::draw::*;
         use sim_core::draw as d;
@@ -576,17 +573,17 @@ impl Mechanism for Indexer {
                 parts.push(Part::new("payload", Shape::Box { size: [0.04, 0.03, 0.04] }, at(-0.04), LOAD).turned(a));
             }
         }
-        // The wheel, 0.1 m below the table, half a step on where the driver is half through the index.
+        // The wheel, 0.1 m behind the table, half a step on where the driver is half through the index.
         let (level, turned) = (0.1, 0.5 * step - wheel);
         parts.push(shaft("column", [0.0, 0.0], [0.015, level + 0.05], 0.2 * r.min(0.1), -wheel));
-        let floor = level + 0.32;
+        let back = level + 0.32;
         let (centre, motor_at, motor_rot) = match self.drive {
             Drive::Geneva { lambda, crank_radius: a } => {
                 let c = a / lambda;
                 let (outline, lock, pin) = geneva(self.stations, a, c);
                 let plate = |outline, length| Shape::Prism { outline, length };
                 parts.push(Part::new("wheel", plate(outline, 0.014), [0.0, level, 0.0], STEEL).turned(turned));
-                // The crank under the wheel; its pin and its locking disc stand up into the wheel's plane.
+                // The crank behind the wheel; its pin and its locking disc reach into the wheel's plane.
                 let centre = [-c, level, 0.0];
                 let on = |s: f64, y: f64| [-c + s * q[0].cos(), y, s * q[0].sin()];
                 parts.push(Part::new("lock", plate(lock, 0.014), centre, [0.55, 0.45, 0.3]).turned(q[0]));
@@ -642,20 +639,20 @@ impl Mechanism for Indexer {
         };
         let far = r.max(-centre[0]);
         // The frame: the base plate, the column's bearing, and what holds the driver.
-        parts.push(block("base", [-far - 0.15, floor, -r - 0.1], [r, floor + 0.03, r + 0.1], GREY));
-        parts.push(shaft("column-bearing", [0.0, 0.0], [level + 0.05, floor], 0.06, 0.0));
-        let edge = [[-far - 0.1, floor - 0.01, motor_at[2] - 0.1], [-far - 0.18, floor + 0.02, motor_at[2] - 0.1]];
+        parts.push(block("base", [-far - 0.15, back, -r - 0.1], [r, back + 0.03, r + 0.1], GREY));
+        parts.push(shaft("column-bearing", [0.0, 0.0], [level + 0.05, back], 0.06, 0.0));
+        let edge = [[-far - 0.1, back - 0.01, motor_at[2] - 0.1], [-far - 0.18, back + 0.02, motor_at[2] - 0.1]];
         motor(&mut parts, &motor_rot, motor_at, rotors[0], &edge);
-        out.parts.extend(parts.into_iter().map(|p| p.carried(&d::FLAT, [0.0; 3])));
+        out.parts.extend(parts);
         out.labels.push(Label {
-            pos: d::apply(&d::FLAT, [centre[0] - 0.05, -0.05, motor_at[2] - 0.05]),
+            pos: [centre[0] - 0.05, -0.05, motor_at[2] - 0.05],
             owner_key: "motor-joint-1",
             value: rotor_speeds[0] * 60.0 / TAU,
             unit_key: "unit-rpm",
             decimals: 0,
         });
         out.labels.push(Label {
-            pos: [0.0, 0.0, 0.12],
+            pos: [0.0, -0.12, 0.0],
             owner_key: "group-table",
             value: phi.to_degrees(),
             unit_key: "unit-deg",

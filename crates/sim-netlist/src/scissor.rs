@@ -157,6 +157,7 @@ pub(crate) fn read(
             inertia: 0.0,
             pulley: String::new(),
             at: None,
+            drawn_at: None,
             body: None,
             clockwise: false,
             transmission: Transmission::Belt,
@@ -753,7 +754,10 @@ impl Machine for ScissorMachine {
         draw::motor(&mut out.parts, motor, &inwards, output);
         let plug = motor.plug(&inwards, output);
         let aside = |y: f64, z: f64| [plug[1][0], y, z];
-        draw::motor_cable(&mut out.parts, &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.07), aside(-0.3, -0.075)]);
+        draw::motor_cable(
+            &mut out.parts,
+            &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.07), aside(-0.3, -0.075)],
+        );
         let (from, to) = (left - 0.1, 0.5 * width + 0.02);
         let screw = Shape::Screw { radius: 0.008, length: to - from, lead: std::f64::consts::TAU * lever };
         let thread = Part::new("screw", screw, [0.5 * (from + to), 0.0, pins], [0.5, 0.5, 0.55]);

@@ -95,11 +95,7 @@ impl Part {
     pub fn axes(&self) -> [V3; 3] {
         let (sin, cos) = self.angle.sin_cos();
         let [x, y, z] = columns(&self.rot);
-        [
-            std::array::from_fn(|i| x[i] * cos + z[i] * sin),
-            y,
-            std::array::from_fn(|i| z[i] * cos - x[i] * sin),
-        ]
+        [std::array::from_fn(|i| x[i] * cos + z[i] * sin), y, std::array::from_fn(|i| z[i] * cos - x[i] * sin)]
     }
     /// The axes of a strip (`Shape::Segment`) and its length: along it, across its width and through its thickness. A
     /// strip of no length lies along the part's own x.
@@ -296,32 +292,53 @@ impl Scene {
             mix: impl Fn(&T, &T) -> Option<T>,
         ) -> Vec<T> {
             let places = matches(near, far, name);
-            near.iter().zip(places).map(|(a, at)| at.and_then(|i| mix(a, &far[i])).unwrap_or_else(|| a.clone())).collect()
+            near.iter()
+                .zip(places)
+                .map(|(a, at)| at.and_then(|i| mix(a, &far[i])).unwrap_or_else(|| a.clone()))
+                .collect()
         }
         Scene {
             time: self.time + span * f,
             parts: mixed(&near.parts, &far.parts, |p| p.id, |a, b| went(a.pos, b.pos).then(|| a.between(b, g))),
-            labels: mixed(&near.labels, &far.labels, |l| (l.owner_key, l.unit_key), |a, b| {
-                went(a.pos, b.pos).then(|| Label { pos: mix(a.pos, b.pos, g), ..a.clone() })
-            }),
-            frames: mixed(&near.frames, &far.frames, |f| f.id.clone(), |a, b| {
-                let rot = between_turns(&a.rot, &b.rot, g);
-                Some(Frame { id: a.id.clone(), pos: mix(a.pos, b.pos, g), rot })
-            }),
-            arrows: mixed(&near.arrows, &far.arrows, |a| a.owner_key, |a, b| {
-                let force = mix(a.force, b.force, g);
-                went(a.pos, b.pos).then(|| Arrow { pos: mix(a.pos, b.pos, g), force, owner_key: a.owner_key })
-            }),
+            labels: mixed(
+                &near.labels,
+                &far.labels,
+                |l| (l.owner_key, l.unit_key),
+                |a, b| went(a.pos, b.pos).then(|| Label { pos: mix(a.pos, b.pos, g), ..a.clone() }),
+            ),
+            frames: mixed(
+                &near.frames,
+                &far.frames,
+                |f| f.id.clone(),
+                |a, b| {
+                    let rot = between_turns(&a.rot, &b.rot, g);
+                    Some(Frame { id: a.id.clone(), pos: mix(a.pos, b.pos, g), rot })
+                },
+            ),
+            arrows: mixed(
+                &near.arrows,
+                &far.arrows,
+                |a| a.owner_key,
+                |a, b| {
+                    let force = mix(a.force, b.force, g);
+                    went(a.pos, b.pos).then(|| Arrow { pos: mix(a.pos, b.pos, g), force, owner_key: a.owner_key })
+                },
+            ),
             tool: point(near.tool, far.tool),
             planned: point(near.planned, far.planned),
             exaggeration: near.exaggeration,
-            obstacles: mixed(&near.obstacles, &far.obstacles, |o| o.name.clone(), |a, b| {
-                (went(a.aabb.centre, b.aabb.centre) && a.away == b.away).then(|| {
-                    let mut o = a.clone();
-                    o.aabb.centre = mix(a.aabb.centre, b.aabb.centre, g);
-                    o
-                })
-            }),
+            obstacles: mixed(
+                &near.obstacles,
+                &far.obstacles,
+                |o| o.name.clone(),
+                |a, b| {
+                    (went(a.aabb.centre, b.aabb.centre) && a.away == b.away).then(|| {
+                        let mut o = a.clone();
+                        o.aabb.centre = mix(a.aabb.centre, b.aabb.centre, g);
+                        o
+                    })
+                },
+            ),
             clearance: match (near.clearance, far.clearance) {
                 (Some(a), Some(b)) if went(a.0, b.0) && went(a.1, b.1) => {
                     Some((mix(a.0, b.0, g), mix(a.1, b.1, g), a.2 + (b.2 - a.2) * g))
@@ -336,7 +353,8 @@ impl Scene {
     /// deflected, part for part, and everything goes from its place there that many times as far as it did, turns included.
     pub fn enlarge(&mut self, rest: &Scene) {
         let k = self.exaggeration;
-        let same = self.parts.len() == rest.parts.len() && self.parts.iter().zip(&rest.parts).all(|(a, b)| a.id == b.id);
+        let same =
+            self.parts.len() == rest.parts.len() && self.parts.iter().zip(&rest.parts).all(|(a, b)| a.id == b.id);
         if k == 1.0 || !same || self.arrows.len() != rest.arrows.len() || self.frames.len() != rest.frames.len() {
             return;
         }
