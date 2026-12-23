@@ -1529,6 +1529,7 @@ fn held_alone(sim: &mut Sim) -> Vec<f64> {
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
+    heavy("analyse_cycle");
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     let held_alone = held_alone(sim);
@@ -3215,12 +3216,52 @@ pub fn set_max_threads(count: usize) {
     MAX_THREADS.store(count, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`.
-fn threads() -> usize {
+/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`. For other work in parallel
+/// too, so that it keeps to the same share.
+pub fn threads() -> usize {
     match MAX_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
         0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
         count => count,
     }
+}
+
+/// What `set_worker_start` was given.
+static WORKER_START: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has every thread `on_all_cores` starts call `start` first: how a front end with a window ranks them below it. The
+/// first call counts.
+pub fn set_worker_start(start: fn()) {
+    let _ = WORKER_START.set(start);
+}
+
+/// Whether a window waits for this thread (`set_window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    No,
+    /// Its next frame does: what takes longer than a frame belongs in another thread.
+    Yes,
+    /// As `Yes`, and work that takes longer (`heavy`) panics: for tests.
+    Guarded,
+}
+
+thread_local! {
+    static WINDOW: std::cell::Cell<Window> = const { std::cell::Cell::new(Window::No) };
+}
+
+/// Says whether a window waits for this thread, and gives back what was said before.
+pub fn set_window(window: Window) -> Window {
+    WINDOW.replace(window)
+}
+
+/// Whether a window waits for this thread: work a caller elsewhere would wait for is then done in the background.
+pub fn on_window() -> bool {
+    WINDOW.get() != Window::No
+}
+
+/// At the start of work that takes longer than a frame of a window may: named and refused where the thread is guarded.
+#[track_caller]
+pub fn heavy(what: &str) {
+    assert!(WINDOW.get() != Window::Guarded, "{what} on the window's thread: the window stands still meanwhile");
 }
 
 thread_local! {
@@ -3339,6 +3380,7 @@ pub(crate) fn step_done() {
 /// job with the `Cancelled` unwind.
 pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::sync::atomic::Ordering::Relaxed;
+    heavy("on_all_cores");
     let job = current_job();
     plan_steps(count);
     let cancelled = || job.as_ref().is_some_and(|job| job.cancel.load(Relaxed));
@@ -3365,7 +3407,11 @@ pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sy
         worker()
     } else {
         std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(worker)).collect();
+            let ranked = || {
+                WORKER_START.get().inspect(|start| start());
+                worker()
+            };
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(ranked)).collect();
             // All joined before one is passed on: a worker left to the scope would replace the payload.
             let joined: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
             let mut runs = Vec::new();
