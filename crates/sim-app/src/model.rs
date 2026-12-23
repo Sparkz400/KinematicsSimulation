@@ -178,6 +178,10 @@ pub struct Inputs {
     pub stand: StandForm,
     /// What a cycle's error is learnt from, and how (`sim_components::learn`).
     pub learn: sim_components::learn::Settings,
+    /// The commissioning tab's files and counts.
+    pub practice: crate::practice::PracticeForm,
+    /// The STEP file the CAD tab reads.
+    pub cad_file: String,
     pub line: crate::line::LineForm,
     pub project: crate::project::ProjectForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
@@ -1392,6 +1396,8 @@ impl Model {
                 parts: Default::default(),
                 stand: StandForm::default(),
                 learn: Default::default(),
+                practice: Default::default(),
+                cad_file: String::new(),
                 line: Default::default(),
                 project: Default::default(),
                 new_machine: None,
@@ -3184,6 +3190,11 @@ impl Model {
                     with_profile(self.entry, config, &choice.name)
                 };
                 (config, taken)
+            }
+            TakeOver::Study(kind) => {
+                let Some(study) = self.views.studied(kind) else { return };
+                let Some(found) = &study.found else { return };
+                (&study.config, sim_components::catalog::with_found(self.entry, &study.config, found))
             }
             TakeOver::Proposal(_) | TakeOver::Variant(_) => {
                 self.open_proposal(what);

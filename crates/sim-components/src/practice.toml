@@ -1,0 +1,59 @@
+# What `safety` and `electrics` take where a config does not say (`[safety]`, `[wiring]`, `[cabinet]`). A config may set
+# every key; docs/config-reference.md says what each means.
+
+format_version = 1
+
+[safety]
+# [requirement] "light-curtain", "scanner", "two-hand" or "guard".
+device = "light-curtain"
+# [estimate] A finger-safe curtain.
+detection_capability_m = 0.014
+# [estimate] The height of a scanner's field over the floor.
+field_height_m = 0.3
+# [estimate] A guard's opening: how far a hand gets through it (ISO 13857).
+guard_reach_m = 0.0
+# [estimate] Response times: a type 4 curtain some 15 ms, a safety controller 20 to 50 ms, a drive's safe input some ms.
+device_response_s = 0.015
+controller_response_s = 0.03
+drive_response_s = 0.01
+# [requirement] The stop the safety function triggers: 0, 1 or 2 (IEC 60204-1).
+stop_category = 1
+# The distance the device is mounted at; 0 for none yet.
+distance_m = 0.0
+
+[wiring]
+# [estimate] One value for every motor, or a list with one per motor. A cross-section of 0 is chosen by the study.
+motor_cable_length_m = 10.0
+motor_cable_mm2 = 0.0
+# [estimate] The highest supply cable's voltage drop, of the line voltage (IEC 60204-1 recommends at most 5 %).
+max_voltage_drop = 0.05
+# [estimate] "B1", "B2", "C" or "E" (IEC 60204-1), the air around the cables, and how many loaded cables lie together.
+method = "C"
+ambient_c = 40.0
+cables_together = 1
+# [estimate] The supply: line-to-line voltage, 1 or 3 phases, its cable, and the power factor of a rectifier without a choke.
+line_voltage_v = 400.0
+phases = 3
+supply_cable_length_m = 20.0
+supply_cable_mm2 = 0.0
+power_factor = 0.65
+# [estimate] What else hangs on the supply: 24 V supplies, controller, fans.
+other_power_w = 200.0
+
+[cabinet]
+# [estimate] A compact cabinet of painted sheet steel.
+width_m = 0.8
+height_m = 1.0
+depth_m = 0.3
+# "free" (standing with every side open) or "wall".
+placement = "wall"
+# Heat through painted sheet steel, W/(m^2 K), as the cabinet makers calculate with (Rittal).
+heat_transfer_w_m2k = 5.5
+# [estimate] The air around the cabinet, and the warmest its inside may get.
+ambient_c = 30.0
+max_inside_c = 40.0
+# [estimate] The heat of what is not a drive (24 V supplies, controller, contactors), and whether the braking resistors are inside.
+other_heat_w = 50.0
+resistor_inside = false
+# [estimate] A drive without a printed loss turns this share of its mean power into heat.
+drive_loss_share = 0.05

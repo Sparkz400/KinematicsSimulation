@@ -1326,6 +1326,9 @@ impl Delta {
 const JOINT_CONTACTS: [&str; 3] = ["joint.1", "joint.2", "joint.3"];
 
 impl Machine for Delta {
+    fn own_legs(&self) -> bool {
+        true
+    }
     /// The platform (with the payload and the forearms' share), each arm's tube turning with its joint and what sits at
     /// its elbow turning with the elbow (the bend added), the elbow's move out of the arm's plane, the forearms' middles,
     /// and the rotors spinning about the joints' axes. The joints are where they are, at the base radius; the platform's

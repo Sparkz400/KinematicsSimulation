@@ -747,6 +747,9 @@ impl Machine for Based {
     fn end_sensors(&self, valve: usize) -> [bool; 2] {
         self.inner.end_sensors(valve)
     }
+    fn own_legs(&self) -> bool {
+        self.inner.own_legs()
+    }
     fn links(&self) -> Vec<String> {
         self.inner.links()
     }

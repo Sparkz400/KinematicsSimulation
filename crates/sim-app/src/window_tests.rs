@@ -3255,3 +3255,151 @@ fn a_project_takes_the_machine_shown_and_writes_its_offer() {
     assert!(d.state().model.config.same_as(&edited) && d.state().model.views.project.is_some());
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// The CAD tab from the file to the machine: the STEP file is shown in place of the machine, a click on its bore picks the
+/// bore, that becomes a turning joint, the solid goes on it, and the machine made of it is shown with the link's own mesh in
+/// place of the stick.
+#[test]
+fn a_step_file_becomes_a_machine() {
+    let mut d = Driver::new();
+    d.tab("ui-cad-tab");
+    d.state_mut().model.inputs.cad_file =
+        format!("{}/../sim-components/tests/step/block.step", env!("CARGO_MANIFEST_DIR"));
+    d.settle();
+    press(&mut d, "ui-cad-read");
+    d.wait_result("the file", |d| d.state().model.views.cad.is_some() || !d.messages().is_empty());
+    assert!(d.state().model.views.cad_shown, "{:?}", d.messages());
+    d.eventually("the solid drawn", |d| {
+        let world = d.app.world_mut();
+        let drawn = world.query::<&cad_view::CadSolid>().iter(world).count();
+        if drawn == 1 { Ok(()) } else { Err(format!("{drawn} solids")) }
+    });
+    d.frames(30);
+    // The bore's wall, seen on the way down into it: where the window shows it, a click has to find it.
+    let bore = {
+        let state = d.state();
+        let work = state.model.views.cad.as_ref().unwrap();
+        let round =
+            |f: &sim_components::step::Face| matches!(f.surface, sim_components::step::Surface::Cylinder { .. });
+        let face = work.model.solids[0].faces.iter().position(round).unwrap();
+        work.model.solids[0].faces[face].positions.iter().map(|p| p.map(f64::from)).collect::<Vec<_>>()
+    };
+    let is_round = |d: &Driver| {
+        let state = d.state();
+        state.model.views.cad.as_ref().unwrap().picked_joint().is_some_and(|j| !j.slides)
+    };
+    for p in bore {
+        let at = d.on_screen(to_bevy(p));
+        d.click_at(at);
+        if is_round(&d) {
+            break;
+        }
+    }
+    assert!(is_round(&d), "no click on the bore's wall picked it");
+    press(&mut d, "ui-cad-add-turn");
+    d.settle();
+    {
+        let mut state = d.state_mut();
+        let work = state.model.views.cad.as_ref().unwrap();
+        assert!(work.plan.joints.len() == 1 && work.at == [0.0]);
+        let mut plan = work.plan.clone();
+        let steel = sim_machines::cad_machine::Weight::Density(7850.0);
+        sim_app::cad::CadWork::assign(&mut plan, 0, &work.model.solids[0], Some((1, steel)));
+        state.model.cad(CadAction::Plan(plan));
+    }
+    let folder = std::env::temp_dir().join(format!("sim-cad-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("mine.toml").display().to_string();
+    assert!(d.state_mut().model.build_cad(&file), "{:?}", d.messages());
+    open_file(&mut d.state_mut(), &file);
+    d.eventually("the link's mesh in place of the stick", |d| {
+        let world = d.app.world_mut();
+        let drawn = world.query::<&cad_view::LinkMesh>().iter(world).count();
+        if drawn == 1 && world.resource::<cad_view::Dressed>().0 { Ok(()) } else { Err(format!("{drawn} meshes")) }
+    });
+    d.frames(3);
+    {
+        let state = d.state();
+        assert!(!state.model.views.cad_shown);
+        let stick = state.part_ids.iter().position(|id| *id == "link").unwrap();
+        let drawn = d.app.world().get::<Transform>(state.parts[stick].0).unwrap();
+        assert_eq!(drawn.scale, Vec3::ZERO);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The commissioning tab: a setting goes into the config, the distance follows from it, and a recording of a machine with a
+/// heavier carriage gives its mass, which is taken over. It is recorded at every step of the simulation, several to each
+/// setpoint, as a drive may: without `one_per_setpoint` the match found nothing (4.00 kg, 1.9 rad of difference left).
+#[test]
+fn the_commissioning_tab_sizes_and_matches() {
+    use toml::Value;
+    let mut d = Driver::new();
+    d.tab("ui-practice");
+    d.state_mut().model.set_param("safety.device", Value::String("scanner".into()));
+    d.state_mut().model.set_param("safety.detection_capability_m", Value::Float(0.07));
+    assert!(d.messages().is_empty(), "{:?}", d.messages());
+    d.state_mut().model.inputs.practice.stops = 2;
+    d.settle();
+    press(&mut d, "ui-practice-safety-run");
+    d.wait_result("the distance", |d| d.state().model.views.studied(ViewJob::Safety).is_some());
+    let shown = |d: &Driver| {
+        let state = d.state();
+        let study = state.model.views.studied(ViewJob::Safety).unwrap();
+        study.findings.rows.iter().any(|r| r.quantity == "safety_distance" && r.of == "scanner" && r.value > 0.85)
+    };
+    assert!(shown(&d));
+
+    // One motor and a carriage to weigh.
+    let entry = MACHINES
+        .iter()
+        .find(|m| {
+            let cfg = m.config();
+            cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+        })
+        .unwrap();
+    switch_machine(&mut d.state_mut(), entry);
+    d.settle();
+    let folder = std::env::temp_dir().join(format!("sim-measure-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    d.state_mut().model.write_runs(&folder.display().to_string());
+    d.state_mut().model.messages.clear();
+    // The machine "as built": a carriage of 5 kg where the config says 4.
+    let mut built = entry.config();
+    built.set("mass.carriage_kg", Value::Float(5.0)).unwrap();
+    // Driven empty, as the instructions say.
+    built.set("effects.payload", false.into()).unwrap();
+    for run in sim_components::measure::plan(entry, &entry.config()).unwrap() {
+        let mut sim = sim_components::Sim::new(entry, &built).unwrap();
+        sim.command(Command::Trajectory(run.points.clone())).unwrap();
+        let mut seen = sim_components::trace::Trace::default();
+        let end = run.points.last().unwrap().0;
+        while sim.time() < end {
+            sim.step();
+            seen.record(&sim);
+        }
+        let columns = ["angle_setpoint", "angle", "speed", "torque"].map(|c| format!("motor.m.{c}")).join(",");
+        let mut text = format!("time[s],{columns}\n");
+        let m = &seen.motors[0];
+        for (i, t) in seen.time.iter().enumerate() {
+            text += &format!("{t},{},{},{},{}\n", m.setpoint[i], m.angle[i], m.speed[i], m.torque[i]);
+        }
+        std::fs::write(folder.join(format!("{}.csv", run.name)), text).unwrap();
+    }
+    let file = |name: &str| folder.join(name).display().to_string();
+    d.state_mut().model.inputs.practice.fit_file = file("fit.csv");
+    d.state_mut().model.inputs.practice.check_files = file("check.csv");
+    d.settle();
+    press(&mut d, "ui-practice-measure-run");
+    d.wait_result("the match", |d| {
+        d.state().model.views.studied(ViewJob::Measure).is_some() || !d.messages().is_empty()
+    });
+    assert!(d.messages().is_empty(), "{:?}", d.messages());
+    press(&mut d, "ui-practice-take");
+    d.settle();
+    let mass = d.state().model.config.f64("mass.carriage_kg").unwrap();
+    assert!((mass - 5.0).abs() < 0.05, "{mass}");
+    d.state_mut().model.write_study(ViewJob::Measure, &file("report.html"));
+    assert!(std::fs::read_to_string(file("report.html")).unwrap().contains("mass.carriage_kg"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

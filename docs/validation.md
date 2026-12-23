@@ -1324,6 +1324,21 @@ Tests in [`linear.rs`](../crates/sim-machines/tests/linear.rs), [`learn.rs`](../
 | Play 8.7e-4 rad at 20 mm | 8.7 µm | within 1 % |
 | Screw 10 K warm, 20 µm/m pitch error, at the stop | 11.5e-6 · 10 · x, 20e-6 · x | 1 nm |
 
+## Hand calculations: safety distance, cabinet, calibration, measuring runs, CAD
+
+- Safety distance: twelve cases of ISO 13855:2010 by hand (`distances_are_the_standards_formulas`), and the distance from the longest stop of a shipped machine
+  (`the_safety_distance_takes_the_longest_stop`).
+- Cable: 15.2 A at 1.5 mm² (way C, 40 °C), 8.72 A at 50 °C with three bundled; breaker with and without peaks; both cabinet surfaces; 50 m
+  of 1.5 mm² on the single axis with its loss and what it leaves of the torque (`the_cable_and_the_cabinet_follow_from_the_cycle`).
+- Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics
+  (`a_linear_delta_s_longer_rod_and_wrong_zero_are_found`); a wrong zero on a hexapod and a SCARA.
+- Match: a single axis 1.5 kg heavier with twice the friction, found to 1 %, the torque error on the other run down to less than a twentieth
+  (`the_measured_runs_bring_the_model_to_the_machine`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
+- STEP: volume and inertia of thirteen files within 1e-4 of OpenCascade; a link from CAD holds the torque its density, volume and lever give, to 1e-3
+  (`a_link_from_cad_weighs_what_its_volume_does`).
+- **Not checked:** all recordings and poses were simulated, without noise; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
+  measured. No STEP export of SolidWorks, NX or Inventor was read.
+
 ## What is not validated
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.

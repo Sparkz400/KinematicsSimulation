@@ -1783,6 +1783,9 @@ const ARMS: [&str; 4] = ["arm-1", "arm-2", "arm-3", "arm-4"];
 const JOINT_CONTACTS: [&str; 4] = ["joint.1", "joint.2", "joint.3", "joint.4"];
 
 impl Machine for H4 {
+    fn own_legs(&self) -> bool {
+        true
+    }
     /// In the tool's frame (z up): the plate's two parts at p -+ h d, the carriage with the payload at p, the rods'
     /// middles (effects.forearm_inertia) between elbow and plate as the dynamics has them; the arms turning about their
     /// joints at the base radius and their rotors about the elbows' axes; the tool's turn about z (its own angle with

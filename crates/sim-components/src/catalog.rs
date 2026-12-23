@@ -395,7 +395,7 @@ fn set_if_present(cfg: &mut Config, path: &str, value: f64) -> Result<(), Config
 }
 
 /// `set`, or the key added where the config does not have it.
-fn set_or_add(cfg: &mut Config, path: &str, value: f64) -> Result<(), ConfigError> {
+pub(crate) fn set_or_add(cfg: &mut Config, path: &str, value: f64) -> Result<(), ConfigError> {
     if cfg.get(path).is_ok() {
         set(cfg, path, value)
     } else {
@@ -2217,6 +2217,19 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
     Ok(out)
 }
 
+/// The Siemens drive motor `id` of an unresolved config has (`part_of`), its printed power loss at its rated current, W (of
+/// a double motor module half of it), and that current, A. `None` for a drive without a printed loss.
+pub fn drive_loss(cfg: &Config, id: &str) -> Result<Option<(String, f64, f64)>, ConfigError> {
+    let article = part_of(cfg, id, "drive", Parts::of(cfg)?.drive);
+    let tables =
+        [("siemens/converters_s210.csv", "power_loss_w"), ("siemens/motor_modules_s120.csv", "power_loss_max_w")];
+    Ok(tables.into_iter().find_map(|(file, column)| {
+        let row = rows(table(file)).into_iter().find(|r| r["part_number"] == article)?;
+        let axes = if row.get("axes") == Some(&"2") { 2.0 } else { 1.0 };
+        Some((article.clone(), number(&row, column)? / axes, number(&row, "rated_output_current_a")?))
+    }))
+}
+
 /// The part `key` ("motor", "gearbox" or "drive") that motor `id` of an unresolved config has: the one its own
 /// `[parts.<id>]` names; else none where it has values of its own for that part (`[motor.<id>]`, `[gearbox.<id>]`: not
 /// a catalogue part); else `shared`.
@@ -2237,6 +2250,21 @@ fn part_of(cfg: &Config, id: &str, key: &str, shared: &str) -> String {
 /// it; the functions that read a config beside a `Sim` do it too.
 pub fn resolve(entry: &MachineEntry, cfg: &Config) -> Result<Config, ConfigError> {
     with_named(entry, cfg, &Parts::of(cfg)?)
+}
+
+/// `config` with the numbers a study changed in it (`found`, made from its resolved form), its parts still named; where a
+/// named part would overwrite a number found (a rotor inertia), `found` itself, which has numbers in place of the names.
+pub fn with_found(entry: &MachineEntry, config: &Config, found: &Config) -> Result<Config, ConfigError> {
+    let resolved = resolve(entry, config)?;
+    let mut merged = config.clone();
+    for (key, value) in found.leaves() {
+        if let Some(v) = value.as_float().filter(|_| resolved.get(&key) != Ok(&value)) {
+            set_or_add(&mut merged, &key, v)?;
+        } else if value.as_float().is_none() && merged.get(&key).is_ok() && resolved.get(&key) != Ok(&value) {
+            merged.set(&key, value.clone())?;
+        }
+    }
+    Ok(if resolve(entry, &merged)?.same_as(found) { merged } else { found.clone() })
 }
 
 /// One combination of parts tried on a machine's cycle: a motor with its drive, with or without a gearbox, on the

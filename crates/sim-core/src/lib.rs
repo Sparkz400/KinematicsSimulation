@@ -17,4 +17,4 @@ pub use machine::{
     FrameMomentum, FrictionContact, LOSS_PREFIX, Loose, LooseEnd, Machine, MachineEntry, Mode, MotorInfo, RatingCheck,
     SignalInfo, TEMPERATURE_PREFIX, THERMAL_KINDS, TORQUE_PARTS, ThermalPart, Train, tool_force_on_rates,
 };
-pub use scene::{Aabb, Arrow, Capsule, Label, Obstacle, Part, Scene, Shape};
+pub use scene::{Aabb, Arrow, Capsule, Frame, Label, Obstacle, Part, Scene, Shape};

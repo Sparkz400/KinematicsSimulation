@@ -176,7 +176,7 @@ fn window_code_holds_no_text_for_the_user() {
         let env_like = rest.chars().all(|c| c.is_ascii_uppercase() || c == '_');
         let no_letters = !rest.chars().any(char::is_alphabetic);
         // Units read the same in every language, as do an axis's letter and a line break's.
-        let units = ["m", "s", "mm", "µm", "µrad", "Hz", "MPa", "RMS", "x", "y", "z", "n", "u"];
+        let units = ["m", "s", "mm", "kg", "m³", "µm", "µrad", "Hz", "MPa", "RMS", "x", "y", "z", "n", "u"];
         let units = rest.split(|c: char| !c.is_alphanumeric()).all(|word| word.is_empty() || units.contains(&word));
         assert!(key_like || env_like || no_letters || units, "text in window code: {literal:?}");
     }

@@ -904,6 +904,9 @@ const JOINT_CONTACTS: [&str; 2] = ["joint.1", "joint.2"];
 const ARMS: [&str; 2] = ["arm-1", "arm-2"];
 
 impl Machine for ParallelScara {
+    fn own_legs(&self) -> bool {
+        true
+    }
     /// In the tool's frame (x, y in the plane, z up): the plate with all it carries at the tool's (x, y), of it the Z
     /// stroke's carriage and payload moving up at the tool's z; the arms turning about their joints at +-base radius,
     /// about -+z, their rotors with them; the stroke's rotor, the tool's turn and its rotor about z.

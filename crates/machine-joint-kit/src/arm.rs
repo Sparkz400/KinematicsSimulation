@@ -38,10 +38,10 @@ use sim_components::catalog::{GUIDE_CARRIAGES, motor_config};
 use sim_components::chain::{FlexCoupling, FlexKind, FlexMode, JOINT_KEYS, MOTOR_IDS, MOTOR_KEYS, Mechanism};
 use sim_components::joint::RotaryJoint;
 use sim_components::rigid::{
-    Body, BodyState, Chain, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul, transpose,
+    Body, BodyState, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul, transpose,
 };
 use sim_components::transmission::{BallScrew, RackPinion, StrainWave};
-use sim_core::{Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
+use sim_core::{Config, ConfigError, Frame, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::TAU;
 
 mod failures;
@@ -2101,6 +2101,8 @@ impl Mechanism for Arm {
         }
         // Up to a break the links as they are, the stub the last; what broke off where it falls.
         let standing = self.cut().map_or(frames.len(), |b| b + 1);
+        let link = |(k, (rot, pos)): (usize, &(M3, V3))| Frame { id: format!("link-{k}"), pos: *pos, rot: *rot };
+        out.frames = std::iter::once(&(IDENTITY, [0.0; 3])).chain(&frames[..standing]).enumerate().map(link).collect();
         let mut from = [0.0; 3];
         for (_, at) in &frames[..standing] {
             out.parts.push(Part::new("link", Shape::Segment { to: *at, width: 0.05 }, from, [0.2, 0.22, 0.26]));
