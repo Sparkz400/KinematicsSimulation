@@ -142,8 +142,8 @@ pub struct Instance {
     start_time: f64,
     /// Built from the parameters when initialisation needs it, and dropped when a parameter changes before that.
     sim: Option<Sim>,
-    /// The config's `program.orientation_speed_rad_s`, read with the simulation (`build_sim`) for the paths it plans.
-    orientation_speed: f64,
+    /// How the config has programs read (`[program]`), read with the simulation (`build_sim`) for the paths it plans.
+    reading: sim_components::program::Reading,
     sample: Vec<f64>,
     /// What `fmi2GetString` handed out, valid until its next call.
     strings: Vec<CString>,
@@ -401,17 +401,21 @@ impl Instance {
     /// The simulation for the parameters as set, built when it is not there yet.
     fn ensure_sim(&mut self) -> Result<(), Fail> {
         if self.sim.is_none() {
-            let (sim, speed, cfg) = self.build_sim(&self.set, "")?;
-            (self.sim, self.orientation_speed, self.cfg) = (Some(sim), speed, Some(cfg));
+            let (sim, reading, cfg) = self.build_sim(&self.set, "")?;
+            (self.sim, self.reading, self.cfg) = (Some(sim), reading, Some(cfg));
             self.take_sample();
         }
         Ok(())
     }
 
     /// The simulation for the parameters in `set`: the config of the FMU or of `config_file`, with the effect switches
-    /// that were set on top, with the config's orientation speed. Refused when it would give other variables than the
+    /// that were set on top, with how the config has programs read. Refused when it would give other variables than the
     /// model description has.
-    fn build_sim(&self, set: &[Option<Value>], faults: &str) -> Result<(Sim, f64, Config), Fail> {
+    fn build_sim(
+        &self,
+        set: &[Option<Value>],
+        faults: &str,
+    ) -> Result<(Sim, sim_components::program::Reading, Config), Fail> {
         let find = |kind: Kind| self.find(&kind);
         let machine = self.text_in(set, find(Kind::Machine));
         // The FMU's own machine, which may come from a machine file; another one by its id among the registered.
@@ -437,7 +441,7 @@ impl Instance {
         if !faults.is_empty() {
             sim_components::set_config_text(entry, &mut cfg, faults).map_err(refused)?;
         }
-        let speed = sim_components::program::orientation_speed_of(&cfg).map_err(refused)?;
+        let reading = sim_components::program::Reading::of(&cfg).map_err(refused)?;
         let sim = Sim::new(entry, &cfg).map_err(refused)?;
         let signals = sim.signal_infos();
         let expected: Vec<(&str, &str)> = self
@@ -454,7 +458,7 @@ impl Instance {
                 expected.iter().zip(&found).find(|(a, b)| a != b).map_or(String::new(), |(a, _)| a.0.into());
             return Err(("fmi-error-variables", differing));
         }
-        Ok((sim, speed, cfg))
+        Ok((sim, reading, cfg))
     }
 
     fn take_sample(&mut self) {
@@ -685,8 +689,7 @@ impl Instance {
         let file = self.text_value(self.find(&Kind::PathFile));
         let text = if file.is_empty() { self.text_value(self.find(&Kind::PathText)) } else { read(&file)? };
         let time_optimal = self.bool_value(self.find(&Kind::TimeOptimal));
-        let run =
-            PathRun { file: file.clone(), program: text, time_optimal, orientation_speed: self.orientation_speed };
+        let run = PathRun { file: file.clone(), program: text, time_optimal, reading: self.reading.clone() };
         sim.plan_run(&run).map_err(|e| match e {
             PathRunError::Read(e) => {
                 ("fmi-error-path", format!("{file}:{}: {}", e.line, self.tr.tr_arg(e.key, &e.detail)))
@@ -749,16 +752,16 @@ impl Instance {
     pub(crate) fn set_state(&mut self, state: &FmuState) -> Result<fmi2Status, Fail> {
         self.check_state(state)?;
         let refused = || ("fmi-error-fmu-state", state.guid.clone());
-        let (sim, sample, speed, cfg) = if matches!(state.mode, Mode::Stepping | Mode::Terminated) {
+        let (sim, sample, reading, cfg) = if matches!(state.mode, Mode::Stepping | Mode::Terminated) {
             let (snapshot, sample) = state.snapshot.as_ref().ok_or_else(refused)?;
-            let (mut sim, speed, cfg) = self.build_sim(&state.set, &state.faults)?;
+            let (mut sim, reading, cfg) = self.build_sim(&state.set, &state.faults)?;
             sim.restore(snapshot).map_err(|_| refused())?;
-            (Some(sim), sample.clone(), speed, Some(cfg))
+            (Some(sim), sample.clone(), reading, Some(cfg))
         } else {
-            (None, Vec::new(), self.orientation_speed, None)
+            (None, Vec::new(), self.reading.clone(), None)
         };
         (self.mode, self.start_time, self.set, self.sim) = (state.mode, state.start_time, state.set.clone(), sim);
-        self.orientation_speed = speed;
+        self.reading = reading;
         self.fault_applied.clone_from(&state.fault_applied);
         (self.sample, self.latched, self.cfg) = (sample, state.latched, cfg);
         self.note(EVENTS, fmi2OK, &self.tr.tr_arg("fmi-log-state", &format!("{:?} {:?}", self.mode, self.now())));
@@ -995,7 +998,7 @@ pub(crate) fn instantiate(
             mode: Mode::Instantiated,
             start_time: 0.0,
             sim: None,
-            orientation_speed: sim_components::program::ORIENTATION_SPEED,
+            reading: sim_components::program::Reading::default(),
             sample: Vec::new(),
             strings: Vec::new(),
             latched: [false; 3],

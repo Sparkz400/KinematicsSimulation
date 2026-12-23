@@ -328,6 +328,10 @@ cli-help-paths-6 = Ihr Zeitverlauf wird in den Achsgrenzen geplant; mit --time-o
 cli-help-paths-7 = Eine Datei auf .nc, .ngc, .gcode, .g, .cnc oder .tap wird als G-Code gelesen (G0, G1, G2, G3, F, G17/G18/G19,
 cli-help-paths-8 = G20/G21, G90/G91), .src als KUKA-KRL (PTP, LIN, CIRC), .mod oder .prg als ABB-RAPID (MoveL, MoveJ, MoveC),
 cli-help-paths-9 = und Zeilen MoveL,MoveJ,MoveC als Roboterbewegungen (siehe docs/de/benutzerhandbuch.md).
+cli-help-paths-10 = Eine Datei auf .dxf wird als Zeichnung gelesen: Linien, Bögen, Polylinien und Splines, Kontur für Kontur, die nächste zuerst.
+cli-help-paths-11 = Ihr x und y sind die ersten beiden Achsen der Maschine. --set program.dxf_speed_m_s=0.1 gibt die Geschwindigkeit entlang der
+cli-help-paths-12 = Konturen, program.dxf_lift_m das Abheben dazwischen, program.dxf_unit_m die Einheit, wenn die Datei keine nennt.
+cli-help-paths-13 = --frame X,Y,Z[,RX,RY,RZ] sagt, wo das Werkstück liegt (m, rad), für jede Art Datei außer Posen zu Zeiten.
 
 cli-help-units-1 = Spalten und Schlüssel in kg, N, N m, rad oder rad/s haben die eigene Einheit der Achse: bei einem Linearmotor N,
 cli-help-units-2 = m/s und m, und moved_mass_kg, viscous_friction_n_s_m, coulomb_friction_n und constant_force_n des
@@ -389,6 +393,7 @@ cli-help-stand-5 = --choose stand|beam  Jedes Profil des Katalogs im Gestell ode
 cli-help-stand-6 = --write DATEI  Schreibt die Konfiguration mit dem Gestell.
 cli-stand-no-limits = Es ist keine Grenze angegeben, also wird kein Profil ausgewählt. Setze { $arg }.
 cli-help-options-17 = --beam PROFIL  Ein Katalogprofil als Träger der Maschine, etwa "8 80x40".
+cli-help-options-18 = --frame X,Y,Z[,RX,RY,RZ]  Wo das Werkstück von --path liegt, m, und wie es um x-, dann y-, dann z-Achse der Maschine gedreht ist, rad.
 cli-help-brief-capability = Sagt, wie schnell, stark und steif das Werkzeug in jeder Richtung an einer Lage ist.
 cli-help-capability-1 = sim-cli capability MASCHINE [OPTIONEN]
 cli-help-capability-2 = --pose W1,W2,...  Die Lage des Werkzeugs, ein Wert je Achse; ohne Angabe die Startlage.

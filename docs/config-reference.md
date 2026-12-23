@@ -1775,6 +1775,12 @@ Optional and in no shipped file; read with `[path]`. On a machine whose tool spa
 | Key | Unit | Meaning |
 | --- | --- | --- |
 | `orientation_speed_rad_s` | rad/s | How fast a robot program turns the tool. Left out: 500 degrees per second (8.7266 rad/s), the default of ABB RAPID's `v_ori` |
+| `frame_origin_m` | m | Where the zero point of a path file, program or drawing lies in the machine's coordinates, [x, y, z] (`--frame`). Left out: at the machine's own |
+| `frame_turn_rad` | rad | How the file's coordinates are turned about the machine's x, then y, then z axis, [rx, ry, rz]. Left out: not |
+| `dxf_unit_m` | m | Metres per unit of a drawing. Left out: as its `$INSUNITS` says; a drawing without it is refused |
+| `dxf_join_m` | m | Ends of a drawing's edges this near are one point. Left out: 1e-5 |
+| `dxf_speed_m_s` | m/s | Speed along a drawing's contours. Left out: the axes' limits |
+| `dxf_lift_m` | m | How far the third axis lifts between two contours. Left out: 0 |
 
 ## `[[fault]]`, `[fault_options]` and `[fault_law]`
 

@@ -155,6 +155,10 @@ fn kinds_go_where_they_are_taken_and_a_wrong_file_says_what() {
     assert!(wrong("rule = \"first\"", "rule = \"last\"").starts_with("rule:"));
     assert!(wrong("speed_m_s = 0.3", "speed = 0.3").contains("speed: not a key"));
     assert!(wrong("belt = \"in\"", "belt = \"out\"").contains("belt: no such belt"));
+    let sizes =
+        format!("{text}[size]\nmachines = [1, 50]\nspacing_m = {0:?}\nspeed_m_s = {0:?}\nmax_loss = 0.1\n", [1.0; 5]);
+    assert!(Line::parse(&sizes, &resolve).err().unwrap().contains("more than 1000"));
+    assert!(wrong("parts_per_min = 40", "parts_per_min = 4e9").contains("parts_per_min"));
     let off = line(&text.replacen("at_m = 0.5", "at_m = -0.5", 1)).quick(1, 1.0).unwrap_err();
     assert!(off.starts_with("d0: its window"), "{off}");
     let blocked = text

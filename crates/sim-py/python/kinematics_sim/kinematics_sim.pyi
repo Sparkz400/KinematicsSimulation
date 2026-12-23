@@ -147,6 +147,10 @@ def analyze(
     """The load per motor over one pass of the cycle (or a path), one row per motor; torque_unit and speed_unit give
     each motor's units ("N" and "m/s" on a linear motor)."""
 
+def path_notes(config: Config, path: str, *, path_file: str | None = None) -> list[str]:
+    """What is worth knowing about a path or program that reads: a workpiece frame it names without its place, and of a
+    drawing (`path_file` ending in ".dxf") its contours, the open ones and what is not read."""
+
 def verdicts(
     config: Config,
     *,

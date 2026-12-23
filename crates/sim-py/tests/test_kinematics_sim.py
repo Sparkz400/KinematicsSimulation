@@ -691,6 +691,14 @@ def test_identify_with_step_from_on_a_trace_of_a_header_only_is_refused_not_a_pa
         pass  # a refusal is right; a PanicException (a BaseException) is not
 
 
+def test_a_drawing_runs_in_its_frame():
+    drawing = (ROOT / "examples" / "plate.dxf").read_text()
+    cfg = ks.Config(FIRST)
+    cfg.set("program.frame_origin_m", [0.4, 0.0, 0.2])
+    assert ks.path_notes(cfg, drawing, path_file="plate.dxf") == ["Contours in the drawing: 2"]
+    assert ks.analyze(cfg, path=drawing, path_file="plate.dxf")["cycle_s"][0] > 0
+
+
 def test_run_takes_a_g_code_path_as_verdicts_do():
     program = (ROOT / "examples" / "pocket.nc").read_text()
     cfg = ks.Config(FIRST)

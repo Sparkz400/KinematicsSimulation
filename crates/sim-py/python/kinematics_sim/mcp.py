@@ -690,18 +690,23 @@ async def analyze_cycle(
 
 
 @mcp.tool()
-async def run_path(session: str, path: str, time_optimal: bool = False, ctx: Context | None = None) -> dict[str, Any]:
+async def run_path(
+    session: str, path: str, time_optimal: bool = False, path_file: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
     """Run a path given inline and give the path error. One piece per line, positions in m per axis, from where the
     machine stands: `line,a,b`; `arc,a,b,ca,cb,cw|ccw` (end, centre); `spline,a,b` (via point); three numbers per
-    point on a 3-axis machine. `time_optimal` runs it as fast as the limits judged at a point allow."""
+    point on a 3-axis machine. `time_optimal` runs it as fast as the limits judged at a point allow. `path_file`: a
+    file name whose ending says what `path` is instead: G-code (.nc), KRL (.src), RAPID (.mod) or the text of a DXF drawing
+    (.dxf). The config's program.frame_origin_m and program.frame_turn_rad say where the workpiece lies."""
     cfg = _config(session)
-    r = await _call(ctx, "path", ks.analyze, cfg, path=path, time_optimal=time_optimal)
+    r = await _call(ctx, "path", ks.analyze, cfg, path=path, path_file=path_file, time_optimal=time_optimal)
     rows = _rows(r, ["motor", "peak_torque_nm", "rms_torque_nm", "peak_speed_rad_s", "utilisation"])
     first = _rows(r, ["cycle_s", *PATH_COLUMNS])[0] if rows else {}
     return {
         "duration_s": first.get("cycle_s"),
         **{k: v for k, v in first.items() if k != "cycle_s"},
         "motors": rows,
+        "of_the_program": ks.path_notes(cfg, path, path_file=path_file),
         "notes": "path_error is the tool's distance from the line its setpoint drew (contour error); tracking_error "
         "is the lag along it. Frame and belt compliance are in; their stiffness values are estimates. " + ESTIMATES,
     }

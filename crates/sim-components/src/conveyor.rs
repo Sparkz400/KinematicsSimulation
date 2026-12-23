@@ -438,6 +438,7 @@ impl Conveyor {
         let base = board.settle(seat.me, now, self);
         let mut wait = now + LOOK_AHEAD;
         for k in base.. {
+            crate::analysis::check_cancelled();
             if let Some(source) = &mut self.source {
                 // A part gripped now may have come long before the first that is still open.
                 source.ahead(base.saturating_sub(1000), k + 1);

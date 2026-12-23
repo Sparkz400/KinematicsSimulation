@@ -9,6 +9,10 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `--frame`, `program.frame_origin_m` and `program.frame_turn_rad`: where the workpiece of a path, program or drawing lies.
+  G54, `\WObj` and `$BASE` without one are said and no longer passed over in silence.
+- Drawings (`.dxf`) as paths: lines, arcs, polylines and splines joined to contours, run nearest first, with open ends said.
+  The FreeCAD macro saves selected edges as a path file.
 - Obstacles that move: from place to place, or as boxes on a belt (`motion`), and a cycle that waits for them (`wait`).
 - `sim-cli line`, a section in the app's tab Design, `line` in Python and `line_of_machines` over MCP: several machines at the
   same belts with parts at random: parts missed with a confidence interval, how busy each machine is, shared zones, the

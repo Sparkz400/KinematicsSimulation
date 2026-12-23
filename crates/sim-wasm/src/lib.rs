@@ -301,8 +301,8 @@ fn planned_path(
         return Ok(None);
     }
     // Read as `sim-cli --path` reads a file of no known extension: a path, or robot moves as CSV.
-    let speed = sim_components::program::orientation_speed_of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-    let runs = sim_components::program::read_with("", r.extra, sim.machine.axes(), sim.control.planned_pos(), speed)
+    let reading = sim_components::program::Reading::of(cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+    let runs = sim_components::program::read_with("", r.extra, sim.machine.axes(), sim.control.planned_pos(), &reading)
         .map_err(|e| tr.tr_arg("web-path-unreadable", &e.detail))?;
     if runs.iter().all(|run| run.pieces.is_empty()) {
         return Err(tr.tr("web-path-empty").to_string());

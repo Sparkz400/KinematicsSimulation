@@ -698,6 +698,15 @@ program-error-helix = Ein Kreisbogen verändert eine Achse außerhalb seiner Ebe
 program-error-arc = Ein Kreisbogen lässt sich nicht auslegen: Anfang und Ende liegen verschieden weit vom Mittelpunkt, sein Radius ist zu klein für seine Enden, seine drei Punkte liegen auf einer Geraden, oder seine Zahlen sind zu groß, um seinen Mittelpunkt zu berechnen. { $arg }
 program-error-named = Eine Bewegung zu einer benannten Position, die das Programm nicht vereinbart, oder eine Bewegung ohne Ziel: { $arg }
 program-error-p = G4 braucht P (eine Verweilzeit in Sekunden, 0 bis 3600) allein in seinem Satz, und G64 nimmt P als Toleranz, die nicht negativ ist: { $arg }
+program-error-frame = Der Werkstückrahmen führt die Bahn aus den Richtungen heraus, in die diese Maschine fährt, oder ihre ersten Achsen sind nicht x, y, z in Metern. Ihre Achsen: { $arg }
+program-error-dxf = Die Zeichnung lässt sich hier nicht lesen (nötig ist eine DXF-Textdatei mit einem Abschnitt ENTITIES und vollständigen Elementen): { $arg }
+program-error-dxf-unit = Die Zeichnung nennt ihre Einheit nicht ({ $arg }): program.dxf_unit_m setzen, 0.001 für Millimeter.
+program-error-dxf-plane = Dieser Teil der Zeichnung liegt nicht in ihrer x-y-Ebene: { $arg }
+program-error-dxf-empty = Die Zeichnung enthält außerhalb ihrer Blöcke keine Linien, Bögen, Polylinien oder Splines. { $arg }
+program-note-frame = Das Programm nennt einen Werkstückrahmen, dessen Lage nicht in der Datei steht; es wird in Maschinenkoordinaten gelesen, bis program.frame_origin_m sagt, wo er liegt: { $arg }
+program-note-contours = Konturen in der Zeichnung: { $arg }
+program-note-open = Konturen, die sich nicht schließen, mit ihren beiden Enden [mm]: { $arg }
+program-note-skipped = In der Zeichnung nicht gelesen: { $arg }
 
 # Motor electrical and thermal model (14 November 2026)
 quantity-d-current = d-Strom (Feldschwächung)

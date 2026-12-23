@@ -1772,6 +1772,7 @@ $ sim-cli run delta-d3 --path pick.mod --time-optimal
 | `.nc`, `.ngc`, `.gcode`, `.g`, `.cnc`, `.tap` | G-code (DIN 66025 / ISO 6983) | G0 rapid, G1 line, G2/G3 arc (centre I, J, K from the start, or R; R < 0 the longer arc), F feed per minute, G17/G18/G19 plane, G20 inch / G21 mm (default), G90 absolute (default) / G91 incremental; X, Y, Z, A, B, C for the axes of those ids (A, B, C in degrees); G4 P (dwell in seconds), G61, G64 and G64 P (corner modes, see below). Taken without effect: N, O, M, S, T words, G40, G49, G54, G80, G94, comments `( )` and `;`, `%` lines; M2 and M30 end the program |
 | `.src` | KUKA KRL | `PTP {X 100, Y 0, Z 500}`, `LIN {...}`, `CIRC {aux}, {end}` in mm and degrees; components left out are kept from the point before; A, B, C, S, T and others move axes of those names where the machine has them and are left out otherwise. On an arm in tool space (axes x, y, z, rx, ry, rz) A, B, C are the orientation (Rz(A) Ry(B) Rx(C)). `$VEL.CP = 0.2` (m/s) is the speed along the path of the LIN and CIRC moves after it; PTP runs at the axes' limits |
 | `.mod`, `.prg` | ABB RAPID | `MoveL`, `MoveJ`, `MoveC` to robtargets in place (`[[x, y, z], [q1, q2, q3, q4], ...]`) or declared (`CONST robtarget p10 := [[...]];`), positions in mm; on an arm in tool space the quaternion is the orientation. The speed: `v100` (mm/s), `vmax` (the axes' limits), in place `[250, 500, 5000, 1000]` or declared (`VAR speeddata vfast := [...];`), its TCP speed; the zone is left out |
+| `.dxf` | drawing (DXF as text) | LINE, ARC, CIRCLE, LWPOLYLINE and POLYLINE with their arcs, SPLINE, from the model space. See "A drawing as a path" below |
 | any other, with lines `MoveL`, `MoveJ`, `MoveC` | robot moves as CSV | `MoveL,x,y,z`, `MoveJ,x,y,z`, `MoveC,via...,end...`: one value per axis in m (rad) |
 | any other | path file | as above |
 
@@ -1781,6 +1782,32 @@ $ sim-cli run delta-d3 --path pick.mod --time-optimal
 - `profile.feed_override` (default 1, above 0 and at most 2: this simulator's limit, not a vendor's; Sinumerik's and LinuxCNC's override switches go to 200 %) multiplies the programmed feed of every move with one (G1, G2, G3, a RAPID move's speed, a KRL LIN or CIRC's `$VEL.CP`); G0, `vmax`, PTP and robot CSV, which have no feed, are not scaled, and the axes' limits still hold, so 2 on a feed above half the limit runs at the limit. It is a planning value, set in the config or with `--set`; the running simulation (OPC UA) does not change it. At 1 the plan is the one without the key.
 - A PTP or MoveJ is a straight line in the machine's axes, as a MoveL: the readers suit machines whose axes are positions (gantries, deltas) and arms in tool space.
 - Anything else is refused with its line: another G code (G41, G81, ...) or letter, a G4 without P or with a P outside 0 to 3600 or a move in its block, a negative G64 P, a G1 before any F, an axis the machine does not have, an arc that also moves the plane's third axis (a helix), an arc whose start and end are at different distances from its centre, MoveAbsJ, PTP_REL, SPLINE, a named KRL point, an undeclared robtarget.
+
+### Where the workpiece lies
+
+A path file, a program or a drawing is read in the machine's coordinates, unless a frame says where its zero point lies:
+
+```text
+$ sim-cli analyze delta-d3 --path pocket.nc --frame 0.05,0,-0.8,0,0,0.785
+```
+
+`--frame X,Y,Z[,RX,RY,RZ]` (m and rad) is `program.frame_origin_m` and `program.frame_turn_rad` of the config: the file's zero point in the machine's coordinates, and a turn about the machine's x, then y, then z axis. Arcs stay arcs, also where the frame tilts their plane; an arm's orientation turns with the frame, and so does a tool's axis `c` where the frame turns about z only. A gantry with the axes x and z takes a frame that keeps the path in its plane (a shift in x and z, a turn about y); any other is refused.
+
+G54, a RAPID move's `\WObj` and KRL's `$BASE` name such a frame, and its values stand in the control, not in the program. Without a frame the simulator reads the program in the machine's coordinates and says so, with the word and its line. In the app the frame stands under the file in the Path tab, in m and degrees.
+
+### A drawing as a path
+
+```text
+$ sim-cli analyze delta-d3 --path plate.dxf --frame 0,0,-0.85 --set program.dxf_speed_m_s=0.2 --set program.dxf_lift_m=0.02
+Contours in the drawing: 2
+```
+
+- Edges whose ends lie within `program.dxf_join_m` (0.01 mm where left out) become one contour. The contours run nearest first; between them the machine moves at the axes' limits, lifted by `program.dxf_lift_m` along the third axis where that is set.
+- `program.dxf_speed_m_s` is the speed along the contours; left out, they too run at the axes' limits.
+- The drawing's x and y are the machine's first two axes (x and z on a gantry with those two). The third axis is at 0 of the frame, without a frame where the machine stands.
+- The unit is the file's own (`$INSUNITS`). A file that names none is refused until `program.dxf_unit_m` says it (0.001 for millimetres).
+- Contours that do not close are said with their two ends in mm, and so is what is not read: blocks (INSERT), texts, hatches, ellipses. Explode blocks before the export. Binary DXF and entities out of the drawing's plane are refused.
+- Edges of a 3D model: the FreeCAD macro in `tools/cad` saves the edges selected as a path file.
 
 ## Verdicts, search and optimise on a path
 

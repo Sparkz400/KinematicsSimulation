@@ -328,6 +328,10 @@ cli-help-paths-6 = Its timing is planned within the axis limits; with --time-opt
 cli-help-paths-7 = A file ending in .nc, .ngc, .gcode, .g, .cnc or .tap is read as G-code (G0, G1, G2, G3, F, G17/G18/G19,
 cli-help-paths-8 = G20/G21, G90/G91), .src as KUKA KRL (PTP, LIN, CIRC), .mod or .prg as ABB RAPID (MoveL, MoveJ, MoveC),
 cli-help-paths-9 = and lines MoveL,MoveJ,MoveC as robot moves (see docs/user-guide.md).
+cli-help-paths-10 = A file ending in .dxf is read as a drawing: its lines, arcs, polylines and splines, contour by contour, nearest first.
+cli-help-paths-11 = Its x and y are the machine's first two axes. --set program.dxf_speed_m_s=0.1 gives the speed along the contours,
+cli-help-paths-12 = program.dxf_lift_m the lift between them, program.dxf_unit_m the unit where the file states none.
+cli-help-paths-13 = --frame X,Y,Z[,RX,RY,RZ] says where the workpiece lies (m, rad), for every kind of file but poses at times.
 
 cli-help-units-1 = Columns and keys named in kg, N, N m, rad or rad/s hold the axis' own unit: on a linear motor N, m/s
 cli-help-units-2 = and m, and the fit report's moved_mass_kg, viscous_friction_n_s_m, coulomb_friction_n and
@@ -389,6 +393,7 @@ cli-help-stand-5 = --choose stand|beam  Every profile of the catalogue in the st
 cli-help-stand-6 = --write FILE  Writes the config with the stand.
 cli-stand-no-limits = No limit is given, so no profile is picked. Set { $arg }.
 cli-help-options-17 = --beam PROFILE  A catalogue profile as the machine's beam, such as "8 80x40".
+cli-help-options-18 = --frame X,Y,Z[,RX,RY,RZ]  Where the workpiece of --path lies, m, and how it is turned about the machine's x, then y, then z axis, rad.
 cli-help-brief-capability = Tells how fast, how strong and how stiff the tool is in each direction at a pose.
 cli-help-capability-1 = sim-cli capability MACHINE [OPTIONS]
 cli-help-capability-2 = --pose V1,V2,...  The tool's pose, one value per axis; without it the start pose.
