@@ -2930,11 +2930,6 @@ fn direct_drive_ratio(entry: &MachineEntry, cfg: &Config, article: &str, supply:
     Some(crate::search::optimum_ratio(load, motor_data(article, supply).ok()?.rotor_kgm2))
 }
 
-/// The maker of a motor named at a supply, as the catalogue's folder is called; "" for one the catalogue does not have.
-pub fn motor_maker(article: &str, supply: &str) -> &'static str {
-    parts::table_of("motor", article, supply).0.split_once('/').map_or("", |(maker, _)| maker)
-}
-
 /// The motors a config's machine can take at a supply: a linear motor machine (`is_linear_motor`) the linear motors
 /// of the supply (`linear_motor_articles_for`), one with stepper or induction motors those of the catalogue
 /// (`other_motor_articles`), every other the rotary ones (`motor_articles_for`).

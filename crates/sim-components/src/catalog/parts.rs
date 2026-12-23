@@ -156,7 +156,7 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
 }
 
 /// The catalogue table a part is in, and whether its row there is of the company's own. The Siemens motors have a table for the S120 and one for the other supplies.
-pub(super) fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
+fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
     let size = |r: &Row| format!("{}-{}", r["series"], r["size"]);
     let number = |r: &Row| r["part_number"] == name;
     if let Some((_, row, file)) = super::other_motors::find(name).filter(|_| kind == "motor") {

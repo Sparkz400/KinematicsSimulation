@@ -334,6 +334,15 @@ fn one_motor_takes_its_own_coupling() {
     wrong["parts"]["mz"].as_table_mut().unwrap().insert("pinion".into(), "PK1-2-22H-090".into());
     let wrong = Config::parse(&toml::to_string(&wrong).unwrap()).unwrap();
     assert!(motor_config(&wrong, "mz").unwrap_err().detail().contains("parts.mz.pinion"));
+    // The shared brake's rotor is in the shared motor's inertia: a brake of its own on that same motor would be a second
+    // one, so it is refused.
+    let mut two = text.clone();
+    two["parts"].as_table_mut().unwrap().insert("brake".into(), "ROBA-stop-M-8-891.10".into());
+    two["parts"]["mz"].as_table_mut().unwrap().insert("brake".into(), "ROBA-stop-M-16-891.10".into());
+    let two = Config::parse(&toml::to_string(&two).unwrap()).unwrap();
+    let refused = resolve(entry, &two).unwrap_err();
+    assert_eq!(refused.key(), "error-config-part-no-place");
+    assert!(refused.detail().contains("parts.mz.motor"), "{}", refused.detail());
 }
 
 /// The search tries every pinion on the rack axis, the passing ones first, the lightest at the top; and every stepper of the
