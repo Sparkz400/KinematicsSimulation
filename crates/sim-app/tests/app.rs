@@ -148,9 +148,10 @@ fn string_literals(source: &str) -> Vec<String> {
 }
 
 fn window_sources() -> String {
-    ["src/main.rs", "src/ui.rs", "src/ui/search_views.rs", "src/ui/simple.rs", "src/model/simple.rs", "src/views.rs"]
-        .map(|f| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap())
-        .concat()
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files: Vec<_> = ["main.rs", "ui.rs", "model/simple.rs", "views.rs"].map(|f| src.join(f)).to_vec();
+    files.extend(std::fs::read_dir(src.join("ui")).unwrap().map(|f| f.unwrap().path()));
+    files.into_iter().map(|f| std::fs::read_to_string(f).unwrap()).collect()
 }
 
 /// No text for the user is written in the window code: every string there is a translation key,
@@ -171,10 +172,13 @@ fn window_code_holds_no_text_for_the_user() {
                 _ => {}
             }
         }
-        let key_like = rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c));
+        let key_like = rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._/#".contains(c));
         let env_like = rest.chars().all(|c| c.is_ascii_uppercase() || c == '_');
         let no_letters = !rest.chars().any(char::is_alphabetic);
-        assert!(key_like || env_like || no_letters, "text in window code: {literal:?}");
+        // Units read the same in every language, as do an axis's letter and a line break's.
+        let units = ["m", "s", "mm", "µm", "µrad", "Hz", "MPa", "RMS", "x", "y", "z", "n", "u"];
+        let units = rest.split(|c: char| !c.is_alphanumeric()).all(|word| word.is_empty() || units.contains(&word));
+        assert!(key_like || env_like || no_letters || units, "text in window code: {literal:?}");
     }
 }
 

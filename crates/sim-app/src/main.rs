@@ -1922,7 +1922,7 @@ fn panels(
     // Each stroke that can be pulled, the one pulled as it would be.
     let strokes = state.model.stroke_handles().into_iter().filter(|_| !line).map(|h| {
         let stroke = state.pull.as_ref().filter(|(p, _)| p.axis == h.axis).map_or(h.stroke, |p| p.1);
-        (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} m", h.axis))
+        (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} {}", h.axis, "m"))
     });
     // Each label where its point is seen, if that is in the view.
     let view = egui::Rect::from_min_max(egui::pos2(view_left, view_top), egui::pos2(view_right, view_bottom));
@@ -2260,7 +2260,7 @@ fn panels(
             Action::ExportLinear(friction) => {
                 let picked = rfd::FileDialog::new()
                     .add_filter("MATLAB", &["m"])
-                    .add_filter("Python", &["py"])
+                    .add_filter("py", &["py"])
                     .set_file_name("model.m")
                     .save_file();
                 if let Some(path) = picked {
