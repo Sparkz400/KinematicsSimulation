@@ -2658,7 +2658,8 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
         let Some(found) = found else { return Err("no such widget".into()) };
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
-        if panel.shrink2(egui::vec2(4.0, 12.0)).contains_rect(found.rect) {
+        // The panel's own margin: the last widget of a tab scrolled to its end stands right above it.
+        if panel.shrink2(egui::vec2(4.0, 8.0)).contains_rect(found.rect) {
             d.frames(2);
             return if still { Ok(found.rect) } else { Err("still scrolling".into()) };
         }
