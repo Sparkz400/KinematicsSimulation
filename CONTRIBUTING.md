@@ -84,15 +84,20 @@ The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see ab
   last taking every sweep the others do not name; a group may take up to GitHub's 6 hours.
 - `doctests`, `python` (wheel, clippy of sim-py, pytest with one worker per core, the FMU check with fmpy,
   CAD mass tests; the tests marked slow only in the full run), `deny`, `wasm`.
+- `work`: the work of a simulated second of every machine, counted, not timed (`crates/sim-machines/tests/work.rs`:
+  allocations, and the code regions run as the compiler's coverage counters have them), against `tests/work.txt` beside
+  it; more than a tenth above it fails, on any runner. `sh tools/work.sh` does the same locally. A change that needs more
+  work on purpose, or saves some, writes the file anew with `UPDATE_WORK=1 sh tools/work.sh`; the pull request says why.
 
 The jobs that run the archive wait for `build`, but run even when the other platform's build failed.
 
 `.github/workflows/bench.yml` runs the Criterion benchmarks of `crates/sim-machines/benches` (one step and one pass of
-the default cycle, per machine; not the analysis, minutes a machine) by hand, some 12 minutes.
-It compares each median with the last run by hand on main (`tools/bench_compare.py`, the baseline kept in the Actions cache) and
+the default cycle per machine, building and changing a simulation, a time-optimal plan, a search on one and on all
+processors; not the analysis, minutes a machine) on every push to main that touches the code, and by hand.
+It compares each median with the last run on main (`tools/bench_compare.py`, the baseline kept in the Actions cache) and
 warns, in the job summary, about every bench more than 15 % slower whose 95 % interval lies wholly above the baseline's.
 It never fails: shared runners differ by 10 to 20 % between runs. Since each run on main becomes the next baseline, a
-slowdown in steps of under 15 % passes unwarned; compare against an older commit by hand on a quiet machine (`cargo
+slowdown in steps of under 15 % passes unwarned here (the job `work` holds the total); compare against an older commit by hand on a quiet machine (`cargo
 bench -p sim-machines --bench simulate -- --save-baseline before`, then `-- --baseline before` after the change).
 
 `.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs by hand too, at a release: the
