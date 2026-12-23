@@ -191,6 +191,12 @@ pub fn linearise(
     })
 }
 
+/// An id as it may stand in a script: a machine file's ids are its writer's text, and a line break or a quote in one would
+/// end the comment or the string it stands in.
+fn plain(id: &str) -> String {
+    id.chars().map(|c| if c.is_alphanumeric() || "_-.".contains(c) { c } else { '-' }).collect()
+}
+
 impl Linear {
     /// The response of output `output` to input `input` at `hz`: C (jw I - A)^-1 B + D as [re, im]. `None` where the
     /// model has a pole there.
@@ -230,7 +236,7 @@ impl Linear {
     fn head(&self, machine: &str, tr: &Translations) -> Vec<String> {
         let pose = self.pose.iter().map(f64::to_string).collect::<Vec<_>>().join(", ");
         vec![
-            format!("{machine}, [{pose}]"),
+            format!("{}, [{pose}]", plain(machine)),
             tr.tr(self.friction.key()).to_string(),
             tr.tr("linear-what").to_string(),
             tr.tr("linear-drives").to_string(),
@@ -262,13 +268,13 @@ impl Linear {
             out += &format!("{name} = [\n  {}\n];\n", rows.collect::<Vec<_>>().join("\n  "));
         }
         for (name, names) in [("states", &self.states), ("inputs", &self.inputs), ("outputs", &self.outputs)] {
-            out += &format!("{name} = {{'{}'}};\n", names.join("', '"));
+            out += &format!("{name} = {{'{}'}};\n", names.iter().map(|n| plain(n)).collect::<Vec<_>>().join("', '"));
         }
         for (i, d) in self.drives.iter().enumerate() {
             out += &format!(
                 "drives({}) = struct('motor', '{}', 'kv', {:e}, 'kp', {:e}, 'ki', {:e}, 'velocity_cycle', {:e}, 'position_cycle', {:e});\n",
                 i + 1,
-                d.motor,
+                plain(d.motor),
                 d.kv,
                 d.kp,
                 d.ki,
@@ -288,13 +294,18 @@ impl Linear {
             out += &format!("{name} = np.array([\n    [{}],\n])\n", rows.collect::<Vec<_>>().join("],\n    ["));
         }
         for (name, names) in [("states", &self.states), ("inputs", &self.inputs), ("outputs", &self.outputs)] {
-            out += &format!("{name} = {names:?}\n");
+            out += &format!("{name} = {:?}\n", names.iter().map(|n| plain(n)).collect::<Vec<_>>());
         }
         out += "drives = [\n";
         for d in &self.drives {
             out += &format!(
                 "    dict(motor={:?}, kv={:e}, kp={:e}, ki={:e}, velocity_cycle={:e}, position_cycle={:e}),\n",
-                d.motor, d.kv, d.kp, d.ki, d.velocity_cycle, d.position_cycle
+                plain(d.motor),
+                d.kv,
+                d.kp,
+                d.ki,
+                d.velocity_cycle,
+                d.position_cycle
             );
         }
         out + "]\n"

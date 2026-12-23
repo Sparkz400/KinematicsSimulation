@@ -71,10 +71,24 @@ fn friction_at_rest_is_a_spring_or_nothing_as_asked() {
     for lang in LANGUAGES {
         let tr = translations(lang, entry);
         let text = |f| linearise(entry, &cfg, None, f).unwrap().matlab(entry.id, &tr);
-        assert!(text(Friction::Stuck).contains(&*tr.tr("linear-friction-stuck")));
-        assert!(text(Friction::None).contains(&*tr.tr("linear-friction-none")));
+        assert!(text(Friction::Stuck).contains(tr.tr("linear-friction-stuck")));
+        assert!(text(Friction::None).contains(tr.tr("linear-friction-none")));
     }
     assert!(linearise(entry, &cfg, Some(&[7.0]), Friction::None).is_err());
+}
+
+/// A machine file's ids are its writer's text: none of it gets out of the comment or the string it stands in.
+#[test]
+fn an_id_with_a_line_break_or_a_quote_stays_inside_its_comment() {
+    let entry = find("single-axis").unwrap();
+    let mut l = linearise(entry, &entry.config(), None, Friction::None).unwrap();
+    l.inputs[0] = "m'); system('x".into();
+    let tr = translations("en", entry);
+    for text in [l.matlab("a\nsystem('x')", &tr), l.python("a\nimport os", &tr)] {
+        assert!(
+            !text.contains("system('x") && !text.lines().any(|l| l.starts_with("system") || l.contains("import os"))
+        );
+    }
 }
 
 /// Every shipped machine gives a model of finite numbers whose widths fit and whose names are each there once.
