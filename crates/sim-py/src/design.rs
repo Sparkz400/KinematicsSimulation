@@ -314,7 +314,7 @@ pub(super) fn linearise(
 }
 
 /// What the tool's error is made of (`sim_components::error_budget`), as `sim-cli error-budget`: one dict per moment (the
-/// worst stop, the worst moment of a move) with "moment", "time", "pose", "total", "rest", "scatter", and "bars" as
+/// worst stop, the worst moment of a move) with "moment", "time", "pose", "total", "rest", "scatter", "geometry" and "bars" as
 /// columns: "cause", "random", "value", "calculated", "lever", "factor", "change". m, or rad without an axis in m.
 #[pyfunction]
 pub(super) fn error_budget(py: Python<'_>, config: &PyConfig) -> PyResult<Py<PyList>> {
