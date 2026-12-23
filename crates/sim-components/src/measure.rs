@@ -144,7 +144,8 @@ enum Value {
     /// A motor's rotor inertia, viscous or Coulomb friction, by its place in `KEYS`; without a motor the one value all
     /// share, on a machine that reads no motor's own (`own_values`).
     Motor(Option<usize>, usize),
-    /// A torque a motor needs all the time and the model has no key for: a weight, an incline, a cable's pull.
+    /// A torque a motor needs all the time and the model has no key for: a weight, an incline, a cable's pull. It is added
+    /// to the replayed torque (`offset`).
     Constant(usize),
 }
 
@@ -336,6 +337,15 @@ fn peak(x: &[f64]) -> f64 {
     x.iter().fold(1e-12, |a, v| a.max(v.abs()))
 }
 
+/// The replay with each motor's constant torque on top. A load that is always there at the shaft shifts the drive's torque
+/// and nothing else: with M - c for M the equation of motion is the one without it, friction included.
+fn offset(mut replayed: Trace, constant: &[f64]) -> Trace {
+    for (m, c) in replayed.motors.iter_mut().zip(constant) {
+        m.torque.iter_mut().for_each(|t| *t += c);
+    }
+    replayed
+}
+
 /// The recording with one row per setpoint. A drive recorded finer than its controller hands it setpoints shows each for
 /// several rows: a staircase, whose jumps the replay would take for the motion's speed and acceleration.
 fn one_per_setpoint(trace: &Trace) -> Trace {
@@ -441,23 +451,23 @@ pub fn evaluate(
         check_cancelled();
         let found = changes(entry, &config, &motors, &values, fit, &closest)?;
         let mut trial = config.clone();
+        let mut constant = left.clone();
         for (value, change) in values.iter().zip(&found) {
             let Some([change, _]) = change else { continue };
+            if let Value::Constant(k) = value {
+                constant[*k] += change;
+            }
             let from = current(&config, &motors, value)?;
             with(&mut trial, &motors, value, from + change)?;
         }
-        let again = replay(entry, &trial, fit)?;
+        let again = offset(replay(entry, &trial, fit)?, &constant);
         let now = off(fit, &again);
         if !(now < 0.98 * best) {
             break;
         }
-        (best, config, closest) = (now, trial, again);
-        for (j, change) in found.iter().enumerate() {
-            let Some([change, error]) = change else { continue };
-            errors[j] = Some(*error);
-            if let Value::Constant(k) = values[j] {
-                left[k] = *change;
-            }
+        (best, config, closest, left) = (now, trial, again, constant);
+        for (error, change) in errors.iter_mut().zip(&found) {
+            *error = change.map(|[_, e]| e).or(*error);
         }
     }
     let improved = errors.iter().any(Option::is_some);
@@ -473,7 +483,7 @@ pub fn evaluate(
     for (i, (name, measured)) in recordings.enumerate() {
         check_cancelled();
         let before = if i == 0 { first.clone() } else { replay(entry, &cfg, measured)? };
-        let after = if i == 0 { closest.clone() } else { replay(entry, &config, measured)? };
+        let after = if i == 0 { closest.clone() } else { offset(replay(entry, &config, measured)?, &left) };
         let (b, a) = (differences(measured, &before), differences(measured, &after));
         for (k, id) in motors.iter().enumerate() {
             let of = format!("{name} {id}");
@@ -498,7 +508,7 @@ pub fn evaluate(
             found.plots = plots(&name, &motors, &linear, measured, &before, &after);
         }
     }
-    let (mut alike, mut far) = (Vec::new(), Vec::new());
+    let (mut alike, mut far, mut pulled) = (Vec::new(), Vec::new(), Vec::new());
     for (value, error) in values.iter().zip(&errors) {
         // A value all motors share has no motor's name; its unit is that of the first.
         let at = |k: &Option<usize>| (k.map_or(String::new(), |k| motors[k].into()), k.unwrap_or(0));
@@ -517,6 +527,9 @@ pub fn evaluate(
         };
         let now = if let Value::Constant(k) = value { left[*k] } else { current(&config, &motors, value)? };
         found.rows.push(Finding::new(quantity, of.clone(), now, unit).with_error(*error));
+        if matches!(value, Value::Constant(_)) && now.abs() > 2.0 * error {
+            pulled.push(of.clone());
+        }
         if !matches!(value, Value::Constant(_)) {
             let had = current(&cfg, &motors, value)?;
             let change = now - had;
@@ -529,11 +542,15 @@ pub fn evaluate(
     if !alike.is_empty() {
         found.note("measure-not-told-apart", alike.join(", "));
     }
+    if !pulled.is_empty() && !rejected {
+        found.note("measure-constant", pulled.join(", "));
+    }
     if !far.is_empty() {
         found.note("measure-far", far.join(", "));
     }
     if rejected {
         config = cfg.clone();
+        left.fill(0.0);
     }
     if loaded {
         config.set("effects.payload", true.into())?;
@@ -543,7 +560,10 @@ pub fn evaluate(
     let mut sim = Sim::new(entry, &config)?;
     if let Ok(load) = analyse_cycle_with(&mut sim, false) {
         for (k, id) in motors.iter().enumerate() {
-            let reserve = 100.0 * (1.0 - load.motors[k].utilisation);
+            // The constant torque is in no config: at the cycle's hardest moment it is taken to come on top.
+            let [asked, there] = load.motors[k].hardest;
+            let reserve =
+                100.0 * (1.0 - load.motors[k].utilisation - if asked > 0.0 { left[k].abs() / there } else { 0.0 });
             found.rows.push(
                 Finding::new("torque_reserve", *id, reserve, "%").at_least(200.0 * worst[k][usize::from(!rejected)]),
             );

@@ -71,6 +71,27 @@ impl Gripper {
     }
 }
 
+/// The keys of a vacuum gripper's hold: the cup's area, the pressure it holds with, its friction coefficient on the part.
+const HOLD: [&str; 3] = ["gripper.cup_area_m2", "gripper.holding_pressure_pa", "gripper.friction_coefficient"];
+
+/// Whether the config has a vacuum gripper, its time simulated (effects.gripper_time) or not.
+fn vacuum(cfg: &Config) -> bool {
+    cfg.get("gripper.kind").is_ok_and(|kind| kind.as_str() == Some("vacuum"))
+}
+
+/// What the check "gripper-hold" lacks where the config asks for it, with a vacuum gripper or a product that hangs under a cup
+/// (`payload.product.support = "suction"`): the keys that are not there. Empty where it lacks nothing or is not asked for.
+pub fn hold_lacks(cfg: &Config) -> Result<Vec<&'static str>, ConfigError> {
+    let product = Product::from_config(cfg)?;
+    let hangs = product.is_some_and(|p| p.stands.is_none());
+    if !hangs && (product.is_some() || !vacuum(cfg)) {
+        return Ok(Vec::new());
+    }
+    let kind = (!vacuum(cfg)).then_some("gripper.kind = \"vacuum\"");
+    let keys = HOLD.into_iter().chain(["ratings.gripper_safety_factor"]).filter(|key| cfg.get(key).is_err());
+    Ok(kind.into_iter().chain(keys).collect())
+}
+
 /// Gravity for the hold: g with effects.gravity, else 0.
 pub fn gravity(cfg: &Config) -> Result<f64, ConfigError> {
     Ok(if cfg.bool("effects.gravity")? { G } else { 0.0 })
@@ -94,7 +115,7 @@ pub struct Held {
 }
 
 /// Follows the tool while the gripper holds a part, from its speed and orientation at equal distances in time.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct HeldMotion {
     /// The tool axes x, y, z in m and rx, ry, rz (or c) in rad, by index.
     place: [Option<usize>; 3],
@@ -105,6 +126,28 @@ pub struct HeldMotion {
 }
 
 impl HeldMotion {
+    /// A force (N) and a moment about the tool's point (N m) in the room as what they are on each of the tool's axes at `tool`: by
+    /// the way and the turn a small step of the axis gives.
+    pub fn on_axes(&self, tool: &[f64], force: V3, moment: V3) -> Vec<f64> {
+        const STEP: f64 = 1e-6;
+        let mut out = vec![0.0; tool.len()];
+        self.place.iter().zip(force).filter_map(|(i, f)| Some(((*i)?, f))).for_each(|(i, f)| out[i] += f);
+        let turns = self.turn.map(|i| i.map_or(0.0, |i| tool[i]));
+        for (k, i) in self.turn.iter().enumerate().filter_map(|(k, i)| Some((k, (*i)?))) {
+            let mut on = turns;
+            on[k] += STEP;
+            let turned = log(&matmul(&exp(on), &transpose(&exp(turns))));
+            out[i] += dot(moment, turned) / STEP;
+        }
+        out
+    }
+
+    /// A vector in the held part's own frame, in the room.
+    pub fn outward(&self, v: V3) -> V3 {
+        let (Some((_, turned, _)), Some(gripped)) = (&self.last, &self.gripped) else { return v };
+        matmul(turned, &transpose(gripped)).map(|row| dot(row, v))
+    }
+
     pub fn new(axes: &[AxisInfo]) -> Self {
         let at = |id: &str, unit: &str| axes.iter().position(|a| a.id == id && a.unit == unit);
         Self {
@@ -206,13 +249,16 @@ pub const LIFTED: f64 = 1000.0;
 impl Handling {
     pub fn from_config(cfg: &Config) -> Result<Self, ConfigError> {
         let product = Product::from_config(cfg)?;
-        let cup = match Gripper::from_config(cfg)?.and_then(|g| g.hold) {
-            Some((hold, mu)) => {
+        // A gripper whose time is simulated is read whole; the cup holds also where it is not (effects.gripper_time off).
+        Gripper::from_config(cfg)?;
+        let cup = match vacuum(cfg) && HOLD.iter().all(|key| cfg.get(key).is_ok()) {
+            true => {
+                let (hold, mu) = (cfg.positive(HOLD[0])? * cfg.positive(HOLD[1])?, cfg.positive(HOLD[2])?);
                 let radius = (cfg.f64("gripper.cup_area_m2")? / std::f64::consts::PI).sqrt();
                 let set = cfg.get("gripper.lever_m").is_ok();
                 Some((hold, mu, if set { cfg.positive("gripper.lever_m")? } else { radius }))
             }
-            None => None,
+            false => None,
         };
         let mass = if cup.is_some() { payload_mass(cfg)? } else { 0.0 };
         let g = if cup.is_some() || product.is_some() { gravity(cfg)? } else { 0.0 };
@@ -370,6 +416,31 @@ mod tests {
         let cup = Handling { mass: 2.0, g: G, cup: Some((42.0, 0.5, 0.015)), product: Some(product) };
         let asked = cup.asks(&Held { acc: [1.0, 0.0, 0.0], ..UPRIGHT });
         assert!((asked[0].unwrap() - 27.6133).abs() < 1e-9 && asked[1].is_none(), "{asked:?}");
+    }
+
+    /// A product under a cup is judged by the cup of `[gripper]` also where its time is not simulated: 1e-3 m^2 at 60 kPa hold
+    /// 60 N. Without a vacuum gripper what is missing is said, and with jaws and a standing product nothing is asked.
+    #[test]
+    fn a_product_under_a_cup_is_judged_or_what_is_missing_is_said() {
+        let read = |support: &str, rest: &str| {
+            Config::parse(&format!(
+                "format_version = 1\n[effects]\npayload = true\ngravity = true\ngripper_time = false\n[mass]\npayload_kg = 2.0\n\
+                 [payload.product]\nbase_m = 0.1\ncentre_height_m = 0.06\nsupport = \"{support}\"\nfriction_coefficient = 0.3\n{rest}"
+            ))
+            .unwrap()
+        };
+        let cup = "[gripper]\nkind = \"vacuum\"\ncup_area_m2 = 1e-3\nholding_pressure_pa = 60000.0\nfriction_coefficient = 0.5\n";
+        let judged = Handling::from_config(&read("suction", cup)).unwrap();
+        let (hold, mu, lever) = judged.cup.unwrap();
+        assert!((hold - 60.0).abs() < 1e-9 && mu == 0.5 && (lever - 0.017841).abs() < 1e-6 && judged.mass == 2.0);
+        assert_eq!(hold_lacks(&read("suction", cup)).unwrap(), ["ratings.gripper_safety_factor"]);
+        let factor = "[ratings]\ngripper_safety_factor = 2.0\n";
+        assert!(hold_lacks(&read("suction", &format!("{cup}{factor}"))).unwrap().is_empty());
+        let none = hold_lacks(&read("suction", factor)).unwrap();
+        assert_eq!(none, ["gripper.kind = \"vacuum\"", HOLD[0], HOLD[1], HOLD[2]]);
+        let jaws = "[gripper]\nkind = \"mechanical\"\nclose_s = 0.05\nopen_s = 0.05\n";
+        assert!(hold_lacks(&read("stands", jaws)).unwrap().is_empty());
+        assert!(Handling::from_config(&read("suction", jaws)).unwrap().cup.is_none());
     }
 
     #[test]

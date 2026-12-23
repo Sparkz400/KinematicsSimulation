@@ -21,7 +21,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
     pub solids: Vec<Solid>,
-    /// What was left out and why, for the user: a translation key and what it is about (number and kind of the entity).
+    /// What was left out or taken for granted and why, for the user: a translation key and what it is about (number and kind of the entity).
     pub skipped: Vec<(&'static str, String)>,
 }
 
@@ -454,9 +454,15 @@ impl<'a, 'f> Loader<'a, 'f> {
         Some(Place(transpose(&[f.x.map(|v| v * scale), f.y.map(|v| v * side), f.z.map(|v| v * scale)]), origin))
     }
 
-    /// With the units of a representation; mm and rad where it says none.
+    /// With the units of a representation; mm and rad where it says none (`solid` tells the user of the length).
     fn reader(&self, rep: u64) -> Reader<'a, 'f> {
-        let mut out = Reader { file: self.file, length: 1e-3, angle: 1.0 };
+        let [length, angle] = self.units(rep);
+        Reader { file: self.file, length: length.unwrap_or(1e-3), angle: angle.unwrap_or(1.0) }
+    }
+
+    /// A representation's units of length and angle, in m and rad, where it says them.
+    fn units(&self, rep: u64) -> [Option<f64>; 2] {
+        let mut out = [None; 2];
         let context = self.file.get(rep).and_then(|e| self.file.get(e.0.first()?.1.last()?.id()?));
         let Some(units) = context.as_ref().and_then(|c| c.part("GLOBAL_UNIT_ASSIGNED_CONTEXT")?.last()?.list()) else {
             return out;
@@ -465,9 +471,9 @@ impl<'a, 'f> Loader<'a, 'f> {
             let Some(e) = self.file.get(unit) else { continue };
             let Some(size) = self.unit(&e, 0).filter(|s| (1e-9..1e6).contains(s)) else { continue };
             if e.part("LENGTH_UNIT").is_some() {
-                out.length = size;
+                out[0] = Some(size);
             } else if e.part("PLANE_ANGLE_UNIT").is_some() {
-                out.angle = size;
+                out[1] = Some(size);
             }
         }
         out
@@ -484,7 +490,8 @@ impl<'a, 'f> Loader<'a, 'f> {
                 Value::Enum(b"MILLI") => 1e-3,
                 Value::Enum(b"MICRO") => 1e-6,
                 Value::Enum(b"NANO") => 1e-9,
-                _ => 1.0,
+                Value::Null => 1.0,
+                _ => return None,
             });
         }
         let by = self.file.get(e.part("CONVERSION_BASED_UNIT").filter(|_| depth < 4)?.last()?.id()?)?;
@@ -633,6 +640,9 @@ impl<'a, 'f> Loader<'a, 'f> {
         if !self.drawn.contains_key(&id) {
             let name = path.last().map_or("", String::as_str).to_string();
             let drawn = self.draw(id, rep, &name).map(Rc::new);
+            if drawn.is_some() && self.units(rep)[0].is_none() {
+                self.skip("step-no-unit", rep, "");
+            }
             self.drawn.insert(id, drawn);
         }
         let Some(drawn) = self.drawn[&id].clone() else { return };
