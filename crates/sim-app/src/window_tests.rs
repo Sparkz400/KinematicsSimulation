@@ -3515,7 +3515,6 @@ fn a_start_is_not_lost_while_another_machine_opens() {
         assert_eq!(left_behind(&mut state.model, &action), left);
         assert_eq!(state.model.messages.iter().any(|m| m.0 == "ui-opening-start"), left);
     }
-    drop(state);
     d.wait("the other machine", |d| d.state().model.entry.id == MACHINES[1].id);
     let start = ui::Action::Command(Command::StartCycle);
     assert!(!left_behind(&mut d.state_mut().model, &start));
