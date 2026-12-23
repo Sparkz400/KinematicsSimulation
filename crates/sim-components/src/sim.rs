@@ -2219,8 +2219,11 @@ impl Sim {
     /// With `[conveyor]`: the belt as a band under the grip poses, slats across it that run with it, and the parts on
     /// it, where the machine maps tool poses into the scene.
     fn conveyor_scene(&self, out: &mut Scene) {
-        use sim_core::scene::{Part, Shape};
         let Some((conveyor, pass)) = self.control.conveyor() else { return };
+        // A line draws its belts itself.
+        if conveyor.seat.is_some() {
+            return;
+        }
         let along =
             |s: f64| -> Vec<f64> { conveyor.origin.iter().zip(&conveyor.direction).map(|(o, d)| o + d * s).collect() };
         let (Some(start), Some(end)) =
@@ -2228,37 +2231,11 @@ impl Sim {
         else {
             return;
         };
-        // The parts are 50 mm cubes under the grip pose; the band lies under them, 300 mm wide.
-        let (part, width) = (0.05, 0.3);
-        let below = |p: [f64; 3], by: f64| [p[0], p[1], p[2] - by];
-        out.parts.push(Part::new(
-            "conveyor-belt",
-            Shape::Segment { to: below(end, part), width },
-            below(start, part),
-            [0.15, 0.15, 0.17],
-        ));
-        // Each slat a strip 10 mm wide square across the belt, however the belt runs in the floor's plane.
-        let unit = [end[0] - start[0], end[1] - start[1]];
-        let norm = unit[0].hypot(unit[1]).max(1e-9);
-        let across = [-unit[1] / norm * width / 2.0, unit[0] / norm * width / 2.0];
-        let spacing = 0.1;
-        let shift = conveyor.belt(self.time()) % spacing;
-        for i in 0..(conveyor.length / spacing).floor() as usize {
-            if let Some(p) = self.machine.scene_point(&along(shift + i as f64 * spacing)) {
-                let [x, y, z] = below(p, part);
-                let (from, to) = ([x - across[0], y - across[1], z], [x + across[0], y + across[1], z]);
-                out.parts.push(Part::new(
-                    "conveyor-slat",
-                    Shape::Segment { to, width: 0.01 },
-                    from,
-                    [0.35, 0.35, 0.38],
-                ));
-            }
-        }
+        draw_belt(out, start, end, conveyor.belt(self.time()));
+        let kinds = |k: u64| conveyor.source.as_ref().and_then(|s| s.kind_number(k)).unwrap_or(0);
         for (k, _) in conveyor.parts_on_belt(self.time(), pass) {
             if let Some(p) = self.machine.scene_point(&conveyor.part_pose(k, self.time())) {
-                let size = [part; 3];
-                out.parts.push(Part::new("conveyor-part", Shape::Box { size }, below(p, part / 2.0), [0.9, 0.55, 0.1]));
+                out.parts.push(belt_part(p, kinds(k)));
             }
         }
     }
@@ -2270,6 +2247,39 @@ impl Sim {
         self.machine.tool_state(&self.state, &mut pos, &mut vel);
         self.machine.scene_point(&pos)
     }
+}
+
+/// The parts on a belt are drawn as 50 mm cubes under the grip pose; the band lies under them, 300 mm wide.
+const BELT_PART_M: f64 = 0.05;
+
+/// A belt between the grip points `start` and `end` that has run `run` metres: the band, and slats across it that run with
+/// it, each a strip 10 mm wide square across the belt, however the belt runs.
+pub(crate) fn draw_belt(out: &mut Scene, start: [f64; 3], end: [f64; 3], run: f64) {
+    use sim_core::scene::{Part, Shape};
+    let width = 0.3;
+    let below = |p: [f64; 3]| [p[0], p[1], p[2] - BELT_PART_M];
+    let band = Shape::Segment { to: below(end), width };
+    out.parts.push(Part::new("conveyor-belt", band, below(start), [0.15, 0.15, 0.17]));
+    let way: [f64; 3] = std::array::from_fn(|i| end[i] - start[i]);
+    let length = way.iter().map(|w| w * w).sum::<f64>().sqrt();
+    let norm = way[0].hypot(way[1]).max(1e-9);
+    let across = [-way[1] / norm * width / 2.0, way[0] / norm * width / 2.0];
+    let spacing = 0.1;
+    let shift = run % spacing;
+    for i in 0..(length / spacing + 1e-9).floor() as usize {
+        let along = (shift + i as f64 * spacing) / length;
+        let [x, y, z] = below(std::array::from_fn(|k| start[k] + way[k] * along));
+        let (from, to) = ([x - across[0], y - across[1], z], [x + across[0], y + across[1], z]);
+        out.parts.push(Part::new("conveyor-slat", Shape::Segment { to, width: 0.01 }, from, [0.35, 0.35, 0.38]));
+    }
+}
+
+/// A part on a belt with its grip point at `p`, in the colour of its kind (the nth of the belt's).
+pub(crate) fn belt_part(p: [f64; 3], kind: usize) -> sim_core::scene::Part {
+    const COLOURS: [[f32; 3]; 4] = [[0.9, 0.55, 0.1], [0.2, 0.55, 0.85], [0.35, 0.7, 0.35], [0.75, 0.35, 0.65]];
+    let shape = sim_core::scene::Shape::Box { size: [BELT_PART_M; 3] };
+    let at = [p[0], p[1], p[2] - BELT_PART_M / 2.0];
+    sim_core::scene::Part::new("conveyor-part", shape, at, COLOURS[kind % COLOURS.len()])
 }
 
 /// `hand_payload` for a payload carried or not, as a cycle's plan meets it.

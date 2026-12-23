@@ -172,6 +172,7 @@ pub struct Inputs {
     /// profile; "" for none.
     pub parts: [String; PARTS.len()],
     pub stand: StandForm,
+    pub line: crate::line::LineForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
     pub new_machine: Option<NewMachine>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
@@ -1359,6 +1360,7 @@ impl Model {
                 config_file: String::new(),
                 parts: Default::default(),
                 stand: StandForm::default(),
+                line: Default::default(),
                 new_machine: None,
                 sweep_from: 5.0,
                 sweep_to: 500.0,

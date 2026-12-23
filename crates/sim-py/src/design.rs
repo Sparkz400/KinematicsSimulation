@@ -340,3 +340,110 @@ pub(super) fn design(
     out.set_item("sentences", found.sentences(&name, &words))?;
     Ok(out.unbind())
 }
+
+/// A line of several machines (`sim_components::line`), from the text of a line file: its machines are those of `configs`
+/// by their name there, or ids and files looked for in `folder`; without a folder no file is opened and nothing is set. Its
+/// runs, with `size` how many machines it needs instead, and with `full_s` the full simulation for that long as well.
+#[pyfunction]
+#[pyo3(signature = (text, *, configs=None, folder=Some("."), repeats=None, time_s=None, full_s=None, size=false, lang="en"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn line(
+    py: Python<'_>,
+    text: &str,
+    configs: Option<std::collections::HashMap<String, PyRef<'_, PyConfig>>>,
+    folder: Option<&str>,
+    repeats: Option<usize>,
+    time_s: Option<f64>,
+    full_s: Option<f64>,
+    size: bool,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::line::{Line, Outcome, Running};
+    language(lang)?;
+    let above = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && v > 0.0);
+    if repeats == Some(0) || !above(time_s) || !above(full_s) {
+        return Err(PyValueError::new_err("repeats, time_s and full_s must be above 0"));
+    }
+    let words = translations(lang, MACHINES[0]);
+    let configs = configs.unwrap_or_default();
+    let configs: Vec<_> = configs.iter().map(|(name, c)| (name.clone(), c.entry, c.cfg.clone())).collect();
+    let resolve = |m: &str, c: Option<&str>, s: &[String]| {
+        let given = configs.iter().find(|(name, ..)| name == m);
+        let given = given.filter(|_| c.is_none() && (folder.is_some() || s.is_empty()));
+        if let Some((_, entry, cfg)) = given {
+            let mut cfg = cfg.clone();
+            for assignment in s {
+                sim_components::set_config_text(entry, &mut cfg, assignment)
+                    .map_err(|e| format!("{}: {}", e.key(), e.detail()))?;
+            }
+            return Ok((*entry, cfg));
+        }
+        match folder {
+            Some(folder) => sim_machines::line_parts(std::path::Path::new(folder), m, c, s),
+            None if c.is_none() && s.is_empty() && sim_machines::find(m).is_some() => {
+                sim_machines::line_parts(std::path::Path::new(""), m, None, &[])
+            }
+            None => {
+                Err(format!("machine = {m:?} must be one of the configs given or a machine id, without config and set"))
+            }
+        }
+    };
+    let out = PyDict::new(py);
+    let mut line = Line::parse(text, &resolve).map_err(PyValueError::new_err)?;
+    if size {
+        let (tried, best) = py.detach(|| line.size(&resolve)).map_err(PyValueError::new_err)?;
+        let rows = PyDict::new(py);
+        rows.set_item("machines", tried.iter().map(|t| t.machines).collect::<Vec<_>>())?;
+        rows.set_item("spacing_m", tried.iter().map(|t| t.spacing).collect::<Vec<_>>())?;
+        rows.set_item("speed_m_s", tried.iter().map(|t| t.speed).collect::<Vec<_>>())?;
+        let loss = |i: usize| tried.iter().map(|t| t.loss.map_or(f64::NAN, |l| l[i])).collect::<Vec<_>>();
+        rows.set_item("loss", loss(0))?;
+        rows.set_item("loss_half_width", loss(1))?;
+        rows.set_item("busy", tried.iter().map(|t| t.busy).collect::<Vec<_>>())?;
+        out.set_item("tried", rows)?;
+        out.set_item("line", best)?;
+        return Ok(out.unbind());
+    }
+    line.repeats = repeats.unwrap_or(line.repeats);
+    line.time = time_s.unwrap_or(line.time);
+    let table = |runs: &[Outcome]| -> PyResult<Py<PyDict>> {
+        let n = runs.len() as f64;
+        let mean = |f: &dyn Fn(&Outcome) -> f64| runs.iter().map(f).sum::<f64>() / n;
+        let machines = PyDict::new(py);
+        let each = |f: &dyn Fn(&Outcome, usize) -> f64| -> Vec<f64> {
+            (0..line.machines.len()).map(|m| mean(&|r| f(r, m))).collect()
+        };
+        machines.set_item("name", line.machines.iter().map(|m| m.name.clone()).collect::<Vec<_>>())?;
+        machines.set_item("picks_per_min", each(&|r, m| 60.0 * r.machines[m].picked as f64 / r.time))?;
+        machines.set_item("busy", each(&|r, m| r.machines[m].busy))?;
+        machines.set_item("pass_s", each(&|r, m| r.machines[m].pass))?;
+        let belts = PyDict::new(py);
+        belts.set_item("name", line.belts.iter().map(|b| b.name.clone()).collect::<Vec<_>>())?;
+        let of = |f: &dyn Fn(&(u64, u64)) -> u64| -> Vec<f64> {
+            (0..line.belts.len()).map(|b| mean(&|r| f(&r.belts[b]) as f64)).collect()
+        };
+        belts.set_item("parts", of(&|b| b.0))?;
+        belts.set_item("lost", of(&|b| b.1))?;
+        let out = PyDict::new(py);
+        out.set_item("machines", machines)?;
+        out.set_item("belts", belts)?;
+        Ok(out.unbind())
+    };
+    let found = py.detach(|| line.repeated()).map_err(PyValueError::new_err)?;
+    out.set_item("loss", found.loss)?;
+    out.set_item("picks_per_min", found.picks_per_min)?;
+    out.set_item("quick", table(&found.runs)?)?;
+    let mut said = found.sentences(&line, &words);
+    if let Some(seconds) = full_s {
+        let mut full = Running::new(&line, line.seed).map_err(PyValueError::new_err)?;
+        while full.time() < seconds {
+            py.check_signals()?;
+            (0..100).for_each(|_| full.step());
+        }
+        out.set_item("full", table(&[full.outcome()])?)?;
+        out.set_item("clearance_m", full.nearest.as_ref().map(|n| n.clearance))?;
+        said.extend(full.sentences(&words));
+    }
+    out.set_item("sentences", said)?;
+    Ok(out.unbind())
+}

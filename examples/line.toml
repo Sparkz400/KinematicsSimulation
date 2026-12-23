@@ -1,0 +1,37 @@
+# Two delta pickers on one belt with parts that come at random (sim-cli line examples/line.toml). Every value here is
+# ours, to be replaced by yours. [estimate]
+rule = "first"            # who takes a part: "first" along the belt that can, "share" in turn, "nearest" in time
+seed = 1                  # the same seed gives the same parts
+time_s = 3600.0           # how long one run lasts, and how many runs with other parts make the confidence interval
+repeats = 8
+
+[[belt]]
+name = "in"
+length_m = 3.0
+speed_m_s = 0.3
+parts_per_min = 90.0
+arrival = "random"        # "even" or "random"
+min_spacing_m = 0.08      # from one part to the next
+lateral_m = 0.05          # beside the belt's middle at most, either way
+camera_error_m = 0.0005
+
+[[machine]]
+name = "first"
+machine = "delta-d3"
+config = "../crates/machine-delta-d3/conveyor.toml"
+belt = "in"
+at_m = 0.5                # the machine's own zero along the belt
+
+[[machine]]
+name = "second"
+machine = "delta-d3"
+config = "../crates/machine-delta-d3/conveyor.toml"
+belt = "in"
+at_m = 1.7
+
+# With this table `sim-cli line FILE --size` finds the fewest machines that lose at most max_loss of the parts.
+[size]
+machines = [1, 4]
+spacing_m = [1.2]
+speed_m_s = [0.2, 0.3, 0.4]
+max_loss = 0.01

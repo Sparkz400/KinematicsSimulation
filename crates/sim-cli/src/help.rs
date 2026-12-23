@@ -9,7 +9,7 @@ const WIDTH: usize = 100;
 const COLUMN: usize = 30;
 
 /// The commands, in the order of the overview.
-pub(super) const COMMANDS: [&str; 37] = [
+pub(super) const COMMANDS: [&str; 38] = [
     "list",
     "run",
     "analyze",
@@ -24,6 +24,7 @@ pub(super) const COMMANDS: [&str; 37] = [
     "place",
     "stand",
     "capability",
+    "line",
     "verdicts",
     "sensitivity",
     "step",

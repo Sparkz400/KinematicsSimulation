@@ -3163,3 +3163,18 @@ fn a_urdf_file_becomes_a_machine_file() {
     assert!(run.status.success(), "{}", text(&run.stderr));
     assert_eq!(cli(&["urdf"]).status.code(), Some(2));
 }
+
+/// The example line: worked out quickly and in full, its rows and its sentences; the sizing's line opens again.
+#[test]
+fn a_line_is_worked_out_and_sized() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/line.toml");
+    let out = cli(&["line", file, "--time", "120", "--repeats", "2", "--full", "0.5", "--lang", "de"]);
+    let (rows, said) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert!(out.status.success(), "{said}");
+    assert!(rows.starts_with("way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s\n"), "{rows}");
+    assert_eq!(rows.lines().filter(|l| l.starts_with("quick,machine,")).count(), 2, "{rows}");
+    assert_eq!(rows.lines().filter(|l| l.starts_with("full,")).count(), 3, "{rows}");
+    assert!(said.contains("Teile, die niemand genommen hat") && said.contains("Kleinster Abstand"), "{said}");
+    assert_eq!(cli(&["line", file, "--time", "0"]).status.code(), Some(2));
+    assert_eq!(cli(&["line", "nowhere.toml"]).status.code(), Some(2));
+}

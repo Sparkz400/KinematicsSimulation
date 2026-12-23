@@ -102,6 +102,41 @@ pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
         .map_err(|(error, line)| fail(error, line))
 }
 
+/// One machine of a line file (`sim_components::line::Resolve`): `machine` an id or a machine file, `config` a file in place
+/// of its default, `set` assignments; files are looked for from `folder`.
+pub fn line_parts(
+    folder: &Path,
+    machine: &str,
+    config: Option<&str>,
+    set: &[String],
+) -> Result<(&'static MachineEntry, Config), String> {
+    let refused = |e: ConfigError| format!("{}: {}", e.key(), e.detail());
+    let entry = match find(machine) {
+        Some(entry) => entry,
+        None if machine.contains('.') => load_file(&folder.join(machine)).map_err(|e| e.to_string())?,
+        None => return Err(format!("no machine {machine}")),
+    };
+    let mut cfg = match config {
+        Some(file) => {
+            let text = std::fs::read_to_string(folder.join(file)).map_err(|e| format!("{file}: {e}"))?;
+            Config::parse(&text).map_err(|e| format!("{file}: {}: {}", e.key(), e.detail()))?
+        }
+        None => entry.config(),
+    };
+    for assignment in set {
+        sim_components::set_config_text(entry, &mut cfg, assignment).map_err(refused)?;
+    }
+    Ok((entry, cfg))
+}
+
+/// A line file (`sim_components::line::Line::parse`), the files it names beside it.
+pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    sim_components::line::Line::parse(&text, &|m, c, s| line_parts(folder, m, c, s))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The arm a machine file wires joint by joint (`sim_netlist::joint`): the joint kit's, its chain the file's.
 pub fn build_arm(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let arm = sim_netlist::Netlist::parse(cfg)?.arm.ok_or_else(|| ConfigError::Missing("machine.joint".into()))?;

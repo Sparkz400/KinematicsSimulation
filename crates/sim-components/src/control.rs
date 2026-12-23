@@ -1,7 +1,7 @@
 //! Motion controller: plans in tool coordinates, transforms to motor setpoints, and runs one drive
 //! per motor. It works on any machine through the machine interface.
 
-use crate::conveyor::{Conveyor, Pass};
+use crate::conveyor::{Conveyor, Pass, Planned};
 use crate::drive::{Drive, DriveMode, DriveParams, Motor, WINDING_STATES, quantise, shared_dc_link};
 use crate::fault::{self, Fault, Monitor, Watch};
 use crate::path::{self, Piece};
@@ -447,6 +447,9 @@ pub struct Controller {
     /// them (`profile.min_clearance_m`).
     #[serde(default)]
     waits_for: (Vec<sim_core::Obstacle>, f64),
+    /// On a line: when to look for a part again (`conveyor::Planned::Wait`).
+    #[serde(default)]
+    pass_wait: f64,
 }
 
 /// How the two drives of a dual-drive gantry are kept in step, beyond each following the common setpoint.
@@ -624,6 +627,7 @@ impl Controller {
             ss1_time: f64::INFINITY,
             halt: None,
             waits_for: Default::default(),
+            pass_wait: 0.0,
         };
         c.apply_config(cfg, machine)?;
         // Nothing moves yet: the shaper is in use from the first cycle on.
@@ -1839,6 +1843,11 @@ impl Controller {
         self.cycle
     }
 
+    /// Puts the conveyor on a line (`crate::line`).
+    pub fn conveyor_mut(&mut self) -> Option<&mut Conveyor> {
+        self.conveyor.as_mut()
+    }
+
     /// The conveyor of `[conveyor]`, where the config has one, and the pass of its cycle under way or last run.
     pub fn conveyor(&self) -> Option<(&Conveyor, Option<&Pass>)> {
         self.conveyor.as_ref().map(|c| (c, self.pass.as_ref()))
@@ -3030,15 +3039,19 @@ impl Controller {
             // Planned for the shaped setpoint: the part each axis's mean shaper delay ahead, and its grip and release
             // longer by the shaper's span (see `Conveyor::plan`).
             let shaping = self.shaper_delays(machine, &self.set_pos);
-            let reachable = |pose: &[f64]| in_range(machine, pose);
+            if self.clock < self.pass_wait {
+                return;
+            }
             let Some(conveyor) = &mut self.conveyor else { return };
-            self.pass = conveyor.plan(machine.axes(), self.clock, &self.set_pos, &reachable, &shaping);
-            if self.pass.is_some() {
-                self.passes += 1;
-                self.motion = Motion::Conveyor;
-            } else {
-                // No part can be picked: the cycle ends.
-                self.cycle = None;
+            match conveyor.plan_for(machine, self.clock, &self.set_pos, &shaping) {
+                Planned::Pass(pass) => {
+                    self.pass = Some(pass);
+                    self.passes += 1;
+                    self.motion = Motion::Conveyor;
+                }
+                Planned::Wait(until) => self.pass_wait = until,
+                // The cycle ends.
+                Planned::Nothing => (self.pass, self.cycle) = (None, None),
             }
             return;
         }

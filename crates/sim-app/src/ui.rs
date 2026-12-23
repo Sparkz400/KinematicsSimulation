@@ -445,6 +445,10 @@ pub enum Action {
     RunView(sim_app::search_views::ViewJob),
     /// A change of "why?", the best order or place goes into the config; a proposal is opened as the machine shown.
     TakeOver(sim_app::design::TakeOver),
+    /// The 3D view plays the recorded line, or shows the machine again.
+    ShowLine(bool),
+    /// Where the recorded line's replay stands, and whether it plays.
+    PlayLine(f64, bool),
     /// The config file field: open it, or save the config to it; with `true`, a file dialog asks for the file first.
     OpenConfig(bool),
     SaveConfig(bool),

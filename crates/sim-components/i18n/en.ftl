@@ -1070,3 +1070,14 @@ ability-stiffness-compared = Here it is { $times } times stiffer along { $best }
 ability-shut = It cannot move straight along { $arg } here.
 ability-none = Nothing to tell at this pose: the machine is not there, only turns, or stands at a dead centre.
 decimal-mark = .
+
+# A line of several machines (line.rs).
+line-loss = Parts nobody took (95 % confidence): { $arg }
+line-picks = Picks a minute, all machines together: { $arg }
+line-busy = Busy: { $arg }
+line-size-best = Fewest machines that lose no more than allowed, and their belt speed: { $arg }
+line-size-none = None of the lines tried loses as little as allowed.
+line-clearance = Least distance between two machines: { $arg }
+line-contact = Two machines touch: { $arg }. Move them apart or give them a shared zone.
+line-torque = Motor torque, effective (rms) and peak in N m: { $arg }
+line-tripped = A drive tripped: { $arg }

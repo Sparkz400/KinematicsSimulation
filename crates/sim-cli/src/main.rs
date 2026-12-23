@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod design;
 mod help;
+mod line;
 mod report;
 
 static I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))];
@@ -73,7 +74,7 @@ const COMMON: [&str; 15] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 11] = [
+const FLAGS: [&str; 12] = [
     "--cycle",
     "--time-optimal",
     "--bands",
@@ -84,6 +85,7 @@ const FLAGS: [&str; 11] = [
     "--shapes",
     "--no-notch",
     "--quick",
+    "--size",
     "--help",
 ];
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
@@ -394,6 +396,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
         Some("capability") => &["--pose"],
+        Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
             "--machines",
             "--vendor",
@@ -462,6 +465,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("stand") => design::stand(args, tr),
         Some("capability") => design::capability(args, tr),
         Some("urdf") => design::urdf(args),
+        Some("line") => line::line(args, tr),
         Some("design") => design::design(args),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),

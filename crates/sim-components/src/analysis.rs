@@ -1701,7 +1701,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 257] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 264] = [
     // Counterweights and springs on the axes (`balance`).
     "effects.balancer",
     "balancer",
@@ -1818,6 +1818,13 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 257] = [
     "conveyor.place_direction",
     "conveyor.place_speed_m_s",
     "conveyor.tracking_tolerance_m",
+    "conveyor.source",
+    "conveyor.source.arrival",
+    "conveyor.source.min_gap_s",
+    "conveyor.source.seed",
+    "conveyor.source.spread",
+    "conveyor.source.camera_error",
+    "conveyor.source.kinds",
     "motor.kind",
     "motor.rotor_teeth",
     "motor.detent_torque_nm",

@@ -1,7 +1,7 @@
 """Type stubs of the native module kinematics_sim.kinematics_sim (crates/sim-py/src/lib.rs), re-exported by the package."""
 
 from os import PathLike
-from typing import Any, Callable, Literal, Sequence, TypeVar, TypedDict, final
+from typing import Any, Callable, Literal, Mapping, Sequence, TypeVar, TypedDict, final
 
 import numpy as np
 import numpy.typing as npt
@@ -350,6 +350,23 @@ def stand(
 def profile_choices(config: Config, *, what: Literal["stand", "beam"] = "stand") -> dict[str, Any]:
     """Every catalogue profile in the stand or as the beam, lightest first: profile, weight_kg, first_mode_hz,
     deflection_m, stress_pa, ok (columns)."""
+
+def line(
+    text: str,
+    *,
+    configs: Mapping[str, Config] | None = None,
+    folder: str | None = ".",
+    repeats: int | None = None,
+    time_s: float | None = None,
+    full_s: float | None = None,
+    size: bool = False,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Several machines at the same belts, from the text of a line file (its `machine` a name of `configs`, a machine id or a
+    file; files are looked for in `folder`, with None no file is opened):
+    loss and picks_per_min (mean and half its 95 % interval), quick (machines and belts as columns), sentences; with
+    `full_s` also full and clearance_m, from every machine simulated in full that long. With `size` instead tried (columns)
+    and line, the text of the line with the fewest machines, or None."""
 
 def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,

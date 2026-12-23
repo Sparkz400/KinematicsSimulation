@@ -1,6 +1,6 @@
 # Ausbauplan: vom Prüfwerkzeug zum Auslegungswerkzeug
 
-Stand 22. Dezember 2026, auf `main` e1bc8865 (Version 1.2.0). Gebaut sind die Wellen 0 bis 4, was daraus wurde steht in
+Stand 22. Dezember 2026, auf `main` e1bc8865 (Version 1.2.0). Gebaut sind die Wellen 0 bis 5, was daraus wurde steht in
 [PROGRESS.md](PROGRESS.md). Größen sind relativ
 (S, M, L), keine Zeitangaben. Jede Zeile „Schnitt“ ist ein eigener Pull Request, der für sich nützlich ist.
 
@@ -101,7 +101,7 @@ Diese Befunde bestimmen den Entwurf. Sie sind am Code gelesen, die mit „gemess
   ist darin nicht gemessen.
 - **S4:** Gestänge und Scheren stehen in einer Maschinendatei allein als eigene Maschine. Der Arm-Knoten macht es ebenso.
 
-**Stand:** Wellen 0 bis 4 sind gebaut ([PROGRESS.md](PROGRESS.md)). Abweichung in Welle 3: Das SCARA im Programm hat keine Größengesetze,
+**Stand:** Wellen 0 bis 5 sind gebaut ([PROGRESS.md](PROGRESS.md)). Abweichung in Welle 3: Das SCARA im Programm hat keine Größengesetze,
 weil seine Längen in der URDF stehen; das aus Gelenkknoten (`machines/scara.toml`) hat sie seit Welle 4.
 
 **Abweichungen in Welle 1:** Die Armdämpfungen gehen mit L^0,5 und L^−1,5 (gleiches Dämpfungsmaß bei fester Ellbogenmasse), nicht mit L

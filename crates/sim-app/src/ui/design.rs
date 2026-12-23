@@ -65,6 +65,66 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     });
     run(ui, model, actions);
     proposals(ui, model, actions);
+    ui.separator();
+    ui.strong(tr("ui-line"));
+    ui.weak(tr("ui-line-hint"));
+    line(ui, model, inputs, actions);
+}
+
+/// A line file: its numbers, how many machines it needs, and its recording for the 3D view (`sim_app::line`).
+fn line(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("ui-line-file"));
+        ui.add(TextEdit::singleline(&mut inputs.line.file).desired_width(230.0));
+    });
+    let jobs =
+        [(ViewJob::Line, "ui-line-run"), (ViewJob::LineSize, "ui-line-size"), (ViewJob::LineRecord, "ui-line-record")];
+    ui.horizontal_wrapped(|ui| {
+        for (kind, key) in jobs {
+            if model.views.running(kind) {
+                job_bar(ui, model, JobRef::View(kind), 100.0, actions);
+            } else if ui.button(tr(key)).clicked() {
+                actions.push(Action::RunView(kind));
+            }
+        }
+        ui.add(DragValue::new(&mut inputs.line.seconds).range(1.0..=60.0).speed(0.5).suffix(" s"))
+            .on_hover_text(tr("ui-line-seconds"));
+    });
+    if let Some(r) = &model.views.recorded {
+        ui.horizontal_wrapped(|ui| {
+            let mut shown = model.views.line_shown;
+            if ui.checkbox(&mut shown, tr("ui-line-show")).changed() {
+                actions.push(Action::ShowLine(shown));
+            }
+            let (mut time, mut playing) = (r.time, r.playing);
+            ui.checkbox(&mut playing, tr("ui-line-play"));
+            ui.add(Slider::new(&mut time, 0.0..=r.length()).suffix(" s").fixed_decimals(2));
+            if (time, playing) != (r.time, r.playing) {
+                actions.push(Action::PlayLine(time, playing));
+            }
+        });
+        for line in r.end.lock().unwrap_or_else(|e| e.into_inner()).sentences(&model.tr) {
+            ui.add(Label::new(line).wrap());
+        }
+    }
+    if let Some(counted) = &model.views.line {
+        for line in counted.found.sentences(&counted.line, &model.tr) {
+            ui.add(Label::new(line).wrap());
+        }
+    }
+    if let Some(sized) = &model.views.line_size {
+        let mut rows = vec![["machines", "spacing", "speed", "loss"].map(|k| tr(&format!("ui-line-{k}"))).to_vec()];
+        rows.extend(sized.tried.iter().map(|t| {
+            let loss = t.loss.map_or("–".into(), |[mean, half]| format!("{:.2} ± {:.2}", 100.0 * mean, 100.0 * half));
+            vec![t.machines.to_string(), format!("{:.2}", t.spacing), format!("{:.2}", t.speed), loss]
+        }));
+        table(ui, "line-size", &rows, None);
+        ui.label(match &sized.written {
+            Some(file) => model.tr.tr_arg("ui-line-written", file),
+            None => tr("line-size-none"),
+        });
+    }
 }
 
 /// The button that starts the design search, or how far it is.

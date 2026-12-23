@@ -1374,3 +1374,21 @@ lesson-warm-motor-2 = Schwere Last und harte Starts: Das mittlere Moment ist dre
 lesson-warm-motor-3 = Jetzt du: Beschleunige sanfter, bis die Wicklung höchstens 6 Grad wärmer ist als der Raum. Achte darauf, wie wenig Zeit das kostet.
 lesson-warm-motor-3-done = Genau. Wird ein Motor zu warm, hilft etwas sanfteres Beschleunigen viel mehr, als man denkt.
 lesson-measure-speed-y = Höchste Geschwindigkeit entlang y
+
+# Eine Linie aus mehreren Maschinen (line.rs).
+ui-line = Eine Linie aus mehreren Maschinen
+ui-line-hint = Mehrere Maschinen an denselben Bändern, aus einer Liniendatei: wie viele Teile sie verpassen, wie ausgelastet sie sind und wie viele du brauchst.
+ui-line-file = Liniendatei
+ui-line-run = Linie rechnen
+ui-line-size = Wie viele Maschinen?
+ui-line-record = Voll simulieren
+ui-line-seconds = Wie lange die volle Simulation läuft. Sie braucht länger als die Zeit, die sie zeigt.
+ui-line-show = Linie in 3D zeigen
+ui-line-play = Abspielen
+ui-line-machines = Maschinen
+ui-line-spacing = Abstand [m]
+ui-line-speed = Band [m/s]
+ui-line-loss = Verpasst [%]
+ui-line-written = Die gefundene Linie steht in { $arg }.
+ui-line-wrong = Die Liniendatei ist nicht brauchbar: { $arg }
+ui-line-stopped = Die Simulation der Linie wurde abgebrochen.

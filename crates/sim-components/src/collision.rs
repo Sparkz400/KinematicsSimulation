@@ -463,7 +463,7 @@ fn check_passes(
     let (mut now, mut from) = (0.0, start.to_vec());
     let none = (vec![0.0; axes.len()], 0.0);
     while passes.len() < 2 * conveyor.arrivals.len()
-        && let Some(pass) = conveyor.plan(&axes, now, &from, &reachable, &none)
+        && let Some(pass) = conveyor.plan(&axes, now, &from, &reachable, &|_, _| false, &none).pass()
     {
         let n = from.len();
         let (mut pos, mut vel, mut acc) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
