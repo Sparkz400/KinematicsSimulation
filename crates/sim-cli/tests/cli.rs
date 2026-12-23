@@ -2270,7 +2270,9 @@ fn fmu_writes_an_fmi3_archive_with_a_folder_per_architecture() {
     assert_eq!(attribute(&root.1, "fmiVersion"), Some("3.0"));
     let model = sim_fmi::Model::with_fmi(MACHINES[0], &text(&files[2].1), "en", 3).unwrap();
     assert_eq!(attribute(&root.1, "instantiationToken"), Some(model.guid.as_str()));
-    assert_eq!(xml, model.xml);
+    // Signed with the second it was written, which the GUID does not count.
+    let (before, dated) = xml.split_once("generationDateAndTime=\"").unwrap();
+    assert_eq!(format!("{before}{}", dated.split_once("\" ").unwrap().1), model.xml);
     // A file that is no binary of a known architecture; a version that does not exist.
     let fake = dir.join("fake").join("sim_fmi.dll");
     std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
@@ -3256,4 +3258,45 @@ fn cad_writes_the_bodies_where_the_pose_has_them() {
     assert!(place(&here, "250.") && !place(&here, "350.") && place(&there, "350."));
     assert_eq!(cli(&["cad", id, "--out", "a.dwg"]).status.code(), Some(2));
     assert_eq!(cli(&["cad", id, "--out", &path, "--pose", "0.1,0.2"]).status.code(), Some(2));
+}
+
+/// `aas` writes a package with the shell and the FMU: the nameplate the user's words, the parts the config's, the FMU
+/// signed with the licence of the file. `tools/aas/check_shell.py` holds the same file to the IDTA's own templates.
+#[test]
+fn aas_writes_a_shell_with_the_users_words_and_the_fmu() {
+    let dir = std::env::temp_dir().join(format!("sim-cli-aas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (dll, path) = (dir.join("sim_fmi.dll"), dir.join("m.aasx"));
+    std::fs::write(&dll, b"MZ").unwrap();
+    let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/shell.toml");
+    let (id, path_text) = (MACHINES[1].id, path.to_str().unwrap());
+    let args =
+        ["aas", id, "--motor", "1FK2104-5AK", "--shell", shell, "--binary", dll.to_str().unwrap(), "--out", path_text];
+    let out = cli(&args);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = unzip(&std::fs::read(&path).unwrap());
+    let file = |name: &str| &files.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name}")).1;
+    assert!(text(file("aasx/_rels/aasx-origin.rels")).contains("Target=\"/aasx/machine.aas.json\""));
+    let json = text(file("aasx/machine.aas.json"));
+    for said in
+        ["Example Machines Ltd", "1FK2104-5AK", "https://example.com/machines/feeding-axis/asset", "\"OneDown\""]
+    {
+        assert!(json.contains(said), "{said}");
+    }
+    let fmu = unzip(file("aasx/files/machine.fmu"));
+    let model = text(&fmu.iter().find(|(n, _)| n == "modelDescription.xml").unwrap().1);
+    assert!(model.contains(r#" author="Simulation group" version="1.0" license="For the buyer of the machine only""#));
+    assert!(model.contains(r#"generationDateAndTime="20"#));
+    // Without a part named there is no list of parts.
+    let out = cli(&["aas", id, "--shell", shell, "--binary", dll.to_str().unwrap(), "--out", path_text]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let files = unzip(&std::fs::read(&path).unwrap());
+    let json = text(&files.iter().find(|(n, _)| n == "aasx/machine.aas.json").unwrap().1);
+    assert!(json.contains("TechnicalData") && !json.contains("HierarchicalStructures"));
+    let bad = dir.join("bad.toml");
+    std::fs::write(&bad, "[shell]\nid = \"x\"\n").unwrap();
+    let out =
+        cli(&["aas", id, "--shell", bad.to_str().unwrap(), "--binary", dll.to_str().unwrap(), "--out", path_text]);
+    assert!(!out.status.success() && text(&out.stderr).contains("shell.manufacturer"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

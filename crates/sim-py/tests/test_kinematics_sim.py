@@ -3,10 +3,12 @@
 import csv
 import io
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -506,6 +508,13 @@ def test_check_dataset_matches_the_cli(tmp_path):
     assert ks.check_dataset(tmp_path), "an empty folder is no dataset"
 
 
+def contents(fmu):
+    """The files of an FMU, the second it was written taken out of its description."""
+    with zipfile.ZipFile(fmu) as z:
+        dated = rb'generationDateAndTime="[^"]*"'
+        return {n: re.sub(dated, b"", z.read(n)) if n.endswith(".xml") else z.read(n) for n in z.namelist()}
+
+
 def test_fmu_matches_the_cli(tmp_path):
     name = "sim_fmi.dll" if os.name == "nt" else "libsim_fmi.dylib" if sys.platform == "darwin" else "libsim_fmi.so"
     binary = CLI.with_name(name)
@@ -516,9 +525,16 @@ def test_fmu_matches_the_cli(tmp_path):
         ks.fmu(ks.Config(FIRST), mine, binaries=[binary], fmi=fmi)
         done = cli_run("fmu", FIRST, "--fmi", str(fmi), "--out", str(theirs))
         assert done.returncode == 0, done.stderr
-        assert mine.read_bytes() == theirs.read_bytes(), f"FMI {fmi}"
+        assert contents(mine) == contents(theirs), f"FMI {fmi}"
     with pytest.raises(ValueError):
         ks.fmu(ks.Config(FIRST), tmp_path / "none.fmu", binaries=[])
+    shell = ROOT / "examples" / "shell.toml"
+    ks.aas(ks.Config(FIRST), shell.read_text(encoding="utf-8"), tmp_path / "m.aasx", binaries=[binary])
+    assert cli_run("aas", FIRST, "--shell", str(shell), "--out", str(tmp_path / "c.aasx")).returncode == 0
+    mine, theirs = contents(tmp_path / "m.aasx"), contents(tmp_path / "c.aasx")
+    assert mine["aasx/machine.aas.json"] == theirs["aasx/machine.aas.json"] and mine.keys() == theirs.keys()
+    with pytest.raises(ValueError, match="shell.id"):
+        ks.aas(ks.Config(FIRST), "[shell]", tmp_path / "m.aasx", binaries=[binary])
     with pytest.raises(ValueError):
         ks.fmu(ks.Config(FIRST), tmp_path / "four.fmu", binaries=[binary], fmi=4)
 

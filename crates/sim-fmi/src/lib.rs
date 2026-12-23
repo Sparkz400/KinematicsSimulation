@@ -53,6 +53,7 @@
 
 pub mod api;
 pub mod api3;
+pub mod shell;
 
 use sim_components::{Sim, load_config};
 use sim_core::{Config, ConfigError, MachineEntry, Translations};
@@ -168,6 +169,14 @@ pub fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     tr
 }
 
+/// Who stands for an FMU (`Model::signed`); what is empty is left out.
+#[derive(Debug, Clone, Default)]
+pub struct Signature {
+    pub author: String,
+    pub version: String,
+    pub licence: String,
+}
+
 /// An FMU's content apart from its binaries: the machine, the config as text, and the model description generated from them.
 pub struct Model {
     pub entry: &'static MachineEntry,
@@ -198,10 +207,7 @@ impl Model {
         fmi: u8,
     ) -> Result<Self, ConfigError> {
         let cfg = load_config(entry, config_text)?;
-        if let Some((key, name)) = cfg.leaves().into_iter().find_map(|(key, value)| {
-            let name = value.as_str()?.to_string();
-            (key.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:")).then_some((key, name))
-        }) {
+        if let Some((key, name)) = cfg.named_files().into_iter().next() {
             return Err(ConfigError::Part("error-fmu-file", format!("{key} = {name:?}")));
         }
         Self::with_fmi(entry, config_text, lang, fmi)
@@ -218,6 +224,36 @@ impl Model {
         let guid = guid(&unsigned);
         let xml = description(entry, &cfg, &tr, &variables, &guid, fmi, sim.dt)?;
         Ok(Self { entry, config_text: config_text.into(), lang: lang.into(), variables, guid, xml, fmi })
+    }
+
+    /// The model description with who made the FMU, under which licence, which version of the model it is and when it was
+    /// written: what is given, nothing made up. The GUID stays: it stands for the variables, not for the paper.
+    pub fn signed(mut self, by: &Signature) -> Self {
+        let mut said = format!(r#"generationDateAndTime="{}""#, sim_components::report::now());
+        for (name, value) in [("author", &by.author), ("version", &by.version), ("license", &by.licence)] {
+            if !value.is_empty() {
+                let _ = write!(said, r#" {name}="{}""#, escape(value));
+            }
+        }
+        self.xml = self.xml.replacen("generationTool=", &format!("{said} generationTool="), 1);
+        self
+    }
+
+    /// The whole FMU: its files and the binaries given (file name and content, one per platform). An error is a
+    /// translation key and its detail.
+    pub fn archive(&self, binaries: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>, (&'static str, String)> {
+        let mut files = self.files();
+        for (name, bytes) in binaries {
+            let inside = binary_path(&name)
+                .and_then(|inside| if self.fmi == 3 { binary_path3(&name, &bytes) } else { Some(inside) })
+                .ok_or(("fmi-error-binary", name.clone()))?;
+            // Two binaries for one platform would be two entries of one name in the archive.
+            if files.iter().any(|(path, _)| *path == inside) {
+                return Err(("fmi-error-binary-twice", format!("{name} ({inside})")));
+            }
+            files.push((inside, bytes));
+        }
+        Ok(zip(&files))
     }
 
     /// The files of the FMU apart from its binaries, as (path in the archive, content).

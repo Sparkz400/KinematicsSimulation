@@ -577,6 +577,12 @@ fn margin(share: f64) -> String {
     if share.is_finite() { format!("{:+.1} %", share * 100.0) } else { "–".into() }
 }
 
+/// Now as `2026-12-23T14:05:09Z`.
+pub fn now() -> String {
+    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) % 86_400;
+    format!("{}T{:02}:{:02}:{:02}Z", today(), s / 3600, s / 60 % 60, s % 60)
+}
+
 /// Today's date (UTC) as YYYY-MM-DD, from the days since 1970 (H. Hinnant's civil-from-days).
 pub fn today() -> String {
     let days =

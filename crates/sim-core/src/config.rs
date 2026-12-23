@@ -350,6 +350,11 @@ impl Config {
         )
     }
 
+    /// The files the config names (`arm.urdf_file`, `cam.table_file`), key and name; not an empty name or one built in.
+    pub fn named_files(&self) -> Vec<(String, String)> {
+        named_files(&self.0)
+    }
+
     /// Every scalar value with its dotted path, for the parameter panel and the translation check.
     pub fn leaves(&self) -> Vec<(String, Value)> {
         fn walk(prefix: &str, table: &Table, out: &mut Vec<(String, Value)>) {
@@ -366,6 +371,23 @@ impl Config {
         walk("", &self.0, &mut out);
         out
     }
+}
+
+/// `Config::named_files` of a table, in arrays of tables too.
+pub fn named_files(table: &Table) -> Vec<(String, String)> {
+    fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) {
+        match value {
+            Value::Table(t) => t.iter().for_each(|(key, v)| walk(&format!("{prefix}.{key}"), v, out)),
+            Value::Array(a) => a.iter().for_each(|v| walk(prefix, v, out)),
+            Value::String(name) if prefix.ends_with("_file") && !name.is_empty() && !name.starts_with("builtin:") => {
+                out.push((prefix.trim_start_matches('.').to_string(), name.clone()));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    table.iter().for_each(|(key, v)| walk(key, v, &mut out));
+    out
 }
 
 /// The largest and the smallest non-zero size of a number a config may hold, in its SI unit. The shipped configs and the

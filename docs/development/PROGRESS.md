@@ -6172,3 +6172,7 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
   relative to it (`sim_machines::beside`): one from someone else reaches no share and no other drive.
 - **E5, CAD output.** `cad.rs` writes STEP and GLB itself. `tools/cad/test_cad_export.py` reads both back with OpenCascade (CI):
   every solid valid, its volume by formula, its place the scene's.
+- **E6, Asset Administration Shell.** `shell.rs` (sim-components: the JSON), `shell.rs` (sim-fmi: the package). The plan knew nameplate
+  3.0.1 and parts 1.0; the IDTA has published 4.0 and 1.1 since, and those are written. `tools/aas/check_shell.py` (CI) runs the
+  IDTA's test tool, which knows none of the four templates, and then compares each submodel with its template: elements, amounts,
+  kinds and value types. Not in the app, which exports no FMU either.

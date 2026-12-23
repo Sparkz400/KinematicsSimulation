@@ -745,6 +745,17 @@ start. The app's button CAD file… (tab Config file) writes the machine as it s
 The bodies are envelopes for planning the room the machine takes, **not a manufacturing drawing**; the file says so too. Toothed belts
 and webs are strips 4 mm thick, ropes and rods are round.
 
+### The machine as an Asset Administration Shell
+
+`sim-cli aas t-gantry --config my.toml --shell shell.toml --out machine.aasx` writes a package that other programs of Industry 4.0 read (AASX
+Package Explorer, BaSyx): the nameplate, the technical data, the parts and the simulation model with its FMU, each after the IDTA's
+submodel template (02006 4.0, 02003 2.0, 02011 1.1, 02005 1.1). [`examples/shell.toml`](../examples/shell.toml) says what is needed from you: an
+address of your own that every id starts with, who makes the machine and where, the product's name and numbers, and the version of the
+model. Nothing is made up: what is missing is refused by its key or stays out. The list of parts has what `[parts]` names and is left
+out where the config names none. With a `serial_number` the shell is that of one machine, without of a type. The values are those of
+the simulation, and the shell says so. `tools/aas/check_shell.py` checks a package with the IDTA's own test tool and against the templates.
+Not covered: signing the package, and the older versions of the templates.
+
 ### Why does the cycle take this long?
 
 `sim-cli why <machine>` splits the cycle time by its causes: an axis at its speed, acceleration or jerk limit, a motor at its

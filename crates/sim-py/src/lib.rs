@@ -1802,8 +1802,32 @@ fn check_dataset(py: Python<'_>, path: PathBuf) -> Vec<String> {
 /// .so or .dylib each, one per platform), which Python has none of beside it: build them with
 /// `cargo build -p sim-fmi --release`.
 #[pyfunction]
-#[pyo3(signature = (config, path, *, binaries, fmi=2, lang="en"))]
-fn fmu(config: &PyConfig, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: &str) -> PyResult<()> {
+#[pyo3(signature = (config, path, *, binaries, fmi=2, lang="en", author="", model_version="", licence=""))]
+#[allow(clippy::too_many_arguments)] // Python names them.
+fn fmu(
+    config: &PyConfig,
+    path: PathBuf,
+    binaries: Vec<PathBuf>,
+    fmi: u8,
+    lang: &str,
+    author: &str,
+    model_version: &str,
+    licence: &str,
+) -> PyResult<()> {
+    let by = sim_fmi::Signature { author: author.into(), version: model_version.into(), licence: licence.into() };
+    let (model, binaries) = fmu_parts(config, &binaries, fmi, lang)?;
+    let bytes = model.signed(&by).archive(binaries).map_err(|e| packed(config, e))?;
+    std::fs::write(&path, bytes).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
+}
+
+fn packed(config: &PyConfig, (key, detail): (&'static str, String)) -> PyErr {
+    PyValueError::new_err(sim_fmi::texts("en", config.entry).tr_arg(key, &detail))
+}
+
+/// The FMU of `fmu` before it is packed, and its binaries read.
+type FmuParts = (sim_fmi::Model, Vec<(String, Vec<u8>)>);
+
+fn fmu_parts(config: &PyConfig, binaries: &[PathBuf], fmi: u8, lang: &str) -> PyResult<FmuParts> {
     if fmi != 2 && fmi != 3 {
         return Err(PyValueError::new_err(format!("fmi {fmi}: 2 or 3")));
     }
@@ -1816,20 +1840,24 @@ fn fmu(config: &PyConfig, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: 
     let entry = config.entry;
     let text = config.cfg.to_text().map_err(|e| config_error(entry, e))?;
     let model = sim_fmi::Model::for_export(entry, &text, lang, fmi).map_err(|e| config_error(entry, e))?;
-    let mut files = model.files();
-    for binary in &binaries {
-        let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let bytes = std::fs::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())))?;
-        let inside = if fmi == 3 { sim_fmi::binary_path3(name, &bytes) } else { sim_fmi::binary_path(name) };
-        let inside =
-            inside.ok_or_else(|| PyValueError::new_err(format!("not a sim-fmi binary: {}", binary.display())))?;
-        // Two binaries for one platform would be two entries of one name in the archive.
-        if files.iter().any(|(p, _)| *p == inside) {
-            return Err(PyValueError::new_err(format!("two binaries for {inside}")));
-        }
-        files.push((inside, bytes));
-    }
-    std::fs::write(&path, sim_fmi::zip(&files)).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
+    let read = |binary: &PathBuf| {
+        let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let bytes = std::fs::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())));
+        Ok::<_, PyErr>((name, bytes?))
+    };
+    Ok((model, binaries.iter().map(read).collect::<PyResult<_>>()?))
+}
+
+/// The machine as an Asset Administration Shell (.aasx) with its FMU, as `sim-cli aas`; `shell` the text of the shell file.
+#[pyfunction]
+#[pyo3(signature = (config, shell, path, *, binaries, fmi=2, lang="en"))]
+fn aas(config: &PyConfig, shell: &str, path: PathBuf, binaries: Vec<PathBuf>, fmi: u8, lang: &str) -> PyResult<()> {
+    let shell = sim_components::shell::Shell::parse(shell).map_err(PyValueError::new_err)?;
+    let (model, binaries) = fmu_parts(config, &binaries, fmi, lang)?;
+    let model = model.signed(&sim_fmi::shell::signature(&shell));
+    let bytes = sim_fmi::shell::package(&shell, &model, binaries, (&config.base, &config.cfg, &config.text))
+        .map_err(|e| packed(config, e))?;
+    std::fs::write(&path, bytes).map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))
 }
 
 /// The columns of `Sim.fault_report` for `sim`.
@@ -2248,6 +2276,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::profile_choices, m)?)?;
     m.add_function(wrap_pyfunction!(design::capability, m)?)?;
     m.add_function(wrap_pyfunction!(design::cad, m)?)?;
+    m.add_function(wrap_pyfunction!(aas, m)?)?;
     m.add_function(wrap_pyfunction!(design::line, m)?)?;
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;

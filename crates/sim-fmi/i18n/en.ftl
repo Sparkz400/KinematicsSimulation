@@ -43,3 +43,7 @@ fmi-stop-category = Stop category: how command.enable turning false stops the dr
 fmi-error-stop-category = Unknown stop category (0, 1 or 2): { $arg }
 fmi-fault = Fault to inject from now on, as PART:KIND[:SEVERITY[:START_S]] (the parts and kinds of sim-cli faults); a new text is a new fault. An injected fault replaces the injected fault of the same part and kind that started before it (severity 0 clears it); the config's own faults stay. START_S is the start in s of the importer's clock; one before the experiment's start counts as that start.
 fmi-error-fault = A fault the machine cannot take, nothing changed: { $arg }
+fmi-error-binary = Not a sim_fmi library for a known platform (.dll, .so, .dylib): { $arg }
+fmi-error-binary-twice = Two libraries for one platform: { $arg }
+shell-error-file = The shell file is refused: { $arg }
+shell-error-run = The machine cannot be run: { $arg }

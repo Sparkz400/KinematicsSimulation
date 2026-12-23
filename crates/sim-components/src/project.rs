@@ -132,23 +132,23 @@ impl Checked {
 }
 
 impl Facts {
-    fn of(variant: &Variant) -> Result<Self, String> {
+    /// The facts of the machine's cycle: `named` the config as given, its parts by name, `cfg` what it resolves to (the
+    /// config run), `text` the file it came from, for where each value comes from.
+    pub fn of(entry: &'static MachineEntry, named: &Config, cfg: &Config, text: &str) -> Result<Self, String> {
         let wrong = |e: sim_core::ConfigError| format!("{}: {}", e.key(), e.detail());
-        let (entry, named) = (variant.entry, &variant.config);
-        let cfg = catalog::resolve(entry, named).map_err(wrong)?;
-        let mut sim = Sim::new(entry, &cfg).map_err(wrong)?;
+        let mut sim = Sim::new(entry, cfg).map_err(wrong)?;
         let load = analyse_cycle_with(&mut sim, false).map_err(|e| e.key.to_string())?;
-        let verdicts = crate::analysis::verdicts(&cfg, &load).map_err(wrong)?;
+        let verdicts = crate::analysis::verdicts(cfg, &load).map_err(wrong)?;
         let ids: Vec<&str> = sim.machine.motors().iter().map(|m| m.id).collect();
-        let origins = marks::Origins::new(entry, &variant.text, named, &cfg).map_err(wrong)?;
+        let origins = marks::Origins::new(entry, text, named, cfg).map_err(wrong)?;
         Ok(Self {
             cycle_time: load.duration,
-            energy: supply_energy(&cfg, &load),
+            energy: supply_energy(cfg, &load),
             path_error: load.path_error_peak,
             tracking_error: load.tracking_error_peak,
             dwell_error: load.dwell_error_peak,
-            parts: catalog::parts_list(entry, named, &cfg).map_err(wrong)?,
-            not_judged: marks::not_judged(entry, &cfg, verdicts.iter().map(|v| (v.check, v.motor))).map_err(wrong)?,
+            parts: catalog::parts_list(entry, named, cfg).map_err(wrong)?,
+            not_judged: marks::not_judged(entry, cfg, verdicts.iter().map(|v| (v.check, v.motor))).map_err(wrong)?,
             on_estimates: marks::on_estimates(&origins, &ids, &verdicts),
             bands: verdicts.into_iter().map(Band::of).collect(),
         })
@@ -327,7 +327,10 @@ impl Project {
     /// Every variant's cycle run and held to every requirement, in the order of the file; on all processors.
     pub fn check(&self) -> Vec<Checked> {
         on_all_cores(self.variants.len(), |i| {
-            let facts = Facts::of(&self.variants[i]);
+            let v = &self.variants[i];
+            let facts = catalog::resolve(v.entry, &v.config)
+                .map_err(|e| format!("{}: {}", e.key(), e.detail()))
+                .and_then(|cfg| Facts::of(v.entry, &v.config, &cfg, &v.text));
             let held = |r: &Requirement| match &facts {
                 Ok(facts) => self.held(r, &self.variants[i], facts),
                 Err(_) => Held { value: None, ok: Some(false) },
