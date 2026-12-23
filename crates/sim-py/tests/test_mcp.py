@@ -82,7 +82,8 @@ def test_sessions_config_and_a_misspelt_key():
         ("get_config", {"session": "no-such-session", "prefix": "mass."}),
     )
     assert not create[0] and create[1]["machine"] == GANTRY
-    assert set_ok == (False, {"session": "base", "set": {"mass.payload_kg": 3.5}})
+    assert not set_ok[0] and set_ok[1].pop("made_with")
+    assert set_ok[1] == {"session": "base", "set": {"mass.payload_kg": 3.5}}
     # A misspelt key: refused by name with the key meant, and all or nothing (the carriage mass stays).
     assert misspelt[0]
     assert "mass.paylod_kg" in misspelt[1] and "did you mean mass.payload_kg" in misspelt[1]
@@ -282,7 +283,7 @@ def test_resource_and_prompt():
 
 
 def test_every_result_says_what_it_was_made_with():
-    session = call("create_session", machine=AXIS)["session"]
+    session = call("create_session", name="made", machine=AXIS)["session"]
     listed, made = call("list_machines")["made_with"], call("made_with", session=session)["made_with"]
     checked = call("check_sizing", session=session)["made_with"]
     assert listed["version"] == ks.__version__ and "config_sha256" not in listed
@@ -290,7 +291,7 @@ def test_every_result_says_what_it_was_made_with():
 
 
 def test_all_loops_together_over_mcp():
-    session = call("create_session", machine=AXIS)["session"]
+    session = call("create_session", name="made", machine=AXIS)["session"]
     r = call("stability_of_all_loops", session=session)
     assert {"mimo_disk_margin", "mimo_stable"} <= {row["quantity"] for row in r["rows"]} and r["passed"] in (True, False)
     error, said = calls(("create_session", {"machine": AXIS, "name": "b"}), ("strength_of_parts", {"session": "b"}))[1]

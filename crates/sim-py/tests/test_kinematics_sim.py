@@ -974,12 +974,13 @@ def test_all_loops_strength_and_full_physics_are_findings():
     config["effects.gearbox_backlash"] = False
     rows = {r["quantity"]: r for r in ks.coupled_margins(config)["rows"]}
     alone = ks.margins(config)
-    # One motor: all loops together are that loop.
-    assert math.isclose(rows["mimo_sensitivity_peak"]["value"], max(alone["peak_sensitivity"]), rel_tol=0.02)
+    # One motor: all loops together are that loop, at the last pose of both.
+    assert math.isclose(rows["mimo_sensitivity_peak"]["value"], alone["peak_sensitivity"][-1], rel_tol=0.02)
     with pytest.raises(ValueError, match="strength"):
         ks.strength(config)
     config["ratings.required_life_h"] = 1000.0
-    force = next(s["id"] for s in ks.signals(ks.machines()[1]["id"]) if s["unit"] == "N")
+    signals = ks.signals(config)
+    force = next(i for i, unit in zip(signals["id"], signals["unit"]) if unit == "N")
     config["strength.strut"] = [
         {"id": "rod", "force": force, "length_m": 1.0, "round_mm": [20.0, 0.0], "young_modulus_pa": 73.1e9,
          "yield_strength_pa": 324e6, "safety_factor": 1.0}

@@ -393,8 +393,9 @@ pub fn named_files(table: &Table, assigned: bool) -> Vec<(String, String)> {
                 out.push((prefix.trim_start_matches('.').to_string(), name.clone()));
             }
             Value::String(text) if assigned => {
+                // No key has quotes: a reader that took `"a"."b_file"` for `a.b_file` would find a file here all the same.
                 if let Ok((path, value)) = assignment_of(text) {
-                    walk(path, &value, assigned, out);
+                    walk(&path.replace(['"', '\''], ""), &value, assigned, out);
                 }
             }
             _ => {}
