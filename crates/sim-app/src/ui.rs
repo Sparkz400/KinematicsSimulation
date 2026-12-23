@@ -11,9 +11,7 @@ use bevy_egui::egui::{
     TextWrapMode, Ui, vec2,
 };
 use egui_plot::{AxisHints, GridInput, GridMark, HLine, Line, LineStyle, Plot, Points, VLine, log_grid_spacer};
-use sim_app::model::{
-    Analysis, Inputs, JobRef, Model, PARTS, SUPPLIES, Table, display_scale, heat_color, part_color, short,
-};
+use sim_app::model::{Analysis, Inputs, JobRef, Model, PARTS, Table, display_scale, heat_color, part_color, short};
 use sim_app::runs::{owner_slot, plot_line};
 use sim_components::Command;
 use sim_components::analysis::{AT_LEAST, Verdict, utilisation};
@@ -2746,7 +2744,7 @@ fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; PARTS.len()]) {
             use sim_components::catalog;
             match i {
                 0 => catalog::motor_articles_for(&supply_name).into_iter().map(String::from).collect(),
-                1 => SUPPLIES.iter().map(|s| s.to_string()).collect(),
+                1 => sim_components::catalog::supplies().iter().map(|s| s.to_string()).collect(),
                 2 => catalog::gearboxes_for_motor(&motor_name, ""),
                 3 => catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name.to_string()).collect(),
                 4 => catalog::belt_names(),

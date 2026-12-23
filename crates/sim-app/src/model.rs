@@ -144,7 +144,7 @@ pub struct Inputs {
     pub samples: usize,
     /// With the error bands: also search per check for the worst corner of the bounds (`verdict_worst`).
     pub worst: bool,
-    /// Motor search: a supply of `SUPPLIES`, how the article numbers start, a gearbox series or nothing, and whether
+    /// Motor search: a supply of `supplies`, how the article numbers start, a gearbox series or nothing, and whether
     /// every axis of the catalogue of the machine's kind is tried too (`search_axes`).
     pub supply: String,
     pub series: String,
@@ -209,8 +209,7 @@ pub struct Inputs {
     pub run_file: String,
 }
 
-/// The supplies the motor catalogue has data for: the S210 at 230 V and 400 V, and the S120.
-pub const SUPPLIES: &[&str] = sim_components::catalog::SUPPLIES;
+pub use sim_components::catalog::supplies;
 
 /// A path as it was planned, run on a simulation of its own and judged.
 pub struct PathRun {
@@ -1350,7 +1349,7 @@ impl Model {
                 bands: false,
                 samples: 0,
                 worst: false,
-                supply: SUPPLIES[1].into(),
+                supply: supplies()[1].into(),
                 series: String::new(),
                 gearboxes: String::new(),
                 axes: false,
@@ -1585,7 +1584,7 @@ impl Model {
     /// config without `[parts]`, as on the command line.
     pub fn apply_parts(&mut self) {
         let names = self.inputs.parts.clone().map(|name| name.trim().to_string());
-        if !names[1].is_empty() && !SUPPLIES.contains(&names[1].as_str()) {
+        if !names[1].is_empty() && !supplies().contains(&names[1].as_str()) {
             return self.say(("ui-search-bad-supply", names[1].clone()));
         }
         self.name_parts(names.each_ref().map(String::as_str));

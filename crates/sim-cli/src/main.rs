@@ -56,10 +56,11 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 16] = [
+const COMMON: [&str; 17] = [
     "--machine-file",
     "--config",
     "--catalog",
+    "--catalog-extra",
     "--motor",
     "--supply",
     "--gearbox",
@@ -435,8 +436,11 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
 
 fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
     args.check(command_options(args.positional(0)))?;
-    if let Some(dir) = args.option("--catalog") {
-        sim_components::catalog::use_directory(std::path::Path::new(dir))?;
+    let folder = |option: &str| args.option(option).map(std::path::Path::new);
+    if let (dir, own) = (folder("--catalog"), folder("--catalog-extra"))
+        && (dir.is_some() || own.is_some())
+    {
+        sim_components::catalog::use_directories(dir, own)?;
     }
     match args.positional(0) {
         Some("list") => {
@@ -1518,7 +1522,7 @@ fn optimise(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// pairs with it, the passing ones first, cheapest first (installed weight stands in for the price). `--series
 /// PREFIX` limits it to article numbers starting that way, `--supply` picks 230v or 400v (S210) or s120 (the S120
 /// motors and Motor Modules), by default the config's own `parts.motor_supply`, else 400v; or any other of
-/// `catalog::SUPPLIES` (another maker's at a line voltage, or the S210 with the new 6SL5310 converters). `--vendor NAME`
+/// `catalog::supplies` (another maker's at a line voltage, or the S210 with the new 6SL5310 converters). `--vendor NAME`
 /// keeps the supplies of that maker (`vendor_of`; "all" every maker), all of them where `--supply` names none; the
 /// candidates of several supplies are ranked together, each with its supply. `--gearboxes SERIES` also tries each motor
 /// with the fitting gearboxes of that series, on a machine that has a gearbox; a motor none fits with the config's own
@@ -1543,12 +1547,12 @@ fn optimise(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// The supplies a search on `cfg` runs at: `--supply`, else the config's own (`parts.motor_supply`), else 400 V; with
 /// `--vendor` that maker's supplies ("all": every one), all of them unless `--supply` names one.
 fn search_supplies_of(args: &Args, cfg: &Config) -> Result<Vec<&'static str>, Failure> {
-    use sim_components::catalog::{Parts, SUPPLIES, vendor_of};
+    use sim_components::catalog::{Parts, supplies, vendor_of};
     let own_supply = Parts::of(cfg).map(|p| p.supply.to_string()).unwrap_or_default();
     let supply = args.option("--supply").or(Some(own_supply.as_str()).filter(|s| !s.is_empty())).unwrap_or("400v");
     let vendor = args.option("--vendor").filter(|v| *v != "all");
     let every = args.option("--supply").is_none() && args.option("--vendor").is_some();
-    let supplies: Vec<&'static str> = SUPPLIES
+    let supplies: Vec<&'static str> = supplies()
         .iter()
         .copied()
         .filter(|s| (every || *s == supply) && vendor.is_none_or(|v| vendor_of(s) == v))
@@ -1583,6 +1587,14 @@ fn price_list(args: &Args) -> Result<Option<sim_components::catalog::PriceList>,
     let Some(file) = args.option("--prices") else { return Ok(None) };
     let list = sim_components::catalog::PriceList::parse(&read(file)?);
     list.map(Some).map_err(|(line, key, arg)| Failure(key, format!("{file}:{line}: {arg}")))
+}
+
+/// `price_list`, else the one of the company's own folder (`--catalog-extra`, `prices.csv`).
+fn own_price_list(args: &Args) -> Result<Option<sim_components::catalog::PriceList>, Failure> {
+    let own = sim_components::catalog::own_prices().filter(|_| args.option("--prices").is_none());
+    let Some(text) = own else { return price_list(args) };
+    let list = sim_components::catalog::PriceList::parse(text);
+    list.map(Some).map_err(|(line, key, arg)| Failure(key, format!("prices.csv:{line}: {arg}")))
 }
 
 /// The duty mix of `search`: with several `--config FILE`, each file's config (with the parts and `--set` of the command
@@ -2996,7 +3008,7 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// of each line, and on the error stream the total, or the parts the list lacks.
 fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
-    let prices = price_list(args)?;
+    let prices = own_price_list(args)?;
     let list = sim_components::catalog::parts_list(entry, &named, &cfg)?;
     let mut out = output(args, "--out")?;
     writeln!(out, "part,part_number,count,maker,mass_kg,table{}", if prices.is_some() { ",price" } else { "" })
@@ -3005,7 +3017,7 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         let mass = p.mass_kg.map_or(String::new(), |m| format!("{m:.2}"));
         let price = prices.as_ref().map(|l| l.of(p).map_or(String::new(), |v| format!("{v:.2}")));
         let price = price.map_or(String::new(), |v| format!(",{v}"));
-        writeln!(out, "{},{},{},{},{mass},{}{price}", p.kind, p.name, p.count, p.maker(), p.table).map_err(io)?;
+        writeln!(out, "{},{},{},{},{mass},{}{price}", p.kind, p.name, p.count, p.maker(), p.source()).map_err(io)?;
     }
     if list.is_empty() {
         eprintln!("{}", tr.tr("cli-parts-none"));
@@ -3013,7 +3025,7 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         let missing: Vec<&str> = list.iter().filter(|p| prices.of(p).is_none()).map(|p| p.name.as_str()).collect();
         if missing.is_empty() {
             let total: f64 = list.iter().filter_map(|p| prices.of(p)).sum();
-            eprintln!("{}", tr.tr_arg("cli-parts-total", &format!("{total:.2}")));
+            eprintln!("{}", tr.tr_arg("cli-parts-total", format!("{total:.2} {}", prices.currency).trim_end()));
         } else {
             eprintln!("{}", tr.tr_arg("cli-parts-unpriced", &missing.join(", ")));
         }

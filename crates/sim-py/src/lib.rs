@@ -544,10 +544,11 @@ fn load_columns<'py>(
 /// `.dxf`) its contours, the ones that do not close and what is not read.
 #[pyfunction]
 #[pyo3(signature = (config, path, *, path_file=None))]
-fn path_notes(config: PyRef<PyConfig>, path: &str, path_file: Option<&str>) -> PyResult<Vec<String>> {
+fn path_notes(py: Python<'_>, config: PyRef<PyConfig>, path: &str, path_file: Option<&str>) -> PyResult<Vec<String>> {
     let entry = config.entry;
     let reading = sim_components::program::Reading::of(&config.cfg).map_err(|e| config_error(entry, e))?;
-    let (tr, notes) = (texts(entry), sim_components::program::notes(path_file.unwrap_or("path"), path, &reading));
+    let notes = py.detach(|| sim_components::program::notes(path_file.unwrap_or("path"), path, &reading));
+    let tr = texts(entry);
     Ok(notes.iter().map(|(key, detail)| tr.tr_arg(key, detail)).collect())
 }
 
@@ -777,7 +778,7 @@ fn sizing(
     path_file: Option<&str>,
     time_optimal: bool,
 ) -> PyResult<Py<PyDict>> {
-    use sim_components::catalog::{Candidate, Drives, Options, Parts, SUPPLIES, search, vendor_of};
+    use sim_components::catalog::{Candidate, Drives, Options, Parts, search, supplies as known, vendor_of};
     use sim_components::search::{front, parse_ranking, rank_by as ranked};
     if motor_id.is_some() && axes {
         return Err(PyValueError::new_err("give motor_id or axes=True, not both"));
@@ -787,12 +788,12 @@ fn sizing(
     let cfg = instead(config.cfg.clone())?;
     let own = Parts::of(&cfg).map(|p| p.supply.to_string()).unwrap_or_default();
     let supplies: Vec<&str> = match (supply, vendor) {
-        (None, Some(_)) => SUPPLIES.to_vec(),
+        (None, Some(_)) => known().to_vec(),
         (supply, _) => vec![supply.or(Some(own.as_str()).filter(|s| !s.is_empty())).unwrap_or("400v")],
     };
     let maker = vendor.filter(|v| *v != "all");
     let supplies: Vec<&str> = supplies.into_iter().filter(|s| maker.is_none_or(|v| vendor_of(s) == v)).collect();
-    if supplies.is_empty() || !supplies.iter().all(|s| SUPPLIES.contains(s)) {
+    if supplies.is_empty() || !supplies.iter().all(|s| known().contains(s)) {
         return Err(PyValueError::new_err(format!("no supply of the catalogue: {supply:?}, vendor {vendor:?}")));
     }
     let drives: Drives = drives.parse().map_err(|_| PyValueError::new_err(format!("drives: {drives}")))?;
@@ -2248,6 +2249,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::capability, m)?)?;
     m.add_function(wrap_pyfunction!(design::line, m)?)?;
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
+    m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

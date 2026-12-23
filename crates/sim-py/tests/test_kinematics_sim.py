@@ -797,3 +797,23 @@ def test_a_line_matches_the_cli_and_opens_no_file_without_a_folder():
     assert len(mine["sentences"]) >= 6
     with pytest.raises(ValueError, match="without config and set"):
         ks.line(text, folder=None)
+
+
+def test_own_parts_stand_over_the_catalogue(tmp_path):
+    # In a process of its own: a catalogue holds for the whole process.
+    folder = tmp_path / "acme"
+    folder.mkdir()
+    (folder / "motors_xm.csv").write_text(
+        "part_number,line_voltage_v,static_torque_nm,stall_current_a,rated_speed_rad_s,max_torque_nm,max_current_a,"
+        "max_speed_rad_s,rotor_inertia_kgm2,mass_kg\nXM-1,400,2,2,300,6,6.5,500,0.00004,2.4\n"
+    )
+    code = (
+        "import sys, kinematics_sim as ks\n"
+        "ks.use_catalog(extra=sys.argv[1])\n"
+        "print(ks.design.__name__, len(ks.search(ks.Config('single-axis'), supply='acme-400v')['motor']))\n"
+        "try: ks.use_catalog(extra=sys.argv[1])\n"
+        "except ValueError as e: print(e)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith("4e-05") and "already chosen" in out.stdout

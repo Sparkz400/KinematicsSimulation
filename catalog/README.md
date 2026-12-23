@@ -76,7 +76,9 @@ sim-cli search t-gantry --config exct-30.toml --catalog path/to/catalog
 sim-app --catalog path/to/catalog
 ```
 
-The directory must have `catalog.toml` with the `schema_version` the simulator reads (1) and every table the simulator reads, under the same paths; extra tables are ignored. A local directory only: the simulator fetches nothing.
+Parts of your own go over the catalogue without a copy of it: a folder with only the tables you add to, `<maker>/<table>.csv`, given as `--catalog-extra DIR` (user guide, "Your own parts"). Its rows are held to the schemas of this folder.
+
+The directory of `--catalog` must have `catalog.toml` with the `schema_version` the simulator reads (1) and every table the simulator reads, under the same paths; extra tables are ignored. A local directory only: the simulator fetches nothing.
 
 ## Versioning
 

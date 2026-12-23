@@ -44,6 +44,10 @@ impl Drawing {
 
 type P = [f64; 2];
 
+/// shortcut: joining and ordering compare every edge with every other, a second at this many; upgrade with a grid of the
+/// ends.
+const MOST_EDGES: usize = 20_000;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Step {
     Line(P),
@@ -130,6 +134,11 @@ fn pairs(text: &str) -> Result<Vec<Pair>, ProgramError> {
     Ok(out)
 }
 
+/// A number a drawing can have: one so large that squaring it overflows is none.
+fn finite(value: &str) -> Option<f64> {
+    value.parse().ok().filter(|v: &f64| v.abs() < 1e12)
+}
+
 /// One entity: its type, line and pairs.
 struct Entity<'a> {
     kind: &'a str,
@@ -140,10 +149,7 @@ struct Entity<'a> {
 impl Entity<'_> {
     fn all(&self, code: i32) -> Result<Vec<f64>, ProgramError> {
         let of = self.pairs.iter().filter(|p| p.1 == code);
-        of.map(|(line, _, v)| {
-            v.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| wrong(*line, "program-error-dxf", v))
-        })
-        .collect()
+        of.map(|(line, _, v)| finite(v).ok_or_else(|| wrong(*line, "program-error-dxf", v))).collect()
     }
 
     fn get(&self, code: i32) -> Result<f64, ProgramError> {
@@ -228,7 +234,8 @@ fn spline(e: &Entity, scale: f64) -> Result<Option<Edge>, ProgramError> {
         let degree = e.get(71)?;
         let whole = degree.fract() == 0.0 && (1.0..=25.0).contains(&degree);
         let n = control.len();
-        let rising = knots.windows(2).all(|w| w[0] <= w[1]);
+        // Some span of the curve's own has a length, or there is no curve.
+        let rising = knots.windows(2).all(|w| w[0] <= w[1]) && knots.get(degree as usize) < knots.get(n);
         if !whole || n <= degree as usize || knots.len() != n + degree as usize + 1 || !rising {
             return Err(wrong(e.line, "program-error-dxf", e.kind));
         }
@@ -300,6 +307,10 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
         }
         let side = |mirrored: bool| if mirrored { -scale } else { scale };
         let first = out.len();
+        crate::analysis::check_cancelled();
+        if first > MOST_EDGES {
+            return Err(wrong(e.line, "program-error-dxf-large", MOST_EDGES.to_string()));
+        }
         match e.kind {
             "LINE" => {
                 let point = |x, y| Ok([e.get(x)? * scale, e.get(y)? * scale]);
@@ -327,7 +338,7 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
                     if ![10, 20, 42].contains(code) {
                         continue;
                     }
-                    let v: f64 = value.parse().map_err(|_| wrong(*line, "program-error-dxf", value))?;
+                    let v = finite(value).ok_or_else(|| wrong(*line, "program-error-dxf", value))?;
                     match (code, vertices.last_mut()) {
                         (10, _) => vertices.push(([v * side(mirrored), 0.0], 0.0)),
                         (20, Some(last)) => last.0[1] = v * scale,
@@ -388,6 +399,7 @@ fn contours(mut edges: Vec<Edge>, join: f64) -> Vec<Edge> {
         // On from its end, then back from its start.
         for _ in 0..2 {
             while apart(contour.from, contour.end()) > join {
+                crate::analysis::check_cancelled();
                 let end = contour.end();
                 let next = edges.iter().enumerate().rev().find_map(|(i, e)| {
                     let closed = apart(e.from, e.end()) <= join;
@@ -438,6 +450,7 @@ pub fn read(text: &str, start: &[f64], height: Option<f64>, drawing: &Drawing) -
     let mut here = start.to_vec();
     let (mut runs, mut rapid): (Vec<Run>, Vec<Piece>) = (Vec::new(), Vec::new());
     while !left.is_empty() {
+        crate::analysis::check_cancelled();
         // The nearest start next, an open contour from whichever end is nearer.
         let near = |c: &Edge| {
             let (start, end) = (apart(at, c.from), apart(at, c.end()));
@@ -610,7 +623,14 @@ mod tests {
         assert_eq!(edges(&none, &said).unwrap().0[0].end(), [0.01, 0.0]);
         let tilted = drawing("4", "0 CIRCLE 10 0 20 0 40 10 210 1 220 0 230 0");
         assert_eq!(found(&tilted, &said).unwrap_err().key, "program-error-dxf-plane");
-        for broken in ["0 LINE 10 0", "0 SPLINE 71 3 10 0 20 0", "0 ARC 10 x 20 0 40 1 50 0 51 1"] {
+        let still = "0 SPLINE 71 1 40 1 40 1 40 1 40 1 10 0 20 0 10 1 20 1";
+        for broken in [
+            still,
+            "0 LWPOLYLINE 10 nan 20 0 10 1 20 0",
+            "0 LINE 10 0",
+            "0 SPLINE 71 3 10 0 20 0",
+            "0 ARC 10 x 20 0 40 1 50 0 51 1",
+        ] {
             assert_eq!(found(&drawing("4", broken), &said).unwrap_err().key, "program-error-dxf", "{broken}");
         }
         assert_eq!(read(&drawing("4", ""), &[0.0; 2], None, &said).unwrap_err().key, "program-error-dxf-empty");

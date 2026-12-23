@@ -10,7 +10,8 @@ __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
-    "why", "best_order", "best_place", "design",
+    "why", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "urdf_as_machine_file", "use_catalog",
+    "path_notes", "not_judged", "faults", "fault_run",
     "accuracy", "__version__",
 ]
 
@@ -375,6 +376,10 @@ def line(
 def capability(config: Config, *, pose: Sequence[float] | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """What the motors can do at the tool there (default the start pose): columns quantity (velocity, acceleration, force,
     stiffness), unit, x, y, z, least, most (in any direction), and sentences."""
+
+def use_catalog(catalog: str | PathLike[str] | None = None, *, extra: str | PathLike[str] | None = None) -> None:
+    """The catalogue from a folder (a copy of `catalog/`) in place of the built-in one, and over it the company's own parts
+    from `extra`. For the whole process and once, before any part is looked up."""
 
 def urdf_as_machine_file(text: str, name: str) -> str:
     """A URDF file's text as a machine file's, its joints as [[machine.joint]] nodes."""

@@ -16,6 +16,7 @@ pub use mechanics::{
     GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, gearbox_series, guide_carriages, is_linear_motor, linear_motor_articles_for,
     magnet_track_weight, mech_axes, motor_shaft_diameter,
 };
+mod own;
 mod parts;
 pub use parts::{Part, parts_list};
 mod profiles;
@@ -106,12 +107,39 @@ const TABLES: &[(&str, &str)] = &tables![
     "catalog.toml",
 ];
 
-/// The tables read from a directory by `use_directory`; unset, the compiled-in ones are used.
-static LOADED: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+/// What `use_directories` read; unset, the compiled-in tables are used.
+static LOADED: OnceLock<Loaded> = OnceLock::new();
+
+struct Loaded {
+    tables: HashMap<&'static str, &'static str>,
+    /// The tables of the company's own that the catalogue does not have.
+    more: Vec<&'static str>,
+    supplies: Vec<&'static str>,
+    prices: Option<&'static str>,
+}
+
+fn compiled(name: &str) -> Option<&'static str> {
+    TABLES.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)
+}
 
 pub(crate) fn table(name: &str) -> &'static str {
-    let compiled = || TABLES.iter().find(|(n, _)| *n == name).map(|(_, text)| *text).expect("a table of TABLES");
-    LOADED.get().and_then(|t| t.get(name).copied()).unwrap_or_else(compiled)
+    let loaded = LOADED.get().and_then(|l| l.tables.get(name).copied());
+    loaded.unwrap_or_else(|| compiled(name).expect("a table of TABLES"))
+}
+
+/// The names of every table: the catalogue's and the company's own.
+fn table_names() -> impl Iterator<Item = &'static str> {
+    TABLES.iter().map(|(name, _)| *name).chain(LOADED.get().map_or(&[][..], |l| &l.more).iter().copied())
+}
+
+/// The supplies a motor can be named for: `SUPPLIES`, and those of the company's own makers.
+pub fn supplies() -> &'static [&'static str] {
+    LOADED.get().map_or(SUPPLIES, |l| &l.supplies)
+}
+
+/// The price list (`PriceList::parse`) in the company's own folder, `prices.csv`.
+pub fn own_prices() -> Option<&'static str> {
+    LOADED.get()?.prices
 }
 
 /// Thermal time constants come from the configuration manuals, which cover most of the same motors.
@@ -125,28 +153,62 @@ fn motor_manuals() -> [&'static str; 2] {
 /// `catalog.toml` must have the `schema_version` this simulator reads. Call it before any part is looked up;
 /// a second call is refused.
 pub fn use_directory(dir: &std::path::Path) -> Result<(), ConfigError> {
-    let read = |name: &str| {
-        std::fs::read_to_string(dir.join(name))
-            .map_err(|e| ConfigError::Part("error-catalog-read", format!("{}: {e}", dir.join(name).display())))
+    use_directories(Some(dir), None)
+}
+
+/// `use_directory` for `dir`, where there is one, and over it the company's own rows from `own` (`--catalog-extra`): a
+/// folder with the tables it adds to and only those, held to the catalogue's schema (`own::read`).
+pub fn use_directories(dir: Option<&std::path::Path>, own: Option<&std::path::Path>) -> Result<(), ConfigError> {
+    let mut texts: Vec<(&'static str, String)> = Vec::new();
+    if let Some(dir) = dir {
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .map_err(|e| ConfigError::Part("error-catalog-read", format!("{}: {e}", dir.join(name).display())))
+        };
+        let manifest: toml::Table = read("catalog.toml")?
+            .parse()
+            .map_err(|e| ConfigError::Part("error-catalog-read", format!("catalog.toml: {e}")))?;
+        match manifest.get("schema_version").and_then(toml::Value::as_integer) {
+            Some(SCHEMA_VERSION) => {}
+            other => return Err(ConfigError::Part("error-catalog-version", format!("{other:?}, {}", dir.display()))),
+        }
+        // Checked all before anything is kept, so a refused directory leaks nothing.
+        for &(name, compiled) in TABLES {
+            let text = read(name)?;
+            check_table(name, &text, compiled)?;
+            texts.push((name, text));
+        }
+    }
+    let own = own.map(|own| {
+        let base = |name: &str| {
+            let read = texts.iter().find(|(n, _)| *n == name).map(|(_, text)| text.clone());
+            read.or_else(|| compiled(name).map(String::from))
+        };
+        own::read(own, &base)
+    });
+    let own = own.transpose()?;
+    // Kept for the life of the process, as the compiled-in tables are.
+    let keep = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    let mut loaded = Loaded {
+        tables: texts.into_iter().map(|(name, text)| (name, keep(text))).collect(),
+        more: Vec::new(),
+        supplies: SUPPLIES.to_vec(),
+        prices: None,
     };
-    let manifest: toml::Table = read("catalog.toml")?
-        .parse()
-        .map_err(|e| ConfigError::Part("error-catalog-read", format!("catalog.toml: {e}")))?;
-    match manifest.get("schema_version").and_then(toml::Value::as_integer) {
-        Some(SCHEMA_VERSION) => {}
-        other => return Err(ConfigError::Part("error-catalog-version", format!("{other:?}, {}", dir.display()))),
-    }
-    // Checked all before anything is kept, so a refused directory leaks nothing.
-    let mut texts = Vec::new();
-    for &(name, compiled) in TABLES {
-        let text = read(name)?;
-        check_table(name, &text, compiled)?;
-        texts.push((name, text));
-    }
-    let mut loaded = HashMap::new();
-    for (name, text) in texts {
-        // Kept for the life of the process, as the compiled-in tables are.
-        loaded.insert(name, &*Box::leak(text.into_boxed_str()));
+    if let Some(own) = own {
+        for (name, text) in own.tables {
+            let name = match TABLES.iter().find(|(n, _)| *n == name) {
+                Some((name, _)) => name,
+                None => {
+                    let name = keep(name);
+                    loaded.more.push(name);
+                    name
+                }
+            };
+            loaded.tables.insert(name, keep(text));
+        }
+        loaded.supplies.extend(own.supplies.into_iter().map(keep));
+        loaded.prices = own.prices.map(keep);
     }
     LOADED.set(loaded).map_err(|_| ConfigError::Part("error-catalog-read", "the catalogue was already chosen".into()))
 }
@@ -244,9 +306,7 @@ fn s210_supply(supply: &str) -> Option<(&'static str, bool)> {
 
 /// The text of every other maker's tables of a kind ("motors_" or "drives_"): `<vendor>/<kind>*.csv`.
 fn vendor_tables(kind: &str) -> Vec<&'static str> {
-    TABLES
-        .iter()
-        .map(|(name, _)| *name)
+    table_names()
         .filter(|name| name.split_once('/').is_some_and(|(maker, file)| maker != "siemens" && file.starts_with(kind)))
         .map(table)
         .collect()
@@ -641,7 +701,7 @@ pub fn motor_max_speed(article: &str, supply: &str) -> Option<f64> {
 /// coil's mass for the rotor's inertia, the continuous and peak force and current, the speeds in m/s, the winding's
 /// phase values as the 1FK7's are put in, and its magnetic attraction and pole pitch into `[linear_motor]`.
 pub fn apply_motor(cfg: &mut Config, article: &str, supply: &str) -> Result<(), ConfigError> {
-    if !SUPPLIES.contains(&supply) {
+    if !supplies().contains(&supply) {
         return Err(unknown("motor", &format!("{article}, {supply}")));
     }
     let m = motor_data(article, supply)?;
@@ -925,7 +985,7 @@ pub fn drives_for(supply: &str) -> Vec<(&'static str, f64, f64)> {
 /// motor and where there is no bigger one.
 pub(crate) fn next_motor(cfg: &Config, speed: f64) -> Option<(&'static str, &'static str)> {
     let named = Parts::of(cfg).ok()?.supply;
-    let supply = *SUPPLIES.iter().find(|s| **s == named)?;
+    let supply = *supplies().iter().find(|s| **s == named)?;
     let rated = cfg.f64("drive.rated_torque_nm").ok().filter(|_| !is_linear_motor(cfg))?;
     motor_articles_for(supply)
         .into_iter()
@@ -1665,9 +1725,7 @@ pub fn belt_names() -> Vec<String> {
 /// The rows of the belt axes other than the EXCT (`festo/belt_axes.csv`, with its torque formula): Bahr's, then the
 /// other makers' `belt_axes_*.csv`, with the maker; without Bahr's XY gantries and DLZPVI (`axis_names`).
 fn belt_axis_rows() -> Vec<(&'static str, Row)> {
-    let mut names: Vec<&str> = TABLES
-        .iter()
-        .map(|(name, _)| *name)
+    let mut names: Vec<&str> = table_names()
         .filter(|name| name.split_once('/').is_some_and(|(_, file)| file.starts_with("belt_axes_")))
         .collect();
     names.insert(0, "bahr/belt_axes.csv");
@@ -2800,10 +2858,31 @@ pub(crate) fn total_order(x: f64) -> i64 {
     bits ^ (((bits >> 63) as u64) >> 1) as i64
 }
 
+/// Whether `text` is a day, YYYY-MM-DD.
+pub fn is_date(text: &str) -> bool {
+    let parts: Vec<Option<u32>> = text.split('-').map(|p| p.parse().ok()).collect();
+    let [Some(year), Some(month), Some(day)] = parts[..] else { return false };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    text.len() == 10 && text.is_ascii() && year >= 1000 && (1..=days).contains(&day)
+}
+
 /// The user's prices by part number (`--prices`): a CSV `part_number,price` with the header, `#` notes and blank lines
-/// passed over as the catalogue's tables are. The currency is the user's; the file carries none. No shipped table has
-/// a price (`docs/catalogue.md`).
-pub struct PriceList(HashMap<String, f64>);
+/// passed over as the catalogue's tables are; or `part_number,price,currency,date`, with one currency for the whole list
+/// (a sum of two is none) and per price the day it was given (YYYY-MM-DD). No shipped table has a price
+/// (`docs/catalogue.md`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PriceList {
+    prices: HashMap<String, f64>,
+    /// "EUR"; "" where the list does not say.
+    pub currency: String,
+    dates: HashMap<String, String>,
+}
 
 impl PriceList {
     /// Reads the text; on a fault the line (1-based), the message key and the argument it names (the part number or
@@ -2811,23 +2890,41 @@ impl PriceList {
     pub fn parse(text: &str) -> Result<Self, (usize, &'static str, String)> {
         let mut lines = text.lines().enumerate().filter(|(_, l)| !l.starts_with('#') && !l.trim().is_empty());
         let (at, header) = lines.next().unwrap_or((0, ""));
-        if header.split(',').map(str::trim).ne(["part_number", "price"]) {
+        let columns = ["part_number", "price", "currency", "date"];
+        let named = header.trim_start_matches('\u{feff}').split(',').map(str::trim).collect::<Vec<_>>();
+        if named != columns[..2] && named != columns {
             return Err((at + 1, "cli-error-prices-header", header.to_string()));
         }
-        let mut prices = HashMap::new();
+        let mut list = Self::default();
         for (i, line) in lines {
             let fields: Vec<&str> = line.split(',').map(str::trim).collect();
-            let [part, price] = fields[..] else { return Err((i + 1, "cli-error-prices-fields", line.to_string())) };
-            if part.is_empty() {
+            if fields.len() != named.len() || fields[0].is_empty() {
                 return Err((i + 1, "cli-error-prices-fields", line.to_string()));
             }
-            let price = price.parse::<f64>().ok().filter(|p| *p > 0.0 && p.is_finite());
+            let part = fields[0];
+            let price = fields[1].parse::<f64>().ok().filter(|p| *p > 0.0 && p.is_finite());
             let price = price.ok_or_else(|| (i + 1, "cli-error-prices-value", format!("{part}: {}", fields[1])))?;
-            if prices.insert(part.to_string(), price).is_some() {
+            if list.prices.insert(part.to_string(), price).is_some() {
                 return Err((i + 1, "cli-error-prices-duplicate", part.to_string()));
             }
+            if let [_, _, currency, date] = fields[..] {
+                let code = currency.len() == 3 && currency.bytes().all(|b| b.is_ascii_uppercase());
+                if !code || !(list.currency.is_empty() || list.currency == currency) {
+                    return Err((i + 1, "cli-error-prices-currency", format!("{part}: {currency}")));
+                }
+                if !is_date(date) {
+                    return Err((i + 1, "cli-error-prices-date", format!("{part}: {date}")));
+                }
+                list.currency = currency.into();
+                list.dates.insert(part.to_string(), date.into());
+            }
         }
-        Ok(Self(prices))
+        Ok(list)
+    }
+
+    /// The day a part's price was given; "" where the list does not say.
+    pub fn date(&self, part: &str) -> &str {
+        self.dates.get(part).map_or("", String::as_str)
     }
 }
 
@@ -2836,9 +2933,9 @@ impl PriceList {
 pub fn apply_prices(found: &mut [Candidate], list: &PriceList) -> Vec<String> {
     let mut missing: Vec<String> = Vec::new();
     for c in found {
-        c.price = c.parts.iter().map(|(name, count)| list.0.get(name).map(|p| p * count)).sum::<Option<f64>>();
+        c.price = c.parts.iter().map(|(name, count)| list.prices.get(name).map(|p| p * count)).sum::<Option<f64>>();
         c.price = c.price.filter(|_| !c.parts.is_empty());
-        for (name, _) in c.parts.iter().filter(|(name, _)| !list.0.contains_key(name)) {
+        for (name, _) in c.parts.iter().filter(|(name, _)| !list.prices.contains_key(name)) {
             if !missing.contains(name) {
                 missing.push(name.clone());
             }
@@ -2947,7 +3044,7 @@ fn try_job(entry: &MachineEntry, cfg: &Config, duties: &[(Config, f64)], supply:
         article: job.article,
         gearbox: job.gearbox.clone(),
         drive: job.drive,
-        supply: SUPPLIES.iter().copied().find(|s| *s == supply).unwrap_or(""),
+        supply: supplies().iter().copied().find(|s| *s == supply).unwrap_or(""),
         axis: job.axis.clone(),
         motor: job.motor.clone(),
         mass,

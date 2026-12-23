@@ -4,7 +4,7 @@ use super::{PyConfig, config_error, machine};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use sim_components::catalog::SUPPLIES;
+use sim_components::catalog::supplies;
 use sim_components::order::{self, Goal, Grid};
 use sim_components::synthesis::{self, Effort, Parts, Proposal, roles};
 use sim_components::task::Task;
@@ -234,6 +234,16 @@ pub(super) fn capability(
     Ok(out.unbind())
 }
 
+/// Reads the catalogue from `catalog`, a copy of the repository's `catalog/`, in place of the built-in one, and over it the
+/// company's own parts from `extra`, a folder with `<maker>/motors_*.csv` and the like, as `sim-cli --catalog` and
+/// `--catalog-extra`. For the whole process and once, before any part is looked up.
+#[pyfunction]
+#[pyo3(signature = (catalog=None, *, extra=None))]
+pub(super) fn use_catalog(catalog: Option<std::path::PathBuf>, extra: Option<std::path::PathBuf>) -> PyResult<()> {
+    sim_components::catalog::use_directories(catalog.as_deref(), extra.as_deref())
+        .map_err(|e| config_error(MACHINES[0], e))
+}
+
 /// A URDF file's text as a machine file's, its joints as `[[machine.joint]]` nodes, as `sim-cli urdf` writes it.
 #[pyfunction]
 pub(super) fn urdf_as_machine_file(text: &str, name: &str) -> PyResult<String> {
@@ -286,8 +296,8 @@ pub(super) fn design(
 ) -> PyResult<Py<PyDict>> {
     language(lang)?;
     let task = Task::parse(task).map_err(PyValueError::new_err)?;
-    let supply = *SUPPLIES.iter().find(|s| **s == supply).ok_or_else(|| {
-        PyValueError::new_err(format!("no supply of the catalogue: {supply}; known: {}", SUPPLIES.join(", ")))
+    let supply = *supplies().iter().find(|s| **s == supply).ok_or_else(|| {
+        PyValueError::new_err(format!("no supply of the catalogue: {supply}; known: {}", supplies().join(", ")))
     })?;
     let entries: Vec<&'static MachineEntry> = match machines {
         Some(ids) => ids.iter().map(|id| machine(id)).collect::<PyResult<_>>()?,

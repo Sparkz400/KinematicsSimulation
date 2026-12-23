@@ -99,6 +99,7 @@ sim-cli COMMAND MACHINE [options]
 | `--out FILE` | Write the CSV to a file instead of standard output. The file is written beside the target and moved over it when the command has its result, so a failing command leaves an existing file as it was |
 | `--lang en` or `de` | Language of messages. The CSV headers are not translated |
 | `--catalog DIR` | Read the component catalogue from DIR, a copy of [`catalog/`](../catalog) of the same schema version, instead of the one built in; every table of the built-in catalogue must be there (a copy older than a table is refused, naming the file), and a table with a missing column or a short row is refused, naming the file and the column or line (see [catalogue](catalogue.md)). `sim-app` takes it too |
+| `--catalog-extra DIR` | Your own parts over the catalogue (see "Your own parts" below) |
 
 Rules that are easy to trip over:
 
@@ -414,7 +415,25 @@ The search runs every motor of the catalogue that is offered at the supply on th
 
 **Parts list.** `sim-cli parts MACHINE` lists what the config names from the catalogue, one line per part: `part,part_number,count,maker,mass_kg,table`. Weight and price are those of all pieces; the weight is empty where the catalogue has none (drives, and a belt, whose length no config has). `--prices FILE` adds the price of each line and says the total, or which parts your list lacks. The same table is in the sizing report and in the app under Config file (both without prices). A drive for two axes is counted once per motor. The shipped configs, but for the EXCT-30, name no part and have an empty list.
 
-**Your own prices.** Weight is a stand-in; a price list of your own replaces it ([why no shipped table has prices](catalogue.md#what-stands-in-for-the-price)). Write a CSV with the header `part_number,price`, one part per line, `#` notes and blank lines allowed, and give it as `--prices FILE`. The part numbers are the strings the table prints in its columns `motor`, `gearbox`, `drive` and `axis`; the price is a positive number in whatever currency you use (the file carries none and the program prints none). A candidate's `price` is the sum over its motor, gearbox, drive and axis, each times how many of it the machine takes (three motors buy three of the motor, the gearbox and the drive; a motor with its own `[parts.<id>]` buys its own, one with hand-entered values none; the config's kept axis and belt count too; a mechanical axis such as `25-10K3-FDC+FNS25x4` is its screw and its four `FNS25` carriages; with `--motor-id` that motor's parts alone), and exists only where every part is in your list. With `--prices` the default ranking becomes `--rank-by price` (priced passing candidates first, cheapest first, ties in the weight order; unpriced ones after them), the table gets a `price` column beside `cost_kg` (empty where there is none), and the error stream says how many candidates have no price and names up to ten part numbers to add. A duplicate part number, a price that is not a positive number or a missing header is refused with file and line. `--rank-by price` is also a criterion for mixes (`price=1,energy=0.5`), but a mix cannot place a candidate without a price, so it is refused while a passing one has none; without `--prices` it is refused too.
+**Your own parts.** Parts the catalogue does not have, or that you have better data of, go into a folder laid out as the catalogue is, with only the tables you add to:
+
+```text
+parts/
+  acme/motors_xm.csv      a maker the catalogue does not have
+  acme/drives_xd.csv
+  neugart/gearbox_ple.csv rows in place of the catalogue's, or beside them
+  prices.csv
+$ sim-cli search t-gantry --catalog-extra parts --supply acme-400v
+```
+
+- A new table is of one of these kinds, told by its file name: `motors_*.csv`, `drives_*.csv`, `gearbox_*.csv`, `belt_axes_*.csv`, `linear_motors_*.csv`, `motor_shafts.csv`, `ball_screws.csv`, `linear_guides.csv`. The columns are the catalogue's ([schema](../catalog/README.md#schema-1), SI units); only those that name the row must be there, and a motor needs its inertia, mass, highest torque, current and speed too. Rows can also be added to any motor, drive, gearbox, belt, axis or profile table the catalogue has.
+- A row with the key of one of the catalogue's (part number and line voltage; size, frame and ratio of a gearbox) stands in its place.
+- A maker with motors is a supply of its own, `acme-400v`, wherever a supply is asked for.
+- Every row is held to the catalogue's schema and to its checks: a rated power that is not torque times speed, a maximum torque below the static one, a paired drive that no table has are refused with the file and the line.
+- The parts list and the report mark such a part as your own data. `prices.csv` is the price list `parts` takes when `--prices` names none.
+- The app takes the same option; Python has `use_catalog(extra=...)`, the MCP server the environment variable `KINEMATICS_SIM_MCP_CATALOG_EXTRA`.
+
+**Your own prices.** Weight is a stand-in; a price list of your own replaces it ([why no shipped table has prices](catalogue.md#what-stands-in-for-the-price)). Write a CSV with the header `part_number,price`, one part per line, `#` notes and blank lines allowed, and give it as `--prices FILE`. The part numbers are the strings the table prints in its columns `motor`, `gearbox`, `drive` and `axis`; the price is a positive number in whatever currency you use (this file carries none and the program prints none; the header `part_number,price,currency,date` has one currency for the whole list and the day of each price, `2026-12-01`). A candidate's `price` is the sum over its motor, gearbox, drive and axis, each times how many of it the machine takes (three motors buy three of the motor, the gearbox and the drive; a motor with its own `[parts.<id>]` buys its own, one with hand-entered values none; the config's kept axis and belt count too; a mechanical axis such as `25-10K3-FDC+FNS25x4` is its screw and its four `FNS25` carriages; with `--motor-id` that motor's parts alone), and exists only where every part is in your list. With `--prices` the default ranking becomes `--rank-by price` (priced passing candidates first, cheapest first, ties in the weight order; unpriced ones after them), the table gets a `price` column beside `cost_kg` (empty where there is none), and the error stream says how many candidates have no price and names up to ten part numbers to add. A duplicate part number, a price that is not a positive number or a missing header is refused with file and line. `--rank-by price` is also a criterion for mixes (`price=1,energy=0.5`), but a mix cannot place a candidate without a price, so it is refused while a passing one has none; without `--prices` it is refused too.
 
 ```text
 $ cat prices.csv

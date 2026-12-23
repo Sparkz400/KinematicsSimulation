@@ -6198,6 +6198,19 @@ mod frame_tests {
             assert_eq!(bad.start(&xz, &[0.0, 0.0]).unwrap_err().key, "program-error-frame");
         }
         assert!(frame.start(&axes(&["a", "b"]), &[0.0, 0.0]).is_err());
+        // Pieces of another number of positions are left for the planner to refuse.
+        let xyz = axes(&["x", "y", "z"]);
+        for piece in [
+            Piece::Arc { to: vec![0.0, 0.1], centre: vec![0.0, 0.0], clockwise: false, plane: None },
+            Piece::Arc { to: vec![0.0, 0.1, 0.0], centre: vec![0.0, 0.0], clockwise: false, plane: None },
+            Piece::Line(vec![0.0]),
+        ] {
+            let mut runs =
+                [Run { feed: None, caps: Vec::new(), pieces: vec![piece.clone()], corner: None, dwell_s: 0.0 }];
+            frame.place(&xyz, &[0.1, 0.0, 0.0], &mut runs);
+            assert_eq!(runs[0].pieces, [piece]);
+            assert!(given(&[0.1, 0.0, 0.0], &runs[0].pieces, 1e-6).is_err());
+        }
     }
 
     /// An arm's orientation turns with the frame, R' = F R, and so does the turn of a tool with one axis about z; the time
