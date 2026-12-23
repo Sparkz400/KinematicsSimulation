@@ -6,6 +6,7 @@
 //! Every long call releases the GIL, so Python threads can run several at once.
 
 mod design;
+mod practice;
 
 use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::{PyKeyError, PyOverflowError, PyValueError};
@@ -2285,6 +2286,14 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::calibration_poses, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::calibrate, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::measuring_runs, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::measure, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::cad_solids, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::from_cad, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

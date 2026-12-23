@@ -787,6 +787,9 @@ impl Pneumatic {
 }
 
 impl Machine for Pneumatic {
+    fn own_legs(&self) -> bool {
+        self.inner.own_legs()
+    }
     fn frame_momentum(&self, state: &[f64]) -> Option<sim_core::FrameMomentum> {
         self.inner.frame_momentum(&state[..self.n()])
     }

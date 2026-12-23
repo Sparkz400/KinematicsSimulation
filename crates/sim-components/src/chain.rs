@@ -519,6 +519,10 @@ pub trait Mechanism: Send {
         Vec::new()
     }
     fn set_link_change(&mut self, _link: usize, _factor: f64, _moment: [f64; 3]) {}
+    /// As `Machine::own_legs`.
+    fn own_legs(&self) -> bool {
+        false
+    }
 
     /// Joints to tool pose. The joints themselves by default.
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
@@ -2044,6 +2048,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     }
     fn set_payload_share(&mut self, share: f64) {
         self.mechanism.set_payload_share(share);
+    }
+    fn own_legs(&self) -> bool {
+        self.mechanism.own_legs()
     }
     fn links(&self) -> Vec<String> {
         self.mechanism.links()

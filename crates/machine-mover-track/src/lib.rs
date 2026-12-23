@@ -952,6 +952,9 @@ impl MoverTrack {
 }
 
 impl Machine for MoverTrack {
+    fn own_legs(&self) -> bool {
+        self.inner.own_legs()
+    }
     fn frame_momentum(&self, state: &[f64]) -> Option<FrameMomentum> {
         self.inner.frame_momentum(state)
     }

@@ -775,6 +775,26 @@ out where the config names none. With a `serial_number` the shell is that of one
 the simulation, and the shell says so. `tools/aas/check_shell.py` checks a package with the IDTA's own test tool and against the templates.
 Not covered: signing the package, and the older versions of the templates.
 
+### A machine from a CAD file
+
+The app's tab **From CAD** makes a machine of a STEP file, the way back from the export above:
+
+1. Read the file. The 3D view shows its solids in place of the machine; say which of the file's axes is up.
+2. Click a round face (a bore, a shaft, a bearing seat) and make it a turning joint, or a flat one and make it a sliding joint, from the
+   base outwards. Set the limits; the slider beside them moves what the joint carries, so a wrong axis shows at once.
+3. Give each solid to the base or to a joint, and say what it is made of. Mass, centre and inertia come from its volume and the
+   material's density. A motor or a bought part is not solid through: choose **Mass** and type what it weighs.
+4. Click a face for the tool point, then **Create machine**: a machine file with a mesh per link beside it, opened at once.
+
+**Save selection** keeps joints, solids and masses as a small TOML file for a changed CAD file. `sim-cli from-cad robot.step` lists the
+solids, `--faces` the axes there are to choose from, and `--plan selection.toml --out robot.toml` writes the machine without the app; in Python these are
+`cad_solids` and `from_cad`.
+
+What to know: serial chains only (arms, gantries), not deltas or other closed loops. The motors, gearboxes and gains of the new
+machine are placeholders until you choose them, and it carries no payload until you enter one (`arm.payload_kg`). The meshes are only drawn: collision checks still use the links as lines. A solid whose surface has gaps is marked,
+and needs a typed mass. Read were files of OpenCascade and hand-made ones; an export of SolidWorks, NX or Inventor has not been tried
+yet. What could not be read is listed.
+
 ### Why does the cycle take this long?
 
 `sim-cli why <machine>` splits the cycle time by its causes: an axis at its speed, acceleration or jerk limit, a motor at its
@@ -1860,6 +1880,26 @@ Stop verdict: stop-dc-link: 224.0 / 257.6 ok
 - One stop at a time: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` writes every signal around it. From Python `ks.Sim(config).stop(1)` stops a stepped simulation, `enable()` switches it on again; the FMU's input `command.stop_category` says how `command.enable` turning false stops the drives; over OPC UA writing 0, 1 or 2 to `command.stop_category` stops the machine.
 - What it does not know: category 2 brakes along the direction of motion, not along a curved path; no jerk limit in a stop; the brakes have one delay for all; nothing has been compared with a measured stop yet (see [validation](validation.md#stops-and-brake-delays)).
 
+### How far away does the light curtain have to be?
+
+`sim-cli safety delta-d3 --set 'safety.device="scanner"' --set safety.detection_capability_m=0.07` stops the cycle at many moments, takes the
+longest stop, adds the response times of the device, the safety controller and the drives, and gives the distance after ISO 13855:2010 for a
+light curtain, a scanner, a two-hand control or a guard with an interlock. With `safety.distance_m` it checks a distance as mounted. The keys are in
+[`[safety]`](config-reference.md#safety-wiring-and-cabinet). In the app it is the first part of the tab Commissioning, in Python `safety`, over MCP
+`safety_distance`.
+
+**It is an estimate for the layout, not a safety proof.** The proof needs the stopping time measured on the finished machine and a risk
+assessment, and the 2024 edition of the standard has further allowances that are not in here.
+
+### Cables, fuse and cabinet
+
+`sim-cli electrics delta-d3` goes from the motors back to the supply, with the currents of your cycle: the cross-section of each motor
+cable, its voltage drop and what the cable leaves of the motor's torque at speed, the supply's current, the fuse, the supply cable, and how
+warm the cabinet gets, with the fan or cooler it needs where that is too warm. Lengths, way of laying, supply and cabinet are in
+[`[wiring]` and `[cabinet]`](config-reference.md#safety-wiring-and-cabinet). Drives of the catalogue count with their printed loss, others with a share of their power, and
+the result says so. Not covered: short-circuit current and disconnection times, EMC, control cables. In the app it is in the tab
+Commissioning, in Python `electrics`, over MCP `cables_and_cabinet`.
+
 ## How accurate and repeatable is an axis?
 
 Run the machine to a line of targets along each axis, as a laser interferometer test does, and see where the tool really stands at each one:
@@ -2436,6 +2476,40 @@ Limits for this task:
 **Vendor traces.** `replay`, `fit` and `identify` take `--map FILE` beside `--trace FILE`: a mapping that says which signals of an export of a SINAMICS (Startdrive), TwinCAT Scope or CODESYS trace, or of any CSV, are the position setpoint, position, speed, torque and torque setpoint, and how to convert their units (LU, increments, mm, 1/min, %, ‰) to rad, rad/s and N m at the motor shaft. A template is in [datasets/template/map.toml](../datasets/template/map.toml).
 
 **Identification without a config.** `sim-cli identify --trace FILE --map FILE` fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
+
+### How exact is my model?
+
+`sim-cli measure my-machine --plan runs` writes two runs and a page of instructions: `fit`, slow and fast moves of each axis on its own, and
+`check`, the same axes at other speeds. Drive both on the real machine, without a payload, and record position setpoint, position, speed and torque of each motor. Then
+
+```bash
+sim-cli measure my-machine --trace fit.csv --check check.csv --write matched.toml --report accuracy.pdf
+```
+
+matches friction and masses to the first recording and says how far the model's torques are off on the second, which it has not seen, before and
+after. `--map` reads a drive's own export, as for `fit`. Above 10 % of a recording's peak torque
+the model fails, and where the check got worse nothing is written. The report ends with whether the cycle's torque reserve covers twice that error. How the axes act on
+each other is only tried with a recording that moves them together: add your own cycle, driven empty, as another `--check`. In the app: tab
+Commissioning; in Python `measuring_runs` and `measure`. [measurement-procedure.md](measurement-procedure.md) says how to measure well.
+
+A recording cannot tell which of two masses that move together is wrong: the first takes the change, the others are named. Springs are not
+matched; for resonances measure a frequency response. On a hexapod the evaluation takes many minutes. The method was tried on simulated recordings of machines
+made heavier on purpose, without noise, and not yet on a real machine's.
+
+### The real leg lengths and zero points
+
+For deltas, hexapods and other machines whose accuracy hangs on their dimensions: `sim-cli calibrate delta-linear --plan 40 --out poses.csv` writes tool poses
+to drive to. Measure each with a laser tracker or a measuring arm, fill in the measured columns, and
+
+```bash
+sim-cli calibrate delta-linear --poses poses.csv --write calibrated.toml --report calibration.pdf
+```
+
+gives each leg's own length, the joints' places and every motor's zero with their standard errors, and the position error before and after. A
+fifth of the poses is kept out of the fit and only checked. The measuring device's own frame is found too; `--known-frame` says it is the machine's. Arms are measured in tool coordinates too. One bad
+reading spoils every value: a pose far off the others is named. Where the poses kept out did not get better, nothing is written. A dimension the
+poses cannot tell from another is named, not guessed. The config has one length for all legs and takes their mean; the single lengths and the zeros belong into your controller. Not found: skewed joints, deflection under load, and lengths from a URDF file (their zeros
+are). In the app: tab Commissioning; in Python `calibration_poses` and `calibrate`, over MCP `calibrate_geometry`.
 
 ## See where torque and energy go
 

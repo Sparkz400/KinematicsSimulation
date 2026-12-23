@@ -2747,6 +2747,36 @@ correction. By hand: the factor of a first-order loop per harmonic, and two axes
 **Limits.** The correction holds for this cycle and this load. Disturbances that differ from pass to pass stay. Whether a real drive takes a
 table of additive setpoints is up to its controller.
 
+## Safety distance
+
+T is the longest stop of `stop::study` over the cycle plus the three response times, d the detection capability, H the field's height (mm and
+s; ISO 13855:2010). Light curtain, d ≤ 40 mm: S = 2000 T + 8 (d - 14), at least 100; above 500 mm S = 1600 T + 8 (d - 14), at least 500. 40 < d ≤ 70 mm: S = 1600 T + 850. Scanner:
+S = 1600 T + max(1200 - 0.4 H, 850) with H ≥ 15 (d - 50). Two hands: S = 1600 T + 250. Guard: S = 1600 T + its reach. A
+stop that does not end, or ends at an end stop, gives no distance.
+
+## Cables and cabinet
+
+A cable's cross-section is the smallest whose current for the way it lies (IEC 60204-1), times the factors for the air's temperature and for bundling,
+is at least the motor's rated current, or the cycle's RMS where that is higher. One conductor has 0.02063 Ω mm²/m (copper at 70 °C) times length over cross-section; three times that goes onto the
+winding resistance of the model, whose loss is R i² with a phase's RMS current, and the cycle is run again. The line current is
+P / (√phases · U · power factor) each millisecond, P the drives' power, their losses and the rest. The fuse is the smallest breaker of characteristic C
+above the RMS current whose instant trip (5 times its rated current) lies above the peak. The cabinet settles at its air's temperature plus heat over k A, with A after IEC 60890:
+free 1.8 h (w + d) + 1.4 w d, on a wall 1.4 w (h + d) + 1.8 d h. Where that is too warm: 3.1 P / ΔT m³/h of air, or a cooler for what the
+walls do not carry.
+
+## Geometric calibration
+
+Least squares over measured minus computed tool pose, by Gauss-Newton with difference quotients of the machine's own `forward`, over the dimensions in the config, a zero offset per motor and the measuring
+device's frame (all six values, or two shifts and one turn for a machine in a plane). Angles count the short way round. On a machine whose motors each drive a leg of their own, each leg has its own dimensions and the pose is the one all legs agree on.
+Every fifth pose is held out and only checked. Values the poses cannot separate are left at the config's and named.
+
+## Measuring runs and match
+
+The recording's position setpoints are replayed (`trace::replay`), and the torque difference is brought down by changing Coulomb and viscous friction, the masses the motors feel, and the rotors'
+inertia, in at most six rounds. The slopes come from the rigid model at the recorded setpoints; a value that follows from the others is left
+out. The payload is off for all of it. The error is the RMS of the torque difference over the recording's peak torque. A recording finer than the setpoints' own cycle is first
+thinned to one row per setpoint: its staircase would otherwise be read as acceleration.
+
 ## Pressing and fixed stops
 
 Source: [`press.rs`](../crates/sim-components/src/press.rs), `Controller::press_on`, `at_stop` and `press_margin` in [`control.rs`](../crates/sim-components/src/control.rs), `Sim::pushes` in [`sim.rs`](../crates/sim-components/src/sim.rs)

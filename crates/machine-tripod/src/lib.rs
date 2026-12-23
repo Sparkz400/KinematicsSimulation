@@ -769,6 +769,9 @@ impl Tripod {
 }
 
 impl Mechanism for Tripod {
+    fn own_legs(&self) -> bool {
+        true
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
         let fail = |mass: &mut [f64], bias: &mut [f64]| {
             mass.fill(f64::NAN);

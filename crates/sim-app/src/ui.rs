@@ -23,9 +23,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use toml::Value;
 
+mod cad;
 pub mod cycle;
 mod design;
 pub mod lesson;
+mod practice;
 mod precision;
 mod project;
 pub mod schematic;
@@ -326,6 +328,10 @@ pub enum ToolTab {
     Design,
     /// A customer's project: variants beside requirements, and the offer (`project`).
     Project,
+    /// Safety distance, cabinet, measuring runs and calibration (`practice`).
+    Practice,
+    /// A machine from a CAD file (`cad`).
+    Cad,
     Path,
     Trace,
     Sweep,
@@ -452,6 +458,8 @@ pub enum Action {
     /// A change of "why?", the best order or place goes into the config; a proposal is opened as the machine shown.
     TakeOver(sim_app::design::TakeOver),
     Project(sim_app::project::ProjectAction),
+    Practice(sim_app::practice::PracticeAction),
+    Cad(sim_app::cad::CadAction),
     /// The 3D view plays the recorded line, or shows the machine again.
     ShowLine(bool),
     /// Where the recorded line's replay stands, and whether it plays.
@@ -1758,6 +1766,8 @@ pub fn tools(
         (ToolTab::Search, "ui-search"),
         (ToolTab::Design, "ui-design"),
         (ToolTab::Project, "ui-project-tab"),
+        (ToolTab::Practice, "ui-practice"),
+        (ToolTab::Cad, "ui-cad-tab"),
         (ToolTab::Path, "ui-path"),
         (ToolTab::Trace, "ui-trace"),
         (ToolTab::Sweep, "ui-sweep-tab"),
@@ -1788,6 +1798,8 @@ pub fn tools(
             ToolTab::Search => search_views::search(ui, model, &mut inputs, actions),
             ToolTab::Design => design::tab(ui, model, &mut inputs, actions),
             ToolTab::Project => project::tab(ui, model, &mut inputs, actions),
+            ToolTab::Practice => practice::tab(ui, model, &mut inputs, actions),
+            ToolTab::Cad => cad::tab(ui, model, &mut inputs, actions),
             ToolTab::Path => path(ui, model, &mut inputs, actions),
             ToolTab::Trace => trace(ui, model, &mut inputs, actions),
             ToolTab::Sweep => sweep(ui, model, &mut inputs, actions),

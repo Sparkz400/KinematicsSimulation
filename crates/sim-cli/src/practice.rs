@@ -1,0 +1,136 @@
+//! What is needed to build and commission the machine: `safety`, `electrics`, `calibrate`, `measure` and `from-cad`.
+
+use super::{Args, Failure, io, judged, load_trace, machine_and_config, named_config, output, read, write_file};
+use sim_components::finding::Findings;
+use sim_components::trace::{Trace, TraceError};
+use sim_components::{calibrate as calibration, electrics as wiring, measure as measuring, safety as guarding, step};
+use sim_core::{Config, MachineEntry, Translations};
+use sim_machines::cad_machine::{Plan, joint_of};
+use std::io::Write;
+use std::path::Path;
+
+/// The rows as CSV, the notes on the error stream, `--report FILE` as HTML or PDF, `--write FILE` the config; exit code 1
+/// where a row fails.
+fn tell(
+    args: &Args,
+    entry: &'static MachineEntry,
+    found: &Findings,
+    config: Option<&Config>,
+    tr: &Translations,
+) -> Result<(), Failure> {
+    let mut out = output(args, "--out")?;
+    out.write_all(found.csv().as_bytes()).and_then(|()| out.flush()).map_err(io)?;
+    found.note_texts(tr).iter().for_each(|line| eprintln!("{line}"));
+    if let Some(path) = args.option("--report") {
+        let report = found.report(tr.tr(entry.key), tr);
+        write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)?;
+    }
+    if let (Some(path), Some(config)) = (args.option("--write"), config) {
+        // The parts named in the config stay named.
+        let config = sim_components::catalog::with_found(entry, &named_config(args)?.1, config)?;
+        write_file(path, config.to_text()?.as_bytes())?;
+    }
+    judged(found.passed());
+    Ok(())
+}
+
+/// `safety <machine>`: the safety distance to the machine from its own stopping time (`sim_components::safety`).
+pub(super) fn safety(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let found = guarding::study(entry, &cfg, args.whole("--points", 20, 0, 10_000)?)?;
+    tell(args, entry, &found, None, tr)
+}
+
+/// `electrics <machine>`: motor cables, supply, fuse and the cabinet's warmth over the cycle (`sim_components::electrics`).
+pub(super) fn electrics(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
+    tell(args, entry, &wiring::study(entry, &named, &cfg)?, None, tr)
+}
+
+/// `calibrate <machine>`: `--plan N` poses to measure as a table, or with `--poses FILE` the arms' lengths and the motors'
+/// zeros from the filled one (`sim_components::calibrate`).
+pub(super) fn calibrate(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let Some(path) = args.option("--poses") else {
+        if args.option("--plan").is_none() {
+            return Err(Failure("cli-usage", String::new()));
+        }
+        let table = calibration::plan(entry, &cfg, args.whole("--plan", 40, 5, 10_000)?)?;
+        let mut out = output(args, "--out")?;
+        return out.write_all(table.as_bytes()).and_then(|()| out.flush()).map_err(io);
+    };
+    let poses = calibration::parse(entry, &cfg, &read(path)?)?;
+    let done = calibration::fit(entry, &cfg, &poses, args.flag("--known-frame"))?;
+    tell(args, entry, &done.findings, Some(&done.config), tr)
+}
+
+/// `measure <machine>`: `--plan DIR` the runs to record (`sim_components::measure::plan`), or with `--trace FILE` and
+/// `--check FILE` (as often as there are recordings) how exact the model is, before and after it is matched.
+pub(super) fn measure(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let machine = (entry.build)(&cfg)?;
+    if let Some(folder) = args.option("--plan") {
+        let runs = measuring::plan(entry, &cfg)?;
+        std::fs::create_dir_all(folder).map_err(|e| Failure("cli-error-io", format!("{folder}: {e}")))?;
+        for (name, bytes) in measuring::files(machine.as_ref(), &runs, tr) {
+            write_file(&Path::new(folder).join(name).to_string_lossy(), &bytes)?;
+        }
+        eprintln!("{}", tr.tr_arg("cli-measure-planned", folder));
+        return Ok(());
+    }
+    let motors = machine.motors().to_vec();
+    let path = args.option("--trace").ok_or(Failure("cli-usage", String::new()))?;
+    let fit = load_trace(args, path, &motors, tr)?.trace;
+    let checks: Vec<(String, Trace)> = args
+        .options("--check")
+        .into_iter()
+        .map(|file| Ok((measuring::name_of(file), load_trace(args, file, &motors, tr)?.trace)))
+        .collect::<Result<_, Failure>>()?;
+    let matched = measuring::evaluate(entry, &cfg, &fit, &checks).map_err(|e: TraceError| Failure(e.key, e.detail))?;
+    tell(args, entry, &matched.findings, Some(&matched.config), tr)
+}
+
+/// `from-cad FILE.step`: without a plan its solids, and with `--faces` the axes to choose joints from; with `--plan FILE`
+/// (`sim_machines::cad_machine`) the machine file `--out` and the meshes of its links beside it.
+pub(super) fn from_cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let path = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
+    let bytes = std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+    let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| Failure(e.key, format!("{path} {}", e.detail)))?;
+    model.skipped.iter().for_each(|(key, what)| eprintln!("{}: {what}", tr.tr(key)));
+    let Some(plan) = args.option("--plan") else {
+        let mut out = output(args, "--out")?;
+        let quoted = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+        if args.flag("--faces") {
+            writeln!(out, "solid,name,face,moves,x_m,y_m,z_m,axis_x,axis_y,axis_z").map_err(io)?;
+            for (s, solid) in model.solids.iter().enumerate() {
+                for (f, joint) in solid.faces.iter().enumerate().filter_map(|(f, face)| Some((f, joint_of(face, "")?)))
+                {
+                    let ([x, y, z], [a, b, c]) = (joint.origin, joint.axis);
+                    let moves = if joint.slides { "slides" } else { "turns" };
+                    writeln!(out, "{s},{},{f},{moves},{x:.6},{y:.6},{z:.6},{a:.6},{b:.6},{c:.6}", quoted(&solid.name))
+                        .map_err(io)?;
+                }
+            }
+        } else {
+            writeln!(out, "solid,name,volume_m3,com_x_m,com_y_m,com_z_m,closed").map_err(io)?;
+            for (s, solid) in model.solids.iter().enumerate() {
+                let [x, y, z] = solid.com;
+                let (name, volume) = (quoted(&solid.name), solid.volume);
+                writeln!(out, "{s},{name},{volume:.6e},{x:.6},{y:.6},{z:.6},{}", solid.closed).map_err(io)?;
+            }
+        }
+        return out.flush().map_err(io);
+    };
+    let plan = Plan::parse(&read(plan)?)?;
+    let target = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
+    if Path::new(target).extension().is_none_or(|e| e != "toml") {
+        return Err(Failure("cli-error-bad-argument", format!("--out {target} (.toml)")));
+    }
+    let id = Path::new(target).file_stem().and_then(|s| s.to_str()).unwrap_or("machine");
+    let built = plan.build(&model, id)?;
+    built.save(Path::new(target)).map_err(|e| Failure("cli-error-io", e))?;
+    for (k, body) in built.chain.bodies.iter().enumerate() {
+        eprintln!("{} {}: {:.3} kg", k + 1, body.name, body.inertial.mass);
+    }
+    Ok(())
+}

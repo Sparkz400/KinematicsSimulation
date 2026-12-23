@@ -2077,6 +2077,37 @@ The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `s
 
 With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
 
+## Safety, wiring and cabinet
+
+`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety` and `sim-cli electrics`, the app's tab Commissioning and Python read them, the simulation does
+not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `safety.device` | `"light-curtain"` | `"light-curtain"`, `"scanner"` (a level field), `"two-hand"` or `"guard"` (interlocked, without locking) |
+| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07 |
+| `safety.field_height_m` | 0.3 | Height of a scanner's field over the floor, at most 1 m and at least 15 (d - 0.05 m) |
+| `safety.guard_reach_m` | 0.0 | How far a hand reaches through the guard's opening (ISO 13857) |
+| `safety.device_response_s`, `safety.controller_response_s`, `safety.drive_response_s` | 0.015, 0.03, 0.01 | Response times, added to the machine's own stop |
+| `safety.stop_category` | 1 | 0, 1 or 2 (IEC 60204-1), as `sim-cli stop --category` |
+| `safety.distance_m` | 0.0 | The distance as mounted, which is then checked; 0: none |
+| `wiring.motor_cable_length_m` | 10.0 | One value, or a list with one per motor |
+| `wiring.motor_cable_mm2` | 0.0 | The motor cable's cross-section, one or a list; 0: chosen |
+| `wiring.max_voltage_drop` | 0.05 | The supply cable's highest drop, as a share of the line voltage (IEC 60204-1 recommends at most 5 %) |
+| `wiring.method` | `"C"` | How the cables lie: `"B1"`, `"B2"`, `"C"` or `"E"` (IEC 60204-1) |
+| `wiring.ambient_c`, `wiring.cables_together` | 40.0, 1 | The air around the cables (at most 60 °C) and how many loaded ones are bundled (at most 14) |
+| `wiring.line_voltage_v`, `wiring.phases` | 400.0, 3 | The supply between two lines, 1 or 3 phases |
+| `wiring.supply_cable_length_m`, `wiring.supply_cable_mm2` | 20.0, 0.0 | The supply cable; 0 mm²: chosen |
+| `wiring.power_factor` | 0.65 | Of the rectifier, without a choke |
+| `wiring.other_power_w` | 200.0 | What else hangs on the supply |
+| `cabinet.width_m`, `cabinet.height_m`, `cabinet.depth_m` | 0.8, 1.0, 0.3 | The cabinet's size |
+| `cabinet.placement` | `"wall"` | `"free"` or `"wall"` |
+| `cabinet.heat_transfer_w_m2k` | 5.5 | Heat through painted sheet steel, as the cabinet makers calculate |
+| `cabinet.ambient_c`, `cabinet.max_inside_c` | 30.0, 40.0 | The air around the cabinet, and the warmest its inside may get |
+| `cabinet.other_heat_w` | 50.0 | The heat of what is not a drive |
+| `cabinet.resistor_inside` | false | Whether the braking resistors are in the cabinet |
+| `cabinet.drive_loss_share` | 0.05 | The share of its mean power a drive without a printed loss turns into heat |
+
 ## `design.toml`
 
 Not part of a config: the dimensions `--resize` and the search `sim-cli design` may change on a machine and what of its config

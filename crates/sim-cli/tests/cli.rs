@@ -3321,3 +3321,62 @@ fn aas_writes_a_shell_with_the_users_words_and_the_fmu() {
     assert!(!out.status.success() && text(&out.stderr).contains("shell.manufacturer"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What is asked for on the way to the built machine: a distance from the stopping time, the cabinet, tables to measure
+/// with, a match of a machine heavier than its config, and a machine from a CAD file that the command line then runs.
+#[test]
+fn the_commissioning_commands_do_their_work() {
+    let folder = std::env::temp_dir().join(format!("sim-cli-practice-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str| folder.join(name).display().to_string();
+    // One motor and a carriage to weigh.
+    let first = MACHINES
+        .iter()
+        .find(|m| {
+            let cfg = m.config();
+            cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+        })
+        .unwrap()
+        .id;
+    let safety =
+        cli(&["safety", first, "--points", "2", "--set", "safety.distance_m=0.001", "--report", &file("s.pdf")]);
+    // Mounted a millimetre away: too near, so the check fails.
+    assert_judged(&safety);
+    assert!(text(&safety.stdout).contains("FAIL"), "{}", text(&safety.stdout));
+    assert!(std::fs::read(file("s.pdf")).unwrap().starts_with(b"%PDF"));
+    let electrics = cli(&["electrics", first]);
+    assert_judged(&electrics);
+    assert!(text(&electrics.stdout).lines().any(|l| l.starts_with("fuse,")), "{}", text(&electrics.stdout));
+    let poses = cli(&["calibrate", first, "--plan", "7"]);
+    assert_eq!(text(&poses.stdout).lines().count(), 8, "{}", text(&poses.stderr));
+
+    let plan = cli(&["measure", first, "--plan", &file("runs")]);
+    assert!(plan.status.success(), "{}", text(&plan.stderr));
+    // The shorter run alone, for both: how well a match does is tested where it is computed.
+    let (way, trace, new) = (file("runs/check-tool.csv"), file("check.csv"), file("new.toml"));
+    // Driven empty, as the instructions say.
+    let heavier = ["--set", "mass.carriage_kg=5", "--set", "effects.payload=false"];
+    let ran = cli(&[&["run", first], &heavier[..], &["--trajectory", &way, "--out", &trace]].concat());
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let matched = cli(&["measure", first, "--trace", &trace, "--check", &trace, "--write", &new]);
+    assert_judged(&matched);
+    let config = sim_core::Config::parse(&std::fs::read_to_string(&new).unwrap()).unwrap();
+    assert!((config.f64("mass.carriage_kg").unwrap() - 5.0).abs() < 0.05, "{}", text(&matched.stdout));
+
+    let step = concat!(env!("CARGO_MANIFEST_DIR"), "/../sim-components/tests/step/block.step");
+    let faces = cli(&["from-cad", step, "--faces"]);
+    let faces = text(&faces.stdout);
+    let bore: Vec<&str> = faces.lines().find(|l| l.contains(",turns,")).unwrap().rsplitn(7, ',').collect();
+    let (axis, origin) = ([bore[2], bore[1], bore[0]].join(", "), [bore[5], bore[4], bore[3]].join(", "));
+    let name = faces.lines().nth(1).unwrap().split('"').nth(1).unwrap();
+    let selection = format!(
+        "up = \"z\"\n[[joint]]\nname = \"arm\"\nmoves = \"turns\"\norigin_m = [{origin}]\naxis = [{axis}]\nmin_rad = -1.0\n\
+         max_rad = 1.0\n[[part]]\nsolid = 0\nname = \"{name}\"\nlink = 1\ndensity_kgm3 = 7850.0\n"
+    );
+    std::fs::write(file("plan.toml"), selection).unwrap();
+    let made = cli(&["from-cad", step, "--plan", &file("plan.toml"), "--out", &file("mine.toml")]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let ran = cli(&["run", "--machine-file", &file("mine.toml"), "--time", "0.1"]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    std::fs::remove_dir_all(folder).unwrap();
+}

@@ -426,6 +426,45 @@ def use_catalog(catalog: str | PathLike[str] | None = None, *, extra: str | Path
     """The catalogue from a folder (a copy of `catalog/`) in place of the built-in one, and over it the company's own parts
     from `extra`. For the whole process and once, before any part is looked up."""
 
+def safety(
+    config: Config, *, stops: int = 20, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """The distance a protective device needs (ISO 13855), from stops at `stops` moments of the cycle; settings in the
+    config's [safety]. "rows" (quantity, of, value, standard_error, unit, limit, ok), "passed" and "notes"; `report` writes
+    them as .pdf or .html. An estimate for the layout, not a safety proof."""
+
+def electrics(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """Motor cables, voltage drop, supply, fuse and the cabinet's warmth over the cycle, as `safety` gives its findings;
+    settings in [wiring] and [cabinet]."""
+
+def calibration_poses(config: Config, *, poses: int = 40) -> str:
+    """A CSV table of tool poses to measure, the measured columns empty."""
+
+def calibrate(
+    config: Config, table: str, *, known_frame: bool = False, report: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """The real dimensions and motor zeros from the filled table's text: findings as `safety` gives them, and "config" with
+    the dimensions found. `known_frame`: measured in the machine's own frame."""
+
+def measuring_runs(config: Config, folder: str | PathLike[str], *, lang: Literal["en", "de"] = "en") -> list[str]:
+    """Writes the runs to drive on the real machine and the instructions into `folder`; the files' names."""
+
+def measure(
+    config: Config, *, trace_file: str | PathLike[str], checks: Sequence[str | PathLike[str]] = (),
+    map_file: str | PathLike[str] | None = None, report: str | None = None, lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """How exact the model is: masses and friction are matched to `trace_file` and compared, before and after, with the
+    recordings `checks`. Findings as `safety` gives them, and "config" with the matched values."""
+
+def cad_solids(path: str | PathLike[str]) -> list[dict[str, Any]]:
+    """The solids of a STEP file: name, volume_m3, centre_m, closed (else its mass has to be given) and "faces" (face, moves,
+    origin_m, axis), the axes to choose joints from."""
+
+def from_cad(path: str | PathLike[str], plan: str, machine_file: str | PathLike[str]) -> list[float]:
+    """Writes a machine file and its links' meshes from a STEP file and a plan's text (joints, solids and masses; see
+    docs/user-guide.md); the mass in kg of what each joint carries."""
+
 def urdf_as_machine_file(text: str, name: str) -> str:
     """A URDF file's text as a machine file's, its joints as [[machine.joint]] nodes."""
 

@@ -80,10 +80,22 @@ pub struct Arrow {
     pub owner_key: &'static str,
 }
 
+/// Where a link of the machine is: `link-0` the base, `link-1` what the first joint carries, and so on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub id: String,
+    pub pos: [f64; 3],
+    /// The link's axes in the scene, as the columns of a rotation matrix.
+    pub rot: [[f64; 3]; 3],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub parts: Vec<Part>,
     pub labels: Vec<Label>,
+    /// The frames of the machine's links, for a CAD mesh of each (`<id>.glb`, in the link's frame) to move with. Filled
+    /// in by a machine whose links turn freely in space; the parts stand for those without a mesh.
+    pub frames: Vec<Frame>,
     /// Forces worth seeing, e.g. the belt's pull on the carriage. Filled in by the machine.
     pub arrows: Vec<Arrow>,
     /// Where the tool is in the scene right now (`Machine::scene_point` of its pose), for drawing the path
@@ -108,6 +120,7 @@ impl Default for Scene {
         Self {
             parts: Vec::new(),
             labels: Vec::new(),
+            frames: Vec::new(),
             arrows: Vec::new(),
             tool: None,
             planned: None,

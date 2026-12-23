@@ -642,6 +642,9 @@ impl Hexapod {
 }
 
 impl Mechanism for Hexapod {
+    fn own_legs(&self) -> bool {
+        true
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
         let Some((legs, r, jinv)) = self.warm_pose(q) else {
             mass.fill(f64::NAN);

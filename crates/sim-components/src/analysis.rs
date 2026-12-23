@@ -1723,7 +1723,42 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 294] = [
+pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
+    // The protective device, the wiring and the cabinet (`practice`).
+    "safety",
+    "safety.device",
+    "safety.detection_capability_m",
+    "safety.field_height_m",
+    "safety.guard_reach_m",
+    "safety.device_response_s",
+    "safety.controller_response_s",
+    "safety.drive_response_s",
+    "safety.stop_category",
+    "safety.distance_m",
+    "wiring",
+    "wiring.motor_cable_length_m",
+    "wiring.motor_cable_mm2",
+    "wiring.max_voltage_drop",
+    "wiring.method",
+    "wiring.ambient_c",
+    "wiring.cables_together",
+    "wiring.line_voltage_v",
+    "wiring.phases",
+    "wiring.supply_cable_length_m",
+    "wiring.supply_cable_mm2",
+    "wiring.power_factor",
+    "wiring.other_power_w",
+    "cabinet",
+    "cabinet.width_m",
+    "cabinet.height_m",
+    "cabinet.depth_m",
+    "cabinet.placement",
+    "cabinet.heat_transfer_w_m2k",
+    "cabinet.ambient_c",
+    "cabinet.max_inside_c",
+    "cabinet.other_heat_w",
+    "cabinet.resistor_inside",
+    "cabinet.drive_loss_share",
     // The workpiece and the force control (`press`).
     "contact",
     "contact.axis",

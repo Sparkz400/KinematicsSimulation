@@ -1119,6 +1119,9 @@ impl LinearDelta {
 }
 
 impl Machine for LinearDelta {
+    fn own_legs(&self) -> bool {
+        true
+    }
     /// The plate (with the payload and the rods' share) at the tool, the carriages (with theirs) on their columns, moving
     /// along them, and each column's pulley and rotor at its top spinning about the horizontal across the column,
     /// positive as the carriage rises. What does not move is left out (see `FrameMomentum`).

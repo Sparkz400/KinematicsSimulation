@@ -452,6 +452,11 @@ pub trait Machine: Send {
     /// and inertia about the frame kept. The rigid torques are linear in each, which the fit takes its columns from.
     /// (1, [0; 3]) restores it. Nothing by default.
     fn set_link_change(&mut self, _link: usize, _factor: f64, _moment: [f64; 3]) {}
+    /// Whether each motor drives a leg of its own to the platform (a delta, a Stewart platform): motor k's place in `inverse` then
+    /// hangs on leg k's dimensions alone, and a calibration (`calibrate`) finds them per leg. `false` by default.
+    fn own_legs(&self) -> bool {
+        false
+    }
     /// Told every step whether the cycle dwells at a target, for machines with a process force there.
     fn set_dwelling(&mut self, _dwelling: bool) {}
     /// An external force on the contact coordinates (`contact_state`, by default the tool's: one component per axis, N,

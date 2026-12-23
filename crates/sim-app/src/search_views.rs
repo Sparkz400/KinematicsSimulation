@@ -5,12 +5,15 @@
 //! kinematics on one task (`sim-cli compare-kinematics`); and for the path tab maps of peak torque and following error
 //! over a plane of the workspace, from a grid of short moves (`move_map`). The window draws them in `ui/search_views.rs`.
 
+use crate::cad::CadWork;
 use crate::design::{Designed, StandForm};
 use crate::line;
 use crate::model::{Curves, Inputs, Job, Message, Table, short};
+use crate::practice::Studied;
 use sim_components::analysis::{Progress, Verdict, utilisation};
 use sim_components::catalog::{self, Candidate, Drives, Options, vendor_of};
 use sim_components::error_budget::{Budget, budget};
+use sim_components::finding::Findings;
 use sim_components::learn::{Learned, learn};
 use sim_components::order::{Grid, Ordered, Placement, best_order, best_place};
 use sim_components::search::{self, KinematicsRow, Task, TransmissionSweep};
@@ -569,9 +572,18 @@ pub enum ViewJob {
     LineRecord,
     /// The project of `Inputs::project`, every variant checked (`project`).
     Project,
+    /// The commissioning tab's (`practice::study`).
+    Safety,
+    Electrics,
+    Measure,
+    Calibrate,
+    /// The STEP file of `Inputs::cad_file` (`cad::read`).
+    Cad,
 }
 
 enum Done {
+    Studied(Box<(Findings, Option<Config>, crate::practice::PracticeForm)>),
+    Cad(Box<CadWork>),
     Project(Box<crate::project::Opened>),
     Line(Box<line::Counted>),
     LineSize(line::Sized),
@@ -609,6 +621,11 @@ pub struct Views {
     /// The recorded line, and whether the 3D view plays it in place of the machine.
     pub recorded: Option<line::Recorded>,
     pub line_shown: bool,
+    /// The commissioning tab's last result of each kind.
+    pub practice: Vec<Studied>,
+    /// The CAD file being made into a machine, and whether the 3D view shows it in place of the machine.
+    pub cad: Option<CadWork>,
+    pub cad_shown: bool,
     /// The profiles, true for the beam's, else the stand's.
     pub profiles: Option<(Config, bool, Vec<Choice>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
@@ -661,6 +678,11 @@ impl Views {
             ViewJob::StandProfiles | ViewJob::BeamProfiles => {
                 profiles(entry, &config, &inputs.stand, kind == ViewJob::BeamProfiles).map_err(refused)
             }
+            ViewJob::Safety | ViewJob::Electrics | ViewJob::Measure | ViewJob::Calibrate => {
+                crate::practice::study(kind, entry, &config, &inputs.practice)
+                    .map(|(findings, found)| Done::Studied(Box::new((findings, found, inputs.practice.clone()))))
+            }
+            ViewJob::Cad => crate::cad::read(inputs.cad_file.trim()).map(|work| Done::Cad(Box::new(work))),
             ViewJob::Project => crate::project::check(&inputs.project).map(|found| Done::Project(Box::new(found))),
             ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),
             ViewJob::LineSize => line::size(&inputs.line).map(Done::LineSize),
@@ -679,8 +701,21 @@ impl Views {
         self.jobs.iter().any(|job| job.0 == kind)
     }
 
-    /// The recorded line while the 3D view shows it.
+    pub fn studied(&self, kind: ViewJob) -> Option<&Studied> {
+        self.practice.iter().find(|s| s.kind == kind)
+    }
+
+    /// Whether the 3D view shows something in place of the machine: a line, or a CAD file.
+    pub fn machine_hidden(&self) -> bool {
+        self.line_shown || self.cad_shown
+    }
+
+    /// What the 3D view draws in place of the machine: the recorded line, or the room of the CAD file, whose solids it
+    /// draws itself.
     pub fn line_scene(&self) -> Option<&sim_core::Scene> {
+        if let Some(work) = self.cad.as_ref().filter(|_| self.cad_shown) {
+            return Some(&work.stand_in);
+        }
         self.recorded.as_ref().filter(|_| self.line_shown).map(line::Recorded::scene)
     }
 
@@ -719,6 +754,17 @@ impl Views {
                 Ok(Done::Order(found)) => self.order = Some((config, found)),
                 Ok(Done::Place(found)) => self.place = Some((config, found)),
                 Ok(Done::Profiles(beam, found)) => self.profiles = Some((config, beam, found)),
+                Ok(Done::Studied(study)) => {
+                    let (findings, found, form) = *study;
+                    self.practice.retain(|s| s.kind != kind);
+                    self.practice.push(Studied { kind, config, findings, found, form });
+                }
+                Ok(Done::Cad(mut work)) => {
+                    if let Some(old) = self.cad.take() {
+                        work.keep(old);
+                    }
+                    (self.cad, self.cad_shown, self.line_shown) = (Some(*work), true, false);
+                }
                 Ok(Done::Project(found)) => self.project = Some(*found),
                 Ok(Done::Line(found)) => self.line = Some(*found),
                 Ok(Done::LineSize(found)) => self.line_size = Some(found),

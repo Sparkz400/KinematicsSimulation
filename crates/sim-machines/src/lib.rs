@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub use sim_netlist::FileError;
 
+pub mod cad_machine;
 pub mod project;
 mod urdf;
 pub use urdf::machine_file as urdf_as_machine_file;

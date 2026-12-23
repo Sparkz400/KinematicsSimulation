@@ -14,7 +14,7 @@ use sim_machines::{LANGUAGES, MACHINES, translations};
 use std::sync::Mutex;
 
 /// A config this crate made, as Python has it: read from its own text, so that every value has its source there.
-fn made(entry: &'static MachineEntry, cfg: &Config) -> PyResult<PyConfig> {
+pub(super) fn made(entry: &'static MachineEntry, cfg: &Config) -> PyResult<PyConfig> {
     let text = cfg.to_text().map_err(|e| config_error(entry, e))?;
     let mut out =
         PyConfig { entry, base: cfg.clone(), sets: Vec::new(), cfg: cfg.clone(), text, source: Some("text".into()) };
@@ -22,7 +22,7 @@ fn made(entry: &'static MachineEntry, cfg: &Config) -> PyResult<PyConfig> {
     Ok(out)
 }
 
-fn language(lang: &str) -> PyResult<()> {
+pub(super) fn language(lang: &str) -> PyResult<()> {
     if LANGUAGES.contains(&lang) { Ok(()) } else { Err(PyValueError::new_err(format!("unknown language: {lang}"))) }
 }
 
