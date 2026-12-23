@@ -1,11 +1,12 @@
 name: CI
 
-# Two runs. The fast one, on a pull request and on a push to main: Linux, the tests up to 5 s, within 10 minutes
-# with a warm build cache (a changed Cargo.lock builds everything again; a job is stopped at 20). The full one, by hand (Actions, CI, "Run workflow") and on a pull request labelled full-tests:
-# every test and the long sweeps on Linux and the fast tests on Windows; hours, so run it before a release and for a
-# change to the physics, not by the clock (until 21 December 2026 it ran every night, eight nights on one commit).
-# Windows on a pull request: the label windows; tools/prepr.ps1 runs the tests there before it is opened.
-# The one required check is ci-ok.
+# Two runs. The fast one, on a pull request and on a push to main: the tests up to 5 s, on Linux and, where the pull
+# request touches what is compiled or tested, on Windows; on main on macOS (arm64) too. Within some 20 minutes with a warm
+# build cache (a changed Cargo.lock builds everything again). The full one: every test and the long sweeps on Linux and
+# the fast tests on Windows and macOS; hours. It runs by hand (Actions, CI, "Run workflow"), on a pull request labelled
+# full-tests, and every Saturday where main changed since the last one (weekly.yml).
+# Labels: macos adds macOS to a pull request's run, windows Windows with its clippy, doctests and Python tests.
+# The one required check is ci-ok; it covers whatever ran.
 on:
   push:
     branches: [main]
@@ -30,6 +31,12 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Only what is shipped (tools/package.*) takes the release profile's link-time optimisation: some 150 test binaries would
+  # each go through it. These are cargo's own defaults for a release build.
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  # Rust's own linker on Windows, much faster than link.exe on the test binaries.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
   # The full run: pytest with its slow tests too, and longer times allowed.
   FULL: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
 
@@ -37,30 +44,51 @@ env:
 # (`!cancelled()`); where their own platform's archive is missing, they fail at its download. No job skips the steps
 # after a failed one: each check is a job of its own, so one red check hides none of the others.
 jobs:
-  # Which platforms this run builds for, and the partitions of its tests: [{os, profile, k, n}].
+  # Which platforms this run is for: `oses` with every check, `builds` with the test binaries and the fast tests, `plc`
+  # with the tests against the wall clock (not macOS: its virtual runners are too slow for their times); and the
+  # partitions of the tests: [{os, profile, k, n}].
   plan:
     if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     outputs:
       oses: ${{ steps.p.outputs.oses }}
+      builds: ${{ steps.p.outputs.builds }}
+      plc: ${{ steps.p.outputs.plc }}
       tests: ${{ steps.p.outputs.tests }}
     steps:
+      # On a pull request the commit is its merge into the target branch: against the first parent it is the change.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
       - id: p
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          EVENT: ${{ github.event_name }}
         run: |
-          windows=$FULL
-          case " $LABELS " in *" windows "*) windows=true ;; esac
+          label() { case " $LABELS " in *" $1 "*) return 0 ;; *) return 1 ;; esac }
+          whole=$FULL windows=$FULL macos=$FULL
+          if [ "$EVENT" = push ]; then windows=true macos=true; fi
+          if label windows; then whole=true windows=true; fi
+          if label macos; then macos=true; fi
+          # What is compiled into the programs or read by their tests.
+          if [ "$EVENT" = pull_request ] && git diff --name-only HEAD^1 HEAD | tee /dev/stderr |
+            grep -qE '^(crates|catalog|datasets|examples|lessons|machines|schema|\.config)/|^Cargo\.|^\.github/workflows/ci\.yml$'
+          then windows=true; fi
           part() { for k in $(seq "$3"); do echo "{\"os\":\"$1\",\"profile\":\"$2\",\"k\":$k,\"n\":$3}"; done; }
-          oses='["ubuntu-latest"]'
-          if [ "$windows" = true ]; then oses='["ubuntu-latest","windows-latest"]'; fi
-          tests=$({
-            if [ "$FULL" = true ]; then part ubuntu-latest ci-full 12; else part ubuntu-latest ci 2; fi
-            if [ "$windows" = true ]; then part windows-latest ci 2; fi
-          } | paste -sd, -)
-          echo "oses=$oses" >> "$GITHUB_OUTPUT"
-          echo "tests=[$tests]" >> "$GITHUB_OUTPUT"
-          echo "platforms: $oses, tests: [$tests]"
+          list() { printf '"%s"\n' "$@" | paste -sd, - | sed 's/.*/[&]/'; }
+          oses=(ubuntu-latest) builds=(ubuntu-latest)
+          if [ "$FULL" = true ]; then tests=$(part ubuntu-latest ci-full 12); else tests=$(part ubuntu-latest ci 2); fi
+          if [ "$whole" = true ]; then oses+=(windows-latest); fi
+          if [ "$windows" = true ]; then builds+=(windows-latest); tests+=$'\n'$(part windows-latest ci 3); fi
+          plc=("${builds[@]}")
+          if [ "$macos" = true ]; then builds+=(macos-latest); tests+=$'\n'$(part macos-latest ci 2); fi
+          {
+            echo "oses=$(list "${oses[@]}")"
+            echo "builds=$(list "${builds[@]}")"
+            echo "plc=$(list "${plc[@]}")"
+            echo "tests=[$(paste -sd, - <<< "$tests")]"
+          } | tee -a "$GITHUB_OUTPUT"
 
   # Formatting and clippy, without waiting for any test. Every warning fails; the lints allowed on purpose are in the
   # root Cargo.toml ([workspace.lints.clippy]).
@@ -126,9 +154,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.oses) }}
+        os: ${{ fromJSON(needs.plan.outputs.builds) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 60 || 20 }}
+    # 20 minutes on Linux in the fast run; Windows and macOS take twice as long when the cache is cold.
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 60 || matrix.os != 'ubuntu-latest' && 45 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -177,9 +206,9 @@ jobs:
         part: ${{ fromJSON(needs.plan.outputs.tests) }}
     name: test (${{ matrix.part.os }}, ${{ matrix.part.k }})
     runs-on: ${{ matrix.part.os }}
-    # The fast run's partitions take some 3 minutes (21 thread-minutes over two runners of four threads). The full run's
-    # 42 thread-hours over twelve take about an hour each, but one test alone may take 150 minutes (.config/nextest.toml).
-    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || 10 }}
+    # The fast run's partitions take 5 to 8 minutes. The full run's 42 thread-hours over twelve take about an hour each, but
+    # one test alone may take 150 minutes (.config/nextest.toml).
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || matrix.part.os != 'ubuntu-latest' && 20 || 15 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -226,7 +255,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.oses) }}
+        os: ${{ fromJSON(needs.plan.outputs.plc) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 45 || 20 }}
     steps:
@@ -250,7 +279,7 @@ jobs:
           cargo nextest run --archive-file tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite
           --profile ${{ env.FULL == 'true' && 'ci-full' || 'ci' }} -E "package(sim-opcua) & (binary(plc) | binary(soak) | binary(interop))" --test-threads 1
 
-  # By hand only (Actions, CI, "Run workflow"): what every profile leaves out, the long sweeps of the velocity loops'
+  # By hand and on Saturdays (weekly.yml starts it as by hand): what every profile leaves out, the long sweeps of the velocity loops'
   # margins across the bounds and the EXCT-30's worst corner. Each spreads its runs over every core, so one at a time on
   # a runner, and the longest apart. The last group takes every sweep the others do not name, so that a new one is run,
   # not left out. Linux alone: the figures are the same on Windows.
@@ -413,9 +442,9 @@ jobs:
       - name: Wheel
         shell: bash
         run: |
-          pip install maturin==1.16.0
+          pip install -r tools/ci-requirements-tests.txt
           (cd crates/sim-py && maturin build --release --locked --out ../../target/wheels)
-          pip install target/wheels/*.whl "pytest==9.2.0" "pytest-xdist==3.8.0" pandas matplotlib nbformat nbclient ipykernel "fmpy==0.3.32" "mcp==2.3.0"
+          pip install target/wheels/*.whl
       # One worker per core (-n auto); --durations lists the slowest, to see which test made the job slow. The fast run
       # leaves out the tests marked slow (over a minute on a runner; the two sizing tests took 19 and 17 minutes).
       - name: Tests
@@ -444,7 +473,6 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          pip install aas-test-engines==1.0.3
           cli=target/release/sim-cli
           $cli aas single-axis --motor 1FK2104-5AK --shell examples/shell.toml --out axis.aasx
           $cli aas t-gantry --config crates/machine-t-gantry/exct-30.toml --fmi 3 --shell examples/shell.toml --out gantry.aasx
@@ -456,7 +484,6 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          pip install cadquery-ocp==8.0.1.1.0
           python -m unittest discover -s tools/cad -p 'test_cad*.py' -v
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
@@ -481,6 +508,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install jsonschema==4.26.0
+      # The lists with hashes that release.yml and publish-python.yml install, on the Python they install them with: one
+      # package left out (typing-extensions, 1.2.0) and the tag's run failed after the tag was made.
+      - name: The pip lists with hashes are whole
+        if: ${{ !cancelled() }}
+        run: |
+          for list in fmpy maturin smoke; do
+            pip install --dry-run --ignore-installed --require-hashes --only-binary :all: -r "../tools/ci-requirements-$list.txt"
+          done
       - name: Validate
         run: python tools/catalog.py validate
       - name: Tool tests
