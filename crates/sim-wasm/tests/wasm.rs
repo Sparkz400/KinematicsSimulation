@@ -84,25 +84,53 @@ fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half
             sim.scene(&mut scene);
             let (head, parts) = frame.split_at(sim_wasm::HEAD);
             assert_eq!(head[0], sim.time() as f32, "{}", entry.id);
-            assert_eq!(head[5] as usize, scene.parts.len(), "{}", entry.id);
+            // A plate of any outline is a record per triangle: two fewer than its corners.
+            let records = |part: &sim_core::Part| match &part.shape {
+                sim_core::Shape::Prism { outline, .. } => outline.len() - 2,
+                _ => 1,
+            };
+            let drawn: usize = scene.parts.iter().map(records).sum();
+            assert_eq!(head[5] as usize, drawn, "{}", entry.id);
             let samples = head[7] as usize * sim_wasm::sample_len(sim.machine.motors().len());
             let obstacles = head[6] as usize * sim_wasm::RECORD;
-            assert_eq!(parts.len(), sim_wasm::RECORD * scene.parts.len() + obstacles + samples, "{}", entry.id);
+            assert_eq!(parts.len(), sim_wasm::RECORD * drawn + obstacles + samples, "{}", entry.id);
             assert_eq!(head[6] as usize, scene.obstacles.len(), "{}", entry.id);
-            let parts = &parts[..sim_wasm::RECORD * scene.parts.len()];
+            let mut parts = parts[..sim_wasm::RECORD * drawn].as_chunks::<{ sim_wasm::RECORD }>().0;
             if let Some(tool) = scene.tool {
                 assert_eq!(&head[2..5], &tool.map(|v| v as f32), "{}", entry.id);
             }
-            for (part, r) in scene.parts.iter().zip(parts.as_chunks::<{ sim_wasm::RECORD }>().0) {
+            for part in &scene.parts {
+                let (own, rest) = parts.split_at(records(part));
+                parts = rest;
+                let r = &own[0];
                 let column = |c: usize| (r[1 + 4 * c..4 + 4 * c].iter().map(|v| v * v).sum::<f32>()).sqrt() as f64;
-                let (mesh, centre, lengths) = match part.shape {
+                let (mesh, centre, lengths) = match &part.shape {
                     sim_core::Shape::Box { size } => (0.0, part.pos, size.map(f64::abs)),
-                    sim_core::Shape::Cylinder { radius, length } => {
-                        (1.0, part.pos, [2.0 * radius, length, 2.0 * radius])
+                    sim_core::Shape::Cylinder { radius, length } | sim_core::Shape::Screw { radius, length, .. } => {
+                        (1.0, part.pos, [2.0 * radius, *length, 2.0 * radius])
+                    }
+                    sim_core::Shape::Prism { outline, length } => {
+                        // Between them the triangles reach as far along the plate's own x as its corners do.
+                        let x = part.axes()[0];
+                        let far = outline.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+                        let corners = own.iter().flat_map(|r| {
+                            [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5)].map(|(u, v)| {
+                                let place = |i: usize| r[13 + i] + u * r[1 + i] + v * r[9 + i];
+                                (0..3).map(|i| (place(i) as f64 - part.pos[i]) * x[i]).sum::<f64>()
+                            })
+                        });
+                        let reach = corners.fold(f64::MIN, f64::max);
+                        assert!((reach - far).abs() < 1e-5, "{} {}: {reach} for {far}", entry.id, part.id);
+                        assert!(own.iter().all(|r| (r[0], &r[17..20]) == (3.0, &own[0][17..20])) && *length > 0.0);
+                        continue;
                     }
                     sim_core::Shape::Segment { to, width } => {
                         let length = (0..3).map(|i| (to[i] - part.pos[i]).powi(2)).sum::<f64>().sqrt();
-                        (0.0, std::array::from_fn(|i| (part.pos[i] + to[i]) / 2.0), [length, width, 0.004])
+                        let middle = std::array::from_fn(|i| (part.pos[i] + to[i]) / 2.0);
+                        match part.is_round() {
+                            true => (1.0, middle, [*width, length, *width]),
+                            false => (0.0, middle, [length, *width, part.thickness(*width)]),
+                        }
                     }
                 };
                 let what = format!("{} {} at {seconds} s", entry.id, part.id);

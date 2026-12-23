@@ -31,6 +31,7 @@ use sim_components::mech::{
     ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency, wrap_angle,
 };
 use sim_core::balance::{Balance, Balancer};
+use sim_core::draw::Motor;
 use sim_core::{
     Arrow, AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX,
     Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -902,6 +903,21 @@ impl TGantry {
         if self.elastic { beam.mode.as_ref().map(|mode| (beam, mode)) } else { None }
     }
 
+    /// How much lower the beam's point `x` along the drawing stands than without load, for a carriage at `cx` that hangs `w`
+    /// lower, between posts at `posts`: a simple span's bending under a load (`Beam::modal_mass`), and straight on beyond
+    /// the posts.
+    fn beam_drop([left, right]: [f64; 2], cx: f64, w: f64, x: f64) -> f64 {
+        let l = right - left;
+        let a = (cx - left).clamp(1e-3 * l, (1.0 - 1e-3) * l);
+        // `s` from the post on the load's side of the point, the load `a` from it.
+        let phi = |s: f64, a: f64| {
+            let c = l * l - (l - a) * (l - a);
+            let scale = 2.0 * a * a * (l - a);
+            if s < 0.0 { s * c / scale } else { s * (c - s * s) / scale }
+        };
+        w * if x <= left + a { phi(x - left, a) } else { phi(right - x, l - a) }
+    }
+
     /// The beam mode at x: (stiffness k, modal mass M, damping c, dk/dx, dM/dx), 0 without the mode.
     fn beam_mode(&self, x: f64) -> [f64; 5] {
         let Some((beam, mode)) = self.vertical() else { return [0.0; 5] };
@@ -1034,15 +1050,20 @@ impl TGantry {
                 [0.2, 0.7, 0.3],
             ));
         }
+        let hose = [[cx + 0.012, y - 0.022, top + 0.02], [cx + 0.012, y - 0.022, bottom], [cx, y - 0.02, bottom - 0.035]];
+        sim_core::draw::hose(&mut hanging, &hose);
         sim_core::scene::idler(&mut hanging, [cx, bottom], y, half - 0.002, -2.0 * x / half);
         let u = if self.elastic { s[U] } else { 0.0 };
         let tool_arm = -self.scene_point(&[x, z]).unwrap_or_default()[2];
         let lean = (exaggeration * self.flex_at(z).2 * u / tool_arm.max(0.05)).clamp(-0.5, 0.5).asin();
         let (sin, cos) = lean.sin_cos();
         for p in &mut hanging {
-            [p.pos[0], p.pos[2]] =
-                [cx + (p.pos[0] - cx) * cos - p.pos[2] * sin, (p.pos[0] - cx) * sin + p.pos[2] * cos];
-            p.angle += lean;
+            let turned = |p: [f64; 3]| [cx + (p[0] - cx) * cos - p[2] * sin, p[1], (p[0] - cx) * sin + p[2] * cos];
+            p.pos = turned(p.pos);
+            match &mut p.shape {
+                Shape::Segment { to, .. } => *to = turned(*to),
+                _ => p.angle += lean,
+            }
         }
         (hanging, lean)
     }
@@ -1084,7 +1105,7 @@ impl TGantry {
     /// along the beam: m (Z Vx - X Vz) each. The wheels stand as `belt_wraps` has them (and the 3D view and the machine
     /// file draw them): the motor pulleys at the posts, level with the carriage's idlers' middle, the four carriage idlers
     /// 0.03 m + r_i beside the carriage and r + r_i above and below that level, so the runs from them to the pulleys leave
-    /// level at +-r; the bottom idler 0.08 m under the Z axis's point. That level is the Z axis's at z = 0, the place the
+    /// level at +-r; the bottom idler the Z stroke and s under the Z axis's point, the length of the runs to it. That level is the Z axis's at z = 0, the place the
     /// frame's momentum takes moments about (the machine file's carriage, its centre of mass `z_com_drop` above it).
     fn belt_angular(&self, xc: f64, sway: f64, z: f64, v: [f64; 3]) -> f64 {
         let (mu, s, sx, sz) = (self.belt.mass_per_m, self.span_min, self.axes[0].max, self.axes[1].max);
@@ -1135,7 +1156,7 @@ impl TGantry {
             wheel(xc - side, up, -ri),
             wheel(sway - s, 0.0, r),
             wheel(xc - side, -up, -ri),
-            wheel(xc, z - 0.08, ri),
+            wheel(xc, z - self.axes[1].max - s, ri),
             wheel(xc + side, -up, -ri),
             wheel(sway + s + sx, 0.0, r),
             wheel(xc + side, up, -ri),
@@ -2517,8 +2538,9 @@ impl Machine for TGantry {
     }
 
     fn scene(&self, s: &[f64], out: &mut Scene) {
-        use sim_core::scene::{belt_along, drive_unit, idler, on_circle};
-        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_8, TAU};
+        use sim_core::draw::{self, ARC, UPRIGHT, facing, inclined, round_pulleys};
+        use sim_core::scene::{belt_along, drive_unit, idler};
+        use std::f64::consts::{PI, TAU};
         let (x, z, r, ratio) = (s[0], s[1], self.r, self.gearbox.ratio);
         let (sx, sz, span) = (self.axes[0].max, self.axes[1].max, self.span_min);
         let (mut rotor, mut rotor_speed) = ([0.0; 2], [0.0; 2]);
@@ -2543,64 +2565,146 @@ impl Machine for TGantry {
         out.parts.clear();
         out.arrows.clear();
         let post = Shape::Box { size: [0.06, 0.06, -beam_half - floor] };
+        // The beam sags under the carriage, and what rides on it with it.
+        let w = match (&self.beam, self.vertical()) {
+            _ if !self.elastic => 0.0,
+            (_, Some(_)) => s[W],
+            _ => self.sag(x).0,
+        };
+        let drop = out.exaggeration * w;
+        let low = |at: f64| -Self::beam_drop([span, end - span], cx, drop, at);
+        let pieces = if self.beam.is_some() { BEAM_PIECES } else { 1 };
+        let long = (end - 0.14) / pieces as f64;
+        for k in 0..pieces {
+            let (from, to) = (0.07 + k as f64 * long, 0.07 + (k + 1) as f64 * long);
+            let (a, b) = (low(from), low(to));
+            let rot = inclined((b - a).atan2(long));
+            let mut along = |id, size: [f64; 2], y, z, color| {
+                let shape = Shape::Box { size: [long, size[0], size[1]] };
+                out.parts.push(part(id, shape, [0.5 * (from + to), y, z + 0.5 * (a + b)], color).facing(rot));
+            };
+            along("beam", [0.07, 2.0 * beam_half], 0.045, 0.0, [0.62, 0.64, 0.68]);
+            for z in [-0.065, 0.065] {
+                along("rail", [0.014, 0.02], 0.003, z, [0.75, 0.75, 0.79]);
+            }
+        }
         out.parts.extend([
-            part(
-                "beam",
-                Shape::Box { size: [end - 0.14, 0.07, 2.0 * beam_half] },
-                [end / 2.0, 0.045, 0.0],
-                [0.62, 0.64, 0.68],
-            ),
             part("post", post.clone(), [span, 0.045, (floor - beam_half) / 2.0], [0.45, 0.47, 0.5]),
             part("post", post, [end - span, 0.045, (floor - beam_half) / 2.0], [0.45, 0.47, 0.5]),
-            part("carriage", Shape::Box { size: [0.16, 0.02, 0.16] }, [cx, -0.02, 0.0], [0.2, 0.22, 0.26]),
+            part("carriage", Shape::Box { size: [0.16, 0.02, 0.16] }, [cx, -0.02, -drop], [0.2, 0.22, 0.26]),
         ]);
+        for (at, way) in [(span - 0.11, 1.0), (end - span + 0.11, -1.0)] {
+            draw::limit_stop(&mut out.parts, [at, -0.02, 0.05], [way, 0.0, 0.0], [0.0, 0.03, 0.0]);
+        }
+        // The buffers stand on arms along the beam's front, out past its ends.
+        for x in [0.5 * (span - 0.14 + 0.1), end - 0.5 * (span - 0.14 + 0.1)] {
+            let size = [(0.1 - (span - 0.14)).abs().max(0.03), 0.016, 0.014];
+            out.parts.push(part("limit-stop-bracket", Shape::Box { size }, [x, 0.002, 0.043], [0.6, 0.62, 0.65]).seen());
+        }
+        let from = out.parts.len();
         cable_chain(&mut out.parts, end, x, cx, beam_half, self.chain.length0);
-        let (hanging, lean) = self.hanging(s, out.exaggeration);
+        out.parts[from..].iter_mut().for_each(|p| p.pos[2] += low(p.pos[0]));
+        let (mut hanging, lean) = self.hanging(s, out.exaggeration);
+        for p in &mut hanging {
+            p.pos[2] -= drop;
+            if let Shape::Segment { to, .. } = &mut p.shape {
+                to[2] -= drop;
+            }
+        }
+        out.tool = hanging.iter().find(|p| p.id == "flange").map(|p| p.pos);
         let q = if self.elastic { s[Q] } else { 0.0 };
         let turn = |p: [f64; 2]| {
             let (sin, cos) = lean.sin_cos();
-            [cx + (p[0] - cx) * cos - p[1] * sin, (p[0] - cx) * sin + p[1] * cos]
+            [cx + (p[0] - cx) * cos - p[1] * sin, (p[0] - cx) * sin + p[1] * cos - drop]
         };
         out.parts.extend(hanging);
-        // A counterweight behind the beam, a steel plate 160 by 40 mm on its rope over the carriage: down as Z goes up.
+        // The Z axis's own chain in front of it, from the carriage to the Z axis's top.
+        let (fixed, clamp, reach) = ([cx + 0.075, -0.095, 0.07 - drop], turn([cx - 0.015, top + 0.015]), 0.045);
+        let from = out.parts.len();
+        let (down, back) = ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]);
+        let length = sz + span + 0.01 + PI * reach;
+        draw::cable_chain(&mut out.parts, fixed, [clamp[0], -0.095, clamp[1]], down, back, reach, length);
+        out.parts[from..].iter_mut().for_each(|p| p.id = "z-cable-chain");
+        let dark = [0.16, 0.16, 0.17];
+        let arm = Shape::Box { size: [0.03, 0.09, 0.012] };
+        out.parts.push(part("chain-arm", arm, [cx + 0.065, -0.065, 0.07 - drop], dark).seen());
+        let arm = Shape::Box { size: [0.03, 0.05, 0.02] };
+        out.parts.push(part("chain-arm", arm, [clamp[0], -0.09, clamp[1]], dark).turned(lean).seen());
+        // A counterweight behind the beam, a steel plate 160 by 40 mm on its rope from the Z axis's foot over two sheaves on
+        // the carriage: down as Z goes up.
         for (_, _, mass, ratio) in self.balance.weights() {
             let height = mass / (7850.0 * 0.16 * 0.04);
-            let at = -beam_half - ratio * z;
-            let rope = Shape::Segment { to: [cx, 0.13, at], width: 0.006 };
-            out.parts.push(part("balancer-rope", rope, [cx, 0.13, beam_half], [0.3, 0.3, 0.33]));
+            let (side, over, sheave) = (cx + 0.13, beam_half + 0.07 - drop, 0.02);
+            let (at, foot) = (-beam_half - ratio * z - drop, turn([cx, bottom - 0.03]));
+            let arm = Shape::Box { size: [side - foot[0], 0.02, 0.012] };
+            out.parts.push(part("rope-arm", arm, [0.5 * (side + foot[0]), -0.075, foot[1]], dark).seen());
+            let plate = Shape::Box { size: [0.012, 0.21, 0.03] };
+            out.parts.push(part("rope-arm", plate, [side - 0.012, 0.028, over], dark).seen());
+            let foot_plate = Shape::Box { size: [side - cx, 0.012, 0.03] };
+            out.parts.push(part("rope-arm", foot_plate, [0.5 * (cx + side), -0.02, 0.095 - drop], dark).seen());
+            let up = Shape::Box { size: [0.012, 0.012, over - 0.08 + drop] };
+            out.parts.push(part("rope-arm", up, [side - 0.012, -0.02, 0.5 * (over + 0.08 - drop)], dark).seen());
+            // In the plane across the beam, seen from -x: over the front sheave and the back one.
+            let sheaves = [([0.055, over], -sheave), ([-0.11, over], -sheave)];
+            let way = [([0.075, foot[1]], 0.0), sheaves[0], sheaves[1], ([-0.13, at], 0.0)];
+            let (points, _) = round_pulleys(&way, false);
+            for pair in points.windows(2) {
+                let [a, b] = [pair[0], pair[1]].map(|p| [side, -p[0], p[1]]);
+                let rope = Shape::Segment { to: b, width: 0.006 };
+                out.parts.push(part("balancer-rope", rope, a, [0.3, 0.3, 0.33]));
+            }
+            // A rope running over to the back turns them about the axis across it.
+            for ([y, up], _) in sheaves {
+                let wheel = Shape::Cylinder { radius: sheave - 0.003, length: 0.012 };
+                let rot = facing([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+                let part = part("sheave", wheel, [side, -y, up], [0.5, 0.5, 0.55]).facing(rot);
+                out.parts.push(part.turned(-ratio * z / sheave).seen());
+            }
             let weight = Shape::Box { size: [0.16, 0.04, height] };
-            out.parts.push(part("counterweight", weight, [cx, 0.13, at - height / 2.0], [0.3, 0.32, 0.36]));
+            out.parts.push(part("counterweight", weight, [side, 0.13, at - height / 2.0], [0.3, 0.32, 0.36]));
         }
         // Positive pulley angles turn clockwise seen from the front (the top of the pulley moves right).
-        drive_unit(&mut out.parts, [0.0, 0.0], y, r, -pulley[0], -rotor[0], [0.9, 0.45, 0.1]);
-        drive_unit(&mut out.parts, [end, 0.0], y, r, -pulley[1], -rotor[1], [0.1, 0.45, 0.9]);
+        // The belt runs over the top to the right as a rotor turns forwards: clockwise seen from the front.
+        let ends = [[0.0, low(0.0)], [end, low(end)]];
+        for (k, color) in [[0.9, 0.45, 0.1], [0.1, 0.45, 0.9]].into_iter().enumerate() {
+            let motor = Motor::geared(rotor[k], true, color);
+            drive_unit(&mut out.parts, ends[k], y, r, -pulley[k], motor);
+            // Its cable, along the beam's back and down the post.
+            let plug = motor.plug(&UPRIGHT, [ends[k][0], y + 0.015, ends[k][1]]);
+            let post = if k == 0 { span } else { end - span };
+            let way = [plug[0], plug[1], [post, 0.1, 0.03], [post, 0.085, -0.15], [post, 0.085, floor]];
+            draw::motor_cable(&mut out.parts, &way);
+        }
         // Carriage idlers turn the belt from the beam into the Z axis; the idler at the bottom of
-        // the Z axis turns it around. Each rolls with the belt that passes it (see the module comment).
+        // the Z axis turns it around. Each rolls with the belt that passes it (see the module comment): as Z rises, the
+        // belt on its left goes up past the right side of the idlers there.
         let ri = 0.012;
-        for (side, lower_travel) in [(-1.0, z + 2.0 * x), (1.0, z - 2.0 * x)] {
-            let ix = cx + side * (half + ri);
-            idler(&mut out.parts, [ix, r + ri], y, ri, side * z / ri);
-            idler(&mut out.parts, [ix, -r - ri], y, ri, side * lower_travel / ri);
+        let beside = [-1.0, 1.0].map(|side| cx + side * (half + ri));
+        for (ix, side, lower_travel) in [(beside[0], 1.0, z + 2.0 * x), (beside[1], -1.0, z - 2.0 * x)] {
+            idler(&mut out.parts, [ix, r + ri - drop], y, ri, side * z / ri);
+            idler(&mut out.parts, [ix, -r - ri - drop], y, ri, side * lower_travel / ri);
         }
 
-        // The belt path from the clamp on the left to the clamp on the right. Its length does not
-        // depend on the pose, so teeth at fixed belt length travel around the pulleys by themselves.
-        let (a, b, bend) = ([0.0, 0.0], [end, 0.0], [cx, bottom]);
-        // Each point with the section of the strip that ends at it, and whether that strip is a free horizontal span
-        // (between a motor pulley and a carriage idler), which sags. Strips up to the middle of each motor pulley
-        // belong to the section before it. Points on the Z axis (its ends and the bend at its bottom) lean with it.
-        // The wraps on the motor pulleys get 8 strips per half turn, so the teeth there sit close to the pitch circle
-        // (a chord is 0.994 of its arc and lies r (1 - cos(pi / 16)) = 0.02 r inside it at the middle).
-        let wrap = |centre: [f64; 2], from: f64, sections: [usize; 2]| {
-            (1..=8).map(move |k| (on_circle(centre, r, from + k as f64 * FRAC_PI_8), sections[(k > 4) as usize], false))
-        };
-        let mut key = vec![(turn([left, top]), 0, false), ([left, r], 0, false), ([0.0, r], 0, true)];
-        key.extend(wrap(a, FRAC_PI_2, [0, 1]));
-        key.extend([([left, -r], 1, true), (turn([left, bottom]), 1, false)]);
-        key.extend((5..=7).map(|k| (turn(on_circle(bend, half, k as f64 * FRAC_PI_4)), 1, false)));
-        key.extend([(turn([right, bottom]), 1, false), ([right, -r], 1, false), ([end, -r], 1, true)]);
-        key.extend(wrap(b, -FRAC_PI_2, [1, 2]));
-        key.extend([([right, r], 2, true), (turn([right, top]), 2, false)]);
+        // The belt path from the clamp on the left to the clamp on the right: over the carriage, round the left motor's
+        // pulley, back to the carriage, round the Z axis's foot, and the same on the right. Its length does not depend on
+        // the pose, so teeth at fixed belt length travel around the pulleys by themselves. The Z axis's ends lean with it.
+        let way = [
+            (turn([left, top]), 0.0),
+            ([beside[0], r + ri - drop], -ri),
+            (ends[0], r),
+            ([beside[0], -r - ri - drop], -ri),
+            (turn([cx, bottom]), half),
+            ([beside[1], -r - ri - drop], -ri),
+            (ends[1], r),
+            ([beside[1], r + ri - drop], -ri),
+            (turn([right, top]), 0.0),
+        ];
+        let (points, lengths) = round_pulleys(&way, false);
+        // Pulley k (from 1) has the points from here on, `ARC + 1` of them. The section of the belt changes in the middle of
+        // each motor pulley; the free horizontal spans between those and the carriage sag.
+        let first = |k: usize| 1 + (k - 1) * (ARC + 1);
+        let section_of = |i: usize| [first(2), first(6)].iter().filter(|&&at| i >= at + ARC / 2).count();
+        let level = [first(2), first(3), first(6), first(7)];
         // Sagging spans get points along their sag, drawn larger like the other deflections, but never deeper than a
         // quarter of the span. Each span has a pulley or idler under one end (the motor pulley under the upper spans,
         // the lower carriage idler under the lower ones) and one above or level at the other. It leaves the end with
@@ -2609,23 +2713,22 @@ impl Machine for TGantry {
         // The belt length of every point is that of the straight path, so the teeth keep their places on the belt
         // (`belt_along`).
         let weight = self.belt.mass_per_m * self.g;
-        let (mut path, mut along, mut section) = (vec![key[0].0], vec![0.0], Vec::new());
-        for pair in key.windows(2) {
-            let ((p, _, _), (q, sec, sags)) = (pair[0], pair[1]);
-            let length = (q[0] - p[0]).hypot(q[1] - p[1]);
-            // The motor pulleys stand at the ends, x = 0 and x = end: an upper span has its pulley under the end at
-            // a pulley, a lower span its idler under the end away from it.
-            let at_pulley = |point: [f64; 2]| point[0].abs() < 1e-9 || (point[0] - end).abs() < 1e-9;
-            let level_at_q = if p[1] > 0.0 { at_pulley(q) } else { !at_pulley(q) };
+        let (mut path, mut along, mut section) = (vec![points[0]], vec![0.0], Vec::new());
+        for i in 1..points.len() {
+            let (p, q, sec) = (points[i - 1], points[i], section_of(i - 1));
+            let length = lengths[i] - lengths[i - 1];
+            // The motor pulleys stand at the ends: an upper span has its pulley under the end at a pulley, a lower span its
+            // idler under the end away from it.
+            let sags = level.contains(&i);
+            let level_at_q = i == level[0] || i == level[1];
             let sag =
                 if sags { (out.exaggeration * span_sag(weight, length, tension[sec])).min(length / 4.0) } else { 0.0 };
             let pieces = if sags { SAG_PIECES } else { 1 };
-            let start = *along.last().unwrap();
             for k in 1..=pieces {
                 let t = k as f64 / pieces as f64;
                 let shape = if level_at_q { 6.75 * (1.0 - t) * (1.0 - t) * t } else { 6.75 * t * t * (1.0 - t) };
                 path.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]) - sag * shape]);
-                along.push(start + t * length);
+                along.push(lengths[i - 1] + t * length);
                 section.push(sec);
             }
         }
@@ -2674,6 +2777,11 @@ impl Machine for TGantry {
             if p.id == "post" {
                 p.pos[0] += sway / 2.0;
                 p.angle = post_tilt;
+            } else if let ("motor-cable", Shape::Segment { to, .. }) = (p.id, &mut p.shape) {
+                // The cables down the posts lean with them.
+                let share = |z: f64| ((z - floor) / (-beam_half - floor)).clamp(0.0, 1.0);
+                p.pos[0] += sway * share(p.pos[2]);
+                to[0] += sway * share(to[2]);
             } else {
                 p.pos[0] += sway;
                 if let Shape::Segment { to, .. } = &mut p.shape {
@@ -2683,6 +2791,7 @@ impl Machine for TGantry {
         }
         out.labels.iter_mut().for_each(|l| l.pos[0] += sway);
         out.arrows.iter_mut().for_each(|a| a.pos[0] += sway);
+        out.tool.iter_mut().for_each(|tool| tool[0] += sway);
     }
 
     /// The flange under the idler at the bottom of the Z axis, in the belt plane.
@@ -2702,6 +2811,8 @@ impl Machine for TGantry {
 
 /// How deep a slack belt span is drawn (before `Scene::exaggeration`), and the most any span sags in the drawing.
 const SLACK_SAG: f64 = 0.015;
+/// Straight pieces a beam that sags is drawn in.
+const BEAM_PIECES: usize = 24;
 /// Strips per sagging span: their lengthening over the chord is a little short of the smooth sag's.
 const SAG_PIECES: usize = 6;
 

@@ -64,6 +64,21 @@ The first runs every test and writes their times to `target/nextest/full/junit.x
 `cargo nextest run --cargo-profile quick -p sim-machines -E 'test(=every_effect_switch_changes_the_traces)'`. sim-py
 is built and tested with maturin (see the CI workflow).
 
+### Pictures without a window
+
+`crates/sim-app/src/pictures.rs` draws the app's 3D view off screen, with no window, and writes every machine and machine
+file from two sides as PNG files. It needs a graphics card, so no test run does it by itself. After a change to a
+`scene`, look at the machine:
+
+```
+SIM_PICTURES=<folder> SIM_PICTURES_OF=winder,machines/scara.toml cargo nextest run --cargo-profile quick -p sim-app --run-ignored only -E 'test(=pictures::every_machine_from_two_sides)'
+```
+
+`SIM_PICTURES_OF` leaves the others out; `SIM_PICTURES_AT` is the second of the cycle; `SIM_PICTURES_NEAR=motor:1:4` goes
+four times as near to the second motor; `SIM_PICTURES_SET=a.b=1;c.d=2` sets config values first. The tests of
+`crates/sim-machines/tests/drawing.rs` check what a picture cannot: that nothing floats, that a belt runs as fast as its
+pulleys' faces, and that rods end on their joints.
+
 ### CI
 
 `.github/workflows/ci.yml` runs on every pull request and every push to main, each check a job of its own, so that a

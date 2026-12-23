@@ -14,7 +14,6 @@ use crate::board::{Board, Robot, Rule, Seat};
 use crate::collision::Bodies;
 use crate::conveyor::{Conveyor, Planned};
 use crate::parts::{Kind, PartSource};
-use sim_core::scene::Shape;
 use sim_core::{Aabb, Capsule, Config, ConfigError, MachineEntry, Obstacle, Scene};
 use std::sync::{Arc, Mutex};
 
@@ -838,16 +837,9 @@ impl Running {
         for p in &self.placed {
             let mut own = Scene::default();
             p.sim.scene(&mut own);
-            for part in &mut own.parts {
-                part.pos = p.out(part.pos);
-                match &mut part.shape {
-                    Shape::Segment { to, .. } => *to = p.out(*to),
-                    // Half a turn about z takes an angle from +x towards +z to one from -x; a part laid flat turns about z
-                    // itself and looks the same.
-                    _ if p.sign < 0.0 && !part.flat => part.angle = -part.angle,
-                    _ => {}
-                }
-            }
+            // A machine across the belt stands half a turn about z round.
+            let round = [[p.sign, 0.0, 0.0], [0.0, p.sign, 0.0], [0.0, 0.0, 1.0]];
+            own.parts.iter_mut().for_each(|part| part.carry(&round, p.shift));
             for arrow in &mut own.arrows {
                 arrow.pos = p.out(arrow.pos);
                 (arrow.force[0], arrow.force[1]) = (p.sign * arrow.force[0], p.sign * arrow.force[1]);

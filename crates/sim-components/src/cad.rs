@@ -3,20 +3,21 @@
 //! is to stand in, and no drawing to make it from. The file says so.
 
 use serde_json::json;
+use sim_core::draw::{V3, cross, dot, ears};
 use sim_core::scene::{Part, Shape};
 use std::fmt::Write as _;
-
-type V3 = [f64; 3];
 
 /// Said in the file: a reader of the file alone has to know.
 pub const NOTE: &str = "Envelope bodies of a simulation model for space planning; not a manufacturing drawing";
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Form {
     /// Edges along the body's own axes.
     Box(V3),
     /// Along the body's own z.
     Cylinder { radius: f64, length: f64 },
+    /// A closed outline in the body's own x and y, counter-clockwise, drawn out along its z.
+    Prism { outline: Vec<[f64; 2]>, length: f64 },
 }
 
 /// One body: its middle in the scene (m, z up), and its own axes there.
@@ -29,70 +30,42 @@ pub struct Body {
     pub color: [f32; 3],
 }
 
-fn cross(a: V3, b: V3) -> V3 {
-    std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])
-}
-
-fn dot(a: V3, b: V3) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-/// The axes of a straight piece along `along` (of length 1): turned the shortest way from x, as the 3D view draws it, so
-/// that a strip lies as it does there.
-fn axes_along(along: V3) -> [V3; 3] {
-    let c = along[0];
-    if c < -1.0 + 1e-12 {
-        return [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]];
-    }
-    // The turn about x cross along by the angle between: v + n x v + n x (n x v) / (1 + c).
-    let n = cross([1.0, 0.0, 0.0], along);
-    let turn = |v: V3| -> V3 {
-        let (once, twice) = (cross(n, v), cross(n, cross(n, v)));
-        std::array::from_fn(|i| v[i] + once[i] + twice[i] / (1.0 + c))
-    };
-    [turn([1.0, 0.0, 0.0]), turn([0.0, 1.0, 0.0]), turn([0.0, 0.0, 1.0])]
-}
-
 /// The scene's parts as bodies, each with its id and, where several share one, a number. What has no volume is left out.
 pub fn bodies(parts: &[Part]) -> Vec<Body> {
     let mut out: Vec<Body> = Vec::new();
     for (k, part) in parts.iter().enumerate() {
-        let (sin, cos) = part.angle.sin_cos();
+        let [x, y, z] = part.axes();
+        let back = |v: V3| v.map(|c| -c);
         let (form, at, axes) = match &part.shape {
-            // The angle turns from +x towards +z.
-            Shape::Box { size } => (Form::Box(*size), part.pos, [[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]]),
-            Shape::Cylinder { radius, length } => (
-                Form::Cylinder { radius: *radius, length: *length },
-                part.pos,
-                [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
-            ),
+            Shape::Box { size } => (Form::Box(*size), part.pos, [x, y, z]),
+            Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+                (Form::Cylinder { radius: *radius, length: *length }, part.pos, [x, back(z), y])
+            }
+            Shape::Prism { outline, length } => {
+                (Form::Prism { outline: outline.clone(), length: *length }, part.pos, [x, z, back(y)])
+            }
             Shape::Segment { to, width } => {
-                let along: V3 = std::array::from_fn(|i| to[i] - part.pos[i]);
-                let length = dot(along, along).sqrt();
-                // As the 3D view has it: a belt or a web is a strip 4 mm thick, a rope is round, else as thick as wide.
-                let is = |words: &[&str]| part.id.split('-').any(|w| words.contains(&w));
-                let middle = std::array::from_fn(|i| part.pos[i] + along[i] / 2.0);
+                let (axes, length) = part.strip(*to);
+                let middle = std::array::from_fn(|i| 0.5 * (part.pos[i] + to[i]));
                 if length < 1e-9 {
                     continue;
                 }
-                let axes = axes_along(along.map(|a| a / length));
-                if is(&["cable", "rope", "sling", "hose", "wire", "rod", "forearm", "cylinder"]) {
+                if part.is_round() {
                     let round = Form::Cylinder { radius: width / 2.0, length };
                     (round, middle, [axes[1], axes[2], axes[0]])
                 } else {
-                    let thick = if is(&["belt", "web", "film", "sheet"]) { 0.004 } else { *width };
-                    (Form::Box([length, *width, thick]), middle, axes)
+                    (Form::Box([length, *width, part.thickness(*width)]), middle, axes)
                 }
             }
         };
-        let empty = match form {
+        let empty = match &form {
             Form::Box(size) => size.iter().any(|s| *s < 1e-9),
-            Form::Cylinder { radius, length } => radius < 1e-9 || length < 1e-9,
+            Form::Cylinder { radius, length } => *radius < 1e-9 || *length < 1e-9,
+            Form::Prism { outline, length } => outline.len() < 3 || *length < 1e-9,
         };
         if empty || !at.iter().chain(axes.iter().flatten()).all(|v| v.is_finite()) {
             continue;
         }
-        let axes = if part.flat { axes.map(|a| part.oriented(a)) } else { axes };
         let same = |p: &&Part| p.id == part.id;
         let name = match parts.iter().filter(same).count() {
             1 => part.id.to_string(),
@@ -186,7 +159,7 @@ impl Step {
     }
 
     /// The body about its own origin, mm.
-    fn solid(&mut self, form: Form, name: &str) -> usize {
+    fn solid(&mut self, form: &Form, name: &str) -> usize {
         let faces: Vec<usize> = match form {
             Form::Box(size) => {
                 let half = size.map(|s| s * 500.0);
@@ -239,6 +212,30 @@ impl Step {
                 let over = self.plane([0.0, 0.0, half], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
                 vec![side, self.face(under, &[(bottom, false)]), self.face(over, &[(top, true)])]
             }
+            Form::Prism { outline, length } => {
+                let (n, half) = (outline.len(), length * 500.0);
+                let at = |i: usize, z: f64| -> V3 { [outline[i % n][0] * 1e3, outline[i % n][1] * 1e3, z] };
+                let mut ring = |z: f64| -> (Vec<(usize, V3)>, Vec<usize>) {
+                    let corners: Vec<(usize, V3)> = (0..n).map(|i| (self.vertex(at(i, z)), at(i, z))).collect();
+                    let edges = (0..n).map(|i| self.edge(corners[i], corners[(i + 1) % n])).collect();
+                    (corners, edges)
+                };
+                let ((low, bottom), (high, top)) = (ring(-half), ring(half));
+                let posts: Vec<usize> = (0..n).map(|i| self.edge(low[i], high[i])).collect();
+                let mut faces: Vec<usize> = (0..n)
+                    .map(|i| {
+                        let (a, b, j) = (low[i].1, low[(i + 1) % n].1, (i + 1) % n);
+                        let along = sim_core::draw::unit(sim_core::draw::sub(b, a));
+                        let surface = self.plane(a, cross(along, [0.0, 0.0, 1.0]), along);
+                        self.face(surface, &[(bottom[i], true), (posts[j], true), (top[i], false), (posts[i], false)])
+                    })
+                    .collect();
+                let under = self.plane([0.0, 0.0, -half], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+                let over = self.plane([0.0, 0.0, half], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+                faces.push(self.face(under, &bottom.iter().rev().map(|e| (*e, false)).collect::<Vec<_>>()));
+                faces.push(self.face(over, &top.iter().map(|e| (*e, true)).collect::<Vec<_>>()));
+                faces
+            }
         };
         let faces: Vec<String> = faces.iter().map(|f| format!("#{f}")).collect();
         let shell = self.add(&format!("CLOSED_SHELL('',({}))", faces.join(",")));
@@ -284,7 +281,7 @@ pub fn step(name: &str, bodies: &[Body]) -> String {
     let mut styled = Vec::new();
     for (k, (body, place)) in bodies.iter().zip(places).enumerate() {
         let own = origin(&mut s);
-        let solid = s.solid(body.form, &body.name);
+        let solid = s.solid(&body.form, &body.name);
         let items = format!("#{own},#{solid}");
         let (part, shape) = s.product(&body.name, "ADVANCED_BREP_SHAPE_REPRESENTATION", &items, contexts);
         let used = text(&body.name);
@@ -329,7 +326,7 @@ const SIDES: usize = 32;
 
 /// A body's triangles about its own origin, m: points, normals and the corners of the triangles, seen from outside
 /// counter-clockwise.
-fn mesh(form: Form) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
+fn mesh(form: &Form) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
     let (mut points, mut normals, mut corners) = (Vec::new(), Vec::new(), Vec::new());
     match form {
         Form::Box(size) => {
@@ -369,6 +366,27 @@ fn mesh(form: Form) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
                 corners.extend((1..SIDES as u32 - 1).flat_map(|i| [first, first + i, first + i + 1]));
             }
         }
+        Form::Prism { outline, length } => {
+            let (n, half) = (outline.len(), length / 2.0);
+            for i in 0..n {
+                let (a, b) = (outline[i], outline[(i + 1) % n]);
+                let long = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-12);
+                let out = [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0.0];
+                let first = points.len() as u32;
+                points.extend([[a[0], a[1], -half], [b[0], b[1], -half], [b[0], b[1], half], [a[0], a[1], half]]);
+                normals.extend([out; 4]);
+                corners.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+            }
+            for z in [-1.0, 1.0] {
+                let first = points.len() as u32;
+                points.extend(outline.iter().map(|p| [p[0], p[1], z * half]));
+                normals.extend(outline.iter().map(|_| [0.0, 0.0, z]));
+                for [a, b, c] in ears(outline) {
+                    let (b, c) = if z > 0.0 { (b, c) } else { (c, b) };
+                    corners.extend([a, b, c].map(|i| first + i as u32));
+                }
+            }
+        }
     }
     (points, normals, corners)
 }
@@ -387,7 +405,7 @@ pub struct Shell {
 /// The bodies as a binary glTF 2.0 file (`glb`), saying that they are envelopes.
 fn bodies_glb(name: &str, bodies: &[Body]) -> Vec<u8> {
     let shell = |b: &Body| {
-        let (points, normals, corners) = mesh(b.form);
+        let (points, normals, corners) = mesh(&b.form);
         Shell { name: b.name.clone(), color: b.color, at: b.at, axes: b.axes, points, normals, corners }
     };
     glb(name, NOTE, &bodies.iter().map(shell).collect::<Vec<Shell>>())
@@ -547,7 +565,7 @@ mod tests {
     #[test]
     fn a_mesh_encloses_its_volume() {
         let volume = |form: Form| {
-            let (points, normals, corners) = mesh(form);
+            let (points, normals, corners) = mesh(&form);
             corners.chunks(3).fold(0.0, |sum, t| {
                 let [a, b, c] = [0, 1, 2].map(|i| points[t[i] as usize]);
                 let side = |p: V3| -> V3 { std::array::from_fn(|i| p[i] - a[i]) };
@@ -559,6 +577,9 @@ mod tests {
         let n = SIDES as f64;
         let prism = n / 2.0 * 0.01 * (std::f64::consts::TAU / n).sin() * 0.5;
         assert!((volume(Form::Cylinder { radius: 0.1, length: 0.5 }) - prism).abs() < 1e-12);
+        // An L of three squares of 0.1 m, 0.2 m thick: 3 * 0.01 * 0.2 = 0.006 m3.
+        let l = [[0.0, 0.0], [0.2, 0.0], [0.2, 0.1], [0.1, 0.1], [0.1, 0.2], [0.0, 0.2]];
+        assert!((volume(Form::Prism { outline: l.to_vec(), length: 0.2 }) - 0.006).abs() < 1e-12);
     }
 
     /// Every number of a STEP file that is referred to is there, each edge of a solid is used once each way, and the file

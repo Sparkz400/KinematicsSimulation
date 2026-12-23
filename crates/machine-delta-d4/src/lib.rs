@@ -69,8 +69,9 @@ use sim_components::catalog::motor_config;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, HoldingBrake, ShaftFriction, ThermalFeedback};
 use sim_components::transmission::Converter;
+use sim_core::draw::{self, Motor};
 use sim_core::{
-    AxisInfo, Config, ConfigError, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape,
+    Arrow, AxisInfo, Config, ConfigError, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape,
     SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
@@ -619,7 +620,7 @@ const TUBE_WIDTH: f64 = 0.03;
 const INNER_WIDTH: f64 = 0.016;
 /// The tool motor and its gearbox on the base's axis as drawn and as collision boxes (centre and size, m).
 const MOTOR_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.16], size: [0.09, 0.09, 0.12] };
-const GEARBOX_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.065], size: [0.08, 0.08, 0.05] };
+const GEARBOX_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.07], size: [0.08, 0.08, 0.06] };
 
 impl Machine for Delta4 {
     fn own_legs(&self) -> bool {
@@ -744,6 +745,9 @@ impl Machine for Delta4 {
         self.arms.set_tool_force(&force[..3])
     }
 
+    fn fall(&mut self, s: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        self.arms.fall(&s[..self.n3], dt, around);
+    }
     /// The arms' gearboxes, then the tool's: their hysteresis states move on to where the step ended.
     fn after_step(&mut self, s: &mut [f64], dt: f64) {
         self.arms.after_step(&mut s[..self.n3], dt);
@@ -934,6 +938,11 @@ impl Machine for Delta4 {
         out
     }
 
+    /// The arms' (the D3's).
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<Arrow>) {
+        self.arms.forces(&s[..self.n3], &torque[..3], out);
+    }
+
     /// The D3's scene, then the tool's motor and gearbox in the base's centre, the telescope (outer tube from the upper
     /// joint, inner shaft from the lower), the two joints, and a bar under the platform turned with the tool.
     fn scene(&self, s: &[f64], out: &mut Scene) {
@@ -943,33 +952,47 @@ impl Machine for Delta4 {
         let (rotor, speed) = self.rotor(s);
         let (upper, lower) = self.shaft.joints(p);
         let [(tube_from, tube_to, tube), (inner_from, inner_to, inner)] = self.telescope(p);
-        let dark = [0.25, 0.25, 0.28];
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Box { size: MOTOR_BOX.size },
-            MOTOR_BOX.centre,
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new("gearbox", Shape::Box { size: GEARBOX_BOX.size }, GEARBOX_BOX.centre, dark));
-        out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [0.0, 0.0, 0.225], [0.1, 0.1, 0.1])
-                .turned(rotor),
-        );
-        out.parts.push(Part::new(
-            "shaft-tube",
-            Shape::Segment { to: tube_to, width: tube },
-            tube_from,
-            [0.7, 0.72, 0.75],
-        ));
-        out.parts.push(Part::new(
-            "shaft-inner",
-            Shape::Segment { to: inner_to, width: inner },
-            inner_from,
-            [0.5, 0.5, 0.52],
-        ));
-        for at in [upper, lower] {
-            out.parts.push(Part::new("cardan", Shape::Box { size: [0.035, 0.035, 0.035] }, at, dark));
+        // The motor stands on the base with its shaft down; its rotor's positive turn is the tool's, about z.
+        let motor = Motor {
+            size: [MOTOR_BOX.size[0], MOTOR_BOX.size[2], MOTOR_BOX.size[1]],
+            gearbox: Some([0.5 * GEARBOX_BOX.size[0], GEARBOX_BOX.size[2]]),
+            rotor,
+            reversed: true,
+            color: [0.9, 0.45, 0.1],
+        };
+        let (down, foot) = (draw::facing([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), [0.0, 0.0, 0.04]);
+        draw::motor(&mut out.parts, motor, &down, foot);
+        let plug = motor.plug(&down, foot);
+        draw::motor_cable(&mut out.parts, &[plug[0], plug[1], [0.12, 0.03, 0.24], [0.14, 0.05, 0.3]]);
+        // The telescope turns by the first joint's angle and hands the second joint the tool's turn again.
+        let u = draw::unit(draw::sub(lower, upper));
+        let (_, beta, azimuth) = self.shaft.geometry(p);
+        let spun = azimuth + cardan(beta, c - azimuth);
+        let upright = draw::facing([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+        let bend = draw::about([-azimuth.sin(), azimuth.cos(), 0.0], -beta);
+        let along = draw::compose(&bend, &upright);
+        for (id, from, to, width, color) in [
+            ("shaft-tube", tube_from, tube_to, tube, [0.7, 0.72, 0.75]),
+            ("shaft-inner", inner_from, inner_to, inner, [0.5, 0.5, 0.52]),
+        ] {
+            out.parts.push(Part::new(id, Shape::Segment { to, width }, from, color).facing(along));
         }
+        let dark = [0.25, 0.25, 0.28];
+        for (at, way) in [(upper, 1.0), (lower, -1.0)] {
+            // The cross between the yoke on the upright shaft and the one on the telescope.
+            let cross = Shape::Box { size: [0.035, 0.035, 0.035] };
+            out.parts.push(Part::new("cardan", cross, at, dark).facing(upright).turned(c));
+            let yoke = Shape::Box { size: [0.04, 0.03, 0.02] };
+            let place = draw::add(at, draw::scale(u, 0.022 * way));
+            out.parts.push(Part::new("yoke", yoke, place, [0.55, 0.55, 0.6]).facing(along).turned(spun).seen());
+        }
+        // The lower joint's shaft goes through the platform to the tool.
+        let shaft = Shape::Cylinder { radius: 0.008, length: lower[2] - p[2] + 0.025 };
+        let middle = [lower[0], lower[1], 0.5 * (lower[2] + p[2] - 0.025)];
+        out.parts.push(Part::new("tool-shaft", shaft, middle, [0.5, 0.5, 0.52]).facing(upright).turned(c).seen());
+        // The gripper turns with the tool.
+        let turned = draw::about([0.0, 0.0, 1.0], c);
+        out.parts.iter_mut().filter(|p| p.id == "payload").for_each(|p| p.rot = draw::compose(&p.rot, &turned));
         let half = [0.06 * c.cos(), 0.06 * c.sin(), 0.0];
         let under = [p[0], p[1], p[2] - 0.025];
         out.parts.push(Part::new(
@@ -998,6 +1021,10 @@ impl Machine for Delta4 {
     /// draws them (they stand still with the base).
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let mut out = self.arms.collision_bodies(&s[..self.n3]);
+        // The payload turns with the tool: the box round it is wider by |cos c| + |sin c|.
+        let (sin, cos) = self.turn(s).0.sin_cos();
+        let held = usize::from(!self.arms.is_loose(&s[..self.n3]));
+        out.iter_mut().skip(held).for_each(|load| (0..2).for_each(|i| load.size[i] *= sin.abs() + cos.abs()));
         out.extend([MOTOR_BOX, GEARBOX_BOX]);
         out
     }

@@ -324,18 +324,22 @@ impl ParallelScara {
                     [0.55, 0.55, 0.6],
                 ),
                 Part::new("quill", Shape::Box { size: [0.025, 0.025, -flange] }, [p[0], p[1], 0.5 * flange], [0.7; 3]),
-                Part::new("tool", Shape::Box { size: [0.06, 0.06, 0.02] }, [p[0], p[1], flange - 0.01], [0.3; 3]),
+                Part::new("tool", Shape::Box { size: [0.06, 0.06, 0.02] }, [p[0], p[1], flange - 0.01], [0.3; 3])
+                    .facing(self.tool_attitude(tool)),
             ];
             if self.payload_share > 0.0 && self.m_payload > 0.0 {
-                parts.push(Part::new(
-                    "payload",
-                    Shape::Box { size: [0.12, 0.12, 0.1] },
-                    [p[0], p[1], flange - 0.07],
-                    [0.2, 0.7, 0.3],
-                ));
+                let load = Shape::Box { size: [0.12, 0.12, 0.1] };
+                let part = Part::new("payload", load, [p[0], p[1], flange - 0.07], [0.2, 0.7, 0.3]);
+                parts.push(part.facing(self.tool_attitude(tool)));
             }
             parts
         }
+    }
+
+    /// How the tool stands: turned about the vertical by its own axis, where it has one.
+    fn tool_attitude(&self, tool: &[f64]) -> sim_core::draw::M3 {
+        let turn = self.extras.iter().position(|x| x.screw.is_none()).map_or(0.0, |e| tool[2 + e]);
+        sim_core::draw::about([0.0, 0.0, 1.0], turn)
     }
 
     /// The height of the tool's flange in the scene, the stroke's top `TOOL_DROP` below the plate.
@@ -1433,45 +1437,55 @@ impl Machine for ParallelScara {
             .collect()
     }
 
-    /// The machine in the plane z = 0 of the scene: base beam, per arm a motor and a gearbox box above its shoulder with
-    /// a bar turned by the rotor angle, the arm, the forearm pair's two rods (apart along z, the joints' axis), the
-    /// plate; at the plate the quill down to the tool's flange, the payload under it, a bar across the flange turned
-    /// with the tool, and on top the Z and C motors.
+    /// The machine in the plane z = 0 of the scene: base beam, on it per arm the motor over its shoulder, its gearbox through
+    /// the beam, the arm, the forearm pair's two rods (apart along z, the joints' axis), the plate; through the plate the quill, a
+    /// screw spline whose two nuts the Z and the C motor beside it turn over belts, down to the tool's flange with the payload,
+    /// and a bar across the flange turned with the tool. The motors' cables and the vacuum hose go along the left arm.
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, V3, add, compose, facing, mix};
         let (t, _) = self.arms(s);
         let (rotor, rotor_speed) = self.rotors(s);
         let tool = self.tool_pose(s);
         let p = [tool[0], tool[1]];
         out.parts.clear();
         out.labels.clear();
-        let grey = [0.62, 0.64, 0.68];
-        out.parts.push(Part::new(
-            "base",
-            Shape::Box { size: [2.0 * self.base_radius + 0.2, 0.2, 0.04] },
-            [0.0, 0.0, 0.1],
-            grey,
-        ));
+        let (grey, steel, orange) = ([0.62, 0.64, 0.68], [0.7, 0.7, 0.74], [0.9, 0.45, 0.1]);
+        let beam = Shape::Box { size: [2.0 * self.base_radius + 0.2, 0.2, 0.04] };
+        out.parts.push(Part::new("base", beam, [0.0, 0.0, 0.1], grey));
+        // A motor over what it drives: its shaft points down.
+        let down = facing([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+        let pin = |at: V3, length: f64| {
+            let shape = Shape::Cylinder { radius: 0.008, length };
+            Part::new("joint-pin", shape, at, steel).facing(down).seen()
+        };
+        let mut elbows = [[0.0; 3]; 2];
         for k in 0..2 {
             let side = SIDE[k];
             let shoulder = [side * self.base_radius, 0.0, 0.0];
             // The elbow drawn where the arm ends: the legs' elbow is at e, the arm's end at the base radius.
             let [elbow, ..] = self.legs.elbow(k, t[k]);
             let arm_end = [elbow[0] + side * self.platform_radius, elbow[1], 0.0];
+            elbows[k] = arm_end;
             let at = |z: f64| [side * self.base_radius, 0.0, z];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.09, 0.09, 0.12] },
-                at(0.16),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(Part::new("gearbox", Shape::Box { size: [0.09, 0.09, 0.06] }, at(0.05), [0.25, 0.25, 0.28]));
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, at(0.225), [0.1, 0.1, 0.1])
-                    .turned(rotor[k]),
-            );
+            // The right arm's angle runs from +x towards the tool's side, clockwise seen from above, the left one's mirrored.
+            let motor = Motor {
+                size: [0.08, 0.13, 0.08],
+                gearbox: Some([0.038, 0.09]),
+                rotor: rotor[k],
+                reversed: side < 0.0,
+                color: orange,
+            };
+            draw::motor(&mut out.parts, motor, &down, at(0.03));
+            let plug = motor.plug(&down, at(0.03));
+            let way = [plug[0], plug[1], [0.5 * plug[1][0], 0.05, 0.24], [0.0, 0.08, 0.2], [0.0, 0.09, 0.14]];
+            draw::motor_cable(&mut out.parts, &way);
+            let hub = Shape::Cylinder { radius: 0.03, length: 0.05 };
+            out.parts.push(Part::new("arm-hub", hub, shoulder, [0.3, 0.32, 0.36]).facing(down).seen());
             out.parts.push(Part::new("arm", Shape::Segment { to: arm_end, width: 0.04 }, shoulder, [0.2, 0.22, 0.26]));
+            let foot = [p[0] + side * self.platform_radius, p[1], 0.0];
+            out.parts.extend([pin(arm_end, self.rod_spacing + 0.02), pin(foot, self.rod_spacing + 0.02)]);
             for half in [-0.5 * self.rod_spacing, 0.5 * self.rod_spacing] {
-                let (from, to) = ([arm_end[0], arm_end[1], half], [p[0] + side * self.platform_radius, p[1], half]);
+                let (from, to) = ([arm_end[0], arm_end[1], half], [foot[0], foot[1], half]);
                 out.parts.push(Part::new("forearm", Shape::Segment { to, width: 0.012 }, from, [0.15, 0.15, 0.15]));
             }
             out.labels.push(Label {
@@ -1482,8 +1496,23 @@ impl Machine for ParallelScara {
                 decimals: 0,
             });
         }
-        out.parts.extend(self.on_platform(&tool));
-        let below = [p[0], p[1], self.flange_z(&tool) - 0.17];
+        let flange = self.flange_z(&tool);
+        let top = 0.5 * self.rod_spacing.max(0.06) + 0.015;
+        let stroke = self.extras.iter().position(|x| x.screw.is_some()).map(|e| &self.axes[2 + e]);
+        let long = stroke.map_or(0.0, |a| a.max - a.min) + TOOL_DROP + top + 0.05;
+        for mut part in self.on_platform(&tool) {
+            if part.id == "quill" {
+                let lead = self.extras.iter().find_map(|x| x.screw.as_ref()).map(|screw| screw.lead);
+                part.shape = match lead {
+                    Some(lead) => Shape::Screw { radius: 0.0125, length: long, lead },
+                    None => Shape::Cylinder { radius: 0.0125, length: long },
+                };
+                part.pos[2] = flange + 0.5 * long;
+                part.rot = compose(&self.tool_attitude(&tool), &facing([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]));
+            }
+            out.parts.push(part);
+        }
+        let below = [p[0], p[1], flange - 0.17];
         out.labels.push(Label {
             pos: below,
             owner_key: self.axes[1].key,
@@ -1491,44 +1520,66 @@ impl Machine for ParallelScara {
             unit_key: "unit-m",
             decimals: 3,
         });
-        // The Z motor behind the plate and the C motor in front of it, on top, each with its gearbox where
-        // it has one; the bar across the flange shows the tool's turn.
+        // From the plate back along the left rods and arm to the base; the hose starts at the quill's upper end, the way the
+        // vacuum goes through it.
+        let (elbow, shoulder) = (elbows[0], [SIDE[0] * self.base_radius, 0.0, 0.0]);
+        let above = |at: V3, z: f64| add(at, [0.0, 0.0, z]);
+        let clear = 0.5 * self.rod_spacing + 0.03;
+        let home = move |from: [V3; 2], z: f64| {
+            let foot = [p[0] + SIDE[0] * 0.05, p[1], 0.0];
+            let away = [0.0, 0.11 + z, 0.13];
+            let rods = [above(mix(foot, elbow, 0.4), clear + z), above(elbow, clear + z)];
+            [from[0], from[1], rods[0], rods[1], above(mix(elbow, shoulder, 0.7), clear + z), add(mix(shoulder, [0.0; 3], 0.4), away)]
+        };
         for (e, x) in self.extras.iter().enumerate() {
             let k = 2 + e;
             let state = self.extra_state(s, e);
-            let at = |z: f64| [p[0], p[1] + if x.screw.is_some() { 0.08 } else { -0.08 }, z];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.05, 0.05, 0.08] },
-                at(0.13),
-                [0.9, 0.45, 0.1],
-            ));
-            if !x.joint.coupled {
-                out.parts.push(Part::new("gearbox", Shape::Box { size: [0.05, 0.05, 0.04] }, at(0.07), [0.25; 3]));
-            }
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.04, 0.004, 0.01] }, at(0.18), [0.1; 3])
-                    .turned(x.rotor(state).0),
-            );
+            let lift = x.screw.is_some();
+            let y = if lift { 0.075 } else { -0.075 };
+            // The nut climbs the quill as the motor turns: up for a turn clockwise seen from above. The tool's angle runs the
+            // other way.
+            let motor = Motor {
+                size: [0.05, 0.08, 0.05],
+                gearbox: (!x.joint.coupled).then_some([0.022, 0.035]),
+                rotor: x.rotor(state).0,
+                reversed: !lift,
+                color: orange,
+            };
+            let output = [p[0], p[1] + y, top + 0.024];
+            draw::motor(&mut out.parts, motor, &down, output);
+            let case = Shape::Box { size: [0.045, 0.12, 0.022] };
+            out.parts.push(Part::new("belt-case", case, [p[0], p[1] + 0.5 * y, top + 0.012], [0.3; 3]).seen());
+            draw::motor_cable(&mut out.parts, &home(motor.plug(&down, output), 0.012 * e as f64));
             out.labels.push(Label {
-                pos: at(0.23),
+                pos: [p[0], p[1] + y, 0.23],
                 owner_key: self.motors[k].key,
                 value: x.rotor(state).1 * 60.0 / std::f64::consts::TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
-            if x.screw.is_none() {
-                let (c, flange) = (state[0], self.flange_z(&tool) - 0.025);
+            if !lift {
+                let (c, z) = (state[0], flange - 0.025);
                 let (dx, dy) = (0.05 * c.cos(), 0.05 * c.sin());
-                let to = [p[0] + dx, p[1] + dy, flange];
-                out.parts.push(Part::new(
-                    "tool-bar",
-                    Shape::Segment { to, width: 0.01 },
-                    [p[0] - dx, p[1] - dy, flange],
-                    [0.9, 0.8, 0.1],
-                ));
+                let to = [p[0] + dx, p[1] + dy, z];
+                let bar = Shape::Segment { to, width: 0.01 };
+                out.parts.push(Part::new("tool-bar", bar, [p[0] - dx, p[1] - dy, z], [0.9, 0.8, 0.1]));
             }
         }
+        let end = [p[0], p[1], flange + long];
+        draw::hose(&mut out.parts, &home([end, above(end, 0.04)], -0.012));
+    }
+
+    /// On the plate the push of each forearm pair: together they move it and hold what pushes on the tool in the plane.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let t = self.arms(s).0;
+        let p = self.pose(t).0;
+        let acc = sim_components::base::tool_rates(self, s, torque);
+        let rods: [_; 2] = std::array::from_fn(|k| {
+            let ([elbow, ..], out) = (self.legs.elbow(k, t[k]), SIDE[k] * self.platform_radius);
+            [[elbow[0] + out, elbow[1], 0.0], [p[0] + out, p[1], 0.0]]
+        });
+        let needed = |i: usize| self.m_nt() * acc[i] - self.push[i];
+        sim_components::base::rod_arrows(&rods, [needed(0), needed(1), 0.0], out);
     }
 
     /// The underside of the tool's flange.

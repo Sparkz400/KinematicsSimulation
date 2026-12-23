@@ -492,88 +492,95 @@ impl Mechanism for TogglePress {
         &["ram", "payload"]
     }
 
-    /// Seen from the front: the crown with the top pivot, the two links to the ram on its guide, the rod from the crank's
-    /// pin to the knee, the crank disc with the motor behind it; the bed below the ram's bottom dead centre.
+    /// Seen from the front: the crown with the top pivot, the two links to the ram between its guides, the rod from the
+    /// crank's pin to the knee, the crank disc with the motor behind it; the bed below the ram's bottom dead centre. The
+    /// frame's stretch lets the ram stand higher, as many times as the scene asks for.
+    /// What each link pushes at both its ends, the guides on the ram, and the press force on it.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
+        let p = self.pose(q[0]);
+        let ([upper, lower, rod], (press, _)) =
+            (self.link_forces(q[0], qd[0], qdd[0]), self.press_force(q[0], qd[0]));
+        let ram = [0.0, -p.x[0]];
+        let mut put = |at: [f64; 2], force: [f64; 2], owner_key| {
+            out.push(sim_core::Arrow { pos: [at[0], 0.0, at[1]], force: [force[0], 0.0, force[1]], owner_key });
+        };
+        let mut across = 0.0;
+        for (from, to, push) in [([0.0; 2], p.knee, upper), (p.knee, ram, lower), (p.pin, p.knee, rod)] {
+            let way = [to[0] - from[0], to[1] - from[1]];
+            let force = way.map(|v| push * v / way[0].hypot(way[1]));
+            put(to, force, "force-rod");
+            put(from, force.map(|f| -f), "force-rod");
+            if to == ram {
+                across = force[0];
+            }
+        }
+        put([0.0, ram[1] - 0.03], [-across, 0.0], "force-guide");
+        put([0.0, ram[1] - 0.1], [0.0, press], "force-process");
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        use crate::draw::*;
         let (a, b, r) = (self.a, self.b, self.r);
         let p = self.pose(q[0]);
         let (_, stretch) = self.press_force(q[0], 0.0);
-        let at = |v: [f64; 2]| [v[0], 0.0, v[1]];
-        let ram = -(p.x[0] - stretch);
-        let grey = [0.62, 0.64, 0.68];
-        let bottom = -(a + b) - 0.12;
-        out.parts.push(Part::new("crown", Shape::Box { size: [0.3, 0.12, 0.05] }, [0.0, 0.0, 0.04], grey));
-        out.parts.push(Part::new("bed", Shape::Box { size: [0.3, 0.12, 0.05] }, [0.0, 0.0, bottom], grey));
-        out.parts.push(Part::new(
-            "column",
-            Shape::Segment { to: [-0.17, 0.0, bottom], width: 0.04 },
-            [-0.17, 0.0, 0.04],
-            grey,
-        ));
-        out.parts.push(Part::new(
-            "upper-link",
-            Shape::Segment { to: at(p.knee), width: 0.03 },
-            [0.0; 3],
-            [0.75, 0.75, 0.78],
-        ));
-        out.parts.push(Part::new(
-            "lower-link",
-            Shape::Segment { to: [0.0, 0.0, ram], width: 0.03 },
-            at(p.knee),
-            [0.75, 0.75, 0.78],
-        ));
-        out.parts.push(Part::new("rod", Shape::Segment { to: at(p.knee), width: 0.025 }, at(p.pin), [0.6, 0.6, 0.64]));
-        let centre = at(self.centre);
-        out.parts.push(Part::new(
-            "crank",
-            Shape::Cylinder { radius: 1.25 * r, length: 0.03 },
-            centre,
-            [0.45, 0.47, 0.5],
-        ));
-        out.parts.push(
-            Part::new(
-                "crank-arm",
-                Shape::Box { size: [r, 0.004, 0.2 * r] },
-                [(centre[0] + p.pin[0]) / 2.0, -0.02, (centre[2] + p.pin[1]) / 2.0],
-                [0.1, 0.1, 0.1],
-            )
-            .turned(self.t0 + q[0]),
-        );
-        out.parts.push(Part::new(
-            "ram",
-            Shape::Box { size: [0.12, 0.1, 0.06] },
-            [0.0, 0.0, ram - 0.03],
-            [0.2, 0.22, 0.26],
-        ));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.08, 0.08, 0.04] },
-                [0.0, 0.0, ram - 0.08],
-                [0.2, 0.7, 0.3],
-            ));
+        let at = |v: [f64; 2], y: f64| [v[0], y, v[1]];
+        let ram = -(p.x[0] - out.exaggeration * stretch);
+        // The bed's top 5 mm below the die at the dead centre: the part's thickness.
+        let bottom = -(a + b) - 0.13;
+        let centre = at(self.centre, 0.0);
+        let turn = self.t0 + q[0];
+        out.parts.push(Part::new("crown", Shape::Box { size: [0.36, 0.2, 0.05] }, [0.0, 0.0, 0.05], GREY));
+        out.parts.push(Part::new("bed", Shape::Box { size: [0.36, 0.2, 0.05] }, [0.0, 0.0, bottom], GREY));
+        for (x, y) in [(-0.16, -0.08), (-0.16, 0.08), (0.16, -0.08), (0.16, 0.08)] {
+            let column = Shape::Segment { to: [x, y, bottom], width: 0.03 };
+            out.parts.push(Part::new("column", column, [x, y, 0.05], GREY));
         }
+        // The ram's guides, held by the columns.
+        let slides = [-(a + b) - 0.06, -(a + b) + 0.14];
+        for x in [-0.075, 0.061] {
+            out.parts.push(block("guide", [x, -0.03, slides[0]], [x + 0.014, 0.03, slides[1]], STEEL).seen());
+        }
+        for z in slides {
+            for x in [-0.145, 0.075] {
+                out.parts.push(block("guide-bracket", [x, 0.02, z - 0.01], [x + 0.07, 0.09, z + 0.01], GREY).seen());
+            }
+        }
+        // The upper link in one plane, the lower one forked around it, the rod between: drawn one behind the other.
+        out.parts.push(block("pivot-block", [-0.03, -0.045, -0.02], [0.03, 0.045, 0.026], GREY).seen());
+        let upper = Shape::Segment { to: at(p.knee, 0.0), width: 0.03 };
+        out.parts.push(Part::new("upper-link", upper, [0.0; 3], STEEL));
+        let lower = Shape::Segment { to: [0.0, 0.0, ram], width: 0.028 };
+        out.parts.push(Part::new("lower-link", lower, at(p.knee, 0.0), STEEL));
         out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [centre[0], 0.12, centre[2]],
-            [0.9, 0.45, 0.1],
+            "rod",
+            Shape::Segment { to: at(p.knee, -0.026), width: 0.022 },
+            at(p.pin, -0.026),
+            [0.6, 0.6, 0.64],
         ));
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.06, 0.1] },
-            [centre[0], 0.06, centre[2]],
-            [0.25, 0.25, 0.28],
-        ));
-        out.parts.push(
-            Part::new(
-                "rotor-bar",
-                Shape::Box { size: [0.07, 0.004, 0.012] },
-                [centre[0], 0.19, centre[2]],
-                [0.1, 0.1, 0.1],
-            )
-            .turned(rotors[0]),
-        );
+        for (v, span, radius) in [
+            ([0.0, 0.0], [-0.05, 0.05], 0.011),
+            (p.knee, [-0.042, 0.022], 0.011),
+            ([0.0, ram], [-0.055, 0.05], 0.011),
+            (p.pin, [-0.042, 0.02], 0.009),
+        ] {
+            out.parts.push(shaft("pin", v, span, radius, 0.0).seen());
+        }
+        let disc = Shape::Cylinder { radius: 1.25 * r, length: 0.02 };
+        out.parts.push(Part::new("crank", disc, at(self.centre, 0.01), DISC).turned(turn));
+        let middle = [(centre[0] + p.pin[0]) / 2.0, -0.002, (centre[2] + p.pin[1]) / 2.0];
+        let arm = Shape::Box { size: [r, 0.004, 0.2 * r] };
+        out.parts.push(Part::new("crank-arm", arm, middle, BLACK).turned(turn));
+        out.parts.push(shaft("crank-shaft", self.centre, [0.02, 0.1], 0.016, turn));
+        // The crank's bearing on an arm of the frame.
+        let (low, high) = ([0.14, 0.05, centre[2] - 0.05], [centre[0] + 0.05, 0.09, centre[2] + 0.05]);
+        out.parts.push(block("frame", low, [high[0].max(0.2), high[1], high[2]], GREY));
+        out.parts.push(Part::new("ram", Shape::Box { size: [0.12, 0.1, 0.06] }, [0.0, 0.0, ram - 0.03], DARK));
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            let die = Shape::Box { size: [0.08, 0.08, 0.04] };
+            out.parts.push(Part::new("payload", die, [0.0, 0.0, ram - 0.08], LOAD));
+        }
+        let edge = [[0.2, 0.28, bottom + 0.1], [0.2, 0.3, bottom - 0.02]];
+        motor_behind(&mut out.parts, [centre[0], 0.1, centre[2]], rotors[0], &edge);
         out.labels.push(Label {
             pos: [centre[0], 0.0, centre[2] + 1.25 * r + 0.08],
             owner_key: "motor-joint-1",
@@ -584,7 +591,7 @@ impl Mechanism for TogglePress {
         out.labels.push(Label {
             pos: [0.15, 0.0, ram],
             owner_key: "group-ram",
-            value: a + b + ram,
+            value: a + b - p.x[0] + stretch,
             unit_key: "unit-m",
             decimals: 5,
         });

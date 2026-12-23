@@ -28,7 +28,7 @@
 //! upwind in the other direction (backwards the rewind gives off web at the tension setpoint's strain). To first order
 //! in the strains this is the span equation L dT2/dt = EA (v2 - v1) + v1 T1 - v2 T2 plus EA dL/dt; the form here keeps
 //! the web's length exactly: what leaves the unwind arrives at the rewind plus what the spans store. The span's
-//! length change with the rolls' radii (the web leaves each roll over a fixed idler, not drawn) is left out, and the
+//! length change with the rolls' radii (the web leaves each roll over a fixed idler, whose inertia and drag are left out) is left out, and the
 //! web's own mass in the spans.
 //!
 //! The dancer roller turns with the web (no slip) with its own inertia and bearing drag: J_d w_d' = R (T2 - T1) -
@@ -831,39 +831,43 @@ impl Winder {
         out
     }
 
+    /// As drawn: where the web leaves the two fixed idlers straight down to the dancer, their centres' height, and the
+    /// dancer's roller's with the dancer in the middle. The idlers, as large as the dancer's roller, stand so that the web comes
+    /// level from a roll half full.
+    fn web_heights(&self) -> ([f64; 2], f64) {
+        let first = 0.5 * (self.roll.core + self.roll.full) - self.roller_radius;
+        let middle = first - self.spans[0];
+        ([first, middle + self.spans[1]], middle)
+    }
+
     /// The dancer at its travel `y`, as `scene` draws it: its roller, its slide, the weight on it while it carries one, and
-    /// its cylinder below.
+    /// the rod of its cylinder, which stands below.
     fn dancer_parts(&self, y: f64) -> Vec<Part> {
         let (width, rd) = (self.width, self.roller_radius);
-        let depth = 0.5 * (self.spans[0] + self.spans[1]) + y;
-        let mut parts = Vec::with_capacity(4);
+        let middle = self.web_heights().1;
+        let (z, behind) = (middle - y, 0.5 * width + 0.04);
+        let mut parts = Vec::with_capacity(5);
         if self.payload_share > 0.0 && self.payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.05, 0.05] },
-                [0.0, 0.5 * width + 0.04, -depth + 0.09],
+                [0.0, behind, z + 0.09],
                 [0.2, 0.7, 0.3],
             ));
         }
+        let (foot, reach) = (middle - 0.07 - self.stroke, self.stroke + 0.08);
+        let cylinder = Shape::Segment { to: [0.0, behind, foot - 2.0 * reach], width: 0.05 };
+        let rod = Shape::Segment { to: [0.0, behind, z - 0.06 - reach - self.stroke], width: 0.02 };
         parts.extend([
             Part::new(
                 "dancer-roller",
                 Shape::Cylinder { radius: rd, length: width + 0.02 },
-                [0.0, 0.0, -depth],
+                [0.0, 0.0, z],
                 [0.62, 0.64, 0.68],
             ),
-            Part::new(
-                "dancer-slide",
-                Shape::Box { size: [0.06, 0.04, 0.12] },
-                [0.0, 0.5 * width + 0.04, -depth],
-                [0.2, 0.22, 0.26],
-            ),
-            Part::new(
-                "dancer-cylinder",
-                Shape::Segment { to: [0.0, 0.5 * width + 0.04, -depth - 0.35], width: 0.05 },
-                [0.0, 0.5 * width + 0.04, -depth - 0.06],
-                [0.3, 0.45, 0.7],
-            ),
+            Part::new("dancer-slide", Shape::Box { size: [0.06, 0.04, 0.12] }, [0.0, behind, z], [0.2, 0.22, 0.26]),
+            Part::new("dancer-cylinder", cylinder, [0.0, behind, foot], [0.3, 0.45, 0.7]),
+            Part::new("cylinder-rod", rod, [0.0, behind, z - 0.06], [0.8, 0.81, 0.84]),
         ]);
         parts
     }
@@ -1304,90 +1308,113 @@ impl Machine for Winder {
         out.extend(self.losses(&self.eval(s, torque)));
     }
 
-    /// Seen from the front: the unwind roll on the left, the rewind on the right, their motors behind them, the dancer's
-    /// roller below in the middle on its slide with the cylinder under it, and the web from roll to roller to roll,
-    /// shaded by its tension against the setpoint.
+    /// Seen from the front: the unwind roll on the left, the rewind on the right, both turning clockwise with their motors
+    /// behind them, the dancer's roller below in the middle on its slide with the cylinder under it. The web leaves the top of
+    /// the unwind, goes over a fixed idler straight down, round the dancer's roller, straight up and over the other idler onto
+    /// the rewind; it is shaded by its tension against the setpoint.
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, ARC, Motor, UPRIGHT};
         let e = self.eval(s, &[0.0, 0.0]);
-        let (x, width, rd) = (0.35, self.width, self.roller_radius);
-        let depth = 0.5 * (self.spans[0] + self.spans[1]) + e.y;
+        let (width, rd) = (self.width, self.roller_radius);
+        let (idlers, middle) = self.web_heights();
+        let x = 3.0 * rd + self.roll.full + 0.05;
         let phi = [s[0], s[1]];
         out.labels.clear();
         out.parts.clear();
-        let grey = [0.62, 0.64, 0.68];
+        let (grey, dark) = ([0.62, 0.64, 0.68], [0.22, 0.24, 0.28]);
         let (mut angle, mut speed) = ([0.0; 2], [0.0; 2]);
         self.motor_state(s, &mut angle, &mut speed);
         // The frame wall the rolls hang on, behind the drives: dark, so that rolls, web and dancer stand out against it,
-        // from above the full rolls down past the dancer's cylinder at the end of its travel.
-        let (top, bottom) = (self.roll.full + 0.05, -depth - e.y.abs() - 0.45);
-        out.parts.push(Part::new(
-            "frame",
-            Shape::Box { size: [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom] },
-            [0.0, 0.5 * width + 0.36, 0.5 * (top + bottom)],
-            [0.22, 0.24, 0.28],
-        ));
+        // from above the full rolls down past the dancer's cylinder.
+        let wall = 0.5 * width + 0.36;
+        let (top, bottom) = (self.roll.full.max(idlers[0].max(idlers[1])) + 0.05, middle - 3.0 * self.stroke - 0.3);
+        let size = [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom];
+        out.parts.push(Part::new("frame", Shape::Box { size }, [0.0, wall, 0.5 * (top + bottom)], dark));
+        let seen = |id, size: [f64; 3], at: [f64; 3], color| Part::new(id, Shape::Box { size }, at, color).seen();
         for (k, centre) in [-x, x].into_iter().enumerate() {
             let turn = -phi[k];
+            let front = |depth: f64| [centre, -0.5 * width - depth, 0.0];
+            let round = |radius: f64, length: f64| Shape::Cylinder { radius, length };
             out.parts.extend([
-                Part::new(
-                    "roll",
-                    Shape::Cylinder { radius: e.r[k], length: width },
-                    [centre, 0.0, 0.0],
-                    [0.85, 0.82, 0.7],
-                ),
-                Part::new(
-                    "core",
-                    Shape::Cylinder { radius: self.roll.core, length: width + 0.04 },
-                    [centre, 0.0, 0.0],
-                    [0.55, 0.4, 0.25],
-                ),
+                Part::new("roll", round(e.r[k], width), [centre, 0.0, 0.0], [0.85, 0.82, 0.7]).turned(turn),
+                Part::new("core", round(self.roll.core, width + 0.04), [centre, 0.0, 0.0], [0.55, 0.4, 0.25])
+                    .turned(turn),
                 // A stripe across the roll's front face, turning with it: the roll's size and its turn at a glance.
                 Part::new(
                     "roll-mark",
                     Shape::Box { size: [1.9 * e.r[k], 0.004, 0.012] },
-                    [centre, -0.5 * width - 0.003, 0.0],
+                    front(0.003),
                     [0.45, 0.35, 0.2],
                 )
                 .turned(turn),
                 Part::new(
                     "roll-spoke",
                     Shape::Box { size: [1.8 * self.roll.core, 0.004, 0.2 * self.roll.core] },
-                    [centre, -0.5 * width - 0.03, 0.0],
+                    front(0.022),
                     [0.1, 0.1, 0.1],
                 )
                 .turned(turn),
-                Part::new("gearbox", Shape::Box { size: [0.09, 0.09, 0.09] }, [centre, 0.5 * width + 0.1, 0.0], grey),
-                Part::new(
-                    sim_core::scene::MOTOR_PART,
-                    Shape::Box { size: [0.1, 0.16, 0.1] },
-                    [centre, 0.5 * width + 0.23, 0.0],
-                    [0.9, 0.45, 0.1],
-                ),
-                // The motor shaft's bar, at the motor's far end, turning with it.
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.08, 0.004, 0.015] },
-                    [centre, 0.5 * width + 0.315, 0.0],
-                    [0.1, 0.1, 0.1],
-                )
-                .turned(-angle[k]),
+                Part::new("shaft", round(0.02, 0.06), [centre, 0.5 * width + 0.03, 0.0], [0.7, 0.7, 0.74])
+                    .turned(turn)
+                    .seen(),
             ]);
+            // Seen from the front, where its shaft points, the rotor turns clockwise with its roll.
+            let motor = Motor {
+                size: [0.1, 0.16, 0.1],
+                gearbox: Some([0.045, 0.09]),
+                rotor: angle[k],
+                reversed: true,
+                color: [0.9, 0.45, 0.1],
+            };
+            let output = [centre, 0.5 * width + 0.055, 0.0];
+            draw::motor(&mut out.parts, motor, &UPRIGHT, output);
+            let plug = motor.plug(&UPRIGHT, output);
+            let over = |y: f64, z: f64| [centre, wall + y, z];
+            let way = [plug[0], plug[1], over(-0.03, top - 0.02), over(0.02, top + 0.03), over(0.03, top - 0.1), over(0.03, bottom)];
+            draw::motor_cable(&mut out.parts, &way);
+            out.parts.push(seen("bracket", [0.12, 0.29, 0.02], [centre, wall - 0.155, -0.062], grey));
         }
         out.parts.extend(self.dancer_parts(e.y));
+        // The web that went over the rollers: what left the unwind, and at the dancer less what its travel took up.
+        let gone = [self.paid_out(phi[0]), self.wound_up(phi[1])];
+        let bar = |length: f64| Shape::Box { size: [1.7 * rd, length, 0.25 * rd] };
+        for ((side, z), gone) in [-1.0, 1.0].into_iter().zip(idlers).zip(gone) {
+            let (at, turn) = ([side * 2.0 * rd, 0.0, z], -gone / rd);
+            let roller = Shape::Cylinder { radius: rd, length: width + 0.02 };
+            out.parts.push(Part::new("idler", roller, at, [0.5, 0.5, 0.55]).turned(turn));
+            out.parts.push(Part::new("idler-bar", bar(width + 0.026), at, [0.9; 3]).turned(turn).seen());
+            let axle = Shape::Cylinder { radius: 0.3 * rd, length: 0.35 };
+            out.parts.push(Part::new("axle", axle, [at[0], wall - 0.185, z], [0.7, 0.7, 0.74]).seen());
+        }
+        let rolled = (gone[0] - e.y) / rd;
+        out.parts.iter_mut().filter(|p| p.id == "dancer-roller").for_each(|p| p.angle = rolled);
+        out.parts.push(Part::new("idler-bar", bar(width + 0.026), [0.0, 0.0, middle - e.y], [0.9; 3]).turned(rolled).seen());
+        // The slide's guide, off the wall.
+        let (long, behind) = (2.0 * self.stroke + 0.2, 0.5 * width + 0.07);
+        out.parts.push(seen("rail", [0.03, 0.02, long], [0.0, behind, middle], [0.7, 0.7, 0.74]));
+        for z in [-0.5 * long + 0.02, 0.5 * long - 0.02] {
+            out.parts.push(seen("bracket", [0.05, 0.28, 0.03], [0.0, wall - 0.15, middle + z], grey));
+        }
+        let foot = middle - 0.07 - self.stroke - 0.06;
+        out.parts.push(seen("bracket", [0.07, 0.3, 0.03], [0.0, wall - 0.16, foot], grey));
+        let hose = [[0.025, 0.5 * width + 0.04, foot - 0.04], [0.08, 0.5 * width + 0.12, foot - 0.05], [0.1, wall - 0.01, foot - 0.02]];
+        draw::hose(&mut out.parts, &hose);
         let set = self.tension_setpoint(e.r[1]).max(1.0);
         let shade = e.t.map(|t| ((t - set) / set).clamp(-1.0, 1.0) as f32);
-        let spans = [([-x + e.r[0], 0.0], [-rd, -depth], shade[0]), ([rd, -depth], [x - e.r[1], 0.0], shade[1])];
+        let round = [
+            ([-x, 0.0], -e.r[0]),
+            ([-2.0 * rd, idlers[0]], -rd),
+            ([0.0, middle - e.y], rd),
+            ([2.0 * rd, idlers[1]], -rd),
+            ([x, 0.0], -e.r[1]),
+        ];
+        let (way, _) = draw::round_pulleys(&round, false);
         // Of the same paper as the rolls.
-        for (from, to, shade) in spans {
-            out.parts.push(
-                Part::new(
-                    "web",
-                    Shape::Segment { to: [to[0], 0.0, to[1]], width },
-                    [from[0], 0.0, from[1]],
-                    [0.85, 0.82, 0.7],
-                )
-                .highlighted(shade),
-            );
+        for (i, p) in way.windows(2).enumerate().filter(|(_, p)| p[0] != p[1]) {
+            let strip = Shape::Segment { to: [p[1][0], 0.0, p[1][1]], width };
+            let half = 2 * (ARC + 1) + ARC / 2;
+            let part = Part::new("web", strip, [p[0][0], 0.0, p[0][1]], [0.85, 0.82, 0.7]);
+            out.parts.push(part.highlighted(shade[usize::from(i >= half)]));
         }
         for (k, centre) in [-x, x].into_iter().enumerate() {
             out.labels.push(Label {
@@ -1398,17 +1425,44 @@ impl Machine for Winder {
                 decimals: 0,
             });
         }
+        let depth = middle - e.y;
         out.labels.extend([
-            Label { pos: [0.15, 0.0, -depth], owner_key: "group-dancer", value: e.y, unit_key: "unit-m", decimals: 4 },
+            Label { pos: [0.15, 0.0, depth], owner_key: "group-dancer", value: e.y, unit_key: "unit-m", decimals: 4 },
             // On the unwind's span, halfway down: clear of the motors' labels over the rolls and the dancer's.
             Label {
-                pos: [-0.5 * x, 0.0, -0.5 * depth],
+                pos: [-rd, 0.0, 0.5 * (idlers[0] + depth)],
                 owner_key: "group-web",
                 value: e.t[0].max(e.t[1]),
                 unit_key: "unit-n",
                 decimals: 1,
             },
         ]);
+    }
+
+    /// On the dancer the two spans' pull, what its cylinder presses it down with, its slide's friction and its stops; on the
+    /// rolls the web's pull.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let e = self.eval(s, torque);
+        let (rd, (idlers, middle)) = (self.roller_radius, self.web_heights());
+        let z = middle - e.y;
+        let mut on = |pos: [f64; 3], force: [f64; 3], owner_key| out.push(sim_core::Arrow { pos, force, owner_key });
+        on([-rd, 0.0, z], [0.0, 0.0, e.t[0]], "force-web");
+        on([rd, 0.0, z], [0.0, 0.0, e.t[1]], "force-web");
+        let behind = 0.5 * self.width + 0.04;
+        on([0.0, behind, z - 0.06], [0.0, 0.0, -e.load], "force-cylinder");
+        on([0.02, behind, z], [0.0, 0.0, e.slide], "force-guide");
+        on([-0.02, behind, z], [0.0, 0.0, -e.stop[0]], "force-stop");
+        on([0.0, behind, z + 0.06], [0.0, 0.0, -self.obstacle], "force-contact");
+        let x = 3.0 * rd + self.roll.full + 0.05;
+        for (side, k) in [(-1.0, 0), (1.0, 1)] {
+            // Along the tangent of roll and idler.
+            let round = [([side * x, 0.0], side * e.r[k]), ([side * 2.0 * rd, idlers[k]], side * rd)];
+            let (way, _) = sim_core::draw::round_pulleys(&round, false);
+            let [from, to] = [way[0], way[sim_core::draw::ARC + 1]];
+            let long = (to[0] - from[0]).hypot(to[1] - from[1]);
+            let force = [e.t[k] * (to[0] - from[0]) / long, 0.0, e.t[k] * (to[1] - from[1]) / long];
+            on([from[0], 0.0, from[1]], force, "force-web");
+        }
     }
 }
 

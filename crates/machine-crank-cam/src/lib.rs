@@ -23,6 +23,7 @@
 
 mod crank;
 mod disc;
+mod draw;
 mod indexer;
 mod knife;
 mod saw;

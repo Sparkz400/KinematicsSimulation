@@ -70,7 +70,7 @@ use sim_components::mech::{
 };
 use sim_components::transmission::{BallScrew, LinearMotor, RackPinion, StrainWave};
 use sim_core::balance::{Balance, Balancer};
-use sim_core::scene::{MOTOR_PART, drive_unit, idler};
+use sim_core::scene::{MOTOR_PART, belt_through, drive_unit, idler};
 use sim_core::{
     AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label,
     Machine, Mode, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
@@ -78,7 +78,7 @@ use sim_core::{
 
 const G: f64 = 9.80665;
 /// Straight pieces the 3D view draws a belt's arc round a wheel with.
-const ARC_PIECES: usize = 8;
+const ARC_PIECES: usize = sim_core::draw::ARC;
 
 /// Where the 3D view puts a body with every axis at 0 (the bodies' places, `body_point`, start at the origin).
 fn scene_origin() -> [f64; 3] {
@@ -3217,17 +3217,26 @@ impl ConfigMachine {
         for i in (0..self.n()).filter(|i| moves[*i]) {
             (0..3).for_each(|k| p[k] += self.dirs[i][k] * q[i]);
         }
+        // The 3D view asks with two more: how far the beam hangs down under the carriage, and how far the tip of the
+        // leaning body is off along its axis (`ConfigMachine::bent`).
+        if let &[drop, off] = &q[self.n().min(q.len())..] {
+            if self.beam.as_ref().is_some_and(|b| moves[b.axis]) {
+                p[2] -= drop;
+            }
+            if let Some(l) = self.lean.as_ref().filter(|l| moves[l.axis] && l.lever_axis.is_none_or(|z| moves[z])) {
+                (0..3).for_each(|k| p[k] += self.dirs[l.axis][k] * off);
+            }
+        }
         p
     }
     /// Where the scene draws the pulley of motor `kk` at the pose `q`: its `at_m` (from its body where it rides on one),
     /// else at the ends of the first axis, two by two further down.
     fn pulley_scene_at(&self, kk: usize, q: &[f64]) -> [f64; 3] {
         let end = self.stroke[0];
-        let at = self.pulley_at[kk].unwrap_or([
-            if kk.is_multiple_of(2) { -0.1 } else { end + 0.1 },
-            -0.05,
-            -0.15 * (kk / 2) as f64,
-        ]);
+        let at = self.pulley_at[kk].unwrap_or_else(|| {
+            let (e, along) = (self.dirs[0], if kk.is_multiple_of(2) { -0.1 } else { end + 0.1 });
+            [along * e[0], along * e[1] - 0.05, along * e[2] - 0.15 * (kk / 2) as f64]
+        });
         match self.pulley_body[kk] {
             Some(b) => {
                 let body = self.scene_at(q, &self.bodies[b].axes);
@@ -3235,66 +3244,6 @@ impl ConfigMachine {
             }
             None => at,
         }
-    }
-    /// A screw, rack or magnet track along its axis from 0 to its stroke, carried by what carries the axis (the first
-    /// body it moves, without its own travel), with the motor at the 0 end; a rotary as a disc where the motor's pulley
-    /// would be, its mark turned with the axis. Where the motor's label goes.
-    fn direct_scene(&self, kk: usize, d: &Direct, q: &[f64], out: &mut Scene) -> [f64; 3] {
-        let motor = [0.9, 0.45, 0.1];
-        let id = match d.kind {
-            DirectKind::Screw(_) => "screw",
-            DirectKind::Rack(_) => "rack",
-            DirectKind::Linear { .. } => "magnet-track",
-            DirectKind::Rotary(_) => {
-                // At the bodies that ride on it, where there are some.
-                let at = self.bodies.iter().find(|b| b.rotaries.contains(&d.axis)).map_or_else(
-                    || self.pulley_scene_at(kk, q),
-                    |b| {
-                        let carried: Vec<bool> = (0..self.n()).map(|i| b.axes[i] && i != d.axis).collect();
-                        self.scene_at(q, &carried)
-                    },
-                );
-                out.parts.push(Part::new(
-                    "table",
-                    Shape::Cylinder { radius: 0.15, length: 0.04 },
-                    at,
-                    [0.55, 0.55, 0.6],
-                ));
-                out.parts.push(
-                    Part::new(
-                        "index-mark",
-                        Shape::Box { size: [0.27, 0.004, 0.02] },
-                        [at[0], at[1] - 0.025, at[2]],
-                        [0.1, 0.1, 0.1],
-                    )
-                    .turned(q[d.axis]),
-                );
-                out.parts.push(Part::new(
-                    MOTOR_PART,
-                    Shape::Cylinder { radius: 0.04, length: 0.1 },
-                    [at[0], at[1], at[2] - 0.1],
-                    motor,
-                ));
-                return at;
-            }
-        };
-        let moves =
-            self.bodies.iter().find(|b| b.axes[d.axis]).map_or_else(|| vec![false; self.n()], |b| b.axes.clone());
-        let mut pose = q.to_vec();
-        pose[d.axis] = 0.0;
-        // At a yawing gantry's side: across the bridge from where its across axis puts the carriage at 0.
-        let side = |p: [f64; 3]| match self.gantry.as_ref().and_then(|g| g.across.map(|a| (a, d.side - g.shift))) {
-            Some((a, across)) if d.side != 0.0 => [0, 1, 2].map(|k| p[k] + self.dirs[a][k] * across),
-            _ => p,
-        };
-        let start = side(self.scene_at(&pose, &moves));
-        pose[d.axis] = self.stroke[d.axis];
-        let end = side(self.scene_at(&pose, &moves));
-        out.parts.push(Part::new(id, Shape::Segment { to: end, width: 0.02 }, start, [0.75, 0.75, 0.78]));
-        // A linear motor's forcer rides on the carriage.
-        let motor_at = if matches!(d.kind, DirectKind::Linear { .. }) { side(self.scene_at(q, &moves)) } else { start };
-        out.parts.push(Part::new(MOTOR_PART, Shape::Cylinder { radius: 0.04, length: 0.1 }, motor_at, motor));
-        motor_at
     }
     fn idler_scene_at(&self, d: &Idler, q: &[f64]) -> [f64; 3] {
         let at = d.at.unwrap_or_default();
@@ -3378,13 +3327,83 @@ impl ConfigMachine {
             .collect()
     }
 
+    /// Where the free pulley of a machine without idler nodes and with one belt motor stands: beyond the far end of the
+    /// first axis, as the motor's stands before its start.
+    pub(super) fn far_idler(&self) -> Option<[f64; 3]> {
+        (self.m() == 1 && self.idlers.is_empty() && self.direct[0].is_none() && self.pulley_body[0].is_none()).then(|| {
+            let (at, along) = (self.pulley_scene_at(0, &[]), self.stroke[0] + 0.2);
+            std::array::from_fn(|k| at[k] + along * self.dirs[0][k])
+        })
+    }
+
+    /// What the belt of section `s` runs round as the 3D view draws it: its route's wheels, the free pulley of
+    /// `far_idler` in the section that grows shorter as the first axis goes out, and at a body where its clamp holds it.
+    fn drawn_wheels(&self, s: usize, q: &[f64]) -> Vec<(Wheel, [f64; 3])> {
+        let (route, plane) = (self.route_waypoints(s), self.plane(s));
+        let mut wheels: Vec<(Wheel, [f64; 3])> = route.iter().map(|&w| self.wheel(w, q, plane)).collect();
+        let mut rides: Vec<Vec<bool>> = route.iter().map(|w| self.rides_on(*w)).collect();
+        if let ([_, _], Some(at)) = (&route[..], self.far_idler())
+            && self.sections[s].c[0] < 0.0
+        {
+            let far = Wheel { centre: [at[plane[0]], at[plane[1]]], radius: self.wheel(Waypoint::Pulley(0), q, plane).0.radius };
+            wheels.insert(1, (far, at));
+            rides.insert(1, vec![false; self.n()]);
+        }
+        if wheels.len() < 2 {
+            return wheels;
+        }
+        let last = wheels.len() - 1;
+        for (end, next) in [(0, 1), (last, last - 1)] {
+            let body = if end == 0 { route[0] } else { route[route.len() - 1] };
+            let (Waypoint::Body(_), (wheel, place)) = (body, wheels[next]) else { continue };
+            if let Some(at) = self.clamp_at(s, wheels[end].0.centre, wheel, end == 0, [&rides[end], &rides[next]], q) {
+                let mut held = place;
+                (held[plane[0]], held[plane[1]]) = (at[0], at[1]);
+                wheels[end] = (Wheel { centre: at, radius: 0.0 }, held);
+            }
+        }
+        wheels
+    }
+
+    /// The axes that move a waypoint.
+    fn rides_on(&self, w: Waypoint) -> Vec<bool> {
+        let on = match w {
+            Waypoint::Body(b) => Some(b),
+            Waypoint::Pulley(kk) => self.pulley_body[kk],
+            Waypoint::Idler(i) => self.idlers[i].body,
+        };
+        on.map_or_else(|| vec![false; self.n()], |b| self.bodies[b].axes.clone())
+    }
+
+    /// Where the clamp on a body at `body` holds the belt that goes to (`first`) or comes from `wheel`: on the run that
+    /// leaves the wheel the way the body moves against it, which keeps the run parallel to the guide, beside the body; where
+    /// the body would come nearer than the wheel's rim, as far out as it needs. `None` where nothing moves the one against
+    /// the other.
+    fn clamp_at(&self, s: usize, body: [f64; 2], wheel: Wheel, first: bool, rides: [&[bool]; 2], q: &[f64]) -> Option<[f64; 2]> {
+        let (c, plane) = (&self.sections[s].c, self.plane(s));
+        let i = (0..self.n().min(self.stroke.len())).find(|&i| c[i] != 0.0 && rides[0][i] && !rides[1][i])?;
+        let out = [plane[0], plane[1]].map(|k| c[i].signum() * self.dirs[i][k]);
+        let size = out[0].hypot(out[1]);
+        if size < 1e-6 {
+            return None;
+        }
+        let out = out.map(|v| v / size);
+        let way = if first { out.map(|v| -v) } else { out };
+        let along = |p: [f64; 2]| (p[0] - wheel.centre[0]) * out[0] + (p[1] - wheel.centre[1]) * out[1];
+        let gone = size * if c[i] > 0.0 { q[i] } else { self.stroke[i] - q[i] };
+        let least = wheel.radius.abs() + 0.02;
+        let reach = along(body) + (least - (along(body) - gone)).max(0.0);
+        // c - rho l, l the run's direction turned left (`contacts`).
+        let rim = [wheel.centre[0] + wheel.radius * way[1], wheel.centre[1] - wheel.radius * way[0]];
+        Some([rim[0] + reach * out[0], rim[1] + reach * out[1]])
+    }
+
     /// The belt of section `s` as the 3D view draws it, a polyline in scene coordinates: its straight runs from tangent
-    /// to tangent between the wheels of its route (`geometry::contacts`), round each wheel inside the route in the
-    /// wheel's sense (`geometry::arc`). Each point keeps the depth of its wheel off the belt's plane.
+    /// to tangent between what it runs round (`drawn_wheels`, `geometry::contacts`), round each wheel inside the route in
+    /// the wheel's sense (`geometry::arc`). Each point keeps the depth of its wheel off the belt's plane.
     fn belt_line(&self, s: usize, q: &[f64]) -> Vec<[f64; 3]> {
-        let route = self.route_waypoints(s);
         let plane = self.plane(s);
-        let wheels: Vec<(Wheel, [f64; 3])> = route.iter().map(|&w| self.wheel(w, q, plane)).collect();
+        let wheels = self.drawn_wheels(s, q);
         let (deep, view) = (plane[2], |p, depth| Self::in_view(p, depth, plane));
         let mut line = Vec::new();
         for (i, pair) in wheels.windows(2).enumerate() {
@@ -3414,10 +3433,10 @@ impl ConfigMachine {
                 let ends: Vec<usize> = (0..routes.len()).filter(|&i| routes[i].last() == Some(&me)).collect();
                 let starts: Vec<usize> = (0..routes.len()).filter(|&i| routes[i].first() == Some(&me)).collect();
                 let (&[section], &[next]) = (&ends[..], &starts[..]) else { return None };
-                let (before, after) = (*routes[section].iter().rev().nth(1)?, *routes[next].get(1)?);
+                let (come, go) = (self.drawn_wheels(section, q), self.drawn_wheels(next, q));
+                let (from, to) = (come.iter().rev().nth(1)?.0, go.get(1)?.0);
                 let plane = self.plane(section);
-                let ((wheel, at), from, to) =
-                    (self.wheel(me, q, plane), self.wheel(before, q, plane).0, self.wheel(after, q, plane).0);
+                let (wheel, at) = self.wheel(me, q, plane);
                 let points = arc(wheel, contacts(from, wheel)[1], contacts(wheel, to)[0], ARC_PIECES);
                 Some((section, points.into_iter().map(|p| Self::in_view(p, at[plane[2]], plane)).collect()))
             })
@@ -4572,110 +4591,16 @@ impl Machine for ConfigMachine {
         out.extend(self.losses(s, torque).0);
     }
 
-    /// A plain scene: a beam, a box per body, a drive unit per motor at its pulley's `at_m`, the idlers, and the belt
-    /// round its pulleys and idlers: each section from tangent to tangent through its route (`belt_line`), shaded by its
-    /// tension against the pretension, and the wraps round the motors' pulleys between sections (`pulley_wraps`).
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        self.arrows(s, torque, out);
+    }
+
+    /// A plain scene (`machine_scene.rs`): the guides, a slider per body, a drive per motor at its pulley's `at_m`, the idlers,
+    /// and the belt round its pulleys and idlers: each section from tangent to tangent through its route (`belt_line`),
+    /// shaded by its tension against the pretension, and the wraps round the motors' pulleys between sections
+    /// (`pulley_wraps`).
     fn scene(&self, s: &[f64], out: &mut Scene) {
-        use std::f64::consts::TAU;
-        let (n, m) = (self.n(), self.m());
-        let (q, _) = self.positions(s);
-        let (mut rotor, mut rotor_speed) = (vec![0.0; m], vec![0.0; m]);
-        self.motor_state(s, &mut rotor, &mut rotor_speed);
-        out.parts.clear();
-        out.labels.clear();
-        let end = self.stroke[0];
-        // The tool from where the rotaries' axes meet to its tip.
-        if let Some(t) = &self.tcp {
-            let pivot: Vec<bool> = (0..n).map(|i| t.axes.contains(&i)).collect();
-            let from = self.scene_at(q, &pivot);
-            let tip = self.turned_by(&t.rotaries, q, t.tool);
-            let to = [0, 1, 2].map(|k| from[k] + tip[k]);
-            out.parts.push(Part::new("tool", Shape::Segment { to, width: 0.015 }, from, [0.85, 0.2, 0.2]));
-        }
-        out.parts.push(Part::new(
-            "beam",
-            Shape::Box { size: [end + 0.2, 0.07, 0.09] },
-            [end / 2.0, 0.045, 0.0],
-            [0.62, 0.64, 0.68],
-        ));
-        for (b, body) in self.bodies.iter().enumerate() {
-            let at = self.body_scene_at(body, q);
-            let shade = 0.2 + 0.1 * b as f32;
-            out.parts.push(Part::new(
-                "carriage",
-                Shape::Box { size: [0.16, 0.05, 0.03] },
-                at,
-                [shade, shade + 0.02, shade + 0.06],
-            ));
-        }
-        // A wheel of a belt that lies flat is drawn upright at its place in the belt's plane and laid flat
-        // (`Part::lay_flat`): it faces up, the motor below it. A wheel of a belt in the y-z plane is drawn facing the front
-        // as one in x-z (the view has no part turned about z).
-        let flat = |w: Waypoint| self.wheel_plane(w)[2] == 2;
-        let upright = |at: [f64; 3], flat: bool| if flat { ([at[0], at[1]], -at[2]) } else { ([at[0], at[2]], at[1]) };
-        let lay = |parts: &mut [Part], flat: bool| {
-            if flat {
-                parts.iter_mut().for_each(Part::lay_flat)
-            }
-        };
-        for kk in 0..m {
-            let at = match &self.direct[kk] {
-                Some(d) => self.direct_scene(kk, d, q, out),
-                None => {
-                    let (at, flat) = (self.pulley_scene_at(kk, q), flat(Waypoint::Pulley(kk)));
-                    let pulley = if self.elastic { s[n + kk] } else { rotor[kk] / self.ratio[kk] };
-                    let (from, (centre, depth)) = (out.parts.len(), upright(at, flat));
-                    drive_unit(&mut out.parts, centre, depth, self.r[kk], -pulley, -rotor[kk], [0.9, 0.45, 0.1]);
-                    lay(&mut out.parts[from..], flat);
-                    at
-                }
-            };
-            out.labels.push(Label {
-                pos: [at[0], at[1], at[2] + 0.11],
-                owner_key: self.motors[kk].key,
-                value: rotor_speed[kk] * 60.0 / TAU,
-                unit_key: "unit-rpm",
-                decimals: 0,
-            });
-        }
-        for (i, d) in self.idlers.iter().enumerate() {
-            let flat = flat(Waypoint::Idler(i));
-            let (from, (centre, depth)) = (out.parts.len(), upright(self.idler_scene_at(d, q), flat));
-            idler(&mut out.parts, centre, depth, d.radius, -dot(&d.speed, q) / d.radius);
-            lay(&mut out.parts[from..], flat);
-        }
-        // A machine without idler nodes and one belt motor gets the idler at the far end the one-axis machine has.
-        if m == 1 && self.idlers.is_empty() && self.direct[0].is_none() {
-            idler(&mut out.parts, [end + 0.1, 0.0], -0.05, self.r[0], 0.0);
-        }
-        let tensions = self.tensions(s);
-        let pretension = self.belt.pretension.max(1.0);
-        let strip = |from: [f64; 3], to: [f64; 3]| {
-            Part::new("belt", Shape::Segment { to, width: 0.02 }, from, [0.12, 0.12, 0.13])
-        };
-        let shade = |t: f64| ((t - self.belt.pretension) / pretension).clamp(-1.0, 1.0) as f32;
-        for (i, t) in tensions.iter().enumerate() {
-            for pair in self.belt_line(i, q).windows(2) {
-                out.parts.push(strip(pair[0], pair[1]).highlighted(shade(*t)));
-            }
-        }
-        // Shaded as the section that comes onto the pulley.
-        for (section, wrap) in self.pulley_wraps(q) {
-            out.parts.extend(wrap.windows(2).map(|pair| strip(pair[0], pair[1]).highlighted(shade(tensions[section]))));
-        }
-        for (i, axis) in self.axes.iter().enumerate() {
-            let moves: Vec<bool> = (0..n).map(|l| l <= i).collect();
-            let at = self.scene_at(q, &moves);
-            let (value, unit_key, decimals) =
-                if axis.unit == "m" { (q[i], "unit-m", 3) } else { (q[i].to_degrees(), "unit-deg", 1) };
-            out.labels.push(Label {
-                pos: [at[0], at[1], at[2] + 0.16 + 0.06 * i as f64],
-                owner_key: axis.key,
-                value,
-                unit_key,
-                decimals,
-            });
-        }
+        self.draw(s, out);
     }
 
     /// The tool's tip: where the straight axes put the rotaries, plus the tool turned by them.
@@ -4696,6 +4621,9 @@ impl Machine for ConfigMachine {
         t.axes.iter().any(|&i| q[i] < -slack || q[i] > self.stroke[i] + slack).then_some("error-tcp-joint-range")
     }
 }
+
+#[path = "machine_scene.rs"]
+mod machine_scene;
 
 #[cfg(test)]
 #[path = "wheel_sense_tests.rs"]

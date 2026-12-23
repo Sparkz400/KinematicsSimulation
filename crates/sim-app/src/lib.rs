@@ -10,6 +10,7 @@ pub mod line;
 pub mod model;
 pub mod practice;
 pub mod project;
+pub mod replay;
 pub mod runs;
 pub mod schematic;
 pub mod search_views;

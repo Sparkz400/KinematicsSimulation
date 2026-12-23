@@ -1125,6 +1125,45 @@ fn space_and_the_arrows_over_the_view_replay_and_step_but_not_while_typing() {
     d.wait("the replay over the view", |d| d.state().timeline.playing);
 }
 
+/// Slowed to a fiftieth, live and replayed: every picture of the 3D view shows a moment later than the one before, though
+/// the scenes come and are recorded further apart than that, and the drawn parts are where the machine was then. The
+/// compared run is drawn at the same moment.
+#[test]
+fn slow_motion_moves_in_every_picture() {
+    let mut d = Driver::new();
+    d.button_of("ui-start-cycle");
+    d.wait("the tool on its way", |d| d.state().model.scene.time > 0.5);
+    let pictures = |d: &mut Driver| -> Vec<(f64, [f64; 3])> {
+        (0..80)
+            .map(|_| {
+                // As a screen shows them.
+                std::thread::sleep(std::time::Duration::from_millis(4));
+                d.frames(1);
+                (d.state().drawn.time, d.state().drawn.tool.unwrap())
+            })
+            .collect()
+    };
+    let steady = |shown: &[(f64, [f64; 3])], what: &str| {
+        let still = shown.windows(2).filter(|w| w[1].0 <= w[0].0).count();
+        assert!(still <= shown.len() / 20, "{what}: {still} of {} pictures stand still: {shown:?}", shown.len());
+    };
+    d.app.world_mut().resource_mut::<State>().model.set_speed(0.02);
+    d.wait("slowed down", |d| d.state().live.iter().rev().take(9).map(|s| s.0).fold(f64::MAX, f64::min) + 2e-3 > d.state().model.scene.time);
+    let live = pictures(&mut d);
+    steady(&live, "live");
+    let first = d.state().recorded.iter().find(|s| s.0 > 0.3).unwrap().0;
+    let slow = ui::Timeline { time: Some(first), playing: true, speed: 0.02 };
+    set_timeline(&mut d.app.world_mut().resource_mut::<State>(), slow);
+    d.frames(1);
+    let replay = pictures(&mut d);
+    steady(&replay, "replayed");
+    let state = d.state();
+    let (time, tool) = replay[60];
+    let after = state.recorded.partition_point(|s| s.0 <= time);
+    let ends = [&state.recorded[after - 1], &state.recorded[after]].map(|s| s.1.tool.unwrap());
+    assert!((0..3).all(|i| (tool[i] - ends[0][i]) * (tool[i] - ends[1][i]) <= 1e-12), "{tool:?} between {ends:?}");
+}
+
 #[test]
 fn every_tool_tab_starts_its_computation() {
     let mut d = Driver::new();
@@ -2157,11 +2196,11 @@ fn every_part_of_every_machine_is_drawn() {
         let mut strips = 0;
         for part in &parts {
             let design = look::design(part, &parts);
-            let pieces = look::pieces(design, look::size_of(part));
+            let pieces = look::pieces(design, look::size_of(part), part);
             strips += usize::from(pieces.is_none());
             assert!(pieces.is_none_or(|p| p.iter().any(|(_, s)| !s.is_empty())), "{}: {}", entry.id, part.id);
             if part.id == "motor" && matches!(part.shape, Shape::Cylinder { .. }) {
-                assert!(matches!(design, Design::RoundMotor(_)), "{}: {design:?}", entry.id);
+                assert!(matches!(design, Design::RoundMotor), "{}: {design:?}", entry.id);
             }
         }
         assert_eq!(strips, belts, "{}", entry.id);

@@ -283,65 +283,64 @@ impl Mechanism for SliderCrank {
         &["slider", "payload"]
     }
 
-    /// Seen from the front: the crank disc at the origin with its pin, the rod to the slider on its guide, inclined as
-    /// configured; the motor behind the crank.
+    /// Seen from the front: the crank disc at the origin with its pin, the rod in front of it to the slider between its
+    /// guides, all inclined as configured; the motor behind the crank.
+    /// The rod's pull on the pin and on the slider, the guide's push on the slider and the process's.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
+        let (theta, m) = (q[0], self.m_x());
+        let [x, x1, _] = self.slider(theta);
+        let [tension, ..] = self.loads(theta, qd[0], qdd[0]);
+        let pin = [self.r * theta.cos(), self.r * theta.sin()];
+        let rod = [tension * (x - pin[0]) / self.l, -tension * pin[1] / self.l];
+        let guide = m * self.g * self.beta.cos() + rod[1];
+        let process = -self.process_force(theta, qd[0]) * f64::from(x1 != 0.0);
+        let tilt = sim_core::draw::inclined(self.beta);
+        let mut put = |at: [f64; 2], force: [f64; 2], owner_key| {
+            let [pos, force] = [at, force].map(|v| sim_core::draw::apply(&tilt, [v[0], 0.0, v[1]]));
+            out.push(sim_core::Arrow { pos, force, owner_key });
+        };
+        put(pin, rod, "force-rod");
+        put([x, 0.0], rod.map(|f| -f), "force-rod");
+        put([x, -0.06], [0.0, guide], "force-guide");
+        put([x + 0.06, 0.0], [process, 0.0], "force-process");
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let (sb, cb) = self.beta.sin_cos();
-        // Guide coordinates (along, across) to the scene's x and z.
-        let at = |a: f64, b: f64| [a * cb - b * sb, 0.0, a * sb + b * cb];
+        use crate::draw::*;
         let (r, l, theta) = (self.r, self.l, q[0]);
         let x = self.slider(theta)[0];
-        let pin = at(r * theta.cos(), r * theta.sin());
-        let grey = [0.62, 0.64, 0.68];
-        out.parts.push(Part::new(
-            "frame",
-            Shape::Segment { to: at(r + l + 0.1, -0.06), width: 0.06 },
-            at(l - r - 0.1, -0.06),
-            grey,
-        ));
-        out.parts.push(Part::new(
-            "crank",
-            Shape::Cylinder { radius: 1.25 * r, length: 0.03 },
-            [0.0; 3],
-            [0.45, 0.47, 0.5],
-        ));
-        out.parts.push(
-            Part::new(
-                "crank-arm",
-                Shape::Box { size: [r, 0.004, 0.2 * r] },
-                [0.5 * pin[0], -0.02, 0.5 * pin[2]],
-                [0.1, 0.1, 0.1],
-            )
-            .turned(theta + self.beta),
-        );
-        out.parts.push(Part::new("rod", Shape::Segment { to: at(x, 0.0), width: 0.03 }, pin, [0.75, 0.75, 0.78]));
-        out.parts.push(Part::new("slider", Shape::Box { size: [0.12, 0.1, 0.12] }, at(x, 0.0), [0.2, 0.22, 0.26]));
+        let pin = [r * theta.cos(), 0.0, r * theta.sin()];
+        let (start, end, web) = (l - r - 0.1, l + r + 0.1, 1.25 * r);
+        let bed = web + 0.03;
+        let mut parts = vec![
+            block("frame", [-web - 0.04, -0.09, -bed - 0.05], [end, 0.09, -bed], GREY),
+            // The crank's bearing behind its disc, the guides behind and beneath the slider.
+            block("frame", [-0.05, 0.03, -bed], [0.05, 0.06, 0.05], GREY),
+            block("guide", [start, -0.05, -0.08], [end, 0.05, -0.06], STEEL),
+            block("guide", [start, 0.052, 0.02], [end, 0.07, 0.05], STEEL),
+            block("frame", [start, -0.05, -bed], [end, 0.05, -0.08], GREY),
+            block("frame", [start, 0.07, -bed], [end, 0.09, 0.05], GREY),
+        ];
+        let disc = Shape::Cylinder { radius: web, length: 0.02 };
+        parts.push(Part::new("crank", disc, [0.0, 0.015, 0.0], DISC).turned(theta));
+        let mark = Shape::Box { size: [r, 0.004, 0.2 * r] };
+        parts.push(Part::new("crank-arm", mark, [0.5 * pin[0], 0.004, 0.5 * pin[2]], BLACK).turned(theta));
+        parts.push(shaft("crank-shaft", [0.0, 0.0], [0.02, 0.09], 0.018, theta));
+        parts.push(shaft("pin", [pin[0], pin[2]], [-0.022, 0.015], 0.009, theta).seen());
+        parts.push(Part::new("rod", Shape::Segment { to: [x, 0.0, 0.0], width: 0.03 }, pin, STEEL));
+        parts.push(Part::new("slider", Shape::Box { size: [0.12, 0.1, 0.12] }, [x, 0.0, 0.0], DARK));
+        parts.push(shaft("pin", [x, 0.0], [-0.055, 0.0], 0.012, 0.0).seen());
         if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.06, 0.08, 0.1] },
-                at(x + 0.09, 0.0),
-                [0.2, 0.7, 0.3],
-            ));
+            let load = Shape::Box { size: [0.06, 0.08, 0.1] };
+            parts.push(Part::new("payload", load, [x + 0.09, 0.0, 0.0], LOAD));
         }
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [0.0, 0.12, 0.0],
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.06, 0.1] },
-            [0.0, 0.06, 0.0],
-            [0.25, 0.25, 0.28],
-        ));
-        out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [0.0, 0.19, 0.0], [0.1, 0.1, 0.1])
-                .turned(rotors[0]),
-        );
+        let edge = [[-0.02, 0.3, -bed], [0.0, 0.34, -bed - 0.04]];
+        motor_behind(&mut parts, [0.0, 0.09, 0.0], rotors[0], &edge);
+        let tilt = sim_core::draw::inclined(self.beta);
+        let at = |a: f64, b: f64| sim_core::draw::apply(&tilt, [a, 0.0, b]);
+        out.parts.extend(parts.into_iter().map(|p| p.carried(&tilt, [0.0; 3])));
         out.labels.push(Label {
-            pos: [0.0, 0.0, 1.25 * r + 0.08],
+            pos: at(0.0, web + 0.08),
             owner_key: "motor-joint-1",
             value: rotor_speeds[0] * 60.0 / TAU,
             unit_key: "unit-rpm",

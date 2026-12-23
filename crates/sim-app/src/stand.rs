@@ -53,7 +53,7 @@ pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
     let all = rooms.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), r| (l.min(r.0), h.max(r.1)));
     let lowest = still.iter().map(|&i| extent(&parts[i]).0.y).fold(f32::MAX, f32::min);
     // What it holds: the largest fixed part that is no drive.
-    let drive = |p: &Part| matches!(design(p, parts), Design::Motor(_) | Design::RoundMotor(_) | Design::Gearbox);
+    let drive = |p: &Part| matches!(design(p, parts), Design::Motor | Design::RoundMotor | Design::Gearbox);
     let held = still
         .iter()
         .map(|&i| &parts[i])

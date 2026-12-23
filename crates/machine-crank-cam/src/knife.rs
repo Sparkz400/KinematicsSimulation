@@ -142,52 +142,44 @@ impl Mechanism for RotaryKnife {
         &["blade"]
     }
 
-    /// Seen along the roll: the roll with its blades turning above the web, the anvil roll beneath, the motor behind.
+    /// Seen along the roll: the roll with its blades turning above the web, the anvil roll beneath, geared to it so that its
+    /// face runs with the blades' tips, both between two side plates; the motor behind.
+    /// What the web pushes back on the blade with where it cuts.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, .. } = moving;
+        let force = [-self.cut_force(q[0], qd[0]), 0.0, 0.0];
+        out.push(sim_core::Arrow { pos: [0.0; 3], force, owner_key: "force-process" });
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        use crate::draw::*;
         let r = self.radius;
-        let centre = [0.0, 0.0, r];
-        out.parts.push(Part::new(
-            "web",
-            Shape::Box { size: [6.0 * r, 0.3, 0.004] },
-            [0.0, 0.0, 0.0],
-            [0.85, 0.82, 0.7],
-        ));
-        out.parts.push(Part::new(
-            "anvil",
-            Shape::Cylinder { radius: 0.8 * r, length: 0.3 },
-            [0.0, 0.0, -0.8 * r],
-            [0.45, 0.47, 0.5],
-        ));
-        out.parts.push(Part::new(
-            "knife-roll",
-            Shape::Cylinder { radius: 0.9 * r, length: 0.3 },
-            centre,
-            [0.55, 0.55, 0.6],
-        ));
+        let web = Shape::Box { size: [6.0 * r, 0.3, 0.002] };
+        out.parts.push(Part::new("web", web, [0.0, 0.0, 0.001], [0.85, 0.82, 0.7]));
+        let back = -q[0] / 0.8;
+        let anvil = Shape::Cylinder { radius: 0.8 * r, length: 0.32 };
+        out.parts.push(Part::new("anvil", anvil, [0.0, 0.0, -0.8 * r], DISC).turned(back));
+        let roll = Shape::Cylinder { radius: 0.9 * r, length: 0.32 };
+        out.parts.push(Part::new("knife-roll", roll, [0.0, 0.0, r], [0.55, 0.55, 0.6]).turned(q[0]));
         for k in 0..self.knives as usize {
             // Blade k points down (at the cut) where phi = k pitch: the scene's angle -pi/2 turned by phi.
             let a = -std::f64::consts::FRAC_PI_2 + q[0] - k as f64 * TAU / self.knives;
-            out.parts.push(
-                Part::new(
-                    "blade",
-                    Shape::Box { size: [0.2 * r, 0.32, 0.01] },
-                    [0.9 * r * a.cos(), 0.0, r + 0.9 * r * a.sin()],
-                    [0.85, 0.85, 0.9],
-                )
-                .turned(a),
-            );
+            let at = [0.9 * r * a.cos(), 0.0, r + 0.9 * r * a.sin()];
+            let blade = Shape::Box { size: [0.2 * r, 0.3, 0.01] };
+            out.parts.push(Part::new("blade", blade, at, [0.85, 0.85, 0.9]).turned(a));
         }
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [0.0, 0.25, r],
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new("gearbox", Shape::Box { size: [0.1, 0.06, 0.1] }, [0.0, 0.18, r], [0.25, 0.25, 0.28]));
-        out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [0.0, 0.32, r], [0.1, 0.1, 0.1])
-                .turned(rotors[0]),
-        );
+        for (z, radius, turn) in [(r, 0.35 * r, q[0]), (-0.8 * r, 0.3 * r, back)] {
+            out.parts.push(shaft("journal", [0.0, z], [-0.22, 0.22], radius, turn));
+            let mark = Shape::Box { size: [0.8 * radius, 0.003, 0.2 * radius] };
+            let at = [0.5 * radius * turn.cos(), -0.2215, z + 0.5 * radius * turn.sin()];
+            out.parts.push(Part::new("journal-mark", mark, at, BLACK).turned(turn).seen());
+        }
+        for y in [-0.2, 0.18] {
+            let (low, high) = ([-0.7 * r, y, -2.0 * r], [0.7 * r, y + 0.02, 1.7 * r]);
+            out.parts.push(block("frame", low, high, GREY));
+        }
+        out.parts.push(block("frame", [-1.2 * r, -0.22, -2.0 * r - 0.03], [1.2 * r, 0.22, -2.0 * r], GREY));
+        let floor = -2.0 * r - 0.02;
+        motor_behind(&mut out.parts, [0.0, 0.22, r], rotors[0], &[[0.05, 0.45, 0.0], [0.05, 0.4, floor]]);
         out.labels.push(Label {
             pos: [0.0, 0.25, 2.2 * r],
             owner_key: "motor-joint-1",

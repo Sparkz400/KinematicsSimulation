@@ -3012,9 +3012,13 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   The rank is 7 all over the working range (every rod, r to 0.65 m), but the hold is weaker: the smallest singular value (turns times the plate's
   70 mm) falls from 0.40 to 0.22 at the centre and from 0.21 to 0.04 at the rim. The model's rods are rigid; ones of 5 MN/m would let the plate
   tilt by 0.3 mrad per N m at the centre and 3.4 mrad per N m at the rim, which is not simulated.
-- **What breaks off** ([`fallen.rs`](../crates/sim-components/src/fallen.rs)) falls freely with the velocity and spin it had, lies where it
-  meets the floor (the bottom of the working range) and pushes nothing: no contact with an obstacle or the machine, and no clearance or
-  self-collision check, counts it. It is in snapshots and in the scene (part `fallen`).
+- **What breaks off** ([`fallen.rs`](../crates/sim-components/src/fallen.rs)) falls with the velocity and spin it had, as a rigid body,
+  and meets the floor (the lowest the machine's platform and payload reach, which is where the 3D view draws the floor), the obstacles of the
+  config and the machine's own parts. A contact takes the speed towards each other away at once (no rebound) and rubs with
+  Coulomb friction, coefficient 0.4 (`[estimate]`: dry steel on a floor or on aluminium), as impulses at the points that touch; so a bar that
+  lands on one end topples and comes to lie. It rests once it has been still for 0.15 s (`[estimate]`). The machine does not feel the
+  piece: the push back on it is left out, and no clearance or self-collision check counts it. It is in snapshots and in the scene (part `fallen`).
+  A platform that has come loose counts in the self-collision check as the tilted plate and payload it is.
 - **A cable robot's shifted pulley and wrongly wound drum** (`cable.<n>`/`anchor_shift`, `spooling`): the shifted pulley is geometry of the
   plant alone. A drum with the cable on its own turns pays out l + δ (l − l_start) at the drum's l, and the cable pulls it with
   (1 + δ) times its force, so the power is the same on both sides. With the drums held the platform goes to where the springs EA / l balance

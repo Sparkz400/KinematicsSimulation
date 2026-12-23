@@ -147,19 +147,29 @@ pub fn mode_scene(
     Some(scene)
 }
 
+/// So many scenes wait at most, a quarter of a second of them.
+const SCENES: usize = 50;
+/// Between two scenes of a run at the speed asked for, s of the user's: more to a second than a screen has pictures.
+const SCENE_EVERY: f64 = 0.005;
+
 /// What the simulation has produced and the interface has not read yet. It is bounded, so that a window
 /// that stalls costs samples and not memory: of the samples the newest `BACKLOG` are kept, of the scenes
-/// the newest, of the travelled path the newest `TRAIL` points. Answers to requests are few and are all kept.
+/// newest `SCENES`, of the travelled path the newest `TRAIL` points. Answers to requests are few and are all kept.
 #[derive(Debug, Default)]
 pub struct Outbox {
     events: VecDeque<Event>,
     samples: usize,
+    scenes: usize,
 }
 
 impl Outbox {
     pub fn push(&mut self, event: Event) {
         match &event {
-            Event::Scene(_) => self.events.retain(|waiting| !matches!(waiting, Event::Scene(_))),
+            Event::Scene(_) if self.scenes == SCENES => {
+                let oldest = self.events.iter().position(|waiting| matches!(waiting, Event::Scene(_)));
+                oldest.and_then(|at| self.events.remove(at));
+            }
+            Event::Scene(_) => self.scenes += 1,
             // The points that wait belong to the path that ends here.
             Event::TrailStart(_) => self.events.retain(|waiting| !matches!(waiting, Event::Trail(_))),
             Event::Trail(points) => {
@@ -180,7 +190,7 @@ impl Outbox {
     }
 
     pub fn drain(&mut self) -> Vec<Event> {
-        self.samples = 0;
+        (self.samples, self.scenes) = (0, 0);
         self.events.drain(..).collect()
     }
 }
@@ -317,6 +327,14 @@ impl Runner {
             ),
             time: self.sim.time(),
         }
+    }
+
+    /// The machine as it stands, its deflections drawn `exaggeration` times as large, with where the plan has the tool.
+    pub fn scene(&mut self, exaggeration: f64) -> Scene {
+        let mut scene = Scene { exaggeration, ..Scene::default() };
+        self.sim.scene(&mut scene);
+        scene.planned = self.sim.machine.scene_point(self.sim.control.planned_pos());
+        scene
     }
 
     /// Runs whole base steps for `seconds` of simulated time and reports the samples.
@@ -482,6 +500,9 @@ impl Session {
             let mut mode: Option<Instant> = None;
             let mut picked: Option<crate::insight::ShownMode> = None;
             let (mut last, mut last_scene) = (Instant::now(), Instant::now() - Duration::from_secs(1));
+            // The simulated time the next scene is due.
+            let mut due = 0.0;
+            let mut last_mode = last_scene;
             let mut batch = Vec::new();
             loop {
                 loop {
@@ -506,20 +527,26 @@ impl Session {
                 // A machine too slow for the requested speed falls behind instead of piling up work.
                 owed = f64::min(owed, 0.05);
                 let whole = (owed / runner.sim.dt).floor() * runner.sim.dt;
-                runner.advance(whole, &mut batch);
                 owed -= whole;
+                // Scenes at even simulated times, however late this thread wakes: `SCENE_EVERY` apart as the user sees
+                // them, so that a slowed run has as many to a second as a fast one.
+                let (every, until) = ((SCENE_EVERY * speed).max(runner.sim.dt), runner.sim.time() + whole);
+                due = f64::clamp(due, runner.sim.time(), runner.sim.time() + every);
+                while due <= until && !paused && mode.is_none() {
+                    runner.advance(due - runner.sim.time(), &mut batch);
+                    batch.push(Event::Scene(runner.scene(exaggeration)));
+                    (due, last_scene) = (due + every, now);
+                }
+                runner.advance(until - runner.sim.time(), &mut batch);
                 if now - last_scene > Duration::from_millis(8) {
                     let swinging = mode.and_then(|since| {
                         mode_scene(&runner.sim, exaggeration, since.elapsed().as_secs_f64(), picked.as_ref())
                     });
-                    let scene = swinging.unwrap_or_else(|| {
-                        let mut scene = Scene { exaggeration, ..Scene::default() };
-                        runner.sim.scene(&mut scene);
-                        scene.planned = runner.sim.machine.scene_point(runner.sim.control.planned_pos());
-                        scene
-                    });
-                    batch.push(Event::Scene(scene));
+                    batch.push(Event::Scene(swinging.unwrap_or_else(|| runner.scene(exaggeration))));
                     last_scene = now;
+                }
+                if now - last_mode > Duration::from_millis(100) {
+                    last_mode = now;
                     if let Ok(mut news) = news.lock() {
                         news.has_mode = picked.is_some()
                             || runner.sim.machine.mode_shape(runner.sim.control.planned_pos()).is_some();
@@ -598,7 +625,7 @@ mod tests {
             if n == BACKLOG {
                 outbox.push(Event::Configured(Ok(Vec::new())));
             }
-            assert!(outbox.events.len() <= BACKLOG + 3);
+            assert!(outbox.events.len() <= BACKLOG + SCENES + 2);
         }
         let events = outbox.drain();
         let samples: Vec<f64> =
@@ -608,7 +635,7 @@ mod tests {
             (BACKLOG, (2 * BACKLOG) as f64, (3 * BACKLOG - 1) as f64)
         );
         assert!(samples.windows(2).all(|w| w[1] == w[0] + 1.0), "the samples that are left are out of order");
-        assert_eq!(events.iter().filter(|e| matches!(e, Event::Scene(_))).count(), 1);
+        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(_))).count()));
         assert!(
             matches!(events[0], Event::Refused("first", _))
                 && events.iter().any(|e| matches!(e, Event::Configured(Ok(_))))
@@ -641,8 +668,8 @@ mod tests {
         let events = session.drain();
         let mut times: Vec<f64> = events.iter().filter_map(time).collect();
         assert_eq!(times.len(), BACKLOG);
-        assert!(events.len() <= BACKLOG + 2, "{} events waited", events.len());
-        assert_eq!(events.iter().filter(|e| matches!(e, Event::Scene(_))).count(), 1);
+        assert!(events.len() <= BACKLOG + SCENES + 1, "{} events waited", events.len());
+        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(_))).count()));
         // What was read first reaches up to where the next read goes on: nothing newer was dropped. (Unless this thread
         // did not run for so long that the queue was full again: then the read after that one tells.)
         let newer = loop {

@@ -45,7 +45,7 @@
 
 use crate::stand::Stand;
 use sim_core::{
-    AxisInfo, BASE_AXES, BeltSection, Config, ConfigError, ENERGY_PARTS, FrameMomentum, FrictionContact, LOSS_PREFIX,
+    Arrow, AxisInfo, BASE_AXES, BeltSection, Config, ConfigError, ENERGY_PARTS, FrameMomentum, FrictionContact, LOSS_PREFIX,
     Machine, Mode, MotorInfo, RatingCheck, Scene, SignalInfo, ThermalPart,
 };
 
@@ -281,6 +281,49 @@ pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Mach
         }
     }
     Ok(Box::new(based))
+}
+
+/// How fast the tool's axes speed up at `s` with the motors at `torque`: the derivative of `Machine::tool_state`'s speeds along
+/// the state's own rates.
+pub fn tool_rates<M: Machine + ?Sized>(machine: &M, s: &[f64], torque: &[f64]) -> Vec<f64> {
+    let mut rates = vec![0.0; s.len()];
+    machine.derivatives(s, torque, &mut rates);
+    let speeds = |dt: f64| {
+        let moved: Vec<f64> = s.iter().zip(&rates).map(|(s, r)| s + dt * r).collect();
+        let n = machine.axes().len();
+        let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
+        machine.tool_state(&moved, &mut pos, &mut vel);
+        vel
+    };
+    // Short against the stiffest spring's period, long against what the speeds are rounded to.
+    let dt = 1e-7;
+    speeds(dt).iter().zip(speeds(-dt)).map(|(a, b)| (a - b) / (2.0 * dt)).collect()
+}
+
+/// The middle lines of the pairs of rods, whole or none.
+pub fn rod_pairs(rods: &[Option<[[f64; 3]; 2]>]) -> Vec<[[f64; 3]; 2]> {
+    use sim_core::draw::mix;
+    let pair = |p: &[Option<[[f64; 3]; 2]>]| p[0].zip(p[1]).map(|(a, b)| [mix(a[0], b[0], 0.5), mix(a[1], b[1], 0.5)]);
+    rods.chunks_exact(2).filter_map(pair).collect()
+}
+
+/// The arrows of a parallel machine's rods: together they give the platform `force`, each along itself, `rods` going from
+/// the machine to the platform. At each platform end what its rod gives, at the other end the same back. Two rods hold it
+/// in their plane only.
+pub fn rod_arrows(rods: &[[[f64; 3]; 2]], force: [f64; 3], out: &mut Vec<Arrow>) {
+    use sim_core::draw::{apply, scale, sub, transpose, unit};
+    let along: Vec<[f64; 3]> = rods.iter().map(|[from, to]| unit(sub(*to, *from))).collect();
+    let rows = match along[..] {
+        [a, b] => [a, b, unit(cross(a, b))],
+        [a, b, c] => [a, b, c],
+        _ => return,
+    };
+    let Some(inverse) = crate::chain::inverse3(&transpose(&rows)) else { return };
+    let pushes = apply(&inverse, force);
+    for ((&[from, to], along), push) in rods.iter().zip(along).zip(pushes) {
+        out.push(Arrow { pos: to, force: scale(along, push), owner_key: "force-rod" });
+        out.push(Arrow { pos: from, force: scale(along, -push), owner_key: "force-rod" });
+    }
 }
 
 /// Adds a point mass `m` at `r` moving at `v` to a machine's `FrameMomentum`.
@@ -816,6 +859,10 @@ impl Machine for Based {
     fn motor_flux_loss(&self, state: &[f64]) -> Vec<f64> {
         self.inner.motor_flux_loss(&state[..self.n()])
     }
+    fn fall(&mut self, state: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        let n = self.n();
+        self.inner.fall(&state[..n], dt, around)
+    }
     fn after_step(&mut self, state: &mut [f64], dt: f64) {
         let n = self.n();
         self.inner.after_step(&mut state[..n], dt)
@@ -988,14 +1035,30 @@ impl Machine for Based {
     fn scene(&self, state: &[f64], out: &mut Scene) {
         self.inner.scene(&state[..self.n()], out);
         let Some(mover) = self.scene_mover(state, out.exaggeration) else { return };
+        // The tilt of what stands on it, right-handed in the scene: how the mover turns the directions x, y and z.
+        let still = mover([0.0; 3]);
+        let turned = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|e| {
+            let to = mover(e);
+            std::array::from_fn::<f64, 3, _>(|i| to[i] - still[i] - e[i])
+        });
+        // (x, y, z) x theta read back: the y of what x turns to is theta z, and so on.
+        let theta = [turned[1][2], turned[2][0], turned[0][1]];
+        let angle = theta.iter().map(|t| t * t).sum::<f64>().sqrt();
+        let tilt = sim_core::draw::about(sim_core::draw::unit(theta), angle);
         for part in &mut out.parts {
             part.pos = mover(part.pos);
             if let sim_core::Shape::Segment { to, .. } = &mut part.shape {
                 *to = mover(*to);
             }
+            part.rot = sim_core::draw::compose(&tilt, &part.rot);
+        }
+        for frame in &mut out.frames {
+            (frame.pos, frame.rot) = (mover(frame.pos), sim_core::draw::compose(&tilt, &frame.rot));
         }
         out.labels.iter_mut().for_each(|l| l.pos = mover(l.pos));
-        out.arrows.iter_mut().for_each(|a| a.pos = mover(a.pos));
+        for arrow in &mut out.arrows {
+            (arrow.pos, arrow.force) = (mover(arrow.pos), sim_core::draw::apply(&tilt, arrow.force));
+        }
         // The frame's members, swayed as far, each shaded by its stress against the limit where there is one.
         let (Some(stand), Some(place)) = (&self.stand, self.scene_place(state)) else { return };
         let d = self.full(state, false);
@@ -1015,6 +1078,14 @@ impl Machine for Based {
             out.parts.push(part.highlighted(used as f32));
         }
     }
+    /// The machine's forces where the swayed base has them, as large as the sway is (the scene draws it larger).
+    fn forces(&self, state: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let from = out.len();
+        self.inner.forces(&state[..self.n()], torque, out);
+        if let Some(mover) = self.scene_mover(state, 1.0) {
+            out[from..].iter_mut().for_each(|a| a.pos = mover(a.pos));
+        }
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(tool_pose)
     }
@@ -1025,6 +1096,9 @@ impl Machine for Based {
             bodies.iter_mut().for_each(|b| b.centre = mover(b.centre));
         }
         bodies
+    }
+    fn collision_turns(&self, state: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        self.inner.collision_turns(&state[..self.n()])
     }
     fn collision_capsules(&self, state: &[f64]) -> Vec<sim_core::Capsule> {
         self.moved(state, self.inner.collision_capsules(&state[..self.n()]))

@@ -15,7 +15,7 @@
 //!
 //! Not modelled: the ball joints' friction and the angle they come apart at, and the rods meeting each other or the arms.
 
-use sim_core::{Config, ConfigError, FaultPart, Part, Shape};
+use sim_core::{Config, ConfigError, FaultPart, Part};
 
 use crate::chain::{Lu, inverse3};
 use crate::fallen::Fallen;
@@ -58,6 +58,8 @@ pub struct Loose {
     /// What has come off, by its rod's place (an arm: the rods' number and the arm's place), and the floor it falls to.
     pub fallen: Vec<(usize, Fallen)>,
     pub floor: f64,
+    /// Half a rod's thickness, m.
+    pub radius: f64,
 }
 
 /// The platform as its states have it.
@@ -188,13 +190,13 @@ pub fn push<const N: usize>(jac: &[[f64; N]; 3], force: V3, f: &mut [f64; N]) {
 
 impl Loose {
     /// Of a platform of `platform` kg without its rods, where the config asks for one of the breaks `kinds`. Its inertia is a
-    /// uniform disc's out to its ball joints (at least 20 mm).
+    /// uniform disc's out to its ball joints (at least 20 mm). `radius` is a rod's and `floor` the floor's height.
     pub fn from_config(
         cfg: &Config,
         kinds: &[&str],
         rods: Vec<Rod>,
         platform: f64,
-        floor: f64,
+        [radius, floor]: [f64; 2],
     ) -> Result<Option<Self>, ConfigError> {
         use crate::inject::{asked_for, law};
         if !kinds.iter().any(|kind| asked_for(cfg, kind)) {
@@ -211,6 +213,7 @@ impl Loose {
             platform,
             fallen: Vec::new(),
             floor,
+            radius,
         }))
     }
 
@@ -256,10 +259,9 @@ impl Loose {
         }
     }
 
-    /// After a step of `dt`: the platform's quaternion a unit one again, what has come off a step further down.
-    pub fn step(&mut self, states: &mut [f64], dt: f64, g: f64) {
+    /// After a step: the platform's quaternion a unit one again.
+    pub fn step(&mut self, states: &mut [f64]) {
         normalise(states);
-        self.fallen.iter_mut().for_each(|(_, piece)| piece.advance(dt, g));
     }
 
     /// What has come off, as `Machine::breakage` hands it over.
@@ -411,18 +413,22 @@ impl Loose {
 
     /// Rod `i` as it comes off: lying where it was, moving as its ends did.
     fn dropped<const N: usize>(&self, i: usize, pose: &Pose, top: &Top<N>, speeds: &[f64; N]) -> Fallen {
-        Fallen::bar((top.at, Self::speed(top, speeds)), pose.point(self.rods[i].on), self.floor)
+        Fallen::bar((top.at, Self::speed(top, speeds)), pose.point(self.rods[i].on), [self.radius, self.floor])
     }
 
-    /// The platform as drawn, tilted: a spoke `part` from its centre to each pair of rods; and the rods come off, `width` wide.
-    pub fn draw(&self, pose: &Pose, part: &'static str, width: f64, parts: &mut Vec<Part>) {
-        for pair in self.rods.chunks(2) {
-            let mid = std::array::from_fn(|k| 0.5 * (pair[0].on[k] + pair[1].on[k]));
-            let shape = Shape::Segment { to: pose.point(mid).0, width: 0.05 };
-            parts.push(Part::new(part, shape, pose.at, [0.55, 0.55, 0.6]));
-        }
-        let rods = self.fallen.iter().filter(|(k, _)| *k < self.rods.len());
-        rods.for_each(|(_, piece)| piece.draw(width, parts));
+    /// The rods come off, as drawn.
+    pub fn draw(&self, parts: &mut Vec<Part>) {
+        self.fallen.iter().for_each(|(_, piece)| piece.draw(parts));
+    }
+
+    /// What obstacles and the machine's own rods can meet of a loose platform's plate, `wide` each way and `thick`: bars of its
+    /// thickness along its edges and diagonals as it is tilted, where a box along the scene's axes would stand out over it.
+    pub fn plate(pose: &Pose, wide: f64, thick: f64) -> Vec<sim_core::Capsule> {
+        let (h, radius) = (0.5 * (wide - thick), 0.5 * thick);
+        let corners = [[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]].map(|c| pose.point(c).0);
+        [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (1, 3)]
+            .map(|(a, b)| sim_core::Capsule { from: corners[a], to: corners[b], radius })
+            .to_vec()
     }
 
     /// The rods' lines as drawn: from the machine to the platform, `None` for one that is gone.
@@ -466,6 +472,7 @@ mod tests {
             platform: 1.2,
             fallen: Vec::new(),
             floor: -2.0,
+            radius: 0.01,
         };
         (loose, tops, Pose::level(at, [0.0; 3]))
     }

@@ -989,7 +989,7 @@ fn the_t_gantry_files_tilting_runs_turn_with_the_beam_as_the_crates() {
 /// first moment with it on too (the runs' first moment, mu sum (L0 + c q / 2) V q, has no place in it). The belt's
 /// angular momentum too, since 22 November: both take each run's mass at the middle of its straight piece between the
 /// wheels where the 3D view draws them (the carriage idlers 0.042 m beside and 0.032 m above and below the carriage's
-/// point, the bottom idler 0.08 m under the Z axis's point, the clamp at it, the motor pulleys at the posts; the crate's
+/// point, the bottom idler 0.65 m, the stroke and the 0.15 m left at its end, under the Z axis's point, the clamp at it, the motor pulleys at the posts; the crate's
 /// `runs`), and neither has the belt lumped on the pulleys spinning. Before, the crate took its runs on another path (the
 /// horizontal ones at the carriage's centre of mass, the
 /// vertical ones at its x up to a clamp s + z above it) and its lumps spinning, and the two stood 1.29e-3 N m s apart about
@@ -1086,14 +1086,14 @@ fn the_screw_portals_belts_ring_on_their_loops_by_hand() {
     }
 }
 
-/// The 3D view draws the belt round its wheels: a strip per straight run from tangent to tangent, and 8 round each
+/// The 3D view draws the belt round its wheels: a strip per straight run from tangent to tangent, and 16 round each
 /// wheel inside a section's way and each motor pulley one section ends at and another starts from. The T-gantry's file
-/// routes its sections past its idlers: 2 + 4 + 2 runs, 8 round each of its 1 + 3 + 1 idlers inside the ways and each
-/// motor pulley, which one section ends at and the next starts from: 8 + 40 + 16 = 64 strips, and five idlers. The
+/// routes its sections past its idlers: 2 + 4 + 2 runs, 16 round each of its 1 + 3 + 1 idlers inside the ways and each
+/// motor pulley, which one section ends at and the next starts from: 8 + 80 + 32 = 120 strips, and five idlers. The
 /// H-bot's belt takes the T-gantry's path (its routes and idlers, for the belt's runs), so the same.
 #[test]
 fn the_3d_view_draws_the_belt_of_a_machine_file() {
-    for (name, strips, idlers) in [("h-bot.toml", 64, 5), ("t-gantry.toml", 64, 5)] {
+    for (name, strips, idlers) in [("h-bot.toml", 120, 5), ("t-gantry.toml", 120, 5)] {
         let entry = file(name);
         let sim = Sim::new(entry, &entry.config()).unwrap();
         let mut scene = sim_core::Scene::default();

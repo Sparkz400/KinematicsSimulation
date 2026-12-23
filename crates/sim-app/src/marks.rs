@@ -1,7 +1,7 @@
 //! What is drawn into the scene to be read, not seen: the forces and torques as solid arrows, the part that touches an
 //! obstacle and the parts a fault acts on.
 
-use crate::look::{Design, design, is, is_mark, place, size_of};
+use crate::look::{is, is_mark, place, size_of};
 use crate::solid::{Solid, bent_arrow, straight_arrow};
 use crate::*;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -32,10 +32,7 @@ pub fn torque_turn(torque: f32) -> f32 {
 pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
     let session = &state.model.session;
     let history = &state.model.history;
-    let row = match state.timeline.time {
-        Some(time) => history.get(history.first_at(time).min(history.len().saturating_sub(1))),
-        None => history.back(),
-    };
+    let row = history.get(history.first_at(scene.time).min(history.len().saturating_sub(1)));
     let Some(row) = row else { return Vec::new() };
     let parts = scene.parts.iter().enumerate().filter(|(_, p)| p.id == "motor").map(|(i, _)| i);
     session
@@ -51,13 +48,10 @@ pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
 }
 
 /// Where a motor's torque arrow goes: round its shaft at the flange, upright about its axis; and how far it reaches.
-pub fn torque_place(part: &Part, parts: &[Part]) -> (Transform, f32) {
+pub fn torque_place(part: &Part) -> (Transform, f32) {
     let size = size_of(part);
-    let axis = match design(part, parts) {
-        Design::Motor(towards) => towards,
-        Design::RoundMotor(false) => Vec3::NEG_Y,
-        _ => Vec3::Y,
-    };
+    // The part's own -y, which its shaft points along, as `look::place` has it.
+    let axis = if matches!(part.shape, Shape::Box { .. }) { Vec3::Z } else { Vec3::Y };
     let across = size * (Vec3::ONE - axis.abs());
     let at = place(part);
     let middle = at.translation + at.rotation * (axis * (size * axis.abs()).element_sum() * 0.36);
@@ -65,6 +59,11 @@ pub fn torque_place(part: &Part, parts: &[Part]) -> (Transform, f32) {
         Transform::from_translation(middle).with_rotation(solid::upright((at.rotation * axis).normalize())),
         0.62 * across.length(),
     )
+}
+
+/// Which way round its shaft a motor's torque arrow goes: the way the rotor is drawn to turn with it.
+fn sense(motor: &Part, torque: f64) -> f32 {
+    if motor.reversed { -torque.signum() as f32 } else { torque.signum() as f32 }
 }
 
 /// The meshes of the arrows, one per colour, made anew while they are shown and something moves.
@@ -77,7 +76,7 @@ pub fn draw_arrows(
     mut visible: Query<&mut Visibility>,
     mut last: Local<Vec<[f32; 6]>>,
 ) {
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     let on = state.overlays.forces;
     let scale = scale(state.bounds);
     // What they are drawn from: another, and they are made anew.
@@ -94,11 +93,11 @@ pub fn draw_arrows(
             }
         }
         for (part, torque) in torques(&state, scene) {
-            let (place, reach) = torque_place(&scene.parts[part], &scene.parts);
-            let (at, turn) = (place.translation, torque_turn(torque as f32));
-            let axis = place.rotation * Vec3::Y * turn * torque.signum() as f32;
+            let (place, reach) = torque_place(&scene.parts[part]);
+            let (at, turn) = (place.translation, torque_turn(torque as f32) * sense(&scene.parts[part], torque));
+            let axis = place.rotation * Vec3::Y * turn;
             from.push([at.x, at.y, at.z, axis.x, axis.y, axis.z]);
-            solids[1].add(&bent_arrow(reach, 0.0045 * scale, turn * torque.signum() as f32), place);
+            solids[1].add(&bent_arrow(reach, 0.0045 * scale, turn), place);
         }
     }
     let drawn = drawn.get_or_insert_with(|| {
@@ -262,7 +261,7 @@ pub fn faulty(parts: &[Part], motors: &[&str], fault: &str) -> Option<usize> {
 
 /// The time of the scene shown.
 fn shown_time(state: &State) -> f64 {
-    state.timeline.time.or_else(|| state.model.history.back().map(|row| row[0])).unwrap_or(0.0)
+    state.drawn.time
 }
 
 /// Whether the machine's belt is cut by the time shown (the config's fault "belt" / "cut", which acts from half on).
@@ -291,7 +290,7 @@ pub fn faults(state: &State, scene: &Scene) -> Vec<(usize, String)> {
 
 /// The tool's way through the recorded scenes (`State::recorded`) with its speed, for a machine that runs its cycle and
 /// no path; none where the tool has not moved.
-pub fn recent(recorded: &VecDeque<(f64, Scene)>) -> Vec<TrailPoint> {
+pub fn recent(recorded: &Scenes) -> Vec<TrailPoint> {
     let mut points: Vec<TrailPoint> = Vec::new();
     for (time, scene) in recorded {
         let Some(at) = scene.tool else { continue };
@@ -314,6 +313,53 @@ mod tests {
 
     fn part(id: &'static str, pos: [f64; 3]) -> Part {
         Part::new(id, Shape::Box { size: [0.1, 0.1, 0.1] }, pos, [0.5; 3])
+    }
+
+    /// On every machine and machine file, with every motor that turns: the bar on the rotor's end goes round the way the
+    /// torque's arrow points while the motor's torque and speed have the same sign, as they have while it speeds up.
+    #[test]
+    fn a_torque_arrow_points_the_way_its_motor_speeds_up() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines");
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).collect();
+        files.retain(|f| f.extension().is_some_and(|e| e == "toml"));
+        let files = files.iter().map(|f| sim_machines::load_file(f).unwrap_or_else(|e| panic!("{e}")));
+        for entry in MACHINES.iter().copied().chain(files) {
+            let mut sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+            sim.command(Command::StartCycle).unwrap();
+            let signals: Vec<String> = sim.signal_infos().into_iter().map(|s| s.id).collect();
+            let turns: Vec<bool> = (0..sim.machine.motors().len()).map(|k| !sim.machine.motor_linear(k)).collect();
+            let mut met = vec![0; turns.len()];
+            for _ in 0..60 {
+                sim.run(0.05, |_| {});
+                let (mut row, mut before, mut after) = (Vec::new(), Scene::default(), Scene::default());
+                sim.sample(&mut row);
+                sim.scene(&mut before);
+                sim.run(1e-3, |_| {});
+                sim.scene(&mut after);
+                let housings = before.parts.iter().enumerate().filter(|(_, p)| p.id == "motor").map(|(i, _)| i);
+                for ((k, motor), housing) in sim.machine.motors().iter().enumerate().zip(housings) {
+                    let of = |what: &str| signals.iter().position(|s| *s == format!("motor.{}.{what}", motor.id));
+                    let (torque, speed) = (row[of("torque").unwrap()], row[of("speed").unwrap()]);
+                    // Its own bar is the first one after its housing.
+                    let Some(bar) = (housing..before.parts.len()).find(|&i| before.parts[i].id == "rotor-bar") else {
+                        assert!(!turns[k], "{}: motor {} has no bar", entry.id, motor.id);
+                        continue;
+                    };
+                    if !turns[k] || torque * speed <= 0.0 || speed.abs() < 5.0 {
+                        continue;
+                    }
+                    let (from, to) = (&before.parts[bar], &after.parts[bar]);
+                    // The bar's own x goes round the arrow's axis.
+                    let [x, later] = [from, to].map(|p| to_bevy(p.axes()[0]));
+                    let part = &before.parts[housing];
+                    let axis = torque_place(part).0.rotation * Vec3::Y * sense(part, torque);
+                    assert!(x.cross(later).dot(axis) > 0.0, "{}: motor {}'s arrow points back", entry.id, motor.id);
+                    met[k] += 1;
+                }
+            }
+            println!("{}: {met:?}", entry.id);
+            assert!(met.iter().zip(&turns).any(|(m, t)| *m > 0 || !t), "{}: no motor was seen to speed up", entry.id);
+        }
     }
 
     /// By hand: 0.1 N m and less is an eighth of a turn, 100 N m and more three quarters, 10^0.5 N m, half way between
@@ -354,9 +400,9 @@ mod tests {
     #[test]
     fn the_tools_last_way_has_its_speed() {
         let at = |x: f64| Scene { tool: Some([x, 0.0, 0.0]), ..Default::default() };
-        let way = recent(&VecDeque::from([(1.0, at(0.0)), (1.1, at(0.03)), (1.2, at(0.03))]));
+        let way = recent(&Scenes::from([(1.0, at(0.0)), (1.1, at(0.03)), (1.2, at(0.03))]));
         let speeds: Vec<f64> = way.iter().map(|p| (p.speed * 1e6).round() / 1e6).collect();
         assert_eq!(speeds, [0.3, 0.3, 0.0]);
-        assert!(recent(&VecDeque::from([(1.0, at(0.2)), (1.1, at(0.2))])).is_empty());
+        assert!(recent(&Scenes::from([(1.0, at(0.2)), (1.1, at(0.2))])).is_empty());
     }
 }

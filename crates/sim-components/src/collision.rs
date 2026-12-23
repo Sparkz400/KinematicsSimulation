@@ -4,6 +4,7 @@
 //! or, slanted, capsules.
 
 use crate::conveyor::Conveyor;
+use sim_core::draw::M3;
 use sim_core::scene::{Course, Motion};
 use sim_core::{Aabb, Capsule, Config, ConfigError, Machine, MachineEntry, Obstacle};
 
@@ -126,6 +127,13 @@ pub struct Bodies {
 impl Bodies {
     pub fn of(machine: &dyn Machine, state: &[f64]) -> Self {
         Self { boxes: machine.collision_bodies(state), capsules: machine.collision_capsules(state) }
+    }
+
+    /// The machine's parts and the obstacles `around`, for what falls among them (`Machine::fall`).
+    pub fn among(machine: &dyn Machine, state: &[f64], around: &[Aabb]) -> Self {
+        let mut all = Self::of(machine, state);
+        all.boxes.extend_from_slice(around);
+        all
     }
 
     /// The nearest points and the clearance (`Aabb::gap`, `Capsule::gap`) of the part nearest to the box `other`;
@@ -276,14 +284,26 @@ impl PlanCheck {
     pub(crate) fn look_at_own(&mut self, machine: &dyn Machine, state: &[f64], boxes: &[Aabb], pose: &[f64]) {
         let capsules = machine.self_collision_capsules(state);
         let connected = || machine.connected_bodies(state, boxes.len(), capsules.len());
-        self.look_at_parts(boxes, &capsules, connected, pose);
+        self.look_at_turned(boxes, &machine.collision_turns(state), &capsules, connected, pose);
     }
 
-    /// `look_at_own` for parts given: `connected` tells the joined pairs of these parts where the machine knows them
-    /// (`Machine::connected_bodies`), asked once for each number of boxes and capsules that `at_start` did not see.
+    /// `look_at_turned` with all boxes upright.
     pub fn look_at_parts(
         &mut self,
         boxes: &[Aabb],
+        capsules: &[Capsule],
+        connected: impl FnOnce() -> Option<Vec<(usize, usize)>>,
+        pose: &[f64],
+    ) {
+        self.look_at_turned(boxes, &[], capsules, connected, pose);
+    }
+
+    /// `look_at_own` for parts given: `turned` are the boxes as they stand (`Machine::collision_turns`), `connected` tells
+    /// the joined pairs of these parts where the machine knows them (`Machine::connected_bodies`), asked once for each number of boxes and capsules that `at_start` did not see.
+    fn look_at_turned(
+        &mut self,
+        boxes: &[Aabb],
+        turned: &[([f64; 3], M3)],
         capsules: &[Capsule],
         connected: impl FnOnce() -> Option<Vec<(usize, usize)>>,
         pose: &[f64],
@@ -309,7 +329,20 @@ impl PlanCheck {
                 if bound > 0.0 && bound >= best {
                     continue;
                 }
-                let gap = a.gap(&b);
+                // A capsule against a box as it stands turned; against the box round it where that is far enough.
+                let stands = turned.get(i).filter(|_| j >= boxes.len());
+                let gap = match (a.gap(&b), stands) {
+                    (gap, Some((size, rot))) if gap < best => {
+                        let own = |p: [f64; 3]| {
+                            let d: [f64; 3] = std::array::from_fn(|k| p[k] - boxes[i].centre[k]);
+                            std::array::from_fn(|k| (0..3).map(|l| rot[l][k] * d[l]).sum())
+                        };
+                        let c = &capsules[j - boxes.len()];
+                        let c = Capsule { from: own(c.from), to: own(c.to), radius: c.radius };
+                        c.gap(&Aabb { centre: [0.0; 3], size: *size }).2
+                    }
+                    (gap, _) => gap,
+                };
                 if gap < best {
                     (best, found) = (gap, Some((i, j)));
                 }

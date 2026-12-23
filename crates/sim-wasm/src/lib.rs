@@ -55,6 +55,10 @@ pub const HEAD: usize = 8;
 pub const RECORD: usize = 20;
 /// The mesh number of an obstacle: a cube drawn see-through.
 pub const OBSTACLE_MESH: f32 = 2.0;
+
+/// The mesh of a triangle's plate: half the unit cube, cut along y: its corners in x and z are (-0.5, -0.5), (0.5, -0.5) and
+/// (-0.5, 0.5).
+pub const WEDGE_MESH: f32 = 3.0;
 /// The most simulated time one `frame` runs, s: more is refused rather than left to hang the page.
 pub const MAX_FRAME_S: f64 = 60.0;
 /// Floats of a sample in front of its motors: time, the tool's x, y, z, and its distance from the plan.
@@ -414,11 +418,13 @@ impl Player {
         let tool = self.scene.tool.map_or([f32::NAN; 3], |p| p.map(|v| v as f32));
         self.frame.clear();
         let samples = self.samples.len() / sample_len(self.speed.len());
-        let (parts, obstacles) = (self.scene.parts.len(), self.scene.obstacles.iter().filter(|o| !o.away).count());
+        let mut drawn = Vec::new();
+        self.scene.parts.iter().for_each(|part| record(part, &mut drawn));
+        let (parts, obstacles) = (drawn.len() / RECORD, self.scene.obstacles.iter().filter(|o| !o.away).count());
         let head = [self.sim.time(), self.cycle_s, tool[0].into(), tool[1].into(), tool[2].into()];
         self.frame.extend(head.map(|v| v as f32));
         self.frame.extend([parts, obstacles, samples].map(|n| n as f32));
-        self.scene.parts.iter().for_each(|part| record(part, &mut self.frame));
+        self.frame.append(&mut drawn);
         self.scene.obstacles.iter().filter(|o| !o.away).for_each(|o| record_obstacle(o, &mut self.frame));
         self.frame.extend_from_slice(&self.samples);
     }
@@ -470,51 +476,51 @@ pub fn record_obstacle(obstacle: &Obstacle, out: &mut Vec<f32>) {
     out.extend(if obstacle.contact { [0.9, 0.15, 0.1] } else { [0.55, 0.57, 0.62] });
 }
 
-/// One part as the page draws it, `RECORD` floats: the mesh (0 a cube of side 1, 1 a cylinder of diameter and length
-/// 1 along y, both centred on the origin; turned as `Part::flat` says), the matrix that takes the mesh to the part in scene coordinates (4 × 4,
-/// column by column, as WebGL takes it), and the colour (`part_color`, red, green, blue in 0..1).
-/// A segment is a cube stretched from `pos` to `to`, `width` wide in the depth (y) and 4 mm thick, as in sim-app.
+/// One part as the page draws it, records of `RECORD` floats: the mesh (0 a cube of side 1, 1 a cylinder of diameter and
+/// length 1 along y, both centred on the origin, 3 `WEDGE_MESH`), the matrix that takes the mesh to the part in scene
+/// coordinates (4 × 4, column by column, as WebGL takes it), and the colour (`part_color`, red, green, blue in 0..1).
+/// A strip is a cube stretched from `pos` to `to`, or a cylinder where it is a rope or a rod; a plate of any outline
+/// (`Shape::Prism`) is a record per triangle of it, any other part one.
 pub fn record(part: &Part, out: &mut Vec<f32>) {
     // Sizes are drawn as their size, whatever the sign, and never flat, so that the shader can invert the matrix.
     let size = |v: f64| v.abs().max(1e-6);
-    let (mesh, columns, at) = match &part.shape {
-        Shape::Box { size: s } => {
-            let (sin, cos) = part.angle.sin_cos();
-            // The angle turns from +x towards +z, about y.
-            let x = [cos, 0.0, sin].map(|v| v * size(s[0]));
-            let z = [-sin, 0.0, cos].map(|v| v * size(s[2]));
-            (0.0, [x, [0.0, size(s[1]), 0.0], z], part.pos)
+    let stretch = |axes: [[f64; 3]; 3], sizes: [f64; 3]| -> [[f64; 3]; 3] {
+        std::array::from_fn(|k| axes[k].map(|v| v * size(sizes[k])))
+    };
+    let mut push = |mesh: f32, columns: [[f64; 3]; 3], at: [f64; 3]| {
+        out.push(mesh);
+        for c in columns {
+            out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 0.0]);
         }
-        Shape::Cylinder { radius, length } => {
-            let d = size(2.0 * radius);
-            (1.0, [[d, 0.0, 0.0], [0.0, size(*length), 0.0], [0.0, 0.0, d]], part.pos)
+        out.extend([at[0] as f32, at[1] as f32, at[2] as f32, 1.0]);
+        out.extend(part_color(part.color, part.highlight, part.heat));
+    };
+    let axes = part.axes();
+    match &part.shape {
+        Shape::Box { size: s } => push(0.0, stretch(axes, *s), part.pos),
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+            push(1.0, stretch(axes, [2.0 * radius, *length, 2.0 * radius]), part.pos)
         }
         Shape::Segment { to, width } => {
-            let along: [f64; 3] = std::array::from_fn(|i| to[i] - part.pos[i]);
-            let norm = along.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let length = size(norm);
-            // A segment of no length (an arm's last link where the flange sits at its last joint) has no direction: it
-            // lies along x, so that its width and thickness keep theirs and the matrix stays invertible.
-            let u = if norm > 0.0 { along.map(|v| v / norm) } else { [1.0, 0.0, 0.0] };
-            // The depth axis, or x for a segment along the depth, made square to the segment.
-            let near = if u[1].abs() > 0.99 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
-            let dot = (0..3).map(|i| near[i] * u[i]).sum::<f64>();
-            let w: [f64; 3] = std::array::from_fn(|i| near[i] - dot * u[i]);
-            let w_len = w.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let w = w.map(|v| v / w_len);
-            let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-            let mid = std::array::from_fn(|i| part.pos[i] + along[i] / 2.0);
-            (0.0, [u.map(|v| v * length), w.map(|v| v * size(*width)), n.map(|v| v * 0.004)], mid)
+            let ([along, across, through], length) = part.strip(*to);
+            let mid = std::array::from_fn(|i| 0.5 * (part.pos[i] + to[i]));
+            if part.is_round() {
+                push(1.0, stretch([across, along, through], [*width, length, *width]), mid)
+            } else {
+                push(0.0, stretch([along, across, through], [length, *width, part.thickness(*width)]), mid)
+            }
         }
-    };
-    // A segment is never flat (`Part::flat`), so this turns only boxes and cylinders.
-    let columns = columns.map(|c| part.oriented(c));
-    out.push(mesh);
-    for c in columns {
-        out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 0.0]);
+        Shape::Prism { outline, length } => {
+            let [x, y, z] = axes;
+            let point = |p: [f64; 2]| -> [f64; 3] { std::array::from_fn(|i| part.pos[i] + p[0] * x[i] + p[1] * z[i]) };
+            for corners in sim_core::draw::ears(outline) {
+                let [a, b, c] = corners.map(|i| point(outline[i]));
+                let side = |to: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| to[i] - a[i]) };
+                let middle = std::array::from_fn(|i| 0.5 * (b[i] + c[i]));
+                push(WEDGE_MESH, [side(b), y.map(|v| v * size(*length)), side(c)], middle);
+            }
+        }
     }
-    out.extend([at[0] as f32, at[1] as f32, at[2] as f32, 1.0]);
-    out.extend(part_color(part.color, part.highlight, part.heat));
 }
 
 /// The box with edges along the axes round every part of `records` (`RECORD` floats each): lowest and highest corner.

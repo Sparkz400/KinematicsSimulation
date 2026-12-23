@@ -116,7 +116,7 @@ Sekunden weiter (ganze Grundschritte) und gibt einen Zeiger auf `frame_len()` 32
 | Zahlen | was |
 | --- | --- |
 | 8, der Kopf | Simulationszeit (s), Zykluszeit (s; NaN vor dem ersten ganzen Durchlauf), x, y, z des Werkzeugs (m; NaN ohne Abbildung), Anzahl der Teile, der Hindernisse, der Proben |
-| 20 je Teil | das Netz (0: Würfel der Kantenlänge 1, 1: Zylinder mit Durchmesser und Länge 1 entlang y), die 4×4-Matrix (spaltenweise, Szenenkoordinaten, z nach oben), die Farbe |
+| 20 je Teil | das Netz (0: Würfel der Kantenlänge 1, 1: Zylinder mit Durchmesser und Länge 1 entlang y, 3: der halbe Würfel, entlang y geschnitten; eine Platte beliebigen Umrisses, etwa eine Kurvenscheibe, braucht einen Eintrag je Dreieck), die 4×4-Matrix (spaltenweise, Szenenkoordinaten, z nach oben), die Farbe |
 | 20 je Hindernis | wie ein Teil, Netz 2: der Würfel durchscheinend, auf den Quader des Hindernisses gestreckt; grau, rot, solange ein Teil es berührt |
 | `sample` je Probe | eine je Millisekunde seit dem letzten Bild: Zeit, x, y, z des Werkzeugs, sein Abstand von der Planposition (m), dann je Motor kleinster und größter Wert von Moment, Momentensollwert (N m), Drehzahl, Drehzahlsollwert (rad/s) und Schleppfehler (rad) über die Grundschritte dieser Millisekunde |
 
