@@ -116,16 +116,28 @@ fn line(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
         }
     }
     if let Some(sized) = &model.views.line_size {
-        let mut rows = vec![["machines", "spacing", "speed", "loss"].map(|k| tr(&format!("ui-line-{k}"))).to_vec()];
+        let mut rows =
+            vec![["machines", "spacing", "speed", "loss", "fits"].map(|k| tr(&format!("ui-line-{k}"))).to_vec()];
         rows.extend(sized.tried.iter().map(|t| {
-            let loss = t.loss.map_or("–".into(), |[mean, half]| format!("{:.2} ± {:.2}", 100.0 * mean, 100.0 * half));
-            vec![t.machines.to_string(), format!("{:.2}", t.spacing), format!("{:.2}", t.speed), loss]
+            let percent = |l: sim_components::line::Estimate| {
+                let [mean, low, high] = l.columns().map(|v| 100.0 * v);
+                format!("{mean:.2} ({low:.2} – {high:.2})")
+            };
+            let fits = tr(match t.fits {
+                Some(true) => "ui-line-fits-yes",
+                Some(false) => "ui-line-fits-no",
+                None => "ui-line-fits-open",
+            });
+            let loss = t.loss.map_or("–".into(), percent);
+            vec![t.machines.to_string(), format!("{:.2}", t.spacing), format!("{:.2}", t.speed), loss, fits]
         }));
         table(ui, "line-size", &rows, None);
-        ui.label(match &sized.written {
-            Some(file) => model.tr.tr_arg("ui-line-written", file),
-            None => tr("line-size-none"),
-        });
+        for line in sim_components::line::sized(&sized.tried, &model.tr) {
+            ui.add(Label::new(line).wrap());
+        }
+        if let Some(file) = &sized.written {
+            ui.label(model.tr.tr_arg("ui-line-written", file));
+        }
     }
 }
 
