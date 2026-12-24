@@ -346,8 +346,8 @@ stiffness_t1_nm = 38.0
 stiffness_t2_nm = 38.0
 
 # The X axis's rack and pinion (transmission::RackPinion, laid out as [rack] of the joint kit's rack axis): module 2,
-# 30 teeth, 19.5283 degrees helix, 200 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
-# kit's rack axis's placeholders.
+# 27 teeth, 19.5283 degrees helix, 180 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
+# kit's rack axis's parts.
 [rack_x]
 # [catalogue] Neugart's pinion PK1-2-27H-115 (catalog/neugart/pinions_pk1.csv): module 2, 27 teeth, 19 deg 31' 42", so
 # 57.30 mm of pitch diameter, 9590 N of feed force and 0.46 kg; its racks are the NRS20 (catalog/neugart/racks.csv).

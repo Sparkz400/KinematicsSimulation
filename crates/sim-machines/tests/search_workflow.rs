@@ -12,7 +12,7 @@ use sim_machines::find;
 /// The single axis without its cable chain: a rigid machine whose feedforward is (m + J / r^2) a r / i, J = J_p + J_belt
 /// + i^2 J_m, the whole belt's mass lumped on the pulley (it runs at carriage speed): J_belt = m' (4 s + 2 L) r^2.
 fn single_axis() -> Config {
-    let mut cfg = find("single-axis").unwrap().config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("effects.cable_chain = false").unwrap();
     cfg
 }

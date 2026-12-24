@@ -122,7 +122,7 @@ max_velocity_rad_s = 1.5
 max_acceleration_rad_s2 = 8.0
 max_jerk_rad_s3 = 150.0
 
-# The track. [estimate] 1 m/s is 3000 r/min of the motor (its rated speed) behind ratio 10 and the 200 mm per turn of
+# The track. [estimate] 1 m/s is 3333 r/min of the motor (rated at 3000) behind ratio 10 and the 180 mm per turn of
 # the pinion; 3 m/s^2 and 30 m/s^3, gentle on the arm it carries.
 [axis.j1]
 max_velocity_m_s = 1.0
@@ -174,8 +174,8 @@ presliding_stiffness_n_m = 1.0e7
 stop_stiffness_n_m = 2.0e6
 stop_damping_n_s_m = 2000.0
 
-# The track's rack and pinion (transmission::RackPinion), as config/rack.toml's. [estimate] module 2, 30 teeth,
-# 19.5283 degrees: 200 mm per turn, a pitch radius of 31.831 mm; backlash-free (a preloaded dual pinion).
+# The track's rack and pinion (transmission::RackPinion), as config/rack.toml's. [estimate] module 2, 27 teeth,
+# 19.5283 degrees: 180 mm per turn, a pitch radius of 28.648 mm; backlash-free (a preloaded dual pinion).
 [rack]
 # [catalogue] Neugart's pinion PK1-2-27H-115 (catalog/neugart/pinions_pk1.csv): module 2, 27 teeth, 19 deg 31' 42", so
 # 57.30 mm of pitch diameter, 9590 N of feed force and 0.46 kg; its racks are the NRS20 (catalog/neugart/racks.csv).
@@ -389,7 +389,7 @@ braking_module = false
 # 38 N m rated, 61 N m maximum output torque, 26814 N m/rad, 0.96 at full load, 0.359 kg cm2 at its input); [estimate]
 # without its 7 arcmin of backlash (a preloaded dual pinion holds the carriage without play, as config/rack.toml's), its
 # lost motion, drag and the speed it is rated for as config/rack.toml's planetary gearbox's. The carriage, arm and
-# payload (130.5 kg) seen at the motor through the pinion's 31.831 mm and the ratio, 130.5 (0.031831 / 10)^2 = 13.2
+# payload (130.5 kg) seen at the motor through the pinion's 28.648 mm and the ratio, 130.5 (0.028648 / 10)^2 = 10.7
 # kg cm2, against 2.07 kg cm2 of rotor, gearbox and pinion: the velocity gain scaled from the arm's by that.
 [parts.1]
 motor = "1FK2105-4AF"

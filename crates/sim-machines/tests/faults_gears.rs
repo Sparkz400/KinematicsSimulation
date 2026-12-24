@@ -54,10 +54,10 @@ fn a_strain_wave_gear_that_ratchets_leaves_the_joint_off_by_what_it_jumped() {
     assert!(off.abs() < 1e-3 && jumped == 0.0, "{off} rad off, {jumped} rad jumped");
 }
 
-/// By hand: a screw 21.2 mm thick at the root and 1 m long, fixed and supported, has its first critical speed at 3.9266^2 sqrt(E / rho) d / 4 =
-/// 15.418 x 5122.7 x 0.0053 = 418.6 rad/s, and half its mass is 1.3855 kg: with a damping ratio of 0.03 c = 2 x 0.03 x 1.3855 x 418.6 =
-/// 34.80 N s/m. Bowed by 0.3 mm it swings out to y^2 = 9e-8 / ((1 - 0.5136)^2 + (0.06 x 0.7167)^2) = 3.775e-7 m^2 at 300 rad/s and takes
-/// c omega y^2 = 3.94e-3 N m; at the critical speed y^2 = 9e-8 / 0.06^2 = 2.5e-5 m^2 and it takes 0.3642 N m.
+/// By hand: a screw 21.744 mm thick at the root and 1 m long, fixed and supported, has its first critical speed at 3.9266^2 sqrt(E / rho) d / 4 =
+/// 15.418 x 5122.7 x 0.005436 = 429.4 rad/s, and half its mass is 1.4575 kg: with a damping ratio of 0.03 c = 2 x 0.03 x 1.4575 x 429.4 =
+/// 37.55 N s/m. Bowed by 0.3 mm it swings out to y^2 = 9e-8 / ((1 - 0.4882)^2 + (0.06 x 0.6987)^2) = 3.413e-7 m^2 at 300 rad/s and takes
+/// c omega y^2 = 3.845e-3 N m; at the critical speed y^2 = 9e-8 / 0.06^2 = 2.5e-5 m^2 and it takes 0.4030 N m.
 #[test]
 fn a_bent_screw_runs_away_at_its_critical_speed() {
     let torque = |speed: f64, edits: &[&str]| {
@@ -69,7 +69,7 @@ fn a_bent_screw_runs_away_at_its_critical_speed() {
         sim.run(0.2, |s| (sum, n) = (sum + s.torque[0], n + 1.0));
         sum / n
     };
-    for (speed, by_hand) in [(300.0, 3.94e-3), (418.6, 0.3642)] {
+    for (speed, by_hand) in [(300.0, 3.845e-3), (429.35, 0.4030)] {
         let more = torque(speed, &[&fault("screw", "bent")]) - torque(speed, &[]);
         assert!((more / by_hand - 1.0).abs() < 0.03, "{speed} rad/s: {more} N m, by hand {by_hand}");
     }

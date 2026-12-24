@@ -124,7 +124,7 @@ guide = [{ id = "guide_x", axis = "x", friction = "friction_x", carries = ["carr
 #[test]
 fn the_pulleys_and_rotors_spin_is_in_the_frame_momentum() {
     let momentum = |changes: &[&str]| {
-        let machine = sim_netlist::build(&with(&belt_axis(), changes)).unwrap();
+        let machine = sim_netlist::build(&with(&belt_axis(), &[changes, &["geometry.pulley_radius_m = 0.02"]].concat())).unwrap();
         let (mut state, _) = at_rest(machine.as_ref(), &[0.4]);
         machine.set_tool_velocity(&mut state, &[0.5]);
         machine.frame_momentum(&state).unwrap().angular
@@ -439,7 +439,11 @@ guide = [{ id = "guide_x", axis = "x", friction = "friction_x", carries = ["carr
 #[test]
 fn the_belts_runs_have_angular_momentum_about_the_middle_of_their_straight_piece() {
     let angular = |belt: bool, stretch: bool| {
-        let cfg = with(&runs_axis(belt), &[&format!("effects.belt_stretch = {stretch}")]);
+        let cfg = with(&runs_axis(belt), &[
+                &format!("effects.belt_stretch = {stretch}"),
+                "geometry.pulley_radius_m = 0.02",
+                "belt.mass_kg_m = 0.1",
+            ]);
         let machine = sim_netlist::build(&cfg).unwrap();
         let (mut state, _) = at_rest(machine.as_ref(), &[0.4]);
         machine.set_tool_velocity(&mut state, &[0.5]);
@@ -531,10 +535,10 @@ fn a_lean_on_a_belt_without_its_vertical_runs_is_refused() {
 }
 
 /// The belt's runs weigh where the frame momentum has their mass (`runs_height` in crates/sim-netlist): on the
-/// T-gantry's file the vertical runs, mu (4 s + 2 sz) = 0.1 (0.6 + 1.0) = 0.16 kg, hang on Z beside the Z axis's 7 kg,
-/// so each motor holds 7.16 g r / 2 / i = 70.216 * 0.02 / 2 / 5 = 0.140432 N m at rest, as the crate's do; along a
+/// T-gantry's file the vertical runs, mu (4 s + 2 sz) = 0.08 (0.6 + 1.0) = 0.128 kg, hang on Z beside the Z axis's 7 kg,
+/// so each motor holds 7.128 g r / 2 / i = 69.902 * 0.0198944 / 2 / 5 = 0.139065 N m at rest, as the crate's do; along a
 /// motion the potential changes as -g . dc/dt (`testkit::weight_is_at_the_first_moment`), rigid and elastic. Without
-/// the runs' weight the file held 0.137293 N m.
+/// the runs' weight the file held 0.136568 N m.
 #[test]
 fn the_belts_runs_weigh_where_their_mass_is() {
     for rigid in [true, false] {
@@ -543,7 +547,7 @@ fn the_belts_runs_weigh_where_their_mass_is() {
         let machine = sim_netlist::build(&with(&shipped("t-gantry.toml"), &changes)).unwrap();
         sim_core::testkit::weight_is_at_the_first_moment(machine.as_ref());
         let (_, torque) = at_rest(machine.as_ref(), &[0.5, 0.25]);
-        let by_hand = (7.0 + 0.1 * (4.0 * 0.15 + 2.0 * 0.5)) * 9.80665 * 0.02 / 2.0 / 5.0;
+        let by_hand = (7.0 + 0.08 * (4.0 * 0.15 + 2.0 * 0.5)) * 9.80665 * 0.0198944 / 2.0 / 5.0;
         let tolerance = if rigid { 1e-9 } else { 1e-3 * by_hand };
         assert!((torque[0] - by_hand).abs() < tolerance && (torque[1] + by_hand).abs() < tolerance, "{torque:?}");
     }

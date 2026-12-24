@@ -1401,7 +1401,7 @@ fn a_few_points_give_the_margins_of_the_belt_axis() {
 fn a_few_points_give_the_margins_of_a_loop_that_crosses_over_below_the_band() {
     let axis = sim_machines::find("single-axis").unwrap();
     let slow = ["drive.velocity_kp_nm_s_rad = 0.003", "drive.velocity_tn_s = 0.2", "drive.kv_1_s = 3.0"];
-    let cfg = config_of(&config_of(&axis.config(), &FRICTIONLESS), &slow);
+    let cfg = config_of(&config_of(&machine_single_axis::hand_config(), &FRICTIONLESS), &slow);
     a_few_points_give_the_margins_of_all(axis, cfg, &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
 }
 
@@ -1452,7 +1452,8 @@ fn a_few_points_give_the_margins_of_the_gantry_at_a_pose_of_its_cycle() {
 /// 20.98 dB (run, 16 November 2026), what `velocity_loop_margins` reports. Since 17 November the crane's Kv is 10 1/s for
 /// 30 (its position loop inside the travels' velocity loops of some 5 Hz, tuned for the elastic drives), which lags the
 /// hoist's loop less at its crossover: 48.44 Hz, 87.48 degrees, 21.273 dB, and with its own amplitude 50.5 Hz, 77.6
-/// degrees, 20.95 dB.
+/// degrees, 20.95 dB. Since 24 December 2026, with the hoist motor's own winding (1FK2105-6AF) and the current loop on it:
+/// 48.72 Hz, 88.16 degrees, 21.164 dB, and 50.97 Hz, 78.23 degrees, 20.824 dB.
 #[test]
 fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficiency_fade() {
     use sim_components::analysis::{
@@ -1477,9 +1478,9 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
         );
     };
     let old = loop_margins(&velocity_loop_response(entry, &cfg, 2, &loop_frequencies(&cfg).unwrap(), 0.32).unwrap());
-    near(&old, 48.44, 87.48, 21.273);
+    near(&old, 48.72, 88.16, 21.164);
     let margins = &velocity_loop_margins(entry, &cfg, &[]).unwrap()[0].1;
-    near(margins.last().unwrap(), 50.5, 77.6, 20.95);
+    near(margins.last().unwrap(), 50.97, 78.23, 20.824);
 }
 
 /// The loop is measured without the encoder's rounding (`Controller::unrounded_encoders`): the linear motor axis's 30 N
@@ -1488,7 +1489,8 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
 /// lie within 0.2 dB of the loop with counts 1e5 times finer, the speed still their difference per cycle (run, 25
 /// November 2026: 22.10 dB all three). An ideal encoder, the true speed without the difference's half-cycle lag, would
 /// read all three alike too, but 15.2 dB: hence the figure. Those at the velocity gain of 8000 N s/m; at the shipped
-/// 6500 since 26 November the margin is 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998).
+/// 6500 since 26 November the margin was 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998). Since 24
+/// December 2026 the motor is one maker's, its current loop 0.25 ms fast for 0.625 (Kp = L / T): 15.83 dB.
 #[test]
 fn the_loop_margins_do_not_read_the_encoder_counts() {
     use sim_components::analysis::velocity_loop_margins;
@@ -1496,7 +1498,7 @@ fn the_loop_margins_do_not_read_the_encoder_counts() {
     let margin =
         |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
     let fine = margin(&["drive.encoder_counts_per_rev = 6.2831853e11"]);
-    assert!((fine - 23.90).abs() < 0.02, "{fine} dB");
+    assert!((fine - 15.83).abs() < 0.02, "{fine} dB");
     for edit in [&[][..], &["effects.torque_ripple = false"]] {
         let found = margin(edit);
         assert!((found - fine).abs() < 0.2, "{edit:?}: {found} dB against {fine} dB with the finer counts");
@@ -1615,7 +1617,7 @@ fn the_time_optimal_deviation_refuses_what_the_plan_refuses() {
 #[test]
 fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &["drive.torque_feedforward_model = \"inertia\""]);
+    let cfg = config(entry, &[&machine_single_axis::HAND_VALUES[..], &["drive.torque_feedforward_model = \"inertia\""]].concat());
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let j = sim_components::control::rigid_inertias(sim.machine.as_ref(), &cfg.f64s("start.pose").unwrap())[0];
     let carried = if sim.control.payload_attached { 3.2e-5 } else { 0.0 };
@@ -1636,7 +1638,7 @@ fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
 #[test]
 fn a_load_side_encoder_measures_the_following_error_at_the_load() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]);
+    let cfg = config(entry, &[&machine_single_axis::HAND_VALUES[..], &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]].concat());
     let n_position = (cfg.f64("drive.position_cycle_s").unwrap() / cfg.f64("sim.dt_s").unwrap()).round() as u64;
     let mut sim = Sim::new(entry, &cfg).unwrap();
     sim.command(Command::MoveTo(long_move(&sim))).unwrap();

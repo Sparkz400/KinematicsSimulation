@@ -1007,7 +1007,7 @@ radius_m = "idler.radius_m"
 inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "carriage"
-at_m = [-0.042, 0.0, 0.032]
+at_m = [-0.042, 0.0, 0.0318944]
 clockwise = true
 pos = [1050, -80]
 
@@ -1021,7 +1021,7 @@ radius_m = "idler.radius_m"
 inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "carriage"
-at_m = [0.042, 0.0, 0.032]
+at_m = [0.042, 0.0, 0.0318944]
 clockwise = true
 pos = [1050, 0]
 
@@ -1032,7 +1032,7 @@ radius_m = "idler.radius_m"
 inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "carriage"
-at_m = [-0.042, 0.0, -0.032]
+at_m = [-0.042, 0.0, -0.0318944]
 clockwise = true
 pos = [1050, 80]
 
@@ -1043,7 +1043,7 @@ radius_m = "idler.radius_m"
 inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "carriage"
-at_m = [0.042, 0.0, -0.032]
+at_m = [0.042, 0.0, -0.0318944]
 clockwise = true
 pos = [1050, 160]
 

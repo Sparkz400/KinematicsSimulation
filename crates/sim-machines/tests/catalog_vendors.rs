@@ -66,13 +66,15 @@ fn every_supply_has_motors_and_every_vendor_table_a_supply() {
 /// B&R 8LSA23.ee060 at "br-400v", its row of `br/motors_8ls.csv`: M0 0.2 N m at I0 0.27 A, so Kt = 0.2 / 0.27 =
 /// 0.7407 N m/A; rated 0.23 A; 780 s thermal; 4 pole pairs. The bus is 1.35 × 400 V = 540 V. Winding 159 Ω and 0.165 H
 /// terminal to terminal, half of it per phase of the star, three phases in the model's one winding: 238.5 Ω and
-/// 0.2475 H; the current loop keeps the config's time constant 0.010 H / 40 V/A = 0.25 ms, so Kp = 0.2475 / 0.00025 =
+/// 0.2475 H; the current loop keeps the config's time constant L / Kp, some 0.25 ms, so Kp is some 0.2475 / 0.00025 =
 /// 990 V/A and Tn = 0.2475 / 238.5 = 1.0377 ms. B&R pairs it with the ACOPOS P3 8EI2X2HWS10.XXXX-1: 2.2 A rated, 6 A
 /// peak, 470 µF, an internal resistor of 100 W continuous and 7 kW peak.
 #[test]
 fn a_br_motor_and_drive_by_name_bring_their_manuals_values() {
     let (article, supply) = ("8LSA23.ee060", "br-400v");
     let mut cfg = exct_30();
+    let time_constant = cfg.f64("motor.inductance_h").unwrap() / cfg.f64("drive.current_kp_v_a").unwrap();
+    assert!((time_constant - 0.25e-3).abs() < 1e-6, "{time_constant} s");
     apply_motor(&mut cfg, article, supply).unwrap();
     let close = |cfg: &Config, path: &str, want: f64| {
         let got = cfg.f64(path).unwrap();
@@ -85,7 +87,7 @@ fn a_br_motor_and_drive_by_name_bring_their_manuals_values() {
     close(&cfg, "drive.bus_voltage_v", 540.0);
     close(&cfg, "motor.resistance_ohm", 238.5);
     close(&cfg, "motor.inductance_h", 0.2475);
-    close(&cfg, "drive.current_kp_v_a", 990.0);
+    close(&cfg, "drive.current_kp_v_a", 0.2475 / time_constant);
     close(&cfg, "drive.current_tn_s", 0.2475 / 238.5);
     let drive = paired_drive(article, supply);
     assert_eq!(drive, "8EI2X2HWS10.XXXX-1");

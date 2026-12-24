@@ -405,6 +405,7 @@ fn bounded(entry: &MachineEntry, line: &str) -> Config {
 fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
     let entry = find("single-axis").unwrap();
     let mut cfg = bounded(entry, "mass.payload_kg = [1.0, 4.0]");
+    machine_single_axis::HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
     let effects: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
     for effect in effects {
         let on = ["payload", "holding_brake", "brake_delay", "velocity_feedforward", "torque_feedforward"];

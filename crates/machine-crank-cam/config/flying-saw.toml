@@ -29,7 +29,7 @@ friction_smoothing_m_s = 0.002
 stop_stiffness_n_m = 2.0e6
 stop_damping_n_s_m = 2000.0
 
-# The rack and pinion (transmission::RackPinion). [estimate] module 2, 30 teeth, 19.5283 degrees: 200 mm per turn.
+# The rack and pinion (transmission::RackPinion). [estimate] module 2, 27 teeth, 19.5283 degrees: 180 mm per turn.
 [rack]
 # [catalogue] Neugart's pinion PK1-2-27H-115 (catalog/neugart/pinions_pk1.csv): module 2, 27 teeth, 19 deg 31' 42", so
 # 57.30 mm of pitch diameter, 9590 N of feed force and 0.46 kg; its racks are the NRS20 (catalog/neugart/racks.csv).
@@ -163,11 +163,11 @@ torque_feedforward_factor = 1.0
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
 # the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] the carriage's and the motor's friction
-# above at the motor, through the rack and gearbox's efficiencies (pinion radius 31.831 mm, ratio 5): Coulomb from
-# the guides' smoothing speed 2 mm/s (0.314 rad/s) on, the viscous part up to 1.2 m/s (188.5 rad/s); the test
+# above at the motor, through the rack and gearbox's efficiencies (pinion radius 28.648 mm, ratio 5): Coulomb from
+# the guides' smoothing speed 2 mm/s (0.349 rad/s) on, the viscous part up to 1.2 m/s (209.4 rad/s); the test
 # `the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor` has the hand calculation.
-friction_feedforward_speed_rad_s = [0.314, 188.5]
-friction_feedforward_torque_nm = [0.591, 1.441]
+friction_feedforward_speed_rad_s = [0.349, 209.44]
+friction_feedforward_torque_nm = [0.5322, 1.2973]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
 friction_feedforward_model = "characteristic"

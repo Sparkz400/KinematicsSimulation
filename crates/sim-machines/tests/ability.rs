@@ -106,7 +106,7 @@ fn the_least_acceleration_is_the_worst_directions() {
     assert!(seen >= 10, "{seen} machines");
 }
 
-/// A carriage on a rack: the gearbox's stiffness on the pinion's radius (0.2 m a turn) in series with the teeth's.
+/// A carriage on a rack: the gearbox's stiffness on the pinion's radius (27 teeth, 0.18 m a turn) in series with the teeth's.
 #[test]
 fn a_racks_stiffness_by_hand() {
     let entry = find("rack-axis").unwrap();
@@ -114,7 +114,7 @@ fn a_racks_stiffness_by_hand() {
     let sim = Sim::new(entry, &cfg).unwrap();
     let stiff = at(&sim, &start(&sim), Quantity::Stiffness);
     let of = |key: &str| cfg.f64(key).unwrap();
-    let gear = of("gearbox.stiffness_nm_rad") / (0.2 / std::f64::consts::TAU).powi(2);
+    let gear = of("gearbox.stiffness_nm_rad") / (0.18 / std::f64::consts::TAU).powi(2);
     close(stiff.along[0], 1.0 / (1.0 / gear + 1.0 / of("rack.stiffness_n_m")), 1e-3);
     assert!(stiff.line.is_some());
 }

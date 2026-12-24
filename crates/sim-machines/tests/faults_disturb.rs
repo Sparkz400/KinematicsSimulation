@@ -558,10 +558,10 @@ fn the_energy_budget_closes_on_a_frame_that_gives() {
     assert!(budget.unaccounted().abs() < BUDGET_TOLERANCE * budget.supply.abs(), "{} J", budget.unaccounted());
 }
 
-/// The Z screw of the portal at the slide, by hand: E A / L of the 13.2 mm root over the length to the fixed bearing at 0.375 m, in series
-/// with the nut (2e8 N/m), the bearing (3e8) and the coupling (2500 N m/rad over (0.01 / 2 pi)^2: 9.87e8). With the slide at 0.2 m,
-/// L = 0.175 m and E A = 2.06e11 x 1.3685e-4 = 2.819e7 N: 1 / (6.21e-9 + 5e-9 + 3.33e-9 + 1.01e-9) = 6.43e7 N/m. The tool's tip hangs
-/// 0.15 m below; taken at the tip, L was 0.325 m and the screw 4.79e7 N/m.
+/// The Z screw of the portal at the slide, by hand: E A / L of the 12.869 mm root over the length to the fixed bearing at 0.375 m, in series
+/// with the nut (1.965e8 N/m), the bearing (3e8) and the coupling (2500 N m/rad over (0.01 / 2 pi)^2: 9.87e8). With the slide at 0.2 m,
+/// L = 0.175 m and E A = 2.06e11 x 1.3007e-4 = 2.679e7 N: 1 / (6.53e-9 + 5.09e-9 + 3.33e-9 + 1.01e-9) = 6.26e7 N/m. The tool's tip hangs
+/// 0.15 m below; taken at the tip, L was 0.325 m and the screw 4.64e7 N/m.
 #[test]
 fn the_screw_of_a_portal_has_its_stiffness_at_the_slide() {
     let (entry, cfg) = file("portal-c.toml");
@@ -580,7 +580,7 @@ fn the_screw_of_a_portal_has_its_stiffness_at_the_slide() {
     let stiffness = (TAU * train.hz).powi(2) * train.load_share * inertia / radius.powi(2);
     let coupling = 2500.0 / radius.powi(2);
     let hand = |length: f64| {
-        1.0 / (length / (2.06e11 * 0.25 * TAU * 0.5 * 0.0132f64.powi(2)) + 1.0 / 2e8 + 1.0 / 3e8 + 1.0 / coupling)
+        1.0 / (length / (2.06e11 * 0.25 * TAU * 0.5 * 0.012869f64.powi(2)) + 1.0 / 1.965e8 + 1.0 / 3e8 + 1.0 / coupling)
     };
     println!("{stiffness} N/m at the slide, by hand {}, at the tip {}", hand(0.175), hand(0.325));
     assert!((stiffness / hand(0.175) - 1.0).abs() < 0.01, "{stiffness} N/m, by hand {}", hand(0.175));
@@ -821,12 +821,12 @@ fn a_rack_puts_the_carriage_off_by_its_error() {
 }
 
 /// A roll out of round turns with the gearbox's output: once in 7 turns of the winder's motor, a tenth of its peak torque; an eccentric
-/// idler of 12 mm at the gantry's pulley of 20 mm behind 5 : 1 comes 20 / 12 / 5 = 0.333 times.
+/// idler of 12 mm at the gantry's pulley of 19.8944 mm (25 teeth) behind 5 : 1 comes 19.8944 / 12 / 5 = 0.3316 times.
 #[test]
 fn a_roll_and_an_idler_come_as_often_as_they_turn() {
     use sim_components::disturb::Element;
     for (id, part, kind, hand) in
-        [("winder", "roll", "out_of_round", 1.0 / 7.0), ("t-gantry", "idler", "eccentric", 1.0 / 3.0)]
+        [("winder", "roll", "out_of_round", 1.0 / 7.0), ("t-gantry", "idler", "eccentric", 0.0198944 / 0.012 / 5.0)]
     {
         let entry = find(id).unwrap();
         let sim = Sim::new(entry, &with(entry, entry.config(), &[&fault(part, kind)])).unwrap();

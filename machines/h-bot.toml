@@ -937,7 +937,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "carriage"
-at_m = [-0.042, 0.032, 0.0]
+at_m = [-0.042, 0.0318944, 0.0]
 clockwise = true
 pos = [1050, -80]
 
@@ -948,7 +948,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "carriage"
-at_m = [0.042, 0.032, 0.0]
+at_m = [0.042, 0.0318944, 0.0]
 clockwise = true
 pos = [1050, 0]
 
@@ -959,7 +959,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "carriage"
-at_m = [-0.042, -0.032, 0.0]
+at_m = [-0.042, -0.0318944, 0.0]
 clockwise = true
 pos = [1050, 80]
 
@@ -970,7 +970,7 @@ radius_m = 0.012
 inertia_kgm2 = 2.0e-6
 friction_nm = 0.002
 body = "carriage"
-at_m = [0.042, -0.032, 0.0]
+at_m = [0.042, -0.0318944, 0.0]
 clockwise = true
 pos = [1050, 160]
 

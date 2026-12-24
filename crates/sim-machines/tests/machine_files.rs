@@ -586,7 +586,7 @@ fn every_machine_file_passes_the_standard_suite() {
 }
 
 /// The H-bot by hand: x = r/2 (a + b) and y = r/2 (a - b) at the pulleys, so motor angles i (x + y) / r and
-/// i (x - y) / r (r 0.02 m, i 5). Rigid and without losses, an X acceleration asks both motors for the same torque, a
+/// i (x - y) / r (r 19.8944 mm, i 5). Rigid and without losses, an X acceleration asks both motors for the same torque, a
 /// Y acceleration for opposite ones, and the head's weight none (it lies flat).
 #[test]
 fn the_h_bot_moves_as_worked_out_by_hand() {
@@ -597,7 +597,7 @@ fn the_h_bot_moves_as_worked_out_by_hand() {
     let machine = (entry.build)(&cfg).unwrap();
     let mut motors = [0.0; 2];
     machine.inverse(&[0.1, 0.05], &mut motors);
-    assert_close("motor angles", &motors, &[37.5, 12.5], 1e-12);
+    assert_close("motor angles", &motors, &[5.0 * 0.15 / 0.0198944, 5.0 * 0.05 / 0.0198944], 1e-12);
     let (mut along_x, mut along_y, mut held) = ([0.0; 2], [0.0; 2], [0.0; 2]);
     machine.feedforward_torque(&[0.5, 0.25], &[2.0, 0.0], &mut along_x);
     machine.feedforward_torque(&[0.5, 0.25], &[0.0, 2.0], &mut along_y);
@@ -608,10 +608,10 @@ fn the_h_bot_moves_as_worked_out_by_hand() {
 }
 
 /// The CoreXY by hand: belt A gets longer by x + y on one side of motor A and belt B by x - y on one side of motor B, so
-/// the motor angles are i (x + y) / r and i (x - y) / r (r 0.02 m, i 5): at x = 0.3 m, y = 0.1 m, 100 and 50 rad.
+/// the motor angles are i (x + y) / r and i (x - y) / r (r 19.8944 mm, i 5): at x = 0.3 m, y = 0.1 m, 100.5308 and 50.2654 rad.
 /// Rigid, a diagonal acceleration a = 1 m/s2 along x and y asks motor B for r / (2 i) (F_x - F_y): the pulleys and
 /// rotors of both motors weigh alike on X and Y (2 J / r^2 each), so what is left is the head's mass on X (3 kg and
-/// the 1 kg payload) less the head's and the gantry's on Y (4 + 4 kg): 0.02 / 10 * (4 - 8) = -0.008 N m. Lying flat,
+/// the 1 kg payload) less the head's and the gantry's on Y (4 + 4 kg): 0.0198944 / 10 * (4 - 8) = -0.00796 N m. Lying flat,
 /// nothing is held.
 #[test]
 fn the_corexy_moves_as_worked_out_by_hand() {
@@ -622,11 +622,11 @@ fn the_corexy_moves_as_worked_out_by_hand() {
     let machine = (entry.build)(&cfg).unwrap();
     let mut motors = [0.0; 2];
     machine.inverse(&[0.3, 0.1], &mut motors);
-    assert_close("motor angles", &motors, &[100.0, 50.0], 1e-12);
+    assert_close("motor angles", &motors, &[5.0 * 0.4 / 0.0198944, 5.0 * 0.2 / 0.0198944], 1e-12);
     let (mut diagonal, mut held) = ([0.0; 2], [0.0; 2]);
     machine.feedforward_torque(&[0.25, 0.25], &[1.0, 1.0], &mut diagonal);
     machine.feedforward_torque(&[0.25, 0.25], &[0.0, 0.0], &mut held);
-    assert!(close(diagonal[1], 0.02 / 10.0 * (4.0 - 8.0), 1e-12), "{diagonal:?}");
+    assert!(close(diagonal[1], 0.0198944 / 10.0 * (4.0 - 8.0), 1e-12), "{diagonal:?}");
     assert_close("holding torque", &held, &[0.0, 0.0], 1e-12);
 }
 
@@ -898,16 +898,16 @@ fn a_load_scale_reads_the_carriage_against_the_swaying_frame() {
 /// The belt's lowest mode by hand, on the single axis at x = 0.5 m: the carriage (4 kg and the 2 kg payload) between
 /// the two sections, 0.15 + x = 0.65 m and 2.45 - x = 1.95 m long, with the pulley held. Each section's stiffness is
 /// dT/dL = EA / l with l its unstretched belt (`Belt::section`): the axis lies flat, so both hold the pretension and
-/// l = L / (1 + 300 / 5e5). k = EA (1 + 6e-4) (1 / 0.65 + 1 / 1.95) = 1.026257e6 N/m, f = sqrt(k / m) / (2 pi) =
-/// 65.8222 Hz, as the crate's (`modes`). The mode moves the tool by 1 m, the pulley not. The rigid model has no mode.
+/// l = L / (1 + 300 / 451250). k = (EA + 300 N) (1 / 0.65 + 1 / 1.95) = 9.26256e5 N/m, f = sqrt(k / m) / (2 pi) =
+/// 62.5331 Hz, as the crate's (`modes`). The mode moves the tool by 1 m, the pulley not. The rigid model has no mode.
 #[test]
 fn a_machine_file_reports_its_belt_mode() {
     let entry = file("single-axis.toml");
     let machine = (entry.build)(&entry.config()).unwrap();
-    let k = 5e5 * (1.0 + 300.0 / 5e5) * (1.0 / 0.65 + 1.0 / 1.95);
+    let k = 451250.0 * (1.0 + 300.0 / 451250.0) * (1.0 / 0.65 + 1.0 / 1.95);
     let hand = (k / 6.0f64).sqrt() / std::f64::consts::TAU;
     let hz = machine.resonance_hz(&[0.5]).unwrap();
-    assert!(close(hz, hand, 1e-9) && (hz - 65.8222).abs() < 1e-4, "{hz} against {hand} by hand");
+    assert!(close(hz, hand, 1e-9) && (hz - 62.5331).abs() < 1e-4, "{hz} against {hand} by hand");
     let krate = find("single-axis").unwrap();
     assert!(close((krate.build)(&krate.config()).unwrap().resonance_hz(&[0.5]).unwrap(), hz, 1e-12));
     let (mode_hz, shape) = machine.mode_shape(&[0.5]).unwrap();
@@ -1065,10 +1065,10 @@ fn an_axis_up_a_slope_stands_in_its_own_frame_as_the_crates() {
 
 /// The XYZ portal's X and Y belts are loops (machines/xyz-portal.toml): the motor and the far idler 0.1 + stroke + 0.1 m
 /// apart (X 1.2 m, Y 0.7 m), the clamp to the motor 0.1 + q, back round the far idler 1.2 + 1.1 - x and 0.7 + 0.6 - y.
-/// With the pulleys held each axis rings on its two sections, k = EA (1 + 300 / 5e5) (1 / l1 + 1 / l2) (flat, both at
+/// With the pulleys held each axis rings on its two sections, k = EA (1 + 300 / 451250) (1 / l1 + 1 / l2) (flat, both at
 /// the pretension), carrying what rides on it and its belts' runs beyond the third of the 4.8 m of belt lumped on each
-/// pulley: X 13.5 kg + 0.1 (4.8 - 1.6) = 13.82 kg, Y 7.5 kg + 0.1 (2.4 - 1.6) = 7.58 kg. X at its far end (1.1 and 1.3 m):
-/// 39.2301 Hz, Y in the middle of its stroke with X at its start (0.6 and 0.8 m): 69.8303 Hz, each the lowest mode there.
+/// pulley: X 13.5 kg + 0.08 (4.8 - 1.6) = 13.756 kg, Y 7.5 kg + 0.08 (2.4 - 1.6) = 7.564 kg. X at its far end (1.1 and 1.3 m):
+/// 37.3564 Hz, Y in the middle of its stroke with X at its start (0.6 and 0.8 m): 66.4111 Hz, each the lowest mode there.
 /// With the sections shared out as before (the run from the motor to the far idler 0.1 m) X's far end rang at 73.91 Hz
 /// on a return section of 0.2 m.
 #[test]
@@ -1076,23 +1076,23 @@ fn the_portals_x_and_y_belts_ring_on_their_loops_by_hand() {
     let entry = file("xyz-portal.toml");
     let machine = (entry.build)(&entry.config()).unwrap();
     let hz = |l1: f64, l2: f64, m: f64| {
-        (5e5 * (1.0 + 300.0 / 5e5) * (1.0 / l1 + 1.0 / l2) / m).sqrt() / std::f64::consts::TAU
+        (451250.0 * (1.0 + 300.0 / 451250.0) * (1.0 / l1 + 1.0 / l2) / m).sqrt() / std::f64::consts::TAU
     };
-    let x = hz(1.1, 1.3, 13.5 + 0.1 * (4.8 - 1.6));
+    let x = hz(1.1, 1.3, 13.5 + 0.08 * (4.8 - 1.6));
     let at_x = machine.resonance_hz(&[1.0, 0.25, 0.15]).unwrap();
-    assert!(close(at_x, x, 1e-9) && (x - 39.2301).abs() < 1e-4, "X: {at_x} against {x} by hand");
-    let y = hz(0.6, 0.8, 7.5 + 0.1 * (2.4 - 1.6));
+    assert!(close(at_x, x, 1e-9) && (x - 37.3564).abs() < 1e-4, "X: {at_x} against {x} by hand");
+    let y = hz(0.6, 0.8, 7.5 + 0.08 * (2.4 - 1.6));
     let at_y = machine.resonance_hz(&[0.1, 0.5, 0.15]).unwrap();
-    assert!(close(at_y, y, 1e-9) && (y - 69.8303).abs() < 1e-4, "Y: {at_y} against {y} by hand");
+    assert!(close(at_y, y, 1e-9) && (y - 66.4111).abs() < 1e-4, "Y: {at_y} against {y} by hand");
 }
 
 /// The screw portal's family (machines/screw-portal.toml, portal-c.toml, five-axis.toml, five-axis-table.toml) has the
 /// XYZ portal's X and Y loops, now with their far idlers in the routes (far_x on the frame at x = 1.1 m, far_y on the
 /// bridge 0.7 m from the Y pulley): sections x2 2.3 m and y2 1.3 m, the clamp to the motor 0.1 + q. With the pulleys held
-/// each axis rings on its two sections, k = EA (1 + 300 / 5e5) (1 / l1 + 1 / l2), carrying what rides on it: X at its
+/// each axis rings on its two sections, k = EA (1 + 300 / 451250) (1 / l1 + 1 / l2), carrying what rides on it: X at its
 /// far end (1.1 and 1.3 m) the bridge, the Y carriage, the Z slide and the payload, 13.5 kg, with the C portal's gripper
-/// 1.5 kg and its belts' runs beyond the half of the 3.8 m of belt lumped on each pulley, 0.1 (3.8 - 1.9) kg (all four
-/// files have the spans since 25 November 2026, which also take 0.05 kg off Y's), the five-axis head's 3 + 4 kg (the
+/// 1.5 kg and its belts' runs beyond the half of the 3.8 m of belt lumped on each pulley, 0.08 (3.8 - 1.9) kg (all four
+/// files have the spans since 25 November 2026, which also take 0.04 kg off Y's), the five-axis head's 3 + 4 kg (the
 /// table's file has the same belts, its
 /// tool's coordinates are the workpiece's on the table, so it is not compared at a pose here). Y in the
 /// middle of its stroke with X at its start (0.35 and 1.05 m) on the screw portal: the Y carriage, Z slide and payload,
@@ -1101,15 +1101,15 @@ fn the_portals_x_and_y_belts_ring_on_their_loops_by_hand() {
 #[test]
 fn the_screw_portals_belts_ring_on_their_loops_by_hand() {
     let hz = |l1: f64, l2: f64, m: f64| {
-        (5e5 * (1.0 + 300.0 / 5e5) * (1.0 / l1 + 1.0 / l2) / m).sqrt() / std::f64::consts::TAU
+        (451250.0 * (1.0 + 300.0 / 451250.0) * (1.0 / l1 + 1.0 / l2) / m).sqrt() / std::f64::consts::TAU
     };
     for (name, x_mass, y_mass, pose_x, pose_y) in [
-        ("screw-portal.toml", 13.5 + 0.19, Some(7.5 - 0.05), vec![1.0, 0.25, 0.1], vec![0.0, 0.25, 0.1]),
+        ("screw-portal.toml", 13.5 + 0.152, Some(7.5 - 0.04), vec![1.0, 0.25, 0.1], vec![0.0, 0.25, 0.1]),
         // The C portal's tip is 0.1 m along x off its C axis at C = 0; its lowest mode with X at its start is the
         // gripper turning C with Y (58.9 Hz), and the five-axis head's couples Y with its rotaries (55.7 Hz against the
         // belt's 57.7 alone), so Y is not compared there.
-        ("portal-c.toml", 15.0 + 0.19, None, vec![1.1, 0.25, 0.1, 0.0], vec![0.1, 0.25, 0.1, 0.0]),
-        ("five-axis.toml", 20.5 + 0.19, None, vec![1.0, 0.25, 0.1, 0.0, 0.0], vec![0.0, 0.25, 0.1, 0.0, 0.0]),
+        ("portal-c.toml", 15.0 + 0.152, None, vec![1.1, 0.25, 0.1, 0.0], vec![0.1, 0.25, 0.1, 0.0]),
+        ("five-axis.toml", 20.5 + 0.152, None, vec![1.0, 0.25, 0.1, 0.0, 0.0], vec![0.0, 0.25, 0.1, 0.0, 0.0]),
     ] {
         let entry = file(name);
         let machine = (entry.build)(&entry.config()).unwrap();
@@ -1162,7 +1162,7 @@ fn a_belt_in_the_y_z_plane_turns_its_wheels_about_x() {
     machine.equilibrium(&[x, y], &mut state, &mut torque);
     machine.set_tool_velocity(&mut state, &[0.0, vy]);
     let f = machine.frame_momentum(&state).unwrap();
-    let (r, rf, mu) = (0.02, 0.012, 0.1);
+    let (r, rf, mu) = (0.0198944, 0.012, 0.08);
     let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
     let (e1, e2, e3) =
         (tangent(y + 0.07, r), 0.5 * (r + rf) * (1.0 - ((r - rf) / 1.0f64).powi(2)).sqrt(), tangent(0.93 - y, rf));
@@ -1205,7 +1205,7 @@ fn a_machine_files_motors_are_named_after_the_axis_they_drive() {
 /// A one-motor belt axis's friction characteristic (`drive.friction_feedforward_*`, worked out from its model as its
 /// comment says) is its own model's friction at each speed: the guide's (F_c + c_v w r / i) r / (i eta) and the motor's
 /// T_c + c w, within 1 %. Until 14 December 2026 the induction lift's and the stepper axis's files carried the single
-/// axis's 0.084 and 0.192 N m (theirs 0.1577 and 0.274 N m at 2.5 and 120 rad/s; 0.0875 and 0.1271 N m at 2.5 and
+/// axis's 0.084 and 0.192 N m (theirs then 0.1577 and 0.274 N m at 2.5 and 120 rad/s; 0.0875 and 0.1271 N m at 2.5 and
 /// 31.25 rad/s). A characteristic of zeros is none; one that is not the
 /// shipped model (the single axis takes the machine's own friction, `"machine"`) still has to be right.
 #[test]

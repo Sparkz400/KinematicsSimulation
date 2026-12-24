@@ -168,9 +168,9 @@ fn the_xyz_portals_far_idlers_turn_as_their_belts_run() {
 /// - the Z pulley (1e-4 kg m^2 without its belt lump) and its motor's rotor (0.15e-4 kg m^2 through i = 10): the Z belt
 ///   stands in the x-z plane, its wheels about y; rising, the slide draws z1 out of the pulley, so the belt runs round
 ///   the loop clockwise seen from the front (against the routes, which run anticlockwise), +y at vz / r:
-///   (1e-4 + 10 x 0.15e-4) vz / r with r = 0.02 m;
+///   (1e-4 + 10 x 0.15e-4) vz / r with r = 19.8944 mm;
 /// - the far idler without inertia (the file has no effects.idlers);
-/// - the Z belt's runs, mu = 0.1 kg/m over 0.1 + z (clamp to pulley, +vz), 0.5 (pulley to far idler, -vz) and 0.4 - z
+/// - the Z belt's runs, mu = 0.08 kg/m over 0.1 + z (clamp to pulley, +vz), 0.5 (pulley to far idler, -vz) and 0.4 - z
 ///   (far idler to clamp, +vz), each at the middle of its straight piece. Along the routes (anticlockwise) the clamp's
 ///   strand runs down left of the wheels' line, the other up right of it: the middles sideways by e1 = r sqrt(D1^2 -
 ///   r^2) / (2 D1) left (D1 = 0.1 + z), e2 = (r + r_f) / 2 sqrt(1 - ((r - r_f) / 0.5)^2) right, e3 = r_f sqrt(D3^2 -
@@ -186,7 +186,7 @@ fn the_xyz_portals_frame_momentum_with_its_z_belt_by_hand() {
     machine.equilibrium(&[x, y, z], &mut state, &mut torque);
     machine.set_tool_velocity(&mut state, &[0.0, 0.0, vz]);
     let f = machine.frame_momentum(&state).unwrap();
-    let (r, rf, mu, m) = (0.02, 0.012, 0.1, 3.5);
+    let (r, rf, mu, m) = (0.0198944, 0.012, 0.08, 3.5);
     let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
     let e2 = 0.5 * (r + rf) * (1.0 - ((r - rf) / 0.5f64).powi(2)).sqrt();
     let runs = mu * vz * ((0.1 + z) * tangent(0.1 + z, r) + 0.5 * e2 + (0.4 - z) * tangent(0.4 - z, rf));
@@ -199,7 +199,7 @@ fn the_xyz_portals_frame_momentum_with_its_z_belt_by_hand() {
 
 /// The screw portal's Z screw turns against its nut (a right-hand thread, the nut held from turning: theta = -2 pi z / lead):
 /// at 0.2 m/s and lead 0.01 m at -125.6637 rad/s about z, the rotor and coupling 0.15e-4 + 0.05e-4 and the steel shaft
-/// pi 7850 0.45 0.016^4 / 32 = 2.272804e-5 kg m^2: -5.369364e-3 N m s about z, about which nothing else turns.
+/// pi 7850 0.45 0.015^4 / 32 = 1.755687e-5 kg m^2: -4.719536e-3 N m s about z, about which nothing else turns.
 #[test]
 fn a_screw_turns_against_its_axis() {
     let cfg = shipped("screw-portal.toml");
@@ -208,7 +208,7 @@ fn a_screw_turns_against_its_axis() {
     machine.equilibrium(&[0.5, 0.25, 0.1], &mut state, &mut torque);
     machine.set_tool_velocity(&mut state, &[0.0, 0.0, 0.2]);
     let l = machine.frame_momentum(&state).unwrap().angular[2];
-    assert!((l + 5.369364e-3).abs() < 1e-8, "{l} N m s");
+    assert!((l + 4.719536e-3).abs() < 1e-8, "{l} N m s");
 }
 
 /// The dual and rack gantries' Y belts by hand (machines/dual-gantry.toml, rack-gantry.toml): a loop from the clamp on
@@ -267,9 +267,9 @@ fn the_gantries_y_belts_turn_their_far_idlers_as_they_run() {
 /// - the Y carriage and its payload, 4 + 1 kg at (x, y, 0): (0, 0, 5 x vy);
 /// - the Y pulley (1e-4 kg m^2, its belt lumps left to the runs) and the motor's rotor (0.3e-4 kg m^2 through i = 5),
 ///   turning anticlockwise seen from above as the belt runs along y2's route at -vy (the pulley feeds y2 with -1): about
-///   +z at -vy / r, r = 0.02 m: -(1e-4 + 5 x 0.3e-4) vy / r;
+///   +z at -vy / r, r = 19.8944 mm: -(1e-4 + 5 x 0.3e-4) vy / r;
 /// - the far idler (r_f = 0.012 m) without inertia (the file has no effects.idlers);
-/// - the belt's runs, mu = 0.1 kg/m over the spans' lengths 0.1 + y (clamp to pulley, +vy), 1.0 (pulley to far idler,
+/// - the belt's runs, mu = 0.08 kg/m over the spans' lengths 0.1 + y (clamp to pulley, +vy), 1.0 (pulley to far idler,
 ///   -vy) and 0.9 - y (far idler to clamp, +vy), each at the middle of its straight piece between the tangents. The belt
 ///   runs anticlockwise round the loop seen from above: down the clamp's strand (left of the wheels' line, -x), round the
 ///   pulley and up the other strand (right, +x), round the far idler and down to the clamp (left). The middles' sideways
@@ -291,7 +291,7 @@ fn the_dual_gantrys_frame_momentum_with_its_y_belt_flat_by_hand() {
     machine.equilibrium(&[x, y], &mut state, &mut torque);
     machine.set_tool_velocity(&mut state, &[0.0, vy]);
     let f = machine.frame_momentum(&state).unwrap();
-    let (r, rf, mu) = (0.02, 0.012, 0.1);
+    let (r, rf, mu) = (0.0198944, 0.012, 0.08);
     let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
     let (e1, e2, e3) =
         (tangent(y + 0.07, r), 0.5 * (r + rf) * (1.0 - ((r - rf) / 1.0f64).powi(2)).sqrt(), tangent(0.93 - y, rf));
@@ -329,7 +329,7 @@ fn a_belt_standing_along_y_turns_its_wheels_about_x_by_hand() {
     machine.equilibrium(&[x, y, z], &mut state, &mut torque);
     machine.set_tool_velocity(&mut state, &[0.0, 0.0, vz]);
     let f = machine.frame_momentum(&state).unwrap();
-    let (r, rf, mu, m) = (0.02, 0.012, 0.1, 3.5);
+    let (r, rf, mu, m) = (0.0198944, 0.012, 0.08, 3.5);
     let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
     let e2 = 0.5 * (r + rf) * (1.0 - ((r - rf) / 0.5f64).powi(2)).sqrt();
     let runs = mu * vz * ((0.1 + z) * tangent(0.1 + z, r) + 0.5 * e2 + (0.4 - z) * tangent(0.4 - z, rf));

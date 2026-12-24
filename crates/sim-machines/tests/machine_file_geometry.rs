@@ -76,7 +76,7 @@ fn the_belt_wraps_a_pulley_as_far_as_the_places_of_its_neighbours_say() {
     let text = std::fs::read_to_string(root().join("machines/single-axis.toml")).unwrap().replace("\r\n", "\n");
     let base = &text[..text.find("\n[machine]\n").unwrap() + 1];
     let cfg = Config::parse(&format!("{base}{WRAPPED_NETLIST}")).unwrap();
-    let cfg = with(&cfg, &["geometry.incline_deg = 0.0", "effects.belt_wrap = true"]);
+    let cfg = with(&cfg, &["geometry.incline_deg = 0.0", "effects.belt_wrap = true", "geometry.pulley_radius_m = 0.02"]);
     let machine = sim_netlist::build(&cfg).unwrap();
     let lean = |d: f64, h: f64, r2: f64| h.atan2(d) - ((0.02 + r2) / d.hypot(h)).asin();
     for (x, by_hand) in [(0.0, 2.999_149_6), (0.8, 3.038_985_4)] {
@@ -114,7 +114,7 @@ fn the_belt_wraps_a_pulley_as_far_as_the_places_of_its_neighbours_say() {
 /// the clamp round the pulley and back to it, they wrapped pi + 2 asin(r / D), 3.2416344 and 3.3774330 rad.)
 #[test]
 fn the_belts_wrap_their_pulleys_beside_a_screw() {
-    let cfg = with(&file("screw-portal.toml").config(), &["effects.belt_wrap = true"]);
+    let cfg = with(&file("screw-portal.toml").config(), &["effects.belt_wrap = true", "geometry.pulley_radius_m = 0.02"]);
     let machine = sim_netlist::build(&cfg).unwrap();
     let wraps = machine.belt_wraps(&[0.3, 0.1, 0.05]);
     assert_eq!(wraps.len(), 3, "{wraps:?}");

@@ -1,6 +1,6 @@
 # A long two-axis gantry as a machine file: X, 3 m, on a rack and pinion behind a planetary gearbox of ratio 10
-# ([gearbox.mx]), Y on a belt as the XYZ portal's (machines/xyz-portal.toml). The pinion (module 2, 30 teeth, helical,
-# 200 mm per turn) is laid out as [rack] of the joint kit's rack axis in [rack_x]; its check rack-feed-force judges
+# ([gearbox.mx]), Y on a belt as the XYZ portal's (machines/xyz-portal.toml). The pinion (module 2, 27 teeth, helical,
+# 180 mm per turn) is laid out as [rack] of the joint kit's rack axis in [rack_x]; its check rack-feed-force judges
 # the force on its teeth (signal rack.mx.feed_force) against the pair's rated feed force over the service factor. Y
 # runs from its carriage's clamp round its motor's pulley and an idler back to the clamp: two sections. The payload
 # rides on the Y carriage. The value tables are the portal's placeholders, the rack's those of the joint kit's rack
@@ -318,7 +318,7 @@ stiffness_k2_nm_rad = 10000.0
 stiffness_k3_nm_rad = 10000.0
 
 # The X motor's gearbox: ratio 10, so that the long axis's carriage seen at the motor (12 + 4 + 1 kg through the
-# pinion's 31.8 mm over 10: 1.7e-4 kg m2) is about what the portal's belt X has (2.2e-4). With the belt motors'
+# pinion's 28.6 mm over 10: 1.4e-4 kg m2) is about what the portal's belt X has (2.2e-4). With the belt motors'
 # small gearbox at its upper bound (1.3e4 N m/rad) the X axis rang (settling 1.2 mm, 4863 N on the rack).
 # [catalogue] Siemens NRB080-03-10 (catalog/siemens/gearbox_nrb.csv): ratio 10, 96 % at full load, 26814 N m/rad,
 # 0.359 kg cm2, 38 N m rated and 61 N m at most. [estimate] the damping.
@@ -335,8 +335,8 @@ stiffness_t1_nm = 38.0
 stiffness_t2_nm = 38.0
 
 # The X axis's rack and pinion (transmission::RackPinion, laid out as [rack] of the joint kit's rack axis): module 2,
-# 30 teeth, 19.5283 degrees helix, 200 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
-# kit's rack axis's placeholders.
+# 27 teeth, 19.5283 degrees helix, 180 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
+# kit's rack axis's parts.
 [rack_x]
 # [catalogue] Neugart's pinion PK1-2-27H-115 (catalog/neugart/pinions_pk1.csv): module 2, 27 teeth, 19 deg 31' 42", so
 # 57.30 mm of pitch diameter, 9590 N of feed force and 0.46 kg; its racks are the NRS20 (catalog/neugart/racks.csv).

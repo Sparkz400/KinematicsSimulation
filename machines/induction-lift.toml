@@ -400,11 +400,11 @@ torque_feedforward_factor = 1.0
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
 # the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] from the model's own friction: the guide's
-# 20 N + 30 N s/m through r / i = 0.005 m and the gearbox's 0.95, and the motor's 0.05 N m + 2e-4 N m s/rad: 0.1577 N m
-# at 2.5 rad/s (0.0125 m/s), 0.274 N m at 120 rad/s (0.6 m/s, the lift's top speed); both parts are linear in the speed,
+# 20 N + 30 N s/m through r / i = 5.093 mm and the gearbox's 0.95, and the motor's 0.05 N m + 2e-4 N m s/rad: 0.1598 N m
+# at 2.5 rad/s (0.0127 m/s), 0.2795 N m at 120 rad/s (0.61 m/s, the lift's top speed); both parts are linear in the speed,
 # so the line between is the curve. (The single axis's 0.084 and 0.192 N m stood here until 14 December 2026.)
 friction_feedforward_speed_rad_s = [2.5, 120.0]
-friction_feedforward_torque_nm = [0.1577, 0.274]
+friction_feedforward_torque_nm = [0.1598, 0.2795]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
 friction_feedforward_model = "characteristic"

@@ -49,20 +49,22 @@ max_angle_deg = 400.0
 stop_stiffness_nm_rad = 1000000.0
 stop_damping_nm_s_rad = 100.0
 
-# [catalogue] Siemens NRB080-05-10 (catalog/siemens/gearbox_nrb.csv): ratio 10, one stage, 96 % at full load, 26814 N m/rad,
-# 0.359 kg cm2 at the input. [estimate] its damping, and its backlash of 7 arcmin preloaded away.
+# [catalogue] Siemens NRB120-05-10 (catalog/siemens/gearbox_nrb.csv): ratio 10, one stage, 97 % at full load, 56379 N m/rad,
+# 1.38 kg cm2 at the input. Its 95 N m carry the cut's 300 N on the roll's 100 mm and the roll's acceleration (49 N m);
+# the NRB080's 38 N m did not last 20000 h on the time-optimal cycle. [estimate] its damping, and its backlash of 7 arcmin
+# preloaded away.
 [gearbox]
 ratio = 10.0
-efficiency = 0.96
+efficiency = 0.97
 backlash_rad = 0.0
-stiffness_nm_rad = 26814.4
+stiffness_nm_rad = 56379.0
 damping_nm_s_rad = 5.0
-inertia_at_input_kgm2 = 3.59e-05
+inertia_at_input_kgm2 = 1.38e-4
 # The torque at which `efficiency` holds: [catalogue] its rated torque.
-efficiency_torque_nm = 38.0
+efficiency_torque_nm = 95.0
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC (thermal_feedback
-# .reference_c). [catalogue] Neugart PLE080, one stage: 0.20 to 0.35 N m, the middle.
-no_load_torque_nm = 0.275
+# .reference_c). [catalogue] Neugart PLE120, one stage: 1.05 N m at every ratio.
+no_load_torque_nm = 1.05
 no_load_speed_rpm = 3000.0
 # With effects.gearbox_lost_motion [estimate]: the band beyond the backlash over which the flanks' stiffness rises from
 # 0 to stiffness_nm_rad, and the hysteresis loop's width at zero torque. The makers publish neither: half an arcmin each.
@@ -70,10 +72,10 @@ lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
 # With effects.gearbox_stiffness_curve: knees T1, T2 and stiffnesses K2, K3 of a strain wave gear. A planetary gearbox
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
-stiffness_t1_nm = 38.0
-stiffness_t2_nm = 38.0
-stiffness_k2_nm_rad = 26814.4
-stiffness_k3_nm_rad = 26814.4
+stiffness_t1_nm = 95.0
+stiffness_t2_nm = 95.0
+stiffness_k2_nm_rad = 56379.0
+stiffness_k3_nm_rad = 56379.0
 
 [motor]
 # [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
@@ -223,11 +225,11 @@ torque_band = 0.0
 settling_tolerance_rad = 0.0003
 # The axes in m, which this machine has none of (the angle was judged against it until 14 November).
 settling_tolerance_m = 0.0003
-# [catalogue] NRB080-05-10: rated and maximum output torque; highest input speed of the frame (Siemens, planetary
+# [catalogue] NRB120-05-10: rated and maximum output torque; highest input speed of the frame (Siemens, planetary
 # gearboxes for S-1FK2 and S-1FT2, chapter 7).
-gearbox_rated_torque_nm = 38.0
-gearbox_max_torque_nm = 61.0
-gearbox_max_input_speed_rpm = 6000.0
+gearbox_rated_torque_nm = 95.0
+gearbox_max_torque_nm = 152.0
+gearbox_max_input_speed_rpm = 6500.0
 # [estimate] the speed at which the gearbox's life is rated, and the slope of the tooth root's S-N line (k = 8.7, ISO
 # 6336-3, as the arms' planetary gearbox).
 gearbox_reference_speed_rpm = 400.0
@@ -304,9 +306,9 @@ motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
-gearbox.stiffness_nm_rad = [21451.5, 32177.3]
+gearbox.stiffness_nm_rad = [45103.0, 67655.0]
 gearbox.damping_nm_s_rad = [2.0, 10.0]
-gearbox.inertia_at_input_kgm2 = [3.23e-05, 3.95e-05]
+gearbox.inertia_at_input_kgm2 = [1.24e-4, 1.52e-4]
 motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
@@ -324,8 +326,8 @@ knife.inertia_kgm2 = [0.06, 0.10]
 mass.payload_kg = [2.0, 4.0]
 joint.friction_coulomb_nm = [0.25, 1.0]
 joint.friction_viscous_nm_s_rad = [0.025, 0.1]
-gearbox.efficiency = [0.94, 0.97]
-gearbox.no_load_torque_nm = [0.20, 0.35]
+gearbox.efficiency = [0.95, 0.98]
+gearbox.no_load_torque_nm = [0.75, 1.35]
 gearbox.lost_motion_band_rad = [0.0, 2.909e-4]
 gearbox.hysteresis_rad = [0.0, 2.909e-4]
 motor.friction_breakaway_nm = [0.05, 0.1]

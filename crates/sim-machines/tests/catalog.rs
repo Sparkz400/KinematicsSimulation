@@ -846,6 +846,7 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        impacts: Vec::new(),
         held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
@@ -980,6 +981,7 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        impacts: Vec::new(),
         held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
@@ -1215,7 +1217,7 @@ fn a_linear_motor_is_retuned_for_the_whole_moving_mass() {
 fn the_retuned_gain_follows_the_inertia_the_machine_turns_and_stays_below_the_resonance() {
     use sim_components::catalog::{Parts, inertia_ratios, with_named, with_value};
     let entry = &machine_single_axis::ENTRY;
-    let cfg = entry.config();
+    let cfg = machine_single_axis::hand_config();
     let kp = |c: &sim_core::Config| c.f64("drive.velocity_kp_nm_s_rad").unwrap();
     let turned = |c: &sim_core::Config| {
         let rotor = c.f64("motor.rotor_inertia_kgm2").unwrap() + c.f64("gearbox.inertia_at_input_kgm2").unwrap();
@@ -1429,12 +1431,12 @@ fn the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes() {
 /// machine's own friction in the feedforward it is left alone.
 #[test]
 fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
-    let mut cfg = machine_single_axis::ENTRY.config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
     sim_components::catalog::apply_axis(&mut cfg, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
     let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
     assert!((torques[0] - 0.058_219_2).abs() < 1e-6 && (torques[1] - 0.114_970_4).abs() < 1e-6, "{torques:?} N m");
-    let mut machine = machine_single_axis::ENTRY.config();
+    let mut machine = machine_single_axis::hand_config();
     machine.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
     sim_components::catalog::apply_axis(&mut machine, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
     assert_eq!(machine.f64s("drive.friction_feedforward_torque_nm").unwrap(), [0.084, 0.192]);
@@ -1452,7 +1454,7 @@ fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
 fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_its_ratio() {
     let entry = &machine_single_axis::ENTRY;
     let characteristic = |parts: &[&str]| {
-        let mut cfg = entry.config();
+        let mut cfg = machine_single_axis::hand_config();
         cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
         parts.iter().for_each(|part| cfg.set_text(part).unwrap());
         let resolved = sim_components::catalog::resolve(entry, &cfg).unwrap();
@@ -1469,7 +1471,7 @@ fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_i
 /// 0.079158 N m more at every speed: 0.163158 and 0.271158 N m (until 14 December 2026 it stayed 0.084 and 0.192).
 #[test]
 fn a_catalogue_guide_set_moves_the_guide_share_of_the_friction_characteristic() {
-    let mut cfg = machine_single_axis::ENTRY.config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
     sim_components::catalog::apply_axis(&mut cfg, "HGH15CAx4", Some(&machine_single_axis::ENTRY)).unwrap();
     let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();

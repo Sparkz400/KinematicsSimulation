@@ -175,7 +175,7 @@ fn every_machine_file_keeps_its_belts_closed_in_another_size() {
 #[test]
 fn a_resized_gantry_keeps_its_beam_on_its_posts() {
     let entry = find("t-gantry").unwrap();
-    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let cfg = sim_components::catalog::resolve(entry, &machine_t_gantry::hand_config()).unwrap();
     let values = [("geometry.stroke_x_m".to_string(), 2.0), ("geometry.stroke_z_m".to_string(), 0.75)];
     let cfg = resize(entry, &cfg, &values).unwrap();
     for (key, by_hand) in [

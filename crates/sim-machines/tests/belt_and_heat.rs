@@ -215,10 +215,14 @@ fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_
         let cfg = edited(
             entry,
             &[
-                "motor.rated_current_a = 0.5",
-                "motor.stall_current_a = 0.5",
-                &format!("effects.thermal_warm_start = {warm}"),
-            ],
+                &machine_single_axis::HAND_VALUES[..],
+                &[
+                    "motor.rated_current_a = 0.5",
+                    "motor.stall_current_a = 0.5",
+                    &format!("effects.thermal_warm_start = {warm}"),
+                ],
+            ]
+            .concat(),
         );
         let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
         let copper =
@@ -417,20 +421,20 @@ fn jumping_teeth_fail_the_check_and_close_the_energy_budget() {
 #[test]
 fn a_span_vibrates_at_its_string_frequency_and_a_cruise_on_resonance_fails() {
     let entry = &machine_single_axis::ENTRY;
-    let sim = Sim::new(entry, &edited(entry, &["effects.belt_span_vibration = true"])).unwrap();
+    let sim = Sim::new(entry, &edited(entry, &[&machine_single_axis::HAND_VALUES[..], &["effects.belt_span_vibration = true"]].concat())).unwrap();
     for (i, by_hand) in [(1, 109.5445), (2, 21.06625), (3, 26.08203)] {
         let f = signal(&sim, &format!("belt.span.{i}.frequency"));
         assert!((f - by_hand).abs() < 1e-3, "span {i}: {f} Hz against {by_hand} Hz");
     }
     assert_eq!(signal(&sim, "belt.span_detuning"), 1.0);
     let gantry = &machine_t_gantry::ENTRY;
-    let cfg = edited(gantry, &["effects.belt_span_vibration = true"]);
+    let cfg = edited(gantry, &[&machine_t_gantry::HAND_VALUES[..], &["effects.belt_span_vibration = true"]].concat());
     let sim = Sim::new(gantry, &cfg).unwrap();
     let (z, t1) = (cfg.f64s("start.pose").unwrap()[1], signal(&sim, "belt.1.tension"));
     let by_hand = (t1 / 0.1f64).sqrt() / (2.0 * (0.15 + z));
     assert!((signal(&sim, "belt.span.1.frequency") - by_hand).abs() < 1e-9 * by_hand);
     let judged = |mass: &str| {
-        let cfg = edited(entry, &["effects.belt_span_vibration = true", mass]);
+        let cfg = edited(entry, &[&machine_single_axis::HAND_VALUES[..], &["effects.belt_span_vibration = true", mass]].concat());
         let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
         verdicts(&cfg, &load).unwrap().into_iter().find(|v| v.check == "belt-span-resonance").unwrap()
     };

@@ -207,36 +207,35 @@ fn the_file_and_the_crate_agree_with_the_beam_mode_at_a_leaning_state() {
 /// The beam's mode (effects.beam_vertical_mode) against the hand value (the crate's `the_beams_vertical_mode_is_where_the_hand_value_has_it`).
 /// The belt stiff (EA = 1e11 N), the carriage and the Z axis cannot move on the beam or against it and the lowest mode is
 /// the beam's bending with them on it: f = sqrt(k / (m_c + m_z + belt + M)) / 2 pi, in the middle (x = 0.5 m, 0.65 m from
-/// a post of the 1.3 m span) k = 48 E I / L^3 = 48 x 8.4e4 / 1.3^3 = 1.83523e6 N/m, M = 17 mu L / 35 = 2.2100 kg, m_c + m_z
+/// a post of the 1.3 m span) k = 48 E I / L^3 = 48 x 93842 / 1.3^3 = 2.05026e6 N/m, M = 17 mu L / 35 = 3.3655 kg, m_c + m_z
 /// = 4 + 7 kg, and the belt's runs riding on it (the crate's `belt_on_beam`): the vertical ones whole, mu (4 s + 2 sz) =
-/// 0.1 (0.6 + 1.0) = 0.16 kg, and a third of the horizontal ones tilting from the posts' pulleys to the carriage,
-/// mu (4 s + 2 sx) / 3 = 0.26 / 3 kg: 1.83523e6 / 13.4567 = 136 381 1/s^2, 369.30 rad/s, 58.776 Hz (59.32 Hz without
-/// the belt on it, before 21 November).
+/// 0.08 (0.6 + 1.0) = 0.128 kg, and a third of the horizontal ones tilting from the posts' pulleys to the carriage,
+/// mu (4 s + 2 sx) / 3 = 0.208 / 3 kg: 2.05026e6 / 14.5628 = 140 787 1/s^2, 375.22 rad/s, 59.717 Hz.
 #[test]
 fn the_beams_vertical_mode_is_where_the_hand_value_has_it() {
     let m = file_machine(&["effects.beam_vertical_mode = true", "belt.stiffness_ea_n = 1.0e11"]);
-    let riding = 0.1 * (4.0 * 0.15 + 2.0 * 0.5) + 0.1 * (4.0 * 0.15 + 2.0 * 1.0) / 3.0;
+    let riding = 0.08 * (4.0 * 0.15 + 2.0 * 0.5) + 0.08 * (4.0 * 0.15 + 2.0 * 1.0) / 3.0;
     let by_hand =
-        (48.0 * 8.4e4 / 1.3f64.powi(3) / (4.0 + 7.0 + riding + 17.0 / 35.0 * 3.5 * 1.3)).sqrt() / std::f64::consts::TAU;
-    assert!((by_hand - 58.776).abs() < 0.001, "{by_hand}");
+        (48.0 * 93842.0 / 1.3f64.powi(3) / (4.0 + 7.0 + riding + 17.0 / 35.0 * 5.33 * 1.3)).sqrt() / std::f64::consts::TAU;
+    assert!((by_hand - 59.717).abs() < 0.001, "{by_hand}");
     let hz = m.resonance_hz(&[0.5, 0.25]).unwrap();
     assert!((hz - by_hand).abs() < 1e-3 * by_hand, "{hz} Hz against {by_hand} Hz");
     // Nearer a post the beam is stiffer: 0.15 m from it (x = 0) the mode is higher.
     assert!(m.resonance_hz(&[0.0, 0.25]).unwrap() > hz);
 }
 
-/// The beam at rest at the quasi-static sag m g a^2 b^2 / (3 E I L) = 11.29 x 9.80665 / 1.83523e6 = 60.33 um in the middle
-/// (the carriage, the Z axis and the belt's runs' weight on it, 0.16 + 0.26 / 2 kg; 58.78 um before 21 November), the Z
+/// The beam at rest at the quasi-static sag m g a^2 b^2 / (3 E I L) = 11.232 x 9.80665 / 2.05026e6 = 53.72 um in the middle
+/// (the carriage, the Z axis and the belt's runs' weight on it, 0.128 + 0.208 / 2 kg), the Z
 /// axis on its belt that much higher, the tool at its pose and nothing accelerating; the loss row is the beam's damping,
-/// c w'^2 with c = 2 zeta sqrt(k (m + M)) = 2 x 0.01 x sqrt(1.83523e6 x 13.4567) = 99.390 N s/m (zeta the mode's damping
-/// ratio with the carriage, the Z axis and the belt's riding inertia on the beam), at w' = 0.1 m/s 0.99390 W.
+/// c w'^2 with c = 2 zeta sqrt(k (m + M)) = 2 x 0.01 x sqrt(2.05026e6 x 14.5628) = 109.284 N s/m (zeta the mode's damping
+/// ratio with the carriage, the Z axis and the belt's riding inertia on the beam), at w' = 0.1 m/s 1.09284 W.
 #[test]
 fn the_beam_rests_at_its_sag_and_its_damping_is_in_the_budget() {
     let m = file_machine(&["effects.beam_vertical_mode = true"]);
     let (mut state, mut torque) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&[0.5, 0.25], &mut state, &mut torque);
-    let sag = 11.29 * G / (48.0 * 8.4e4 / 1.3f64.powi(3));
-    assert!((sag - 60.33e-6).abs() < 1e-8, "{sag}");
+    let sag = 11.232 * G / (48.0 * 93842.0 / 1.3f64.powi(3));
+    assert!((sag - 53.724e-6).abs() < 1e-8, "{sag}");
     // x z a b pa pb w: the beam's deflection is state 6, the Z axis stands on its belt at 0.25 + sag.
     assert!((state[6] - sag).abs() < 1e-9 * sag && (state[1] - 0.25 - sag).abs() < 1e-12, "{state:?}");
     let mut rest = vec![0.0; state.len()];
@@ -246,8 +245,8 @@ fn the_beam_rests_at_its_sag_and_its_damping_is_in_the_budget() {
     m.tool_state(&state, &mut pos, &mut vel);
     assert!((pos[1] - 0.25).abs() < 1e-12, "the tool is at {}", pos[1]);
     state[7 + 6] = 0.1;
-    let c = 2.0 * 0.01 * (48.0 * 8.4e4 / 1.3f64.powi(3) * (11.0 + 0.26 / 3.0 + 0.16 + 17.0 / 35.0 * 3.5 * 1.3)).sqrt();
-    assert!((c - 99.390).abs() < 0.001, "{c}");
+    let c = 2.0 * 0.01 * (48.0 * 93842.0 / 1.3f64.powi(3) * (11.0 + 0.208 / 3.0 + 0.128 + 17.0 / 35.0 * 5.33 * 1.3)).sqrt();
+    assert!((c - 109.284).abs() < 0.001, "{c}");
     let power = signals_ending(m.as_ref(), &state, &torque, "power.beam");
     assert!((power[0] - c * 0.01).abs() < 1e-9 * c, "{} W against {} W", power[0], c * 0.01);
 }

@@ -162,7 +162,7 @@ fn the_life_loads_are_the_signals_added_up() {
 #[test]
 fn each_guide_wears_by_its_own_load_and_speed() {
     let entry = sim_machines::find("t-gantry").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = machine_t_gantry::hand_config();
     cfg.set_text("effects.thermal_warm_start = false").unwrap();
     let (rating, a1) = (cfg.f64("ratings.guide_dynamic_load_rating_n").unwrap(), reliability_factor(&cfg).unwrap());
     let check = |load: &sim_components::analysis::CycleLoad, ratio: f64| {
