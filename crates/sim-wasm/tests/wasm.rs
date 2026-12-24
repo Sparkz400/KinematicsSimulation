@@ -35,17 +35,23 @@ fn sizing_matches_the_command_line_verdicts() {
     }
 }
 
+/// A sizing check's answer without `made_with`, which tells the second it was made at.
+fn figures(request: &str) -> String {
+    let answer = handle(2, request).unwrap();
+    format!("{{{}", &answer[answer.find("\"machine\":").expect("whose figures")..])
+}
+
 /// A config the page sends is read as a config file: a changed value counts, a misspelt key is refused by name.
 #[test]
 fn a_config_from_the_page_is_checked_and_used() {
     let entry = sim_machines::MACHINES[0];
-    let base = handle(2, &format!("{}\nen\n", entry.id)).unwrap();
+    let base = figures(&format!("{}\nen\n", entry.id));
     // The config's own text, its tags with it: the same check, every limit's source as the shipped config gives it.
-    assert_eq!(handle(2, &format!("{}\nen\n{}", entry.id, entry.default_config)).unwrap(), base);
+    assert_eq!(figures(&format!("{}\nen\n{}", entry.id, entry.default_config)), base);
     // A changed value counts.
     let mut cfg = entry.config();
     cfg.set_text(&format!("mass.payload_kg = {:?}", 2.0 * cfg.f64("mass.payload_kg").unwrap())).unwrap();
-    assert_ne!(handle(2, &format!("{}\nen\n{}", entry.id, cfg.to_text().unwrap())).unwrap(), base);
+    assert_ne!(figures(&format!("{}\nen\n{}", entry.id, cfg.to_text().unwrap())), base);
     let error = handle(2, &format!("{}\nen\n{}\n[no_such_table]\nno_such_key = 1\n", entry.id, entry.default_config))
         .unwrap_err();
     assert!(error.contains("no_such"), "{error}");
@@ -84,25 +90,53 @@ fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half
             sim.scene(&mut scene);
             let (head, parts) = frame.split_at(sim_wasm::HEAD);
             assert_eq!(head[0], sim.time() as f32, "{}", entry.id);
-            assert_eq!(head[5] as usize, scene.parts.len(), "{}", entry.id);
+            // A plate of any outline is a record per triangle: two fewer than its corners.
+            let records = |part: &sim_core::Part| match &part.shape {
+                sim_core::Shape::Prism { outline, .. } => outline.len() - 2,
+                _ => 1,
+            };
+            let drawn: usize = scene.parts.iter().map(records).sum();
+            assert_eq!(head[5] as usize, drawn, "{}", entry.id);
             let samples = head[7] as usize * sim_wasm::sample_len(sim.machine.motors().len());
             let obstacles = head[6] as usize * sim_wasm::RECORD;
-            assert_eq!(parts.len(), sim_wasm::RECORD * scene.parts.len() + obstacles + samples, "{}", entry.id);
+            assert_eq!(parts.len(), sim_wasm::RECORD * drawn + obstacles + samples, "{}", entry.id);
             assert_eq!(head[6] as usize, scene.obstacles.len(), "{}", entry.id);
-            let parts = &parts[..sim_wasm::RECORD * scene.parts.len()];
+            let mut parts = parts[..sim_wasm::RECORD * drawn].as_chunks::<{ sim_wasm::RECORD }>().0;
             if let Some(tool) = scene.tool {
                 assert_eq!(&head[2..5], &tool.map(|v| v as f32), "{}", entry.id);
             }
-            for (part, r) in scene.parts.iter().zip(parts.as_chunks::<{ sim_wasm::RECORD }>().0) {
+            for part in &scene.parts {
+                let (own, rest) = parts.split_at(records(part));
+                parts = rest;
+                let r = &own[0];
                 let column = |c: usize| (r[1 + 4 * c..4 + 4 * c].iter().map(|v| v * v).sum::<f32>()).sqrt() as f64;
-                let (mesh, centre, lengths) = match part.shape {
+                let (mesh, centre, lengths) = match &part.shape {
                     sim_core::Shape::Box { size } => (0.0, part.pos, size.map(f64::abs)),
-                    sim_core::Shape::Cylinder { radius, length } => {
-                        (1.0, part.pos, [2.0 * radius, length, 2.0 * radius])
+                    sim_core::Shape::Cylinder { radius, length } | sim_core::Shape::Screw { radius, length, .. } => {
+                        (1.0, part.pos, [2.0 * radius, *length, 2.0 * radius])
+                    }
+                    sim_core::Shape::Prism { outline, length } => {
+                        // Between them the triangles reach as far along the plate's own x as its corners do.
+                        let x = part.axes()[0];
+                        let far = outline.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+                        let corners = own.iter().flat_map(|r| {
+                            [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5)].map(|(u, v)| {
+                                let place = |i: usize| r[13 + i] + u * r[1 + i] + v * r[9 + i];
+                                (0..3).map(|i| (place(i) as f64 - part.pos[i]) * x[i]).sum::<f64>()
+                            })
+                        });
+                        let reach = corners.fold(f64::MIN, f64::max);
+                        assert!((reach - far).abs() < 1e-5, "{} {}: {reach} for {far}", entry.id, part.id);
+                        assert!(own.iter().all(|r| (r[0], &r[17..20]) == (3.0, &own[0][17..20])) && *length > 0.0);
+                        continue;
                     }
                     sim_core::Shape::Segment { to, width } => {
                         let length = (0..3).map(|i| (to[i] - part.pos[i]).powi(2)).sum::<f64>().sqrt();
-                        (0.0, std::array::from_fn(|i| (part.pos[i] + to[i]) / 2.0), [length, width, 0.004])
+                        let middle = std::array::from_fn(|i| (part.pos[i] + to[i]) / 2.0);
+                        match part.is_round() {
+                            true => (1.0, middle, [*width, length, *width]),
+                            false => (0.0, middle, [length, *width, part.thickness(*width)]),
+                        }
                     }
                 };
                 let what = format!("{} {} at {seconds} s", entry.id, part.id);
@@ -223,13 +257,13 @@ fn machine_files_are_listed_handed_in_and_run() {
     assert_ne!(single(&rows), single(&names_de), "translated");
     let text = include_str!("../../../machines/single-axis.toml");
     assert!(handle(1, "file:single-axis.toml").unwrap().contains("[machine]"));
-    let shipped = handle(2, "file:single-axis.toml\nen\n").unwrap();
+    let shipped = figures("file:single-axis.toml\nen\n");
     assert!(shipped.contains("\"verdicts\":[{"), "{shipped}");
     // Handed in under a name of its own: the same machine and config give the same sizing check.
     let loaded = handle(4, &format!("mine.toml\nen\n{text}")).unwrap();
     assert!(loaded.starts_with("{\"id\":\"upload:mine.toml\""), "{loaded}");
     assert!(handle(0, "en").unwrap().contains("\"id\":\"upload:mine.toml\""));
-    assert_eq!(handle(2, "upload:mine.toml\nen\n").unwrap(), shipped);
+    assert_eq!(figures("upload:mine.toml\nen\n"), shipped);
     assert!(handle(3, "upload:mine.toml\nen\n").unwrap().contains("\"radius\":"));
     // A misspelt key in the file: refused, by file, line and key.
     let broken = text.replacen("[sim]\n", "[sim]\nno_such_key = 1\n", 1);
@@ -249,8 +283,8 @@ fn a_json_machine_file_is_the_same_machine() {
     assert!(loaded.starts_with("{\"id\":\"upload:mine.json\""), "{loaded}");
     // The same check; a JSON file carries no comments, so its limits' sources are "not stated" but those a named part
     // brings.
-    let untagged = |answer: String| {
-        let mut json: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let untagged = |request: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(&figures(request)).unwrap();
         let mut sources = Vec::new();
         for row in json["verdicts"].as_array_mut().unwrap() {
             let row = row.as_object_mut().unwrap();
@@ -259,10 +293,7 @@ fn a_json_machine_file_is_the_same_machine() {
         }
         (json, sources)
     };
-    let (json, file) = (
-        untagged(handle(2, "upload:mine.json\nen\n").unwrap()),
-        untagged(handle(2, "file:single-axis.toml\nen\n").unwrap()),
-    );
+    let (json, file) = (untagged("upload:mine.json\nen\n"), untagged("file:single-axis.toml\nen\n"));
     assert_eq!(json.0, file.0);
     let unstated = |sources: &[serde_json::Value]| sources.iter().filter(|s| *s == "not-stated").count();
     assert!(unstated(&json.1) > unstated(&file.1), "{:?} against {:?}", json.1, file.1);
@@ -733,6 +764,11 @@ fn changes_keep_the_comments_and_make_the_share_link() {
     let from_link =
         json(&handle(9, &format!("{}\nen\n\n---\ndrive.kv_1_s = 40.0\nmass.payload_kg = 3.5", first())).unwrap());
     assert_eq!(from_link["config"], answer["config"]);
+    // A part of a kind the config names none of gets a line of its own.
+    let named = json(&handle(9, &format!("{}\nen\n\n---\nparts.bearing = \"6205-C\"", first())).unwrap());
+    let text = named["config"].as_str().unwrap();
+    assert!(text.contains("\nbearing = \"6205-C\"\n"));
+    assert_eq!(text.lines().count(), entry.default_config.lines().count() + 1);
     // An unknown key and a value of another type are refused by name.
     assert!(handle(9, &format!("{}\nen\n\n---\nmass.no_such_kg = 1", first())).unwrap_err().contains("no_such_kg"));
     assert!(
@@ -764,7 +800,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     let script = [
         "const [file, kind, text] = process.argv.slice(1);",
         // The page's import: the last seconds simulated it was told go to stderr.
-        "let told = 0; const env = { progress: (s) => { told = s; } };",
+        "let told = 0; const env = { progress: (s) => { told = s; }, now: () => 86400 * 366 };",
         "WebAssembly.instantiate(require('fs').readFileSync(file), { env }).then(({ instance: { exports: w } }) => {",
         "const bytes = new TextEncoder().encode(text), ptr = w.alloc(bytes.length);",
         "new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);",
@@ -796,6 +832,8 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     for id in [first(), "file:corexy.toml"] {
         let request = format!("{id}\nen\n");
         let Some(wasm) = in_wasm(2, &request) else { return };
+        // The page's clock: here 366 days after 1 January 1970.
+        assert!(wasm["made_with"].as_str().unwrap().contains("1971-01-02T00:00:00Z"), "{}", wasm["made_with"]);
         let native = json(&handle(2, &request).unwrap());
         close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 4, "cycle_s");
         // The page heard how far it got: at least the measured cycle, less the 0.5 s between two reports. (How many
@@ -836,6 +874,6 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
 #[test]
 fn a_path_of_robot_moves_is_read_like_a_path_file() {
     let entry = sim_machines::MACHINES[1];
-    let request = |path: &str| handle(2, &format!("{}\nen path\n\n---\n{path}", entry.id));
-    assert_eq!(request("movel,0.5\nmovel,0.2\n").unwrap(), request("line,0.5\nline,0.2\n").unwrap());
+    let request = |path: &str| figures(&format!("{}\nen path\n\n---\n{path}", entry.id));
+    assert_eq!(request("movel,0.5\nmovel,0.2\n"), request("line,0.5\nline,0.2\n"));
 }

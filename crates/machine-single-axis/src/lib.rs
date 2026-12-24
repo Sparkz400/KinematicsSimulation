@@ -12,9 +12,10 @@ use sim_components::mech::{
     ThermalFeedback, ToothJump, ToothMesh, drive_excitations, span_detuning, span_frequency, wrap_angle,
 };
 use sim_core::balance::{Balance, Balancer};
+use sim_core::draw::{M3, apply, inclined};
 use sim_core::{
-    AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label,
-    Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
+    Arrow, AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX,
+    Label, Machine, MachineEntry, Mode, MotorInfo, Part, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
 pub static ENTRY: MachineEntry = MachineEntry {
@@ -114,6 +115,8 @@ pub struct SingleAxis {
     chain: CableChain,
     /// Force on the carriage towards +x while the cycle dwells.
     process: f64,
+    /// The belt's width, for the scene, m.
+    belt_width: f64,
     dwelling: bool,
     /// An obstacle's push on the carriage towards +x (`Machine::set_tool_force`), held until changed.
     push: f64,
@@ -185,18 +188,20 @@ impl SingleAxis {
         let (cx, part) = (self.span_min + x, Part::new);
         let mut parts = vec![
             // The tool: drawn where `scene_point` says.
-            part(
-                "carriage",
-                Shape::Box { size: [0.16, 0.05, 0.03] },
-                self.scene_point(&[x]).unwrap_or_default(),
-                [0.2, 0.22, 0.26],
-            ),
+            part("carriage", Shape::Box { size: [0.16, 0.05, 0.03] }, [cx, -0.03, 0.06], [0.2, 0.22, 0.26]),
             part("clamp", Shape::Box { size: [0.06, 0.035, 0.03] }, [cx, -0.05, self.r + 0.017], [0.85, 0.3, 0.2]),
         ];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
             parts.push(part("payload", Shape::Box { size: [0.1, 0.1, 0.1] }, [cx, -0.03, 0.125], [0.2, 0.7, 0.3]));
         }
+        let rise = self.rise();
+        parts.iter_mut().for_each(|p| p.carry(&rise, [0.0; 3]));
         parts
+    }
+
+    /// The axis as it stands: drawn level, then inclined about the motor pulley.
+    fn rise(&self) -> M3 {
+        inclined(self.incline)
     }
 
     pub fn new(cfg: &Config) -> Result<Self, ConfigError> {
@@ -208,6 +213,7 @@ impl SingleAxis {
         let j_rotor = cfg.positive("motor.rotor_inertia_kgm2")? + cfg.non_negative("gearbox.inertia_at_input_kgm2")?;
         let process = cfg.f64("process.force_x_n")?;
         let mut m = Self {
+            belt_width: cfg.f64("ratings.belt_width_mm").map_or(0.025, |mm| mm * 1e-3),
             elastic: cfg.bool("effects.belt_stretch")?,
             r,
             r_mat: belt.rest_length(r),
@@ -650,6 +656,7 @@ impl Machine for SingleAxis {
             angular: [0.0, self.j_pulley * pulley + self.j_rotor * rotor, 0.0],
             mass: self.m() + chain,
             first_moment: [self.m() * x + chain_moment, 0.0, 0.0],
+            inertia: sim_components::base::point_inertia(self.m() + chain, [x, 0.0, 0.0]),
             gravity: [-self.g_along, 0.0, -self.g_normal],
             // An obstacle's push is not in it: a compliant base takes it through the tool's shift (`base::Based`).
             external: [if self.dwelling { self.process } else { 0.0 }, 0.0, 0.0],
@@ -659,6 +666,18 @@ impl Machine for SingleAxis {
         let level = f.gravity;
         let plumb = sim_core::FrameMomentum { gravity: [-self.incline.sin(), 0.0, -self.incline.cos()], ..f };
         self.balance.with_weights(plumb, &[x], &[v]).map(|f| sim_core::FrameMomentum { gravity: level, ..f })
+    }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let chain = self.chain.mass(s[0]).0 + self.balance.inertia(0);
+        let mut mass = sim_components::base::SpeedMass::new(speeds, out);
+        if self.elastic {
+            mass.add_own(3, self.m() + chain);
+            mass.add_own(4, self.j_pulley);
+            mass.add_own(5, self.j_rotor);
+        } else {
+            mass.add_own(1, self.m_total() + chain);
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -1084,8 +1103,9 @@ impl Machine for SingleAxis {
     }
 
     fn scene(&self, s: &[f64], out: &mut Scene) {
-        use sim_core::scene::{belt, drive_unit, idler, on_circle};
-        use std::f64::consts::{FRAC_PI_4, TAU};
+        use sim_core::draw::{ARC, Motor, limit_stop, motor_cable, round_pulleys};
+        use sim_core::scene::{belt_along, drive_unit, idler};
+        use std::f64::consts::TAU;
         let (x, r, ratio, span) = (s[0], self.r, self.gearbox.ratio, self.span_min);
         let (mut rotor, mut rotor_speed) = ([0.0], [0.0]);
         self.motor_state(s, &mut rotor, &mut rotor_speed);
@@ -1096,65 +1116,104 @@ impl Machine for SingleAxis {
 
         // The belt loop runs in one plane in front of the beam, the motor sits behind it at the left end.
         let y = -0.05;
-        let (end, cx, floor) = (2.0 * span + self.axes[0].max, span + x, -0.4);
+        let (stroke, end, cx) = (self.axes[0].max, 2.0 * span + self.axes[0].max, span + x);
+        let (rise, grey) = (self.rise(), [0.45, 0.47, 0.5]);
         let part = Part::new;
         out.labels.clear();
         out.parts.clear();
-        out.parts.extend([
-            part("beam", Shape::Box { size: [end - 0.14, 0.07, 0.09] }, [end / 2.0, 0.045, 0.0], [0.62, 0.64, 0.68]),
-            part(
-                "post",
-                Shape::Box { size: [0.06, 0.06, -0.045 - floor] },
-                [0.13, 0.045, (floor - 0.045) / 2.0],
-                [0.45, 0.47, 0.5],
-            ),
-            part(
-                "post",
-                Shape::Box { size: [0.06, 0.06, -0.045 - floor] },
-                [end - 0.13, 0.045, (floor - 0.045) / 2.0],
-                [0.45, 0.47, 0.5],
-            ),
-        ]);
-        out.parts.extend(self.on_carriage(x));
+        out.parts.push(part(
+            "beam",
+            Shape::Box { size: [end - 0.14, 0.07, 0.09] },
+            [end / 2.0, 0.045, 0.0],
+            [0.62, 0.64, 0.68],
+        ));
         // A positive pulley angle moves the carriage to the right: the top of the pulley moves
         // right, which is clockwise seen from the front.
-        drive_unit(&mut out.parts, [0.0, 0.0], y, r, -pulley, -rotor[0], [0.9, 0.45, 0.1]);
+        let motor = Motor::geared(rotor[0], true, [0.9, 0.45, 0.1]);
+        drive_unit(&mut out.parts, [0.0, 0.0], y, r, -pulley, motor);
         idler(&mut out.parts, [end, 0.0], y, r, -x / r);
 
-        // The belt loop, starting and ending at the clamp on the carriage.
-        let (a, b) = ([0.0, 0.0], [end, 0.0]);
-        let path = [
-            [cx, r],
-            [0.0, r],
-            on_circle(a, r, 3.0 * FRAC_PI_4),
-            on_circle(a, r, 4.0 * FRAC_PI_4),
-            on_circle(a, r, 5.0 * FRAC_PI_4),
-            [0.0, -r],
-            [end, -r],
-            on_circle(b, r, -FRAC_PI_4),
-            on_circle(b, r, 0.0),
-            on_circle(b, r, FRAC_PI_4),
-            [end, r],
-            [cx, r],
-        ];
-        // Strips up to the middle of the motor pulley belong to the section straight to the carriage.
-        belt(&mut out.parts, &path, y, 0.025, 0.04, |i| shade[if i < 3 { 0 } else { 1 }]);
+        // The belt loop, starting and ending at the clamp on the carriage. Strips up to the middle of the motor pulley
+        // belong to the section straight to the carriage.
+        let round = [([cx, r], 0.0), ([0.0, 0.0], r), ([end, 0.0], r), ([cx, r], 0.0)];
+        let (path, along) = round_pulleys(&round, false);
+        let shade = |i: usize| shade[usize::from(i > ARC / 2)];
+        belt_along(&mut out.parts, &path, &along, y, self.belt_width, 0.04, shade);
 
+        // The buffers the carriage meets where its stroke ends.
+        for (at, towards) in [(span - 0.08, 1.0), (span + stroke + 0.08, -1.0)] {
+            limit_stop(&mut out.parts, [at, 0.02, 0.066], [towards, 0.0, 0.0], [0.0, 0.0, -0.015]);
+        }
+        // At both ends a plate on the beam's front holds the motor or the idler, another on its top the buffer.
+        for (x, buffer) in [(0.02, span - 0.06), (end - 0.03, span + stroke + 0.06)] {
+            let holder = Shape::Box { size: [0.12, 0.012, 0.09] };
+            out.parts.push(part("bracket", holder, [x, 0.008, 0.0], grey).seen());
+            let strip = Shape::Box { size: [0.12, 0.03, 0.006] };
+            let x = buffer.clamp(0.1, end - 0.1) + (buffer - 0.5 * end).signum() * 0.02;
+            out.parts.push(part("bracket", strip, [x, 0.02, 0.048], grey).seen());
+        }
+        out.parts.iter_mut().for_each(|p| p.carry(&rise, [0.0; 3]));
+
+        // The posts stand upright under the beam's ends however it is inclined, behind it where it is steep.
+        let foot = [0.13, end - 0.13].map(|along| apply(&rise, [along, 0.045 + 0.075 * self.incline.sin().abs(), 0.0]));
+        let floor = -0.4 + foot[0][2].min(foot[1][2]).min(0.0);
+        let under = 0.045 * self.incline.cos().abs();
+        for f in foot {
+            let (top, size) = (f[2] - under, |h: f64| Shape::Box { size: [0.06, 0.06, h] });
+            out.parts.push(part("post", size(top - floor), [f[0], f[1], (top + floor) / 2.0], grey));
+        }
+        let plug = motor.plug(&sim_core::draw::UPRIGHT, [0.0, y + 0.015, 0.0]).map(|p| apply(&rise, p));
+        let (behind, down) = (foot[0][1] + 0.05, foot[0][0]);
+        motor_cable(
+            &mut out.parts,
+            &[
+                plug[0],
+                plug[1],
+                [down - 0.02, behind + 0.03, foot[0][2] + 0.02],
+                [down, behind, foot[0][2] - 0.12],
+                [down, behind, floor + 0.08],
+                [down, behind + 0.1, floor + 0.005],
+                [down, behind + 0.3, floor + 0.005],
+            ],
+        );
+        out.parts.extend(self.on_carriage(x));
+
+        let at = |along: f64, up: f64| apply(&rise, [along, y, up]);
         out.labels.extend([
             Label {
-                pos: [0.0, y, 0.11],
+                pos: at(0.0, 0.11),
                 owner_key: self.motors[0].key,
                 value: rotor_speed[0] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             },
-            Label { pos: [cx, y, 0.22], owner_key: self.axes[0].key, value: x, unit_key: "unit-m", decimals: 3 },
+            Label { pos: at(cx, 0.22), owner_key: self.axes[0].key, value: x, unit_key: "unit-m", decimals: 3 },
         ]);
+    }
+
+    /// On the carriage: the belt's two sections, each its way, the guide (its weight's share square to the beam, less the
+    /// friction along it), the buffers and what works on it.
+    fn forces(&self, s: &[f64], _torque: &[f64], out: &mut Vec<Arrow>) {
+        let (x, v, bristle) = if self.elastic { (s[0], s[3], s[6]) } else { (s[0], s[1], s[2]) };
+        let tension = if self.elastic { self.sections(s).map(|f| f.tension) } else { [self.belt.pretension; 2] };
+        let (cx, rise) = (self.span_min + x, self.rise());
+        let friction = self.friction.eval(v, bristle, self.load_scale()).0;
+        let mut on = |along: f64, up: f64, force: [f64; 3], owner_key| {
+            let (pos, force) = (apply(&rise, [along, -0.05, up]), apply(&rise, force));
+            out.push(Arrow { pos, force, owner_key });
+        };
+        on(cx - 0.03, self.r, [-tension[0], 0.0, 0.0], "force-belt");
+        on(cx + 0.03, self.r, [tension[1], 0.0, 0.0], "force-belt");
+        on(cx, 0.045, [-friction, 0.0, self.m() * self.g_normal], "force-guide");
+        on(cx, 0.06, [self.stop_force(x, v), 0.0, 0.0], "force-stop");
+        let process = if self.dwelling { self.process } else { 0.0 };
+        on(cx, 0.075, [process, 0.0, 0.0], "force-process");
+        on(cx, 0.09, [self.push + self.axis_push, 0.0, 0.0], "force-contact");
     }
 
     /// The carriage on the beam.
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
-        Some([self.span_min + tool_pose[0], -0.03, 0.06])
+        Some(apply(&self.rise(), [self.span_min + tool_pose[0], -0.03, 0.06]))
     }
 
     /// The carriage and the payload on it, where `scene` draws them, without drawing the rest: the live check asks for

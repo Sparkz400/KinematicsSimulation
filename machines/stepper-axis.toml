@@ -170,6 +170,9 @@ crash = false
 drive_monitoring = false
 # The stepper's detent torque, the magnets' pull on the teeth without current: 4 N periods a turn (motor.detent_torque_nm).
 detent_torque = true
+# The drive lowers its current once the motor has stood still (drive.standstill_current_share, standstill_delay_s): the
+# winding stays cooler and holds less. Off by default, so that earlier results stay as they were.
+standstill_current_reduction = false
 
 [geometry]
 pulley_radius_m = 0.016
@@ -217,6 +220,8 @@ preload_n = 50.0
 [motor]
 # "servo" (the default), "stepper" or "induction" (see docs/config-reference.md).
 kind = "stepper"
+# A catalogue motor in its place: parts.motor = "EMMT-ST-57-M" (Festo, 1.12 N m at 6.6 A), with a drive of 6 A
+# (ratings.drive_rated_current_a).
 # A 1.8 degree hybrid stepper: 50 rotor teeth, 200 full steps a turn.
 rotor_teeth = 50.0
 # With effects.detent_torque [estimate]: about 3 % of the holding torque.
@@ -364,12 +369,19 @@ max_jerk_m_s3 = 100.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
+# "open_loop", a step and direction drive, or "closed_loop", field-oriented on an encoder (machines/stepper-servo-axis.toml).
+stepper_control = "open_loop"
 # The stepper's drive counts the setpoint in microsteps of a full step (2 pi / 200 rad) each.
 microsteps = 16.0
 # The current vector's amplitude the drive sets, phase peak (a datasheet RMS value must be multiplied by sqrt 2)
 # [estimate]: 3.5 A, 88 % of the motor's rated 3.96 A, as stepper drives are set below the rating to keep the motor
 # cooler; holding torque 0.318 * 3.5 = 1.11 N m.
 stepper_current_a = 3.5
+# With effects.standstill_current_reduction [estimate]: the share of that current left once the step generator has stood
+# still for the time below, as stepper drives offer it (a hold current beside the run current); half of it holds half
+# the torque at a quarter of the heat.
+standstill_current_share = 0.5
+standstill_delay_s = 0.1
 current_cycle_s = 62.5e-6
 velocity_cycle_s = 125.0e-6
 position_cycle_s = 1.0e-3
@@ -520,6 +532,8 @@ bearing_reliability_percent = 90.0
 # 1500 N of average radial force for 30000 h at 100 r/min in the middle of the shaft (Table 7-14 of the
 # configuration manual "Planetary gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023) give
 # C = 1500 N * (30000 * 60 * 100 / 10^6)^(1/3) = 8469 N.
+# A catalogue bearing in its place: parts.bearing = "6205-C" (Schaeffler, C 15900 N); parts.chain = "08B-1" (iwis) puts
+# a roller chain in the belt's.
 pulley_bearing_load_rating_n = 8469.0
 # The life modification factor a_ISO of ISO 281:2007 on that bearing's life, L_nm = a1 * a_ISO * L10, from the viscosity
 # ratio kappa = nu / nu1 (nu1 from the mean diameter and the pulley's mean speed by the standard's formula), the
@@ -681,6 +695,8 @@ base.mass_kg = [60.0, 160.0]
 base.stiffness_x_n_m = [1.0e6, 6.25e6]
 base.damping_ratio_x = [0.01, 0.05]
 motor.detent_torque_nm = [0.02, 0.06]
+drive.standstill_current_share = [0.3, 0.8]
+drive.standstill_delay_s = [0.05, 1.0]
 motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
 ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]

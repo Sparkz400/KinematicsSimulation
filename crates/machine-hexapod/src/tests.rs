@@ -283,7 +283,8 @@ fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
 
 /// The default cycle's figures as they were before the speed work of 16 November 2026, recorded then on Windows, when
 /// the dynamics' forward kinematics started Newton from home at every call. Now it starts from the nearest point of a
-/// grid of leg lengths (`warm_pose`), so the pose depends on the legs alone and not on the last call, and stops within the same 1e-13 m, a change at the rounding of the pose; the closed loop amplifies
+/// grid of leg lengths (`place`), so the pose depends on the legs alone and not on the last call, a change at the
+/// rounding of the pose; the closed loop amplifies
 /// such changes: moving only Newton's start from home by 1e-9 to 1e-7 m in the old code moved these figures by up to
 /// 7e-5 (the energy motor 2 fed back), the peak torques by up to 3e-6, the path errors by up to 7e-5. The warm start
 /// moved them by up to 1.1e-4 (motor 1's peak torque), the rest by up to 2.4e-5. Another platform's maths library,
@@ -377,24 +378,25 @@ fn assert_figures(id: &str, got: &[f64], want: &[f64], tol: f64) {
 /// couple's force F_i = -(M_i x u_i) / L_i at the joint, moment b_i x F_i. `rotor_gyroscopic` gives that wrench to 1e-7,
 /// each leg's force square to its joint's velocity (no power), and the dynamics' bias moves by -J^-T of it.
 /// h is the chain's: on a rigid state the frame momentum of the machine (`JointMachine`: the drive's rotor inertia times
-/// its speed, ratio times q') is the mechanism's with J i q' along each leg. J i = 0.185583 N m s per m/s: the rotor's
+/// its speed, ratio times q') is the mechanism's with J i q' along each leg. J i = -0.185583 N m s per m/s: the screw, a
+/// right-hand thread, turns about -u as the nut pushes the leg out along u; the rotor's
 /// 2.9537e-4 kg m^2 (the motor's 1.7e-4 with the screw's and the coupling's) times 2 pi / 0.01 m.
 /// By hand at home (leg 1: u = (-0.471222, -0.090806, 0.877328), L = 0.5471158 m), the platform moving at 0.1 m/s
 /// along x: q' = u . v = -0.0471222 m/s, u' = (v - u q') / L = (0.142191, -0.0078209, 0.0755628) 1/s, h = J i q' =
-/// -8.7451e-3 N m s, so the leg gives its rotor h |u'| = 1.410e-3 N m and the platform F = h (u x u') / L =
-/// (0, -2.56312e-3, -2.65289e-4) N at its joint.
+/// 8.7451e-3 N m s, so the leg gives its rotor h |u'| = 1.410e-3 N m and the platform F = h (u x u') / L =
+/// (0, 2.56312e-3, 2.65289e-4) N at its joint.
 #[test]
 fn the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns() {
     let mut cfg = ENTRY.config();
     cfg.set_text("effects.rotor_gyroscopic = true").unwrap();
     let mech = mechanism(&cfg);
-    assert!((mech.rotor_spin - 0.185583).abs() < 1e-6, "{}", mech.rotor_spin);
+    assert!((mech.rotor_spin + 0.185583).abs() < 1e-6, "{}", mech.rotor_spin);
     let home = [0.0, 0.0, 0.48, 0.0, 0.0, 0.0];
     let at_home = mech.geo.legs(&home);
     let v = [0.1, 0.0, 0.0, 0.0, 0.0, 0.0];
     let rates: [f64; 6] = std::array::from_fn(|i| dot(at_home.u[i], [0.1, 0.0, 0.0]));
     let first = mech.rotor_gyroscopic(&at_home, &v, &[rates[0], 0.0, 0.0, 0.0, 0.0, 0.0]);
-    let hand = [0.0, -2.56312e-3, -2.65289e-4];
+    let hand = [0.0, 2.56312e-3, 2.65289e-4];
     for k in 0..3 {
         assert!((first[k] - hand[k]).abs() < 1e-8, "leg 1 at home: {first:?} against {hand:?} by hand");
     }
@@ -492,4 +494,45 @@ fn a_sweep_that_tips_the_platform_over_is_refused_not_nan() {
     let both = frequency_sweep(&ENTRY, &cfg, 0, &[1.0, 20.0], 1.5).unwrap();
     assert!(both.len() == 1 && both[0].frequency == 20.0, "{both:?}");
     assert_eq!(left_out(&[1.0, 20.0], &both).as_deref(), Some("1.00 Hz"));
+}
+
+/// The acceleration worked out in the platform's twist is the one of the joints' own equation, M q'' + h = f solved with
+/// `dynamics`' M and h, to 1e-9 of it: off centre, turned and moving, with the payload and without.
+#[test]
+fn the_acceleration_in_the_twist_is_the_one_of_the_joints_equation() {
+    let mut mech = mechanism(&ENTRY.config());
+    let mut q = [0.0; 6];
+    assert!(mech.geo.inverse(&[0.03, -0.02, 0.5, 0.06, -0.04, 0.08], &mut q));
+    let (qd, force) = ([0.1, -0.08, 0.05, 0.12, -0.1, 0.03], [400.0, -250.0, 90.0, 310.0, -120.0, 55.0]);
+    for share in [0.0, 1.0] {
+        mech.set_payload_share(share);
+        let (mut mass, mut bias, mut acc) = ([0.0; 36], [0.0; 6], [0.0; 6]);
+        mech.dynamics(&q, &qd, &mut mass, &mut bias);
+        assert!(mech.accelerate(&q, &qd, &force, &mut acc));
+        for i in 0..6 {
+            let held = (0..6).map(|c| mass[i * 6 + c] * acc[c]).sum::<f64>() + bias[i];
+            assert!((held - force[i]).abs() < 1e-9 * 400.0, "joint {i}, payload {share}: {held} against {}", force[i]);
+        }
+    }
+}
+
+/// The pose is a function of the joints alone, to the bit: a mechanism asked at other joints before, over the grid of
+/// Newton's starts and far off, gives what a fresh one gives.
+#[test]
+fn the_pose_does_not_depend_on_what_was_asked_before() {
+    let (cfg, mut q) = (ENTRY.config(), [0.0; 6]);
+    let used = mechanism(&cfg);
+    assert!(used.geo.inverse(&[0.03, -0.02, 0.5, 0.06, -0.04, 0.08], &mut q));
+    let pose = |mech: &Hexapod, q: &[f64]| {
+        let mut tool = [0.0; 6];
+        mech.forward(q, &mut tool);
+        assert!(tool.iter().all(|v| v.is_finite()));
+        tool.map(f64::to_bits)
+    };
+    for k in 0..40 {
+        let at: [f64; 6] = std::array::from_fn(|i| q[i] + 4.7e-4 * ((k * (i + 3)) % 17) as f64);
+        pose(&used, &at);
+        pose(&used, &q.map(|v| v + 0.02));
+        assert_eq!(pose(&used, &at), pose(&mechanism(&cfg), &at), "step {k}");
+    }
 }

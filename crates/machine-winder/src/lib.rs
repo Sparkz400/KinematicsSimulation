@@ -28,7 +28,7 @@
 //! upwind in the other direction (backwards the rewind gives off web at the tension setpoint's strain). To first order
 //! in the strains this is the span equation L dT2/dt = EA (v2 - v1) + v1 T1 - v2 T2 plus EA dL/dt; the form here keeps
 //! the web's length exactly: what leaves the unwind arrives at the rewind plus what the spans store. The span's
-//! length change with the rolls' radii (the web leaves each roll over a fixed idler, not drawn) is left out, and the
+//! length change with the rolls' radii (the web leaves each roll over a fixed idler, whose inertia and drag are left out) is left out, and the
 //! web's own mass in the spans.
 //!
 //! The dancer roller turns with the web (no slip) with its own inertia and bearing drag: J_d w_d' = R (T2 - T1) -
@@ -191,6 +191,9 @@ pub struct Eval {
     /// unwind first.
     pub r: [f64; 2],
     pub w: [f64; 2],
+    /// The speeds of the rolls' shafts (`w`, but for a core that slips), and the energy in the cores.
+    pub shaft_w: [f64; 2],
+    pub core: f64,
     pub v: [f64; 2],
     pub j: [f64; 2],
     /// The dancer's travel down from the middle, its speed, and its roller's speed (rad/s).
@@ -213,6 +216,8 @@ pub struct Eval {
     pub slides: [f64; 2],
     /// The rolls' angular accelerations, the dancer's and its roller's.
     pub acc: [f64; 2],
+    /// A shaft's own where its core is loose.
+    pub shaft_acc: [Option<f64>; 2],
     pub ydd: f64,
     pub wdd: f64,
     /// Shaft friction, holding brake and the gearbox's drag at each motor (N m, opposing its speed), the drag alone, the
@@ -230,6 +235,64 @@ pub struct Eval {
     /// The cylinder's force setpoint and its force at the dancer's travel (less the air spring's k y).
     pub cylinder: f64,
     pub load: f64,
+}
+
+/// The cores on their shafts (`roll.<id>/core_slip`), where the config asks for it: each roll's shaft then has an angle and a speed of
+/// its own against the roll, behind the elastic state's others, held at 0 until it comes. Core and shaft are a torsion spring that
+/// lets go at a torque; what the friction takes as it slides is booked as the fault's.
+struct Cores {
+    /// Stiffness, N m/rad, and damping, N m s/rad.
+    spring: [f64; 2],
+    /// The torque it holds at severity 1, and a sound one's.
+    full: f64,
+    sound: f64,
+    /// Per roll once the fault has come: the torque it holds now, and the shaft's angle at which it hangs without torque (NaN until
+    /// `fault_event` has put it where the core carries what the web pulls).
+    loose: [Option<(f64, f64)>; 2],
+    heat: f64,
+}
+
+impl Cores {
+    fn from_config(cfg: &Config, elastic: bool, tension: f64, shaft: f64) -> Result<Option<Self>, ConfigError> {
+        use sim_components::inject::{asked_for, law};
+        if !(elastic && asked_for(cfg, "core_slip")) {
+            return Ok(None);
+        }
+        let k = law(cfg, "core_stiffness_nm_rad")?;
+        Ok(Some(Self {
+            // (A tenth of critical damping with the shaft.)
+            spring: [k, 0.2 * (k * shaft).sqrt()],
+            full: tension * law(cfg, "core_grip_share_at_full")?,
+            sound: tension * law(cfg, "core_grip_share_sound")?,
+            loose: [None; 2],
+            heat: 0.0,
+        }))
+    }
+
+    /// What core `k` gives the roll, N m, with its shaft ahead of it by `angle` and `rate`; the energy in it, J; the damper's power, W.
+    fn torque(&self, k: usize, angle: f64, rate: f64) -> [f64; 3] {
+        let Some((most, rest)) = self.loose[k].filter(|(_, rest)| !rest.is_nan()) else { return [0.0; 3] };
+        let [stiffness, damping] = self.spring;
+        let pull = stiffness * (angle - rest);
+        let held = pull.clamp(-most, most);
+        let damped = if held == pull { damping * rate } else { 0.0 };
+        [held + damped, 0.5 * held * held / stiffness, damped * rate]
+    }
+
+    /// Ends a step: what has slid stays slid.
+    fn slide(&mut self, shaft: &[f64], dt: f64) {
+        for k in 0..2 {
+            let (angle, rate) = (shaft[k], shaft[2 + k]);
+            self.heat += self.torque(k, angle, rate)[2] * dt;
+            if let Some((most, rest)) = &mut self.loose[k] {
+                let slid = (angle - *rest).abs() - *most / self.spring[0];
+                if slid > 0.0 {
+                    *rest += slid.copysign(angle - *rest);
+                    self.heat += *most * slid;
+                }
+            }
+        }
+    }
 }
 
 pub struct Winder {
@@ -281,8 +344,23 @@ pub struct Winder {
     drives_off: bool,
     /// An obstacle's push on the dancer, down along its travel y (`Machine::set_tool_force`), N, held until changed.
     obstacle: f64,
+    /// Its push on the rolls as they grow or shrink: a torque about each one's shaft, N m; in the rigid model a pull on
+    /// the web wound up, N (the second).
+    obstacle_on_rolls: [f64; 2],
     /// The web on the dancer's roller, which it turns by friction (`grip`).
     web: sim_core::Loose,
+    /// How far each roll's core sits off its shaft's axis now, and at severity 1 (`fault_law.roll_eccentricity_at_full_m`), m.
+    off_centre: [f64; 2],
+    off_centre_at_full: f64,
+    /// What the dancer's sensor reads too much now, and at severity 1 (`fault_law.dancer_sensor_offset_at_full_m`), m.
+    sensor_off: f64,
+    sensor_off_at_full: f64,
+    cores: Option<Cores>,
+    /// The brakes that no longer hold (`brake.<id>/stuck_open`).
+    brake_open: [bool; 2],
+    /// The share of the dancer's air that is left, now and at severity 1 (`dancer/pressure_lost`).
+    air: f64,
+    air_at_full: f64,
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
     /// torque, its rated torque and its highest speed.
     limits: [f64; 7],
@@ -400,7 +478,21 @@ impl Winder {
             trim_speed: 0.0,
             drives_off: false,
             obstacle: 0.0,
+            obstacle_on_rolls: [0.0; 2],
             web: sim_core::Loose { end: sim_core::LooseEnd::Web, ..Default::default() },
+            off_centre: [0.0; 2],
+            off_centre_at_full: sim_components::inject::law(cfg, "roll_eccentricity_at_full_m")?,
+            sensor_off: 0.0,
+            sensor_off_at_full: sim_components::inject::law(cfg, "dancer_sensor_offset_at_full_m")?,
+            cores: Cores::from_config(
+                cfg,
+                on("web_stretch")?,
+                cfg.positive("web.tension_n")? * roll.full,
+                cfg.positive("gearbox.ratio")?.powi(2) * cfg.positive("motor.rotor_inertia_kgm2")?,
+            )?,
+            brake_open: [false; 2],
+            air: 1.0,
+            air_at_full: sim_components::inject::law(cfg, "dancer_pressure_left_at_full")?,
             limits: [
                 rating("ratings.web_max_tension_n"),
                 rating("ratings.web_min_tension_n"),
@@ -444,6 +536,15 @@ impl Winder {
         let h = c.thickness * l / PI;
         [(c.full * c.full - h).max(c.core * c.core).sqrt(), (c.core * c.core + h).max(0.0).sqrt()]
     }
+    /// How far the web's line stands off each roll's shaft (m) at the angles `phi`: the radius, and what a core that sits `e` off the
+    /// shaft's axis adds, e cos phi (`roll.unwind`/`eccentric`). The web's surface speed and its lever are both this.
+    fn levers(&self, r: [f64; 2], phi: [f64; 2]) -> [f64; 2] {
+        if self.off_centre == [0.0; 2] {
+            return r;
+        }
+        std::array::from_fn(|k| r[k] + self.off_centre[k] * phi[k].cos())
+    }
+
     /// The roll angles at the line position `l` with the dancer in the middle: s = phi (r0 + r) / 2 solved for phi.
     pub fn angles_at(&self, l: f64) -> [f64; 2] {
         let [ru, rr] = self.radii_at(l);
@@ -475,6 +576,14 @@ impl Winder {
     /// The cylinder's force setpoint for that tension: 2 T - m g, the dancer's weight taken off.
     pub fn cylinder_force(&self, r_rewind: f64) -> f64 {
         2.0 * self.tension_setpoint(r_rewind) - self.dancer_total_mass() * self.g
+    }
+
+    /// How fast each roll's shaft turns, in the roll's sense: with the roll, and on its own where the core slips.
+    fn shafts(&self, s: &[f64], w: [f64; 2]) -> [f64; 2] {
+        match &self.cores {
+            Some(_) => [w[0] + s[N_ELASTIC + 2], w[1] + s[N_ELASTIC + 3]],
+            None => w,
+        }
     }
 
     /// The stops' force on the dancer along y, their stored energy and their loss power.
@@ -567,35 +676,46 @@ impl Winder {
         self.web.heat += (carried(t[1]) - carried(t[0])) * slid;
     }
 
-    /// Everything of a state (see `Eval`).
-    pub fn eval(&self, s: &[f64], torque: &[f64]) -> Eval {
-        let (h, i, rd) = (self.roll.thickness, self.ratio, self.roller_radius);
+    /// Of `Eval` the bodies' places, speeds and inertias, with the web's levers on the rolls.
+    fn motion(&self, s: &[f64]) -> (Eval, [f64; 2]) {
         let mut e = Eval::default();
         let (phi, w) = if self.elastic { ([s[0], s[1]], [s[3], s[4]]) } else { ([s[0], s[1]], [s[2], s[3]]) };
         e.r = [self.unwind_radius(phi[0]), self.rewind_radius(phi[1])];
         e.w = w;
-        e.v = [e.r[0] * w[0], e.r[1] * w[1]];
+        e.shaft_w = self.shafts(s, w);
+        let lever = self.levers(e.r, phi);
+        e.v = [lever[0] * w[0], lever[1] * w[1]];
         e.j = e.r.map(|r| self.roll_inertia(r));
         if self.elastic {
             (e.y, e.vy, e.wd) = (s[2], s[5], s[6]);
         } else {
             e.y = 0.5 * (self.paid_out(phi[0]) - self.wound_up(phi[1]));
             e.vy = 0.5 * (e.v[0] - e.v[1]);
-            e.wd = 0.5 * (e.v[0] + e.v[1]) / rd;
+            e.wd = 0.5 * (e.v[0] + e.v[1]) / self.roller_radius;
         }
+        (e, lever)
+    }
+
+    /// Everything of a state (see `Eval`).
+    pub fn eval(&self, s: &[f64], torque: &[f64]) -> Eval {
+        let (h, i, rd) = (self.roll.thickness, self.ratio, self.roller_radius);
+        let (mut e, lever) = self.motion(s);
+        let w = e.w;
         // The shaft's friction and, while the drives are off, its holding brake on its deflection.
         let first_brake = if self.elastic { N_ELASTIC - 2 } else { N_RIGID - 2 };
         for k in 0..2 {
-            let (brake, rate) = self.brake.torque(self.drives_off, i * w[k], s[first_brake + k]);
-            e.drag[k] = self.drag.torque(i * w[k], self.oil[k]);
-            (e.shaft[k], e.brake_rate[k]) = (self.motor_friction.at(i * w[k]) + brake + e.drag[k], rate);
+            let (turns, holds) = (i * e.shaft_w[k], self.drives_off && !self.brake_open[k]);
+            let (brake, rate) = self.brake.torque(holds, turns, s[first_brake + k]);
+            e.drag[k] = self.drag.torque(turns, self.oil[k]);
+            (e.shaft[k], e.brake_rate[k]) = (self.motor_friction.at(turns) + brake + e.drag[k], rate);
         }
         let drive: [f64; 2] = std::array::from_fn(|k| i * (torque[k] - e.shaft[k]));
         e.slide = self.slide_friction.at(e.vy);
         e.roller = self.roller_friction.at(e.wd);
         e.stop = self.stop(e.y, e.vy);
-        e.cylinder = self.cylinder_force(e.r[1]);
-        e.load = e.cylinder - self.air_spring * e.y;
+        // (The air spring is the cylinder's air: with its pressure both go.)
+        e.cylinder = self.air * self.cylinder_force(e.r[1]);
+        e.load = e.cylinder - self.air * self.air_spring * e.y;
         let m = self.dancer_total_mass();
         // What pushes the dancer down but the web: an obstacle's push on it among the rest.
         let push = e.load + m * self.g - e.slide + e.stop[0] + self.obstacle;
@@ -628,7 +748,8 @@ impl Winder {
                     e.t[k] = (e.spring[k] + self.ea * self.damping_time * rate).max(0.0);
                 }
             }
-            let web = [e.t[0] * e.r[0], -e.t[1] * e.r[1]];
+            let on = self.obstacle_on_rolls;
+            let web = [e.t[0] * lever[0] + on[0], -e.t[1] * lever[1] + on[1]];
             // The gearbox's loss factor of the torque going in, which depends on the roll's acceleration it gives, at its
             // fixed point (`mech::settled_loss`), then the roll with it.
             for k in 0..2 {
@@ -638,6 +759,20 @@ impl Winder {
                 });
                 e.acc[k] = acc(e.factor[k]);
             }
+            if let Some(cores) = &self.cores {
+                for k in (0..2).filter(|&k| cores.loose[k].is_some()) {
+                    // The roll on its core, and its shaft with the gearbox and the rotor by itself.
+                    let [passed, energy, _] = cores.torque(k, s[N_ELASTIC + k], s[N_ELASTIC + 2 + k]);
+                    let rotor = i * i * self.j_rotor;
+                    let acc = |factor: f64| (drive[k] - passed / factor) / rotor;
+                    [e.factor[k]] = sim_components::mech::settled_loss([1.0], |&[factor]| {
+                        [self.loss_factor(k, torque[k] - e.shaft[k] - self.j_rotor * i * acc(factor), e.shaft_w[k])]
+                    });
+                    e.shaft_acc[k] = Some(acc(e.factor[k]));
+                    e.acc[k] = (passed + web[k]) / self.roll.inertia(e.r[k]);
+                    e.core += energy;
+                }
+            }
             e.ydd = (push - e.t[0] - e.t[1]) / m;
             e.wdd = (rd * self.grip(e.t) - e.roller) / self.roller_inertia;
         } else {
@@ -645,18 +780,17 @@ impl Winder {
             // R w_d' = (a_u + a_r) / 2 into the dancer's and the roller's balance: two equations in T1 and T2. Solved
             // with the gearboxes' loss factors at the torques the solution passes (to the fixed point, from loss-free).
             let rate = [-h * w[0] * w[0] / TAU, h * w[1] * w[1] / TAU];
-            let (md, jd) = (0.5 * m, self.roller_inertia / (2.0 * rd * rd));
+            let (md, jd, on) = (0.5 * m, self.roller_inertia / (2.0 * rd * rd), self.obstacle_on_rolls[1] * e.r[1]);
             let solve = |factor: [f64; 2]| {
                 let j: [f64; 2] = std::array::from_fn(|k| self.geared_inertia(e.r[k], factor[k]));
                 let kk = [e.r[0] * e.r[0] / j[0], e.r[1] * e.r[1] / j[1]];
-                let b =
-                    [e.r[0] * factor[0] * drive[0] / j[0] + rate[0], e.r[1] * factor[1] * drive[1] / j[1] + rate[1]];
+                let driven = [factor[0] * drive[0], factor[1] * drive[1] + on];
+                let b = [e.r[0] * driven[0] / j[0] + rate[0], e.r[1] * driven[1] / j[1] + rate[1]];
                 let (a11, a12, b1) = (1.0 + md * kk[0], 1.0 + md * kk[1], push - md * (b[0] - b[1]));
                 let (a21, a22, b2) = (1.0 + jd * kk[0], -(1.0 + jd * kk[1]), -e.roller / rd - jd * (b[0] + b[1]));
                 let det = a11 * a22 - a12 * a21;
                 let t = [(b1 * a22 - a12 * b2) / det, (a11 * b2 - a21 * b1) / det];
-                let acc =
-                    [(factor[0] * drive[0] + t[0] * e.r[0]) / j[0], (factor[1] * drive[1] - t[1] * e.r[1]) / j[1]];
+                let acc = [(driven[0] + t[0] * e.r[0]) / j[0], (driven[1] - t[1] * e.r[1]) / j[1]];
                 let surface = [b[0] + kk[0] * t[0], b[1] - kk[1] * t[1]];
                 (t, acc, surface)
             };
@@ -670,7 +804,8 @@ impl Winder {
             e.ydd = 0.5 * (surface[0] - surface[1]);
             e.wdd = 0.5 * (surface[0] + surface[1]) / rd;
         }
-        e.gear_input = std::array::from_fn(|k| torque[k] - e.shaft[k] - self.j_rotor * i * e.acc[k]);
+        e.gear_input =
+            std::array::from_fn(|k| torque[k] - e.shaft[k] - self.j_rotor * i * e.shaft_acc[k].unwrap_or(e.acc[k]));
         e
     }
 
@@ -702,12 +837,14 @@ impl Winder {
         let kinetic = 0.5 * (e.j[0] * e.w[0] * e.w[0] + e.j[1] * e.w[1] * e.w[1])
             + 0.5 * m * e.vy * e.vy
             + 0.5 * self.roller_inertia * e.wd * e.wd;
-        let potential = -(m * self.g + e.cylinder) * e.y + 0.5 * self.air_spring * e.y * e.y;
+        let own = |k: usize| 0.5 * self.ratio * self.ratio * self.j_rotor * (e.shaft_w[k].powi(2) - e.w[k].powi(2));
+        let kinetic = if self.cores.is_some() { kinetic + own(0) + own(1) } else { kinetic };
+        let potential = -(m * self.g + e.cylinder) * e.y + 0.5 * self.air * self.air_spring * e.y * e.y;
         let web: f64 = (0..2)
             .filter(|&k| self.elastic && e.length[k] > e.material[k])
             .map(|k| self.ea * (e.length[k] - e.material[k]).powi(2) / (2.0 * e.material[k]))
             .sum();
-        [kinetic, potential, web + e.stop[1]]
+        [kinetic, potential, web + e.stop[1] + e.core]
     }
 
     /// The loss powers in the order of `effect_infos`: each motor's shaft, the dancer's slide and roller, the web's
@@ -721,9 +858,9 @@ impl Winder {
     fn losses(&self, e: &Eval) -> [f64; 9] {
         let (i, rd, h) = (self.ratio, self.roller_radius, self.roll.thickness);
         // The gearbox's drag acts on the rotor with the shaft's friction, but its loss is the gearbox's.
-        let shaft = [0, 1].map(|k| (e.shaft[k] - e.drag[k]) * i * e.w[k]);
+        let shaft = [0, 1].map(|k| (e.shaft[k] - e.drag[k]) * i * e.shaft_w[k]);
         // What goes into a gearbox less what comes out: (1 - factor) times the input's power, either way positive.
-        let gearbox = [0, 1].map(|k| ((1.0 - e.factor[k]) * e.gear_input[k] + e.drag[k]) * i * e.w[k]);
+        let gearbox = [0, 1].map(|k| ((1.0 - e.factor[k]) * e.gear_input[k] + e.drag[k]) * i * e.shaft_w[k]);
         let dancer = e.slide * e.vy + e.roller * e.wd;
         let growth = [-h * e.w[0] / TAU, h * e.w[1] / TAU];
         let mass_flow: f64 = (0..2).map(|k| 0.5 * self.roll.inertia_slope(e.r[k]) * growth[k] * e.w[k] * e.w[k]).sum();
@@ -737,7 +874,7 @@ impl Winder {
         }
         let r = e.r[1].max(self.roll.core);
         let slope = -2.0 * self.tension * self.taper * self.roll.core / (r * r);
-        let cylinder = if e.r[1] > self.roll.core { slope * growth[1] * e.y } else { 0.0 };
+        let cylinder = if e.r[1] > self.roll.core { self.air * slope * growth[1] * e.y } else { 0.0 };
         [
             shaft[0],
             shaft[1],
@@ -831,39 +968,48 @@ impl Winder {
         out
     }
 
+    /// Where the rolls' shafts stand, -x the unwind and +x the rewind, m (the drawing's; no force depends on it).
+    fn roll_x(&self) -> f64 {
+        3.0 * self.roller_radius + self.roll.full + 0.05
+    }
+
+    /// As drawn: where the web leaves the two fixed idlers straight down to the dancer, their centres' height, and the
+    /// dancer's roller's with the dancer in the middle. The idlers, as large as the dancer's roller, stand so that the web comes
+    /// level from a roll half full.
+    fn web_heights(&self) -> ([f64; 2], f64) {
+        let first = 0.5 * (self.roll.core + self.roll.full) - self.roller_radius;
+        let middle = first - self.spans[0];
+        ([first, middle + self.spans[1]], middle)
+    }
+
     /// The dancer at its travel `y`, as `scene` draws it: its roller, its slide, the weight on it while it carries one, and
-    /// its cylinder below.
+    /// the rod of its cylinder, which stands below.
     fn dancer_parts(&self, y: f64) -> Vec<Part> {
         let (width, rd) = (self.width, self.roller_radius);
-        let depth = 0.5 * (self.spans[0] + self.spans[1]) + y;
-        let mut parts = Vec::with_capacity(4);
+        let middle = self.web_heights().1;
+        let (z, behind) = (middle - y, 0.5 * width + 0.04);
+        let mut parts = Vec::with_capacity(5);
         if self.payload_share > 0.0 && self.payload > 0.0 {
             parts.push(Part::new(
                 "payload",
                 Shape::Box { size: [0.08, 0.05, 0.05] },
-                [0.0, 0.5 * width + 0.04, -depth + 0.09],
+                [0.0, behind, z + 0.09],
                 [0.2, 0.7, 0.3],
             ));
         }
+        let (foot, reach) = (middle - 0.07 - self.stroke, self.stroke + 0.08);
+        let cylinder = Shape::Segment { to: [0.0, behind, foot - 2.0 * reach], width: 0.05 };
+        let rod = Shape::Segment { to: [0.0, behind, z - 0.06 - reach - self.stroke], width: 0.02 };
         parts.extend([
             Part::new(
                 "dancer-roller",
                 Shape::Cylinder { radius: rd, length: width + 0.02 },
-                [0.0, 0.0, -depth],
+                [0.0, 0.0, z],
                 [0.62, 0.64, 0.68],
             ),
-            Part::new(
-                "dancer-slide",
-                Shape::Box { size: [0.06, 0.04, 0.12] },
-                [0.0, 0.5 * width + 0.04, -depth],
-                [0.2, 0.22, 0.26],
-            ),
-            Part::new(
-                "dancer-cylinder",
-                Shape::Segment { to: [0.0, 0.5 * width + 0.04, -depth - 0.35], width: 0.05 },
-                [0.0, 0.5 * width + 0.04, -depth - 0.06],
-                [0.3, 0.45, 0.7],
-            ),
+            Part::new("dancer-slide", Shape::Box { size: [0.06, 0.04, 0.12] }, [0.0, behind, z], [0.2, 0.22, 0.26]),
+            Part::new("dancer-cylinder", cylinder, [0.0, behind, foot], [0.3, 0.45, 0.7]),
+            Part::new("cylinder-rod", rod, [0.0, behind, z - 0.06], [0.8, 0.81, 0.84]),
         ]);
         parts
     }
@@ -902,6 +1048,19 @@ impl Winder {
 }
 
 impl Machine for Winder {
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (Rigid, the web ties the bodies to each other, and on soft cores the rotors turn apart: the base asks the energy.)
+        if !self.elastic || self.cores.is_some() {
+            return false;
+        }
+        let j = self.motion(s).0.j;
+        let mut mass = sim_components::base::SpeedMass::new(speeds, out);
+        mass.add_own(3, j[0]);
+        mass.add_own(4, j[1]);
+        mass.add_own(5, self.dancer_total_mass());
+        mass.add_own(6, self.roller_inertia);
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }
@@ -922,7 +1081,7 @@ impl Machine for Winder {
     }
 
     fn state_len(&self) -> usize {
-        if self.elastic { N_ELASTIC } else { N_RIGID }
+        if self.elastic { N_ELASTIC + if self.cores.is_some() { 4 } else { 0 } } else { N_RIGID }
     }
 
     /// At rest at the line position, the dancer in the middle and each span at the tension setpoint: M = L / (1 + T / EA);
@@ -933,7 +1092,9 @@ impl Machine for Winder {
         let t = self.tension_setpoint(rr);
         *state = if self.elastic {
             let m = self.spans.map(|span| span / (1.0 + t / self.ea));
-            vec![u, r, 0.0, 0.0, 0.0, 0.0, 0.0, m[0], m[1], 0.0, 0.0, 0.0]
+            let mut rest = vec![u, r, 0.0, 0.0, 0.0, 0.0, 0.0, m[0], m[1], 0.0, 0.0, 0.0];
+            rest.resize(self.state_len(), 0.0);
+            rest
         } else {
             vec![u, r, 0.0, 0.0, 0.0, 0.0]
         };
@@ -945,7 +1106,7 @@ impl Machine for Winder {
         let e = self.eval(s, torque);
         if self.elastic {
             let slack = if e.t.iter().any(|t| *t <= 0.0) { 1.0 } else { 0.0 };
-            out.copy_from_slice(&[
+            out[..N_ELASTIC].copy_from_slice(&[
                 e.w[0],
                 e.w[1],
                 e.vy,
@@ -959,6 +1120,10 @@ impl Machine for Winder {
                 e.brake_rate[0],
                 e.brake_rate[1],
             ]);
+            if self.cores.is_some() {
+                let own = |k: usize| e.shaft_acc[k].map_or(0.0, |a| a - e.acc[k]);
+                out[N_ELASTIC..].copy_from_slice(&[s[N_ELASTIC + 2], s[N_ELASTIC + 3], own(0), own(1)]);
+            }
         } else {
             out.copy_from_slice(&[e.w[0], e.w[1], e.acc[0], e.acc[1], e.brake_rate[0], e.brake_rate[1]]);
         }
@@ -982,9 +1147,9 @@ impl Machine for Winder {
         }
     }
     fn motor_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        let w = if self.elastic { [s[3], s[4]] } else { [s[2], s[3]] };
+        let w = self.shafts(s, if self.elastic { [s[3], s[4]] } else { [s[2], s[3]] });
         for k in 0..2 {
-            pos[k] = self.ratio * s[k];
+            pos[k] = self.ratio * if self.cores.is_some() { s[k] + s[N_ELASTIC + k] } else { s[k] };
             vel[k] = self.ratio * w[k];
         }
     }
@@ -1058,11 +1223,26 @@ impl Machine for Winder {
         self.energy_parts(&self.eval(s, &[0.0, 0.0])).iter().sum()
     }
 
-    /// What moves and can hit an obstacle: the dancer's slide and the weight on it, as `scene` draws them (the rolls turn
-    /// in place).
+    /// What moves and can hit an obstacle: the dancer's slide and the weight on it, as `scene` draws them; the rolls are
+    /// `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let y = self.eval(s, &[0.0, 0.0]).y;
         sim_core::scene::scene_boxes(&self.dancer_parts(y), &["dancer-slide", "payload"])
+    }
+    /// The rolls, which turn in place but grow and shrink: each a cylinder at its radius, its round ends within its width.
+    fn collision_capsules(&self, s: &[f64]) -> Vec<sim_core::Capsule> {
+        let radii = [self.unwind_radius(s[0]), self.rewind_radius(s[1])];
+        let at = self.roll_x();
+        std::iter::zip([-at, at], radii)
+            .map(|(x, radius)| {
+                let end = (0.5 * self.width - radius).max(0.0);
+                sim_core::Capsule { from: [x, -end, 0.0], to: [x, end, 0.0], radius }
+            })
+            .collect()
+    }
+    /// None: the rolls' shafts stand still, and the dancer's stops keep it under them.
+    fn self_collision_capsules(&self, _s: &[f64]) -> Vec<sim_core::Capsule> {
+        Vec::new()
     }
 
     fn set_payload_attached(&mut self, attached: bool) {
@@ -1074,35 +1254,109 @@ impl Machine for Winder {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.drives_off = engaged;
     }
-    /// What can touch is the dancer (`collision_bodies`), which the web holds and no motor moves: the push acts on its
-    /// travel y, in the dancer's balance; its power is the crash row.
+    /// What can touch is the dancer, which the web holds and no motor moves, and a roll, whose surface moves out or in by
+    /// the web's thickness a turn (`collision_bodies`, `collision_capsules`). The push acts on the dancer's travel y, in its
+    /// balance, and on the two rolls' angles, or in the rigid model on the web wound up, r w of the rewind's angle: beside y
+    /// its other coordinate. An obstacle does not rub: no friction on the roll's surface.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.obstacle = force[0];
+        self.obstacle_on_rolls = if self.elastic { [force[1], force[2]] } else { [0.0, force[1]] };
         true
     }
     fn contact_axes(&self) -> usize {
-        1
+        if self.elastic { 3 } else { 2 }
     }
-    /// The dancer's travel y (down) and its rate, as `eval` takes them.
+    /// The dancer's travel y (down) and the rolls' angles, in the rigid model y and the web wound up; and their rates.
     fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         if self.elastic {
-            (pos[0], vel[0]) = (s[2], s[5]);
+            pos[..3].copy_from_slice(&[s[2], s[0], s[1]]);
+            vel[..3].copy_from_slice(&[s[5], s[3], s[4]]);
         } else {
-            let r = [self.unwind_radius(s[0]), self.rewind_radius(s[1])];
-            pos[0] = 0.5 * (self.paid_out(s[0]) - self.wound_up(s[1]));
-            vel[0] = 0.5 * (r[0] * s[2] - r[1] * s[3]);
+            let (wound, v) = (self.wound_up(s[1]), [self.unwind_radius(s[0]) * s[2], self.rewind_radius(s[1]) * s[3]]);
+            pos[..2].copy_from_slice(&[0.5 * (self.paid_out(s[0]) - wound), wound]);
+            vel[..2].copy_from_slice(&[0.5 * (v[0] - v[1]), v[1]]);
         }
     }
-    /// The dancer at travel `at`: in the rigid model the unwind turned on by the web that takes (2 dy at its radius).
+    /// In the rigid model the rolls turned on (to the first order in the move) to where the dancer and the web stand so.
     fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
         out.clear();
         out.extend_from_slice(s);
         if self.elastic {
-            out[2] = at[0];
+            (out[2], out[0], out[1]) = (at[0], at[1], at[2]);
         } else {
-            let y = 0.5 * (self.paid_out(s[0]) - self.wound_up(s[1]));
-            out[0] += 2.0 * (at[0] - y) / self.unwind_radius(s[0]);
+            let (paid, wound) = (self.paid_out(s[0]), self.wound_up(s[1]));
+            out[0] += (2.0 * at[0] + at[1] - paid) / self.unwind_radius(s[0]);
+            out[1] += (at[1] - wound) / self.rewind_radius(s[1]);
         }
+    }
+
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let part = |id: String, kinds: &[&'static str], needs| sim_core::FaultPart { id, kinds: kinds.to_vec(), needs };
+        let roll = |roll| part(format!("roll.{roll}"), &["eccentric", "core_slip"], Some("web_stretch"));
+        let brake = |roll| part(format!("brake.{roll}"), &["stuck_open"], Some("holding_brake"));
+        let dancer = [
+            part("dancer".into(), &["sensor_drift"], Some("dancer.position_loop")),
+            part("dancer".into(), &["pressure_lost"], None),
+        ];
+        ROLLS.map(roll).into_iter().chain(ROLLS.map(brake)).chain(dancer).collect()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if (part, kind) == ("dancer", "sensor_drift") {
+            self.sensor_off = severity * self.sensor_off_at_full;
+            return true;
+        }
+        if (part, kind) == ("dancer", "pressure_lost") {
+            self.air = 1.0 + severity * (self.air_at_full - 1.0);
+            return true;
+        }
+        let Some((of, k)) = part.split_once('.').and_then(|(of, id)| Some((of, ROLLS.iter().position(|r| *r == id)?)))
+        else {
+            return false;
+        };
+        match (of, kind) {
+            ("roll", "eccentric") => self.off_centre[k] = severity * self.off_centre_at_full,
+            ("brake", "stuck_open") => self.brake_open[k] = severity >= 0.5,
+            ("roll", "core_slip") => {
+                if let Some(cores) = &mut self.cores
+                    && (severity > 0.0 || cores.loose[k].is_some())
+                {
+                    let holds = if severity > 0.0 { (cores.full / severity).min(cores.sound) } else { cores.sound };
+                    cores.loose[k] = Some((holds, cores.loose[k].map_or(f64::NAN, |(_, rest)| rest)));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, _severity: f64) {
+        let Some(k) = ROLLS.iter().position(|r| part == format!("roll.{r}")).filter(|_| kind == "core_slip") else {
+            return;
+        };
+        let e = self.eval(state, &[0.0, 0.0]);
+        let web = [e.t[0] * e.r[0], -e.t[1] * e.r[1]][k];
+        if let Some(cores) = &mut self.cores
+            && let Some((most, rest)) = &mut cores.loose[k]
+            && rest.is_nan()
+        {
+            *rest = state[N_ELASTIC + k] + web.clamp(-*most, *most) / cores.spring[0];
+        }
+    }
+    /// Per roll whether its core has come loose and where it hangs.
+    fn breakage(&self) -> Vec<f64> {
+        let core = |c: &Option<(f64, f64)>| c.map_or([0.0, 0.0], |(_, rest)| [1.0, rest]);
+        self.cores.as_ref().map_or(Vec::new(), |c| c.loose.iter().flat_map(core).collect())
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        let Some(cores) = &mut self.cores else { return };
+        for (core, was) in cores.loose.iter_mut().zip(breakage.chunks(2)) {
+            if was[0] == 1.0 {
+                *core = Some((core.map_or(cores.sound, |(holds, _)| holds), was[1]));
+            }
+        }
+    }
+    fn take_fault_energy(&mut self) -> f64 {
+        self.cores.as_mut().map_or(0.0, |c| -std::mem::take(&mut c.heat))
     }
 
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
@@ -1123,6 +1377,9 @@ impl Machine for Winder {
         if self.elastic && self.web.limit.is_finite() {
             self.slide_web(s);
         }
+        if let Some(cores) = &mut self.cores {
+            cores.slide(&s[N_ELASTIC..], dt);
+        }
         if self.drives_off {
             (self.trim_speed, self.trim_integral) = (0.0, 0.0);
             self.trim_length = self.paid_out(s[0]) - self.wound_up(s[1]);
@@ -1134,10 +1391,12 @@ impl Machine for Winder {
         }
         let e = self.eval(s, &[0.0, 0.0]);
         let [kp, tn, most] = self.trim_gains;
-        let wanted = -(kp * e.y + self.trim_integral);
+        // (What the loop has of the dancer's place is the sensor's reading.)
+        let read = e.y + self.sensor_off;
+        let wanted = -(kp * read + self.trim_integral);
         self.trim_speed = wanted.clamp(-most, most);
         if self.trim_speed == wanted {
-            self.trim_integral += kp / tn * e.y * dt;
+            self.trim_integral += kp / tn * read * dt;
         }
         self.trim_length += self.trim_speed * dt;
     }
@@ -1179,7 +1438,7 @@ impl Machine for Winder {
     /// to the other over the run is left out (minutes, not a vibration).
     fn frame_momentum(&self, s: &[f64]) -> Option<FrameMomentum> {
         use sim_components::base::{add_point, add_spin};
-        let e = self.eval(s, &[0.0, 0.0]);
+        let e = self.motion(s).0;
         let mut f = FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         let depth = 0.5 * (self.spans[0] + self.spans[1]);
         add_point(&mut f, self.dancer_total_mass(), [0.0, 0.0, -depth - e.y], [0.0, 0.0, -e.vy]);
@@ -1304,90 +1563,125 @@ impl Machine for Winder {
         out.extend(self.losses(&self.eval(s, torque)));
     }
 
-    /// Seen from the front: the unwind roll on the left, the rewind on the right, their motors behind them, the dancer's
-    /// roller below in the middle on its slide with the cylinder under it, and the web from roll to roller to roll,
-    /// shaded by its tension against the setpoint.
+    /// Seen from the front: the unwind roll on the left, the rewind on the right, both turning clockwise with their motors
+    /// behind them, the dancer's roller below in the middle on its slide with the cylinder under it. The web leaves the top of
+    /// the unwind, goes over a fixed idler straight down, round the dancer's roller, straight up and over the other idler onto
+    /// the rewind; it is shaded by its tension against the setpoint.
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, ARC, Motor, UPRIGHT};
         let e = self.eval(s, &[0.0, 0.0]);
-        let (x, width, rd) = (0.35, self.width, self.roller_radius);
-        let depth = 0.5 * (self.spans[0] + self.spans[1]) + e.y;
+        let (width, rd) = (self.width, self.roller_radius);
+        let (idlers, middle) = self.web_heights();
+        let x = self.roll_x();
         let phi = [s[0], s[1]];
         out.labels.clear();
         out.parts.clear();
-        let grey = [0.62, 0.64, 0.68];
+        let (grey, dark) = ([0.62, 0.64, 0.68], [0.22, 0.24, 0.28]);
         let (mut angle, mut speed) = ([0.0; 2], [0.0; 2]);
         self.motor_state(s, &mut angle, &mut speed);
         // The frame wall the rolls hang on, behind the drives: dark, so that rolls, web and dancer stand out against it,
-        // from above the full rolls down past the dancer's cylinder at the end of its travel.
-        let (top, bottom) = (self.roll.full + 0.05, -depth - e.y.abs() - 0.45);
-        out.parts.push(Part::new(
-            "frame",
-            Shape::Box { size: [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom] },
-            [0.0, 0.5 * width + 0.36, 0.5 * (top + bottom)],
-            [0.22, 0.24, 0.28],
-        ));
+        // from above the full rolls down past the dancer's cylinder.
+        let wall = 0.5 * width + 0.36;
+        let (top, bottom) = (self.roll.full.max(idlers[0].max(idlers[1])) + 0.05, middle - 3.0 * self.stroke - 0.3);
+        let size = [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom];
+        out.parts.push(Part::new("frame", Shape::Box { size }, [0.0, wall, 0.5 * (top + bottom)], dark));
+        let seen = |id, size: [f64; 3], at: [f64; 3], color| Part::new(id, Shape::Box { size }, at, color).seen();
         for (k, centre) in [-x, x].into_iter().enumerate() {
             let turn = -phi[k];
+            let front = |depth: f64| [centre, -0.5 * width - depth, 0.0];
+            let round = |radius: f64, length: f64| Shape::Cylinder { radius, length };
             out.parts.extend([
-                Part::new(
-                    "roll",
-                    Shape::Cylinder { radius: e.r[k], length: width },
-                    [centre, 0.0, 0.0],
-                    [0.85, 0.82, 0.7],
-                ),
-                Part::new(
-                    "core",
-                    Shape::Cylinder { radius: self.roll.core, length: width + 0.04 },
-                    [centre, 0.0, 0.0],
-                    [0.55, 0.4, 0.25],
-                ),
+                Part::new("roll", round(e.r[k], width), [centre, 0.0, 0.0], [0.85, 0.82, 0.7]).turned(turn),
+                Part::new("core", round(self.roll.core, width + 0.04), [centre, 0.0, 0.0], [0.55, 0.4, 0.25])
+                    .turned(turn),
                 // A stripe across the roll's front face, turning with it: the roll's size and its turn at a glance.
                 Part::new(
                     "roll-mark",
                     Shape::Box { size: [1.9 * e.r[k], 0.004, 0.012] },
-                    [centre, -0.5 * width - 0.003, 0.0],
+                    front(0.003),
                     [0.45, 0.35, 0.2],
                 )
                 .turned(turn),
                 Part::new(
                     "roll-spoke",
                     Shape::Box { size: [1.8 * self.roll.core, 0.004, 0.2 * self.roll.core] },
-                    [centre, -0.5 * width - 0.03, 0.0],
+                    front(0.022),
                     [0.1, 0.1, 0.1],
                 )
                 .turned(turn),
-                Part::new("gearbox", Shape::Box { size: [0.09, 0.09, 0.09] }, [centre, 0.5 * width + 0.1, 0.0], grey),
-                Part::new(
-                    sim_core::scene::MOTOR_PART,
-                    Shape::Box { size: [0.1, 0.16, 0.1] },
-                    [centre, 0.5 * width + 0.23, 0.0],
-                    [0.9, 0.45, 0.1],
-                ),
-                // The motor shaft's bar, at the motor's far end, turning with it.
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.08, 0.004, 0.015] },
-                    [centre, 0.5 * width + 0.315, 0.0],
-                    [0.1, 0.1, 0.1],
-                )
-                .turned(-angle[k]),
+                Part::new("shaft", round(0.02, 0.06), [centre, 0.5 * width + 0.03, 0.0], [0.7, 0.7, 0.74])
+                    .turned(turn)
+                    .seen(),
             ]);
+            // Seen from the front, where its shaft points, the rotor turns clockwise with its roll.
+            let motor = Motor {
+                size: [0.1, 0.16, 0.1],
+                gearbox: Some([0.045, 0.09]),
+                rotor: angle[k],
+                reversed: true,
+                color: [0.9, 0.45, 0.1],
+            };
+            let output = [centre, 0.5 * width + 0.055, 0.0];
+            draw::motor(&mut out.parts, motor, &UPRIGHT, output);
+            let plug = motor.plug(&UPRIGHT, output);
+            let over = |y: f64, z: f64| [centre, wall + y, z];
+            let way = [
+                plug[0],
+                plug[1],
+                over(-0.03, top - 0.02),
+                over(0.02, top + 0.03),
+                over(0.03, top - 0.1),
+                over(0.03, bottom),
+            ];
+            draw::motor_cable(&mut out.parts, &way);
+            out.parts.push(seen("bracket", [0.12, 0.29, 0.02], [centre, wall - 0.155, -0.062], grey));
         }
         out.parts.extend(self.dancer_parts(e.y));
+        // The web that went over the rollers: what left the unwind, and at the dancer less what its travel took up.
+        let gone = [self.paid_out(phi[0]), self.wound_up(phi[1])];
+        let bar = |length: f64| Shape::Box { size: [1.7 * rd, length, 0.25 * rd] };
+        for ((side, z), gone) in [-1.0, 1.0].into_iter().zip(idlers).zip(gone) {
+            let (at, turn) = ([side * 2.0 * rd, 0.0, z], -gone / rd);
+            let roller = Shape::Cylinder { radius: rd, length: width + 0.02 };
+            out.parts.push(Part::new("idler", roller, at, [0.5, 0.5, 0.55]).turned(turn));
+            out.parts.push(Part::new("idler-bar", bar(width + 0.026), at, [0.9; 3]).turned(turn).seen());
+            let axle = Shape::Cylinder { radius: 0.3 * rd, length: 0.35 };
+            out.parts.push(Part::new("axle", axle, [at[0], wall - 0.185, z], [0.7, 0.7, 0.74]).seen());
+        }
+        let rolled = (gone[0] - e.y) / rd;
+        out.parts.iter_mut().filter(|p| p.id == "dancer-roller").for_each(|p| p.angle = rolled);
+        out.parts
+            .push(Part::new("idler-bar", bar(width + 0.026), [0.0, 0.0, middle - e.y], [0.9; 3]).turned(rolled).seen());
+        // The slide's guide, off the wall.
+        let (long, behind) = (2.0 * self.stroke + 0.2, 0.5 * width + 0.07);
+        out.parts.push(seen("rail", [0.03, 0.02, long], [0.0, behind, middle], [0.7, 0.7, 0.74]));
+        for z in [-0.5 * long + 0.02, 0.5 * long - 0.02] {
+            out.parts.push(seen("bracket", [0.05, 0.28, 0.03], [0.0, wall - 0.15, middle + z], grey));
+        }
+        let foot = middle - 0.07 - self.stroke - 0.06;
+        out.parts.push(seen("bracket", [0.07, 0.3, 0.03], [0.0, wall - 0.16, foot], grey));
+        let hose = [
+            [0.025, 0.5 * width + 0.04, foot - 0.04],
+            [0.08, 0.5 * width + 0.12, foot - 0.05],
+            [0.1, wall - 0.01, foot - 0.02],
+        ];
+        draw::hose(&mut out.parts, &hose);
         let set = self.tension_setpoint(e.r[1]).max(1.0);
         let shade = e.t.map(|t| ((t - set) / set).clamp(-1.0, 1.0) as f32);
-        let spans = [([-x + e.r[0], 0.0], [-rd, -depth], shade[0]), ([rd, -depth], [x - e.r[1], 0.0], shade[1])];
+        let round = [
+            ([-x, 0.0], -e.r[0]),
+            ([-2.0 * rd, idlers[0]], -rd),
+            ([0.0, middle - e.y], rd),
+            ([2.0 * rd, idlers[1]], -rd),
+            ([x, 0.0], -e.r[1]),
+        ];
+        let (way, _) = draw::round_pulleys(&round, false);
         // Of the same paper as the rolls.
-        for (from, to, shade) in spans {
-            out.parts.push(
-                Part::new(
-                    "web",
-                    Shape::Segment { to: [to[0], 0.0, to[1]], width },
-                    [from[0], 0.0, from[1]],
-                    [0.85, 0.82, 0.7],
-                )
-                .highlighted(shade),
-            );
+        for (i, p) in way.windows(2).enumerate().filter(|(_, p)| p[0] != p[1]) {
+            let strip = Shape::Segment { to: [p[1][0], 0.0, p[1][1]], width };
+            let half = 2 * (ARC + 1) + ARC / 2;
+            let part = Part::new("web", strip, [p[0][0], 0.0, p[0][1]], [0.85, 0.82, 0.7]);
+            out.parts.push(part.highlighted(shade[usize::from(i >= half)]));
         }
         for (k, centre) in [-x, x].into_iter().enumerate() {
             out.labels.push(Label {
@@ -1398,17 +1692,44 @@ impl Machine for Winder {
                 decimals: 0,
             });
         }
+        let depth = middle - e.y;
         out.labels.extend([
-            Label { pos: [0.15, 0.0, -depth], owner_key: "group-dancer", value: e.y, unit_key: "unit-m", decimals: 4 },
+            Label { pos: [0.15, 0.0, depth], owner_key: "group-dancer", value: e.y, unit_key: "unit-m", decimals: 4 },
             // On the unwind's span, halfway down: clear of the motors' labels over the rolls and the dancer's.
             Label {
-                pos: [-0.5 * x, 0.0, -0.5 * depth],
+                pos: [-rd, 0.0, 0.5 * (idlers[0] + depth)],
                 owner_key: "group-web",
                 value: e.t[0].max(e.t[1]),
                 unit_key: "unit-n",
                 decimals: 1,
             },
         ]);
+    }
+
+    /// On the dancer the two spans' pull, what its cylinder presses it down with, its slide's friction and its stops; on the
+    /// rolls the web's pull.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let e = self.eval(s, torque);
+        let (rd, (idlers, middle)) = (self.roller_radius, self.web_heights());
+        let z = middle - e.y;
+        let mut on = |pos: [f64; 3], force: [f64; 3], owner_key| out.push(sim_core::Arrow { pos, force, owner_key });
+        on([-rd, 0.0, z], [0.0, 0.0, e.t[0]], "force-web");
+        on([rd, 0.0, z], [0.0, 0.0, e.t[1]], "force-web");
+        let behind = 0.5 * self.width + 0.04;
+        on([0.0, behind, z - 0.06], [0.0, 0.0, -e.load], "force-cylinder");
+        on([0.02, behind, z], [0.0, 0.0, e.slide], "force-guide");
+        on([-0.02, behind, z], [0.0, 0.0, -e.stop[0]], "force-stop");
+        on([0.0, behind, z + 0.06], [0.0, 0.0, -self.obstacle], "force-contact");
+        let x = 3.0 * rd + self.roll.full + 0.05;
+        for (side, k) in [(-1.0, 0), (1.0, 1)] {
+            // Along the tangent of roll and idler.
+            let round = [([side * x, 0.0], side * e.r[k]), ([side * 2.0 * rd, idlers[k]], side * rd)];
+            let (way, _) = sim_core::draw::round_pulleys(&round, false);
+            let [from, to] = [way[0], way[sim_core::draw::ARC + 1]];
+            let long = (to[0] - from[0]).hypot(to[1] - from[1]);
+            let force = [e.t[k] * (to[0] - from[0]) / long, 0.0, e.t[k] * (to[1] - from[1]) / long];
+            on([from[0], 0.0, from[1]], force, "force-web");
+        }
     }
 }
 

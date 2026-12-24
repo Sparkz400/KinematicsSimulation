@@ -101,7 +101,7 @@ impl Task {
     /// `set = ["path = value", ...]` and a table `[origin]` of machine id = [one
     /// value per axis]. The error names the key that is wrong.
     pub fn parse(text: &str) -> Result<Task, String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+        let table = sim_core::upgrade::table(sim_core::upgrade::Kind::Task, text)?;
         let scalar = |key: &str| -> Result<Option<f64>, String> {
             table.get(key).map(|v| number(v).filter(|x| *x >= 0.0).ok_or(format!("{key}: a number"))).transpose()
         };

@@ -1,0 +1,62 @@
+name: Coverage
+
+# Which lines the fast tests run (cargo-llvm-cov): on the first of the month and by hand. The report is an artifact, the
+# figures per crate stand in the run's summary. It judges nothing: a covered line is run, not checked (mutants.yml asks
+# whether a test would notice).
+on:
+  schedule:
+    - cron: "0 2 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
+        with:
+          toolchain: "1.98.1"
+          components: llvm-tools
+      - name: Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libwayland-dev libvulkan-dev
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
+      # The counters make the tests slower, so a test may take longer than in ci.yml; one that fails for that alone is in
+      # the report all the same.
+      - name: Fast tests with counters
+        id: tests
+        continue-on-error: true
+        run: >-
+          cargo llvm-cov nextest --no-report --workspace --release --locked --exclude sim-py --profile ci
+          -E "not (package(sim-opcua) & (binary(plc) | binary(soak) | binary(interop)))"
+      - name: Report
+        run: |
+          cargo llvm-cov report --release --html
+          cargo llvm-cov report --release --json --summary-only --output-path coverage.json
+          python3 tools/coverage_table.py coverage.json >> "$GITHUB_STEP_SUMMARY"
+          cp coverage.json target/llvm-cov/html/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage
+          path: target/llvm-cov/html
+          retention-days: 60
+      - name: Every test passed
+        if: steps.tests.outcome != 'success'
+        run: |
+          echo "::error::a test failed or ran out of time under coverage; the report has the others"
+          exit 1

@@ -265,7 +265,7 @@ pub fn make(
         ("report-machine-name", tr.tr(entry.key).to_string()),
         ("report-config", source.to_string()),
         ("report-date", today()),
-        ("report-version", env!("CARGO_PKG_VERSION").to_string()),
+        ("report-version", crate::provenance::build_text(tr)),
         ("report-cycle-time", format!("{duration:.3} s")),
         ("report-result", summary),
     ];
@@ -473,7 +473,7 @@ pub fn make(
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
     // The formulas, of a run of their own: the verdicts' keeps no figures.
-    let load = crate::analysis::analyse_cycle_with(&mut Sim::new(entry, &resolved)?, false);
+    let load = crate::analysis::configured_cycle(entry, &resolved);
     if let Ok(load) = load {
         let rows = crate::explain::blocks(&*sim.machine, &resolved, &load, &nominal, tr)?;
         blocks.push(Block::Heading(t("report-formulas")));
@@ -531,6 +531,9 @@ pub fn make(
         .map(|(path, v)| (vec![path.clone(), value(&path, v), source_of(&path)], false));
     blocks.push(Block::Table(vec![t("report-parameter"), t("report-value"), t("report-source")], inputs.collect()));
 
+    let made = crate::provenance::Provenance::of(entry, text, named, &resolved)?;
+    blocks.extend(crate::provenance::blocks(Some(&made), tr));
+
     blocks.push(Block::Heading(t("report-sign-off")));
     blocks.push(Block::Text(t("report-sign-off-text")));
     let roles = ["report-prepared", "report-checked", "report-accepted"].map(t).to_vec();
@@ -546,14 +549,45 @@ pub fn make(
     })
 }
 
+/// A study's `blocks` as a report of its own: `title` a key, `of` what it was made with, where it is of one machine's config.
+pub fn study(
+    title: &str,
+    machine: &str,
+    mut blocks: Vec<Block>,
+    of: Option<&crate::provenance::Provenance>,
+    tr: &Translations,
+) -> Report {
+    blocks.extend(crate::provenance::blocks(of, tr));
+    Report { title: format!("{}: {machine}", tr.tr(title)), blocks, passed: true, not_judged: 0 }
+}
+
+/// The parts list as a report's part: the table with each line's price, and the total or the parts the price list lacks.
+pub fn parts_blocks(list: &[catalog::Part], prices: Option<&catalog::PriceList>, tr: &Translations) -> Vec<Block> {
+    if list.is_empty() {
+        return vec![Block::Text(tr.tr("report-parts-none").to_string())];
+    }
+    let mut table = parts_table(list, tr);
+    if let (Some(prices), Block::Table(head, rows)) = (prices, &mut table) {
+        head.push(tr.tr("offer-price").to_string());
+        for ((row, _), part) in rows.iter_mut().zip(list) {
+            row.push(prices.of(part).map_or("–".into(), |price| format!("{price:.2}")));
+        }
+    }
+    let said = prices.map(|prices| Block::Text(prices.total_text(list, tr)));
+    [Block::Text(tr.tr("report-parts-text").to_string()), table].into_iter().chain(said).collect()
+}
+
 /// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.
 pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
-    let head = ["part", "part-number", "count", "maker", "weight", "source"];
+    let head = ["part", "part-number", "count", "maker", "weight", "source", "estimated"];
     let rows = list.iter().map(|p| {
         let kind = tr.tr(&format!("report-part-{}", p.kind)).to_string();
         let mass = p.mass_kg.map_or("–".into(), number);
         let own = if p.own { format!(" ({})", tr.tr("report-own-data")) } else { String::new() };
-        (vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, format!("{}{own}", p.table)], false)
+        let estimated: Vec<String> = p.estimated.iter().map(|e| tr.tr(&format!("estimate-{e}")).to_string()).collect();
+        let source = format!("{}{own}", p.table);
+        let row = vec![kind, p.name.clone(), p.count.to_string(), p.maker().into(), mass, source, estimated.join(", ")];
+        (row, false)
     });
     Block::Table(head.map(|k| tr.tr(&format!("report-{k}")).to_string()).to_vec(), rows.collect())
 }
@@ -590,17 +624,37 @@ fn margin(share: f64) -> String {
     if share.is_finite() { format!("{:+.1} %", share * 100.0) } else { "–".into() }
 }
 
+/// The time a browser told (`set_clock`), s since 1970.
+static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Tells the time, s since 1970, where the system has no clock to ask: a WebAssembly module, in which `SystemTime::now`
+/// ends the program. Everywhere else the system's clock is asked all the same.
+pub fn set_clock(seconds: u64) {
+    CLOCK.store(seconds, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Seconds since 1970 (UTC).
+fn seconds() -> u64 {
+    if cfg!(target_family = "wasm") {
+        return CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// Now as `2026-12-23T14:05:09Z`.
 pub fn now() -> String {
-    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) % 86_400;
-    format!("{}T{:02}:{:02}:{:02}Z", today(), s / 3600, s / 60 % 60, s % 60)
+    let now = seconds();
+    let s = now % 86_400;
+    format!("{}T{:02}:{:02}:{:02}Z", date(now), s / 3600, s / 60 % 60, s % 60)
 }
 
 /// Today's date (UTC) as YYYY-MM-DD, from the days since 1970 (H. Hinnant's civil-from-days).
 pub fn today() -> String {
-    let days =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400) as i64;
-    let z = days + 719_468;
+    date(seconds())
+}
+
+fn date(seconds: u64) -> String {
+    let z = (seconds / 86_400) as i64 + 719_468;
     let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);

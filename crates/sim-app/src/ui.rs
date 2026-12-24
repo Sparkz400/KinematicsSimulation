@@ -10,9 +10,13 @@ use bevy_egui::egui::{
     Frame, Grid, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, TextStyle,
     TextWrapMode, Ui, vec2,
 };
-use egui_plot::{AxisHints, GridInput, GridMark, HLine, Line, LineStyle, Plot, Points, VLine, log_grid_spacer};
-use sim_app::model::{Analysis, Inputs, JobRef, Model, PARTS, Table, display_scale, heat_color, part_color, short};
-use sim_app::runs::{owner_slot, plot_line};
+use egui_plot::{
+    AxisHints, GridInput, GridMark, HLine, Line, LineStyle, MarkerShape, Plot, PlotPoints, PlotUi, Points, VLine,
+    log_grid_spacer,
+};
+use sim_app::model::{Analysis, Inputs, JobRef, Model, PARTS, ScopeLine, Table, display_scale, heat_color, part_color};
+use sim_app::numbers;
+use sim_app::runs::{Trace, owner_slot, plot_line};
 use sim_components::Command;
 use sim_components::analysis::{AT_LEAST, Verdict, utilisation};
 use sim_components::linear::Friction;
@@ -20,17 +24,23 @@ use sim_core::scene::MOTOR_PART;
 use sim_core::{MachineEntry, Scene};
 use sim_machines::{LANGUAGES, MACHINES};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use toml::Value;
 
 mod cad;
 pub mod cycle;
 mod design;
+pub mod export;
+pub mod fmu;
+pub mod inspect;
 pub mod lesson;
+pub mod options;
 mod practice;
 mod precision;
 mod project;
 pub mod schematic;
+mod scopes;
+pub use scopes::{scopes, scopes_apart};
 mod search_views;
 pub mod simple;
 
@@ -87,47 +97,187 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     };
     bright(a).max(bright(b)) / bright(a).min(bright(b))
 }
-pub const PLAN: Color32 = Color32::from_rgb(227, 179, 65);
-pub const ACTUAL: Color32 = Color32::from_rgb(76, 201, 217);
-pub const LIMIT: Color32 = Color32::from_rgb(242, 124, 112);
-pub const PASS: Color32 = Color32::from_rgb(109, 179, 122);
 
+/// The colours that mean something and those of the axes and motors (`colours`).
+struct Palette {
+    planned: Color32,
+    measured: Color32,
+    over_limit: Color32,
+    passing: Color32,
+    owners: [Color32; 6],
+}
+
+static USUAL: Palette = Palette {
+    planned: Color32::from_rgb(227, 179, 65),
+    measured: Color32::from_rgb(76, 201, 217),
+    over_limit: Color32::from_rgb(242, 124, 112),
+    passing: Color32::from_rgb(109, 179, 122),
+    owners: [
+        Color32::from_rgb(90, 140, 235),
+        Color32::from_rgb(232, 124, 186),
+        Color32::from_rgb(184, 148, 242),
+        Color32::from_rgb(204, 172, 132),
+        Color32::from_rgb(160, 205, 250),
+        Color32::from_rgb(200, 90, 200),
+    ],
+};
+
+/// For the colour blind: as far apart as ten colours go, seen with all three kinds of cones or without one of them
+/// (`palette_tests`).
+static DISTINCT: Palette = Palette {
+    planned: Color32::from_rgb(255, 192, 9),
+    measured: Color32::from_rgb(68, 209, 255),
+    over_limit: Color32::from_rgb(243, 104, 79),
+    passing: Color32::from_rgb(185, 210, 189),
+    owners: [
+        Color32::from_rgb(200, 39, 246),
+        Color32::from_rgb(217, 202, 139),
+        Color32::from_rgb(127, 118, 111),
+        Color32::from_rgb(198, 134, 178),
+        Color32::from_rgb(235, 149, 45),
+        Color32::from_rgb(213, 44, 182),
+    ],
+};
+
+/// `DISTINCT` is in use. The 3D view's systems read it too.
+static TOLD_APART: AtomicBool = AtomicBool::new(false);
+
+fn palette() -> &'static Palette {
+    if told_apart() { &DISTINCT } else { &USUAL }
+}
+
+/// What is planned.
+pub fn planned() -> Color32 {
+    palette().planned
+}
+/// What is measured or travelled.
+pub fn measured() -> Color32 {
+    palette().measured
+}
+/// What is over its limit.
+pub fn over_limit() -> Color32 {
+    palette().over_limit
+}
+/// A check that passes.
+pub fn passing() -> Color32 {
+    palette().passing
+}
 /// Messages, and the mark on a result that is not of the present config: something to look at, not a failure.
-const NOTE: Color32 = PLAN;
+pub fn noted() -> Color32 {
+    planned()
+}
 
 /// One colour per axis or motor, the same in every scope. None is amber, cyan, green or red: those mean planned,
 /// measured, passing and over the limit.
-/// Each at least 24 apart (CIE76) from the others and from the reserved colours and the text colours.
-pub const PALETTE: [Color32; 6] = [
-    Color32::from_rgb(90, 140, 235),
-    Color32::from_rgb(232, 124, 186),
-    Color32::from_rgb(184, 148, 242),
-    Color32::from_rgb(204, 172, 132),
-    Color32::from_rgb(160, 205, 250),
-    Color32::from_rgb(200, 90, 200),
-];
+/// The usual ones are each at least 24 apart (CIE76) from the others and from the reserved colours and the text colours.
+pub fn colours() -> &'static [Color32; 6] {
+    &palette().owners
+}
+
+/// The sign beside a verdict's colour, which says the same without it.
+pub fn sign(color: Color32) -> &'static str {
+    match color {
+        c if c == over_limit() => "\u{2716}",
+        c if c == planned() => "\u{26a0}",
+        c if c == passing() => "\u{2714}",
+        _ => "",
+    }
+}
+
+/// The shape a line of `color` carries where colours have to be told apart without seeing them; one for each of the
+/// palette's ten.
+fn shape(color: Color32) -> MarkerShape {
+    use MarkerShape::{Asterisk, Circle, Cross, Diamond, Down, Left, Plus, Right, Square, Up};
+    if !told_apart() {
+        return Circle;
+    }
+    let owners = colours().iter().zip([Square, Up, Down, Asterisk, Left, Right]);
+    let meaning = [(planned(), Diamond), (measured(), Circle), (over_limit(), Cross), (passing(), Plus)];
+    let known = meaning.into_iter().chain(owners.map(|(c, shape)| (*c, shape)));
+    known.into_iter().find(|(c, _)| *c == color || ink(*c) == color).map_or(Circle, |(_, shape)| shape)
+}
+
+/// The shape a plot's key shows beside the line, where the lines carry one (`shapes`).
+fn glyph(color: Color32) -> &'static str {
+    use MarkerShape::{Asterisk, Circle, Cross, Diamond, Down, Left, Plus, Right, Square, Up};
+    if !told_apart() || color == Color32::GRAY || color == dim() || color == chalk() {
+        return "";
+    }
+    match shape(color) {
+        Circle => "\u{25cf}",
+        Diamond => "\u{25c6}",
+        Square => "\u{25a0}",
+        Cross => "\u{2716}",
+        Plus => "\u{2795}",
+        Up => "\u{25b2}",
+        Down => "\u{25bc}",
+        Left => "\u{25c0}",
+        Right => "\u{25b6}",
+        Asterisk => "\u{2731}",
+    }
+}
+
+/// The palette for the colour blind is in use.
+pub fn told_apart() -> bool {
+    TOLD_APART.load(Ordering::Relaxed)
+}
+
+/// Puts the shape of `color` on some points of a line drawn in it, with the palette for the colour blind.
+pub fn shapes(plot: &mut PlotUi<'_>, points: &[[f64; 2]], color: Color32) {
+    const MARKS: usize = 7;
+    if !told_apart() || points.is_empty() {
+        return;
+    }
+    // Each colour's at places of its own, so that lines on top of each other show all of theirs.
+    let nth = colours().iter().position(|c| *c == color || ink(*c) == color).unwrap_or(6) as f64 / 7.0;
+    let at = |k: usize| points[((k as f64 + nth) / MARKS as f64 * points.len() as f64) as usize % points.len()];
+    let marks: Vec<[f64; 2]> = (0..MARKS.min(points.len())).map(at).collect();
+    plot.points(Points::new("", marks).color(color).shape(shape(color)).radius(4.0).allow_hover(false));
+}
+
+/// How large the text is, 1 as made (`apply_theme`).
+static SIZE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+
+/// `points` of text or room for it, at the size the user picked.
+pub fn sized(points: f32) -> f32 {
+    points * f32::from_bits(SIZE.load(Ordering::Relaxed))
+}
 
 /// The look of every panel: the palette above, Atkinson Hyperlegible Next (made so that 1, l and I and 0 and O
 /// cannot be mixed up, which matters in tables of article numbers and values) and a calm spacing.
-pub fn apply_theme(ctx: &egui::Context, light: bool) {
+pub fn apply_theme(ctx: &egui::Context, panels: PanelState) {
+    let light = panels.light;
     LIGHT.store(light, Ordering::Relaxed);
+    TOLD_APART.store(panels.distinct, Ordering::Relaxed);
+    SIZE.store(panels.text_size().to_bits(), Ordering::Relaxed);
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert("atkinson".into(), Arc::new(FontData::from_static(sim_app::FONT)));
     // One family for everything, numbers in fields and tables too.
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         fonts.families.entry(family).or_default().insert(0, "atkinson".into());
     }
+    // The shapes and arrows the other fonts lack.
+    let others = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    fonts.families.entry(FontFamily::Proportional).or_default().extend(others);
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.global_style()).clone();
     style.text_styles = [
-        (TextStyle::Heading, FontId::proportional(17.0)),
-        (TextStyle::Body, FontId::proportional(14.0)),
-        (TextStyle::Button, FontId::proportional(14.0)),
-        (TextStyle::Small, FontId::proportional(11.5)),
-        (TextStyle::Monospace, FontId::monospace(14.0)),
+        (TextStyle::Heading, FontId::proportional(sized(17.0))),
+        (TextStyle::Body, FontId::proportional(sized(14.0))),
+        (TextStyle::Button, FontId::proportional(sized(14.0))),
+        (TextStyle::Small, FontId::proportional(sized(11.5))),
+        (TextStyle::Monospace, FontId::monospace(sized(14.0))),
     ]
     .into();
+    // What stands in a field reads as its language writes it (`numbers::parse` reads both marks).
+    style.number_formatter = egui::style::NumberFormatter::new(|value, decimals| {
+        numbers::shown(&egui::emath::format_with_decimals_in_range(value, decimals))
+    });
+    let icons = egui::Spacing::default();
+    style.spacing.interact_size = icons.interact_size * vec2(1.0, sized(1.0).max(1.0));
+    (style.spacing.icon_width, style.spacing.icon_width_inner) =
+        (sized(icons.icon_width), sized(icons.icon_width_inner));
     style.spacing.item_spacing = vec2(8.0, 6.0);
     style.spacing.button_padding = vec2(8.0, 3.0);
     style.spacing.indent = 14.0;
@@ -135,7 +285,7 @@ pub fn apply_theme(ctx: &egui::Context, light: bool) {
     *v = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
     (v.panel_fill, v.window_fill, v.extreme_bg_color, v.faint_bg_color) =
         (graphite(), graphite(), inset(), neutral([42, 46, 52], [234, 236, 239]));
-    (v.hyperlink_color, v.warn_fg_color, v.error_fg_color) = (ink(PLAN), ink(PLAN), ink(LIMIT));
+    (v.hyperlink_color, v.warn_fg_color, v.error_fg_color) = (ink(planned()), ink(planned()), ink(over_limit()));
     let selected = neutral([48, 84, 93], [190, 226, 232]);
     v.selection.bg_fill = selected;
     v.selection.stroke = Stroke::new(1.0, neutral([110, 214, 228], [0, 78, 92]));
@@ -152,7 +302,8 @@ pub fn apply_theme(ctx: &egui::Context, light: bool) {
     w.hovered.bg_stroke = Stroke::new(1.0, dim());
     let active = neutral([52, 92, 100], [170, 214, 222]);
     (w.active.bg_fill, w.active.weak_bg_fill) = (active, active);
-    w.active.bg_stroke = Stroke::new(1.0, ACTUAL);
+    // What has the keyboard is drawn like this too: wide enough to find.
+    w.active.bg_stroke = Stroke::new(2.0, measured());
     for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
         state.corner_radius = CornerRadius::same(3);
     }
@@ -198,8 +349,34 @@ pub struct Overlays {
     pub ortho: bool,
     /// The camera turns slowly round the machine by itself.
     pub turntable: bool,
+    /// What is cut away of the machine (`section`).
+    pub section: Option<crate::section::Section>,
+    /// The camera goes with the tool.
+    pub follow: bool,
+    /// All the places the tool reaches, as a see-through body (`Model::reach`).
+    pub reach: bool,
+    /// How long the window's frames take, as a table under the view's controls (`frames::show`).
+    pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+}
+
+impl Overlays {
+    /// The machine alone, without what is written and drawn around it.
+    pub fn unmarked(self) -> Self {
+        Self {
+            forces: false,
+            planned: false,
+            trail: TrailColor::Plain,
+            tube: false,
+            ability: None,
+            triad: false,
+            grid: false,
+            travel: false,
+            reach: false,
+            ..self
+        }
+    }
 }
 
 /// The grid's spacing in m: 1, 2 or 5 times a power of ten, the one that gives about ten cells across `width`.
@@ -242,10 +419,16 @@ pub struct ViewInfo<'a> {
     pub range: Option<(f64, f64)>,
     /// The run compared beside the machine's: whether it runs, and the effect (its config path) switched in it.
     pub compare: (bool, &'a str),
+    /// That run is being started.
+    pub starting: bool,
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
+    /// The picture or film being made of it.
+    pub shooting: &'a crate::shoot::Shooting,
     /// The time shown, `None` live (`Timeline::time`).
     pub time: Option<f64>,
+    pub looked: inspect::Looked<'a>,
+    pub panels: PanelState,
 }
 
 /// Which of the tool's abilities the view shows (`Overlays::ability`), with its values along x, y and z and in words.
@@ -275,7 +458,7 @@ fn ability_row(ui: &mut Ui, model: &Model, overlays: Overlays, time: Option<f64>
     let ways: Vec<String> = ways.map(|(way, v)| format!("{way} {}", number(v * scale))).collect();
     ui.label(format!("{} {unit}", ways.join(", ")));
     words(&model.tr, quantity, body).into_iter().for_each(|line| {
-        ui.weak(line);
+        ui.weak(numbers::shown(&line));
     });
 }
 
@@ -355,6 +538,10 @@ pub struct PanelState {
     pub part: Option<(&'static str, usize)>,
     /// The bottom panel shows the kept runs (`Model::run_plots`) in place of the live scopes.
     pub runs_view: bool,
+    /// The plots of the bottom panel are in a window of their own (`plots_window`).
+    pub apart: bool,
+    /// The fields of the user's formulas are open over the scopes.
+    pub formulas: bool,
     /// A click in the 3D view adds a target to the cycle (`Model::place_waypoint`) in place of picking a part.
     pub place: bool,
     /// With `place`: the target the next click's is added after; `None`: at the end.
@@ -363,13 +550,40 @@ pub struct PanelState {
     pub segment: Option<usize>,
     /// The light theme in place of the dark one.
     pub light: bool,
+    /// The palette for the colour blind (`DISTINCT`), with a shape on each line.
+    pub distinct: bool,
+    /// How large the text is where the user picked it (`text_size`).
+    pub text: Option<f32>,
+    /// The settings or the help, open over everything.
+    pub over: Option<Over>,
     /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
     pub simple: bool,
     pub look: simple::Look,
 }
 
+impl PanelState {
+    pub fn text_size(self) -> f32 {
+        self.text.unwrap_or(1.0).clamp(0.5, 3.0)
+    }
+
+    /// Whether `other` is drawn with the same fonts and colours (`apply_theme`).
+    pub fn looks_like(self, other: Self) -> bool {
+        (self.light, self.distinct, self.text_size()) == (other.light, other.distinct, other.text_size())
+    }
+}
+
+/// What is open over the panels (`options`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Over {
+    Options,
+    Help,
+    /// A picture or a film of the view (`export`).
+    Export,
+}
+
 /// What the user did this frame. Collected while drawing, applied afterwards.
 #[allow(clippy::large_enum_variant)] // a few per frame at most, applied and dropped
+#[derive(Debug)]
 pub enum Action {
     Machine(&'static MachineEntry),
     /// Make and open the machine the "New machine" dialog describes (`Model::new_machine`).
@@ -386,8 +600,20 @@ pub enum Action {
     /// Camera yaw and pitch in degrees.
     View(f32, f32),
     Overlays(Overlays),
+    /// Which parts are drawn (`shown`); the one picked hidden, or the only one shown.
+    Shown(crate::shown::Shown),
+    HidePicked,
+    IsolatePicked,
+    /// The measuring tool taken, with what was picked, or put away (`measure`).
+    Measure(Option<crate::measure::Measure>),
+    /// The section on or off, by key.
+    Section,
     /// Start or stop recording the view.
     Record(bool),
+    /// The dialog for a picture or film (`export`).
+    Shoot(export::Export),
+    /// The CAD file the picked part is drawn from.
+    CadPart(crate::cad_files::CadPick),
     /// The timeline was scrubbed, replayed, stopped or sent live.
     Timeline(Timeline),
     /// One recorded scene on (`true`) or back.
@@ -397,6 +623,9 @@ pub enum Action {
     /// The run beside the machine's with one effect switched: on or off, and the effect (its config path).
     Compare(bool, String),
     Panels(PanelState),
+    /// The scopes' cursors put somewhere, or away; the user's formulas as they are now.
+    Cursors(Option<[f64; 2]>),
+    Formulas(Vec<sim_app::formula::Formula>),
     Target(usize, f64),
     Command(Command),
     Param(String, Value),
@@ -439,6 +668,9 @@ pub enum Action {
     /// The sizing report goes to a file the system's dialog asks for.
     ExportReport,
     ExportCad,
+    /// The "Export FMU" dialog opens; what it describes goes to a file the system's dialog asks for.
+    OpenFmu,
+    ExportFmu(sim_app::model::Package),
     /// The mechanics as a linear model at the start pose, with or without friction.
     ExportLinear(Friction),
     TuningAxis(usize),
@@ -467,6 +699,11 @@ pub enum Action {
     /// The config file field: open it, or save the config to it; with `true`, a file dialog asks for the file first.
     OpenConfig(bool),
     SaveConfig(bool),
+    /// The config goes to the file it was last opened from or saved to, or the dialog's where there is none.
+    Save,
+    /// The folders the app writes to, and the draft of a run that crashed.
+    Folder(crate::desk::FolderAction),
+    Draft(crate::desk::DraftAnswer),
     /// The typed part names go into the config.
     ApplyParts,
     /// The parameter panel's typed "path = value" goes into the config.
@@ -495,6 +732,31 @@ pub enum Action {
     Lesson(Option<usize>),
     LessonStep(usize),
     LessonValue(f64),
+}
+
+impl Action {
+    /// Whether it sets the machine shown, or a computation about it, going. A stop does not.
+    pub fn starts(&self) -> bool {
+        use sim_app::cad::CadAction;
+        match self {
+            Action::Command(command) => !matches!(command, Command::Stop | Command::Disable | Command::Halt(_)),
+            Action::Target(..)
+            | Action::Compare(true, _)
+            | Action::FindRoute
+            | Action::DiagnoseFaults
+            | Action::RunTuning
+            | Action::RunAnalysis(_)
+            | Action::RunView(_)
+            | Action::FindModes
+            | Action::TraceBands
+            | Action::Loop(crate::loop_view::LoopAction::Run)
+            | Action::Project(_)
+            | Action::Cad(CadAction::Pick | CadAction::Build)
+            | Action::StartSimple
+            | Action::MakeItWork => true,
+            _ => false,
+        }
+    }
 }
 
 /// How much of its limit a check uses (`analysis::utilisation`): 1 is at the limit, above 1 over it. `None` where
@@ -544,14 +806,19 @@ fn share_text(model: &Model, used: f64, passes: bool) -> String {
     }
 }
 
+/// `share_text` behind the sign of its colour.
+fn marked_share(model: &Model, used: f64, passes: bool) -> String {
+    format!("{} {}", sign(margin_color(used, passes)), share_text(model, used, passes))
+}
+
 /// A check's colour: red over its limit, amber within a tenth of it, green with room.
 fn margin_color(used: f64, passes: bool) -> Color32 {
     if !passes {
-        LIMIT
+        over_limit()
     } else if used > 0.9 {
-        PLAN
+        planned()
     } else {
-        PASS
+        passing()
     }
 }
 
@@ -592,9 +859,19 @@ pub fn concerns(v: &Verdict, id: &str, nth: usize) -> bool {
 /// The colour of a part in the load view: that of the gauge (`margin_color`) of the tightest check of the analysed
 /// cycle that concerns it (`concerns`). `None` where none does, or none is judged by its share (`usage`).
 pub fn load_color(model: &Model, id: &str, nth: usize) -> Option<Color32> {
+    load(model, id, nth).map(|(used, passes)| margin_color(used, passes))
+}
+
+/// What is written at a part `load_color` shows close to its limit or over it: the sign and the share.
+pub fn load_text(model: &Model, id: &str, nth: usize) -> Option<String> {
+    let (used, passes) = load(model, id, nth)?;
+    (margin_color(used, passes) != passing()).then(|| marked_share(model, used, passes))
+}
+
+fn load(model: &Model, id: &str, nth: usize) -> Option<(f64, bool)> {
     let (_, verdicts, _) = model.cycle_report.as_ref()?;
     let shares = verdicts.iter().filter(|v| concerns(v, id, nth)).filter_map(|v| Some((usage(v)?, v.ok)));
-    shares.reduce(|a, b| (a.0.max(b.0), a.1 && b.1)).map(|(used, passes)| margin_color(used, passes))
+    shares.reduce(|a, b| (a.0.max(b.0), a.1 && b.1))
 }
 
 /// The speeds the slider offers, as multiples of real time. The session takes up to 100, but does at most 50 ms of
@@ -606,20 +883,22 @@ pub const SPEEDS: std::ops::RangeInclusive<f64> = 0.01..=10.0;
 /// The language of the window.
 fn language(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     let name = |lang: &str| model.tr.tr(&format!("lang-{lang}")).to_string();
-    ComboBox::from_id_salt("language").width(90.0).selected_text(name(model.lang)).show_ui(ui, |ui| {
+    let list = ComboBox::from_id_salt("language").width(90.0).selected_text(name(model.lang));
+    let list = list.show_ui(ui, |ui| {
         for lang in LANGUAGES {
             if ui.selectable_label(*lang == model.lang, name(lang)).clicked() {
                 actions.push(Action::Language(lang));
             }
         }
     });
+    named(list.response, model.tr.tr("ui-language"));
 }
 
 /// While the view is recorded, a sign of it and its Stop button.
 fn recording_sign(ui: &mut Ui, model: &Model, recording: bool, actions: &mut Vec<Action>) {
     if recording {
         ui.separator();
-        ui.label(RichText::new(model.tr.tr("ui-recording")).color(ink(LIMIT)).strong());
+        ui.label(RichText::new(model.tr.tr("ui-recording")).color(ink(over_limit())).strong());
         if ui.button(model.tr.tr("ui-recording-stop")).clicked() {
             actions.push(Action::Record(false));
         }
@@ -633,16 +912,17 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
     let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal_centered(|ui| {
         simple::mode_switch(ui, model, panels, actions);
-        ComboBox::from_id_salt("machine").selected_text(RichText::new(tr(model.entry.key)).strong()).show_ui(
-            ui,
-            |ui| {
+        options::buttons(ui, model, panels, actions);
+        let list = ComboBox::from_id_salt("machine")
+            .selected_text(RichText::new(tr(model.entry.key)).strong())
+            .show_ui(ui, |ui| {
                 for entry in MACHINES {
                     if ui.selectable_label(entry.id == model.entry.id, tr(entry.key)).clicked() {
                         actions.push(Action::Machine(entry));
                     }
                 }
-            },
-        );
+            });
+        named(list.response, &tr("ui-machine"));
         language(ui, model, actions);
         ui.separator();
         if ui.button(tr(if model.paused { "ui-resume" } else { "ui-pause" })).clicked() {
@@ -650,7 +930,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
         }
         let mut speed = model.speed;
         ui.spacing_mut().slider_width = 90.0;
-        if ui.add(Slider::new(&mut speed, SPEEDS).logarithmic(true).text(tr("ui-speed"))).changed() {
+        if ui.add(slide(&mut speed, SPEEDS).logarithmic(true).text(tr("ui-speed"))).changed() {
             actions.push(Action::Speed(speed));
         }
         ui.separator();
@@ -666,6 +946,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
             actions.push(Action::Panels(PanelState { light, ..panels }));
         }
         recording_sign(ui, model, recording, actions);
+        catching_up(ui, model, actions);
         if let Some(name) = std::path::Path::new(&model.file).file_name() {
             ui.separator();
             ui.label(RichText::new(name.to_string_lossy()).color(dim())).on_hover_text(&model.file);
@@ -693,24 +974,27 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
             Some(c) if !c.clean() => (
                 c.text(&model.tr),
                 if c.fail > 0 {
-                    LIMIT
+                    over_limit()
                 } else if c.fail_within_bounds > 0 {
-                    NOTE
+                    noted()
                 } else {
-                    PASS
+                    passing()
                 },
             ),
-            _ if failed == 0 => (count("ui-verdicts-pass", checks.len()), PASS),
-            _ => (count("ui-verdicts-fail", failed), LIMIT),
+            _ if failed == 0 => (count("ui-verdicts-pass", checks.len()), passing()),
+            _ => (count("ui-verdicts-fail", failed), over_limit()),
         };
         let all = ui
-            .add(egui::Button::new(RichText::new(summary).color(ink(color)).strong()).frame(false))
+            .add(
+                egui::Button::new(RichText::new(format!("{} {summary}", sign(color))).color(ink(color)).strong())
+                    .frame(false),
+            )
             .on_hover_text(tr("ui-verdicts-all-hint"));
         if all.clicked() {
             actions.push(Action::Panels(PanelState { tools: ToolTab::Cycle, check: None, ..panels }));
         }
         if model.outdated(Analysis::Cycle) {
-            ui.label(RichText::new(tr("ui-analysis-outdated")).color(ink(NOTE)));
+            ui.label(RichText::new(tr("ui-analysis-outdated")).color(ink(noted())));
         }
         // As many of the tightest checks as there is room for, each a name over its bar.
         let room = ((ui.available_width() - 8.0) / 178.0).floor().max(0.0) as usize;
@@ -723,7 +1007,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                 .inner_margin(Margin::symmetric(6, 3))
                 .corner_radius(3)
                 .fill(if picked { neutral([48, 53, 60], [226, 229, 233]) } else { Color32::TRANSPARENT })
-                .stroke(if picked { Stroke::new(1.0, ACTUAL) } else { Stroke::NONE });
+                .stroke(if picked { Stroke::new(1.0, measured()) } else { Stroke::NONE });
             let response = frame
                 .show(ui, |ui| {
                     ui.set_width(158.0);
@@ -737,7 +1021,7 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
                         ui.horizontal(|ui| {
                             gauge_bar(ui, 112.0, used, passes);
                             ui.label(
-                                RichText::new(share_text(model, used, passes))
+                                RichText::new(marked_share(model, used, passes))
                                     .small()
                                     .color(ink(margin_color(used, passes))),
                             );
@@ -767,7 +1051,7 @@ pub fn view_controls(
     actions: &mut Vec<Action>,
 ) {
     let tr = |key: &str| model.tr.tr(key).to_string();
-    Frame::new().fill(floating()).corner_radius(4).inner_margin(Margin::same(8)).show(ui, |ui| {
+    Frame::new().fill(floating()).corner_radius(4).inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for (key, yaw, pitch) in [
                 ("ui-view-front", 0.0, 0.0),
@@ -790,6 +1074,10 @@ pub fn view_controls(
             {
                 actions.push(Action::Record(!view.recording));
             }
+            if ui.button(tr("ui-view-export")).on_hover_text(tr("ui-view-export-hint")).clicked() {
+                actions.push(Action::Panels(PanelState { over: Some(Over::Export), ..view.panels }));
+            }
+            export::progress(ui, model, view.shooting, actions);
             let mut shown = overlays;
             let label = |quality: Quality| tr(&format!("ui-view-quality-{}", quality.id()));
             // A list does not go to the next row by itself as a button does: in a narrow view it ran over the panel beside.
@@ -798,14 +1086,15 @@ pub fn view_controls(
             }
             // As wide as its words: the list's own least width is that of a field.
             let list = ComboBox::from_id_salt("view-quality").width(0.0);
-            list.selected_text(format!("{}: {}", tr("ui-view-quality"), label(overlays.quality)))
+            let list = list
+                .selected_text(format!("{}: {}", tr("ui-view-quality"), label(overlays.quality)))
                 .show_ui(ui, |ui| {
                     for quality in Quality::ALL {
                         ui.selectable_value(&mut shown.quality, quality, label(quality));
                     }
                 })
-                .response
-                .on_hover_text(tr("ui-view-quality-hint"));
+                .response;
+            named(list, &tr("ui-view-quality")).on_hover_text(tr("ui-view-quality-hint"));
             let (open, fold) = (shown.controls, if shown.controls { "ui-view-less" } else { "ui-view-more" });
             if ui.add(egui::Button::new(tr(fold)).selected(open)).on_hover_text(tr("ui-view-more-hint")).clicked() {
                 shown.controls = !open;
@@ -814,6 +1103,13 @@ pub fn view_controls(
                 actions.push(Action::Overlays(shown));
             }
         });
+        // In a narrow view the colour scales come with the other controls: they would cover it.
+        if overlays.controls || ui.available_width() > 600.0 {
+            inspect::legends(ui, model, overlays, view.looked.scene);
+        }
+        if !simple {
+            inspect::rows(ui, model, overlays, &view.looked, overlays.controls, actions);
+        }
         if simple || !overlays.controls {
             return;
         }
@@ -836,6 +1132,7 @@ pub fn view_controls(
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
             ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
+            ui.checkbox(&mut shown.frames, tr("ui-view-frames")).on_hover_text(tr("ui-view-frames-hint"));
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
@@ -852,18 +1149,23 @@ pub fn view_controls(
             if ui.checkbox(&mut on, tr("ui-view-compare")).on_hover_text(tr("ui-view-compare-hint")).changed() {
                 actions.push(Action::Compare(on, effect.to_string()));
             }
+            if view.starting {
+                ui.spinner();
+            }
             let name = |path: &str| tr(&format!("effect-{}", path.strip_prefix("effects.").unwrap_or(path)));
             // A wrapped row does not wrap a combo box (it is a row of its own inside): it goes on the next row here.
             if ui.available_size_before_wrap().x < 160.0 {
                 ui.end_row();
             }
-            ComboBox::from_id_salt("view-compare").selected_text(name(effect)).width(150.0).show_ui(ui, |ui| {
+            let list = ComboBox::from_id_salt("view-compare").selected_text(name(effect)).width(150.0);
+            let list = list.show_ui(ui, |ui| {
                 for (path, key, _) in model.effects() {
                     if ui.selectable_label(path == effect, tr(&key)).clicked() && path != effect {
                         actions.push(Action::Compare(on, path));
                     }
                 }
             });
+            named(list.response, &tr("ui-view-compare"));
         });
         ability_row(ui, model, overlays, view.time, actions);
         ui.horizontal_wrapped(|ui| {
@@ -887,7 +1189,12 @@ pub fn view_controls(
             let (factor, unit) =
                 if overlays.trail == TrailColor::Speed { (1.0, tr("unit-m-per-s")) } else { (1e3, tr("unit-mm")) };
             let (low, high) = trail_scale(overlays, (low, high));
-            scale_bar(ui, &format!("{:.3} {unit}", low * factor), &format!("{:.3} {unit}", high * factor), trail_color);
+            scale_bar(
+                ui,
+                &numbers::shown(&format!("{:.3} {unit}", low * factor)),
+                &numbers::shown(&format!("{:.3} {unit}", high * factor)),
+                trail_color,
+            );
             ui.horizontal_wrapped(|ui| {
                 let mut shown = overlays;
                 let mut fixed = shown.scale.is_some();
@@ -900,10 +1207,8 @@ pub fn view_controls(
                 }
                 if let Some(top) = &mut shown.scale {
                     let mut value = *top * factor;
-                    if ui
-                        .add(DragValue::new(&mut value).speed(0.01 * high * factor).suffix(format!(" {unit}")))
-                        .changed()
-                    {
+                    let field = ui.add(drag(&mut value).speed(0.01 * high * factor).suffix(format!(" {unit}")));
+                    if named(field, &tr("ui-view-trail-fixed")).changed() {
                         *top = (value / factor).max(1e-9);
                     }
                 }
@@ -918,13 +1223,14 @@ pub fn view_controls(
                     }
                     if let Some(limit) = &mut shown.tolerance {
                         let mut value = *limit * 1e3;
-                        if ui
-                            .add(DragValue::new(&mut value).speed(0.001).suffix(format!(" {}", tr("unit-mm"))))
-                            .changed()
-                        {
+                        let field = ui.add(drag(&mut value).speed(0.001).suffix(format!(" {}", tr("unit-mm"))));
+                        if named(field, &tr("ui-view-trail-tolerance")).changed() {
                             *limit = (value / 1e3).max(0.0);
                         }
-                        ui.colored_label(ink(LIMIT), format!("■ {}", tr("ui-view-trail-over")));
+                        ui.colored_label(
+                            ink(over_limit()),
+                            format!("{} {}", sign(over_limit()), tr("ui-view-trail-over")),
+                        );
                     }
                 }
                 if shown != overlays {
@@ -932,23 +1238,19 @@ pub fn view_controls(
                 }
             });
         }
-        if overlays.load {
-            ui.horizontal(|ui| match model.cycle_report {
-                Some(_) => {
-                    for (color, key) in [(PASS, "ui-load-room"), (PLAN, "ui-load-close"), (LIMIT, "ui-load-over")] {
-                        ui.label(RichText::new(format!("■ {}", tr(key))).color(ink(color)));
-                    }
-                }
-                None => drop(ui.label(RichText::new(tr("ui-verdicts-none")).small().color(dim()))),
-            });
-        }
         let mut factor = model.exaggeration;
         ui.spacing_mut().slider_width = 120.0;
-        let slider = Slider::new(&mut factor, 1.0..=10_000.0).logarithmic(true).text(tr("ui-view-exaggeration"));
+        let slider = slide(&mut factor, 1.0..=10_000.0).logarithmic(true).text(tr("ui-view-exaggeration"));
         if ui.add(slider).on_hover_text(tr("ui-view-exaggeration-hint")).changed() {
             actions.push(Action::Exaggeration(factor));
         }
     });
+}
+
+/// `control` with the name a screen reader says, where it shows a sign or nothing.
+pub fn named(control: egui::Response, name: &str) -> egui::Response {
+    control.ctx.accesskit_node_builder(control.id, |node| node.set_label(name));
+    control
 }
 
 /// A wrapped row goes on to the next line before a list `width` wide and its name, where the line has no room for both:
@@ -1023,7 +1325,8 @@ fn history_row(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             actions.push(Action::Redo);
         }
         if model.dirty() {
-            ui.label(RichText::new(tr("ui-modified")).small().color(ink(NOTE))).on_hover_text(tr("ui-modified-hint"));
+            ui.label(RichText::new(tr("ui-modified")).small().color(ink(noted())))
+                .on_hover_text(tr("ui-modified-hint"));
         }
     });
 }
@@ -1034,6 +1337,31 @@ fn messages(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     // In a scope of its own whether there are messages or not: the widgets below keep their ids when the first message
     // comes, so a drag on one of them goes on (with the strip drawn straight into `ui` it ended).
     ui.push_id("messages-strip", |ui| messages_strip(ui, model, actions));
+}
+
+/// The messages that end with a file or folder the app has written.
+const WRITTEN: [&str; 15] = [
+    "ui-fmu-written",
+    "ui-exported",
+    "ui-overlay-exported",
+    "ui-project-written",
+    "ui-plot-saved",
+    "ui-video-saved",
+    "ui-video-frames",
+    "ui-video-failed",
+    "ui-report-written",
+    "ui-linear-written",
+    "ui-config-saved",
+    "cad-written",
+    "schematic-axis-kept",
+    "ui-crash-job",
+    "ui-crash-left",
+];
+
+/// A message in words. A file's name in it stays as it is: a point in it is no decimal mark.
+fn message_text(model: &Model, (key, detail): (&str, &str)) -> String {
+    let text = model.tr.tr_arg(key, detail);
+    if detail.contains('\\') || detail.starts_with('/') { text } else { numbers::shown(&text) }
 }
 
 fn messages_strip(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
@@ -1051,10 +1379,18 @@ fn messages_strip(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         if ui.small_button(tr("ui-clear")).clicked() {
             actions.push(Action::ClearMessages);
         }
+        copy_button(ui, model, "ui-copy-messages", || {
+            model.messages.iter().map(|(key, detail)| vec![message_text(model, (key, detail))]).collect()
+        });
     });
     ScrollArea::vertical().id_salt("messages").max_height(96.0).show(ui, |ui| {
         for (key, detail) in model.messages.iter().rev() {
-            ui.colored_label(ink(NOTE), model.tr.tr_arg(key, detail));
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(ink(noted()), message_text(model, (key, detail)));
+                if WRITTEN.contains(key) && ui.small_button(tr("ui-folder-open")).on_hover_text(detail).clicked() {
+                    actions.push(Action::Folder(crate::desk::FolderAction::Of(detail.clone())));
+                }
+            });
         }
     });
     ui.separator();
@@ -1107,10 +1443,12 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
             for (i, axis) in model.session.axes.iter().enumerate() {
                 let mut value = model.target[i];
                 ui.horizontal(|ui| {
-                    if ui.add(DragValue::new(&mut value).speed(0.005).range(axis.min..=axis.max)).changed() {
+                    let name = format!("{} [{}]", tr(axis.key), axis.unit);
+                    let field = ui.add(drag(&mut value).speed(0.005).range(axis.min..=axis.max));
+                    if named(field, &name).changed() {
                         actions.push(Action::Target(i, value));
                     }
-                    ui.label(format!("{} [{}]", tr(axis.key), axis.unit));
+                    ui.label(name);
                 });
             }
             ui.horizontal_wrapped(|ui| {
@@ -1185,14 +1523,14 @@ pub fn setup(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
                             let hover = path.clone();
                             match value {
                                 Value::Integer(mut n) => {
-                                    if ui.add(DragValue::new(&mut n)).on_hover_text(&hover).changed() {
+                                    if ui.add(drag(&mut n)).on_hover_text(&hover).changed() {
                                         actions.push(Action::Param(path, Value::Integer(n)));
                                     }
                                 }
                                 Value::Float(mut x) => {
                                     // One percent of the value per pixel dragged.
                                     let speed = if x == 0.0 { 1e-3 } else { x.abs() * 0.01 };
-                                    let drag = DragValue::new(&mut x).speed(speed).min_decimals(2).max_decimals(8);
+                                    let drag = drag(&mut x).speed(speed).min_decimals(2).max_decimals(8);
                                     if ui.add(drag).on_hover_text(&hover).changed() {
                                         actions.push(Action::Param(path, Value::Float(x)));
                                     }
@@ -1241,7 +1579,7 @@ fn obstacles(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                     ] {
                         ui.horizontal(|ui| {
                             for (axis, value) in ["x", "y", "z"].iter().zip(values.iter_mut()) {
-                                let drag = DragValue::new(value).speed(0.005).range(least..=100.0).max_decimals(4);
+                                let drag = drag(value).speed(0.005).range(least..=100.0).max_decimals(4);
                                 ui.add(drag.prefix(format!("{axis} "))).on_hover_text(tr(label));
                             }
                             ui.label(RichText::new(tr(label)).small().color(dim()));
@@ -1306,7 +1644,7 @@ fn obstacle_motion(ui: &mut Ui, tr: &dyn Fn(&str) -> String, rest: &mut toml::Ta
     let Some(mut motion) = motion.filter(|_| rest.contains_key("motion")) else { return };
     let was = motion.clone();
     let drag = |ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, prefix: &str| {
-        ui.add(DragValue::new(value).speed(0.005).range(range).max_decimals(4).prefix(prefix));
+        ui.add(drag(value).speed(0.005).range(range).max_decimals(4).prefix(prefix));
     };
     let place = |ui: &mut Ui, values: &mut [f64; 3]| {
         for (axis, value) in ["x ", "y ", "z "].into_iter().zip(values.iter_mut()) {
@@ -1324,7 +1662,11 @@ fn obstacle_motion(ui: &mut Ui, tr: &dyn Fn(&str) -> String, rest: &mut toml::Ta
             ui.horizontal(|ui| {
                 drag(ui, t, 0.0..=1e4, "s ");
                 place(ui, shift);
-                if many && ui.small_button("×").on_hover_text(tr("ui-obstacle-remove")).clicked() {
+                if many
+                    && named(ui.small_button("×"), &tr("ui-obstacle-remove"))
+                        .on_hover_text(tr("ui-obstacle-remove"))
+                        .clicked()
+                {
                     gone = Some(k);
                 }
             });
@@ -1403,11 +1745,11 @@ fn faults(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                     }
                 });
                 ui.horizontal(|ui| {
-                    let severity = DragValue::new(&mut fault.severity).speed(0.01).range(0.0..=1.0).max_decimals(3);
+                    let severity = drag(&mut fault.severity).speed(0.01).range(0.0..=1.0).max_decimals(3);
                     ui.add(severity.prefix(format!("{} ", tr("ui-fault-severity"))));
-                    let start = DragValue::new(&mut fault.start_s).speed(0.01).range(0.0..=1e6).max_decimals(3);
+                    let start = drag(&mut fault.start_s).speed(0.01).range(0.0..=1e6).max_decimals(3);
                     ui.add(start.prefix(format!("{} ", tr("ui-fault-start")))).on_hover_text(tr("ui-fault-start-hint"));
-                    let ramp = DragValue::new(&mut fault.ramp_s).speed(0.01).range(0.0..=1e6).max_decimals(3);
+                    let ramp = drag(&mut fault.ramp_s).speed(0.01).range(0.0..=1e6).max_decimals(3);
                     ui.add(ramp.prefix(format!("{} ", tr("ui-fault-ramp")))).on_hover_text(tr("ui-fault-ramp-hint"));
                 });
             });
@@ -1429,7 +1771,7 @@ fn faults(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                 ui.label(RichText::new(tr("ui-fault-diagnosis-old")).small().color(dim()));
             }
             for line in found.lines(&model.tr) {
-                ui.label(RichText::new(line).small());
+                ui.label(RichText::new(numbers::shown(&line)).small());
             }
         }
         let choices = model.fault_choices();
@@ -1503,7 +1845,7 @@ fn path_targets(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Ve
             });
             for (i, target) in targets.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    let values: Vec<String> = target.iter().map(|v| format!("{v:.3}")).collect();
+                    let values: Vec<String> = target.iter().map(|v| numbers::shown(&format!("{v:.3}"))).collect();
                     ui.label(format!("{} {}", i + 1, values.join("  ")));
                     if ui.small_button(tr("ui-path-after-here")).clicked() {
                         actions.push(Action::Panels(PanelState { place: true, place_after: Some(i), ..panels }));
@@ -1541,6 +1883,15 @@ fn picked_check(ui: &mut Ui, model: &Model, check: &'static str, panels: PanelSt
                 verdict_cells(ui, model, v);
             }
         });
+        copy_button(ui, model, "ui-copy-table", || {
+            let head = ["ui-verdict-motor", "ui-verdict-value", "ui-verdict-limit", "ui-verdict-used"].map(tr).to_vec();
+            let row = |v: &Verdict| {
+                let motor = v.motor.map_or(String::new(), |k| tr(model.session.motors[k].key));
+                let (value, limit) = verdict_texts(v);
+                vec![motor, value, limit, usage(v).map_or(String::new(), |used| share_text(model, used, v.ok))]
+            };
+            std::iter::once(head).chain(verdicts.iter().filter(|v| v.check == check).map(row)).collect()
+        });
         let judged_otherwise = verdicts.iter().any(|v| v.check == check && v.limit != 0.0 && usage(v).is_none());
         let direction = if judged_otherwise {
             "ui-verdict-judged-otherwise"
@@ -1568,7 +1919,7 @@ fn formulas(ui: &mut Ui, model: &Model, verdicts: &[Verdict], check: &str) {
                 ui.label(RichText::new(tr(model.session.motors[k].key)).strong());
             }
             for line in e.lines(v, unit, &model.tr) {
-                ui.label(RichText::new(line).small());
+                ui.label(RichText::new(numbers::shown(&line)).small());
             }
         }
         if let Some(e) =
@@ -1579,26 +1930,29 @@ fn formulas(ui: &mut Ui, model: &Model, verdicts: &[Verdict], check: &str) {
     });
 }
 
+/// A verdict's value and limit as text.
+fn verdict_texts(v: &Verdict) -> (String, String) {
+    let (value, limit) = sim_app::model::short_pair(v.value, v.limit, v.ok);
+    if sim_components::marks::life_above_cap(v) {
+        return (format!("> {:e}", sim_components::marks::LIFE_CAP_H), limit);
+    }
+    (value, limit)
+}
+
 /// A verdict's value, limit and share of the limit as cells of a grid row, and the row's end.
 fn verdict_cells(ui: &mut Ui, model: &Model, v: &Verdict) {
-    let (mut value, limit) = sim_app::model::short_pair(v.value, v.limit, v.ok);
-    if sim_components::marks::life_above_cap(v) {
-        value = format!("> {:e}", sim_components::marks::LIFE_CAP_H);
-    }
-    ui.label(value);
-    ui.label(limit);
+    let (value, limit) = verdict_texts(v);
+    ui.label(numbers::shown(&value));
+    ui.label(numbers::shown(&limit));
     match usage(v) {
         Some(used) => drop(ui.horizontal(|ui| {
             gauge_bar(ui, 90.0, used, v.ok);
-            ui.label(RichText::new(share_text(model, used, v.ok)).color(ink(margin_color(used, v.ok))));
+            ui.label(RichText::new(marked_share(model, used, v.ok)).color(ink(margin_color(used, v.ok))));
         })),
-        None => drop(ui.label(
-            RichText::new(model.tr.tr(if v.ok { "ui-verdict-passes" } else { "ui-verdict-fails" })).color(if v.ok {
-                PASS
-            } else {
-                LIMIT
-            }),
-        )),
+        None => {
+            let (key, color) = if v.ok { ("ui-verdict-passes", passing()) } else { ("ui-verdict-fails", over_limit()) };
+            ui.label(RichText::new(format!("{} {}", sign(color), model.tr.tr(key))).color(ink(color)));
+        }
     }
     ui.end_row();
 }
@@ -1608,7 +1962,13 @@ pub fn label_text(model: &Model, label: &sim_core::Label) -> String {
     // Rounded first and `+ 0.0`, so that a motor at rest reads 0 rpm and not -0.
     let scale = 10f64.powi(label.decimals as i32);
     let value = (label.value * scale).round() / scale + 0.0;
-    format!("{}  {:.*} {}", model.tr.tr(label.owner_key), label.decimals, value, model.tr.tr(label.unit_key))
+    numbers::shown(&format!(
+        "{}  {:.*} {}",
+        model.tr.tr(label.owner_key),
+        label.decimals,
+        value,
+        model.tr.tr(label.unit_key)
+    ))
 }
 
 /// The part clicked in the 3D view, in the `scene` it is drawn from: its name, the live values written next to it,
@@ -1630,6 +1990,12 @@ fn inspector(
                 if ui.small_button(tr("ui-close")).clicked() {
                     actions.push(Action::Panels(PanelState { part: None, ..panels }));
                 }
+                for (key, action) in [("ui-parts-alone", Action::IsolatePicked), ("ui-parts-hide", Action::HidePicked)]
+                {
+                    if ui.small_button(tr(key)).on_hover_text(tr("ui-parts-hint")).clicked() {
+                        actions.push(action);
+                    }
+                }
             });
         });
         let body = model.body_of((id, nth)).filter(|_| model.drawing.is_none());
@@ -1639,6 +2005,7 @@ fn inspector(
             use sim_app::model::Draw;
             actions.extend([Draw::Open(false), Draw::Select(Some(body))].map(Action::Draw));
         }
+        inspect::cad_file(ui, model, scene, (id, nth), actions);
         // The labels drawn near the part are its live values.
         // shortcut: near is within 0.2 m of the part's middle, which fits drive units of a few hundred millimetres; upgrade to
         // labels naming their part when a machine puts them further away.
@@ -1647,7 +2014,7 @@ fn inspector(
                 l.pos.iter().zip(part.pos).map(|(a, b)| (a - b).powi(2)).sum::<f64>() < 0.2f64.powi(2)
             };
             for label in scene.labels.iter().filter(near) {
-                ui.label(RichText::new(label_text(model, label)).color(ink(ACTUAL)));
+                ui.label(RichText::new(label_text(model, label)).color(ink(measured())));
             }
         }
         let Some((_, verdicts, _)) = &model.cycle_report else {
@@ -1695,20 +2062,22 @@ pub fn timeline(
             {
                 actions.push(Action::Timeline(Timeline { time: None, playing: false, ..timeline }));
             }
-            if ui.button("|◀").on_hover_text(tr("ui-timeline-step-hint")).clicked() {
+            if named(ui.button("|◀"), &tr("ui-timeline-back")).on_hover_text(tr("ui-timeline-step-hint")).clicked() {
                 actions.push(Action::Step(false));
             }
-            if ui.button(if timeline.playing { "❚❚" } else { "▶" }).on_hover_text(tr("ui-timeline-play-hint")).clicked()
+            if named(ui.button(if timeline.playing { "\u{23f8}" } else { "▶" }), &tr("ui-timeline-play"))
+                .on_hover_text(tr("ui-timeline-play-hint"))
+                .clicked()
             {
                 actions.push(Action::Timeline(timeline.toggled(span)));
             }
-            if ui.button("▶|").on_hover_text(tr("ui-timeline-step-hint")).clicked() {
+            if named(ui.button("▶|"), &tr("ui-timeline-on")).on_hover_text(tr("ui-timeline-step-hint")).clicked() {
                 actions.push(Action::Step(true));
             }
             let mut time = timeline.time.unwrap_or(span.1);
             // The slider takes what the time and the speed buttons after it leave: a fixed 250 pixels for them let the
             // last button stick out of the view once the time had two digits.
-            let shown = |time: f64| format!("{time:.3} {}  {:+.3} {}", "s", time - span.1, "s");
+            let shown = |time: f64| numbers::shown(&format!("{time:.3} {}  {:+.3} {}", "s", time - span.1, "s"));
             let font = egui::TextStyle::Body.resolve(ui.style());
             let width = |text: String| ui.painter().layout_no_wrap(text, font.clone(), chalk()).size().x;
             let (gap, padding) = (ui.spacing().item_spacing.x, 2.0 * ui.spacing().button_padding.x);
@@ -1717,7 +2086,7 @@ pub fn timeline(
                 + [0.1, 0.25, 1.0].map(|s| gap + padding + width(format!("{s}×"))).iter().sum::<f32>();
             // What is left of this row (a wrapped row's `available_width` is that of a whole row).
             ui.spacing_mut().slider_width = (ui.available_size_before_wrap().x - after - 2.0).max(60.0);
-            let slider = ui.add(Slider::new(&mut time, span.0..=span.1).show_value(false));
+            let slider = named(ui.add(slide(&mut time, span.0..=span.1).show_value(false)), &tr("ui-timeline"));
             if slider.changed() {
                 actions.push(Action::Timeline(Timeline { time: Some(time), playing: false, ..timeline }));
             }
@@ -1727,12 +2096,13 @@ pub fn timeline(
                 let rect = slider.rect;
                 let x = rect.left() + (rect.width() * ((contact - span.0) / (span.1 - span.0)) as f32);
                 let mark = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(3.0, rect.height()));
-                ui.painter().rect_filled(mark, 1.0, LIMIT);
-                ui.interact(mark.expand(2.0), ui.id().with("contact-mark"), egui::Sense::hover())
-                    .on_hover_text(model.tr.tr_arg("ui-timeline-contact-hint", &format!("{contact:.3}")));
+                ui.painter().rect_filled(mark, 1.0, over_limit());
+                ui.interact(mark.expand(2.0), ui.id().with("contact-mark"), egui::Sense::hover()).on_hover_text(
+                    model.tr.tr_arg("ui-timeline-contact-hint", &numbers::shown(&format!("{contact:.3}"))),
+                );
             }
             // The time shown, and how far back from the newest scene: the scopes' right edge.
-            let text = RichText::new(shown(time)).color(if live { chalk() } else { ink(ACTUAL) });
+            let text = RichText::new(shown(time)).color(if live { chalk() } else { ink(measured()) });
             ui.add(Label::new(text).wrap_mode(TextWrapMode::Extend));
             for speed in [0.1, 0.25, 1.0] {
                 if ui
@@ -1817,15 +2187,31 @@ pub fn tools(
     });
 }
 
+/// `model::short` as the window writes it: with the language's decimal mark.
+pub fn short(value: f64) -> String {
+    numbers::shown(&sim_app::model::short(value))
+}
+
+/// A field for a number, typed with a comma or a point (`numbers::parse`) or dragged.
+pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> DragValue<'_> {
+    // Taken when the field is left: what is refused then would leave the number typed up to there.
+    DragValue::new(value).custom_parser(numbers::parse).update_while_editing(false)
+}
+
+/// A slider whose number is typed as in `drag`.
+pub fn slide<N: egui::emath::Numeric>(value: &mut N, range: std::ops::RangeInclusive<N>) -> Slider<'_> {
+    Slider::new(value, range).custom_parser(numbers::parse).update_while_editing(false)
+}
+
 fn number(value: f64) -> String {
-    format!("{value:.4}")
+    numbers::shown(&format!("{value:.4}"))
 }
 
 /// The colour of a signal's owner, the same in every plot (`runs::owner_slot`): motor 2 has one colour in the
 /// scopes, the torque-speed plot, the sweep and the run comparison.
 fn owner_color(model: &Model, owner_key: &str) -> Color32 {
     let session = &model.session;
-    PALETTE[owner_slot(owner_key, &session.signals, &session.axes, &session.motors) % PALETTE.len()]
+    colours()[owner_slot(owner_key, &session.signals, &session.axes, &session.motors) % colours().len()]
 }
 
 /// The fewest pixels between two grid lines (egui_plot's default), from which `ticks` tells a value's size on screen.
@@ -1866,7 +2252,7 @@ fn ticks_apart(input: GridInput, pixels: f32) -> Vec<GridMark> {
 /// printed the tick at 0.5 as "0".
 fn tick_label(mark: GridMark, _: &std::ops::RangeInclusive<f64>) -> String {
     let decimals = (-mark.step_size.log10().floor()).max(0.0) as usize;
-    format!("{:.*}", decimals, if mark.value.abs() < mark.step_size * 1e-6 { 0.0 } else { mark.value })
+    numbers::shown(&format!("{:.*}", decimals, if mark.value.abs() < mark.step_size * 1e-6 { 0.0 } else { mark.value }))
 }
 
 /// A plot as every panel draws it: with the ticks of `ticks`.
@@ -1882,18 +2268,52 @@ pub fn plot<'a>(id: impl std::hash::Hash + std::fmt::Debug) -> Plot<'a> {
         .custom_x_axes(vec![across])
 }
 
-/// A right click on a plot offers to save it: as SVG, drawn as the sizing report draws its plots, or as PNG, a picture
+/// A right click on a plot offers to copy its values, all or those where the click was, and to save it: as SVG, drawn as the sizing report draws its plots, or as PNG, a picture
 /// of the plot as the window shows it. `series` (name, points, drawn as dots) is only worked out when one is picked.
-pub fn save_menu(
-    response: &egui::Response,
+pub fn save_menu<R>(
+    drawn: &egui_plot::PlotResponse<R>,
     model: &Model,
     title: &str,
     x_label: &str,
-    series: impl FnOnce() -> Vec<(String, Vec<[f64; 2]>, bool)>,
+    series: impl FnOnce() -> sim_app::clip::Series,
     actions: &mut Vec<Action>,
 ) {
+    save_menu_with(drawn, model, title, x_label, series, actions, |_, _, _| ());
+}
+
+/// `save_menu` with entries of the plot's own on top, given where along the plot the click was.
+fn save_menu_with<R>(
+    drawn: &egui_plot::PlotResponse<R>,
+    model: &Model,
+    title: &str,
+    x_label: &str,
+    series: impl FnOnce() -> sim_app::clip::Series,
+    actions: &mut Vec<Action>,
+    own: impl FnOnce(&mut Ui, f64, &mut Vec<Action>),
+) {
+    use sim_app::clip;
+    let response = &drawn.response;
     let mut series = Some(series);
+    // Where the menu was opened: the pointer is on its way to an entry by then.
+    let opened_at = response.id.with("menu-at");
+    if response.secondary_clicked()
+        && let Some(at) = response.interact_pointer_pos()
+    {
+        response.ctx.data_mut(|d| d.insert_temp(opened_at, drawn.transform.value_from_position(at).x));
+    }
     response.context_menu(|ui| {
+        own(ui, ui.data(|d| d.get_temp(opened_at)).unwrap_or(0.0), actions);
+        for (all, key) in [(true, "ui-copy-plot"), (false, "ui-copy-cursor")] {
+            if ui.button(model.tr.tr(key)).clicked()
+                && let Some(series) = series.take()
+            {
+                let at = ui.data(|d| d.get_temp(opened_at)).unwrap_or(0.0);
+                let rows =
+                    if all { clip::series(x_label, &series()) } else { clip::nearest(x_label, title, &series(), at) };
+                ui.copy_text(clip::table(&rows, model.units.comma));
+                ui.close();
+            }
+        }
         for (png, key) in [(false, "ui-plot-save-svg"), (true, "ui-plot-save-png")] {
             if ui.button(model.tr.tr(key)).clicked()
                 && let Some(series) = series.take()
@@ -1911,150 +2331,18 @@ pub fn save_menu(
     });
 }
 
-/// The bottom panel's bar: the scopes' menu, window, freeze and export, and the switch between the live scopes and the
-/// kept runs.
-fn scope_bar(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
-    let tr = |key: &str| model.tr.tr(key).to_string();
-    ui.horizontal(|ui| {
-        for (runs, key) in [(false, "ui-scopes-live"), (true, "ui-scopes-runs")] {
-            if ui.selectable_label(panels.runs_view == runs, tr(key)).clicked() && panels.runs_view != runs {
-                actions.push(Action::Panels(PanelState { runs_view: runs, ..panels }));
-            }
-        }
-        ui.separator();
-        if panels.runs_view {
-            ui.label(RichText::new(tr("ui-runs-hint")).color(dim()));
-            return;
-        }
-        ui.menu_button(tr("ui-scopes"), |ui| {
-            for (i, scope) in model.scopes.iter().enumerate() {
-                let mut visible = scope.visible;
-                if ui.checkbox(&mut visible, format!("{} [{}]", tr(&scope.quantity_key), scope.unit)).changed() {
-                    actions.push(Action::Scope(i, visible));
-                }
-            }
-        });
-        let mut window = model.window_s;
-        if ui.add(DragValue::new(&mut window).speed(0.1).range(0.2..=60.0)).changed() {
-            actions.push(Action::Window(window));
-        }
-        ui.label(tr("ui-window"));
-        let mut frozen = model.frozen.is_some();
-        if ui.checkbox(&mut frozen, tr("ui-freeze")).changed() {
-            actions.push(Action::Freeze(frozen));
-        }
-        if ui.button(tr("ui-export")).clicked() {
-            actions.push(Action::Export);
-        }
-        if model.exporting() {
-            ui.spinner();
-        }
-        if ui.button(tr("ui-runs-keep-live")).on_hover_text(tr("ui-runs-keep-live-hint")).clicked() {
-            actions.push(Action::KeepLive);
-        }
-        if model.scopes.iter().any(|s| s.lines.iter().any(|l| l.reference)) {
-            ui.label(RichText::new(tr("ui-dashed")).color(dim()));
-        }
-    });
-}
-
-/// The scopes, under the view: one plot per quantity with actual values solid and their setpoints dashed, one
-/// colour per axis or motor, a shared time axis and cursor, readable units, and what each trace did in the window.
-/// Side by side as the panel's width allows. All of it is built from the signal list. The kept runs take their place
-/// where the bar switches to them (`runs_view`).
-/// The time the timeline shows is a line in every scope, and a click in a scope scrubs the timeline to there.
-pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState, actions: &mut Vec<Action>) {
-    scope_bar(ui, model, panels, actions);
-    if panels.runs_view {
-        return runs_view(ui, model, actions);
+/// The mark of what the background is still working out for what is shown, or for the machine that is to be shown (which
+/// can be called off); not for what is there at once.
+pub(crate) fn catching_up(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
+    if model.catching_up().is_none_or(|since| since.elapsed().as_millis() < 200) {
+        return;
     }
-    let tr = |key: &str| model.tr.tr(key).to_string();
-    let signals = &model.session.signals;
-    let color = |signal: usize| owner_color(model, &signals[signal].owner_key);
-    let rows: Vec<&[f64]> = model.visible_rows().collect();
-    let shown: Vec<_> = model.scopes.iter().filter(|s| s.visible).collect();
-    let per_row = ((ui.available_width() / 420.0).floor() as usize).clamp(1, 4);
-    ScrollArea::vertical().id_salt("scopes").show(ui, |ui| {
-        for chunk in shown.chunks(per_row) {
-            ui.columns(per_row, |columns| {
-                for (scope, ui) in chunk.iter().zip(columns.iter_mut()) {
-                    let stats: Vec<_> = scope.lines.iter().map(|l| model.stats(l.signal)).collect();
-                    let peak = stats.iter().flatten().fold(0f64, |p, s| p.max(s.min.abs()).max(s.max.abs()));
-                    // The unit picked in the top bar (rpm, mm), else the SI unit with a prefix that reads well.
-                    let (scale, unit) = model.units.of(&scope.unit).unwrap_or_else(|| {
-                        let (scale, prefix) = display_scale(peak, &scope.unit);
-                        (scale, format!("{prefix}{}", scope.unit))
-                    });
-                    let title = format!("{} [{unit}]", tr(&scope.quantity_key));
-                    ui.label(RichText::new(&title).strong());
-                    let lines: Vec<(usize, Vec<[f64; 2]>)> = scope
-                        .lines
-                        .iter()
-                        .map(|line| {
-                            (line.signal, plot_line(rows.len(), |n| [rows[n][0], rows[n][line.signal] * scale]))
-                        })
-                        .collect();
-                    // No legend over the traces: the lines below name each in its colour.
-                    let drawn = plot((&scope.quantity_key, &scope.unit))
-                        .height(150.0)
-                        .link_axis("scopes", [true, false])
-                        .link_cursor("scopes", [true, false])
-                        .x_axis_label(tr("ui-time"))
-                        .show(ui, |plot| {
-                            for (line, (signal, points)) in scope.lines.iter().zip(&lines) {
-                                let drawn =
-                                    Line::new(tr(&signals[*signal].owner_key), points.clone()).color(color(*signal));
-                                plot.line(if line.reference {
-                                    drawn.style(LineStyle::dashed_dense()).width(1.2)
-                                } else {
-                                    drawn.width(1.8)
-                                });
-                            }
-                            // Unnamed, so that it stays out of the legend.
-                            if let Some(time) = timeline.time {
-                                plot.vline(VLine::new("", time).color(chalk()).width(1.5));
-                            }
-                            plot.pointer_coordinate()
-                        });
-                    if drawn.response.clicked()
-                        && let Some(at) = drawn.inner
-                    {
-                        actions.push(Action::Timeline(Timeline { time: Some(at.x), playing: false, ..timeline }));
-                    }
-                    save_menu(
-                        &drawn.response,
-                        model,
-                        &title,
-                        &tr("ui-time"),
-                        || {
-                            let named = |signal: usize| tr(&signals[signal].owner_key);
-                            lines.iter().map(|(signal, points)| (named(*signal), points.clone(), false)).collect()
-                        },
-                        actions,
-                    );
-                    // What each actual trace did in the window.
-                    for (line, stats) in scope.lines.iter().zip(&stats).filter(|(l, _)| !l.reference) {
-                        let Some(s) = stats else { continue };
-                        ui.horizontal_wrapped(|ui| {
-                            ui.colored_label(ink(color(line.signal)), tr(&signals[line.signal].owner_key));
-                            let values = [
-                                ("ui-stat-min", s.min),
-                                ("ui-stat-max", s.max),
-                                ("ui-stat-span", s.max - s.min),
-                                ("ui-stat-rms", s.rms),
-                            ];
-                            for (key, value) in values {
-                                ui.label(RichText::new(tr(key)).small().color(dim()));
-                                ui.label(RichText::new(number(value * scale)).small());
-                            }
-                            ui.label(RichText::new(&unit).small().color(dim()));
-                        });
-                    }
-                }
-            });
-            ui.add_space(4.0);
-        }
-    });
+    let opening = model.opening().is_some();
+    let hint = model.tr.tr(if opening { "ui-opening" } else { "ui-catching-up" }).to_string();
+    ui.spinner().on_hover_text(&hint);
+    if opening && ui.button(model.tr.tr("ui-job-cancel")).on_hover_text(hint).clicked() {
+        actions.push(Action::Cancel(JobRef::Opening));
+    }
 }
 
 /// How a kept run's lines are drawn, by its place in the store: the motors keep their colours, the runs differ in
@@ -2098,9 +2386,10 @@ fn runs_view(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                             .show(ui, |plot| {
                                 for line in lines {
                                     let (style, width) = run_style(line.run);
-                                    let color = PALETTE[line.motor % PALETTE.len()];
+                                    let color = colours()[line.motor % colours().len()];
+                                    shapes(plot, &line.points, color);
                                     plot.line(
-                                        Line::new(&line.name, line.points.clone())
+                                        Line::new(&line.name, line.points.iter().copied().collect::<PlotPoints>())
                                             .color(color)
                                             .style(style)
                                             .width(width),
@@ -2108,7 +2397,7 @@ fn runs_view(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                                 }
                             });
                         save_menu(
-                            &drawn.response,
+                            &drawn,
                             model,
                             &title,
                             &tr("ui-time"),
@@ -2158,10 +2447,13 @@ fn runs(ui: &mut Ui, model: &Model, inputs: &mut Inputs, ghost: bool, actions: &
     for (i, run) in model.runs.iter().enumerate() {
         ui.horizontal(|ui| {
             let mut shown = model.runs.shown(i);
-            if ui.checkbox(&mut shown, "").on_hover_text(tr("ui-runs-shown")).changed() {
+            if named(ui.checkbox(&mut shown, ""), &tr("ui-runs-shown")).on_hover_text(tr("ui-runs-shown")).changed() {
                 actions.push(Action::RunShown(i, shown));
             }
-            if ui.radio(model.runs.reference() == i, "").on_hover_text(tr("ui-run-reference")).clicked() {
+            if named(ui.radio(model.runs.reference() == i, ""), &tr("ui-run-reference"))
+                .on_hover_text(tr("ui-run-reference"))
+                .clicked()
+            {
                 actions.push(Action::RunReference(i));
             }
             let (style, _) = run_style(i);
@@ -2171,7 +2463,7 @@ fn runs(ui: &mut Ui, model: &Model, inputs: &mut Inputs, ghost: bool, actions: &
                 _ => "- - -",
             };
             ui.label(RichText::new(line).color(dim()));
-            if ui.small_button("×").on_hover_text(tr("ui-runs-remove")).clicked() {
+            if named(ui.small_button("×"), &tr("ui-runs-remove")).on_hover_text(tr("ui-runs-remove")).clicked() {
                 actions.push(Action::RemoveRun(i));
             }
             ui.add(Label::new(&run.label).wrap());
@@ -2179,14 +2471,14 @@ fn runs(ui: &mut Ui, model: &Model, inputs: &mut Inputs, ghost: bool, actions: &
     }
     if let Some(rows) = model.runs_table() {
         ui.strong(tr("ui-runs-figures"));
-        table(ui, "runs-figures", &rows, None);
+        table(ui, model, "runs-figures", &rows, None);
     }
 }
 
 /// A table of the model, drawn as it is: the header weak, numbers and words as they
 /// are. Long names wrap, so that the last column stays inside the panel. With `pick`, every row starts with
-/// a button under that label, which reports the row.
-fn table(ui: &mut Ui, id: &str, table: &Table, mut pick: Option<(&str, &mut dyn FnMut(usize))>) {
+/// a button under that label, which reports the row. Below it a button that copies it.
+fn table(ui: &mut Ui, model: &Model, id: &str, table: &Table, mut pick: Option<(&str, &mut dyn FnMut(usize))>) {
     ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
         // A table with a button has the most columns, and so the narrowest.
         Grid::new(id).striped(true).max_col_width(if pick.is_some() { 150.0 } else { 230.0 }).show(ui, |ui| {
@@ -2199,14 +2491,23 @@ fn table(ui: &mut Ui, id: &str, table: &Table, mut pick: Option<(&str, &mut dyn 
                 for (j, cell) in row.iter().enumerate() {
                     match (i, j, cell.split_once('\t')) {
                         (0, _, _) => ui.weak(cell),
-                        (_, _, Some((text, why))) => ui.weak(text).on_hover_text(why),
-                        _ => ui.label(cell),
+                        (_, _, Some((text, why))) => ui.weak(text).on_hover_text(numbers::shown(why)),
+                        _ => ui.label(numbers::shown(cell)),
                     };
                 }
                 ui.end_row();
             }
         });
     });
+    copy_button(ui, model, "ui-copy-table", || table.clone());
+}
+
+/// A small button that copies `rows` as text (`clip::table`), worked out when it is clicked.
+pub fn copy_button(ui: &mut Ui, model: &Model, key: &str, rows: impl FnOnce() -> Table) {
+    let button = egui::Button::new(RichText::new(model.tr.tr(key)).small().color(dim())).small().frame(false);
+    if ui.add(button).on_hover_text(model.tr.tr("ui-copy-hint")).clicked() {
+        ui.copy_text(sim_app::clip::table(&rows(), model.units.comma));
+    }
 }
 
 /// The heading of a result, marked where the result is of a config that has changed since.
@@ -2214,7 +2515,7 @@ fn heading(ui: &mut Ui, model: &Model, key: &str, kind: Analysis) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(model.tr.tr(key));
         if model.outdated(kind) {
-            ui.colored_label(ink(NOTE), model.tr.tr("ui-analysis-outdated"));
+            ui.colored_label(ink(noted()), model.tr.tr("ui-analysis-outdated"));
         }
     });
 }
@@ -2253,7 +2554,7 @@ fn analysis(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
     ui.horizontal_wrapped(|ui| {
         run_button(ui, model, "ui-analysis-run-cycle", Analysis::Cycle, actions);
         ui.checkbox(&mut inputs.bands, tr("ui-analysis-bands"));
-        ui.add_enabled(inputs.bands, DragValue::new(&mut inputs.samples).range(0..=1000))
+        named(ui.add_enabled(inputs.bands, drag(&mut inputs.samples).range(0..=1000)), &tr("ui-analysis-samples"))
             .on_hover_text(tr("ui-analysis-samples-hint"));
         ui.label(tr("ui-analysis-samples"));
         ui.add_enabled(inputs.bands, Checkbox::new(&mut inputs.worst, tr("ui-analysis-worst")))
@@ -2267,11 +2568,11 @@ fn analysis(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
     let banded = if model.band_samples > 0 { "ui-analysis-sampled" } else { "ui-analysis-banded" };
     for (rows, key) in tables.iter().zip(["ui-analysis-cycle", "ui-analysis-motors", "ui-analysis-verdicts", banded]) {
         heading(ui, model, key, Analysis::Cycle);
-        table(ui, key, rows, None);
+        table(ui, model, key, rows, None);
     }
     if let Some(rows) = model.worst_table() {
         heading(ui, model, "ui-analysis-worst-corners", Analysis::Cycle);
-        table(ui, "ui-analysis-worst-corners", &rows, None);
+        table(ui, model, "ui-analysis-worst-corners", &rows, None);
     }
     if model.bands.is_some() || model.insight.band_runs.is_some() || model.bands_tracing() {
         crate::views::band_plots(ui, model, actions);
@@ -2279,11 +2580,11 @@ fn analysis(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
     points(ui, model, actions);
     if let Some(rows) = &ranking {
         heading(ui, model, "ui-analysis-sensitivity", Analysis::Sensitivity);
-        table(ui, "ui-analysis-sensitivity", rows, None);
+        table(ui, model, "ui-analysis-sensitivity", rows, None);
     }
     if let Some(rows) = &optimised {
         heading(ui, model, "ui-analysis-optimised", Analysis::Optimise);
-        table(ui, "ui-analysis-optimised", rows, None);
+        table(ui, model, "ui-analysis-optimised", rows, None);
         optimised_front(ui, model);
         if ui.button(tr("ui-analysis-apply")).clicked() {
             actions.push(Action::ApplyOptimised);
@@ -2302,16 +2603,21 @@ fn optimised_front(ui: &mut Ui, model: &Model) {
         .x_axis_label(tr("ui-analysis-cycle-time"))
         .y_axis_label(tr("ui-optimised-energy"))
         .show(ui, |plot| {
-            plot.points(Points::new(tr("ui-optimised-front"), points).color(PALETTE[0]).radius(3.0));
-            plot.vline(VLine::new(tr("ui-optimised-result"), result).color(PALETTE[1]));
+            plot.points(Points::new(tr("ui-optimised-front"), points).color(colours()[0]).radius(3.0));
+            plot.vline(VLine::new(tr("ui-optimised-result"), result).color(colours()[1]));
         });
 }
 
 /// Each motor's name in its colour, as a key over a plot of one line per motor: a legend in the plot covered the traces.
 fn motor_keys(ui: &mut Ui, model: &Model) {
     let name = |m: &sim_core::MotorInfo| model.tr.tr(m.key).to_string();
-    let keys: Vec<_> =
-        model.session.motors.iter().enumerate().map(|(k, m)| (name(m), PALETTE[k % PALETTE.len()], false)).collect();
+    let keys: Vec<_> = model
+        .session
+        .motors
+        .iter()
+        .enumerate()
+        .map(|(k, m)| (name(m), colours()[k % colours().len()], false))
+        .collect();
     key_row(ui, &keys);
 }
 
@@ -2321,10 +2627,9 @@ pub fn key_row(ui: &mut Ui, keys: &[(String, Color32, bool)]) {
     ui.horizontal_wrapped(|ui| {
         for (label, color, dashed) in keys {
             // Each name whole on its line: the row wraps between names, not inside one.
-            ui.add(
-                Label::new(RichText::new(format!("{} {label}", if *dashed { "- -" } else { "—" })).color(*color))
-                    .wrap_mode(TextWrapMode::Extend),
-            );
+            let line = if *dashed { "- -" } else { "—" };
+            let text = RichText::new(format!("{line}{} {label}", glyph(*color))).color(*color);
+            ui.add(Label::new(text).wrap_mode(TextWrapMode::Extend));
         }
     });
 }
@@ -2363,15 +2668,14 @@ fn effects(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
     }
     for (title, parts) in lines {
         ui.label(&title);
-        let keys: Vec<_> = parts
-            .iter()
-            .enumerate()
-            .map(
-                |(i, (label, _))| {
-                    if i == TOTAL { (label.clone(), Color32::GRAY, true) } else { (label.clone(), PALETTE[i], false) }
-                },
-            )
-            .collect();
+        let keys: Vec<_> =
+            parts
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| {
+                    if i == TOTAL { (label.clone(), Color32::GRAY, true) } else { (label.clone(), colours()[i], false) }
+                })
+                .collect();
         key_row(ui, &keys);
         let drawn = plot(("breakdown", &title))
             .height(150.0)
@@ -2382,21 +2686,24 @@ fn effects(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
                 for (i, (label, points)) in parts.iter().enumerate() {
                     // The torque itself, which the parts add up to, dashed.
                     let line = Line::new(label, points.clone());
+                    if i != TOTAL {
+                        shapes(plot, points, colours()[i]);
+                    }
                     plot.line(if i == TOTAL {
                         line.color(Color32::GRAY).style(LineStyle::dashed_dense()).width(1.5)
                     } else {
-                        line.color(PALETTE[i]).width(1.6)
+                        line.color(colours()[i]).width(1.6)
                     });
                 }
             });
-        save_menu(&drawn.response, model, &title, &tr("ui-time"), || series(&parts), actions);
+        save_menu(&drawn, model, &title, &tr("ui-time"), || series(&parts), actions);
     }
     for (rows, key) in
         [(model.breakdown_table(), "ui-effects-breakdown-cycle"), (model.budget_table(), "ui-effects-budget")]
     {
         if let Some(rows) = rows {
             heading(ui, model, key, Analysis::Cycle);
-            table(ui, key, &rows, None);
+            table(ui, model, key, &rows, None);
         }
     }
     sankey(ui, model);
@@ -2413,9 +2720,9 @@ fn effects(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
             .curves
             .iter()
             .enumerate()
-            .map(|(i, (label, _))| (label.clone(), PALETTE[(i + 1) % PALETTE.len()], i > 0))
+            .map(|(i, (label, _))| (label.clone(), colours()[(i + 1) % colours().len()], i > 0))
             .collect();
-        keys.push((tr("ui-effects-now"), PALETTE[0], false));
+        keys.push((tr("ui-effects-now"), colours()[0], false));
         key_row(ui, &keys);
         // Powers of five on the speed axis: with powers of ten a speed limit of 0.8 m/s has no labelled tick but 0.
         plot(("friction", &view.title))
@@ -2426,14 +2733,16 @@ fn effects(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
             .show(ui, |plot| {
                 for (i, (label, points)) in view.curves.into_iter().enumerate() {
                     // The friction force solid, its parts dashed.
-                    let line = Line::new(label, points).color(PALETTE[(i + 1) % PALETTE.len()]);
+                    let color = colours()[(i + 1) % colours().len()];
+                    shapes(plot, &points, color);
+                    let line = Line::new(label, points).color(color);
                     plot.line(if i == 0 { line.width(2.0) } else { line.style(LineStyle::dashed_dense()).width(1.0) });
                 }
                 if let Some(now) = view.now {
-                    plot.points(Points::new(tr("ui-effects-now"), vec![now]).color(PALETTE[0]).radius(5.0));
+                    plot.points(Points::new(tr("ui-effects-now"), vec![now]).color(colours()[0]).radius(5.0));
                 }
             });
-        table(ui, &format!("friction-{}", view.title), &view.table, None);
+        table(ui, model, &format!("friction-{}", view.title), &view.table, None);
     }
     thermal(ui, model, actions);
     belt(ui, model, actions);
@@ -2474,7 +2783,7 @@ fn sankey(ui: &mut Ui, model: &Model) {
                 .collect()
         })
         .collect();
-    let colors = [PALETTE[0], PALETTE[2], PALETTE[3]];
+    let colors = [colours()[0], colours()[2], colours()[3]];
     // The bands from the bars of column `from` to those of column `from + 1`: the energy taken in their order, a band
     // per pair of bars it joins.
     let bands = |from: usize, sources: &[(f32, f32)], targets: &[(f32, f32)]| {
@@ -2529,7 +2838,8 @@ fn sankey(ui: &mut Ui, model: &Model) {
             // left of the middle and right bars, at their middle, and right of the left ones at their foot, below the
             // middle column's names.
             if bottom - top >= 11.0 {
-                let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(11.0), chalk());
+                let mut job =
+                    egui::text::LayoutJob::simple_singleline(text, FontId::proportional(sized(11.0)), chalk());
                 job.wrap = egui::text::TextWrapping::truncate_at_width(xs[1] - xs[0] - bar - 6.0);
                 let galley = painter.layout_job(job);
                 let size = galley.size();
@@ -2558,7 +2868,7 @@ fn thermal(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         &view
             .lines
             .iter()
-            .zip(PALETTE.iter().cycle())
+            .zip(colours().iter().cycle())
             .map(|((label, _), color)| (label.clone(), *color, false))
             .collect::<Vec<_>>(),
     );
@@ -2569,12 +2879,13 @@ fn thermal(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         .x_axis_label(tr("ui-time"))
         .y_axis_label(tr("ui-effects-rise"))
         .show(ui, |plot| {
-            for ((label, points), color) in view.lines.iter().zip(PALETTE.iter().cycle()) {
+            for ((label, points), color) in view.lines.iter().zip(colours().iter().cycle()) {
+                shapes(plot, points, *color);
                 plot.line(Line::new(label, points.clone()).color(*color).width(1.8));
             }
         });
-    save_menu(&drawn.response, model, &tr("ui-effects-rise"), &tr("ui-time"), || series(&view.lines), actions);
-    table(ui, "thermal", &view.table, None);
+    save_menu(&drawn, model, &tr("ui-effects-rise"), &tr("ui-time"), || series(&view.lines), actions);
+    table(ui, model, "thermal", &view.table, None);
     ui.horizontal(|ui| {
         scale_bar(ui, &tr("ui-effects-cold"), &tr("ui-effects-rated"), heat_color);
         let [r, g, b] = heat_color(2.0).map(|c| (c * 255.0) as u8);
@@ -2595,7 +2906,7 @@ fn belt(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     let mut keys: Vec<_> = view
         .tension
         .iter()
-        .zip(PALETTE.iter().cycle())
+        .zip(colours().iter().cycle())
         .map(|((label, _), color)| (label.clone(), *color, false))
         .collect();
     // The rating is in the table, not in the plot: at five times the pretension it would flatten the lines.
@@ -2608,7 +2919,8 @@ fn belt(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         .link_cursor("scopes", [true, false])
         .x_axis_label(tr("ui-time"))
         .show(ui, |plot| {
-            for ((label, points), color) in view.tension.iter().zip(PALETTE.iter().cycle()) {
+            for ((label, points), color) in view.tension.iter().zip(colours().iter().cycle()) {
+                shapes(plot, points, *color);
                 plot.line(Line::new(label, points.clone()).color(*color).width(1.8));
             }
             plot.hline(
@@ -2617,7 +2929,7 @@ fn belt(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                     .style(LineStyle::dashed_dense()),
             );
         });
-    save_menu(&drawn.response, model, &view.titles[0], &tr("ui-time"), || series(&view.tension), actions);
+    save_menu(&drawn, model, &view.titles[0], &tr("ui-time"), || series(&view.tension), actions);
     ui.label(&view.titles[1]);
     let drawn = plot("belt-stretch")
         .height(130.0)
@@ -2625,12 +2937,13 @@ fn belt(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         .link_cursor("scopes", [true, false])
         .x_axis_label(tr("ui-time"))
         .show(ui, |plot| {
-            for ((label, points), color) in view.stretch.iter().zip(PALETTE.iter().cycle()) {
+            for ((label, points), color) in view.stretch.iter().zip(colours().iter().cycle()) {
+                shapes(plot, points, *color);
                 plot.line(Line::new(label, points.clone()).color(*color).width(1.8));
             }
         });
-    save_menu(&drawn.response, model, &view.titles[1], &tr("ui-time"), || series(&view.stretch), actions);
-    table(ui, "belt", &view.table, None);
+    save_menu(&drawn, model, &view.titles[1], &tr("ui-time"), || series(&view.stretch), actions);
+    table(ui, model, "belt", &view.table, None);
     // The 3D view's belt colour: from no tension through pretension (the belt's own colour) to twice the pretension.
     scale_bar(ui, &view.scale[0], &view.scale[1], |f| part_color(sim_core::scene::BELT_COLOR, 2.0 * f - 1.0, None));
 }
@@ -2680,25 +2993,27 @@ fn compare(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("{} · {}", view.effect, view.title));
         if model.outdated(Analysis::Compare) {
-            ui.colored_label(ink(NOTE), tr("ui-analysis-outdated"));
+            ui.colored_label(ink(noted()), tr("ui-analysis-outdated"));
         }
     });
     let mut keys: Vec<_> = view
         .lines
         .iter()
-        .zip(PALETTE.iter().cycle())
+        .zip(colours().iter().cycle())
         .map(|((label, ..), color)| (label.clone(), *color, false))
         .collect();
     keys.push((tr("ui-effects-off"), Color32::GRAY, true));
     key_row(ui, &keys);
     let drawn = plot("compare").height(170.0).x_axis_label(tr("ui-time")).show(ui, |plot| {
-        for ((label, on, off), color) in view.lines.iter().zip(PALETTE.iter().cycle()) {
+        for ((label, on, off), color) in view.lines.iter().zip(colours().iter().cycle()) {
+            shapes(plot, on, *color);
+            shapes(plot, off, *color);
             plot.line(Line::new(label, on.clone()).color(*color).width(1.8));
             plot.line(Line::new(label, off.clone()).color(*color).style(LineStyle::dashed_dense()).width(1.2));
         }
     });
     save_menu(
-        &drawn.response,
+        &drawn,
         model,
         &view.title,
         &tr("ui-time"),
@@ -2709,7 +3024,7 @@ fn compare(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
         },
         actions,
     );
-    table(ui, "compare", &view.table, None);
+    table(ui, model, "compare", &view.table, None);
 }
 
 /// Where the torque itself is among the breakdown's lines, after its parts.
@@ -2751,6 +3066,10 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         if ui.button(tr("ui-cad-export")).on_hover_text(tr("ui-cad-export-hint")).clicked() {
             actions.push(Action::ExportCad);
         }
+        if ui.button(tr("ui-fmu-export")).on_hover_text(tr("ui-fmu-export-hint")).clicked() {
+            actions.push(Action::OpenFmu);
+        }
+        job_bar(ui, model, JobRef::Fmu, 110.0, actions);
         ui.menu_button(tr("ui-linear-export"), |ui| {
             for (key, friction) in [("ui-linear-none", Friction::None), ("ui-linear-stuck", Friction::Stuck)] {
                 if ui.button(tr(key)).clicked() {
@@ -2762,7 +3081,7 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         .response
         .on_hover_text(tr("ui-linear-export-hint"));
     });
-    parts_fields(ui, model, &mut inputs.parts);
+    parts_fields(ui, model, Some(&model.config), &mut inputs.parts);
     if ui.button(tr("ui-parts-apply")).clicked() {
         actions.push(Action::ApplyParts);
     }
@@ -2771,52 +3090,115 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         && let sim_components::report::Block::Table(head, rows) = sim_components::report::parts_table(&list, &model.tr)
     {
         ui.label(tr("report-parts")).on_hover_text(tr("report-parts-text"));
-        table(ui, "parts-list", &std::iter::once(head).chain(rows.into_iter().map(|(row, _)| row)).collect(), None);
+        table(
+            ui,
+            model,
+            "parts-list",
+            &std::iter::once(head).chain(rows.into_iter().map(|(row, _)| row)).collect(),
+            None,
+        );
     }
+    drive_parameters(ui, model, inputs);
 }
 
-/// The parts by name, as `[parts]` has them (motor, supply, gearbox, drive, belt, axis, the beam's profile where the
-/// machine has one), each also picked from the
-/// catalogue.
-fn parts_fields(ui: &mut Ui, model: &Model, parts: &mut [String; PARTS.len()]) {
+/// The drive settings with the SINAMICS parameter each goes into, worked out while the list is open.
+fn drive_parameters(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
+    use sim_components::parameters::{Family, table_text};
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    egui::CollapsingHeader::new(tr("parameters-title")).id_salt("parameters").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tr("ui-parameters-family"));
+            ui.radio_value(&mut inputs.family, None, tr("ui-parameters-own"));
+            ui.radio_value(&mut inputs.family, Some(Family::S120), tr("ui-parameters-s120"));
+            ui.radio_value(&mut inputs.family, Some(Family::S210), tr("ui-parameters-s210"));
+        });
+        match model.drive_parameters() {
+            None => drop(ui.spinner()),
+            Some(Err((key, detail))) => drop(ui.label(model.tr.tr_arg(key, &detail))),
+            Some(Ok(rows)) => {
+                table(ui, model, "parameters-list", &table_text(&rows, &model.tr), None);
+                ui.add(Label::new(RichText::new(tr("parameters-note")).color(dim())).wrap());
+            }
+        }
+    });
+}
+
+/// The parts by name, as `[parts]` has them (the first of `PARTS`, as many as `parts` has), each also picked from the
+/// catalogue. Of the kinds after the axis those `config` has a place for or names; `None` for a machine not yet made.
+fn parts_fields(ui: &mut Ui, model: &Model, config: Option<&sim_core::Config>, parts: &mut [String]) {
+    use sim_components::catalog;
     let tr = |key: &str| model.tr.tr(key).to_string();
     // Each name over its field: flowed in a row, a label wrapped to the end of the line before its field and read as
     // the name of the field before it.
     // Each also from the catalogue's articles that fit what is named before it: the supply's motors and drives, the
     // motor's gearboxes. Typing stays; a belt of another width than the list's is typed (it is interpolated).
     let (motor_name, supply_name) = (parts[0].clone(), parts[1].clone());
-    let keys = [
-        "ui-parts-motor",
-        "ui-search-supply",
-        "ui-search-gearbox",
-        "ui-parts-drive",
-        "ui-parts-belt",
-        "ui-search-axis",
-        "ui-parts-beam",
-    ];
-    for (i, (key, field)) in keys.into_iter().zip(parts.iter_mut()).enumerate() {
-        if PARTS[i] == "beam" && model.config.get("beam.bending_stiffness_nm2").is_err() {
+    for (kind, field) in PARTS.into_iter().zip(parts.iter_mut()) {
+        let has_place = |kind: &str| match kind {
+            "beam" => config.is_some_and(|c| c.get("beam.bending_stiffness_nm2").is_ok()),
+            _ => config.is_some_and(|c| catalog::has_place(c, kind)),
+        };
+        if !["motor", "motor_supply", "gearbox", "drive", "belt", "axis"].contains(&kind)
+            && !has_place(kind)
+            && field.is_empty()
+        {
             continue;
         }
-        let name = ui.label(tr(key));
+        let key = match kind {
+            "motor_supply" => "ui-search-supply".to_string(),
+            "gearbox" | "axis" => format!("ui-search-{kind}"),
+            _ => format!("ui-parts-{kind}"),
+        };
+        let name = ui.label(tr(&key));
         let articles = || -> Vec<String> {
-            use sim_components::catalog;
-            match i {
-                0 => catalog::motor_articles_for(&supply_name).into_iter().map(String::from).collect(),
-                1 => sim_components::catalog::supplies().iter().map(|s| s.to_string()).collect(),
-                2 => catalog::gearboxes_for_motor(&motor_name, ""),
-                3 => catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name.to_string()).collect(),
-                4 => catalog::belt_names(),
-                6 => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
-                _ => catalog::axis_names(),
+            let strings = |names: Vec<&'static str>| names.into_iter().map(String::from).collect();
+            match kind {
+                "motor" => strings(match config {
+                    Some(config) => catalog::articles_for(config, &supply_name),
+                    None => catalog::motor_articles_for(&supply_name),
+                }),
+                "motor_supply" => strings(catalog::supplies().to_vec()),
+                "gearbox" => catalog::gearboxes_for_motor(&motor_name, ""),
+                "drive" => strings(catalog::drives_for(&supply_name).into_iter().map(|(name, ..)| name).collect()),
+                "belt" => catalog::belt_names(),
+                "axis" => catalog::axis_names(),
+                "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
+                _ => strings(catalog::element_names(kind)),
             }
         };
         ui.horizontal(|ui| {
             ui.add(TextEdit::singleline(&mut *field).desired_width((ui.available_width() - 110.0).max(60.0)))
                 .labelled_by(name.id);
-            catalogue_list(ui, model, key, field, articles);
+            catalogue_list(ui, model, &key, field, articles);
         });
     }
+}
+
+/// The dialog's values and parts, of a family whose template is read.
+fn new_machine_fields(ui: &mut Ui, model: &Model, form: &mut sim_app::model::NewMachine) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    ui.strong(tr("ui-new-values"));
+    let wrong = form.numbers().err();
+    let family = &sim_app::model::FAMILIES[form.family];
+    let height = 0.4 * ui.ctx().content_rect().height();
+    ScrollArea::vertical().id_salt("new-scroll").max_height(height).show(ui, |ui| {
+        Grid::new("new-values").num_columns(2).show(ui, |ui| {
+            for (i, (field, text)) in family.fields().iter().zip(form.values.iter_mut()).enumerate() {
+                let label = model.new_machine_label(field);
+                let name = if wrong == Some(i) {
+                    ui.colored_label(ink(over_limit()), format!("{} {label}", sign(over_limit())))
+                } else {
+                    ui.label(label.as_str())
+                };
+                ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
+                ui.end_row();
+            }
+        });
+    });
+    ui.strong(tr("ui-new-parts"));
+    // A delta has no belt: its belt and belt axis stay the template's.
+    let shown = if family.belt() { 6 } else { 4 };
+    parts_fields(ui, model, None, &mut form.parts[..shown]);
 }
 
 /// The "New machine" dialog over everything else while `inputs.new_machine` holds it: a family, its main values (each
@@ -2849,33 +3231,16 @@ pub fn new_machine(ctx: &egui::Context, model: &Model, actions: &mut Vec<Action>
             ui.label(tr("ui-new-name"));
             ui.add(TextEdit::singleline(&mut form.name).hint_text(tr("ui-new-name-hint")).desired_width(330.0));
         });
-        ui.strong(tr("ui-new-values"));
-        let wrong = form.numbers().err();
-        let family = &FAMILIES[form.family];
-        let height = 0.4 * ctx.content_rect().height();
-        egui::ScrollArea::vertical().id_salt("new-scroll").max_height(height).show(ui, |ui| {
-            Grid::new("new-values").num_columns(2).show(ui, |ui| {
-                for (i, (field, text)) in family.fields().iter().zip(form.values.iter_mut()).enumerate() {
-                    let label = model.new_machine_label(field);
-                    let name = if wrong == Some(i) {
-                        ui.colored_label(ink(LIMIT), label.as_str())
-                    } else {
-                        ui.label(label.as_str())
-                    };
-                    ui.add(TextEdit::singleline(text).desired_width(90.0)).labelled_by(name.id);
-                    ui.end_row();
-                }
-            });
-        });
-        ui.strong(tr("ui-new-parts"));
-        // A delta has no belt: its belt and belt axis stay the template's.
-        let shown = if family.belt() { 6 } else { 4 };
-        let mut parts: [String; PARTS.len()] = std::array::from_fn(|i| form.parts.get(i).cloned().unwrap_or_default());
-        parts_fields(ui, model, &mut parts);
-        form.parts[..shown].clone_from_slice(&parts[..shown]);
+        let filled = form.fill();
+        if !filled {
+            ui.spinner();
+        }
+        if filled {
+            new_machine_fields(ui, model, &mut form);
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(wrong.is_none(), egui::Button::new(tr("ui-new-create"))).clicked() {
+            if ui.add_enabled(filled && form.numbers().is_ok(), egui::Button::new(tr("ui-new-create"))).clicked() {
                 actions.push(Action::NewMachine);
             }
             close |= ui.button(tr("ui-new-cancel")).clicked();
@@ -2943,7 +3308,7 @@ fn path(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
                 for (i, (value, name)) in frame.iter_mut().zip(["x", "y", "z", "rx", "ry", "rz"]).enumerate() {
                     let (speed, unit) = if i < 3 { (0.001, " m") } else { (0.5, "°") };
                     ui.label(name);
-                    ui.add(egui::DragValue::new(value).speed(speed).suffix(unit));
+                    ui.add(drag(value).speed(speed).suffix(unit));
                 }
             }
         });
@@ -2955,9 +3320,9 @@ fn path(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
                 }
                 if let Some([speed, lift]) = &mut inputs.path_drawing {
                     ui.label(tr("ui-path-drawing-speed"));
-                    ui.add(egui::DragValue::new(speed).speed(0.005).range(1e-4..=100.0).suffix(" m/s"));
+                    ui.add(drag(speed).speed(0.005).range(1e-4..=100.0).suffix(" m/s"));
                     ui.label(tr("ui-path-drawing-lift"));
-                    ui.add(egui::DragValue::new(lift).speed(0.001).suffix(" m"));
+                    ui.add(drag(lift).speed(0.001).suffix(" m"));
                 }
             });
         }
@@ -2970,15 +3335,16 @@ fn path(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Actio
         let plot = plot("path-planned").height(200.0).x_axis_label(&across).y_axis_label(up);
         // Two axes of the machine are drawn to the same scale, so that a circle is one.
         let plot = if model.session.axes.len() > 1 { plot.data_aspect(1.0) } else { plot };
-        let drawn = plot
-            .show(ui, |plot| plot.line(Line::new(tr("ui-path-planned"), points.clone()).color(PALETTE[1]).width(1.8)));
+        let drawn = plot.show(ui, |plot| {
+            plot.line(Line::new(tr("ui-path-planned"), points.clone()).color(colours()[1]).width(1.8))
+        });
         let series = || vec![(tr("ui-path-planned"), points.clone(), false)];
-        save_menu(&drawn.response, model, &tr("ui-path-planned"), &across, series, actions);
+        save_menu(&drawn, model, &tr("ui-path-planned"), &across, series, actions);
     }
     crate::views::path_colouring(ui, model, inputs);
     for (rows, key) in tables.iter().zip(["ui-path-result", "ui-analysis-motors", "ui-analysis-verdicts"]) {
         heading(ui, model, key, Analysis::Path);
-        table(ui, &format!("path-{key}"), rows, None);
+        table(ui, model, &format!("path-{key}"), rows, None);
     }
     torque_speed(ui, model, Analysis::Path, actions);
     workspace(ui, model, inputs);
@@ -3001,11 +3367,7 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
     let axes = &model.session.axes;
     let mut z = slice.z;
     if ui
-        .add(Slider::new(&mut z, slice.heights.0..=slice.heights.1).text(format!(
-            "{} [{}]",
-            tr(axes[2].key),
-            axes[2].unit
-        )))
+        .add(slide(&mut z, slice.heights.0..=slice.heights.1).text(format!("{} [{}]", tr(axes[2].key), axes[2].unit)))
         .changed()
     {
         inputs.workspace_z = Some(z);
@@ -3018,7 +3380,6 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
         ui.radio_value(&mut inputs.workspace_by, WorkspaceColour::Acceleration, tr("ui-workspace-acceleration"))
             .on_hover_text(tr("ui-workspace-acceleration-hint"));
     });
-    let by_acceleration = inputs.workspace_by == WorkspaceColour::Acceleration;
     let gone = |k: &usize| slice.nodes[*k].1;
     let top = (0..slice.nodes.len()).filter(gone).map(|k| slice.acceleration[k]).fold(0.0, f64::max);
     let side = ui.available_width().min(360.0);
@@ -3027,16 +3388,7 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
         if !condition.is_finite() {
             return None;
         }
-        let color = if by_acceleration {
-            let [r, g, b] = trail_color((1.0 - slice.acceleration[k] / top.max(1e-12)) as f32)
-                .map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
-            Color32::from_rgb(r, g, b)
-        } else if condition > slice.limit {
-            LIMIT
-        } else {
-            let [r, g, b] = trail_color((condition.ln() / slice.limit.ln()) as f32).map(|c| (c * 255.0) as u8);
-            Color32::from_rgb(r, g, b)
-        };
+        let color = workspace_color(inputs.workspace_by, condition, slice.acceleration[k], (slice.limit, top));
         Some(if goes { color } else { color.gamma_multiply(0.3) })
     });
     let travel = Rect::from_two_pos(map.place(axes[0].min, axes[1].min), map.place(axes[0].max, axes[1].max));
@@ -3061,16 +3413,39 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
             tr("quantity-condition-number")
         ));
     }
+    workspace_scale(ui, model, inputs.workspace_by, (slice.limit, top));
+    ui.weak(tr("ui-workspace-faint"));
+}
+
+/// The colour of a place in the workspace, on the map and on the body in the 3D view: by the condition number, up to the
+/// rated `limit` and red above it, or by the acceleration, down from the best there is, `top`.
+pub fn workspace_color(
+    by: sim_app::insight::WorkspaceColour,
+    condition: f64,
+    acceleration: f64,
+    (limit, top): (f64, f64),
+) -> Color32 {
+    let share = match by {
+        sim_app::insight::WorkspaceColour::Acceleration => 1.0 - acceleration / top.max(1e-12),
+        _ if condition > limit => return over_limit(),
+        _ => condition.ln() / limit.ln(),
+    };
+    let [r, g, b] = trail_color(share as f32).map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+    Color32::from_rgb(r, g, b)
+}
+
+/// The scale of `workspace_color` with the values at its ends.
+fn workspace_scale(ui: &mut Ui, model: &Model, by: sim_app::insight::WorkspaceColour, (limit, top): (f64, f64)) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal(|ui| {
-        if by_acceleration {
+        if by == sim_app::insight::WorkspaceColour::Acceleration {
             let unit = tr("unit-m-per-s2");
             scale_bar(ui, &format!("{} {unit}", short(top)), &format!("0 {unit}"), trail_color);
         } else {
-            scale_bar(ui, "1", &short(slice.limit), trail_color);
-            ui.colored_label(ink(LIMIT), format!("■ {}", tr("ui-workspace-above")));
+            scale_bar(ui, "1", &short(limit), trail_color);
+            ui.colored_label(ink(over_limit()), format!("{} {}", sign(over_limit()), tr("ui-workspace-above")));
         }
     });
-    ui.weak(tr("ui-workspace-faint"));
 }
 
 /// A drive trace from a file, replayed through the simulator, and what it says the config should be.
@@ -3090,10 +3465,10 @@ fn trace(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
     });
     for (rows, key) in tables.iter().zip(["ui-trace-replay", "ui-trace-fit", "ui-trace-identify"]) {
         heading(ui, model, key, Analysis::Trace);
-        table(ui, key, rows, None);
+        table(ui, model, key, rows, None);
     }
     for line in model.trace_advice() {
-        ui.label(line);
+        ui.label(numbers::shown(&line));
     }
     let overlay = model.overlay();
     if !overlay.is_empty() {
@@ -3123,13 +3498,15 @@ fn trace(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
         ui.strong(&title);
         let plot = plot(key).height(150.0).link_axis("overlay", [true, false]).link_cursor("overlay", [true, false]);
         let drawn = plot.x_axis_label(tr("ui-time")).show(ui, |plot| {
-            for ((name, measured, simulated), color) in lines.iter().zip(PALETTE.iter().cycle()) {
+            for ((name, measured, simulated), color) in lines.iter().zip(colours().iter().cycle()) {
+                shapes(plot, measured, *color);
+                shapes(plot, simulated, *color);
                 plot.line(Line::new(name, measured.clone()).color(*color).width(1.8));
                 plot.line(Line::new(name, simulated.clone()).color(*color).style(LineStyle::dashed_dense()).width(1.2));
             }
         });
         save_menu(
-            &drawn.response,
+            &drawn,
             model,
             &title,
             &tr("ui-time"),
@@ -3176,14 +3553,14 @@ fn points(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         .show_rows(ui, height, count + 1, |ui, rows| {
             if let Some((_, shown)) = model.points_table(rows.start.saturating_sub(1)..rows.end.saturating_sub(1)) {
                 let body = if rows.start == 0 { shown } else { shown[1..].to_vec() };
-                table(ui, "points-rows", &body, None);
+                table(ui, model, "points-rows", &body, None);
             }
         });
 }
 
 /// Frequency on a logarithmic axis: the plot runs over log10(f) and the ticks show f.
 pub fn hertz(mark: GridMark, _: &std::ops::RangeInclusive<f64>) -> String {
-    format!("{:.3}", 10f64.powf(mark.value)).trim_end_matches('0').trim_end_matches('.').to_string()
+    numbers::shown(format!("{:.3}", 10f64.powf(mark.value)).trim_end_matches('0').trim_end_matches('.'))
 }
 
 /// A phase over log10(f), unwrapped in both directions, so that a lag beyond half a turn does not jump to the top of the
@@ -3200,13 +3577,13 @@ fn sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
     let found = model.sweep_table();
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("ui-sweep-from"));
-        ui.add(DragValue::new(&mut inputs.sweep_from).speed(0.5).range(0.1..=10000.0));
+        ui.add(drag(&mut inputs.sweep_from).speed(0.5).range(0.1..=10000.0));
         ui.label(tr("ui-sweep-to"));
-        ui.add(DragValue::new(&mut inputs.sweep_to).speed(1.0).range(0.1..=10000.0));
+        ui.add(drag(&mut inputs.sweep_to).speed(1.0).range(0.1..=10000.0));
         ui.label(tr("ui-sweep-count"));
-        ui.add(DragValue::new(&mut inputs.sweep_count).range(2..=400));
+        ui.add(drag(&mut inputs.sweep_count).range(2..=400));
         ui.label(tr("ui-sweep-amplitude"));
-        ui.add(DragValue::new(&mut inputs.sweep_amplitude).speed(0.01).range(1e-4..=100.0));
+        ui.add(drag(&mut inputs.sweep_amplitude).speed(0.01).range(1e-4..=100.0));
         run_button(ui, model, "ui-sweep-run", Analysis::Sweep, actions);
         if found.is_some() && ui.button(tr("ui-clear")).clicked() {
             actions.push(Action::Clear(Analysis::Sweep));
@@ -3216,21 +3593,24 @@ fn sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
         heading(ui, model, "ui-sweep-gain", Analysis::Sweep);
         motor_keys(ui, model);
         plot("sweep-gain").height(160.0).link_axis("sweep", [true, false]).x_axis_formatter(hertz).show(ui, |plot| {
-            for ((motor, points), color) in model.session.motors.iter().zip(sweeps).zip(PALETTE.iter().cycle()) {
+            for ((motor, points), color) in model.session.motors.iter().zip(sweeps).zip(colours().iter().cycle()) {
                 let line: Vec<[f64; 2]> = points.iter().map(|p| [p.frequency.log10(), 20.0 * p.gain.log10()]).collect();
+                shapes(plot, &line, *color);
                 plot.line(Line::new(tr(motor.key), line).color(*color).width(1.8));
             }
         });
         ui.strong(format!("{} [°], {} [{}]", tr("ui-tuning-phase"), tr("ui-tuning-frequency"), tr("unit-hz")));
         plot("sweep-phase").height(120.0).link_axis("sweep", [true, false]).x_axis_formatter(hertz).show(ui, |plot| {
-            for ((motor, points), color) in model.session.motors.iter().zip(sweeps).zip(PALETTE.iter().cycle()) {
-                plot.line(Line::new(tr(motor.key), phase_line(points)).color(*color).width(1.8));
+            for ((motor, points), color) in model.session.motors.iter().zip(sweeps).zip(colours().iter().cycle()) {
+                let line = phase_line(points);
+                shapes(plot, &line, *color);
+                plot.line(Line::new(tr(motor.key), line).color(*color).width(1.8));
             }
         });
         heading(ui, model, "ui-sweep-found", Analysis::Sweep);
-        table(ui, "ui-sweep-found", rows, None);
+        table(ui, model, "ui-sweep-found", rows, None);
         for line in model.sweep_notes() {
-            ui.label(line);
+            ui.label(numbers::shown(&line));
         }
     }
     ui.separator();
@@ -3248,10 +3628,10 @@ fn sweep(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Acti
     });
     if let Some(rows) = model.sweep_fit_table() {
         heading(ui, model, "ui-sweep-fit", Analysis::SweepFit);
-        table(ui, "ui-sweep-fit", &rows, None);
+        table(ui, model, "ui-sweep-fit", &rows, None);
     }
     if let Some(line) = model.sweep_fit_advice() {
-        ui.label(line);
+        ui.label(numbers::shown(&line));
     }
 }
 
@@ -3288,7 +3668,7 @@ fn tuning(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             ];
             for (key, value, unit) in values {
                 ui.weak(tr(key));
-                ui.monospace(format!("{value:.1} {unit}"));
+                ui.monospace(numbers::shown(&format!("{value:.1} {unit}")));
             }
         });
         plot("tuning-step").height(150.0).x_axis_label(tr("ui-time")).show(ui, |plot| {
@@ -3300,7 +3680,7 @@ fn tuning(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
                     .color(Color32::GRAY),
             );
             let points: Vec<[f64; 2]> = result.step.trace.iter().map(|(t, y)| [*t, y * scale]).collect();
-            plot.line(Line::new(tr("quantity-position"), points).color(PALETTE[1]).width(1.8));
+            plot.line(Line::new(tr("quantity-position"), points).color(colours()[1]).width(1.8));
         });
         ui.strong(format!("{} · {} [{}]", tr(axis.key), tr("ui-tuning-gain"), tr("unit-db")));
         plot("tuning-gain").height(130.0).link_axis("tuning", [true, false]).x_axis_formatter(hertz).show(ui, |plot| {
@@ -3313,7 +3693,7 @@ fn tuning(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             );
             let points: Vec<[f64; 2]> =
                 result.response.iter().map(|p| [p.frequency.log10(), 20.0 * p.gain.log10()]).collect();
-            plot.line(Line::new(tr("ui-tuning-gain"), points).color(PALETTE[0]).width(1.8));
+            plot.line(Line::new(tr("ui-tuning-gain"), points).color(colours()[0]).width(1.8));
         });
         ui.strong(format!(
             "{} · {} [°], {} [{}]",
@@ -3325,7 +3705,9 @@ fn tuning(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         plot("tuning-phase").height(110.0).link_axis("tuning", [true, false]).x_axis_formatter(hertz).show(
             ui,
             |plot| {
-                plot.line(Line::new(tr("ui-tuning-phase"), phase_line(&result.response)).color(PALETTE[2]).width(1.8));
+                plot.line(
+                    Line::new(tr("ui-tuning-phase"), phase_line(&result.response)).color(colours()[2]).width(1.8),
+                );
             },
         );
         modes_plot(ui, model, result);
@@ -3341,7 +3723,7 @@ fn modes_plot(ui: &mut Ui, model: &Model, result: &sim_app::model::Tuning) {
     let Some(axis) = model.session.axes.get(result.axis).filter(|_| count > 0) else { return };
     ui.strong(format!("{} [{}] · {} [{}]", tr("ui-tuning-modes"), tr("unit-hz"), tr(axis.key), axis.unit));
     let mut keys: Vec<_> = (0..count)
-        .map(|i| (format!("{} {}", tr("ui-tuning-mode"), i + 1), PALETTE[i % PALETTE.len()], false))
+        .map(|i| (format!("{} {}", tr("ui-tuning-mode"), i + 1), colours()[i % colours().len()], false))
         .collect();
     keys.push((tr("ui-tuning-shaper"), Color32::GRAY, true));
     key_row(ui, &keys);
@@ -3355,11 +3737,9 @@ fn modes_plot(ui: &mut Ui, model: &Model, result: &sim_app::model::Tuning) {
         for i in 0..count {
             let points: Vec<[f64; 2]> =
                 result.modes.iter().filter_map(|(at, modes)| Some([*at, modes.get(i)?.hz])).collect();
-            plot.line(
-                Line::new(format!("{} {}", tr("ui-tuning-mode"), i + 1), points)
-                    .color(PALETTE[i % PALETTE.len()])
-                    .width(1.8),
-            );
+            let color = colours()[i % colours().len()];
+            shapes(plot, &points, color);
+            plot.line(Line::new(format!("{} {}", tr("ui-tuning-mode"), i + 1), points).color(color).width(1.8));
         }
     });
 }
@@ -3376,10 +3756,10 @@ mod contrast_tests {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 1e-3);
         for light in [false, true] {
             let ctx = egui::Context::default();
-            apply_theme(&ctx, light);
+            apply_theme(&ctx, PanelState { light, ..PanelState::default() });
             let visuals = ctx.global_style().visuals.clone();
             for (name, on) in [("panel", graphite()), ("button", machined())] {
-                let inks = [PLAN, ACTUAL, LIMIT, PASS, NOTE].map(ink);
+                let inks = [planned(), measured(), over_limit(), passing(), noted()].map(ink);
                 // Buttons carry the plain text alone.
                 let others: Vec<_> = if name == "panel" { inks.into_iter().chain([dim()]).collect() } else { vec![] };
                 for (i, text) in [chalk()].into_iter().chain(others).enumerate() {
@@ -3392,6 +3772,95 @@ mod contrast_tests {
                 assert!(contrast(visuals.widgets.inactive.bg_stroke.color, graphite()) >= 3.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    /// What a person sees of a linear colour: as it is, and without the red, the green or the blue cones (Machado,
+    /// Oliveira and Fernandes 2009, at full strength).
+    const SEEN: [[[f64; 3]; 3]; 4] = [
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+        [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+        [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+    ];
+
+    /// CIE L*a*b* of `color` as `seen` (D65).
+    fn lab(color: Color32, seen: &[[f64; 3]; 3]) -> [f64; 3] {
+        let [r, g, b, _] = egui::Rgba::from(color).to_array().map(f64::from);
+        let [r, g, b] = seen.map(|row| (row[0] * r + row[1] * g + row[2] * b).clamp(0.0, 1.0));
+        let f = |t: f64| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+        let y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+        let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+        [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+    }
+
+    /// The least distance (CIE76) between two of `colors`, however they are seen.
+    fn apart(colors: &[Color32]) -> f64 {
+        let mut least = f64::INFINITY;
+        for seen in &SEEN {
+            for (i, a) in colors.iter().enumerate() {
+                for b in &colors[..i] {
+                    let (a, b) = (lab(*a, seen), lab(*b, seen));
+                    least = least.min((0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt());
+                }
+            }
+        }
+        least
+    }
+
+    /// The palette for the colour blind keeps its colours apart for them, above all those that mean something; the usual
+    /// one does not (its red and green come within 13, two owners within 4), which is why there is another.
+    #[test]
+    fn the_second_palette_is_told_apart_without_red_green_or_blue_cones() {
+        let meaning = |p: &Palette| [p.planned, p.measured, p.over_limit, p.passing];
+        let all = |p: &Palette| [&meaning(p)[..], &p.owners[..]].concat();
+        // White on black is 100 apart, by definition.
+        assert!((apart(&[Color32::WHITE, Color32::BLACK]) - 100.0).abs() < 0.1);
+        assert!(apart(&meaning(&USUAL)) < 15.0 && apart(&all(&USUAL)) < 5.0);
+        let (of_meaning, of_all) = (apart(&meaning(&DISTINCT)), apart(&all(&DISTINCT)));
+        assert!(of_meaning > 35.0 && of_all > 19.0, "{of_meaning}, {of_all}");
+    }
+
+    /// Never the colour alone: with that palette each of the ten has a shape of its own on the lines and in the keys, and
+    /// the verdicts have their signs in both.
+    #[test]
+    fn beside_every_colour_there_is_a_shape_or_a_sign() {
+        let ctx = egui::Context::default();
+        for distinct in [false, true] {
+            apply_theme(&ctx, PanelState { distinct, ..PanelState::default() });
+            let signs = [sign(over_limit()), sign(planned()), sign(passing())];
+            assert!(signs.iter().all(|s| !s.is_empty()) && signs[0] != signs[1] && signs[1] != signs[2]);
+            let colors = [&[planned(), measured(), over_limit(), passing()][..], &colours()[..]].concat();
+            let glyphs: std::collections::BTreeSet<_> = colors.iter().map(|c| glyph(*c)).collect();
+            assert_eq!(glyphs.len(), if distinct { 10 } else { 1 }, "{glyphs:?}");
+        }
+        apply_theme(&ctx, PanelState::default());
+    }
+
+    /// Every sign and shape is a letter the window's fonts have; one they lack is an empty box.
+    #[test]
+    fn the_fonts_have_every_sign() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, PanelState { distinct: true, ..PanelState::default() });
+        let colors = [&[planned(), measured(), over_limit(), passing()][..], &colours()[..]].concat();
+        let mut signs: String = colors.iter().map(|c| glyph(*c)).chain(colors.iter().map(|c| sign(*c))).collect();
+        signs += "⏸▶→⚙?×▾−–·";
+        signs += &[include_str!("../i18n/en.ftl"), include_str!("../i18n/de.ftl")].concat().replace(['\n', '\r'], "");
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let missing: Vec<char> = ui.ctx().fonts_mut(|f| {
+                let mut font = f.fonts.font(&font.family);
+                let known = font.characters();
+                signs.chars().filter(|c| !known.contains_key(c)).collect()
+            });
+            assert!(missing.is_empty(), "{missing:?}");
+        });
+        apply_theme(&ctx, PanelState::default());
     }
 }
 

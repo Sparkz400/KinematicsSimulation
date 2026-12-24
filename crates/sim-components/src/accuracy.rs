@@ -369,6 +369,41 @@ pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<S
     Ok(Study { axes: results, tool, verdicts })
 }
 
+/// The test as rows: ISO 230-2 per axis, ISO 9283 at the tool, and the ratings the config has.
+pub fn findings(
+    entry: &MachineEntry,
+    cfg: &Config,
+    settings: Settings,
+) -> Result<crate::finding::Findings, ConfigError> {
+    use crate::finding::{Finding, Findings};
+    let study = study(entry, cfg, settings)?;
+    let machine = (entry.build)(&crate::catalog::resolve(entry, cfg)?)?;
+    let axes = machine.axes();
+    let mut found = Findings::new("accuracy-title");
+    for r in &study.axes {
+        let a = &axes[r.axis];
+        for (quantity, value) in [
+            ("axis_accuracy", r.accuracy),
+            ("axis_repeatability", r.repeatability),
+            ("axis_systematic", r.systematic),
+            ("axis_mean_range", r.mean_range),
+            ("axis_reversal", r.reversal),
+        ] {
+            found.rows.push(Finding::new(quantity, a.id, value, a.unit));
+        }
+    }
+    let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
+    let tool = &study.tool;
+    found.rows.push(Finding::new("tool_accuracy", "", tool.accuracy, unit));
+    found.rows.push(Finding::new("tool_repeatability", "", tool.repeatability, unit));
+    found.rows.push(Finding::new("tool_direction_variation", "", tool.direction_variation, unit));
+    for v in &study.verdicts {
+        let rating = if v.check == "positioning-accuracy" { "accuracy_rating" } else { "repeatability_rating" };
+        found.rows.push(Finding { limit: Some(v.limit), ok: Some(v.ok), ..Finding::new(rating, "", v.value, unit) });
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

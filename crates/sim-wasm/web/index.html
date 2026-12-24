@@ -25,7 +25,7 @@
   th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
   td.n { text-align: right; }
   .ok { color: var(--ok); font-weight: 600; } .fail { color: var(--fail); font-weight: 600; }
-  #status { color: var(--muted); } #error { color: var(--fail); white-space: pre-wrap; }
+  #status { color: var(--muted); white-space: pre-line; } #error { color: var(--fail); white-space: pre-wrap; }
   .scroll { overflow-x: auto; }
   .view { position: relative; margin: 8px 0 16px; }
   canvas#view { display: block; width: 100%; height: min(60vh, 520px); border: 1px solid var(--line); border-radius: 6px; touch-action: pan-y; cursor: grab; }
@@ -138,7 +138,7 @@ line,0.5,-0.4</textarea>
 "use strict";
 let wasm, current;
 // The module calls env.progress with the seconds simulated so far in a request; the page hears it while the request runs.
-const imports = { env: { progress: (seconds) => postMessage({ id: current, progress: seconds }) } };
+const imports = { env: { progress: (seconds) => postMessage({ id: current, progress: seconds }), now: () => Date.now() / 1000 } };
 const answer = () => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.out_ptr(), wasm.out_len()));
 function request(kind, text) {
   const bytes = new TextEncoder().encode(text);
@@ -238,17 +238,21 @@ function clearResults() {
   $("runstatus").textContent = "";
 }
 
+// A file as this version reads it, and what was changed for that where it is an older one.
+const brought = (name, text) => analyst.call(11, `${name}\n${lang()}\n${text}`);
+
 // A machine file (TOML) read by both workers; it then is a machine of the list.
 async function useFile(name, text) {
   $("error").textContent = "";
   try {
+    const { notes } = name.endsWith(".json") ? { notes: "" } : await brought(name, text);
     const [loaded] = await Promise.all([analyst.call(4, `${name}\n${lang()}\n${text}`), viewer.call(4, `${name}\n${lang()}\n${text}`)]);
     await loadMachines(loaded.id);
     $("config").value = loaded.config;
     clearResults();
     await applyConfig([], true);
     await renderForm();
-    $("status").textContent = tr("web-file-read", loaded.name);
+    $("status").textContent = [tr("web-file-read", loaded.name), notes].filter(Boolean).join("\n");
     startView();
   } catch (e) { $("error").textContent = e.message; }
 }
@@ -436,6 +440,16 @@ function cylinder(k = 32) {
   return [p, n];
 }
 
+// Half the cube, cut along y (WEDGE_MESH): a plate of any outline is drawn as its triangles.
+function wedge() {
+  const p = [], n = [], q = Math.SQRT1_2;
+  const [a, b, c] = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5]];
+  for (const y of [-0.5, 0.5]) for (const [x, z] of [a, b, c]) { p.push(x, y, z); n.push(0, Math.sign(y), 0); }
+  for (const [[x0, z0], [x1, z1], m] of [[a, b, [0, 0, -1]], [b, c, [q, 0, q]], [c, a, [-1, 0, 0]]])
+    for (const [x, y, z] of [[x0, -0.5, z0], [x1, -0.5, z1], [x1, 0.5, z1], [x0, -0.5, z0], [x1, 0.5, z1], [x0, 0.5, z0]]) { p.push(x, y, z); n.push(...m); }
+  return [p, n];
+}
+
 function program(gl, vs, fs) {
   const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const prog = gl.createProgram();
@@ -451,7 +465,7 @@ function setupView() {
   if (!gl) { $("viewnote").textContent = tr("web-no-webgl"); $("viewnote").dataset.t = "web-no-webgl"; return; }
   try { view.prog = program(gl, VS, FS); view.line = program(gl, LINE_VS, LINE_FS); }
   catch (e) { $("viewnote").textContent = e.message; return; }
-  for (const [p, n] of [cube(), cylinder()]) {
+  for (const [p, n] of [cube(), cylinder(), wedge()]) {
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     for (const [name, data] of [["p", p], ["n", n]]) {
@@ -463,7 +477,7 @@ function setupView() {
     }
     view.meshes.push([vao, p.length / 3]);
   }
-  view.meshes.push(view.meshes[0]); // OBSTACLE_MESH: the cube, drawn see-through
+  view.meshes.splice(2, 0, view.meshes[0]); // OBSTACLE_MESH: the cube, drawn see-through; WEDGE_MESH after it
   view.u = Object.fromEntries(["vp", "model", "color", "light", "alpha"].map((k) => [k, gl.getUniformLocation(view.prog, k)]));
   view.trailVao = gl.createVertexArray();
   gl.bindVertexArray(view.trailVao);
@@ -725,7 +739,7 @@ function showSizing() {
   const summary = failed ? tr("web-checks-fail", failed) : r.all_pass ? tr("web-all-pass") : r.summary;
   let html = `<p><b class="${failed ? "fail" : "ok"}">${esc(summary)}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
   if (r.warnings.length) html += `<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
-  html += `<div class="row"><h2>${esc(tr("web-verdicts"))}</h2> <button id="verdictcsv">${esc(tr("web-verdicts-csv"))}</button></div>`;
+  html += `<div class="row"><h2>${esc(tr("web-verdicts"))}</h2> <button id="verdictcsv">${esc(tr("web-verdicts-csv"))}</button> <button id="verdictsource">${esc(tr("web-verdicts-source"))}</button></div>`;
   html += `<table><thead><tr>${["web-check", "web-motor", "web-value", "web-limit", "web-margin", "web-result", "web-source", "web-note"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
   // A life above 1e6 h is shown as such, not as a figure (`marks::LIFE_CAP_H`); the CSV keeps the number.
   for (const v of r.verdicts) html += `<tr><td>${esc(v.label)}</td><td>${esc(v.motor ?? "")}</td><td class=n>${v.capped ? "&gt; 1e6" : significant(v.value)}</td><td class=n>${significant(v.limit)}</td>` +
@@ -735,6 +749,7 @@ function showSizing() {
   $("verdicts").innerHTML = html + "</tbody></table>";
   $("verdictcsv").addEventListener("click", () => save(`${r.machine}-verdicts.csv`, "check,motor,value,limit,result,unit,source,note\n" +
     r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.ok ? "ok" : "FAIL"},${v.unit},${v.source},${v.note_ids}\n`).join("")));
+  $("verdictsource").addEventListener("click", () => save(`${r.machine}-verdicts.csv.source.toml`, r.made_with));
   html = `<h2>${esc(tr("web-load"))}</h2><table><thead><tr><th></th>${r.motors.map((m) => `<th>${esc(m.name)}</th>`).join("")}</tr></thead><tbody>`;
   for (const c of MOTOR_COLUMNS) html += `<tr><td>${esc(tr("web-col-" + c))}</td>${r.motors.map((m) => `<td class=n>${fmt(m[c])}</td>`).join("")}</tr>`;
   html += `</tbody></table><h2>${esc(tr("web-machine-wide"))}</h2><table><tbody>`;
@@ -981,8 +996,12 @@ async function readHash() {
     $("configfile").addEventListener("change", async (e) => {
       const f = e.target.files[0]; e.target.value = "";
       if (!f) return;
-      $("config").value = await f.text();
-      try { await applyConfig([]); await renderForm(); } catch (err) { $("error").textContent = `${f.name}: ${err.message}`; }
+      try {
+        const { text, notes } = await brought(f.name, await f.text());
+        $("config").value = text;
+        await applyConfig([]); await renderForm();
+        if (notes) $("status").textContent = notes;
+      } catch (err) { $("error").textContent = `${f.name}: ${err.message}`; }
     });
     $("share").addEventListener("click", async () => {
       if ($("machine").value.startsWith("upload:")) { $("sharestatus").textContent = tr("web-share-upload"); return; }

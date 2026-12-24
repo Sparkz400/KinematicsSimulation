@@ -88,24 +88,24 @@ fn the_toggle_kinematics_match_the_hand_worked_linkage() {
 #[test]
 fn the_inverse_has_a_branch_on_each_side_of_the_dead_centre() {
     let p = press(&[]);
-    let before = p.crank_angle(0.001, true).unwrap();
+    let before = p.joint_at(0.001, true).unwrap();
     assert!((before + 0.2646374).abs() < 1e-7, "{before}");
     assert!((p.pose(before).phi[0] - 0.0816724).abs() < 1e-7);
-    assert!((p.crank_angle(0.0001, true).unwrap() + 0.0871754).abs() < 1e-7);
-    let after = p.crank_angle(0.001, false).unwrap();
+    assert!((p.joint_at(0.0001, true).unwrap() + 0.0871754).abs() < 1e-7);
+    let after = p.joint_at(0.001, false).unwrap();
     assert!(after > 0.0 && (p.pose(after).phi[0] + 0.0816724).abs() < 1e-7, "{after}");
     for q in [before, after] {
         assert!((0.3 - p.pose(q).x[0] - 0.001).abs() < 1e-12, "{q}");
     }
-    assert!(p.crank_angle(0.0, true).unwrap().abs() < 1e-9 && p.crank_angle(0.0, false).unwrap().abs() < 1e-9);
+    assert!(p.joint_at(0.0, true).unwrap().abs() < 1e-9 && p.joint_at(0.0, false).unwrap().abs() < 1e-9);
     // Round trip over the stroke, the ram's distance to the crank and back.
     for k in 0..=40 {
         let q = -2.0943951 * k as f64 / 40.0;
-        let back = p.crank_angle(0.3 - p.pose(q).x[0], true).unwrap();
+        let back = p.joint_at(0.3 - p.pose(q).x[0], true).unwrap();
         assert!((back - q).abs() < 1e-8, "{q} -> {back}");
     }
     // Beyond the links' reach: none.
-    assert!(p.crank_angle(0.31, true).is_none() && p.crank_angle(-0.001, true).is_none());
+    assert!(p.joint_at(0.31, true).is_none() && p.joint_at(-0.001, true).is_none());
 }
 
 /// The amplification: 10 N m of the motor through the ratio 10, loss-free, are 100 N m at the crank, which hold
@@ -131,7 +131,7 @@ fn the_toggle_amplifies_the_crank_torque_towards_the_dead_centre() {
 fn the_holding_torque_falls_towards_the_dead_centre() {
     let p = press(&[]);
     for (d, torque) in [(0.001, 79.3873), (0.0001, 23.4866)] {
-        let q = p.crank_angle(d, true).unwrap();
+        let q = p.joint_at(d, true).unwrap();
         assert!((p.holding_torque(q, 1e4) - torque).abs() < 1e-3, "{d}: {}", p.holding_torque(q, 1e4));
     }
     assert!((79.3873_f64 / (10.0 * 0.97) - 8.1843).abs() < 1e-3);
@@ -297,7 +297,7 @@ fn the_reflected_inertia_far_from_and_at_the_dead_centre_match_the_hand_calculat
 #[test]
 fn the_force_capacity_and_the_link_forces_match_the_hand_calculation() {
     let p = press(&["effects.gravity = false"]);
-    assert_eq!(p.crank_torque, 145.5);
+    assert_eq!(p.drive_force, 145.5);
     assert!((p.capacity(-PI / 2.0) - 3988.8543).abs() < 1e-3, "{}", p.capacity(-PI / 2.0));
     assert_eq!(p.capacity(f64::to_radians(-5.0)), 20000.0);
     let at_limit = constant_force(3988.8543);
@@ -310,11 +310,12 @@ fn the_force_capacity_and_the_link_forces_match_the_hand_calculation() {
     let force = constant_force(10000.0);
     let [upper, lower, rod] = force.link_forces(q, 1e-3, 0.0);
     let pose = force.pose(q);
-    let (s, c) = (force.t0 + q).sin_cos();
-    let along = [(pose.knee[0] - pose.pin[0]) / force.c, (pose.knee[1] - pose.pin[1]) / force.c];
+    let crate::toggle::Knee::Crank { r, c: rod_length, t0, .. } = force.knee_drive else { panic!("a crank") };
+    let (s, c) = (t0 + q).sin_cos();
+    let along = [(pose.knee[0] - pose.pin[0]) / rod_length, (pose.knee[1] - pose.pin[1]) / rod_length];
     // The rod pushes the pin back along -along; its torque on the crank, (-rod along) . P_q, is what the press force
     // puts there through the links (-F x', -108.256 N m).
-    let crank = -rod * (along[0] * -force.r * s + along[1] * force.r * c);
+    let crank = -rod * (along[0] * -r * s + along[1] * r * c);
     let mut process = [0.0];
     force.process_torque(&[q], &[1e-3], &mut process);
     assert!((crank - process[0]).abs() < 1e-6 && (process[0] + 108.25575).abs() < 1e-4, "{crank} {process:?}");

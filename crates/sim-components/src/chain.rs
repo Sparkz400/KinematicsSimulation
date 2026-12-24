@@ -42,16 +42,19 @@ pub fn solve_in_place(a: &mut [f64], x: &mut [f64]) -> bool {
             }
             x.swap(p, c);
         }
-        for r in c + 1..n {
-            let f = a[r * n + c] / a[c * n + c];
-            for k in c..n {
-                a[r * n + k] -= f * a[c * n + k];
+        let (above, below) = a.split_at_mut((c + 1) * n);
+        let row = &above[c * n + c..];
+        for (r, under) in below.chunks_exact_mut(n).enumerate() {
+            let under = &mut under[c..];
+            let f = under[0] / row[0];
+            for (u, v) in under.iter_mut().zip(row) {
+                *u -= f * v;
             }
-            x[r] -= f * x[c];
+            x[c + 1 + r] -= f * x[c];
         }
     }
     for c in (0..n).rev() {
-        let s: f64 = (c + 1..n).map(|k| a[c * n + k] * x[k]).sum();
+        let s: f64 = a[c * n + c + 1..(c + 1) * n].iter().zip(&x[c + 1..]).map(|(a, x)| a * x).sum();
         x[c] = (x[c] - s) / a[c * n + c];
     }
     x.iter().all(|v| v.is_finite())
@@ -107,11 +110,73 @@ pub fn eigen(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
     ((0..n).map(|k| a[k * n + k]).collect(), v)
 }
 
-/// The eigenvalues of the symmetric n x n matrix `a` (row by row), lowest first.
-pub fn eigenvalues(a: Vec<f64>, n: usize) -> Vec<f64> {
-    let mut eig = eigen(a, n).0;
-    eig.sort_by(f64::total_cmp);
-    eig
+/// The eigenvalues of the symmetric n x n matrix `a` (row by row), lowest first: made tridiagonal by Householder's
+/// reflections, then by QL steps with implicit shifts. To the rounding of the largest one, as `eigen`'s, for a fifth of its
+/// work: a condition number is asked for at every sample.
+pub fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
+    let (mut d, mut e, mut v, mut w) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    for k in 0..n.saturating_sub(2) {
+        // The reflection 1 - beta v v^T that leaves column k one entry below the diagonal; A - v w^T - w v^T, w = beta (A v -
+        // (beta v^T A v / 2) v), is A between two of it.
+        let first = a[(k + 1) * n + k];
+        let norm = (k + 1..n).map(|r| a[r * n + k].powi(2)).sum::<f64>().sqrt();
+        if norm == 0.0 {
+            continue;
+        }
+        let kept = -norm.copysign(first);
+        (k + 1..n).for_each(|r| v[r] = a[r * n + k]);
+        v[k + 1] -= kept;
+        let beta = 1.0 / (norm * (norm + first.abs()));
+        (k + 1..n).for_each(|r| w[r] = beta * (k + 1..n).map(|c| a[r * n + c] * v[c]).sum::<f64>());
+        let half = 0.5 * beta * (k + 1..n).map(|r| v[r] * w[r]).sum::<f64>();
+        (k + 1..n).for_each(|r| w[r] -= half * v[r]);
+        for r in k + 1..n {
+            for c in k + 1..n {
+                a[r * n + c] -= v[r] * w[c] + w[r] * v[c];
+            }
+        }
+        a[(k + 1) * n + k] = kept;
+    }
+    for k in 0..n {
+        (d[k], e[k]) = (a[k * n + k], if k + 1 < n { a[(k + 1) * n + k] } else { 0.0 });
+    }
+    for l in 0..n {
+        // At most 60 steps an eigenvalue (it takes two or three; a NaN never settles).
+        for _ in 0..60 {
+            let small = |m: &usize| e[*m].abs() <= f64::EPSILON * (d[*m].abs() + d[*m + 1].abs());
+            let m = (l..n - 1).find(small).unwrap_or(n - 1);
+            if m == l {
+                break;
+            }
+            let shift = (d[l + 1] - d[l]) / (2.0 * e[l]);
+            let mut g = d[m] - d[l] + e[l] / (shift + (shift * shift + 1.0).sqrt().copysign(shift));
+            let (mut s, mut c, mut p) = (1.0, 1.0, 0.0);
+            let mut split = false;
+            for i in (l..m).rev() {
+                let (f, b) = (s * e[i], c * e[i]);
+                let r = (f * f + g * g).sqrt();
+                e[i + 1] = r;
+                if r == 0.0 {
+                    d[i + 1] -= p;
+                    split = true;
+                    break;
+                }
+                (s, c) = (f / r, g / r);
+                g = d[i + 1] - p;
+                let t = (d[i] - g) * s + 2.0 * c * b;
+                p = s * t;
+                d[i + 1] = g + p;
+                g = c * t - b;
+            }
+            if !split {
+                d[l] -= p;
+                e[l] = g;
+            }
+            e[m] = 0.0;
+        }
+    }
+    d.sort_by(f64::total_cmp);
+    d
 }
 
 /// The inverse of a 3 x 3 matrix by its adjugate; `None` where it is singular.
@@ -247,6 +312,12 @@ impl<T, const N: usize> std::ops::Deref for Short<T, N> {
     type Target = [T];
     fn deref(&self) -> &[T] {
         &self.items[..self.len]
+    }
+}
+
+impl<T, const N: usize> AsRef<[T]> for Short<T, N> {
+    fn as_ref(&self) -> &[T] {
+        self
     }
 }
 
@@ -389,52 +460,100 @@ fn damped_ratio(
     None
 }
 
-/// `solve`'s elimination of a fixed-size matrix, kept for several right-hand sides: each solve does the very operations
-/// `solve` does, so the results are the same to the bit, without a heap allocation and with the matrix eliminated once.
+/// The last answer of a function of the joints alone, kept for the next question at the very same joints (to the bit):
+/// a step's first stage, its samples and its checks all ask for the mechanism's place at one state. Nothing but the
+/// joints tells the answer, so what was asked before does not show in it. Behind a lock as `platform::Anchors`; a copy
+/// starts empty.
+#[derive(Debug)]
+pub struct Last<const N: usize, V>(std::sync::Mutex<Option<([u64; N], V)>>);
+
+impl<const N: usize, V> Default for Last<N, V> {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+}
+
+impl<const N: usize, V> Clone for Last<N, V> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl<const N: usize, V: Clone> Last<N, V> {
+    /// `find`'s answer at the joints `q` (N of them), or the one kept from the last call where that was at the same.
+    pub fn at(&self, q: &[f64], find: impl FnOnce() -> Option<V>) -> Option<V> {
+        let key = std::array::from_fn(|i| q[i].to_bits());
+        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = lock().as_ref().filter(|(k, _)| *k == key) {
+            return Some(v.clone());
+        }
+        let found = find()?;
+        *lock() = Some((key, found.clone()));
+        Some(found)
+    }
+}
+
+/// The elimination of a fixed-size matrix (as `solve`, the largest entry of a column as its pivot), kept for several
+/// right-hand sides, without a heap allocation.
+#[derive(Debug, Clone, Copy)]
 pub struct Lu<const N: usize> {
-    a: [[f64; N]; N],
-    factor: [[f64; N]; N],
+    /// The upper triangle by rows; below the diagonal by columns: `lower[c][r]`, what row r took of row c.
+    upper: [[f64; N]; N],
+    lower: [[f64; N]; N],
+    /// 1 over the upper triangle's diagonal.
+    over: [f64; N],
     pivot: [usize; N],
 }
 
 impl<const N: usize> Lu<N> {
     /// `None` where `m` is singular (as `solve`).
     pub fn new(m: &[[f64; N]; N]) -> Option<Self> {
-        let (mut a, mut factor, mut pivot) = (*m, [[0.0; N]; N], [0; N]);
+        let (mut a, mut lower, mut over, mut pivot) = (*m, [[0.0; N]; N], [0.0; N], [0; N]);
         for c in 0..N {
-            let p = (c..N).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+            let mut p = c;
+            for r in c + 1..N {
+                if a[r][c].abs() > a[p][c].abs() {
+                    p = r;
+                }
+            }
             if !(a[p][c].abs() > 1e-300) {
                 return None;
             }
             a.swap(p, c);
-            pivot[c] = p;
+            (pivot[c], over[c]) = (p, 1.0 / a[c][c]);
+            let top = a[c];
             for r in c + 1..N {
-                let f = a[r][c] / a[c][c];
-                for k in c..N {
-                    a[r][k] -= f * a[c][k];
+                // The whole row, what is left of the diagonal too (nothing reads it): a fixed length runs in pairs.
+                let f = a[r][c] * over[c];
+                for (x, t) in a[r].iter_mut().zip(&top) {
+                    *x -= f * t;
                 }
-                factor[r][c] = f;
+                lower[c][r] = f;
             }
         }
-        Some(Self { a, factor, pivot })
+        Some(Self { upper: a, lower, over, pivot })
     }
 
     /// x with m x = b; `None` where it is not finite (as `solve`).
     pub fn solve(&self, mut x: [f64; N]) -> Option<[f64; N]> {
         for c in 0..N {
             x.swap(self.pivot[c], c);
+            let v = x[c];
             for r in c + 1..N {
-                x[r] -= self.factor[r][c] * x[c];
+                x[r] -= self.lower[c][r] * v;
             }
         }
         for c in (0..N).rev() {
-            let s: f64 = (c + 1..N).map(|k| self.a[c][k] * x[k]).sum();
-            x[c] = (x[c] - s) / self.a[c][c];
+            let mut v = x[c];
+            for k in c + 1..N {
+                v -= self.upper[c][k] * x[k];
+            }
+            x[c] = v * self.over[c];
         }
         x.iter().all(|v| v.is_finite()).then_some(x)
     }
 
-    /// m^-1 (rows), column by column as `solve` would find each; `None` where a column is not finite.
+    /// m^-1 (rows), column by column; `None` where a column is not finite.
     pub fn inverse(&self) -> Option<[[f64; N]; N]> {
         let mut inv = [[0.0; N]; N];
         for c in 0..N {
@@ -447,8 +566,45 @@ impl<const N: usize> Lu<N> {
     }
 }
 
-/// Joints (driven and passive) whose load the elastic model's derivatives keep on the stack; more take the heap.
-const ON_STACK: usize = 9;
+/// The most joints a joint machine has, driven (`MOTOR_IDS`) and passive (a rocking rod, a payload that swings about two
+/// axes): the room its working values take on the stack.
+const ON_STACK: usize = 10;
+
+/// How the joints are and move, for the forces a mechanism shows (`Mechanism::forces`): their places, speeds and accelerations,
+/// what each drive gives its joint, and what an obstacle pushes the tool with.
+#[derive(Clone, Copy)]
+pub struct Moving<'a> {
+    pub q: &'a [f64],
+    pub qd: &'a [f64],
+    pub qdd: &'a [f64],
+    pub force: &'a [f64],
+    pub push: [f64; 3],
+}
+
+impl Moving<'_> {
+    /// What the drives give the load at each joint once their guides' friction is taken off, M q'' + h less what pushes on
+    /// the tool, whose place `tool` tells.
+    pub fn on_load(&self, load: &dyn Mechanism, tool: impl Fn(&[f64]) -> Option<[f64; 3]>) -> Vec<f64> {
+        const STEP: f64 = 1e-6;
+        let n = self.q.len();
+        let (mut mass, mut held) = (vec![0.0; n * n], vec![0.0; n]);
+        load.dynamics(self.q, self.qd, &mut mass, &mut held);
+        for i in 0..n {
+            held[i] += (0..n).map(|j| mass[i * n + j] * self.qdd[j]).sum::<f64>();
+            if self.push != [0.0; 3] {
+                let at = |by: f64| {
+                    let mut q = self.q.to_vec();
+                    q[i] += by;
+                    tool(&q)
+                };
+                if let (Some(a), Some(b)) = (at(-STEP), at(STEP)) {
+                    held[i] -= (0..3).map(|k| self.push[k] * (b[k] - a[k]) / (2.0 * STEP)).sum::<f64>();
+                }
+            }
+        }
+        held
+    }
+}
 
 /// What a mechanism tells the joint machine.
 pub trait Mechanism: Send {
@@ -456,6 +612,12 @@ pub trait Mechanism: Send {
     /// the joints: velocity terms plus gravity. With the payload as it is attached. Where the mechanism has passive
     /// joints (`passive_joints`), q and q' hold them after the driven ones, and M and h are of them all.
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]);
+    /// The joints' acceleration under the forces `force` at them, M(q) q'' + h(q, q') = force, where the mechanism finds
+    /// it without its joints' mass matrix (a platform in its own coordinates); `false` where it does not: then by
+    /// `dynamics`. The same to rounding.
+    fn accelerate(&self, _q: &[f64], _qd: &[f64], _force: &[f64], _acc: &mut [f64]) -> bool {
+        false
+    }
     /// The load's potential energy (passive joints included, their springs not); its gravity torques are those of h at
     /// rest.
     fn potential(&self, q: &[f64]) -> f64;
@@ -506,6 +668,10 @@ pub trait Mechanism: Send {
     fn loss_power(&self, _q: &[f64], _qd: &[f64]) -> f64 {
         0.0
     }
+    /// As `Machine::substeps_wanted`, for a contact on a passive joint, at all joints' q and qd: 1 by default.
+    fn substeps_wanted(&self, _q: &[f64], _qd: &[f64], _dt: f64) -> u32 {
+        1
+    }
     fn set_payload_attached(&mut self, attached: bool);
     /// As `Machine::set_payload_share`: the share of the payload carried, told after every `set_payload_attached`.
     /// Ignored by default: the payload comes and goes as a step.
@@ -519,9 +685,12 @@ pub trait Mechanism: Send {
         Vec::new()
     }
     fn set_link_change(&mut self, _link: usize, _factor: f64, _moment: [f64; 3]) {}
-    /// As `Machine::own_legs`.
+    /// As `Machine::own_legs` and `Machine::leg_lines`.
     fn own_legs(&self) -> bool {
         false
+    }
+    fn leg_lines(&self, _tool: &[f64]) -> Vec<sim_core::Leg> {
+        Vec::new()
     }
 
     /// Joints to tool pose. The joints themselves by default.
@@ -532,6 +701,19 @@ pub trait Mechanism: Send {
     fn inverse(&self, tool: &[f64], q: &mut [f64]) -> bool {
         q.copy_from_slice(tool);
         true
+    }
+    /// `forward` with its derivative d tool / d q (axes x joints, row by row) into `jac`, from the mechanism's formulas;
+    /// `false` where it has none (`JointMachine::jacobian` then takes central differences, two `forward` per joint).
+    fn forward_with_jacobian(&self, _q: &[f64], _tool: &mut [f64], _jac: &mut [f64]) -> bool {
+        false
+    }
+    /// The mechanism as it is now, for a later question about it (`JointMachine::rest_slack`: thousands of poses, which
+    /// a cycle's first pick need not pay for). `None`: what is asked then is worked out ahead of the change.
+    fn as_it_is(&self) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
     }
     /// What `inverse` carries from one call to the next (a numerical inverse's last solution, which the next starts
     /// from), as a fixed count of numbers, for `Machine::memory`. None by default.
@@ -556,12 +738,24 @@ pub trait Mechanism: Send {
         false
     }
     fn break_through(&mut self, _q: &[f64], _qd: &[f64], _d: &[f64]) {}
+    /// A part bends for good under too much load (`yields`).
+    fn weak(&self) -> bool {
+        false
+    }
+    /// Whether a part has bent for good within `dt` under the torque `load` each joint's transmission passes on.
+    fn yields(&mut self, _load: &[f64], _dt: f64) -> bool {
+        false
+    }
     /// The bending modes of links that have broken off: their states are held at 0.
     fn dead_modes(&self) -> Vec<usize> {
         Vec::new()
     }
-    /// What has come off falls on for `dt` seconds.
-    fn fall(&mut self, _dt: f64) {}
+    /// Whether something has come off, for `fall`.
+    fn falling(&self) -> bool {
+        false
+    }
+    /// What has come off falls on for `dt` seconds, among the machine's parts and the obstacles `around`.
+    fn fall(&mut self, _dt: f64, _around: &crate::collision::Bodies) {}
     /// As `Machine::breakage` and `Machine::set_breakage`.
     fn breakage(&self) -> Vec<f64> {
         Vec::new()
@@ -589,6 +783,11 @@ pub trait Mechanism: Send {
     /// turning a joint up. Not conservative and not in `dynamics`: the torque breakdown counts it among the rest, and
     /// the feedforward leaves it out, as a drive does not know it.
     fn process_torque(&self, _q: &[f64], _qd: &[f64], _out: &mut [f64]) {}
+    /// The process's power into the machine, W, at all joints' q and qd, where it acts on a passive joint too (`dynamics` then has
+    /// it); `None`: that of `process_torque`.
+    fn process_power(&self, _q: &[f64], _qd: &[f64]) -> Option<f64> {
+        None
+    }
 
     /// As `Machine::cam` and `Machine::cam_at`: an electronic cam the mechanism runs as its cycle, its slaves the tool
     /// axes. None by default.
@@ -633,10 +832,25 @@ pub trait Mechanism: Send {
     }
 
     /// For effects.base_compliance (`Machine::frame_momentum`): the load's momentum at joints q and speeds qd (passive
-    /// ones included), in the frame of the tool pose's x, y, z, each driven joint's rotor adding `rotor_spin` (its
-    /// inertia times its speed: N m s, or N s for a linear motor's forcer) along its own axis. `None` by default.
+    /// ones included), in the frame of the tool pose's x, y, z, each driven joint's rotor adding `rotor_spin`
+    /// (`RotaryJoint::spin` times its speed: N m s, or N s for a linear motor's forcer) along its own axis. `None` by default.
     fn frame_momentum(&self, _q: &[f64], _qd: &[f64], _rotor_spin: &[f64]) -> Option<FrameMomentum> {
         None
+    }
+    /// Beside it, for `Machine::speed_momenta`: the momentum per unit speed of each joint and per unit of each
+    /// `rotor_spin`, and on a base that turns, at `nu`, the force of the load's inertia against each joint and the torque
+    /// against each rotor per unit of its inertia (`OnBase`), added to what they hold. `false`, the default, where the
+    /// mechanism does not say, or not for such a base.
+    fn on_base(
+        &self,
+        _q: &[f64],
+        _qd: &[f64],
+        _rotor_spin: &[f64],
+        _nu: Option<&[f64; 6]>,
+        _joints: &mut [OnBase],
+        _rotors: &mut [OnBase],
+    ) -> bool {
+        false
     }
     /// Bending modes of the load's links (effects.link_bending): its motion drives them and they move the tool; the
     /// joints feel them only where `flex_coupling` gives them two-way, else not (one-way, as `base::Based`). Their count
@@ -649,6 +863,11 @@ pub trait Mechanism: Send {
     fn flex_loads(&self, _q: &[f64], _qd: &[f64], _qdd: &[f64], _out: &mut [f64]) {}
     /// How far the tool pose moves at joints q when the modes deflect by `deflection`, into `out` (zeroed first).
     fn flex_shift(&self, _q: &[f64], _deflection: &[f64], _out: &mut [f64]) {}
+    /// Where what the bending links carry sits in the scene and how far the modes' deflections `d` move and turn it at all
+    /// joints' q (passive ones included): its point, its move (m) and its turn (rad). Zero by default.
+    fn bent_tool(&self, _q: &[f64], _d: &[f64]) -> [[f64; 3]; 3] {
+        [[0.0; 3]; 3]
+    }
     /// How far the tool pose moves at joints q by the bending's static part that has no coordinate of its own (the
     /// weights' load on a shape without inertia, state-free), into `out` (zeroed first): zero by default.
     fn static_shift(&self, _q: &[f64], out: &mut [f64]) {
@@ -664,6 +883,18 @@ pub trait Mechanism: Send {
     /// Draws the machine at joint positions `q` (passive ones included) with the motor shafts at `rotors` (rad) turning
     /// at `rotor_speeds`.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene);
+    /// `scene` with the links bent by their modes' deflections `d` (`flex_modes`), `out.exaggeration` times as far as they are.
+    fn bent_scene(&self, q: &[f64], _d: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.scene(q, rotors, rotor_speeds, out);
+    }
+    /// `scene` with at least the parts the collisions are looked for with (`collision_parts`, `collision_links`), the links
+    /// straight.
+    fn solids(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.scene(q, rotors, rotor_speeds, out);
+    }
+    /// The forces worth seeing (`Machine::forces`), at the joints' places, speeds and accelerations and the force (torque)
+    /// `force` each transmission gives its joint, as `signals` has them.
+    fn forces(&self, _moving: Moving, _out: &mut Vec<sim_core::Arrow>) {}
     fn scene_point(&self, _tool: &[f64]) -> Option<[f64; 3]> {
         None
     }
@@ -706,18 +937,21 @@ impl FlexKind {
 }
 
 /// The two-way bending modes (`Mechanism::flex_coupling`) at one moment, with T = 1/2 q'^T M q' + d'^T p +
-/// 1/2 d'^T M_d d' their share of the kinetic energy and V = -d^T Q_g of the potential:
+/// 1/2 d'^T M_d d' their share of the kinetic energy and V + 1/2 d^T K d, V = -d^T Q_g + V_s(q), of the potential:
 ///
 /// ```text
-/// M q'' + B^T d'' = tau - h + G         G = d (d^T Q_g) / dq, the joints' load as the bending moves the weights
+/// M q'' + B^T d'' = tau - h + G         G = -d (V + 1/2 d^T K d) / dq, as the bending moves the weights and K changes
 /// B q'' + M_d d'' = F - K d - C d'      F = Q_g - B' q' - 1/2 M_d' d'
 /// ```
 ///
-/// B' q' and M_d' along the motion, so that T + V + 1/2 d^T K d changes by the joints' work less C d'^2 alone.
+/// B' q' and M_d' along the motion, so that T + V + 1/2 d^T K d changes by the joints' work less C d'^2 alone. K and M_d
+/// follow the joints; C stays `FlexMode::damping`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlexCoupling {
     /// M_d, modes x modes, row by row.
     pub mass: Vec<f64>,
+    /// K, likewise.
+    pub stiffness: Vec<f64>,
     /// B, modes x joints (all, passive ones included), row by row.
     pub coupling: Vec<f64>,
     /// p = B q', per mode.
@@ -726,8 +960,47 @@ pub struct FlexCoupling {
     pub force: Vec<f64>,
     /// G, per joint.
     pub joint: Vec<f64>,
-    /// V = -d^T Q_g.
+    /// V.
     pub potential: f64,
+}
+
+/// What one joint's or rotor's speed is to the base the machine stands on (`Mechanism::on_base`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnBase {
+    /// The momentum and the angular momentum about the frame's origin it gives per unit.
+    pub momentum: [f64; 6],
+    /// What the moving base puts against it.
+    pub force: f64,
+}
+
+impl OnBase {
+    pub fn times(&self, k: f64) -> Self {
+        Self { momentum: self.momentum.map(|p| k * p), force: k * self.force }
+    }
+    pub fn add(&mut self, other: &Self) {
+        self.momentum.iter_mut().zip(&other.momentum).for_each(|(a, b)| *a += b);
+        self.force += other.force;
+    }
+}
+
+impl FlexCoupling {
+    /// The mass matrix of the joints and the modes behind them, `mass` the joints' own (`all` wide).
+    fn joined(&self, mass: &[f64], all: usize) -> Vec<f64> {
+        let f = self.momentum.len();
+        let size = all + f;
+        let mut m = vec![0.0; size * size];
+        for r in 0..all {
+            m[r * size..r * size + all].copy_from_slice(&mass[r * all..(r + 1) * all]);
+        }
+        for i in 0..f {
+            for j in 0..all {
+                m[(all + i) * size + j] = self.coupling[i * all + j];
+                m[j * size + all + i] = self.coupling[i * all + j];
+            }
+            m[(all + i) * size + all..(all + i + 1) * size].copy_from_slice(&self.mass[i * f..(i + 1) * f]);
+        }
+        m
+    }
 }
 
 /// One joint as the machine sees it: its drive, the joint's id and translation key (for friction contacts and signals),
@@ -743,6 +1016,13 @@ pub struct JointSpec {
     pub unit: &'static str,
 }
 
+/// One number per joint and one per pair of joints, on the stack: the integrator asks for
+/// them four times a sub-step, and the heap's allocations were a tenth of a six-joint arm's step.
+type Joints = Short<f64, ON_STACK>;
+type Square = Short<f64, { ON_STACK * ON_STACK }>;
+/// One per joint and per bending mode, five modes a link (two shapes in either plane, and its twist).
+type PerMode = Short<f64, 64>;
+
 pub struct JointMachine<M: Mechanism> {
     pub mechanism: M,
     pub joints: Vec<JointSpec>,
@@ -757,8 +1037,11 @@ pub struct JointMachine<M: Mechanism> {
     brake_engaged: bool,
     /// `Machine::setpoint_slack`, worked out when first asked for (`rest_sag`, 1.4 s on the seven-joint arm).
     rest_slack: std::sync::OnceLock<f64>,
+    /// The mechanism as built, once something `rest_sag` reads has changed before it was asked for.
+    built: Option<Box<M>>,
     /// Whether the payload is attached, as `set_payload_attached` last had it (attached as built).
     payload_attached: bool,
+    payload_share: f64,
     /// `Mechanism::passive_joints`: their angles and speeds follow the joint machine's own states.
     passive: Vec<(f64, f64)>,
     /// `Mechanism::passive_loss_row`, where there are passive joints.
@@ -768,20 +1051,16 @@ pub struct JointMachine<M: Mechanism> {
     flex: usize,
     /// Whether the modes are two-way (`Mechanism::flex_coupling`).
     two_way: bool,
-    /// An obstacle's push on the tool, per axis (`Machine::set_tool_force`), held until changed; empty for none.
+    /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the joints, driven and passive, and the
+    /// links' bending modes. Held until changed; empty for none.
     push: Vec<f64>,
     /// The forces on the joints' own coordinates (`Machine::set_axis_force`), empty for none, and whether the axes are the joints.
     axis_push: Vec<f64>,
     axes_are_joints: bool,
-    /// The joints and the Jacobian the push was last taken through (`push_on_joints`).
-    push_jacobian: std::sync::Mutex<(Vec<f64>, Vec<f64>)>,
     /// `Machine::take_fault_energy`.
     fault_energy: f64,
     balance: Balance,
 }
-
-/// How far (m or rad) the joints may move before the push's Jacobian is worked out again (`push_on_joints`).
-const PUSH_JACOBIAN_REUSE: f64 = 1e-5;
 
 /// The losses of one moment: per joint its friction, its motor's friction with the brake, its gearbox; then the stops
 /// and what the ripple gives off. And per joint the gearbox loss as a torque at the rotor.
@@ -817,7 +1096,7 @@ impl<M: Mechanism> JointMachine<M> {
         let mut stands = vec![0.0; axes.len()];
         mechanism.forward(&at, &mut stands);
         let axes_are_joints = axes.len() == joints.len() && stands == at;
-        Self {
+        let mut machine = Self {
             axis_push: Vec::new(),
             axes_are_joints,
             mechanism,
@@ -829,16 +1108,79 @@ impl<M: Mechanism> JointMachine<M> {
             motors,
             brake_engaged: false,
             rest_slack: std::sync::OnceLock::new(),
+            built: None,
             payload_attached: true,
+            payload_share: 1.0,
             passive,
             passive_row,
             flex,
             two_way,
             push: Vec::new(),
-            push_jacobian: std::sync::Mutex::new((Vec::new(), Vec::new())),
             fault_energy: 0.0,
             balance: Balance::default(),
+        };
+        machine.fit_switches();
+        machine
+    }
+
+    /// Gives each gearbox's efficiency switch the least inertia its joint drives (`Gearbox::fit_switch`): 1 / (M^-1)_kk, all
+    /// else free to give way (the other joints, the passive ones, two-way bending's modes), over a spread of poses in
+    /// the axes' ranges, with the payload and without.
+    fn fit_switches(&mut self) {
+        // (A spread: each axis by its own irrational step, Weyl's sequence; a loss-free gear has no switch.)
+        const POSES: usize = 24;
+        let (n, attached) = (self.n(), self.payload_attached);
+        let mut least = vec![f64::INFINITY; n];
+        if self.joints.iter().all(|j| j.drive.gearbox.efficiency == 1.0) {
+            return;
         }
+        // The inverse from no last solution, whose memory stays as the run has it (`rest_slack`).
+        let kept = self.mechanism.memory();
+        for carried in [!attached, attached] {
+            self.mechanism.set_payload_attached(carried);
+            for pose in 0..POSES {
+                let along = |i: usize| (0.5 + pose as f64 * (2.0 + i as f64).sqrt().fract()).fract();
+                let tool: Vec<f64> =
+                    self.axes.iter().enumerate().map(|(i, a)| a.min + (a.max - a.min) * along(i)).collect();
+                let mut q = vec![0.0; n];
+                self.mechanism.set_memory(&[]);
+                self.mechanism.inverse(&tool, &mut q);
+                if !q.iter().all(|q| q.is_finite()) {
+                    continue;
+                }
+                q.extend(self.mechanism.passive_rest(&q));
+                let inertia = self.driven_inertia(&q);
+                least.iter_mut().zip(inertia).filter(|(_, j)| *j > 0.0).for_each(|(l, j)| *l = l.min(j));
+            }
+        }
+        self.mechanism.set_memory(&kept);
+        if self.payload_share != f64::from(u8::from(attached)) {
+            self.mechanism.set_payload_share(self.payload_share);
+        }
+        for (joint, j) in self.joints.iter_mut().zip(least) {
+            joint.drive.gearbox.fit_switch(j);
+        }
+    }
+
+    /// 1 / (M^-1)_kk of each driven joint at all joints' q (`fit_switches`), NaN where the mass matrix is singular.
+    fn driven_inertia(&self, q: &[f64]) -> Vec<f64> {
+        let (all, f, still) = (q.len(), self.flex, vec![0.0; q.len()]);
+        let (mut mass, _) = self.load_all(q, &still);
+        if !self.elastic {
+            (0..self.n()).for_each(|k| mass[k * all + k] += self.joints[k].drive.reflected_inertia());
+        }
+        let coupling =
+            self.two_way.then(|| self.mechanism.flex_coupling(q, &still, &vec![0.0; f], &vec![0.0; f])).flatten();
+        let (size, whole) = match &coupling {
+            None => (all, mass.to_vec()),
+            Some(c) => (all + f, c.joined(&mass, all)),
+        };
+        (0..self.n())
+            .map(|k| {
+                let unit: Vec<f64> = (0..size).map(|i| if i == k { 1.0 } else { 0.0 }).collect();
+                solve(&whole, &unit).map_or(f64::NAN, |x| 1.0 / x[k])
+            })
+            .collect()
     }
 
     /// The balancers (`[[balancer]]`) in the driven joints' mass matrix (`all` wide) and load at q: their inertia, the
@@ -858,7 +1200,7 @@ impl<M: Mechanism> JointMachine<M> {
     /// What the machine works out from the mechanism once, after a fault changed that.
     fn mechanism_changed(&mut self) {
         self.passive = self.mechanism.passive_joints();
-        self.push_jacobian.get_mut().unwrap_or_else(|e| e.into_inner()).0.clear();
+        self.fit_switches();
     }
 
     /// The modes of links that have broken off stand still at 0 (`Mechanism::dead_modes`).
@@ -869,46 +1211,38 @@ impl<M: Mechanism> JointMachine<M> {
         }
     }
 
-    /// The push at the tool (`push`) on the driven joints at q: its virtual work per unit of each, through the Jacobian
-    /// `tool_state` takes the tool's speed with, sum_i F_i d tool_i / d q_k. `None` without a push. The Jacobian is
-    /// worked out again only where the joints have moved `PUSH_JACOBIAN_REUSE` from where it last was (a numerical one
-    /// is 2 n forward solutions, each a Newton's iteration on a parallel platform): what the push's power then misses of
-    /// the tool's speed is the Jacobian's change over that (a six-leg platform's move into a slab: 63 s against 39 s, its
-    /// budget 1.94e-5 of the supply against 1.91e-5; `sim-machines`' collision tests).
-    fn push_on_joints(&self, q: &[f64]) -> Option<Vec<f64>> {
-        if self.push.iter().all(|f| *f == 0.0) {
-            return None;
+    /// The push (`push`) on the driven joints, on the passive ones and on the bending modes: the parts of its generalised
+    /// force. Empty without one.
+    fn pushed(&self) -> [&[f64]; 3] {
+        let (n, all) = (self.n(), self.n() + self.passive.len());
+        if self.push.len() != all + self.flex || self.push.iter().all(|f| *f == 0.0) {
+            return [&[]; 3];
         }
-        let n = self.n();
-        let mut memo = self.push_jacobian.lock().unwrap_or_else(|e| e.into_inner());
-        if memo.0.len() != n || memo.0.iter().zip(q).any(|(a, b)| (a - b).abs() > PUSH_JACOBIAN_REUSE) {
-            *memo = (q.to_vec(), self.jacobian(q));
-        }
-        let jac = &memo.1;
-        Some((0..n).map(|k| self.push.iter().enumerate().map(|(i, f)| f * jac[i * n + k]).sum()).collect())
+        [&self.push[..n], &self.push[n..all], &self.push[all..]]
     }
 
-    /// The push at the tool on the bending modes at joints q: per mode the tool's move by a unit deflection
-    /// (`flex_shift`, linear in it) times the push. `None` without a push or modes.
-    fn push_on_modes(&self, q: &[f64]) -> Option<Vec<f64>> {
-        if self.flex == 0 || self.push.iter().all(|f| *f == 0.0) {
-            return None;
-        }
-        let unit = |m: usize| (0..self.flex).map(|i| if i == m { 1.0 } else { 0.0 }).collect::<Vec<f64>>();
-        let on = |m: usize| self.flex_shift(q, &unit(m)).iter().zip(&self.push).map(|(x, f)| x * f).sum();
-        Some((0..self.flex).map(on).collect())
-    }
-
-    /// `rest_sag` as it is at the build: worked out on first use, before anything it reads changes (the payload, a
-    /// link's mass), from the mechanism's inverse as built (no last solution), whose own memory it leaves as it was.
+    /// `rest_sag` as it is at the build: worked out on first use, from the mechanism as it was before anything it reads
+    /// changed (the payload, a link's mass; `keep_built`) and its inverse as built (no last solution), whose own memory
+    /// it leaves as it was.
     fn rest_slack(&self) -> f64 {
         *self.rest_slack.get_or_init(|| {
-            let kept = self.mechanism.memory();
-            self.mechanism.set_memory(&[]);
-            let slack = self.rest_sag();
-            self.mechanism.set_memory(&kept);
+            let mechanism = self.built.as_deref().unwrap_or(&self.mechanism);
+            let kept = mechanism.memory();
+            mechanism.set_memory(&[]);
+            let slack = self.rest_sag(mechanism);
+            mechanism.set_memory(&kept);
             slack
         })
+    }
+
+    /// Ahead of a change of the mechanism: keeps it for `rest_slack`, or works that out.
+    fn keep_built(&mut self) {
+        if self.elastic && self.built.is_none() && self.rest_slack.get().is_none() {
+            self.built = self.mechanism.as_it_is().map(Box::new);
+            if self.built.is_none() {
+                self.rest_slack();
+            }
+        }
     }
 
     /// How far the motors' pose can be from the tool's at rest, as the delta works it out: each gearbox twisted by the
@@ -916,7 +1250,7 @@ impl<M: Mechanism> JointMachine<M> {
     /// the corners and the centre of the axes' box, with the payload as it is (attached at the start); plus a tenth,
     /// at least the default 0.1 mm. That alone in the rigid model, whose gearboxes do not twist. An arm's gears under
     /// its weight: some mrad.
-    fn rest_sag(&self) -> f64 {
+    fn rest_sag(&self, mechanism: &M) -> f64 {
         let n = self.n();
         if !self.elastic {
             return 1e-4;
@@ -938,18 +1272,24 @@ impl<M: Mechanism> JointMachine<M> {
         let (mut q, mut tool, mut sagged) = (vec![0.0; n], vec![0.0; m], vec![0.0; m]);
         let mut most = 0f64;
         for pose in poses {
-            if !self.mechanism.inverse(&pose, &mut q) {
+            if !mechanism.inverse(&pose, &mut q) {
                 continue;
             }
-            let (_, gravity) = self.load(&q, &vec![0.0; n]);
+            // The passive joints at rest at zero, as `load` has them.
+            let all = n + self.passive.len();
+            let at: Joints = q.iter().copied().chain(std::iter::repeat_n(0.0, all - n)).collect();
+            let (mut mass, mut gravity) = (Square::zeros(all * all), Joints::zeros(all));
+            mechanism.dynamics(&at, &Joints::zeros(all), &mut mass, &mut gravity);
+            self.add_balance(&at, &mut mass, &mut gravity, all);
             // A process force that holds at rest (a press's force through a dwell) twists the gearbox too; the
             // mechanisms whose process acts only in motion put none here.
-            let process = self.process(&q, &vec![0.0; n]);
+            let mut process = Joints::zeros(n);
+            mechanism.process_torque(&q, &Joints::zeros(n), &mut process);
             let twisted: Vec<f64> = (0..n)
                 .map(|k| q[k] + self.joints[k].drive.gearbox.static_twist_at(q[k], gravity[k] - process[k]))
                 .collect();
-            self.mechanism.forward(&q, &mut tool);
-            self.mechanism.forward(&twisted, &mut sagged);
+            mechanism.forward(&q, &mut tool);
+            mechanism.forward(&twisted, &mut sagged);
             most = most.max(tool.iter().zip(&sagged).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max));
         }
         f64::max(1e-4, 1.1 * most)
@@ -987,9 +1327,7 @@ impl<M: Mechanism> JointMachine<M> {
         let (q, qd) = self.arms(s);
         let mut load = vec![0.0; self.flex];
         self.mechanism.flex_loads(q, qd, &acc[..q.len()], &mut load);
-        if let Some(push) = self.push_on_modes(q) {
-            load.iter_mut().zip(push).for_each(|(l, p)| *l += p);
-        }
+        load.iter_mut().zip(self.pushed()[2]).for_each(|(l, p)| *l += p);
         let ((d, rate), at, m) = (self.flex_state(s), self.flex_at(), self.flex);
         for (k, mode) in self.mechanism.flex_modes().iter().enumerate() {
             out[at + k] = rate[k];
@@ -1009,28 +1347,21 @@ impl<M: Mechanism> JointMachine<M> {
 
     /// The joints' accelerations from their `mass` and `rhs` (all joints, M q'' = rhs); two-way (`coupling`, see
     /// `FlexCoupling`) solved together with the modes', which follow the joints'. NaN where singular.
-    fn flex_solve(&self, coupling: Option<&FlexCoupling>, s: &[f64], mass: &[f64], rhs: &[f64]) -> Vec<f64> {
-        let Some(c) = coupling else {
-            return solve(mass, rhs).unwrap_or_else(|| vec![f64::NAN; rhs.len()]);
-        };
+    fn flex_solve(&self, c: &FlexCoupling, s: &[f64], mass: &[f64], rhs: &[f64]) -> PerMode {
         let (all, f) = (rhs.len(), self.flex);
         let size = all + f;
         let ((d, rate), modes) = (self.flex_state(s), self.mechanism.flex_modes());
-        let push = self.push_on_modes(&s[..self.n()]).unwrap_or_else(|| vec![0.0; f]);
-        let (mut m, mut b) = (vec![0.0; size * size], vec![0.0; size]);
-        for r in 0..all {
-            m[r * size..r * size + all].copy_from_slice(&mass[r * all..(r + 1) * all]);
-            b[r] = rhs[r] + c.joint[r];
-        }
+        let (mut m, mut b) = (c.joined(mass, all), vec![0.0; size]);
+        (0..all).for_each(|r| b[r] = rhs[r] + c.joint[r]);
         for i in 0..f {
-            for j in 0..all {
-                m[(all + i) * size + j] = c.coupling[i * all + j];
-                m[j * size + all + i] = c.coupling[i * all + j];
-            }
-            m[(all + i) * size + all..(all + i + 1) * size].copy_from_slice(&c.mass[i * f..(i + 1) * f]);
-            b[all + i] = c.force[i] - modes[i].stiffness * d[i] - modes[i].damping * rate[i] + push[i];
+            let held: f64 = c.stiffness[i * f..(i + 1) * f].iter().zip(d).map(|(k, d)| k * d).sum();
+            b[all + i] = c.force[i] - held - modes[i].damping * rate[i];
         }
-        solve(&m, &b).unwrap_or_else(|| vec![f64::NAN; size])
+        b[all..].iter_mut().zip(self.pushed()[2]).for_each(|(b, p)| *b += p);
+        if !solve_in_place(&mut m, &mut b) {
+            b.fill(f64::NAN);
+        }
+        b.into_iter().collect()
     }
 
     /// The two-way modes with the motors held (`Machine::modes`): the joints on their gearboxes' springs where they are
@@ -1047,10 +1378,10 @@ impl<M: Mechanism> JointMachine<M> {
         let free = if self.elastic { n } else { 0 };
         let size = free + f;
         let (load, _) = self.load(q, &rest(n));
-        let (mut m, mut k, mut damping) = (rest(size * size), rest(size), rest(size));
+        let (mut m, mut k, mut damping) = (rest(size * size), rest(size * size), rest(size));
         for r in 0..free {
             m[r * size..r * size + free].copy_from_slice(&load[r * n..r * n + free]);
-            k[r] = self.joints[r].drive.gearbox.at(q[r]).stiffness;
+            k[r * size + r] = self.joints[r].drive.gearbox.at(q[r]).stiffness;
         }
         for i in 0..f {
             for j in 0..free {
@@ -1058,14 +1389,15 @@ impl<M: Mechanism> JointMachine<M> {
                 m[j * size + free + i] = c.coupling[i * all + j];
             }
             m[(free + i) * size + free..(free + i + 1) * size].copy_from_slice(&c.mass[i * f..(i + 1) * f]);
-            (k[free + i], damping[free + i]) = (modes[i].stiffness, modes[i].damping);
+            k[(free + i) * size + free..(free + i + 1) * size].copy_from_slice(&c.stiffness[i * f..(i + 1) * f]);
+            damping[free + i] = modes[i].damping;
         }
         let c = |r: usize, w: f64| match r {
             _ if !damped => 0.0,
             r if r < free => self.joints[r].drive.gearbox.at(q[r]).damping_at(w),
             r => damping[r],
         };
-        generalized_modes(&m, &k, c, size)
+        matrix_modes_at(&m, &k, |r, col, w| if r == col { c(r, w) } else { 0.0 }, size)
     }
 
     /// An arm's joints on their gearboxes' springs with the motors held, at joints q (`Machine::modes`): K x = w^2 M x
@@ -1086,7 +1418,7 @@ impl<M: Mechanism> JointMachine<M> {
                 let (all, size) = (n + self.passive.len(), n + free);
                 ((0..size * size).map(|rc| whole[rc / size * all + rc % size]).collect::<Vec<_>>(), size)
             }
-            None => (self.load(q, &vec![0.0; n]).0, n),
+            None => (self.load(q, &vec![0.0; n]).0.to_vec(), n),
         };
         let extra = self.mechanism.passive_extra_damping();
         let k: Vec<f64> =
@@ -1097,6 +1429,20 @@ impl<M: Mechanism> JointMachine<M> {
             j => self.passive[j - n].1 + extra.get(j - n).copied().unwrap_or(0.0),
         };
         generalized_modes(&load, &k, c, size)
+    }
+
+    /// The bending modes' deflections at rest at the driven joints q (the passive ones at zero): two-way K d = Q_g with
+    /// K there, one-way each on its own spring.
+    fn bent_at_rest(&self, q: &[f64]) -> Vec<f64> {
+        let rest = |len: usize| vec![0.0; len];
+        let mut load = rest(self.flex);
+        if self.two_way {
+            let qa: Vec<f64> = q.iter().copied().chain(rest(self.passive.len())).collect();
+            let still = self.mechanism.flex_coupling(&qa, &rest(qa.len()), &load, &load);
+            return still.and_then(|c| solve(&c.stiffness, &c.force)).unwrap_or(load);
+        }
+        self.mechanism.flex_loads(q, &rest(q.len()), &rest(q.len()), &mut load);
+        load.iter().zip(self.mechanism.flex_modes()).map(|(l, m)| l / m.stiffness).collect()
     }
 
     /// The tool's move by the bending modes at joints q, deflections d: `Mechanism::flex_shift`.
@@ -1139,13 +1485,10 @@ impl<M: Mechanism> JointMachine<M> {
     }
 
     /// Rotor angles and speeds.
-    fn rotors(&self, s: &[f64]) -> (Vec<f64>, Vec<f64>) {
-        let n = self.n();
-        if self.elastic {
-            (s[2 * n..3 * n].to_vec(), s[3 * n..4 * n].to_vec())
-        } else {
-            (0..n).map(|k| (s[k] * self.joints[k].drive.ratio(), s[n + k] * self.joints[k].drive.ratio())).unzip()
-        }
+    fn rotors(&self, s: &[f64]) -> (Joints, Joints) {
+        let (mut angle, mut speed) = (Joints::zeros(self.n()), Joints::zeros(self.n()));
+        self.motor_state(s, &mut angle, &mut speed);
+        (angle, speed)
     }
 
     fn brakes<'a>(&self, s: &'a [f64]) -> &'a [f64] {
@@ -1155,26 +1498,23 @@ impl<M: Mechanism> JointMachine<M> {
     }
 
     /// The process's torques at the joints (`Mechanism::process_torque`).
-    fn process(&self, q: &[f64], qd: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0; self.n()];
+    fn process(&self, q: &[f64], qd: &[f64]) -> Joints {
+        let mut out = Joints::zeros(self.n());
         self.mechanism.process_torque(q, qd, &mut out);
         out
     }
 
     /// The driven joints' part of the load with the passive joints held at rest at zero: what the rigid feedforward
     /// and the poses at rest see (the payload as if fixed to the flange).
-    fn load(&self, q: &[f64], qd: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    fn load(&self, q: &[f64], qd: &[f64]) -> (Square, Joints) {
         let (n, p) = (self.n(), self.passive.len());
         if p == 0 {
-            let (mut mass, mut bias) = (vec![0.0; n * n], vec![0.0; n]);
-            self.mechanism.dynamics(q, qd, &mut mass, &mut bias);
-            self.add_balance(q, &mut mass, &mut bias, n);
-            return (mass, bias);
+            return self.load_all(q, qd);
         }
-        let rest = |x: &[f64]| -> Vec<f64> { x.iter().copied().chain(std::iter::repeat_n(0.0, p)).collect() };
+        let rest = |x: &[f64]| -> Joints { x.iter().copied().chain(std::iter::repeat_n(0.0, p)).collect() };
         let (mass, bias) = self.load_all(&rest(q), &rest(qd));
         let all = n + p;
-        ((0..n * n).map(|rc| mass[rc / n * all + rc % n]).collect(), bias[..n].to_vec())
+        ((0..n * n).map(|rc| mass[rc / n * all + rc % n]).collect(), bias[..n].iter().copied().collect())
     }
 
     /// The friction at the motors with the tool moving: per joint, at its speed q' (`joint_motion`), the motor shaft's
@@ -1201,9 +1541,9 @@ impl<M: Mechanism> JointMachine<M> {
     }
 
     /// The load of all joints, passive ones included.
-    fn load_all(&self, q: &[f64], qd: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    fn load_all(&self, q: &[f64], qd: &[f64]) -> (Square, Joints) {
         let all = q.len();
-        let (mut mass, mut bias) = (vec![0.0; all * all], vec![0.0; all]);
+        let (mut mass, mut bias) = (Square::zeros(all * all), Joints::zeros(all));
         self.mechanism.dynamics(q, qd, &mut mass, &mut bias);
         self.add_balance(q, &mut mass, &mut bias, all);
         (mass, bias)
@@ -1216,7 +1556,7 @@ impl<M: Mechanism> JointMachine<M> {
             return None;
         }
         let qa: Vec<f64> = q.iter().copied().chain(self.mechanism.passive_rest(q)).collect();
-        Some(self.load_all(&qa, &vec![0.0; qa.len()]).0)
+        Some(self.load_all(&qa, &vec![0.0; qa.len()]).0.to_vec())
     }
 
     /// Where the passive joints' angles start in the state; their speeds follow them.
@@ -1225,70 +1565,63 @@ impl<M: Mechanism> JointMachine<M> {
     }
 
     /// All joints' positions and speeds, passive ones after the driven ones.
-    fn all_joints(&self, s: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    fn all_joints(&self, s: &[f64]) -> (Joints, Joints) {
         let (p, at) = (self.passive.len(), self.passive_at());
         let (q, qd) = self.arms(s);
         (q.iter().chain(&s[at..at + p]).copied().collect(), qd.iter().chain(&s[at + p..at + 2 * p]).copied().collect())
     }
 
     /// The passive joints' spring and damper torques.
-    fn passive_torque(&self, qp: &[f64], qdp: &[f64]) -> Vec<f64> {
+    fn passive_torque(&self, qp: &[f64], qdp: &[f64]) -> Joints {
         self.passive.iter().zip(qp.iter().zip(qdp)).map(|((k, c), (q, qd))| -k * q - c * qd).collect()
     }
 
     /// Rigid model: the joints' accelerations (passive ones after the driven ones), and per driven joint the torque
     /// into its gearbox (after the rotor's own acceleration) and out of it, at the joint.
-    fn rigid_solve(&self, s: &[f64], torque: &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    fn rigid_solve(&self, s: &[f64], torque: &[f64]) -> (PerMode, Joints, Joints) {
         let (n, p) = (self.n(), self.passive.len());
         let all = n + p;
         let (q, qd) = self.arms(s);
         let (rotor, rotor_speed) = self.rotors(s);
         let brakes = self.brakes(s);
-        let joints;
-        let (qa, qda) = if p == 0 {
-            (q, qd)
-        } else {
-            joints = self.all_joints(s);
-            (&joints.0[..], &joints.1[..])
-        };
-        let (mass, bias) = self.load_all(qa, qda);
+        let (qa, qda) = self.all_joints(s);
+        let (mass, bias) = self.load_all(&qa, &qda);
         let springs = self.passive_torque(&qa[n..], &qda[n..]);
-        let drive: Vec<f64> = (0..n)
+        let drive: Joints = (0..n)
             .map(|k| {
                 self.joints[k].drive.rigid_drive(torque[k], rotor[k], rotor_speed[k], brakes[k], self.brake_engaged).0
             })
             .collect();
         let mut process = self.process(q, qd);
-        if let Some(push) = self.push_on_joints(q) {
-            process.iter_mut().zip(push).for_each(|(p, f)| *p += f);
-        }
+        let [push, on_passive, _] = self.pushed();
+        process.iter_mut().zip(push).for_each(|(p, f)| *p += f);
         process.iter_mut().zip(&self.axis_push).for_each(|(p, f)| *p += f);
-        let rest: Vec<f64> = (0..n)
+        let rest: Joints = (0..n)
             .map(|k| {
                 self.joints[k].drive.output_torque(q[k], qd[k]) - bias[k] + process[k] - self.balance_drag(k, q, qd)
             })
-            .chain((0..p).map(|i| springs[i] - bias[n + i]))
+            .chain((0..p).map(|i| springs[i] - bias[n + i] + on_passive.get(i).unwrap_or(&0.0)))
             .collect();
         let coupling = self.flex_coupling(s);
-        let solve_with = |loss: &[f64]| -> Vec<f64> {
-            let mut m = mass.clone();
+        let solve_with = |loss: &[f64]| -> PerMode {
+            let mut m = mass;
             for k in 0..n {
                 m[k * all + k] += loss[k] * self.joints[k].drive.reflected_inertia();
             }
-            let mut x: Vec<f64> = (0..all).map(|k| if k < n { loss[k] * drive[k] } else { 0.0 } + rest[k]).collect();
+            let mut x: Joints = (0..all).map(|k| if k < n { loss[k] * drive[k] } else { 0.0 } + rest[k]).collect();
             // Without two-way bending the plain solve, in place; with it the links' modes beside the joints.
             match coupling.as_ref() {
                 None => {
                     if !solve_in_place(&mut m, &mut x) {
                         x.fill(f64::NAN);
                     }
-                    x
+                    x.into_iter().collect()
                 }
-                Some(c) => self.flex_solve(Some(c), s, &m, &x),
+                Some(c) => self.flex_solve(c, s, &m, &x),
             }
         };
         // The loss factors of the torques going in, at their fixed point (`mech::settled_loss`).
-        let loss = crate::mech::settled_loss(vec![1.0; n], |loss| {
+        let loss = crate::mech::settled_loss(Joints::filled(n, 1.0), |loss| {
             let acc = solve_with(loss);
             (0..n)
                 .map(|k| {
@@ -1300,14 +1633,14 @@ impl<M: Mechanism> JointMachine<M> {
                 .collect()
         });
         let acc = solve_with(&loss);
-        let into: Vec<f64> = (0..n).map(|k| drive[k] - self.joints[k].drive.reflected_inertia() * acc[k]).collect();
+        let into: Joints = (0..n).map(|k| drive[k] - self.joints[k].drive.reflected_inertia() * acc[k]).collect();
         let out = (0..n).map(|k| loss[k] * into[k]).collect();
         (acc, into, out)
     }
 
     /// Joint accelerations (passive ones after the driven ones) and the force (torque) each transmission passes to its
     /// joint, in either model.
-    fn motion(&self, s: &[f64], torque: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    fn motion(&self, s: &[f64], torque: &[f64]) -> (PerMode, Joints) {
         let n = self.n();
         if self.elastic {
             let mut d = vec![0.0; self.state_len()];
@@ -1361,10 +1694,10 @@ impl<M: Mechanism> JointMachine<M> {
         // Two-way modes (`FlexCoupling`): d'^T p + 1/2 d'^T M_d d', -d^T Q_g and their springs.
         if let Some(c) = self.flex_coupling(s) {
             let ((d, rate), f) = (self.flex_state(s), self.flex);
-            for (i, mode) in self.mechanism.flex_modes().iter().enumerate() {
+            for i in 0..f {
                 let own: f64 = (0..f).map(|k| c.mass[i * f + k] * rate[k]).sum();
                 kinetic += rate[i] * (c.momentum[i] + 0.5 * own);
-                elastic += 0.5 * mode.stiffness * d[i] * d[i];
+                elastic += 0.5 * d[i] * (0..f).map(|k| c.stiffness[i * f + k] * d[k]).sum::<f64>();
             }
             potential += c.potential;
         }
@@ -1413,7 +1746,9 @@ impl<M: Mechanism> JointMachine<M> {
             powers[3 * n + 1] += (torque[k] - j.ripple.apply(torque[k], rotor[k])) * rotor_speed[k];
         }
         if self.mechanism.has_process() {
-            powers.push(-self.process(q, qd).iter().zip(qd).map(|(t, v)| t * v).sum::<f64>());
+            let (qa, qda) = self.all_joints(s);
+            let power = self.mechanism.process_power(&qa, &qda);
+            powers.push(-power.unwrap_or_else(|| self.process(q, qd).iter().zip(qd).map(|(t, v)| t * v).sum::<f64>()));
         }
         if self.two_way {
             let rate = self.flex_state(s).1;
@@ -1429,8 +1764,35 @@ impl<M: Mechanism> JointMachine<M> {
         Losses { powers, gear_at_rotor }
     }
 
-    /// The torque breakdown, loss powers, energies and friction signals of the effect views.
-    fn view_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+    /// The signals of `base_signals` from the motion's accelerations and transmission forces (`motion`).
+    fn own_signals(&self, s: &[f64], torque: &[f64], acc: &[f64], force: &[f64], out: &mut Vec<f64>) {
+        let (q, qd) = self.arms(s);
+        for k in 0..self.n() {
+            out.extend([q[k], force[k]]);
+            match self.joints[k].gear_lever {
+                // Ahead of the converter: more than the joint's force times the lever while it drives, less while the
+                // load drives it back.
+                Some(lever) => {
+                    let e = self.joints[k].drive.extra_efficiency;
+                    out.push(force[k] * lever * if force[k] * qd[k] >= 0.0 { 1.0 / e } else { e });
+                }
+                None if self.joints[k].unit != "m" => out.push(force[k]),
+                None => {}
+            }
+        }
+        let at = self.passive_at();
+        out.extend(&s[at..at + self.passive.len()]);
+        let jerk = if self.mechanism.reads_jerk() { self.joint_jerk(s, torque) } else { vec![0.0; acc.len()] };
+        self.mechanism.signals_with_jerk(q, qd, acc, &jerk, force, out);
+        out.extend_from_slice(self.flex_state(s).0);
+        if !self.balance.is_empty() {
+            self.balance.signals(q, qd, acc, out);
+        }
+    }
+
+    /// The torque breakdown, loss powers, energies and friction signals of the effect views, from the motion's
+    /// accelerations (`motion`).
+    fn view_signals(&self, s: &[f64], torque: &[f64], acc: &[f64], out: &mut Vec<f64>) {
         let n = self.n();
         let (q, qd) = self.arms(s);
         let (_, rotor_speed) = self.rotors(s);
@@ -1438,8 +1800,7 @@ impl<M: Mechanism> JointMachine<M> {
         let (qa, qda) = self.all_joints(s);
         let all = qa.len();
         let (mass, bias) = self.load_all(&qa, &qda);
-        let (at_rest, gravity) = self.load_all(&qa, &vec![0.0; all]);
-        let (acc, _) = self.motion(s, torque);
+        let (at_rest, gravity) = self.load_all(&qa, &Joints::zeros(all));
         let losses = self.losses(s, torque);
         for k in 0..n {
             let j = &self.joints[k].drive;
@@ -1625,13 +1986,83 @@ impl<M: Mechanism> JointMachine<M> {
     }
 }
 
+impl<M: Mechanism> JointMachine<M> {
+    /// `Mechanism::on_base` over the machine's `speeds`, each one's place in them and share to `put`.
+    fn on_base(&self, s: &[f64], speeds: &[usize], nu: Option<&[f64; 6]>, mut put: impl FnMut(usize, OnBase)) -> bool {
+        // (A counterweight's momentum comes on top: the base asks `frame_momentum`.)
+        if !self.balance.is_empty() {
+            return false;
+        }
+        let (n, (q, qd)) = (self.n(), self.all_joints(s));
+        let (all, passive) = (q.len(), self.passive_at() + self.passive.len());
+        let spin: Joints = self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.spin() * w).collect();
+        crate::rigid::room::<OnBase, 24, _>(all + n, |out| {
+            let (joints, rotors) = out.split_at_mut(all);
+            if !self.mechanism.on_base(&q, &qd, &spin, nu, joints, rotors) {
+                return false;
+            }
+            for (at, &state) in speeds.iter().enumerate() {
+                let joint = (0..all).find(|&i| state == if i < n { n + i } else { passive + i - n });
+                joint.into_iter().for_each(|i| put(at, joints[i]));
+                let rotor = (0..n).find(|&k| state == if self.elastic { 3 * n + k } else { n + k });
+                rotor.into_iter().for_each(|k| {
+                    let drive = &self.joints[k].drive;
+                    put(at, rotors[k].times(drive.spin() * if self.elastic { 1.0 } else { drive.ratio() }));
+                });
+            }
+            true
+        })
+    }
+}
+
 impl<M: Mechanism> Machine for JointMachine<M> {
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
+        out.fill([0.0; 6]);
+        turning.fill(0.0);
+        self.on_base(s, speeds, nu, |at, share| {
+            (0..6).for_each(|k| out[at][k] += share.momentum[k]);
+            turning[at] += share.force;
+        })
+    }
     /// The mechanism's (`Mechanism::frame_momentum`, passive joints included), each rotor's spin from the state.
     fn frame_momentum(&self, s: &[f64]) -> Option<FrameMomentum> {
         let (q, qd) = self.all_joints(s);
-        let spin: Vec<f64> =
-            self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.rotor_inertia * w).collect();
+        let spin: Vec<f64> = self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.spin() * w).collect();
         self.mechanism.frame_momentum(&q, &qd, &spin).and_then(|f| self.balance.with_weights(f, &q, &qd))
+    }
+    /// The load's mass matrix (`Mechanism::dynamics`), with two-way modes theirs beside it, and the rotors.
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, (q, qd)) = (self.n(), self.all_joints(s));
+        let (all, passive) = (q.len(), self.passive_at() + self.passive.len());
+        let mass = self.load_all(&q, &Joints::zeros(all)).0;
+        let mut whole = crate::base::SpeedMass::new(speeds, out);
+        let joint = |i: usize| if i < n { n + i } else { passive + i - n };
+        match self.two_way.then(|| self.mechanism.flex_coupling(&q, &qd, self.flex_state(s).0, self.flex_state(s).1)) {
+            Some(Some(c)) => {
+                let (size, joined, bent) = (all + self.flex, c.joined(&mass, all), self.flex_at() + self.flex);
+                let at: Vec<usize> = (0..size).map(|i| if i < all { joint(i) } else { bent + i - all }).collect();
+                whole.add(&at, |r, c| joined[r * size + c]);
+            }
+            _ => {
+                let at: Short<usize, 64> = (0..all).map(joint).collect();
+                whole.add(&at, |r, c| mass[r * all + c]);
+            }
+        }
+        for (k, j) in self.joints.iter().enumerate() {
+            if self.elastic {
+                whole.add_own(3 * n + k, j.drive.rotor_inertia);
+            } else {
+                whole.add_own(n + k, j.drive.reflected_inertia());
+            }
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -1689,10 +2120,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             }
             let mut shift = vec![0.0; self.axes.len()];
             if self.flex > 0 {
-                let mut load = vec![0.0; self.flex];
-                self.mechanism.flex_loads(&q, &vec![0.0; n], &vec![0.0; n], &mut load);
-                let modes = self.mechanism.flex_modes();
-                bent = load.iter().zip(&modes).map(|(l, m)| l / m.stiffness).collect();
+                bent = self.bent_at_rest(&q);
                 shift = self.flex_shift(&q, &bent);
             }
             // The rocking forearm rests sagged on its rod: the flange stands where the pose says.
@@ -1715,7 +2143,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             self.load(&q, &vec![0.0; n]).1
         } else {
             let all: Vec<f64> = q.iter().chain(&rest).copied().collect();
-            self.load_all(&all, &vec![0.0; all.len()]).1[..n].to_vec()
+            self.load_all(&all, &vec![0.0; all.len()]).1[..n].iter().copied().collect()
         };
         // Two-way, the bent links shift the weights: G of `FlexCoupling` at rest.
         let mut shift = vec![0.0; n];
@@ -1771,63 +2199,53 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             }
             return self.flex_rates(s, &acc, out);
         }
-        // Without passive joints the driven ones are all, as they stand in the state.
-        let joints;
-        let (qa, qda) = if p == 0 {
-            (q, qd)
-        } else {
-            joints = self.all_joints(s);
-            (&joints.0[..], &joints.1[..])
-        };
-        // The load, the process and the accelerations on the stack for up to `ON_STACK` joints: this runs four times a
-        // sub-step, and the heap's allocations were a tenth of a six-joint arm's step.
-        let all = n + p;
-        let (mut stack, mut heap) =
-            (([0.0; ON_STACK * ON_STACK], [0.0; ON_STACK], [0.0; ON_STACK], [0.0; ON_STACK]), None);
-        let (mass, bias, process, rhs): (&mut [f64], &mut [f64], &mut [f64], &mut [f64]) = if all <= ON_STACK {
-            (&mut stack.0[..all * all], &mut stack.1[..all], &mut stack.2[..n], &mut stack.3[..all])
-        } else {
-            let (m, b, pr, r) = heap.insert((vec![0.0; all * all], vec![0.0; all], vec![0.0; n], vec![0.0; all]));
-            (m, b, pr, r)
-        };
-        self.mechanism.dynamics(qa, qda, mass, bias);
-        self.add_balance(qa, mass, bias, all);
-        let springs = self.passive_torque(&qa[n..], &qda[n..]);
-        self.mechanism.process_torque(q, qd, process);
-        // An obstacle's push at the tool acts on the joints beyond the gearboxes, as the process does.
-        if let Some(push) = self.push_on_joints(q) {
-            process.iter_mut().zip(push).for_each(|(p, f)| *p += f);
-        }
+        // Per joint what its transmission passes on, and its own friction and stops.
+        let (mut process, mut rhs, mut own) = (self.process(q, qd), Joints::zeros(n + p), Joints::zeros(n));
+        // An obstacle's push acts on the joints beyond the gearboxes, as the process does.
+        let [push, on_passive, _] = self.pushed();
+        process.iter_mut().zip(push).for_each(|(p, f)| *p += f);
         process.iter_mut().zip(&self.axis_push).for_each(|(p, f)| *p += f);
-        for i in 0..p {
-            rhs[n + i] = springs[i] - bias[n + i];
-        }
         for k in 0..n {
             let j = &self.joints[k].drive;
             let u = self.arm(s, k);
-            let gear = j.gearbox.torque_with(s[2 * n + k], s[3 * n + k], q[k], qd[k], u);
+            let (gear, arm_rate) = j.gearbox.torque_and_arm([s[2 * n + k], s[3 * n + k], q[k], qd[k]], u);
             let (rotor_acc, brake_rate) =
                 j.rotor_under(torque[k], s[2 * n + k], s[3 * n + k], gear, s[4 * n + k], self.brake_engaged);
             if let Some(i) = self.arm_slot(k) {
-                out[i] = j.gearbox.arm(s[2 * n + k], q[k], u).1;
+                out[i] = arm_rate;
             }
-            rhs[k] = gear.output - bias[k] + j.output_torque(q[k], qd[k]) + process[k] - self.balance_drag(k, q, qd);
+            (rhs[k], own[k]) = (gear.output, j.output_torque(q[k], qd[k]));
             out[2 * n + k] = s[3 * n + k];
             out[3 * n + k] = rotor_acc;
             out[4 * n + k] = brake_rate;
+        }
+        if p == 0 && self.flex == 0 && self.balance.is_empty() {
+            let force: Joints = (0..n).map(|k| rhs[k] + own[k] + process[k]).collect();
+            if self.mechanism.accelerate(q, qd, &force, &mut out[n..2 * n]) {
+                return;
+            }
+        }
+        let (qa, qda) = self.all_joints(s);
+        let (mut mass, bias) = self.load_all(&qa, &qda);
+        let springs = self.passive_torque(&qa[n..], &qda[n..]);
+        for k in 0..n {
+            rhs[k] = rhs[k] - bias[k] + own[k] + process[k] - self.balance_drag(k, q, qd);
+        }
+        for i in 0..p {
+            rhs[n + i] = springs[i] - bias[n + i] + on_passive.get(i).unwrap_or(&0.0);
         }
         // Without two-way bending the plain solve, in place; with it the links' modes beside the joints.
         let coupling = self.flex_coupling(s);
         let coupled;
         let acc: &[f64] = match coupling.as_ref() {
             None => {
-                if !solve_in_place(mass, rhs) {
+                if !solve_in_place(&mut mass, &mut rhs) {
                     rhs.fill(f64::NAN);
                 }
-                rhs
+                &rhs
             }
             Some(c) => {
-                coupled = self.flex_solve(Some(c), s, mass, rhs);
+                coupled = self.flex_solve(c, s, &mass, &rhs);
                 &coupled
             }
         };
@@ -1838,9 +2256,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 
     fn tool_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         let (q, qd) = self.arms(s);
-        self.mechanism.forward(q, pos);
-        let jac = self.jacobian(q);
         let n = self.n();
+        let mut jac = Square::zeros(self.axes.len() * n);
+        self.forward_with_jacobian(q, pos, &mut jac);
         for (i, v) in vel.iter_mut().enumerate().take(self.axes.len()) {
             *v = (0..n).map(|k| jac[i * n + k] * qd[k]).sum();
         }
@@ -2041,65 +2459,62 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 
     fn set_payload_attached(&mut self, attached: bool) {
         if attached != self.payload_attached {
-            self.rest_slack();
+            self.keep_built();
         }
-        self.payload_attached = attached;
+        (self.payload_attached, self.payload_share) = (attached, if attached { 1.0 } else { 0.0 });
         self.mechanism.set_payload_attached(attached);
     }
     fn set_payload_share(&mut self, share: f64) {
+        self.payload_share = share;
         self.mechanism.set_payload_share(share);
     }
     fn own_legs(&self) -> bool {
         self.mechanism.own_legs()
     }
+    fn leg_lines(&self, tool_pose: &[f64]) -> Vec<sim_core::Leg> {
+        self.mechanism.leg_lines(tool_pose)
+    }
     fn links(&self) -> Vec<String> {
         self.mechanism.links()
     }
     fn set_link_change(&mut self, link: usize, factor: f64, moment: [f64; 3]) {
-        self.rest_slack();
+        self.keep_built();
         self.mechanism.set_link_change(link, factor, moment);
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
     }
-    /// A joint meeting its stop within the step (`RotaryJoint::stop_substeps`). Each gear's
-    /// efficiency switch near zero power at the step's start (`mech::Gearbox::fade_damping`) on the inertia it drives
-    /// there, 1 / (M^-1)_kk of the load's mass matrix (the other joints free): the cuts `mech::fade_substeps` asks for.
-    /// The most of them. The mass matrix only where a gear is near zero power.
-    fn substeps_wanted(&self, s: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
-        let (n, h) = (self.n(), dt / f64::from(substeps));
+    /// A joint's stop met within the step (`HardStop::substeps`), and what a passive joint meets.
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
         let (q, qd) = self.arms(s);
-        let stop_cuts = (0..n).map(|k| self.joints[k].drive.stop_substeps(q[k], qd[k], dt)).max().unwrap_or(1);
-        let rigid = (!self.elastic).then(|| self.rigid_solve(s, torque).2);
-        let damping: Vec<f64> = (0..n)
-            .map(|k| {
-                let gear = &self.joints[k].drive.gearbox;
-                let output = match &rigid {
-                    Some(out) => out[k],
-                    None => {
-                        gear.torque_with(s[2 * n + k], s[3 * n + k], s[k], s[n + k], self.arm(s, k)).rotor * gear.ratio
-                    }
-                };
-                gear.fade_damping(output, qd[k])
-            })
-            .collect();
-        if damping.iter().all(|c| *c == 0.0) {
-            return stop_cuts;
+        let cuts = (0..self.n()).map(|k| self.joints[k].drive.stop_substeps(q[k], qd[k], dt)).max().unwrap_or(1);
+        if self.passive.is_empty() {
+            return cuts;
         }
-        let (q, rates) = self.all_joints(s);
-        let (mass, _) = self.load_all(&q, &rates);
-        let all = q.len();
-        (0..n)
-            .filter(|&k| damping[k] > 0.0)
-            .map(|k| {
-                let unit: Vec<f64> = (0..all).map(|i| if i == k { 1.0 } else { 0.0 }).collect();
-                let inertia = solve(&mass, &unit).map_or(f64::NAN, |x| 1.0 / x[k]);
-                crate::mech::fade_substeps(damping[k], h, inertia)
-            })
-            .fold(stop_cuts, u32::max)
+        let (all, rates) = self.all_joints(s);
+        cuts.max(self.mechanism.substeps_wanted(&all, &rates, dt))
     }
-    /// The push acts on the joints beyond the gearboxes and on the links' bending modes, as the tool moves with each
-    /// (`push_on_joints`, `push_on_modes`), in either model; its power is the budget's crash row.
+    /// The joints, driven and passive, and the links' bending modes: whatever part of the machine touches moves with these
+    /// alone, so the clearance's slopes along them are that part's own (a payload swinging under the flange or carried by
+    /// bending links, a follower off its cam), and the push goes straight into their equations, beyond the gearboxes.
+    fn contact_axes(&self) -> usize {
+        self.n() + self.passive.len() + self.flex
+    }
+    fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let ((q, qd), (d, rate), all) = (self.all_joints(s), self.flex_state(s), self.n() + self.passive.len());
+        pos[..all].copy_from_slice(&q);
+        vel[..all].copy_from_slice(&qd);
+        pos[all..].copy_from_slice(d);
+        vel[all..].copy_from_slice(rate);
+    }
+    fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        let (n, all, passive, flex) = (self.n(), self.n() + self.passive.len(), self.passive_at(), self.flex_at());
+        out.clear();
+        out.extend_from_slice(s);
+        out[..n].copy_from_slice(&at[..n]);
+        out[passive..passive + all - n].copy_from_slice(&at[n..all]);
+        out[flex..flex + self.flex].copy_from_slice(&at[all..]);
+    }
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.push.clear();
         self.push.extend_from_slice(force);
@@ -2122,6 +2537,12 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         vel.copy_from_slice(qd);
     }
 
+    fn fall(&mut self, s: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        if self.mechanism.falling() {
+            let around = crate::collision::Bodies::among(self, s, around);
+            self.mechanism.fall(dt, &around);
+        }
+    }
     /// The gearboxes, in the order of `thermal_parts`.
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`), and so do the joints'
     /// presliding friction states (`ShaftFriction::commit`).
@@ -2129,7 +2550,6 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     /// `take_fault_energy`'s.
     fn after_step(&mut self, s: &mut [f64], dt: f64) {
         let n = self.n();
-        self.mechanism.fall(dt);
         let d = self.flex_state(s).0;
         if self.flex > 0 && self.mechanism.overloaded(&s[..n], d) {
             let before = self.energy(s);
@@ -2144,6 +2564,17 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             for k in 0..n {
                 let u = self.arm(s, k);
                 self.joints[k].drive.gearbox.commit_with(s[2 * n + k], s[k], u);
+            }
+            if self.mechanism.weak() {
+                let passed = |k: usize| {
+                    let gear = &self.joints[k].drive.gearbox;
+                    gear.torque_with(s[2 * n + k], s[3 * n + k], s[k], s[n + k], self.arm(s, k)).output
+                };
+                let (load, before) = ((0..n).map(passed).collect::<Vec<f64>>(), self.energy(s));
+                if self.mechanism.yields(&load, dt) {
+                    self.mechanism_changed();
+                    self.fault_energy += self.energy(s) - before;
+                }
             }
         }
         // The joints' positions and speeds lead the state in both models (`arms`).
@@ -2376,33 +2807,18 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         out
     }
 
-    fn base_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
-        let (q, qd) = self.arms(s);
+    /// Both lists from one evaluation of the motion.
+    fn signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         let (acc, force) = self.motion(s, torque);
-        for k in 0..self.n() {
-            out.extend([q[k], force[k]]);
-            match self.joints[k].gear_lever {
-                // Ahead of the converter: more than the joint's force times the lever while it drives, less while the
-                // load drives it back.
-                Some(lever) => {
-                    let e = self.joints[k].drive.extra_efficiency;
-                    out.push(force[k] * lever * if force[k] * qd[k] >= 0.0 { 1.0 / e } else { e });
-                }
-                None if self.joints[k].unit != "m" => out.push(force[k]),
-                None => {}
-            }
-        }
-        let at = self.passive_at();
-        out.extend(&s[at..at + self.passive.len()]);
-        let jerk = if self.mechanism.reads_jerk() { self.joint_jerk(s, torque) } else { vec![0.0; acc.len()] };
-        self.mechanism.signals_with_jerk(q, qd, &acc, &jerk, &force, out);
-        out.extend_from_slice(self.flex_state(s).0);
-        if !self.balance.is_empty() {
-            self.balance.signals(q, qd, &acc, out);
-        }
+        self.own_signals(s, torque, &acc, &force, out);
+        self.view_signals(s, torque, &acc, out);
+    }
+    fn base_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        let (acc, force) = self.motion(s, torque);
+        self.own_signals(s, torque, &acc, &force, out);
     }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
-        self.view_signals(s, torque, out);
+        self.view_signals(s, torque, &self.motion(s, torque).0, out);
     }
     fn loss_powers(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         out.extend(self.losses(s, torque).powers);
@@ -2447,7 +2863,16 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let (rotor, speed) = self.rotors(s);
         out.parts.clear();
         out.labels.clear();
-        self.mechanism.scene(&q, &rotor, &speed, out);
+        self.mechanism.bent_scene(&q, self.flex_state(s).0, &rotor, &speed, out);
+    }
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let ((q, qd), (acc, force)) = (self.all_joints(s), self.motion(s, torque));
+        let along = |key: &str| {
+            let place = self.axes.iter().position(|a| a.key == key).filter(|&i| self.axes[i].unit == "m");
+            place.and_then(|i| self.push.get(i)).copied().unwrap_or(0.0)
+        };
+        let push = ["axis-x", "axis-y", "axis-z"].map(along);
+        self.mechanism.forces(Moving { q: &q, qd: &qd, qdd: &acc, force: &force, push }, out);
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         self.mechanism.scene_point(tool)
@@ -2455,9 +2880,26 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 
     /// The boxes of the scene that the mechanism names (`Mechanism::collision_parts`).
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let mut scene = Scene::default();
-        self.scene(s, &mut scene);
-        sim_core::scene::scene_boxes(&scene.parts, self.mechanism.collision_parts())
+        let scene = self.stiff_scene(s);
+        let mut boxes = sim_core::scene::scene_boxes(&scene.parts, self.mechanism.collision_parts());
+        // The links stand straight here; what they carry is where their bending has it. (A box keeps its axes: only its
+        // centre goes with the turn.)
+        if self.flex > 0 {
+            let (q, _) = self.all_joints(s);
+            let [tip, move_by, turn] = self.mechanism.bent_tool(&q, self.flex_state(s).0);
+            for b in &mut boxes {
+                let r: [f64; 3] = std::array::from_fn(|i| b.centre[i] - tip[i]);
+                let swing =
+                    [turn[1] * r[2] - turn[2] * r[1], turn[2] * r[0] - turn[0] * r[2], turn[0] * r[1] - turn[1] * r[0]];
+                b.centre = std::array::from_fn(|i| b.centre[i] + move_by[i] + swing[i]);
+            }
+        }
+        boxes
+    }
+
+    /// The payload of an arm turns with its flange, near its links, and a platform tilts with its plate.
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        sim_core::scene::scene_turns(&self.stiff_scene(s).parts, self.mechanism.collision_parts())
     }
 
     /// The links of the mechanism (`Mechanism::collision_links`) as capsules, for the check of the machine's own parts.
@@ -2467,8 +2909,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         if links.is_empty() {
             return capsules;
         }
-        let mut scene = Scene::default();
-        self.scene(s, &mut scene);
+        let scene = self.stiff_scene(s);
         capsules.extend(scene.parts.iter().filter(|part| links.contains(&part.id)).filter_map(
             |part| match part.shape {
                 sim_core::Shape::Segment { to, width } => {
@@ -2481,7 +2922,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     }
 
     /// The exact adjacency of the links: link i with link i + 1, across a link of no length (the frames of a spherical
-    /// wrist coincide) to the next one, and with the links of no length at the end of the next one; the tool's boxes
+    /// wrist coincide) or shorter than its neighbours are thick (a wrist's) to the next one, and with the links of no length at the end of the next one; the tool's boxes
     /// with the last two links that have a length and those after them (the flange box reaches back over the link
     /// before the last). The obstacles' capsules come first among the capsules and are not joined to anything here.
     fn connected_bodies(&self, s: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
@@ -2493,8 +2934,8 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             return None;
         }
         let own = self.collision_capsules(s).len();
-        let long: Vec<bool> =
-            all.iter().map(|c| (0..3).map(|i| (c.to[i] - c.from[i]).powi(2)).sum::<f64>() > 1e-12).collect();
+        let length = |c: &sim_core::Capsule| (0..3).map(|i| (c.to[i] - c.from[i]).powi(2)).sum::<f64>().sqrt();
+        let long: Vec<bool> = all.iter().map(|c| length(c) > 1e-6).collect();
         let mut pairs = Vec::new();
         for i in own..capsules {
             // Up to and including the next link that has a length, and the links of no length at its end (a point at the
@@ -2505,7 +2946,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
                     break;
                 }
                 pairs.push((boxes + i, boxes + j));
-                reached |= long[j];
+                // Two links on either side of one shorter than they are thick overlap at every pose.
+                let thick = all[i].radius + all.get(j + 1).map_or(0.0, |next| next.radius);
+                reached |= long[j] && length(&all[j]) > thick;
             }
         }
         // The last two links with a length, and what comes after them.
@@ -2519,6 +2962,13 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 }
 
 impl<M: Mechanism> JointMachine<M> {
+    /// The scene with every link straight, a part a link: what the collisions are looked for with.
+    fn stiff_scene(&self, s: &[f64]) -> Scene {
+        let ((q, _), (rotor, speed), mut out) = (self.all_joints(s), self.rotors(s), Scene::default());
+        self.mechanism.solids(&q, &rotor, &speed, &mut out);
+        out
+    }
+
     /// The joints' positions, speeds and accelerations for the tool's pose, speed and acceleration. Where the tool is
     /// the joints, those themselves. With as many axes as joints: q' = J^-1 v and q'' = J^-1 (a - J' q'), J' q' the
     /// second difference of the forward kinematics along q'. With fewer (a redundant arm): by central differences of
@@ -2581,17 +3031,31 @@ impl<M: Mechanism> JointMachine<M> {
         (q, qd, qdd)
     }
 
-    /// d tool / d q (axes x joints, row by row), by central differences of `Mechanism::forward`; exact (to rounding)
-    /// where the tool is the joints.
+    /// d tool / d q (axes x joints, row by row): `forward_with_jacobian`'s.
     pub fn jacobian(&self, q: &[f64]) -> Vec<f64> {
+        let mut jac = Square::zeros(self.axes.len() * self.n());
+        self.forward_with_jacobian(q, &mut Joints::zeros(self.axes.len()), &mut jac);
+        jac.to_vec()
+    }
+
+    /// The tool at joints q and d tool / d q (axes x joints, row by row): the mechanism's own
+    /// (`Mechanism::forward_with_jacobian`), else by central differences of `Mechanism::forward`; exact where the tool is
+    /// the joints.
+    fn forward_with_jacobian(&self, q: &[f64], tool: &mut [f64], jac: &mut [f64]) {
         let (n, rows) = (self.n(), self.axes.len());
         // Where the tool is the joints, the identity to the bit: the difference quotient of the copy is off by up to
         // 1e-10, and a model switch that rebuilt the joints changed the tool's speed by that.
         if self.mechanism.tool_is_joints() {
-            return (0..rows * n).map(|i| if i / n == i % n { 1.0 } else { 0.0 }).collect();
+            self.mechanism.forward(q, tool);
+            jac.iter_mut().enumerate().for_each(|(i, v)| *v = if i / n == i % n { 1.0 } else { 0.0 });
+            return;
         }
-        let (mut jac, mut a, mut b) = (vec![0.0; rows * n], vec![0.0; rows], vec![0.0; rows]);
-        let mut p = q.to_vec();
+        if self.mechanism.forward_with_jacobian(q, tool, jac) {
+            return;
+        }
+        self.mechanism.forward(q, tool);
+        let (mut a, mut b) = (Joints::zeros(rows), Joints::zeros(rows));
+        let mut p: Joints = q.iter().copied().collect();
         for c in 0..n {
             let h = 1e-6 * q[c].abs().max(1.0);
             p[c] = q[c] + h;
@@ -2603,7 +3067,6 @@ impl<M: Mechanism> JointMachine<M> {
                 jac[r * n + c] = (a[r] - b[r]) / (2.0 * h);
             }
         }
-        jac
     }
 }
 
@@ -2634,6 +3097,25 @@ impl JointSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The eigenvalues alone against a matrix built from them and against `eigen`'s: H D H, H = 1 - 2 h h^T / 30 with
+    /// h = (1, 2, 3, 4) and D = diag(5, 1e-6, 2, 2), has D's, lowest first, a double one and one far below among them; a
+    /// diagonal matrix and one of a single entry are their own.
+    #[test]
+    fn the_eigenvalues_alone_are_those_the_matrix_was_built_from() {
+        let (h, own) = ([1.0, 2.0, 3.0, 4.0], [5.0, 1e-6, 2.0, 2.0]);
+        let mirror = |r: usize, c: usize| f64::from(u8::from(r == c)) - 2.0 * h[r] * h[c] / 30.0;
+        let a: Vec<f64> =
+            (0..16).map(|rc| (0..4).map(|k| mirror(rc / 4, k) * own[k] * mirror(k, rc % 4)).sum()).collect();
+        let got = eigenvalues(a.clone(), 4);
+        let mut slow = eigen(a, 4).0;
+        slow.sort_by(f64::total_cmp);
+        for (k, want) in [1e-6, 2.0, 2.0, 5.0].iter().enumerate() {
+            assert!((got[k] - want).abs() < 1e-14 && (slow[k] - want).abs() < 1e-14, "{got:?} {slow:?}");
+        }
+        assert_eq!(eigenvalues(vec![3.0, 0.0, 0.0, -1.0], 2), [-1.0, 3.0]);
+        assert_eq!(eigenvalues(vec![7.0], 1), [7.0]);
+    }
 
     /// The stack lists the derivative's vectors are made of read, iterate and compare as the `Vec`s they replace did: the
     /// entries in their order, to the bit, and only up to their length.

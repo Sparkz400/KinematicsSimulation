@@ -428,8 +428,12 @@ impl Instance {
         let text = if file.is_empty() {
             self.model.config_text.clone()
         } else {
-            std::fs::read_to_string(&file).map_err(|e| ("fmi-error-config", format!("{file}: {e}")))?
+            let text = std::fs::read_to_string(&file).map_err(|e| ("fmi-error-config", format!("{file}: {e}")))?;
+            sim_core::upgrade::read(sim_core::upgrade::Kind::Config, text, &file)
         };
+        for (key, detail) in sim_core::upgrade::noted() {
+            self.note(WARNINGS, fmi2Warning, &self.tr.tr_arg(key, &detail));
+        }
         let refused = |e: sim_core::ConfigError| ("fmi-error-config", self.tr.tr_arg(e.key(), e.detail()));
         let mut cfg = load_config(entry, &text).map_err(refused)?;
         for (index, v) in self.model.variables.iter().enumerate() {
@@ -789,8 +793,9 @@ impl Instance {
 
 /// The serialized state's format; a state of another one (format 2 replayed its steps, format 3 had the snapshot layout
 /// of before 25 November, format 4 had no checksum, format 5 had no fault state, format 6 not the faults themselves, format 7 not whether the set fault text had been injected,
-/// format 8 not what has slipped, format 9 not the workpiece and the force control) is refused by name.
-const STATE_MAGIC: &[u8] = b"sim-fmi state 10\0";
+/// format 8 not what has slipped, format 9 not the workpiece and the force control, format 10 not the faults of windings, inverters and switches,
+/// format 11 not what a gripper lets go and a longer list of what has broken) is refused by name.
+const STATE_MAGIC: &[u8] = b"sim-fmi state 12\0";
 
 impl FmuState {
     /// The state as bytes: the format, the FMU's version, then little-endian numbers, lengths as u64, texts as UTF-8,

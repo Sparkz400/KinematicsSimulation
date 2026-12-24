@@ -20,7 +20,7 @@ import kinematics_sim as ks
 # The tests name no machine (a rule of the architecture test): the first and the last of the registry.
 FIRST, LAST = ks.machines()[0]["id"], ks.machines()[-1]["id"]
 ROOT = Path(__file__).resolve().parents[3]
-CLI = ROOT / "target" / "release" / ("sim-cli.exe" if os.name == "nt" else "sim-cli")
+CLI = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / ("sim-cli.exe" if os.name == "nt" else "sim-cli")
 
 
 def cli(*args: str) -> list[dict[str, str]]:
@@ -203,6 +203,16 @@ def test_sizing_ranks_passing_motors_first():
     assert len(found["motor"]) > 0
     passes = list(found["passes"])
     assert passes == sorted(passes, reverse=True)
+
+
+def test_search_parts_tries_every_part_of_a_kind():
+    # Every machine has a motor a brake can sit on.
+    found = ks.search_parts(ks.Config(LAST), "brake")
+    assert {len(c) for c in found.values()} == {22} and set(found["maker"]) == {"mayr"}
+    passes = list(found["passes"])
+    assert passes == sorted(passes, reverse=True)
+    with pytest.raises(ValueError):
+        ks.search_parts(ks.Config(LAST), "wheel")
 
 
 @pytest.mark.slow
@@ -892,8 +902,23 @@ def test_the_error_budget_adds_up_and_the_cycle_is_learnt():
         ks.learn(cfg, gain=2.5)
 
 
-def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
+def test_the_tolerances_are_findings_and_a_bar(tmp_path):
     config = ks.Config(FIRST)
+    config["tolerances.class"] = "f"
+    found = ks.tolerances(config, poses=2, samples=200, report=str(tmp_path / "t.html"))
+    rows = {(r["quantity"], r["of"]): r["value"] for r in found["rows"]}
+    assert 0 < rows["tolerance_mean", "workspace"] < rows["tolerance_95", "workspace"] < rows["tolerance_997", "workspace"]
+    assert found["notes"] and (tmp_path / "t.html").exists()
+    # The same draw gives the same figures.
+    again = ks.tolerances(config, poses=2, samples=200)
+    assert [r["value"] for r in again["rows"]] == [r["value"] for r in found["rows"]]
+    with pytest.raises(ValueError):
+        ks.tolerances(config, samples=0)
+    assert all(m["geometry"] > 0 for m in ks.error_budget(config))
+
+
+def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
+    config = ks.Config(ks.machines()[1]["id"])  # few uncertain values, so the worst stop is found soon
     config["safety.device"] = "scanner"
     config["safety.detection_capability_m"] = 0.07
     found = ks.safety(config, stops=2, report=str(tmp_path / "s.html"))
@@ -904,6 +929,19 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     assert (tmp_path / "s.html").read_text(encoding="utf-8").count("<tr") > 5
     cabinet = {r["quantity"]: r for r in ks.electrics(config, lang="de")["rows"]}
     assert cabinet["fuse"]["ok"] and cabinet["motor_cable_section"]["unit"] == "mm²"
+    # The worst stop within the bounds is no shorter than the one as configured, and a given setting is not called missing.
+    stops = {(r["quantity"], r["of"]): r for r in ks.stopping(config, category=1, stops=2, bands=2)["rows"]}
+    as_set = stops["stopping_time", ""]
+    assert as_set["low"] <= as_set["value"] <= as_set["high"]
+    assert stops["stopping_time", "worst-case"]["value"] >= as_set["value"]
+    missing = next(n for n in found["notes"] if n.startswith("Not given"))
+    assert "safety.device =" not in missing and "safety.edition =" in missing
+    with pytest.raises(ValueError):
+        ks.stopping(config, category=3)
+    levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}
+    assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
+    rows = ks.accuracy(config, points=2, repeats=1, bands=2)["findings"]["rows"]
+    assert all(r["low"] <= r["value"] <= r["high"] for r in rows)
 
 
 def test_a_measuring_run_brings_the_model_to_the_machine(tmp_path):
@@ -945,3 +983,49 @@ density_kgm3 = 7850.0
     assert math.isclose(mass, 7850.0 * solid["volume_m3"], rel_tol=1e-9)
     assert (tmp_path / "mine-meshes" / "link-1.glb").exists()
     assert ks.run(ks.Config(machine_file=tmp_path / "mine.toml"), time=0.1)["time"][-1] > 0.09
+
+
+def test_a_result_says_what_it_was_made_with():
+    config = ks.Config(FIRST)
+    result = ks.analyze(config)
+    made = result.made_with
+    assert made["version"] == ks.__version__ == ks.build()["version"]
+    assert re.fullmatch("[0-9a-f]{64}", made["config_sha256"]) and re.fullmatch("[0-9a-f]{64}", made["catalogue_sha256"])
+    assert made["assumed"] and {"key", "value", "source"} <= made["assumed"][0].keys()
+    # The same values give the same hash, another value another one.
+    assert ks.Config(FIRST, text=config.to_toml()).made_with()["config_sha256"] == made["config_sha256"]
+    config["mass.payload_kg"] = config["mass.payload_kg"] + 0.5
+    assert config.made_with()["config_sha256"] != made["config_sha256"]
+
+
+def test_an_older_config_is_read_with_a_warning():
+    text = ks.Config(FIRST).to_toml().replace("format_version = 1", "format_version = 0")
+    with pytest.warns(UserWarning, match="0 -> 1"):
+        old = ks.Config(FIRST, text=text)
+    assert old["format_version"] == 1
+    with pytest.raises(ValueError, match="99"):
+        ks.Config(FIRST, text=text.replace("format_version = 0", "format_version = 99"))
+
+
+def test_all_loops_strength_and_full_physics_are_findings():
+    config = ks.Config(ks.machines()[1]["id"])
+    config["effects.gearbox_backlash"] = False
+    rows = {r["quantity"]: r for r in ks.coupled_margins(config)["rows"]}
+    alone = ks.margins(config)
+    # One motor: all loops together are that loop, at the last pose of both.
+    assert math.isclose(rows["mimo_sensitivity_peak"]["value"], alone["peak_sensitivity"][-1], rel_tol=0.02)
+    with pytest.raises(ValueError, match="strength"):
+        ks.strength(config)
+    config["ratings.required_life_h"] = 1000.0
+    signals = ks.signals(config)
+    force = next(i for i, unit in zip(signals["id"], signals["unit"]) if unit == "N")
+    config["strength.strut"] = [
+        {"id": "rod", "force": force, "length_m": 1.0, "round_mm": [20.0, 0.0], "young_modulus_pa": 73.1e9,
+         "yield_strength_pa": 324e6, "safety_factor": 1.0}
+    ]
+    judged = {r["quantity"]: r for r in ks.strength(config)["rows"]}
+    # Euler's load of that bar is 5666.4 N by hand (strength.rs); the force is the run's own highest.
+    peak = np.abs(ks.run(config, cycle=True)[force]).max()
+    assert math.isclose(judged["strut-buckling"]["value"], peak / 5666.4, rel_tol=0.02)
+    full = ks.full_physics(config)
+    assert any(r["before"] is not None and r["before"] != r["value"] for r in full["rows"]) and full["notes"]

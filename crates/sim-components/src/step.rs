@@ -21,7 +21,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
     pub solids: Vec<Solid>,
-    /// What was left out and why, for the user: a translation key and what it is about (number and kind of the entity).
+    /// What was left out or taken for granted and why, for the user: a translation key and what it is about (number and kind of the entity).
     pub skipped: Vec<(&'static str, String)>,
 }
 
@@ -100,9 +100,14 @@ struct Fail(u64);
 
 /// Placements of parts in a file: more is a mistake or malice.
 const MOST_PLACED: usize = 100_000;
-/// Triangles of all solids together.
-const MOST_TRIANGLES: usize = 20_000_000;
+/// Memory for all solids together: some million triangles.
+const MOST_BYTES: usize = 1 << 30;
 const DEEPEST_ASSEMBLY: usize = 64;
+const TOO_LARGE: &str = "step-too-large";
+/// Notes on what was left out; of more only the number is told.
+const MOST_SAID: usize = 1000;
+/// Points of one face's outline: a sheet with ten thousand round holes has a third of them.
+const MOST_OUTLINE: usize = 1_000_000;
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -126,6 +131,9 @@ pub fn read(text: &[u8], tolerance: f64) -> Result<Model, StepError> {
         loader.too_large();
     }
     let mut model = loader.model;
+    if loader.unsaid > 0 {
+        model.skipped.push(("step-skipped-more", loader.unsaid.to_string()));
+    }
     if !file.whole {
         model.skipped.insert(0, ("step-truncated", String::new()));
     }
@@ -175,7 +183,8 @@ struct Drawn {
     /// The integrals of x x, x y and so on about the centre of mass.
     second: M3,
     closed: bool,
-    triangles: usize,
+    /// What it takes where it is placed.
+    bytes: usize,
 }
 
 /// A part placed: the product, the placement, and the representations that are its shape from elsewhere.
@@ -188,9 +197,14 @@ struct Loader<'a, 'f> {
     file: &'f File<'a>,
     tolerance: f64,
     model: Model,
+    /// What `skip` has said.
+    said: HashSet<(&'static str, String)>,
+    /// How many times more there was something to say.
+    unsaid: usize,
     drawn: HashMap<u64, Option<Rc<Drawn>>>,
-    /// The solids not to be loaded again.
-    done: HashSet<u64>,
+    /// Of each solid drawn, in which `turn` it was; those of an earlier one are not loaded again.
+    done: HashMap<u64, u64>,
+    turn: u64,
     /// The colours of solids, shells and faces.
     colors: HashMap<u64, [f32; 3]>,
     /// Product definition to the representations of its shape, and back.
@@ -204,7 +218,7 @@ struct Loader<'a, 'f> {
     /// The products and representations on the way to where the loader is.
     way: Vec<u64>,
     placed: usize,
-    triangles: usize,
+    bytes: usize,
 }
 
 /// The entities that stand for a body, and where their shells are.
@@ -225,8 +239,11 @@ impl<'a, 'f> Loader<'a, 'f> {
             file,
             tolerance,
             model: Model::default(),
+            said: HashSet::new(),
+            unsaid: 0,
             drawn: HashMap::new(),
-            done: HashSet::new(),
+            done: HashMap::new(),
+            turn: 0,
             colors: HashMap::new(),
             shapes: HashMap::new(),
             owner: HashMap::new(),
@@ -235,24 +252,31 @@ impl<'a, 'f> Loader<'a, 'f> {
             within: HashMap::new(),
             way: Vec::new(),
             placed: 0,
-            triangles: 0,
+            bytes: 0,
         }
     }
 
     fn skip(&mut self, key: &'static str, id: u64, of: &str) {
         let what = self.file.show(id);
-        let entry = (key, if of.is_empty() { what } else { format!("{of}: {what}") });
-        if !self.model.skipped.contains(&entry) {
-            self.model.skipped.push(entry);
-        }
+        self.say(key, if of.is_empty() { what } else { format!("{of}: {what}") });
     }
 
-    /// Said once.
-    fn too_large(&mut self) {
-        let said = ("step-too-large", String::new());
-        if self.model.skipped.last() != Some(&said) {
-            self.model.skipped.push(said);
+    /// Once.
+    fn say(&mut self, key: &'static str, what: String) {
+        let entry = (key, what);
+        if self.said.contains(&entry) {
+            return;
         }
+        if self.said.len() >= MOST_SAID && key != TOO_LARGE {
+            self.unsaid += 1;
+            return;
+        }
+        self.said.insert(entry.clone());
+        self.model.skipped.push(entry);
+    }
+
+    fn too_large(&mut self) {
+        self.say(TOO_LARGE, String::new());
     }
 
     fn load(&mut self) {
@@ -280,7 +304,7 @@ impl<'a, 'f> Loader<'a, 'f> {
         placed.extend(self.file.of("REPRESENTATION_MAP").iter().filter_map(|&map| self.file.get(map)?.arg(1).id()));
         for inner in [false, true] {
             for rep in bare.iter().filter(|rep| placed.contains(rep) == inner) {
-                self.done = self.drawn.keys().copied().collect();
+                self.turn += 1;
                 self.representation(*rep, HERE, &[]);
             }
         }
@@ -454,9 +478,15 @@ impl<'a, 'f> Loader<'a, 'f> {
         Some(Place(transpose(&[f.x.map(|v| v * scale), f.y.map(|v| v * side), f.z.map(|v| v * scale)]), origin))
     }
 
-    /// With the units of a representation; mm and rad where it says none.
+    /// With the units of a representation; mm and rad where it says none (`solid` tells the user of the length).
     fn reader(&self, rep: u64) -> Reader<'a, 'f> {
-        let mut out = Reader { file: self.file, length: 1e-3, angle: 1.0 };
+        let [length, angle] = self.units(rep);
+        Reader { file: self.file, length: length.unwrap_or(1e-3), angle: angle.unwrap_or(1.0) }
+    }
+
+    /// A representation's units of length and angle, in m and rad, where it says them.
+    fn units(&self, rep: u64) -> [Option<f64>; 2] {
+        let mut out = [None; 2];
         let context = self.file.get(rep).and_then(|e| self.file.get(e.0.first()?.1.last()?.id()?));
         let Some(units) = context.as_ref().and_then(|c| c.part("GLOBAL_UNIT_ASSIGNED_CONTEXT")?.last()?.list()) else {
             return out;
@@ -465,9 +495,9 @@ impl<'a, 'f> Loader<'a, 'f> {
             let Some(e) = self.file.get(unit) else { continue };
             let Some(size) = self.unit(&e, 0).filter(|s| (1e-9..1e6).contains(s)) else { continue };
             if e.part("LENGTH_UNIT").is_some() {
-                out.length = size;
+                out[0] = Some(size);
             } else if e.part("PLANE_ANGLE_UNIT").is_some() {
-                out.angle = size;
+                out[1] = Some(size);
             }
         }
         out
@@ -484,7 +514,8 @@ impl<'a, 'f> Loader<'a, 'f> {
                 Value::Enum(b"MILLI") => 1e-3,
                 Value::Enum(b"MICRO") => 1e-6,
                 Value::Enum(b"NANO") => 1e-9,
-                _ => 1.0,
+                Value::Null => 1.0,
+                _ => return None,
             });
         }
         let by = self.file.get(e.part("CONVERSION_BASED_UNIT").filter(|_| depth < 4)?.last()?.id()?)?;
@@ -545,6 +576,9 @@ impl<'a, 'f> Loader<'a, 'f> {
             // Not into the shape of another product: that has its own place.
             let foreign = |r: &u64| own.is_some() && self.owner.get(r).is_some_and(|o| Some(*o) != own);
             let more: Vec<u64> = self.same.get(&rep).into_iter().flatten().copied().filter(|r| !foreign(r)).collect();
+            if !self.file.burn(more.len() * group.len()) {
+                break;
+            }
             for other in more {
                 if !group.contains(&other) && group.len() < 1000 {
                     group.push(other);
@@ -560,7 +594,7 @@ impl<'a, 'f> Loader<'a, 'f> {
             .filter(|(_, item)| self.file.get(*item).is_some_and(|e| is_solid(e.kind())))
             .collect();
         for (k, &(rep, solid)) in solids.iter().enumerate() {
-            if !self.done.contains(&solid) {
+            if self.done.get(&solid).is_none_or(|turn| *turn == self.turn) {
                 self.solid(solid, rep, place, path, (k, solids.len()));
             }
         }
@@ -633,11 +667,15 @@ impl<'a, 'f> Loader<'a, 'f> {
         if !self.drawn.contains_key(&id) {
             let name = path.last().map_or("", String::as_str).to_string();
             let drawn = self.draw(id, rep, &name).map(Rc::new);
+            if drawn.is_some() && self.units(rep)[0].is_none() {
+                self.skip("step-no-unit", rep, "");
+            }
             self.drawn.insert(id, drawn);
+            self.done.insert(id, self.turn);
         }
         let Some(drawn) = self.drawn[&id].clone() else { return };
-        self.triangles += drawn.triangles;
-        if self.triangles > MOST_TRIANGLES || self.model.solids.len() >= MOST_PLACED {
+        self.bytes += drawn.bytes + path.iter().map(String::len).sum::<usize>();
+        if self.bytes > MOST_BYTES || self.model.solids.len() >= MOST_PLACED {
             self.too_large();
             return;
         }
@@ -695,7 +733,7 @@ impl<'a, 'f> Loader<'a, 'f> {
             com: [0.0; 3],
             second: [[0.0; 3]; 3],
             closed: true,
-            triangles: 0,
+            bytes: 0,
         };
         let mut total = [0.0; 10];
         let mut origin: Option<V3> = None;
@@ -722,12 +760,15 @@ impl<'a, 'f> Loader<'a, 'f> {
             let first = out.faces.len();
             let wrong = against_neighbours(&reader, &faces);
             for face in faces {
+                if !self.file.burn(100) {
+                    out.closed = false;
+                    break;
+                }
                 match draw_face(&reader, face, wrong.contains(&face), self.tolerance, &mut edges) {
                     Ok(face) => out.faces.push(face),
                     Err(Fail(at)) => {
                         let what = if at == face { String::new() } else { format!(" {}", self.file.show(at)) };
-                        let entry = format!("{of}: {}{what}", self.file.show(face));
-                        self.model.skipped.push(("step-skipped-face", entry));
+                        self.say("step-skipped-face", format!("{of}: {}{what}", self.file.show(face)));
                         out.closed = false;
                     }
                 }
@@ -759,7 +800,8 @@ impl<'a, 'f> Loader<'a, 'f> {
         if out.faces.is_empty() {
             return None;
         }
-        out.triangles = out.faces.iter().map(|(_, _, m)| m.triangles.len()).sum();
+        let of_face = |m: &mesh::FaceMesh| 24 * m.points.len() + 12 * m.triangles.len() + size_of::<Face>();
+        out.bytes = size_of::<Solid>() + out.faces.iter().map(|(_, _, m)| of_face(m)).sum::<usize>();
         // By number, then by value, for the same file to give the same colour each time.
         out.color =
             tally.into_iter().max_by_key(|(rgb, n)| (*n, *rgb)).map(|(rgb, _)| rgb.map(|c| f32::from(c) / 255.0));
@@ -810,8 +852,12 @@ fn is_closed<'m>(faces: impl Iterator<Item = (&'m mesh::FaceMesh, bool)>) -> boo
 
 /// Takes out each edge that a face runs along both ways, the seam where its surface closes: what is left are the true
 /// borders of the face.
-fn without_seams(mut loops: Vec<Vec<(u64, bool)>>) -> Vec<Vec<(u64, bool)>> {
+/// Taken as it is where the work allowed is used up.
+fn without_seams(mut loops: Vec<Vec<(u64, bool)>>, file: &File) -> Vec<Vec<(u64, bool)>> {
     loop {
+        if !file.burn(50 * loops.iter().map(Vec::len).sum::<usize>()) {
+            return loops;
+        }
         let mut seen: HashMap<(u64, bool), (usize, usize)> = HashMap::new();
         let mut pair = None;
         'all: for (l, edges) in loops.iter().enumerate() {
@@ -876,8 +922,8 @@ fn against_neighbours(reader: &Reader, faces: &[u64]) -> HashSet<u64> {
     }
     let mut wrong = HashSet::new();
     for (face, own) in &runs {
-        let seams: HashSet<u64> =
-            own.iter().map(|(e, _)| *e).filter(|e| own.contains(&(*e, true)) && own.contains(&(*e, false))).collect();
+        let ways: HashSet<(u64, bool)> = own.iter().copied().collect();
+        let seams: HashSet<u64> = own.iter().filter(|(e, way)| ways.contains(&(*e, !way))).map(|(e, _)| *e).collect();
         let mut shared = own.iter().filter(|(e, _)| uses[e].1 == 2 && !seams.contains(e)).peekable();
         if shared.peek().is_some() && shared.all(|(e, _)| uses[e].0 != 0) {
             wrong.insert(*face);
@@ -906,6 +952,12 @@ fn draw_face(
     let inward = back != (e.arg(3).flag() == Some(false));
     let mut loops: Vec<Vec<(u64, bool)>> = Vec::new();
     let mut lines: Vec<Vec<(V3, V3)>> = Vec::new();
+    // What all its lines have together, counted before they are written out: a loop and an edge may be named again and again.
+    let mut outline = 0;
+    let mut fits = |more: usize| {
+        outline += more;
+        outline <= MOST_OUTLINE && reader.file.burn(50 * more)
+    };
     for bound in e.arg(1).list().ok_or(Fail(id))?.iter().filter_map(Value::id) {
         let b = reader.get(bound)?;
         // Left of the edges seen against the surface's own normal, not the face's.
@@ -917,7 +969,11 @@ fn draw_face(
             "VERTEX_LOOP" => {}
             "POLY_LOOP" => {
                 let mut points: Vec<V3> = Vec::new();
-                for p in ring_entity.arg(1).list().ok_or(Fail(ring))? {
+                let list = ring_entity.arg(1).list().ok_or(Fail(ring))?;
+                if !fits(list.len()) {
+                    return Err(Fail(id));
+                }
+                for p in list {
                     points.push(reader.point(p.id().ok_or(Fail(ring))?)?);
                 }
                 if !way {
@@ -941,7 +997,7 @@ fn draw_face(
             let curve = e.arg(3).id().filter(|_| e.kind() == "EDGE_CURVE").ok_or(Fail(edge))?;
             let (curve, back) = reader.curve(curve)?;
             let back = back != (e.arg(4).flag() == Some(false));
-            let sampled = mesh::edge(&curve, back, from, to, tolerance, reader.file);
+            let sampled = mesh::edge(&curve, back, from, to, tolerance, reader.file).ok_or(Fail(edge))?;
             if !reader.file.burn(100) || !sampled.points.iter().chain(&sampled.mids).flatten().all(|v| v.is_finite()) {
                 return Err(Fail(edge));
             }
@@ -959,8 +1015,10 @@ fn draw_face(
         return Ok((shape, inward, empty));
     }
     loops.retain(|l| !l.is_empty());
-    reader.file.burn(100 * loops.iter().map(Vec::len).sum::<usize>());
-    for ways in without_seams(loops) {
+    if !loops.iter().flatten().all(|(edge, _)| fits(edges[edge].mids.len())) {
+        return Err(Fail(id));
+    }
+    for ways in without_seams(loops, reader.file) {
         let mut line = Vec::new();
         for (edge, way) in ways {
             let edge = &edges[&edge];

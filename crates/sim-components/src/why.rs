@@ -5,7 +5,7 @@
 //! A lever is one change alone. What two together do is not the sum of both: for that there is the optimiser
 //! (`analysis::optimise_cycle`) and the design search (`crate::synthesis`).
 
-use crate::analysis::{CycleLoad, Verdict, analyse_cycle_with, on_all_cores, supply_energy, verdicts};
+use crate::analysis::{CycleLoad, Verdict, configured_cycle, on_all_cores, supply_energy, verdicts};
 use crate::control::Phase;
 use crate::{Command, Sim, catalog, design};
 use sim_core::{AxisInfo, Config, ConfigError, MachineEntry, Translations};
@@ -362,8 +362,7 @@ impl Standing {
 /// Runs the cycle of a config (its parts put in here) and judges it.
 pub fn standing(entry: &MachineEntry, cfg: &Config) -> Result<Standing, ConfigError> {
     let cfg = catalog::resolve(entry, cfg)?;
-    let load =
-        analyse_cycle_with(&mut Sim::new(entry, &cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = (*configured_cycle(entry, &cfg)?).clone();
     let judged = verdicts(&cfg, &load)?;
     Ok(Standing::of(&cfg, load, judged))
 }
@@ -465,9 +464,8 @@ fn changes(
 pub fn answer(entry: &MachineEntry, cfg: &Config) -> Result<Answer, ConfigError> {
     let resolved = catalog::resolve(entry, cfg)?;
     let shares = time_shares(entry, &resolved)?;
-    let mut sim = Sim::new(entry, &resolved)?;
-    let axes = sim.machine.axes().to_vec();
-    let load = analyse_cycle_with(&mut sim, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let axes = (entry.build)(&resolved)?.axes().to_vec();
+    let load = (*configured_cycle(entry, &resolved)?).clone();
     let speed = load.motors.iter().fold(0.0, |a: f64, m| a.max(m.peak_speed));
     let judged = verdicts(&resolved, &load)?;
     let base = Standing::of(&resolved, load, judged);

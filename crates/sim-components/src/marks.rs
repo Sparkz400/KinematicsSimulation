@@ -204,6 +204,7 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("motor-peak", &["drive.peak_torque_nm", "drive.no_load_speed_rad_s"]),
     ("motor-thermal", &["motor.rated_temperature_rise_k"]),
     ("stepper-synchronism", &[]),
+    ("stepper-torque-reserve", &["ratings.stepper_torque_reserve"]),
     (
         "motor-s1",
         &["drive.rated_torque_nm", "drive.rated_speed_rad_s", "motor.s1_curve_torque_nm", "motor.stall_current_a"],
@@ -265,8 +266,22 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
             "gripper.friction_coefficient",
         ],
     ),
+    ("part-slip", &["ratings.part_slip_tolerance_m"]),
+    ("part-placed", &["ratings.part_place_tolerance_m"]),
     ("brake-holds-alone", &["motor.brake_torque_nm"]),
+    ("brake-reserve", &["motor.brake_torque_nm"]),
     ("stand-first-mode", &["ratings.stand_min_frequency_hz"]),
+    ("strut-buckling", &["strength.strut"]),
+    ("strut-tension", &["strength.strut"]),
+    ("weld-static", &["strength.weld"]),
+    ("weld-fatigue", &["strength.weld", "strength.fatigue_safety_factor"]),
+    ("bolt-stress", &["strength.bolt"]),
+    ("bolt-opening", &["strength.bolt"]),
+    ("bolt-slip", &["strength.bolt"]),
+    ("bolt-fatigue", &["strength.bolt"]),
+    ("stand-buckling", &["ratings.stand_min_buckling_factor"]),
+    ("stand-lateral-buckling", &["ratings.stand_min_buckling_factor"]),
+    ("stand-fatigue", &["strength.stand_detail_category_pa", "strength.fatigue_safety_factor"]),
     ("product-tip", &["payload.product.base_m", "payload.product.centre_height_m"]),
     ("product-slip", &["payload.product.friction_coefficient"]),
     ("liquid-spill", &["payload.liquid.freeboard_m"]),
@@ -301,6 +316,7 @@ pub const UNITS: &[(&str, &str)] = &[
     ("motor-peak", "1"),
     ("motor-thermal", "K"),
     ("stepper-synchronism", "rad"),
+    ("stepper-torque-reserve", "1"),
     ("motor-s1", "N m"),
     ("motor-speed", "rad/s"),
     ("drive-current", "A"),
@@ -329,8 +345,22 @@ pub const UNITS: &[(&str, &str)] = &[
     ("tracking", "m"),
     ("tracking-angle", "rad"),
     ("gripper-hold", "N"),
+    ("part-slip", "m"),
+    ("part-placed", "m"),
     ("brake-holds-alone", "N m"),
+    ("brake-reserve", "N m"),
     ("stand-first-mode", "Hz"),
+    ("strut-buckling", "1"),
+    ("strut-tension", "1"),
+    ("weld-static", "1"),
+    ("weld-fatigue", "1"),
+    ("bolt-stress", "1"),
+    ("bolt-opening", "1"),
+    ("bolt-slip", "1"),
+    ("bolt-fatigue", "1"),
+    ("stand-buckling", "1"),
+    ("stand-lateral-buckling", "1"),
+    ("stand-fatigue", "1"),
     ("product-tip", "1"),
     ("liquid-spill", "m"),
     ("product-slip", "1"),
@@ -509,11 +539,16 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 /// row of:
 /// - a check whose ratings are there in part (`NEEDS`: a web unwind machine's gearbox life without a reference speed;
 ///   not the gearbox life of a strain wave gear, which "strain-wave-life" judges);
+/// - "gripper-hold" where the config has a vacuum gripper or a product hanging under a cup, but not all the hold needs
+///   (`gripper::hold_lacks`);
+/// - "part-slip" and "part-placed" where the gripper is simulated (effects.gripper_dynamics) without their tolerance;
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
 ///   grips follow the belt), nor for "tracking" where its setpoint never moved (`CycleLoad::unmoved`);
 /// - "guide-load" and "guide-life" where the machine reports guide loads but the model puts no load across any guide
 ///   (an axis along the weight without an overhang: the vertical lift), so that neither is worked out;
+/// - "guide-load" again, beside its row, where rods pull off their guide's centre (`geometry.rod_joint_*_m`) and the
+///   guide's moment ratings are missing: the row is then of the force alone;
 /// - "self-collision" where the machine has no two parts not joined at its start pose and the config has its limit,
 ///   `profile.min_clearance_m` (which every config that runs has);
 /// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop: they are
@@ -550,6 +585,18 @@ pub fn not_judged<'a>(
             if asked && !missing.is_empty() && !has_row(check, motor) {
                 out.push(NotJudged { check, motor, reason: "not-judged-missing", detail: missing.join(", ") });
             }
+        }
+    }
+    let lacks = crate::gripper::hold_lacks(cfg)?;
+    if !lacks.is_empty() && !has_row("gripper-hold", None) {
+        let detail = lacks.join(", ");
+        out.push(NotJudged { check: "gripper-hold", motor: None, reason: "not-judged-missing", detail });
+    }
+    for (check, key) in
+        [("part-slip", "ratings.part_slip_tolerance_m"), ("part-placed", "ratings.part_place_tolerance_m")]
+    {
+        if crate::grasp::on(cfg)? && cfg.get(key).is_err() {
+            out.push(NotJudged { check, motor: None, reason: "not-judged-missing", detail: key.into() });
         }
     }
     let axes = machine.axes();
@@ -589,6 +636,16 @@ pub fn not_judged<'a>(
                 out.push(NotJudged { check, motor: None, reason, detail: String::new() });
             }
         }
+    }
+    // Rods that pull beside their guide's centre, whose moments the guide has no rating for: its row is of the force alone.
+    let off_centre = ["along", "outward", "tangent"]
+        .iter()
+        .any(|k| cfg.f64(&format!("geometry.rod_joint_{k}_m")).is_ok_and(|offset| offset != 0.0));
+    let unrated = ["x", "y", "z"].map(|k| format!("ratings.guide_moment_{k}_nm"));
+    let unrated: Vec<String> = unrated.into_iter().filter(|k| cfg.get(k).is_err()).collect();
+    if off_centre && !unrated.is_empty() {
+        let detail = unrated.join(", ");
+        out.push(NotJudged { check: "guide-load", motor: None, reason: "not-judged-missing", detail });
     }
     if cfg.get("profile.min_clearance_m").is_ok() && !has_row("self-collision", None) {
         out.push(NotJudged {

@@ -51,6 +51,13 @@ fn a_gain_divided_by_four_is_raised_to_one_that_meets_the_targets() {
     assert_eq!(tuned.config.f64(KP).unwrap(), after);
     let (phase, gain, stable) = least(entry, &tuned.config);
     assert!(stable && phase >= 35.0 && gain >= 6.0, "{phase} degrees, {gain} dB");
+    // The findings the app and a report show: the gain before and after, the margins against the targets.
+    let found = tuned.findings(&Targets::default());
+    let row = |quantity: &str| found.rows.iter().find(|r| r.quantity == quantity).unwrap();
+    assert_eq!((row("tune_kp").before, row("tune_kp").value), (Some(shipped / 4.0), after));
+    assert_eq!(row("tune_phase_margin").value, tuned.motors[0].after_least.phase_deg);
+    assert!(found.passed(), "{:?}", found.rows);
+    assert!(!tuned.findings(&Targets { gain_margin_db: 80.0, ..Targets::default() }).passed());
     // The words that make the config say the same.
     assert!(tuned.settings().iter().any(|s| s.starts_with(&format!("{KP}="))), "{:?}", tuned.settings());
 }
@@ -111,7 +118,7 @@ fn a_resonance_that_holds_the_gain_back_gets_a_notch_and_a_higher_gain() {
 fn targets_no_gain_meets_are_reported_not_met() {
     let entry = entry("single-axis");
     let cfg = with(&entry.config(), &["cycle.segment = []".into()]);
-    let targets = Targets { phase_margin_deg: 179.0, gain_margin_db: 80.0, notch: true };
+    let targets = Targets { phase_margin_deg: 89.0, gain_margin_db: 80.0, notch: true };
     let tuned = velocity_loops(entry, &cfg, &targets).unwrap();
     assert!(!tuned.met && !tuned.motors[0].met, "{tuned:?}");
 }
@@ -202,4 +209,17 @@ fn the_gains_found_hold_their_margins_with_the_friction_off_too() {
         }
     }
     assert!(tuned.motors.iter().all(|m| m.after.kp < 0.045), "{tuned:?}");
+}
+
+/// A margin no loop can have, or one that lets a loop swing up, is refused before anything is measured.
+#[test]
+fn a_target_that_makes_no_sense_is_refused() {
+    let entry = sim_machines::MACHINES[0];
+    for (phase_margin_deg, gain_margin_db) in
+        [(-5.0, 6.0), (90.0, 6.0), (f64::NAN, 6.0), (35.0, -1.0), (35.0, f64::INFINITY)]
+    {
+        let targets = Targets { phase_margin_deg, gain_margin_db, notch: false };
+        let refused = velocity_loops(entry, &entry.config(), &targets).unwrap_err();
+        assert_eq!(refused.key(), "error-config-invalid", "{targets:?}");
+    }
 }

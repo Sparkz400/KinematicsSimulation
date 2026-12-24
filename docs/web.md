@@ -43,8 +43,9 @@ build tool. The module is 2,887,035 bytes (14 November 2026, with the machine fi
 
 The module runs in two Web Workers, so that the page stays responsive: one steps the 3D view, the other runs the sizing
 check, the sweep and the fit, which before blocked the page for seconds. Each worker has its own copy of the module and
-so its own machine files; the page hands an opened file to both. While a request runs, the module calls the one
-function it imports, `env.progress(seconds)`, every 0.5 s of machine time simulated in it (`sim_components::analysis::on_step`
+so its own machine files; the page hands an opened file to both. The module imports two
+functions: `env.now()`, the page's clock in seconds since 1970 for the date in a result's origin, and, while a request
+runs, `env.progress(seconds)`, called every 0.5 s of machine time simulated in it (`sim_components::analysis::on_step`
 counts the base steps); the worker posts that to the page, which shows "Sizing check: 12.0 s of machine time simulated
 so far" and then the same for the scopes. It is time simulated, not a share: the warm start runs passes until the
 rises settle, so the total is not known beforehand. On the T-gantry the page's two requests took 11.8 s in Chrome (13
@@ -153,7 +154,7 @@ by that many seconds (whole base steps) and returns a pointer to `frame_len()` 3
 | floats | what |
 | --- | --- |
 | 8, the head | simulated time (s), the cycle time (s, the latest whole pass from one start of the cycle to the next; NaN before one), the tool's x, y, z in the scene (m; NaN where the machine has no mapping), the number of parts, of obstacles, of samples |
-| 20 per part | the mesh (0: a cube of side 1, 1: a cylinder of diameter and length 1 along y, both centred on the origin), the 4 × 4 matrix that takes the mesh to the part (column by column, scene coordinates, z up), the colour (red, green, blue in 0..1) |
+| 20 per part | the mesh (0: a cube of side 1, 1: a cylinder of diameter and length 1 along y, 3: half the cube, cut along y, all centred on the origin; a plate of any outline, such as a cam, takes a record per triangle), the 4 × 4 matrix that takes the mesh to the part (column by column, scene coordinates, z up), the colour (red, green, blue in 0..1) |
 | 20 per obstacle | as a part, mesh 2: the cube drawn see-through, stretched to the obstacle's box; grey, red while a part touches it |
 | `sample` per sample | one per millisecond since the last frame: time, the tool's x, y, z, its distance from where the plan has it then (m), then per motor the lowest and highest torque, torque command (N m), speed, speed command (rad/s) and following error (rad) over the base steps of that millisecond |
 

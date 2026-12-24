@@ -67,10 +67,12 @@
 //! feedforward ask the same pretension of the cables. `forward` finds the pose by Gauss-Newton on the cable lengths
 //! (rigid), or where the platform hangs at rest on cables of the motors' free lengths (elastic).
 
-use sim_components::chain::{Short, eigenvalues, generalized_eigen, solve, solve_in_place};
+use sim_components::chain::{Last, Short, eigenvalues, generalized_eigen, solve, solve_in_place};
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
-use sim_components::rigid::{M3, V3, add, cross, dot, exp, log, matmul, mul, transpose};
+use sim_components::rigid::{
+    Carried, M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose,
+};
 use sim_components::transmission::Converter;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label, Machine,
@@ -178,13 +180,15 @@ fn norm(a: V3) -> f64 {
 }
 
 /// The chord tension T of a cable with sag constant `c` at the straight cable's tension `t0 = EA strain`: the positive
-/// root of T^3 - t0 T^2 - c / 2 = 0 (t0 = T - c / (2 T^2)), by Newton from max(t0, 0) + (c / 2)^(1/3), which is above
-/// the root, where the cubic is convex and rising, so that the steps come down monotonically. Without sag max(t0, 0).
+/// root of T^3 - t0 T^2 - c / 2 = 0 (t0 = T - c / (2 T^2)), by Newton from above the root, where the cubic is convex and
+/// rising, so that the steps come down monotonically: from t0 + c / (2 t0^2) for a cable whose stretch holds it (the
+/// cubic there is (T / t0)^2 - 1 times c / 2, positive), which is the root itself but for (c / t0^3)^2, and from
+/// max(t0, 0) + (c / 2)^(1/3) otherwise. Without sag max(t0, 0).
 fn sagged(t0: f64, c: f64) -> f64 {
     if c == 0.0 {
         return t0.max(0.0);
     }
-    let mut t = t0.max(0.0) + (0.5 * c).cbrt();
+    let mut t = if t0 > 0.0 && c < t0 * t0 * t0 { t0 + 0.5 * c / (t0 * t0) } else { t0.max(0.0) + (0.5 * c).cbrt() };
     for _ in 0..100 {
         let step = (t * t * (t - t0) - 0.5 * c) / (t * (3.0 * t - 2.0 * t0));
         t -= step;
@@ -226,13 +230,6 @@ fn left_jacobian(r: V3) -> M3 {
         ((1.0 - a.cos()) / (a * a), (a - a.sin()) / (a * a * a))
     };
     std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 } + c1 * k[i][j] + c2 * k2[i][j]))
-}
-
-/// Its inverse: r' = J_l^-1 w, J_l^-1 = 1 - [r]x / 2 + (1 / a^2 - (1 + cos a) / (2 a sin a)) [r]x^2.
-fn left_jacobian_inverse(r: V3) -> M3 {
-    let (k, k2, a) = skew(r);
-    let c2 = if a < 1e-4 { 1.0 / 12.0 + a * a / 720.0 } else { 1.0 / (a * a) - (1.0 + a.cos()) / (2.0 * a * a.sin()) };
-    std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 } - 0.5 * k[i][j] + c2 * k2[i][j]))
 }
 
 /// min 1/2 t^T H t - c^T t over l <= t <= u (H symmetric positive definite, m x m, row by row): the primal
@@ -365,6 +362,9 @@ struct Cable {
     ref_y: V3,
     /// On the platform, in its frame.
     anchor: V3,
+    /// The pulley's radius (0 where the cable runs over none: `faults`), and the cable's E A.
+    radius: f64,
+    ea: f64,
 }
 
 /// One value per cable (at most 8), per degree of freedom (at most 6), the structure matrix (n x m) and the mass matrix
@@ -385,32 +385,53 @@ pub struct Span {
     pub b: V3,
     /// The anchor's height over the pulley's swivel point, z_P - z_E.
     pub dz: f64,
+    /// The pulley's plane there: its direction e_u, square to the swivel axis, and the anchor's distance from that axis.
+    out: V3,
+    reach: f64,
+    /// The sag constant (`CableRobot::sag`).
+    sag: f64,
+    /// The cable's E A.
+    ea: f64,
 }
 
 /// The pulley's plane for an anchor at `p` (world): its direction e_u, the anchor in it (P_u, P_w), and its distance m
 /// from the pulley's centre; `None` where the cable cannot be drawn (the anchor at its pulley).
 fn pulley_plane(c: &Cable, r: f64, p: V3) -> Option<(V3, f64, f64, f64)> {
     let d = sub(p, c.exit);
-    let ey = c.ref_y;
-    let gamma = dot(d, ey).atan2(dot(d, c.ref_x));
-    let eu = add(scale(c.ref_x, gamma.cos()), scale(ey, gamma.sin()));
-    let (pu, pw) = (dot(d, eu), dot(d, c.axis));
-    let m = (pu - r).hypot(pw);
+    let (x, y, pw) = (dot(d, c.ref_x), dot(d, c.ref_y), dot(d, c.axis));
+    let pu = (x * x + y * y).sqrt();
+    let eu = if pu > 0.0 { add(scale(c.ref_x, x / pu), scale(c.ref_y, y / pu)) } else { c.ref_x };
+    let m = ((pu - r) * (pu - r) + pw * pw).sqrt();
     (m > r * (1.0 + 1e-9) && m > 1e-9).then_some((eu, pu, pw, m))
 }
 
-/// The pulley's geometry for an anchor at `p` (world).
-fn span(c: &Cable, r: f64, p: V3) -> Option<(f64, f64, V3, V3)> {
-    let (eu, pu, pw, m) = pulley_plane(c, r, p)?;
+/// The pulley's geometry for an anchor at `p` (world), without the anchor's offset, height and sag (`spans_at`). The
+/// cable leaves the pulley at the angle theta = atan2(P_w, P_u - r) - acos(r / m), whose cosine and sine follow from the
+/// two angles' own by the addition theorems; the arc on the pulley is r ((theta - pi) mod 2 pi).
+fn span(c: &Cable, r: f64, p: V3) -> Option<Span> {
+    let (out, reach, pw, m) = pulley_plane(c, r, p)?;
     let straight = (m * m - r * r).sqrt();
-    let theta = pw.atan2(pu - r) - (r / m).acos();
-    let beta = (theta - PI).rem_euclid(TAU);
-    let exit = add(c.exit, add(scale(eu, r + r * theta.cos()), scale(c.axis, r * theta.sin())));
-    Some((r * beta + straight, straight, scale(sub(exit, p), 1.0 / straight), exit))
+    let (x, square) = (reach - r, 1.0 / (m * m));
+    let (cos, sin) = ((x * r + pw * straight) * square, (pw * r - x * straight) * square);
+    // theta - pi, brought from (-pi, pi] into [0, 2 pi).
+    let beta = (-sin).atan2(-cos);
+    let beta = if beta < 0.0 { beta + TAU } else { beta };
+    let exit = add(c.exit, add(scale(out, r + r * cos), scale(c.axis, r * sin)));
+    let u = scale(sub(exit, p), 1.0 / straight);
+    Some(Span { length: r * beta + straight, straight, u, exit, out, reach, ea: c.ea, ..Span::default() })
+}
+
+/// The platform's rotation at a pose and its cables.
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    r: M3,
+    spans: Short<Span, 8>,
 }
 
 #[derive(Clone)]
 pub struct CableRobot {
+    /// The last pose's place (`placed`); emptied where a fault moves an anchor.
+    last: Last<6, Placed>,
     spatial: bool,
     /// The platform's degrees of freedom among (x, y, z, wx, wy, wz).
     dofs: Vec<usize>,
@@ -426,6 +447,8 @@ pub struct CableRobot {
     /// D = E + r axis (`frame.run_lengths_m`), m; 0 without it. Its mass rho r runs at the drum's speed (in `drum_mass`),
     /// and the cable paid out is lifted from the drum's height to the pulley's, h = z_E - z_D (`drop`).
     runs: Vec<f64>,
+    /// `frame.run_lengths_m` as given, for the scene.
+    drawn_runs: Vec<f64>,
     /// Each winch's spin axis (unit), about which the drum and the rotor turn.
     spin: Vec<V3>,
     damping: f64,
@@ -452,6 +475,12 @@ pub struct CableRobot {
     /// `spooling`'s share and `anchor_shift`'s way (m) at severity 1 (`fault_law`).
     spooling_at_full: f64,
     shift_at_full: f64,
+    /// What else is wrong with each cable (`faults`), with its laws.
+    wrong: Vec<faults::Wrong>,
+    laws: faults::Laws,
+    /// From each pulley's swivel point to its drum along the winch's direction, m (`frame.run_lengths_m`).
+    drums: Vec<f64>,
+    fault_energy: f64,
     /// Per winch the mass at its cable: the drum's J / r^2, with effects.cable_inertia and the cable's mass the cable
     /// running at the drum's speed too, rho (capacity + run).
     drum_mass: Vec<f64>,
@@ -467,49 +496,11 @@ pub struct CableRobot {
     frame: Vec<V3>,
     /// `rest_sag`, once asked for.
     rest_slack: std::sync::OnceLock<f64>,
-    /// The elastic `forward` at the last grid point of free lengths (`ANCHOR_STEP`) and its Jacobian there: Newton
-    /// starts there.
-    last_forward: LastForward,
     /// The motor torques of the last `base_signals`, for the scene's tension labels (`scene` has no torque argument).
     last_torque: LastTorque,
 }
 
-/// The grid of free lengths the elastic `forward`'s Newton starts from, m: from the nearest point, so the pose is a
-/// function of the motor angles alone, whatever was called before (a run, its replay and a perturbed run give the same
-/// numbers). The controller asks for the setpoint's and the actual pose every position cycle, micrometres apart.
-const ANCHOR_STEP: f64 = 1e-3;
-
-/// The elastic `forward` at a grid point: its index (free lengths over `ANCHOR_STEP`), the pose it found, and the
-/// Jacobian of its residual it took the last step with (n x n); behind a lock (`Machine` is `Send`, `forward` takes
-/// `&self`).
-#[derive(Debug, Clone)]
-struct Forwarded {
-    key: Short<i64, 8>,
-    pose: PerDof,
-    jacobian: MassMatrix,
-}
-
-#[derive(Debug, Default)]
-struct LastForward(std::sync::Mutex<Option<Forwarded>>);
-
-impl LastForward {
-    fn get(&self) -> Option<Forwarded> {
-        self.0.lock().ok().and_then(|f| f.clone())
-    }
-    fn set(&self, last: Option<Forwarded>) {
-        if let Ok(mut f) = self.0.lock() {
-            *f = last;
-        }
-    }
-}
-
-impl Clone for LastForward {
-    fn clone(&self) -> Self {
-        Self(std::sync::Mutex::new(self.get()))
-    }
-}
-
-/// The torques the signals were last computed with, behind a lock like `LastForward`.
+/// The torques the signals were last computed with, behind a lock (`Machine` is `Send`, the signals take `&self`).
 #[derive(Debug, Default)]
 struct LastTorque(std::sync::Mutex<Vec<f64>>);
 
@@ -524,6 +515,8 @@ struct Tensions {
     platform: PerCable,
     drum: PerCable,
     damper: PerCable,
+    /// What the dampers take, W.
+    loss: PerCable,
 }
 
 impl CableRobot {
@@ -561,7 +554,15 @@ impl CableRobot {
                 return Err(ConfigError::Invalid("frame.winch_directions".into()));
             }
             let ref_x = scale(flat, 1.0 / norm(flat));
-            cables.push(Cable { exit: exits[k], axis, ref_x, ref_y: cross(axis, ref_x), anchor: anchors[k] });
+            cables.push(Cable {
+                exit: exits[k],
+                axis,
+                ref_x,
+                ref_y: cross(axis, ref_x),
+                anchor: anchors[k],
+                radius: cfg.positive("pulley.radius_m")?,
+                ea: cfg.positive("cable.ea_n")?,
+            });
         }
         let t_min = cfg.non_negative("cable.min_tension_n")?;
         let t_max = cfg.positive("cable.breaking_load_n")? / cfg.positive("cable.safety_factor")?;
@@ -666,9 +667,11 @@ impl CableRobot {
             given.iter().map(|a| scale(*a, 1.0 / norm(*a))).collect()
         };
         let mut robot = Self {
+            last: Last::default(),
             rope,
             cable_moving,
             runs: runs.clone(),
+            drawn_runs: cfg.f64s("frame.run_lengths_m").unwrap_or_default(),
             spin,
             spatial,
             size: anchors.iter().map(|a| norm(*a)).fold(0.0, f64::max).max(0.1),
@@ -692,6 +695,10 @@ impl CableRobot {
             elastic: cfg.bool("effects.cable_stretch")?,
             winches: vec![winch; m],
             cut: vec![false; m],
+            wrong: vec![faults::Wrong::default(); m],
+            laws: faults::Laws::from_config(cfg)?,
+            drums: cfg.f64s("frame.run_lengths_m").ok().filter(|r| r.len() == m).unwrap_or(vec![0.0; m]),
+            fault_energy: 0.0,
             spooling: vec![0.0; m],
             wound: vec![0.0; m],
             spooling_at_full: sim_components::inject::law(cfg, "drum_radius_added_at_full")?,
@@ -706,7 +713,6 @@ impl CableRobot {
             home: (0..n).map(|k| 0.5 * (min[k] + max[k])).collect(),
             frame: exits,
             rest_slack: std::sync::OnceLock::new(),
-            last_forward: LastForward::default(),
             last_torque: LastTorque::default(),
         };
         if let Some(spans) = cfg.f64s("start.pose").ok().filter(|p| p.len() == n).and_then(|p| robot.spans(&p)) {
@@ -763,6 +769,20 @@ impl CableRobot {
         self.mass + self.payload_share * self.payload
     }
 
+    /// The platform at `p` turned by `turned` and the payload under it, as `scene` draws them.
+    fn on_platform(&self, p: V3, turned: M3) -> Vec<Part> {
+        let size = if self.spatial { 0.08 } else { 0.1 };
+        let body = Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]);
+        let mut parts = vec![body.facing(turned)];
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            let place = add(p, mul(&turned, [0.0, 0.0, -0.08]));
+            sim_core::draw::gripper(&mut parts, p, place, 0.03);
+            let load = Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.06] }, place, [0.2, 0.7, 0.3]);
+            parts.push(load.facing(turned));
+        }
+        parts
+    }
+
     /// Position and rotation of a pose.
     fn place(&self, pose: &[f64]) -> (V3, M3) {
         let mut full = [0.0; 6];
@@ -790,10 +810,32 @@ impl CableRobot {
         ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
     }
 
+    /// The platform's twist at a unit of its speed `i`.
+    fn unit_twist(&self, i: usize) -> (V3, V3) {
+        let mut xi = [0.0; 6];
+        xi[i] = 1.0;
+        self.full(&xi[..self.n()])
+    }
+
+    /// The platform with its payload as a base carries it.
+    fn carried(&self, s: &[f64]) -> Carried {
+        let (pose, xi) = self.platform(s);
+        let ((com, r), (velocity, spin)) = (self.place(pose), self.full(xi));
+        Carried { mass: self.moving(), inertia: self.inertia_at(&r), com, velocity, spin }
+    }
+
     /// The cables at a pose; `None` where one cannot be drawn (the anchor at its pulley).
     pub fn spans(&self, pose: &[f64]) -> Option<Short<Span, 8>> {
-        let (p, r) = self.place(pose);
-        self.spans_at(p, &r)
+        self.placed(pose).map(|at| at.spans)
+    }
+
+    /// The platform's rotation at a pose and its cables; the last ones kept (`Last`).
+    fn placed(&self, pose: &[f64]) -> Option<Placed> {
+        let key: [f64; 6] = std::array::from_fn(|k| pose.get(k).copied().unwrap_or(0.0));
+        self.last.at(&key, || {
+            let (p, r) = self.place(pose);
+            Some(Placed { r, spans: self.spans_at(p, &r)? })
+        })
     }
 
     /// `spans` with the pose placed (`place`).
@@ -802,8 +844,8 @@ impl CableRobot {
         for (c, o) in self.cables.iter().zip(out.iter_mut()) {
             let b = mul(r, c.anchor);
             let anchor = add(p, b);
-            let (length, straight, u, exit) = span(c, self.pulley, anchor)?;
-            *o = Span { length, straight, u, exit, b, dz: anchor[2] - c.exit[2] };
+            let s = span(c, c.radius, anchor)?;
+            *o = Span { b, dz: anchor[2] - c.exit[2], sag: self.sag(&s), ..s };
         }
         Some(out)
     }
@@ -826,14 +868,20 @@ impl CableRobot {
     /// The platform's mass matrix over its twist, in the degrees of freedom (n x n), with the cables' swing
     /// (`swing_mass`).
     fn platform_mass(&self, pose: &[f64]) -> MassMatrix {
-        let (p, r) = self.place(pose);
-        let spans = if self.cable_moving > 0.0 { self.spans_at(p, &r).unwrap_or_default() } else { Default::default() };
-        self.platform_mass_at(&r, &spans)
+        match self.placed(pose) {
+            Some(at) => self.platform_mass_at(&self.inertia_at(&at.r), &at.spans),
+            None => self.platform_mass_at(&self.inertia_at(&self.place(pose).1), &[]),
+        }
     }
 
-    /// `platform_mass` at the pose's rotation `r` and the cables' `spans` there (not read without effects.cable_inertia).
-    fn platform_mass_at(&self, r: &M3, spans: &[Span]) -> MassMatrix {
-        let iw = matmul(&matmul(r, &self.inertia), &transpose(r));
+    /// The platform's inertia in the world's directions at its rotation `r`, R I R^T.
+    fn inertia_at(&self, r: &M3) -> M3 {
+        matmul(&matmul(r, &self.inertia), &transpose(r))
+    }
+
+    /// `platform_mass` with the platform's inertia `iw` there (`inertia_at`) and the cables' `spans` (not read without
+    /// effects.cable_inertia).
+    fn platform_mass_at(&self, iw: &M3, spans: &[Span]) -> MassMatrix {
         let n = self.n();
         let mut out = MassMatrix::zeros(n * n);
         for (i, di) in self.dofs.iter().enumerate() {
@@ -877,7 +925,7 @@ impl CableRobot {
         let mut full = [0.0; 6];
         let (v, w) = self.full(xi);
         for (k, s) in spans.iter().enumerate() {
-            let Some((grad_lf, grad_u)) = self.span_gradients(k, s) else { continue };
+            let (grad_lf, grad_u) = self.span_gradients(k, s);
             let vp = add(v, cross(w, s.b));
             let mu = self.rope * s.straight / 3.0;
             let along = dot(s.u, vp);
@@ -902,20 +950,19 @@ impl CableRobot {
     /// What the cables have to give the platform besides its acceleration: c + g = (0, 0, m g, w x I_w w), and the
     /// cables' weight of the rigid model (`cable_weight`).
     fn platform_bias(&self, pose: &[f64], xi: &[f64]) -> PerDof {
-        let (p, r) = self.place(pose);
-        // The cables' weight needs the spans; without it (rope 0) they are not looked at.
-        match if self.rope > 0.0 { self.spans_at(p, &r) } else { Some(Default::default()) } {
-            Some(spans) => self.platform_bias_at(&r, &spans, None, xi),
-            None => PerDof::filled(self.n(), f64::NAN),
+        match self.placed(pose) {
+            Some(at) => self.platform_bias_at(&self.inertia_at(&at.r), &at.spans, None, xi),
+            // The cables' weight needs the spans; without it (rope 0) they are not looked at.
+            None if self.rope > 0.0 => PerDof::filled(self.n(), f64::NAN),
+            None => self.platform_bias_at(&self.inertia_at(&self.place(pose).1), &[], None, xi),
         }
     }
 
-    /// `platform_bias` at the pose's rotation `r`, with the cables `spans` there (not read where the cables have no
+    /// `platform_bias` with the platform's inertia `iw` at the pose (`inertia_at`) and the cables `spans` there (not read where the cables have no
     /// mass) and, elastic, their free lengths `free` (`cable_weight`).
-    fn platform_bias_at(&self, r: &M3, spans: &[Span], free: Option<&[f64]>, xi: &[f64]) -> PerDof {
+    fn platform_bias_at(&self, iw: &M3, spans: &[Span], free: Option<&[f64]>, xi: &[f64]) -> PerDof {
         let (_, w) = self.full(xi);
-        let iw = matmul(&matmul(r, &self.inertia), &transpose(r));
-        let gyro = cross(w, mul(&iw, w));
+        let gyro = cross(w, mul(iw, w));
         let full = [0.0, 0.0, self.moving() * self.g, gyro[0], gyro[1], gyro[2]];
         let mut bias: PerDof = self.dofs.iter().map(|d| full[*d]).collect();
         bias.iter_mut().zip(self.cable_weight(spans, free).0).for_each(|(b, c)| *b += c);
@@ -944,6 +991,16 @@ impl CableRobot {
             for (k, s) in spans.iter().enumerate().filter(|(k, _)| !self.cut[*k]) {
                 // The cable paid out has come up from the drum to the pulley, `drop` higher: rho g h l.
                 let (dz, lift) = (s.dz, self.rope * self.g * self.drop(k));
+                if let (Some(caught), Some(l)) = (&self.wrong[k].caught, free) {
+                    // Up to where it is caught the cable hangs still; what is beyond has gone up there too.
+                    let before = half * caught.rise + lift;
+                    let beyond = half * dz + 2.0 * half * caught.rise + lift;
+                    potential += before * (l[k] - caught.beyond) + beyond * caught.beyond;
+                    let f = [0.0, 0.0, half * caught.beyond];
+                    let moment = cross(s.b, f);
+                    (0..3).for_each(|i| (full[i], full[3 + i]) = (full[i] + f[i], full[3 + i] + moment[i]));
+                    continue;
+                }
                 let f = match free {
                     Some(l) => {
                         potential += (half * dz + lift) * l[k];
@@ -968,8 +1025,8 @@ impl CableRobot {
     /// The sag constant c = (w l_h)^2 EA l_f / (12 L) of a cable (`sagged`): w its weight per metre, l_f its straight
     /// span, l_h that span's horizontal part, L its whole length.
     fn sag(&self, s: &Span) -> f64 {
-        let w = self.rope * self.g;
-        (w * s.straight * s.u[0].hypot(s.u[1])).powi(2) * self.ea * s.straight / (12.0 * s.length)
+        let w = self.rope * self.g * s.straight;
+        w * w * (s.u[0] * s.u[0] + s.u[1] * s.u[1]) * s.ea * s.straight / (12.0 * s.length)
     }
 
     /// The sagging cables' pull beyond their chords, as the wrench in the degrees of freedom the platform's equation
@@ -988,7 +1045,7 @@ impl CableRobot {
                 continue;
             }
             let Some(gradient) = self.sag_gradient(k, s) else { continue };
-            let f = scale(gradient, free[k] / (2.0 * self.ea * tension[k]));
+            let f = scale(gradient, self.free_span(k, free[k]) / (2.0 * s.ea * tension[k]));
             let moment = cross(s.b, f);
             (0..3).for_each(|i| (full[i], full[3 + i]) = (full[i] + f[i], full[3 + i] + moment[i]));
         }
@@ -1004,11 +1061,11 @@ impl CableRobot {
     /// swivel's axis), about the axis: grad u = -n n^T / l_f + (e_z x u) e_v^T / P_u. l_h = l_f |u_h| (u_h u's
     /// horizontal part) has grad l_h = |u_h| grad l_f + l_f (u_x grad u_x + u_y grad u_y) / |u_h|.
     fn sag_gradient(&self, k: usize, s: &Span) -> Option<V3> {
-        let (c, horizontal) = (self.sag(s), s.u[0].hypot(s.u[1]));
+        let (c, horizontal) = (s.sag, (s.u[0] * s.u[0] + s.u[1] * s.u[1]).sqrt());
         if !(c > 0.0 && horizontal > 0.0) {
             return None;
         }
-        let (straight, [dx, dy, _]) = self.span_gradients(k, s)?;
+        let (straight, [dx, dy, _]) = self.span_gradients(k, s);
         let level: V3 = std::array::from_fn(|j| {
             horizontal * straight[j] + s.straight * (s.u[0] * dx[j] + s.u[1] * dy[j]) / horizontal
         });
@@ -1018,39 +1075,42 @@ impl CableRobot {
 
     /// The gradients over the anchor's place of cable `k`'s straight part l_f and of its direction u (the rows d u_i / dP)
     /// at its span `s` (`sag_gradient`): grad l_f = q / l_f, grad u = -n n^T / l_f + (e_z x u) e_v^T / P_u.
-    fn span_gradients(&self, k: usize, s: &Span) -> Option<(V3, [V3; 3])> {
+    fn span_gradients(&self, k: usize, s: &Span) -> (V3, [V3; 3]) {
         let cable = &self.cables[k];
         let anchor = sub(s.exit, scale(s.u, s.straight));
-        let (eu, pu, ..) = pulley_plane(cable, self.pulley, anchor)?;
-        let straight = scale(sub(anchor, add(cable.exit, scale(eu, self.pulley))), 1.0 / s.straight);
-        let ev = cross(cable.axis, eu);
+        let straight = scale(sub(anchor, add(cable.exit, scale(s.out, cable.radius))), 1.0 / s.straight);
+        let ev = cross(cable.axis, s.out);
         let (n, turn) = (cross(ev, s.u), cross(cable.axis, s.u));
-        let du = |i: usize| -> V3 { std::array::from_fn(|j| -n[i] * n[j] / s.straight + turn[i] * ev[j] / pu) };
-        Some((straight, [du(0), du(1), du(2)]))
+        let du = |i: usize| -> V3 { std::array::from_fn(|j| -n[i] * n[j] / s.straight + turn[i] * ev[j] / s.reach) };
+        (straight, [du(0), du(1), du(2)])
     }
 
     /// The free length of a cable that holds the tension `t` at the length L of `s`: l = L / (1 + t0 / EA), t0 the straight
     /// cable's tension of the same strain (`unsagged`).
     fn free_for(&self, s: &Span, t: f64) -> f64 {
-        s.length / (1.0 + unsagged(t, self.sag(s)) / self.ea)
+        s.length / (1.0 + unsagged(t, s.sag) / s.ea)
     }
 
-    /// What the spring of tension `spring` (straight-cable tension `t0`, sag constant `c`, stretch `e` = L - l of the
-    /// free length `l`) pulls the drum with: minus the derivative of its energy over l, t L / l - W / EA; where there is
-    /// no sag t (1 + e / (2 l)).
-    fn drum_share(&self, spring: f64, t0: f64, c: f64, e: f64, l: f64) -> f64 {
-        if c == 0.0 { spring * (1.0 + e / (2.0 * l)) } else { spring * (1.0 + e / l) - pull_work(t0, c) / self.ea }
+    /// What the spring of tension `spring` (sag constant `c`, stretch `e` = L - l of the free length `l`) pulls the drum
+    /// with: minus the derivative of its energy over l, t L / l - W / EA with W = t^2 / 2 - c / t (`pull_work`); where
+    /// there is no sag t (1 + e / (2 l)).
+    fn drum_share(&self, ea: f64, spring: f64, c: f64, e: f64, l: f64) -> f64 {
+        if c == 0.0 {
+            spring * (1.0 + e / (2.0 * l))
+        } else {
+            spring * (1.0 + e / l) - (0.5 * spring * spring - c / spring) / ea
+        }
     }
 
     /// The energy in a cable's spring at the free length `l`: EA e^2 / (2 l) for e = L - l > 0, none slack; with sag
     /// (l / EA) W(t0), slack too.
     fn spring_energy(&self, s: &Span, l: f64) -> f64 {
-        let c = self.sag(s);
+        let c = s.sag;
         if c == 0.0 {
             let e = (s.length - l).max(0.0);
-            0.5 * self.ea * e * e / l
+            0.5 * s.ea * e * e / l
         } else {
-            l / self.ea * pull_work(self.ea * (s.length - l) / l, c)
+            l / s.ea * pull_work(s.ea * (s.length - l) / l, c)
         }
     }
 
@@ -1070,11 +1130,11 @@ impl CableRobot {
         if !(self.elastic && self.rope > 0.0) {
             return solve(&self.platform_bias(pose, &vec![0.0; self.n()]));
         }
-        let rot = self.place(pose).1;
+        let iw = self.inertia_at(&self.place(pose).1);
         let mut t = vec![self.t_ref; self.m()];
         for _ in 0..3 {
             let free: Vec<f64> = spans.iter().zip(&t).map(|(s, t)| self.free_for(s, *t)).collect();
-            let mut w = self.platform_bias_at(&rot, spans, Some(&free), &vec![0.0; self.n()]);
+            let mut w = self.platform_bias_at(&iw, spans, Some(&free), &vec![0.0; self.n()]);
             w.iter_mut().zip(self.sag_pull(spans, &free, &t)).for_each(|(w, f)| *w -= f);
             t = solve(&w)?;
         }
@@ -1089,173 +1149,64 @@ impl CableRobot {
         self.at_rest(&spans, pose, |w| distribute(&a, w, self.t_min, self.t_max, self.t_ref))
     }
 
-    /// The tensions the motors' angles count on at rest at a pose: the distribution's (`static_tensions`), which the
-    /// feedforward and `equilibrium` ask too, so that the platform hangs at the pose on cables stretched by them
-    /// (`forward`); the closed form t_ref + A^+ (w - A t_ref) without the band beyond the wrench-feasible workspace.
-    /// The closed form alone, smoother in the pose, asked -8.7 N of cable 5 at (0.3, -0.2, 1.3) m turned (0.05, -0.03,
-    /// 0.08): a slack cable, and the platform 1.5 mrad off. Where a cable reaches a bound the distribution has a kink
-    /// in the pose, and the cables' speed setpoints one of L / EA times the jump in the tension's slope.
-    fn rest_tensions(&self, spans: &[Span], pose: &[f64]) -> Option<Vec<f64>> {
-        let a = self.structure(spans);
-        let (n, m) = (self.n(), self.m());
-        self.at_rest(spans, pose, |w| {
-            if let Some(t) = distribute(&a, w, self.t_min, self.t_max, self.t_ref) {
-                return Some(t);
-            }
-            let aat: Vec<f64> =
-                (0..n * n).map(|rc| (0..m).map(|k| a[rc / n * m + k] * a[rc % n * m + k]).sum()).collect();
-            let miss: Vec<f64> =
-                (0..n).map(|r| w[r] - (0..m).map(|k| a[r * m + k] * self.t_ref).sum::<f64>()).collect();
-            let y = solve(&aat, &miss)?;
-            Some((0..m).map(|k| self.t_ref + (0..n).map(|r| a[r * m + k] * y[r]).sum::<f64>()).collect())
-        })
-    }
-
-    /// The cables' free lengths that the motors' angles stand for at a pose, l = L / (1 + t / EA) at `rest_tensions`
-    /// where the cables stretch, l = L where they do not.
-    fn rest_lengths(&self, pose: &[f64]) -> Option<Vec<f64>> {
-        let spans = self.spans(pose)?;
+    /// The cables' free lengths that the motors' angles stand for at a pose, l = L / (1 + t / EA) where the cables stretch,
+    /// l = L where they do not. t is the distribution's (`static_tensions`), which the feedforward and `equilibrium` ask
+    /// too, so that the platform hangs at the pose on cables stretched by it (`forward`); `None` outside the
+    /// wrench-feasible workspace, where there is none. The closed form t_ref + A^+ (w - A t_ref) without the band, smoother
+    /// in the pose, asked -8.7 N of cable 5 at (0.3, -0.2, 1.3) m turned (0.05, -0.03, 0.08): a slack cable, and the
+    /// platform 1.5 mrad off. Where a cable reaches a bound the distribution has a kink in the pose, and the cables' speed
+    /// setpoints one of L / EA times the jump in the tension's slope.
+    fn free_lengths(&self, pose: &[f64]) -> Option<Vec<f64>> {
+        let (spans, t) = (self.spans(pose)?, self.static_tensions(pose)?);
         if !self.elastic {
             return Some(spans.iter().map(|s| s.length).collect());
         }
-        let t = self.rest_tensions(&spans, pose)?;
         Some(spans.iter().zip(&t).enumerate().map(|(k, (s, t))| self.on_drum(k, self.free_for(s, *t))).collect())
     }
 
-    /// `rest_lengths` inside the wrench-feasible workspace, `None` outside it.
-    fn free_lengths(&self, pose: &[f64]) -> Option<Vec<f64>> {
-        self.static_tensions(pose)?;
-        self.rest_lengths(pose)
-    }
-
-    /// `forward` from `warm`'s pose with its Jacobian (from the pose of the lengths without it): the Jacobian of the
-    /// last step, `None` where it does not settle (the tool NaN).
-    fn settle(&self, motors: &[f64], tool: &mut [f64], warm: Option<Forwarded>) -> Option<MassMatrix> {
-        let (n, m) = (self.n(), self.m());
-        let drums: PerCable = (0..m).map(|k| motors[k] / self.winches[k].ratio()).collect();
-        let (free, _) = self.paid(&drums, &drums);
-        let stretch = if self.elastic { 1.0 + self.t_ref / self.ea } else { 1.0 };
-        let stretched: PerCable = free.iter().map(|l| l * stretch).collect();
-        let (start, mut chord) = match warm {
-            Some(last) => (Some(last.pose), Some(last.jacobian)),
-            None => (self.pose_of_lengths(&stretched, &self.home), None),
-        };
-        let Some(mut pose) = start else {
-            tool[..n].fill(f64::NAN);
-            return None;
-        };
-        if !self.elastic {
-            tool[..n].copy_from_slice(&pose);
-            return Some(MassMatrix::default());
-        }
-        let at_rest = PerCable::zeros(m);
-        let residual = |pose: &[f64]| -> Option<PerDof> {
-            let (p, rot) = self.place(pose);
-            let spans = self.spans_at(p, &rot)?;
-            let t = self.tensions(&spans, &at_rest, &free, &at_rest).platform;
-            let (a, w) = (self.structure(&spans), self.platform_bias_at(&rot, &spans, Some(&free), &at_rest[..n]));
-            let pull = self.sag_pull(&spans, &free, &t);
-            Some((0..n).map(|r| (0..m).map(|k| a[r * m + k] * t[k]).sum::<f64>() + pull[r] - w[r]).collect())
-        };
-        // The potential the equilibrium is the least of: the platform's and the cables' weight and the taut cables'
-        // springs.
-        let energy = |pose: &[f64]| -> Option<f64> {
-            let (p, rot) = self.place(pose);
-            let spans = self.spans_at(p, &rot)?;
-            let springs = spans
-                .iter()
-                .zip(&free)
-                .enumerate()
-                .filter(|(k, _)| !self.cut[*k])
-                .map(|(_, (s, l))| self.spring_energy(s, *l));
-            Some(springs.sum::<f64>() + self.moving() * self.g * p[2] + self.cable_weight(&spans, Some(&free)).1)
-        };
-        let size = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        for _ in 0..50 {
-            let Some(miss) = residual(&pose) else { break };
-            let (jacobian, cached) = match chord.take() {
-                Some(jacobian) => (jacobian, true),
-                None => {
-                    let mut jacobian = MassMatrix::zeros(n * n);
-                    for c in 0..n {
-                        let mut step = PerDof::zeros(n);
-                        step[c] = 1e-7;
-                        let up = residual(&self.moved(&pose, &step));
-                        step[c] = -1e-7;
-                        let down = residual(&self.moved(&pose, &step));
-                        let (Some(up), Some(down)) = (up, down) else { break };
-                        (0..n).for_each(|r| jacobian[r * n + c] = (up[r] - down[r]) / 2e-7);
-                    }
-                    (jacobian, false)
-                }
-            };
-            // The residual is the potential's slope taken back, so a step downhill has a positive product with it. Where
-            // Newton's is not (every cable slack, the Jacobian zero), the longest step along the residual, halved below.
-            let downhill = |step: &PerDof| (0..n).map(|r| step[r] * miss[r]).sum::<f64>() > 0.0;
-            // `solve` on copies, which are the stack's here.
-            let newton = {
-                let (mut a, mut x) = (jacobian, miss.iter().map(|v| -v).collect::<PerDof>());
-                solve_in_place(&mut a, &mut x).then_some(x)
-            }
-            .filter(downhill);
-            // The last call's Jacobian whose step is not downhill: this pose's own, in the next round.
-            if cached && newton.is_none() {
-                continue;
-            }
-            let mut step = newton.unwrap_or_else(|| {
-                let most = miss.iter().fold(0.0f64, |s, v| s.max(v.abs()));
-                miss.iter().map(|v| v * 0.05 / most).collect()
-            });
-            let longest = step.iter().fold(0.0f64, |s, v| s.max(v.abs()));
-            if longest > 0.05 {
-                step.iter_mut().for_each(|v| *v *= 0.05 / longest);
-            }
-            if longest < 1e-12 {
-                tool[..n].copy_from_slice(&self.moved(&pose, &step));
-                return Some(jacobian);
-            }
-            // A step is taken where it lowers the potential, or, near the equilibrium where the potential changes by
-            // less than its rounding, where it shrinks the residual and does not raise the potential beyond that.
-            let Some(here) = energy(&pose) else { break };
-            let mut next = None;
-            for _ in 0..30 {
-                let trial = self.moved(&pose, &step);
-                let (lower, smaller) = (
-                    energy(&trial).map(|e| (e < here, e <= here + 1e-12 * (1.0 + here.abs()))),
-                    residual(&trial).is_some_and(|r| size(&r) < size(&miss)),
-                );
-                if lower.is_some_and(|(lower, level)| lower || level && smaller) {
-                    next = Some(trial);
-                    break;
-                }
-                step.iter_mut().for_each(|v| *v *= 0.5);
-            }
-            match next {
-                Some(next) => {
-                    pose = next;
-                    chord = cached.then_some(jacobian);
-                }
-                // The last call's Jacobian whose step helps nothing: this pose's own, in the next round.
-                None if cached => {}
-                // The residual at its rounding floor: no step helps any more.
-                None => {
-                    tool[..n].copy_from_slice(&pose);
-                    return Some(jacobian);
-                }
+    /// The slope over the platform's twist (n x n) of the wrench the cables of free lengths `free` hold it with, the drums
+    /// at rest: the Jacobian of `forward`'s Newton. A cable pulls the anchor P with F = T u + p (p its
+    /// `sag_pull`) and with the wrench (F, b x F); moved by the twist (v, w) the anchor goes dP = v - [b]x w and b turns by
+    /// -[b]x w, so the wrench changes by (K dP, b x K dP + [F]x [b]x w) with K = dF / dP. dT = -(EA / l) T' u . dP +
+    /// T_c grad c . dP, T' = T^3 / (T^3 + c) and T_c = T / (2 (T^3 + c)) (`sagged`), so
+    /// K = T grad u + (u - q grad c) dT^T with p = q T grad c, q = l / (2 EA T^2). Left out is the change of grad c in p,
+    /// of the order p / l_f (5e-5 N over a metre against the 1e4 N/m and more of the cables): Newton with it still gains
+    /// eight digits a step.
+    fn wrench_slope(&self, spans: &[Span], free: &[f64], tension: &[f64]) -> MassMatrix {
+        let (mut full, half) = ([[0.0; 6]; 6], 0.5 * self.rope * self.g);
+        for (k, s) in spans.iter().enumerate().filter(|(k, _)| tension[*k] > 0.0) {
+            let (t, c, l) = (tension[k], s.sag, free[k]);
+            let grad_u = self.span_gradients(k, s).1;
+            let (cubed, grad_c) = (t * t * t, self.sag_gradient(k, s).unwrap_or_default());
+            let (steep, by_sag) = (s.ea / l * cubed / (cubed + c), 0.5 * t / (cubed + c));
+            let dt: V3 = std::array::from_fn(|j| by_sag * grad_c[j] - steep * s.u[j]);
+            let q = l / (2.0 * s.ea * t * t);
+            let slope: M3 =
+                std::array::from_fn(|i| std::array::from_fn(|j| t * grad_u[i][j] + (s.u[i] - q * grad_c[i]) * dt[j]));
+            let force: V3 =
+                std::array::from_fn(|i| t * s.u[i] + q * t * grad_c[i] - if i == 2 { half * l } else { 0.0 });
+            for c in 0..6 {
+                let mut e = [0.0; 3];
+                e[c % 3] = 1.0;
+                // The anchor's way and b's for a unit of this component.
+                let (way, turned) = if c < 3 { (e, [0.0; 3]) } else { (cross(e, s.b), cross(e, s.b)) };
+                let df = mul(&slope, way);
+                let moment = add(cross(s.b, df), cross(turned, force));
+                (0..3).for_each(|i| (full[i][c], full[3 + i][c]) = (full[i][c] + df[i], full[3 + i][c] + moment[i]));
             }
         }
-        tool[..n].fill(f64::NAN);
-        None
+        let n = self.n();
+        (0..n * n).map(|rc| full[self.dofs[rc / n]][self.dofs[rc % n]]).collect()
     }
 
     /// The pose whose cables are `lengths` long (pulley to anchor): Gauss-Newton through G = -A^T from `start`, no step
-    /// longer than 50 mm or 50 mrad, until a step is below 1e-14, or the steps still to come add up to less than 1e-14;
+    /// longer than 50 mm or 50 mrad, until a step, or the steps still to come together, are below `settled`;
     /// `None` where it does not settle within 100 steps. Lengths that no pose fits exactly give the pose that fits them
     /// best: there the misfit r = L - l leaves a residual, and Gauss-Newton, which leaves out the misfit's curvature
     /// sum r_k d2L_k, slows down (by 0.97 a step at 12 mm off, the motors of a weak drive's run 2.5 rad behind); once a
     /// step shrinks by less than half, Newton steps on the misfit's gradient -A r take over, its Hessian by central
     /// differences of the gradient (0.1 um, 0.1 urad), as long as they go downhill.
-    fn pose_of_lengths(&self, lengths: &[f64], start: &[f64]) -> Option<PerDof> {
+    fn pose_of_lengths(&self, lengths: &[f64], start: &[f64], settled: f64) -> Option<PerDof> {
         let (n, m) = (self.n(), self.m());
         // A A^T and A r at a pose: Gauss-Newton solves (A A^T) step = A r, Newton H step = A r with H = -d(A r)/d xi.
         // A A^T only where asked for: the Newton steps' differences need A r alone.
@@ -1297,10 +1248,11 @@ impl CableRobot {
             pose = self.moved(&pose, &step);
             // At a ratio r the steps still to come add up to longest r / (1 - r).
             let r = longest / last;
-            if longest < 1e-14 || last.is_finite() && r < 0.95 && longest * r / (1.0 - r) < 1e-14 {
+            if longest < settled || last.is_finite() && r < 0.95 && longest * r / (1.0 - r) < settled {
                 return Some(pose);
             }
-            slow |= last.is_finite() && r > 0.5;
+            // Not where the step was cut short: the way to the pose is then what is long, not the steps slow.
+            slow |= last.is_finite() && r > 0.5 && longest <= 0.05;
             last = longest;
         }
         None
@@ -1308,30 +1260,15 @@ impl CableRobot {
 
     /// G' xi: the cables' length acceleration at the twist `xi` with no platform acceleration, per cable:
     /// -u . (w x (w x b)) + w_P^T H w_P, w_P = v + w x b the anchor's speed and H = -du/dP the Hessian of the length
-    /// over the anchor's place (by central differences of u, 1 um).
-    fn length_curvature(&self, spans: &[Span], pose: &[f64], xi: &[f64]) -> Vec<f64> {
-        let (p, _) = self.place(pose);
+    /// over the anchor's place (`span_gradients`).
+    fn length_curvature(&self, spans: &[Span], xi: &[f64]) -> PerCable {
         let (v, w) = self.full(xi);
-        spans
-            .iter()
-            .zip(&self.cables)
-            .map(|(s, c)| {
-                let wp = add(v, cross(w, s.b));
-                let anchor = add(p, s.b);
-                let h = 1e-6;
-                let mut hw = [0.0; 3];
-                for i in 0..3 {
-                    let mut e = [0.0; 3];
-                    e[i] = h;
-                    let up = span(c, self.pulley, add(anchor, e)).map_or([f64::NAN; 3], |s| s.2);
-                    let down = span(c, self.pulley, sub(anchor, e)).map_or([f64::NAN; 3], |s| s.2);
-                    for (j, out) in hw.iter_mut().enumerate() {
-                        *out -= (up[j] - down[j]) / (2.0 * h) * wp[i];
-                    }
-                }
-                -dot(s.u, cross(w, cross(w, s.b))) + dot(wp, hw)
-            })
-            .collect()
+        let curve = |(k, s): (usize, &Span)| {
+            let wp = add(v, cross(w, s.b));
+            let turn = self.span_gradients(k, s).1.map(|du| dot(du, wp));
+            -dot(s.u, cross(w, cross(w, s.b))) - dot(wp, turn)
+        };
+        spans.iter().enumerate().map(curve).collect()
     }
 
     /// The push at the tool on the platform, taken off its bias (M xi' = A t - bias): the wrench of its virtual power per
@@ -1371,15 +1308,27 @@ impl CableRobot {
     /// same without a spooling fault.
     fn paid(&self, l: &[f64], rates: &[f64]) -> (PerCable, PerCable) {
         let off = |k: usize| self.spooling[k];
+        let bare: PerCable = (0..self.m()).map(|k| l[k] + off(k) * (l[k] - self.wound[k])).collect();
+        let rates = (0..self.m()).map(|k| rates[k] * (1.0 + off(k)));
+        if self.wrong.iter().all(|w| (w.longer, w.creep) == (0.0, 0.0)) {
+            return (bare, rates.collect());
+        }
+        let creep = |k: usize| 1.0 + self.wrong[k].creep;
         (
-            (0..self.m()).map(|k| l[k] + off(k) * (l[k] - self.wound[k])).collect(),
-            (0..self.m()).map(|k| rates[k] * (1.0 + off(k))).collect(),
+            (0..self.m()).map(|k| bare[k] * creep(k) + self.wrong[k].longer).collect(),
+            rates.enumerate().map(|(k, v)| v * creep(k)).collect(),
         )
+    }
+
+    /// How many m the cable gets longer by for one on the drum.
+    fn paid_per(&self, k: usize) -> f64 {
+        (1.0 + self.spooling[k]) * (1.0 + self.wrong[k].creep)
     }
 
     /// The drum's l for a cable of free length `paid`.
     fn on_drum(&self, k: usize, paid: f64) -> f64 {
-        let off = self.spooling[k];
+        let (off, w) = (self.spooling[k], &self.wrong[k]);
+        let paid = if (w.longer, w.creep) == (0.0, 0.0) { paid } else { (paid - w.longer) / (1.0 + w.creep) };
         if off == 0.0 { paid } else { (paid + off * self.wound[k]) / (1.0 + off) }
     }
 
@@ -1403,10 +1352,18 @@ impl CableRobot {
     /// The elastic cables' tensions at lengths L (rates L') and free lengths l (rates l').
     fn tensions(&self, spans: &[Span], rates: &[f64], free: &[f64], free_rates: &[f64]) -> Tensions {
         let m = self.m();
-        let mut out = Tensions { platform: PerCable::zeros(m), drum: PerCable::zeros(m), damper: PerCable::zeros(m) };
+        let zeros = || PerCable::zeros(m);
+        let mut out = Tensions { platform: zeros(), drum: zeros(), damper: zeros(), loss: zeros() };
         for k in (0..m).filter(|k| !self.cut[*k]) {
+            if let Some(caught) = &self.wrong[k].caught {
+                let [far, near] = caught.pulls(&spans[k], self.damping, rates[k], free[k], free_rates[k]);
+                (out.platform[k], out.damper[k]) = (far.total, far.total - far.spring);
+                out.drum[k] = near.on_drum - self.rope * self.g * (0.5 * caught.rise + self.drop(k));
+                out.loss[k] = far.loss + near.loss;
+                continue;
+            }
             let e = spans[k].length - free[k];
-            let (t0, c) = (self.ea * e / free[k], self.sag(&spans[k]));
+            let (t0, c) = (spans[k].ea * e / free[k], spans[k].sag);
             // A sagging cable pulls slack too; the damping is the stretch's, taut.
             let spring = sagged(t0, c);
             if spring > 0.0 {
@@ -1414,8 +1371,9 @@ impl CableRobot {
                 let total = (spring + damping).max(0.0);
                 out.damper[k] = total - spring;
                 out.platform[k] = total;
-                out.drum[k] = self.drum_share(spring, t0, c, e, free[k]) + out.damper[k];
+                out.drum[k] = self.drum_share(spans[k].ea, spring, c, e, free[k]) + out.damper[k];
             }
+            out.loss[k] = out.damper[k] * (rates[k] - free_rates[k]);
             // The span's weight on its free length and the lift from the drum to the pulley (`cable_weight`): -dV/dl.
             out.drum[k] -= self.rope * self.g * (0.5 * spans[k].dz + self.drop(k));
         }
@@ -1432,7 +1390,7 @@ impl CableRobot {
         let (lengths, rates, rotor, speed) = self.winch_state(s, &spans);
         let brakes = self.brakes(s);
         let a = self.structure(&spans);
-        let curve = self.length_curvature(&spans, pose, xi);
+        let curve = self.length_curvature(&spans, xi);
         let mass = self.platform_mass(pose);
         let mut bias = self.platform_bias(pose, xi);
         self.pushed(s, &mut bias);
@@ -1535,9 +1493,9 @@ impl CableRobot {
         // EA / l = (EA + t0) / L of the straight cable, times the sag's slope dT / dt0 = T^3 / (T^3 + c) (Ernst's).
         let k: Vec<f64> = (0..m)
             .map(|k| {
-                let (c, t0) = (self.sag(&spans[k]), unsagged(t[k], self.sag(&spans[k])));
+                let (c, t0) = (spans[k].sag, unsagged(t[k], spans[k].sag));
                 let slope = t[k].powi(3) / (t[k].powi(3) + c);
-                slope * (self.ea + t0) / spans[k].length
+                slope * (spans[k].ea + t0) / spans[k].length
             })
             .collect();
         Some((0..n * n).map(|rc| (0..m).map(|c| a[rc / n * m + c] * k[c] * a[rc % n * m + c]).sum()).collect())
@@ -1659,7 +1617,7 @@ impl CableRobot {
         let t = distribute(&a, &w, self.t_min, self.t_max, self.t_ref)
             .or_else(|| distribute(&a, &w, -1e12, 1e12, self.t_ref))
             .unwrap_or_else(|| vec![f64::NAN; m]);
-        let curve = self.length_curvature(&spans, pose, xi);
+        let curve = self.length_curvature(&spans, xi);
         for k in 0..m {
             let j = &self.winches[k];
             // The drum turns slower and holds more under a cable on its own turns (`paid`).
@@ -1684,8 +1642,7 @@ impl CableRobot {
         let damper = self.elastic.then(|| {
             let rates = self.length_rates(&spans, xi);
             let (free, free_rates) = self.paid(&free, &free_rates);
-            let t = self.tensions(&spans, &rates, &free, &free_rates);
-            (0..m).map(|k| t.damper[k] * (rates[k] - free_rates[k])).collect::<Vec<_>>()
+            self.tensions(&spans, &rates, &free, &free_rates).loss.to_vec()
         });
         for k in 0..m {
             let j = &self.winches[k];
@@ -1728,7 +1685,7 @@ impl CableRobot {
                 kinetic += 0.5 * self.drum_mass[k] * free_rates[k].powi(2) + 0.5 * j.rotor_inertia * speed[k].powi(2);
                 elastic += j.gearbox.energy(rotor[k], free[k]);
                 if !self.cut[k] {
-                    elastic += self.spring_energy(&spans[k], paid[k]);
+                    elastic += self.cable_energy(k, &spans[k], paid[k]);
                 }
             } else {
                 kinetic += 0.5 * (self.drum_mass[k] + j.reflected_inertia()) * free_rates[k].powi(2);
@@ -1778,37 +1735,24 @@ impl CableRobot {
 }
 
 impl Machine for CableRobot {
-    /// The cables (`cable.<winch id>`), all of it with the elastic cables only: `snap`, a snapped one is gone from the platform's
-    /// forces, the drum's and the energy; `anchor_shift`, its pulley on the frame has given way towards the frame's middle, square to
-    /// the cable's run from the winch (`Cable::ref_x`), by `fault_law.cable_anchor_shift_at_full_m` times the severity;
-    /// `spooling`, the cable lies on its own turns, so that the drum's radius is larger by `fault_law.drum_radius_added_at_full` times
-    /// the severity and pays out and takes in that much more than the drive counts, right at the start pose alone.
+    /// What can be wrong with a cable (`faults`).
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        (0..self.m())
-            .map(|k| sim_core::FaultPart {
-                id: format!("cable.{}", MOTOR_IDS[k]),
-                kinds: vec!["snap", "anchor_shift", "spooling"],
-                needs: Some("cable_stretch"),
-            })
-            .collect()
+        self.cable_parts()
     }
-    /// A cable snaps from severity 0.5 up and is whole below it: a snap has no half.
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        let Some(k) = part.strip_prefix("cable.").and_then(|id| MOTOR_IDS[..self.m()].iter().position(|m| *m == id))
-        else {
-            return false;
-        };
-        match kind {
-            "snap" => self.cut[k] = severity >= 0.5,
-            "anchor_shift" => {
-                let c = &mut self.cables[k];
-                c.exit = add(self.frame[k], scale(c.ref_x, severity * self.shift_at_full));
-            }
-            "spooling" => self.spooling[k] = severity * self.spooling_at_full,
-            _ => return false,
-        }
-        self.last_forward.set(None);
-        true
+        self.set_cable_fault(part, kind, severity)
+    }
+    fn fault_event(&mut self, state: &mut [f64], part: &str, _kind: &str, _severity: f64) {
+        self.catch_cable(state, part);
+    }
+    fn take_fault_energy(&mut self) -> f64 {
+        std::mem::take(&mut self.fault_energy)
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.cable_breakage()
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        self.set_cable_breakage(breakage);
     }
     /// The platform (payload at its centre p) at its twist (v, w): m v, p x m v + R I R^T w. And each winch's spin on
     /// the frame, about its axis `h` (`frame.winch_spin_axes`; by default horizontal and square to the cable's direction
@@ -1822,14 +1766,16 @@ impl Machine for CableRobot {
         let (v, w) = self.full(xi);
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         sim_components::base::add_point(&mut f, self.moving(), p, v);
-        let turning = mul(&matmul(&matmul(&r, &self.inertia), &transpose(&r)), w);
+        let own = self.inertia_at(&r);
+        let turning = mul(&own, w);
         (0..3).for_each(|k| f.angular[k] += turning[k]);
+        sim_components::base::add_inertia(&mut f, &own);
         if let Some(spans) = self.spans(pose) {
             let (drums, rates, _, speed) = self.winch_state(s, &spans);
             let (free, paid_rates) = self.paid(&drums, &rates);
             for k in 0..self.m() {
-                // With effects.cable_inertia the cable still on the drum, rho (capacity - l), turns with it. The l paid out runs
-                // along its span: like its weight (the potential's), its mass is not in the frame's, nor its momentum.
+                // With effects.cable_inertia the cable still on the drum, rho (capacity - l), turns with it; the l paid out has
+                // its mass and momentum below (`cable_momentum`).
                 let paid = if self.cable_moving > 0.0 { self.rope * (free[k] + self.runs[k]) } else { 0.0 };
                 let turning = self.drum_mass[k] - paid;
                 let spin = turning * self.drum_radius * rates[k] + self.winches[k].rotor_inertia * speed[k];
@@ -1842,6 +1788,56 @@ impl Machine for CableRobot {
             }
         }
         Some(f)
+    }
+    /// The platform's twist and the winches' spins, each about an axis fixed on the frame.
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
+        // (Rigid, the winches turn with the platform, and a cable with mass moves with both: the base asks the momentum.)
+        if !self.elastic || self.cable_moving > 0.0 {
+            return false;
+        }
+        let (n, m, body) = (self.n(), self.m(), self.carried(s));
+        let (force, moment) = nu.map_or(([0.0; 3], [0.0; 3]), |nu| body.turning(nu));
+        let (drums, rotors) = (2 * n + m, 2 * n + 3 * m);
+        for ((out, turning), &at) in out.iter_mut().zip(turning).zip(speeds) {
+            let winch = |k: usize, spin: f64| {
+                let axis = self.spin[k].map(|a| a * spin);
+                [0.0, 0.0, 0.0, axis[0], axis[1], axis[2]]
+            };
+            (*out, *turning) = if (n..2 * n).contains(&at) {
+                let (v, w) = self.unit_twist(at - n);
+                (body.momentum((v, w)), dot(v, force) + dot(w, moment))
+            } else if (drums..drums + m).contains(&at) {
+                (winch(at - drums, self.drum_mass[at - drums] * self.drum_radius), 0.0)
+            } else if (rotors..rotors + m).contains(&at) {
+                (winch(at - rotors, self.winches[at - rotors].rotor_inertia), 0.0)
+            } else {
+                ([0.0; 6], 0.0)
+            };
+        }
+        true
+    }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (Rigid, the winches turn with the platform: the base asks the energy.)
+        if !self.elastic {
+            return false;
+        }
+        let (n, m) = (self.n(), self.m());
+        let platform = self.platform_mass(self.platform(s).0);
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let rates: [usize; 6] = std::array::from_fn(|i| n + i);
+        all.add(&rates[..n], |r, c| platform[r * n + c]);
+        for k in 0..m {
+            all.add_own(2 * n + m + k, self.drum_mass[k]);
+            all.add_own(2 * n + 3 * m + k, self.winches[k].rotor_inertia);
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -1892,36 +1888,84 @@ impl Machine for CableRobot {
     /// taut cable (none on a slack one): eight cables fix six degrees of freedom and their pretension, so any free
     /// lengths have one pose, whatever tensions they were set up for (the closed form's of `inverse`, the
     /// distribution's of `equilibrium`, or neither, as the motors of a run with a following error stand). Newton on
-    /// the residual A t - w from the pose of the lengths stretched at the reference tension, its Jacobian by central
-    /// differences (0.1 um, 0.1 urad), each step halved until it lowers the potential (weight and cable springs) whose
-    /// least the equilibrium is; where Newton's step is not downhill (every cable slack), one along the residual. No
-    /// step longer than 50 mm or 50 mrad. Settled at a step below 1e-12 m (rad), or where no step helps any more (at
-    /// the rounding floor). NaN where it does not settle within 50 steps. Newton starts from the pose at the nearest point
-    /// of the `ANCHOR_STEP` grid of free lengths instead (found as above, and kept until the lengths leave its cell),
-    /// with the Jacobian it took its last step with, as long as that one's steps go downhill (a chord method: the
-    /// Jacobian of a pose at most half a millimetre of cable away; recomputed at the pose where a step fails); as above
-    /// where that does not settle. That saves the pose of the lengths, which took about 16 Gauss-Newton steps from the
-    /// box's centre, and the 2 n residuals of each Jacobian; the pose then differs by Newton's tolerance, not more, and
-    /// depends on the motor angles alone. The controller asks for it every position cycle, for the tool's following
-    /// error.
+    /// the residual A t - w from the pose of the lengths stretched at the reference tension (to 0.1 mm, from the box's
+    /// centre), its slope in closed form (`wrench_slope`), each step halved until it lowers the potential (weight and
+    /// cable springs) whose least the equilibrium is; where Newton's step is not downhill (every cable slack), one along
+    /// the residual. No step longer than 50 mm or 50 mrad. Settled at a step below 1e-12 m (rad), or where no step helps
+    /// any more (at the rounding floor). NaN where it does not settle within 50 steps. The pose depends on the motor
+    /// angles alone, whatever was asked before.
     fn forward(&self, motors: &[f64], tool: &mut [f64]) {
+        let (n, m) = (self.n(), self.m());
+        tool[..n].fill(f64::NAN);
+        let drums: PerCable = (0..m).map(|k| motors[k] / self.winches[k].ratio()).collect();
+        let (free, _) = self.paid(&drums, &drums);
         if !self.elastic {
-            self.settle(motors, tool, None);
+            if let Some(pose) = self.pose_of_lengths(&free, &self.home, 1e-14) {
+                tool[..n].copy_from_slice(&pose);
+            }
             return;
         }
-        let m = self.m();
-        let key: Short<i64, 8> =
-            (0..m).map(|k| (motors[k] / self.winches[k].ratio() / ANCHOR_STEP).round() as i64).collect();
-        let anchor = self.last_forward.get().filter(|a| a.key[..] == key[..]).or_else(|| {
-            let grid: PerCable = (0..m).map(|k| key[k] as f64 * ANCHOR_STEP * self.winches[k].ratio()).collect();
-            let mut pose = PerDof::zeros(self.n());
-            let jacobian = self.settle(&grid, &mut pose, None)?;
-            let anchor = Forwarded { key, pose, jacobian };
-            self.last_forward.set(Some(anchor.clone()));
-            Some(anchor)
-        });
-        if anchor.and_then(|a| self.settle(motors, tool, Some(a))).is_none() {
-            self.settle(motors, tool, None);
+        let stretch = 1.0 + self.t_ref / self.ea;
+        let stretched: PerCable = free.iter().map(|l| l * stretch).collect();
+        let at_rest = PerCable::zeros(m);
+        // At a pose: the cables, their tensions, the residual A t - w, and the potential the equilibrium is the least of:
+        // the platform's and the cables' weight and the taut cables' springs.
+        let at = |pose: PerDof| -> Option<(PerDof, Short<Span, 8>, PerCable, PerDof, f64)> {
+            let (p, rot) = self.place(&pose);
+            let spans = self.spans_at(p, &rot)?;
+            let t = self.tensions(&spans, &at_rest, &free, &at_rest).platform;
+            let a = self.structure(&spans);
+            let w = self.platform_bias_at(&self.inertia_at(&rot), &spans, Some(&free), &at_rest[..n]);
+            let pull = self.sag_pull(&spans, &free, &t);
+            let miss = (0..n).map(|r| (0..m).map(|k| a[r * m + k] * t[k]).sum::<f64>() + pull[r] - w[r]).collect();
+            let springs = spans.iter().zip(&free).enumerate().filter(|(k, _)| !self.cut[*k]);
+            let energy = springs.map(|(k, (s, l))| self.cable_energy(k, s, *l)).sum::<f64>()
+                + self.moving() * self.g * p[2]
+                + self.cable_weight(&spans, Some(&free)).1;
+            Some((pose, spans, t, miss, energy))
+        };
+        let size = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let Some(mut here) = self.pose_of_lengths(&stretched, &self.home, 1e-4).and_then(at) else { return };
+        for _ in 0..50 {
+            let (pose, spans, t, miss, energy) = &here;
+            // The residual is the potential's slope taken back, so a step downhill has a positive product with it. Where
+            // Newton's is not (every cable slack, the slope zero), the longest step along the residual, halved below.
+            let newton = {
+                let mut x: PerDof = miss.iter().map(|v| -v).collect();
+                solve_in_place(&mut self.wrench_slope(spans, &free, t), &mut x).then_some(x)
+            };
+            let downhill = |step: &PerDof| (0..n).map(|r| step[r] * miss[r]).sum::<f64>() > 0.0;
+            let mut step = newton.filter(downhill).unwrap_or_else(|| {
+                let most = miss.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+                miss.iter().map(|v| v * 0.05 / most).collect()
+            });
+            let longest = step.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+            if longest > 0.05 {
+                step.iter_mut().for_each(|v| *v *= 0.05 / longest);
+            }
+            if longest < 1e-12 {
+                tool[..n].copy_from_slice(&self.moved(pose, &step));
+                return;
+            }
+            // A step is taken where it lowers the potential, or, near the equilibrium where the potential changes by
+            // less than its rounding, where it shrinks the residual and does not raise the potential beyond that.
+            let level = energy + 1e-12 * (1.0 + energy.abs());
+            let better = |trial: &(PerDof, Short<Span, 8>, PerCable, PerDof, f64)| {
+                trial.4 < *energy || trial.4 <= level && size(&trial.3) < size(miss)
+            };
+            let halved = (0..30).find_map(|_| {
+                let trial = at(self.moved(pose, &step)).filter(better);
+                step.iter_mut().for_each(|v| *v *= 0.5);
+                trial
+            });
+            match halved {
+                Some(next) => here = next,
+                // The residual at its rounding floor: no step helps any more.
+                None => {
+                    tool[..n].copy_from_slice(pose);
+                    return;
+                }
+            }
         }
     }
 
@@ -1945,14 +1989,14 @@ impl Machine for CableRobot {
             let j = &self.winches[k];
             let (l, drum) = if self.elastic {
                 let l = self.free_for(&spans[k], t[k]);
-                let (e, c) = (spans[k].length - l, self.sag(&spans[k]));
+                let (e, c) = (spans[k].length - l, spans[k].sag);
                 let weight = 0.5 * self.rope * self.g * spans[k].dz;
-                (l, self.drum_share(t[k], self.ea * e / l, c, e, l) - weight)
+                (l, self.drum_share(spans[k].ea, t[k], c, e, l) - weight)
             } else {
                 (spans[k].length, t[k])
             };
             // At rest the gearbox holds the drum against its cable and the stops.
-            let (drum_l, drum) = (self.on_drum(k, l), drum * (1.0 + self.spooling[k]));
+            let (drum_l, drum) = (self.on_drum(k, l), drum * self.paid_per(k));
             let out = -drum - j.output_torque(drum_l, 0.0);
             let rotor = j.ratio() * (drum_l + if self.elastic { j.gearbox.static_twist(out) } else { 0.0 });
             free[k] = drum_l;
@@ -1986,9 +2030,8 @@ impl Machine for CableRobot {
             }
             return;
         }
-        // The pose placed and the structure matrix once, for the spans, the rates and the platform.
-        let (p, rot) = self.place(pose);
-        let Some(spans) = self.spans_at(p, &rot) else {
+        // The structure matrix once, for the rates and the platform.
+        let Some(Placed { r: rot, spans, .. }) = self.placed(pose) else {
             out.fill(f64::NAN);
             return;
         };
@@ -1999,13 +2042,14 @@ impl Machine for CableRobot {
         let rates = self.length_rates_with(&a, xi);
         let (paid, paid_rates) = self.paid(free, free_rates);
         let t = self.tensions(&spans, &rates, &paid, &paid_rates);
-        let mut bias = self.platform_bias_at(&rot, &spans, Some(&paid), xi);
+        let iw = self.inertia_at(&rot);
+        let mut bias = self.platform_bias_at(&iw, &spans, Some(&paid), xi);
         let springs: PerCable = (0..m).map(|k| t.platform[k] - t.damper[k]).collect();
         bias.iter_mut().zip(self.sag_pull(&spans, &paid, &springs)).for_each(|(b, f)| *b -= f);
         self.pushed(s, &mut bias);
         let mut acc: PerDof =
             (0..n).map(|r| (0..m).map(|k| a[r * m + k] * t.platform[k]).sum::<f64>() - bias[r]).collect();
-        if !solve_in_place(&mut self.platform_mass_at(&rot, &spans), &mut acc) {
+        if !solve_in_place(&mut self.platform_mass_at(&iw, &spans), &mut acc) {
             acc.fill(f64::NAN);
         }
         out[n..2 * n].copy_from_slice(&acc);
@@ -2014,7 +2058,7 @@ impl Machine for CableRobot {
             let (gear, rotor_acc, brake_rate) =
                 j.rotor(torque[k], rotor[k], speed[k], free[k], free_rates[k], brakes[k], self.brake_engaged);
             out[2 * n + k] = free_rates[k];
-            let pull = t.drum[k] * (1.0 + self.spooling[k]);
+            let pull = t.drum[k] * self.paid_per(k);
             out[2 * n + m + k] = (gear.output + j.output_torque(free[k], free_rates[k]) + pull) / self.drum_mass[k];
             out[2 * n + 2 * m + k] = speed[k];
             out[2 * n + 3 * m + k] = rotor_acc;
@@ -2048,9 +2092,9 @@ impl Machine for CableRobot {
         let (n, m) = (self.n(), self.m());
         let (pose, _) = self.platform(s);
         if self.elastic {
-            // The rotors are states of their own: the spans only tell whether the pose can be drawn.
-            let (p, r) = self.place(pose);
-            if self.cables.iter().all(|c| pulley_plane(c, self.pulley, add(p, mul(&r, c.anchor))).is_some()) {
+            // The rotors are states of their own: the spans (which the derivatives at this state read next) only tell
+            // whether the pose can be drawn.
+            if self.placed(pose).is_some() {
                 pos[..m].copy_from_slice(&s[2 * n + 2 * m..2 * n + 3 * m]);
                 vel[..m].copy_from_slice(&s[2 * n + 3 * m..2 * n + 4 * m]);
             } else {
@@ -2136,12 +2180,13 @@ impl Machine for CableRobot {
         self.payload_share = share;
     }
     /// Elastic: the winches' gearboxes commit where the step ended (their mesh friction's and hysteresis's anchors).
-    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+    fn after_step(&mut self, s: &mut [f64], dt: f64) {
         let (n, m) = (self.n(), self.m());
         if self.elastic {
             for k in 0..m {
                 self.winches[k].gearbox.commit(s[2 * n + 2 * m + k], s[2 * n + k]);
             }
+            self.cables_give(s, dt);
         }
     }
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
@@ -2349,7 +2394,7 @@ impl Machine for CableRobot {
         let inertia_w: Vec<f64> =
             (0..n).map(|r| (0..n).map(|c| mass[r * n + c] * acc[c]).sum::<f64>() + bias[r] - gravity_w[r]).collect();
         let (inertia_t, gravity_t) = (Self::least_norm(&a, &inertia_w), Self::least_norm(&a, &gravity_w));
-        let curve = self.length_curvature(&spans, pose, xi);
+        let curve = self.length_curvature(&spans, xi);
         let (_, free_rates, _, speed) = self.winch_state(s, &spans);
         let brakes = self.brakes(s);
         let (powers, at_rotor) = self.losses(s, torque);
@@ -2411,124 +2456,170 @@ impl Machine for CableRobot {
             .collect()
     }
 
-    /// The frame's posts, each winch (motor and gearbox) behind its pulley, the cables coloured by their tension against
-    /// the reference, the platform.
+    /// Per cable a post outside it, on it the winch and the pulley that swivels about the cable's way in: the cable runs from the
+    /// drum's rim to the pulley, round it and on to the platform, coloured by its tension against the reference. It hangs through by
+    /// its weight, or, slack, by what it is too long. The motor drives its drum about the winch's axis (`spin`).
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, facing, line, mix, motor_cable, unit};
         out.parts.clear();
         out.labels.clear();
         let (pose, _) = self.platform(s);
         let Some(spans) = self.spans(pose) else { return };
-        let (p, _) = self.place(pose);
+        let (p, turned) = self.place(pose);
         // The torques of the last signals (zero before any): the rigid model's tensions depend on them.
         let mut torque = self.last_torque.0.lock().map(|t| t.clone()).unwrap_or_default();
         torque.resize(self.m(), 0.0);
         let tension = self.state_tensions(s, &torque);
-        let (_, _, rotor, speed) = self.winch_state(s, &spans);
-        let grey = [0.55, 0.57, 0.6];
-        let floor = self.frame.iter().map(|e| e[2]).fold(f64::INFINITY, f64::min) - 0.1;
+        let (drums, rates, rotor, speed) = self.winch_state(s, &spans);
+        let free = self.paid(&drums, &rates).0;
+        let (grey, steel) = ([0.55, 0.57, 0.6], [0.7, 0.7, 0.74]);
+        let (r, count) = (self.drum_radius, self.frame.len() as f64);
+        let middle = scale(self.frame.iter().fold([0.0; 3], |sum, e| add(sum, *e)), 1.0 / count);
+        let run = |k: usize| self.drawn_runs.get(k).copied().unwrap_or(0.15);
+        // The drum turns about h; paid out, its rim goes against the axis where the cable leaves it.
+        let drum = |k: usize, c: &Cable| add(add(c.exit, scale(c.axis, run(k))), scale(cross(c.axis, self.spin[k]), r));
+        let outward = |at: V3| unit([at[0] - middle[0], at[1] - middle[1], 0.0]);
+        let heights = || self.cables.iter().enumerate().flat_map(|(k, c)| [c.exit[2], drum(k, c)[2]]);
+        let floor = heights().fold(f64::INFINITY, f64::min) - 0.12;
         for (k, c) in self.cables.iter().enumerate() {
             // The posts stand where they were built; a pulley that gave way is drawn off its own.
             let at = self.frame[k];
-            let post = [at[0], at[1], floor];
-            let same = |e: &&V3| (e[0] - at[0]).abs() < 1e-6 && (e[1] - at[1]).abs() < 1e-6;
-            if !self.frame[..k].iter().any(|e| same(&e)) {
-                let top = self.frame.iter().filter(same);
-                let height = top.map(|e| e[2]).fold(f64::NEG_INFINITY, f64::max) + 0.1;
-                out.parts.push(Part::new(
-                    "frame",
-                    Shape::Segment { to: [at[0], at[1], height], width: 0.05 },
-                    post,
-                    grey,
-                ));
+            let post = |z: f64| add([at[0], at[1], z], scale(outward(at), 0.16));
+            let same = |e: &V3| (e[0] - at[0]).abs() < 1e-6 && (e[1] - at[1]).abs() < 1e-6;
+            if !self.frame[..k].iter().any(same) {
+                let mine = |(i, c): (usize, &Cable)| same(&self.frame[i]).then(|| drum(i, c)[2].max(self.frame[i][2]));
+                let top = self.cables.iter().enumerate().filter_map(mine).fold(f64::NEG_INFINITY, f64::max) + 0.1;
+                let shape = Shape::Segment { to: post(top), width: 0.05 };
+                out.parts.push(Part::new("frame", shape, post(floor), grey));
+                let foot = Shape::Box { size: [0.16, 0.16, 0.012] };
+                out.parts.push(Part::new("foot", foot, post(floor + 0.006), grey).seen());
             }
-            let back = add(c.exit, scale(c.axis, 0.12));
-            out.parts.push(Part::new(
-                "pulley",
-                Shape::Cylinder { radius: self.pulley, length: 0.02 },
-                c.exit,
-                [0.3, 0.3, 0.32],
-            ));
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.08, 0.08, 0.08] },
-                add(back, scale(c.ref_x, -0.1)),
-                [0.9, 0.45, 0.1],
-            ));
-            // The shaft's bar behind the motor turns with the rotor, as on every machine.
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.07, 0.004, 0.012] },
-                    add(back, scale(c.ref_x, -0.15)),
-                    [0.1; 3],
-                )
-                .turned(rotor[k]),
-            );
-            out.parts.push(Part::new(
-                "gearbox",
-                Shape::Box { size: [0.06, 0.06, 0.06] },
-                add(back, scale(c.ref_x, -0.03)),
-                [0.25, 0.25, 0.28],
-            ));
-            out.parts.push(Part::new(
-                "drum",
-                Shape::Cylinder { radius: self.drum_radius, length: 0.05 },
-                add(back, scale(c.ref_x, 0.04)),
-                [0.75, 0.75, 0.78],
-            ));
+            // The winch.
+            let (centre, h) = (drum(k, c), self.spin[k]);
+            let winch = facing(scale(h, -1.0), c.axis);
+            let wound = drums[k] / r;
+            let barrel = Shape::Cylinder { radius: r, length: 0.05 };
+            out.parts.push(Part::new("drum", barrel, centre, [0.75, 0.75, 0.78]).facing(winch).turned(wound));
+            for y in [-0.027, 0.027] {
+                let flange = Shape::Cylinder { radius: 1.35 * r, length: 0.004 };
+                let place = add(centre, scale(h, y));
+                out.parts.push(Part::new("drum-flange", flange, place, steel).facing(winch).turned(wound).seen());
+                let bar = Shape::Box { size: [2.4 * r, 0.004, 0.2 * r] };
+                let place = add(centre, scale(h, y * 1.12));
+                out.parts.push(Part::new("drum-bar", bar, place, [0.2, 0.2, 0.22]).facing(winch).turned(wound).seen());
+            }
+            // Its motor on the side away from the middle, or behind.
+            let away = dot(h, sub(at, middle)) + 1e-3 * h[1] >= 0.0;
+            let side = if away { h } else { scale(h, -1.0) };
+            let drive = Motor {
+                size: [0.07, 0.11, 0.07],
+                gearbox: (!self.winches[k].coupled).then_some([0.032, 0.05]),
+                rotor: rotor[k],
+                reversed: away,
+                color: [0.9, 0.45, 0.1],
+            };
+            let (stand, output) = (facing(side, [0.0, 0.0, 1.0]), add(centre, scale(side, 0.045)));
+            draw::motor(&mut out.parts, drive, &stand, output);
+            let plug = drive.plug(&stand, output);
+            let down = |z: f64| add(post(z), add(scale(side, 0.04), scale(outward(at), 0.02)));
+            let way =
+                [plug[0], plug[1], down(centre[2] - 0.12), down(mix(centre, post(floor), 0.6)[2]), down(floor + 0.03)];
+            motor_cable(&mut out.parts, &way);
+            // What holds the drum's bearings and the pulley's swivel, off the post.
+            for offset in [-0.036, 0.036] {
+                let end = add(centre, scale(side, offset));
+                let arm = Shape::Segment { to: end, width: 0.014 };
+                out.parts
+                    .push(Part::new("winch-arm", arm, add(post(centre[2]), scale(side, 0.5 * offset)), grey).seen());
+            }
+            let sleeve = add(c.exit, scale(c.axis, 0.03));
+            let arm = Shape::Segment { to: sleeve, width: 0.02 };
+            let holder = add(post(sleeve[2]), sub([c.exit[0], c.exit[1], 0.0], [at[0], at[1], 0.0]));
+            out.parts.push(Part::new("pulley-arm", arm, holder, grey).seen());
+            let ring = Shape::Cylinder { radius: 0.014, length: 0.025 };
+            out.parts.push(Part::new("swivel", ring, sleeve, steel).facing(facing(c.axis, c.ref_x)).seen());
+            // The pulley in the plane it has swivelled into, and the cable round it.
+            let anchor = add(p, spans[k].b);
+            let Some((eu, pu, pw, m)) = pulley_plane(c, self.pulley, anchor) else { continue };
+            let (hub, ev) = (add(c.exit, scale(eu, self.pulley)), cross(c.axis, eu));
+            let wheel = facing(scale(ev, -1.0), c.axis);
+            let rolled = -drums[k] / self.pulley;
+            let sheave = Shape::Cylinder { radius: self.pulley, length: 0.016 };
+            out.parts.push(Part::new("pulley", sheave, hub, [0.3, 0.3, 0.32]).facing(wheel).turned(rolled));
+            let bar = Shape::Box { size: [1.7 * self.pulley, 0.02, 0.2 * self.pulley] };
+            out.parts.push(Part::new("pulley-spoke", bar, hub, [0.9; 3]).facing(wheel).turned(rolled).seen());
+            for y in [-0.014, 0.014] {
+                let cheek = Shape::Segment { to: add(hub, scale(ev, y)), width: 0.007 };
+                out.parts.push(Part::new("pulley-fork", cheek, add(sleeve, scale(ev, y)), grey).seen());
+            }
+            let wrap = (pw.atan2(pu - self.pulley) - (self.pulley / m).acos() - PI).rem_euclid(TAU);
+            let mut way = vec![add(c.exit, scale(c.axis, run(k)))];
+            way.extend((0..=8).map(|i| {
+                let turn = PI + wrap * f64::from(i) / 8.0;
+                add(hub, add(scale(eu, self.pulley * turn.cos()), scale(c.axis, self.pulley * turn.sin())))
+            }));
+            let (from, straight) = (spans[k].exit, spans[k].straight);
+            let slack = if self.elastic { free[k] - spans[k].length } else { 0.0 };
+            if tension[k] > 1e-3 * self.t_ref || slack <= 0.0 {
+                let hang = out.exaggeration * self.rope * self.g * straight * straight
+                    / (8.0 * tension[k].max(1e-3 * self.t_ref));
+                way.extend((1..=8).map(|i| {
+                    let f = f64::from(i) / 8.0;
+                    let on = mix(from, anchor, f);
+                    [on[0], on[1], on[2] - 4.0 * hang * f * (1.0 - f)]
+                }));
+            } else {
+                way.extend(draw::hanging(from, anchor, straight + slack, 8).into_iter().skip(1));
+            }
             let level = ((tension[k] - self.t_ref) / self.t_ref).clamp(-1.0, 1.0) as f32;
-            out.parts.push(
-                Part::new(
-                    "cable",
-                    Shape::Segment { to: add(p, spans[k].b), width: 0.006 },
-                    spans[k].exit,
-                    sim_core::scene::BELT_COLOR,
-                )
-                .highlighted(level),
-            );
+            let first = out.parts.len();
+            line(&mut out.parts, "cable", &way, 0.006, sim_core::scene::BELT_COLOR);
+            out.parts[first..].iter_mut().for_each(|part| part.highlight = level);
             if self.spatial {
-                out.parts.push(Part::new(
-                    "platform",
-                    Shape::Segment { to: add(p, spans[k].b), width: 0.02 },
-                    p,
-                    [0.3, 0.45, 0.7],
-                ));
+                let spoke = Shape::Segment { to: anchor, width: 0.02 };
+                out.parts.push(Part::new("platform", spoke, p, [0.3, 0.45, 0.7]));
             }
             out.labels.push(Label {
-                pos: add(back, [0.0, 0.0, 0.1]),
+                pos: add(centre, [0.0, 0.0, 0.1]),
                 owner_key: MOTOR_KEYS[k],
                 value: speed[k] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
             out.labels.push(Label {
-                pos: scale(add(spans[k].exit, add(p, spans[k].b)), 0.5),
+                pos: mix(from, anchor, 0.5),
                 owner_key: CABLE_KEYS[k],
                 value: tension[k],
                 unit_key: "unit-n",
                 decimals: 0,
             });
         }
-        let size = if self.spatial { 0.08 } else { 0.1 };
-        out.parts.push(Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.08, 0.08, 0.06] },
-                add(p, [0.0, 0.0, -0.08]),
-                [0.2, 0.7, 0.3],
-            ));
+        out.parts.extend(self.on_platform(p, turned));
+    }
+    /// What each cable pulls the platform with, and the pulley it runs over.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let pose = self.platform(s).0;
+        let Some(spans) = self.spans(pose) else { return };
+        let p = self.place(pose).0;
+        for (span, t) in spans.iter().zip(self.state_tensions(s, torque)) {
+            let force = scale(span.u, t);
+            out.push(sim_core::Arrow { pos: add(p, span.b), force, owner_key: "force-cable" });
+            out.push(sim_core::Arrow { pos: span.exit, force: scale(force, -1.0), owner_key: "force-cable" });
         }
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some(self.place(tool).0)
     }
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let mut scene = Scene::default();
-        self.scene(s, &mut scene);
-        sim_core::scene::scene_boxes(&scene.parts, &["tool", "payload"])
+        let (p, turned) = self.place(self.platform(s).0);
+        sim_core::scene::scene_boxes(&self.on_platform(p, turned), &["tool", "payload"])
+    }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        let (p, turned) = self.place(self.platform(s).0);
+        sim_core::scene::scene_turns(&self.on_platform(p, turned), &["tool", "payload"])
     }
 }
 
+mod faults;
 #[cfg(test)]
 mod tests;

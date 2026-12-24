@@ -12,7 +12,8 @@ use sim_machines::MACHINES;
 use std::sync::Mutex;
 
 /// A task as the form holds it, for `Task::parse`: millimetres where the panel shows millimetres are metres here.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TaskForm {
     pub pick: [f64; 3],
     pub place: [f64; 3],
@@ -27,6 +28,7 @@ pub struct TaskForm {
     /// A task file in place of the fields; "" for the fields.
     pub file: String,
     /// The ids of the machines tried; none: every one that has laws of size.
+    #[serde(deserialize_with = "machine_ids")]
     pub machines: Vec<&'static str>,
     /// The full search in place of the quick one.
     pub thorough: bool,
@@ -53,7 +55,8 @@ impl Default for TaskForm {
 }
 
 /// The table to put under the machine, and what its profiles are chosen for.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct StandForm {
     /// Length, width and height, m.
     pub size: [f64; 3],
@@ -67,6 +70,12 @@ impl Default for StandForm {
     fn default() -> Self {
         Self { size: [1.2, 0.8, 0.9], profile: "8 80x80".into(), least_hz: 15.0, most_deflection_m: 1e-4 }
     }
+}
+
+/// The ids of an autosave (`draft`) that are still machines'.
+fn machine_ids<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<&'static str>, D::Error> {
+    let ids: Vec<String> = serde::Deserialize::deserialize(from)?;
+    Ok(ids.iter().filter_map(|id| sim_machines::find(id)).map(|m| m.id).collect())
 }
 
 /// The machines that can be designed: those with laws of size.
@@ -100,7 +109,9 @@ impl TaskForm {
             return Task::parse(&self.text()).map_err(|e| ("ui-design-bad-task", e));
         }
         let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
-        Task::parse(&sim_components::import::decode(&bytes)).map_err(|e| ("ui-file-line", format!("{file}: {e}")))
+        let text = sim_components::import::decode(&bytes);
+        let text = sim_core::upgrade::read(sim_core::upgrade::Kind::Task, text, file);
+        Task::parse(&text).map_err(|e| ("ui-file-line", format!("{file}: {e}")))
     }
 }
 
@@ -145,6 +156,8 @@ pub enum TakeOver {
     Stand,
     /// A profile of the choice, by its place in it.
     Profile(usize),
+    /// A machine element of the last search, by its place in it.
+    Element(usize),
     /// A proposal of the design search, by its place in `Design::all`: opened as the machine shown.
     Proposal(usize),
     /// What a study of the commissioning tab found (`practice`).

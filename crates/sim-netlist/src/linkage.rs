@@ -27,9 +27,12 @@ use crate::machine::intern;
 use crate::netlist::{AxisNode, Kind, MotorNode, NODES, Netlist, Node, Transmission, number};
 use sim_components::catalog::motor_config;
 use sim_components::joint::RotaryJoint;
+use sim_components::lengths::Lengths;
+use sim_components::loose::Loose;
 use sim_components::mech::ThermalFeedback;
+use sim_core::draw::{self, Motor};
 use sim_core::{
-    AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MotorInfo, Part, Scene, Shape,
+    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MotorInfo, Part, Scene, Shape,
     SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 use toml::Value;
@@ -311,6 +314,7 @@ pub(crate) fn read(
             inertia: 0.0,
             pulley: String::new(),
             at: None,
+            drawn_at: None,
             body: None,
             clockwise: false,
             transmission: Transmission::Belt,
@@ -420,17 +424,19 @@ pub struct Legs {
     pub e: f64,
     pub la: f64,
     pub lb: f64,
+    /// What each upper arm and each forearm pair is too long by (`sim_components::lengths`), m.
+    longer: [V2; 2],
 }
 
 impl Legs {
     pub fn new(e: f64, la: f64, lb: f64) -> Self {
-        Self { e, la, lb }
+        Self { e, la, lb, longer: [[0.0; 2]; 2] }
     }
 
     /// The elbow of leg i at arm angle t, and its first and second derivative by t, as (x, z).
     pub fn elbow(&self, i: usize, t: f64) -> [V2; 3] {
         let (s, c) = t.sin_cos();
-        let (la, side) = (self.la, SIDE[i]);
+        let (la, side) = (self.la + self.longer[0][i], SIDE[i]);
         [[side * (self.e + la * c), -la * s], [-side * la * s, -la * c], [-side * la * c, la * s]]
     }
 
@@ -439,11 +445,8 @@ impl Legs {
         let mut out = [0.0; 2];
         for (i, t) in out.iter_mut().enumerate() {
             let (x, z) = (SIDE[i] * p[0], p[1]);
-            let (a, b, c) = (
-                -2.0 * self.la * (x - self.e),
-                2.0 * self.la * z,
-                (x - self.e).powi(2) + z * z + self.la * self.la - self.lb * self.lb,
-            );
+            let (la, lb) = (self.la + self.longer[0][i], self.lb + self.longer[1][i]);
+            let (a, b, c) = (-2.0 * la * (x - self.e), 2.0 * la * z, (x - self.e).powi(2) + z * z + la * la - lb * lb);
             let d = a * a + b * b - c * c;
             if !(d >= 0.0) {
                 return None;
@@ -463,13 +466,17 @@ impl Legs {
         let (c0, c1) = (self.elbow(0, t[0])[0], self.elbow(1, t[1])[0]);
         let along = sub(c1, c0);
         let d = norm(along);
-        let h2 = self.lb * self.lb - d * d / 4.0;
+        // With forearms of two lengths the normal's foot is off the middle by (L_1^2 - L_2^2) / 2 d.
+        let lb = self.longer[1].map(|by| self.lb + by);
+        let off = (lb[0] * lb[0] - lb[1] * lb[1]) / (2.0 * d);
+        let h2 = lb[0] * lb[0] - (0.5 * d + off).powi(2);
         if !(d > 1e-12 && h2 >= 0.0) {
             return None;
         }
         // Midway between the elbows, then h along the normal to the line joining them.
         let (mid, h) = ([0.5 * (c0[0] + c1[0]), 0.5 * (c0[1] + c1[1])], h2.sqrt());
         let normal = [-along[1] / d, along[0] / d];
+        let mid: V2 = std::array::from_fn(|k| mid[k] + off * along[k] / d);
         let (one, other) =
             ([mid[0] + h * normal[0], mid[1] + h * normal[1]], [mid[0] - h * normal[0], mid[1] - h * normal[1]]);
         Some(if one[1] < other[1] { one } else { other })
@@ -504,6 +511,7 @@ impl Legs {
 
 pub struct LinkageMachine {
     legs: Legs,
+    lengths: Lengths<2>,
     /// The geometry as configured, for the scene: base and platform radius, the rods' spacing.
     base_radius: f64,
     platform_radius: f64,
@@ -572,6 +580,7 @@ impl LinkageMachine {
                 [p[0], 0.0, p[1] - 0.07],
                 [0.2, 0.7, 0.3],
             ));
+            sim_core::draw::gripper(&mut parts, [p[0], 0.0, p[1]], [p[0], 0.0, p[1] - 0.07], 0.04);
         }
         parts
     }
@@ -621,6 +630,7 @@ impl LinkageMachine {
         };
         let mut machine = Self {
             legs: Legs::new(base_radius - platform_radius, la, lb),
+            lengths: Lengths::new(cfg, lb)?,
             base_radius,
             platform_radius,
             rod_spacing: n.non_negative("geometry.forearm_spacing_m")?,
@@ -960,6 +970,23 @@ impl Machine for LinkageMachine {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The radii place the joints along the line between the arms' axes: axes and plate joints can be off square to it.
+    /// An axis that leans takes its elbow out of the arms' plane alone, square to the forearm.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let p = [tool[0], tool[1]];
+        let Some(t) = self.legs.inverse(p) else { return Vec::new() };
+        let of = |v: V2| [v[0], 0.0, v[1]];
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: of(self.legs.elbow(i, t[i])[0]),
+            foot: of(p),
+            top_off: vec![of([0.0, 1.0])],
+            foot_off: vec![of([0.0, 1.0])],
+            pivot: of([SIDE[i] * self.legs.e, 0.0]),
+            leans: Vec::new(),
+        };
+        (0..2).map(leg).collect()
+    }
     /// As the registered planar delta's: the plate at the tool, the arms turning about their joints at the base radius,
     /// the rotors about the joints' axes (+-y). The forearms are the rods they are, whatever share of their inertia the
     /// dynamics lump at the elbow: a rod's momentum, first moment and angular momentum (its turn in the plane included)
@@ -1000,6 +1027,20 @@ impl Machine for LinkageMachine {
         // shift (`base::Based`), and here it pushed the base a second time.
         f.external_at = [p[0], 0.0, p[1]];
         Some(f)
+    }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (t, w) = self.arms(s);
+        let mass = self.load(t, w).0;
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        all.add(&[2, 3], |r, c| mass[r][c]);
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(6 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(2 + k, joint.reflected_inertia());
+            }
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -1222,6 +1263,25 @@ impl Machine for LinkageMachine {
         sim_components::mech::Gearbox::set_anchors(self.joints.iter_mut().map(|j| &mut j.gearbox), memory)
     }
 
+    /// The legs' lengths (`sim_components::lengths`).
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let rods = Loose::rod_parts(4).map(|p| sim_core::FaultPart { kinds: Lengths::<2>::ROD_KINDS.to_vec(), ..p });
+        Lengths::<2>::arm_parts(self.motors.iter().map(|m| m.id)).chain(rods).collect()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let arm = self.motors.iter().position(|m| part.strip_prefix("arm.") == Some(m.id));
+        let known = match (arm, Loose::rod_of(4, part)) {
+            (Some(k), _) if kind == "length_error" => {
+                self.lengths.set_arm(k, severity);
+                true
+            }
+            (_, Some(rod)) => self.lengths.set_rod(rod, kind, severity),
+            _ => false,
+        };
+        self.legs.longer = [self.lengths.arms(), self.lengths.forearms()];
+        known
+    }
+
     fn set_part_temperatures(&mut self, rises: &[f64]) {
         let Some(law) = &self.thermal else { return };
         let geared: Vec<usize> = self.geared().collect();
@@ -1315,8 +1375,21 @@ impl Machine for LinkageMachine {
             .collect()
     }
 
-    /// The machine in the plane y = 0 of the scene: base beam, per arm a motor and a gearbox box with a bar turned by
-    /// the rotor angle, the arm, the forearm pair's two rods (apart along y, the joints' axis), the plate, the payload.
+    /// On the plate the push of each forearm pair: together they hold it against its weight and what pushes on the tool.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<Arrow>) {
+        let (t, _) = self.arms(s);
+        let p = self.pose(t).0;
+        let acc = sim_components::base::tool_rates(self, s, torque);
+        let rods: [_; 2] = std::array::from_fn(|k| {
+            let ([elbow, ..], out) = (self.legs.elbow(k, t[k]), SIDE[k] * self.platform_radius);
+            [[elbow[0] + out, 0.0, elbow[1]], [p[0] + out, 0.0, p[1]]]
+        });
+        let needed = |i: usize, g: f64| self.m_nt() * (acc[i] + g) - self.tool_push[i];
+        sim_components::base::rod_arrows(&rods, [needed(0, 0.0), 0.0, needed(1, self.g)], out);
+    }
+
+    /// The machine in the plane y = 0 of the scene: base beam, per arm its motor behind it on the arm's axis with the hub it
+    /// swings, the arm, the forearm pair's two rods (apart along y, the joints' axis), the plate, the payload.
     fn scene(&self, s: &[f64], out: &mut Scene) {
         let (t, _) = self.arms(s);
         let (rotor, rotor_speed) = self.rotors(s);
@@ -1330,38 +1403,60 @@ impl Machine for LinkageMachine {
             [0.0, 0.0, 0.1],
             grey,
         ));
+        let (up, tangent) = ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
         for k in 0..2 {
             let side = SIDE[k];
             let shoulder = [side * self.base_radius, 0.0, 0.0];
             // The elbow drawn where the arm ends: the legs' elbow is at e, the arm's end at the base radius.
             let [elbow, ..] = self.legs.elbow(k, t[k]);
             let arm_end = [elbow[0] + side * self.platform_radius, 0.0, elbow[1]];
-            let at = |z: f64| [side * self.base_radius, 0.0, z];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.09, 0.09, 0.12] },
-                at(0.16),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(Part::new("gearbox", Shape::Box { size: [0.09, 0.09, 0.06] }, at(0.05), [0.25, 0.25, 0.28]));
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, at(0.225), [0.1, 0.1, 0.1])
-                    .turned(rotor[k]),
-            );
+            // Behind the arms; an arm angle lowers its arm, the right one's turn against the left one's.
+            let motor = Motor {
+                size: [0.07, 0.11, 0.07],
+                gearbox: Some([0.035, 0.05]),
+                rotor: rotor[k],
+                reversed: side > 0.0,
+                color: [0.9, 0.45, 0.1],
+            };
+            let from = 0.5 * self.rod_spacing + 0.02;
+            let plug = draw::swing_drive(&mut out.parts, shoulder, [0.0, -1.0, 0.0], up, 2.0 * from, 0.08, motor);
+            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], [0.5 * plug[1][0], 0.12, 0.15], [0.0, 0.05, 0.13]]);
             out.parts.push(Part::new("arm", Shape::Segment { to: arm_end, width: 0.04 }, shoulder, [0.2, 0.22, 0.26]));
             let platform_end = [p[0] + side * self.platform_radius, 0.0, p[1]];
+            let rot = draw::facing(tangent, up);
+            for at in [arm_end, platform_end] {
+                let axle = Shape::Cylinder { radius: 0.007, length: self.rod_spacing + 0.016 };
+                out.parts.push(Part::new("elbow-axle", axle, at, [0.7, 0.7, 0.74]).facing(rot).seen());
+            }
             for half in [-0.5 * self.rod_spacing, 0.5 * self.rod_spacing] {
                 let (from, to) = ([arm_end[0], half, arm_end[2]], [platform_end[0], half, platform_end[2]]);
                 out.parts.push(Part::new("forearm", Shape::Segment { to, width: 0.012 }, from, [0.15, 0.15, 0.15]));
             }
             out.labels.push(Label {
-                pos: at(0.3),
+                pos: [1.3 * shoulder[0], 0.0, 0.2],
                 owner_key: self.motors[k].key,
                 value: rotor_speed[k] * 60.0 / std::f64::consts::TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
         }
+        let parts = self.on_platform(p);
+        if parts.len() > 1 {
+            let (end, foot) = (self.legs.elbow(0, t[0])[0], [p[0] + SIDE[0] * self.platform_radius, 0.0, p[1]]);
+            let elbow = [end[0] + SIDE[0] * self.platform_radius, 0.0, end[1]];
+            let over = |at: [f64; 3]| draw::add(at, [-0.03, 0.0, 0.05]);
+            let shoulder = [SIDE[0] * self.base_radius, 0.0, 0.0];
+            let way = [
+                [0.4 * shoulder[0], 0.0, 0.08],
+                over(draw::mix(shoulder, elbow, 0.35)),
+                over(elbow),
+                over(draw::mix(elbow, foot, 0.5)),
+                [p[0], 0.0, p[1] + 0.06],
+                [p[0], 0.0, p[1] + 0.012],
+            ];
+            draw::hose(&mut out.parts, &way);
+        }
+        out.parts.extend(parts);
         out.parts.extend(self.on_platform(p));
         out.labels.push(Label {
             pos: [p[0], 0.0, p[1] - 0.17],

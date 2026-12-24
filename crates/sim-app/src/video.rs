@@ -1,5 +1,5 @@
-//! Recording the 3D view: numbered PNG frames in `recordings/<date-time>/` under the working directory, made into
-//! `recordings/<date-time>.mp4` by Blender where it is installed. Blender is a big, optional program, so it is
+//! Recording the 3D view: numbered PNG frames in `<date-time>/` in the folder for recordings (`places`), made into
+//! `<date-time>.mp4` beside it by Blender where it is installed. Blender is a big, optional program, so it is
 //! looked for, not depended on; without it the frames stay for any other encoder.
 
 use crate::model::Message;
@@ -79,12 +79,11 @@ impl Encoding {
 }
 
 impl Recording {
-    /// Starts a recording into a new folder named after the time now (UTC: the standard library knows no time zone).
-    pub fn start() -> Result<Self, Message> {
-        // Absolute: Blender reads relative paths from elsewhere, and the messages say where the files are.
+    /// Starts a recording into a new folder in `parent` named after the time now (UTC: the standard library knows no time
+    /// zone). `parent` is absolute: Blender reads relative paths from elsewhere, and the messages say where the files are.
+    pub fn start(parent: &Path) -> Result<Self, Message> {
         let refused = |e: std::io::Error| ("ui-video-refused", e.to_string());
-        let dir =
-            new_folder(&std::path::absolute("recordings").map_err(refused)?, SystemTime::now()).map_err(refused)?;
+        let dir = new_folder(parent, SystemTime::now()).map_err(refused)?;
         let (frames, received) = mpsc::sync_channel::<Frame>(QUEUE);
         let (dropped, closing) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
         let (folder, lost, close) = (dir.clone(), dropped.clone(), closing.clone());

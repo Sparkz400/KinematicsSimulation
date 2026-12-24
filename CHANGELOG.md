@@ -9,6 +9,90 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli stop --worst`, also in the app, Python (`stopping`) and MCP (`stopping_time`): the longest and the farthest stop within the bounds of payload, friction and brakes, and which values gave them. `sim-cli safety` takes this longest stop.
+- `--bands` for `stop`, `safety`, `electrics` and `accuracy`, also in the app, the report, Python and MCP: the lowest and highest value of each row with everything uncertain between its bounds.
+- `sim-cli performance`, also in the app, Python and MCP: the performance level the stop function needs and reaches (ISO 13849-1:2015). An estimate, no proof.
+- Safety distance: reaching over a light curtain (`safety.curtain_top_m`, `hazard_height_m`), the 2024 edition as far as public sources give it (`safety.edition`), a makers' supplement.
+- The check `brake-reserve`: every holding brake that gravity loads, at the worst pose with payload, against its lowest torque over 1.3.
+- `sim-cli electrics`: motor cable length against the drive's limit, the motors' torque by air and altitude, inrush, short circuit, disconnecting time and the cable that survives it, harmonics with and without a choke.
+- `safety`, `stop`, `electrics` and `performance` name every setting that was not given, with the value taken.
+- Catalogue: `siemens/motor_cable_lengths.csv`, the longest motor cables of S120 Motor Modules and S210 converters (230 V).
+- `sim-cli tolerances`, also in the app (tab Commissioning), Python (`tolerances`) and MCP: how far the tool stands off by manufacture and assembly. Lengths by ISO 2768-1 class or one by one, zeros, pitch, squareness, straightness, a robot's joints; 2000 machines drawn, checked by a linear sum: mean, 95 % and 99.7 % per pose and over the workspace, and which tolerance matters most. New table `[tolerances]`.
+- The error budget has a bar for these tolerances where the config has `[tolerances]`; it is in neither sum.
+- `sim-cli line`: breakdowns (`mtbf_s`, `mttr_s`) and buffers between machines (`[[buffer]]`, `into`, `from`), in the quick way and the full simulation, with each machine's shares busy, down, blocked and starved, its availability and OEE. `examples/line-buffer.toml`.
+- A swinging liquid pushes back on the machine that carries it.
+- Optional key `screw.stiffness_ea_n`.
+- `sim-cli full-physics`, also in the app, the report (`report --full-physics`), Python and MCP: the cycle with every physical effect on that the config has values for, against the config as it is; which checks change, what each effect does alone, what could not be switched on and why, and what rests on estimates.
+- `sim-cli coupled-margins`, also in the app, Python and MCP: stability with all loops closed, the disk margin (every gain and phase changed at once), the sensitivity peaks of S and T. Limit `ratings.min_disk_margin`.
+- `[strength]` in the config and `sim-cli strength`, also in the app, Python and MCP: struts against buckling, welds against fatigue (EN 1993-1-9:2005 or IIW), bolted joints (VDI 2230 style), the stand's members against buckling and fatigue. Eleven new checks; no shipped config has the section.
+- Every result says what it was made with: git commit, hashes of config, catalogue and named files, the assumed values. In reports, beside `--out` as `<out>.source.toml`, in Python (`result.made_with`) and MCP; `sim-cli --version` names the commit.
+- `sim-cli bundle` packs a result with all it was made from, `sim-cli rerun` runs it again and compares the figures. The run is held to the bundle's folder (full paths, drives, shares, `..` and links are refused before anything is opened); `bundle` lists every file it takes in.
+- `sim-cli upgrade`: older configs, machine files, tasks, projects, lines and app settings are read as today's, each change is named, and the command writes the new form with the comments kept.
+- Catalogue: stepper motors (Festo EMMT-ST, EMMS-ST, with Festo's torque curves), induction motors (Siemens 1LE1003, IE3), couplings and holding brakes (mayr), pinions and racks (Neugart), valves with C and b, suction cups and ejectors (Festo), deep groove ball bearings (Schaeffler), roller chains (iwis): twelve tables, 704 rows, each from a public document named with edition, page and URL.
+- `[parts]` and the command line take `coupling`, `brake`, `pinion`, `rack`, `valve`, `cup`, `ejector`, `bearing` and `chain`; `motor` takes a stepper or an induction motor where `motor.kind` says so. A part the machine has no place for, or that does not fit, is refused with the reason.
+- `sim-cli search MACHINE --part KIND` tries every part of a kind on the cycle; in the app "Other parts" on the search tab, in Python `search_parts`, in MCP `find_part`.
+- The parts list (command line, app, sizing report) names what each part leaves to an estimate (column `estimated`).
+- `motor.pull_out_speed_rad_s`, `motor.pull_out_torque_nm`: a stepper maker's own torque curve caps the pull-out check.
+- Your own catalogue folder takes tables of the new kinds, checked for plausible values.
+- Closed-loop stepper: `drive.stepper_control = "closed_loop"` runs a stepper motor field-oriented on its encoder, with its detent, its
+  voltage limit over speed and, with `effects.field_weakening`, field weakening. Judged by `stepper-torque-reserve`. The Festo EMMT-ST
+  motors bring the torque curves with and without field weakening from the maker's catalogue. `machines/stepper-servo-axis.toml` shows it.
+- Current reduction at standstill of an open-loop stepper: `effects.standstill_current_reduction`, `drive.standstill_current_share`,
+  `drive.standstill_delay_s`, with the holding torque it costs and the heat it saves.
+- Servo pneumatics: a proportional 5/3 valve with a spool that moves (`valve = "proportional"`, the Festo MPYE by name) and a position
+  loop on the cylinder, which can be a tool axis (`tool_axis = true`): cycles, plans and verdicts take it as any other. Checks
+  `cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`. `machines/servo-pneumatic-axis.toml` shows it.
+- A cylinder pushes back on the axis it lies along and on the base (`effects.cylinder_reaction`).
+- Gripper dynamics: `effects.gripper_dynamics` moves the jaws (pneumatic or electric) or builds the vacuum up, lets the part swing on the give of
+  fingers or cups, slip where friction does not hold it, and push the machine back. Checks `part-slip` and `part-placed`.
+  `machines/gripper-portal.toml` shows it.
+- Machine `toggle-press-screw`: a toggle press with its knee on the nut of a ball screw, with buckling, speed and life of the screw, the
+  links' forces, the press capacity over the stroke and the frame's stretch.
+- Fault simulation covers every row of the catalogue's chapters 1 to 6 (belts, gearboxes, screws and guides, motors, drives and supply,
+  sensors), 42 rows more: a belt that rubs, runs off or has lost its teeth in one place, a strain wave gear that ratchets, a bent screw at its
+  critical speed, guide play and bowed rails; shorted turns, a short to the frame, broken rotor bars, crossed phases, a dead transistor,
+  Hall sensors; a lost mains phase, a high mains, a failed regeneration, a dusty or too small braking resistor, a drive without its fan,
+  a late brake; reference and limit switches, a dirty scale, wrong current and temperature sensors, a slow controller, clocks that run apart,
+  a drifting dancer sensor.
+- `[limit_switch]` (`overtravel_m`, `overtravel_rad`) and `drive.motor_temperature_trip_rise_k`: limit switches and a motor temperature trip, both off
+  without their keys.
+- `sim-cli diagnose` names the order a winding's fault has by the pole pairs.
+- Fault simulation covers every row of the catalogue's chapters 7 to 10 too (structure and joints, parallel machines, cranes, winders, cams, pneumatics,
+  grippers, environment); 241 of its 257 rows are built, the other 16 are no physics fault. New: a machine off level, a warm frame, a shaking floor; end stops
+  moved or crushed; worn bearings, loose bolts, dented, flooded and yielding links and stiff or snagged hoses on arms; bent, wrong, loose, seized and worn rods and
+  arms on deltas; cables that are slack, stretched, frayed, off their pulley or caught; greasy crane wheels, a loose crossbeam, a caught hook; slipping roll cores,
+  a dancer without air, a brake that stays open; worn crank and toggle pins and cams; leaking cups, weak generators and jaws, parts that slip or stick; stuck valves.
+- The signal `fault.part_slid` (m, how far a part has slid on its tool) on every machine; the optional key `gripper.grip_force_n`, which only the jaws' faults read.
+- An FMU state saved with 1.2.0 is refused: the format is 12.
+- Force arrows on every machine whose model computes forces: belts, ropes, cables, webs, rods, legs, joints, guides, screw, rack and linear drives, cam and press contacts, the held payload.
+- The view and its slow replay draw pictures between the simulation's scenes (`Scene.time`, `Scene::between`), up to 1000 recorded scenes, about 100 MB at most.
+- Deflections are drawn enlarged by the exaggeration factor wherever a model computes one, and the tool's mark, its path, the CAD meshes and the arrows go with them.
+- Motor cables, hoses, cable chains, couplings, bearing blocks, brackets, grippers and limit stops (`Part.visual`: drawn and exported, never part of a collision or clearance check).
+- Machine files stand on their own stand as the shipped machines do; feet fill the gap of a few millimetres to a few centimetres under a base; an arm on a track has a cable chain beside the bed.
+- `SIM_PICTURES`: pictures of every machine and machine file from two sides without a window (CONTRIBUTING.md).
+- What breaks off meets the table, the obstacles and the machine's standing parts, slides with friction, comes to rest and stands on the floor the view draws.
+- Section plane (X) with closed, hatched cut faces; measuring tool (M) for distances, angles and the clearance between two parts; hide, show alone and show all (H, I, Shift+H); the camera follows the tool (F); the reach of the tool as a coloured see-through body; colour legends beside the view.
+- "Picture or video" (Ctrl+E) and `sim-app --export-picture`, `--export-video`: pictures up to 8192 pixels a side, also without background, ray-traced pictures worked out on the processor, and videos (MP4 and WebM with ffmpeg, numbered PNG files without) whose fast parts blur as in a camera.
+- CAD files for the parts of every machine: `.glb`, STEP or STL, chosen in the app for a part or all of its kind or named in the config (`scene.meshes`), with size, turn and place; they move with their part and are in the exports.
+- A gate in the PR CI (`tools/work.sh`, job `work`): the work of a simulated second per machine, counted and not timed, against
+  `crates/sim-machines/tests/work.txt`. The benchmarks run on every push to main again and also time `Sim::new`, a config
+  change, time-optimal planning and a search on one and on all processors.
+- Clipboard in the app: Ctrl+C, Ctrl+X and Ctrl+V in every text field; tables, messages and a plot's values are copied as text with tabs.
+- Settings window (cog, Ctrl+,): text size 85 to 250 %, a second palette for colour blindness, decimal comma for CSV and copied text, the folder for recordings and exports with "Open folder".
+- Drafts: unsaved work is kept while you work and offered at the next start after a crash. A crash writes a log.
+- Shortcuts for save, save as, open, new, run/pause, help and settings; F1 lists them all.
+- Screen readers (AccessKit on Windows, macOS and Linux): every control has a name and can be pressed.
+- Scopes: two cursors with difference, slope, min, max, mean, RMS and integral; own formulas over the signals with their units, also in the CSV; a window of their own for the plots.
+- `sim-app --help` and `--version`.
+- Python: `diagnose`, `workspace`, `parts`, `transmission`, `compare_kinematics`, `tune`, `parameters`, `upgrade_text`.
+- MCP: `diagnose_faults`, `workspace_map`, `parts_list`, `signals_of_run`, `effect_on_and_off`, `gear_ratio`, `compare_machines`, `tune_loops`, `loop_response`, `resonances`, `drive_parameters`, and from recordings in the operator's input folder `replay_recording`, `fit_recording`, `identify_drive_train`, `measure_machine`.
+- App: FMU… (tab Config file) writes the machine as an FMI 2.0 or 3.0 FMU, alone or in an Asset Administration Shell, in the background and with cancel; what goes into it is listed first.
+- App: Tune the loops (tab Commissioning), as `sim-cli tune`; the drive settings with their SINAMICS parameters (tab Config file), as `sim-cli parameters`.
+- `sim-cli diagnose`, `parts` and `workspace` take `--report FILE.pdf` or `.html`.
+- docs/integrations.md: which command of `sim-cli` the app, Python and the MCP server have under which name, or why not. Tests hold the table to the code.
+- Documentation: the installation page, the model reference, the validation page and the measuring instructions in German (`docs/de/`), complete.
+- Documentation: the measuring instructions say what is needed at the machine and which run gives which value; the crane, cable robot, time-optimal and shortcut sections of the English references match the code again.
+- CI: `tools/check_docs.py` compares each German document with its English one (headings, tables, code, numbers) and checks every relative link and anchor under `docs/`.
 - A machine from a CAD file: the app's tab From CAD reads a STEP file, faces clicked in the 3D view become joints, the solids' volumes masses;
   `sim-cli from-cad`, `cad_solids` and `from_cad` in Python do it from a file. Machines of the joint kit with `[scene] meshes_dir` are drawn with a mesh per link.
 - `sim-cli safety`, the app's tab Commissioning, `safety` in Python and `safety_distance` over MCP: the distance of a light curtain, scanner, two-hand control or guard from the
@@ -24,7 +108,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   lets the input shaper calm it.
 - Pressing with a force and driving to a fixed stop: `[contact]`, `[force_control]`, and `press`, `torque_limit`, `until = "contact"` in
   a cycle's segment, with the checks `press-force`, `press-overshoot`, `press-travel` and `press-margin` and the signal
-  `contact.force`. The FMU's state format is 10.
+  `contact.force`.
 - Projects: `sim-cli project`, the app's tab Project, `project_check` in Python and `check_project` over MCP: a folder with what the
   customer asked for and the variants tried, each held to each requirement, and the offer with logo, parts, prices and
   assumptions as PDF or HTML. A missing price stays open and the sum is called incomplete.
@@ -75,8 +159,118 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   `tool_capability` over MCP.
 - Ten guided lessons in the app.
 
+### Changed
+
+- A machine counts as standing below 10 mm/s or 0.01 rad/s (`safety.standstill_speed_m_s`, `_rad_s`), no longer below a hundredth of each axis's speed limit. An axis that has turned round stands while it stays within `safety.standstill_window_m` / `_rad` (1 mm, 1 mrad, estimates) of that place, so ringing is not counted as travel.
+- The line current is what the simulated rectifiers draw; without the DC link each drive counts by itself. The breaker is also judged by its bimetal over the pass.
+- A drive without a printed loss counts with 25 W + 10 W/A instead of 5 % of its mean power. `cabinet.drive_loss_share` is gone: `drive_loss_idle_w`, `drive_loss_w_per_a`.
+- A guard without a given opening counts with 0.85 m of reach, not 0.
+- `cable-spatial` may turn by 0.035 rad instead of 0.05: beyond that a cable at the band's top (1000 N, 6 N m at the motor) asks more than its 8 N m brake holds with a reserve. The cycle's figures are unchanged.
+- The findings' CSV has two more columns, `low` and `high`.
+- `sim-cli line`: the CSV has the columns `down,blocked,starved,oee`; `--size` prints `loss_low,loss_high,runs,fits` in place of `loss_half_width`. Python: `line()["loss"]` and `["picks_per_min"]` are [mean, low, high] (were [mean, half width]).
+- `--size` goes by a 99 % interval with 3 to 48 runs, and names lines it could not decide.
+- The wave of a liquid has 40 modes in place of one: a hard start 1.91 instead of 1.84 times the steady height in a round vessel.
+- A payload lighter than the liquid in it (0 kg too) is refused with `effects.payload` on.
+- A file of a newer format is refused with the message to update the program.
+- A stand's members now give way in shear too (Timoshenko), and stands are judged for buckling where `ratings.stand_min_buckling_factor` or `[strength]` is given.
+- MCP: file settings are found in lists of any depth and in a task's `set` lines by the simulator's own reader (`named_files`), and a network path is refused without asking the computer it names.
+- A name `builtin:...` that nothing built in has is an error; it was opened as a path before.
+- `from-cad` writes the machine file and its meshes whole or not at all.
+- A 1FK2205 by name sets `ratings.motor_bearing_load_rating_n` (the table was read by no command). It is judged only where a pulley sits on the motor shaft.
+- The motor search on a stepper or induction axis tries those motors, each once whatever the supply.
+- `sim-cli parts` has one more column, `estimated`, before `price`.
+- Bending arms ring at the exact beam's frequency two-way too: within 0.5 % whatever the link carries (was up to 15.7 % high with a tip inertia).
+- An obstacle's push acts on the part that touches, on every machine, and on all corners of a face that lies flat.
+- A base that turns (`effects.base_reaction`) has its gyroscopic and centrifugal terms and turns with the inertia the machine has where it is. Where an obstacle can push, the base is always two-way.
+- A gearbox's switch between driving and driven back without mesh friction is resolved without cutting the step.
+- The crane refuses a pick its sling does not reach, before the run and at the grip, with a message.
+- The tolerance study takes the joints on the legs of parallel machines (off their places, leaning) and a URDF arm's flange.
+- A delta's platform that came loose is a turned box to the self-collision, not a level one.
+- The winder's rolls are bodies an obstacle pushes on, also as they grow into one.
+- The thermal warm start finds the fixed point of rises that act on each other, and names the place a machine stays at where the settled rise jumps.
+- The end stops' loss is summed over the cut steps, so the energy budget closes when a machine falls on its stops.
+- Base inertias of the six-axis arms, the palletiser, the arms on a track and the crane include the machine itself, so `effects.base_reaction` takes them; a base less than its machine is refused with the key named.
+- The linear delta's guides have moment ratings (Festo EGC-80 data sheet 556814: 36 / 97 / 97 N m); offset rod joints without ratings are named as not judged.
+- The turret ring's test model holds the rotor's Coulomb friction (describing function).
+- Belts of machine files in the `y-z` plane are tested against the same belt lying in `x-y`.
+- Medium and high quality: shadows are soft and widen away from what casts them; see-through bodies that overlap are drawn in their right order.
+- `.glb` files are read by the app's own reader, no longer by Bevy's. Pictures (textures) in them are no longer drawn, which a message says; colour, metallic share and roughness are. Files compressed with Draco or with their numbers in a second file are refused.
+- The simulation core is faster at the same step size: with every step sampled the palletiser about 4 times, the linear delta
+  3, the hexapod, the tripod and the spatial cable robot 2.6, the hexapod on cranks and the planar cable robot 1.7, the arms 1.5 and the
+  four-arm delta 1.4 times (release build). Signals stay within the noise of the encoder's resolution.
+- A machine out of level and a base that acts back (`effects.base_reaction`) cost far less: 2 to 4 times the plain machine where measured (T-gantry, SCARA, delta, hexapod), not 20 to 90 times; the rotary hexapod some 6 times, a single cam up to 11.
+- The resistive settling of a motor's winding is solved exactly within a step (servo and stepper; the induction motor as before).
+- Analyses that need the nominal cycle of the same config (checks, bands, sensitivity, why, report, project) run it once.
+- Packages, wheels and FMUs are built with the profile `ship` (fat LTO, one codegen unit).
+- The app no longer stands still while it works something out: machines, files, lessons, proposals and schematic changes open in the background (the machine shown runs on, Cancel keeps it), and so are the workspace map, friction curves, parts list, ability body, segment times, modes, kept runs, the compared run and exports worked out.
+- Dragging a target, a fault or a slider simulates only the newest place; an edit that changes nothing asks nothing of the simulation.
+- The scopes' lines and statistics, the travelled path and what labels keep clear of are followed instead of worked out anew each frame.
+- The analyses leave three processors free and run at a lower priority (Windows and Linux).
+- While another machine is being opened, what would start on the one shown is refused with a message instead of being lost; a stop still works at once.
+- "Frame times" among the view's switches: median, 95 %, 99 % and longest of the last 600 frames, split into the window's work (simulation data, panels, 3D scene) and the drawing; `SIM_APP_FRAMES` prints the same table.
+- Recordings go to the user's videos folder and exports to the documents (or to the folder picked), no longer into the folder the app was started from.
+- Number fields take 1,5 and 1.5 and refuse what could be two numbers; the German window shows a decimal comma. A number is taken when the field is left or Enter is pressed, no longer with each digit.
+- Verdicts carry a sign beside their colour. Space runs and pauses the machine; while the timeline shows the past it plays that.
+- On Windows the app opens no console window beside it; started from a terminal it writes there.
+- Traces with semicolons and decimal commas are read (`replay`, `fit`, the app's Trace tab).
+- The Windows programs and the FMI library have the C runtime linked in: the zip and the MSI no longer need the Visual
+  C++ redistributable, which nothing installed. They carry a version resource (product, version, description).
+- The .deb and the Linux tarball are built on Ubuntu 24.04 and run on Debian 13, Ubuntu 24.04 and newer (the .deb of
+  1.2.0 installed on Ubuntu 26.04 only). The .deb names three X11 libraries the app opens at its start and that were
+  missing in its dependencies.
+- Releases carry `attestation.sigstore.json`, and their files are attested by the tag itself: `gh attestation verify FILE
+  --repo ... --source-ref refs/tags/v<version>`.
+- Machines with pneumatic cylinders run up to 7 times as fast: the steps are cut finer only where a cylinder meets or leaves its end stop, not all the time it rests there. Results move by up to 5e-5 of their value (the pneumatic axis's peak torque 0.492357 -> 0.492378 N m).
+
 ### Fixed
 
+- Calibration: the note on the motor zeros said subtract; they are added to the encoder's angle.
+- Calibration: metres and radians count by their own scatter, not as if 1 rad were 1 m; a change below its own standard error is named.
+- Measuring runs: a constant torque is added to the replayed one and reported with its error; it hid smaller errors and was never reported.
+- Error budget: the lever and the second way for the screw have the shaft in them; encoder steps and noise are no longer counted a second time in the swing at the stop.
+- A URDF link that moves and has no mass is refused; it weighed 0 without a word.
+- A STEP file without a length unit is still read as millimetres, but the command line, the app and Python say so.
+- One run of a line has no "± 0" any more, and runs that lost nothing give an upper bound.
+- `gripper-hold` is judged without `effects.gripper_time` too, or names what is missing.
+- A part key the file does not have yet is written below the others of its table when the app or the web page saves; before, the whole file was written without its comments.
+- The new-machine dialog no longer shows belt and axis fields for a delta, which it did not use.
+- A screw's shaft turns against the way its nut goes (right-hand thread). It was counted along it, so the reaction moment about the screw's axis had the wrong sign, and `effects.rotor_gyroscopic` with it: on every machine with screws or racks but the scissor lift.
+- The masses, the belts, the outside force and the tool's point of a machine on a base lie in one frame, the tool pose's, on every machine and machine file: a tilting base has the right levers. Before, the T-gantry's masses stood 0.7 m too low against its tool, the parallel SCARA's arms 0.32 m, the flying saw's carriage 0.35 m too high, the rotary knife's cut had no lever, and a machine file's axis up a slope was taken in the room's directions.
+- A mover track pulls its base evenly through a curve: the pull m v² / R came in pulses at the points of the curve's table, hit or missed by an evaluation.
+- A spatial cable robot on a base that turns: what the base's turn does to the platform's own spin is in it.
+- The tool point and its path in the 3D view go with a base that gives way as the parts do, on every machine (they stayed off the drawn flange on arms, slides, the H4 delta and the T-gantry).
+- A base that turns feels a linear motor's forcer at its place on the slide; a machine file's linear motor has its forcer in what the base feels at all.
+- The T-gantry's belt runs stand where their lengths have them: the bottom idler 0.65 m under the Z axis's point (was 0.08 m), the clamp 0.15 m above it (was at it). New key `clamp_at_m` of a machine file's body.
+- The energy budget of a machine that runs onto an end stop closes: the toggle press's 0.6 % open at its stop is 0.01 %. The losses of a
+  damper that takes hold at once are summed over the sub-steps, no longer taken at the base step's end.
+- A part has a full attitude (`Part.rot`): motors, gearboxes, flanges and loads turn with the arm they sit on (serial arms, delta H4, hexapods, cable robots, inclined slides and cranks).
+- Belt teeth ran over standing pulley teeth; pulleys, idlers, drums, screws and rollers now turn, teeth stand in the gaps.
+- The disc cam, the indexer's cam and the Geneva wheel have their true outline; the roller touches the disc at every angle.
+- The winder's web and the ropes and cables leave rolls, rollers and drums on their tangents.
+- The torque arrow pointed against the acceleration on motors drawn with a reversed rotor (T-gantry, single axis and others).
+- Motor cables end where a real one does (junction box on the base plate or the beam, or the floor), no longer in the air; the SCARA's motor cables no longer run by way of the tool.
+- The floor of a machine whose lowest part is round lay up to 2 cm too low (a pulley's box turned with it), and a machine file with a belt could count as standing still as a whole: T-gantry's file, the induction lift and others had no stand.
+- The rotary hexapod's six motors all stand outside its base, mirrored in pairs; three pointed inwards.
+- A gantry's second rail has posts of its own.
+- A machine file's belt ran slanting from the pulley to the body's middle and past its far pulley; it now runs along the guide to a clamp.
+- Painted parts were bleached at medium and high quality (Bevy leaves the clear coat's normal at zero when it draws the shade in corners): the clear coat is gone, the colours are those of low quality.
+- A config could make Windows sign in to another computer by naming a mesh there (`\\computer\share`): such names, devices and links are refused before anything looks for the file. A CAD file can no longer name other files, nor use up the memory.
+- Signs the window's fonts lacked (→, ▾, ✕, the pause bars of the timeline) were empty boxes: the last fallback is now the font that has them.
+- Cancelling a diagnosis ended one of its two runs only; the job went on to the end of the other.
+- An FMI 3.0 FMU can be written with a universal macOS library, as the macOS package has it: each architecture goes to its own folder. It was refused.
+- A small STEP file could make the reader run for minutes, take gigabytes or end the program; what a file names is counted now, not what it defines.
+- A part that seizes (guide, joint, gearbox) comes to rest. Before, it trembled and booked up to 2.8 times the supply as losses nobody had supplied. While such a fault lasts the step is cut finer and the run takes longer.
+- A refused fault names only switches the machine has.
+- A DXF drawing with very many kinds of entities the reader skips, and a STEP file with very many solids it cannot
+  read, no longer take a time that grows with the square of their number.
+- With `effects.thermal_feedback` a run restored from a snapshot goes on bit for bit as the first did. The controller had the parts' temperatures of one step earlier, which no snapshot holds (differences up to some 1e-8 rad/s after 50 ms).
+
+- MCP: `set_config_values` and `create_session` refuse a value the machine cannot have (a negative mass, a part table put in place of a whole one) with its reason and leave the session as it was; it was kept, and every later tool failed.
+- MCP: a file name with a colon ("a.txt:b.html") is refused; on Windows it wrote into a hidden stream of another file.
+- A DXF file that was cut off is refused; it ran with the part of the drawing it still had.
+- `tune` refuses a phase margin outside 0 to 90 degrees and a gain margin below 0 dB.
+- `aas`: names over 128 characters are cut, with the whole text as the description; the metamodel refused them.
+- A command of an evidence bundle that crashes on Windows is no longer taken for its result.
 - The pick-and-place task example and both user guides named a key that does not exist, `cycle.timing`; it is
   `profile.cycle_timing`.
 
@@ -1027,7 +1221,6 @@ after them are the release as cut.
   the gripper no longer closes up to a shaper period early and the tool no longer trails the part by the shaper's mean
   delay; `check_cycle` checks the passes; `optimise` no longer edits the unused `[[cycle.segment]]`.
 
-
 - The search never paired the twelve SINAMICS S210 (New) converters 6SL5310 that `converters_s210.csv` has: the supplies
   `s210new-230v` and `s210new-400v` take the S210 motors with the 6SL5310 that D 32 lists beside each.
 
@@ -1068,7 +1261,6 @@ after them are the release as cut.
 - The fit in the motors' coordinates on elastic gears: the six-axis arm as shipped fitted a link's factor −9.4 for
   +0.57; the load is now put where each gear's twist holds it (`Machine::twist`, `Machine::rigid_split_torque`) and the
   regressor's columns and torque are smoothed alike over ±40 ms.
-
 
 - App: a run store (up to eight runs: analysed cycles and paths with their checks, a trace and its replay, the scopes'
   or the ghost's window, the cycle of any config or machine file with `--set`-style changes), overlaid per quantity
@@ -1139,7 +1331,6 @@ after them are the release as cut.
   MoveJ, MoveC), KUKA KRL (PTP, LIN, CIRC) and ABB RAPID (MoveL, MoveJ, MoveC) into path pieces, by extension, for
   `sim-cli --path` and the app's path field; runs at one feed planned with the axes capped at the feed.
 - Conveyor examples beside the T-gantry's, D2's, D4's and linear delta's default configs.
-
 
 - The catalogue has the servo motors and drives of eight more makers, from their public datasheets with page and
   table: Beckhoff AM8000/AM8500 with AX8000 and AX5000, B&R 8LS with ACOPOS P3, Kollmorgen AKM and AKM2G with AKD,

@@ -53,7 +53,7 @@ matter most, and the ones added in November 2026:
 | Crane's gains: velocity gain 0.15 N m s/rad for bridge and trolley, integral time 0.1 s, position gain 10 1/s on all three drives | — | Chosen from measured sweeps so the loops are stable with the elastic drives on and off: the bridge's rotor drives 38 times its own inertia through the gearbox, and the old gain of 2.0 crossed at about 2.4 kHz on the rotor alone and ran away. Lowest phase margin across the bounds without friction 45.7° (40.3° at a position gain of 15, 28° at 30). The rigid bridge loop now crosses at 4.5 Hz; settling is 0.57 mm (was 0.036) against a 50 mm limit. |
 | Five-bar tool turn's velocity gain | 0.033 N m s/rad | Chosen for the loop's margin with the rotor inside the gear's play and no friction: 6.95 dB and 66.6° (18.8 dB with friction). At 0.0443 the margin without friction was 4.0 dB; 0.08 hammers across the play (`sim-cli margins` says so since 21 November 2026: 650 Hz, 0.77 N m). |
 | Linear delta belt | 1500 J/(kg K), 15 W/(m² K), 60 K allowed rise | Polyurethane with steel cords; a moving belt in still air. |
-| Linear delta rod-joint offsets from the slide | 0 | Festo's moment ratings are not shipped; the guide moments are therefore not judged. |
+| Linear delta rod-joint offsets from the slide | 0 | The ball studs' standoff is not in the sources; given one, the guide moments are judged against Festo's ratings (shipped since 23 December, My and Mz at the lower end of the data sheet's 97 to 228 N m). |
 | T-gantry beam | 3.5 kg/m, damping 1 % | A light 80 × 80 mm aluminium profile, a bolted structure. |
 | Cam indexer's cam radius | 0.10 m | Gives a pressure angle of 35° at the fastest point (peak contact force +2.1 %). |
 | Disc cam follower: roller width, contact damping, guide friction | 14 mm, 0.5, 5 N | A KR 30 track roller. |
@@ -106,8 +106,7 @@ Sizes are measured by a run where it says so, otherwise worked out by hand.
 | Left out | Machine | Size |
 | --- | --- | --- |
 | The sag model is a shallow parabola | cable robots | 8.7e-5 to 1.7e-4 N from the exact catenary (measured). The exact catenary is not worth its cost: a Newton solve with sinh/asinh per cable and evaluation, likely above 10 % of a cycle, for 1e-4 N (judged 25 November). |
-| Two-way bending (`effects.link_bending_reaction`): the own-weight sag and a static tip load are exact since 25 November (a static coordinate without inertia, `arm::Static`); the frequencies stay the first mode's: a massless coordinate cannot move them without moving the bare beam's, and one with inertia is the Ritz pair that RK4 does not hold beside a joint at 15.6 µs (largest rate eigenvalue 3.4e5 1/s against 5.0e4 with one mode) | joint kit | Two-way the frequency stands 1.2 % high with a tip mass, up to 15.7 % with a tip inertia (0.3 m L²) (measured, the test tube); the sag exact. |
-| An obstacle's push acts on contact coordinates (the tool's, the crane's load, the winder's dancer); since 26 November the T-gantry's acts with the lean on its elastic model's coordinates, at whichever part touches (`Machine::push_substeps`), and a compliant base takes the push through that part's slopes. Other machines whose touching part moves differently from their tool (a payload on a bending arm, the winder's roll) still take it at the tool or their contact coordinates. One-way base compliance (without `effects.base_reaction`) keeps its base outside the budget by design: the push's work on the base is in no row | obstacle contact | One-way: the push deflects the base by F / k_base all the same, the budget closes to 7e-7 (measured). Contact needs a load above c·h/2.79 (about 56 g) to stay stable. |
+| An obstacle does not rub: its push is square to the face it touches, without friction along it. Since 23 December the push acts at the part that touches on every machine (`every_part_is_pushed_at_its_own_speed`), and a compliant base is two-way wherever an obstacle can push | obstacle contact | A sliding contact's force along the face, up to some 0.1 to 0.3 of the push, is left out. Contact needs a load above c·h/2.79 (about 56 g) to stay stable. |
 
 Fixed since (22 November), each was a row of the table above:
 - Joint kit, the bend-mode overestimate (1.2 to 2.6 % with tip masses, measured now up to 15.7 % with a tip inertia):
@@ -116,7 +115,11 @@ Fixed since (22 November), each was a row of the table above:
   and tip inertias 0 to 0.3 m L² (+0.475 % bare, at most +0.11 % loaded), the sag under a tip load or the link's weight
   exact (`the_bend_modes_lowest_is_the_exact_beams_over_tip_masses_and_inertias`,
   `a_level_link_sags_under_its_weight_as_a_cantilever_does`). The brief's pair (the exact mode with the static shape)
-  would stand 1.4 to 3.9 % high with a tip inertia. Left: two-way, the row above.
+  would stand 1.4 to 3.9 % high with a tip inertia. Two-way since
+  23 December: the second shape follows the first (`Arm::lean`, an improved reduced system without a state of its own),
+  at most +0.475 % for one link, +0.143 % for two against both beams' exact boundary conditions
+  (`two_bending_links_ring_as_the_exact_beams_at_every_elbow`), the fastest rate of the arm at rest 8.0e4 1/s of the
+  1.78e5 a 15.6 µs step holds.
 - Joint kit, the forearm rocking on its parallelogram rod's spring as a motion of its own (`effects.bar_rocking`, off
   as shipped; `arm.bars_axial_damping_n_s_m`): a passive joint whose column is the carried motor joint's, the crank
   turning with the motor joint alone; the two-mass modes by hand to 1e-6, the rest sag by hand to 1e-6, energy and loss
@@ -156,8 +159,9 @@ Fixed since (22 November), each was a row of the table above:
   (`crane.hook_block_friction_coefficient`); a payload let go is a free body that falls, lands and rests on the floor
   or on or under the hook block's faces, its energy in the machine's books, picked again where it lies
   (`a_payload_let_go_in_the_air_falls_to_the_floor`, `the_hook_block_rubs_along_the_payloads_top`,
-  `the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). Left: a pick out of the sling's
-  reach makes a new load appear under the hook block (as the first pick does) instead of being refused.
+  `the_energy_closes_through_pick_release_fall_rest_hook_block_on_top_and_re_pick`). A pick out of the sling's
+  reach is refused too (`error-pick-out-of-sling-reach`): in the config where the hook block would hang higher over the
+  floor than the sling is long, at the grip where the payload let go lies within the sling's circle but out of its reach.
 - The rotors' gyroscopic coupling with the legs' swing. Hexapod: in the equations (`effects.rotor_gyroscopic`, off
   as shipped, kept off on 28 November 2026: its 0.08 % on the peak torques is far inside the estimates' bounds, so it
   stays a switch for the frame's reaction; on, the platform no longer misses the moment the frame's reaction had): the leg passes h u' (h = J i q')
@@ -181,8 +185,8 @@ Fixed since (22 November), each was a row of the table above:
   (`the_mode_shape_is_the_linearised_machines_eigenvector`, at two poses).
 - The T-gantry belt's angular momentum about y, crate against file (1.29e-3 N m s over the default cycle, held by
   a bound): the crate now takes each run between the wheels' tangent points as the file draws them (carriage idlers
-  0.032 m above and below and 0.042 m to the sides, the bottom idler 0.08 m under Z's point, the clamp at that point;
-  `TGantry::runs`), and neither counts the belt lumped on each motor pulley as spin (energy at pulley speed, no
+  0.032 m above and below and 0.042 m to the sides; since 24 December the bottom idler 0.65 m under Z's point and the
+  clamp 0.15 m over it, where the runs' lengths have them; `TGantry::runs`), and neither counts the belt lumped on each motor pulley as spin (energy at pulley speed, no
   momentum of its own). Crate and file now agree to 1.1e-16 N m s over the run, the test at 1e-12
   (`the_t_gantry_file_has_its_crates_angular_momentum`, `the_belt_angular_momentum_is_the_sum_over_its_runs`).
   On the beam's mode the tilting runs now meet the carriage at its idlers too (xc -/+ d): the (2/3) mu d (sx - 2 x) w'
@@ -286,7 +290,7 @@ commanded acceleration.
   layer was compared (no page images), so a column shift that keeps the value count would pass. Each
   table's notes name this.
 - **Harmonic Drive CSF / CSG: not checked against TI-26108** (harmonicdrive.net serves only a "Website
-  Update" page, every document URL answers 404 on 2026-12-22). Cross-checked against Harmonic Drive
+  Update" page, every document URL answers 404 on 2026-12-22 and again on 2026-12-23). Cross-checked against Harmonic Drive
   SE's "Harmonic Drive Gears" (EN, 1053522, 2025-09), CSG-2A/HFUC-2A tables: all 44 CSG rows agree in
   torques, speeds, inertia, mass and stiffness; of the CSF rows 29 have an HFUC counterpart (agree) and
   the stiffness of all 73 agrees; the torques of the other 44 CSF rows stay unchecked. One disagreement
@@ -297,7 +301,8 @@ commanded acceleration.
   ball screws, 4 mountings and 22 guide carriages (S99TE22-2009, G99TE24-2410; the page numbers in the metadata were
   one too high and are corrected), Festo EGC-TB 5 and ELGA-TB 16 rows (2026/06, 2026/02). The EGC's
   merged cells (speed, repeatability) were looked at on the rendered page 11.
-- **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance) and the full catalogue
+- **Not checkable at the moment:** THK (59 rows): tech.thk.com answers 503 (maintenance; on 2026-12-23 a
+  time-out or 503) and the full catalogue
   on www.thk.com needs a login; the rows come from the script alone.
 - **Motors and drives checked on 22 December 2026 against the vendors' own documents** (each file's
   `notes` say which edition and what; the extraction scripts were run on fresh text and reproduce the
@@ -308,7 +313,18 @@ commanded acceleration.
   SGD7S-5R4D; four SGD7S minimum external resistances (210D, 260D: 18 ohm; 280D, 370D: 14.25 ohm) were
   empty; both seen on the rendered pages 9 and 109. Nothing else differed.
 - **Not checked, document not obtainable:** Kollmorgen AKM, AKM2G and AKD (kollmorgen.com answers
-  with a Cloudflare bot check), Rexroth MS2N (the manual is behind a Rexroth sign-in).
+  with a Cloudflare bot check, again on 2026-12-23), Rexroth MS2N (the manual R911347583 is behind a
+  Rexroth sign-in, again on 2026-12-23). Of the MS2N the public product information (ctrlX DRIVE MS2N, EN,
+  05.2021) gives ranges per frame size: the standstill torques of our 155 rows lie in them, but for the
+  newer length A0 of the MS2N03; its maximum torques are about 9 % above ours throughout, a difference
+  between the 2021 and the 2026 edition that only the manual could settle.
+- **New on 23 December 2026, each compared with the text of its PDF a second time:** Festo EMMT-ST and
+  EMMS-ST stepper motors 14 rows with 7 torque curves, vacuum cups 53, ejectors 16, valves 35; mayr
+  ROBA-ES and ROBA-DS couplings 52, ROBA-stop brakes 22; Neugart PK1 pinions 28 and racks 16; Schaeffler
+  deep groove ball bearings 302; iwis roller chains 47; Siemens 1LE1003 induction motors 49. Misprints
+  that were found are kept and named in the tables' notes. Not used because their sites refuse
+  automated reading or have no edition of their own: Beckhoff, SMC, Kollmorgen (403), Nanotec (404),
+  Oriental Motor (a price list only), KTR ROTEX GS (a copy without an edition).
 - **Known disagreement inside Siemens' documents:** catalogue D 21.4 prints 5 pole pairs for all
   sixteen 1FT7 High Dynamic motors; the per-motor data sheets say 8 poles (6 for the smaller sizes).
   The catalogue code takes the data sheet's.
@@ -415,7 +431,8 @@ track and linear motor axis, margins per payload state without encoder rounding)
 - `docs/user-guide.md`, `docs/de/benutzerhandbuch.md`, `docs/overview.md`, `docs/mcp.md`, `docs/mechanisms.md`,
   `docs/machine-files.md` and their German twins: every `$ sim-cli` block and the figures quoted from them, among them
   the T-gantry's `optimise --worst` (3.382 s, 3769 corner runs) and `--robust` (all four candidates fail
-  `thermal-warm-start` at their worst corner, since 8ee76bb9), the two-box height profile, the D3's Morris figures, the
+  `thermal-warm-start` at their worst corner, since 8ee76bb9; since 24 December 2026 the warm start reaches its balance
+  there, and they fail `settling` and `pulley-bearing-life`), the two-box height profile, the D3's Morris figures, the
   margins of every machine with `--bands` where the docs quote them.
 - `docs/model-reference.md`: the whole base table, the arm's link bending table, the worst-corner optimiser.
 - `docs/validation.md`: the friction feedforward table; `docs/config-reference.md`: the margins of the hexapod, tripod,
@@ -506,7 +523,8 @@ Fixed (after the second audit, 21 November):
   arm's two Kv 26: x 7.7 % (4.2 Hz), y 5.3 % (9.8 Hz). Settling 2.232 -> 2.185 mm of 4 mm, every verdict passing. The
   turret ring test's loop model now runs against a ring with the rotor linear (motor and joint friction and the gear's
   efficiency off): 5.636 against 5.628 Hz at the shipped Kp 1.2, Kv 20 and 5.351 against 5.345 at Kp 0.4, Kv 50; with
-  the friction on the rotor sticks part of each swing and rings stiffer (5.774 and 5.340 Hz). Not run since: the
+  the friction on the rotor and the joint and the gear's efficiency it rings stiffer (5.774 and 5.340 Hz); since 23
+  December the rotor's own friction is in the model by its describing function (5.638 against 5.635 Hz). Not run since: the
   palletiser's bounds sweeps (`across_the_bounds::palletiser::with(out)_friction`). `sim-cli margins` on 28 November
   (the least over the poses the cycle stops at, as shipped / friction off), after the URDF arm's [drive.2] and the arm
   on a track's [drive.3] velocity gains went 0.15 -> 0.3: URDF arm 55.8 / 39.7 degrees, 8.82 / 8.25 dB; arm on a track
@@ -701,7 +719,9 @@ Fixed:
   passes started at about the same rises (3.1 to 3.2 K) settling 1.4 to 4.9 K apart; shaped, the same cycle converges
   (0.015 K). Where the warm start converges neither per pass nor over a period it now measures one more pass from the
   rises the last one started at (on this cycle 0.69 K apart, seven times the tolerance): the verdict row
-  `thermal-cycle-repeat` and the CLI's message name the cause.
+  `thermal-cycle-repeat` and the CLI's message name the cause. Since 24 December 2026 the warm start goes on until a
+  pass starts where the passes balance (0.072 K off here), and that pass is the measured one; from the same rises the
+  next settles 2.7 K apart.
 
 - The yaw path errors of `docs/machine-files.md` (H-bot 0.80 → 1.12 mm, rack gantry 0.20 → 0.23, CoreXY 0.06 → 0.02
   between the text of 14 November and 21 November): measured with `sim-cli analyze --machine-file FILE --set

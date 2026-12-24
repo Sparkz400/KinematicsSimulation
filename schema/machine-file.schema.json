@@ -101,6 +101,24 @@
                 },
                 "type": "array"
               },
+              "clamp_at_m": {
+                "description": "Where it holds the ends of the belts clamped to it, [x, y, z], m from where its axes put it: the angular momentum of the belt's runs and the 3D view take the clamp there. Default [0, 0, 0].",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
               "id": {
                 "description": "Stable id of the node; signals and other nodes refer to it.",
                 "pattern": "^[A-Za-z0-9_-]+$",
@@ -170,7 +188,7 @@
           "type": "array"
         },
         "cylinder": {
-          "description": "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). It is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+          "description": "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -191,6 +209,10 @@
                 "maxItems": 2,
                 "minItems": 2,
                 "type": "array"
+              },
+              "tool_axis": {
+                "description": "Whether it is a tool axis that follows the setpoint by a position loop on its valve (valve = \"proportional\"): the axis <id>, its limits in [axis.<id>], its range the stroke, its places in start.pose and the cycle's points behind the other axes'. Default false.",
+                "type": "boolean"
               },
               "values": {
                 "description": "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",
@@ -583,6 +605,24 @@
                 "description": "The belt runs round it clockwise, followed along the routes in their order, seen in its belt's plane (its section's `plane`): from the front (x to the right, z up) in x-z, from above (x to the right, y away) in x-y, from +x (y to the right, z up) in y-z. Its spin in the frame momentum takes this sense, and effects.belt_wrap the wrap. Default false (anticlockwise).",
                 "type": "boolean"
               },
+              "drawn_at_m": {
+                "description": "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
               "friction_nm": {
                 "description": "Bearing friction torque, N m.",
                 "oneOf": [
@@ -963,7 +1003,7 @@
                 "type": "string"
               },
               "com_drop_m": {
-                "description": "Its centre of mass below the guide with lever_axis at 0, m.",
+                "description": "Its centre of mass below the guide (its axes' place) with lever_axis at 0, m; a compliant base has it there with tool_flex off too.",
                 "oneOf": [
                   {
                     "type": "number"
@@ -1033,7 +1073,7 @@
                 ]
               },
               "tool_drop_m": {
-                "description": "The tool tip below the guide with lever_axis at 0, m.",
+                "description": "The tool tip below the guide with lever_axis at 0, m: the tool pose's height is the tip's, for a compliant base and the 3D view's path, with tool_flex off too.",
                 "oneOf": [
                   {
                     "type": "number"
@@ -1537,6 +1577,24 @@
               "clockwise": {
                 "description": "The belt runs round it clockwise, followed along the routes in their order, seen in its belt's plane (its section's `plane`): from the front (x to the right, z up) in x-z, from above (x to the right, y away) in x-y, from +x (y to the right, z up) in y-z. Its spin in the frame momentum takes this sense, and effects.belt_wrap the wrap. Default false (anticlockwise).",
                 "type": "boolean"
+              },
+              "drawn_at_m": {
+                "description": "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
               },
               "gearbox": {
                 "description": "The gearbox that turns it. Id of a machine.gearbox node.",

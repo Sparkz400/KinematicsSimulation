@@ -331,14 +331,15 @@ friction pulls on the platform along the shaft (`effects.telescope_friction`). S
 ## Bending links and the base under the machine
 
 With `effects.link_bending` (off as shipped) every link of an arm with a section in `[link_bending]` (a round tube per
-joint: outer diameter, wall, Young's modulus) bends as a cantilever from its joint to the next in its first
-Euler-Bernoulli mode, in the plane its joint turns it in: modal mass a quarter of its URDF mass plus everything beyond
-it, stiffness 1.875104^4 / 4 E I / L^3, driven by what the bodies beyond need from its tip (their m (a - g), its moment
+joint: outer diameter, wall, Young's modulus) bends as a cantilever from its joint to the next in the
+plane its joint turns it in, in the static shapes under a force and under a moment at its tip, its lowest frequency
+within 0.5 % of the exact beam's with whatever it carries: its URDF mass spread along it plus everything beyond it,
+stiffness 3 E I / L^3, driven by what the bodies beyond need from its tip (their m (a - g), its moment
 through the tip's slope) and its own weight and inertia spread along it. The tool rings with it in tool space; the
-joints do not feel it (one-way). A 60 x 4 mm steel tube of 0.8 m and 4.5 kg alone rings at the Euler-Bernoulli 88.96 Hz
-and sags under its weight by 49.2 um, 1.3 % above the exact q L^4 / (8 E I). `link_bending.directions` adds the bend
+joints do not feel it (one-way). A 60 x 4 mm steel tube of 0.8 m and 4.5 kg alone rings at 89.38 Hz
+(Euler-Bernoulli 88.96 Hz) and sags under its weight by the exact q L^4 / (8 E I), 48.5 um. `link_bending.directions` adds the bend
 across that plane (`out_of_plane`) and the twist about the link's length (`torsion`, shear modulus
-`link_bending.shear_modulus_pa`), a first mode each, with the bodies beyond as a tip mass and a tip inertia. With
+`link_bending.shear_modulus_pa`), with the bodies beyond as a tip mass and a tip inertia. With
 `effects.link_bending_reaction` the bending acts back: joints, gearboxes and links are one coupled system, the motors
 feel the links ring and excite them through their loops, the bending's energy and damping are in the machine's, and
 `modes` gives the coupled modes with the motors held (a link on a gearbox rings as the two springs in series).
@@ -362,6 +363,7 @@ into a stroke, and two axes that work on a moving web or bar through an electron
 | `flying-saw` | carriage 40 kg with a saw of 25 kg, material at 1 m/s cut into 1.5 m lengths in a window of 0.2 m | helical pinion on a rack behind a planetary gearbox of ratio 5 | x (m) | `rack-feed-force` |
 | `disc-cam` | disc cam: base circle 60 mm, a roller follower of 2 kg (and a 1 kg tool) lifted 30 mm against its return spring, 60 turns a minute | planetary gearbox of ratio 10 | disc angle (rad) | `disc-contact-force`, `disc-pressure-angle` |
 | `toggle-press` | knuckle-joint press: links of 150 mm in line between crown and ram, a crank of 50 mm pushing the knee through a rod of 250 mm, ram 20 kg and die 8 kg, stroke 57.7 mm, rated 20 kN, press force up to 12 kN | planetary gearbox of ratio 10 | crank angle (rad), 0 at the links' dead centre | `press-capacity`, `upper-link-force`, `lower-link-force`, `rod-force`, `frame-deflection` |
+| `toggle-press-screw` | the same links, ram, frame and process; the knee on the nut of a ball screw 25 x 10 whose housing with motor and coupling swings on a trunnion 320 mm from the stretched knee, nut travel 85 mm in the cycle | coupling and ball screw (5 N m motor, no gearbox) | nut travel along the screw (m), 0 at its end stop | `press-capacity`, `upper-link-force`, `lower-link-force`, `frame-deflection`; the screw's `screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life` |
 | `geneva-drive` | rotary indexing table of 6 stations by a Geneva wheel of 6 slots, crank 60 mm, centre distance 120 mm; table 0.4 kg m² with six parts of 0.5 kg at 200 mm; an index a second | planetary gearbox of ratio 20 | crank angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 | `cam-indexer` | the same table stepped by a cam index drive (roller-gear cam, modified sine over 120° of the cam's turn, rollers at 80 mm) | planetary gearbox of ratio 20 | cam angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 
@@ -418,9 +420,8 @@ range lies on the first half of the rise, where s'' > 0 and spring and weight ho
 them; past the rise's middle they turn it away.
 
 **Toggle press.** A knuckle-joint press: two links in line between the crown's pivot O and the ram, the upper one a, the
-lower one b, their joint the knee; a crank of radius r pushes the knee across through a rod of length c. The crank and
-not a ball screw: the crank-driven knuckle joint is the classic form and keeps the crate's turning drive and cam; the
-screw-driven toggle (the knee on the nut) is not built. With the upper link at φ from straight down, the ram stands
+lower one b, their joint the knee; a crank of radius r pushes the knee across through a rod of length c (the
+classic form; the screw-driven one below has the knee on a ball screw's nut). With the upper link at φ from straight down, the ram stands
 x = a cos φ + √(b² − a² sin² φ) below O (the slider-crank's formula, the upper link its crank), x = a + b where the
 links stand stretched (φ = 0, the dead centre). The joint is the crank angle q from that dead centre; the crank's
 centre lies where the rod is level at it, at crank.angle_at_dead_centre_deg from the rod (90: across it, the ratio falls
@@ -429,7 +430,7 @@ crank centre: φ from the two circles in closed form, φ' = D·P_q / D·K_φ and
 from the rod's constant length (D = K − P, E = K_φ φ' − P_q), so x' = x_φ φ' and x'' = x_φφ φ'² + x_φ φ''. The ratio
 x' (m/rad) is zero at the dead centre: a crank torque τ holds the ram force τ / x', which grows without bound into
 it. The inverse from the ram's height has two branches, before and after the dead centre
-(`TogglePress::crank_angle`); the stops (`joint.max_angle_deg`) say whether the crank may go through it. The masses:
+(`TogglePress::joint_at`); the stops (`joint.max_angle_deg`) say whether the crank may go through it. The masses:
 the crank and the rod's crank end at the pin, the upper link a uniform bar (m a² / 3 about O), the knee with the rod's
 other end and a share of the lower link, the ram with the die and the rest:
 J(q) = J_crank + m_pin r² + (m_up / 3 + m_knee) a² φ'² + m_x x'², with its speed term and the weights' torque. The
@@ -449,6 +450,23 @@ stroke fails it (and the motor's `motor-peak`); `upper-link-force` and `lower-li
 it holds the ram's weight without torque) into the dead centre in one move, the ratio slowing the ram over the last
 millimetres, dwells there under 11.5 kN while the motor gives almost nothing, and returns; `config/toggle-press-cam.toml` does the same by a cam at 30
 strokes a minute.
+
+**Screw-driven toggle press.** `toggle-press-screw` has the same links, ram, frame, process and checks; the knee sits on
+the nut of a ball screw. Motor, coupling and screw are in a housing that swings on a trunnion T of the frame, level with
+the stretched knee and e = `toggle.trunnion_distance_m` from it. The joint is the nut's travel q along the screw (m), the
+links stretched at q_d = `toggle.travel_at_dead_centre_m`, so the nut is l = e − q_d + q from the trunnion and the knee
+closes the triangle O-K-T: the formulas above with P = T at rest and c = l growing with q,
+φ' = l / D·K_φ, φ'' = −(φ'² K_φ·K_φ + D·K_φφ φ'² − 1) / D·K_φ. At the dead centre φ' = −1/a, x' = 0 and
+x'' = −(1/a + 1/b): s before it the ratio is about (1/a + 1/b) s, and the ram's force the screw's thrust over it, 37
+times at 2 mm. The housing turns with the angle α of D: its mass, centre and inertia about the trunnion
+(`toggle.screw_swing_*`) come into M(q) with α'², its weight and its turning push the knee across the screw
+(J_s α̈ + m_s g l_s cos α = S l), the nut's mass (`toggle.nut_mass_kg`) moves with the knee. The screw is the one of the
+other screw machines (`transmission::BallScrew`, `[screw]`): it turns with the rotor, its shaft (with
+`effects.screw_stiffness_with_position` the part between bearing and nut), nut and bearings are a spring in the drive
+train, the nut's preload drags, and it is judged for critical speed, d·n, buckling, static load and life, with
+`press-capacity`'s thrust the least of what motor, static load and buckling allow. The shipped cycle goes from 10 mm of
+the nut's travel (the ram 55 mm up) into the dead centre in one move, dwells there under 11.5 kN and returns;
+`config/toggle-press-screw-cam.toml` does the same by a cam at 30 strokes a minute.
 
 **Electronic cam.** `sim_components::cam` holds a cam as the slave's position over a master's, periodic, the slave rising
 by its advance per master period (a crank or knife one turn, the saw 0). Segments take the motion laws of VDI 2143:
@@ -571,7 +589,8 @@ centre, on a carriage the parts guide between them, stays at the tool's point), 
 tool: c = kappa h, kappa = i_p / r_p (30 rad/m shipped: +-180 degrees are h = +-104.7 mm).
 
 The kinematics are the D3's per leg at the forearm's end p -+ h d (closed-form inverse; forward by Newton on the four
-constraints from the D3's trilateration), the dynamics the D3's by virtual work with each body's Jacobian: the two parts,
+constraints from the D3's trilateration; in the dynamics from the pose at the nearest point of a 1 mrad grid of the arm
+angles, with the inverse kept from there), the dynamics the D3's by virtual work with each body's Jacobian: the two parts,
 the carriage and payload at p, and the tool's turn I_t c'^2 / 2 = I_t kappa^2 h'^2 / 2. That last term is the
 machine's character: the tool's inertia counts in the slide times kappa squared (the shipped tool and payload's
 0.013 kg m^2 as 11.7 kg), and the arms' gearbox twist and backlash count in the tool's turn times kappa. With
@@ -643,20 +662,24 @@ and the motor are those of the ball screw axis above. The mechanism gives the pl
   `leg.closed_length_m` + q_i. The joints sit in pairs: base pairs at 120 k ± `hexapod.base_half_angle_deg`, platform
   pairs at 120 k ± (60 − `platform_half_angle_deg`), each leg to the neighbouring pair.
 - Forward kinematics by Newton's method on the platform's twist, from the centre of the tool's box: xi = J^-1 (q −
-  q(x)), p += v, R = exp(w) R, until the legs miss by less than 1e-13 m; legs that no pose fits (no convergence within 40
+  q(x)), p += v, R = exp(w) R, one step past the first miss below 1e-11 m; legs that no pose fits (no convergence within 40
   steps) give NaN, which every caller refuses. The dynamics, four times an integration step, starts Newton instead from
   the pose at the nearest point of a 1 mm grid of leg extensions (found from the box's centre, kept until the legs leave
-  its cell) moved by J^-1 (q − q_grid): two steps instead of about five. That pose differs from the one from the box's
+  its cell) moved by J^-1 (q − q_grid), and steps with that point's J^-1 as long as each shrinks the miss a hundredfold,
+  else with J of the first place it does not: two evaluations of the legs instead of about six. That pose differs from the one from the box's
   centre by Newton's tolerance, and depends on q alone, not on what was called before (a run, its replay and a fit's
-  perturbed runs give the same numbers); the default cycle's figures move with it as much as a change at the rounding of
-  the pose moves them anyway.
+  perturbed runs give the same numbers); the last pose found is kept for a second question at the same q to the bit (the
+  signals and the next step's first stage). The default cycle's figures move with it as much as a change at the rounding
+  of the pose moves them anyway.
 - J's rows are (u_i, b_i × u_i), u_i the leg's direction and b_i = R a_i. Dynamics by the platform's twist: M_xi xi' +
   c + g = J^T f, so in leg space M_q = J^-T M_xi J^-1 and h = J^-T (c + g − M_xi J^-1 a0), a0 the legs' length
   acceleration at the twist (checked against the Lagrange equations of M_q by differences: equal to 1e-9). Each leg is
   two bodies swinging with its direction: the rod part (`leg.platform_share` of `leg.mass_kg`, centre
   `leg.platform_part_centre_m` from the platform joint) and the body part (the rest, centre `leg.base_part_centre_m`
   from the base joint), each with its inertia about its centre across the leg; their kinetic energy enters M_xi and c,
-  their weight g. The payload may have an inertia of its own (`mass.payload_inertia_kgm2`, 0: a point mass).
+  their weight g. The dynamics solve for the platform's acceleration, M_xi xi' = J^T f − c − g, and take the legs' from
+  it, q'' = J xi' + a0: no 6 x 6 joint matrix is built. The payload may have an inertia of its own
+  (`mass.payload_inertia_kgm2`, 0: a point mass).
 - Refused: a leg beyond its stroke (`error-joint-beyond-stop`), a leg steeper against the base's or the platform's
   normal than `workspace.max_joint_angle_deg` (`error-hexapod-joint-angle`), a pose whose Jacobian has a condition
   number above `workspace.max_condition_number`, the turns weighed by the platform radius
@@ -697,7 +720,7 @@ hexapod; the mechanism gives:
   On a grid of 17³ points there kappa is at most 0.595 and changes by less than 0.07 between neighbours, so kappa < 0.7:
   the iterations converge from the centre to every pose of the box (test
   `the_chord_iteration_contracts_over_the_grown_working_range`); the faster steps cannot stop that, as each must halve
-  the miss or hand back to the chord.
+  the miss or hand back to the chord. The dynamics starts from a 1 mm grid of leg extensions as the hexapod's does.
 - Dynamics by the twist with the constraint forces projected out: G xi' = (q'' − a0, −c0) gives xi' = A q'' + beta; the
   platform M_xi xi' + c + g = J^T f + C^T lambda, M_xi with the first moment s = R s_b of a payload off centre; A^T takes
   lambda out (C A = 0) and A^T J^T = 1, so M_q = A^T M_xi A, h = A^T (M_xi beta + c + g). The payload is a body of its own
@@ -735,7 +758,8 @@ pickers. See the [model reference](model-reference.md#hexapod-with-rotary-actuat
   c = (|e|² + r² − L²) / 2r; θ = atan2(b, a) ∓ acos(c / √(a² + b²)), the branch fixed once by `crank.branch` ("out":
   the tip away from the pair's partner; "in" the other); no solution where |c| > √(a² + b²).
 - Forward kinematics by Newton's method on the platform's twist from the centre of the tool's box, as on the hexapod;
-  the dynamics too starts from the pose at the nearest point of a 1 mrad grid of crank angles, moved by K (q − q_grid).
+  the dynamics too starts from the pose at the nearest point of a 1 mrad grid of crank angles, moved by K (q − q_grid),
+  steps with that point's inverse, and solves for the platform's acceleration.
 - Jacobian: A ξ = diag(u_i · t_i) θ', A's rows (u_i, b_i × u_i), u_i the rod's direction and t_i the crank tip's
   tangent; u_i · t_i is the motor's torque arm. The condition number of the inverse Jacobian (turns weighed by the
   platform radius) is the workspace map's and the signal `kinematics.condition`; it grows without bound as one crank nears its dead centre (all six there at once
@@ -826,11 +850,9 @@ arc r beta plus the tangent l_f = sqrt(m² − r²), and dL/dP = −u, u the uni
   torque feedforward (the distribution's tensions for the platform's wrench, plus the winches' inertia) ask the same
   pretension of the cables. The forward kinematics is Gauss-Newton on these lengths; the controller uses it twice a
   position cycle (the following error in tool space), so it takes cheap steps first and the numerical Jacobian only near
-  the workspace's edge. With stretching cables it then finds the platform's rest on them by Newton, from the pose at
-  the nearest point of a 1 mm grid of free lengths (found as before, kept until the lengths leave its cell) with its
-  Jacobian (a chord method, the Jacobian recomputed where a step fails), which saves
-  the Gauss-Newton and most residuals. The pose differs by Newton's tolerance (1e-12 m) and depends on the motor angles
-  alone; the default cycles' figures move by up to 1.5e-5 with it.
+  the workspace's edge. With stretching cables it stops within 0.1 mm of that pose and goes on by Newton to the
+  platform's rest on the cables, the slope of the cables' wrench over the pose in closed form (`wrench_slope`; checked
+  against differences). The pose is settled to 1e-12 m and depends on the motor angles alone.
 - Signals per cable: `cable.<k>.tension`, `cable.<k>.shortfall` (how far it is below the least tension), `cable.<k>.length`;
   `platform.condition`, the structure matrix's condition number. Verdicts: `cable-max-tension` (highest tension against
   the rating) and `cable-min-tension` (any shortfall fails), the motors and drives as on every machine.
@@ -857,7 +879,7 @@ Most pick-and-place machines carry a pneumatic actuator beside their servo axes:
 stopper. A machine file adds one with a `[[machine.cylinder]]` node whose `values` table holds the cylinder, its valve,
 tube, throttles and cushions (`sim_components::pneumatic`, keys in [config-reference.md](config-reference.md), model
 in [model-reference.md](model-reference.md)). It is no tool axis: no drive moves it and the controller plans nothing
-for it. The cycle commands its valve once a segment has arrived (`valves = { z = "extend" }`) and waits for its
+for it (with a proportional valve and a position loop it can be one, below). The cycle commands its valve once a segment has arrived (`valves = { z = "extend" }`) and waits for its
 end-position sensors (`wait = ["z.extended"]`) before the dwell counts and the next segment starts.
 
 `machines/pneumatic-axis.toml`: the belt-driven servo X of `single-axis.toml` carrying a Festo DSBC-32-100-PPVA-N3
@@ -877,6 +899,17 @@ pressure and the wall's temperature 1.15 l, the 4 % less because the dwells are 
 What the cylinder gives for sizing: stroke times out and back, the speed profile, the speed and kinetic energy
 entering the cushion against its rating, the speed at the end stop, bounce and settling, the load factor, the air per
 double stroke and its energy at the compressor, the pressure and temperature traces of both chambers.
+
+`machines/servo-pneumatic-axis.toml` is the same shuttle with a servo-pneumatic Z: the DSBC-32-100 on a proportional
+5/3 valve (Festo MPYE-5-1/8-LF-010-B) under a position loop, `tool_axis = true` in its node. Its cycle has points in x
+and z and carries a part over a step 40 mm high, no stop involved. Z follows its setpoint within 3.1 mm and rests
+within 0.35 mm of it, the valve opens at most 16 %, and the loop's sensitivity peaks at 1.75 (`cylinder-following`,
+`cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`). What limits such an axis is the air: the piston rings on
+it at 12 to 26 Hz, and only a valve several times faster can damp that. The lighter the load, the higher that frequency:
+with 0.5 kg moved the same valve is too slow.
+
+A cylinder that lies along an axis that carries it pushes that axis back, and every one a frame that gives way
+(`effects.base_compliance`); `effects.cylinder_reaction` switches both.
 
 ## Winder and unwinder with a dancer (`machine-winder`)
 
@@ -1001,8 +1034,8 @@ hoist, S210 drives), its wheel or drum the lever: 30:1 on 80 mm wheels, 25:1 on 
   With the trolley free to roll it is a two-mass pendulum, ω² = g / L (1 + m / M), M the trolley with its rotor at the
   rail. Rigid (`effects.rope_stretch` off) the rope keeps its free length: its tension is the constraint force that
   keeps L'' = l'', solved in closed form each step; that model's rope also pushes (it is the reference for a taut rope).
-- **The drives** are rigid (`joint::RotaryJoint` with a `transmission::Converter`; the gearboxes' backlash and twist are
-  read and not used, the crane's give is its rope's), the gearbox's efficiency on the power it passes, the motors' own
+- **The drives** are rigid (`joint::RotaryJoint` with a `transmission::Converter`; the gearboxes' backlash and twist act
+  only with `effects.joint_elasticity`, else the crane's give is its rope's), the gearbox's efficiency on the power it passes, the motors' own
   friction, ripple and holding brake as on every machine. The wheels roll against `crane.rolling_coefficient` (0.006)
   times their load, the bridge's and trolley's weight and the rope's pull down (`effects.guide_friction`). Buffers
   at the rails' ends and stops at an empty and a full drum (`effects.hard_stops`).
@@ -1052,9 +1085,10 @@ sim-cli verdicts overhead-crane
 sim-cli modes overhead-crane --axis-index 2
 ```
 
-Left out (shortcuts in the code): the rope's own mass (0.14 kg/m against 265 kg) and its bending at the sheave, a hook
-block and a load that swing on their own (a double pendulum) or twist, a bridge on two drives that can skew, and the
-load standing on the floor during pick and set-down.
+Switches of their own, off in the shipped config (the model above): the rope's own mass (`effects.rope_mass`, 0.126 kg/m
+against 265 kg), a hook block and a load that swing on their own (`effects.hook_block`, a double pendulum), a bridge on
+two drives that can skew (`effects.bridge_skew`), the gearboxes' backlash and twist (`effects.joint_elasticity`) and the load standing on the floor during pick and set-down
+(`effects.floor_contact`). Left out: the rope's bending at the sheave and the load's own turning.
 
 ## What is checked by hand
 
@@ -1197,10 +1231,9 @@ just below its value. A category 2 stop and, in the middle of the roll, a catego
   the arm's motor rotors' gyroscopic moments are left out of the guide load, and the blocks are rigid supports (no
   guide stiffness: the carriage does not tilt on them); the guide load is not told to the time-optimal plan
   (`rigid_guide_loads`), which keeps the motors' and gears' limits only.
-- A pneumatic cylinder is no tool axis and does not act back on the axis that carries it; its valve switches on/off
-  (no proportional valve, no servo-pneumatic position loop); a tube is a flow element whose volume goes into the dead
+- A pneumatic cylinder cannot ride on a rotary axis; a tube is a flow element whose volume goes into the dead
   volumes; Festo prints no ISO 6358 C and b for the VUVG valves, so the shipped valve's are estimates.
-- A link bends in one mode per direction (in its joint's plane; across it and in torsion with
+- A link bends in two modes per direction one-way and in one two-way (in its joint's plane; across it and in torsion with
   `link_bending.directions`); with `effects.link_bending_reaction` the bending acts back on the joints, without
   Lagrange's terms of second order in the small bending.
 - A worm gear driven back from the load loses as any gearbox does (1 / efficiency) and never locks itself.

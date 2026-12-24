@@ -30,21 +30,24 @@
 
 use crate::tool::{FIRST_JOINT, POSE_AXES, Pose, Scara, Tool, turn_length};
 use crate::{axis, gravity, machine, payload, required_life};
-use sim_components::beam::{
-    CANTILEVER_BETA_L, CANTILEVER_PARTICIPATION, CANTILEVER_TIP_SLOPE, cantilever_mode, cantilever_shape,
-    tube_second_moment,
-};
+use sim_components::beam::tube_second_moment;
 use sim_components::catalog::{GUIDE_CARRIAGES, motor_config};
-use sim_components::chain::{FlexCoupling, FlexKind, FlexMode, JOINT_KEYS, MOTOR_IDS, MOTOR_KEYS, Mechanism};
+use sim_components::chain::{
+    FlexCoupling, FlexKind, FlexMode, JOINT_KEYS, MOTOR_IDS, MOTOR_KEYS, Mechanism, OnBase, invert,
+};
 use sim_components::joint::RotaryJoint;
 use sim_components::rigid::{
-    Body, BodyState, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul, transpose,
+    Body, BodyMotion, BodyState, Carried, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, exp, matmul, mul,
+    room, transpose,
 };
 use sim_components::transmission::{BallScrew, RackPinion, StrainWave};
-use sim_core::{Config, ConfigError, Frame, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
+use sim_core::{AxisInfo, Config, ConfigError, Frame, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::TAU;
 
 mod failures;
+mod scene;
+#[cfg(test)]
+mod tests;
 use failures::Failures;
 
 const BUILTIN: [(&str, &str); 6] = [
@@ -60,6 +63,7 @@ const AXIS_IDS: [&str; 7] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7"];
 /// The SCARA's tool axes in closed form.
 const SCARA_AXES: [(&str, &str); 4] = [("x", "axis-x"), ("y", "axis-y"), ("z", "axis-z"), ("c", "axis-tool-c")];
 
+#[derive(Clone)]
 pub struct Arm {
     /// The URDF's chain: the kinematics.
     chain: Chain,
@@ -81,13 +85,9 @@ pub struct Arm {
     /// Per motor joint: motor radians per joint unit.
     ratios: Vec<f64>,
     /// Per motor joint: its rotors' angular momentum along `rotor_axis` per motor radian per second (kg m^2): the motor's
-    /// rotor and the gearbox's input at the motor's speed, a rack's pinion at 1 / i of it (J_p / i, where the joint's
-    /// inertia has it reflected, J_p / i^2), negative behind a strain wave gear, whose output turns against its input
-    /// (circular spline fixed, flexspline output). `guide_load`'s gyroscopic moment and `frame_momentum`.
+    /// rotor and what turns with it (`RotaryJoint::spin`), negative behind a strain wave gear, whose output turns against
+    /// its input (circular spline fixed, flexspline output). `guide_load`'s gyroscopic moment and `frame_momentum`.
     spinning: Vec<f64>,
-    /// Per motor joint: its rotor inertia as the joint has it (motor, gearbox input, a converter reflected), which
-    /// `frame_momentum`'s rotor spin is the motor's speed times.
-    rotor_inertia: Vec<f64>,
     /// Per motor joint: whether it is a prismatic one.
     prismatic: Vec<bool>,
     screw: Option<BallScrew>,
@@ -106,10 +106,10 @@ pub struct Arm {
     max_condition: f64,
     /// effects.link_bending: the links' modes, per link in the order of `link_bending.directions`.
     bending: Vec<BentLink>,
+    /// `link_bending.outer_diameter_m`, per link after its joint, as it is drawn and checked for collisions; empty without.
+    tubes: Vec<f64>,
     /// effects.link_bending_reaction: the modes two-way (`Mechanism::flex_coupling`).
     reaction: bool,
-    /// effects.link_bending_reaction: per bend the static correction beside its exact first mode (`Static`).
-    statics: Vec<Static>,
     /// The bars that are bodies of their own (`bars`), after the chain's bodies in `with_bars`.
     bars: Vec<Bar>,
     /// effects.bar_rocking: the forearm rocking on its rod's spring, a passive joint after the motors' (`Rocking`).
@@ -127,15 +127,15 @@ pub struct Arm {
 /// A link's mode (effects.link_bending) as a cantilever from its joint: from the joint's origin to the next joint (the
 /// flange after the last) along `dir`. A bend (Euler-Bernoulli) deflects across the link by d w(xi), xi = x / L, its tip
 /// moving along `across` by w(1) d and turning about `turn = dir x across` by w'(1) d / L: in the plane its joint turns
-/// it in (`across = axis x dir`), or across that plane (`across = dir x (axis x dir)`). One-way each bend has two modes
-/// (`second`), w = a xi^2 + b xi^3 (`shape`): a Ritz pair over the cantilever's static shapes under a tip force and under
-/// a tip moment (`Arm::ritz`), so its lowest frequency is the exact beam's with what it carries within 0.48 % (the bare
-/// link's) and a static tip load or its own weight bend it as the exact beam. Two-way (effects.link_bending_reaction) a
-/// bend is the exact first mode alone (`shape` `None`, `beam::cantilever_shape`, stiffness 1.875104^4 / 4 E I / L^3):
-/// beside a joint two shapes let the joint turn without moving what the link carries, on which the gearbox's efficiency
-/// acts as a damper far too stiff for the integrator's step. A twist turns its tip about `turn = dir` by d (`across`
-/// none), one mode. All in its body's frame. Its own mass is the URDF link's, taken as spread evenly along it; what the
-/// chain carries beyond it sits on its tip.
+/// it in (`across = axis x dir`), or across that plane (`across = dir x (axis x dir)`). Each bend has two shapes
+/// (`second`), w = a xi^2 + b xi^3 (`shape`), which span the cantilever's static shapes under a tip force and under a tip
+/// moment, so that a static tip load or the link's own weight bend it as the exact beam. One-way they are the pair's
+/// Ritz modes (`Arm::ritz`), the lowest frequency the exact beam's with what it carries within 0.48 % (the bare link's).
+/// Two-way (effects.link_bending_reaction) only the first is a coordinate, the second follows it (`Arm::lean`): beside a
+/// joint two free shapes let the joint turn without moving what the link carries, on which the gearbox's efficiency acts
+/// as a damper far too stiff for the integrator's step. A twist turns its tip about `turn = dir` by d (`across` none),
+/// one mode. All in its body's frame. Its own mass is the URDF link's, taken as spread evenly along it; what the chain
+/// carries beyond it sits on its tip.
 // A link along its joint's axis (the base column) has no bend. Every mode, the one-way bend in its joint's plane too,
 // takes the bodies beyond whole (`field`): their mass and their turning inertia, but for those a parallelogram holds
 // (`held_from`).
@@ -153,11 +153,11 @@ struct BentLink {
     dir: V3,
     across: V3,
     turn: V3,
-    /// A bend's shape: a, b of w = a xi^2 + b xi^3; `None` the exact first mode.
-    shape: Option<[f64; 2]>,
+    /// A bend's shape: a, b of w = a xi^2 + b xi^3; a twist's none.
+    shape: [f64; 2],
     /// A bend's E I / L^3 (N/m).
     bend: f64,
-    /// The pair's second mode of a bend (`FlexKind::BendSecond`, `BendAcrossSecond`).
+    /// The pair's second shape of a bend (one-way a mode, `FlexKind::BendSecond`, `BendAcrossSecond`).
     second: bool,
     /// E I / L^3 int w''^2 (N/m) for a bend, G I_p / L (N m/rad) for a twist.
     stiffness: f64,
@@ -165,79 +165,107 @@ struct BentLink {
     kind: FlexKind,
 }
 
-/// Two-way, beside a bend's exact first mode (coordinate d, shape w_1) a coordinate without inertia, the static part
-/// of the cantilever's response: the shape w_2 = p - c w_1 of the tip-force shape p = (3 xi^2 - xi^3) / 2, c = K(p, w_1) /
-/// K(w_1, w_1), which is K-orthogonal to w_1 (so that no frequency of the modes changes) and has K_22 = K(p, p) - c K(p,
-/// w_1). Its amplitude s = Q_2 / K_22 follows the weights' load on it at the joints' q (Q_2 = Q_p - c Q_1, the loads
-/// `modal` gives on the shapes), state-free, and adds V_s = -Q_2^2 / (2 K_22) to the potential: the span of w_1 and p
-/// holds the cantilever's static shape under a tip load, and under its own weight bends its tip as the exact beam.
-#[derive(Debug, Clone, Copy)]
-struct Static {
-    /// The exact mode's index in `bending`.
-    mode: usize,
-    /// The tip-force shape's link (a polynomial one, `shape` `Some`).
-    poly: BentLink,
-    c: f64,
-    k22: f64,
+/// The shape of a cantilever's deflection under a tip force, (3 xi^2 - xi^3) / 2, its tip's 1 (`BentLink::shape`).
+const TIP_FORCE: [f64; 2] = [1.5, -0.5];
+/// The rest of its span with the shape under a tip moment, xi^2: that less `TIP_FORCE`, the shape under a tip moment with
+/// the tip held in place. No deflection at the tip, a slope of 1 / (2 L), and int w'' v'' = 0 with `TIP_FORCE`: the two
+/// store their energies apart.
+const TIP_HELD: [f64; 2] = [-0.5, 0.5];
+
+/// The two-way bending at one pose (`Arm::lean`): n shapes, f coordinates.
+struct Lean {
+    /// D, n x f: every shape's amplitude per unit of each coordinate.
+    follow: Vec<f64>,
+    /// D^T M D and D^T K D, f x f.
+    mass: Vec<f64>,
+    stiffness: Vec<f64>,
+    /// D^T p and D^T Q, per coordinate.
+    momentum: Vec<f64>,
+    load: Vec<f64>,
+    /// The weights' static part beside the coordinates, per shape: r = K^-1 Q - D (D^T K D)^-1 D^T Q.
+    still: Vec<f64>,
+    /// Its potential, -r . Q / 2.
+    sunk: f64,
+    /// (D^T K D)^-1 D^T Q: the coordinates at rest.
+    taken: Vec<f64>,
+    steps: Steps,
 }
 
-impl Static {
-    fn of(mode: usize, link: &BentLink) -> Self {
-        let poly = BentLink { shape: Some([1.5, -0.5]), ..*link };
-        let [a, b] = [1.5, -0.5];
-        // K(p, w_1) / (E I / L^3) = w_1'(1) p''(1) - 6 b w_1(1) by parts (p'' = 2 a + 6 b xi, w_1'(0) = w_1(0) = 0).
-        let k12 = link.bend * (CANTILEVER_TIP_SLOPE * (2.0 * a + 6.0 * b) - 6.0 * b);
-        let c = k12 / link.stiffness;
-        Static { mode, poly, c, k22: poly.stiffness_with(&poly) - c * k12 }
+/// How D came about (`Arm::steps`), with the blocks of M and K over the f coordinates (1) and the m second shapes (2):
+/// W_0 = M_11^-1 K_1, S_1 = K_2^-1 M_21 W_0, then W_1 = (D^T M D)^-1 D^T K D with S_1 for D's second rows,
+/// N = M_21 + M_22 S_1 and S = K_2^-1 N W_1.
+struct Steps {
+    across: Vec<f64>,
+    seconds: Vec<f64>,
+    first_give: Vec<f64>,
+    first_square: Vec<f64>,
+    first: Vec<f64>,
+    moved: Vec<f64>,
+    square_give: Vec<f64>,
+    square: Vec<f64>,
+    last: Vec<f64>,
+}
+
+/// Each row of `a` (`cols` columns) over its stiffness.
+fn held_by(stiffness: &[f64], mut a: Vec<f64>, cols: usize) -> Vec<f64> {
+    a.chunks_mut(cols.max(1)).zip(stiffness).for_each(|(row, k)| row.iter_mut().for_each(|v| *v /= k));
+    a
+}
+
+/// a b of the r x n matrix `a` and the n x c matrix `b` (row by row).
+fn times(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+    let c = b.len() / n.max(1);
+    let mut out = vec![0.0; a.len() / n.max(1) * c];
+    for (out, row) in out.chunks_mut(c.max(1)).zip(a.chunks(n.max(1))) {
+        for (x, b) in row.iter().zip(b.chunks(c.max(1))) {
+            out.iter_mut().zip(b).for_each(|(o, b)| *o += x * b);
+        }
     }
-    /// The shape's tip deflection and its tip's turn (per unit of s, rad): p's less c times the exact mode's.
-    fn tip(&self) -> f64 {
-        self.poly.tip() - self.c
-    }
-    fn tip_turn(&self) -> f64 {
-        self.poly.tip_turn() - self.c * CANTILEVER_TIP_SLOPE / self.poly.length
-    }
+    out
+}
+
+/// The transpose of the matrix `a` of `cols` columns.
+fn turned(a: &[f64], cols: usize) -> Vec<f64> {
+    (0..cols).flat_map(|c| a.iter().skip(c).step_by(cols)).copied().collect()
 }
 
 impl BentLink {
-    /// A bend's tip deflection per unit of its coordinate, w(1) (a + b; the exact mode's 1); a twist's none.
+    /// A bend's tip deflection per unit of its coordinate, w(1) = a + b; a twist's none.
     fn tip(&self) -> f64 {
-        match (self.kind, self.shape) {
-            (FlexKind::Twist, _) => 0.0,
-            (_, Some([a, b])) => a + b,
-            (_, None) => 1.0,
+        self.shape[0] + self.shape[1]
+    }
+    /// Its tip's turn per unit of its coordinate (rad): a bend's slope w'(1) / L = (2 a + 3 b) / L, a twist's 1.
+    fn tip_turn(&self) -> f64 {
+        match self.kind {
+            FlexKind::Twist => 1.0,
+            _ => (2.0 * self.shape[0] + 3.0 * self.shape[1]) / self.length,
         }
     }
-    /// Its tip's turn per unit of its coordinate (rad): a bend's slope w'(1) / L ((2 a + 3 b) / L, the exact mode's
-    /// 1.37651 / L), a twist's 1.
-    fn tip_turn(&self) -> f64 {
-        match (self.kind, self.shape) {
-            (FlexKind::Twist, _) => 1.0,
-            (_, Some([a, b])) => (2.0 * a + 3.0 * b) / self.length,
-            (_, None) => CANTILEVER_TIP_SLOPE / self.length,
-        }
+    fn has_static(&self) -> bool {
+        !self.second && self.kind != FlexKind::Twist
     }
     /// A bend's w at xi along the link.
     fn shape_at(&self, xi: f64) -> f64 {
-        self.shape.map_or_else(|| cantilever_shape(xi), |[a, b]| xi * xi * (a + b * xi))
+        xi * xi * (self.shape[0] + self.shape[1] * xi)
     }
     /// int w: what an evenly spread load drives a bend with.
     fn share(&self) -> f64 {
-        self.shape.map_or(CANTILEVER_PARTICIPATION, |[a, b]| a / 3.0 + b / 4.0)
+        self.shape[0] / 3.0 + self.shape[1] / 4.0
     }
-    /// int w v of two bends' shapes (v the other's, both of a pair or both the exact mode: 1/4).
+    /// How far the own body turns per unit of a bend's coordinate, 12 / L int (xi - 1/2) w = (a + 0.9 b) / L: its turning
+    /// inertia times this is the momentum about its centre of the bend's motion spread along a uniform bar.
+    fn share_turn(&self) -> f64 {
+        (self.shape[0] + 0.9 * self.shape[1]) / self.length
+    }
+    /// int w v of two bends' shapes on the same link.
     fn overlap(&self, other: &BentLink) -> f64 {
-        match (self.shape, other.shape) {
-            (Some([a, b]), Some([c, d])) => a * c / 5.0 + (a * d + b * c) / 6.0 + b * d / 7.0,
-            _ => 0.25,
-        }
+        let ([a, b], [c, d]) = (self.shape, other.shape);
+        a * c / 5.0 + (a * d + b * c) / 6.0 + b * d / 7.0
     }
-    /// E I / L^3 int w'' v'' of two bends' shapes on the same link (the exact mode's 1.875104^4 / 4).
+    /// E I / L^3 int w'' v'' of two bends' shapes on the same link.
     fn stiffness_with(&self, other: &BentLink) -> f64 {
-        match (self.shape, other.shape) {
-            (Some([a, b]), Some([c, d])) => self.bend * (4.0 * a * c + 6.0 * (a * d + b * c) + 12.0 * b * d),
-            _ => self.bend * CANTILEVER_BETA_L.powi(4) / 4.0,
-        }
+        let ([a, b], [c, d]) = (self.shape, other.shape);
+        self.bend * (4.0 * a * c + 6.0 * (a * d + b * c) + 12.0 * b * d)
     }
 }
 
@@ -302,7 +330,7 @@ fn bent_links(cfg: &Config, chain: &Chain) -> Result<(Vec<BentLink>, bool), Conf
                 dir,
                 across,
                 turn: if *kind == FlexKind::Twist { dir } else { cross(dir, across) },
-                shape: None,
+                shape: [0.0; 2],
                 bend: e * second_moment / length.powi(3),
                 second: false,
                 // G I_p / L, I_p = 2 I of the tube.
@@ -314,19 +342,18 @@ fn bent_links(cfg: &Config, chain: &Chain) -> Result<(Vec<BentLink>, bool), Conf
                 links.push(link);
                 continue;
             }
-            if reaction {
-                links.push(BentLink { stiffness: cantilever_mode(e * second_moment, 0.0, 0.0, length).1, ..link });
-                continue;
-            }
-            // The static shapes under a tip force, (3 xi^2 - xi^3) / 2, and under a tip moment, xi^2, both with a tip
-            // deflection of 1: turned into the pair's modes once the bodies are known (`Arm::ritz`).
-            for (shape, second) in [([1.5, -0.5], false), ([1.0, 0.0], true)] {
-                let link = BentLink { shape: Some(shape), second, ..link };
+            // One-way turned into the pair's modes once the bodies are known (`Arm::ritz`).
+            for (shape, second) in [(TIP_FORCE, false), (TIP_HELD, true)] {
+                let link = BentLink { shape, second, ..link };
                 links.push(BentLink { stiffness: link.stiffness_with(&link), ..link });
             }
         }
     }
     Ok((links, reaction))
+}
+
+fn dot_all(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -335,9 +362,9 @@ fn sub(a: V3, b: V3) -> V3 {
 
 /// Mode `link`'s field on body `k` (its own or one beyond it) of `states`: how far the body's centre moves and how far
 /// it turns per unit of the mode's coordinate (base frame). Beyond the link the body rides on its tip: u + r x (c -
-/// tip), turning by r. Its own body takes a share of the mode: a bend's evenly spread load drives it with int w of its
-/// sum (`BentLink::share`, its turning left out), a twist (growing evenly along the link) with half of the body's
-/// moment about the link's line.
+/// tip), turning by r. Its own body takes a share of the mode: a bend moves its centre by int w (`BentLink::share`) and
+/// turns it by the line through w that a uniform bar's turning momentum has (`BentLink::share_turn`), a twist (growing
+/// evenly along the link) with half of the body's moment about the link's line.
 fn field(link: &BentLink, states: &[BodyState], k: usize) -> (V3, V3) {
     let b = &states[link.body];
     let across = mul(&b.rot, link.across);
@@ -345,7 +372,7 @@ fn field(link: &BentLink, states: &[BodyState], k: usize) -> (V3, V3) {
     if k == link.body {
         return match link.kind {
             FlexKind::Twist => (cross(r, sub(b.com, b.origin)).map(|v| 0.5 * v), r.map(|v| 0.5 * v)),
-            _ => (across.map(|v| link.share() * v), [0.0; 3]),
+            _ => (across.map(|v| link.share() * v), mul(&b.rot, link.turn).map(|v| v * link.share_turn())),
         };
     }
     if k >= link.held_from {
@@ -388,7 +415,9 @@ fn bar_field(link: &BentLink, states: &[BodyState], bar: &Bar, state: &BodyState
     // shape), the loop's point and the bars' turns follow from the loop's Jacobian at them (`Closure::rates`, the
     // ground's turn taken as none: the absolute turns do not depend on it).
     if let Some(c) = &bar.closure {
-        let Some(geometry) = c.geometry(states, bar.on, bar.pin) else { return ([f64::NAN; 3], [f64::NAN; 3]) };
+        let Some(geometry) = c.geometry(|k| (states[k].rot, states[k].origin), bar.on, bar.pin) else {
+            return ([f64::NAN; 3], [f64::NAN; 3]);
+        };
         let [_, crank, pivot, n] = geometry;
         let (cv, fv) = (moved(c.crank, crank), moved(bar.on, pivot));
         let (lambda, mu) = c.rates(geometry, cv, fv, [0.0; 3]);
@@ -409,17 +438,16 @@ fn bar_field(link: &BentLink, states: &[BodyState], bar: &Bar, state: &BodyState
     (add(at_pin, cross(turn, sub(state.com, pin))), turn)
 }
 
-/// The rate of `field` as the joints move at the speeds of `states`: everything of the link turns with its spin w,
-/// and the body beyond moves against its tip.
+/// The rate of `field`'s move on the centre of body `k` at the bodies' speeds `states`: d/dt (u + r x (c - tip)) =
+/// w x u + (w x r) x (c - tip) + r x (v_c - v_tip), w the link's spin.
 fn field_rate(link: &BentLink, states: &[BodyState], k: usize) -> V3 {
     let b = &states[link.body];
     let w = b.spin;
-    let (t, _) = field(link, states, k);
+    let (t, r) = field(link, states, k);
     if k == link.body || k >= link.held_from {
         return cross(w, t);
     }
-    let (u, r) =
-        (mul(&b.rot, link.across).map(|v| v * link.tip()), mul(&b.rot, link.turn).map(|v| v * link.tip_turn()));
+    let u = mul(&b.rot, link.across).map(|v| v * link.tip());
     let tip = add(b.origin, mul(&b.rot, link.dir.map(|v| v * link.length)));
     let tip_speed = add(b.velocity, cross(w, sub(tip, b.com)));
     add(add(cross(w, u), cross(cross(w, r), sub(states[k].com, tip))), cross(r, sub(states[k].velocity, tip_speed)))
@@ -427,7 +455,8 @@ fn field_rate(link: &BentLink, states: &[BodyState], k: usize) -> V3 {
 
 /// What the link's own body adds to the modal mass of two of its modes of one kind (`link` and `other`, the same for
 /// the diagonal) beyond the product of their shares in `field`: of a bend pair's m int w v the shares give
-/// m int w int v, of a twist's J / 3 (J about the link's line) J / 4. Adding the rest keeps the modal masses positive
+/// m int w int v and, of a uniform bar's turning inertia m L^2 / 12, its part (what the URDF's inertia has over it turns
+/// with the share); of a twist's J / 3 (J about the link's line) J / 4. Adding the rest keeps the modal masses positive
 /// definite with the joints'.
 fn own_extra(link: &BentLink, other: &BentLink, states: &[BodyState]) -> f64 {
     let b = &states[link.body];
@@ -438,7 +467,10 @@ fn own_extra(link: &BentLink, other: &BentLink, states: &[BodyState]) -> f64 {
             let off = cross(axis, sub(b.com, b.origin));
             (dot(axis, mul(&turned, axis)) + b.inertial.mass * dot(off, off)) / 12.0
         }
-        _ => b.inertial.mass * (link.overlap(other) - link.share() * other.share()),
+        _ => {
+            let turned = link.length * link.length / 12.0 * link.share_turn() * other.share_turn();
+            b.inertial.mass * (link.overlap(other) - link.share() * other.share() - turned)
+        }
     }
 }
 
@@ -448,9 +480,8 @@ pub fn chain(cfg: &Config) -> Result<Chain, ConfigError> {
         cfg.get("arm.urdf_file")?.as_str().ok_or_else(|| ConfigError::Invalid("arm.urdf_file".into()))?.to_string();
     let text = match BUILTIN.iter().find(|(n, _)| *n == name) {
         Some((_, text)) => text.to_string(),
-        None => {
-            std::fs::read_to_string(&name).map_err(|e| ConfigError::Invalid(format!("arm.urdf_file: {name}: {e}")))?
-        }
+        None => sim_core::files::read_to_string(&name)
+            .map_err(|e| ConfigError::Invalid(format!("arm.urdf_file: {name}: {e}")))?,
     };
     Chain::from_urdf(&text)
 }
@@ -495,20 +526,20 @@ impl Closure {
     /// with C, F and n; `None` where it does not close.
     fn solve(&self, states: &[BodyState], ground: usize, pin: V3) -> Option<[V3; 7]> {
         let (g, c) = (&states[ground], &states[self.crank]);
-        let [tip, crank, pivot, n] = self.geometry(states, ground, pin)?;
+        let [tip, crank, pivot, n] = self.geometry(|k| (states[k].rot, states[k].origin), ground, pin)?;
         let speed = |b: &BodyState, at: V3| add(b.velocity, cross(b.spin, sub(at, b.com)));
         let (cv, fv) = (speed(c, crank), speed(g, pivot));
         let (lambda, mu) = self.rates([tip, crank, pivot, n], cv, fv, g.spin);
         Some([tip, crank, pivot, n, [lambda, mu, 0.0], cv, fv])
     }
 
-    /// The loop's point T, the crank point C, the pivot F and the plane's normal n (`Closure`); `None` where it does not
-    /// close.
-    fn geometry(&self, states: &[BodyState], ground: usize, pin: V3) -> Option<[V3; 4]> {
-        let (g, c) = (&states[ground], &states[self.crank]);
-        let n = mul(&g.rot, self.normal);
-        let crank = add(c.origin, mul(&c.rot, self.crank_pin));
-        let pivot = add(g.origin, mul(&g.rot, pin));
+    /// The loop's point T, the crank point C, the pivot F and the plane's normal n (`Closure`) with body k's frame at
+    /// `place(k)`; `None` where it does not close.
+    fn geometry(&self, place: impl Fn(usize) -> (M3, V3), ground: usize, pin: V3) -> Option<[V3; 4]> {
+        let ((g_rot, g), (c_rot, c)) = (place(ground), place(self.crank));
+        let n = mul(&g_rot, self.normal);
+        let crank = add(c, mul(&c_rot, self.crank_pin));
+        let pivot = add(g, mul(&g_rot, pin));
         let raw = sub(crank, pivot);
         let d = sub(raw, n.map(|v| v * dot(n, raw)));
         let length = dot(d, d).sqrt();
@@ -532,6 +563,29 @@ impl Closure {
         let tip_rel = cross(n, from_pivot).map(|v| v * lambda);
         let mu = dot(sub(tip_rel, rel), cross(n, from_crank)) / self.coupler.powi(2);
         (lambda, mu)
+    }
+
+    /// `rates` and what they change by while no joint accelerates: its two quotients differentiated, the points moving as
+    /// their bodies do (`motions`), the normal turning with the ground and T with the follower.
+    fn rates_moving(&self, points: [V3; 4], motions: &[BodyMotion], ground: usize) -> ([f64; 2], [f64; 2]) {
+        let [tip, crank, pivot, n] = points;
+        let ((cv, ca), (fv, fa)) = (motions[self.crank].at(crank), motions[ground].at(pivot));
+        let (wg, dwg) = (motions[ground].spin, motions[ground].turning);
+        let (lambda, mu) = self.rates(points, cv, fv, wg);
+        let (from_crank, from_pivot, dn) = (sub(tip, crank), sub(tip, pivot), cross(wg, n));
+        let follower = cross(add(wg, n.map(|v| v * lambda)), from_pivot);
+        let (d_from_crank, d_from_pivot) = (sub(add(fv, follower), cv), follower);
+        let rel = sub(sub(cv, fv), cross(wg, sub(crank, pivot)));
+        let d_rel = sub(sub(ca, fa), add(cross(dwg, sub(crank, pivot)), cross(wg, sub(cv, fv))));
+        let (across, d_across) = (cross(n, from_pivot), add(cross(dn, from_pivot), cross(n, d_from_pivot)));
+        let d_lambda = (dot(d_from_crank, rel) + dot(from_crank, d_rel)
+            - lambda * (dot(d_from_crank, across) + dot(from_crank, d_across)))
+            / dot(from_crank, across);
+        let apart = sub(across.map(|v| v * lambda), rel);
+        let d_apart = sub(add(across.map(|v| v * d_lambda), d_across.map(|v| v * lambda)), d_rel);
+        let d_square = add(cross(dn, from_crank), cross(n, d_from_crank));
+        let d_mu = (dot(d_apart, cross(n, from_crank)) + dot(apart, d_square)) / self.coupler.powi(2);
+        ([lambda, mu], [d_lambda, d_mu])
     }
 }
 
@@ -703,6 +757,17 @@ struct Rocking {
     /// k c^2 (N m/rad) and c_a c^2 (N m s/rad).
     stiffness: f64,
     damping: f64,
+    /// How far it turns either way before the rod holds it, rad: the clearance of the rod's two worn pins over c (`bar.<n>/joint_loose`),
+    /// now and at severity 1.
+    play: f64,
+    play_at_full: f64,
+}
+
+impl Rocking {
+    /// The part of the turn `r` that lies in the pins' play, which strains nothing.
+    fn idle(&self, r: f64) -> f64 {
+        r.clamp(-self.play, self.play)
+    }
 }
 
 fn rocking(
@@ -744,7 +809,8 @@ fn rocking(
     if !bars.iter().any(|b| b.on < first && b.turns >= first && b.closure.is_none() && b.inertial.mass > 0.0) {
         return Err(bad("bars_on (a crank pinned before the forearm, turning with it)"));
     }
-    Ok(Some(Rocking { column, first, stiffness: k * lever, damping: c * lever }))
+    let play_at_full = sim_components::inject::law(cfg, "pin_clearance_at_full_m")? / lever.sqrt();
+    Ok(Some(Rocking { column, first, stiffness: k * lever, damping: c * lever, play: 0.0, play_at_full }))
 }
 
 /// The momentum of `bodies` about the base's origin: sum m v and sum c x m v + I w.
@@ -818,7 +884,15 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 }
 
 /// The arm of `chain`, its joints' gear ratios `ratios`: `build`'s from the URDF file, a machine file's from its joints.
-pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
+pub fn build_chain(cfg: &Config, chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
+    let (arm, joints, axes) = assemble(cfg, chain, ratios)?;
+    machine(cfg, arm, joints, axes)
+}
+
+/// The arm, its motors' joints (each with its gear's lever and its unit) and its tool axes.
+type Assembled = (Arm, Vec<(RotaryJoint, Option<f64>, &'static str)>, Vec<AxisInfo>);
+
+fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assembled, ConfigError> {
     let bars = bars(cfg, &mut chain)?;
     let u = chain.len();
     let coupling = coupling(cfg, u)?;
@@ -1006,14 +1080,8 @@ pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<B
         spinning: joints
             .iter()
             .enumerate()
-            .map(|(k, (j, ..))| {
-                let pinion = racks[k]
-                    .as_ref()
-                    .map_or(0.0, |(r, ..)| r.pinion_inertia * (1.0 / ratios[k] - 1.0 / ratios[k].powi(2)));
-                (j.rotor_inertia + pinion) * if strain_waves[k].is_some() { -1.0 } else { 1.0 }
-            })
+            .map(|(k, (j, ..))| if strain_waves[k].is_some() { -j.spin() } else { j.spin() })
             .collect(),
-        rotor_inertia: joints.iter().map(|(j, ..)| j.rotor_inertia).collect(),
         prismatic,
         screw,
         racks,
@@ -1024,8 +1092,8 @@ pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<B
         max_condition,
         tool: Tool::Joints,
         bending,
+        tubes: cfg.f64s("link_bending.outer_diameter_m").unwrap_or_default(),
         reaction,
-        statics: Vec::new(),
         bars,
         rocking,
         angular_limits: None,
@@ -1040,10 +1108,8 @@ pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<B
             "arm.four_bar_* (at a dead point at zero joints, with effects.link_bending)".into(),
         ));
     }
-    arm.ritz();
-    if arm.reaction {
-        let exact = |l: &BentLink| l.shape.is_none() && l.kind != FlexKind::Twist;
-        arm.statics = arm.bending.iter().enumerate().filter(|(_, l)| exact(l)).map(|(i, l)| Static::of(i, l)).collect();
+    if !arm.reaction {
+        arm.ritz();
     }
     arm.failures = Some(Box::new(Failures::of(cfg, &arm)?));
     if cfg.bool("kinematics.tool_space")? {
@@ -1123,7 +1189,7 @@ pub fn build_chain(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<B
             .map(|(k, (id, key, unit))| axis(cfg, id, key, unit, (min[k], max[k])))
             .collect::<Result<_, _>>()?;
     }
-    machine(cfg, arm, joints, axes)
+    Ok((arm, joints, axes))
 }
 
 fn offset_v(offset: &[f64]) -> V3 {
@@ -1135,7 +1201,79 @@ fn payload_about(in_tip: &Inertial, tip_rot: &M3) -> Inertial {
     Inertial { inertia: matmul(&matmul(tip_rot, &in_tip.inertia), &transpose(tip_rot)), ..*in_tip }
 }
 
+/// Joints whose working values the dynamics keep on the stack (`room`); a longer chain takes the heap.
+const ROOM: usize = 10;
+
 impl Arm {
+    /// The dynamics of the chain `moving` and the bars, M_c and h_c over the chain's joints, taken to the mechanism's
+    /// joints q (qm = T q): M = T^T M_c T, h = T^T h_c. A bar pinned before the rocking's first body (the crank) turns with
+    /// the motor joint alone: it goes by the joints without the rocking, and by T without its column (`Rocking`).
+    fn dynamics_through(&self, moving: &Chain, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
+        let (all, l, n) = (q.len(), moving.len(), self.ratios.len());
+        mass[..all * all].fill(0.0);
+        bias[..all].fill(0.0);
+        let apart = |bar: &&Bar| self.rocking.as_ref().is_some_and(|r| all > n && bar.on < r.first);
+        room::<f64, { 3 * ROOM + 3 * ROOM * ROOM }, _>(3 * l + l * l + 2 * l * all, |numbers| {
+            let (qm, rest) = numbers.split_at_mut(l);
+            let (qdm, rest) = rest.split_at_mut(l);
+            let (hc, rest) = rest.split_at_mut(l);
+            let (mc, rest) = rest.split_at_mut(l * l);
+            let (t, mt) = rest.split_at_mut(l * all);
+            for (rc, t) in t.iter_mut().enumerate() {
+                *t = self.joint_share(rc / all, rc % all);
+            }
+            let chain_joints = |t: &[f64], v: &[f64], out: &mut [f64]| {
+                for (out, row) in out.iter_mut().zip(t.chunks(all)) {
+                    *out = row.iter().zip(v).map(|(t, v)| t * v).sum();
+                }
+            };
+            let mut add_share = |t: &[f64], mc: &[f64], hc: &[f64]| {
+                for (mt, row) in mt.chunks_mut(all).zip(mc.chunks(l)) {
+                    for (j, mt) in mt.iter_mut().enumerate() {
+                        *mt = row.iter().enumerate().map(|(c, m)| m * t[c * all + j]).sum();
+                    }
+                }
+                for i in 0..all {
+                    bias[i] += (0..l).map(|r| t[r * all + i] * hc[r]).sum::<f64>();
+                    for j in 0..all {
+                        mass[i * all + j] += (0..l).map(|r| t[r * all + i] * mt[r * all + j]).sum::<f64>();
+                    }
+                }
+            };
+            room::<BodyMotion, ROOM, _>(l, |motions| {
+                chain_joints(t, q, qm);
+                chain_joints(t, qd, qdm);
+                let seen = if self.bars.is_empty() { &mut [][..] } else { &mut motions[..] };
+                moving.dynamics_with(qm, qdm, self.g, self.extra(), mc, hc, seen);
+                self.bars.iter().filter(|b| !apart(b)).for_each(|bar| self.bar_dynamics(bar, motions, mc, hc));
+                add_share(t, mc, hc);
+                if self.bars.iter().any(|b| apart(&b)) {
+                    t.iter_mut().skip(n).step_by(all).for_each(|t| *t = 0.0);
+                    chain_joints(t, q, qm);
+                    chain_joints(t, qd, qdm);
+                    moving.motions(qm, qdm, motions);
+                    mc.fill(0.0);
+                    hc.fill(0.0);
+                    self.bars.iter().filter(apart).for_each(|bar| self.bar_dynamics(bar, motions, mc, hc));
+                    add_share(t, mc, hc);
+                }
+            });
+        });
+    }
+
+    /// T: how far the moving chain's joint `r` turns per unit of the mechanism's joint `c`, the motors' through the
+    /// coupling, the rocking's through its column, the swing's one to one.
+    fn joint_share(&self, r: usize, c: usize) -> f64 {
+        let (n, rocks, u) = (self.ratios.len(), self.rocks(), self.chain.len());
+        match (&self.coupling, &self.rocking) {
+            (Some(rows), _) if r < u && c < n => rows[r][c],
+            (None, _) if r < u && c < n => f64::from(u8::from(r == c)),
+            (_, Some(rock)) if r < u && c == n => rock.column[r],
+            _ if r >= u && c >= n + rocks => f64::from(u8::from(r - u == c - n - rocks)),
+            _ => 0.0,
+        }
+    }
+
     /// The URDF's joints at the motors' joints `q`, with the rocking where `q` has it (`Rocking`; a swinging payload's
     /// joints after it are left out).
     fn full(&self, q: &[f64]) -> Vec<f64> {
@@ -1157,7 +1295,8 @@ impl Arm {
 
     /// The flange's orientation and position at the motors' joints.
     fn tip(&self, q: &[f64]) -> (M3, V3) {
-        self.chain.tip(&self.full(q))
+        let at = self.chain.tip(&self.full(q));
+        if self.tips() { self.tipped(q, at) } else { at }
     }
 
     /// The payload fixed to the last body, the share of it carried; on the swing it is the swing's body instead.
@@ -1184,8 +1323,7 @@ impl Arm {
     /// The chain the dynamics are of (with the swing's bodies while they carry the payload; `extra` is the payload
     /// otherwise) and its joints at the mechanism's joints `q`, the swing's at rest where `q` has the motors' only.
     fn loaded(&self, q: &[f64]) -> (&Chain, Vec<f64>) {
-        let detached_swing = self.swing.is_some() && !(self.attached && self.payload.mass > 0.0);
-        let chain = if detached_swing { &self.chain } else { &self.moving };
+        let chain = self.dynamic_chain();
         let mut joints = self.moving_joints(q);
         joints.resize(chain.len(), 0.0);
         (chain, joints)
@@ -1263,36 +1401,126 @@ impl Arm {
         BodyState { inertial: bar.inertial, rot: b.rot, origin: pin, axis: [0.0; 3], com, velocity, spin: b.spin }
     }
 
-    /// The bars' share of the mass matrix and the bias (`dynamics`), by Kane's equations: a bar's v and w are linear in
-    /// q' (J_j: at unit speed of joint j), so M_ij += m J_v,i . J_v,j + J_w,i . I J_w,j and h_i += J_v,i . m (a0 + g z) +
-    /// J_w,i . (I a0_w + w x I w), with a0 and a0_w its accelerations at q'' = 0 (J' q': its speeds at q' while q moves
-    /// by -+1 us of q', central differences) and I its inertia in the base frame.
-    fn bar_dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        let (all, h, n) = (q.len(), 1e-6, self.bars.len());
-        let bars = |q: &[f64], qd: &[f64]| {
-            let states = self.bodies(q, qd);
-            states[states.len() - n..].to_vec()
-        };
-        let shifted = |s: f64| -> Vec<f64> { q.iter().zip(qd).map(|(q, v)| q + s * v).collect() };
-        let (now, behind, ahead) = (bars(q, qd), bars(&shifted(-h), qd), bars(&shifted(h), qd));
-        let columns: Vec<Vec<BodyState>> =
-            (0..all).map(|j| bars(q, &(0..all).map(|c| f64::from(u8::from(c == j))).collect::<Vec<_>>())).collect();
-        for (b, bar) in now.iter().enumerate() {
-            let m = bar.inertial.mass;
-            let inertia = matmul(&matmul(&bar.rot, &bar.inertial.inertia), &transpose(&bar.rot));
-            let rate = |x: V3, y: V3| -> V3 { std::array::from_fn(|i| (y[i] - x[i]) / (2.0 * h)) };
-            let (a0, a0_w) = (rate(behind[b].velocity, ahead[b].velocity), rate(behind[b].spin, ahead[b].spin));
+    /// Whether `bar` goes by the joints without the rocking (`dynamics_through`), of `all` joints.
+    fn goes_apart(&self, bar: &Bar, all: usize) -> bool {
+        self.rocking.as_ref().is_some_and(|r| all > self.ratios.len() && bar.on < r.first)
+    }
+
+    /// `joint_share`, without the rocking's where `held`.
+    fn share_in(&self, held: bool, r: usize, c: usize) -> f64 {
+        if held && c == self.ratios.len() { 0.0 } else { self.joint_share(r, c) }
+    }
+
+    /// How the bodies of the chain the dynamics are of move at the mechanism's joints `q` and speeds `qd`, to `f`: with
+    /// the rocking (`held` false), and where a bar goes by the joints without it, those too (`goes_apart`).
+    fn each_pass(&self, q: &[f64], qd: &[f64], mut f: impl FnMut(bool, &[BodyMotion])) {
+        let (chain, all) = (self.dynamic_chain(), q.len());
+        let l = chain.len();
+        for held in [false, true] {
+            if held && !self.bars.iter().any(|b| self.goes_apart(b, all)) {
+                break;
+            }
+            room::<BodyMotion, ROOM, _>(l, |motions| {
+                room::<f64, { 2 * ROOM }, _>(2 * l, |at| {
+                    let (qm, qdm) = at.split_at_mut(l);
+                    for r in 0..l {
+                        let of = |v: &[f64]| (0..all).map(|c| self.share_in(held, r, c) * v[c]).sum::<f64>();
+                        (qm[r], qdm[r]) = (of(q), of(qd));
+                    }
+                    chain.motions(qm, qdm, motions);
+                });
+                f(held, motions);
+            });
+        }
+    }
+
+    /// The chain the dynamics are of: with the swing's bodies while they carry the payload.
+    fn dynamic_chain(&self) -> &Chain {
+        let detached_swing = self.swing.is_some() && !(self.attached && self.payload.mass > 0.0);
+        if detached_swing { &self.chain } else { &self.moving }
+    }
+
+    /// Body `k` of that chain, the payload with the last where it is fixed there, moving by `motions`.
+    fn link_carried(&self, motions: &[BodyMotion], k: usize) -> Carried {
+        let (on, own) = (&motions[k], self.dynamic_chain().inertial(k, self.extra()));
+        let com = add(on.origin, mul(&on.rot, own.com));
+        let inertia = matmul(&matmul(&on.rot, &own.inertia), &transpose(&on.rot));
+        Carried { mass: own.mass, inertia, com, velocity: on.at(com).0, spin: on.spin }
+    }
+
+    /// A bar's share of the chain's mass matrix and bias (l x l and l, over the URDF's joints), by Kane's equations: with
+    /// v = sum J_v,j q_j' its centre's velocity and w = sum J_w,j q_j' its turn, M_ij += m J_v,i . J_v,j + J_w,i . I J_w,j
+    /// and h_i += J_v,i . m (a0 + g z) + J_w,i . (I a0_w + w x I w), a0 and a0_w its accelerations at q'' = 0 and I its
+    /// inertia in the base frame (`bar_motion`).
+    fn bar_dynamics(&self, bar: &Bar, motions: &[BodyMotion], mass: &mut [f64], bias: &mut [f64]) {
+        let l = motions.len();
+        room::<(V3, V3), ROOM, _>(l, |columns| {
+            let Some((body, a0, turning)) = Self::bar_motion(bar, motions, columns) else {
+                mass.fill(f64::NAN);
+                bias.fill(f64::NAN);
+                return;
+            };
+            let (m, inertia, spin) = (body.mass, body.inertia, body.spin);
             let force = [m * a0[0], m * a0[1], m * (a0[2] + self.g)];
-            let moment = add(mul(&inertia, a0_w), cross(bar.spin, mul(&inertia, bar.spin)));
-            for i in 0..all {
-                let (vi, wi) = (columns[i][b].velocity, columns[i][b].spin);
-                bias[i] += dot(vi, force) + dot(wi, moment);
-                for j in 0..all {
-                    let (vj, wj) = (columns[j][b].velocity, columns[j][b].spin);
-                    mass[i * all + j] += m * dot(vi, vj) + dot(wi, mul(&inertia, wj));
+            let moment = add(mul(&inertia, turning), cross(spin, mul(&inertia, spin)));
+            for (i, (vi, wi)) in columns.iter().enumerate() {
+                bias[i] += dot(*vi, force) + dot(*wi, moment);
+                let turned = mul(&inertia, *wi);
+                for (j, (vj, wj)) in columns.iter().enumerate() {
+                    mass[i * l + j] += m * dot(*vi, *vj) + dot(turned, *wj);
                 }
             }
+        });
+    }
+
+    /// A bar where the chain's bodies move by `motions`, the accelerations a0 and a0_w at q'' = 0 of its centre and its
+    /// turn, and per joint what a unit of its speed gives both (J_v, J_w) into `columns`. A joint moves the bar's pin as
+    /// it moves the body it is on and turns the bar as it turns the body it stays parallel to; a four-bar's bars turn as
+    /// the loop has them (`Closure::rates`, `rates_moving`), `None` where it does not close.
+    fn bar_motion(bar: &Bar, motions: &[BodyMotion], columns: &mut [(V3, V3)]) -> Option<(Carried, V3, V3)> {
+        let on = &motions[bar.on];
+        let still = ([0.0; 3], [0.0; 3]);
+        let column = |j: usize, body: usize, p: V3| if j <= body { motions[j].column(p) } else { still };
+        let (rot, spin, turning, a0, com, velocity);
+        if let Some(c) = &bar.closure {
+            let points = c.geometry(|k| (motions[k].rot, motions[k].origin), bar.on, bar.pin)?;
+            let [tip, crank, pivot, n] = points;
+            let (rates, d_rates) = c.rates_moving(points, motions, bar.on);
+            let (k, start, body, length) =
+                if c.is_coupler { (1, crank, c.crank, c.coupler) } else { (0, pivot, bar.on, c.follower) };
+            let x = sub(tip, start).map(|v| v / length);
+            let y = cross(n, x);
+            let half = x.map(|v| 0.5 * length * v);
+            rot = [[x[0], y[0], n[0]], [x[1], y[1], n[1]], [x[2], y[2], n[2]]];
+            let turned = |ground: V3, rate: f64| add(ground, n.map(|v| v * rate));
+            spin = turned(on.spin, rates[k]);
+            turning = add(turned(on.turning, d_rates[k]), cross(on.spin, n).map(|v| v * rates[k]));
+            let (from, start_a0) = motions[body].at(start);
+            let (follower, _) = on.at(pivot);
+            let tip_speed = add(follower, cross(turned(on.spin, rates[0]), sub(tip, pivot)));
+            a0 = add(start_a0, add(cross(turning, half), cross(spin, sub(tip_speed, from).map(|v| 0.5 * v))));
+            (com, velocity) = (add(start, half), add(from, cross(spin, half)));
+            for (j, out) in columns.iter_mut().enumerate() {
+                let ((cv, _), (fv, wg)) = (column(j, c.crank, crank), column(j, bar.on, pivot));
+                let (lambda, mu) = c.rates(points, cv, fv, wg);
+                let turn = turned(wg, if c.is_coupler { mu } else { lambda });
+                *out = (add(if c.is_coupler { cv } else { fv }, cross(turn, half)), turn);
+            }
+        } else {
+            let with = &motions[bar.turns];
+            let pin = add(on.origin, mul(&on.rot, bar.pin));
+            let arm = mul(&with.rot, bar.inertial.com);
+            let (pin_speed, pin_a0) = on.at(pin);
+            (rot, spin, turning) = (with.rot, with.spin, with.turning);
+            a0 = add(pin_a0, add(cross(turning, arm), cross(spin, cross(spin, arm))));
+            (com, velocity) = (add(pin, arm), add(pin_speed, cross(spin, arm)));
+            for (j, out) in columns.iter_mut().enumerate() {
+                let turn = column(j, bar.turns, pin).1;
+                *out = (add(column(j, bar.on, pin).0, cross(turn, arm)), turn);
+            }
         }
+        let inertia = matmul(&matmul(&rot, &bar.inertial.inertia), &transpose(&rot));
+        Some((Carried { mass: bar.inertial.mass, inertia, com, velocity, spin }, a0, turning))
     }
 
     /// Over the bodies of `states`, each with its fields (`field`): per mode its momentum p = sum m t . v + r . I w,
@@ -1323,45 +1551,172 @@ impl Arm {
             .collect()
     }
 
-    /// The weights' load on a mode's coordinate, Q_g = sum -m g t_z (`modal`).
-    fn gravity_on(&self, l: &BentLink, states: &[BodyState]) -> f64 {
-        let fields = self.fields_of(l, states);
-        states.iter().zip(&fields).map(|(b, (t, _))| -b.inertial.mass * self.g * t[2]).sum()
-    }
-
-    /// Each static coordinate's load Q_2 = Q_p - c Q_1 at the bodies `states` and its amplitude s = Q_2 / K_22
-    /// (`Static`).
-    fn static_loads(&self, states: &[BodyState]) -> Vec<(f64, f64)> {
-        self.statics
-            .iter()
-            .map(|st| {
-                let load = self.gravity_on(&st.poly, states) - st.c * self.gravity_on(&self.bending[st.mode], states);
-                (load, load / st.k22)
-            })
-            .collect()
-    }
-
-    /// The tool's move by bend coordinates `amps` of the (link, tip, turn per unit) of `shapes` at joints q: each
-    /// moves the flange with its tip and turns it with its slope (`Mechanism::flex_shift`).
-    fn bend_shift(&self, q: &[f64], shapes: &[(BentLink, f64, f64, f64)], out: &mut [f64]) {
-        out.iter_mut().for_each(|o| *o = 0.0);
-        if matches!(self.tool, Tool::Joints) {
-            return;
+    /// The bending two-way at the bodies `states` with their `fields` (effects.link_bending_reaction). With M the masses
+    /// of all shapes there, K their stiffnesses (each its own, `TIP_HELD`) and Q the weights' load on them (`modal`), the
+    /// coordinates are the amplitudes of each bend's first shape and of the twists; the second shapes follow them, x = D d,
+    /// as the lowest modes of K x = w^2 M x have them. D from the masses beside the coordinates, K_2 x_2 = w^2 (M x)_2 with
+    /// w^2 = (D^T M D)^-1 D^T K D, taken twice from D with no second shape (an improved reduction: O'Callahan, "A procedure
+    /// for an improved reduced system (IRS) model", 1989). The links' lowest frequency is then the exact beams' within
+    /// 0.5 % whatever they carry, with as many coordinates as one shape a bend has.
+    ///
+    /// What the weights bend the shapes beside D's span has no inertia: r, with which all of the links' static deflection
+    /// is that under their loads, K^-1 Q = D d + r at rest, and the potential of both
+    /// V = -d . D^T Q + d . D^T K D d / 2 - r . Q / 2.
+    fn lean(&self, states: &[BodyState], fields: &[Vec<(V3, V3)>]) -> Lean {
+        let (momentum, load, mass) = self.modal_in(states, fields);
+        let n = self.bending.len();
+        let (kept, second): (Vec<usize>, Vec<usize>) = (0..n).partition(|&i| !self.bending[i].second);
+        let steps = self.steps(&mass, &kept, &second);
+        let f = kept.len();
+        let mut follow = vec![0.0; n * f];
+        kept.iter().enumerate().for_each(|(a, &i)| follow[i * f + a] = 1.0);
+        for (row, &i) in steps.last.chunks(f).zip(&second) {
+            follow[i * f..(i + 1) * f].copy_from_slice(row);
         }
+        let within = |m: &[f64]| times(&turned(&follow, f), m, n);
+        let stiffness = within(&self.stiff(&follow, f));
+        let on = within(&load);
+        let taken = invert(&stiffness, f).map_or_else(|| vec![f64::NAN; f], |give| times(&give, &on, f));
+        let rest = times(&follow, &taken, f);
+        let still: Vec<f64> = (0..n).map(|i| load[i] / self.bending[i].stiffness - rest[i]).collect();
+        Lean {
+            mass: within(&times(&mass, &follow, n)),
+            stiffness,
+            momentum: within(&momentum),
+            sunk: -0.5 * dot_all(&still, &load),
+            load: on,
+            taken,
+            still,
+            follow,
+            steps,
+        }
+    }
+
+    /// K x: each shape's stiffness times its row of the n x f `x`.
+    fn stiff(&self, x: &[f64], f: usize) -> Vec<f64> {
+        x.iter().enumerate().map(|(at, x)| self.bending[at / f].stiffness * x).collect()
+    }
+
+    /// The two steps of `lean` from the masses `mass` of all shapes, `kept` and `second` their indices.
+    fn steps(&self, mass: &[f64], kept: &[usize], second: &[usize]) -> Steps {
+        let (n, f) = (self.bending.len(), kept.len());
+        let block = |rows: &[usize], cols: &[usize]| -> Vec<f64> {
+            rows.iter().flat_map(|r| cols.iter().map(move |c| mass[r * n + c])).collect()
+        };
+        let own = |at: &[usize]| -> Vec<f64> { at.iter().map(|&i| self.bending[i].stiffness).collect() };
+        let (across, seconds, hold) = (block(second, kept), block(second, second), own(second));
+        let give = |m: &[f64]| invert(m, f).unwrap_or_else(|| vec![f64::NAN; f * f]);
+        let first_give = give(&block(kept, kept));
+        let mut stiff = vec![0.0; f * f];
+        own(kept).iter().enumerate().for_each(|(a, k)| stiff[a * (f + 1)] = *k);
+        let first_square = times(&first_give, &stiff, f);
+        let first = held_by(&hold, times(&across, &first_square, f), f);
+        // N = M_21 + M_22 S, D^T M D = M_11 + M_12 S + S^T N, D^T K D = K_1 + S^T K_2 S.
+        let mut moved = times(&seconds, &first, second.len());
+        moved.iter_mut().zip(&across).for_each(|(m, a)| *m += a);
+        let back = turned(&first, f);
+        let mut whole = block(kept, kept);
+        for part in [times(&turned(&across, f), &first, second.len()), times(&back, &moved, second.len())] {
+            whole.iter_mut().zip(part).for_each(|(w, p)| *w += p);
+        }
+        let pulled: Vec<f64> = first.iter().enumerate().map(|(at, s)| hold[at / f] * s).collect();
+        stiff.iter_mut().zip(times(&back, &pulled, second.len())).for_each(|(k, p)| *k += p);
+        let square_give = give(&whole);
+        let square = times(&square_give, &stiff, f);
+        let last = held_by(&hold, times(&moved, &square, f), f);
+        Steps { across, seconds, first_give, first_square, first, moved, square_give, square, last }
+    }
+
+    /// How the bending's potential at the coordinates `d` hangs on the masses: P, n x n, with dV = -y . dQ + P : dM for the
+    /// amplitudes y = D d + r. By the steps of `lean` backwards: with e = d - (D^T K D)^-1 D^T Q (at rest 0), D^T K r = 0
+    /// makes dV = -y . dQ + dS : (K_2 S e d^T - K_2 r_2 e^T), S the second shapes' rows of D.
+    fn pull_on_masses(&self, lean: &Lean, d: &[f64]) -> Vec<f64> {
+        let (n, f) = (self.bending.len(), d.len());
+        let (kept, second): (Vec<usize>, Vec<usize>) = (0..n).partition(|&i| !self.bending[i].second);
+        let m = second.len();
+        if m == 0 {
+            return vec![0.0; n * n];
+        }
+        let Steps { across, seconds, first_give, first_square, first, moved, square_give, square, last } = &lean.steps;
+        let e: Vec<f64> = d.iter().zip(&lean.taken).map(|(d, t)| d - t).collect();
+        // K_2^-1 of the weight on dS.
+        let lifted = times(last, &e, f);
+        let p: Vec<f64> =
+            (0..m * f).map(|at| lifted[at / f] * d[at % f] - lean.still[second[at / f]] * e[at % f]).collect();
+        let both = |a: &[f64]| -> Vec<f64> { a.iter().zip(turned(a, f)).map(|(a, b)| a + b).collect() };
+        let (square_back, first_back) = (turned(square, f), turned(first, f));
+        let by_square = times(&p, &square_back, f);
+        let z = times(square_give, &times(&turned(moved, f), &p, m), f);
+        let x = times(&z, &square_back, f);
+        // The weight on dS of the first step, over K_2.
+        let mut q = times(seconds, &by_square, m);
+        q.iter_mut().zip(times(moved, &both(&x), f)).for_each(|(q, v)| *q -= v);
+        let hold: Vec<f64> = second.iter().map(|&i| self.bending[i].stiffness).collect();
+        let mut q = held_by(&hold, q, f);
+        q.iter_mut().zip(times(first, &both(&z), f)).for_each(|(q, v)| *q += v);
+        let by_first = times(&q, &turned(first_square, f), f);
+        let on_first = times(first_give, &times(&turned(across, f), &by_first, m), f);
+        let (left, seconds_on) = (times(first, &x, f), times(&by_square, &first_back, f));
+        let right = times(&x, &first_back, f);
+        let corner = times(&left, &first_back, f);
+        let mut out = vec![0.0; n * n];
+        for (a, &i) in kept.iter().enumerate() {
+            kept.iter().enumerate().for_each(|(b, &j)| out[i * n + j] = -on_first[a * f + b] - x[a * f + b]);
+            second.iter().enumerate().for_each(|(b, &j)| out[i * n + j] = -right[a * m + b]);
+        }
+        for (a, &i) in second.iter().enumerate() {
+            for (b, &j) in kept.iter().enumerate() {
+                out[i * n + j] = by_square[a * f + b] + by_first[a * f + b] - left[a * f + b];
+            }
+            second.iter().enumerate().for_each(|(b, &j)| out[i * n + j] = seconds_on[a * m + b] - corner[a * m + b]);
+        }
+        out
+    }
+
+    /// `lean` at the mechanism's joints `q` and speeds `qd`.
+    fn lean_at(&self, q: &[f64], qd: &[f64]) -> Lean {
+        let states = self.bodies(q, qd);
+        self.lean(&states, &self.fields(&states))
+    }
+
+    /// Every shape's amplitude at joints q, the modes' coordinates `d`: two-way what follows them and the weights' static
+    /// part (`lean`); one-way the shapes are the modes.
+    fn amplitudes(&self, q: &[f64], d: &[f64]) -> Vec<f64> {
+        if !self.reaction {
+            return d.to_vec();
+        }
+        let lean = self.lean_at(q, &vec![0.0; q.len()]);
+        times(&lean.follow, d, d.len()).iter().zip(&lean.still).map(|(x, r)| x + r).collect()
+    }
+
+    /// The flange at joints q and its move and turn by the bending shapes' amplitudes `amps`: each moves the flange with its
+    /// tip and turns it with its slope.
+    fn bent_flange(&self, q: &[f64], amps: &[f64]) -> ((M3, V3), V3, V3) {
         let full = self.full(q);
         let frames = self.chain.frames(&full);
         let (flange_rot, flange) = self.chain.tip(&full);
         let (mut moved, mut turned) = ([0.0; 3], [0.0; 3]);
-        for (link, tip_by, turn_by, d) in shapes {
+        for (link, d) in self.bending.iter().zip(amps) {
+            let (tip_by, turn_by) = (link.tip(), link.tip_turn());
             let (rot, origin) = frames[link.body];
             let tip = add(origin, mul(&rot, link.dir.map(|v| v * link.length)));
             // A flange a parallelogram holds against the mode moves with the tip and does not turn (`held_from`).
             let held = frames.len() > link.held_from;
             let turn = mul(&rot, link.turn).map(|v| if held { 0.0 } else { v * turn_by * d });
-            let swing = cross(turn, std::array::from_fn(|i| flange[i] - tip[i]));
+            let swing = cross(turn, sub(flange, tip));
             moved = add(moved, add(mul(&rot, link.across).map(|v| v * tip_by * d), swing));
             turned = add(turned, turn);
         }
+        ((flange_rot, flange), moved, turned)
+    }
+
+    /// The tool's move by the bending shapes' amplitudes `amps` at joints q (`bent_flange`, `Mechanism::flex_shift`).
+    fn bend_shift(&self, q: &[f64], amps: &[f64], out: &mut [f64]) {
+        out.iter_mut().for_each(|o| *o = 0.0);
+        if matches!(self.tool, Tool::Joints) {
+            return;
+        }
+        let ((flange_rot, flange), moved, turned) = self.bent_flange(q, amps);
         match &self.tool {
             Tool::Scara(_) => {
                 out[..3].copy_from_slice(&moved);
@@ -1380,19 +1735,45 @@ impl Arm {
 
     /// `modal` with the fields worked out already (the bodies where they were, at other speeds).
     fn modal_in(&self, states: &[BodyState], fields: &[Vec<(V3, V3)>]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-        let f = self.bending.len();
-        let (mut p, mut gravity, mut mass) = (vec![0.0; f], vec![0.0; f], vec![0.0; f * f]);
+        let (p, gravity) = self.driven(states, fields);
+        (p, gravity, self.masses(states, fields))
+    }
+
+    /// `modal`'s p and Q_g alone.
+    fn driven(&self, states: &[BodyState], fields: &[Vec<(V3, V3)>]) -> (Vec<f64>, Vec<f64>) {
+        let (mut p, mut gravity) = (vec![0.0; fields.len()], vec![0.0; fields.len()]);
         for (k, b) in states.iter().enumerate() {
-            let inertia = matmul(&matmul(&b.rot, &b.inertial.inertia), &transpose(&b.rot));
             let m = b.inertial.mass;
+            // I w = R (I_body (R^T w)).
+            let spin = mul(&b.rot, mul(&b.inertial.inertia, mul(&transpose(&b.rot), b.spin)));
+            for (i, field) in fields.iter().enumerate() {
+                let (t, r) = field[k];
+                p[i] += m * dot(t, b.velocity) + dot(r, spin);
+                gravity[i] -= m * self.g * t[2];
+            }
+        }
+        (p, gravity)
+    }
+
+    /// `modal`'s M_d alone.
+    fn masses(&self, states: &[BodyState], fields: &[Vec<(V3, V3)>]) -> Vec<f64> {
+        let f = self.bending.len();
+        let mut mass = vec![0.0; f * f];
+        for (k, b) in states.iter().enumerate() {
+            let back = transpose(&b.rot);
             for i in 0..f {
                 let (t, r) = fields[i][k];
-                p[i] += m * dot(t, b.velocity) + dot(r, mul(&inertia, b.spin));
-                gravity[i] -= m * self.g * t[2];
-                for j in 0..f {
+                let (push, turn) =
+                    (t.map(|v| v * b.inertial.mass), mul(&b.rot, mul(&b.inertial.inertia, mul(&back, r))));
+                for j in 0..=i {
                     let (u, s) = fields[j][k];
-                    mass[i * f + j] += m * dot(t, u) + dot(r, mul(&inertia, s));
+                    mass[i * f + j] += dot(push, u) + dot(turn, s);
                 }
+            }
+        }
+        for i in 0..f {
+            for j in 0..i {
+                mass[j * f + i] = mass[i * f + j];
             }
         }
         for (i, link) in self.bending.iter().enumerate() {
@@ -1406,7 +1787,7 @@ impl Arm {
                 }
             }
         }
-        (p, gravity, mass)
+        mass
     }
 
     /// Each bend's two shapes (`bent_links`) turned into the pair's Ritz modes at zero joints, where `flex_modes` takes
@@ -1420,7 +1801,10 @@ impl Arm {
         let f = self.bending.len();
         for i in 0..f.saturating_sub(1) {
             let (a, b, j) = (self.bending[i], self.bending[i + 1], i + 1);
-            let (Some(sa), Some(sb), true, false) = (a.shape, b.shape, b.second, a.second) else { continue };
+            if a.second || !b.second {
+                continue;
+            }
+            let (sa, sb) = (a.shape, b.shape);
             let m = [mass[i * f + i], mass[i * f + j], mass[j * f + j]];
             let k = [a.stiffness_with(&a), a.stiffness_with(&b), b.stiffness_with(&b)];
             let (qa, qb, qc) =
@@ -1430,12 +1814,17 @@ impl Arm {
                 let rows = [[k[0] - l * m[0], k[1] - l * m[1]], [k[1] - l * m[1], k[2] - l * m[2]]];
                 let row = if rows[0][0].hypot(rows[0][1]) >= rows[1][0].hypot(rows[1][1]) { rows[0] } else { rows[1] };
                 let shape: [f64; 2] = std::array::from_fn(|c| row[1] * sa[c] - row[0] * sb[c]);
-                let link = BentLink { shape: Some(shape), second: slot == j, ..a };
+                let link = BentLink { shape, second: slot == j, ..a };
                 let scale = if slot == i { 1.0 / link.tip() } else { (33.0 / 140.0 / link.overlap(&link)).sqrt() };
-                let link = BentLink { shape: Some(shape.map(|v| v * scale)), ..link };
+                let link = BentLink { shape: shape.map(|v| v * scale), ..link };
                 self.bending[slot] = BentLink { stiffness: link.stiffness_with(&link), ..link };
             }
         }
+    }
+
+    /// Two-way, the bends' first shapes, each with a static part of its own beside its coordinate (`lean`).
+    fn statics(&self) -> impl Iterator<Item = &BentLink> {
+        self.bending.iter().filter(|l| self.reaction && l.has_static())
     }
 
     /// The unit axis motor joint `k`'s rotor spins about in the base frame, for the bodies `bodies`, positive where the
@@ -1444,10 +1833,19 @@ impl Arm {
     /// stand still against the rack, v + w z x (s r y) = 0, so w = s v / r about z.
     fn rotor_axis(&self, bodies: &[BodyState], k: usize) -> V3 {
         let body = &bodies[self.motor_body(k)];
-        let side = self.track.map_or(1.0, |t| t.2);
-        if self.racks[k].is_some() { mul(&body.rot, [0.0, 0.0, side]) } else { body.axis }
+        self.rotor_axis_on(&body.rot, body.axis, k)
     }
 
+    /// `rotor_axis` for the body turned by `rot`, its joint's axis `axis`.
+    fn rotor_axis_on(&self, rot: &M3, axis: V3, k: usize) -> V3 {
+        let side = self.track.map_or(1.0, |t| t.2);
+        if self.racks[k].is_some() { mul(rot, [0.0, 0.0, side]) } else { axis }
+    }
+
+    /// Which way joint `k`'s rotor turns about `rotor_axis` as the joint moves forward: against it ahead of a strain wave.
+    fn rotor_sense(&self, k: usize) -> f64 {
+        if self.strain_waves[k].is_some() { -1.0 } else { 1.0 }
+    }
     /// The URDF joint (body) whose axis motor joint `k`'s motor turns about: the first it moves.
     fn motor_body(&self, k: usize) -> usize {
         match &self.coupling {
@@ -1529,45 +1927,116 @@ impl Arm {
 }
 
 impl Mechanism for Arm {
+    fn as_it_is(&self) -> Option<Self> {
+        Some(self.clone())
+    }
     /// The bodies' (`Chain::momentum` of the chain the dynamics are of, the payload with the last or on the swing) and
     /// each motor's rotor spinning about the axis of the joint it turns (`motor_body`, `rotor_axis`), its momentum the
     /// rotors' `spinning` at the motor's speed.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
-        let bodies = self.bodies(q, qd);
-        let (linear, mut angular) = momentum_of(&bodies);
-        let (mut mass, mut first_moment) = (0.0, [0.0; 3]);
-        for b in &bodies {
-            mass += b.inertial.mass;
-            first_moment = add(first_moment, b.com.map(|c| c * b.inertial.mass));
-        }
-        for (k, spin) in rotor_spin.iter().enumerate() {
-            let axis = self.rotor_axis(&bodies, k);
-            angular = add(angular, axis.map(|a| a * spin * self.spinning[k] / self.rotor_inertia[k]));
-        }
-        Some(sim_core::FrameMomentum {
-            linear,
-            angular,
-            mass,
-            first_moment,
-            gravity: [0.0, 0.0, -self.g],
-            ..Default::default()
-        })
+        let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
+        let add_body = |f: &mut sim_core::FrameMomentum, body: &Carried| {
+            sim_components::base::add_point(f, body.mass, body.com, body.velocity);
+            sim_components::base::add_inertia(f, &body.inertia);
+            f.angular = add(f.angular, mul(&body.inertia, body.spin));
+        };
+        self.each_pass(q, qd, |held, motions| {
+            for k in (0..motions.len()).filter(|_| !held) {
+                add_body(&mut f, &self.link_carried(motions, k));
+            }
+            for bar in self.bars.iter().filter(|b| self.goes_apart(b, q.len()) == held) {
+                match Self::bar_motion(bar, motions, &mut []) {
+                    Some((body, ..)) => add_body(&mut f, &body),
+                    None => f.linear = [f64::NAN; 3],
+                }
+            }
+            for (k, spin) in rotor_spin.iter().enumerate().filter(|_| !held) {
+                let body = &motions[self.motor_body(k)];
+                let axis = self.rotor_axis_on(&body.rot, body.axis, k);
+                f.angular = add(f.angular, axis.map(|a| self.rotor_sense(k) * a * spin));
+            }
+        });
+        Some(f)
+    }
+
+    /// Each body and bar by its Jacobian (as `Chain::mass_matrix` and `bar_dynamics` have it), over the chain's joints and
+    /// from there to the mechanism's (`joint_share`); a rotor on the joint it turns about, whose momentum the bodies'
+    /// turns swing round.
+    fn on_base(
+        &self,
+        q: &[f64],
+        qd: &[f64],
+        rotor_spin: &[f64],
+        nu: Option<&[f64; 6]>,
+        joints: &mut [OnBase],
+        rotors: &mut [OnBase],
+    ) -> bool {
+        let add_body = |body: &Carried, columns: &[(V3, V3)], shares: &mut [OnBase]| {
+            let (force, moment) = nu.map_or(([0.0; 3], [0.0; 3]), |nu| body.turning(nu));
+            for (share, column) in shares.iter_mut().zip(columns) {
+                share.add(&OnBase {
+                    momentum: body.momentum(*column),
+                    force: dot(column.0, force) + dot(column.1, moment),
+                });
+            }
+        };
+        self.each_pass(q, qd, |held, motions| {
+            let l = motions.len();
+            room::<OnBase, ROOM, _>(l, |shares| {
+                room::<(V3, V3), ROOM, _>(l, |columns| {
+                    for k in (0..l).filter(|_| !held) {
+                        let body = self.link_carried(motions, k);
+                        columns.iter_mut().zip(&motions[..=k]).for_each(|(c, joint)| *c = joint.column(body.com));
+                        add_body(&body, &columns[..=k], shares);
+                    }
+                    for bar in self.bars.iter().filter(|b| self.goes_apart(b, q.len()) == held) {
+                        match Self::bar_motion(bar, motions, columns) {
+                            Some((body, ..)) => add_body(&body, columns, shares),
+                            None => shares.fill(OnBase { momentum: [f64::NAN; 6], force: f64::NAN }),
+                        }
+                    }
+                });
+                for (k, rotor) in rotors.iter_mut().enumerate().filter(|_| !held) {
+                    let body = self.motor_body(k);
+                    let axis = self.rotor_axis_on(&motions[body].rot, motions[body].axis, k);
+                    let axis = axis.map(|a| self.rotor_sense(k) * a);
+                    let w = nu.map_or([0.0; 3], |nu| [nu[3], nu[4], nu[5]]);
+                    // W . (w x a) against the rotor; against the joints the couple that turns its momentum with W.
+                    rotor.momentum = [0.0, 0.0, 0.0, axis[0], axis[1], axis[2]];
+                    rotor.force = dot(w, cross(motions[body].spin, axis));
+                    let couple = cross(w, axis.map(|a| a * rotor_spin[k]));
+                    for (share, joint) in shares.iter_mut().zip(&motions[..=body]).filter(|(_, j)| !j.prismatic) {
+                        share.force += dot(joint.axis, couple);
+                    }
+                }
+                for (r, from) in shares.iter().enumerate() {
+                    joints
+                        .iter_mut()
+                        .enumerate()
+                        .for_each(|(c, joint)| joint.add(&from.times(self.share_in(held, r, c))));
+                }
+            });
+        });
+        true
     }
 
     /// Per mode the diagonal of `modal`'s M_d at zero joints: the link's own mass spread along it (m int w^2) and
     /// everything the chain carries beyond it at its tip, with its turning inertia (a swinging payload too); a bend's
-    /// pair is uncoupled there (`ritz`). The damping 2 zeta sqrt(m k).
+    /// pair is uncoupled there (`ritz`). Two-way that of the coordinates (`lean`), their stiffnesses there likewise. The
+    /// damping 2 zeta sqrt(m k).
     fn flex_modes(&self) -> Vec<FlexMode> {
         let zero = vec![0.0; self.ratios.len()];
         let states = self.bodies(&zero, &zero);
-        let whole = self.modal(&states).2;
-        let f = self.bending.len();
-        self.bending
-            .iter()
+        let two_way = self.reaction.then(|| self.lean(&states, &self.fields(&states)));
+        let whole = two_way.as_ref().map_or_else(|| self.modal(&states).2, |l| l.mass.clone());
+        let modes: Vec<&BentLink> = self.bending.iter().filter(|l| !(self.reaction && l.second)).collect();
+        let f = modes.len();
+        modes
+            .into_iter()
             .enumerate()
             .map(|(i, l)| {
                 let mass = whole[i * f + i];
-                let stiffness = l.stiffness;
+                let stiffness = two_way.as_ref().map_or(l.stiffness, |t| t.stiffness[i * f + i]);
                 let damping = 2.0 * l.damping_ratio * (mass * stiffness).sqrt();
                 let kind = match (l.kind, l.second) {
                     (FlexKind::Bend, true) => FlexKind::BendSecond,
@@ -1595,111 +2064,106 @@ impl Mechanism for Arm {
         }
     }
 
-    /// effects.link_bending_reaction: `FlexCoupling` from `modal` at the bodies' states. B's column j is p at unit speed
-    /// of joint j; B' q' and M_d' by central differences over +-1 us along q'; G_j = sum_i d_i sum m g . dt_i/dq_j, the
-    /// fields' rates (`field_rate`) at unit speed of joint j.
+    /// effects.link_bending_reaction: `FlexCoupling` from `lean`. B's column j is p at unit speed of joint j; B' q' and
+    /// M_d' by central differences over +-1 us along q'; G_j = -dV/dq_j, V the bending's potential with the coordinates held
+    /// (`lean`), from the fields' rates at unit speed of joint j (`field_rate`).
     fn flex_coupling(&self, q: &[f64], qd: &[f64], d: &[f64], dd: &[f64]) -> Option<FlexCoupling> {
         if !self.reaction {
             return None;
         }
-        let (h, f, all) = (1e-6, self.bending.len(), q.len());
-        let shifted = |s: f64| -> Vec<f64> { q.iter().zip(qd).map(|(q, v)| q + s * v).collect() };
+        let (h, all) = (1e-6, q.len());
+        let (n, f) = (self.bending.len(), d.len());
         let now = self.bodies(q, qd);
         let fields = self.fields(&now);
-        let (momentum, gravity, mass) = self.modal_in(&now, &fields);
-        let ((behind, _, mass_behind), (ahead, _, mass_ahead)) =
-            (self.modal(&self.bodies(&shifted(-h), qd)), self.modal(&self.bodies(&shifted(h), qd)));
+        let lean = self.lean(&now, &fields);
+        let along = |s: f64| self.lean_at(&q.iter().zip(qd).map(|(q, v)| q + s * v).collect::<Vec<_>>(), qd);
+        let (behind, ahead) = (along(-h), along(h));
         let force = (0..f)
             .map(|i| {
-                let changing: f64 = (0..f).map(|k| (mass_ahead[i * f + k] - mass_behind[i * f + k]) * dd[k]).sum();
-                gravity[i] - (ahead[i] - behind[i]) / (2.0 * h) - 0.5 * changing / (2.0 * h)
+                let changing: f64 = (0..f).map(|k| (ahead.mass[i * f + k] - behind.mass[i * f + k]) * dd[k]).sum();
+                lean.load[i] - (ahead.momentum[i] - behind.momentum[i] + 0.5 * changing) / (2.0 * h)
             })
             .collect();
         let (mut coupling, mut joint) = (vec![0.0; f * all], vec![0.0; all]);
+        // V's change with the joints, -y . dQ + P : dM (`pull_on_masses`), gathered per shape b and body k as the weights
+        // on how the body's t and r of that shape change: m (y_b g z + 2 sum_a P_ab t_a) and 2 I sum_a P_ab r_a, and per
+        // body the torque that its inertia's turning takes.
+        let pull = self.pull_on_masses(&lean, d);
+        let bent: Vec<f64> = times(&lean.follow, d, f).iter().zip(&lean.still).map(|(x, r)| x + r).collect();
         let bodies = now.len() - self.bars.len();
+        let mut weights = vec![([0.0; 3], [0.0; 3]); n * now.len()];
+        let mut torques = vec![[0.0; 3]; now.len()];
+        for (k, b) in now.iter().enumerate() {
+            let (back, m) = (transpose(&b.rot), b.inertial.mass);
+            let inertia = |v: V3| mul(&b.rot, mul(&b.inertial.inertia, mul(&back, v)));
+            for (i, own) in fields.iter().enumerate() {
+                let (mut t, mut r) = ([0.0; 3], [0.0; 3]);
+                for (a, other) in fields.iter().enumerate() {
+                    let by = 0.5 * (pull[a * n + i] + pull[i * n + a]);
+                    (t, r) = (add(t, other[k].0.map(|v| v * by)), add(r, other[k].1.map(|v| v * by)));
+                }
+                let turned = inertia(r);
+                torques[k] = add(torques[k], sub(cross(inertia(own[k].1), r), cross(own[k].1, turned)));
+                let force = add(t.map(|v| 2.0 * m * v), [0.0, 0.0, m * self.g * bent[i]]);
+                weights[k * n + i] = (force, turned.map(|v| 2.0 * v));
+            }
+        }
         for j in 0..all {
             let unit: Vec<f64> = (0..all).map(|c| f64::from(u8::from(c == j))).collect();
             let states = self.bodies(q, &unit);
-            let (column, ..) = self.modal_in(&states, &fields);
+            let column = times(&turned(&lean.follow, f), &self.driven(&states, &fields).0, n);
+            (0..f).for_each(|i| coupling[i * all + j] = column[i]);
+            let mut change: f64 = torques.iter().zip(&states).map(|(t, b)| dot(*t, b.spin)).sum();
+            for (i, link) in self.bending.iter().enumerate().filter(|(_, l)| !self.dead(l)) {
+                for k in link.body..bodies {
+                    let (force, torque) = weights[k * n + i];
+                    let turning = cross(states[link.body].spin, fields[i][k].1);
+                    change += dot(force, field_rate(link, &states, k)) + dot(torque, turning);
+                }
+            }
             // The bars' fields' rates along joint j by central differences over +-1 us at its unit speed.
-            let bar_rates = (!self.bars.is_empty() && self.g != 0.0).then(|| {
+            if !self.bars.is_empty() {
                 let at = |s: f64| {
                     self.fields(&self.bodies(&q.iter().zip(&unit).map(|(q, u)| q + s * u).collect::<Vec<_>>(), &unit))
                 };
-                (at(-h), at(h))
-            });
-            for (i, link) in self.bending.iter().enumerate() {
-                coupling[i * all + j] = column[i];
-                if d[i] != 0.0 && self.g != 0.0 {
-                    let mut lift: f64 = (link.body..bodies)
-                        .map(|k| -states[k].inertial.mass * self.g * field_rate(link, &states, k)[2])
-                        .sum();
-                    if let Some((behind, ahead)) = &bar_rates {
-                        lift -= (bodies..states.len())
-                            .map(|k| {
-                                states[k].inertial.mass * self.g * (ahead[i][k].0[2] - behind[i][k].0[2]) / (2.0 * h)
-                            })
-                            .sum::<f64>();
+                let (behind, ahead) = (at(-h), at(h));
+                for k in bodies..states.len() {
+                    for i in 0..n {
+                        let ((force, torque), (a, b)) = (weights[k * n + i], (ahead[i][k], behind[i][k]));
+                        change += (dot(force, sub(a.0, b.0)) + dot(torque, sub(a.1, b.1))) / (2.0 * h);
                     }
-                    joint[j] += d[i] * lift;
                 }
             }
+            joint[j] = -change;
         }
-        let mut potential = -(0..f).map(|i| d[i] * gravity[i]).sum::<f64>();
-        // The static coordinates (`Static`): V_s = -Q_2^2 / (2 K_22) = -s Q_2 / 2 of the potential, and their weights'
-        // load's change with the joints, G_j = s dQ_2 / dq_j (as for d above, the fields' rates at unit speed of j).
-        if !self.statics.is_empty() && self.g != 0.0 {
-            let loads = self.static_loads(&now);
-            potential -= loads.iter().map(|(load, s)| 0.5 * s * load).sum::<f64>();
-            for j in 0..all {
-                let unit: Vec<f64> = (0..all).map(|c| f64::from(u8::from(c == j))).collect();
-                let states = self.bodies(q, &unit);
-                let ahead = (!self.bars.is_empty()).then(|| {
-                    let at = |s: f64| q.iter().zip(&unit).map(|(q, u)| q + s * u).collect::<Vec<_>>();
-                    (self.bodies(&at(-h), &unit), self.bodies(&at(h), &unit))
-                });
-                let lift = |l: &BentLink| -> f64 {
-                    let mut v: f64 = (l.body..bodies)
-                        .map(|k| -states[k].inertial.mass * self.g * field_rate(l, &states, k)[2])
-                        .sum();
-                    if let Some((behind, ahead)) = &ahead {
-                        let (b, a) = (self.fields_of(l, behind), self.fields_of(l, ahead));
-                        v -= (bodies..states.len())
-                            .map(|k| states[k].inertial.mass * self.g * (a[k].0[2] - b[k].0[2]) / (2.0 * h))
-                            .sum::<f64>();
-                    }
-                    v
-                };
-                for (st, (_, s)) in self.statics.iter().zip(&loads) {
-                    joint[j] += s * (lift(&st.poly) - st.c * lift(&self.bending[st.mode]));
-                }
-            }
-        }
-        Some(FlexCoupling { mass, coupling, momentum, force, joint, potential })
+        let potential = lean.sunk - dot_all(d, &lean.load);
+        let Lean { mass, stiffness, momentum, .. } = lean;
+        Some(FlexCoupling { mass, stiffness, coupling, momentum, force, joint, potential })
     }
 
-    /// The flange moves with each bending link's tip and turns with its slope: by d across it and by 1.3765 d / L about
-    /// dir x across, about the tip (a twist: about the link's line by d). In joint space the tool is the joints, which
-    /// the bending does not move.
+    /// The flange moves with each bending link's tip and turns with its slope, by w(1) d across it and by w'(1) d / L
+    /// about dir x across, about the tip (a twist: about the link's line by d), two-way with the shapes that follow the
+    /// coordinates (`lean`). In joint space the tool is the joints, which the bending does not move.
     fn flex_shift(&self, q: &[f64], d: &[f64], out: &mut [f64]) {
-        let shapes: Vec<_> = self.bending.iter().zip(d).map(|(l, d)| (*l, l.tip(), l.tip_turn(), *d)).collect();
-        self.bend_shift(q, &shapes, out);
+        if self.reaction && !matches!(self.tool, Tool::Joints) {
+            let follow = self.lean_at(q, &vec![0.0; q.len()]).follow;
+            return self.bend_shift(q, &times(&follow, d, d.len()), out);
+        }
+        self.bend_shift(q, d, out);
     }
 
-    /// The tool's move by the static coordinates (`Static`) at joints q (the weights' load, not the motion's).
+    fn bent_tool(&self, q: &[f64], d: &[f64]) -> [V3; 3] {
+        let ((_, flange), moved, turned) = self.bent_flange(q, &self.amplitudes(q, d));
+        [flange, moved, turned]
+    }
+
+    /// The tool's move by the weights' static part of the bending beside the coordinates (`lean`) at joints q.
     fn static_shift(&self, q: &[f64], out: &mut [f64]) {
-        if self.statics.is_empty() || self.g == 0.0 {
+        if !self.reaction || self.g == 0.0 || matches!(self.tool, Tool::Joints) {
             out.iter_mut().for_each(|o| *o = 0.0);
             return;
         }
-        let states = self.bodies(q, &vec![0.0; q.len()]);
-        let shapes: Vec<_> = self
-            .statics
-            .iter()
-            .zip(self.static_loads(&states))
-            .map(|(st, (_, s))| (self.bending[st.mode], st.tip(), st.tip_turn(), s))
-            .collect();
-        self.bend_shift(q, &shapes, out);
+        self.bend_shift(q, &self.lean_at(q, &vec![0.0; q.len()]).still, out);
     }
 
     /// The moving chain's, taken to the motors' joints where the URDF's are coupled to them: with q_urdf = C q,
@@ -1710,44 +2174,12 @@ impl Mechanism for Arm {
         let all = q.len();
         let detached_swing = self.swing.is_some() && !(self.attached && self.payload.mass > 0.0);
         let moving = if detached_swing { &self.chain } else { &self.moving };
-        // Uncoupled and without a swing the moving chain's joints are the mechanism's own.
-        let joints;
-        let (qm, qdm) = if self.coupling.is_none() && all == self.chain.len() {
-            (q, qd)
-        } else {
-            joints = (self.moving_joints(q), self.moving_joints(qd));
-            (&joints.0[..], &joints.1[..])
-        };
-        let l = moving.len();
-        let (mut ml, mut hl) = (vec![0.0; l * l], vec![0.0; l]);
-        moving.dynamics(&qm[..l], &qdm[..l], self.g, self.extra(), &mut ml, &mut hl);
         let (n, rocks) = (self.ratios.len(), self.rocks());
-        // T: the moving chain's joints per mechanism joint (l x all): the motors' through the coupling, the rocking's
-        // through its column, the swing's one to one.
-        let tm: Vec<f64> = (0..l * all)
-            .map(|rc| {
-                let (r, c, u) = (rc / all, rc % all, self.chain.len());
-                match (&self.coupling, &self.rocking) {
-                    (Some(rows), _) if r < u && c < n => rows[r][c],
-                    (None, _) if r < u && c < n => f64::from(u8::from(r == c)),
-                    (_, Some(rock)) if r < u && c == n => rock.column[r],
-                    _ if r >= u && c >= n + rocks => f64::from(u8::from(r - u == c - n - rocks)),
-                    _ => 0.0,
-                }
-            })
-            .collect();
-        let t = |r: usize, c: usize| tm[r * all + c];
-        // M_urdf T, once for every row of the result (l x all).
-        let ml_t: Vec<f64> =
-            (0..l * all).map(|rj| (0..l).map(|c| ml[rj / all * l + c] * t(c, rj % all)).sum()).collect();
-        for i in 0..all {
-            bias[i] = (0..l).map(|r| t(r, i) * hl[r]).sum();
-            for j in 0..all {
-                mass[i * all + j] = (0..l).map(|r| t(r, i) * ml_t[r * all + j]).sum();
-            }
-        }
-        if !self.bars.is_empty() {
-            self.bar_dynamics(q, qd, mass, bias);
+        if self.coupling.is_none() && self.rocking.is_none() && self.bars.is_empty() && all == moving.len() {
+            // The moving chain's joints are the mechanism's own.
+            moving.dynamics(q, qd, self.g, self.extra(), mass, bias);
+        } else {
+            self.dynamics_through(moving, q, qd, mass, bias);
         }
         if detached_swing {
             // shortcut: without the payload the swing's joints carry nothing: a unit inertia of their own, apart from the
@@ -1763,6 +2195,10 @@ impl Mechanism for Arm {
         // The rod's damper on the rocking (its row of the losses, `loss_power`).
         if let (Some(rock), Some(rate)) = (&self.rocking, qd.get(n)) {
             bias[n] += rock.damping * rate;
+            // (The spring of `passive_joints` pulls on the whole of r.)
+            if rock.play > 0.0 {
+                bias[n] -= rock.stiffness * rock.idle(q[n]);
+            }
         }
     }
     fn potential(&self, q: &[f64]) -> f64 {
@@ -1773,10 +2209,18 @@ impl Mechanism for Arm {
             let states = self.bodies(q, &vec![0.0; q.len()]);
             states[states.len() - self.bars.len()..].iter().map(|b| b.inertial.mass * self.g * b.com[2]).sum()
         };
-        bars + match self.swing.is_some() && self.attached {
-            true => self.moving.potential(&qm, self.g, None),
-            false => self.chain.potential(&qm[..self.chain.len()], self.g, self.extra()),
-        }
+        let loose = match (&self.rocking, q.get(self.ratios.len())) {
+            (Some(rock), Some(&r)) if rock.play > 0.0 => {
+                0.5 * rock.stiffness * ((r - rock.idle(r)).powi(2) - r.powi(2))
+            }
+            _ => 0.0,
+        };
+        loose
+            + bars
+            + match self.swing.is_some() && self.attached {
+                true => self.moving.potential(&qm, self.g, None),
+                false => self.chain.potential(&qm[..self.chain.len()], self.g, self.extra()),
+            }
     }
     /// The rocking on the rod's spring (`Rocking`; its damper in `dynamics`, its loss in its own row, `loss_row`),
     /// then the swing's two.
@@ -1873,12 +2317,23 @@ impl Mechanism for Arm {
             self.run_through(k, q, qd);
         }
     }
-    fn dead_modes(&self) -> Vec<usize> {
-        (0..self.bending.len()).filter(|&i| self.dead(&self.bending[i])).collect()
+    fn weak(&self) -> bool {
+        self.failures.as_ref().is_some_and(|f| f.weak())
     }
-    fn fall(&mut self, dt: f64) {
+    fn yields(&mut self, load: &[f64], dt: f64) -> bool {
+        self.give(load, dt)
+    }
+    fn dead_modes(&self) -> Vec<usize> {
+        // Two-way only the first shapes are states (`lean`).
+        let states = self.bending.iter().filter(|l| !(self.reaction && l.second));
+        states.enumerate().filter(|(_, l)| self.dead(l)).map(|(i, _)| i).collect()
+    }
+    fn falling(&self) -> bool {
+        self.failures.as_ref().is_some_and(|f| !f.fallen.is_empty())
+    }
+    fn fall(&mut self, dt: f64, around: &sim_components::collision::Bodies) {
         let g = self.g;
-        self.failures.iter_mut().flat_map(|f| &mut f.fallen).for_each(|(_, piece)| piece.advance(dt, g));
+        self.failures.iter_mut().flat_map(|f| &mut f.fallen).for_each(|(_, piece)| piece.advance(dt, g, around));
     }
     fn breakage(&self) -> Vec<f64> {
         self.failures_kept()
@@ -1968,15 +2423,14 @@ impl Mechanism for Arm {
         if self.track.is_some() {
             out.push(SignalInfo::new("axis.j1.guide_load", JOINT_KEYS[0], "quantity-guide-load", "N"));
         }
-        for st in &self.statics {
-            let (body, across) = (self.bending[st.mode].body, self.bending[st.mode].kind == FlexKind::BendAcross);
-            // One per bend, named as its exact mode's (`link.<n>.bend`, `link.<n>.bend_across`).
-            let (id, key) = if across {
+        for l in self.statics() {
+            // One per bend, named as its coordinate's (`link.<n>.bend`, `link.<n>.bend_across`).
+            let (id, key) = if l.kind == FlexKind::BendAcross {
                 ("bend_across_static", "quantity-link-bend-across-static")
             } else {
                 ("bend_static", "quantity-link-bend-static")
             };
-            out.push(SignalInfo::new(format!("link.{}.{id}", body + 1), JOINT_KEYS[body], key, "m"));
+            out.push(SignalInfo::new(format!("link.{}.{id}", l.body + 1), JOINT_KEYS[l.body], key, "m"));
         }
         if self.angular_limits.is_some() {
             out.extend([
@@ -2006,16 +2460,16 @@ impl Mechanism for Arm {
         if self.track.is_some() {
             out.push(self.guide_load(q, qd, qdd));
         }
-        if !self.statics.is_empty() {
-            // The tip's static deflection beside the first mode's (`link.<n>.bend`): s times the shape's tip.
-            let states = self.bodies(q, &vec![0.0; q.len()]);
-            let loads = if self.g == 0.0 { vec![(0.0, 0.0); self.statics.len()] } else { self.static_loads(&states) };
-            out.extend(self.statics.iter().zip(&loads).map(|(st, (_, s))| s * st.tip()));
+        if self.statics().next().is_some() {
+            // The tip's static deflection beside the coordinate's (`link.<n>.bend`): the second shapes leave the tip.
+            let still = self.lean_at(q, &vec![0.0; q.len()]).still;
+            out.extend(self.bending.iter().zip(still).filter(|(l, _)| l.has_static()).map(|(l, r)| r * l.tip()));
         }
         if let (Some(_), Tool::Pose(p)) = (self.angular_limits, &self.tool) {
             // The motors' joints: the passive ones' rates do not move the planned flange.
             let n = self.ratios.len();
-            let (w, a) = p.angular_motion(&|q: &[f64]| self.tip(q), &q[..n], &qd[..n], &qdd[..n]);
+            let [q, qd, qdd] = [q, qd, qdd].map(|v| self.full(&v[..n]));
+            let (w, a) = p.angular_motion(&self.chain, &q, &qd, &qdd);
             out.extend([w, a]);
         }
     }
@@ -2075,97 +2529,53 @@ impl Mechanism for Arm {
         &["link"]
     }
 
-    /// Each body as a bar from its joint to the next, each motor joint's motor with its shaft bar and speed at the first
-    /// URDF joint it turns; the flange and the payload as boxes (the payload where it swings to, on a line from the
-    /// flange), for the collision with obstacles.
-    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let n = self.ratios.len();
-        let full = self.full(q);
-        let frames = self.chain.frames(&full);
-        let (_, tip) = self.chain.tip(&full);
-        out.parts.push(Part::new(
-            "base",
-            Shape::Box { size: [0.3, 0.3, 0.05] },
-            [0.0, 0.0, -0.025],
-            [0.62, 0.64, 0.68],
-        ));
-        if let (Some(_), Some((low, high))) = (self.track, self.chain.bodies[0].limits) {
-            // The rails from one end of the travel to the other, under the carriage's origin.
-            let end = |x: f64| add(self.chain.bodies[0].origin_pos, [x, 0.0, 0.0]);
-            out.parts.push(Part::new(
-                "rail",
-                Shape::Segment { to: end(high), width: 0.08 },
-                end(low),
-                [0.62, 0.64, 0.68],
-            ));
+    /// At each joint what the link before it gives the rest of the arm: it holds that against its weight, moves it and stands
+    /// against what pushes on the tool; and at the payload what holds it. Where bars close a loop with the links, only the first
+    /// joint carries all that follows.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, push, .. } = moving;
+        const STEP: f64 = 1e-5;
+        let at = |t: f64| {
+            let place = |k: usize| q[k] + t * qd[k] + 0.5 * t * t * qdd[k];
+            let speed = |k: usize| qd[k] + t * qdd[k];
+            let joints = 0..q.len();
+            self.bodies(&joints.clone().map(place).collect::<Vec<_>>(), &joints.map(speed).collect::<Vec<_>>())
+        };
+        let (before, now, after) = (at(-STEP), at(0.0), at(STEP));
+        let needs = |mass: f64, a: V3, b: V3| -> V3 {
+            std::array::from_fn(|i| mass * ((b[i] - a[i]) / (2.0 * STEP) + if i == 2 { self.g } else { 0.0 }))
+        };
+        let on: Vec<V3> =
+            (0..now.len()).map(|i| needs(now[i].inertial.mass, before[i].velocity, after[i].velocity)).collect();
+        let joints = if self.bars.is_empty() { self.cut().unwrap_or(usize::MAX).min(self.chain.len()) } else { 1 };
+        for k in 0..joints {
+            let whole = on[k..].iter().fold([0.0; 3], |sum, f| add(sum, *f));
+            let force = std::array::from_fn(|i| whole[i] - push[i]);
+            out.push(sim_core::Arrow { pos: now[k].origin, force, owner_key: "force-joint" });
         }
-        // Up to a break the links as they are, the stub the last; what broke off where it falls.
-        let standing = self.cut().map_or(frames.len(), |b| b + 1);
-        let link = |(k, (rot, pos)): (usize, &(M3, V3))| Frame { id: format!("link-{k}"), pos: *pos, rot: *rot };
-        out.frames = std::iter::once(&(IDENTITY, [0.0; 3])).chain(&frames[..standing]).enumerate().map(link).collect();
-        let mut from = [0.0; 3];
-        for (_, at) in &frames[..standing] {
-            out.parts.push(Part::new("link", Shape::Segment { to: *at, width: 0.05 }, from, [0.2, 0.22, 0.26]));
-            from = *at;
-        }
-        for k in (0..n).filter(|&k| self.motor_body(k) < standing) {
-            let at = frames[self.motor_body(k)].1;
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Cylinder { radius: 0.04, length: 0.08 },
-                at,
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.06, 0.004, 0.01] },
-                    [at[0], at[1] - 0.05, at[2]],
-                    [0.1, 0.1, 0.1],
-                )
-                .turned(rotors[k]),
-            );
-            if !self.prismatic[k] {
-                out.parts.push(Part::new(
-                    "gearbox",
-                    Shape::Box { size: [0.07, 0.07, 0.05] },
-                    [at[0], at[1], at[2] - 0.06],
-                    [0.25, 0.25, 0.28],
-                ));
+        let last = self.chain.len() - 1;
+        let held = match (self.extra(), &self.swing) {
+            (Some(load), _) => {
+                let place = |b: &BodyState| add(b.origin, mul(&b.rot, load.com));
+                let speed = |b: &BodyState| add(b.velocity, cross(b.spin, sub(place(b), b.com)));
+                Some((place(&now[last]), needs(load.mass, speed(&before[last]), speed(&after[last]))))
             }
-            out.labels.push(Label {
-                pos: [at[0], at[1], at[2] + 0.08],
-                owner_key: MOTOR_KEYS[k],
-                value: rotor_speeds[k] * 60.0 / TAU,
-                unit_key: "unit-rpm",
-                decimals: 0,
-            });
+            (None, Some(_)) if self.cut().is_none() && now.len() > last + 2 => Some((now[last + 2].com, on[last + 2])),
+            _ => None,
+        };
+        if let Some((pos, force)) = held {
+            out.push(sim_core::Arrow { pos, force, owner_key: "force-grip" });
         }
-        out.parts.push(Part::new("link", Shape::Segment { to: tip, width: 0.03 }, from, [0.2, 0.22, 0.26]));
-        self.failures.iter().flat_map(|f| &f.fallen).for_each(|(_, piece)| piece.draw(0.05, &mut out.parts));
-        if self.cut().is_some() {
-            return;
-        }
-        out.parts.push(Part::new("flange", Shape::Box { size: [0.06, 0.06, 0.06] }, tip, [0.3, 0.3, 0.32]));
-        if self.attached && self.payload.mass > 0.0 {
-            let centre = if self.swing.is_some() && q.len() > n + self.rocks() {
-                let swung = self.moving.frames(&self.moving_joints(q));
-                let (rot, at) = swung[swung.len() - 1];
-                let centre = add(at, mul(&rot, self.moving.bodies[self.moving.len() - 1].inertial.com));
-                out.parts.push(Part::new("sling", Shape::Segment { to: centre, width: 0.01 }, tip, [0.1, 0.1, 0.1]));
-                centre
-            } else {
-                tip
-            };
-            out.parts.push(Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.08] }, centre, [0.2, 0.7, 0.3]));
-        }
-        out.labels.push(Label {
-            pos: [tip[0], tip[1], tip[2] - 0.1],
-            owner_key: "axis-z",
-            value: tip[2],
-            unit_key: "unit-m",
-            decimals: 3,
-        });
+    }
+    fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
+        self.draw(q, &[], &[], &[], out);
+    }
+    /// The arm as it stands (`scene.rs`), its links straight.
+    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.draw(q, &[], rotors, rotor_speeds, out);
+    }
+    fn bent_scene(&self, q: &[f64], d: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.draw(q, d, rotors, rotor_speeds, out);
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         match &self.tool {

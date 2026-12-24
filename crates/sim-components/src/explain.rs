@@ -47,7 +47,7 @@ pub struct Explained {
 }
 
 /// Every label a term may have, for the texts' test.
-pub const LABELS: [&str; 31] = [
+pub const LABELS: [&str; 52] = [
     "term-run",
     "term-ask-torque",
     "term-have-torque",
@@ -79,6 +79,27 @@ pub const LABELS: [&str; 31] = [
     "term-teeth",
     "term-force-end",
     "term-vessel",
+    "term-safety",
+    "term-buckling-load",
+    "term-yield-load",
+    "term-allowed-stress",
+    "term-cycles",
+    "term-damage-normal",
+    "term-damage-shear",
+    "term-bolt-tension",
+    "term-bolt-torsion",
+    "term-proof-stress",
+    "term-load-factor",
+    "term-bolt-load",
+    "term-least-preload",
+    "term-bolt-shear",
+    "term-friction-faces",
+    "term-joint-friction",
+    "term-bolt-range",
+    "term-stress-area",
+    "term-endurance",
+    "term-asked-factor",
+    "term-critical-factor",
 ];
 
 fn label(symbol: &'static str, value: f64, unit: &'static str, key: &'static str) -> Term {
@@ -166,6 +187,13 @@ fn of_motor(
     Ok(match v.check {
         "motor-peak" => formula(
             "M / Mmax",
+            vec![
+                label("M", m.hardest[0], "N m", "term-ask-torque"),
+                label("Mmax", m.hardest[1], "N m", "term-have-torque"),
+            ],
+        ),
+        "stepper-torque-reserve" => formula(
+            "1 - M / Mmax",
             vec![
                 label("M", m.hardest[0], "N m", "term-ask-torque"),
                 label("Mmax", m.hardest[1], "N m", "term-have-torque"),
@@ -303,7 +331,10 @@ fn of_cycle(cfg: &Config, load: &CycleLoad, v: &Verdict) -> Result<Option<Formul
                 formula("max(F / F0 - 1, 0)", vec![label("F", p.peak, "N", "term-run"), asked(force)])
             })
         }
-        _ => read_off(v),
+        check => match crate::strength::worst(&load.strength).find(|j| j.check == check) {
+            Some(part) => Some(part.formula.clone()),
+            None => read_off(v),
+        },
     })
 }
 
@@ -371,6 +402,8 @@ fn section(check: &str) -> &'static str {
         "drive-current" | "drive-peak-current" => "drive-current-limit",
         "drive-overload" => "drive-overload",
         "stepper-synchronism" => "stepper-motor",
+        "stepper-torque-reserve" => "closed-loop-stepper",
+        "cylinder-following" | "cylinder-accuracy" | "cylinder-valve" | "cylinder-stability" => "servo-pneumatics",
         "dc-link-energy" | "dc-link-overvoltage" | "braking-resistor-continuous" | "braking-resistor-peak" => {
             "dc-link-and-braking-chopper"
         }
@@ -381,9 +414,12 @@ fn section(check: &str) -> &'static str {
         "collision" | "self-collision" | "fits-space" => "obstacles-and-crash",
         "press-force" | "press-overshoot" | "press-travel" | "press-margin" => "pressing-and-fixed-stops",
         "liquid-spill" => "liquids",
+        "part-slip" | "part-placed" => "the-gripper-as-a-moving-body",
         "product-tip" | "product-slip" | "gripper-hold" => "a-product-that-tips-or-slips",
         "balancer-stroke" | "balancer-rope" | "brake-holds-alone" => "weight-balancers",
+        "brake-reserve" => "holding-brake-reserve",
         "beam-deflection" | "beam-stress" | "stand-first-mode" | "stand-stress" => "stands-and-beams-of-profiles",
+        check if crate::strength::CHECKS.contains(&check) => "strength",
         "pick-tracking" | "parts-missed" => "picking-from-a-conveyor",
         _ => "verdicts",
     }

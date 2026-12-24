@@ -21,6 +21,23 @@ pub struct MotorInfo {
     pub key: &'static str,
 }
 
+/// A leg of a parallel machine at a tool pose (`Machine::leg_lines`), in the frame of the tool pose: the line between its two
+/// joints (the middle one of a pair of rods), and how those can stand off their places in ways no length of the config
+/// says. (The radii of the joints from the machine's axis, an arm's length and the rod's are such lengths.)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Leg {
+    /// The motor that drives it: turns or moves `top`, or changes the leg's length.
+    pub motor: usize,
+    pub top: [f64; 3],
+    pub foot: [f64; 3],
+    /// The unit directions `top` and `foot` can be off in, one for each part that is fitted.
+    pub top_off: Vec<[f64; 3]>,
+    pub foot_off: Vec<[f64; 3]>,
+    /// Where the arm's axis or the carriage's rail starts, and the unit directions it can lean about: `top` goes along.
+    pub pivot: [f64; 3],
+    pub leans: Vec<[f64; 3]>,
+}
+
 /// One scope trace and one PLC variable. The label is built from two translation keys.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalInfo {
@@ -109,12 +126,16 @@ pub enum LooseEnd {
     Pulley,
     /// The pinion of a rack.
     Pinion,
+    /// A wheel on its rail.
+    Wheel,
     /// A ball screw, its nut in the carriage and its fixed bearing.
     Screw,
     /// A belt's end in its clamp on the carriage.
     Clamp,
     /// The web on a roller it turns.
     Web,
+    /// A telescopic shaft between two cardan joints.
+    Telescope,
 }
 
 /// A connection that can slip at a limit and rattle in a play: a drive train (`mech::Gearbox::loose`), a belt's end in its
@@ -138,6 +159,20 @@ pub struct Loose {
     /// The limit it had before `limit` fell in the run, until the end of the step after (0: it did not fall): what it held
     /// beyond the new one it lets go of, a store's fall, and only the way beyond the old one is slid at the new.
     pub fell_from: f64,
+    /// The way from one tooth to the next in the output's unit, for a gear that can ratchet (a strain wave's flexspline); 0: none.
+    pub tooth: f64,
+    /// The share of `limit` that is left while such a gear's teeth ride over each other, from the mesh to the next one: it
+    /// ratchets. 0: what slips slides on.
+    pub ride: f64,
+}
+
+impl Loose {
+    /// The teeth of a gear that ratchets stand between two meshes (each a whole `tooth` of slip from the others).
+    #[inline]
+    pub fn rides(&self) -> bool {
+        let between = |teeth: f64| (teeth - teeth.round()).abs() > 1e-9;
+        self.ride > 0.0 && self.tooth > 0.0 && between(self.slipped / self.tooth)
+    }
 }
 
 impl Default for Loose {
@@ -151,6 +186,8 @@ impl Default for Loose {
             slipped: 0.0,
             heat: 0.0,
             fell_from: 0.0,
+            tooth: 0.0,
+            ride: 0.0,
         }
     }
 }
@@ -218,7 +255,8 @@ pub struct Mode {
 }
 
 /// What everything that moves on a machine's base does to it, for effects.base_compliance (`Machine::frame_momentum`).
-/// In the frame of the tool pose's x, y and z (m; an axis the machine lacks stands at 0), about its origin. A part whose
+/// In the frame of the tool pose's x, y and z (m; an axis the machine lacks stands at 0), about its origin: the tool is
+/// at `Machine::tool_place`, and every mass and force stands where it is as seen from there. A part whose
 /// mass does not change may leave out what of it does not move (its mass at a joint, the frame's own): the base takes
 /// the load against that at rest at the start pose, so a constant cancels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -230,6 +268,9 @@ pub struct FrameMomentum {
     /// The moving mass and its first moment, the sum of m r: kg and kg m.
     pub mass: f64,
     pub first_moment: [f64; 3],
+    /// Its inertia about the origin, the sum of m (r^2 1 - r r^T) and the bodies' own, kg m^2: what a base that turns
+    /// (effects.base_reaction) turns with it, as it changes with the pose. What never changes may be left out.
+    pub inertia: [[f64; 3]; 3],
     /// Gravity in this frame, m/s^2; zero with effects.gravity off.
     pub gravity: [f64; 3],
     /// A force from outside on the moving parts (a process force from a workpiece on the floor), N, and where it
@@ -238,9 +279,51 @@ pub struct FrameMomentum {
     pub external_at: [f64; 3],
 }
 
+impl FrameMomentum {
+    /// The same about an origin that lies `d` behind: everything stands `d` further along, at the same speeds. The
+    /// angular momentum gains d x p, the first moment m d, the inertia Steiner's 2 (S.d) 1 - S d^T - d S^T + m (d^2 1 - d d^T).
+    pub fn moved(mut self, d: [f64; 3]) -> Self {
+        let (m, s, p) = (self.mass, self.first_moment, self.linear);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let more = [d[1] * p[2] - d[2] * p[1], d[2] * p[0] - d[0] * p[2], d[0] * p[1] - d[1] * p[0]];
+        for i in 0..3 {
+            for j in 0..3 {
+                let one = if i == j { 2.0 * dot(s, d) + m * dot(d, d) } else { 0.0 };
+                self.inertia[i][j] += one - s[i] * d[j] - d[i] * s[j] - m * d[i] * d[j];
+            }
+            self.angular[i] += more[i];
+            self.first_moment[i] += m * d[i];
+            self.external_at[i] += d[i];
+        }
+        self
+    }
+}
+
 /// The tool axes a base's motion moves (`Machine::base_shift`): those with these ids, by translation [x, y, z] and by
 /// tilt about [x, y, z].
 pub const BASE_AXES: [[&str; 3]; 2] = [["x", "y", "z"], ["rx", "ry", "rz"]];
+
+/// `Machine::tool_place` of a machine whose tool axes x, y and z say it.
+pub fn place_on_axes(axes: &[AxisInfo], tool_pose: &[f64]) -> [f64; 3] {
+    BASE_AXES[0].map(|id| axes.iter().position(|a| a.id == id).map_or(0.0, |i| tool_pose[i]))
+}
+
+/// `Machine::base_shift` onto the axes with the ids of `BASE_AXES` for a tool at `place`.
+pub fn shift_on_axes(axes: &[AxisInfo], place: [f64; 3], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
+    let find = |ids: [&str; 3], k: usize| axes.iter().position(|a| a.id == ids[k]);
+    let r: [f64; 3] = std::array::from_fn(|k| place[k] - pivot[k]);
+    let t = [shift[3], shift[4], shift[5]];
+    let moved = [t[1] * r[2] - t[2] * r[1], t[2] * r[0] - t[0] * r[2], t[0] * r[1] - t[1] * r[0]];
+    out.fill(0.0);
+    for k in 0..3 {
+        if let Some(i) = find(BASE_AXES[0], k) {
+            out[i] = shift[k] + moved[k];
+        }
+        if let Some(i) = find(BASE_AXES[1], k).or(if k == 2 { find(["", "", "c"], 2) } else { None }) {
+            out[i] = t[k];
+        }
+    }
+}
 
 /// An electronic cam's curve as `Machine::cam_at` reads it, on its own (`Machine::cam_curve`): each slave at a master
 /// position, as [s, s', s'', s'''].
@@ -271,26 +354,40 @@ pub trait Machine: Send {
     fn frame_momentum(&self, _state: &[f64]) -> Option<FrameMomentum> {
         None
     }
+    /// For a base that acts back (effects.base_reaction), and a machine that is not level: the mass matrix over the
+    /// entries `speeds` of the state, the machine's speeds, row by row into `out`, as `energy` has them (T = 1/2 v^T M v).
+    /// `false`, the default, where the machine does not say: the base then finds it from `energy` at unit speeds, in
+    /// n (n + 1) / 2 evaluations.
+    fn speed_mass(&self, _state: &[f64], _speeds: &[usize], _out: &mut [f64]) -> bool {
+        false
+    }
+    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`, the
+    /// angular one of a base that turns only. Such a one moves at `nu` (the velocity of the frame's origin and the turn,
+    /// both constant along the frame's own axes): into `turning` then what the machine's own inertia puts on each of the
+    /// speeds, against it, beyond what it puts there on a base that stands. `false`, the default: the base then asks
+    /// `frame_momentum`, once per speed and for `turning` a little to both sides of the state.
+    fn speed_momenta(
+        &self,
+        _state: &[f64],
+        _speeds: &[usize],
+        _nu: Option<&[f64; 6]>,
+        _out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
+        false
+    }
+    /// Where the tool is at `tool_pose` in the frame of `FrameMomentum`, m: by default the pose's own x, y and z, 0 for an
+    /// axis the machine lacks. A machine whose axes say it otherwise (a radius and an angle) names it.
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        place_on_axes(self.axes(), tool_pose)
+    }
     /// For effects.base_compliance: how far the tool pose moves at `tool_pose` when the base moves by `shift`
     /// (translation [x, y, z] in m and a small tilt [x, y, z] in rad about `pivot`, in the frame of `FrameMomentum`),
-    /// written into `out` (as long as the axes). By default the axes x, y, z take the move of the tool point at the
-    /// pose's x, y, z, u + theta x (r - pivot), and a rotary axis with an id of `BASE_AXES[1]`, or `c` (about z), the
+    /// written into `out` (as long as the axes). By default the axes x, y, z take the move of the tool point r
+    /// (`tool_place`), u + theta x (r - pivot), and a rotary axis with an id of `BASE_AXES[1]`, or `c` (about z), the
     /// tilt; a machine whose tool axes are its joints moves nothing.
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
-        let axes = self.axes();
-        let find = |ids: [&str; 3], k: usize| axes.iter().position(|a| a.id == ids[k]);
-        let r: [f64; 3] = std::array::from_fn(|k| find(BASE_AXES[0], k).map_or(0.0, |i| tool_pose[i]) - pivot[k]);
-        let t = [shift[3], shift[4], shift[5]];
-        let moved = [t[1] * r[2] - t[2] * r[1], t[2] * r[0] - t[0] * r[2], t[0] * r[1] - t[1] * r[0]];
-        out.iter_mut().for_each(|o| *o = 0.0);
-        for k in 0..3 {
-            if let Some(i) = find(BASE_AXES[0], k) {
-                out[i] = shift[k] + moved[k];
-            }
-            if let Some(i) = find(BASE_AXES[1], k).or(if k == 2 { find(["", "", "c"], 2) } else { None }) {
-                out[i] = t[k];
-            }
-        }
+        shift_on_axes(self.axes(), self.tool_place(tool_pose), pivot, shift, out);
     }
 
     /// The ratings of the machine's own parts (ball screw, rack, strain wave gear, ...) that its cycle is judged
@@ -457,6 +554,10 @@ pub trait Machine: Send {
     fn own_legs(&self) -> bool {
         false
     }
+    /// The legs of a parallel machine at a tool pose (`Leg`); none by default.
+    fn leg_lines(&self, _tool_pose: &[f64]) -> Vec<Leg> {
+        Vec::new()
+    }
     /// Told every step whether the cycle dwells at a target, for machines with a process force there.
     fn set_dwelling(&mut self, _dwelling: bool) {}
     /// An external force on the contact coordinates (`contact_state`, by default the tool's: one component per axis, N,
@@ -488,6 +589,11 @@ pub trait Machine: Send {
     fn axis_drive(&self, _tool_pose: &[f64]) -> Option<AxisDrive> {
         None
     }
+    /// The floor a compliant base stands on moves by `place` (m) at `speed` (m/s) along x, y and z alike, held until changed.
+    /// Returns the power (W) that gives the machine at the state `state`; `None`, the default, where nothing gives way under it.
+    fn shake_floor(&mut self, _state: &[f64], _place: f64, _speed: f64) -> Option<f64> {
+        None
+    }
     /// How many contact coordinates an obstacle's push acts on (`set_tool_force`): by default the tool's axes. A machine
     /// whose parts that can touch do not move with its tool alone (a load swinging under it, a dancer the web holds)
     /// gives coordinates of their own.
@@ -511,12 +617,23 @@ pub trait Machine: Send {
     fn push_substeps(&self) -> u32 {
         1
     }
+    /// Told every step the tool axes' setpoint as [place, speed, acceleration], or none while the drives are disabled: for a
+    /// machine that moves an axis by a loop of its own and not by a motor (a servo-pneumatic cylinder). Nothing by default.
+    fn set_tool_setpoint(&mut self, _setpoint: Option<[&[f64]; 3]>) {}
+    /// For what moves along `dir` (a unit vector) on the tool, on a machine that stands on a compliant base: how far each of
+    /// the base's coordinates, the last of `contact_axes`, takes the tool along `dir` per unit; and what to add to the tool
+    /// axes' place, speed and place again, weighted with `along`, for the tool's own along `dir`, the last without what
+    /// the base does outside the energy budget. None without such a base.
+    fn base_ride(&self, _state: &[f64], _along: &[f64], _dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        None
+    }
+    /// Writes the following error of the axes it moves by a loop of its own into `out` (one per tool axis), leaving the others'.
+    fn own_errors(&self, _out: &mut [f64]) {}
     /// Told every step whether the drives are disabled, for machines with holding brakes.
     fn set_brake_engaged(&mut self, _engaged: bool) {}
     /// How many parts the coming base step `dt` (s), taken in `substeps` sub-steps, is to have each sub-step cut into,
     /// at least 1, from its start state `s` and the motors' torques: for what changes faster than a sub-step resolves
-    /// (a gearbox's efficiency switch held near zero power at a large torque, `mech::fade_substeps`; a joint's stop met
-    /// within the step, `mech::STOP_SUBSTEPS`). The model is the same; only its integration is finer
+    /// (a joint's stop met within the step, `mech::STOP_SUBSTEPS`). The model is the same; only its integration is finer
     /// (`integrate::advance_refined`). 1 by default.
     fn substeps_wanted(&self, _s: &[f64], _torque: &[f64], _dt: f64, _substeps: u32) -> u32 {
         1
@@ -543,6 +660,9 @@ pub trait Machine: Send {
     /// the machine may change `state` and must report what that took out of its energy among its loss powers
     /// over this step of `dt` seconds, so that the energy budget closes.
     fn after_step(&mut self, _state: &mut [f64], _dt: f64) {}
+    /// After `after_step`: what has broken off the machine falls on by `dt` seconds, among the machine's own parts and the
+    /// obstacles `around`.
+    fn fall(&mut self, _state: &[f64], _dt: f64, _around: &[crate::Aabb]) {}
     /// What the machine carries from one step to the next outside `state` (the gearboxes' hysteresis anchors that
     /// `after_step` moves on, a numerical inverse's last solution), as a fixed count of numbers: a snapshot of the
     /// simulation keeps them and sets them back with `set_memory`. None by default.
@@ -717,6 +837,10 @@ pub trait Machine: Send {
         self.effect_signals(state, torque, out);
     }
     fn scene(&self, state: &[f64], out: &mut Scene);
+    /// The forces worth seeing at `state` with the motors at `torque`, as arrows in the scene: what a belt, a rope, a rod
+    /// or a guide pulls or pushes a part with, where it does. Those on the tool's body add up to its mass times what its
+    /// acceleration has over gravity's.
+    fn forces(&self, _state: &[f64], _torque: &[f64], _out: &mut Vec<crate::Arrow>) {}
     /// Where the scene draws the tool when it is at `tool_pose`, in scene coordinates, so that a front end can
     /// draw a path of the tool into the scene. `None` for a machine that has no such mapping.
     fn scene_point(&self, _tool_pose: &[f64]) -> Option<[f64; 3]> {
@@ -730,6 +854,13 @@ pub trait Machine: Send {
         let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
         self.tool_state(state, &mut pos, &mut vel);
         self.scene_point(&pos).map(|centre| crate::Aabb { centre, size: [0.0; 3] }).into_iter().collect()
+    }
+    /// The boxes of `collision_bodies` as they stand turned, one for one: each its own size and its attitude. The planning
+    /// check of the machine's own parts judges a box against a capsule with them, and an obstacle's push is shared among
+    /// their corners (`collision::shared_depth`); `collision_bodies` gives the least upright
+    /// box round each. Empty, the default, where they stand upright.
+    fn collision_turns(&self, _state: &[f64]) -> Vec<([f64; 3], crate::draw::M3)> {
+        Vec::new()
     }
     /// The slanted parts of the machine that can hit an obstacle (rods, arms, shafts), as capsules in scene coordinates
     /// at `state`, beside the boxes of `collision_bodies`. None by default.
@@ -790,8 +921,8 @@ pub trait Machine: Send {
         None
     }
 
-    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), on a machine whose
-    /// config asks for such a break; zero until it comes. `None`: it has none.
+    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), and after them its rods', on
+    /// a machine whose config asks for such a fault; the last of its states, zero until it comes. `None`: it has none.
     fn loose_states(&self) -> Option<usize> {
         None
     }
@@ -837,9 +968,15 @@ pub fn adopt_as_it_is<M: Machine + ?Sized>(new: &M, old: &dyn Machine, old_state
         return None;
     }
     let mut state = old_state.to_vec();
-    match (old.loose_states(), new.loose_states()) {
-        (None, Some(at)) if at <= state.len() => drop(state.splice(at..at, [0.0; LOOSE])),
-        (Some(at), None) => drop(state.drain(at..at + LOOSE)),
+    // (Of two platforms with other rods' states the rods' come or go.)
+    let at = match (old.loose_states(), new.loose_states()) {
+        (Some(at), Some(_)) => Some(at + LOOSE),
+        (there, here) => there.or(here),
+    };
+    let (had, has) = (state.len(), new.state_len());
+    match at {
+        Some(at) if has > had && at <= had => drop(state.splice(at..at, vec![0.0; has - had])),
+        Some(at) if has < had && at + had - has <= had => drop(state.drain(at..at + had - has)),
         _ => {}
     }
     (state.len() == new.state_len()).then_some(state)
@@ -868,6 +1005,12 @@ pub fn tool_force_on_rates<M: Machine + ?Sized>(
         force.iter().zip(vel.iter().zip(&base)).map(|(f, (v, b))| f * (v - b)).sum()
     };
     Some(rates.map(on).collect())
+}
+
+impl std::fmt::Debug for MachineEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MachineEntry({})", self.id)
+    }
 }
 
 /// One line of the registration list.

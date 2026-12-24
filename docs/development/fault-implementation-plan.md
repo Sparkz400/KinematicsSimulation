@@ -1,7 +1,7 @@
 # Fault simulation: implementation plan (all ten groups)
 
 Draft of 2026-12-12. Companion to [fault-catalogue.md](fault-catalogue.md) (the list of ~270 faults, groups 1 to 10).
-Nothing here is built. Sizes are relative (S/M/L), not time estimates.
+All of it is built since; the catalogue's status column says as what. Sizes are relative (S/M/L), not time estimates.
 
 ## Context
 
@@ -112,7 +112,7 @@ architecture test scans for (`hexapod`, `winder`, `tripod`, `t-gantry`, ... in `
 ### Signals and verdicts
 
 Fixed signals always present (0 when healthy): `fault.active_count`, `fault.severity_max`, `fault.tripped`,
-`fault.first_monitor`. Per-fault detail goes into a **fault report** (part, kind, severity, start, first monitor to
+`fault.energy`, `fault.part_slid`. Per-fault detail goes into a **fault report** (part, kind, severity, start, first monitor to
 trip, time to detection, stopping distance), not into signals. Verdict `fault-active` (informational) beside the existing
 `drive-trip`; the existing checks (`tracking`, `settling`, `motor-peak`, `web-slack`, `cable-min-tension`, ...) judge the
 faulted run as they do any run. Healthy-vs-faulty uses the existing effect comparison view.
@@ -309,8 +309,8 @@ the slider-crank (a 2-DOF model), a servo's true three-phase fault (torque-level
 machine without the elastic effects are refused with a message naming what to switch on. Counts (estimate): Phase 1
 about 45 catalogue rows, Phase 2 about 70, Phase 3 about 50, Phase 4 about 60, Phase 5 about 25, not built about 20.
 
-Counted in the catalogue with the disturbances, slip and play of Phase 4 and the broken links and rods of Phase 5 (December 2026): of 257
-rows 180 are built (25 of them in part), 61 not built, 16 no physics fault or no kind of their own, none refused any more.
+Counted in the catalogue (24 December 2026): of 257 rows 241 are built and 16 are no physics fault or have no kind of their own. None is
+open. A broken rod is refused on the D2, the tripod and the hexapods, and a second one on the H4 (the row says so).
 
 ## Risks
 

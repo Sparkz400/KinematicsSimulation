@@ -131,6 +131,8 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "slider-crank-cam",
         "toggle-press",
         "toggle-press-cam",
+        "toggle-press-screw",
+        "toggle-press-screw-cam",
     ] {
         blocks.push((format!("crates/machine-crank-cam/config/{name}.toml"), "", k, false));
     }
@@ -822,6 +824,7 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
     let verdict =
         |check: &'static str, value: f64, limit: f64, ok: bool| Verdict { check, motor: Some(0), value, limit, ok };
     let load = CycleLoad {
+        strength: Vec::new(),
         duration: 1.0,
         unmeasured: [false; 2],
         undwelt: false,
@@ -832,12 +835,14 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
         space_margin: None,
         pressed: Vec::new(),
         press_margin: None,
         liquid_wave: None,
+        grip: None,
         guide_load: None,
         guide_speed: None,
         guides: Vec::new(),
@@ -953,6 +958,7 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
     use sim_components::analysis::{CycleLoad, MotorLoad, Verdict};
     use sim_components::catalog::Candidate;
     let load = CycleLoad {
+        strength: Vec::new(),
         duration: 1.0,
         unmeasured: [false; 2],
         undwelt: false,
@@ -963,12 +969,14 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
         space_margin: None,
         pressed: Vec::new(),
         press_margin: None,
         liquid_wave: None,
+        grip: None,
         guide_load: None,
         guide_speed: None,
         guides: Vec::new(),

@@ -7,8 +7,16 @@ use sim_components::cam::Law;
 use sim_components::{Command, Sim};
 use std::f64::consts::{PI, TAU};
 
-const ENTRIES: [&MachineEntry; 7] =
-    [&SLIDER_CRANK, &ROTARY_KNIFE, &FLYING_SAW, &DISC_CAM, &TOGGLE_PRESS, &GENEVA_DRIVE, &CAM_INDEXER];
+const ENTRIES: [&MachineEntry; 8] = [
+    &SLIDER_CRANK,
+    &ROTARY_KNIFE,
+    &FLYING_SAW,
+    &DISC_CAM,
+    &TOGGLE_PRESS,
+    &TOGGLE_PRESS_SCREW,
+    &GENEVA_DRIVE,
+    &CAM_INDEXER,
+];
 
 #[test]
 fn slider_crank_passes_the_standard_suite() {
@@ -457,4 +465,35 @@ fn a_joint_that_turns_on_has_end_stops_only_where_the_config_puts_them() {
     let mut furthest = 0.0f64;
     sim.run(4.0, |s| furthest = furthest.max(s.state[0]));
     assert!(furthest > 4.0 * PI && furthest < 4.0 * PI + 1e-3, "the disc went to {furthest} rad");
+}
+
+/// What a base feels of the knife and the saw, by hand. The knife cuts at the cut point, a radius of 0.1 m under the
+/// roll's axis: at 0 degrees 300 N along -x there turn the stand by (-0.1) (-300) = 30 N m about y (without the lever 0).
+/// The saw has no z axis, so its carriage of 65 kg stands at the height 0 of the tool pose: about a pivot 0.35 m under it
+/// a tilt of 1 mrad moves the tool by 0.35 mm along x, and the carriage at 0.5 m/s has 0.35 x 65 x 0.5 = 11.375 N m s
+/// about that pivot (twice that, with the carriage another 0.35 m up where the scene draws it).
+#[test]
+fn a_base_feels_the_knife_and_the_saw_where_they_are() {
+    let at = |entry: &MachineEntry, edits: &[&str], pose: f64, speed: f64| {
+        let mut cfg = entry.config();
+        edits.iter().for_each(|e| cfg.set_text(e).unwrap());
+        let m = (entry.build)(&cfg).unwrap();
+        let (mut state, mut torque) = (Vec::new(), [0.0]);
+        m.equilibrium(&[pose], &mut state, &mut torque);
+        m.set_tool_velocity(&mut state, &[speed]);
+        let f = m.frame_momentum(&state).unwrap();
+        (m, f)
+    };
+    let (_, f) = at(&ROTARY_KNIFE, &["effects.process_force = true"], 0.0, 5.0);
+    assert_eq!(f.external, [-300.0, 0.0, 0.0]);
+    let turn = f.external_at[2] * f.external[0] - f.external_at[0] * f.external[2];
+    assert!((turn - 30.0).abs() < 1e-12, "{turn} N m");
+
+    let (m, f) = at(&FLYING_SAW, &[], 0.4, 0.5);
+    let mut shift = [0.0];
+    m.base_shift(&[0.4], [0.0, 0.0, -0.35], &[0.0, 0.0, 0.0, 0.0, 1e-3, 0.0], &mut shift);
+    assert!((shift[0] - 0.35e-3).abs() < 1e-15, "{shift:?}");
+    assert!((f.mass - 65.0).abs() < 1e-12 && (f.linear[0] - 32.5).abs() < 1e-9);
+    let about_pivot = (f.first_moment[2] / f.mass + 0.35) * f.linear[0];
+    assert!((about_pivot - 11.375).abs() < 1e-9, "{about_pivot} N m s");
 }

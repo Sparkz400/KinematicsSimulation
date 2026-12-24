@@ -10,13 +10,17 @@ use sim_components::import::{Imported, Mapping, decode, import};
 use sim_components::motor_fit::{
     Estimate, Identified, TwoMass, frequency_response, ringing, two_mass, two_mass_from_ringing,
 };
+use sim_components::practice::Study;
+use sim_components::shapes;
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv};
 use sim_components::{Command, Sim};
+use sim_core::upgrade::Kind;
 use sim_core::{Bound, Config, ConfigError, ConfigHint, MachineEntry, Translations};
 use sim_machines::{LANGUAGES, MACHINES, find, translations};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod bundle;
 mod design;
 mod help;
 mod line;
@@ -59,7 +63,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 17] = [
+const COMMON: [&str; 26] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -71,6 +75,15 @@ const COMMON: [&str; 17] = [
     "--belt",
     "--axis",
     "--beam",
+    "--coupling",
+    "--brake",
+    "--pinion",
+    "--rack",
+    "--valve",
+    "--cup",
+    "--ejector",
+    "--bearing",
+    "--chain",
     "--set",
     "--resize",
     "--fault",
@@ -79,7 +92,7 @@ const COMMON: [&str; 17] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 16] = [
+const FLAGS: [&str; 17] = [
     "--faces",
     "--known-frame",
     "--curve",
@@ -89,6 +102,7 @@ const FLAGS: [&str; 16] = [
     "--worst",
     "--explain",
     "--axes",
+    "--full-physics",
     "--nominal",
     "--stiffness",
     "--shapes",
@@ -100,7 +114,7 @@ const FLAGS: [&str; 16] = [
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
 const MOST: usize = 1_000_000_000;
 /// The parts of `[parts]` and the option that names each.
-const PART_OPTIONS: [(&str, &str); 7] = [
+const PART_OPTIONS: [(&str, &str); 16] = [
     ("motor", "--motor"),
     ("motor_supply", "--supply"),
     ("gearbox", "--gearbox"),
@@ -108,6 +122,15 @@ const PART_OPTIONS: [(&str, &str); 7] = [
     ("belt", "--belt"),
     ("axis", "--axis"),
     ("beam", "--beam"),
+    ("coupling", "--coupling"),
+    ("brake", "--brake"),
+    ("pinion", "--pinion"),
+    ("rack", "--rack"),
+    ("valve", "--valve"),
+    ("cup", "--cup"),
+    ("ejector", "--ejector"),
+    ("bearing", "--bearing"),
+    ("chain", "--chain"),
 ];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
@@ -238,13 +261,21 @@ impl Args {
 }
 
 fn main() {
+    // First of all: nothing in the words may open a file before it.
+    if let Some(folder) = std::env::var_os(bundle::CONFINED)
+        && let Err(e) = sim_core::files::confine(std::path::Path::new(&folder))
+    {
+        eprintln!("{}: {e}", bundle::CONFINED);
+        std::process::exit(2);
+    }
     let (words, bad_word) = expand_words(std::env::args().skip(1).collect());
     let args = Args(words);
+    sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
+    let lang = args.option("--lang").filter(|l| LANGUAGES.contains(l)).unwrap_or("en");
     if args.flag("--version") || args.flag("-V") {
-        println!("sim-cli {}", env!("CARGO_PKG_VERSION"));
+        println!("sim-cli {}", sim_components::provenance::build_text(&texts(lang, MACHINES[0])));
         return;
     }
-    let lang = args.option("--lang").filter(|l| LANGUAGES.contains(l)).unwrap_or("en");
     // `help [TOPIC]`, `COMMAND --help` and `--help`: the help of the command, or the overview, on standard output.
     let command = args.positional(0).filter(|word| !word.starts_with('-'));
     if command == Some("help") || args.flag("--help") || args.flag("-h") {
@@ -265,7 +296,9 @@ fn main() {
         eprintln!("{}", tr.tr_arg("cli-error-bad-argument", &arg));
         std::process::exit(2);
     }
-    if let Err(Failure(key, arg)) = dispatch(&args, &tr) {
+    let done = dispatch(&args, &tr).and_then(|()| made_with(&args));
+    tell_upgrades(&tr);
+    if let Err(Failure(key, arg)) = done {
         if key == "cli-usage" {
             // Not everything: the help of the command that was meant, or with no command the overview.
             match command {
@@ -356,8 +389,18 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--stop-category",
             "--every",
         ],
-        Some("stop") => &["--category", "--points", "--path", "--time-optimal"],
-        Some("accuracy") => &["--points", "--repeats", "--dwell"],
+        Some("stop") => &[
+            "--category",
+            "--points",
+            "--path",
+            "--time-optimal",
+            "--worst",
+            "--bands",
+            "--samples",
+            "--seed",
+            "--report",
+        ],
+        Some("accuracy") => &["--points", "--repeats", "--dwell", "--bands", "--samples", "--seed", "--report"],
         Some("analyze") => &["--trajectory", "--path", "--time-optimal", "--points", "--breakdown", "--budget"],
         Some("sweep") => &["--from", "--to", "--count", "--amplitude"],
         Some("optimise") => &["--runs", "--nominal", "--pareto", "--worst", "--path", "--time-optimal"],
@@ -370,6 +413,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--drives",
             "--rank-by",
             "--prices",
+            "--part",
             "--weights",
             "--robust",
             "--path",
@@ -385,8 +429,9 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("margins") => &["--bands"],
         Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
-        Some("workspace") => &["--z", "--points"],
-        Some("faults" | "diagnose") => &[],
+        Some("workspace") => &["--z", "--points", "--report"],
+        Some("faults") => &[],
+        Some("diagnose") => &["--report"],
         Some("replay") => &["--trace", "--map", "--tolerance"],
         Some("fit") => &[
             "--trace",
@@ -417,7 +462,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("fmu") => &["--binary", "--fmi", "--author", "--model-version", "--licence"],
         Some("aas") => &["--shell", "--binary", "--fmi"],
         Some("parameters") => &["--family"],
-        Some("report") => &["--bands"],
+        Some("report") => &["--bands", "--full-physics"],
         Some("why") => &["--path", "--time-optimal"],
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
@@ -425,8 +470,11 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("capability" | "cad") => &["--pose"],
         Some("linearise") => &["--pose", "--friction"],
         Some("error-budget") => &[],
-        Some("safety") => &["--points", "--report"],
-        Some("electrics") => &["--report"],
+        Some("tolerances") => &["--poses", "--samples", "--seed", "--report"],
+        Some("safety") => &["--points", "--nominal", "--bands", "--samples", "--seed", "--report"],
+        Some("electrics") => &["--bands", "--samples", "--seed", "--report"],
+        Some("performance") => &["--report"],
+        Some("coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
         Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
         Some("from-cad") => &["--faces", "--plan"],
@@ -445,20 +493,62 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--quick",
             "--write",
         ],
-        Some("parts") => &["--prices"],
+        Some("parts") => &["--prices", "--report"],
         Some("project") => &["--name"],
         _ => &[],
     }
 }
 
-fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    args.check(command_options(args.positional(0)))?;
+/// The catalogue the options name, for the rest of the process.
+fn choose_catalogue(args: &Args) -> Result<(), Failure> {
     let folder = |option: &str| args.option(option).map(std::path::Path::new);
     if let (dir, own) = (folder("--catalog"), folder("--catalog-extra"))
         && (dir.is_some() || own.is_some())
     {
         sim_components::catalog::use_directories(dir, own)?;
     }
+    Ok(())
+}
+
+/// The machine, the text its config was read from with that file's name (`None`: its own), the config with the parts
+/// named and the one with every option in it.
+type Configured = (&'static MachineEntry, String, Option<String>, Config, Config);
+
+fn text_and_configs(args: &Args) -> Result<Configured, Failure> {
+    let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
+    let file = args.option("--config");
+    let text = match file {
+        Some(file) => read_as(Kind::Config, file)?,
+        None => entry.default_config.to_string(),
+    };
+    Ok((entry, text, file.map(str::to_string), named, cfg))
+}
+
+/// Beside a result written with `--out FILE`, `FILE.source.toml`: what it was made with (`provenance::table`). Not where
+/// the file says it itself (a report), or is an input rather than a result (a config).
+fn made_with(args: &Args) -> Result<(), Failure> {
+    use sim_components::provenance::{Provenance, table};
+    let Some(path) = args.option("--out") else { return Ok(()) };
+    let ends = |ends: &[&str]| ends.iter().any(|end| path.to_ascii_lowercase().ends_with(end));
+    // A device or a pipe has nothing beside it.
+    let file = sim_core::files::place(std::path::Path::new(path)).is_ok_and(|p| p.is_file());
+    if ends(&[".pdf", ".html", ".toml"]) || !file {
+        return Ok(());
+    }
+    // A command without one machine's config: the program and the catalogue alone.
+    let of = text_and_configs(args).ok().map(|(entry, text, _, named, cfg)| {
+        Provenance::of(entry, &text, &named, &sim_components::catalog::resolve(entry, &cfg)?)
+    });
+    write_file(&format!("{path}.source.toml"), table(of.transpose()?.as_ref(), &args.0).to_string().as_bytes())
+}
+
+fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    // Its words after the first two are another command's.
+    if args.0.first().is_some_and(|word| word == "bundle") {
+        return bundle::bundle(args, tr);
+    }
+    args.check(command_options(args.positional(0)))?;
+    choose_catalogue(args)?;
     match args.positional(0) {
         Some("list") => {
             let lang = args.option("--lang").unwrap_or("en");
@@ -510,8 +600,13 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("learn") => precision::learn(args, tr),
         Some("urdf") => design::urdf(args),
         Some("from-cad") => practice::from_cad(args, tr),
-        Some("safety") => practice::safety(args, tr),
-        Some("electrics") => practice::electrics(args, tr),
+        Some("tolerances") => practice::tolerances(args, tr),
+        Some("safety") => practice::study(args, Study::Safety, tr),
+        Some("electrics") => practice::study(args, Study::Electrics, tr),
+        Some("performance") => practice::study(args, Study::Performance, tr),
+        Some("coupled-margins") => practice::coupled_margins(args, tr),
+        Some("strength") => practice::strength(args, tr),
+        Some("full-physics") => practice::full_physics(args, tr),
         Some("calibrate") => practice::calibrate(args, tr),
         Some("measure") => practice::measure(args, tr),
         Some("line") => line::line(args, tr),
@@ -519,6 +614,8 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("design") => design::design(args),
         Some("stop") => stop(args, tr),
         Some("accuracy") => accuracy(args, tr),
+        Some("upgrade") => upgrade(args, tr),
+        Some("rerun") => bundle::rerun(args, tr),
         _ => Err(Failure("cli-usage", String::new())),
     }
 }
@@ -550,7 +647,18 @@ fn machine_and_config(args: &Args) -> Result<(&'static MachineEntry, Config), Fa
         return Err(Failure("error-drive-derating-none", key.to_string()));
     }
     // Parts by name from the catalogue, here and not only in the simulator, so that single values can be set on top.
-    Ok((entry, resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?))
+    Ok((entry, resized_and_set(args, entry, &resolved(args, entry, &cfg)?)?))
+}
+
+/// The config with its parts put in. A command that puts other motors into it, or the parts of `--part`, gets it with the
+/// brake or that part still named (`catalog::resolve_but`).
+fn resolved(args: &Args, entry: &MachineEntry, cfg: &Config) -> Result<Config, Failure> {
+    use sim_components::catalog::{resolve, resolve_but};
+    Ok(match args.positional(0) {
+        Some("search") => resolve_but(entry, cfg, args.option("--part").unwrap_or("brake")),
+        Some("transmission" | "design") => resolve_but(entry, cfg, "brake"),
+        _ => resolve(entry, cfg),
+    }?)
 }
 
 /// Refuses `--resize` where a command cannot take it.
@@ -592,7 +700,7 @@ fn before_parts(args: &Args, entry: &MachineEntry, cfg: &mut Config) -> Result<(
 fn named_config(args: &Args) -> Result<(&'static MachineEntry, Config), Failure> {
     let entry = machine(args)?;
     let mut cfg = match args.option("--config") {
-        Some(path) => sim_components::load_config(entry, &read(path)?)?,
+        Some(path) => sim_components::load_config(entry, &read_as(Kind::Config, path)?)?,
         None => entry.config(),
     };
     // `sweep --motor N` picks a motor of the machine by number; an article number is never a plain number. Any number
@@ -788,6 +896,9 @@ fn tell_run(tr: &Translations, sim: &Sim) {
             eprintln!("{}", tr.tr_arg("cli-run-impact", &detail));
         }
     }
+    if let Some(why) = sim.pick_refused {
+        eprintln!("{}", tr.tr(why));
+    }
     tell_faults(tr, &sim.fault_report(), sim.machine.motors());
     if let Some(f) = &sim.control.fault {
         let motors = sim.machine.motors();
@@ -802,7 +913,47 @@ fn tell_run(tr: &Translations, sim: &Sim) {
 }
 
 fn read(path: &str) -> Result<String, Failure> {
-    std::fs::read_to_string(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
+    sim_core::files::read_to_string(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
+}
+
+/// `read` of a file with a version (`sim_core::upgrade`): an older one comes as this build reads it.
+fn read_as(kind: Kind, path: &str) -> Result<String, Failure> {
+    Ok(sim_core::upgrade::read(kind, read(path)?, path))
+}
+
+/// On the error stream: what was changed in the older files read since this was last said.
+fn tell_upgrades(tr: &Translations) {
+    for (key, detail) in sim_core::upgrade::noted() {
+        eprintln!("{}", tr.tr_arg(key, &detail));
+    }
+}
+
+/// `upgrade FILE`: a config, machine, task, project, line or settings file of an earlier version written as this one
+/// has it, its comments kept: over the file, or to `--out`. What changed is said on the error stream.
+fn upgrade(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let path = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
+    let json = path.to_ascii_lowercase().ends_with(".json");
+    let text = if json { sim_machines::json_to_toml(&read(path)?)? } else { read(path)? };
+    let table: toml::Table =
+        text.parse().map_err(|e: toml::de::Error| Failure("error-config-parse", format!("{path}: {e}")))?;
+    let upgraded = sim_core::upgrade::upgrade(Kind::of(&table), &text)?;
+    let out = match args.option("--out") {
+        Some(out) => out,
+        None if json && upgraded.is_some() => return Err(Failure("cli-error-missing-value", "--out FILE.toml".into())),
+        None => path,
+    };
+    let (text, changes) = upgraded.unwrap_or((text, Vec::new()));
+    for change in &changes {
+        let (key, detail) = change.message();
+        eprintln!("{}", tr.tr_arg(key, &detail));
+    }
+    if changes.is_empty() && out == path {
+        eprintln!("{}", tr.tr_arg("cli-upgrade-none", path));
+        return Ok(());
+    }
+    write_file(out, text.as_bytes())?;
+    eprintln!("{}", tr.tr_arg("cli-upgrade-written", out));
+    Ok(())
 }
 
 /// `replay <machine> --trace FILE`: the position setpoints of a drive trace run through the simulator.
@@ -1151,7 +1302,7 @@ fn fitted_band(
 /// machine is replayed or fitted, the mapping's motors have to be the machine's, in its order. How the export was
 /// read other than it says (lines skipped, a time without unit taken as ms) goes to stderr.
 fn load_trace(args: &Args, path: &str, motors: &[sim_core::MotorInfo], tr: &Translations) -> Result<Imported, Failure> {
-    let text = decode(&std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?);
+    let text = decode(&sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?);
     let imported = match args.option("--map") {
         Some(map) => {
             let imported = import(&text, &Mapping::parse(&read(map)?)?)?;
@@ -1359,9 +1510,7 @@ fn parameters(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     let rows = list_resolved(entry, &named, &cfg, family).map_err(|e| match e {
         Error::Config(e) => e.into(),
-        Error::NoDrive(motor) => Failure("cli-error-parameters-no-drive", motor),
-        Error::UnknownDrive(article) => Failure("cli-error-parameters-unknown-drive", article),
-        Error::NotRotaryServo(motor) => Failure("cli-error-parameters-not-servo", motor),
+        e => Failure(e.message().0, e.message().1.to_string()),
     })?;
     // Six significant digits, without the trailing zeros of a fixed notation.
     let number = |x: f64| {
@@ -1390,7 +1539,7 @@ fn parameters(args: &Args, tr: &Translations) -> Result<(), Failure> {
         .map_err(io)?;
     }
     out.flush().map_err(io)?;
-    eprintln!("{}", tr.tr("cli-parameters-note"));
+    eprintln!("{}", tr.tr("parameters-note"));
     Ok(())
 }
 
@@ -1412,12 +1561,13 @@ impl Atomic {
         let target = std::path::PathBuf::from(path);
         // Only a file, or a name where nothing is, is replaced. A device or a pipe (`/dev/null`, and Windows' `NUL`,
         // whose metadata is an error) is written to directly: there is nothing to replace.
-        let replaced = match std::fs::metadata(&target) {
+        let place = sim_core::files::place(&target).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+        let replaced = match std::fs::metadata(&place) {
             Ok(m) => m.is_file(),
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
         if !replaced {
-            return Ok(Box::new(std::io::BufWriter::new(std::fs::File::create(&target).map_err(io)?)));
+            return Ok(Box::new(std::io::BufWriter::new(std::fs::File::create(&place).map_err(io)?)));
         }
         let (temp, file) =
             sim_core::files::create_beside(&target).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
@@ -1647,7 +1797,7 @@ fn duties(args: &Args, entry: &'static MachineEntry) -> Result<Vec<(Config, f64)
     }
     let mut out = Vec::new();
     for (file, weight) in files.into_iter().zip(weights) {
-        let mut cfg = sim_components::load_config(entry, &read(file)?)?;
+        let mut cfg = sim_components::load_config(entry, &read_as(Kind::Config, file)?)?;
         for (key, option) in PART_OPTIONS {
             if let Some(name) = args.option(option) {
                 sim_components::set_config_text(entry, &mut cfg, &format!("parts.{key} = {name:?}"))?;
@@ -1657,7 +1807,7 @@ fn duties(args: &Args, entry: &'static MachineEntry) -> Result<Vec<(Config, f64)
             sim_components::set_config_text(entry, &mut cfg, assignment)?;
         }
         before_parts(args, entry, &mut cfg)?;
-        out.push((resized_and_set(args, entry, &sim_components::catalog::resolve(entry, &cfg)?)?, weight));
+        out.push((resized_and_set(args, entry, &resolved(args, entry, &cfg)?)?, weight));
     }
     Ok(out)
 }
@@ -1667,7 +1817,49 @@ fn cell(names: &[&str]) -> String {
     names.join(";")
 }
 
+/// `search --part KIND`: every machine element of the kind (`catalog::ELEMENTS`) on the config's cycle, all else as it is
+/// (`catalog::search_elements`), one row each, those that pass first, the lightest at the top.
+fn search_part(args: &Args, kind: &str) -> Result<(), Failure> {
+    // Of the motor search only: beside a part they would be left out without a word.
+    const MOTORS: [&str; 10] = [
+        "--vendor",
+        "--series",
+        "--gearboxes",
+        "--axes",
+        "--motor-id",
+        "--drives",
+        "--rank-by",
+        "--weights",
+        "--robust",
+        "--prices",
+    ];
+    if let Some(other) = MOTORS.into_iter().find(|o| args.option(o).is_some() || args.flag(o)) {
+        return Err(Failure("cli-error-bad-argument", format!("--part {kind} {other}")));
+    }
+    if !sim_components::catalog::ELEMENTS.iter().any(|e| e.key == kind) {
+        return Err(Failure("cli-error-bad-argument", format!("--part {kind}")));
+    }
+    let (entry, cfg) = machine_and_config(args)?;
+    let cfg = path_instead(args, entry, cfg)?;
+    let found = sim_components::catalog::search_elements(entry, &cfg, kind)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "part,part_number,maker,mass_kg,result,tightest_check,tightest_utilisation,refused,estimated")
+        .map_err(io)?;
+    for c in &found {
+        let (check, utilisation) = c.tightest().map_or(("", String::new()), |t| (t.0, format!("{:.4}", t.1)));
+        let mass = c.mass_kg.map_or(String::new(), |m| m.to_string());
+        let result = if c.passes() { "ok" } else { "FAIL" };
+        let (refused, estimated) = (c.refused.replace(',', ";").replace('"', "'"), cell(&c.estimated));
+        writeln!(out, "{kind},{},{},{mass},{result},{check},{utilisation},{refused},{estimated}", c.name, c.maker)
+            .map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
 fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    if let Some(kind) = args.option("--part") {
+        return search_part(args, kind);
+    }
     use sim_components::catalog::{motor_config, resolve};
     use sim_components::search::{front, rank_by, robust_ranking};
     let (entry, cfg) = machine_and_config(args)?;
@@ -1896,7 +2088,7 @@ fn transmission(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// `--set`.
 fn compare_kinematics(args: &Args, _tr: &Translations) -> Result<(), Failure> {
     let file = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
-    let task = sim_components::search::Task::parse(&read(file)?)
+    let task = sim_components::search::Task::parse(&read_as(Kind::Task, file)?)
         .map_err(|e| Failure("cli-error-bad-argument", format!("{file}: {e}")))?;
     // Each machine has dimensions of its own.
     no_resize(args)?;
@@ -2006,7 +2198,7 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let motors = machine.motors().to_vec();
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
     let text = match args.option("--config") {
-        Some(file) => read(file)?,
+        Some(file) => read_as(Kind::Config, file)?,
         None => entry.default_config.to_string(),
     };
     // A path's clearance is in its run's verdict "collision"; the configured cycle's is told here.
@@ -2675,8 +2867,7 @@ fn tune(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     for n in &tuned.notches {
         let id = &tuned.motors[n.motor].id;
-        let at = format!("{id}: {:.1} Hz, {:.1} Hz, {:.2}", n.frequency_hz, n.bandwidth_hz, n.gain_factor);
-        eprintln!("{}", tr.tr_arg("tune-notch", &at));
+        eprintln!("{}", tr.tr_arg("tune-notch", &n.text(id)));
     }
     if !tuned.met {
         eprintln!("{}", tr.tr("tune-not-met"));
@@ -2751,28 +2942,39 @@ fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Resul
 fn workspace(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let points = args.whole("--points", 61, 2, MOST)?;
-    let sim = Sim::new(entry, &cfg)?;
-    let axes = sim.machine.axes();
-    let none = || Failure("cli-error-no-workspace", entry.id.to_string());
-    let third = axes.get(2).ok_or_else(none)?;
-    let z = number(args, "--z", (third.min + third.max) / 2.0)?;
-    if !(third.min..=third.max).contains(&z) {
-        return Err(Failure("cli-error-workspace-z", format!("--z {z}, {} to {}", third.min, third.max)));
-    }
-    let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
-    let slice = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, points, &peak).ok_or_else(none)?;
-    eprintln!("{}", tr.tr_arg("cli-workspace-slice", &format!("{} = {z:.4} {}", third.id, third.unit)));
+    let map = shapes::workspace(entry, &cfg, args.number("--z")?, points).map_err(|e| match e {
+        ConfigError::Part(key @ "workspace-z", detail) => Failure(key, format!("--{detail}")),
+        e => e.into(),
+    })?;
+    let (slice, axes) = (&map.slice, &map.axes);
+    eprintln!("{}", tr.tr_arg("cli-workspace-slice", &format!("{} = {:.4} {}", axes[2].id, map.z, axes[2].unit)));
     // The machine's own axes, a unit other than m named: a map in x and y keeps its header "x,y".
     let column = |a: &sim_core::AxisInfo| if a.unit == "m" { a.id.to_string() } else { format!("{}_{}", a.id, a.unit) };
     let mut out = output(args, "--out")?;
     writeln!(out, "{},{},condition,goes,acceleration_m_s2", column(&axes[0]), column(&axes[1])).map_err(io)?;
-    let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (slice.n - 1) as f64;
     for k in 0..slice.n * slice.n {
-        let (x, y) = (at(slice.x, k % slice.n), at(slice.y, k / slice.n));
+        let [x, y] = map.place(k);
         let (condition, acceleration) = (slice.condition[k], slice.acceleration[k]);
         writeln!(out, "{x:.6},{y:.6},{condition:.6},{},{acceleration:.4}", u8::from(slice.goes[k])).map_err(io)?;
     }
-    out.flush().map_err(io)
+    out.flush().map_err(io)?;
+    let found = map.findings();
+    study_report(args, found.title, found.blocks(tr), tr)
+}
+
+/// `--report FILE` of a study without findings of its own kind: its blocks as HTML or PDF, with what they were made with.
+fn study_report(
+    args: &Args,
+    title: &str,
+    blocks: Vec<sim_components::report::Block>,
+    tr: &Translations,
+) -> Result<(), Failure> {
+    let Some(path) = args.option("--report") else { return Ok(()) };
+    let (entry, text, _, named, cfg) = text_and_configs(args)?;
+    let resolved = sim_components::catalog::resolve(entry, &cfg)?;
+    let made = sim_components::provenance::Provenance::of(entry, &text, &named, &resolved)?;
+    let report = sim_components::report::study(title, tr.tr(entry.key), blocks, Some(&made), tr);
+    write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)
 }
 
 /// `faults <machine>`: every fault the machine takes as `part`, `kind` and what `--fault` does with that pair on this config: `ok`,
@@ -2796,7 +2998,8 @@ fn diagnose(args: &Args, tr: &Translations) -> Result<(), Failure> {
     for line in found.lines(tr) {
         writeln!(out, "{line}").map_err(io)?;
     }
-    out.flush().map_err(io)
+    out.flush().map_err(io)?;
+    study_report(args, "diagnose-title", found.blocks(tr), tr)
 }
 
 /// `run <machine>`: simulate a move or the cycle and write every signal as CSV. `--disable-at SECONDS`
@@ -2857,9 +3060,13 @@ fn stop_category(args: &Args, option: &str) -> Result<sim_components::StopCatego
 /// `stop <machine> [--category N] [--points N]`: the stopping distance (`sim_components::stop::study`): the cycle, or the
 /// path of `--path FILE`, run once and stopped in category N (0 without it) at the moments each axis is fastest, the
 /// energy is largest, and at N moments evenly over the pass (20 without `--points`). One CSV line per stop, then the
-/// worst again; its moment and the verdicts on it to the error stream.
+/// worst again; its moment and the verdicts on it to the error stream. With `--worst`, `--bands` or `--report` one row per
+/// figure instead, the worst case within the bounds among them (`practice::study`).
 fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::stop::{Moment, Stop};
+    if args.flag("--worst") || args.flag("--bands") || args.option("--report").is_some() {
+        return practice::study(args, Study::Stop(Some(stop_category(args, "--category")?)), tr);
+    }
     let (entry, cfg) = machine_and_config(args)?;
     let cfg = path_instead(args, entry, cfg)?;
     let category = stop_category(args, "--category")?;
@@ -2918,7 +3125,7 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// (`sim_components::accuracy::study`), N targets per axis (5), each approached N times from each side (5), resting
 /// `--dwell` seconds at each (0.3). One CSV line per axis and target with the mean deviations and their standard
 /// deviations from below and above; per axis the ISO 230-2 figures, at the tool the ISO 9283 ones, and the verdicts to
-/// the error stream.
+/// the error stream. With `--bands` or `--report` one row per figure instead (`practice::study`).
 fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let defaults = sim_components::accuracy::Settings::default();
@@ -2933,6 +3140,9 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
         repeats: count("--repeats", defaults.repeats, 1)?,
         dwell_s,
     };
+    if args.flag("--bands") || args.option("--report").is_some() {
+        return practice::study(args, Study::Accuracy(settings), tr);
+    }
     let study = sim_components::accuracy::study(entry, &cfg, settings)?;
     let axes = (entry.build)(&cfg)?.axes().to_vec();
     let mut out = output(args, "--out")?;
@@ -2997,19 +3207,21 @@ fn fmu(args: &Args) -> Result<(), Failure> {
 
 /// The binaries of `--binary` for an FMU, by default the one beside this program: file name and content.
 fn fmu_binaries(args: &Args) -> Result<Vec<(String, Vec<u8>)>, Failure> {
-    let mut binaries: Vec<std::path::PathBuf> = args.options("--binary").into_iter().map(Into::into).collect();
+    let binaries: Vec<std::path::PathBuf> = args.options("--binary").into_iter().map(Into::into).collect();
+    // The program's own lies beside it, not in the folder a rerun is held to.
     if binaries.is_empty() {
-        let name =
-            format!("{}{}{}", std::env::consts::DLL_PREFIX, sim_fmi::MODEL_IDENTIFIER, std::env::consts::DLL_SUFFIX);
-        binaries.push(std::env::current_exe().map_err(io)?.with_file_name(name));
+        return Ok(vec![sim_fmi::own_library().map_err(|e| Failure("cli-error-fmu-binary", e))?]);
     }
     let read = |binary: &std::path::PathBuf| {
         let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
         if sim_fmi::binary_path(&name).is_none() {
             return Err(Failure("fmi-error-binary", binary.display().to_string()));
         }
-        let bytes = std::fs::read(binary);
-        Ok((name, bytes.map_err(|e| Failure("cli-error-fmu-binary", format!("{}: {e}", binary.display())))?))
+        Ok((
+            name,
+            sim_core::files::read(binary)
+                .map_err(|e| Failure("cli-error-fmu-binary", format!("{}: {e}", binary.display())))?,
+        ))
     };
     binaries.iter().map(read).collect()
 }
@@ -3080,12 +3292,19 @@ fn cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// passes, some fail (exit code 1), or none fails and some were not judged (exit code 0; the report lists them).
 fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
-    let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
-    let (text, source) = match args.option("--config") {
-        Some(file) => (read(file)?, file.to_string()),
-        None => (entry.default_config.to_string(), tr.tr("report-default-config").to_string()),
-    };
-    let report = sim_components::report::make(entry, &text, &source, &named, &cfg, args.flag("--bands"), tr)?;
+    let (entry, text, file, named, cfg) = text_and_configs(args)?;
+    let source = file.unwrap_or_else(|| tr.tr("report-default-config").to_string());
+    let mut report = sim_components::report::make(entry, &text, &source, &named, &cfg, args.flag("--bands"), tr)?;
+    if args.flag("--full-physics") {
+        use sim_components::report::Block;
+        let found = practice::with_full_physics(entry, &text, &named, &cfg)?;
+        // Before what the report was made with and the sign-off.
+        let at = report.blocks.iter().position(|b| *b == Block::Heading(tr.tr("provenance-title").to_string()));
+        let at = at.unwrap_or(report.blocks.len());
+        let mut blocks = vec![Block::Heading(tr.tr(found.title).to_string())];
+        blocks.extend(found.blocks(tr));
+        report.blocks.splice(at..at, blocks);
+    }
     write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)?;
     let said = match (judged(report.passed), report.not_judged) {
         ("ok", 0) => tr.tr_arg("cli-report-pass", path),
@@ -3106,26 +3325,35 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let prices = own_price_list(args)?;
     let list = sim_components::catalog::parts_list(entry, &named, &cfg)?;
     let mut out = output(args, "--out")?;
-    writeln!(out, "part,part_number,count,maker,mass_kg,table{}", if prices.is_some() { ",price" } else { "" })
-        .map_err(io)?;
+    writeln!(
+        out,
+        "part,part_number,count,maker,mass_kg,table,estimated{}",
+        if prices.is_some() { ",price" } else { "" }
+    )
+    .map_err(io)?;
     for p in &list {
         let mass = p.mass_kg.map_or(String::new(), |m| format!("{m:.2}"));
         let price = prices.as_ref().map(|l| l.of(p).map_or(String::new(), |v| format!("{v:.2}")));
         let price = price.map_or(String::new(), |v| format!(",{v}"));
-        writeln!(out, "{},{},{},{},{mass},{}{price}", p.kind, p.name, p.count, p.maker(), p.source()).map_err(io)?;
+        writeln!(
+            out,
+            "{},{},{},{},{mass},{},{}{price}",
+            p.kind,
+            p.name,
+            p.count,
+            p.maker(),
+            p.source(),
+            cell(&p.estimated)
+        )
+        .map_err(io)?;
     }
     if list.is_empty() {
         eprintln!("{}", tr.tr("cli-parts-none"));
     } else if let Some(prices) = &prices {
-        let missing: Vec<&str> = list.iter().filter(|p| prices.of(p).is_none()).map(|p| p.name.as_str()).collect();
-        if missing.is_empty() {
-            let total: f64 = list.iter().filter_map(|p| prices.of(p)).sum();
-            eprintln!("{}", tr.tr_arg("cli-parts-total", format!("{total:.2} {}", prices.currency).trim_end()));
-        } else {
-            eprintln!("{}", tr.tr_arg("cli-parts-unpriced", &missing.join(", ")));
-        }
+        eprintln!("{}", prices.total_text(&list, tr));
     }
-    out.flush().map_err(io)
+    out.flush().map_err(io)?;
+    study_report(args, "report-parts", sim_components::report::parts_blocks(&list, prices.as_ref(), tr), tr)
 }
 
 /// `compare <machine> --effect NAME`: the cycle run with `effects.NAME` on and with it off (`compare_effect`). Writes

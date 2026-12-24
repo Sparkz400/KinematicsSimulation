@@ -274,7 +274,7 @@ impl Cam {
         let file = cfg.get(&format!("{prefix}.table_file"))?.as_str().unwrap_or_default().to_string();
         if !file.is_empty() {
             let bad = |detail: String| ConfigError::Invalid(format!("{prefix}.table_file: {file}: {detail}"));
-            let text = std::fs::read_to_string(&file).map_err(|e| bad(e.to_string()))?;
+            let text = sim_core::files::read_to_string(&file).map_err(|e| bad(e.to_string()))?;
             let rows = parse_table(&text).map_err(|line| bad(format!("line {line}")))?;
             return Self::from_table(&rows).map_err(|row| bad(format!("row {row}")));
         }

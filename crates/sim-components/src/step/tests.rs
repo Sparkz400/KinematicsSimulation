@@ -280,6 +280,31 @@ fn units() {
     assert!((a.solids[0].volume / b.solids[0].volume - 1.0).abs() < 1e-9);
 }
 
+/// An inch file as CAD systems write it, the inch as a conversion of 25.4 mm: the box of 100 x 200 x 300 is one of inches,
+/// 6e6 in^3 = 98.32 m^3. Without a unit, or with a prefix that is none, the numbers are taken as mm (6e-3 m^3) and that is
+/// said, once.
+#[test]
+fn an_inch_file_is_one_and_a_missing_unit_is_said() {
+    let text = own(&box_and_tube()[..1]);
+    let start = text.find("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))").expect("the length unit");
+    let end = start + text[start..].find(';').unwrap();
+    let with = |unit: &str| format!("{}{unit}{}", &text[..start], &text[end..]);
+    let inch = with(
+        "( CONVERSION_BASED_UNIT('INCH',#90001) LENGTH_UNIT() NAMED_UNIT(#90002) );
+         #90001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#90003);
+         #90002 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);
+         #90003 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )",
+    );
+    let model = read(inch.as_bytes(), TENTH).unwrap();
+    assert!((model.solids[0].volume / 98.322_384 - 1.0).abs() < 1e-6, "{}", model.solids[0].volume);
+    assert!(model.skipped.is_empty(), "{:?}", model.skipped);
+    for unit in ["( NAMED_UNIT(*) RATIO_UNIT() )", "( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.HALF.,.METRE.) )"] {
+        let model = read(with(unit).as_bytes(), TENTH).unwrap();
+        assert!((model.solids[0].volume / 6e-3 - 1.0).abs() < 1e-9);
+        assert_eq!(model.skipped.iter().map(|s| s.0).collect::<Vec<_>>(), ["step-no-unit"], "{unit}");
+    }
+}
+
 fn wrapped(data: &str) -> String {
     format!("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n")
 }
@@ -368,7 +393,7 @@ fn faces_without_seams() {
     let circle = |r: f64, z: f64, back: bool| -> Vec<(V3, V3)> {
         let f = Frame { o: frame.out([0.0, 0.0, z]), ..frame };
         let start = f.out([r, 0.0, 0.0]);
-        let edge = mesh::edge(&geom::Curve::Ellipse(f, r, r), back, start, start, 1e-5, &file);
+        let edge = mesh::edge(&geom::Curve::Ellipse(f, r, r), back, start, start, 1e-5, &file).unwrap();
         edge.points.into_iter().zip(edge.mids).collect()
     };
     let area = |shape: Shape, lines: &[Vec<(V3, V3)>]| {

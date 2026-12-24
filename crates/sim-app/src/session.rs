@@ -4,7 +4,7 @@
 use sim_components::{Command, LimitViolation, Sim};
 use sim_core::{AxisInfo, Config, ConfigError, Label, MachineEntry, MotorInfo, Scene, SignalInfo};
 use std::collections::VecDeque;
-use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -44,9 +44,11 @@ pub enum Event {
     /// A refused command, as a translation key and a detail.
     Refused(&'static str, String),
     Limits(Vec<LimitViolation>),
-    /// The answer to `Request::Reconfigure`, one for each: the config was taken, with the axis limits that
-    /// ask too much of the motors under it, or it was refused, with a translation key and a detail.
+    /// The answer to `Request::Reconfigure`, one for each, in their order: the config was taken, with the axis limits
+    /// that ask too much of the motors under it, or it was refused, with a translation key and a detail.
     Configured(Result<Vec<LimitViolation>, (&'static str, String)>),
+    /// The answer to a `Request::Reconfigure` a newer one overtook: it was never applied.
+    Superseded,
 }
 
 /// Samples the interface may be behind by: ten seconds at real time. Beyond that the oldest are dropped.
@@ -147,19 +149,29 @@ pub fn mode_scene(
     Some(scene)
 }
 
+/// So many scenes wait at most, a quarter of a second of them.
+const SCENES: usize = 50;
+/// Between two scenes of a run at the speed asked for, s of the user's: more to a second than a screen has pictures.
+const SCENE_EVERY: f64 = 0.005;
+
 /// What the simulation has produced and the interface has not read yet. It is bounded, so that a window
 /// that stalls costs samples and not memory: of the samples the newest `BACKLOG` are kept, of the scenes
-/// the newest, of the travelled path the newest `TRAIL` points. Answers to requests are few and are all kept.
+/// newest `SCENES`, of the travelled path the newest `TRAIL` points. Answers to requests are few and are all kept.
 #[derive(Debug, Default)]
 pub struct Outbox {
     events: VecDeque<Event>,
     samples: usize,
+    scenes: usize,
 }
 
 impl Outbox {
     pub fn push(&mut self, event: Event) {
         match &event {
-            Event::Scene(_) => self.events.retain(|waiting| !matches!(waiting, Event::Scene(_))),
+            Event::Scene(_) if self.scenes == SCENES => {
+                let oldest = self.events.iter().position(|waiting| matches!(waiting, Event::Scene(_)));
+                oldest.and_then(|at| self.events.remove(at));
+            }
+            Event::Scene(_) => self.scenes += 1,
             // The points that wait belong to the path that ends here.
             Event::TrailStart(_) => self.events.retain(|waiting| !matches!(waiting, Event::Trail(_))),
             Event::Trail(points) => {
@@ -180,7 +192,7 @@ impl Outbox {
     }
 
     pub fn drain(&mut self) -> Vec<Event> {
-        self.samples = 0;
+        (self.samples, self.scenes) = (0, 0);
         self.events.drain(..).collect()
     }
 }
@@ -194,6 +206,8 @@ pub struct Runner {
     sample_every: u64,
     /// A drive has tripped and this has been reported.
     tripped: bool,
+    /// The refused pick (`Sim::pick_refused`) that has been reported.
+    pick_refused: Option<&'static str>,
     /// A monitor's trip (`Controller::fault`) and the stop after it have been reported.
     fault_told: bool,
     stop_told: bool,
@@ -222,6 +236,7 @@ impl Runner {
             entry,
             sample_every,
             tripped: false,
+            pick_refused: None,
             fault_told: false,
             stop_told: false,
             trail: None,
@@ -249,16 +264,7 @@ impl Runner {
                     Ok(()) => self.recording &= self.sim.control.busy(),
                 }
             }
-            Request::Reconfigure(cfg) => {
-                let answer = self.sim.reconfigure(self.entry, &cfg);
-                if answer.is_ok() {
-                    self.start_trail(None, events);
-                }
-                events.push(Event::Configured(match answer {
-                    Ok(()) => Ok(self.sim.limit_violations.clone()),
-                    Err(e) => Err((e.key(), e.detail().into())),
-                }));
-            }
+            Request::Reconfigure(cfg) => self.reconfigure(&mut vec![cfg], events),
             Request::Pause(_)
             | Request::Speed(_)
             | Request::Exaggeration(_)
@@ -266,6 +272,23 @@ impl Runner {
             | Request::ModeShape(_)
             | Request::Quit => {}
         }
+    }
+
+    /// Applies the configs asked for since the last call, oldest first: the newest that is not refused, and of the ones
+    /// before it none. An edit takes a machine some hundredths of a second, and a drag sends one a frame.
+    pub fn reconfigure(&mut self, waiting: &mut Vec<Config>, events: &mut Vec<Event>) {
+        let mut refused = Vec::new();
+        while let Some(cfg) = waiting.pop() {
+            match self.sim.reconfigure(self.entry, &cfg) {
+                Ok(()) => {
+                    self.start_trail(None, events);
+                    events.extend(waiting.drain(..).map(|_| Event::Superseded));
+                    events.push(Event::Configured(Ok(self.sim.limit_violations.clone())));
+                }
+                Err(e) => refused.push(Event::Configured(Err((e.key(), e.detail().into())))),
+            }
+        }
+        events.extend(refused.into_iter().rev());
     }
 
     fn start_trail(&mut self, at: Option<[f64; 3]>, events: &mut Vec<Event>) {
@@ -319,6 +342,14 @@ impl Runner {
         }
     }
 
+    /// The machine as it stands, its deflections drawn `exaggeration` times as large, with where the plan has the tool.
+    pub fn scene(&mut self, exaggeration: f64) -> Scene {
+        let mut scene = Scene { exaggeration, ..Scene::default() };
+        self.sim.scene(&mut scene);
+        scene.planned = self.sim.machine.scene_point(self.sim.control.planned_pos());
+        scene
+    }
+
     /// Runs whole base steps for `seconds` of simulated time and reports the samples.
     pub fn advance(&mut self, seconds: f64, events: &mut Vec<Event>) {
         let mut travelled = Vec::new();
@@ -360,6 +391,10 @@ impl Runner {
                 events.push(Event::Refused("ui-drive-tripped", String::new()));
             }
             self.tripped = tripped;
+            if let Some(why) = self.sim.pick_refused.filter(|_| self.pick_refused.is_none()) {
+                events.push(Event::Refused(why, String::new()));
+            }
+            self.pick_refused = self.sim.pick_refused;
             // A monitor's trip (effects.drive_monitoring): which, and each drive's fault reaction, at once while the
             // axes ramp down or coast; then how far each axis went until the machine stood.
             if let Some(fault) = &self.sim.control.fault {
@@ -446,7 +481,8 @@ pub fn reach_parts(machine: &dyn sim_core::Machine, pose: &[f64]) -> Vec<sim_cor
 pub struct Session {
     requests: Sender<Request>,
     events: Arc<Mutex<Outbox>>,
-    thread: JoinHandle<()>,
+    /// `None` where a `Driver` runs it.
+    thread: Option<JoinHandle<()>>,
     news: Arc<Mutex<ViewNews>>,
     pub signals: Vec<SignalInfo>,
     pub axes: Vec<AxisInfo>,
@@ -460,9 +496,143 @@ pub struct Session {
     pub reach: Vec<sim_core::Part>,
 }
 
+/// The simulation of a `Session` where the thread that has it says how far it goes.
+pub struct Driver {
+    runner: Runner,
+    inbox: Receiver<Request>,
+    outbox: Arc<Mutex<Outbox>>,
+    news: Arc<Mutex<ViewNews>>,
+    /// The scenes of the two steps around the moment last asked for.
+    scenes: crate::replay::Scenes,
+}
+
+impl Driver {
+    /// Runs in real time until the session is gone.
+    fn live(self) {
+        let Self { mut runner, inbox, outbox, news, .. } = self;
+        let (mut paused, mut speed, mut owed, mut exaggeration) = (false, 1.0, 0.0, 1.0);
+        // When the mode started showing; meanwhile the simulation waits.
+        let mut mode: Option<Instant> = None;
+        let mut picked: Option<crate::insight::ShownMode> = None;
+        let (mut last, mut last_scene) = (Instant::now(), Instant::now() - Duration::from_secs(1));
+        // The simulated time the next scene is due.
+        let mut due = 0.0;
+        let mut last_mode = last_scene;
+        let (mut batch, mut configs) = (Vec::new(), Vec::new());
+        loop {
+            loop {
+                let request = inbox.try_recv();
+                // Commands stay in their place among the configs.
+                if !configs.is_empty() && matches!(request, Ok(Request::Command(_)) | Err(TryRecvError::Empty)) {
+                    runner.reconfigure(&mut configs, &mut batch);
+                }
+                match request {
+                    // Asked to end, or nobody is left to ask.
+                    Ok(Request::Quit) | Err(TryRecvError::Disconnected) => return,
+                    Ok(Request::Pause(on)) => paused = on,
+                    Ok(Request::Speed(factor)) => speed = factor.clamp(0.0, 100.0),
+                    Ok(Request::Exaggeration(factor)) => exaggeration = factor.clamp(1.0, 1.0e4),
+                    Ok(Request::Mode(on)) => mode = if on { mode.or(Some(Instant::now())) } else { None },
+                    Ok(Request::ModeShape(shape)) => picked = shape,
+                    Ok(Request::Reconfigure(cfg)) => configs.push(cfg),
+                    Ok(other) => runner.handle(other, &mut batch),
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
+            // The wall clock only decides how many steps are due; the core never sees it.
+            let now = Instant::now();
+            if !paused && mode.is_none() {
+                owed += (now - last).as_secs_f64() * speed;
+            }
+            last = now;
+            // A machine too slow for the requested speed falls behind instead of piling up work.
+            owed = f64::min(owed, 0.05);
+            let whole = (owed / runner.sim.dt).floor() * runner.sim.dt;
+            owed -= whole;
+            // Scenes at even simulated times, however late this thread wakes: `SCENE_EVERY` apart as the user sees
+            // them, so that a slowed run has as many to a second as a fast one.
+            let (every, until) = ((SCENE_EVERY * speed).max(runner.sim.dt), runner.sim.time() + whole);
+            due = f64::clamp(due, runner.sim.time(), runner.sim.time() + every);
+            while due <= until && !paused && mode.is_none() {
+                runner.advance(due - runner.sim.time(), &mut batch);
+                batch.push(Event::Scene(runner.scene(exaggeration)));
+                (due, last_scene) = (due + every, now);
+            }
+            runner.advance(until - runner.sim.time(), &mut batch);
+            if now - last_scene > Duration::from_millis(8) {
+                let swinging = mode.and_then(|since| {
+                    mode_scene(&runner.sim, exaggeration, since.elapsed().as_secs_f64(), picked.as_ref())
+                });
+                batch.push(Event::Scene(swinging.unwrap_or_else(|| runner.scene(exaggeration))));
+                last_scene = now;
+            }
+            if now - last_mode > Duration::from_millis(100) {
+                last_mode = now;
+                if let Ok(mut news) = news.lock() {
+                    news.has_mode =
+                        picked.is_some() || runner.sim.machine.mode_shape(runner.sim.control.planned_pos()).is_some();
+                }
+            }
+            tell_news(&mut runner, &news);
+            // Held only to move the batch over: the interface never makes the physics wait for a frame.
+            let Ok(mut outbox) = outbox.lock() else { return };
+            batch.drain(..).for_each(|event| outbox.push(event));
+            drop(outbox);
+            // Paused and not swinging in a mode, nothing moves: look for requests less often, so that a paused
+            // machine in a window that idles (`update_mode` in main.rs) costs next to no processor time.
+            std::thread::sleep(Duration::from_millis(if paused && mode.is_none() { 20 } else { 1 }));
+        }
+    }
+
+    /// The machine at the simulated time `time`, which only goes on: between two steps mixed of both, so that a film slowed
+    /// down a hundred times moves evenly. What the run told on the way is in the session.
+    pub fn scene_at(&mut self, time: f64, exaggeration: f64) -> Scene {
+        let mut told = Vec::new();
+        while let Ok(request) = self.inbox.try_recv() {
+            self.runner.handle(request, &mut told);
+        }
+        let dt = self.runner.sim.dt;
+        // A hair over, so that a moment that is a step's but for its last digit is that step's.
+        let before = (time / dt + 1e-6).floor().max(0.0);
+        for step in [before, before + 1.0] {
+            let to_go = step * dt - self.runner.sim.time();
+            if self.scenes.is_empty() || to_go > 0.5 * dt {
+                self.runner.advance(to_go.max(0.0), &mut told);
+                self.scenes.push_back((self.runner.sim.time(), self.runner.scene(exaggeration)));
+            }
+        }
+        self.scenes.drain(..self.scenes.len().saturating_sub(2));
+        tell_news(&mut self.runner, &self.news);
+        if let Ok(mut outbox) = self.outbox.lock() {
+            told.into_iter().for_each(|event| outbox.push(event));
+        }
+        crate::replay::at(&self.scenes, time).unwrap_or_default()
+    }
+}
+
+/// Hands the travelled path's new points on to the window.
+fn tell_news(runner: &mut Runner, news: &Mutex<ViewNews>) {
+    if let Ok(mut news) = news.lock() {
+        if std::mem::take(&mut runner.trail_restarted) {
+            (news.restarted, news.trail) = (true, Vec::new());
+        }
+        news.trail.append(&mut runner.trail_points);
+        let over = news.trail.len().saturating_sub(TRAIL);
+        news.trail.drain(..over);
+    }
+}
+
 impl Session {
+    /// The machine simulated in real time, on a thread of its own.
     pub fn start(entry: &'static MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
-        let mut runner = Runner::new(entry, cfg)?;
+        let (mut session, driver) = Self::driven(entry, cfg)?;
+        session.thread = Some(std::thread::spawn(move || driver.live()));
+        Ok(session)
+    }
+
+    /// The machine simulated no further than the `Driver` is told to: for a film, whose pictures are of set moments.
+    pub fn driven(entry: &'static MachineEntry, cfg: &Config) -> Result<(Self, Driver), ConfigError> {
+        let runner = Runner::new(entry, cfg)?;
         let signals = runner.sim.signal_infos();
         let (axes, motors) = (runner.sim.machine.axes().to_vec(), runner.sim.machine.motors().to_vec());
         let motor_linear = (0..motors.len()).map(|k| runner.sim.machine.motor_linear(k)).collect();
@@ -470,79 +640,13 @@ impl Session {
         let reach = reach_parts(runner.sim.machine.as_ref(), runner.sim.control.planned_pos());
         let (requests, inbox) = channel();
         let events = Arc::new(Mutex::new(Outbox::default()));
-        let outbox = events.clone();
         let news = Arc::new(Mutex::new(ViewNews::default()));
-        let window_news = news.clone();
-        if let Ok(mut outbox) = outbox.lock() {
+        if let Ok(mut outbox) = events.lock() {
             outbox.push(Event::Limits(runner.sim.limit_violations.clone()));
         }
-        let thread = std::thread::spawn(move || {
-            let (mut paused, mut speed, mut owed, mut exaggeration) = (false, 1.0, 0.0, 1.0);
-            // When the mode started showing; meanwhile the simulation waits.
-            let mut mode: Option<Instant> = None;
-            let mut picked: Option<crate::insight::ShownMode> = None;
-            let (mut last, mut last_scene) = (Instant::now(), Instant::now() - Duration::from_secs(1));
-            let mut batch = Vec::new();
-            loop {
-                loop {
-                    match inbox.try_recv() {
-                        // Asked to end, or nobody is left to ask.
-                        Ok(Request::Quit) | Err(TryRecvError::Disconnected) => return,
-                        Ok(Request::Pause(on)) => paused = on,
-                        Ok(Request::Speed(factor)) => speed = factor.clamp(0.0, 100.0),
-                        Ok(Request::Exaggeration(factor)) => exaggeration = factor.clamp(1.0, 1.0e4),
-                        Ok(Request::Mode(on)) => mode = if on { mode.or(Some(Instant::now())) } else { None },
-                        Ok(Request::ModeShape(shape)) => picked = shape,
-                        Ok(other) => runner.handle(other, &mut batch),
-                        Err(TryRecvError::Empty) => break,
-                    }
-                }
-                // The wall clock only decides how many steps are due; the core never sees it.
-                let now = Instant::now();
-                if !paused && mode.is_none() {
-                    owed += (now - last).as_secs_f64() * speed;
-                }
-                last = now;
-                // A machine too slow for the requested speed falls behind instead of piling up work.
-                owed = f64::min(owed, 0.05);
-                let whole = (owed / runner.sim.dt).floor() * runner.sim.dt;
-                runner.advance(whole, &mut batch);
-                owed -= whole;
-                if now - last_scene > Duration::from_millis(8) {
-                    let swinging = mode.and_then(|since| {
-                        mode_scene(&runner.sim, exaggeration, since.elapsed().as_secs_f64(), picked.as_ref())
-                    });
-                    let scene = swinging.unwrap_or_else(|| {
-                        let mut scene = Scene { exaggeration, ..Scene::default() };
-                        runner.sim.scene(&mut scene);
-                        scene.planned = runner.sim.machine.scene_point(runner.sim.control.planned_pos());
-                        scene
-                    });
-                    batch.push(Event::Scene(scene));
-                    last_scene = now;
-                    if let Ok(mut news) = news.lock() {
-                        news.has_mode = picked.is_some()
-                            || runner.sim.machine.mode_shape(runner.sim.control.planned_pos()).is_some();
-                    }
-                }
-                if let Ok(mut news) = news.lock() {
-                    if std::mem::take(&mut runner.trail_restarted) {
-                        (news.restarted, news.trail) = (true, Vec::new());
-                    }
-                    news.trail.append(&mut runner.trail_points);
-                    let over = news.trail.len().saturating_sub(TRAIL);
-                    news.trail.drain(..over);
-                }
-                // Held only to move the batch over: the interface never makes the physics wait for a frame.
-                let Ok(mut outbox) = outbox.lock() else { return };
-                batch.drain(..).for_each(|event| outbox.push(event));
-                drop(outbox);
-                // Paused and not swinging in a mode, nothing moves: look for requests less often, so that a paused
-                // machine in a window that idles (`update_mode` in main.rs) costs next to no processor time.
-                std::thread::sleep(Duration::from_millis(if paused && mode.is_none() { 20 } else { 1 }));
-            }
-        });
-        Ok(Self { requests, events, thread, news: window_news, signals, axes, travel, motors, motor_linear, reach })
+        let driver = Driver { runner, inbox, outbox: events.clone(), news: news.clone(), scenes: Default::default() };
+        let session = Self { requests, events, thread: None, news, signals, axes, travel, motors, motor_linear, reach };
+        Ok((session, driver))
     }
 
     /// The travelled path's points with their speed and plan since the last call, whether the path started anew
@@ -563,7 +667,7 @@ impl Session {
 
     /// The simulation thread is gone. Nobody asked it to end while the session lives, so it panicked.
     pub fn ended(&self) -> bool {
-        self.thread.is_finished()
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished)
     }
 
     pub fn send(&self, request: Request) {
@@ -584,6 +688,40 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// A film's simulation goes to the moments asked for and no further, and between two steps the parts are between: at a
+    /// hundredth of a step apart the tool goes on evenly. It is the run the machine makes
+    /// live: the same samples.
+    #[test]
+    fn a_driven_session_is_the_same_run_at_the_moments_asked_for() {
+        let entry = sim_machines::MACHINES[0];
+        let cfg = entry.config();
+        let (session, mut driver) = Session::driven(entry, &cfg).unwrap();
+        session.send(Request::Command(Command::StartCycle));
+        let samples = |events: Vec<Event>| -> Vec<Vec<f64>> {
+            events.into_iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None }).collect()
+        };
+        assert_eq!(driver.scene_at(0.0, 1.0).time, 0.0);
+        let mut last = driver.scene_at(0.3, 1.0);
+        assert!((0.3..0.3 + 3.0 * driver.runner.sim.dt).contains(&driver.runner.sim.time()));
+        let dt = driver.runner.sim.dt;
+        let mut ways = Vec::new();
+        for k in 1..=200 {
+            let scene = driver.scene_at(0.3 + k as f64 * dt / 100.0, 1.0);
+            let (a, b) = (last.tool.unwrap(), scene.tool.unwrap());
+            ways.push((0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt());
+            last = scene;
+        }
+        let (least, most) = ways.iter().fold((f64::MAX, 0.0f64), |(l, m), w| (l.min(*w), m.max(*w)));
+        assert!(least > 0.5 * most && most > 0.0, "{least} {most}");
+        let mut runner = Runner::new(entry, &cfg).unwrap();
+        let mut events = Vec::new();
+        runner.handle(Request::Command(Command::StartCycle), &mut events);
+        runner.advance(driver.runner.sim.time(), &mut events);
+        let (own, live) = (samples(session.drain()), samples(events));
+        assert!(own.len() > 290 && own == live, "{} {}", own.len(), live.len());
+        assert!(!session.ended());
+    }
+
     /// A reader that is behind: the queue used to grow without bound. It keeps the newest samples, the
     /// newest scene and every answer.
     #[test]
@@ -598,7 +736,7 @@ mod tests {
             if n == BACKLOG {
                 outbox.push(Event::Configured(Ok(Vec::new())));
             }
-            assert!(outbox.events.len() <= BACKLOG + 3);
+            assert!(outbox.events.len() <= BACKLOG + SCENES + 2);
         }
         let events = outbox.drain();
         let samples: Vec<f64> =
@@ -608,7 +746,7 @@ mod tests {
             (BACKLOG, (2 * BACKLOG) as f64, (3 * BACKLOG - 1) as f64)
         );
         assert!(samples.windows(2).all(|w| w[1] == w[0] + 1.0), "the samples that are left are out of order");
-        assert_eq!(events.iter().filter(|e| matches!(e, Event::Scene(_))).count(), 1);
+        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(_))).count()));
         assert!(
             matches!(events[0], Event::Refused("first", _))
                 && events.iter().any(|e| matches!(e, Event::Configured(Ok(_))))
@@ -634,15 +772,15 @@ mod tests {
         // Looked at, not read: the oldest sample waiting is of 0.5 s once the first 500 have been dropped.
         let time = |e: &Event| if let Event::Sample(s) = e { Some(s[0]) } else { None };
         while session.events.lock().unwrap().events.iter().find_map(time).is_none_or(|oldest| oldest < 0.5) {
-            assert!(session.events.lock().unwrap().events.len() <= BACKLOG + 2, "more waits than is kept");
+            assert!(session.events.lock().unwrap().events.len() <= BACKLOG + SCENES + 1, "more waits than is kept");
             patience();
         }
         session.send(Request::Speed(1.0));
         let events = session.drain();
         let mut times: Vec<f64> = events.iter().filter_map(time).collect();
         assert_eq!(times.len(), BACKLOG);
-        assert!(events.len() <= BACKLOG + 2, "{} events waited", events.len());
-        assert_eq!(events.iter().filter(|e| matches!(e, Event::Scene(_))).count(), 1);
+        assert!(events.len() <= BACKLOG + SCENES + 1, "{} events waited", events.len());
+        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(_))).count()));
         // What was read first reaches up to where the next read goes on: nothing newer was dropped. (Unless this thread
         // did not run for so long that the queue was full again: then the read after that one tells.)
         let newer = loop {
@@ -656,6 +794,30 @@ mod tests {
         };
         let last = times[times.len() - 1];
         assert!((newer[0] - last - 1e-3).abs() < 1e-9, "{last} then {}", newer[0]);
+    }
+
+    /// Edits that pile up, as a drag sends them: only the newest that is not refused is applied, and each has its answer in
+    /// its place, which is how the model tells which config the simulation has (`Model::sent`).
+    #[test]
+    fn of_edits_that_wait_only_the_newest_is_applied() {
+        let entry = sim_machines::MACHINES[0];
+        let with = |torque: f64| {
+            let mut config = entry.config();
+            config.set("drive.peak_torque_nm", toml::Value::Float(torque)).unwrap();
+            config
+        };
+        let mut runner = Runner::new(entry, &entry.config()).unwrap();
+        let mut events = Vec::new();
+        runner.reconfigure(&mut vec![with(3.6), with(0.0), with(3.5), with(0.0)], &mut events);
+        assert!(
+            matches!(
+                events[..],
+                [Event::Superseded, Event::Superseded, Event::Configured(Ok(_)), Event::Configured(Err(_))]
+            ),
+            "{} answers",
+            events.len()
+        );
+        assert_eq!(runner.sim.control.drive_params_of(0).peak_torque, 3.5);
     }
 
     /// Dropping a session (switching machine) does not wait for the simulation thread. With steps that

@@ -1,0 +1,136 @@
+# What each switch of [effects] is, for `sim-cli full-physics`: physics, which happens on the real machine whether it is
+# simulated or not, or a choice of whoever builds and commissions it. A switch in neither list is an error of the tests.
+# The order is the one they are switched on in: of two that exclude each other the first is kept.
+
+# How the machine is controlled, what it is given to do, and how it is evaluated.
+choice = [
+  "corner_blending",
+  "crash",
+  "drive_monitoring",
+  "fine_interpolation",
+  "friction_feedforward",
+  "input_shaping",
+  "load_encoder",
+  "notch_filter",
+  "payload",
+  "process_force",
+  "regenerative_supply",
+  "shaper_follows_pose",
+  "shared_dc_link",
+  "standstill_current_reduction",
+  "temperature",
+  "tension_taper",
+  "thermal_warm_start",
+  "torque_feedforward",
+  "torque_filter",
+  "velocity_feedforward",
+  "velocity_filter",
+]
+
+# Read by the positioning accuracy test alone (`sim-cli accuracy`): in no cycle.
+not_in_a_cycle = ["lead_error", "thermal_growth"]
+
+# Each with the values it alone brings in, by the start of their keys: what a result with it on rests on.
+[physics]
+gravity = []
+belt_stretch = []
+belt_damping = []
+belt_slack = []
+belt_mass = []
+belt_material_damping = ["belt.damping_time_s"]
+belt_tooth_stiffness = ["belt.tooth_mesh_stiffness_n_m"]
+belt_tooth_jump = ["belt.tooth_jump_factor"]
+belt_wrap = []
+belt_run_offset = ["tool_flex.belt_offset_m"]
+belt_span_vibration = ["ratings.belt_span_resonance_band"]
+belt_pulley_conduction = []
+band_elasticity = []
+guide_friction = []
+load_dependent_friction = []
+bristle_damping_fade = []
+joint_friction = []
+slide_presliding = ["slide.friction_breakaway_n", "slide.friction_stribeck_m_s", "slide.presliding_stiffness_n_m"]
+telescope_friction = []
+cylinder_friction = []
+cylinder_cushion = []
+cylinder_reaction = []
+dancer_friction = []
+winch_friction = []
+motor_friction = []
+motor_stiction = ["motor.friction_breakaway_nm", "motor.friction_stribeck_rad_s"]
+gearbox_backlash = []
+gearbox_efficiency = []
+gearbox_mesh_friction = []
+gearbox_drag = ["gearbox.no_load_"]
+gearbox_lost_motion = ["gearbox.lost_motion_band_rad", "gearbox.hysteresis_rad"]
+gearbox_stiffness_curve = ["gearbox.stiffness_t", "gearbox.stiffness_k"]
+tool_gearbox_body = []
+screw_lead_efficiency = ["screw.friction_coefficient"]
+screw_stiffness_with_position = ["screw.fixed_bearing_at_m"]
+joint_elasticity = []
+shaft_mass = []
+shaft_torsion = []
+torque_ripple = []
+detent_torque = []
+tooth_meshing = []
+frame_compliance = []
+frame_stretch = []
+base_compliance = ["base."]
+base_reaction = []
+z_axis_bending = ["tool_flex.z_axis_bending_stiffness_nm2"]
+beam_vertical_mode = ["beam."]
+beam_sag = ["beam."]
+tool_flex = []
+gantry_yaw = ["gantry."]
+bridge_skew = []
+table_twist = []
+arm_bending = ["upper_arm.bending_"]
+arm_tube_inertia = ["mass.elbow_twist_inertia_kgm2"]
+forearm_inertia = []
+link_elasticity = []
+link_bending = ["link_bending."]
+link_bending_reaction = []
+bar_elasticity = ["arm.bars_axial_"]
+bar_rocking = ["arm.bars_axial_"]
+rotor_gyroscopic = []
+payload_swing = ["arm.payload_swing_"]
+follower_lift_off = ["follower.contact_", "follower.roller_width_m", "follower.guide_friction_n"]
+idlers = ["idler."]
+cable_chain = ["cable_chain."]
+cable_inertia = []
+cable_stretch = []
+cable_damping = []
+rope_stretch = []
+rope_damping = []
+rope_mass = []
+hook_block = []
+floor_contact = []
+web_stretch = []
+web_damping = []
+gripper_time = ["gripper."]
+gripper_dynamics = ["gripper."]
+hard_stops = []
+holding_brake = []
+brake_delay = ["brake."]
+amplifier_backlash = []
+amplifier_compliance = []
+back_emf = []
+voltage_limit = []
+torque_limit = []
+torque_saturation = []
+drive_current_limit = []
+drive_overload = ["ratings.drive_base_load_current_a", "ratings.drive_overload_time_constant_s", "ratings.drive_max_current_time_s", "ratings.drive_chip_"]
+field_weakening = ["motor.pole_pairs", "motor.d_inductance_h"]
+drive_delay = []
+dc_link = []
+braking_resistor_heating = ["ratings.braking_resistor_time_constant_s", "ratings.braking_resistor_rated_rise_k"]
+winding_heating = []
+iron_loss = []
+motor_thermal_nodes = ["motor.winding_resistance_share", "motor.winding_time_constant_s"]
+magnet_temperature = ["motor.magnet_temperature_coefficient_1_k"]
+part_heating = ["thermal."]
+thermal_feedback = ["thermal.", "thermal_feedback."]
+encoder_resolution = []
+sensor_noise = ["drive.encoder_noise_counts", "drive.current_noise_a"]
+fieldbus_delay = ["profile.fieldbus_delay_cycles"]
+fieldbus_jitter = ["profile.fieldbus_jitter_cycles"]

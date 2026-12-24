@@ -1,15 +1,22 @@
 //! What a machine looks like, as data. A machine never renders; a front end draws these parts.
 //! Coordinates in metres: x to the right, y into the depth, z up.
 
+use crate::draw::{FLAT, M3, Motor, UPRIGHT, V3, add, apply, between_turns, columns, compose, dot, mix, norm};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
-    /// Box centred on `pos`.
+    /// Box centred on `pos`, its edges along the part's own axes. A motor's shaft runs along its own y and leaves the
+    /// housing towards its own -y (`draw::motor`).
     Box { size: [f64; 3] },
-    /// Cylinder centred on `pos`, axis along y (pulleys and motors seen from the front), or along z where the part is
-    /// laid flat (`Part::flat`).
+    /// Cylinder centred on `pos`, axis along the part's own y (pulleys and motors seen from the front).
     Cylinder { radius: f64, length: f64 },
-    /// Straight strip from `pos` to `to` (a belt span).
+    /// A screw: a cylinder along the part's own y with a right-handed thread that climbs `lead` a turn.
+    Screw { radius: f64, length: f64, lead: f64 },
+    /// Straight strip from `pos` to `to` (a belt span), its width along the part's own y, as far as that is square to it.
     Segment { to: [f64; 3], width: f64 },
+    /// A plate of any outline, centred on `pos`, its faces square to the part's own y: a cam, a Geneva wheel. The outline
+    /// is a simple closed polygon in the part's own x and z about `pos`, counter-clockwise as seen from the front.
+    Prism { outline: Vec<[f64; 2]>, length: f64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,29 +24,60 @@ pub struct Part {
     pub id: &'static str,
     pub shape: Shape,
     pub pos: [f64; 3],
-    /// Rotation about the depth axis in radians, from +x towards +z: what turns a pulley's spoke.
+    /// How far the part has turned about its own y axis, in radians, from its own +x towards its own +z (seen from the
+    /// front, counter-clockwise): what turns a pulley and its spoke. It counts whole turns, so that a view between two
+    /// scenes turns the way and as far as the part did.
     pub angle: f64,
-    /// Laid flat (`lay_flat`): the box or cylinder, after `angle`, turned a quarter turn about x, its y axis to -z and its
-    /// z axis to +y. A segment is never flat: its ends give its direction.
-    pub flat: bool,
+    /// Which way the part stands: its own axes in the scene as the columns, before `angle` turns it in itself. Upright
+    /// (`draw::UPRIGHT`) they are the scene's.
+    pub rot: M3,
     pub color: [f32; 3],
     /// -1..1, drawn as a colour shift: belt tension below or above pretension.
     pub highlight: f32,
     /// Temperature rise as a share of the part's rated limit, where it is computed: drawn from cold to hot in place
     /// of the part's colour. Set by the simulation, not by the machine.
     pub heat: Option<f32>,
+    /// Only there to be seen and to be in the CAD file: a cable, a hose, a coupling, a limit stop. It takes no part in
+    /// collisions and clearances, nor in the room the machine needs.
+    pub visual: bool,
+    /// Of a motor: its positive torque turns the shaft against `angle` (`draw::motor`).
+    pub reversed: bool,
 }
 
 impl Part {
     pub fn new(id: &'static str, shape: Shape, pos: [f64; 3], color: [f32; 3]) -> Self {
-        Self { id, shape, pos, angle: 0.0, flat: false, color, highlight: 0.0, heat: None }
+        let (highlight, heat, visual, reversed) = (0.0, None, false, false);
+        Self { id, shape, pos, angle: 0.0, rot: UPRIGHT, color, highlight, heat, visual, reversed }
     }
     pub fn turned(mut self, angle: f64) -> Self {
         self.angle = angle;
         self
     }
+    /// Stands with its own axes along the columns of `rot`, where it is.
+    pub fn facing(mut self, rot: M3) -> Self {
+        self.rot = rot;
+        self
+    }
     pub fn highlighted(mut self, highlight: f32) -> Self {
         self.highlight = highlight;
+        self
+    }
+    /// Only to be seen (`Part::visual`).
+    pub fn seen(mut self) -> Self {
+        self.visual = true;
+        self
+    }
+    /// Turns the part by `rot` about the origin and moves it by `at`: from the frame of a link it was drawn in to where
+    /// that link is.
+    pub fn carry(&mut self, rot: &M3, at: V3) {
+        self.pos = add(apply(rot, self.pos), at);
+        if let Shape::Segment { to, .. } = &mut self.shape {
+            *to = add(apply(rot, *to), at);
+        }
+        self.rot = compose(rot, &self.rot);
+    }
+    pub fn carried(mut self, rot: &M3, at: V3) -> Self {
+        self.carry(rot, at);
         self
     }
     /// Turns the part, drawn upright, a quarter turn about the x axis through the origin: (x, y, z) to (x, z, -y). Seen
@@ -47,16 +85,95 @@ impl Part {
     /// For a wheel of a belt in the x-y plane (an H-bot's): draw it upright at (x, y) in the x-z plane at depth -z, then
     /// lay it flat.
     pub fn lay_flat(&mut self) {
-        let turn = |p: [f64; 3]| [p[0], p[2], -p[1]];
-        self.pos = turn(self.pos);
-        match &mut self.shape {
-            Shape::Segment { to, .. } => *to = turn(*to),
-            _ => self.flat = true,
+        self.carry(&FLAT, [0.0; 3]);
+    }
+    /// Whether the part was laid flat, no more and no less.
+    pub fn is_flat(&self) -> bool {
+        self.rot == FLAT
+    }
+    /// The part's own axes in the scene, turned by its `angle`: x, y and z.
+    pub fn axes(&self) -> [V3; 3] {
+        let (sin, cos) = self.angle.sin_cos();
+        let [x, y, z] = columns(&self.rot);
+        [std::array::from_fn(|i| x[i] * cos + z[i] * sin), y, std::array::from_fn(|i| z[i] * cos - x[i] * sin)]
+    }
+    /// The axes of a strip (`Shape::Segment`) and its length: along it, across its width and through its thickness. A
+    /// strip of no length lies along the part's own x.
+    pub fn strip(&self, to: V3) -> ([V3; 3], f64) {
+        use crate::draw::{cross, norm, scale, sub, unit};
+        let ([x, y, z], along) = (columns(&self.rot), sub(to, self.pos));
+        let length = norm(along);
+        let along = if length > 1e-9 { scale(along, 1.0 / length) } else { x };
+        // Its width as near to the own y as it goes; a strip along the own y has it along the own z.
+        let across = cross(along, cross(y, along));
+        let across = if norm(across) > 1e-3 { unit(across) } else { unit(cross(along, cross(z, along))) };
+        ([along, across, cross(along, across)], length)
+    }
+    /// Whether one of the words of its id ("rotor-bar" is a rotor's and a bar) is one of `words`.
+    pub fn is(&self, words: &[&str]) -> bool {
+        self.id.split(['-', '_', '.', ' ']).any(|word| words.contains(&word))
+    }
+    /// The thickness of a strip `width` wide: 4 mm of a belt or a web, anything else is as thick as it is wide.
+    pub fn thickness(&self, width: f64) -> f64 {
+        if self.is(&["belt", "web", "film", "sheet"]) { 0.004 } else { width }
+    }
+    /// Whether a strip is round: a rope, a hose, a rod.
+    pub fn is_round(&self) -> bool {
+        self.is(&["cable", "rope", "sling", "hose", "wire", "rod", "forearm", "cylinder", "leg", "strut"])
+    }
+    /// The least box along the scene's axes round a box, cylinder or plate, as half its edges; a strip's is of its `pos`
+    /// alone.
+    pub fn half_extent(&self) -> V3 {
+        let axes = self.axes();
+        let over = |half: V3| -> V3 { std::array::from_fn(|i| (0..3).map(|k| axes[k][i].abs() * half[k]).sum()) };
+        match &self.shape {
+            Shape::Box { size } => over(size.map(|s| s.abs() / 2.0)),
+            // A disc reaches r sin(angle between its axis and the direction).
+            Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => std::array::from_fn(|i| {
+                let a = axes[1][i];
+                a.abs() * length.abs() / 2.0 + radius * (1.0 - a * a).max(0.0).sqrt()
+            }),
+            Shape::Prism { outline, length } => {
+                let far = |i: usize| {
+                    outline.iter().map(|p| (p[0] * axes[0][i] + p[1] * axes[2][i]).abs()).fold(0.0, f64::max)
+                };
+                std::array::from_fn(|i| far(i) + axes[1][i].abs() * length.abs() / 2.0)
+            }
+            Shape::Segment { .. } => [0.0; 3],
         }
     }
-    /// The direction a vector of the upright part points in the scene: as it is, or turned as `lay_flat` turns it.
-    pub fn oriented(&self, v: [f64; 3]) -> [f64; 3] {
-        if self.flat { [v[0], v[2], -v[1]] } else { v }
+    /// This part on its way to `next`, the same part a little later: `f` from 0 to 1.
+    fn between(&self, next: &Part, f: f64) -> Part {
+        let near = if f < 0.5 { self } else { next };
+        let mix32 = |a: f32, b: f32| a + (b - a) * f as f32;
+        let shape = match (&self.shape, &next.shape) {
+            (Shape::Box { size: a }, Shape::Box { size: b }) => Shape::Box { size: mix(*a, *b, f) },
+            (Shape::Cylinder { radius: a, length: l }, Shape::Cylinder { radius: b, length: m }) => {
+                Shape::Cylinder { radius: a + (b - a) * f, length: l + (m - l) * f }
+            }
+            (Shape::Screw { radius, length: l, lead }, Shape::Screw { length: m, .. }) => {
+                Shape::Screw { radius: *radius, length: l + (m - l) * f, lead: *lead }
+            }
+            (Shape::Segment { to: a, width }, Shape::Segment { to: b, width: w }) => {
+                Shape::Segment { to: mix(*a, *b, f), width: width + (w - width) * f }
+            }
+            _ => near.shape.clone(),
+        };
+        Part {
+            id: near.id,
+            shape,
+            pos: mix(self.pos, next.pos, f),
+            angle: self.angle + (next.angle - self.angle) * f,
+            rot: between_turns(&self.rot, &next.rot, f),
+            color: std::array::from_fn(|c| mix32(self.color[c], next.color[c])),
+            highlight: mix32(self.highlight, next.highlight),
+            heat: match (self.heat, next.heat) {
+                (Some(a), Some(b)) => Some(mix32(a, b)),
+                _ => near.heat,
+            },
+            visual: near.visual,
+            reversed: near.reversed,
+        }
     }
 }
 
@@ -91,6 +208,8 @@ pub struct Frame {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
+    /// The simulated time it shows, s. Filled in by whoever steps the machine, not by the machine.
+    pub time: f64,
     pub parts: Vec<Part>,
     pub labels: Vec<Label>,
     /// The frames of the machine's links, for a CAD mesh of each (`<id>.glb`, in the link's frame) to move with. Filled
@@ -99,7 +218,8 @@ pub struct Scene {
     /// Forces worth seeing, e.g. the belt's pull on the carriage. Filled in by the machine.
     pub arrows: Vec<Arrow>,
     /// Where the tool is in the scene right now (`Machine::scene_point` of its pose), for drawing the path
-    /// it travels. Filled in by whoever steps the machine, not by the machine; `None` where there is no mapping.
+    /// it travels. A machine that draws its deflections larger fills in where the tool then is; else whoever steps the
+    /// machine does. `None` where there is no mapping.
     pub tool: Option<[f64; 3]>,
     /// Where the plan has the tool now (`Machine::scene_point` of the planned pose), filled in like `tool`.
     pub planned: Option<[f64; 3]>,
@@ -118,6 +238,7 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self {
+            time: 0.0,
             parts: Vec::new(),
             labels: Vec::new(),
             frames: Vec::new(),
@@ -129,6 +250,141 @@ impl Default for Scene {
             clearance: None,
             first_contact: None,
         }
+    }
+}
+
+/// The places in `after` of what `before` has at each place, matched by its name and by which one of that name it is.
+/// The same names in the same order, as a machine draws them from one moment to the next, are matched as they stand.
+fn matches<T, K: Eq + std::hash::Hash>(before: &[T], after: &[T], name: impl Fn(&T) -> K) -> Vec<Option<usize>> {
+    if before.len() == after.len() && before.iter().zip(after).all(|(a, b)| name(a) == name(b)) {
+        return (0..before.len()).map(Some).collect();
+    }
+    let mut places: std::collections::HashMap<K, std::collections::VecDeque<usize>> = Default::default();
+    for (i, item) in after.iter().enumerate() {
+        places.entry(name(item)).or_default().push_back(i);
+    }
+    before.iter().map(|item| places.get_mut(&name(item))?.pop_front()).collect()
+}
+
+/// A part that goes faster than this between two scenes did not go there: it is another one of its name (a part on a
+/// conveyor that moved up in the list), or was put there. m/s; nothing the machines move is a third as fast.
+const JUMP: f64 = 40.0;
+
+impl Scene {
+    /// The scene at `time` between this one and `next`, a later one of the same machine: places, turns, the ends of
+    /// strips, forces and values go evenly from one to the other. What only one of the two has, or what jumped, is as in the nearer
+    /// one.
+    pub fn between(&self, next: &Scene, time: f64) -> Scene {
+        let span = next.time - self.time;
+        let f = if span > 0.0 { ((time - self.time) / span).clamp(0.0, 1.0) } else { 1.0 };
+        // Which way round does not matter to what is mixed: the nearer scene's list is the one kept.
+        let (near, far, g) = if f < 0.5 { (self, next, f) } else { (next, self, 1.0 - f) };
+        let reach = JUMP * span + 1e-3;
+        let went = |a: V3, b: V3| (0..3).all(|i| (a[i] - b[i]).abs() <= reach);
+        let point = |a: Option<V3>, b: Option<V3>| match (a, b) {
+            (Some(a), Some(b)) if went(a, b) => Some(mix(a, b, g)),
+            _ => a,
+        };
+        fn mixed<T: Clone, K: Eq + std::hash::Hash>(
+            near: &[T],
+            far: &[T],
+            name: impl Fn(&T) -> K,
+            mix: impl Fn(&T, &T) -> Option<T>,
+        ) -> Vec<T> {
+            let places = matches(near, far, name);
+            near.iter()
+                .zip(places)
+                .map(|(a, at)| at.and_then(|i| mix(a, &far[i])).unwrap_or_else(|| a.clone()))
+                .collect()
+        }
+        Scene {
+            time: self.time + span * f,
+            parts: mixed(&near.parts, &far.parts, |p| p.id, |a, b| went(a.pos, b.pos).then(|| a.between(b, g))),
+            labels: mixed(
+                &near.labels,
+                &far.labels,
+                |l| (l.owner_key, l.unit_key),
+                |a, b| went(a.pos, b.pos).then(|| Label { pos: mix(a.pos, b.pos, g), ..a.clone() }),
+            ),
+            frames: mixed(
+                &near.frames,
+                &far.frames,
+                |f| f.id.clone(),
+                |a, b| {
+                    let rot = between_turns(&a.rot, &b.rot, g);
+                    Some(Frame { id: a.id.clone(), pos: mix(a.pos, b.pos, g), rot })
+                },
+            ),
+            arrows: mixed(
+                &near.arrows,
+                &far.arrows,
+                |a| a.owner_key,
+                |a, b| {
+                    let force = mix(a.force, b.force, g);
+                    went(a.pos, b.pos).then(|| Arrow { pos: mix(a.pos, b.pos, g), force, owner_key: a.owner_key })
+                },
+            ),
+            tool: point(near.tool, far.tool),
+            planned: point(near.planned, far.planned),
+            exaggeration: near.exaggeration,
+            obstacles: mixed(
+                &near.obstacles,
+                &far.obstacles,
+                |o| o.name.clone(),
+                |a, b| {
+                    (went(a.aabb.centre, b.aabb.centre) && a.away == b.away).then(|| {
+                        let mut o = a.clone();
+                        o.aabb.centre = mix(a.aabb.centre, b.aabb.centre, g);
+                        o
+                    })
+                },
+            ),
+            clearance: match (near.clearance, far.clearance) {
+                (Some(a), Some(b)) if went(a.0, b.0) && went(a.1, b.1) => {
+                    Some((mix(a.0, b.0, g), mix(a.1, b.1, g), a.2 + (b.2 - a.2) * g))
+                }
+                (a, _) => a,
+            },
+            first_contact: near.first_contact,
+        }
+    }
+
+    /// Draws the deflections `exaggeration` times as large: `rest` is the same machine drawn at the same moment with nothing
+    /// deflected, part for part, and everything goes from its place there that many times as far as it did, turns included.
+    pub fn enlarge(&mut self, rest: &Scene) {
+        let k = self.exaggeration;
+        let same =
+            self.parts.len() == rest.parts.len() && self.parts.iter().zip(&rest.parts).all(|(a, b)| a.id == b.id);
+        if k == 1.0 || !same || self.arrows.len() != rest.arrows.len() || self.frames.len() != rest.frames.len() {
+            return;
+        }
+        for (part, rest) in self.parts.iter_mut().zip(&rest.parts) {
+            let far = rest.between(part, k);
+            (part.pos, part.rot, part.angle, part.shape) = (far.pos, far.rot, far.angle, far.shape);
+        }
+        for (frame, rest) in self.frames.iter_mut().zip(&rest.frames) {
+            (frame.pos, frame.rot) = (mix(rest.pos, frame.pos, k), between_turns(&rest.rot, &frame.rot, k));
+        }
+        self.arrows.iter_mut().zip(&rest.arrows).for_each(|(a, rest)| a.pos = mix(rest.pos, a.pos, k));
+        self.labels.iter_mut().zip(&rest.labels).for_each(|(l, rest)| l.pos = mix(rest.pos, l.pos, k));
+        if let (Some(tool), Some(rest)) = (&mut self.tool, rest.tool) {
+            *tool = mix(rest, *tool, k);
+        }
+    }
+
+    /// Turns by `rot` and moves by `at` everything drawn since the scene had `parts` parts, `labels` labels and `arrows`
+    /// arrows (`Scene::marks`).
+    pub fn carry_since(&mut self, [parts, labels, arrows]: [usize; 3], rot: &M3, at: V3) {
+        self.parts[parts..].iter_mut().for_each(|p| p.carry(rot, at));
+        self.labels[labels..].iter_mut().for_each(|l| l.pos = add(apply(rot, l.pos), at));
+        for a in &mut self.arrows[arrows..] {
+            (a.pos, a.force) = (add(apply(rot, a.pos), at), apply(rot, a.force));
+        }
+    }
+
+    /// How many parts, labels and arrows there are.
+    pub fn marks(&self) -> [usize; 3] {
+        [self.parts.len(), self.labels.len(), self.arrows.len()]
     }
 }
 
@@ -190,6 +446,13 @@ impl Capsule {
     /// radii. Negative in an overlap, then up to the radii's sum where the segments cross (a measure of how deep, not
     /// the exact depth).
     pub fn gap_capsule(&self, other: &Capsule) -> f64 {
+        let (p, q) = self.nearest(other);
+        let apart = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f64>().sqrt();
+        apart - self.radius - other.radius
+    }
+
+    /// The nearest points of the two capsules' middle lines, one on each.
+    pub fn nearest(&self, other: &Capsule) -> ([f64; 3], [f64; 3]) {
         let sub = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| a[i] - b[i]) };
         let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let (d1, d2, r) = (sub(self.to, self.from), sub(other.to, other.from), sub(self.from, other.from));
@@ -217,8 +480,7 @@ impl Capsule {
                 }
             }
         };
-        let apart: [f64; 3] = std::array::from_fn(|i| (self.from[i] + s * d1[i]) - (other.from[i] + t * d2[i]));
-        dot(apart, apart).sqrt() - self.radius - other.radius
+        (std::array::from_fn(|i| self.from[i] + s * d1[i]), std::array::from_fn(|i| other.from[i] + t * d2[i]))
     }
 
     /// The least and greatest corner of the box along the scene's axes around the capsule.
@@ -371,18 +633,38 @@ impl Obstacle {
     }
 }
 
-/// The boxes among `parts` (as a machine draws them in its scene) whose id is one of `ids`, turned or not: what
+/// How low the parts reach, m.
+pub fn lowest(parts: &[Part]) -> f64 {
+    let low = |part: &Part| match part.shape {
+        Shape::Segment { to, width } => part.pos[2].min(to[2]) - 0.5 * width,
+        _ => part.pos[2] - part.half_extent()[2],
+    };
+    parts.iter().map(low).fold(f64::INFINITY, f64::min)
+}
+
+/// The boxes among `parts` (as a machine draws them in its scene) whose id is one of `ids`: what
 /// `Machine::collision_bodies` takes for the parts that move with the tool. A machine passes only the parts it needs:
 /// drawing the whole scene every base step made the live check about three times as slow as the run without it.
+/// A part that stands turned (`Part::rot`) gives the least box along the scene's axes round it; its `angle`, a lean of
+/// thousandths of a radian where a box has one, is left out.
 pub fn scene_boxes(parts: &[Part], ids: &[&str]) -> Vec<Aabb> {
     parts
         .iter()
         .filter(|part| ids.contains(&part.id))
         .filter_map(|part| match part.shape {
-            Shape::Box { size } => Some(Aabb { centre: part.pos, size: size.map(f64::abs) }),
+            Shape::Box { .. } => {
+                let upright = Part { angle: 0.0, ..part.clone() };
+                Some(Aabb { centre: part.pos, size: upright.half_extent().map(|h| 2.0 * h) })
+            }
             _ => None,
         })
         .collect()
+}
+
+/// How the boxes of `scene_boxes` stand, one for one: each its own size and attitude (`Machine::collision_turns`).
+pub fn scene_turns(parts: &[Part], ids: &[&str]) -> Vec<(V3, crate::draw::M3)> {
+    let boxes = parts.iter().filter(|part| ids.contains(&part.id));
+    boxes.filter_map(|p| if let Shape::Box { size } = p.shape { Some((size, p.rot)) } else { None }).collect()
 }
 
 /// The colour of the heat scale at a temperature rise of `heat` times the rated one: cold blue, yellow at half, red at
@@ -452,24 +734,38 @@ pub fn belt_along(
     tooth_spacing: f64,
     shade: impl Fn(usize) -> f32,
 ) {
+    let points: Vec<V3> = path.iter().map(|p| [p[0], y, p[1]]).collect();
+    belt_through(out, &points, along, &UPRIGHT, width, tooth_spacing, shade);
+}
+
+/// `belt_along` through points in space, for a belt whose wheels turn about the own y of `faces`. The teeth's places
+/// count from the belt's length 0, also where the first point is further on: a belt drawn in several pieces keeps them.
+pub fn belt_through(
+    out: &mut Vec<Part>,
+    points: &[V3],
+    along: &[f64],
+    faces: &M3,
+    width: f64,
+    tooth_spacing: f64,
+    shade: impl Fn(usize) -> f32,
+) {
     let (strip, tooth) = (BELT_COLOR, [0.75, 0.75, 0.7]);
-    let mut next_tooth = tooth_spacing / 2.0;
-    for (i, pair) in path.windows(2).enumerate() {
+    let first = along.first().map_or(0.0, |c| (c / tooth_spacing - 0.5).ceil());
+    let mut next_tooth = (first + 0.5) * tooth_spacing;
+    for (i, pair) in points.windows(2).enumerate() {
         let (a, b, (c0, c1)) = (pair[0], pair[1], (along[i], along[i + 1]));
-        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
-        if dx.hypot(dz) < 1e-9 || c1 - c0 < 1e-9 {
+        let way: V3 = std::array::from_fn(|k| b[k] - a[k]);
+        if norm(way) < 1e-9 || c1 - c0 < 1e-9 {
             continue;
         }
-        out.push(
-            Part::new("belt", Shape::Segment { to: [b[0], y, b[1]], width }, [a[0], y, a[1]], strip)
-                .highlighted(shade(i)),
-        );
+        let part = Part::new("belt", Shape::Segment { to: b, width }, a, strip);
+        out.push(part.facing(*faces).highlighted(shade(i)));
+        let [x, front, z] = columns(faces);
+        let angle = dot(way, z).atan2(dot(way, x));
         while next_tooth < c1 {
-            let f = (next_tooth - c0) / (c1 - c0);
-            let pos = [a[0] + f * dx, y - 0.001, a[1] + f * dz];
-            out.push(
-                Part::new("belt-tooth", Shape::Box { size: [0.004, width, 0.007] }, pos, tooth).turned(dz.atan2(dx)),
-            );
+            let pos = add(mix(a, b, (next_tooth - c0) / (c1 - c0)), front.map(|v| -0.001 * v));
+            let mark = Part::new("belt-tooth", Shape::Box { size: [0.004, width, 0.007] }, pos, tooth);
+            out.push(mark.facing(*faces).turned(angle));
             next_tooth += tooth_spacing;
         }
     }
@@ -479,54 +775,35 @@ pub fn belt_along(
 /// colours it by the warmth of that motor's winding.
 pub const MOTOR_PART: &str = "motor";
 
-/// Draws a motor with gearbox and belt pulley at `centre` (x, z), the pulley in the belt plane
-/// at depth `y` and the motor behind it. A cross on the pulley turns with the pulley, a bar on
-/// the hub turns with the motor shaft, so both speeds can be seen.
-pub fn drive_unit(
-    out: &mut Vec<Part>,
-    centre: [f64; 2],
-    y: f64,
-    radius: f64,
-    pulley_angle: f64,
-    rotor_angle: f64,
-    color: [f32; 3],
-) {
+/// Draws a motor with gearbox and belt pulley at `centre` (x, z), the pulley in the belt plane at depth `y` and the motor
+/// behind it (`draw::motor`). A cross on the pulley turns with the pulley, `pulley_angle` from +x towards +z, a bar on the
+/// motor's far end with its shaft, so that both speeds can be seen.
+pub fn drive_unit(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, pulley_angle: f64, motor: Motor) {
+    crate::draw::motor(out, motor, &UPRIGHT, [centre[0], y + 0.015, centre[1]]);
     let at = |depth: f64| [centre[0], y + depth, centre[1]];
+    let spoke = |size, color| Part::new("pulley-spoke", Shape::Box { size }, at(-0.017), color).turned(pulley_angle);
     out.extend([
-        Part::new(MOTOR_PART, Shape::Box { size: [0.075, 0.13, 0.075] }, at(0.15), color),
-        Part::new("gearbox", Shape::Cylinder { radius: 0.035, length: 0.07 }, at(0.05), [0.25, 0.25, 0.28]),
-        Part::new("pulley", Shape::Cylinder { radius, length: 0.03 }, at(0.0), [0.55, 0.55, 0.6]),
-        Part::new(
-            "pulley-spoke",
-            Shape::Box { size: [1.8 * radius, 0.004, 0.22 * radius] },
-            at(-0.017),
-            [0.95, 0.95, 0.95],
-        )
-        .turned(pulley_angle),
-        Part::new(
-            "pulley-spoke",
-            Shape::Box { size: [0.22 * radius, 0.004, 1.8 * radius] },
-            at(-0.017),
-            [0.2, 0.2, 0.2],
-        )
-        .turned(pulley_angle),
-        Part::new("rotor-hub", Shape::Cylinder { radius: 0.5 * radius, length: 0.012 }, at(-0.024), [0.95, 0.75, 0.1]),
-        Part::new("rotor-bar", Shape::Box { size: [0.9 * radius, 0.004, 0.2 * radius] }, at(-0.032), [0.1, 0.1, 0.1])
-            .turned(rotor_angle),
+        Part::new("pulley", Shape::Cylinder { radius, length: 0.03 }, at(0.0), [0.55, 0.55, 0.6]).turned(pulley_angle),
+        spoke([1.8 * radius, 0.004, 0.22 * radius], [0.95, 0.95, 0.95]),
+        spoke([0.22 * radius, 0.004, 1.8 * radius], [0.2, 0.2, 0.2]),
     ]);
 }
 
 /// Draws a free-running pulley with a bar that shows its rotation.
 pub fn idler(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, angle: f64) {
+    let bar = Shape::Box { size: [1.7 * radius, 0.004, 0.25 * radius] };
     out.extend([
-        Part::new("idler", Shape::Cylinder { radius, length: 0.03 }, [centre[0], y, centre[1]], [0.5, 0.5, 0.55]),
+        Part::new("idler", Shape::Cylinder { radius, length: 0.03 }, [centre[0], y, centre[1]], [0.5, 0.5, 0.55])
+            .turned(angle),
+        Part::new("idler-bar", bar, [centre[0], y - 0.017, centre[1]], [0.9, 0.9, 0.9]).turned(angle),
+        // The axle it turns on, out behind it.
         Part::new(
-            "idler-bar",
-            Shape::Box { size: [1.7 * radius, 0.004, 0.25 * radius] },
-            [centre[0], y - 0.017, centre[1]],
-            [0.9, 0.9, 0.9],
+            "idler-axle",
+            Shape::Cylinder { radius: 0.3 * radius, length: 0.05 },
+            [centre[0], y + 0.009, centre[1]],
+            [0.7, 0.7, 0.74],
         )
-        .turned(angle),
+        .seen(),
     ]);
 }
 

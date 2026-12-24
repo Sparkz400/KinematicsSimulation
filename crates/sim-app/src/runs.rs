@@ -4,12 +4,16 @@
 //! quantity (`Channel`): a motor's torque, speed and following error by the motor's place in the machine's list, and
 //! the tool's position error. The views draw what this module gives them; it draws nothing itself.
 
+use crate::model::Stats;
 use sim_components::Sim;
 use sim_components::analysis::Verdict;
 use sim_components::charts::{self, TorqueSpeed};
 use sim_components::drive::DriveParams;
 use sim_core::{AxisInfo, MotorInfo, SignalInfo};
 use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub use sim_components::report::peak_keeping;
 
@@ -24,41 +28,60 @@ pub fn plot_line(n: usize, point: impl Fn(usize) -> [f64; 2]) -> Vec<[f64; 2]> {
     peak_keeping(n, point, PLOT_BUCKETS)
 }
 
-/// The samples of a session as one flat ring buffer: a row of every signal per sample, the newest `capacity` kept.
-/// One allocation of `capacity` rows in all, where a `Vec` per row cost a heap block per sample.
-#[derive(Debug, Clone, Default)]
+/// How many rows one block of `History` has.
+const BLOCK: usize = 1024;
+
+/// The samples of a session: a row of every signal per sample, the newest `capacity` kept. They are in blocks that a
+/// copy shares, so that keeping a minute of them (a hundred megabytes) costs the window nothing, and no block moves as
+/// the history grows.
+#[derive(Debug, Clone)]
 pub struct History {
-    data: Vec<f64>,
+    blocks: VecDeque<Arc<Vec<f64>>>,
     width: usize,
     capacity: usize,
-    /// The row of the oldest sample, once the buffer is full.
+    /// The row of the oldest sample in the first block.
     head: usize,
     len: usize,
     /// Samples pushed since the start, dropped ones too: changes with every sample, for caches.
     pushed: u64,
+    /// Tells one history's samples from another's; a copy has the same ones.
+    id: u64,
 }
 
 impl History {
     pub fn new(capacity: usize) -> Self {
-        Self { capacity: capacity.max(1), ..Self::default() }
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Relaxed);
+        Self { blocks: VecDeque::new(), width: 0, capacity: capacity.max(1), head: 0, len: 0, pushed: 0, id }
     }
 
     /// Adds the newest sample; past `capacity` the oldest goes. A row of another width than the ones before (another
     /// machine) starts the buffer anew.
     pub fn push(&mut self, row: &[f64]) {
         if row.len() != self.width {
-            *self = Self { pushed: self.pushed, ..Self::new(self.capacity) };
-            self.width = row.len();
+            *self = Self { pushed: self.pushed, width: row.len(), ..Self::new(self.capacity) };
         }
-        if self.len < self.capacity {
-            self.data.extend_from_slice(row);
-            self.len += 1;
-        } else {
-            let w = self.width;
-            self.data[self.head * w..][..w].copy_from_slice(row);
-            self.head = (self.head + 1) % self.capacity;
+        if (self.head + self.len).is_multiple_of(BLOCK) {
+            self.blocks.push_back(Arc::new(Vec::with_capacity(BLOCK * self.width)));
+        }
+        if let Some(block) = self.blocks.back_mut() {
+            // (A copy that shares the block keeps it as it is.)
+            Arc::make_mut(block).extend_from_slice(row);
         }
         self.pushed += 1;
+        self.len += 1;
+        self.drop_oldest(self.len.saturating_sub(self.capacity));
+    }
+
+    fn drop_oldest(&mut self, count: usize) {
+        (self.head, self.len) = (self.head + count, self.len - count);
+        self.blocks.drain(..self.head / BLOCK);
+        self.head %= BLOCK;
+    }
+
+    fn row(&self, i: usize) -> &[f64] {
+        let i = self.head + i;
+        &self.blocks[i / BLOCK][i % BLOCK * self.width..][..self.width]
     }
 
     pub fn len(&self) -> usize {
@@ -73,9 +96,13 @@ impl History {
         self.pushed
     }
 
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// The `i`-th sample, oldest first.
     pub fn get(&self, i: usize) -> Option<&[f64]> {
-        (i < self.len).then(|| &self.data[(self.head + i) % self.capacity * self.width..][..self.width])
+        (i < self.len).then(|| self.row(i))
     }
 
     pub fn back(&self) -> Option<&[f64]> {
@@ -83,7 +110,7 @@ impl History {
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &[f64]> + ExactSizeIterator + Clone {
-        (0..self.len).map(|i| &self.data[(self.head + i) % self.capacity * self.width..][..self.width])
+        (0..self.len).map(|i| self.row(i))
     }
 
     /// The first sample whose time (column 0) is at or after `time`.
@@ -91,7 +118,7 @@ impl History {
         let (mut low, mut high) = (0, self.len);
         while low < high {
             let mid = (low + high) / 2;
-            if self.data[(self.head + mid) % self.capacity * self.width] < time {
+            if self.row(mid)[0] < time {
                 low = mid + 1;
             } else {
                 high = mid;
@@ -100,11 +127,117 @@ impl History {
         low
     }
 
-    /// A copy of the samples from `from` on, as a buffer of their own.
+    /// The samples from `from` on, as a history of their own.
     pub fn tail(&self, from: usize) -> Self {
-        let mut out = Self::new((self.len - from.min(self.len)).max(1));
-        (from..self.len).filter_map(|i| self.get(i)).for_each(|row| out.push(row));
+        let mut out = self.clone();
+        out.drop_oldest(from.min(self.len));
         out
+    }
+
+    /// Its last `seconds`.
+    pub fn last_seconds(&self, seconds: f64) -> Self {
+        self.tail(self.first_at(self.back().map_or(0.0, |row| row[0] - seconds)))
+    }
+}
+
+/// What a stretch of a trace comes to: its lowest and its highest sample (time, value) and the sum of its squares.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stretch {
+    low: [f64; 2],
+    high: [f64; 2],
+    squares: f64,
+}
+
+impl Stretch {
+    fn of([time, value]: [f64; 2]) -> Self {
+        Self { low: [time, value], high: [time, value], squares: value * value }
+    }
+
+    /// With the stretch right after it. Of equal samples the first counts, and NaN is no extreme (`peak_keeping`).
+    fn and(self, next: Self) -> Self {
+        let low = if next.low[1] < self.low[1] || self.low[1].is_nan() { next.low } else { self.low };
+        let high = if next.high[1] > self.high[1] || self.high[1].is_nan() { next.high } else { self.high };
+        Self { low, high, squares: self.squares + next.squares }
+    }
+}
+
+/// A signal over the scopes' window: its points for a plot and what it did there.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Trace {
+    /// Every sample where there are few, else the lowest and highest of each stretch, as `plot_line` has them.
+    pub points: Vec<[f64; 2]>,
+    pub stats: Option<Stats>,
+}
+
+/// Works out a signal's `Trace` over a window that moves on with the samples, from what is new in it alone: a minute
+/// of samples for every line and frame took longer than the frame has. The window is cut into stretches of a power of
+/// two of samples, counted from the history's start and not the window's, so that a stretch once worked out stays as it
+/// is; `PLOT_BUCKETS` of them at most, and each sample its own where they are few.
+#[derive(Debug, Default)]
+pub struct Thinned {
+    history: u64,
+    /// Samples per stretch, the number of the first one kept, and the whole stretches.
+    every: u64,
+    first: u64,
+    whole: VecDeque<Stretch>,
+}
+
+impl Thinned {
+    /// The trace of `signal`, always the same for one `Thinned`, over the samples of `rows` from `from` on.
+    pub fn trace(&mut self, rows: &History, signal: usize, from: usize) -> Trace {
+        let n = rows.len().saturating_sub(from) as u64;
+        // The samples by their numbers since the history's start.
+        let oldest = rows.pushed() - rows.len() as u64;
+        let (start, end) = (oldest + from as u64, rows.pushed());
+        let over = |numbers: std::ops::Range<u64>| {
+            let row = |k: u64| rows.row((k - oldest) as usize);
+            numbers.map(|k| Stretch::of([row(k)[0], row(k)[signal]])).reduce(Stretch::and)
+        };
+        // A window of whole seconds holds a sample more or less from frame to frame: not at the edge of a size, which
+        // would have all of it worked out anew each time.
+        let about = n.saturating_sub(16);
+        let few = about <= 2 * PLOT_BUCKETS as u64;
+        let every = if few { 1 } else { about.div_ceil(PLOT_BUCKETS as u64).next_power_of_two() };
+        if self.history != rows.id() || every < self.every {
+            *self = Self { history: rows.id(), every, ..Self::default() };
+        }
+        while self.every < every {
+            // Two stretches make one of the next size.
+            if !self.first.is_multiple_of(2) && self.whole.pop_front().is_some() {
+                self.first += 1;
+            }
+            self.whole = self.whole.make_contiguous().as_chunks().0.iter().map(|[a, b]| a.and(*b)).collect();
+            (self.first, self.every) = (self.first / 2, self.every * 2);
+        }
+        // The whole stretches of the window: from its first one on, and up to the newest sample.
+        let (first, last) = (start.div_ceil(every), end / every);
+        let gone = first.saturating_sub(self.first).min(self.whole.len() as u64);
+        self.whole.drain(..gone as usize);
+        if self.whole.is_empty() || self.first > first {
+            (self.whole, self.first) = (VecDeque::new(), first);
+        } else {
+            self.first += gone;
+        }
+        self.whole.truncate(last.saturating_sub(self.first) as usize);
+        for k in self.first + self.whole.len() as u64..last {
+            self.whole.extend(over(k * every..(k + 1) * every));
+        }
+        // What is left at the window's two ends.
+        let (before, after) = if first <= last { (first * every, last * every) } else { (end, end) };
+        let (head, tail) = (over(start..before), over(after..end));
+        let stretches = || head.iter().chain(&self.whole).chain(&tail);
+        let mut points = Vec::with_capacity(if few { n as usize } else { 2 * self.whole.len() + 4 });
+        for s in stretches() {
+            let (a, b) = if s.low[0] <= s.high[0] { (s.low, s.high) } else { (s.high, s.low) };
+            points.push(a);
+            if a[0] != b[0] {
+                points.push(b);
+            }
+        }
+        let (min, max, squares) = stretches().fold((f64::INFINITY, f64::NEG_INFINITY, 0.0), |(min, max, sum), s| {
+            (min.min(s.low[1]), max.max(s.high[1]), sum + s.squares)
+        });
+        Trace { points, stats: (n > 0).then(|| Stats { min, max, rms: (squares / n as f64).sqrt() }) }
     }
 }
 
@@ -642,6 +775,9 @@ pub fn owner_slot(owner_key: &str, signals: &[SignalInfo], axes: &[AxisInfo], mo
 pub struct Units {
     pub rpm: bool,
     pub mm: bool,
+    /// Copied tables and exported CSV files have a decimal comma (and a semicolon between the values), as an Excel set
+    /// to German reads them.
+    pub comma: bool,
 }
 
 impl Units {
@@ -680,6 +816,51 @@ pub fn scaled_speeds(chart: &TorqueSpeed, factor: f64) -> TorqueSpeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Followed frame by frame, a trace is what it is worked out from the whole window at once, with samples that are no
+    /// number too, and it has the window's extremes: over a window that fills, passes the sizes of its stretches and
+    /// moves on, and over one cut short.
+    #[test]
+    fn a_trace_followed_is_the_trace_worked_out_anew() {
+        let mut rows = History::new(40_000);
+        let mut followed = Thinned::default();
+        let mut sizes = std::collections::BTreeSet::new();
+        for k in 0..60_000u64 {
+            let t = k as f64 * 1e-3;
+            let value = if k % 977 == 5 { f64::NAN } else { (t * 9.0).sin() * (1.0 + (k * 7919 % 1009) as f64 * 1e-3) };
+            rows.push(&[t, value]);
+            if k % 797 != 0 {
+                continue;
+            }
+            let from = rows.first_at(t - if k < 50_000 { 30.0 } else { 7.0 });
+            let trace = followed.trace(&rows, 1, from);
+            let anew = Thinned::default().trace(&rows, 1, from);
+            let bits = |t: &Trace| t.points.iter().map(|p| p.map(f64::to_bits)).collect::<Vec<_>>();
+            assert_eq!(bits(&trace), bits(&anew), "at {t} s");
+            assert!(trace.points.len() <= 2 * PLOT_BUCKETS + 4 && trace.points.is_sorted_by(|a, b| a[0] < b[0]));
+            let values = || rows.iter().skip(from).map(|row| row[1]);
+            let (min, max) = (values().fold(f64::INFINITY, f64::min), values().fold(f64::NEG_INFINITY, f64::max));
+            let drawn = |pick: fn(f64, f64) -> f64, start| trace.points.iter().fold(start, |m, p| pick(m, p[1]));
+            assert_eq!((drawn(f64::min, f64::INFINITY), drawn(f64::max, f64::NEG_INFINITY)), (min, max));
+            let stats = trace.stats.unwrap();
+            assert_eq!((stats.min, stats.max), (min, max));
+            let rms = (values().map(|v| v * v).sum::<f64>() / values().count() as f64).sqrt();
+            assert!((stats.rms - rms).abs() < 1e-12 || (stats.rms.is_nan() && rms.is_nan()));
+            sizes.insert(followed.every);
+        }
+        assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [1, 4, 8, 16]);
+    }
+
+    /// A copy keeps the samples it was made of while the history goes on, and shares them until then.
+    #[test]
+    fn a_copy_of_the_history_stays_as_it_was() {
+        let mut rows = History::new(3000);
+        (0..5000).for_each(|k| rows.push(&[k as f64, 1.0]));
+        let kept = rows.last_seconds(999.0);
+        (5000..9000).for_each(|k| rows.push(&[k as f64, 2.0]));
+        assert_eq!((kept.len(), kept.get(0), kept.back()), (1000, Some(&[4000.0, 1.0][..]), Some(&[4999.0, 1.0][..])));
+        assert_eq!((rows.len(), rows.get(0)), (3000, Some(&[6000.0, 2.0][..])));
+    }
 
     /// A belt axis stands 0.9 mm behind its setpoint at the tool while its encoder-side following error is 0.1 mm:
     /// the tool error is setpoint minus position, 1.0000 - 0.9991 = 0.9 mm, not the 0.1 mm; without setpoint signals

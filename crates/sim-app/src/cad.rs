@@ -2,7 +2,7 @@
 //! what the 3D view needs to draw it in place of the machine. The window picks faces with the pointer (`cad_view`), the tab
 //! `ui/cad.rs` shares the solids out.
 
-use crate::model::{Message, Model};
+use crate::model::{Job, Message, Model, answer};
 use sim_components::rigid::{V3, tmul};
 use sim_components::step::{self, Solid};
 use sim_core::{Part, Scene, Shape};
@@ -12,6 +12,7 @@ use std::path::Path;
 /// The part that stands for the file's solids where the view is framed; not drawn.
 pub const ROOM: &str = "cad-room";
 
+#[derive(Clone)]
 pub struct CadWork {
     /// When it was read: another reading of the same file is drawn anew.
     pub read: std::time::Instant,
@@ -204,14 +205,24 @@ impl Model {
         ));
     }
 
-    /// Writes the machine file and its meshes. True where they were written: `path` can then be opened.
-    pub fn build_cad(&mut self, path: &str) -> bool {
-        let Some(work) = &self.views.cad else { return false };
-        let id = Path::new(path).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
-        let built = work.plan.build(&work.model, &id).map_err(wrong);
-        let said = built.and_then(|b| b.save(Path::new(path)).map_err(|e| ("ui-report-failed", e)));
-        let ok = said.is_ok();
-        self.messages.push(said.map_or_else(|e| e, |()| ("ui-project-written", path.to_string())));
-        ok
+    /// Writes the machine file and its meshes in the background; `take_cad_built` then gives the file, to open it.
+    pub fn build_cad(&mut self, path: &str) {
+        let Some(work) = &self.views.cad else { return };
+        let (model, plan, path) = (work.model.clone(), work.plan.clone(), path.to_string());
+        self.views.cad_build = Some(Job::spawn(move |_| {
+            let id = Path::new(&path).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
+            let built = plan.build(&model, &id).map_err(wrong)?;
+            built.save(Path::new(&path)).map_err(|e| ("ui-report-failed", e))?;
+            Ok(path)
+        }));
+    }
+
+    /// The machine file `build_cad` has written, once.
+    pub fn take_cad_built(&mut self) -> Option<String> {
+        let built = self.views.cad_build.as_ref().and_then(answer)?;
+        self.views.cad_build = None;
+        let path = built.map_err(|e| self.say(e)).ok()?;
+        self.say(("ui-project-written", path.clone()));
+        Some(path)
     }
 }

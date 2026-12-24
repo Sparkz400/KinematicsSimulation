@@ -35,7 +35,7 @@ message says the runs finished of runs planned so far. A panic of the simulator'
 
 Limits, so that one call or a client's retries cannot use the machine for hours or the memory without end: at most 32
 sessions (a new one beyond that drops the least recently used; there is no tool to delete one), `optimise_cycle` at most
-200 `runs`, `positioning_accuracy` at most 20 `points` and 20 `repeats`. A call above a limit is refused with a message
+200 `runs`, `positioning_accuracy` at most 20 `points` and 20 `repeats`, and `bands` at most 200 runs. A call above a limit is refused with a message
 that names it. (The constants are at the top of `kinematics_sim/mcp.py`.)
 
 ### Client configuration
@@ -88,18 +88,26 @@ environment) and no `args` does the same.
 | `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
-| `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop (ISO 13855:2010); no safety proof |
-| `cables_and_cabinet` | Motor cables, voltage drop, supply, fuse and the cabinet's warmth from the cycle's currents |
+| `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop within the bounds (ISO 13855, edition 2010 or 2024); no safety proof |
+| `tolerances` | How far the tool stands off by manufacturing and assembly tolerances, per pose and over the workspace, and which tolerance matters most |
+| `stopping_time` | Time and way of a stop, as configured and at the worst within the bounds |
+| `performance_level` | The performance level the stop function needs and reaches (ISO 13849-1:2015); no safety proof |
+| `cables_and_cabinet` | Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth from the cycle's currents |
+| `strength_of_parts` | Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of what it bears; the parts are the config's `[strength]` |
+| `full_physics` | The cycle with every physical effect on, against the config as it is: which checks change, what each effect does alone, and what could not be switched on |
 | `calibrate_geometry` | The table of tool poses to measure, and from the filled one the real dimensions and motor zeros |
 | `optimise_cycle` | A shorter cycle that passes every check: cycle time before and after and the settings changed, as values `set_config_values` takes |
 | `loop_margins` | Per motor the velocity loop's crossover, phase and gain margin, peak sensitivity at each pose the cycle stops at; failing rows first, then the smallest phase margin; `top` caps the rows |
-| `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated) |
+| `stability_of_all_loops` | Stable or not with all loops closed, and by how much every gain and phase may change at once |
+| `made_with` | What a session's results rest on: commit of the program, hashes of config, catalogue and named files, every assumed value |
+| `positioning_accuracy` | ISO 230-2 per axis and ISO 9283 at the tool (simulated); with `bands` each figure's lowest and highest value |
 | `sensitivity` | Which uncertain values move the results most (one at a time, or Morris / Sobol' over all bounds): what to measure first |
 | `list_faults` | Every fault the machine takes (part and kind), whether this config takes it, and if not why: the effect to switch on, the config values it lacks, or that the failure is not modelled |
 | `tool_capability` | What the motors can do at the tool in a pose: speed, acceleration, force and the drives' stiffness along x, y and z, the least and the most in any direction, and in words how the ways compare |
 | `inject_fault` | Adds a fault (part, kind, severity, start, ramp) to the session's config list, as `--fault`: faults there layer, so the same fault again compounds and severity 0 does not clear one (`clear_faults` does), unlike Python's `Sim.inject_fault`, which replaces; refused in words, with nothing changed, where the machine cannot take it |
 | `clear_faults` | Takes every fault out of a session |
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
+| `find_part` | Every catalogue part of one kind (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the session's on its cycle, the passing ones first, the lightest at the top; why the machine does not take one, and what is estimated |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
 | `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
 | `linear_model` | The mechanics as a linear model for MATLAB (.m) or Python (.py), into the output folder |
@@ -107,6 +115,21 @@ environment) and no `args` does the same.
 | `learn_cycle` | A repeated cycle's error learnt away pass by pass, the checks judged with the correction |
 | `export_shell` | The machine as an Asset Administration Shell with its FMU (`.aasx`), into the output folder |
 | `export_fmu` | An FMI 2.0 or 3.0 FMU, into the output folder under a file name ending in `.fmu`, carrying the sim-fmi library the operator set up |
+| `diagnose_faults` | Which signal shows the session's faults best and where in it to look, from the cycle with them and without them; it reads no recording |
+| `signals_of_run` | The course of up to 10 signals over a cycle, a path or a move: at most 200 samples each, with least, greatest and RMS value |
+| `effect_on_and_off` | What one physical effect does to every signal of the cycle |
+| `parts_list` | The catalogue parts a session names: count, maker, mass, what is an estimate, and with your price list what they cost |
+| `workspace_map` | Where a parallel machine reaches and how well it moves there: condition number and acceleration, at most 41 nodes a side |
+| `gear_ratio` | The gear ratio or pulley radius that suits the cycle, each value simulated |
+| `compare_machines` | One task on several machines, the motors searched on each |
+| `tune_loops` | The largest velocity gains that keep the margins at every pose, with notches; `save_as` keeps the tuned config |
+| `loop_response` | Rise time, overshoot and bandwidth per axis, a step's course, or a frequency response |
+| `resonances` | Natural frequencies and dampings over an axis's stroke |
+| `drive_parameters` | The drive settings with the SINAMICS parameter that takes each |
+| `replay_recording` | A drive trace's setpoints through the simulator: how far the model is from the real machine. The file lies in the input folder |
+| `fit_recording` | Inertia, friction and stiffness from a trace or a measured sweep in the input folder |
+| `identify_drive_train` | One motor's inertia, friction and resonance from its own trace in the input folder, without a model |
+| `measure_machine` | The runs to drive on a real machine, and from their recordings how exact the matched model is |
 
 `session` takes a session's name or a machine id (its default config, not stored).
 
@@ -118,7 +141,7 @@ injection). So the two tools that write files write only where the operator, who
 | Variable | Effect |
 | --- | --- |
 | `KINEMATICS_SIM_MCP_OUT_DIR` | The output folder (created if missing). Default: `kinematics-sim-output` in the server's working directory, which is wherever the client starts it: set it |
-| `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a file named by a config value may be read from (see below). Unset, no file is readable |
+| `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a recording, or a file named by a config value, may be read from (see below). Unset, no file is readable |
 | `KINEMATICS_SIM_MCP_CATALOG` | A catalogue folder in place of the built-in one, as `sim-cli --catalog` |
 | `KINEMATICS_SIM_MCP_CATALOG_EXTRA` | A folder with your own parts over the catalogue, as `sim-cli --catalog-extra` |
 | `KINEMATICS_SIM_MCP_OVERWRITE` | `1` lets a tool replace an existing file; otherwise an existing name is refused |
@@ -135,11 +158,15 @@ The result gives the full path written, to show the user. The FMU's binaries nev
 The same holds for reading. A few config values name a file the simulator opens when the machine is built: any key
 ending in `_file` (`arm.urdf_file`, a cam's `table_file`). Through `create_session` and `set_config_values` a model
 may leave such a value empty or at the machine's own default (the built-in URDF names), or name a file of at most 5 MB
-inside the folder in `KINEMATICS_SIM_MCP_IN_DIR`, checked after resolving the path, and before any value is assigned (a
-file setting inside a table is found too, so a refused path is never opened) (`..` and links out of the folder
-are refused; a relative path is the server's working directory's). Anything else gets one fixed refusal that does not
-say whether the file exists. Python 3.10 has no TOML parser in its library, so there `create_session(toml=...)` refuses
-any text with `_file` in it. The CLI and the app read any path.
+inside the folder in `KINEMATICS_SIM_MCP_IN_DIR`. That is checked after resolving the path and before any value is assigned, so a
+refused path is never opened; `..` and links out of the folder are refused, and a network path by its name alone. A
+relative path is the server's working directory's. File settings inside tables, lists of any depth and a task's `set`
+lines count too: the simulator's own reader lists them, and the finished config is asked again before it becomes a
+session. Anything else gets one fixed refusal that does not say whether the file exists. The CLI and the app read any path.
+
+The recordings of a real machine (`replay_recording`, `fit_recording`, `identify_drive_train`, `measure_machine`) come from
+the same folder, named relative to it, with the same limit and the same refusal. Without the folder these tools read nothing.
+Which command of `sim-cli` each tool stands for is in the [table of the front ends](integrations.md#which-front-end-has-what).
 
 The resource `kinematics-sim://limits` is a summary of [what it can and cannot tell you](overview.md#what-it-can-and-cannot-tell-you);
 the prompt `size_a_motor` (argument: a description of the machine) walks a model through describe, configure,
@@ -230,7 +257,7 @@ An agent with a shell (Claude Code, Cursor, Codex) can run `sim-cli` from a [rel
 - **Help:** `sim-cli help` (or `--help`) lists the commands, one to a line; `sim-cli help COMMAND` (or
   `sim-cli COMMAND --help`) prints the options of that command alone, `sim-cli help options` those every command takes,
   `help paths` the path file formats and `help units` the units of the columns; all exit 0. A wrong call names the help
-  of its command in one line and exits 2. `sim-cli --version` prints the version. The [user guide](user-guide.md) has
+  of its command in one line and exits 2. `sim-cli --version` prints the version and the git commit. The [user guide](user-guide.md) has
   the details.
 - **Keep the output small:** write long tables with `--out FILE` and read the head; pick columns with `cut -d, -f...`.
   `run` writes every signal (115 columns on the T-gantry) at every 16th base step: use `--every 160` or more, or

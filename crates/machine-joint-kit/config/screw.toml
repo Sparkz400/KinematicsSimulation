@@ -75,6 +75,7 @@ buckling_safety_factor = 2.0
 max_dn = 70000.0
 
 # No gearbox: the ratio 1 is the coupling between motor and screw. [estimate] a bellows coupling of this size.
+# A catalogue coupling in its place: parts.coupling = "ROBA-DS-3" (mayr, disk pack, 35 N m: 17000 N m/rad, 4.8e-5 kg m2).
 [gearbox]
 ratio = 1.0
 efficiency = 1.0
@@ -137,7 +138,7 @@ rated_temperature_rise_k = 100.0
 start_temperature_rise_k = 0.0
 max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
-# [estimate]
+# [estimate] A catalogue brake in its place: parts.brake = "ROBA-stop-M-8-891.10" (mayr, 16 N m, at least 12.8 N m).
 brake_torque_nm = 8.0
 
 # [estimate] 0.8 m/s is 2400 r/min of the screw, below its allowed 3200.

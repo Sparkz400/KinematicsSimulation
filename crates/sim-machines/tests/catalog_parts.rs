@@ -540,6 +540,7 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
         ..Default::default()
     };
     let load = CycleLoad {
+        strength: Vec::new(),
         duration: 1.0,
         unmeasured: [false; 2],
         undwelt: false,
@@ -550,12 +551,14 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
         space_margin: None,
         pressed: Vec::new(),
         press_margin: None,
         liquid_wave: None,
+        grip: None,
         guide_load: None,
         guide_speed: None,
         guides: Vec::new(),
@@ -746,6 +749,7 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
     let judge = |rms_torque: f64| {
         let motor = MotorLoad { rms_torque, mean_speed: 157.08, peak_speed: 700.0, ..Default::default() };
         let load = CycleLoad {
+            strength: Vec::new(),
             duration: 1.0,
             unmeasured: [false; 2],
             undwelt: false,
@@ -756,12 +760,14 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            held: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,
             space_margin: None,
             pressed: Vec::new(),
             press_margin: None,
             liquid_wave: None,
+            grip: None,
             guide_load: None,
             guide_speed: None,
             guides: Vec::new(),

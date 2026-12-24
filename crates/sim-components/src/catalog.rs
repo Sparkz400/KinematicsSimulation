@@ -11,14 +11,19 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+mod elements;
+pub(crate) use elements::with_valve_keys;
+pub use elements::{ELEMENTS, Element, element_names, estimated_element_data, has_place};
 mod mechanics;
 pub use mechanics::{
     GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, gearbox_series, guide_carriages, is_linear_motor, linear_motor_articles_for,
     magnet_track_weight, mech_axes, motor_shaft_diameter,
 };
+mod other_motors;
+pub use other_motors::{Circuit, induction_circuit, motor_kind, other_motor_articles};
 mod own;
 mod parts;
-pub use parts::{Part, parts_list};
+pub use parts::{Part, parts_list, used_rows};
 mod profiles;
 pub use profiles::{ALUMINIUM_E, ALUMINIUM_G, Profile, profile, profiles};
 
@@ -38,6 +43,7 @@ const TABLES: &[(&str, &str)] = &tables![
     "siemens/encoders_1fk2_1ft2.csv",
     "siemens/dc_link_trip_s120.csv",
     "siemens/derating_s210.csv",
+    "siemens/motor_cable_lengths.csv",
     "siemens/derating_s120.csv",
     "siemens/motors_1fk2_s120.csv",
     "siemens/motors_1ft2_s120.csv",
@@ -100,6 +106,19 @@ const TABLES: &[(&str, &str)] = &tables![
     "rexroth/linear_guides.csv",
     "thk/linear_guides.csv",
     "siemens/linear_motors_1fn3.csv",
+    "siemens/motor_bearings_1fk2.csv",
+    "siemens/induction_motors_1le1003.csv",
+    "festo/stepper_motors.csv",
+    "festo/stepper_torque_curves.csv",
+    "festo/valves.csv",
+    "festo/suction_cups.csv",
+    "festo/vacuum_generators.csv",
+    "mayr/couplings.csv",
+    "mayr/holding_brakes.csv",
+    "neugart/pinions_pk1.csv",
+    "neugart/racks.csv",
+    "schaeffler/deep_groove_bearings.csv",
+    "iwis/roller_chains.csv",
     "beckhoff/linear_motors_al8000.csv",
     "festo/belt_axes_egc.csv",
     "festo/belt_axes_elga.csv",
@@ -132,6 +151,11 @@ fn table_names() -> impl Iterator<Item = &'static str> {
     TABLES.iter().map(|(name, _)| *name).chain(LOADED.get().map_or(&[][..], |l| &l.more).iter().copied())
 }
 
+/// Every table with its text, the manifest with them.
+pub fn texts() -> impl Iterator<Item = (&'static str, &'static str)> {
+    table_names().map(|name| (name, table(name)))
+}
+
 /// The supplies a motor can be named for: `SUPPLIES`, and those of the company's own makers.
 pub fn supplies() -> &'static [&'static str] {
     LOADED.get().map_or(SUPPLIES, |l| &l.supplies)
@@ -162,7 +186,7 @@ pub fn use_directories(dir: Option<&std::path::Path>, own: Option<&std::path::Pa
     let mut texts: Vec<(&'static str, String)> = Vec::new();
     if let Some(dir) = dir {
         let read = |name: &str| {
-            std::fs::read_to_string(dir.join(name))
+            sim_core::files::read_to_string(dir.join(name))
                 .map_err(|e| ConfigError::Part("error-catalog-read", format!("{}: {e}", dir.join(name).display())))
         };
         let manifest: toml::Table = read("catalog.toml")?
@@ -350,7 +374,7 @@ fn number(row: &Row, column: &str) -> Option<f64> {
     row.get(column)?.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-/// `what` is "motor", "gearbox", "drive", "belt", "beam" or "axis": the kind of part, which the message names in the user's language.
+/// `what` is the kind of part, "motor", "gearbox", "drive", "belt", "beam", "axis" or one of `ELEMENTS`, which the message names in the user's language.
 fn unknown(what: &str, name: &str) -> ConfigError {
     let key = match what {
         "motor" => "error-config-part-motor",
@@ -358,6 +382,15 @@ fn unknown(what: &str, name: &str) -> ConfigError {
         "drive" => "error-config-part-drive",
         "belt" => "error-config-part-belt",
         "beam" => "error-config-part-beam",
+        "coupling" => "error-config-part-coupling",
+        "brake" => "error-config-part-brake",
+        "pinion" => "error-config-part-pinion",
+        "rack" => "error-config-part-rack",
+        "valve" => "error-config-part-valve",
+        "cup" => "error-config-part-cup",
+        "ejector" => "error-config-part-ejector",
+        "bearing" => "error-config-part-bearing",
+        "chain" => "error-config-part-chain",
         _ => "error-config-part-axis",
     };
     ConfigError::Part(key, name.into())
@@ -649,12 +682,18 @@ fn motor_data(article: &str, supply: &str) -> Result<MotorData, ConfigError> {
 
 /// Weight of a motor without brake, for the supply its data is taken for (`SUPPLIES`).
 pub fn motor_mass(article: &str, supply: &str) -> Option<f64> {
+    if let Some((_, row, _)) = other_motors::find(article) {
+        return other_motors::mass(&row, false);
+    }
     motor_data(article, supply).ok().map(|m| m.mass)
 }
 
 /// Weight of a motor with the brake option a config chooses (`parts.motor_brake`, see `apply_motor`); `None` for a
 /// motor the catalogue does not have, or has no brake data of where the brake is chosen.
 pub fn motor_mass_for(cfg: &Config, article: &str, supply: &str) -> Option<f64> {
+    if let Some((_, row, _)) = other_motors::find(article) {
+        return other_motors::mass(&row, brake_chosen(cfg).ok()?);
+    }
     let m = motor_data(article, supply).ok()?;
     if brake_chosen(cfg).ok()? { m.brake.map(|(_, mass)| mass) } else { Some(m.mass) }
 }
@@ -704,7 +743,18 @@ pub fn apply_motor(cfg: &mut Config, article: &str, supply: &str) -> Result<(), 
     if !supplies().contains(&supply) {
         return Err(unknown("motor", &format!("{article}, {supply}")));
     }
+    // A stepper or an induction motor is a config of its own kind (`motor.kind`), with its supply on its row.
+    if let Some((kind, row, _)) = other_motors::find(article) {
+        if motor_kind(cfg) != kind {
+            return Err(elements::no_place("motor", article, format!("motor.kind = \"{kind}\"")));
+        }
+        let brake = brake_chosen(cfg)?;
+        return other_motors::apply(cfg, kind, &row, brake);
+    }
     let m = motor_data(article, supply)?;
+    if motor_kind(cfg) != "servo" {
+        return Err(elements::no_place("motor", article, format!("motor.kind = \"{}\"", motor_kind(cfg))));
+    }
     let kt = m.force_constant.unwrap_or(m.static_torque / m.stall_current);
     let rated_speed = m.rated_speed;
     // The holding brake's inertia turns with the rotor (`parts.motor_brake`).
@@ -773,6 +823,14 @@ pub fn apply_motor(cfg: &mut Config, article: &str, supply: &str) -> Result<(), 
         set_if_present(cfg, "linear_motor.attraction_force_n", attraction)?;
         set_if_present(cfg, "linear_motor.pole_pitch_m", pitch)?;
     }
+    // The rating of the motor's own bearings, where the maker's force diagram has been read (`motor_bearings_1fk2.csv`).
+    if let Some(rating) = rows(table("siemens/motor_bearings_1fk2.csv"))
+        .iter()
+        .find(|r| article.starts_with(r["frame"]))
+        .and_then(|r| number(r, "equivalent_load_rating_n"))
+    {
+        set_or_add(cfg, "ratings.motor_bearing_load_rating_n", rating)?;
+    }
     set_s1_curve(cfg, &s1_curve(article, supply))?;
     cap_peak_torque(cfg, m.max_torque)?;
     set(cfg, "drive.rated_torque_nm", m.rated_torque)?;
@@ -823,19 +881,24 @@ fn s1_curve(article: &str, supply: &str) -> Vec<(f64, f64)> {
 /// the straight line between the printed standstill and rated points (`analysis::s1_torque`); without one (fewer than
 /// two points) it takes the keys out, as a curve the config had belongs to the motor it had.
 fn set_s1_curve(cfg: &mut Config, curve: &[(f64, f64)]) -> Result<(), ConfigError> {
-    const KEYS: [&str; 2] = ["s1_curve_speed_rad_s", "s1_curve_torque_nm"];
-    let has = KEYS.iter().any(|k| cfg.get(&format!("motor.{k}")).is_ok());
+    set_curve(cfg, "motor", ["s1_curve_speed_rad_s", "s1_curve_torque_nm"], curve)
+}
+
+/// Two lists of one table of a config, a curve's speeds and values, put in place of those it had; with fewer than two points
+/// the keys are taken out.
+fn set_curve(cfg: &mut Config, table: &str, keys: [&str; 2], curve: &[(f64, f64)]) -> Result<(), ConfigError> {
+    let has = keys.iter().any(|k| cfg.get(&format!("{table}.{k}")).is_ok());
     if curve.len() < 2 && !has {
         return Ok(());
     }
     let parse = |e: toml::de::Error| ConfigError::Parse(e.to_string());
     let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(parse)?;
-    let motor = all.get_mut("motor").and_then(toml::Value::as_table_mut).ok_or(ConfigError::Missing("motor".into()))?;
-    for (key, pick) in KEYS.into_iter().zip([|p: &(f64, f64)| p.0, |p: &(f64, f64)| p.1]) {
+    let within = all.get_mut(table).and_then(toml::Value::as_table_mut).ok_or(ConfigError::Missing(table.into()))?;
+    for (key, pick) in keys.into_iter().zip([|p: &(f64, f64)| p.0, |p: &(f64, f64)| p.1]) {
         if curve.len() < 2 {
-            motor.remove(key);
+            within.remove(key);
         } else {
-            motor.insert(key.into(), toml::Value::Array(curve.iter().map(|p| toml::Value::Float(pick(p))).collect()));
+            within.insert(key.into(), toml::Value::Array(curve.iter().map(|p| toml::Value::Float(pick(p))).collect()));
         }
     }
     *cfg = Config::parse(&toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?)?;
@@ -936,7 +999,7 @@ fn paired_s120(article: &str, supply: &str) -> &'static str {
 
 /// Which drives the search tries with each motor: the one the catalogue pairs with it (`paired_drive`), that one and
 /// the next size down and up (`drive_neighbours`), or every drive of the supply (`drives_for`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Drives {
     #[default]
     Paired,
@@ -1030,6 +1093,9 @@ fn drives_tried(article: &str, supply: &str, drives: Drives) -> Vec<&'static str
 /// stand for them, see `motor_data`). Empty: everything from the catalogue.
 pub fn estimated_data(article: &str, supply: &str, drive: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
+    if let Some((kind, row, _)) = other_motors::find(article) {
+        out = other_motors::estimated(kind, &row);
+    }
     if let Ok(m) = motor_data(article, supply) {
         if m.winding.is_none() {
             out.push("motor-winding");
@@ -2078,8 +2144,8 @@ fn festo_carriage(entry: &MachineEntry, cfg: &Config, target: f64) -> Result<f64
     }
 }
 
-/// The parts a config names in `[parts]`, "" for none: motor and its supply, gearbox, drive, belt, axis and the profile
-/// of its beam.
+/// The parts a config names in `[parts]`, "" for none: motor and its supply, gearbox, drive, belt, axis, the profile
+/// of its beam and the machine elements.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Parts<'a> {
     pub motor: &'a str,
@@ -2089,10 +2155,21 @@ pub struct Parts<'a> {
     pub belt: &'a str,
     pub axis: &'a str,
     pub beam: &'a str,
+    /// By kind, in the order of `ELEMENTS`.
+    pub elements: [&'a str; ELEMENTS.len()],
 }
 
-/// The keys of `[parts]`, in the order of `Parts`.
-pub const PART_KEYS: [&str; 7] = ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam"];
+/// The keys of `[parts]`, in the order of `Parts`: the last ones are those of `ELEMENTS`.
+pub const PART_KEYS: [&str; 7 + ELEMENTS.len()] = {
+    let mut keys =
+        ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam", "", "", "", "", "", "", "", "", ""];
+    let mut i = 0;
+    while i < ELEMENTS.len() {
+        keys[7 + i] = ELEMENTS[i].key;
+        i += 1;
+    }
+    keys
+};
 
 impl<'a> Parts<'a> {
     /// What `[parts]` names; "" where it names nothing or has no such key. A name that is not text (`motor = 5`)
@@ -2114,18 +2191,33 @@ impl<'a> Parts<'a> {
             belt: part("belt")?,
             axis: part("axis")?,
             beam: part("beam")?,
+            elements: {
+                let mut names = [""; ELEMENTS.len()];
+                for (name, element) in names.iter_mut().zip(&ELEMENTS) {
+                    *name = part(element.key)?;
+                }
+                names
+            },
         })
+    }
+
+    /// The element of a kind (`ELEMENTS`), "" for none.
+    pub fn element(&self, kind: &str) -> &'a str {
+        ELEMENTS.iter().zip(self.elements).find(|(e, _)| e.key == kind).map_or("", |(_, name)| name)
     }
 
     /// Whether a named part changes what the machine moves, so that the velocity loop is retuned for it.
     fn moves(&self) -> bool {
+        let turns = ["coupling", "brake", "pinion", "chain"];
         !(self.motor.is_empty() && self.gearbox.is_empty() && self.belt.is_empty() && self.axis.is_empty())
+            || turns.iter().any(|kind| !self.element(kind).is_empty())
     }
 }
 
 /// Puts the named parts into a config: the axis first (it sets the pulley rating the motor's peak torque is held
 /// within), then the belt (it overrides the axis's), the gearbox (its ratio is in effect for the motor), the motor and
-/// the drive. The names in `[parts]` are emptied, so that doing it again changes nothing.
+/// the drive, and last the machine elements (a brake's rotor turns with the motor's, a coupling asks for the ratio 1). The
+/// names in `[parts]` are emptied, so that doing it again changes nothing.
 fn apply_parts(cfg: &mut Config, parts: &Parts, entry: Option<&MachineEntry>) -> Result<(), ConfigError> {
     if !parts.axis.is_empty() {
         apply_axis(cfg, parts.axis, entry)?;
@@ -2145,7 +2237,10 @@ fn apply_parts(cfg: &mut Config, parts: &Parts, entry: Option<&MachineEntry>) ->
     if !parts.beam.is_empty() {
         profiles::apply_beam(cfg, parts.beam)?;
     }
-    for key in ["motor", "gearbox", "drive", "belt", "axis", "beam"] {
+    for (element, name) in ELEMENTS.iter().zip(parts.elements) {
+        elements::apply(cfg, element.key, name)?;
+    }
+    for key in PART_KEYS.into_iter().filter(|key| *key != "motor_supply") {
         let _ = cfg.set_text(&format!("parts.{key} = \"\""));
     }
     Ok(())
@@ -2181,6 +2276,11 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
         };
         named |= table == "parts";
         for (key, value) in own {
+            // The shared table need not have an element's key.
+            if table == "parts" && ELEMENTS.iter().any(|e| e.key == key) && out.get(&format!("parts.{key}")).is_err() {
+                out = with_table_key(&out, "parts", key, value.clone())?;
+                continue;
+            }
             out.set(&format!("{table}.{key}"), value.clone())
                 .map_err(|_| ConfigError::Invalid(format!("{table}.{id}.{key}")))?;
         }
@@ -2196,10 +2296,11 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
     }
     if named {
         let parts = Parts::of(&out)?;
-        if !parts.belt.is_empty() || !parts.axis.is_empty() || !parts.beam.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "parts.{id} (belt, axis and beam are the machine's, not a motor's)"
-            )));
+        // A name in the shared table goes to every motor's own config, where only the motor's own table is asked here.
+        let own = |key: &str| cfg.get(&format!("parts.{id}.{key}")).is_ok_and(|v| v.as_str() != Some(""));
+        let machines = ELEMENTS.iter().filter(|e| !e.per_motor).map(|e| e.key).chain(["belt", "axis", "beam"]);
+        if let Some(key) = machines.into_iter().find(|key| own(key)) {
+            return Err(ConfigError::Invalid(format!("parts.{id}.{key} (the machine's, not a motor's)")));
         }
         let own = Parts {
             motor: parts.motor,
@@ -2209,6 +2310,13 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
             belt: "",
             axis: "",
             beam: "",
+            elements: {
+                let mut names = parts.elements;
+                for (name, element) in names.iter_mut().zip(&ELEMENTS) {
+                    *name = if element.per_motor { *name } else { "" };
+                }
+                names
+            },
         };
         let mut applied = out.clone();
         apply_parts(&mut applied, &own, None)?;
@@ -2230,12 +2338,28 @@ pub fn drive_loss(cfg: &Config, id: &str) -> Result<Option<(String, f64, f64)>, 
     }))
 }
 
-/// The part `key` ("motor", "gearbox" or "drive") that motor `id` of an unresolved config has: the one its own
+/// The longest shielded motor cable the maker prints for the drive of motor `id`, m (`motor_cable_lengths.csv`), and the
+/// longest without a further line filter where it has one. `None` for a drive the table does not have.
+pub fn motor_cable_limit(cfg: &Config, id: &str) -> Result<Option<(f64, Option<f64>)>, ConfigError> {
+    let article = part_of(cfg, id, "drive", Parts::of(cfg)?.drive);
+    let row = rows(table("siemens/motor_cable_lengths.csv")).into_iter().find(|r| r["part_number"] == article);
+    Ok(row.and_then(|r| {
+        Some((number(&r, "motor_cable_shielded_max_m")?, number(&r, "motor_cable_without_filter_max_m")))
+    }))
+}
+
+/// The part `key` ("motor", "gearbox", "drive", "coupling" or "brake") that motor `id` of an unresolved config has: the one its own
 /// `[parts.<id>]` names; else none where it has values of its own for that part (`[motor.<id>]`, `[gearbox.<id>]`: not
 /// a catalogue part); else `shared`.
 fn part_of(cfg: &Config, id: &str, key: &str, shared: &str) -> String {
     let own = cfg.get(&format!("parts.{id}.{key}")).ok().and_then(|v| v.as_str()).filter(|n| !n.is_empty());
-    let by_hand = key != "drive" && cfg.get(&format!("{key}.{id}")).is_ok_and(|v| v.is_table());
+    // A coupling is the `[gearbox]` of ratio 1, a brake sits on the motor.
+    let table = match key {
+        "coupling" => "gearbox",
+        "brake" => "motor",
+        _ => key,
+    };
+    let by_hand = key != "drive" && cfg.get(&format!("{table}.{id}")).is_ok_and(|v| v.is_table());
     match own.filter(|_| !id.is_empty()) {
         Some(own) => own.to_string(),
         None if by_hand && !id.is_empty() => String::new(),
@@ -2250,6 +2374,21 @@ fn part_of(cfg: &Config, id: &str, key: &str, shared: &str) -> String {
 /// it; the functions that read a config beside a `Sim` do it too.
 pub fn resolve(entry: &MachineEntry, cfg: &Config) -> Result<Config, ConfigError> {
     with_named(entry, cfg, &Parts::of(cfg)?)
+}
+
+/// `resolve`, but the part of `[parts]` `key` names is not put in and stays named. For what puts other motors in after it:
+/// the brake, whose rotor turns with the motor's, is then put onto each of them.
+pub fn resolve_but(entry: &MachineEntry, cfg: &Config, key: &str) -> Result<Config, ConfigError> {
+    let path = format!("parts.{key}");
+    let name = cfg.get(&path).ok().and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if name.is_empty() {
+        return resolve(entry, cfg);
+    }
+    let mut out = cfg.clone();
+    out.set_text(&format!("{path} = \"\""))?;
+    let mut out = resolve(entry, &out)?;
+    out.set_text(&format!("{path} = {name:?}"))?;
+    Ok(out)
 }
 
 /// `config` with the numbers a study changed in it (`found`, made from its resolved form), its parts still named; where a
@@ -2639,6 +2778,15 @@ pub fn with_parts(
 
 /// The config with the parts of `parts` in it, retuned as `with_parts` says.
 pub fn with_named(entry: &MachineEntry, cfg: &Config, parts: &Parts) -> Result<Config, ConfigError> {
+    // The shared brake's rotor is in the shared motor's inertia: a motor with a brake of its own needs its own motor too.
+    if let Some(all) = cfg.get("parts").ok().and_then(|v| v.as_table()).filter(|_| !parts.element("brake").is_empty()) {
+        for (id, own) in all.iter().filter_map(|(id, v)| Some((id, v.as_table()?))) {
+            let name = |key: &str| own.get(key).and_then(|v| v.as_str()).unwrap_or("");
+            if !name("brake").is_empty() && name("motor").is_empty() {
+                return Err(elements::no_place("brake", name("brake"), format!("parts.{id}.motor = \"\"")));
+            }
+        }
+    }
     guide_carriages(cfg)?; // refused here, where every front end resolves its config, not only when a guide is searched
     let mut out = cfg.clone();
     apply_parts(&mut out, parts, Some(entry))?;
@@ -2685,6 +2833,14 @@ fn retuned_per_motor(entry: &MachineEntry, cfg: &Config, out: &mut Config) -> Re
         *out = with_cascade(entry, &bare, out, index, id)?;
     }
     Ok(())
+}
+
+/// `cfg` with a key added to one of its tables, which is made where the config has none.
+fn with_table_key(cfg: &Config, table: &str, key: &str, value: toml::Value) -> Result<Config, ConfigError> {
+    let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(|e| ConfigError::Parse(e.to_string()))?;
+    let within = all.entry(table).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    within.as_table_mut().ok_or_else(|| ConfigError::Type(table.into()))?.insert(key.into(), value);
+    Config::parse(&toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?)
 }
 
 /// `cfg` with `<table>.<id>.<key>` set for each pair, the motor's table made where the config has none.
@@ -2792,9 +2948,15 @@ fn direct_drive_ratio(entry: &MachineEntry, cfg: &Config, article: &str, supply:
 }
 
 /// The motors a config's machine can take at a supply: a linear motor machine (`is_linear_motor`) the linear motors
-/// of the supply (`linear_motor_articles_for`), every other the rotary ones (`motor_articles_for`).
-fn articles_for(cfg: &Config, supply: &str) -> Vec<&'static str> {
-    if is_linear_motor(cfg) { linear_motor_articles_for(supply) } else { motor_articles_for(supply) }
+/// of the supply (`linear_motor_articles_for`), one with stepper or induction motors those of the catalogue
+/// (`other_motor_articles`), every other the rotary ones (`motor_articles_for`).
+pub fn articles_for(cfg: &Config, supply: &str) -> Vec<&'static str> {
+    match motor_kind(cfg) {
+        "servo" if is_linear_motor(cfg) => linear_motor_articles_for(supply),
+        "servo" => motor_articles_for(supply),
+        // Their voltage is on their row: the same ones at every supply.
+        kind => other_motor_articles(kind),
+    }
 }
 
 /// The jobs of one config: every motor `wanted` takes at the supply, each with the drives `drives` picks and, with a
@@ -3233,6 +3395,8 @@ pub fn search(
     options: &Options,
 ) -> Result<Vec<Candidate>, ConfigError> {
     let mut all = Vec::new();
+    // A stepper's and an induction motor's voltage is on their row: they are tried once, not at every supply.
+    let supplies = if motor_kind(cfg) == "servo" { supplies } else { &supplies[..supplies.len().min(1)] };
     for supply in supplies {
         let found = match options.motor {
             Some(id) => search_motor_with(entry, cfg, supply, wanted, options, id)?,
@@ -3245,6 +3409,80 @@ pub fn search(
     }
     rank(&mut all);
     Ok(all)
+}
+
+/// One machine element tried on a machine's cycle (`search_elements`).
+#[derive(Debug, Clone, Default)]
+pub struct ElementCandidate {
+    /// As `[parts]` takes it.
+    pub name: String,
+    pub maker: &'static str,
+    /// The weight of one piece, kg.
+    pub mass_kg: Option<f64>,
+    /// The verdicts of the cycle; empty where it cannot run.
+    pub verdicts: Vec<Verdict>,
+    /// Why the machine does not take the part or cannot run with it: the refusal's text, or `judge`'s reason.
+    pub refused: String,
+    /// What the part leaves to an estimate (`estimated_element_data`).
+    pub estimated: Vec<&'static str>,
+}
+
+impl ElementCandidate {
+    pub fn passes(&self) -> bool {
+        self.refused.is_empty() && self.verdicts.iter().all(|v| v.ok)
+    }
+
+    /// The check nearest to its limit and how much of the limit it takes.
+    pub fn tightest(&self) -> Option<(&'static str, f64)> {
+        self.verdicts.iter().map(|v| (v.check, crate::analysis::utilisation(v))).max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
+/// Tries every element of a kind (`ELEMENTS`) in place of the config's on the config's cycle, all other parts as they are:
+/// the passing ones first, lightest first, then the others, nearest to passing first, then those the machine cannot take.
+/// Cups are tried as many as the config names ("VAS-30-1/8-NBRx4"), one without a name.
+pub fn search_elements(entry: &MachineEntry, cfg: &Config, kind: &str) -> Result<Vec<ElementCandidate>, ConfigError> {
+    let Some(at) = ELEMENTS.iter().position(|e| e.key == kind) else {
+        return Err(ConfigError::Invalid(format!("parts.{kind}")));
+    };
+    let own = Parts::of(cfg)?;
+    let count = elements::find(kind, own.elements[at]).map_or(1.0, |(_, count, _)| count);
+    let names = element_names(kind);
+    // A bearing changes only ratings and a rack nothing: the cycle is run once for all of them.
+    let cycle = matches!(kind, "bearing" | "rack").then(|| {
+        let mut parts = own;
+        parts.elements[at] = "";
+        judge(entry, &with_named(entry, cfg, &parts).ok()?).ok()
+    });
+    let cycle = cycle.flatten().map(|(load, _)| load);
+    let mut found = crate::analysis::on_all_cores(names.len(), |i| {
+        let name = if count > 1.0 { format!("{}x{count}", names[i]) } else { names[i].to_string() };
+        let mut parts = own;
+        parts.elements[at] = &name;
+        let (maker, mass_kg) = elements::find(kind, &name).map_or(("", None), |(row, _, file)| {
+            (file.split_once('/').map_or("", |(maker, _)| maker), elements::mass(&row))
+        });
+        let (verdicts, refused) = match with_named(entry, cfg, &parts) {
+            Err(e) => (Vec::new(), e.detail().to_string()),
+            Ok(with) => {
+                let judged = match &cycle {
+                    Some(load) => verdicts(&with, load).map_err(|_| "config"),
+                    None => judge(entry, &with).map(|(_, verdicts)| verdicts),
+                };
+                match judged {
+                    Ok(verdicts) => (verdicts, String::new()),
+                    Err(reason) => (Vec::new(), reason.to_string()),
+                }
+            }
+        };
+        let estimated = estimated_element_data(kind, &name);
+        ElementCandidate { name: name.clone(), maker, mass_kg, verdicts, refused, estimated }
+    });
+    found.sort_by_cached_key(|c| {
+        let by = if c.passes() { c.mass_kg.unwrap_or(0.0) } else { c.tightest().map_or(f64::INFINITY, |t| t.1) };
+        (!c.passes(), !c.refused.is_empty(), total_order(by), c.name.clone())
+    });
+    Ok(found)
 }
 
 /// `search_motors` for one motor of a machine with several (a machine file's `machine.motor` of id `motor`): each

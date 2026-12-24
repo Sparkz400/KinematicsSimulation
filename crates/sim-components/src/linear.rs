@@ -123,6 +123,7 @@ pub fn linearise(
     pose: Option<&[f64]>,
     friction: Friction,
 ) -> Result<Linear, ConfigError> {
+    crate::analysis::heavy("linearise");
     let mut cfg = crate::catalog::resolve(entry, cfg)?;
     switch_off(&mut cfg, friction)?;
     let machine = (entry.build)(&cfg)?;

@@ -178,9 +178,12 @@ impl Balance {
         let down = if g > 0.0 { f.gravity.map(|x| x / g) } else { [0.0, 0.0, -1.0] };
         for (i, _, mass, ratio) in self.weights() {
             f.mass += mass;
+            let at = down.map(|d| ratio * q[i] * d);
             for k in 0..3 {
                 f.linear[k] += mass * ratio * v[i] * down[k];
-                f.first_moment[k] += mass * ratio * q[i] * down[k];
+                f.first_moment[k] += mass * at[k];
+                (0..3).for_each(|j| f.inertia[k][j] -= mass * at[k] * at[j]);
+                f.inertia[k][k] += mass * (ratio * q[i]).powi(2);
             }
         }
         Some(f)

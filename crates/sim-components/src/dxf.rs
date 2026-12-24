@@ -9,6 +9,7 @@
 use crate::path::Piece;
 use crate::program::{ProgramError, Run};
 use sim_core::{Config, ConfigError};
+use std::collections::HashMap;
 
 /// How a drawing is run.
 #[derive(Debug, Clone, PartialEq)]
@@ -293,9 +294,13 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
     let missing = || wrong(0, "program-error-dxf", "ENTITIES");
     let from = pairs.windows(2).position(section).ok_or_else(missing)? + 2;
     let rest = &pairs[from..];
-    let rest = &rest[..rest.iter().position(|p| p.1 == 0 && p.2 == "ENDSEC").unwrap_or(rest.len())];
+    // Without its end the file was cut off, and an unknown part of the drawing with it.
+    let end = rest.iter().position(|p| p.1 == 0 && p.2 == "ENDSEC");
+    let rest = &rest[..end.ok_or_else(|| wrong(0, "program-error-dxf", "ENDSEC"))?];
     let starts: Vec<usize> = (0..rest.len()).filter(|i| rest[*i].1 == 0).collect();
     let (mut out, mut skipped): (Vec<Edge>, Vec<(String, usize)>) = (Vec::new(), Vec::new());
+    // Where each kind stands in `skipped`.
+    let mut kinds: HashMap<&str, usize> = HashMap::new();
     // An old POLYLINE under way: its vertices follow as entities of their own.
     let mut old: Option<(Vec<(P, f64)>, bool, f64)> = None;
     for (i, &start) in starts.iter().enumerate() {
@@ -374,10 +379,13 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
                 continue;
             }
             "SPLINE" => out.extend(spline(&e, scale)?),
-            _ => match skipped.iter_mut().find(|(kind, _)| kind == e.kind) {
-                Some((_, n)) => *n += 1,
-                None => skipped.push((e.kind.to_string(), 1)),
-            },
+            _ => {
+                let at = *kinds.entry(e.kind).or_insert(skipped.len());
+                if at == skipped.len() {
+                    skipped.push((e.kind.to_string(), 0));
+                }
+                skipped[at].1 += 1;
+            }
         }
         // Points and lines of no length make no edge.
         let long = |e: &Edge| {
@@ -634,5 +642,10 @@ mod tests {
             assert_eq!(found(&drawing("4", broken), &said).unwrap_err().key, "program-error-dxf", "{broken}");
         }
         assert_eq!(read(&drawing("4", ""), &[0.0; 2], None, &said).unwrap_err().key, "program-error-dxf-empty");
+        // Cut off between two lines, both whole.
+        let two = drawing("4", "0 LINE 10 0 20 0 11 10 21 0 0 LINE 10 10 20 0 11 10 21 10");
+        assert_eq!(found(&two, &said).unwrap().contours, 1);
+        let cut = &two[..two.rfind("LINE").unwrap() - 2];
+        assert_eq!(found(cut, &said).unwrap_err().detail, "ENDSEC");
     }
 }

@@ -12,6 +12,10 @@ fn resolve(
     line_parts(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), machine, file, set)
 }
 
+fn words() -> sim_core::Translations {
+    sim_core::Translations::parse(sim_components::I18N[0].1)
+}
+
 fn line(text: &str) -> Line {
     Line::parse(text, &resolve).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -47,7 +51,8 @@ fn parts_at_random_past_one_machine_without_a_waiting_place_are_lost_by_erlangs_
     let start = std::time::Instant::now();
     let found = busy.repeated().unwrap();
     println!("a pass of {pass} s, loss {:?}, {:.1} s for 8 h", found.loss, start.elapsed().as_secs_f64());
-    assert!((found.loss[0] - 0.8 / 1.8).abs() < 0.01 && found.loss[1] < 0.01, "{:?}", found.loss);
+    let [mean, low, high] = found.loss.columns();
+    assert!((mean - 0.8 / 1.8).abs() < 0.01 && high - low < 0.02 && low < mean && mean < high, "{:?}", found.loss);
     // While it is not lost it works: busy rho (1 - loss) = 0.444 of the time.
     assert!((found.runs[0].machines[0].busy - 0.8 / 1.8).abs() < 0.01, "{:?}", found.runs[0].machines);
 }
@@ -71,6 +76,27 @@ fn even_parts_are_taken_as_long_as_there_is_time_for_them() {
             assert!((two.machines[0].picked as f64 / parts - 0.5).abs() < 0.02, "{two:?}");
         }
     }
+}
+
+/// A run that ends within a pass counts what is done by then: on its way to the part the machine is busy and has picked
+/// none, with the part in the gripper it has picked one and made none, then one of each.
+#[test]
+fn a_pass_beyond_the_end_counts_as_far_as_it_came() {
+    let line = line(&deltas(1, "first", "even", 20.0, ""));
+    let (mut seen, mut worked) = (Vec::new(), Vec::new());
+    for k in 1..90 {
+        let o = line.quick(1, 0.05 * f64::from(k)).unwrap();
+        worked.push(o.machines[0].busy * o.time);
+        let now = (o.machines[0].busy > 0.0, o.machines[0].picked, o.made);
+        if !seen.contains(&now) {
+            seen.push(now);
+        }
+    }
+    assert_eq!(seen[..5], [(false, 0, 0), (true, 0, 0), (true, 1, 0), (true, 1, 1), (true, 2, 1)], "{seen:?}");
+    // While it waits for the next part it has worked for a pass, no less.
+    let pass = line.quick(1, 60.0).unwrap().machines[0].pass;
+    assert!(worked.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{worked:?}");
+    assert!(worked.iter().any(|w| (w - pass).abs() < 1e-9), "{pass}: {worked:?}");
 }
 
 /// The same seed gives the same run, another another; and the quick way is the full simulation's: the same parts taken by
@@ -137,6 +163,180 @@ fn the_sizing_finds_how_many_machines_a_stream_needs() {
     let best = line(&best.unwrap());
     assert_eq!(best.machines.len(), 2);
     assert!(best.quick(9, 1800.0).unwrap().loss() < 0.06);
+}
+
+/// Runs that lose nothing bound the loss, they do not prove it 0. Two machines and parts at random 10 a minute, 4 runs of
+/// 600 s: a clump is what lies on the belt at once, 10 / 60 1/s x 3 m / 0.3 m/s = 1.667 parts, and by the rule of three
+/// the loss is at most -ln(0.05) = 2.996 clumps over the parts that came, some 400: 1.2 %. One run gives no interval, and
+/// a line without chance needs none.
+#[test]
+fn runs_without_a_loss_bound_it_and_one_run_has_no_interval() {
+    let tr = words();
+    let mut slow = line(&deltas(2, "first", "random", 10.0, ""));
+    (slow.repeats, slow.time) = (4, 600.0);
+    let found = slow.repeated().unwrap();
+    let parts = found.runs.iter().map(|r| r.belts[0].0).sum::<u64>() as f64;
+    let bound = -(0.05f64.ln()) * (10.0 / 60.0 * 3.0 / 0.3) / parts;
+    let [mean, low, high] = found.loss.columns();
+    println!("{parts} parts: {:?}, by hand {bound}", found.loss);
+    assert!(mean == 0.0 && low == 0.0 && (high / bound - 1.0).abs() < 1e-9 && (0.010..0.015).contains(&high));
+    let said = found.sentences(&slow, &tr);
+    assert!(said[0].contains(&format!("{:.2} %", 100.0 * high)) && !said.concat().contains("line-"), "{said:?}");
+    slow.repeats = 1;
+    let once = slow.repeated().unwrap();
+    assert!(once.loss.interval.is_none() && once.picks_per_min.interval.is_none());
+    assert!(once.sentences(&slow, &tr).contains(&tr.tr("line-once").to_string()));
+    let mut even = line(&deltas(1, "first", "even", 10.0, ""));
+    (even.repeats, even.time) = (1, 600.0);
+    let even_found = even.repeated().unwrap();
+    assert_eq!(even_found.loss.interval, Some([0.0; 2]));
+    assert!(even_found.sentences(&even, &tr).contains(&tr.tr("line-exact").to_string()));
+}
+
+/// The sizing goes by the interval and not by the mean of a few runs. The line of Erlang's formula above loses 44.4 %:
+/// allowed 50 % it fits, allowed 40 % it does not. A line allowed just what it loses on the mean of 48 runs stays undecided,
+/// which is said.
+#[test]
+fn the_sizing_decides_by_the_interval_or_says_that_it_cannot() {
+    let tr = words();
+    let narrow = "\"conveyor.window_m = [0.5, 0.5105]\"";
+    let pass = line(&deltas(1, "first", "even", 20.0, narrow)).quick(1, 60.0).unwrap().machines[0].pass;
+    let text = deltas(1, "first", "random", 60.0 * 0.8 / pass, narrow);
+    let size = |text: &str, most: f64| {
+        let with =
+            format!("{text}[size]\nmachines = [1, 1]\nspacing_m = [1.0]\nspeed_m_s = [0.3]\nmax_loss = {most}\n");
+        let (tried, best) = line(&with).size(&resolve).unwrap();
+        println!("at most {most}: {tried:?}");
+        (tried, best.is_some())
+    };
+    let (fits, found) = size(&text, 0.5);
+    assert!(found && fits[0].fits == Some(true) && fits[0].loss.unwrap().interval.unwrap()[1] <= 0.5, "{fits:?}");
+    let (not, found) = size(&text, 0.4);
+    assert!(!found && not[0].fits == Some(false), "{not:?}");
+    let busy = deltas(1, "first", "random", 60.0, "");
+    let mut same = line(&busy);
+    (same.repeats, same.time) = (48, 600.0);
+    let (open, found) = size(&busy, same.repeated().unwrap().loss.mean);
+    assert!(!found && open[0].fits.is_none() && open[0].runs == 48, "{open:?}");
+    let said = sim_components::line::sized(&open, &tr);
+    assert!(said.len() == 2 && said[1].contains("1 (1 m, 0.3 m/s)"), "{said:?}");
+}
+
+/// A delta that takes from a buffer, with what stands in its table besides.
+fn from_buffer(name: &str, from: &str, more: &str) -> String {
+    format!(
+        "[[machine]]\nname = \"{name}\"\nmachine = \"delta-d3\"\nconfig = \"crates/machine-delta-d3/conveyor.toml\"\nfrom = \"{from}\"\n{more}\n"
+    )
+}
+
+/// More parts than it can take in the time of the test.
+const STORE: &str = "[[buffer]]\nname = \"store\"\ncapacity = 200000\nstart_parts = 200000\nat_m = [0.0, 0.0, 0.0]\n";
+
+/// One machine that always has parts breaks down every 20 s of running on average and is repaired in 5 s: it is there
+/// 20 / 25 = 80 % of the time, works then, and picks 0.8 of what it picks without breakdowns. Over 8 runs of 12,000 s, some
+/// 3800 breakdowns, chance moves that by 0.8 x 0.2 x sqrt(2 / 3800) = 0.4 % of the time.
+#[test]
+fn a_machine_that_breaks_down_is_available_for_mtbf_over_mtbf_and_mttr() {
+    let run = |more: &str| {
+        let mut line = line(&(STORE.to_string() + &from_buffer("a", "store", more)));
+        (line.repeats, line.time) = (8, 12000.0);
+        line.repeated().unwrap()
+    };
+    let (whole, breaks) = (run(""), run("mtbf_s = 20\nmttr_s = 5"));
+    let mean = |f: &dyn Fn(&sim_components::line::StationResult) -> f64| {
+        breaks.runs.iter().map(|r| f(&r.machines[0])).sum::<f64>() / breaks.runs.len() as f64
+    };
+    let (available, busy, oee) = (mean(&|m| m.availability()), mean(&|m| m.busy), mean(&|m| m.oee));
+    let picks = breaks.picks_per_min.mean / whole.picks_per_min.mean;
+    println!(
+        "available {available}, busy {busy}, OEE {oee}, picks {picks}, {} a minute whole",
+        whole.picks_per_min.mean
+    );
+    for share in [available, busy, oee, picks] {
+        assert!((share - 0.8).abs() < 0.012, "{share}");
+    }
+    assert!((whole.runs[0].machines[0].busy - 1.0).abs() < 1e-3 && mean(&|m| m.starved()) < 1e-3);
+}
+
+/// Two like machines with a buffer between, each breaking down after 1 / l = 20 s of running and repaired in 1 / m = 5 s;
+/// the first never lacks parts, the second never room. Worked out by hand as a Markov chain over (time in the buffer x,
+/// first up or down, second up or down), the parts as a stream (a pass is short against a repair), N = what the buffer
+/// holds in seconds of work, r = l / m = 0.25:
+///   between empty and full: f10 = f01 = g, f11 = g / r, f00 = r g (balance of the breakdowns and repairs);
+///   full or empty: the state "both up" has g / l, "one down and the other stopped by it" 2 g / m, at each end;
+///   all sum to 1: g (N (1 + r)^2 / r + (2 / l) (1 + 2 r)) = 1;
+///   the second works for E = (N m (1 + r) + 2) / (N m (1 + r)^2 + 2 (1 + 2 r)) of the time.
+/// Without a buffer that is Buzacott's 1 / (1 + 2 r) = 66.7 %, with an endless one 1 / (1 + r) = 80 %. With N m = 2: E =
+/// 4.5 / 6.125 = 73.5 %, the first blocked and the second starved 2 g / m = 1 / 12.25 = 8.2 % each, down r E = 18.4 %.
+/// The buffer is half full on average. A part more or less in it is 0.3 % of E.
+#[test]
+fn a_buffer_between_two_machines_carries_them_over_breakdowns_as_the_markov_chain_says() {
+    let breaks = "mtbf_s = 20\nmttr_s = 5\n";
+    let pass = line(&(STORE.to_string() + &from_buffer("a", "store", ""))).quick(1, 60.0).unwrap().machines[0].pass;
+    let room = (10.0 / pass).round();
+    let between = format!("[[buffer]]\nname = \"between\"\ncapacity = {room}\nat_m = [2.0, 0.0, 0.0]\n");
+    let first = from_buffer("a", "store", &format!("{breaks}into = \"between\""));
+    let mut two = line(&(STORE.to_string() + &between + &first + &from_buffer("b", "between", breaks)));
+    (two.repeats, two.time) = (16, 12000.0);
+    let found = two.repeated().unwrap();
+    let mean = |f: &dyn Fn(&sim_components::line::Outcome) -> f64| {
+        found.runs.iter().map(f).sum::<f64>() / found.runs.len() as f64
+    };
+    let of = |m: usize, f: &dyn Fn(&sim_components::line::StationResult) -> f64| mean(&|r| f(&r.machines[m]));
+    let (busy, level) = ([of(0, &|m| m.busy), of(1, &|m| m.busy)], mean(&|r| r.buffers[1]) / room);
+    let (blocked, starved) = (of(0, &|m| m.blocked), of(1, &|m| m.starved()));
+    println!("busy {busy:?}, blocked {blocked}, starved {starved}, down {}, level {level}", of(0, &|m| m.down));
+    let by_hand = 4.5 / 6.125;
+    assert!(busy.iter().all(|b| (b - by_hand).abs() < 0.01), "{busy:?} against {by_hand}");
+    assert!((blocked - 1.0 / 12.25).abs() < 0.01 && (starved - 1.0 / 12.25).abs() < 0.01, "{blocked} {starved}");
+    assert!((of(0, &|m| m.down) - 0.25 * by_hand).abs() < 0.01 && (level - 0.5).abs() < 0.05, "{level}");
+    // What is made is what the second placed.
+    assert!(
+        // (The last part may still be in its gripper at the end.)
+        found
+            .runs
+            .iter()
+            .all(|r| r.machines[1].picked - r.made <= 1 && r.machines[0].blocked + r.machines[0].busy < 1.0)
+    );
+}
+
+/// A line with a buffer and breakdowns runs in full as it does the quick way; more parts than fit are never in the
+/// buffer; and what is wrong with buffers in a file is said.
+#[test]
+fn the_quick_line_with_a_buffer_and_breakdowns_is_the_full_one() {
+    let first = deltas(1, "first", "random", 90.0, "") + "into = \"rack\"\nmtbf_s = 5\nmttr_s = 1.5\n";
+    let rack = "[[buffer]]\nname = \"rack\"\ncapacity = 2\nstart_parts = 2\nat_m = [3.0, 0.0, 0.0]\n";
+    let text = first + rack + &from_buffer("b", "rack", "mtbf_s = 2\nmttr_s = 6");
+    let whole = line(&text);
+    let quick = whole.quick(3, 15.0).unwrap();
+    let mut full = Running::new(&whole, 3).unwrap();
+    while full.time() < 15.0 {
+        full.step();
+    }
+    assert!(full.scene().labels.iter().any(|l| l.owner_key == "line-held" && l.value <= 2.0));
+    let full = full.outcome();
+    println!("{quick:?}\n{full:?}");
+    assert!(quick.machines.iter().any(|m| m.breakdowns > 0) && quick.machines[0].blocked > 0.0);
+    for (a, b) in quick.machines.iter().zip(&full.machines) {
+        assert!(a.picked.abs_diff(b.picked) <= 1 && a.breakdowns.abs_diff(b.breakdowns) <= 1, "{a:?} {b:?}");
+        assert!((a.down - b.down).abs() < 0.05 && (a.blocked - b.blocked).abs() < 0.07, "{a:?} {b:?}");
+    }
+    let empty = text.replacen("start_parts = 2\n", "", 1);
+    let wrong = |from: &str, to: &str| Line::parse(&empty.replacen(from, to, 1), &resolve).err().unwrap();
+    assert!(wrong("into = \"rack\"", "into = \"shelf\"").contains("into: no such buffer"));
+    assert!(wrong("into = \"rack\"", "").contains("buffer rack"));
+    assert!(wrong("mttr_s = 1.5", "").contains("mttr_s"));
+    // A breakdown every nanosecond would fill the memory within a pass; one in 1e300 s asks for a run without an end.
+    for (key, value) in
+        [("mtbf_s = 5", "1e-9"), ("mtbf_s = 5", "1e300"), ("mttr_s = 1.5", "1e-9"), ("mttr_s = 1.5", "1e300")]
+    {
+        let name = key.split(' ').next().unwrap();
+        let said = wrong(key, &format!("{name} = {value}"));
+        assert!(said.contains(&format!("{name}: a number, 1 to ")), "{said}");
+    }
+    assert!(wrong("capacity = 2", "capacity = 0").contains("capacity"));
+    let size = format!("{text}\n[size]\nmachines = [1, 2]\nspacing_m = [1.0]\nspeed_m_s = [0.3]\nmax_loss = 0.1\n");
+    assert!(Line::parse(&size, &resolve).err().unwrap().contains("not for a line with buffers"));
 }
 
 /// Different kinds go to different places, each only to a machine that takes it; what no machine takes is lost. What is

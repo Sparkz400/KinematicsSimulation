@@ -72,6 +72,7 @@ use sim_components::chain::Mechanism;
 use sim_components::joint::RotaryJoint;
 use sim_core::{CamMaster, Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 /// The modified sine over u in [0, 1]: its lift s, ds/du and d2s/du2 (VDI 2143; peak d2s/du2 4 pi^2 / (4 + pi) =
 /// 5.528 at u = 1/8 and 7/8, peak ds/du 4 pi / (4 + pi) = 1.760 at u = 1/2): a quarter sine of acceleration over the
@@ -125,6 +126,8 @@ pub struct Indexer {
     pub cam: Cam,
     pub master: Option<CamMaster>,
     limits: [f64; 3],
+    /// phi'' at the middles of `ring`'s steps, worked out at its first call.
+    curve: OnceLock<Vec<f64>>,
 }
 
 pub fn build_geneva(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
@@ -201,6 +204,7 @@ impl Indexer {
                 cfg.f64("ratings.index_max_error_m").unwrap_or(f64::INFINITY),
                 cfg.f64("ratings.index_max_settling_s").unwrap_or(f64::INFINITY),
             ],
+            curve: OnceLock::new(),
         })
     }
 
@@ -299,83 +303,136 @@ impl Indexer {
         let (e, sh) = ((-sigma * dt).exp(), if q < 1e-9 * w { dt } else { (q * dt).sinh() / q });
         let (c, s) = if zeta < 1.0 { ((q * dt).cos(), (q * dt).sin() / q) } else { ((q * dt).cosh(), sh) };
         let phi = [[e * (c + sigma * s), e * s], [-e * w * w * s, e * (c - sigma * s)]];
+        let curve = self.curve.get_or_init(|| {
+            let theta = |i: usize| -self.half + (i as f64 + 0.5) * 2.0 * self.half / STEPS as f64;
+            (0..STEPS).map(|i| self.motion(theta(i))[2]).collect()
+        });
         let (mut x, mut v) = (0.0, 0.0);
-        for i in 0..STEPS {
-            let theta = -self.half + (i as f64 + 0.5) * 2.0 * self.half / STEPS as f64;
-            let rest = -self.motion(theta)[2] * speed * speed / (w * w);
+        for bend in curve {
+            let rest = -bend * speed * speed / (w * w);
             let y = x - rest;
             (x, v) = (rest + phi[0][0] * y + phi[0][1] * v, phi[1][0] * y + phi[1][1] * v);
         }
         Some((x, v))
     }
 
-    /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
-    /// and rate `v`: x(t) = e^(-sigma t) (x cosh qt + (v + sigma x) sinh(qt) / q), q = w sqrt(zeta^2 - 1), damped
-    /// critically or over; below zeta 1 cos and sin of q = w_d = w sqrt(1 - zeta^2); sinh(qt) / q = t at zeta = 1. Read
-    /// off at least 4000 points (64 a period of w_d, 2e5 at most) up to where a bound on |x(t)| is under the tolerance
-    /// and under the largest twist.
-    pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
+    /// The free decay from the twist `x` and rate `v`.
+    fn free(&self, x: f64, v: f64) -> Free {
         let (w, zeta) = self.mode;
         let (sigma, q) = (zeta * w, w * (zeta * zeta - 1.0).abs().sqrt());
-        let b = v + sigma * x;
-        // The two exponentials apart: cosh and sinh of a large qt alone would overflow. Below zeta 1 cos and sin.
-        let at = |t: f64, (x, b): (f64, f64)| {
-            if q < 1e-9 * w {
-                return (x + b * t) * (-sigma * t).exp();
-            }
-            if zeta < 1.0 {
-                return (-sigma * t).exp() * (x * (q * t).cos() + b * (q * t).sin() / q);
-            }
-            let (e1, e2) = ((-(sigma - q) * t).exp(), (-(sigma + q) * t).exp());
-            0.5 * x * (e1 + e2) + b * 0.5 * (e1 - e2) / q
-        };
-        // A bound on |x(t)|: with |x|, |b| over zeta 1; below it the envelope sqrt(x^2 + (b / q)^2) e^(-sigma t), or
-        // (|x| + |b| t) e^(-sigma t) where that is less (|sin qt| / q <= t), as near zeta 1.
-        let bound = |t: f64| {
-            if zeta < 1.0 && q >= 1e-9 * w {
-                (-sigma * t).exp() * x.hypot(b / q).min(x.abs() + b.abs() * t)
-            } else {
-                at(t, (x.abs(), b.abs()))
-            }
-        };
-        // On until the bound is under the tolerance and under the largest twist too, which is at least the start's and,
-        // below zeta 1, the envelope's half a period on (|x| reaches it within each half period).
-        let mut least = x.abs();
-        if zeta < 1.0 && q >= 1e-9 * w {
-            least = least.max(x.hypot(b / q) * (-sigma * PI / q).exp());
-        }
-        let mut hi = 1.0 / w;
-        while bound(hi) > self.tolerance.min(least) && hi < 1e6 / w {
-            hi *= 2.0;
-        }
-        let points = if zeta < 1.0 { (hi * q / TAU * 64.0).clamp(4000.0, 2e5) as usize } else { 4000 };
-        let (mut peak, mut last) = (x.abs(), 0);
-        for i in 1..=points {
-            let a = at(hi * i as f64 / points as f64, (x, b)).abs();
-            peak = peak.max(a);
-            if a > self.tolerance {
-                last = i;
-            }
-        }
-        (peak, if last == 0 && x.abs() <= self.tolerance { 0.0 } else { hi * (last + 1) as f64 / points as f64 })
+        Free::new(Free { x, b: v + sigma * x, w, sigma, q, light: zeta < 1.0, hi: 0.0, points: 0 }, self.tolerance)
+    }
+
+    /// The largest twist and the time after which it stays within the tolerance, of the free decay from the twist `x`
+    /// and rate `v` (`Free`).
+    #[cfg(test)]
+    pub(crate) fn decay(&self, x: f64, v: f64) -> (f64, f64) {
+        let free = self.free(x, v);
+        (free.peak(), free.settled(self.tolerance))
     }
 
     /// The ring left at the end of an index run at the driver's speed `speed` throughout, from rest at the index's
-    /// start: the twist's own largest value after it, rad, and its last time beyond the tolerance, s (`decay`). The
-    /// settling time steps where one more peak of a light ring crosses the tolerance band.
-    fn ring_figures(&self, speed: f64) -> (f64, f64) {
-        self.ring(speed).map_or((0.0, 0.0), |(x, v)| self.decay(x, v))
+    /// start (`ring`): the table's own free decay after it.
+    fn left(&self, speed: f64) -> Option<Free> {
+        self.ring(speed).map(|(x, v)| self.free(x, v))
     }
 
-    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad
-    /// (`ring_figures`).
+    /// The table's twist ring left at the end of an index run at the driver's speed `speed` throughout, rad: the
+    /// twist's own largest value after it.
     pub fn residual(&self, speed: f64) -> f64 {
-        self.ring_figures(speed).0
+        self.left(speed).map_or(0.0, |free| free.peak())
     }
 
-    /// How long the table rings beyond the tolerance after an index at the driver's speed, s (`ring_figures`).
+    /// How long the table rings beyond the tolerance after an index at the driver's speed, s: the twist's last time beyond
+    /// it, which steps where one more peak of a light ring crosses the tolerance band.
     pub fn settling_time(&self, speed: f64) -> f64 {
-        self.ring_figures(speed).1
+        self.left(speed).map_or(0.0, |free| free.settled(self.tolerance))
+    }
+}
+
+/// A free decay x(t) = e^(-sigma t) (x cosh qt + b sinh(qt) / q), b = v + sigma x, q = w sqrt(zeta^2 - 1), damped critically
+/// or over; below zeta 1 (`light`) cos and sin of q = w_d = w sqrt(1 - zeta^2); sinh(qt) / q = t at zeta = 1. Read off at
+/// least 4000 `points` (64 a period of w_d, 2e5 at most) up to `hi`, where a bound on |x(t)| is under the tolerance and
+/// under the largest twist.
+struct Free {
+    x: f64,
+    b: f64,
+    w: f64,
+    sigma: f64,
+    q: f64,
+    light: bool,
+    hi: f64,
+    points: usize,
+}
+
+impl Free {
+    /// `free` with its points up to where it has decayed below `tolerance`.
+    fn new(free: Free, tolerance: f64) -> Free {
+        // On until the bound is under the tolerance and under the largest twist too, which is at least the start's and,
+        // below zeta 1, the envelope's half a period on (|x| reaches it within each half period).
+        let mut least = free.x.abs();
+        if free.rings() {
+            least = least.max(free.envelope() * (-free.sigma * PI / free.q).exp());
+        }
+        let mut hi = 1.0 / free.w;
+        while free.bound(hi) > tolerance.min(least) && hi < 1e6 / free.w {
+            hi *= 2.0;
+        }
+        let points = if free.light { (hi * free.q / TAU * 64.0).clamp(4000.0, 2e5) as usize } else { 4000 };
+        Free { hi, points, ..free }
+    }
+
+    /// Whether it has periods (light damping, clear of the critical).
+    fn rings(&self) -> bool {
+        self.light && self.q >= 1e-9 * self.w
+    }
+
+    /// The envelope of a ringing decay at its start.
+    fn envelope(&self) -> f64 {
+        self.x.hypot(self.b / self.q)
+    }
+
+    /// x(t) of the start `x`, `b`.
+    fn value(&self, t: f64, (x, b): (f64, f64)) -> f64 {
+        let (sigma, q) = (self.sigma, self.q);
+        if q < 1e-9 * self.w {
+            return (x + b * t) * (-sigma * t).exp();
+        }
+        if self.light {
+            return (-sigma * t).exp() * (x * (q * t).cos() + b * (q * t).sin() / q);
+        }
+        // The two exponentials apart: cosh and sinh of a large qt alone would overflow.
+        let (e1, e2) = ((-(sigma - q) * t).exp(), (-(sigma + q) * t).exp());
+        0.5 * x * (e1 + e2) + b * 0.5 * (e1 - e2) / q
+    }
+
+    /// |x| at point `i`.
+    fn at(&self, i: usize) -> f64 {
+        self.value(self.hi * i as f64 / self.points as f64, (self.x, self.b)).abs()
+    }
+
+    /// A bound on |x(t)|: with |x|, |b| over zeta 1; below it the envelope sqrt(x^2 + (b / q)^2) e^(-sigma t), or
+    /// (|x| + |b| t) e^(-sigma t) where that is less (|sin qt| / q <= t), as near zeta 1.
+    fn bound(&self, t: f64) -> f64 {
+        let (x, b) = (self.x.abs(), self.b.abs());
+        if self.rings() { (-self.sigma * t).exp() * self.envelope().min(x + b * t) } else { self.value(t, (x, b)) }
+    }
+
+    /// The largest twist.
+    fn peak(&self) -> f64 {
+        (1..=self.points).fold(self.x.abs(), |peak, i| peak.max(self.at(i)))
+    }
+
+    /// The time after which it stays within the tolerance: looked for from the end, a ringing one's from where its
+    /// envelope comes under the tolerance, A e^(-sigma t) = tolerance.
+    fn settled(&self, tolerance: f64) -> f64 {
+        let mut from = self.points;
+        if self.rings() && self.sigma > 0.0 {
+            let t = (self.envelope() / tolerance).ln() / self.sigma;
+            from = from.min((t / self.hi * self.points as f64).max(0.0) as usize + 2);
+        }
+        let last = (1..=from).rev().find(|&i| self.at(i) > tolerance).unwrap_or(0);
+        if last == 0 && self.x.abs() <= tolerance { 0.0 } else { self.hi * (last + 1) as f64 / self.points as f64 }
     }
 }
 
@@ -530,63 +587,180 @@ impl Mechanism for Indexer {
         &["station", "payload"]
     }
 
-    /// Seen from the front: the table at the origin with a mark and a fixture (with its part) per station turning with
-    /// it, the driver beside it with its crank (or cam) mark; the gearbox and the motor behind the driver.
-    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let r = self.station_radius;
-        // The table turns the twist beyond the wheel.
-        let phi = self.motion(q[0])[0] + q.get(1).copied().unwrap_or(0.0);
-        let driver = [-(r + 0.12), 0.0, 0.0];
-        out.parts.push(Part::new("table", Shape::Cylinder { radius: r, length: 0.03 }, [0.0; 3], [0.45, 0.47, 0.5]));
+    /// What the driver's pin or rib pushes the wheel with where they touch, square to the wheel's radius there.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
+        let mut row = Vec::new();
+        self.signals(q, qd, qdd, &[], &mut row);
+        let (torque, contact) = (row[3], row[4].abs());
+        // In the plane the wheel is drawn in, where it turns clockwise.
+        let at = match self.drive {
+            Drive::Geneva { lambda, crank_radius: a } => [a * q[0].cos() - a / lambda, a * q[0].sin()],
+            Drive::Cam { pitch_radius, .. } => [-pitch_radius, 0.0],
+        };
+        let push = contact * torque.signum() / at[0].hypot(at[1]);
+        out.push(sim_core::Arrow {
+            pos: [at[0], 0.1, at[1]],
+            force: [push * at[1], 0.0, -push * at[0]],
+            owner_key: "force-contact",
+        });
+    }
+    /// The table with its stations and their parts: all the collisions are looked for with.
+    fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
+        use crate::draw::*;
+        let (r, step) = (self.station_radius, self.step());
+        // The table turns the twist beyond the wheel, drawn as many times as far as the scene asks for.
+        let phi = self.motion(q[0])[0] + out.exaggeration * q.get(1).copied().unwrap_or(0.0);
+        let table = Shape::Cylinder { radius: r, length: 0.03 };
+        out.parts.push(Part::new("table", table, [0.0; 3], DISC).turned(-phi));
         for i in 0..self.stations {
-            out.parts.push(
-                Part::new("table-mark", Shape::Box { size: [r, 0.004, 0.02] }, [0.0, -0.017, 0.0], [0.1, 0.1, 0.1])
-                    .turned(-phi + self.step() * i as f64),
-            );
-            let a = -phi + self.step() * i as f64;
+            let a = -phi + step * i as f64;
             let at = |y: f64| [0.85 * r * a.cos(), y, 0.85 * r * a.sin()];
-            let fixture = Part::new("station", Shape::Box { size: [0.05, 0.01, 0.05] }, at(-0.02), [0.6, 0.62, 0.66]);
-            out.parts.push(fixture.turned(a));
+            let mark = Shape::Box { size: [0.5 * r, 0.004, 0.012] };
+            let place = [0.45 * r * a.cos(), -0.016, 0.45 * r * a.sin()];
+            out.parts.push(Part::new("table-mark", mark, place, BLACK).turned(a));
+            let fixture = Shape::Box { size: [0.05, 0.01, 0.05] };
+            out.parts.push(Part::new("station", fixture, at(-0.02), [0.6, 0.62, 0.66]).turned(a));
             if self.payload_share > 0.0 && self.payload > 0.0 {
-                let part = Part::new("payload", Shape::Box { size: [0.04, 0.03, 0.04] }, at(-0.04), [0.2, 0.7, 0.3]);
-                out.parts.push(part.turned(a));
+                out.parts
+                    .push(Part::new("payload", Shape::Box { size: [0.04, 0.03, 0.04] }, at(-0.04), LOAD).turned(a));
             }
         }
-        out.parts.push(Part::new("driver", Shape::Cylinder { radius: 0.08, length: 0.03 }, driver, [0.3, 0.32, 0.36]));
-        out.parts.push(
-            Part::new("driver-mark", Shape::Box { size: [0.08, 0.004, 0.015] }, driver, [0.9, 0.8, 0.2]).turned(q[0]),
-        );
-        let motor = [driver[0], 0.12, 0.0];
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            motor,
-            [0.9, 0.45, 0.1],
-        ));
-        // The gearbox between motor and driver: the part that warms (`JointMachine::thermal_parts`).
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.06, 0.1] },
-            [driver[0], 0.06, 0.0],
-            [0.25, 0.25, 0.28],
-        ));
-        out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [motor[0], 0.19, 0.0], [0.1, 0.1, 0.1])
-                .turned(rotors[0]),
-        );
+    }
+    /// Seen from the front, turning about the axes `frame_momentum` has: the table with its stations and their parts, behind
+    /// it on the same column the wheel; beside the wheel the driver at its true distance, the Geneva's crank with pin and
+    /// locking disc, or the cam lying across with its rib between the wheel's rollers; the motor on the driver's shaft.
+    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        use crate::draw::*;
+        use sim_core::draw as d;
+        let (r, step) = (self.station_radius, self.step());
+        let wheel = self.motion(q[0])[0];
+        let phi = wheel + out.exaggeration * q.get(1).copied().unwrap_or(0.0);
+        self.solids(q, rotors, rotor_speeds, out);
+        let mut parts = Vec::new();
+        // The wheel, 0.1 m behind the table, half a step on where the driver is half through the index.
+        let (level, turned) = (0.1, 0.5 * step - wheel);
+        parts.push(shaft("column", [0.0, 0.0], [0.015, level + 0.05], 0.2 * r.min(0.1), -wheel));
+        let back = level + 0.32;
+        let (centre, motor_at, motor_rot) = match self.drive {
+            Drive::Geneva { lambda, crank_radius: a } => {
+                let c = a / lambda;
+                let (outline, lock, pin) = geneva(self.stations, a, c);
+                let plate = |outline, length| Shape::Prism { outline, length };
+                parts.push(Part::new("wheel", plate(outline, 0.014), [0.0, level, 0.0], STEEL).turned(turned));
+                // The crank behind the wheel; its pin and its locking disc reach into the wheel's plane.
+                let centre = [-c, level, 0.0];
+                let on = |s: f64, y: f64| [-c + s * q[0].cos(), y, s * q[0].sin()];
+                parts.push(Part::new("lock", plate(lock, 0.014), centre, [0.55, 0.45, 0.3]).turned(q[0]));
+                let arm = Shape::Box { size: [a + 4.0 * pin, 0.012, 4.0 * pin] };
+                parts.push(Part::new("driver", arm, on(0.5 * a, level + 0.014), [0.3, 0.32, 0.36]).turned(q[0]));
+                let [x, _, z] = on(a, 0.0);
+                parts.push(shaft("pin", [x, z], [level - 0.008, level + 0.014], pin, q[0]));
+                parts.push(shaft("driver-shaft", [-c, 0.0], [level - 0.007, level + 0.07], 0.012, q[0]));
+                (centre, [-c, level + 0.07, 0.0], d::UPRIGHT)
+            }
+            Drive::Cam { pitch_radius, cam_radius } => {
+                let (rp, rc) = (pitch_radius, cam_radius.unwrap_or(pitch_radius));
+                // Rollers as wide as leaves the rib between two of them as wide as they are.
+                let gap = 2.0 * rp * (0.5 * step).sin();
+                let (roller, reach) = (0.25 * gap, 0.25 * gap);
+                let hub = Shape::Cylinder { radius: rp - reach, length: 2.4 * roller };
+                parts.push(Part::new("wheel", hub, [0.0, level, 0.0], STEEL).turned(turned));
+                for i in 0..self.stations {
+                    let a = std::f64::consts::PI + turned + step * i as f64;
+                    let out_by = [a.cos(), 0.0, a.sin()];
+                    let place = d::add([0.0, level, 0.0], d::scale(out_by, rp));
+                    let shape = Shape::Cylinder { radius: roller, length: 2.0 * reach };
+                    let rot = d::facing(out_by, [0.0, 1.0, 0.0]);
+                    parts.push(Part::new("cam-roller", shape, place, DARK).facing(rot));
+                }
+                // The cam's axis lies along the wheel's tangent, r_c beyond the rollers. The rib, by the angle of the cam's
+                // turn at which it passes the wheel: with the rollers half a step to either side of the dwell's ridge, it
+                // comes in from one end, stands through the dwell, and leaves at the other.
+                let centre = [-(rp + rc), level, 0.0];
+                let turn = d::about([0.0, 0.0, 1.0], q[0]);
+                let core = rc - reach;
+                let long = 2.0 * gap + 4.0 * roller;
+                let body = Shape::Cylinder { radius: core, length: long };
+                let along = d::facing([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+                parts.push(Part::new("driver", body, centre, [0.3, 0.32, 0.36]).facing(along).turned(q[0]));
+                let rib = |i: usize| {
+                    let pass = -self.half + (TAU + 2.0 * self.half) * i as f64 / RIB as f64;
+                    let on = |s: f64, c: f64| [(rc - 0.45 * reach) * c, -(rc - 0.45 * reach) * s, 0.0];
+                    let (s, c) = pass.sin_cos();
+                    let ridge = self.motion(pass)[0] - step;
+                    d::add(on(s, c), [0.0, 0.0, rp * ridge.sin()])
+                };
+                for i in 0..RIB {
+                    let shape = Shape::Segment { to: rib(i + 1), width: 0.9 * reach };
+                    parts.push(Part::new("cam-rib", shape, rib(i), [0.8, 0.7, 0.35]).carried(&turn, centre));
+                }
+                let end = 0.5 * long;
+                let journal = Shape::Cylinder { radius: 0.02, length: long + 0.1 };
+                parts.push(Part::new("driver-shaft", journal, centre, STEEL).facing(along).turned(q[0]));
+                let at = d::add(centre, [0.0, 0.0, -end - 0.05]);
+                (centre, at, d::facing([0.0, 0.0, -1.0], [0.0, -1.0, 0.0]))
+            }
+        };
+        let far = r.max(-centre[0]);
+        // The frame: the base plate, the column's bearing, and what holds the driver.
+        parts.push(block("base", [-far - 0.15, back, -r - 0.1], [r, back + 0.03, r + 0.1], GREY));
+        parts.push(shaft("column-bearing", [0.0, 0.0], [level + 0.05, back], 0.06, 0.0));
+        let edge = [[-far - 0.1, back - 0.01, motor_at[2] - 0.1], [-far - 0.18, back + 0.02, motor_at[2] - 0.1]];
+        motor(&mut parts, &motor_rot, motor_at, rotors[0], &edge);
+        out.parts.extend(parts);
         out.labels.push(Label {
-            pos: [driver[0], 0.0, 0.16],
+            pos: [centre[0] - 0.05, -0.05, motor_at[2] - 0.05],
             owner_key: "motor-joint-1",
             value: rotor_speeds[0] * 60.0 / TAU,
             unit_key: "unit-rpm",
             decimals: 0,
         });
         out.labels.push(Label {
-            pos: [0.0, 0.0, r + 0.05],
+            pos: [0.0, -0.12, 0.0],
             owner_key: "group-table",
             value: phi.to_degrees(),
             unit_key: "unit-deg",
             decimals: 1,
         });
     }
+}
+
+/// Pieces the cam's rib is drawn with.
+const RIB: usize = 72;
+
+/// A Geneva wheel of `n` slots for a pin on `a` at the centre distance `c`, and the driver's locking disc, cut free where the
+/// wheel's tips pass, both as seen half through the index (the slot at half a turn, the pin at angle 0), and the pin's
+/// radius. The wheel is as large as where the pin comes into the slot radially, c cos(pi / n); each slot is as deep as the
+/// pin goes, c - a, and between two the locking disc's hollow lies around the driver's centre while the pin is out. The
+/// pin's radius is [estimate] a seventh of the crank's.
+pub fn geneva(n: usize, a: f64, c: f64) -> (Vec<[f64; 2]>, Vec<[f64; 2]>, f64) {
+    use std::f64::consts::PI;
+    let (half, pin) = (PI / n as f64, a / 7.0);
+    let rim = c * half.cos();
+    let round = |[x, z]: [f64; 2], radius: f64, angle: f64| [x + radius * angle.cos(), z + radius * angle.sin()];
+    let slot = (pin / rim).asin();
+    // The hollow leaves a tip a quarter as wide as there is room for beside the slot.
+    let hollow = 0.75 * (half - slot);
+    let lock = (c * c + rim * rim - 2.0 * c * rim * hollow.cos()).sqrt();
+    let mut wheel = Vec::new();
+    for i in 0..n {
+        let at = PI + 2.0 * half * i as f64;
+        let bottom = round([0.0, 0.0], c - a, at);
+        wheel.push(round([0.0, 0.0], rim, at - slot));
+        wheel.extend((0..=8).map(|k| round(bottom, pin, at - PI / 2.0 - PI * k as f64 / 8.0)));
+        wheel.push(round([0.0, 0.0], rim, at + slot));
+        // The hollow around the driver's centre, as it stands to this wheel between two slots.
+        let driver = round([0.0, 0.0], c, at + half);
+        let reach = (rim * hollow.sin() / lock).asin();
+        wheel.extend((0..=12).map(|k| round(driver, lock, at + half + PI + reach * (1.0 - k as f64 / 6.0))));
+    }
+    // The locking disc, less a circle a little larger than the wheel around where the wheel's centre is.
+    let (free, clear) = (1.02 * rim, 0.98 * lock);
+    let open = ((c * c + clear * clear - free * free) / (2.0 * c * clear)).clamp(-1.0, 1.0).acos();
+    let mut disc: Vec<_> =
+        (0..=36).map(|k| round([0.0, 0.0], clear, open + (TAU - 2.0 * open) * k as f64 / 36.0)).collect();
+    let cut = (clear * open.sin() / free).clamp(-1.0, 1.0).asin();
+    disc.extend((1..12).map(|k| round([c, 0.0], free, PI + cut * (1.0 - k as f64 / 6.0))));
+    (wheel, disc, pin)
 }

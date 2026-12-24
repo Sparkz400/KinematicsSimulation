@@ -18,6 +18,7 @@ pub use machine::ConfigMachine;
 pub use netlist::{Netlist, VERSION, json_schema};
 
 use machine::intern;
+use sim_core::upgrade::Kind;
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
 use std::collections::HashMap;
 use std::fmt;
@@ -27,8 +28,18 @@ use toml::{Table, Value};
 
 /// `MachineEntry::build` of every machine file: the netlist is in the config itself.
 pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
-    let machine = build_without_cylinders(cfg)?;
     let cylinders = netlist::cylinders(cfg)?;
+    let driven = cylinders.iter().filter(|c| c.axis.is_some()).count();
+    let machine = if driven == 0 {
+        build_without_cylinders(cfg)?
+    } else {
+        // The machine that carries them has its own axes alone: its part of the start pose.
+        let mut own = cfg.clone();
+        let mut pose = cfg.f64s("start.pose")?;
+        pose.truncate(pose.len().saturating_sub(driven));
+        own.set_text(&format!("start.pose = {pose:?}"))?;
+        build_without_cylinders(&own)?
+    };
     if cylinders.is_empty() {
         return Ok(machine);
     }
@@ -107,14 +118,19 @@ pub fn from_text(
     if let Some(&entry) = cache().get(&key) {
         return Ok(entry);
     }
+    let upgraded = sim_core::upgrade::upgrade(Kind::Config, toml_text).map_err(|e| (e, None))?;
+    // The lines of an older file that was changed for this are no longer the file's.
+    let lines = lines && upgraded.is_none();
     let located = |e: ConfigError| {
         let line = if lines { line_of(toml_text, e.detail()) } else { None };
         (e, line)
     };
+    // The entry's own text is the file as this build reads it: the places its values come from are looked up in it.
+    let toml_text = upgraded.as_ref().map_or(toml_text, |(text, _)| text);
     let mut cfg = Config::parse(toml_text).map_err(|e| (e, None))?;
     let net = Netlist::parse(&cfg).map_err(located)?;
     let schema = schema(&cfg, &net, known);
-    cfg.check_keys(&schema, &sim_components::analysis::RATINGS_BEYOND_DEFAULT).map_err(located)?;
+    cfg.check_keys(&schema, sim_components::analysis::RATINGS_BEYOND_DEFAULT).map_err(located)?;
     // A key the registered machines have as a float is one in the file, however its number is written (a JSON file's 4
     // for 4.0); the entry's config is then the file with those numbers as floats, so that a later `--set` takes 4.5.
     let parsed = cfg.clone();
@@ -245,6 +261,11 @@ fn schema(cfg: &Config, net: &Netlist, known: &[Config]) -> Config {
     for a in &net.axes {
         axes.insert(a.id.clone(), if a.rotary { turning.clone() } else { axis.clone() });
     }
+    // A cylinder that is a tool axis.
+    let cylinders = netlist::cylinders(cfg).unwrap_or_default();
+    for c in cylinders.iter().filter(|c| c.axis.is_some()) {
+        axes.insert(c.id.clone(), axis.clone());
+    }
     let mut motor_ids: Vec<String> = net.motors.iter().map(|m| m.id.clone()).collect();
     if let Some(arm) = &net.arm {
         // Its tool's axes as the registered arms have them, its joints' j1, j2, ... each in its unit.
@@ -314,8 +335,9 @@ fn schema(cfg: &Config, net: &Netlist, known: &[Config]) -> Config {
         merge(&mut all, &Table::from_iter([("gantry".to_string(), Value::Table(sync))]));
     }
     // A pneumatic cylinder's table at its `values` path, and the effect switches only cylinders have.
-    for node in netlist::cylinders(cfg).unwrap_or_default() {
-        let table: Table = sim_components::pneumatic::TABLE.parse().unwrap_or_default();
+    for node in cylinders {
+        use sim_components::pneumatic::{TABLE, servo};
+        let table: Table = [TABLE, servo::VALVE_TABLE, servo::LOOP_TABLE].concat().parse().unwrap_or_default();
         let nested = node
             .values
             .rsplit('.')

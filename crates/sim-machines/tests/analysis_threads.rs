@@ -89,3 +89,61 @@ fn sequential_work_in_a_cancelled_job_ends_with_cancelled() {
     assert_eq!(with_progress(&cancelled, step).err(), Some(Cancelled));
     assert!(step().is_ok());
 }
+
+/// The diagnosis runs the cycle with the faults and without them side by side: cancelled, both runs end. The one without them
+/// went on to its end before 23 December 2026, and the job with it.
+#[test]
+fn a_cancelled_diagnosis_ends_both_its_runs() {
+    use sim_components::analysis::{Cancelled, Progress, with_progress};
+    use std::sync::{Arc, atomic::Ordering::Relaxed};
+    use std::time::Instant;
+    let entry = MACHINES.iter().find(|e| e.id == "single-axis").unwrap();
+    let mut cfg = entry.config();
+    // Long passes, so that a run takes much longer than building the machine for it.
+    let mut segments = cfg.get("cycle.segment").unwrap().as_array().unwrap().clone();
+    segments[0].as_table_mut().unwrap().insert("dwell_s".into(), 5.0.into());
+    cfg.set("cycle.segment", segments.into()).unwrap();
+    sim_components::set_config_text(entry, &mut cfg, r#"fault = [{ part = "guide", kind = "dent" }]"#).unwrap();
+    let look = || sim_components::diagnose::diagnose(entry, &cfg).map(|_| ());
+    // What a run that is not ended takes: two passes, 10 s of dwell among them.
+    let start = Instant::now();
+    sim_components::Sim::new(entry, &cfg).unwrap().run(10.0, |_| {});
+    let one_run = start.elapsed();
+    let job = Arc::new(Progress::default());
+    job.cancel.store(true, Relaxed);
+    let start = Instant::now();
+    assert_eq!(with_progress(&job, look).err(), Some(Cancelled));
+    let cancelled = start.elapsed();
+    assert!(4 * cancelled < one_run, "{cancelled:?}, a run takes {one_run:?}");
+}
+
+/// The verdicts, the bands, the report and the rest all start from the cycle of the config as it is: it runs once
+/// (`analysis::configured_cycle` gives the same run back, not one like it). A changed value runs anew, and so does the
+/// same config when the file it names has changed.
+#[test]
+fn the_configured_cycle_runs_once_for_all_analyses_and_anew_after_a_change() {
+    use sim_components::analysis::configured_cycle;
+    use std::sync::Arc;
+    let entry = sim_machines::find("disc-cam").unwrap();
+    let file = std::env::temp_dir().join(format!("ks-configured-cycle-{}.csv", std::process::id()));
+    // A lift of `mm` millimetres and back, (1 - cos) / 2 over a turn of the master.
+    let write = |mm: f64| {
+        let at = |k: usize| std::f64::consts::TAU * k as f64 / 72.0;
+        let line = |k: usize| format!("{:.12},{:.12}\n", at(k), 0.5e-3 * mm * (1.0 - at(k).cos()));
+        std::fs::write(&file, (0..=72).map(line).collect::<String>()).unwrap();
+    };
+    write(10.0);
+    let mut cfg = entry.config();
+    cfg.set_text(&format!("disc.table_file = {:?}", file.to_str().unwrap())).unwrap();
+    let first = configured_cycle(entry, &cfg).unwrap();
+    sim_components::analysis::verdict_bands(entry, &cfg, &[]).unwrap();
+    assert!(Arc::ptr_eq(&first, &configured_cycle(entry, &cfg).unwrap()), "the same run");
+    let mut heavier = cfg.clone();
+    heavier.set_text("mass.payload_kg = 1.1").unwrap();
+    assert!(!Arc::ptr_eq(&first, &configured_cycle(entry, &heavier).unwrap()), "a changed value");
+    write(12.0);
+    let lifted = configured_cycle(entry, &cfg).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(!Arc::ptr_eq(&first, &lifted), "a changed file");
+    assert!(lifted.motors[0].peak_torque != first.motors[0].peak_torque);
+}

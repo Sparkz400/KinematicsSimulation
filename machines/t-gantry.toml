@@ -949,14 +949,12 @@ pulleys = { pulley_b = -1 }
 route = ["pulley_b", "upper_right", "z_axis"]
 pos = [450, 380]
 
-# The carriage's centre of mass sits geometry.z_com_drop_m above the Z axis's at z = 0, as in the crate's frame
-# momentum (the crate reads the same key): its place for the angular momentum and first moment (an offset on straight
-# axes changes nothing else).
+# The carriage, level with the motors' pulleys. The Z axis's centre of mass and the tool's tip hang under it as
+# machine.lean below says, also where nothing leans: that is where a compliant base has them.
 [[machine.body]]
 id = "carriage"
 mass_kg = "mass.carriage_kg"
 axes = ["x"]
-offset_m = [0.0, 0.0, "geometry.z_com_drop_m"]
 pos = [750, 0]
 
 # The Z axis rides on the carriage and carries the payload.
@@ -965,6 +963,8 @@ id = "z_axis"
 mass_kg = "mass.z_axis_kg"
 payload_kg = "mass.payload_kg"
 axes = ["x", "z"]
+# The belt's clamp at the top of the Z axis, span_min_m above its place, where the belt's length has it.
+clamp_at_m = [0.0, 0.0, "geometry.span_min_m"]
 pos = [750, 300]
 
 # The X guide carries everything; the Z axis hanging below it tilts its carriages when X accelerates.
@@ -1050,7 +1050,7 @@ radius_m = "idler.radius_m"
 inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "z_axis"
-at_m = [0.0, 0.0, -0.08]
+at_m = [0.0, 0.0, -0.65]  # the Z stroke and span_min_m under the Z axis's place, where the belt's length has it
 pos = [1050, 300]
 
 # The frame sways along X (effects.frame_compliance).

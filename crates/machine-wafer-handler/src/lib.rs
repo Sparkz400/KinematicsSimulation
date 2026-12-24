@@ -259,12 +259,10 @@ impl Arm {
 
     /// The bodies with their link and centre: upper arm, forearm, effector, and the wafer while it is held.
     fn moving(&self, wafer: f64) -> impl Iterator<Item = (usize, Body)> + '_ {
-        let mut list = vec![(0, self.bodies[0]), (1, self.bodies[1]), (2, self.bodies[2])];
-        if wafer > 0.0 {
-            let Body { mass, inertia, .. } = self.wafer;
-            list.push((2, Body { centre: self.effector, mass: wafer * mass, inertia: wafer * inertia }));
-        }
-        list.into_iter()
+        let Body { mass, inertia, .. } = self.wafer;
+        let held = (2, Body { centre: self.effector, mass: wafer * mass, inertia: wafer * inertia });
+        let list = [(0, self.bodies[0]), (1, self.bodies[1]), (2, self.bodies[2]), held];
+        list.into_iter().take(if wafer > 0.0 { 4 } else { 3 })
     }
 
     /// The mass matrix M (column, links, effector, and the wafer while held) and the velocity term h = sum m J_v^T
@@ -534,9 +532,6 @@ impl Lift {
     }
 }
 
-/// The column's height in the scene below the arm's plane, m (view only).
-const COLUMN_DROP: f64 = 0.35;
-
 pub struct WaferHandler {
     arm: Arm,
     /// Motor 1 turns the column (theta), motor 2 the upper arm on it (phi).
@@ -559,9 +554,9 @@ pub struct WaferHandler {
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
     brake_engaged: bool,
-    /// An obstacle's push on the tool in the plane, along its reach and its turn (`Machine::set_tool_force`), held
-    /// until changed; the lift's is the lift's.
-    push: V2,
+    /// An obstacle's push on the arm's coordinates (`Machine::set_tool_force`), held until changed; the lift's is the
+    /// lift's.
+    push: Q,
     dwelling: bool,
     max_condition: f64,
     axes: Vec<AxisInfo>,
@@ -667,7 +662,7 @@ impl WaferHandler {
             band_limit: cfg.positive("ratings.band_max_pretension_share")?,
             payload_share: 1.0,
             brake_engaged: false,
-            push: [0.0; 2],
+            push: [0.0; 4],
             dwelling: false,
             max_condition: cfg.positive("workspace.max_condition_number")?,
             axes,
@@ -874,15 +869,6 @@ impl WaferHandler {
 
     /// Rigid gearboxes: the arm's acceleration, and per joint the torque into its gearbox (after the rotor's own
     /// acceleration) and out of it.
-    /// The push at the tool in the plane on the arm's coordinates: its virtual power per unit of each one's rate
-    /// (`sim_core::tool_force_on_rates`, through `plane_tool`); zero without a push and beyond `nq`.
-    fn pushed(&self, s: &[f64]) -> Q {
-        let n = self.nq();
-        let force = [self.push[0], self.push[1], 0.0];
-        let q = sim_core::tool_force_on_rates(self, s, &force, n..2 * n);
-        q.map_or([0.0; 4], |q| std::array::from_fn(|k| q.get(k).copied().unwrap_or(0.0)))
-    }
-
     fn rigid_solve(&self, s: &[f64], torque: &[f64]) -> (Q, V2, V2) {
         let n = self.nq();
         let (q, qd) = self.coordinates(s);
@@ -893,7 +879,7 @@ impl WaferHandler {
         let drive: V2 = std::array::from_fn(|k| {
             self.joints[k].rigid_drive(torque[k], rotor[k], rotor_speed[k], brakes[k], self.brake_engaged).0
         });
-        let push = self.pushed(s);
+        let push = self.push;
         let rest: Q = std::array::from_fn(|k| {
             bands[k] - h[k] + push[k] + if k < 2 { self.joints[k].output_torque(q[k], qd[k]) } else { 0.0 }
         });
@@ -1084,6 +1070,25 @@ impl WaferHandler {
         out.extend(losses);
     }
 
+    /// The effector as the scene draws it, from behind the wrist to under the wafer's middle, at the height `z`.
+    fn effector(&self, q: &Q, z: f64) -> Part {
+        let (wrist, centre) = (self.arm.point(q, 1, self.arm.link), self.arm.wafer_centre(q));
+        let (dx, dy) = (centre[0] - wrist[0], centre[1] - wrist[1]);
+        let at = [0.5 * (wrist[0] + centre[0]), 0.5 * (wrist[1] + centre[1]), z];
+        let shape = Shape::Box { size: [dx.hypot(dy) + 0.06, 0.06, 0.006] };
+        let turned = sim_core::draw::about([0.0, 0.0, 1.0], dy.atan2(dx));
+        Part::new("effector", shape, at, [0.85, 0.85, 0.8]).facing(turned)
+    }
+
+    /// The parts an obstacle can hit: the wafer as the box round it, and the effector.
+    fn bodies(&self, s: &[f64]) -> Vec<Part> {
+        let (q, _) = self.coordinates(s);
+        let z = self.lift_state(s)[0] + 0.07;
+        let mut out: Vec<Part> = self.on_effector(&q, z).into_iter().filter(|part| part.id == "wafer").collect();
+        out.push(self.effector(&q, z));
+        out
+    }
+
     /// The scene's parts that move with the wafer: the effector and the wafer at the arm's coordinates.
     fn on_effector(&self, q: &Q, z: f64) -> Vec<Part> {
         let wrist = self.arm.point(q, 1, self.arm.link);
@@ -1128,17 +1133,21 @@ impl Machine for WaferHandler {
         for k in 0..2 {
             add_spin(&mut f, [0.0, 0.0, 1.0], self.joints[k].rotor_inertia, rotor_speed[k]);
         }
-        add_spin(&mut f, [0.0, 0.0, 1.0], self.lift.joint.rotor_inertia, self.lift.rotor(self.lift_state(s)).1);
+        add_spin(&mut f, [0.0, 0.0, 1.0], self.lift.joint.spin(), self.lift.rotor(self.lift_state(s)).1);
         Some(f)
     }
 
-    /// The wafer centre at (r cos theta, r sin theta, z) moves with the base by its translation and tilt (as the
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        let u = unit(tool_pose[1]);
+        [tool_pose[0] * u[0], tool_pose[0] * u[1], tool_pose[2]]
+    }
+    /// The wafer centre (`tool_place`) moves with the base by its translation and tilt (as the
     /// default moves a point), told along and across the radial line: r by the move along u(theta), theta by the move
     /// across it over r, z by the move up.
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         let (r, theta) = (tool_pose[0], tool_pose[1]);
-        let (u, n) = (unit(theta), normal(theta));
-        let p = [r * u[0] - pivot[0], r * u[1] - pivot[1], tool_pose[2] - pivot[2]];
+        let (u, n, at) = (unit(theta), normal(theta), self.tool_place(tool_pose));
+        let p: [f64; 3] = std::array::from_fn(|k| at[k] - pivot[k]);
         let t = [shift[3], shift[4], shift[5]];
         let moved = [t[1] * p[2] - t[2] * p[1], t[2] * p[0] - t[0] * p[2], t[0] * p[1] - t[1] * p[0]];
         let d: [f64; 3] = std::array::from_fn(|k| shift[k] + moved[k]);
@@ -1148,6 +1157,27 @@ impl Machine for WaferHandler {
         out[2] = d[2];
     }
 
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, (q, qd)) = (self.nq(), self.coordinates(s));
+        let mass = self.arm.dynamics(&q, &qd, self.payload_share).0;
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        all.add(&[n, n + 1, n + 2, n + 3][..n], |r, c| mass[r][c]);
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(2 * n + 2 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(n + k, joint.reflected_inertia());
+            }
+        }
+        let (at, lift) = (self.planar_len(), &self.lift);
+        all.add_own(at + 1, lift.mass(self.payload_share));
+        if self.elastic {
+            all.add_own(at + 4, lift.joint.rotor_inertia);
+        } else {
+            all.add_own(at + 1, lift.joint.reflected_inertia());
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }
@@ -1235,7 +1265,7 @@ impl Machine for WaferHandler {
         }
         let (q, qd) = self.coordinates(s);
         let (mass, h) = self.arm.dynamics(&q, &qd, self.payload_share);
-        let (mut rhs, push) = (self.band_forces(&q, &qd), self.pushed(s));
+        let (mut rhs, push) = (self.band_forces(&q, &qd), self.push);
         for r in 0..4 {
             rhs[r] += push[r] - h[r];
         }
@@ -1366,9 +1396,28 @@ impl Machine for WaferHandler {
     /// The push acts on the arm's coordinates beyond the gearboxes (`pushed`, on the bands' too where they are elastic)
     /// and on the lift's load, in either model; its power is the budget's crash row.
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.push = [force[0], force[1]];
-        self.lift.push = force[2];
+        let n = self.nq();
+        self.push[..n].copy_from_slice(&force[..n]);
+        self.lift.push = force[n];
         true
+    }
+    /// The arm's own coordinates and the stroke: the effector turns out of the radial line through its wafer on the bands'
+    /// stretch and its middle moves at another speed than the wafer, so the tool's do not tell what a push works on.
+    fn contact_axes(&self) -> usize {
+        self.nq() + 1
+    }
+    fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let n = self.nq();
+        pos[..n].copy_from_slice(&s[..n]);
+        vel[..n].copy_from_slice(&s[n..2 * n]);
+        (pos[n], vel[n]) = (self.lift_state(s)[0], self.lift_state(s)[1]);
+    }
+    fn contact_placed(&self, s: &[f64], at: &[f64], out: &mut Vec<f64>) {
+        let n = self.nq();
+        out.clear();
+        out.extend_from_slice(s);
+        out[..n].copy_from_slice(&at[..n]);
+        out[self.planar_len()] = at[n];
     }
     /// The lift alone runs on a guide of its own: a force along the arm's reach or turn is refused.
     fn set_axis_force(&mut self, force: &[f64]) -> bool {
@@ -1695,76 +1744,160 @@ impl Machine for WaferHandler {
             .collect()
     }
 
-    /// The machine with the arm's plane at the stroke's height z: the column below it with motor 1 and its gearbox at
-    /// its foot, motor 2 and its gearbox at its top, the Z motor beside it; the upper arm, the forearm, the effector and
-    /// the wafer; a bar on each motor turned by its rotor angle and its speed above it.
+    /// The machine with the arm's plane at the stroke's height z: on the base a mast with its rails and the Z motor's screw, on
+    /// them the carriage with motor 1 and its gearbox under it, which turn the column; on the column's head motor 2 with its
+    /// gearbox under the shoulder; the upper arm, the forearm, the effector and the wafer.
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, about, facing};
         let (q, _) = self.coordinates(s);
         let (rotor, rotor_speed) = self.rotors(s);
-        let z = self.lift_state(s)[0];
+        let lift = self.lift_state(s);
+        let z = lift[0];
         out.parts.clear();
         out.labels.clear();
-        let grey = [0.62, 0.64, 0.68];
-        out.parts.push(Part::new("base", Shape::Box { size: [0.4, 0.4, 0.05] }, [0.0, 0.0, -COLUMN_DROP - 0.1], grey));
-        out.parts.push(Part::new(
-            "column",
-            Shape::Box { size: [0.16, 0.16, COLUMN_DROP] },
-            [0.0, 0.0, z - 0.5 * COLUMN_DROP],
-            [0.8, 0.8, 0.82],
-        ));
-        let elbow = self.arm.point(&q, 0, self.arm.link);
-        let wrist = self.arm.point(&q, 1, self.arm.link);
-        out.parts.push(Part::new(
-            "upper-arm",
-            Shape::Segment { to: [elbow[0], elbow[1], z], width: 0.07 },
-            [0.0, 0.0, z],
-            [0.2, 0.22, 0.26],
-        ));
-        out.parts.push(Part::new(
-            "forearm",
-            Shape::Segment { to: [wrist[0], wrist[1], z + 0.04], width: 0.06 },
-            [elbow[0], elbow[1], z + 0.04],
-            [0.3, 0.32, 0.36],
-        ));
-        out.parts.extend(self.on_effector(&q, z + 0.07));
-        let lift = self.lift_state(s);
-        let places = [[0.0, 0.0, z - COLUMN_DROP + 0.05], [0.0, 0.0, z - 0.06], [0.25, 0.0, -COLUMN_DROP - 0.02]];
-        let own = self.lift.rotor(lift);
-        let turns = [rotor[0], rotor[1], own.0];
-        let speeds = [rotor_speed[0], rotor_speed[1], own.1];
-        for k in 0..3 {
-            let at = places[k];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.07, 0.07, 0.09] },
-                at,
-                [0.9, 0.45, 0.1],
-            ));
-            if k < 2 && !self.joints[k].gearbox.is_coupling() {
-                out.parts.push(Part::new(
-                    "gearbox",
-                    Shape::Box { size: [0.08, 0.08, 0.04] },
-                    [at[0], at[1] - 0.08, at[2]],
-                    [0.25, 0.25, 0.28],
-                ));
+        let (grey, steel, orange) = ([0.62, 0.64, 0.68], [0.7, 0.7, 0.74], [0.9, 0.45, 0.1]);
+        let (up, down, front) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0]);
+        let upright = facing(up, front);
+        let stroke = self.axes[2].max - self.axes[2].min;
+        // The carriage this far under the arm, so that at the stroke's top it is still below the mast's.
+        let drop = stroke + 0.12;
+        let low = self.axes[2].min - drop;
+        let mast_top = self.axes[2].min - 0.05;
+        let foot = low - 0.3;
+        let (screw_y, face) = (0.095, 0.125);
+        let round = |id, radius: f64, length: f64, at: [f64; 3], color| {
+            Part::new(id, Shape::Cylinder { radius, length }, at, color).facing(upright)
+        };
+        let block = |id, size: [f64; 3], at: [f64; 3], color| Part::new(id, Shape::Box { size }, at, color);
+        out.parts.push(block("base", [0.4, 0.4, 0.05], [0.0, 0.05, foot - 0.025], grey));
+        let long = mast_top + 0.03 - foot;
+        out.parts.push(block("mast", [0.16, 0.1, long], [0.0, face + 0.05, foot + 0.5 * long], [0.8, 0.8, 0.82]));
+        for x in [-0.06, 0.06] {
+            let rail = [x, face - 0.005, 0.5 * (low - 0.08 + mast_top)];
+            out.parts.push(block("rail", [0.015, 0.012, mast_top - low + 0.08], rail, steel).seen());
+            for (end, towards) in [(low - 0.065, up), (mast_top - 0.005, down)] {
+                draw::limit_stop(&mut out.parts, [x, face - 0.025, end], towards, [0.0, 0.025, 0.0]);
             }
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.06, 0.004, 0.01] },
-                    [at[0], at[1] - 0.04, at[2]],
-                    [0.1, 0.1, 0.1],
-                )
-                .turned(turns[k]),
-            );
+        }
+        // The screw between its bearings, the Z motor under it. The nut climbs as it turns clockwise seen from above.
+        let screw = &self.lift.screw;
+        let own = self.lift.rotor(lift);
+        let (first, last) = (low - 0.1, mast_top - 0.01);
+        let thread = Shape::Screw { radius: 0.5 * screw.nominal_diameter, length: last - first, lead: screw.lead };
+        let at = [0.0, screw_y, 0.5 * (first + last)];
+        out.parts.push(Part::new("screw", thread, at, steel).facing(upright).turned(own.0).seen());
+        for end in [first, last] {
+            draw::bearing_block(&mut out.parts, &upright, [0.0, screw_y, end], 0.4 * screw.nominal_diameter);
+        }
+        draw::coupling(&mut out.parts, &upright, [0.0, screw_y, first - 0.03], 0.016, 0.03, own.0);
+        // The carriage and the column that turns in it.
+        let theta = about(up, q[0]);
+        out.parts.push(block("carriage", [0.16, 0.05, 0.1], [0.0, screw_y - 0.002, z - drop], [0.35, 0.37, 0.42]));
+        out.parts.push(round("column-bearing", 0.078, 0.071, [0.0, 0.0, z - drop - 0.0055], [0.35, 0.37, 0.42]).seen());
+        let head = z - 0.18;
+        let shell = Shape::Cylinder { radius: 0.06, length: head - (z - drop - 0.04) };
+        let middle = [0.0, 0.0, 0.5 * (head + z - drop - 0.04)];
+        out.parts.push(Part::new("column", shell, middle, [0.8, 0.8, 0.82]).facing(upright).turned(-q[0]));
+        for k in 0..4 {
+            let a = q[0] + (f64::from(k) + 0.5) * std::f64::consts::FRAC_PI_2;
+            let post = |z: f64| [0.056 * a.cos(), 0.056 * a.sin(), z];
+            let shape = Shape::Segment { to: post(z - 0.03), width: 0.01 };
+            out.parts.push(Part::new("column-post", shape, post(head), [0.8, 0.8, 0.82]).seen());
+        }
+        out.parts.push(round("column-head", 0.066, 0.018, [0.0, 0.0, z - 0.025], [0.8, 0.8, 0.82]).seen());
+        // The links as flat housings one over the other, their joints' caps, the bands inside them.
+        let points: [V2; 3] = [[0.0; 2], self.arm.point(&q, 0, self.arm.link), self.arm.point(&q, 1, self.arm.link)];
+        let link = |id, k: usize, z: f64, width: f64, color| {
+            let [a, b] = [points[k], points[k + 1]];
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let shape = Shape::Box { size: [dx.hypot(dy), width, 0.03] };
+            let at = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), z];
+            Part::new(id, shape, at, color).facing(about(up, dy.atan2(dx)))
+        };
+        let (dark, darker) = ([0.3, 0.32, 0.36], [0.2, 0.22, 0.26]);
+        out.parts.push(link("upper-arm", 0, z, 0.07, darker));
+        out.parts.push(link("forearm", 1, z + 0.04, 0.06, dark));
+        for (k, level, radius, color) in
+            [(0, 0.0, 0.035, darker), (1, 0.0, 0.035, darker), (1, 0.04, 0.03, dark), (2, 0.04, 0.03, dark)]
+        {
+            let at = [points[k][0], points[k][1], z + level];
+            out.parts.push(round("arm-cap", radius, 0.03, at, color).seen());
+        }
+        for (k, level) in [(1, 0.02), (2, 0.06)] {
+            let at = [points[k][0], points[k][1], z + level];
+            out.parts.push(round("joint-pin", 0.018, 0.02, at, steel).seen());
+        }
+        for mut part in self.on_effector(&q, z + 0.07) {
+            if part.id == "wafer" {
+                part.shape = Shape::Cylinder { radius: 0.15, length: 0.002 };
+                part.rot = upright;
+            } else {
+                part = self.effector(&q, z + 0.07);
+            }
+            out.parts.push(part);
+        }
+        let gearbox = |k: usize| (!self.joints[k].gearbox.is_coupling()).then_some([0.036, 0.04]);
+        let motor =
+            |gearbox, rotor, reversed| Motor { size: [0.07, 0.09, 0.07], gearbox, rotor, reversed, color: orange };
+        // Motor 1 under the column and motor 2 under the shoulder point up and turn as their joints do; so does the Z motor,
+        // whose nut climbs the other way round.
+        let stands = facing(down, front);
+        let units = [
+            (motor(gearbox(0), rotor[0], false), stands, [0.0, 0.0, z - drop - 0.041], rotor_speed[0]),
+            (motor(gearbox(1), rotor[1], false), draw::compose(&theta, &stands), [0.0, 0.0, z - 0.034], rotor_speed[1]),
+            (motor(None, own.0, true), stands, [0.0, screw_y, first - 0.05], own.1),
+        ];
+        let edge = |x: f64| [[x, -0.12, foot + 0.02], [x, -0.17, foot + 0.01]];
+        for (k, (motor, rot, at, speed)) in units.iter().enumerate() {
+            draw::motor(&mut out.parts, *motor, rot, *at);
+            let plug = motor.plug(rot, *at)[0];
+            // Motor 2's cable goes down through the hollow column, the others' to the base's front edge.
+            let way = match k {
+                0 => {
+                    let [a, b] = edge(-0.05);
+                    vec![plug, [-0.03, -0.09, plug[2]], [-0.05, -0.12, 0.5 * (plug[2] + foot)], a, b]
+                }
+                1 => {
+                    let outside = draw::apply(&theta, [0.0, -0.05, 0.0]);
+                    let inside = draw::apply(&theta, [0.0, -0.03, 0.0]);
+                    vec![plug, [outside[0], outside[1], head + 0.02], [inside[0], inside[1], head - 0.03]]
+                }
+                _ => {
+                    let [a, b] = edge(0.07);
+                    vec![plug, [0.07, 0.03, plug[2]], [0.08, -0.05, foot + 0.05], a, b]
+                }
+            };
+            draw::motor_cable(&mut out.parts, &way);
             out.labels.push(Label {
-                pos: [at[0] + 0.1, at[1], at[2]],
+                pos: [at[0] + 0.1, at[1], at[2] - 0.08],
                 owner_key: self.motors[k].key,
-                value: speeds[k] * 60.0 / std::f64::consts::TAU,
+                value: speed * 60.0 / std::f64::consts::TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
         }
+        let (reach, x) = (0.025, -0.16);
+        let fixed = [x, screw_y, low + 0.5 * stroke];
+        let length = 0.5 * stroke + std::f64::consts::PI * reach + 0.04;
+        draw::cable_chain(&mut out.parts, fixed, [x, screw_y, z - drop], down, [1.0, 0.0, 0.0], reach, length);
+        let holder = [0.03, 0.03, 0.02];
+        out.parts.push(block("bracket", [0.08, 0.02, 0.03], [x + 0.045, face + 0.01, fixed[2]], grey).seen());
+        out.parts.push(block("bracket", holder, [x + 2.0 * reach + 0.015, screw_y, z - drop], grey).seen());
+    }
+
+    /// What the effector holds the wafer with, and what the screw's nut lifts.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let ((q, qd), lift) = (self.coordinates(s), self.lift_state(s));
+        let qdd = self.arm_acceleration(s, torque);
+        let (a_z, _, force) = self.lift.solve(lift, torque[2], self.brake_engaged, self.payload_share);
+        let m = self.payload_share * self.arm.wafer.mass;
+        if m > 0.0 {
+            let (a, c) = (self.wafer_acceleration(&q, &qd, &qdd), self.arm.wafer_centre(&q));
+            let force = [m * a[0], m * a[1], m * (a_z + self.g)];
+            out.push(sim_core::Arrow { pos: [c[0], c[1], lift[0] + 0.075], force, owner_key: "force-grip" });
+        }
+        let nut = [0.0, 0.095, lift[0] - (self.axes[2].max - self.axes[2].min) - 0.12];
+        out.push(sim_core::Arrow { pos: nut, force: [0.0, 0.0, force], owner_key: "force-screw" });
     }
 
     /// The wafer centre at the effector's height.
@@ -1773,17 +1906,12 @@ impl Machine for WaferHandler {
         Some([tool_pose[0] * c[0], tool_pose[0] * c[1], tool_pose[2] + 0.075])
     }
 
-    /// The wafer, where `scene` draws it, and the effector as the box around its strip.
+    /// The wafer and the effector, where `scene` draws them.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let (q, _) = self.coordinates(s);
-        let z = self.lift_state(s)[0] + 0.07;
-        let mut out = sim_core::scene::scene_boxes(&self.on_effector(&q, z), &["wafer"]);
-        let (wrist, centre) = (self.arm.point(&q, 1, self.arm.link), self.arm.wafer_centre(&q));
-        out.push(sim_core::Aabb {
-            centre: [0.5 * (wrist[0] + centre[0]), 0.5 * (wrist[1] + centre[1]), z],
-            size: [(wrist[0] - centre[0]).abs() + 0.06, (wrist[1] - centre[1]).abs() + 0.06, 0.01],
-        });
-        out
+        sim_core::scene::scene_boxes(&self.bodies(s), &["wafer", "effector"])
+    }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        sim_core::scene::scene_turns(&self.bodies(s), &["wafer", "effector"])
     }
 }
 

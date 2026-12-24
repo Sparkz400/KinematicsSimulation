@@ -33,7 +33,7 @@ const HINTS: usize = 4;
 
 /// The panel's width in a window `width` wide.
 pub fn panel_width(width: f32) -> f32 {
-    (width * 0.31).clamp(380.0, 480.0)
+    (width * 0.31).clamp(380.0, 480.0).max(sized(380.0)).min(0.6 * width)
 }
 
 /// A machine's card text: its plain name (""), what it does ("-what") or what it is good for ("-for"). A machine file
@@ -67,6 +67,7 @@ pub fn bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, acti
     let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal_centered(|ui| {
         mode_switch(ui, model, panels, actions);
+        options::buttons(ui, model, panels, actions);
         language(ui, model, actions);
         let mut light = panels.light;
         if ui.checkbox(&mut light, tr("ui-theme-light")).changed() {
@@ -77,6 +78,7 @@ pub fn bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, acti
             actions.push(Action::Pause(!model.paused));
         }
         recording_sign(ui, model, recording, actions);
+        catching_up(ui, model, actions);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button(tr("simple-hints-again")).on_hover_text(tr("simple-hints-again-hint")).clicked() {
                 let look = Look { hint: Some(0), ..panels.look };
@@ -89,12 +91,12 @@ pub fn bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, acti
 /// The heading of a step: its number in a disc, and the question.
 fn step(ui: &mut Ui, number: usize, title: &str) {
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-        ui.painter().circle_filled(rect.center(), 12.0, ACTUAL);
-        let font = FontId::proportional(15.0);
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(sized(24.0)), Sense::hover());
+        ui.painter().circle_filled(rect.center(), sized(12.0), measured());
+        let font = FontId::proportional(sized(15.0));
         let ink = Color32::from_rgb(20, 24, 28);
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, number, font, ink);
-        ui.label(RichText::new(title).size(18.0).strong());
+        ui.label(RichText::new(title).size(sized(18.0)).strong());
     });
 }
 
@@ -153,13 +155,14 @@ fn pictogram(ui: &Ui, group: &str, rect: Rect, color: Color32) {
 /// Step 1: the machine shown, and the cards of the others behind five buttons for what they are for.
 fn machines(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
     let look = panels.look;
-    let text = RichText::new(model.tr.tr(if look.task { "simple-task-close" } else { "simple-task-title" })).size(15.0);
+    let text =
+        RichText::new(model.tr.tr(if look.task { "simple-task-close" } else { "simple-task-title" })).size(sized(15.0));
     let button = egui::Button::new(text).selected(look.task);
     if wide(ui, button, 32.0).on_hover_text(model.tr.tr("simple-task-what")).clicked() {
         actions.push(Action::Panels(PanelState { look: Look { task: !look.task, lessons: false, ..look }, ..panels }));
     }
     ui.add_space(4.0);
-    let text = RichText::new(model.tr.tr(if look.lessons { "lessons-close" } else { "lessons" })).size(15.0);
+    let text = RichText::new(model.tr.tr(if look.lessons { "lessons-close" } else { "lessons" })).size(sized(15.0));
     let button = egui::Button::new(text).selected(look.lessons);
     if wide(ui, button, 32.0).on_hover_text(model.tr.tr("lessons-what")).clicked() {
         let look = Look { lessons: !look.lessons, task: false, ..look };
@@ -197,7 +200,7 @@ fn machines(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Ac
             let color = if open { ui.visuals().selection.stroke.color } else { chalk() };
             let picture = Rect::from_center_size(rect.center_top() + vec2(0.0, 19.0), vec2(28.0, 28.0));
             pictogram(ui, group, picture, color);
-            let font = FontId::proportional(12.5);
+            let font = FontId::proportional(sized(12.5));
             ui.painter().text(rect.center_bottom() - vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, name, font, chalk());
             if response.clicked() {
                 let look = Look { group: (!open).then_some(i), ..look };
@@ -224,7 +227,7 @@ fn machines(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Ac
 fn machine_card(ui: &mut Ui, model: &Model, entry: &'static MachineEntry, shown: bool) -> egui::Response {
     let id = ui.make_persistent_id(("machine-card", entry.id));
     let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
-    let stroke = if shown || hovered { ACTUAL } else { machined() };
+    let stroke = if shown || hovered { measured() } else { machined() };
     let name = card(model, entry, "");
     let frame = Frame::new().fill(inset()).stroke(Stroke::new(1.0, stroke)).corner_radius(5).inner_margin(10);
     let rect = frame
@@ -232,7 +235,7 @@ fn machine_card(ui: &mut Ui, model: &Model, entry: &'static MachineEntry, shown:
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 3.0;
             let line = |text: RichText| Label::new(text).wrap().selectable(false);
-            ui.add(line(RichText::new(&name).size(15.0).strong()));
+            ui.add(line(RichText::new(&name).size(sized(15.0)).strong()));
             ui.add(line(RichText::new(card(model, entry, "-what"))));
             ui.add(line(RichText::new(card(model, entry, "-for")).color(dim())));
         })
@@ -254,9 +257,7 @@ fn decimals(dial: &Dial) -> usize {
 
 /// A number of the simple mode to type or drag, written and read with the language's decimal mark.
 fn number_field<'a>(model: &'a Model, value: &'a mut f64, decimals: usize) -> DragValue<'a> {
-    DragValue::new(value)
-        .custom_formatter(move |x, _| decimal(&model.tr, x, decimals))
-        .custom_parser(|text| text.replace(['\u{a0}', ' '], "").replace(',', ".").parse().ok())
+    drag(value).custom_formatter(move |x, _| decimal(&model.tr, x, decimals))
 }
 
 /// Step 2: the sliders of the machine's task.
@@ -282,7 +283,7 @@ fn task(ui: &mut Ui, model: &Model, dials: &[Dial], actions: &mut Vec<Action>) {
                 });
             });
             ui.spacing_mut().slider_width = ui.available_width();
-            let slider = Slider::new(&mut value, dial.min..=dial.max).show_value(false).trailing_fill(true);
+            let slider = slide(&mut value, dial.min..=dial.max).show_value(false).trailing_fill(true);
             let response = ui.add(slider);
             response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value, tr("")));
             response.on_hover_text(tr("-hint"));
@@ -292,7 +293,7 @@ fn task(ui: &mut Ui, model: &Model, dials: &[Dial], actions: &mut Vec<Action>) {
         }
     }
     if model.simple.refused {
-        ui.add(Label::new(RichText::new(model.tr.tr("simple-not-taken")).color(ink(NOTE))).wrap());
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-not-taken")).color(ink(noted()))).wrap());
     }
 }
 
@@ -300,7 +301,7 @@ fn task(ui: &mut Ui, model: &Model, dials: &[Dial], actions: &mut Vec<Action>) {
 fn lamps(ui: &mut Ui, model: &Model, light: Option<Light>) {
     let (rect, response) = ui.allocate_exact_size(vec2(30.0, 78.0), Sense::hover());
     ui.painter().rect_filled(rect, 8.0, Color32::from_rgb(22, 25, 29));
-    let lamps = [(Light::Red, LIMIT), (Light::Amber, PLAN), (Light::Green, PASS)];
+    let lamps = [(Light::Red, over_limit()), (Light::Amber, planned()), (Light::Green, passing())];
     for (i, (lamp, color)) in lamps.into_iter().enumerate() {
         let at = rect.center_top() + vec2(0.0, 15.0 + 24.0 * i as f32);
         if light == Some(lamp) {
@@ -329,8 +330,8 @@ fn figure(ui: &mut Ui, model: &Model, width: f32, value: String, key: &str) {
         ui.set_width(width - 20.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(Label::new(RichText::new(value).size(20.0).strong()).selectable(false).truncate());
-            let name = RichText::new(model.tr.tr(key)).size(12.5).color(dim());
+            ui.add(Label::new(RichText::new(value).size(sized(20.0)).strong()).selectable(false).truncate());
+            let name = RichText::new(model.tr.tr(key)).size(sized(12.5)).color(dim());
             ui.add(Label::new(name).selectable(false).wrap());
         });
     });
@@ -409,7 +410,8 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
         lamps(ui, model, Some(found.light));
         ui.vertical(|ui| {
             for (i, sentence) in found.sentences.iter().enumerate() {
-                let text = if i == 0 { RichText::new(sentence).size(16.0).strong() } else { RichText::new(sentence) };
+                let text =
+                    if i == 0 { RichText::new(sentence).size(sized(16.0)).strong() } else { RichText::new(sentence) };
                 let mut lines = explained(&model.tr, sentence);
                 if i == 0 && !found.technical.is_empty() {
                     lines.push(model.tr.tr_arg("simple-technical", &format!("\n{}", found.technical.join("\n"))));
@@ -422,8 +424,8 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
         });
     });
     if found.light == Light::Red && model.job_progress(JobRef::Fix).is_none() {
-        let button = egui::Button::new(RichText::new(model.tr.tr("simple-fix")).size(15.0));
-        let button = wide(ui, button.stroke(Stroke::new(1.0, ACTUAL)), 32.0);
+        let button = egui::Button::new(RichText::new(model.tr.tr("simple-fix")).size(sized(15.0)));
+        let button = wide(ui, button.stroke(Stroke::new(1.0, measured())), 32.0);
         if button.on_hover_text(model.tr.tr("simple-fix-hint")).clicked() {
             actions.push(Action::MakeItWork);
         }
@@ -453,7 +455,7 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
     }
     design::answer(ui, model, 3, actions);
     if found.estimates {
-        let note = RichText::new(model.tr.tr("simple-estimates")).size(12.5).color(dim());
+        let note = RichText::new(model.tr.tr("simple-estimates")).size(sized(12.5)).color(dim());
         ui.add(Label::new(note).wrap()).on_hover_text(model.tr.tr("simple-estimates-hint"));
     }
 }
@@ -468,8 +470,8 @@ fn result(ui: &mut Ui, model: &Model, panels: PanelState, outcome: &Outcome, act
     let tr = |key: &str| model.tr.tr(key).to_string();
     let fixing = model.job_progress(JobRef::Fix).is_some();
     let text = RichText::new(tr(if matches!(outcome, Outcome::None) { "simple-start" } else { "simple-start-again" }));
-    let text = text.size(16.0).strong().color(Color32::from_rgb(20, 24, 28));
-    let start = egui::Button::new(text).fill(ACTUAL);
+    let text = text.size(sized(16.0)).strong().color(Color32::from_rgb(20, 24, 28));
+    let start = egui::Button::new(text).fill(measured());
     if ui.add_enabled_ui(!fixing, |ui| wide(ui, start, 36.0)).inner.on_hover_text(tr("simple-start-hint")).clicked() {
         actions.push(Action::StartSimple);
     }
@@ -525,7 +527,7 @@ fn faults_to_try(ui: &mut Ui, model: &Model, faults: &[(String, String)], broken
             if response.clicked() {
                 actions.push(Action::Broken(i, !broken));
             }
-            let text = RichText::new(name).color(if *broken { ink(LIMIT) } else { chalk() });
+            let text = RichText::new(name).color(if *broken { ink(over_limit()) } else { chalk() });
             ui.add(Label::new(text).selectable(false).wrap()).on_hover_text(hint);
         });
     }
@@ -551,7 +553,7 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
         let rect = ui.scope(contents).response.rect;
         if hint == Some(i) {
             let outside = egui::StrokeKind::Outside;
-            ui.painter().rect_stroke(rect.expand(4.0), 6.0, Stroke::new(2.0, ACTUAL), outside);
+            ui.painter().rect_stroke(rect.expand(4.0), 6.0, Stroke::new(2.0, measured()), outside);
         }
         if new_hint == Some(i) || (news && i == 2) {
             ui.scroll_to_rect(rect.expand(8.0), Some(Align::Min));
@@ -569,7 +571,7 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
                     0..=3 => first,
                     n => format!("{first}; {}", model.tr.tr_arg("simple-hidden-more", &(n - 3).to_string())),
                 };
-                let text = RichText::new(model.tr.tr_arg("simple-hidden", &text)).color(ink(NOTE));
+                let text = RichText::new(model.tr.tr_arg("simple-hidden", &text)).color(ink(noted()));
                 ui.add(Label::new(text).wrap()).on_hover_text(shown.hidden.join("\n"));
                 ui.add_space(8.0);
             }
@@ -587,7 +589,7 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
             });
             part(ui, 3, &mut |ui| {
                 if !shown.offer.faults.is_empty() {
-                    ui.label(RichText::new(tr("simple-break-title")).size(18.0).strong());
+                    ui.label(RichText::new(tr("simple-break-title")).size(sized(18.0)).strong());
                     faults_to_try(ui, model, &shown.offer.faults, &shown.broken, actions);
                     ui.add_space(10.0);
                 }
@@ -604,11 +606,11 @@ pub fn panel(ui: &mut Ui, model: &Model, panels: PanelState, scroll: Option<f32>
 pub fn hints(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<Action>) {
     let Some(i) = panels.look.hint.filter(|_| model.course.is_none()) else { return };
     let tr = |key: &str| model.tr.tr(key).to_string();
-    let frame = Frame::new().fill(graphite()).stroke(Stroke::new(1.5, ACTUAL)).corner_radius(8).inner_margin(16);
+    let frame = Frame::new().fill(graphite()).stroke(Stroke::new(1.5, measured())).corner_radius(8).inner_margin(16);
     frame.show(ui, |ui| {
         ui.set_width(330.0);
         ui.label(RichText::new(format!("{} / {HINTS}", i + 1)).color(dim()));
-        ui.label(RichText::new(tr(&format!("simple-hint-{}-title", i + 1))).size(18.0).strong());
+        ui.label(RichText::new(tr(&format!("simple-hint-{}-title", i + 1))).size(sized(18.0)).strong());
         ui.add(Label::new(tr(&format!("simple-hint-{}", i + 1))).wrap());
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -617,7 +619,7 @@ pub fn hints(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mut Vec<A
             };
             let last = i + 1 >= HINTS;
             let next = RichText::new(tr(if last { "simple-hint-done" } else { "simple-hint-next" }));
-            let next = egui::Button::new(next.strong().color(Color32::from_rgb(20, 24, 28))).fill(ACTUAL);
+            let next = egui::Button::new(next.strong().color(Color32::from_rgb(20, 24, 28))).fill(measured());
             if ui.add(next).clicked() {
                 to((!last).then_some(i + 1));
             }

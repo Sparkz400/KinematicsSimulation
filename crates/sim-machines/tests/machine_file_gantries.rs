@@ -215,7 +215,7 @@ fn the_h_bot_s_belt_is_drawn_flat() {
         scene.parts.into_iter().filter(|p| ids.contains(&p.id)).collect::<Vec<_>>()
     };
     let flat = wheels("h-bot.toml");
-    assert!(flat.len() == 2 * 7 + 5 * 2 && flat.iter().all(|p| p.flat), "{flat:?}");
+    assert!(flat.len() == 2 * 7 + 5 * 2 && flat.iter().all(|p| p.is_flat()), "{flat:?}");
     let at = |id: &str| flat.iter().filter(|p| p.id == id).map(|p| p.pos).collect::<Vec<_>>();
     let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-12);
     let pulleys = at("pulley");
@@ -223,7 +223,7 @@ fn the_h_bot_s_belt_is_drawn_flat() {
     assert!(at("idler").iter().all(|p| (p[2] - 0.06).abs() < 1e-12), "{:?}", at("idler"));
     assert!(at("idler").iter().any(|&p| near(p, [0.5, -0.33, 0.06])), "{:?}", at("idler"));
     assert!(at("motor").iter().all(|p| (p[2] + 0.09).abs() < 1e-12), "{:?}", at("motor"));
-    assert!(wheels("t-gantry.toml").iter().all(|p| !p.flat));
+    assert!(wheels("t-gantry.toml").iter().all(|p| !p.is_flat()));
 }
 
 /// The CoreXY's cancellation by hand (machines/corexy.toml with effects.gantry_yaw on). Each belt pulls both ends of
@@ -399,8 +399,7 @@ fn a_broken_gantry_or_tool_is_refused() {
         let broken = text.replacen(from, to, 1);
         assert_ne!(broken, text, "the change applies");
         match sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm)
-            .err()
-            .expect("a broken file loaded")
+            .expect_err("a broken file loaded")
             .0
         {
             ConfigError::Invalid(detail) => detail,

@@ -6,7 +6,7 @@ Riemen Kugelgewindetriebe, Zahnstangen, Linearmotoren, Rundtische und Schneckeng
 Parallelkoppelgetriebe mit zwei oder drei Armen, oder ein Scherenhubtisch), dazu Achsen,
 Grenzwerte, Fehlerbänder, Regelkreise und Zyklus einer Maschinenkonfiguration. Kommandozeile, App und SPS-Anbindung
 laden sie zur Laufzeit aus einem Pfad. Die englische Fassung ist [machine-files.md](../machine-files.md); die
-Referenzdokumente, auf die verwiesen wird, gibt es nur auf Englisch.
+Konfigurationsreferenz, auf die verwiesen wird, gibt es nur auf Englisch.
 
 - [Was eine Maschinendatei ist](#was-eine-maschinendatei-ist)
 - [Eine Maschinendatei verwenden](#eine-maschinendatei-verwenden)
@@ -72,9 +72,13 @@ In `machines/` liegen vierzehn Dateien:
 | `machines/delta-d3.toml` | der räumliche Delta aus `crates/machine-delta-d3` als Koppelgetriebe mit drei Armen |
 | `machines/scissor-lift.toml` | ein zweistufiger Scherenhubtisch an einem Kugelgewindetrieb ([unten](#ein-scherenhubtisch)) |
 | `machines/stepper-axis.toml` | die Netzliste der Einzelachse mit einem Schrittmotor an einem Antrieb ohne Rückführung (`motor.kind = "stepper"`, [Benutzerhandbuch](benutzerhandbuch.md#einen-schrittmotor-oder-einen-asynchronmotor-auslegen)) |
+| `machines/stepper-servo-axis.toml` | dieselbe Achse mit einem Schrittmotor, der über seinen Geber geregelt wird (`drive.stepper_control = "closed_loop"`), ein EMMT-ST von Festo aus dem Katalog |
+| `machines/pneumatic-axis.toml` | die Einzelachse mit einem pneumatischen Z an einem Schaltventil |
+| `machines/servo-pneumatic-axis.toml` | dieselbe mit Proportionalventil und Lageregler: Z ist eine Werkzeugachse, die überall anhält |
 | `machines/induction-lift.toml` | die Netzliste der Einzelachse als senkrechtes Hubwerk mit Asynchronmotor, feldorientiert (`motor.kind = "induction"`) |
 | `machines/dual-gantry.toml` | ein Portal mit zwei Antrieben: eine gierende Brücke auf zwei Zahnstangen, ihre Antriebe einfach, als Master/Slave oder kreuzgekoppelt im Gleichlauf |
 | `machines/portal-c.toml` | das Spindelportal mit einer C-Achse, die einen Greifer dreht, dessen Spitze der Werkzeugmittelpunkt ist |
+| `machines/gripper-portal.toml` | das XYZ-Portal mit einem Greifer als bewegtem Körper, das Teil auf seiner Nachgiebigkeit (`effects.gripper_dynamics`) |
 | `machines/five-axis.toml` | das Spindelportal mit einem Gabelkopf (C und A), die Werkzeugspitze der Werkzeugmittelpunkt |
 | `machines/five-axis-table.toml` | das Spindelportal über einem Schwenkrundtisch (A und C tragen das Werkstück, Tisch/Tisch), die Spitze auf dem Werkstück der Werkzeugmittelpunkt |
 
@@ -265,8 +269,9 @@ Motorsignale und von `--motor N`.
 | | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `belt-section-<id>`; Signale `belt.<id>.*` |
 | `body` | `mass_kg` | Pflicht | Masse, kg |
 | | `payload_kg` | | Nutzlast, die er trägt, solange `effects.payload` an ist und der Greifer sie hält, kg |
-| | `axes` | Pflicht | die Achsen, mit denen er sich bewegt |; Drehachsen darunter nehmen ihn mit herum, die erste ganz außen
-| | `offset_m` | | sein Schwerpunkt von dort, wo seine Achsen ihn hinstellen, `[x, y, z]`, m: auf Drehachsen von dort, wo sich ihre Achsen treffen, bei Winkel 0, mit ihnen gedreht ([unten](#ein-portal-das-giert-und-werkzeuge-auf-drehachsen)); auf geraden Achsen allein ein fester Versatz, den nur sein Ort im Impuls des Rahmens nimmt (der Wagen des T-Portals `geometry.z_com_drop_m` über seiner Z-Achse: jeder Eintrag eines Punkts, hier und in jedem `at_m`, `tool_m` und `table_pivot_m`, ist eine Zahl oder der Pfad einer, wie in einem Zahlenfeld) |
+| | `axes` | Pflicht | die Achsen, mit denen er sich bewegt; Drehachsen darunter nehmen ihn mit herum, die erste ganz außen |
+| | `offset_m` | | sein Schwerpunkt von dort, wo seine Achsen ihn hinstellen, `[x, y, z]`, m: auf Drehachsen von dort, wo sich ihre Achsen treffen, bei Winkel 0, mit ihnen gedreht ([unten](#ein-portal-das-giert-und-werkzeuge-auf-drehachsen)); auf geraden Achsen allein ein fester Versatz, den nur sein Ort im Impuls des Rahmens nimmt (der Schwerpunkt eines sich neigenden Körpers hängt von sich aus um `com_drop_m` seines `lean` darunter). Jeder Eintrag eines Punkts, hier und in jedem `at_m`, `tool_m` und `table_pivot_m`, ist eine Zahl oder der Pfad einer, wie in einem Zahlenfeld |
+| | `clamp_at_m` | | wo er die Enden der an ihm geklemmten Riemen hält, `[x, y, z]`, m von dort, wo seine Achsen ihn hinstellen: Der Drehimpuls der Riementrume und die 3D-Ansicht nehmen die Klemme dort (beim T-Portal oben an der Z-Achse); Vorgabe `[0, 0, 0]` |
 | `guide` | `axis` | Pflicht | die Achse, die sie führt; höchstens eine Führung je Achse; ihr Verlust ist `power.<id>` |
 | | `friction` | Pflicht | die Tabelle ihrer Reibwerte, aufgebaut wie `[friction_x]` |
 | | `carries` | | Körper, deren Gewicht quer zur Achse sie trägt |
@@ -274,11 +279,12 @@ Motorsignale und von `--motor N`.
 | | `overhang_axis`, `lever_m`, `spacing_m` | mit `overhang` | die Achse, der Hebel des Schwerpunkts des Überhangs und der Abstand der beiden Führungswagen, m; das Kippen legt 2 m a Hebel / Abstand auf sie |
 | | `lever_axis` | | eine Achse, deren Weg den Hebel verkürzt |
 | | `side_load` | | die Führung trägt auch die Trägheitskraft m a des Überhangs; Vorgabe false |
-
 | `axis` | `cable_chain` | | die Achse schleppt eine am Ende 0 befestigte Energiekette (`effects.cable_chain`, Werte in `[cable_chain]`); Vorgabe false |
 | `pulley` | `at_m` | | wo die 3D-Ansicht sie zeichnet, `[x, y, z]`, m (von ihrem Körper aus, wo sie einen hat); Vorgabe an einem Ende der ersten Achse; ihre Lage in der Ebene ihres Riemens (`plane` des Abschnitts), aus der die Umschlingung (`effects.belt_wrap`) und die Orte der Trume des Riemens im Rahmenimpuls gerechnet werden |
+| | `drawn_at_m` | | `pulley` und `idler`: wo die 3D-Ansicht das Teil zeichnet, wenn nicht bei `at_m`, vom selben Körper aus (etwa zwei Riemen übereinander); das Modell kennt diese Angabe nicht |
 | | `body` | | ein Körper, auf dem sie mitfährt (ein Motor auf einer bewegten Achse, wie der Y-Motor der Portale auf der Brücke): `at_m` ist dann von diesem Körper aus |
-| `section` | `route` | | die Scheiben, Umlenkrollen und Körper (eine Klemme daran), an denen der Abschnitt vorbeiläuft, der Reihe nach, für die 3D-Ansicht; Vorgabe seine Scheiben und der Körper, an dem er geklemmt ist |
+| `pulley`, `idler` | `clockwise` | | der Riemen läuft im Uhrzeigersinn um sie, den Routen in ihrer Reihenfolge nach, in der Ebene ihres Riemens gesehen: von vorn (x nach rechts, z nach oben) in x-z, von oben (x nach rechts, y nach hinten) in x-y, von +x (y nach rechts, z nach oben) in y-z; ihr Drall im Rahmenimpuls und die Umschlingung nehmen diesen Sinn; Vorgabe false; `at_m` ist ihre Lage in dieser Ebene |
+| `section` | `route` | | die Scheiben, Umlenkrollen und Körper (eine Klemme daran), an denen der Abschnitt vorbeiläuft, der Reihe nach, für die 3D-Ansicht; Vorgabe seine Scheiben und der Körper, an dem er geklemmt ist. Die Ansicht zeichnet die Klemme neben den Körper: dorthin, wo der Riemen von der nächsten Rolle aus in Fahrtrichtung des Körpers läuft, und mindestens um den Rollenradius und 20 mm von deren Achse entfernt. Bei einer Maschine mit einem Riemenmotor und ohne `idler` kehrt der Riemen um eine freie Rolle am anderen Ende der ersten Achse um |
 | | `plane` | | die Ebene, in der sein Riemen läuft und um deren Normale seine Räder drehen: `"x-z"` stehend entlang x (um y), `"x-y"` flach (um z), `"y-z"` stehend entlang y (um x); die Orte der Räder seiner Route in ihr geben den Trumen des Riemens ihre Orte im Rahmenimpuls, der Umschlingung und der Prüfung der Räder; Abschnitte, die sich eine Scheibe oder Umlenkrolle teilen, liegen in einer Ebene (sonst abgelehnt); Vorgabe `"x-z"`, oder `"x-y"` für alle Abschnitte, wo sich die Länge eines Abschnitts mit Achsen entlang x und entlang y und keiner entlang z ändert (beim H-Bot, beim CoreXY). Die Y-Riemen der mitgelieferten Portale und Gantrys liegen flach (`"x-y"`, die Scheibe auf der Brücke); die 3D-Ansicht zeichnet die Räder eines `"y-z"`-Riemens nach vorn gewandt |
 | `idler` | `speed` | Pflicht | Riemengeschwindigkeit an ihr je Geschwindigkeit jeder Achse, m/s je m/s (`effects.idlers`), positiv in der Richtung, in die eine positive Drehung der ersten Scheibe, die ihren Abschnitt speist, den Riemen bewegt (der Drehsinn ihres Dralls im Rahmenimpuls) |
 | | `radius_m`, `inertia_kgm2`, `friction_nm` | Pflicht | ihr Radius, ihre Trägheit und ihr Lagerreibmoment |
@@ -299,12 +305,11 @@ Motorsignale und von `--motor N`.
 | | `payload_inertia_kgm2` | | die seiner Last, solange `effects.payload` an ist und der Greifer sie hält, kg m² |
 | | `friction_coulomb_nm`, `friction_viscous_nm_s_rad` | | Coulomb- und viskose Reibung seines Lagers an der Achse, mit `effects.guide_friction`; Vorgabe 0 |
 | | `strain_wave` | | die Tabelle der Lebensdauerwerte seines Wellgetriebes, aufgebaut wie `[strain_wave]` |
-| `pulley`, `idler` | `clockwise` | | der Riemen läuft im Uhrzeigersinn um sie, den Routen in ihrer Reihenfolge nach, in der Ebene ihres Riemens gesehen: von vorn (x nach rechts, z nach oben) in x-z, von oben (x nach rechts, y nach hinten) in x-y, von +x (y nach rechts, z nach oben) in y-z; ihr Drall im Rahmenimpuls und die Umschlingung nehmen diesen Sinn; Vorgabe false; `at_m` ist ihre Lage in dieser Ebene |
 | `worm` | `gearbox` | Pflicht | dieses Getriebe ist eine Schneckenstufe ([unten](#schneckengetriebe)); eine Schnecke je Getriebe |
 | | `ratio` | Pflicht | ihre Übersetzung, anstelle der des Getriebes |
 | | `efficiency`, `back_efficiency` | Pflicht | angetrieben von der Schnecke (über 0, höchstens 1) und rückwärts vom Rad (höchstens 1; 0 oder weniger sperrt selbst, was ein angetriebenes eta unter 0,5 verlangt) |
 | `lean` | `body`, `axis` | Pflicht | ein Körper, der sich an seinem Wagen entlang einer waagrechten Achse neigt, mit der er fährt (`effects.tool_flex`, elastisches Modell); höchstens einer ([unten](#die-umschlingung-des-riemens-und-eine-sich-neigende-achse)) |
-| | `com_drop_m`, `tool_drop_m` | Pflicht | sein Schwerpunkt und die Werkzeugspitze unter der Führung bei `lever_axis` auf 0, m |
+| | `com_drop_m`, `tool_drop_m` | Pflicht | sein Schwerpunkt und die Werkzeugspitze unter der Führung bei `lever_axis` auf 0, m; auch mit `effects.tool_flex` aus, wo ein nachgiebiger Grund und die Bahn der 3D-Ansicht sie haben |
 | | `lever_axis` | | eine Achse, deren Weg beide zur Führung hebt |
 | | `lateral_stiffness_n_m`, `tilt_stiffness_nm_rad`, `damping_n_s_m` | Pflicht | Steifigkeit der Führung seitlich und gegen Kippen, die Dämpfung der Neigung |
 | | `belt_offset_m` | | mit `effects.belt_run_offset`: wie weit die Trume, die den Körper von oben erreichen, ihn neben seiner Linie treffen (auf der Seite ihres anderen Rads), m; das Kippen der Führung macht das eine um es mal den Kippwinkel länger, das andere kürzer; Vorgabe 0 |
@@ -335,12 +340,14 @@ Eine Datei kann auch Pneumatikzylinder haben, die weder Achsen noch Motoren sind
 | ----- | ---- | - | --------- |
 | `cylinder` | `values` | Pflicht | die Tabelle seiner Werte: Kolben, Stange, Hub, Massen, Totvolumen, Versorgung, Ventil, Schlauch, Drosseln, Dämpfung, Dichtungen, Sensoren und Nennwerte ([config-reference.md](../config-reference.md#a-machine-files-pneumatic-cylinders)); Signale `cylinder.<id>.*`, Prüfurteile `cushion-energy` und `load-factor` |
 | | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `cylinder` |
+| | `tool_axis` | | `true`: Der Zylinder ist eine Achse des Werkzeugs, heißt wie seine ID und steht in jedem Ziel hinter den anderen; braucht `valve = "proportional"`, die Werte des Lagereglers und `[axis.<id>]`; Prüfurteile `cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`; Vorgabe `false` |
 
 Ein Zylinder sitzt am Werkzeug (sein Gewicht gehört in den Körper der Achse, die ihn trägt), und der Zyklus schaltet
 sein Ventil: ein `[[cycle.segment]]` mit `valves = { <id> = "extend" }` (oder `"retract"`, `"centre"`) schaltet es, sobald
 das Segment angekommen ist, und `wait = ["<id>.extended"]` hält die Verweilzeit des Segments an, bis der Endlagensensor
-meldet. Er geht neben jedem Mechanismus einer Datei. `machines/pneumatic-axis.toml` ist eine Servo-X mit einem
-pneumatischen Z; das Modell steht unter „Pneumatic cylinder“ in [model-reference.md](../model-reference.md), das
+meldet. Er geht neben jedem Mechanismus einer Datei, dessen tragende Achsen linear sind. `machines/pneumatic-axis.toml` ist
+eine Servo-X mit einem pneumatischen Z, in `machines/servo-pneumatic-axis.toml` ist dieses Z eine Werkzeugachse; das
+Modell steht unter „Pneumatic cylinder“ und „Servo pneumatics“ in [model-reference.md](modellreferenz.md), das
 Beispiel in [mechanismen.md](mechanismen.md).
 
 ## Motoren, die sich unterscheiden
@@ -496,7 +503,7 @@ Band unter der Oberkante, dessen Boden ein Bogen durch beide Ränder und die Mit
 der Jacobi-Matrix, die ein Ziel haben darf, `max_condition_number`. Jedes ist eine Zahl oder der Pfad einer Zahl; die
 Datei des ebenen Delta nennt `[geometry]`, `[mass]` und `[workspace]` des Crates.
 
-Das Modell ist das des Crates (Modellreferenz, englisch): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
+Das Modell ist das des Crates ([Modellreferenz](modellreferenz.md)): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
 unterer Schnittpunkt zweier Kreise von Unterarmlänge um die Ellbogen, die Jacobi-Matrix J = J_x^-1 J_q der
 Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke mit einer Punktmasse an der Platte (die Masse jedes
 Unterarmpaars geteilt, der Anteil r am Ellbogen): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit
@@ -648,7 +655,9 @@ diameter_m = 0.09                     # seine Trägheit als die eines Rundstabs;
 
 `sim-cli urdf arm.urdf --out arm.toml` schreibt eine solche Datei aus einer URDF-Datei: feste Gelenke gehen in ihre Glieder ein,
 jeder Motor, jedes Getriebe und jede Grenze ist eine Schätzung ([estimate]), die zu ersetzen ist. Die Netze einer URDF werden nicht
-übernommen. Gelenke mischen sich in einer Datei nicht mit Riemen oder Körpern.
+übernommen. Ein Glied, das ein Gelenk bewegt, braucht eine Masse (`<inertial><mass value="..."/>`): Fehlt sie oder ist sie 0 kg und nichts Schweres fest
+daran, wird die Datei abgelehnt und das Glied genannt, hier und überall, wo eine Konfiguration eine URDF nennt (`arm.urdf_file`). Ein bloßes Koordinatensystem an
+einem festen Gelenk braucht keine. Gelenke mischen sich in einer Datei nicht mit Riemen oder Körpern.
 
 ## Maßgesetze
 
@@ -688,6 +697,12 @@ der Geschwindigkeit seiner Achse plus w' über Grund, seine Masse koppelt also d
 zwischen Wagen und Körper, die Prozesskraft an der Werkzeugspitze, und wenn die Hebelachse fährt, drückt die steifere
 Feder sie mit -w² / 2 dk/dz zurück. Das Werkzeug sitzt an der Spitze (`tool_state`), die Dämpfung der Neigung ist
 `power.tool_flex`, der Weg der Spitze `axis.<Achse>.tool_deflection`, und die Eigenform des Riemens schließt sie ein.
+
+Der Knoten sagt auch, wo alles hängt, wenn sich nichts neigt: die Höhe der Werkzeuglage ist die der Spitze, auf einem
+[nachgiebigen Grund](modellreferenz.md#nachgiebiger-grund) stehen die Orte der Körper, die `at_m` der Räder und der
+Riemen also `tool_drop_m` darüber, der Schwerpunkt des sich neigenden Körpers `com_drop_m` unter ihnen, und die Bahn der
+3D-Ansicht läuft an der Spitze. Ohne `lean` (oder mit einem `tcp`, das die Spitze selbst nennt) ist das Werkzeug an den
+Orten der Körper.
 
 ```toml
 [[machine.lean]]           # machines/t-gantry.toml
@@ -888,20 +903,55 @@ Maschinendatei in einer optionalen Tabelle `[scene]`:
 meshes_dir = "meshes"       # ein Verzeichnis, relativ zu dieser Datei (oder absolut)
 ```
 
-In diesem Verzeichnis sucht die App für jedes Teil der Szene `<Teil-id>.glb`, so wie die Teil-ids der 3D-Ansicht heißen
-(`motor`, `belt`, ...; ein Teil in der Ansicht anzuklicken zeigt seine id). Ein Teil mit Datei wird daraus gezeichnet;
-ein Teil ohne bleibt, wie es war, und ebenso die ganze Ansicht, wo der Schlüssel fehlt oder das Verzeichnis nicht da
-ist. Gemeldet wird nichts, da die meisten Teile kein Modell haben. Gelesen werden nur glTF-Binärdateien (`.glb`), und
-jede muss alles enthalten, was sie braucht (eingebettete Texturen). Ein Modell behält die Größe, in der es gemacht
-wurde, mit seinem Ursprung am Ort des Teils in der Szene und den Achsen von glTF, wie die 3D-Ansicht sie hat (x nach
-rechts, y nach oben, z zum Betrachter); es bewegt und dreht sich mit dem Teil und wird nicht an es angepasst gestreckt.
-CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
-nicht in ein Repository, das veröffentlicht wird. Wo der Schlüssel fehlt, werden die Netze im eigenen Ordner
-`assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden.
+In diesem Verzeichnis sucht die App für jedes Teil der Szene `<Teil-id>-<Nummer>` (der zweite Motor ist `motor-2`), dann
+`<Teil-id>`, jeweils als `.glb`, `.step`, `.stp` oder `.stl`, so wie die Teil-ids der 3D-Ansicht heißen (`motor`, `belt`,
+...; ein Teil in der Ansicht anzuklicken zeigt seine id). Ein Teil mit Datei wird daraus gezeichnet; ein Teil ohne bleibt,
+wie es war, und ebenso die ganze Ansicht, wo der Schlüssel fehlt oder das Verzeichnis nicht da ist. Gemeldet wird nichts,
+da die meisten Teile kein Modell haben. Ein solches Modell liegt mit seinem Ursprung am Ort des Teils in der Szene: eine
+glTF-Datei in Metern mit den Achsen, wie die 3D-Ansicht sie hat (x nach rechts, y nach oben, z zum Betrachter), eine
+STEP-Datei in der Einheit, die sie nennt, und eine STL-Datei in mm, beide mit z nach oben. Es bewegt und dreht sich mit
+dem Teil und wird nicht an es angepasst gestreckt.
 
-`scene.meshes_dir` ist ein Schlüssel, den die Konfiguration jeder Maschine annimmt. Die App liest ihn neu, wenn sich die
-Konfiguration ändert (das Parameterfeld nimmt `scene.meshes_dir = "meshes"`), und zeichnet die Teile neu; die
-Kommandozeile und die übrigen Oberflächen ignorieren ihn.
+Eine Datei für ein einzelnes Teil, mit ihrer Lage, ist ein Eintrag in `scene.meshes`; er geht einer Datei im Verzeichnis
+vor. „Datei wählen …“ an einem angeklickten Teil schreibt einen:
+
+```toml
+[[scene.meshes]]
+part = "motor"              # die id des Teils
+number = 2                  # welches der Teile mit dieser id, ab 1; ohne sie alle
+file = "cad/servo.step"     # relativ zu dieser Datei oder ein voller Pfad
+scale = 1.0                 # Meter je Einheit der Datei; ohne sie 0.001 für STL, sonst 1
+turn_deg = [0, 90, 0]       # um x der Ansicht, dann y (oben), dann z
+shift_m = [0, 0, 0.012]     # von der Mitte des Teils zum Ursprung der Datei
+```
+
+Die Farben sind die der Datei; was keine hat, wird im Material des Teils gezeichnet. Von einer `.glb` werden die Körper mit
+Farbe, Metallanteil und Rauheit gezeichnet; ihre Bilder (Texturen) nicht, was eine Meldung sagt, auch nicht ihre Kameras,
+Lampen und Animationen, und ein Körper mit Skelett oder veränderlichen Formen in Ruhe. Die Normalen einer STEP-Datei sind
+die ihrer Flächen; die einer STL-Datei und einer `.glb` ohne eigene werden über Kanten unter 34 Grad geglättet.
+
+**Was nicht geöffnet wird.** Eine Konfiguration oder CAD-Datei kann von jemand anderem stammen. Die App liest sie
+deshalb alle selbst, folgt nichts, was sie nennen, und sagt in einer Meldung, was sie weglässt; das Teil behält dann seine
+einfache Form.
+
+- Ein Name, der auf einen anderen Rechner oder ein Gerät führt (`\\rechner\freigabe\...`, `//rechner/...`, `\\?\...`,
+  `\\.\...`), und einer über eine Verknüpfung: Schon die Frage, ob es eine solche Datei gibt, lässt Windows sich an
+  jenem Rechner anmelden. Eine Konfiguration, die Sie selbst von einer Freigabe geöffnet haben, findet die Dateien neben
+  sich weiterhin.
+- Eine `.glb`, die ihre Zahlen in anderen Dateien oder als Text hat: als eine binäre Datei exportieren. Auch eine, die für
+  ihre Zahlen eine Erweiterung braucht (etwa Draco-Kompression), wird nicht gelesen.
+- Eine Datei über 100 MB und eine `.glb`, die mehr als 4 Millionen Dreiecke zeichnen würde, gezählt für jeden Ort, an dem
+  ein Körper steht, oder mehr als 100 000 Knoten, mehr als 64-mal ineinander liegende Knoten oder mehr als 10 MB Text hat.
+  Eine kleine Datei kann denselben Körper vielfach nennen; deshalb wird gezählt, bevor etwas vorbereitet wird.
+
+CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
+nicht in ein Repository, das veröffentlicht wird. Wo die Schlüssel fehlen, werden die Netze im eigenen Ordner
+`assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden (`.glb`, ebenso gelesen).
+
+`scene.meshes_dir` und `scene.meshes` sind Schlüssel, die die Konfiguration jeder Maschine annimmt. Die App liest sie neu,
+wenn sich die Konfiguration ändert (das Parameterfeld nimmt `scene.meshes_dir = "meshes"`), und zeichnet die Teile neu;
+die Kommandozeile und die übrigen Oberflächen ignorieren sie. Nur das Bild ändert sich: Die Rechnung und die
+Kollisionsprüfung behalten die Maße der Konfiguration.
 
 ## Was geprüft wird, und wie Fehler lauten
 
@@ -937,7 +987,7 @@ ist die Zeile die des Felds im Knoten. Die Zeile wird bei TOML-Dateien gefunden;
 
 Eine Maschinendatei baut eine `ConfigMachine`: ein Riemenportal beliebiger Riemenführung mit n Achsen q und ebenso
 vielen Motoren. Es ist das Modell der Crates Einzelachse und T-Portal, für jede Riemenführung aufgeschrieben (die
-[Modellreferenz](../model-reference.md) leitet es für diese her):
+[Modellreferenz](modellreferenz.md) leitet es für diese her):
 
 - Riemenabschnitt s hat die Länge L_s = L0_s + Σ_i c_si q_i, dazu die Zähne im Eingriff an jeder angetriebenen
   Scheibe, an der er endet (`Belt::tooth_length`), und Scheibe k speist je Radiant f_sk r_k Riemen in ihn ein.

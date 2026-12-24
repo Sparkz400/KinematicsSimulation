@@ -13,18 +13,15 @@ One TOML file per machine. Units are in the key names. The key list below was ge
 | C | [`crates/machine-delta-d3/conveyor.toml`](../crates/machine-delta-d3/conveyor.toml) | The D3's default with a [`[conveyor]`](#conveyor) table: it picks from a belt conveyor instead of running the Adept cycle. So do the conveyor examples beside the T-gantry's, the D2's, the D4's and the linear delta's defaults (`crates/machine-t-gantry/conveyor.toml`, `crates/machine-delta-d2/conveyor.toml`, `crates/machine-delta-d4/conveyor.toml`, `crates/machine-delta-linear/conveyor.toml`) |
 | D4 | [`crates/machine-delta-d4/default.toml`](../crates/machine-delta-d4/default.toml) | Four-axis delta picker D4: the D3 with a turning tool on a telescopic shaft, sized after the ABB IRB 360 with its fourth axis. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#delta-picker-d4) |
 | H4 | [`crates/machine-delta-h4/default.toml`](../crates/machine-delta-h4/default.toml) | Quattro-type four-arm delta H4: four arms at 90°, a plate in two parts that slide against each other and turn the tool through a rack, a pinion and a gear stage; sized near the Omron Quattro s650H class (1300 mm across, 6 kg) with Siemens 1FK2105-6AF. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#quattro-type-delta-h4) |
-
 | L | [`crates/machine-delta-linear/default.toml`](../crates/machine-delta-linear/default.toml) | Linear delta, sized like the Festo EXPT-95 with Siemens 1FK2205-2AF. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#linear-delta) |
 | H | [`crates/machine-hexapod/default.toml`](../crates/machine-hexapod/default.toml) | Hexapod on six electric cylinders, generic proportions with Siemens 1FK2105-4AF. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#hexapod) |
 | TR | [`crates/machine-tripod/default.toml`](../crates/machine-tripod/default.toml) | Tripod (3-RPS tilting table) on three electric cylinders, generic proportions with Siemens 1FK2104-4AF and Hiwin 20-10K3-FDC screws. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#tripod) |
-
 | HR | [`crates/machine-hexapod-rotary/default.toml`](../crates/machine-hexapod-rotary/default.toml) | Hexapod on six cranks (6-RSS), a small motion base with Siemens 1FT2104-5AF and SP100-04-50. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#hexapod-with-rotary-actuators) |
 | CP, CS | [`crates/machine-cable-robot/config/`](../crates/machine-cable-robot/config/) | Planar (4 cables) and spatial (8 cables) cable robots, generic proportions with Siemens 1FK2105-4AF. Each value marked `[catalogue]` or `[estimate]` in the file. Their keys are in [their own section](#cable-robots) |
 | W | [`crates/machine-wafer-handler/default.toml`](../crates/machine-wafer-handler/default.toml) | Wafer handler: an R-theta-Z arm of two equal links in the horizontal plane, its forearm and effector coupled to the shoulder by bands at 2:1 and 1:2, on a column that turns and lifts; sized as an atmospheric handler for 300 mm wafers with Siemens 1FK2103-2AH. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#wafer-handler) |
 | OC | [`crates/machine-overhead-crane/config/crane.toml`](../crates/machine-overhead-crane/config/crane.toml) | Overhead crane of 250 kg: bridge, trolley and hoist on Siemens 1FK2104-6AF and 1FK2105-6AF with S210, the load swinging on an elastic rope. Each value marked `[catalogue]`, `[estimate]` or `[hand]` in the file. Its keys are in [their own section](#overhead-crane) |
 | MT | [`crates/machine-mover-track/default.toml`](../crates/machine-mover-track/default.toml), [`flying.toml`](../crates/machine-mover-track/flying.toml) | Six movers on a closed track of two 1 m straights and two 180° clothoid curves, sized as a Beckhoff XTS (AT2000 modules, AT9014 movers); `flying.toml` runs its flying-process cam. Each value marked `[catalogue]` or `[estimate]` in the file. Its keys are in [their own section](#movers-on-a-closed-track-machine-mover-track) |
-
-| ST, IL | [`machines/stepper-axis.toml`](../machines/stepper-axis.toml), [`machines/induction-lift.toml`](../machines/induction-lift.toml) | Machine files with a stepper motor (a NEMA 23 stepper on a small belt axis) and an induction motor (a 1.5 kW four-pole motor on a frequency converter, gearbox 10, vertical belt lift). [estimate] values. Their own keys are in [motor kinds](#motor-kinds) |
+| ST, IL | [`machines/stepper-axis.toml`](../machines/stepper-axis.toml) and [`stepper-servo-axis.toml`](../machines/stepper-servo-axis.toml), [`machines/induction-lift.toml`](../machines/induction-lift.toml) | Machine files with a stepper motor (a NEMA 23 stepper on a small belt axis, and a Festo EMMT-ST under control on the same axis) and an induction motor (a 1.5 kW four-pole motor on a frequency converter, gearbox 10, vertical belt lift). [estimate] values. Their own keys are in [motor kinds](#motor-kinds) |
 
 The **In** column says which configs have the key. "T E" means the key exists on the T-gantry only; "S" on the single axis only; "E" in the EXCT-30 config only. A key marked for one machine is not read by the other.
 
@@ -39,7 +36,9 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 
 ## Rules
 
-- `format_version = 1` is required. Any other value is refused.
+- `format_version = 1` is required. An older file is read as this version writes it: values that got a new name are renamed, ones no longer
+  used left out, ones the machine has come to need set to what the simulation did before, and each change is named on the error stream.
+  `sim-cli upgrade FILE` writes the file in its new form, comments kept. A file of a newer version is refused: update the program.
 - A config has to be complete. There are no built-in defaults for a missing key: a key that the machine reads and the file lacks is refused (`Configuration value is missing: ...`). Only `[ratings]` entries, `[parts]`, `[bounds]`, `obstacles`, `[conveyor]` and `drive.braking_module` (off) may be left out, and `effects.thermal_warm_start` and `effects.drive_current_limit` (off: a config written before 13 November 2026), and `effects.field_weakening`, `drive_overload`, `motor_thermal_nodes`, `iron_loss`, `magnet_temperature` and `braking_resistor_heating` (off: a config written before 14 November 2026), whose keys are read only with them on, and `effects.drive_monitoring` (off) with the `[drive]` keys from `fault_reaction` to `torque_band` (the values of the shipped files).
 - A config file (`--config`) may not have a key that the machine's default config lacks: it is refused by name (`Configuration has a value this machine does not know: ...`), so a misspelt key cannot pass for the default's value. `[bounds]` has its own check, and `ratings.pulley_max_torque_nm` is the one rating no default config has, and `[conveyor]` the table none has. A name in `[parts]` has to be text.
 - `--set path=value` and the app's parameter panel can only change values that exist, and cannot change their type. An integer is accepted where a float is expected. Whether a key is a count or a float is the type it has in the machine's built-in config, not how the number was typed: `carriage_kg = 4` in a file is the float 4.0 (so `--set mass.carriage_kg=4.5` and bounds such as `[3.5, 5]` work), while counts (`sim.substeps`, delays in cycles) are integers and take whole numbers only. A table set as a whole (`--set "start={pose=[0.1]}"`, a Python `cfg["start"] = {...}`) has its keys checked like a file's: a key the config lacks is refused by name, with the nearest key named. A machine file (TOML or JSON) takes the type from the registered machines' tables, so a JSON file's `4` for a float key is 4.0.
@@ -56,8 +55,9 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 
 | Key | In | Unit | Meaning |
 | --- | --- | --- | --- |
-| `format_version` | T E S | – | Format of the file. Must be 1 |
-| `scene.meshes_dir` | every machine | – | Optional table `[scene]` with one key, read by the app's 3D view only: a directory, relative to the config or machine file (or absolute), in which `<part id>.glb` is the CAD mesh of the part with that id (glTF binary, textures embedded, sized and placed as the part is). A part without a file, and a config without the key, are drawn as boxes, cylinders and bars as before. In no shipped config; a file or the parameter field may add it (`scene.meshes_dir = "meshes"`). See [machine files](machine-files.md#meshes-for-the-3d-view) |
+| `format_version` | T E S | – | Format of the file: 1; an older one is upgraded as it is read |
+| `scene.meshes_dir` | every machine | – | Read by the app's 3D view only: a directory, relative to the config or machine file (or absolute), in which `<part id>-<number>` or `<part id>`, as `.glb`, `.step`, `.stp` or `.stl`, is the CAD model of the part with that id. A part without a file, and a config without the key, are drawn as simple shapes. In no shipped config; a file or the parameter field may add it (`scene.meshes_dir = "meshes"`). Not followed to another computer, a device or through a link. See [machine files](machine-files.md#meshes-for-the-3d-view) |
+| `scene.meshes` | every machine | m, deg | Read by the app's 3D view only: a list of tables, each the CAD file of a part: `part` (its id), optionally `number` (which of the parts with this id, from 1; without it all), `file` (`.glb`, STEP or STL, at most 100 MB, relative to the config or machine file, or a full path on this computer), and optionally `scale` (metres per unit of the file; 0.001 for STL, else 1), `turn_deg` (about the view's x, y (up) and z, in this order; [0, 0, 0]) and `shift_m` (from the part's middle to the file's origin; [0, 0, 0]). Another key in an entry is refused with a message. It comes before `scene.meshes_dir`. In no shipped config; the app writes it when a file is chosen for a part. See [machine files](machine-files.md#meshes-for-the-3d-view) |
 | `obstacles` | T E S D | – | Obstacles in the work area: a list of boxes with their edges along the axes of the 3D view (scene coordinates, m: x right, y into the depth, z up), each a table with `name` (text), `centre_m` and `size_m` (three numbers each, the sizes above 0), and optionally its contact `stiffness_n_m` (above 0, [estimate] 1e7: a steel fixture on a machine bed, some 10 N/µm; [bounds] 1e6 to 1e8) and `damping_n_s_m` (not negative, [estimate] 1e4: near critical for a few kilograms), which push back on a part in it with `effects.crash`; `motion` makes it move from `centre_m`: `{ at_s, shift_m, repeat }`, places (three numbers each, m, from the centre) at rising times (s), straight between them, at rest before the first and after the last, or with `repeat = true` over and over (the last place is then the first); or `{ velocity_m_s, length_m, pitch_m, start_m }`, a belt it rides on: a box every `pitch_m`, each going `length_m` at that velocity and coming in again at the start, the first `start_m` (0) along at time 0. With `wait = true` each move of the cycle starts only when its way is free of it; another key in an entry is refused. `[]` in all four files: no obstacles, and nothing changes. Write `obstacles = [{ name = "fixture", centre_m = [...], size_m = [...] }]`, or `[[obstacles]]` tables at the end of a file without the `obstacles = []` line. A config without the key has none. The tool is where the 3D view draws it: T and E at (`geometry.span_min_m` + x, −0.05, z − `stroke_z_m` − `span_min_m` − 0.042), S at (`span_min_m` + x, −0.03, 0.06), D at (x, y, z). What can hit an obstacle, the clearance kept (`profile.min_clearance_m`) and the crash are in the [model reference](model-reference.md#obstacles-and-crash) |
 
 ## `[sim]`
@@ -81,8 +81,17 @@ Parts by name from the catalogue. The catalogue values of a named part replace t
 | `drive` | T E S | Article number of an S210 converter ([`converters_s210.csv`](../catalog/siemens/converters_s210.csv)) or an S120 Motor Module ([`motor_modules_s120.csv`](../catalog/siemens/motor_modules_s120.csv)). Sets `ratings.drive_rated_current_a` and `drive_max_current_a`. An S210 converter also sets `dc_link_overvoltage_v` and, unless it is a 3 AC converter on the `"230v"` supply (external resistor required), `braking_resistor_continuous_w` and `_peak_w` ([`braking_s210.csv`](../catalog/siemens/braking_s210.csv)); a `braking_threshold_v` at or above its trip level becomes the midpoint between its highest line peak and the trip. An S120 Motor Module sets `dc_link_capacitance_uf` (half per axis for a Double). E names its converter, `"6SL3210-5HE11-5UF0"`; T and S name none |
 | `belt` | T E S | A belt as profile-width, e.g. `"AT5-25"`, from [`megadyne/belts.csv`](../catalog/megadyne/belts.csv) (T5, AT3, AT5, AT10, MTD3, MTD5, MTD8; a width between the standard ones is interpolated). Sets `belt.stiffness_ea_n`, `belt.mass_kg_m`, `belt.tooth_pitch_m` and, where the config has them, `ratings.belt_max_tension_n`, `belt_width_mm` and the tooth load table. None named in any config |
 | `axis` | T E S | An axis by name: `"EXCT-15"`, `"EXCT-30"`, `"EXCT-100"` ([`festo/belt_axes.csv`](../catalog/festo/belt_axes.csv)) or a Bahr axis as series-size, e.g. `"ELZI-40"`, `"ELZ-60S"` ([`bahr/belt_axes.csv`](../catalog/bahr/belt_axes.csv); not the XY gantries ELZU and not the DLZPVI). An X/Z gantry needs a config with `geometry.stroke_z_m`, a single axis one with `geometry.stroke_m`. Sets pulley radius, belt, teeth in mesh, the pulley's torque rating and the moved masses, and for a single axis its no-load torque over the pulley radius as the guide's sliding and (moved by as much) breakaway friction, and on a single axis the guide's share of the drive's friction characteristic (`drive.friction_feedforward_torque_nm`, where `friction_feedforward_model` is `"characteristic"` and the characteristic is not all zeros) moved with it: at each speed w of the characteristic (F_c + c_v w r / i) r / (i η) of the new sliding level and pulley less that of the old (c_v the guide's `viscous_n_s_m`, i and η the gearbox's), as the shipped characteristics are worked out, with the config's gearbox (a gearbox named in `parts.gearbox` too then moves it to its own ratio and efficiency; until 14 December 2026 it stayed at the config's); an X/Z gantry's two motors share the X guide and keep theirs; keeps the strokes (an EXCT takes the shortest Z stroke offered that holds the config's) and refuses a stroke the axis does not have. None named in any config: E's numbers are those `"EXCT-30"` gives |
+| `coupling` | in none | A coupling between a motor without a gearbox and what it turns (`gearbox.ratio` 1), e.g. `"ROBA-ES-24-98ShA"` ([`mayr/couplings.csv`](../catalog/mayr/couplings.csv)): stiffness, inertia, torque and speed limits; also a motor's own (`[parts.<id>]`) |
+| `brake` | in none | A holding brake on the motor, e.g. `"ROBA-stop-M-8-891.10"` ([`mayr/holding_brakes.csv`](../catalog/mayr/holding_brakes.csv)): least holding torque, delays, its rotor's inertia on the motor's; also a motor's own, then with the motor named there too |
+| `pinion`, `rack` | in none | Pinion and rack of `[rack]`, e.g. `"PK1-2-22H-090"` and `"NRS20-6B1000-R1"` ([`neugart/`](../catalog/neugart)); a rack that does not fit the pinion is refused |
+| `valve` | in none | The valve of every pneumatic cylinder, e.g. `"VUVS-L20-M52-MD-G18-F7"` ([`festo/valves.csv`](../catalog/festo/valves.csv)) |
+| `cup`, `ejector` | in none | Suction cups (`"VAS-30-1/8-NBRx4"`: four) and ejector (`"VN-07-H"`) of a gripper of `kind = "vacuum"` ([`festo/`](../catalog/festo)) |
+| `bearing` | in none | The bearing of the belt pulleys, e.g. `"6205-C"` ([`schaeffler/deep_groove_bearings.csv`](../catalog/schaeffler/deep_groove_bearings.csv)) |
+| `chain` | in none | A roller chain in the belt's place, e.g. `"08B-1"` ([`iwis/roller_chains.csv`](../catalog/iwis/roller_chains.csv)) |
 
-The parts go in in the order axis, belt, gearbox, motor, drive. A part by name other than the drive also retunes `drive.velocity_kp_nm_s_rad`: the gain is scaled by the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias, the gearbox's own included), new over old. The reference is the config's own numbers as the file has them before the part goes in, so a config states its gain for the rotor, gearbox and masses it has as numbers, whichever part it names. A motor by name sets `drive.bus_voltage_v` to the DC link voltage of its supply and scales `ratings.braking_threshold_v` and `ratings.dc_link_overvoltage_v` with it. The gearbox is put in before the motor, so the motor's peak torque is capped with the ratio in effect.
+With `motor.kind` `"stepper"` or `"induction"`, `motor` names one of [`festo/stepper_motors.csv`](../catalog/festo/stepper_motors.csv) or [`siemens/induction_motors_1le1003.csv`](../catalog/siemens/induction_motors_1le1003.csv), whatever `motor_supply` says; a motor of another kind is refused. What each part sets and what it leaves to an estimate: [the catalogue](catalogue.md#couplings-brakes-pinions-valves-and-the-rest).
+
+The parts go in in the order axis, belt, gearbox, motor, drive, then coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain. A part by name other than the drive also retunes `drive.velocity_kp_nm_s_rad`: the gain is scaled by the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias, the gearbox's own included), new over old. The reference is the config's own numbers as the file has them before the part goes in, so a config states its gain for the rotor, gearbox and masses it has as numbers, whichever part it names. A motor by name sets `drive.bus_voltage_v` to the DC link voltage of its supply and scales `ratings.braking_threshold_v` and `ratings.dc_link_overvoltage_v` with it. The gearbox is put in before the motor, so the motor's peak torque is capped with the ratio in effect.
 
 `[parts]` is not shown in the app's parameter panel, which shows numbers only; the app's part fields and the "Use" button of a row of its motor search set it. A gain edited there is the gain for the config's own numbers; with a part named, the simulation runs with the retuned value.
 
@@ -97,6 +106,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `gravity` | T E S | on | Gravity on the Z axis and payload (T-gantry) or along an inclined axis (single axis) |
 | `payload` | T E S | on | The payload mass, attached and released by the cycle. Off: no payload at all |
 | `gripper_time` | none | off | The gripper takes its time to grip and let go (`[gripper]`): the dwell lasts at least that long, and the machine takes the payload's mass over linearly over that time, from none to all when gripping and back when letting go, where without it the mass comes or goes as a step on arrival. On in `scissor-lift.toml` (the load set down on and lifted off the platform); a config may add it with the table |
+| `gripper_dynamics` | `gripper-portal.toml` | on there; absent: off | The gripper as a moving body (`[gripper]`): jaws that run onto the part or cups that are evacuated, their force building up, the part swinging on their give and slipping where friction does not hold it, and all of it pushing the machine back. Needs `gripper_time`; the gripping times come from the model |
 | `payload_swing` | arms | off | The payload hangs on a pivot at the flange and swings (`arm.payload_swing_*`): two joints no motor drives, their damper's loss `power.payload_swing`, their angles `swing.1.angle`, `swing.2.angle` |
 | `bar_rocking` | arms with a parallelogram rod | off | The forearm the rod turns rocks on the rod's axial spring k c² as a joint of its own (`arm.bars_axial_stiffness_n_m`, `bars_carries`, `bars_axial_damping_n_s_m`): passive, after the motors' joints and before a swinging payload's, its angle `bar.rocking`, its damper's loss `power.bar_rocking`; `bar_elasticity`'s series spring is then off. A config without it has it off |
 | `belt_stretch` | T E S | on | The elastic model: belt sections as springs, pulleys and motor shafts as separate states. **Off selects the rigid reference model**, in which belt damping, slack, tooth stiffness, backlash, gear stiffness, the frame mode, the leaning Z axis and the holding brakes have no effect |
@@ -125,7 +135,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `tooth_meshing` | T E S | on | A small periodic force at the tooth-pass frequency |
 | `frame_compliance` | T E | on | One spring-mass mode of the frame in X: the portal's posts swaying under its beam, coupled to the belt both ways |
 | `base_compliance` | every machine and machine file | off | The base the whole machine stands on gives way ([`[base]`](#base)): up to six spring-mass directions under the motors' reactions and the moving masses, the tool moving with it. In series with `frame_compliance` |
-| `base_reaction` | every machine and machine file | off | With `base_compliance`: two-way. The machine feels the base's acceleration (its motors see the sway and hold against it), base and machine solved together; the base's energy is in `energy.*` and its damping in `power.*` (`power.base`). Off: one-way, the base sways under the machine |
+| `base_reaction` | every machine and machine file | off | With `base_compliance`: two-way. The machine feels the base's acceleration (its motors see the sway and hold against it), base and machine solved together; the base's energy is in `energy.*` and its damping in `power.*` (`power.base`). Off: one-way, the base sways under the machine; but where an obstacle can push (`effects.crash` with `obstacles`) the base is two-way whatever this says |
 | `z_axis_bending` | T E | off | The Z axis bends as a cantilever from the carriage (`tool_flex.z_axis_bending_stiffness_nm2`), in series with its guide's give; with `tool_flex` off it only bends. Elastic model |
 | `beam_sag` | T E | off | The X beam sags under the carriage and the Z axis as a simple span ([`[beam]`](#beam)), quasi-static, lowering the tool. Elastic model |
 | `beam_vertical_mode` | T E | off | The beam's first vertical mode with the carriage on it as one more coordinate ([`[beam]`](#beam)): rests at the `beam_sag` value, driven by the Z axis's acceleration and by the carriage's weight moving along the beam; supersedes `beam_sag`. Elastic model |
@@ -156,10 +166,10 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `notch_filter` | T E S | off; on in the flying saw (360 Hz, 250 Hz wide) | A notch on the torque setpoint. In `machine-crank-cam` each machine's own: the first key of its file, which follows `config/common.toml`'s `[effects]` table |
 | `torque_limit` | T E S | on | The torque setpoint is limited to the peak torque and the torque-speed curve |
 | `drive_current_limit` | T E S D | on | The drive gives no more than its maximum output current `ratings.drive_max_current_a`: the torque setpoint is held to the torque of that current where it is below the motor's limit, with the velocity loop's anti-windup, so a cycle that asks more lags behind (see the [model reference](model-reference.md#drive-current-limit)). Nothing is held without the rating. On in the shipped configs (the joint machines' `common.toml` and the machine files too); it changes nothing there, as every shipped drive gives more than its motor takes. Off, the drive's maximum current is only judged (`drive-peak-current`) |
-| `field_weakening` | T E S D | on; off in the hexapod, the tripod, the hexapod with rotary actuators, the cable robots, the crane and the machine files `dual-gantry`, `five-axis`, `five-axis-table`, `portal-c`, `scissor-lift`, `stepper-axis`, `induction-lift`; absent: off | The motor as a permanent-magnet synchronous motor in d-q axes (`motor.pole_pairs`, `d_inductance_h`): above base speed the drive sets a negative d current within the voltage and current circles, and the torque-speed curve follows from the model instead of fading between rated and no-load speed (see the [model reference](model-reference.md#field-weakening)). On in most shipped configs since 14 November 2026 (a 1FK2 by name brings an inductance estimated from Siemens' short-circuit braking table; a 1FK7 or 1FT7 its data sheet's). Off, the curve fades linearly between rated and no-load speed, which on the shipped 1FK2205-4AF at 400 V leaves 1.6 N m at 500 rad/s where the d-q model gives 17.8 N m |
+| `field_weakening` | T E S D | on; off in the hexapod, the tripod, the hexapod with rotary actuators, the cable robots, the crane and the machine files `dual-gantry`, `five-axis`, `five-axis-table`, `portal-c`, `scissor-lift`, `stepper-axis`, `stepper-servo-axis`, `induction-lift`; absent: off | The motor as a permanent-magnet synchronous motor in d-q axes (`motor.pole_pairs`, `d_inductance_h`): above base speed the drive sets a negative d current within the voltage and current circles, and the torque-speed curve follows from the model instead of fading between rated and no-load speed (see the [model reference](model-reference.md#field-weakening)). On in most shipped configs since 14 November 2026 (a 1FK2 by name brings an inductance estimated from Siemens' short-circuit braking table; a 1FK7 or 1FT7 its data sheet's). Off, the curve fades linearly between rated and no-load speed, which on the shipped 1FK2205-4AF at 400 V leaves 1.6 N m at 500 rad/s where the d-q model gives 17.8 N m |
 | `drive_overload` | T E S D | off | The drive's thermal image (i²t, `ratings.drive_overload_time_constant_s`): once it reaches the level at which the drive has given its maximum current for `drive_max_current_time_s` from the rated load, the drive's current limit falls to its base load current `drive_base_load_current_a` until the image is back at the rated current's; in two nodes since 14 November 2026, the slow heat sink and the fast chips on it (`ratings.drive_chip_share`, `drive_chip_time_constant_s`; a share of 0 is the one node); judged by `drive-overload` (see the [model reference](model-reference.md#drive-overload)). Off in the shipped configs |
 | `motor_thermal_nodes` | T E S D | off | With `winding_heating`: the motor's heat in three nodes, winding, stator and housing, surroundings (`motor.winding_resistance_share`, `winding_time_constant_s`); the settled rise `motor-thermal` judges is the winding's and the same as the one node's (see the [model reference](model-reference.md#motor-thermal-nodes)). Off in the shipped configs |
-| `iron_loss` | T E S D | on; off in `machines/stepper-axis.toml` and `machines/induction-lift.toml`; absent: off | With `winding_heating`: the stator's iron loss, R (I_0² − I_N²) at the rated speed (what Siemens' rated data leave of the copper loss at the stall current `motor.stall_current_a`), with `motor_thermal_nodes` that over 1 − s (s `motor.winding_resistance_share`: the winding sees that share of the housing's heat), times (speed / rated speed)^1.5, heats the motor (the housing's node with `motor_thermal_nodes`); the copper loss then reaches the rated rise at the stall current, not the rated one. A servo's shaft is dragged against the motion by the speed losses, T_N (ω/ω_N)^0.5 with T_N what the printed rated point leaves, k_t I_N (with saturation) − `drive.rated_torque_nm` − the motor's own friction at the rated speed (at least 0), so the shaft gives the printed rated torque at the rated current and speed; also with the drive disabled (the shaft power is the air-gap power less the drag's; the budget books it in the `emf` row). The two are different numbers on purpose: on the 1FK7/1FT7 rows with a printed resistance the drag's power at the rated speed is a median 2.9 times R (I_0² − I_N²) (iron and bearings heat the winding less than its copper does). Signal `motor.<id>.iron_loss`, `MotorLoad::iron_loss` (with `motor_thermal_nodes` the 1 / (1 − s) heat). On in the shipped configs but the stepper and induction motor files (no change where a config's stall current is its rated current) |
+| `iron_loss` | T E S D | on; off in `machines/stepper-axis.toml`, `stepper-servo-axis.toml` and `induction-lift.toml`; absent: off | With `winding_heating`: the stator's iron loss, R (I_0² − I_N²) at the rated speed (what Siemens' rated data leave of the copper loss at the stall current `motor.stall_current_a`), with `motor_thermal_nodes` that over 1 − s (s `motor.winding_resistance_share`: the winding sees that share of the housing's heat), times (speed / rated speed)^1.5, heats the motor (the housing's node with `motor_thermal_nodes`); the copper loss then reaches the rated rise at the stall current, not the rated one. A servo's shaft is dragged against the motion by the speed losses, T_N (ω/ω_N)^0.5 with T_N what the printed rated point leaves, k_t I_N (with saturation) − `drive.rated_torque_nm` − the motor's own friction at the rated speed (at least 0), so the shaft gives the printed rated torque at the rated current and speed; also with the drive disabled (the shaft power is the air-gap power less the drag's; the budget books it in the `emf` row). The two are different numbers on purpose: on the 1FK7/1FT7 rows with a printed resistance the drag's power at the rated speed is a median 2.9 times R (I_0² − I_N²) (iron and bearings heat the winding less than its copper does). Signal `motor.<id>.iron_loss`, `MotorLoad::iron_loss` (with `motor_thermal_nodes` the 1 / (1 − s) heat). On in the shipped configs but the stepper and induction motor files (no change where a config's stall current is its rated current) |
 | `magnet_temperature` | T E S D | off | With `winding_heating`: the magnets' flux, and so torque constant and back-EMF, change with the motor's temperature by `motor.magnet_temperature_coefficient_1_k` per kelvin from the catalogue's value at the rated rise (a cold motor has about 12 % more). The drive's back-EMF feedforward keeps the catalogue's. Off in the shipped configs |
 | `braking_resistor_heating` | T E S D | on; absent: off | With `dc_link`: the braking resistor's temperature, one heat capacity with `ratings.braking_resistor_time_constant_s` that settles at `braking_resistor_rated_rise_k` at its continuous power; signal `motor.<id>.braking_resistor_temperature`. On in the shipped configs (a signal only; nothing trips on it) |
 | `back_emf` | T E S | on | Back-EMF of the turning rotor in the winding |
@@ -183,6 +193,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `drive_monitoring` | T E S D | off | Each drive watches its following error, its following error at standstill, whether it is held at its torque limit at low speed, and optionally its torque against the model's (the `[drive]` keys from `fault_reaction` on); the first that trips stops all drives, each by its fault reaction. Changes nothing until a drive trips, which no shipped cycle does. Optional in a config file (off: a config written before 14 November 2026). Off by default, so that earlier results stay as they were |
 | `cylinder_friction` | files with cylinders | on | The pneumatic cylinders' seal friction, a Stribeck curve rising with the chambers' pressure (`friction_*` of the cylinder's table, see "A machine file's pneumatic cylinders") |
 | `cylinder_cushion` | files with cylinders | on | The cylinders' end-position cushions: within `cushion_length_m` of an end the chamber exhausts through the bleed screw alone. Off, the piston runs into its elastic end stops at the throttled speed |
+| `cylinder_reaction` | files with cylinders | on; absent: on | What a cylinder's stroke does to the machine: a cylinder that pushes along a linear axis that carries it, and every one on a compliant base (`base_compliance`), pushes its carrier back and feels the carrier's acceleration. Off, it rides without acting back |
 
 **Motion planning**
 
@@ -356,9 +367,9 @@ Every machine and machine file. With `effects.base_compliance` the frame or stan
 
 | Key | Unit | Meaning |
 | --- | --- | --- |
-| `pivot_m` | m | The point the base tilts about, (x, y, z) in the tool pose's frame |
+| `pivot_m` | m | The point the base tilts about, (x, y, z) in the tool pose's frame: where the tool would be at that pose, an axis the machine lacks at 0. On the T-gantry (0, 0, 0) is the tool's tip at x = z = 0, 0.7 m (`geometry.z_tool_drop_m`) under the carriage; on the flying saw it is at the carriage's height |
 | `mass_kg` | kg | Everything that sways with the base, the machine on it included: the frequency of a direction is sqrt(k / M) / 2π |
-| `inertia_x_kgm2`, `inertia_y_kgm2`, `inertia_z_kgm2` | kg m² | The same about the axes through the pivot, for the tilts |
+| `inertia_x_kgm2`, `inertia_y_kgm2`, `inertia_z_kgm2` | kg m² | The same about the axes through the pivot, for the tilts. With `effects.base_reaction` (and where an obstacle can push) it must be more than the machine's own at its start pose, else the config is refused; the machine's products of inertia come on top |
 | `stiffness_x_n_m`, `stiffness_y_n_m`, `stiffness_z_n_m` | N/m | Translation stiffness; 0 rigid |
 | `tilt_stiffness_x_nm_rad`, `tilt_stiffness_y_nm_rad`, `tilt_stiffness_z_nm_rad` | N m/rad | Tilt stiffness; 0 rigid |
 | `damping_ratio_x`, `_y`, `_z`, `_rx`, `_ry`, `_rz` | – | Damping ratio of each direction, c = 2 ζ sqrt(k M); 0.02 (welded steel) in all configs |
@@ -427,9 +438,15 @@ With `effects.process_force`: a force on the tool tip (single axis: on the carri
 | `motor.kind` | ST IL | – | `"servo"` (default), `"stepper"` or `"induction"` | choice |
 | `motor.rotor_teeth` | ST | – | Stepper: rotor teeth N, 50 for a 1.8° motor (4 N full steps a turn) | datasheet |
 | `motor.detent_torque_nm` | ST | N m | Stepper, with `effects.detent_torque`: the detent torque's amplitude, 4 N periods a turn | estimate (a few % of the holding torque), bounds |
+| `motor.pull_out_speed_rad_s`, `motor.pull_out_torque_nm` | in none | rad/s, N m | Stepper: the maker's torque curve, two lists of equal length with rising speeds. The verdict `motor-peak` then allows at most this torque at a speed, and at most what the circuit gives. A stepper by name with a printed curve sets them | datasheet |
 | `effects.detent_torque` | ST | – | Stepper: the detent torque on (`false` or absent: off) | choice |
-| `drive.microsteps` | ST | – | Stepper: microsteps per full step, a whole number up to 4096 | choice |
-| `drive.stepper_current_a` | ST | A | Stepper: the current vector's amplitude the drive sets, sqrt 2 times a phase's current in a full step. The holding torque is `torque_constant_nm_a` times it; `rated_current_a` (the same kind of amplitude) is where the winding settles at its rated rise. Every stepper rating here (`stepper_current_a`, `rated_current_a`, `max_current_a`, the drive's `ratings.drive_*_current_a`) is judged as that vector amplitude, a phase's peak current: phase peak, and a datasheet RMS value must be multiplied by √2 (the catalogue has no stepper maker, so nothing is converted for you); a datasheet that gives RMS amperes per phase needs them multiplied by sqrt 2 (a catalogue's A/phase of a sine-driven winding is RMS, a chopper's current setting often a peak). For a stepper `resistance_ohm`, `inductance_h` and `torque_constant_nm_a` are a phase's, the supply is `drive.bus_voltage_v` | datasheet's A/phase, choice |
+| `drive.stepper_control` | ST | – | Stepper: `"open_loop"` (default: a step and direction drive) or `"closed_loop"` (an encoder on the shaft, field-oriented under the speed and position loops; `current_kp_v_a` = L / T, `current_tn_s` = L / R; see [model reference](model-reference.md#closed-loop-stepper)). Closed loop reads neither `microsteps` nor `stepper_current_a` | choice |
+| `effects.standstill_current_reduction` | ST | – | Open-loop stepper: the drive lowers its current while the step generator stands (`false` or absent: off). Refused closed loop, where the current follows the torque anyway | choice |
+| `drive.standstill_current_share` | ST | – | With it: the share of `stepper_current_a` left at standstill, over 0 up to 1 | estimate (a drive's setting), bounds |
+| `drive.standstill_delay_s` | ST | s | With it: the time without a step before the current is lowered, at least 0 | estimate (a drive's setting), bounds |
+| `ratings.stepper_torque_reserve` | ST | – | Closed-loop stepper: the least share of its torque-speed curve the cycle has to leave free (check `stepper-torque-reserve`; no key: not judged) | estimate (0.2), bounds |
+| `drive.microsteps` | ST | – | Stepper, open loop: microsteps per full step, a whole number up to 4096 | choice |
+| `drive.stepper_current_a` | ST | A | Stepper, open loop: the current vector's amplitude the drive sets, sqrt 2 times a phase's current in a full step. The holding torque is `torque_constant_nm_a` times it; `rated_current_a` (the same kind of amplitude) is where the winding settles at its rated rise. Every stepper rating here (`stepper_current_a`, `rated_current_a`, `max_current_a`, the drive's `ratings.drive_*_current_a`) is judged as that vector amplitude, a phase's peak current: phase peak, and a datasheet RMS value must be multiplied by √2 (a motor by name comes converted); a datasheet that gives RMS amperes per phase needs them multiplied by sqrt 2 (a catalogue's A/phase of a sine-driven winding is RMS, a chopper's current setting often a peak). For a stepper `resistance_ohm`, `inductance_h` and `torque_constant_nm_a` are a phase's, the supply is `drive.bus_voltage_v` | datasheet's A/phase, choice |
 | `motor.rated_voltage_v`, `motor.rated_frequency_hz` | IL | V, Hz | Induction: the name plate's line-to-line voltage and frequency. Its rated speed is `drive.rated_speed_rad_s` (rated slip against the synchronous speed), its rated torque `drive.rated_torque_nm`, its pole pairs `motor.pole_pairs` | datasheet |
 | `motor.rotor_resistance_ohm`, `magnetizing_inductance_h`, `stator_leakage_inductance_h`, `rotor_leakage_inductance_h` | IL | Ω, H | Induction: the equivalent circuit per phase (star); the stator resistance is `resistance_ohm` | datasheet where the maker gives it, else estimate, bounds |
 | `drive.induction_control` | IL | – | Induction: `"foc"` (field-oriented, under the speed and position loops; `current_kp_v_a` = sigma L_s / T, `current_tn_s` = sigma L_s / R_sigma) or `"vf"` (open loop) | choice |
@@ -491,6 +508,7 @@ and d n ([catalogue]) and the measured screw's nominal diameter and length (its 
 | `friction_coefficient` | – | With `effects.screw_lead_efficiency` (read only then): the balls' rolling friction μ, η = (1 − μ tan β) / (1 + μ / tan β); a screw that locks itself driven back is refused. THK's general value | 0.003 (not in the machine files); bounds 0.002 to 0.01 |
 | `nut_stiffness_n_m` | N/m | The nut's axial stiffness, in series with the shaft and the bearings | 4e8 / 2e8 / 4e8 / 4.118793e8 / 2e8 / 2e8 / 1e9; bounds 2.5e8 to 6e8 (screw axis, hexapod), 1.2e8 to 3e8 (machine files), 5e8 to 2e9 (measured) |
 | `bearing_stiffness_n_m` | N/m | The fixed bearing's axial stiffness, in the same series | 7.5e8 / 4e8 / 7.5e8 / 5e8 / 4e8 / 3e8 / 1e9; bounds 5e8 to 1e9 (screw axis, hexapod), 3e8 to 8e8 (tripod), 2e8 to 4.5e8 (machine files), 5e8 to 2e9 (measured) |
+| `stiffness_ea_n` | N | Optional: the shaft's stiffness E A in tension, which over the length between nut and bearing is the third spring of the series. Without it E = 206 GPa times the area at `root_diameter_m` | none shipped |
 | `fixed_bearing_at_m` | m | With `effects.screw_stiffness_with_position` (read only then): the joint's travel at which the fixed bearing stands; the nut is \|q − it\| from the bearing. [estimate] at the motor, half the run-out (`length_m` less the stroke) before the stroke's start | −0.1 / −0.05 (SCARA, quill travelling down), 0.25 (parallel SCARA, motor on the plate above) / −0.075 / −0.075 / −0.05 / 0.375 (motor above the Z stroke) / −0.54 |
 | `axial_damping_ratio` | – | Optional, 0 where absent, below 1: the damping ratio ζ of the mass behind the nut on the screw's axial spring k (nut, bearings, guides), a damper c = 2ζ √(k m) across the screw's spring alone, k at the softest place (with `effects.screw_stiffness_with_position` the ratio holds wherever the nut is: c follows √k, and the gear's damper in series is laid out anew there), m the mass the screw moves without the payload; the gearbox's damper bridges its own spring, the two in series (`transmission::Converter`) | 0.04 in all; bounds 0.02 to 0.06 (where the stiffnesses have bounds). [estimate] Hosseinkhani, PhD thesis, University of Waterloo 2013, Table 3.5: the axial mode of a ball screw drive at 865 rad/s, ζ 0.04 |
 | `preload_n` | N | The nut's preload, at least 0: its drag torque K F l / (2π), K = 0.05 / sqrt(tan β) (THK), with `effects.guide_friction` or `joint_friction`, and the loads on the nut's two halves the life is reckoned from (ISO 3408-5:2006, 7.1.3 with the operating preload 0.6 F; the halves' lives combined by 7.2.3, Eq. (39.1)) | 390 / 200 / 600 / 400 / 200 / 150 / 1953; bounds 270 to 510 (screw axis), 300 to 900 (hexapod), 100 to 300 (SCARA, parallel SCARA, wafer handler), 200 to 600 (tripod), 75 to 225 (machine files), 1000 to 4000 (measured) |
@@ -571,7 +589,8 @@ no bounds.
 
 Each `[[machine.cylinder]]` node names the table of its values by `values` (`[cylinder_z]` in
 `machines/pneumatic-axis.toml`); every key is required, and a file with cylinders has the effect switches
-`effects.cylinder_friction` (the seals' friction) and `effects.cylinder_cushion` (the end-position cushions). The model
+`effects.cylinder_friction` (the seals' friction), `effects.cylinder_cushion` (the end-position cushions) and
+`effects.cylinder_reaction` (its push on what carries it). The model
 is "Pneumatic cylinder" in [model-reference.md](model-reference.md). Shipped values: a Festo DSBC-32-100 PPV
 ([catalogue] from `catalog/festo/cylinders_dsbc.csv`), a VUVG-L10 valve whose C and b Festo does not print ([estimate]
 from its nominal flow), the rest [estimate] with `[bounds]`.
@@ -588,9 +607,9 @@ from its nominal flow), the rest [estimate] with `[bounds]`.
 | `ambient_pressure_pa`, `ambient_temperature_k` | Pa, K | The atmosphere; the supply and the walls are at this temperature | 101325, 293.15 |
 | `heat_transfer_w_k` | W/K | α A between each chamber's air and its wall; 0 adiabatic, large isothermal | 0.3 |
 | `seal_leak_c_dm3_s_bar` | l/(s bar) | Leak past the piston seal from the chamber of higher pressure to the other, laminar, ṁ = ρ0 C (p1 − p2); 0 a tight seal | 0 |
-| `valve` | – | `"5/2"` or `"5/3"` (closed centre) | "5/2" |
+| `valve` | – | `"5/2"`, `"5/3"` (closed centre) or `"proportional"` (a 5/3 valve that opens as far as it is told, with the keys below) | "5/2" |
 | `valve_c_dm3_s_bar`, `valve_b` | l/(s bar), – | The valve's ISO 6358 sonic conductance and critical pressure ratio (b below 0.95) | 0.87, 0.3 |
-| `valve_switch_time_s` | s | From a command to the spool's switch | 0.007 |
+| `valve_switch_time_s` | s | From a command to the spool's switch; not used by a proportional valve | 0.007 |
 | `tube_c_dm3_s_bar`, `tube_b` | l/(s bar), – | The tube and fittings between valve and cylinder | 1.0, 0.4 |
 | `throttle_extend_c_dm3_s_bar`, `throttle_retract_c_dm3_s_bar`, `throttle_b` | l/(s bar), – | Meter-out flow controls: the rod side's (sets the extend speed) and the cap side's (retract) | 0.15, 0.2, 0.3 |
 | `cushion_length_m` | m | Length of the end-position cushion at each end; at most half the stroke | 0.017 |
@@ -604,6 +623,31 @@ from its nominal flow), the rest [estimate] with `[bounds]`.
 | `rated_cushion_energy_j` | J | The cylinder's maximum impact energy (check `cushion-energy`) | 0.4 |
 | `load_factor_limit` | – | Check `load-factor` | 0.7 |
 | `compressor_energy_kwh_m3` | kWh/m³ | The compressor's electrical energy per m³ of air (ANR) | 0.12 |
+
+With `valve = "proportional"` the table also has these, and a cylinder that is a tool axis (`tool_axis = true` in its
+node) those of its position loop. The model is "Servo pneumatics" in [model-reference.md](model-reference.md); shipped in
+`machines/servo-pneumatic-axis.toml`. A Festo MPYE by name (`parts.valve`) brings C, b, bandwidth and hysteresis from the
+catalogue and the last two as estimates.
+
+| Key | Unit | Meaning | servo-pneumatic-axis |
+| --- | --- | --- | --- |
+| `valve_bandwidth_hz` | Hz | Where the spool follows with −3 dB, the data sheet's limit frequency | 95, catalogue |
+| `valve_damping_ratio` | – | The spool's damping ratio | 0.7, estimate |
+| `valve_hysteresis` | – | Width of the play between command and spool, as a share of the full travel, below 0.5 | 0.004, catalogue |
+| `valve_overlap` | – | How far the spool moves off its centre before an edge opens, as a share of the travel, −0.5 to 0.5; negative: an underlap, all four edges a little open at the centre | 0.1, read from the catalogue's curve |
+| `control_cycle_s` | s | Cycle of the position loop | 0.0005 |
+| `encoder_step_m` | m | Step of the piston's position encoder, 0: none | 1e-5 |
+| `loop_frequency_hz` | Hz | How fast the loop closes the position (its pole) | 10 |
+| `loop_damping` | – | The damping ratio the loop gives the piston on its air springs | 0.35 |
+| `velocity_filter_s` | s | Time constant of the filter behind the speed taken from the encoder | 0.003 |
+| `standstill_window_m` | m | Within this of a setpoint at rest the valve stays at its centre, until the piston is twice that away; 0: it always controls | 1e-4 |
+| `settle_time_s` | s | How long the setpoint has rested when the rest error counts (`cylinder-accuracy`) | 0.2 |
+| `position_tolerance_m`, `following_tolerance_m` | m | Limits of `cylinder-accuracy` and `cylinder-following` | 5e-4, 0.01 |
+| `valve_use_limit` | – | Limit of `cylinder-valve`: the largest opening the loop asks for, 1 the valve fully open | 0.9 |
+| `sensitivity_limit` | – | Limit of `cylinder-stability`, the peak of the loop's sensitivity over the stroke | 2 |
+
+A cylinder that is a tool axis has its travel from its stroke and its speed, acceleration and jerk from
+`[axis.<id>]`, as every other axis.
 
 `sim.dt_s / sim.substeps` must be small enough for the cylinder's stiffest rate (`error-cylinder-unstable` says which
 and how small): a dead volume below about 1 cm³ with these flows, or very stiff stops, ask for more sub-steps.
@@ -717,7 +761,17 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `blocked_speed_rad_s` | T E S D | rad/s | A motor slower than this while its velocity loop asks for more than the torque limit counts as blocked (F07900, p2175). 12.57 (120 r/min); 0.05 m/s on a linear motor | estimate | `drive_monitoring` |
 | `blocked_time_s` | T E S D | s | A blocked motor trips after this long (p2177). 3.0 | estimate | `drive_monitoring` |
 | `torque_band` | T E S D | – | The drive trips when its torque is further from the torque the model expects (its torque feedforward, before its weight) than this share of its peak torque, as a robot controller detects a collision; 0 off. 0 in all files. With `drive.torque_feedforward_model = "inertia"` the feedforward has no gravity, so the expected torque also holds what the rigid model needs to hold the planned pose (its torque at rest there, worked out with the setpoints): a held load is expected and does not trip the band, a lasting extra load does. The expected torque also has the friction: what the machine's own friction model takes of the motor's torque at the machine's state (`motor.<id>.torque_friction`), so the guides' breakaway and presliding, the shaft's Stribeck curve and the gearbox's mesh friction count as they act through a start or a reversal; on a machine that does not report that signal, the friction at the planned speed (the friction feedforward's characteristic where the drive has one, else the machine's steady model) | choice | `drive_monitoring` |
+| `motor_temperature_trip_rise_k` | – | K | The rise of the winding's temperature over the surroundings, by its sensor, at which the drive switches off, with `effects.winding_heating`. In no file: without it the drive has no temperature sensor to go by | – | `winding_heating` |
 | `braking_module` | T E S D | on/off | The axes brake through one braking resistor for all, as an S120 line-up through its Braking Module: `verdicts` judges the sum of their braking power against `ratings.braking_resistor_continuous_w` (the mean of the sum) and `_peak_w` (the peak of the summed power, step by step), once for the machine. Off in all four files: each axis has a resistor of its own, as an S210, and is judged alone. A drive by name sets it: on for an S120 Motor Module, off for an S210. Optional in a config file (off) | choice | `verdicts` |
+
+## `[limit_switch]`
+
+The limit switches beyond both ends of every axis's travel. The section is optional and in no shipped file. An axis that passes one while it moves outwards trips the drives, whatever `effects.drive_monitoring` is; it can be driven back in. On a machine whose axes do not go linearly with its motors (a delta, a cable robot) the switches sit on the motors' travel.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `overtravel_m` | m | How far beyond the travel's ends the switches of the linear axes sit |
+| `overtravel_rad` | rad | The same of the rotary ones, and of the motors' travel at the gearbox's output |
 
 ## `[[balancer]]`
 
@@ -744,6 +798,7 @@ machine that cannot is refused by `effects.balancer`. The model: [model referenc
 
 Checks: `balancer-stroke`, `balancer-rope` (the counterweight's acceleration against g: its rope goes slack), and
 `brake-holds-alone` (`motor.brake_torque_nm` against the torque at rest without the balancer, worst corner of the strokes).
+With the balancer working, and on every other machine, `brake-reserve` judges the brake (`safety.brake_reserve`).
 
 ## `[stand]`
 
@@ -762,6 +817,58 @@ Optional, with `effects.base_compliance = true`: the stand under the machine as 
 Checks: `stand-first-mode` against `ratings.stand_min_frequency_hz` and `stand-stress` against `ratings.stand_max_stress_pa`. A
 beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness and mass per metre; `beam-deflection` and
 `beam-stress` judge it against `ratings.beam_max_deflection_m` and `ratings.beam_max_stress_pa`.
+
+## `[strength]`
+
+Optional: the parts that carry the machine's forces and what they bear. The simulation is not changed by it; every run is judged, and
+`sim-cli strength` lists every part. A part names the signals that load it (the header of `sim-cli run MACHINE --time 0.01` has them all), so any force a machine
+reports can be put on any part. Every value is the design's own: mark estimates `# [estimate]`. How it is worked out:
+[model reference](model-reference.md#strength).
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `[[strength.strut]]` | | A bar under a force along it: a rod, a post, a cylinder's rod, a screw. |
+| `id`, `force` | | Its name; the signal of the force along it, N. |
+| `compression` | | The sign of the force that presses it: `"positive"`, `"negative"`, or `"either"` (left out: either). |
+| `length_m`, `effective_length_factor` | m, – | Its length and how its ends are held: 1 hinged at both (left out), 0.7 one clamped, 0.5 both clamped, 2 one end free. |
+| `round_mm`, `tube_mm`, `profile` | mm | One of them: `[outer, inner]` diameter, `[height, width, wall]`, or a catalogue profile's name; `material` `"steel"` or `"aluminium"` with the first two, or `young_modulus_pa`. A screw: its core diameter. |
+| `yield_strength_pa`, `safety_factor` | Pa, – | Of the material; asked for against buckling and yielding. |
+| `[[strength.weld]]` | | A weld, a hole or a notch judged by its nominal stress: `force` / `area_m2` + `moment` / `modulus_m3` + `stress` (a signal that is a stress), the moment also with the other sign for the other side, and `shear` / `shear_area_m2`. |
+| `detail_category_pa`, `shear_category_pa` | Pa | The stress range it bears 2 million times: the detail category of EN 1993-1-9 (tables 8.1 to 8.10) or the FAT class of the IIW. |
+| `curve` | | `"en"` (left out) or `"iiw"`. |
+| `reversing` | | `true` where the signal is a size whose direction may turn round (a resultant force): every peak then swings to both sides. |
+| `max_stress_pa` | Pa | Optional: the highest √(σ² + 3 τ²) allowed at any moment. |
+| `[[strength.bolt]]` | | The bolts of a joint, all alike; the highest loaded one is judged. |
+| `size`, `grade`, `count` | | `"M8"` (coarse thread, M3 to M30), `"8.8"`, `"10.9"` or `"12.9"`, how many. |
+| `axial`, `tension` | | The signal of the force that pulls the joint apart, shared by all bolts, and its sign (`"positive"`, `"negative"`, `"either"`). |
+| `moment`, `moment_arm_m` | m | A signal that tilts the joint; the outermost bolt gets moment / arm. For n bolts on a circle of radius R the arm is n R / 2. |
+| `transverse`, `joint_friction`, `friction_faces`, `slip_safety_factor` | – | A signal of the force across the bolts, carried by friction: the coefficient of the faces, how many rub (1), the safety asked for. |
+| `thread_friction`, `tightening_factor` | – | Friction in the thread; highest over lowest preload of the way of tightening: with a torque wrench 1.4 to 2.0, the higher the less the friction is known (VDI 2230, as Bossard prints it). |
+| `load_factor`, `settling_loss_n` | –, N | The share of the working load the bolt takes, and the preload lost as the faces bed in. |
+| `max_preload_n` | N | Optional: tightened to less than 90 % of the proof stress. |
+| `strength.fatigue_safety_factor` | – | γ_Mf of EN 1993-1-9:2005, table 3.1 (recommended 1.0 to 1.35; national annexes set their own); needed where a detail category is given. |
+| `strength.stand_detail_category_pa` | Pa | Optional: the detail category of the stand's member ends. |
+
+Fatigue is judged over `ratings.required_life_h`. With a `[stand]`, `ratings.stand_min_buckling_factor` is the least factor on the loads
+before the stand buckles or a member gives way sideways (left out: 1, the limit itself).
+
+Checks, each a share of what the part bears: `strut-buckling`, `strut-tension`, `weld-static`, `weld-fatigue`, `bolt-stress`,
+`bolt-opening`, `bolt-slip`, `bolt-fatigue`, `stand-buckling`, `stand-lateral-buckling`, `stand-fatigue`. `verdicts` gives the worst part
+of each.
+
+```toml
+[strength]
+fatigue_safety_factor = 1.35 # [estimate]
+
+[[strength.strut]]
+id = "rod"
+force = "rod.1.force"        # a signal of your machine
+length_m = 0.8
+round_mm = [14.0, 10.0]
+young_modulus_pa = 70e9      # [estimate]
+yield_strength_pa = 250e6    # [estimate]
+safety_factor = 3.0
+```
 
 ## `[payload.product]`
 
@@ -785,11 +892,11 @@ Optional: the payload is an open vessel of liquid (see [Liquids](model-reference
 | --- | --- | --- |
 | `shape` | – | `"cylinder"` with `radius_m`, or `"box"` with `size_m = [x, y]`, m |
 | `fill_m`, `freeboard_m` | m | How deep it is filled, and how far the rim is above that |
-| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into the payload's, which is what the motors carry |
-| `damping` | 1 | The first mode's damping ratio, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
+| `density_kg_m3` | kg/m^3 | Of the liquid. Its mass has to fit into `mass.payload_kg`, which is what the motors carry: a payload lighter than its liquid, one of 0 kg too, is refused |
+| `damping` | 1 | The damping ratio of every mode, from 0 to below 1. An estimate belongs into `[bounds]`: water in a bare cup hardly damps, 0.005 to 0.02 [estimate] |
 | `shape_moves` | true/false | The input shaper takes the liquid's frequency too, of the kind `profile.shaper_type`, on the axes x and y; also with `effects.input_shaping` off. The moves take up to a period longer. False where left out |
 
-Check: `liquid-spill`.
+Check: `liquid-spill`. The liquid swings against the machine that carries it, as long as `effects.payload` is on; with it off only the wave is worked out.
 
 ## `[space]`
 
@@ -828,7 +935,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `max_repeatability_m` / `max_repeatability_rad` | none | m / rad | The largest repeatability R, chosen as the positioning limit above | `positioning-repeatability` | – |
 | `settling_tolerance_rad` | arms, table, D4, cable-spatial | rad | How far the tool's turn (its axes in rad: an arm's joints or orientation, the SCARA's and the D4's c, the table) may be from its target then, apart from the place: metres and radians are not added. Any config may add it | `settling-angle` | arm 3 mrad in joints, 5 mrad in tool space; SCARA 1 mrad (2 in tool space); table 0.2 mrad; palletiser and D4 5 mrad; cable-spatial 2 mrad; estimates |
 | `tracking_tolerance_m`, `tracking_tolerance_rad` | none | m, rad | How far the tool may be from where its setpoint is at the same moment while it moves (lagging along the path counts), its place and its turn each on its own. Any config may add them; without, the tracking is reported, not judged | `tracking`, `tracking-angle` | none shipped: a limit is the process's |
-| `gripper_safety_factor` | any | 1 | With `effects.gripper_time` and a vacuum gripper: the cup's hold A p_hold is divided by this before the most the held part asks is judged against it. Any config may add it; without it the hold is not judged | `gripper-hold` | none shipped; vacuum makers ask 2 for vertical lifts and 4 for sideways moves, estimate |
+| `gripper_safety_factor` | any | 1 | With a vacuum gripper in `[gripper]`: the cup's hold A p_hold is divided by this before the most the held part asks is judged against it. Any config may add it; without it the hold is not judged | `gripper-hold` | none shipped; vacuum makers ask 2 for vertical lifts and 4 for sideways moves, estimate |
 | `pulley_max_torque_nm` | E | N m | Allowable torque at the pulley. Also caps the peak torque of a motor by name, and the time-optimal plan keeps `profile.torque_reserve` of it at the gearbox output | `pulley-torque` | datasheet (Festo: 12.5 N m) |
 | `gearbox_rated_torque_nm` | T S | N m | Gearbox rated (continuous) torque at the output. A gearbox by name sets it | `gearbox-continuous` | catalogue (T S: Siemens NRB120, ratio 5, 195 N m; the D2, D3, H4 and parallel SCARA 259 N m, the hexapod on cranks 277 N m: WITTENSTEIN SP+ 100 MF's T2N) |
 | `gearbox_max_torque_nm` | T S | N m | Gearbox maximum torque at the output. A gearbox by name sets it. The time-optimal plan keeps `profile.torque_reserve` of it at the output (where the machine reports `gearbox.<motor>.output_torque`) | `gearbox-peak` | catalogue (T S: NRB120, ratio 5, 312 N m; SP+ 100 MF: T2B 347 N m) |
@@ -838,7 +945,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `guide_max_load_n` | T E S | N | Highest load on a guide (on the arm on a track: its four blocks' set, C0 over 2 of four HGH20CA, 73360 N, catalogue). The time-optimal plan keeps the guides' loads in the rigid model within it where the machine gives them (T-gantry, single axis) | `guide-load` | placeholder (T S), estimate (E) |
 | `guide_carriages` | | – | Optional: the carriages of the guide set, a whole number of at least 1, which the catalogue's guide search (`search --axes`) sizes the set with. Absent = 4 (two rails with two carriages each); a value that is not a whole number of at least 1 is refused when the config is loaded | – (the search) | absent |
 | `guide_rail_length_m` | | m | Optional: the rails' length, which the catalogue's guide search takes the installed weight from. Absent = the stroke plus two carriage lengths | – (the search's cost) | absent |
-| `guide_moment_x_nm`, `guide_moment_y_nm`, `guide_moment_z_nm` | N m | Optional (linear delta): the guide's highest moments about the column, the tangential and the outward axis (Festo's Mx, My, Mz); an absent one leaves that moment out of the equivalent load | absent |
+| `guide_moment_x_nm`, `guide_moment_y_nm`, `guide_moment_z_nm` | L | N m | Optional: the guide's highest moments about the column, the tangential and the outward axis (Festo's Mx, My, Mz); an absent one leaves that moment out of the equivalent load, and with an offset of the rods' joints the verdicts say so | `guide-load`, `guide-life` | catalogue: 36, 97, 97, Festo's data sheet of the EGC-80-TB-KF (556814), My and Mz 97 to 228 by the slide, the lower ends |
 | `guide_dynamic_load_rating_n` | T E S | N | Dynamic load rating C of the life estimate L10 = (C / P)³ · 50 km (on the arm on a track: four HGH20CA, 108400 N, catalogue) | `guide_life_km` of `analyze`; in hours `guide-life` | placeholder (T S), estimate (E) |
 | `required_life_h` | T E S | h | The life bearings, gearbox, gearing and guide are to last. 20000 h in all three, the life Siemens rates its planetary gearboxes' planet bearings for | `pulley-bearing-life`, `gearbox-life`, `gearbox-gearing-life`, `motor-bearing-life`, `guide-life` (each passes at or above it) | choice |
 | `bearing_reliability_percent` | T E S | % | Reliability of the two bearing lives: the life factor a1 of ISO 281 turns their L10 (90 %) into the life this share of bearings reaches (0.64 at 95 %, 0.25 at 99 %). 90 to 99.95; 90 in all three, which leaves the lives as they were | `pulley-bearing-life`, `gearbox-life` | choice |
@@ -1122,7 +1229,7 @@ The linear delta's config ([`machine-delta-linear/default.toml`](../crates/machi
 | `plate_radius_m` | m | Centre of the plate to a rod pair's centre, r. The equations use e = R − r | 0.07 |
 | `rod_m` | m | Rod length, carriage joint to plate joint (the parallelogram's centre line), L | 1.1 |
 | `rod_spacing_m` | m | Distance of the two rods of a pair; for the 3D view only | 0.08 |
-| `rod_joint_along_m`, `rod_joint_outward_m`, `rod_joint_tangent_m` | m | Where the rod pairs' joints stand from the guide's centre, along the column, outward (away from the axis) and tangentially. The pull's moments about the guide's centre are Mx (about the column), My (tangential axis), Mz (outward axis), signals `carriage.<id>.guide_moment_x/y/z`; with the ratings `guide_moment_x_nm`, `_y_`, `_z_` they enter the equivalent load P = F + `guide_max_load_n` · Σ\|M\|/M_max, the guide's load, its verdict and its friction's load. 0: the force through the centre | 0, 0, 0, estimates (the EGC-80's ball studs' standoff is not in the sources) |
+| `rod_joint_along_m`, `rod_joint_outward_m`, `rod_joint_tangent_m` | m | Where the rod pairs' joints stand from the guide's centre, along the column, outward (away from the axis) and tangentially. The pull's moments about the guide's centre are Mx (about the column), My (tangential axis), Mz (outward axis), signals `carriage.<id>.guide_moment_x/y/z`; with the ratings `guide_moment_x_nm`, `_y_`, `_z_` they enter the equivalent load P = F + `guide_max_load_n` · Σ\|M\|/M_max, the guide's load, its verdict and its friction's load. So far off that the friction would load the guide with more friction than it is (a jam), the config is refused by the key. 0: the force through the centre | 0, 0, 0, estimates (the EGC-80's ball studs' standoff is not in the sources) |
 | `column_incline_deg` | ° | The columns' lean from the vertical, positive with their tops towards the axis, negative away from it; below 60° either way. The carriage's place (`carriage_top_m`, `stroke_m`) is then its travel along the column, its joint standing at that times cos α; `column_radius_m` is measured at z = 0. Not an estimate: a choice of design, no bound | 0 (upright; Festo gives no angle for the EXPT) |
 | `carriage_top_m` | m | The carriages' upper stop: their joints' travel along the column from z = 0 (upright: the joints' height) | 0.0 |
 | `stroke_m` | m | The carriages' stroke below it | 0.7 |
@@ -1305,8 +1412,8 @@ crank-cam machines and the mover track, which have the key too; off as shipped) 
 arms' configs): each link from its joint to the next joint (the flange after the last) bends as a cantilever, in the
 plane its joint turns it in; its own URDF mass spread along it, everything beyond at its tip. One-way each bend has two
 modes, a Ritz pair over the static shapes under a tip force and a tip moment (its first within 0.48 % of the exact
-beam's frequency, the static sag exact); two-way the exact first mode alone. Signals `link.<n>.bend` (m, the first
-mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the first mode's, in and across the joint's plane), `link.<n>.bend_across`,
+beam's frequency, the static sag exact); two-way one coordinate, which the second shape follows, as exact in both. Signals `link.<n>.bend` (m, the first
+mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the coordinate's, in and across the joint's plane), `link.<n>.bend_across`,
 `link.<n>.bend_across_2` (m) and `link.<n>.twist` (rad) for the other directions. Estimates: cast aluminium. `effects.link_bending_reaction` (in the same configs, off as shipped;
 acts only with `effects.link_bending`): the bending acts back on the joints, joints, gearboxes and links one coupled
 system, the bending's energy and its damping (`power.link_bending`) in the machine's; off, the bending is one-way.
@@ -1326,11 +1433,11 @@ Beside each machine's config in `crates/machine-crank-cam/config/` lies `<id>-ca
 and the machine's file) with `cam.run = true` and nothing else changed (a test keeps it so): a whole config that runs
 the cam as its cycle, `sim-cli verdicts <id> --config crates/machine-crank-cam/config/<id>-cam.toml`.
 
-What the seven machines of `machine-crank-cam` (slider-crank, rotary knife, flying saw, disc cam, toggle press, Geneva
+What the eight machines of `machine-crank-cam` (slider-crank, rotary knife, flying saw, disc cam, toggle press with crank or screw, Geneva
 drive, cam indexer) read beside `[motor]`, `[gearbox]`, `[drive]`, `[ratings]` and the rest (the
 crank and the knife a `[joint]` as the rotary table's, the saw a `[slide]` and `[rack]` as the rack axis's). Formulas in
 [mechanisms](mechanisms.md#crank-and-cam-mechanisms-machine-crank-cam). `effects.process_force` switches the press force and the
-cuts (on in all three); `effects.frame_stretch` (in the crate's `common.toml`, read by the toggle press alone, on) the
+cuts (on in all three); `effects.frame_stretch` (in the crate's `common.toml`, read by the toggle presses alone, on) the
 press frame's stretch under the press force.
 
 | Key | Unit | Meaning | Mark |
@@ -1391,6 +1498,11 @@ press frame's stretch under the press force.
 | `ratings.disc_max_contact_force_n`, `ratings.disc_max_pressure_angle_deg` (disc cam) | N, ° | The verdicts `disc-contact-force` (the roller's load) and `disc-pressure-angle` (30° for a translating follower) | [estimate] |
 | `toggle.upper_link_m`, `toggle.lower_link_m` (toggle press) | m | The links between the top pivot and the knee, and the knee and the ram (lower ≥ upper) | [estimate] |
 | `toggle.upper_link_mass_kg`, `toggle.lower_link_mass_kg`, `toggle.lower_link_knee_share` (toggle press) | kg, kg, – | The links' masses (the upper a uniform bar about its pivot) and the share of the lower one at the knee; the rest moves with the ram | [estimate], masses [bounds] |
+| `toggle.trunnion_distance_m`, `toggle.travel_at_dead_centre_m` (`toggle-press-screw`) | m | The screw's trunnion from the stretched knee, level with it; the nut's travel from its end stop where the links stand stretched (≤ `slide.stroke_m`) | [estimate] |
+| `toggle.nut_mass_kg` (`toggle-press-screw`) | kg | The nut with its pin block, moving with the knee | [estimate], [bounds] |
+| `toggle.screw_swing_mass_kg`, `toggle.screw_swing_centre_m`, `toggle.screw_swing_inertia_kgm2` (`toggle-press-screw`) | kg, m, kg m² | What swings on the trunnion (motor, coupling, housing, screw): mass, centre along the screw (negative behind the trunnion), inertia about the trunnion (≥ mass · centre²) | [estimate], [bounds] |
+| `toggle.strokes_per_min` (`toggle-press-screw`) | 1/min | With `cam.run`: the master's speed, strokes per minute | choice |
+| `[screw]`, `[slide]`, `[axis.nut]` (`toggle-press-screw`) | – | The ball screw, the nut's travel with its friction and end stops, and its limits, as the screw axis's `[screw]`, `[slide]` and `[axis.x]`; the shaft must reach the nut at the end of its stroke | [estimate], [bounds] |
 | `crank.angle_at_dead_centre_deg` (toggle press) | ° | The crank's angle from the rod where the links stand stretched, the rod level there (0 to 180, 0 excluded): 90 across the rod, towards 180 in line with it | [estimate] |
 | `rod.mass_kg`, `rod.crank_end_share` (toggle press) | kg, – | As the slider-crank's; the rest moves with the knee | [estimate], [bounds] |
 | `ram.mass_kg` (toggle press) | kg | The ram on its gibs, the die apart (`mass.payload_kg`) | [estimate], [bounds] |
@@ -1417,7 +1529,7 @@ least damping keeps 6 dB without friction, where 0.4 kept 5.5 at the start pose;
 screw's damping and its stiffness at the nut: 127.7 Hz, 100.0 degrees, 7.78 dB, across the bounds at least 90.1 degrees and 7.48 dB, the same on 28 November, at the poses the cycle stops at without the payload at least 86.0 degrees and 7.64 dB; 145 Hz, 89 degrees, 10.6 dB before: the coupling's damper bridging its own spring, not the screw's too, 60e59797, and the screw's stiffness at the nut, ddd3bbc9); `profile.vertical_axis` "z". The tool pose, `start.pose` and the targets are x, y, z (m), rx,
 ry, rz (rad, a rotation vector); `[axis.x]`, `[axis.y]`, `[axis.z]` take `max_velocity_m_s`, `max_acceleration_m_s2`,
 `max_jerk_m_s3` (0.2, 3, 100, estimates), `[axis.rx]`, `[axis.ry]`, `[axis.rz]` the same in rad (0.8, 10, 400,
-estimates). Its own effect: `rotor_gyroscopic` (off as shipped, since on it moves the default cycle's peak torques by up to 0.078 %; each leg's rotor, spinning along its leg, turns with it and pushes the platform by the couple F = J i q' (u × u') / L at its joint, which does no work; off, the spin is in the frame's momentum only; a config without the key has it off). Effects as on the ball screw axis: `joint_elasticity` (each leg's coupling, screw, nut and bearings
+estimates). Its own effect: `rotor_gyroscopic` (off as shipped, since on it moves the default cycle's peak torques by up to 0.034 %; each leg's rotor, spinning along its leg, turns with it and pushes the platform by the couple F = J i q' (u × u') / L at its joint, which does no work; off, the spin is in the frame's momentum only; a config without the key has it off). Effects as on the ball screw axis: `joint_elasticity` (each leg's coupling, screw, nut and bearings
 stretch; off: the rigid reference model), `joint_friction` (the rod's guide and the nut's preload), `hard_stops` (the
 legs' stroke ends), the gearbox and motor effects; shipped as there. Its own keys (all estimates; the masses and the
 legs' friction bounded):
@@ -1562,7 +1674,7 @@ estimates, values planar / spatial; bounded where they are a part's property):
 | `winch.capacity_m` | m | The cable a drum holds: its stops at 0 and here | 5 |
 | `winch.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | Bearings and pulley at the cable (`effects.winch_friction`) | 2, 1 / 3, 2; 0.002 |
 | `winch.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | The stops (`effects.hard_stops`) | 1e6, 1000 |
-| `workspace.tool_min`, `tool_max` | m, rad | The tool's box, the axes' ranges; poses in it outside the wrench-feasible workspace are refused (`error-cable-wrench-infeasible`) | −0.6, 0.3 to 0.6, 1.3 / −0.4, −0.3, 0.8, −0.05 (each turn) to 0.4, 0.3, 1.4, 0.05 |
+| `workspace.tool_min`, `tool_max` | m, rad | The tool's box, the axes' ranges; poses in it outside the wrench-feasible workspace are refused (`error-cable-wrench-infeasible`) | −0.6, 0.3 to 0.6, 1.3 / −0.4, −0.3, 0.8, −0.035 (each turn) to 0.4, 0.3, 1.4, 0.035 |
 
 ## Wafer handler
 
@@ -1695,7 +1807,7 @@ Its own keys (estimates, each with a `[bounds]` entry where it is a part's prope
 | `effects.bridge_skew` | true/false | The bridge a rigid girder on two end carriages with a drive each (the bridge's command shared equally), the wheels' lateral stiffness holding the skew; signals `bridge.skew_angle`, `bridge.travel_a/b`, `bridge.torque_a/b` | false |
 | `crane.floor_friction_coefficient` | – | With `effects.floor_contact`: Coulomb friction of the standing load on the floor (smoothed over `rolling_smoothing_m_s`) | 0.3 |
 | `crane.hook_block_friction_coefficient` | – | With `effects.hook_block` and `effects.floor_contact`: Coulomb friction of the hook block rubbing along the payload's faces (smoothed over `rolling_smoothing_m_s`) | 0.3 |
-| `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass | 1.0 |
+| `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass. With `effects.floor_contact` a pick with the hook block higher over the floor (`crane.floor_height_m`) than this is refused | 1.0 |
 | `crane.bridge_gauge_m`, `bridge_wheelbase_m` | m | With `effects.bridge_skew`: the rails' distance and an end carriage's wheelbase | 5.6, 2.0 |
 | `crane.bridge_wheel_lateral_stiffness_n_m` | N/m | With `effects.bridge_skew`: the lateral stiffness of one carriage's wheels; the girder's yaw is held with k b^2 / 2 per rad | 2e6 |
 | `crane.bridge_skew_damping_ratio` | – | With `effects.bridge_skew` and `effects.guide_friction`: the flanges' damping of the yaw, as a share of the critical | 0.05 |
@@ -1784,7 +1896,6 @@ The cycle is a list of segments, run in order and repeated. All three configs ha
 | `payload` | true/false | State of the gripper once the segment has arrived (with input shaping: once the shaped setpoint has): `true` picks up or keeps the payload, `false` releases it. With `effects.gripper_time` the state is reached when the gripper is done (`[gripper]`), the payload's mass taken over or given back linearly over the gripper's time |
 | `shape` | – | Optional, in no shipped file. The shape of this segment's move, as `profile.shape`, which it replaces for this segment |
 | `via` | m | Optional, in no shipped file. Via points, each one position per axis inside the strokes: the segment then runs a path planned within the axis limits (`path::plan`, with the transition curves of `profile.path_tolerance_m` and the rounded corners of `profile.corner_tolerance_m`; with `profile.cycle_timing = "time_optimal"` as fast as the motors allow) instead of the straight move: a line to the first via point, a smooth curve (spline) through the others, and a line from the last to `target`. With via points straight above pick and place and one between, a lift, traverse and lower without a stop; the optimiser writes such segments. One via point is two lines with a stop between. The path is planned from the segment before's target when the config is read, and refused (`cycle.segment[i].via`) where it cannot be planned or leaves the strokes. A segment with via points does not blend (`corner_blending`) with the one before. The first segment of a run starts from the start pose; were its path refused from there, it runs the straight move |
-
 | `corners_m` | m | Optional, in no shipped file; with `via`. The via points are then joined by lines (to the first, between them and from the last to `target`), and their corners rounded within this tolerance in place of `profile.corner_tolerance_m`: the optimiser writes it for a lift whose two corners it rounds, and for a way round obstacles that the router found (`route.rs`: via points on straight lines through the free axes, the tolerance the largest of corner, corner/2, corner/4, 0 that keeps the clearance and the machine's own parts apart) (via points the two corners at the lift's height, the tolerance 3/16 of the height above the lowest the clearance allows, so that the curves start there). At least 0 |
 | `valves` | – | Optional; a machine with pneumatic cylinders (`machines/pneumatic-axis.toml`). Commands to cylinders' valves by the cylinder's id, given once the segment has arrived, as the gripper acts: `{ z = "extend" }`, `"retract"` or `"centre"` (the closed centre of a 5/3 valve; a 5/2 valve stays where it is). The valve switches after its own delay. An unknown id or command is refused (`cycle.segment[i].valves`) |
 | `wait` | – | Optional, with cylinders. End-position sensors the segment's dwell waits for, `["z.extended"]` or `"z.retracted"`: the dwell counts from when all of them report (each after its sensor delay), so the next segment, an X move say, starts only with the cylinder there. A sensor that never reports holds the cycle there |
@@ -1849,18 +1960,23 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 | `pinion` | `slip` | a rack's pinion likewise | `clamp_torque_share_at_full` |
 | `coupling` | `slip` | a coupling's hub likewise, on any drive with a shaft | `clamp_torque_share_at_full` |
 | `gearbox` | `teeth_stripped` | a gearbox (ratio not 1) rides over its stripped teeth likewise | `teeth_torque_share_at_full` (0.02) |
+| `gearbox` | `ratcheting` | a drive with a `[strain_wave]` gear of ratio 30 and more: above the law's share / severity of the motor's peak torque the teeth part, pass `ratcheting_torque_riding` (0.2) of that on their way and catch again at the next mesh, π / ratio of the output on | `ratcheting_torque_share_at_full` (0.5) |
+| `belt` | `bald_spot` | the belt slips on the motor pulley as above, but only while the stretch without teeth at `position_m`, `bald_spot_width_m` (30 mm) long, lies on it | `bald_spot_torque_share_at_full` (0.05) |
+| `clamp` | `plate_loose` | severity × law of play between the belt's clamping plate and the carriage; it needs `geometry.pulley_radius_m` | `clamp_plate_play_at_full_m` (0.5 mm) |
 | `clamp` | `slip` | the belt's end on the carriage pays belt out above the law's share / severity of the pretension; needs `belt.pretension_n` above 0 | `belt_clamp_share_at_full` (0.5) |
 | `web` | `slip` | the web slides on the winder's dancer roller where its spans' pulls differ by more than exp(π μ), μ the law's friction / severity | `web_friction_at_full` (0.005) |
 | `pulley` | `bore_wear` | severity × law of play between shaft and pulley | `pulley_play_at_full_rad` (0.01 rad) |
 | `screw` | `nut_loose` | severity × law of play between nut and carriage | `nut_play_at_full_m` (0.2 mm) |
 | `screw` | `bearing_play` | severity × law of axial play in the fixed bearing | `bearing_play_at_full_m` (0.1 mm) |
 | `joint` | `pin_wear` | severity × law of clearance in the pins or balls between arm (leg, crank) and rod, as play at the drive over the arm's length: parallel SCARA, deltas, hexapods, tripod | `pin_clearance_at_full_m` (0.2 mm) |
+| `telescope` | `worn` | severity × law of play in the splines of a delta's telescopic shaft, about the shaft | `telescope_play_at_full_rad` (0.0087 rad) |
+| `cardan` | `worn` | the same in its cardan joints | `cardan_play_at_full_rad` (0.0052 rad) |
 
-The signals `fault.active_count`, `fault.severity_max`, `fault.tripped` and `fault.energy` are always there (0 without faults).
+The signals `fault.active_count`, `fault.severity_max`, `fault.tripped`, `fault.energy` and `fault.part_slid` (how far the part has slid on its tool, m) are always there (0 without faults).
 What setting a fault takes out of the machine's stored energy (a part that is softer or gone) and the friction heat of a loose connection that slips are the budget's row `fault`.
 On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`. `sim-cli faults MACHINE` (with the `--set` or `--config` of the run) lists every part and kind the machine takes, each with `ok` where this config takes it, else the refusal key (`error-fault-needs-effect` with the switch to turn on, `error-fault-needs-value` with the config keys it lacks), tab-separated.
 
-The **fault report** says, per fault (configured, or injected at run time: `fault[].injected`), what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault; the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
+The **fault report** says, per fault (configured, or injected at run time: `fault[].injected`), what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault, and the protections that are always on (a ground fault, the motor's temperature with `drive.motor_temperature_trip_rise_k`, the switches of `[limit_switch]`); the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
 
 Built so far. **Every machine's drives** take faults on the part `motor.<id>` (the motor ids of the machine's signals), which belong to the controller's drive and motor, not to the machine: they need no effect switch, and the controller keeps its own parameters, so it does not know of them (it still counts on the catalogue's torque constant and limits).
 
@@ -1870,26 +1986,50 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `motor.<id>` | `current_limit` | the torque limits are scaled by `1 - severity (1 - current_limit_at_full)`: a drive that derates, a supply that cannot give its current |
 | `motor.<id>` | `encoder_offset` | the motor encoder reads severity × `encoder_offset_at_full_rad` too much, so the position loop holds the motor that angle short of the setpoint (at the tool, over the ratio) |
 | `motor.<id>` | `amplifier_dead_band` | the inverter's dead zone: the torque the drive gives is its demand less severity × `dead_band_at_full` of the peak torque towards zero, so a vertical axis holds with the integrator wound up by that much |
-
 | `motor.<id>` | `encoder_freeze` | from severity 0.5 the motor encoder keeps its last reading; with `pattern = "intermittent"` it is a dropout, stuck for the duty of each period. The loop, reading a motor that stands still, drives it away, and the drive usually trips on the overshoot |
 | `motor.<id>` | `phase_open` | a stepper's phase A is open from severity 0.5: its current setpoint is 0, so the motor has the torque of phase B alone, none where the drive's vector points along A and the whole holding torque where it points along B: it holds in some positions and misses steps through the others. An induction motor loses phase a (single-phasing): the converter goes on putting out its voltage, of which only the part across b and c reaches the winding, the current is the one of a single-phase machine, the torque has no starting mean (a rotor at rest does not start) and under load a mean of forward minus backward field with a ripple at twice the frequency; no phase-loss monitoring is simulated, so a field-oriented drive swings around a mean far from its demand (see `docs/model-reference.md`). Refused on a servo, whose winding is one lumped current. `current_limit` scales the amplitude of its current vector: half the current, half the holding torque, and the steps a load beyond it makes it miss |
 | `motor.<id>` | `encoder_noise` | noise on the reading with the standard deviation severity × `encoder_noise_at_full_rad` |
 | `motor.<id>` | `encoder_eccentricity` | an error once per revolution of the motor, severity × `encoder_eccentricity_at_full_rad` × sin(angle) |
 | `motor.<id>` | `eccentric_load` | rotary motors: a torque on the shaft once per revolution, severity × `eccentric_load_at_full` (0.25) of the motor's peak torque × sin(angle) (an eccentric pulley or rotor, a bent screw, a worn seat); the drive has to work against it, and its work on the machine is the energy budget's row `fault` |
 | `motor.<id>` | `phase_lost` | a servo's phase weak or open, at the torque's level (one lumped current, no three-phase model): the torque for a current goes with 1 - s sin²(p θ), s severity × `phase_lost_at_full` (1), p the pole pairs. Refused on a stepper and an induction motor, which have `phase_open` |
-| `motor.<id>` | `commutation_offset` | the rotor angle the drive commutates by is off by severity × `commutation_offset_at_full_rad` (0.5 electrical): cos of it is left of the torque for a current. Servos only |
+| `motor.<id>` | `commutation_offset` | the rotor angle the drive commutates by is off by severity × `commutation_offset_at_full_rad` (0.5 electrical): cos of it is left of the torque for a current. Servos and closed-loop steppers |
 | `motor.<id>` | `loop_gain_low` | the velocity loop's gain falls to `loop_gain_left_at_full` (0.3). Not for open-loop drives |
 | `motor.<id>` | `winding_resistance_up` | the winding's resistance rises to `winding_resistance_up_at_full` (2) times: more copper loss and voltage for the same current |
 | `motor.<id>` | `resolver_mismatch` | the reading is off by severity × `resolver_mismatch_at_full_rad` (0.0015) × sin(2 p θ), twice per electrical revolution (sine and cosine of unequal amplitude on a resolver with the motor's pole pairs) |
 | `motor.<id>` | `encoder_resolution_loss` | the reading comes in steps of severity × `encoder_step_at_full_rad` (0.003068, 2048 a turn) |
+| `motor.<id>` | `turn_short` | severity × `turns_shorted_at_full` (0.05) of one phase's turns are shorted: their EMF drives a current through them that brakes the rotor and heats the winding, and the phase makes that much less of the torque; on a servo it needs `motor.pole_pairs` |
+| `motor.<id>` | `ground_short` | from severity 0.5 the winding touches the frame: the drive trips in that step (monitor "ground fault"), whatever `effects.drive_monitoring` is, and again at every enable |
+| `motor.<id>` | `rotor_bar_broken` | an induction motor's rotor has 1 + severity × `rotor_bar_resistance_at_full` (0.3) of its resistance along one axis: the torque swings at twice the slip. Refused on the others, which have no bars |
+| `motor.<id>` | `phases_swapped` | from severity 0.5 two phases of the cable are crossed: an open-loop stepper and an induction motor turn the other way round; a servo and a closed-loop stepper get -cos(2 p θ) of the torque and shake |
+| `motor.<id>` | `transistor_open` | a servo's phase misses severity × `transistor_open_at_full` (1) of the half waves of one sign. Refused on a stepper and an induction motor, which have `phase_open` |
+| `motor.<id>` | `hall_steps`, `hall_stuck` | from severity 0.5 a servo commutates by three Hall sensors in place of its encoder: steps of 60 degrees electrical, cos of up to 30 degrees of the torque; with one sensor stuck a sixth of a turn has no torque and two sixths a half |
+| `motor.<id>` | `loop_gain_high` | the velocity loop's gains rise to `loop_gain_up_at_full` (3) times: the loop may ring. Not for open-loop drives |
+| `motor.<id>` | `current_gain_low`, `current_gain_high` | the current loop's gains fall to `current_gain_left_at_full` (0.3) or rise to `current_gain_up_at_full` (4) times. Not for an induction motor under V/f |
+| `motor.<id>` | `current_offset`, `current_gain` | phase a's current sensor is off by severity × `current_offset_at_full` (0.05) of the rated current, or reads severity × `current_sensor_gain_at_full` (0.1) too much: the drive makes a torque that swings once, or twice, per electrical turn. Not under V/f |
+| `motor.<id>` | `gate_glitch` | once, when it starts: the inverter puts the whole DC link on the winding for severity × `gate_glitch_at_full_s` (50 µs); with `pattern = "intermittent"` again in each period |
+| `motor.<id>` | `drive_fan_stopped` | the drive's heat sink has 1 + severity × `drive_sink_resistance_added` (2) of its thermal resistance: it warms with the square of the current (`drive_sink_share` 0.6 of the derating temperature at the rated current with the fan, `drive_sink_time_constant_s` 300) and takes the current limit to nothing within `drive_sink_derating_band` (0.2) above that temperature |
+| `motor.<id>` | `overload_early` | the drive's overload image trips at `overload_room_left_at_full` (0.5) of the room it has above the rated load; it needs `effects.drive_overload` |
+| `motor.<id>` | `temperature_sensor_high`, `temperature_sensor_low` | the winding's sensor reads severity × `temperature_sensor_off_at_full_k` (40 K) too much or too little, so the drive trips too soon or lets the winding cook; it needs `effects.winding_heating` and `drive.motor_temperature_trip_rise_k` |
+| `motor.<id>` | `sync_lost` | this drive's clock runs apart from the controller's by severity × `clock_drift_at_full` (1e-4) of a cycle in each: its setpoint comes later and later by up to a cycle, and then right again |
 
 **The load-side scale and the fieldbus** (every machine):
 
 | Part | Kind | Model | Needs |
 | --- | --- | --- | --- |
+| `load_encoder` | `dirt` | the scale loses lines at one place, severity × `scale_dirt_lost_at_full` (0.2 mm, or rad) over `scale_dirt_width` (0.02) at `position_m` (without it the middle of the travel) of `axis`: beyond it the axis reads that much too little | `load_encoder` |
 | `load_encoder` | `offset` | the scale reads severity × `load_encoder_offset_at_full` (in the tool axes' units, m or rad) too much on every axis, so the position loop holds the tool that far short of the setpoint | `load_encoder` |
 | `fieldbus` | `frame_loss` | each frame of setpoints is lost with the probability severity × `frame_loss_at_full`: the drives keep the frame before, and the clock since the last fresh setpoint runs on (they extrapolate from it) | – |
 | `fieldbus` | `latency` | every frame takes round(severity × `latency_cycles_at_full`) profile cycles more, on top of `fieldbus_delay_cycles` and the jitter | – |
+| `fieldbus` | `plc_slow` | the controller has a new setpoint only every n-th cycle, n = round(1 + severity × (`plc_slow_cycles_at_full` (4) - 1)): the drives keep the one before | – |
+| `fieldbus` | `clock_drift` | `sync_lost` above, of every drive alike | – |
+| `reference_switch.<axis>` | `moved` | the switch the axis is homed on sits severity × `reference_switch_moved_at_full_m` (1 mm; `_rad` 0.005) further on: from the next homing (the start, or an enable) every position reads that much too little, and the axis goes that much too far | – |
+| `reference_switch.<axis>` | `stuck` | from severity 0.5 it is pressed all the time: the axis takes the place it stands at for the lower end of its travel | – |
+| `reference_switch.<axis>` | `lost` | from severity 0.5 it never comes: the drives stay off after the next homing | – |
+| `limit_switch.<axis>` | `moved` | both ends' switches sit severity × `limit_switch_moved_at_full_m` (50 mm; `_rad` 0.2) further in | `limit_switch.overtravel_m`, `_rad` |
+| `limit_switch.<axis>` | `stuck` | from severity 0.5 it is pressed all the time: any movement of the axis trips the drives | as above |
+| `limit_switch.<axis>` | `lost` | from severity 0.5 it never comes: the axis runs on | as above |
+
+`<axis>` is an axis's id where the axes go linearly with the motors, else a motor's (a delta's arms).
 
 **The payload, the process and the air** (every machine; they rebuild the machine's config values, see the model reference):
 
@@ -1898,9 +2038,22 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `payload` | `mass_error` | the plant's payload weighs `1 + severity × payload_mass_at_full` times the configured mass; the controller still believes the configured one | `payload` |
 | `payload` | `cog_shift` | the payload's centre of gravity is `1 + severity × cog_shift_at_full` times as far from the platform's centre as the config says (`mass.payload_offset_m`); refused on a machine that has no such value (today the tripod alone) | `payload` |
 | `payload` | `drop` | from severity 0.5 the payload is gone from the plant while the controller goes on thinking it holds it; its energy is booked in the row `fault` | `payload` |
+| `payload` | `slips` | the friction under a part that stands on its tool (`payload.product.support = "stands"`, a wafer on its pads) falls to `pad_friction_left_at_full` (0.3): the part slides where the tool asks for more, and is off it after `part_lost_at_m` (20 mm); the signal `fault.part_slid` says how far. Refused with `effects.gripper_dynamics`, where the part hangs in the grip | `payload` |
+| `payload` | `stuck` | severity × the payload stays in the gripper when it lets go | `payload` |
+| `gripper` | `cup_leaks` | a torn lip lets in `cup_leak_at_full` (3) times the generator's flow at its end vacuum p_v: the cup keeps p_v / (1 + 3 severity). What asks more of the cup or the jaws than they hold falls, until the next grip. With `effects.gripper_dynamics` this and the three below act in the simulated gripper, which says what slips and what is lost | `payload`, a `[gripper]` of kind `"vacuum"` with all its values |
+| `gripper` | `supply_low` | the generator's end vacuum falls to `vacuum_left_at_full` (0.3) | the same |
+| `gripper` | `jaws_worn`, `spring_weak` | the jaws' friction falls to `jaw_friction_left_at_full` (0.3), their force to `gripper_force_left_at_full` (0.3) | `payload`, a `[gripper]` of kind `"mechanical"` with `grip_force_n` and `friction_coefficient` |
 | `process` | `force_spike` | every `process.force*` value is `1 + severity × process_force_at_full` times what the config says; for a spike use an intermittent `pattern` with a short duty | `process_force` |
 | `ambient` | `rise` | `thermal_feedback.ambient_c` is severity × `ambient_rise_at_full_k` higher on the plant (the controller expects the configured air) | `thermal_feedback` |
 | `ambient` | `drop` | `thermal_feedback.ambient_c` is severity × `ambient_drop_at_full_k` (25) lower: cold grease | `thermal_feedback` |
+
+**Base, frame and floor** (every machine):
+
+| Part | Kind | Model | Needs |
+| --- | --- | --- | --- |
+| `base` | `not_level` | the machine stands severity × `level_error_at_full_rad` (0.005) out of level about x and about y: its weight has a part along its axes, which the controller does not know of | – |
+| `frame` | `warmed` | the frame is severity × `frame_warmed_at_full_k` (15 K) warmer than its foot and grows by `frame_expansion_1_k` (12e-6, steel) over `frame_half_width_m` (0.5) and `frame_height_m` (1.5): the tool is that far off in the room | – |
+| `floor` | `vibrates` | the floor swings along x, y and z at up to severity × `floor_speed_at_full_m_s` (2 mm/s), `floor_vibration_hz` (10) times a second | `base_compliance` |
 
 **Wear** (every machine, `crates/sim-components/wear.toml`): a rule per kind scales the config values it finds by key (`*` any run of characters, `?` one) by `1 + severity × (law - 1)`, in steps of 0.05, and the machine is rebuilt from the scaled config, so what a machine derives from a value follows it; the controller keeps the values it was built with (it is not told, unless `fault_options.controller_knows`). A machine with none of the values refuses the fault (`error-fault-needs-value`, naming the keys), and so does one where none of the effects that make the model read them is on (`error-fault-needs-effect`).
 
@@ -1933,7 +2086,7 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `cable_chain` | `stiffening` | `cable_chain.drag_n` | `cable_chain_drag_at_full` (3) | `cable_chain` |
 | `cooling` | `fouling` | not a config value: every part that warms (`effects.part_heating`) gets its thermal resistance, and its time constant with it (the heat capacity stays), `1 + severity × (law - 1)` times as large | `cooling_resistance_at_full` (1.5) | `part_heating` |
 
-**Failures with no half** (the same rule table, `discrete = true`): the whole change from severity 0.5 up, none below, so a ramp passes the middle and the part is gone. A part that stays in the model with a stiffness of 1e-4 (the model needs a positive one) is parted; a friction of 1000 times is seized (no drive here can turn against it). They are not in the slider and each acts on every value of its machine that its keys find (a machine with two belts has both parted; `guide.x` or `joint.1` pick one by name where the config has a value per axis).
+**Failures with no half** (the same rule table, `discrete = true`): the whole change from severity 0.5 up, none below, so a ramp passes the middle and the part is gone. A part that stays in the model with a stiffness of 1e-4 (the model needs a positive one) is parted; a friction of 1000 times is seized (no drive here can turn against it). Such friction stops a part within microseconds; the step is cut finer for it while the fault lasts, up to 256 parts, and the run takes that much longer. They are not in the slider and each acts on every value of its machine that its keys find (a machine with two belts has both parted; `guide.x` or `joint.1` pick one by name where the config has a value per axis).
 
 | Part | Kind | Values | Law |
 | --- | --- | --- | --- |
@@ -1957,8 +2110,11 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `gearbox` | `wave_generator_worn`, `spline_ripple` | 2, the strain wave's ellipse | drag up to 0.04; a torque of `misalignment_at_full` (0.1) |
 | `coupling` | `misaligned` | 2 | a torque of 0.1 |
 | `pulley` | `eccentric`, `misaligned`, `foreign_body` | 1/i | a torque of 0.1; drag up to `flange_rub_at_full` (0.08); a bump of 0.2 |
+| `belt` | `flange_rub` | the same at every angle | drag of `flange_side_friction_at_full` (0.03) of the pretension at the pulley's radius |
+| `belt` | `contaminated` | the teeth of the pulley, 2π r / pitch / i | a torque of `tooth_mesh_ripple_at_full` (0.03) |
 | `idler` | `eccentric`, `bearing` | 1/i × pulley over idler radius, and that times 3.585 | a torque of 0.1; drag up to 0.04 |
 | `screw` | `pitting`, `ball_return`, `support_bearing` | a spot on the shaft passing the balls, the balls entering the return, the outer race, each / i | drag up to 0.05, 0.05, 0.04 |
+| `screw` | `bent` | the same at every angle, by the speed | a shaft with a bow of severity × `screw_bow_at_full_m` (0.3 mm) swings out by e / √((1 − ρ²)² + (2 ζ ρ)²), ρ its speed over the critical one, ζ `screw_whirl_damping` (0.03), and takes the drag its damping makes of that; it needs `screw.root_diameter_m`, `length_m` and `mounting` |
 | `roll` | `out_of_round`, `splice` | 1/i | a torque of 0.1; a bump of 0.2 |
 | `brake` | `dragging` | the same at every angle | drag of `brake_drag_at_full` (0.15) of the brake's holding torque |
 
@@ -1970,8 +2126,50 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `guide` | `rail_step` | a jolt, against and then with the motion, no net work | 10 times the Coulomb friction over 10 mm |
 | `cable_chain` | `snag` | friction F sin² | 20 times `cable_chain.drag_n` over 50 mm |
 | `belt` | `cord_break`, `foreign_body` | the carriage stands E sin² ahead of its drive | 0.2 mm over 30 mm; 0.5 mm over 20 mm |
+| `belt` | `tracking_off` | from `position_m`, where it runs true, the belt steers aside: it meets the flange after `tracking_touch_travel_m` (0.2 m) / severity of travel and has climbed it after as much again; the drag grows between the two | `tracking_jam_at_full` (2) times the pretension |
+| `idler` | `runout` | the belt is longer and shorter by twice the throw, once per turn of the idler: the carriage gives way by the share of the loop on the side without it | a throw of `idler_runout_at_full_m` (0.2 mm) |
+| `guide` | `play` | the other linear axes, which the guide's carriage bears, move within the clearance before the rail holds them | `guide_play_at_full_m` (50 µm) either way |
+| `guide` | `rail_bowed` | the other linear axes stand E sin(π u) off over the travel | `rail_bow_at_full_m` (0.2 mm) |
+| `linear_motor` | `chips` | friction F sin² | `chips_drag_at_full` (0.02) of the magnets' attraction over 30 mm |
 | `rack` | `broken_tooth`, `segment_joint`, `pitch_error` | E sin² at the tooth; E more beyond the joint; E sin(2π x / P) all along | 0.3 mm and 0.1 mm over 6.7 mm; 0.05 mm with P = 0.5 m |
 | `screw` | `lead_error` | E x, from `position_m` | 0.1 mm per metre |
+| `stop` | `moved` | the end stop at the upper end of the axis's travel stands further in than it should (needs `hard_stops`) | `stop_moved_at_full_m` (50 mm), `_rad` (0.2) |
+| `hose` | `stiff` | a turning axis's hose package pulls it back to `position_m` (rad; by default where it starts) like a spring | `hose_stiffness_at_full_nm_rad` (20) |
+| `hose` | `snagged` | caught on something it holds the axis back beyond `position_m` alone | `hose_snag_stiffness_at_full_nm_rad` (500) |
+
+**Parts of one machine.** `sim-cli faults MACHINE` lists them with what they need. `<n>` counts from 1.
+
+| Part | Kind | Model | Law at severity 1 | Needs |
+| --- | --- | --- | --- | --- |
+| `link.<n>` (arms) | `tube_filled` | the link's mass and inertia | `link_filled_mass_at_full` (1.5 times) | – |
+| `link.<n>` | `bearing_play` | worn bearings let the link tip across its joint's axis, to the side its load leans | `bearing_tilt_at_full_rad` (0.002) | – |
+| `link.<n>` | `dented` | its bending stiffness | `dent_stiffness_left_at_full` (0.7) | `link_bending` |
+| `link.<n>` | `yields` | above the moment of the law / severity at its joint it bends, against `link_yield_damping_nm_s_rad` (2000), and stays bent: a crash that leaves its mark | `link_yield_moment_at_full_nm` (300) | `joint_elasticity` |
+| `joint` (arms) | `bolts_loose` | play of a link on its gearbox's flange, about the joint and across it | `link_bolt_play_at_full_rad` (0.004) | – |
+| `bar.<n>` (arms with a bar) | `joint_loose` | the pins' clearance over the lever: play in the bar's rocking | `pin_clearance_at_full_m` (0.2 mm) | `bar_rocking` |
+| `rod.<n>` (deltas with three pairs of rods) | `joint_seized` | its ball holds the platform's tilt by a moment | `joint_grip_at_full_nm` (1) | what `rod_break` needs |
+| `rod.<n>` | `joint_worn` | the ball moves in its socket all round, and comes out above `worn_socket_hold_at_full_n` (400) / severity | `socket_play_at_full_m` (0.2 mm) | the same |
+| `rod.<n>` | `springs_weak` | the socket lifts off the ball above the pull the springs have left, and is off it after `socket_depth_m` (5 mm) | `rod_springs_hold_at_full_n` (40) | the same |
+| `rod.<n>` | `joint_released` | the rod is off its ball: the platform has five left, the rod hangs from its other end | – | the same |
+| `rod.<n>` (also D2 and H4) | `length_error`, `bent` | made too long; bowed, so too short by (π b)² / 4 l and softer | `rod_length_error_at_full_m` (0.5 mm); `rod_bow_at_full_m` (10 mm), `rod_bending_stiffness_nm2` (52.7) | – or the same |
+| `arm.<motor>` (deltas with arms) | `length_error` | an upper arm made too long | `arm_length_error_at_full_m` (0.5 mm) | – |
+| `belt.<n>` (linear delta, T-gantry) | `cut` | one section of one belt | – | `belt_stretch` |
+| `stop.<n>`, `stop.x`, `stop.y` (linear delta, crane) | `moved` | the stop of that carriage | `stop_moved_at_full_m` (50 mm) | `hard_stops` |
+| `cable.<n>` (cable robot) | `slack` | its winch has paid out too much | `cable_paid_out_at_full_m` (10 mm) | `cable_stretch` |
+| `cable.<n>` | `stretched` | longer for good, and softer | `cable_creep_at_full` (0.005), `cable_stretched_stiffness_left_at_full` (0.8) | the same |
+| `cable.<n>` | `frayed` | fewer strands: softer, and it snaps above what is left of `cable.breaking_load_n` | `strand_stiffness_left_at_full` (0.7), `cable_strength_left_at_full` (0.3) | the same |
+| `cable.<n>` | `pulley_detached` | from severity 0.5 the cable runs straight from its drum to the platform | – | the same |
+| `cable.<n>` | `caught` | it hangs on something halfway, which holds a difference in pull | `cable_snag_grip_at_full_n` (200) | the same |
+| `wheel.bridge`, `wheel.trolley`, `wheel.side_b` (crane) | `slip` | a greasy rail: the wheels pass the law's share / severity of the motor's peak torque; `side_b` the far side alone, with `bridge_skew` | `wheel_grip_share_at_full` (0.1) | – |
+| `hook` (crane) | `caught` | the hook block hangs on something where it is | `hook_snag_stiffness_at_full_n_m` (5e5) | – |
+| `tool` (T-gantry) | `loose_on_flange` | play of the Z axis with its tool before the lean's spring holds it | `tool_play_at_full_m` (0.2 mm) | `tool_flex` |
+| `roll.unwind`, `roll.rewind` (winder) | `core_slip` | the roll slides on its shaft above a share of the web tension's torque at the full roll, `core_grip_share_sound` (3) falling to the law | `core_grip_share_at_full` (0.5), `core_stiffness_nm_rad` (2e4) | `web_stretch` |
+| `brake.unwind`, `brake.rewind` (winder) | `stuck_open` | from severity 0.5 that roll's brake does not engage | – | `holding_brake` |
+| `dancer` (winder) | `pressure_lost` | the air of the dancer's cylinder | `dancer_pressure_left_at_full` (0.1) | – |
+| `cam` (disc cam) | `worn` | the lift falls short, in proportion to itself | `cam_wear_at_full_m` (0.3 mm) | – |
+| `rod` (slider-crank) | `bearing_worn` | clearance in the pin at the slider, a stiff contact on either side | `crank_pin_clearance_at_full_m` (0.2 mm), `crank_pin_stiffness_n_m` (1e8), `crank_pin_damping_ratio` (0.1) | – |
+| `toggle` (toggle press) | `pin_worn` | the same at the ram | the same | – |
+| `valve.<cylinder>` (pneumatics) | `stuck` | from severity 0.5 the valve stays in the position it has, a proportional one at its opening | – | – |
 
 **Parameters that are wrong** (rules of `wear.toml`, not in the maintenance slider, and the belt's build errors):
 
@@ -1988,7 +2186,15 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `cable`, `rope` | `frayed` | EA | `strand_stiffness_left_at_full` (0.7) | `cable_stretch`; `rope_stretch` |
 | `winch` | `friction` | the winch's Coulomb and viscous friction | `friction_at_full` (3) | `winch_friction` |
 | `telescope` | `jammed` | the telescope's slide friction from severity 0.5 | `seized_friction_at_full` (1000) | `telescope_friction` |
-| `linear_motor` | `gap_closed` | the attraction on the guide | `attraction_up_at_full` (1.3) | – |
+| `linear_motor` | `gap_closed`, `gap_opened` | the attraction on the guide; the motor's force constant and back-EMF with the root of it | `attraction_up_at_full` (1.3), `attraction_left_at_full` (0.7) | – |
+| `web` | `wrinkled` | `web.modulus_pa` (the tension runs in the strips that are tight; the web's mass is all there) | `web_width_carrying_at_full` (0.5) | `web_stretch` |
+| `stop` | `damaged` | the end stops' stiffness and damping | `stop_left_at_full` (0.1) | `hard_stops` |
+| `joint_stop` | `moved` | the range a joint's stops leave (`joint.max_angle_deg`, a leg's or a dancer's stroke, a drum's capacity) | `stop_range_left_at_full` (0.8) | `hard_stops` |
+| `crossbeam` | `bolts_loose` | the bridge's stiffness against going askew | `crossbeam_stiffness_left_at_full` (0.2) | `gantry_yaw`, `bridge_skew` |
+| `upper_arm` | `dented`, `tube_filled` | a delta's upper arms: their bending stiffness; their mass and inertia | `dent_stiffness_left_at_full` (0.7), `link_filled_mass_at_full` (1.5) | `link_elasticity`, `arm_bending`; – |
+| `guide` | `rail_sag` | `beam.bending_stiffness_nm2` (a rail that lost a support spans twice the length: 1 / 2³) | `rail_stiffness_left_at_full` (0.125) | `beam_sag`, `beam_vertical_mode` |
+
+`pulley/misaligned` and `belt/flange_rub` push the pulley's bearing sideways by severity × `belt_side_load_at_full` (0.5) of its radial load, which counts in its equivalent load (`radial_load_equivalent`, and with it the bearing's life). The winder's `roll.unwind` and `roll.rewind` take `eccentric`: the roll's core sits severity × `roll_eccentricity_at_full_m` (1 mm) off its shaft, so the web winds up more and less once per revolution (needs `web_stretch`). `guide/play` and `guide/rail_bowed` are refused on a machine with one linear axis alone (`error-fault-needs-cross-axis`): nothing stands across it that could show them. The winder's `dancer` takes `sensor_drift`: its position sensor reads severity × `dancer_sensor_offset_at_full_m` (5 mm) too much, and the position loop trims the dancer that far to the other side (needs `dancer.position_loop`).
 
 **The maintenance slider**: `maintenance.level` (0 well kept, 1 neglected), `maintenance.start_s` and `maintenance.ramp_s` (as a fault's) put every kind of wear above that has values and its effect on in the machine at that one severity, each through its own law. It is a list of faults like any other, in the fault report. Instead of `level`, `maintenance.hours` gives the age of the machine: the level is `(hours / life)^shape` (at most 1), with the life `service_life_h` (shipped 20 000 h: ball screw makers' design lives are 10 000 h for industrial machinery to 20 000 h for machine tools at L10, [MISUMI's selection](https://th.c.misumi-ec.com/book/THA_EconomySeries_e-catalog2025/files/basic-html/page1678.html), [THK](https://www.thk.com/eu/en/products/ball_screw/selection/0010/); planetary gearbox catalogues rate their service life at more than 20 000 h, e.g. [GAM](https://www.slideshare.net/slideshow/gam-inline-gearreducerscatalog/39777410), under stated load and speed, the bearings' L10 designed above 5 000 h at a service factor of 1 ([Design News](https://www.designnews.com/automation-motion-control/bearing-life-prediction-gearboxes-applied-overhung-loads)); belt makers give service factors and no life in hours; and the real life falls with the cube of the load) and the shape `wear_exponent` (1, linear; above 1 the machine stays good and then wears out fast), both [estimate]s that `maintenance.life_hours` and `maintenance.wear_exponent` replace for one config. `hours` together with `level` is refused. The cooling's fouling is part of the slider where `effects.part_heating` is on. No maker publishes the wear of a whole machine, so the laws are an assumption to replace with a measured service life.
 
@@ -1997,9 +2203,15 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | Part | Kind | Model | Needs |
 | --- | --- | --- | --- |
 | `supply` | `mains_sag` | the mains, and with it the bus voltage the rectifier holds and the winding's voltage limit, at `1 - severity (1 - mains_sag_at_full)` (the controller sees its own bus voltage too: it is the drive's measurement) | – |
+| `supply` | `mains_high` | the same upwards, to `mains_high_at_full` (1.15) times: the link stands nearer to the chopper's threshold and the overvoltage trip | – |
+| `supply` | `phase_loss` | from severity 0.5 the rectifier has one line voltage left: it gives abs(sin 2π f t) of its peak, f `mains_frequency_hz` (50), and the capacitors feed the drives in between | `dc_link` |
+| `supply` | `regen_failed` | from severity 0.5 the line module feeds nothing back: the braking energy goes to the capacitors and the braking resistor | `regenerative_supply` |
 | `supply` | `outage` | from severity 0.5 the drives are disabled and every enable is undone while it lasts; the brake, where there is one, engages | – |
 | `dc_link` | `capacitor_ageing` | the capacitance is `1 - severity (1 - capacitance_left_at_full)` of the rating: the same braking energy lifts the link higher, to the chopper's threshold sooner | `dc_link` |
 | `dc_link` | `resistor_open` | from severity 0.5 the braking resistor takes nothing (its peak power is 0): past the threshold the voltage rises on to the overvoltage trip | `dc_link` |
+| `dc_link` | `resistor_undersized` | the braking resistor has `1 - severity (1 - resistor_size_left_at_full)` (0.4) of its powers, peak and continuous | `dc_link` |
+| `dc_link` | `resistor_fouled` | dust on it leaves it as much of its cooling, by `resistor_cooling_left_at_full` (0.4): it gets hotter and stays so for longer | `braking_resistor_heating` |
+| `brake` | `engages_late`, `releases_late` | the holding brake takes severity × `brake_late_at_full_s` (0.1 s) longer to hold, or to let go: a disabled vertical axis falls before it holds, a drive already on pushes against it | `holding_brake` |
 | `belt` | `tooth_skip` | single axis with `effects.belt_tooth_jump`: from severity 0.5 the belt slips one tooth pitch over the pulley, once (a restored run does not skip again); the strain it puts into the belt is booked as the `fault` row of the energy budget, and the belt may jump on by itself afterwards | `belt_tooth_jump` |
 | `gearbox` | `tooth_skip` | a config with `gearbox.tooth_skip_rad` and `effects.belt_stretch` (the single axis): from severity 0.5 the input of the gear jumps once by that angle ahead of the flanks, the way the torque drives it; the springs see the twist they had, so no energy is booked, the carriage ends off by the angle over the ratio and the drive sees a step in the following error; the offset is in the run's memory (a restored run does not skip again) | `belt_stretch` |
 | `segment.<n>` | `force_loss` | mover track: the severity itself is the share of the force constant the coils of segment n have lost (1 is dead); a mover gets `1 - loss` of the force for its current, the loss weighted by the share of its magnet plate over each segment, and the closed loop takes more current for it | – |
@@ -2060,7 +2272,9 @@ The results: `analyze` says the picks a minute (60 / the measured pass's time, o
 
 ## `[gripper]`
 
-The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `scissor-lift.toml`; any config may add the switch and the table, and a config without them grips and lets go at once on arrival, the payload's mass a step). Where a segment changes the gripper's state, its dwell lasts at least the gripper's time (rounded up to whole profile cycles), and over that time the machine carries a share of the payload's mass that rises linearly from 0 to 1 while it grips and falls from 1 to 0 while it lets go; the gripper counts as holding once it is done. The machines whose payload is a mass take the share (the machine files, the joint kit's arm, slide and table, the deltas, the hexapods, the tripod, the SCARA, the cable robots, the movers, the wafer handler, the winder, the crank and cam mechanisms); the overhead crane's sling and a joint arm's swinging payload (`effects.payload_swing`) come and go as a step when the gripper is done. No default time is assumed: without the table the mass is a step. A conveyor's pass keeps its own `grip_s` and `release_s`. The model is in the [model reference](model-reference.md); the verdict `gripper-hold` needs `ratings.gripper_safety_factor` as well.
+The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `scissor-lift.toml`; any config may add the switch and the table, and a config without them grips and lets go at once on arrival, the payload's mass a step). Where a segment changes the gripper's state, its dwell lasts at least the gripper's time (rounded up to whole profile cycles), and over that time the machine carries a share of the payload's mass that rises linearly from 0 to 1 while it grips and falls from 1 to 0 while it lets go; the gripper counts as holding once it is done. The machines whose payload is a mass take the share (the machine files, the joint kit's arm, slide and table, the deltas, the hexapods, the tripod, the SCARA, the cable robots, the movers, the wafer handler, the winder, the crank and cam mechanisms); the overhead crane's sling and a joint arm's swinging payload (`effects.payload_swing`) come and go as a step when the gripper is done. No default time is assumed: without the table the mass is a step. A conveyor's pass keeps its own `grip_s` and `release_s`. The model is in the [model reference](model-reference.md); the verdict `gripper-hold` needs `kind = "vacuum"` with the cup's keys and `ratings.gripper_safety_factor`, and is given without `effects.gripper_time` too. Where a product hangs under a cup (`[payload.product]`) and one of them is missing, the checks that were not judged name it.
+
+On a gripper of kind `"vacuum"`, `parts.cup` and `parts.ejector` put a catalogue cup (`"VAS-30-1/8-NBRx4"`: four of them) and ejector (`"VN-07-H"`) in: the cup's area and volume, the ejector's flow, vacuum and venting flow. The hose's volume is not in the cup's: add it with `--set gripper.cup_volume_m3`.
 
 | Key | Unit | Meaning | Example (estimate) |
 | --- | --- | --- | --- |
@@ -2073,24 +2287,78 @@ The gripper of the `[[cycle.segment]]` cycle, with `effects.gripper_time` (in `s
 | `vent_flow_m3_s` | m³/s | The flow that vents the cup (an ejector pulse: about four times the suction flow) | 6.67e-4 |
 | `release_pressure_pa` | Pa | The vacuum at which the part is let go, below `vacuum_pa` | 10000 |
 | `cup_area_m2` | m² | The cup's effective area (30 mm: 7.07e-4) | 7.07e-4 |
-| `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2) | 0.5 |
+| `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2); the jaws' for the faults of `gripper` | 0.5 |
+| `grip_force_n` | N | Jaws: the force of each jaw. Only the faults `gripper/jaws_worn` and `gripper/spring_weak` read it, and refuse without it | 60 |
 
-With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. No vendor table of cups and generators is in `catalog/` yet: the example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
+With `effects.gripper_dynamics` the table also has the keys below (as shipped in `machines/gripper-portal.toml`, all of them
+[estimate]); `close_s` and `open_s` are then not read. The model is "The gripper as a moving body" in the
+[model reference](model-reference.md#the-gripper-as-a-moving-body).
+
+| Key | Unit | Meaning | gripper-portal |
+| --- | --- | --- | --- |
+| `jaw_drive` | – | Jaws: `"pneumatic"` or `"electric"` | "pneumatic" |
+| `jaw_mass_kg`, `jaw_travel_m`, `jaw_friction_n` | kg, m, N | Of each jaw: its mass with the finger, its way from open to the part, its dry friction | 0.08, 0.005, 3 |
+| `jaw_clearance_m` | m | Off the part by this the gripper counts as open; below the travel | 0.002 |
+| `finger_stiffness_n_m`, `finger_damping_ratio` | N/m, – | The give of a finger with its pad along the grip, and of the open end stop | 1e5, 0.3 |
+| `grip_force_n` | N | Force per jaw at which the grip counts as made and the move starts | 40 |
+| `piston_area_m2` | m² | Pneumatic: force on one jaw per pressure, the lever or wedge ratio in it | 1e-4 |
+| `chamber_dead_volume_m3` | m³ | Pneumatic: each chamber's dead volume with its tube | 3e-6 |
+| `supply_pressure_bar`, `valve_c_dm3_s_bar`, `valve_b` | bar, l/(s bar), – | Pneumatic: supply (gauge), and C and b of the valve with its tube | 6, 0.3, 0.3 |
+| `drive_speed_m_s`, `drive_force_n` | m/s, N | Electric: speed of a jaw and highest force on it | 0.05, 60 |
+| `leak_flow_m3_s` | m³/s | Vacuum: leak past the lips at the ejector's vacuum | 0 |
+| `friction_coefficient`, `lever_m` | –, m | Jaws and cups: friction on the part, and the lever that holds it against turning | 0.4, 0.01 |
+| `part_inertia_kgm2` | kg m² | The part's moments of inertia about its centre, x, y, z | 8.6e-4 each |
+| `part_centre_m` | m | How far its centre lies below the grip, at least 0 | 0.03 |
+| `stiffness_lateral_n_m`, `stiffness_axial_n_m` | N/m | Give of the grip as the part feels it, along x and y, and along z | 1e5, 1e5 |
+| `stiffness_tilt_nm_rad`, `stiffness_twist_nm_rad` | N m/rad | Tilting about x and y, turning about z | 200, 200 |
+| `compliance_damping_ratio` | – | Damping ratio of the part in each of these directions, at least 0 | 0.05 |
+| `lose_slip_m` | m | A part that has slipped this far is lost | 0.01 |
+
+The checks `part-slip` and `part-placed` need `ratings.part_slip_tolerance_m` and `ratings.part_place_tolerance_m` (m).
+
+With the example the cup grips in 0.12 ln(80/20) = 0.166 s, lets go in 0.03 ln 8 = 0.062 s and holds 42.4 N. The example values are typical of vendors' catalogues (Festo, Schmalz, Piab) but not taken from one.
+
+## `[tolerances]`
+
+Optional: how exactly the machine is made and fitted, for `sim-cli tolerances`, the app's tab Commissioning, Python, MCP, and a bar in the
+[error budget](model-reference.md#error-budget), which only a config with this table has. The simulation itself stays the machine of the drawing. A key left out has the
+value below (`crates/sim-components/src/practice.toml`), an estimate that the result names as such.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `class` | `"m"` | Lengths without a tolerance of their own: the class `"f"`, `"m"`, `"c"` or `"v"` of ISO 2768-1 for the length's size (0.2, 0.5, 1.2, 2.5 mm from 120 to 400 mm) |
+| `distribution` | `"normal"` | `"normal"`: the tolerance is three standard deviations. `"uniform"`: every value between its ends is as likely |
+| `angle_rad` | 0.0029 | Angles of the config, ± |
+| `joint_place_m` | 0.0005 | How far a joint is off its place, ±: a robot's against the one before and its flange against the last joint, along x, y and z, where the config has no lengths because a URDF file has them; on the legs of a parallel machine (arm's axis or carriage, elbow, platform joint) in the directions in which no length of the config places it |
+| `zero_m`, `zero_rad` | 0.0001, 0.0003 | How exactly an axis is set to its zero, ±: a slide, and a joint at its output side |
+| `pitch_m_per_m` | 0.000167 | Pitch error of screw, rack, belt or scale per travel from zero, ±. The default is a rolled screw of class C7, 0.05 mm in 300 mm; a ground C3 has 0.008 mm |
+| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a joint's axis out of its direction, ±: a robot's, and on a parallel machine that of an arm or a carriage's rail |
+| `straightness_m_per_m` | 0.000015 | How far an axis runs out of a straight line, from peak to peak per length of its travel. The default is the rail alone, class Normal |
+| `[[tolerances.of]]` | none | A dimension's own tolerance: `key`, its path in the config (`"geometry.rod_m"`, one of a list as `"geometry.offset_m[2]"`), and `plus_minus` in the unit of that key. A key that moves no tool is refused |
 
 ## Safety, wiring and cabinet
 
-`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety` and `sim-cli electrics`, the app's tab Commissioning and Python read them, the simulation does
-not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise.
+`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety`, `stop` and `electrics`, the app's tab Commissioning, Python and MCP read them, the
+simulation does not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise, and the result
+names it with its value. `--bands` draws the estimates between the bounds of the same file, or those of the config's `[bounds]`.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `safety.device` | `"light-curtain"` | `"light-curtain"`, `"scanner"` (a level field), `"two-hand"` or `"guard"` (interlocked, without locking) |
-| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07 |
+| `safety.edition` | `"2010"` | The edition of ISO 13855: `"2010"` or `"2024"` |
+| `safety.detection_capability_m` | 0.014 | The smallest object the device sees (its resolution d); at most 0.07, with the 2024 edition 0.12 |
 | `safety.field_height_m` | 0.3 | Height of a scanner's field over the floor, at most 1 m and at least 15 (d - 0.05 m) |
-| `safety.guard_reach_m` | 0.0 | How far a hand reaches through the guard's opening (ISO 13857) |
+| `safety.guard_reach_m` | 0.85 | How far a hand reaches through the guard's opening (ISO 13857); the default is an arm to the shoulder, for openings of 40 to 120 mm. 0: no openings |
+| `safety.curtain_top_m` | 0.0 | Height of a light curtain's upper edge over the floor, at least 0.9; 0: not given, reaching over it is not judged and the result says so |
+| `safety.hazard_height_m` | – | Height of the hazard zone's upper edge; left out, the height that asks for most |
+| `safety.supplement_z_m` | 0.0 | What the makers of the device and of the measuring instrument ask for on top |
 | `safety.device_response_s`, `safety.controller_response_s`, `safety.drive_response_s` | 0.015, 0.03, 0.01 | Response times, added to the machine's own stop |
 | `safety.stop_category` | 1 | 0, 1 or 2 (IEC 60204-1), as `sim-cli stop --category` |
 | `safety.distance_m` | 0.0 | The distance as mounted, which is then checked; 0: none |
+| `safety.standstill_speed_m_s`, `safety.standstill_speed_rad_s` | 0.01, 0.01 | The speed below which an axis stands: 10 mm/s, the safe low speed of presses, also for `sim-cli stop` |
+| `safety.standstill_window_m`, `safety.standstill_window_rad` | 0.001, 0.001 | How far an axis that has turned round may swing on its belt and brake and still stand, from one turning point to the next, as a drive's safe operating stop (SOS) watches a place (estimate). 0: it moves until its swing is slow too |
+| `safety.brake_reserve` | 1.3 | How many times gravity's torque a holding brake has to hold (`brake-reserve`; DGUV FBHM-005) |
+| `safety.brake_torque_low_share` | 0.8 | The share of its torque a holding brake is sure to have where `[bounds]` says nothing about it |
 | `wiring.motor_cable_length_m` | 10.0 | One value, or a list with one per motor |
 | `wiring.motor_cable_mm2` | 0.0 | The motor cable's cross-section, one or a list; 0: chosen |
 | `wiring.max_voltage_drop` | 0.05 | The supply cable's highest drop, as a share of the line voltage (IEC 60204-1 recommends at most 5 %) |
@@ -2099,6 +2367,12 @@ not. A key left out has the value below (`crates/sim-components/src/practice.tom
 | `wiring.line_voltage_v`, `wiring.phases` | 400.0, 3 | The supply between two lines, 1 or 3 phases |
 | `wiring.supply_cable_length_m`, `wiring.supply_cable_mm2` | 20.0, 0.0 | The supply cable; 0 mm²: chosen |
 | `wiring.power_factor` | 0.65 | Of the rectifier, without a choke |
+| `wiring.line_choke`, `wiring.power_factor_with_choke` | false, 0.9 | A line or DC link choke, and the power factor with it |
+| `wiring.precharge_ohm` | 50.0 | The resistor each drive charges its capacitors through at switching on |
+| `wiring.motor_cable_max_m` | 50.0 | The longest motor cable of a drive whose limit the catalogue does not have |
+| `wiring.supply_short_circuit_ka`, `wiring.breaker_capacity_ka` | 10.0, 10.0 | The short-circuit current where the supply cable begins, and what the breaker there can switch off |
+| `wiring.breaker_let_through_a2s` | 55000.0 | The heat the breaker lets through at a short circuit, A²s |
+| `wiring.motor_ambient_c`, `wiring.altitude_m` | 40.0, 1000.0 | The air around the motors (at most 55 °C) and the height above sea level (at most 4000 m) |
 | `wiring.other_power_w` | 200.0 | What else hangs on the supply |
 | `cabinet.width_m`, `cabinet.height_m`, `cabinet.depth_m` | 0.8, 1.0, 0.3 | The cabinet's size |
 | `cabinet.placement` | `"wall"` | `"free"` or `"wall"` |
@@ -2106,7 +2380,27 @@ not. A key left out has the value below (`crates/sim-components/src/practice.tom
 | `cabinet.ambient_c`, `cabinet.max_inside_c` | 30.0, 40.0 | The air around the cabinet, and the warmest its inside may get |
 | `cabinet.other_heat_w` | 50.0 | The heat of what is not a drive |
 | `cabinet.resistor_inside` | false | Whether the braking resistors are in the cabinet |
-| `cabinet.drive_loss_share` | 0.05 | The share of its mean power a drive without a printed loss turns into heat |
+| `cabinet.drive_loss_idle_w`, `cabinet.drive_loss_w_per_a` | 25.0, 10.0 | The heat of a drive without a printed loss: at rest, and per ampere of its RMS current |
+
+## Stop function
+
+`[stop_function]`, `[stop_input]`, `[stop_logic]` and `[stop_output]` are optional and read by `sim-cli performance`, the app's tab Commissioning, Python and
+MCP: the performance level of the stop (ISO 13849-1:2015). All defaults are estimates.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `stop_function.severity` | `"S2"` | `"S1"` slight, `"S2"` severe injury or death |
+| `stop_function.exposure` | `"F2"` | `"F1"` seldom or short, `"F2"` often or long |
+| `stop_function.avoidance` | `"P1"` | `"P1"` possible under conditions, `"P2"` hardly possible |
+| `stop_function.operations_per_hour`, `hours_per_day`, `days_per_year` | 10.0, 16.0, 250.0 | How often the function is asked for; with B10d it gives the mean time to a failure |
+| `stop_input.pfh_per_h` | 0.0 | The maker's dangerous failures per hour; 0: from the five keys below |
+| `stop_input.category` | `"4"` | `"B"`, `"1"`, `"2"`, `"3"` or `"4"`; output `"3"` |
+| `stop_input.mttfd_years` | 100.0 | Mean time to a dangerous failure of one channel's part, one or a list; 0: none |
+| `stop_input.b10d_cycles` | 0.0 | Cycles until 10 % of a wearing part failed dangerously, one or a list; 0: none; output 1.3e6, a contactor at nominal load |
+| `stop_input.dc_avg` | 0.99 | Diagnostic coverage, a share; output 0.9 |
+| `stop_input.ccf_points` | 65 | Points against a common cause (Annex F; 65 are needed from category 2 on) |
+
+`[stop_logic]` and `[stop_output]` have the same keys; their defaults are the input's except where a row says otherwise.
 
 ## `design.toml`
 

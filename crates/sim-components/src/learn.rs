@@ -36,7 +36,7 @@ use std::sync::Arc;
 type C = [f64; 2];
 
 /// What the error is read from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     /// The motors' encoders through the rigid kinematics: every machine has them.
     Encoder,
@@ -71,7 +71,8 @@ impl Source {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub source: Source,
     /// How much of the error a pass is to take away, 1: all of it.
@@ -208,6 +209,9 @@ impl Refused {
     pub fn error(&self) -> ConfigError {
         match self {
             Self::Changing => ConfigError::Part("error-learn-changing", String::new()),
+            Self::Unstable { factor, hz } if factor.is_nan() => {
+                ConfigError::Part("error-learn-dead", format!("{hz:.0} Hz"))
+            }
             Self::Unstable { factor, hz } => {
                 ConfigError::Part("error-learn-unstable", format!("{factor:.2} ({hz:.0} Hz)"))
             }

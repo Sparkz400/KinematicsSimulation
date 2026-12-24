@@ -73,13 +73,18 @@ fn a_machine_driven_into_a_stop_keeps_its_energy() {
 }
 
 /// A machine file, which has no loss-free configs of its own: every effect off but its stops, and every damper off
-/// (the stops' among them).
+/// (the stops' among them; a valve's damping is its spool's and a position loop's what the loop asks for, no losses of the machine, and both must be positive).
 fn file_without_losses(entry: &MachineEntry) -> sim_core::Config {
     let mut cfg = entry.config();
     for (key, value) in cfg.leaves() {
         if key.starts_with("effects.") && value.as_bool().is_some() {
             cfg.set_text(&format!("{key} = {}", key == "effects.hard_stops")).unwrap();
-        } else if key.rsplit('.').next().is_some_and(|leaf| leaf.contains("damping")) && value.as_float().is_some() {
+        } else if value.as_float().is_some()
+            && key
+                .rsplit('.')
+                .next()
+                .is_some_and(|leaf| leaf.contains("damping") && !leaf.starts_with("valve") && leaf != "loop_damping")
+        {
             cfg.set_text(&format!("{key} = 0.0")).unwrap();
         }
     }

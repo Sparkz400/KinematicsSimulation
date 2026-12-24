@@ -74,7 +74,7 @@ pub fn draw_solids(
         let colour = match link {
             None => own.with_luminance(0.6),
             Some(0) => Color::srgb(0.35, 0.37, 0.4),
-            Some(k) => palette(ui::PALETTE[(k - 1) % ui::PALETTE.len()]),
+            Some(k) => palette(ui::colours()[(k - 1) % ui::colours().len()]),
         };
         if materials.get(material).is_some_and(|m| m.base_color != colour)
             && let Some(mut m) = materials.get_mut(material)
@@ -91,7 +91,7 @@ pub fn draw_solids(
                 let (p, n) = (face.positions[i as usize], face.normals[i as usize]);
                 at(links[s].unwrap_or(0), std::array::from_fn(|c| f64::from(p[c]) + 2e-4 * f64::from(n[c])))
             });
-            gizmos.linestrip([corner[0], corner[1], corner[2], corner[0]], palette(ui::ACTUAL));
+            gizmos.linestrip([corner[0], corner[1], corner[2], corner[0]], palette(ui::measured()));
         }
     }
     let [low, high] = state.bounds.map_or([Vec3::ZERO, Vec3::ONE], |(l, h)| [l, h]);
@@ -99,7 +99,7 @@ pub fn draw_solids(
     for (k, joint) in work.plan.joints.iter().enumerate() {
         let size = joint.axis.iter().map(|a| a * a).sum::<f64>().sqrt().max(1e-12);
         let end = |by: f64| at(k, std::array::from_fn(|i| joint.origin[i] + by * joint.axis[i] / size));
-        gizmos.arrow(end(-long), end(long), palette(ui::PALETTE[k % ui::PALETTE.len()]));
+        gizmos.arrow(end(-long), end(long), palette(ui::colours()[k % ui::colours().len()]));
     }
     if let Some(tool) = work.plan.tool {
         gizmos.sphere(Isometry3d::from_translation(at(work.plan.joints.len(), tool)), 0.03 * long as f32, Color::WHITE);
@@ -107,7 +107,7 @@ pub fn draw_solids(
 }
 
 /// The parts that stand for a link where it has no mesh of its own: they are not drawn beside one.
-pub const STICKS: [&str; 6] = ["base", "link", "rail", "flange", "gearbox", "rotor-bar"];
+pub const STICKS: [&str; 7] = ["base", "link", "lever", "rail", "flange", "gearbox", "rotor-bar"];
 
 /// The scene's frames that have a mesh, `<frame>.glb` in the config's `scene.meshes_dir` (`MeshSource`).
 #[derive(Default)]
@@ -120,18 +120,19 @@ pub struct LinkMeshes {
 #[derive(Resource, Default)]
 pub struct Dressed(pub bool);
 
+/// A link's mesh, by its place among the scene's frames, and how it lies in the link.
 #[derive(Component)]
-pub struct LinkMesh;
+pub struct LinkMesh(pub usize, Transform);
 
 pub fn draw_links(
-    state: Res<State>,
+    mut state: ResMut<State>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     mut links: Local<LinkMeshes>,
     mut dressed: ResMut<Dressed>,
-    mut transforms: Query<&mut Transform, With<LinkMesh>>,
+    mut transforms: Query<(&mut Transform, &LinkMesh)>,
 ) {
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let state = &mut *state;
+    let scene = &state.drawn;
     let hidden = state.model.views.machine_hidden();
     let same = links.source.as_ref().is_some_and(|(source, ids)| {
         !hidden && *source == state.meshes && ids.iter().eq(scene.frames.iter().map(|f| &f.id))
@@ -141,9 +142,10 @@ pub fn draw_links(
         links.source = None;
         if !hidden && !scene.frames.is_empty() {
             for (i, frame) in scene.frames.iter().enumerate() {
-                let Some(file) = state.meshes.mesh(&frame.id) else { continue };
-                let at = placed_link(&(frame.rot, frame.pos));
-                let entity = commands.spawn((WorldAssetRoot(load_mesh(&asset_server, file)), at, LinkMesh)).id();
+                let Some(found) = state.meshes.mesh(&frame.id, 0) else { continue };
+                let Some(world) = state.cad_files.take(&found.file) else { continue };
+                let at = placed_link(&(frame.rot, frame.pos)) * found.place;
+                let entity = commands.spawn((WorldAssetRoot(world), at, LinkMesh(i, found.place))).id();
                 links.drawn.push((i, entity));
             }
             links.source = Some((state.meshes.clone(), scene.frames.iter().map(|f| f.id.clone()).collect()));
@@ -151,14 +153,14 @@ pub fn draw_links(
     }
     dressed.0 = !links.drawn.is_empty();
     for (i, entity) in &links.drawn {
-        if let (Ok(mut at), Some(frame)) = (transforms.get_mut(*entity), scene.frames.get(*i)) {
-            *at = placed_link(&(frame.rot, frame.pos));
+        if let (Ok((mut at, link)), Some(frame)) = (transforms.get_mut(*entity), scene.frames.get(*i)) {
+            *at = placed_link(&(frame.rot, frame.pos)) * link.1;
         }
     }
 }
 
 /// `placed` for a glTF mesh, whose own axes are Bevy's: y up.
-fn placed_link(frame: &(M3, V3)) -> Transform {
+pub fn placed_link(frame: &(M3, V3)) -> Transform {
     let to_scene = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let placed = placed(frame);
     placed.with_rotation(placed.rotation * to_scene)

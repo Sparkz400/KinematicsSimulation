@@ -4,7 +4,8 @@
 //! The model of the whole machine has no platform of its own: three arm angles place it, level. From the break on the platform is a
 //! rigid body on the rods it has left (`sim_components::loose`), with 13 states after all others. They are there only where the
 //! config asks for such a break, and zero until it comes. The coordinates are then the arms' angles (bending arms: the elbows'
-//! angles and moves), the platform's velocity and its spin. What the forearms' two models put at the elbow and at the platform is
+//! angles and moves), the platform's velocity and its spin. A rod that is there and not as it was built (`loose::Loose::flawed_rod_parts`)
+//! has the platform a body of its own too. What the forearms' two models put at the elbow and at the platform is
 //! taken off there, each rod left being the slender rod it is.
 //!
 //! A broken arm keeps `fault_law.link_break_at` of its tube, without its bend; the rest falls with the arm's two rods. The platform's
@@ -37,7 +38,9 @@ impl Broken {
         let rods: Vec<Rod> = joints.map(|on| Rod { on, length: delta.legs.lb, mass: 0.5 * delta.m_forearms }).collect();
         let platform = delta.m_platform - 3.0 * ((1.0 - delta.forearm_share) * delta.m_forearms - delta.m_rod_middle);
         let kinds = ["rod_break", "arm_break"];
-        let Some(loose) = Loose::from_config(cfg, &kinds, rods, platform, delta.axes[2].min)? else { return Ok(None) };
+        let Some(loose) = Loose::from_config(cfg, &kinds, rods, platform, [0.5 * ROD_WIDTH, delta.ground()])? else {
+            return Ok(None);
+        };
         let break_at = sim_components::inject::law(cfg, "link_break_at")?.min(1.0);
         Ok(Some(Self { loose, stub: [false; 3], break_at, arm }))
     }
@@ -60,7 +63,7 @@ impl Delta {
 
     /// The platform as a body of its own, once a rod or an arm has broken.
     pub(super) fn loose_pose(&self, s: &[f64]) -> Option<Pose> {
-        self.loose_at().and_then(|at| Pose::of(&s[at..at + STATES]))
+        self.broken.as_ref().zip(self.loose_at()).and_then(|(b, at)| Pose::of(&s[at..at + b.loose.states()]))
     }
 
     fn broken(&self) -> &Broken {
@@ -191,7 +194,9 @@ impl Delta {
             }
         }
         let at = self.loose_at().expect("a loose platform has its states");
-        pose.rates(&s[at..at + STATES], &q[6..], &mut out[at..at + STATES]);
+        let (platform, rods) = out[at..at + self.broken().loose.states()].split_at_mut(STATES);
+        pose.rates(&s[at..at + STATES], &q[6..], platform);
+        self.broken().loose.rod_rates(pose, &self.tops(s), &self.speeds(s, pose), self.g, rods);
     }
 
     /// The kinetic and potential energy of the arms (rotors not), the platform and the rods left, the rods' elastic energy, and
@@ -263,52 +268,49 @@ impl Delta {
         }
     }
 
-    /// The loose platform as drawn (it tilts): a spoke to each arm's rods, the payload under its middle, and what has come off.
+    /// The loose platform as drawn (it tilts), and what has come off.
     pub(super) fn loose_parts(&self, pose: &Pose, parts: &mut Vec<Part>) {
-        let b = self.broken();
-        b.loose.draw(pose, "platform", ROD_WIDTH, parts);
-        if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            let at = pose.point([0.0, 0.0, -0.06]).0;
-            parts.push(Part::new("payload", Shape::Box { size: [0.1, 0.1, 0.08] }, at, [0.2, 0.7, 0.3]));
-        }
-        b.loose.fallen.iter().filter(|(k, _)| *k >= 6).for_each(|(_, piece)| piece.draw(ARM_WIDTH, parts));
+        parts.extend(self.on_platform([0.0; 3]).into_iter().map(|p| p.carried(&pose.rot, pose.at)));
+        self.broken().loose.draw(parts);
     }
 
     pub(super) fn break_parts(&self) -> Vec<sim_core::FaultPart> {
         let arms = self.motors.iter().map(|m| sim_core::FaultPart {
             id: format!("arm.{}", m.id),
-            kinds: vec!["arm_break"],
+            kinds: vec!["arm_break", "length_error"],
             needs: None,
         });
-        Loose::rod_parts(6).chain(arms).collect()
+        Loose::flawed_rod_parts(6).chain(arms).collect()
     }
 
     /// `set_fault` for a rod or an arm; `None` where the part is neither.
     pub(super) fn set_break(&mut self, part: &str, kind: &str, severity: f64) -> Option<bool> {
-        let rod = if kind == "rod_break" { Loose::rod_of(6, part) } else { None };
-        let arm = (kind == "arm_break")
-            .then(|| self.motors.iter().position(|m| part.strip_prefix("arm.") == Some(m.id)))
-            .flatten();
-        if rod.is_none() && arm.is_none() {
+        if Loose::rod_of(6, part).is_some() {
+            return Loose::set_rod_fault(self.broken.as_mut().map(|b| &mut b.loose), 6, part, kind, severity);
+        }
+        let k = self.motors.iter().position(|m| part.strip_prefix("arm.") == Some(m.id))?;
+        if kind == "length_error" {
+            self.lengths.set_arm(k, severity);
+            self.legs.longer = self.lengths.arms();
+            return Some(true);
+        }
+        if kind != "arm_break" {
             return None;
         }
         let gone = severity >= 0.5;
         let Some(b) = &mut self.broken else { return Some(!gone) };
-        if let Some(k) = arm {
-            b.stub[k] = gone;
-            b.loose.lost[2 * k..2 * k + 2].fill(gone);
-            b.loose.fallen.retain(|(piece, _)| gone || *piece != 6 + k);
-        }
+        b.stub[k] = gone;
+        b.loose.lost[2 * k..2 * k + 2].fill(gone);
+        b.loose.fallen.retain(|(piece, _)| gone || *piece != 6 + k);
         // (Also puts away the pieces of rods that are back.)
-        let first = rod.or(arm.map(|k| 2 * k)).expect("one of the two");
-        b.loose.set_broken(first, if rod.is_some() { gone } else { b.loose.is_broken(first) });
+        b.loose.set_broken(2 * k, b.loose.is_broken(2 * k));
         Some(true)
     }
 
     /// The platform comes loose where it is, level, and what broke off falls.
     pub(super) fn come_loose(&mut self, s: &mut [f64]) {
         let Some(at) = self.loose_at() else { return };
-        if !self.broken().loose.any_gone() {
+        if !self.broken().loose.any_wrong() {
             return;
         }
         if self.loose_pose(s).is_none() {
@@ -325,7 +327,8 @@ impl Delta {
             let middle = 0.5 * (1.0 + b.break_at);
             let spin = cross(sub(to, from), d1).map(|v| v * w[k] / self.legs.la.powi(2));
             let velocity = d1.map(|v| middle * v * w[k]);
-            off.push((6 + k, Fallen::new(&[[along(b.break_at), to]], along(middle), velocity, spin, b.loose.floor)));
+            let size = [0.5 * ARM_WIDTH, b.loose.floor];
+            off.push((6 + k, Fallen::new(&[[along(b.break_at), to]], along(middle), velocity, spin, size)));
         }
         let stub = b.stub;
         if self.bending.is_some() {
@@ -335,7 +338,8 @@ impl Delta {
             }
         }
         let b = self.broken.as_mut().expect("it has the platform's states");
-        b.loose.drop_rods(&pose, &tops, &speeds);
+        let rods = at + STATES..at + b.loose.states();
+        b.loose.drop_rods(&pose, &tops, &speeds, &mut s[rods]);
         for (k, piece) in off {
             if !b.loose.fallen.iter().any(|(there, _)| *there == k) {
                 b.loose.fallen.push((k, piece));
@@ -343,10 +347,10 @@ impl Delta {
         }
     }
 
-    pub(super) fn loose_step(&mut self, s: &mut [f64], dt: f64) {
-        let (at, g) = (self.loose_at(), self.g);
-        if let (Some(at), Some(b)) = (at, &mut self.broken) {
-            b.loose.step(&mut s[at..at + STATES], dt, g);
+    pub(super) fn loose_step(&mut self, s: &mut [f64]) {
+        if let (Some(at), Some(b)) = (self.loose_at(), &mut self.broken) {
+            let own = at..at + b.loose.states();
+            b.loose.step(&mut s[own]);
         }
     }
 }

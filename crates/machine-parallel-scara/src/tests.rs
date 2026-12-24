@@ -278,13 +278,13 @@ fn the_default_cycle_passes_its_verdicts() {
 /// the small-signal measurement inside the play does not see: there it reads 78.2 degrees and 10.54 dB, but after the
 /// swept kick at rest (`backlash_hammering`) the loop keeps swinging at 650 Hz with 0.77 N m peak of the 1.95 N m the
 /// motor has (`sim-cli margins`, run 21 November 2026), so `velocity_loop_margins` calls it not stable at the start
-/// pose. At 0.1 it hammers at 705 to 710 Hz, the 710 Hz the config's note found in a traverse, hardest (2.63 N m) over
-/// the pick with the payload on (`margin_poses`: [-0.1525, -0.5, 0.07, pi / 2], the tool turned by 90 degrees; found
-/// 0.095 over it, the list's third, before the poses were listed per payload state); at the shipped 0.033, and at 0.06, it does not at
-/// any of the cycle's poses.
+/// pose. At 0.1 it hammers at 705 to 710 Hz, the 710 Hz the config's note found in a traverse, hardest (2.61 N m) with
+/// the payload on, alike at the start and over the pick with the tool turned by 90 degrees (1.20 N m without the payload,
+/// 24 December 2026; the pick was 0.02 N m ahead before); at the shipped 0.033, and at 0.06, it does not at any of the
+/// cycle's poses.
 #[test]
 fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
-    use sim_components::analysis::{backlash_hammering, margin_payloads, margin_poses, velocity_loop_margins};
+    use sim_components::analysis::{backlash_hammering, margin_payloads, velocity_loop_margins};
     let at = |kv: f64| {
         let mut cfg = ENTRY.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
@@ -296,12 +296,8 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
     // The start pose's run (the first).
     assert!((h.frequency_hz - 650.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
     let h = backlash_hammering(&ENTRY, &at(0.1), 3).unwrap().expect("0.1 hammers");
-    // Over the pick with the payload on: the poses are listed per payload state since the margins take the cycle's
-    // (`margin_payloads`), so the pick's poses are no longer the third and fourth of the list but at 3 (without the
-    // payload, on the way in) and 4, 5 (with it): found at 4, [-0.1525, -0.5, 0.07, pi / 2], at 2.63 N m.
-    let (poses, payloads) = (margin_poses(&at(0.1)).unwrap(), margin_payloads(&at(0.1)).unwrap());
-    let over_pick = poses[h.pose][0] == -0.1525 && poses[h.pose][3] == std::f64::consts::FRAC_PI_2;
-    assert!((h.frequency_hz - 710.0).abs() < 15.0 && over_pick && payloads[h.pose], "{h:?} at {:?}", poses[h.pose]);
+    let payload_on = margin_payloads(&at(0.1)).unwrap()[h.pose];
+    assert!((h.frequency_hz - 710.0).abs() < 15.0 && (h.torque_nm - 2.61).abs() < 0.05 && payload_on, "{h:?}");
     for kv in [0.033, 0.06] {
         assert_eq!(backlash_hammering(&ENTRY, &at(kv), 3).unwrap(), None, "{kv}");
     }
@@ -369,9 +365,10 @@ fn the_forearms_first_moment_is_at_their_middles() {
             let s = scara(&[share, m]);
             let (mut state, mut torque) = (Vec::new(), vec![0.0; s.motors().len()]);
             s.equilibrium(&[x, y, 0.0, 0.0][..s.axes().len()], &mut state, &mut torque);
-            s.frame_momentum(&state).unwrap().first_moment
+            let f = s.frame_momentum(&state).unwrap();
+            (f.first_moment, f.mass)
         };
-        let (a, b) = (moment("mass.forearm_pair_kg = 0.6"), moment("mass.forearm_pair_kg = 0.7"));
+        let ((a, ma), (b, mb)) = (moment("mass.forearm_pair_kg = 0.6"), moment("mass.forearm_pair_kg = 0.7"));
         let s = scara(&[]);
         let t = s.legs.inverse([x, y]).unwrap();
         let (base, la) = (s.base_radius, s.legs.la);
@@ -380,7 +377,8 @@ fn the_forearms_first_moment_is_at_their_middles() {
             let by_hand = 0.1 * (0.5 * (elbows[0][i] + elbows[1][i]) + [x, y][i]);
             close(b[i] - a[i], by_hand, 1e-9, "the first moment per 0.1 kg of forearm");
         }
-        assert!((b[2] - a[2]).abs() < 1e-12);
+        // In the arms' plane, 0.32 m over the tool pose's 0 (`the_arms_turn_in_their_plane_over_the_tool`).
+        close(b[2] - a[2], 0.32 * (mb - ma), 1e-9, "the height of what is added");
     }
 }
 
@@ -638,4 +636,18 @@ fn the_mode_shape_is_the_linearised_machines_eigenvector() {
 fn the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes() {
     let t = Legs::new(0.25, 0.5, 1.25).inverse([0.5, -1.0]).unwrap();
     assert!((t[0] - 2.0 * (-0.25f64).atan()).abs() < 1e-15, "{t:?}");
+}
+
+/// The arms' plane over the tool, by hand: at the stroke's top (0.2 m) the tool's place, the flange's underside, is 0.1 +
+/// 0.02 m under the plate, so in the tool pose's frame the plane is at 0.32 m whatever the pose. At z = 0.08 m the first
+/// moment along z is 6 kg (the stroke's carriage and the payload) x 0.08 m + the other 7.38 kg x 0.32 m = 2.8416 kg m; with
+/// the plane at the pose's 0 it was 0.48.
+#[test]
+fn the_arms_turn_in_their_plane_over_the_tool() {
+    let s = scara(&[]);
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; s.motors().len()]);
+    s.equilibrium(&[0.1, -0.6, 0.08, 0.0], &mut state, &mut torque);
+    let f = s.frame_momentum(&state).unwrap();
+    close(f.mass, 13.38, 1e-3, "the mass that moves");
+    close(f.first_moment[2], 6.0 * 0.08 + (f.mass - 6.0) * 0.32, 1e-9, "the first moment along z");
 }

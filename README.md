@@ -37,14 +37,14 @@ The desktop app starts in a **simple mode** for people who know little about dri
 | Axes and gantries | T-gantry, belt axis, ball screw, rack and pinion, linear motor, rotary table, H-bot, CoreXY, XYZ and dual-drive portals, five-axis machines |
 | Delta and parallel robots | 3-arm delta, 4-axis delta, Quattro-type, planar delta, linear delta, parallel SCARA, hexapod (cylinders and cranks), tripod |
 | Arms | Six-axis arm from URDF (also on a linear track), SCARA, palletiser, R-theta-Z wafer handler |
-| Crank and cam | Servo press, toggle press, rotary knife, flying saw, disc cam, indexing table (Geneva drive, cam index drive) |
+| Crank and cam | Servo press, toggle press (crank or ball screw), rotary knife, flying saw, disc cam, indexing table (Geneva drive, cam index drive) |
 | Other | Overhead crane with a swinging load, planar and spatial cable robots, winder with dancer, linear-motor mover track (independent movers on a closed loop), scissor lift |
 
 Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-oriented) and pneumatic cylinders. New machines can be described in a [machine file](docs/machine-files.md) without writing code.
 
 ## Getting started
 
-**Desktop app and command line:** download the build for Windows, Linux or macOS from [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases). The builds are not code-signed; [installing a release](docs/install.md) shows how to verify a download and open it on macOS.
+**Desktop app and command line:** download the build for Windows, Linux or macOS from [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases). [Installing a release](docs/install.md) shows what each needs, how to verify a download, and how to open it on macOS: the builds are attested, but not code-signed yet.
 
 **Python:**
 

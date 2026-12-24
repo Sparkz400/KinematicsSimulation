@@ -1,6 +1,7 @@
 //! The `[machine]` part of a machine file: the node lists, what each node may hold, and how they are read and
 //! checked. `NODES` is the schema: the parser refuses a field it does not list, and `json_schema` is written from it.
 
+use crate::machine::intern;
 use sim_core::{Config, ConfigError};
 use toml::{Table, Value};
 
@@ -115,6 +116,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 "Where the 3D view draws it, [x, y, z], m (from its body where it has one); default at an end of the first axis. Its place in its belt's plane (its section's `plane`) is what the wrap (effects.belt_wrap) and the places of the belt's runs in the frame momentum are worked out from.",
             ),
             field(
+                "drawn_at_m",
+                Kind::Point,
+                false,
+                "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
+            ),
+            field(
                 "body",
                 Kind::Ref("body"),
                 false,
@@ -176,6 +183,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 Kind::Point,
                 false,
                 "Its centre of mass from where its axes put it, [x, y, z], m: on rotary axes from the point their axes meet at angle 0 (it turns with them); on straight axes alone a constant offset, which only its place in the frame momentum has (its angular momentum and first moment). Default [0, 0, 0].",
+            ),
+            field(
+                "clamp_at_m",
+                Kind::Point,
+                false,
+                "Where it holds the ends of the belts clamped to it, [x, y, z], m from where its axes put it: the angular momentum of the belt's runs and the 3D view take the clamp there. Default [0, 0, 0].",
             ),
             POS,
         ],
@@ -257,6 +270,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 Kind::Point,
                 false,
                 "Where the 3D view draws it, [x, y, z], m (from its body where it has one); its place in its belt's plane (the plane of the section whose route has it), as for a pulley.",
+            ),
+            field(
+                "drawn_at_m",
+                Kind::Point,
+                false,
+                "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
             ),
             CLOCKWISE,
             POS,
@@ -551,8 +570,18 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
             ID,
             field("body", Kind::Ref("body"), true, "The body that leans; it moves with axis."),
             field("axis", Kind::Ref("axis"), true, "The horizontal axis it leans along."),
-            field("com_drop_m", Kind::Number, true, "Its centre of mass below the guide with lever_axis at 0, m."),
-            field("tool_drop_m", Kind::Number, true, "The tool tip below the guide with lever_axis at 0, m."),
+            field(
+                "com_drop_m",
+                Kind::Number,
+                true,
+                "Its centre of mass below the guide (its axes' place) with lever_axis at 0, m; a compliant base has it there with tool_flex off too.",
+            ),
+            field(
+                "tool_drop_m",
+                Kind::Number,
+                true,
+                "The tool tip below the guide with lever_axis at 0, m: the tool pose's height is the tip's, for a compliant base and the 3D view's path, with tool_flex off too.",
+            ),
             field(
                 "lever_axis",
                 Kind::Ref("axis"),
@@ -681,7 +710,7 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
     ),
     (
         "cylinder",
-        "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). It is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+        "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
         &[
             ID,
             field("key", Kind::Key, false, "Translation key of its name; default cylinder."),
@@ -690,6 +719,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 Kind::Table,
                 true,
                 "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",
+            ),
+            field(
+                "tool_axis",
+                Kind::Bool,
+                false,
+                "Whether it is a tool axis that follows the setpoint by a position loop on its valve (valve = \"proportional\"): the axis <id>, its limits in [axis.<id>], its range the stroke, its places in start.pose and the cycle's points behind the other axes'. Default false.",
             ),
             POS,
         ],
@@ -788,11 +823,22 @@ pub fn cylinders(cfg: &Config) -> Result<Vec<sim_components::pneumatic::Cylinder
             if !cfg.get(values).is_ok_and(Value::is_table) {
                 return Err(ConfigError::Missing(format!("machine.cylinder[{id}].values = \"{values}\"")));
             }
-            Ok(sim_components::pneumatic::CylinderNode {
-                id: id.into(),
-                key: field("key").unwrap_or("cylinder").into(),
-                values: values.into(),
-            })
+            let key = field("key").unwrap_or("cylinder");
+            let limit = |what: &str| cfg.positive(&format!("axis.{id}.max_{what}"));
+            let axis = match node.get("tool_axis").and_then(Value::as_bool) {
+                Some(true) => Some(sim_core::AxisInfo {
+                    id: intern(id),
+                    key: intern(key),
+                    unit: "m",
+                    min: 0.0,
+                    max: 0.0,
+                    max_vel: limit("velocity_m_s")?,
+                    max_acc: limit("acceleration_m_s2")?,
+                    max_jerk: limit("jerk_m_s3")?,
+                }),
+                _ => None,
+            };
+            Ok(sim_components::pneumatic::CylinderNode { id: id.into(), key: key.into(), values: values.into(), axis })
         })
         .collect()
 }
@@ -837,6 +883,8 @@ pub struct MotorNode {
     pub inertia: f64,
     pub pulley: String,
     pub at: Option<[f64; 3]>,
+    /// Where the 3D view draws it instead.
+    pub drawn_at: Option<[f64; 3]>,
     /// The body its pulley rides on (`machine.pulley.body`), which `at` is from.
     pub body: Option<usize>,
     /// The belt runs round its pulley clockwise (`machine.pulley.clockwise`).
@@ -870,6 +918,16 @@ pub struct LeanNode {
     /// With effects.belt_run_offset: how far the belt's runs that reach the body from above meet it to either side of
     /// its line, m (`belt_offset_m`); 0 otherwise.
     pub belt_offset: f64,
+    /// How far the body goes to either side before its spring holds it (`tool/loose_on_flange`), m: now and at severity 1.
+    pub play: f64,
+    pub play_at_full: f64,
+}
+
+impl LeanNode {
+    /// The part of the lean `w` that lies in the play, which strains nothing.
+    pub fn idle(&self, w: f64) -> f64 {
+        w.clamp(-self.play, self.play)
+    }
 }
 
 pub struct SectionNode {
@@ -903,6 +961,8 @@ pub struct IdlerNode {
     pub friction: f64,
     pub body: Option<usize>,
     pub at: Option<[f64; 3]>,
+    /// Where the 3D view draws it instead.
+    pub drawn_at: Option<[f64; 3]>,
     pub clockwise: bool,
 }
 
@@ -933,6 +993,8 @@ pub struct BodyNode {
     /// The rotary axes it rides on, outermost first, and its centre of mass from where their axes meet at angle 0.
     pub rotaries: Vec<usize>,
     pub offset: [f64; 3],
+    /// Where the belts' clamps on it are, from where its axes put it.
+    pub clamp_at: [f64; 3],
 }
 
 /// A gantry's bridge that yaws (`machine.gantry`).
@@ -1349,6 +1411,7 @@ impl Netlist {
                                     inertia,
                                     pulley: id_of(pulley),
                                     at: pulley.point(cfg, "at_m", &mut refs)?,
+                                    drawn_at: pulley.point(cfg, "drawn_at_m", &mut refs)?,
                                     body: pulley
                                         .text("body")?
                                         .map(|id| find(&bodies, pulley, "body", id))
@@ -1417,6 +1480,7 @@ impl Netlist {
                 inertia: 0.0,
                 pulley: String::new(),
                 at: None,
+                drawn_at: None,
                 body: None,
                 clockwise: false,
                 transmission,
@@ -1555,7 +1619,8 @@ impl Netlist {
                 return Err(ConfigError::Missing(node.at("axes")));
             }
             let offset = node.point(cfg, "offset_m", &mut refs)?.unwrap_or_default();
-            body_nodes.push(BodyNode { id: id_of(node), mass, payload, axes: moves, rotaries, offset });
+            let clamp_at = node.point(cfg, "clamp_at_m", &mut refs)?.unwrap_or_default();
+            body_nodes.push(BodyNode { id: id_of(node), mass, payload, axes: moves, rotaries, offset, clamp_at });
         }
 
         let mut guide_nodes: Vec<GuideNode> = Vec::new();
@@ -1640,6 +1705,7 @@ impl Netlist {
                 friction,
                 body,
                 at: node.point(cfg, "at_m", &mut refs)?,
+                drawn_at: node.point(cfg, "drawn_at_m", &mut refs)?,
                 clockwise: node.bool("clockwise")?,
             });
         }
@@ -1821,6 +1887,8 @@ fn lean_node(
         tilt: value("tilt_stiffness_nm_rad", refs)?,
         damping: value("damping_n_s_m", refs)?,
         belt_offset: 0.0,
+        play: 0.0,
+        play_at_full: sim_components::inject::law(cfg, "tool_play_at_full_m")?,
     };
     // The offset counts with its switch (a file written before it may leave the switch out: off).
     let offset = match node.get("belt_offset_m") {

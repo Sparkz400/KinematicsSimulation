@@ -56,12 +56,14 @@ def test_the_tools_are_listed_with_descriptions():
     tools = {t.name: t.description for t in anyio.run(go).tools}
     assert set(tools) == {
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
-        "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "optimise_cycle", "loop_margins",
+        "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "find_part", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
         "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
-        "safety_distance", "cables_and_cabinet", "calibrate_geometry",
+        "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
-        "run_with_faults",
+        "run_with_faults", "diagnose_faults", "signals_of_run", "effect_on_and_off", "parts_list", "workspace_map",
+        "gear_ratio", "compare_machines", "tune_loops", "loop_response", "resonances", "drive_parameters",
+        "replay_recording", "fit_recording", "identify_drive_train", "measure_machine",
     }
     assert all(len(d) > 40 for d in tools.values())
 
@@ -82,7 +84,8 @@ def test_sessions_config_and_a_misspelt_key():
         ("get_config", {"session": "no-such-session", "prefix": "mass."}),
     )
     assert not create[0] and create[1]["machine"] == GANTRY
-    assert set_ok == (False, {"session": "base", "set": {"mass.payload_kg": 3.5}})
+    assert not set_ok[0] and set_ok[1].pop("made_with")
+    assert set_ok[1] == {"session": "base", "set": {"mass.payload_kg": 3.5}}
     # A misspelt key: refused by name with the key meant, and all or nothing (the carriage mass stays).
     assert misspelt[0]
     assert "mass.paylod_kg" in misspelt[1] and "did you mean mass.payload_kg" in misspelt[1]
@@ -97,6 +100,23 @@ def test_sessions_config_and_a_misspelt_key():
     # The whole config as TOML reads back as the same config.
     text = call("get_config", session=GANTRY, as_toml=True)["toml"]
     assert ks.Config(GANTRY, text=text).leaves() == ks.Config(GANTRY).leaves()
+
+
+def test_a_config_the_simulator_refuses_leaves_the_session_as_it_was():
+    """Values of the right type the machine cannot have, a part there is not, and a table put in the place of a whole one."""
+    call("create_session", name="s", machine=AXIS)
+    before = call("get_config", session="s", as_toml=True)["toml"]
+    for values, named in [
+        ({"mass.payload_kg": -1.0}, "mass.payload_kg"),
+        ({"parts.motor": "no-such-motor"}, "no-such-motor"),
+        ({"mass": {"payload_kg": 2.0}}, "mass."),
+    ]:
+        (error, text), = calls(("set_config_values", {"session": "s", "values": values}))
+        assert error and "nothing was changed" in text and named in text, text
+        assert call("get_config", session="s", as_toml=True)["toml"] == before
+    refused = before.replace("payload_kg = ", "payload_kg = -", 1)
+    (error, text), = calls(("create_session", {"name": "t", "machine": AXIS, "toml": refused}))
+    assert error and "mass.payload_kg" in text
 
 
 @pytest.mark.parametrize("machine", [pytest.param(GANTRY, marks=pytest.mark.slow), AXIS])
@@ -187,6 +207,13 @@ def test_run_path_gives_the_path_error_and_a_refusal_in_words():
     assert error and "travel range" in text
 
 
+def test_find_part_names_a_brake_the_session_takes():
+    found = call("find_part", session=AXIS, kind="brake", top=3)
+    assert found["candidates_searched"] == 22 and len(found["rows"]) == 3
+    (error, text), = calls(("find_part", {"session": AXIS, "kind": "wheel"}))
+    assert error and "wheel" in text
+
+
 @pytest.mark.slow
 def test_sizing_search_optimiser_and_sensitivity_on_the_axis():
     found = call("find_motor", session=AXIS, series="1FK2", top=2)
@@ -221,13 +248,14 @@ def test_report_and_fmu_only_inside_the_output_folder(tmp_path, monkeypatch):
         ("write_report", {"session": AXIS, "file_name": "../escape.html"}),
         ("write_report", {"session": AXIS, "file_name": "variants/../../escape.html"}),
         ("write_report", {"session": AXIS, "file_name": str(tmp_path / "absolute.html")}),
+        ("write_report", {"session": AXIS, "file_name": "axis.txt:hidden.html"}),
         ("write_report", {"session": AXIS, "file_name": "axis.exe"}),
         ("write_report", {"session": AXIS, "file_name": "axis.html"}),
         ("export_fmu", {"session": AXIS, "file_name": "axis.html"}),
     )
     assert all(error for error, _ in refused), refused
-    assert all("output folder" in t for _, t in refused[:3])
-    assert "must end in .html" in refused[3][1] and "exists" in refused[4][1] and "must end in .fmu" in refused[5][1]
+    assert all("output folder" in t for _, t in refused[:4])
+    assert "must end in .html" in refused[4][1] and "exists" in refused[5][1] and "must end in .fmu" in refused[6][1]
     assert not (tmp_path / "escape.html").exists() and not (tmp_path / "absolute.html").exists()
     # The operator may allow overwriting.
     monkeypatch.setenv("KINEMATICS_SIM_MCP_OVERWRITE", "1")
@@ -253,7 +281,7 @@ def test_report_and_fmu_only_inside_the_output_folder(tmp_path, monkeypatch):
     (error, text), = calls(("export_fmu", {"session": AXIS, "file_name": "axis.fmu"}))
     assert error and "KINEMATICS_SIM_FMI_BINARIES" in text
     name = "sim_fmi.dll" if os.name == "nt" else "libsim_fmi.dylib" if sys.platform == "darwin" else "libsim_fmi.so"
-    binary = ROOT / "target" / "release" / name
+    binary = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / name
     if not binary.exists():
         pytest.skip("build the FMU binary first: cargo build -p sim-fmi --release")
     monkeypatch.setenv("KINEMATICS_SIM_FMI_BINARIES", str(binary))
@@ -281,6 +309,22 @@ def test_resource_and_prompt():
     assert "2 kg pick and place" in prompt.messages[0].content.text and "check_sizing" in prompt.messages[0].content.text
 
 
+def test_every_result_says_what_it_was_made_with():
+    session = call("create_session", name="made", machine=AXIS)["session"]
+    listed, made = call("list_machines")["made_with"], call("made_with", session=session)["made_with"]
+    checked = call("check_sizing", session=session)["made_with"]
+    assert listed["version"] == ks.__version__ and "config_sha256" not in listed
+    assert checked["config_sha256"] == made["config_sha256"] and checked["assumed_values"] == len(made["assumed"]) > 0
+
+
+def test_all_loops_together_over_mcp():
+    session = call("create_session", name="made", machine=AXIS)["session"]
+    r = call("stability_of_all_loops", session=session)
+    assert {"mimo_disk_margin", "mimo_stable"} <= {row["quantity"] for row in r["rows"]} and r["passed"] in (True, False)
+    error, said = calls(("create_session", {"machine": AXIS, "name": "b"}), ("strength_of_parts", {"session": "b"}))[1]
+    assert error and "strength" in said
+
+
 def test_over_stdio_as_a_client_starts_it():
     params = mcp_sdk.StdioServerParameters(command=sys.executable, args=["-m", "kinematics_sim.mcp"])
 
@@ -291,7 +335,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 37
+    assert {t.name for t in tools.tools} == {t.name for t in anyio.run(server.mcp.list_tools)}
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -341,17 +385,22 @@ def test_file_settings_are_refused_outside_the_input_folder(tmp_path, monkeypatc
         before = server._sessions["s"][key]
         steps = [("create_session", {"name": "t", "machine": machine, "toml": _toml_with(machine, key, p)}) for p in paths]
         steps += [("set_config_values", {"session": "s", "values": {key: p}}) for p in paths]
+        # Also in lists of any depth, which the core reads too (`made_with` hashed what they named).
+        for value in ([paths[0]], [["", [paths[1]]]], [{leaf: [paths[0]]}]):
+            steps += [("set_config_values", {"session": "s", "values": {v: w}}) for v, w in
+                      ((key, value), (section, {leaf: value}))]
+            line = f"{leaf} = {json.dumps(value).replace(': ', ' = ')}"
+            text = re.sub(rf"^{leaf} = .*$", lambda _, line=line: line, ks.Config(machine).to_toml(), flags=re.M)
+            steps += [("create_session", {"name": "t", "machine": machine, "toml": text})]
         steps += [("set_config_values", {"session": "s", "values": {section: {leaf: paths[0]}}})]
         text = _refusals(*steps)
         assert "KINEMATICS_SIM_MCP_IN_DIR" in text and not any(p in text for p in paths)
         assert server._sessions["s"][key] == before and "t" not in server._sessions  # nothing was changed or made
 
-    # Text the server's own TOML parser cannot read is refused before the core sees it (the core's parser might read
-    # it and open what it names): no session is made, and the path is not in the answer.
-    if sys.version_info >= (3, 11):
-        unread = _toml_with(arm, "arm.urdf_file", paths[0]) + "\nbroken = [1, 2\n"
-        text = _refusals(("create_session", {"name": "u", "machine": arm, "toml": unread}))
-        assert "the TOML text could not be read" in text and paths[0] not in text and "u" not in server._sessions
+    # Text that cannot be read is refused before a config is made of it: no session, and the path is not in the answer.
+    unread = _toml_with(arm, "arm.urdf_file", paths[0]) + "\nbroken = [1, 2\n"
+    text = _refusals(("create_session", {"name": "u", "machine": arm, "toml": unread}))
+    assert "the TOML text could not be read" in text and paths[0] not in text and "u" not in server._sessions
 
     # Allowed: the built-in name and the empty value (the defaults), and a file inside the folder, on both paths.
     for machine, key, name in ((arm, "arm.urdf_file", "arm.urdf"), (cam, "cam.table_file", "cam.csv")):
@@ -363,6 +412,29 @@ def test_file_settings_are_refused_outside_the_input_folder(tmp_path, monkeypatc
     # Without the variable nothing but the defaults is allowed.
     monkeypatch.delenv("KINEMATICS_SIM_MCP_IN_DIR")
     _refusals(("set_config_values", {"session": "d", "values": {"cam.table_file": str(inside / "cam.csv")}}))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows signs in to a share")
+def test_a_share_is_refused_without_asking_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path))
+    real, asked = Path.resolve, []
+    monkeypatch.setattr(Path, "resolve", lambda p, *a: asked.append(str(p)) or real(p, *a) if "host" not in str(p)
+                        else pytest.fail("the share was asked"))
+    for name in (r"\\host.invalid\share\x", "//host.invalid/share/x", r"\\?\UNC\host.invalid\share\x"):
+        assert not server._file_allowed(name)
+    assert asked
+
+
+def test_no_config_with_a_file_outside_the_folder_becomes_a_session(tmp_path, monkeypatch):
+    # Shows: the last check asks the core itself which files the finished config names, whatever way it came about.
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(tmp_path / "in"))
+    (tmp_path / "cam.csv").write_text((ROOT / "examples/press-cam.csv").read_text())
+    cfg = ks.Config(_machine_with("cam.table_file"))
+    cfg["cam.table_file"] = str(tmp_path / "cam.csv")
+    assert cfg.named_files() == [("cam.table_file", str(tmp_path / "cam.csv"))]
+    with pytest.raises(server.ToolError):
+        server._store("x", cfg)
+    assert "x" not in server._sessions
 
 
 def test_a_link_out_of_the_input_folder_is_refused(tmp_path, monkeypatch):
@@ -563,10 +635,26 @@ def test_safety_cabinet_and_calibration_answer():
         ("safety_distance", {"session": "p", "stops": 2}),
         ("cables_and_cabinet", {"session": "p"}),
         ("calibrate_geometry", {"session": "p", "poses": 6}),
+        ("stopping_time", {"session": "p", "stops": 2, "category": 1, "bands": 2}),
+        ("performance_level", {"session": "p"}),
+        ("tolerances", {"session": "p", "poses": 2, "samples": 200}),
+        ("error_budget", {"session": "p"}),
+        ("set_config_values", {"session": "p", "values": {"tolerances.class": "f"}}),
+        ("error_budget", {"session": "p"}),
     ) if not error or pytest.fail(text)]
     values = {row["quantity"]: row["value"] for row in said[1]["rows"] + said[2]["rows"]}
     assert values["safety_distance"] > 0.1 and values["fuse"] >= 2 and values["cabinet_temperature"] > 30
     assert len(said[3]["table"].splitlines()) == 7 and "measured." in said[3]["table"].splitlines()[0]
+    # A stop's time lies in the band of its runs; what nobody gave is named, for the client to ask for.
+    time = next(r for r in said[4]["rows"] if r["quantity"] == "stopping_time" and not r["of"])
+    assert 0 < time["low"] <= time["value"] <= time["high"]
+    levels = {r["quantity"]: r for r in said[5]["rows"]}
+    assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
+    for r in (said[1], said[2], said[5]):
+        assert "Not given in the configuration" in r["notes"]
+    built = {(row["quantity"], row["of"]): row["value"] for row in said[6]["rows"]}
+    assert 0 < built["tolerance_mean", "workspace"] < built["tolerance_95", "workspace"]
+    assert not any("geometry_um" in m for m in said[7]["moments"]) and all(m["geometry_um"] > 0 for m in said[9]["moments"])
 
 
 def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):
@@ -589,3 +677,121 @@ def test_the_error_is_taken_apart_and_learnt_away():
         assert abs(signed + m["rest_um"] - m["total_um"]) < 0.01
     assert learnt["source_rms_um"][-1] < 0.3 * learnt["source_rms_um"][0] and learnt["best_pass"] > 0
     assert refused and "gain" in str(why)
+
+
+def test_a_fault_is_diagnosed():
+    call("create_session", name="broken", machine=AXIS)
+    (error, text), = calls(("diagnose_faults", {"session": "broken"}))
+    assert error, text  # no fault to look for
+    call("inject_fault", session="broken", part="gearbox", kind="tooth_skip")
+    out = call("diagnose_faults", session="broken", top=2)
+    assert len(out["rows"]) == 2 and out["rows"][0]["signal"] in out["sentences"][0]
+    assert out["place"]["kind"] and out["made_with"]["config_sha256"]
+
+
+def test_a_workspace_map_is_small_and_says_what_is_out_of_reach():
+    machine = next(m["id"] for m in ks.machines() if m["id"].startswith("delta") and len(ks.Config(m["id"])["start.pose"]) == 3)
+    out = call("workspace_map", session=machine, points=9)
+    assert len(out["condition"]) == len(out["acceleration_m_s2"]) == 9 == len(out["x"])
+    nodes = [v for row in out["condition"] for v in row]
+    assert None in nodes and max(v for v in nodes if v is not None) == pytest.approx(out["worst_condition"], rel=0.01)
+    (error, text), = calls(("workspace_map", {"session": machine, "points": 42}))
+    assert error and "limit of 41" in text
+    (error, text), = calls(("workspace_map", {"session": AXIS}))
+    assert error and "three axes" in text
+
+
+def test_the_parts_come_with_prices_only_where_given():
+    call("create_session", name="p", machine=AXIS)
+    call("set_config_values", session="p", values={"parts.motor_supply": "400v", "parts.motor": "1FK2205-4AF"})
+    out = call("parts_list", session="p")
+    assert [r["part_number"] for r in out["rows"]][0] == "1FK2205-4AF" and "price" not in out["rows"][0]
+    (error, text), = calls(("parts_list", {"session": "p", "prices": "1FK2205-4AF,512.50"}))
+    assert error and "line 1" in text and "must start with the header" in text
+    out = call("parts_list", session="p", prices="part_number,price\n1FK2205-4AF,512.50")
+    assert out["rows"][0]["price"] == 512.5 and out["total"]["price"] == 512.5 * out["rows"][0]["count"]
+
+
+def test_the_signals_of_a_run_are_thinned_and_named():
+    names = call("signals_of_run", session=AXIS)["signals"]
+    one = next(n for n in names if n.endswith(".torque"))
+    out = call("signals_of_run", session=AXIS, signals=[one], seconds=0.5, samples=20)
+    signal = out["signals"][one]
+    assert len(out["time_s"]) == len(signal["values"]) == 20 and out["time_s"][-1] == pytest.approx(0.5, abs=0.002)
+    assert signal["min"] <= min(signal["values"]) and max(signal["values"]) <= signal["max"] and signal["rms"] > 0
+    refused = calls(
+        ("signals_of_run", {"session": AXIS, "signals": [one[:-1]]}),
+        ("signals_of_run", {"session": AXIS, "signals": [one] * 11}),
+        ("signals_of_run", {"session": AXIS, "signals": [one], "seconds": 61}),
+        ("signals_of_run", {"session": AXIS, "signals": [one], "samples": 201}),
+    )
+    assert all(error for error, _ in refused) and f"did you mean {one}" in refused[0][1]
+
+
+def test_the_loops_answer_and_the_effects_are_compared():
+    rows = call("loop_response", session=AXIS)["rows"]
+    assert rows[0]["bandwidth_hz"] is None or rows[0]["bandwidth_hz"] > 0
+    step = call("loop_response", session=AXIS, what="step", points=30)
+    assert len(step["response"]) == 30 and step["rise_time_s"] > 0
+    assert len(call("loop_response", session=AXIS, what="bode", points=5)["gain_db"]) == 5
+    assert len(call("loop_response", session=AXIS, what="sweep", points=5, from_hz=20, to_hz=60)["phase_deg"]) == 5
+    refused = calls(("loop_response", {"session": AXIS, "what": "guess"}), ("loop_response", {"session": AXIS, "points": 201}))
+    assert all(error for error, _ in refused)
+    assert call("resonances", session=AXIS, points=3)["rows"][0]["mode1_hz"] > 0
+    out = call("effect_on_and_off", session=AXIS, effect="belt_stretch", top=5)
+    shares = [r["share_of_peak"] or 0 for r in out["rows"]]
+    assert len(shares) == 5 and shares == sorted(shares, reverse=True) and shares[0] > 0
+
+
+def test_the_drives_parameters_come_with_a_warning():
+    out = call("drive_parameters", session=AXIS, family="s120")
+    assert any(r["parameter"] == "p1460" for r in out["rows"]) and "check each number" in out["notes"]
+    (error, text), = calls(("drive_parameters", {"session": AXIS}))
+    assert error and "s120" in text
+
+
+@pytest.mark.slow
+def test_the_gear_ratio_the_tuning_and_the_machines_compared():
+    out = call("gear_ratio", session=AXIS, count=3)
+    assert out["best"] in [r["value"] for r in out["rows"]] and out["classic"] > 0
+    out = call("tune_loops", session=AXIS, save_as="tuned")
+    assert out["saved_as"] == "tuned" and out["motors"][0]["kp_after"] > 0
+    assert call("config_diff", session="tuned")["differences"]
+    task = "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\nlift_m = 0.025\ndwell_s = 0.05\npayload_kg = 1.0\nrate_per_min = 30\n"
+    out = call("compare_machines", task_toml=task, machines=["tuned", GANTRY], series="1FK2104")
+    assert [r["session"] for r in out["rows"]] == ["tuned", GANTRY]
+    refused = calls(("gear_ratio", {"session": AXIS, "count": 51}),
+                    ("compare_machines", {"task_toml": task, "machines": [AXIS] * 11}))
+    assert all(error and "limit" in text for error, text in refused)
+
+
+def test_recordings_are_read_only_inside_the_input_folder(tmp_path, monkeypatch):
+    inside, out_dir = tmp_path / "in", tmp_path / "out"
+    inside.mkdir()
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(out_dir))
+    # A run of the model itself as the recording: the replay finds next to no difference, the fit the config's own values.
+    seen = ks.run(ks.Config(AXIS), cycle=True, time=2.0)
+    table = np.column_stack(list(seen.values()))
+    for file in (inside / "trace.csv", tmp_path / "secret.csv"):
+        np.savetxt(file, table, delimiter=",", header=",".join(seen), comments="")
+    monkeypatch.delenv("KINEMATICS_SIM_MCP_IN_DIR", raising=False)
+    tools = (("replay_recording", {"session": AXIS}), ("fit_recording", {"session": AXIS}),
+             ("identify_drive_train", {"session": AXIS}), ("measure_machine", {"session": AXIS}))
+    assert all(error for error, _ in calls(*((t, {**a, "trace_file": "trace.csv"}) for t, a in tools)))
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(inside))
+    for name in ("../secret.csv", str(tmp_path / "secret.csv"), "missing.csv", "../missing.csv"):
+        for tool, args in tools:
+            (error, text), = calls((tool, {**args, "trace_file": name}))
+            assert error and "KINEMATICS_SIM_MCP_IN_DIR" in text, text
+    (error, _), = calls(("replay_recording", {"session": AXIS, "trace_file": "trace.csv", "map_file": "../secret.csv"}))
+    assert error
+    replayed = call("replay_recording", session=AXIS, trace_file="trace.csv")
+    assert replayed["rows"][0]["torque_rms_nm"] < 0.05 * float(np.abs(seen[next(k for k in seen if k.endswith(".torque"))]).max())
+    assert call("fit_recording", session=AXIS, trace_file="trace.csv")["rows"]
+    assert call("identify_drive_train", session=AXIS, trace_file="trace.csv")["rows"]
+    # The runs to drive go into a new folder of the output folder and nowhere else.
+    out = call("measure_machine", session=AXIS, runs_into="runs")
+    assert out["written"] and all(Path(f).is_file() and Path(f).is_relative_to(out_dir.resolve()) for f in out["written"])
+    refused = calls(*(("measure_machine", {"session": AXIS, "runs_into": to}) for to in ("runs", "../runs", ".", str(tmp_path))),
+                    ("measure_machine", {"session": AXIS}))
+    assert all(error for error, _ in refused), refused

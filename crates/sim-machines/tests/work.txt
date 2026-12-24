@@ -1,0 +1,36 @@
+# Per machine, a simulated second of the default cycle with every signal sampled at every base step:
+# thousands of allocations, millions of code regions run (tests/work.rs; UPDATE_WORK=1 sh tools/work.sh).
+t-gantry 94.00 236.64
+single-axis 94.00 48.11
+delta-d3 116.80 471.39
+delta-d2 94.00 112.79
+parallel-scara 114.88 230.53
+delta-linear 174.00 417.09
+delta-d4 117.24 526.59
+delta-h4 196.46 851.30
+screw-axis 176.00 94.84
+rack-axis 176.00 87.30
+linear-motor-axis 176.00 73.99
+rotary-table 176.00 81.00
+urdf-arm 243.28 480.04
+scara 238.38 420.16
+slider-crank 278.00 87.31
+rotary-knife 205.26 82.03
+flying-saw 189.00 87.63
+palletiser 1328.90 659.33
+hexapod 398.64 929.08
+cable-planar 1106.00 402.63
+cable-spatial 1159.50 930.15
+disc-cam 246.00 86.49
+tripod 465.18 659.13
+wafer-handler 126.00 308.82
+toggle-press 358.00 112.95
+arm-on-track 501.24 628.97
+winder 95.96 82.60
+hexapod-rotary 374.10 814.23
+geneva-drive 253.84 85.63
+cam-indexer 253.84 85.72
+mover-track 344.58 379.19
+overhead-crane 102.86 195.03
+toggle-press-screw 313.48 140.17
+scara-on-a-base 1299.30 2120.60

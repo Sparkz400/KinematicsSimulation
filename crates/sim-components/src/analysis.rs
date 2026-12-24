@@ -8,6 +8,8 @@ use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Mode, RatingCheck, Rk4, SignalInfo, TORQUE_PARTS,
     ThermalPart, advance,
 };
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// The load on one motor over one pass of the cycle.
 #[derive(Debug, Clone, Default)]
@@ -38,7 +40,7 @@ pub struct MotorLoad {
     /// RMS of the current that heats the winding (Drive::thermal_current): the phase current's, an induction motor's
     /// with its rotor's copper loss.
     pub thermal_current: f64,
-    /// A stepper's highest |load angle| over the pass, electrical rad (drive::Phases::load_angle): beyond pi / 2 it
+    /// An open-loop stepper's highest |load angle| over the pass, electrical rad (drive::Phases::load_angle): beyond pi / 2 it
     /// is past its pull-out angle, beyond pi it has lost steps. None for the other motors.
     pub load_angle: Option<f64>,
     /// With effects.iron_loss: the stator's mean iron loss over the pass, W (`DriveParams::iron_loss_at`; with two
@@ -165,8 +167,14 @@ impl EnergyBudget {
 
 /// How far an energy budget may be off, as a share of the supply. The electrical side closes to
 /// `ELECTRICAL_TOLERANCE`, so what is left is the machine's own balance: its losses are taken at the end of each
-/// step and summed times the step, the trapezoid rule but for the ends (see `testkit::loss_budget`).
+/// step and summed times the step, the trapezoid rule but for the ends (see `testkit::loss_budget`); those that take hold at
+/// once (`TAKES_HOLD`) at the end of each sub-step where the step was cut finer (`Sim::step_losses`).
 pub const BUDGET_TOLERANCE: f64 = 1e-3;
+
+/// The loss powers of a damper that takes hold at once, at a stop, where a lifted roller lands or a worn pin knocks: at the step's end they are
+/// missed by up to a step of their height. The others are smooth, or are settled at the step's end alone, as the wind-up of
+/// a slipping coupling is, and are taken there.
+const TAKES_HOLD: [&str; 3] = ["power.hard_stops", "power.follower_contact", "power.pin"];
 
 /// How far the electrical side of an energy budget may be off (`EnergyBudget::electrical_unaccounted`), as a share
 /// of the supply: the error of the fourth-order integration of the winding's energy over a base step.
@@ -228,6 +236,9 @@ pub struct CycleLoad {
     /// The torque each motor holds without the balancers (`effects.balancer`), N m, the highest over the corners of the
     /// strokes: what its brake has to hold when one fails. Empty without them.
     pub held_alone: Vec<f64>,
+    /// The torque gravity asks of each motor at rest, N m, at the worst pose found (`torque_at_rest`), with the payload: what
+    /// its holding brake has to hold.
+    pub held: Vec<f64>,
     pub path_angle_error_peak: f64,
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
@@ -266,6 +277,8 @@ pub struct CycleLoad {
     /// |signal|, or for a life check the life in hours, 1 / the mean damage rate (infinite where nothing wore), of a
     /// check with a `pair` the two halves' lives combined (`paired_life`).
     pub checks: Vec<(RatingCheck, f64)>,
+    /// What the parts of `[strength]` were judged by, each on its own (`strength::Watch`).
+    pub strength: Vec<crate::strength::Judged>,
     /// Where the config has obstacles: the least clearance to them over the whole run, the way to the cycle and its
     /// first pass included (`Sim::least_clearance`), m; and the run's first contact with one.
     pub clearance: Option<f64>,
@@ -296,6 +309,9 @@ pub struct CycleLoad {
     /// With `[payload.liquid]`: the highest wave at the vessel's rim while the tool held it, m ("liquid-spill",
     /// `liquid::Watch`). `None` where it never did.
     pub liquid_wave: Option<f64>,
+    /// With effects.gripper_dynamics: how far the part slipped in the grip and how far off its place it was put down, at
+    /// most, m ("part-slip", "part-placed"; `gripper::LIFTED` where it was lost). `None` where the gripper never held it.
+    pub grip: Option<[f64; 2]>,
 }
 
 impl CycleLoad {
@@ -410,9 +426,13 @@ pub fn missed_per_minute(missed: u64, offered: f64, duration: f64, step: f64) ->
 /// K: a tenth of a kelvin moves a winding's resistance by 0.04 % and a guide's viscosity by 0.5 %.
 pub const WARM_START_TOLERANCE_K: f64 = 0.1;
 
-/// The most warm passes of a warm start (`analyse_cycle_with`) before the last is measured, converged or not; as many
-/// again of periods, where the passes it took repeat every few (`period_of`).
+/// The warm passes of a warm start (`analyse_cycle_with`) after which it asks why it has not converged: passes that repeat
+/// every few (`period_of`) go on as spans of such a period, others end where they balance (`balance`).
 pub const WARM_START_PASSES: usize = 4;
+/// The most warm passes, or spans of a period, before the last is measured, converged or not.
+pub const WARM_START_PASSES_MOST: usize = 12;
+/// Spans that started so near each other show one place of the settled rises' course (`balance`), K.
+const WARM_START_NEAR_K: f64 = 1.0;
 
 /// The most passes a cycle's period may span for the warm start to find it (`period_of`).
 pub const WARM_START_PERIOD_MOST: usize = 3;
@@ -423,10 +443,12 @@ pub const WARM_START_PERIOD_MOST: usize = 3;
 /// lies from the one it settles at, K (infinite where a rise does not settle, or the run stopped). `period`: the passes
 /// the measured span covers, more than one where the cycle repeats only every so many passes (a pick that alternates
 /// between two places loads the motors differently pass by pass): the rises then settle over the period, not per pass.
-/// `repeat`: where the passes converged neither per pass nor over a period, how far apart (K) the rises settle of two
-/// passes started at the same rises, the measured one and one more run after it (`None` where not measured). Beyond the
-/// tolerance the cycle's motion does not repeat itself: what one pass leaves moving (a load still swinging) carries into
-/// the next and loads the motors differently, which no start temperature can settle.
+/// Where no pass settles where it starts, nor over a period (the settled rise jumps, or the cycle does not repeat),
+/// `change` is what the start lacks to where the passes balance (`balance`).
+/// `repeat`: there, how far apart (K) the rises settle of two passes started at the same rises, the measured one and one
+/// more run after it (`None` where not measured). Beyond the tolerance the cycle's motion does not repeat itself: what
+/// one pass leaves moving (a load still swinging) carries into the next and loads the motors differently, which no
+/// start temperature can settle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WarmStart {
     pub passes: usize,
@@ -489,36 +511,38 @@ fn set_rises(sim: &mut Sim, rises: &[f64], load: &CycleLoad) {
 
 /// The warm start's next move after a measured span (one period of `period` passes) that began at `started_at` and
 /// settles where `load` says: `None` to measure another span from the next rises (already set), or the result.
-/// `before` is the span before's start and settled rises, which this one replaces; `settled` the settled rises of every
+/// `before` is the start and settled rises of the spans so far; `history` the settled rises of every
 /// span so far of one pass, from which, where the passes do not converge, `period_of` finds a period of a few passes:
-/// the spans then cover it, from the mean of its passes' settled rises, again up to `WARM_START_PASSES` of them.
+/// the spans then cover it, from the mean of its passes' settled rises, up to `WARM_START_PASSES_MOST` of them.
 ///
-/// The next start is a secant step per rise: s(r), the rise a pass settles at for the rise it starts at, falls with r
-/// where the warmth thins a lubricant (a warmer guide loses less), so plain substitution r = s oscillates and converges
-/// slowly (about -0.4 on the EXCT-30's guide: still 0.3 K off after four passes). With the slope m of the last two passes the
-/// fixed point lies at r + (s - r) / (1 - m); m is clamped to [-20, 0.5], and taken as 0 (substitution) on the first
-/// warm pass and where the start did not move. A winding's settled rise depends on its current alone: m = 0.
+/// The next start: s(r), the rise a pass settles at for the rise it starts at, falls with r where the warmth thins a
+/// lubricant (a warmer guide loses less), so plain substitution r = s oscillates and converges slowly (about -0.4 on the
+/// EXCT-30's guide: still 0.3 K off after four passes); `next_start` steps to the fixed point the spans' slopes show, and
+/// where the spans near by lie on both sides of it, `balance` takes the place between them.
 ///
-/// Where the spans converge neither per pass nor over a period, and `repeat` is given (a cycle that runs on from pass to
-/// pass), one more span is measured from the rises the last one started at (`repeat` holds the last one's settled rises
-/// and result meanwhile): the result is the last one's, with `WarmStart::repeat` how far apart the two settle, the
-/// temperatures alike, what differs being the motion. The caller keeps the last span's load as the measured one.
+/// Where no span settles where it started, nor over a period, the settled rise jumps at that start, or the cycle does not
+/// repeat and settles another rise pass by pass. The machine then stays where the passes balance (`balance`): the warm
+/// start goes on until a span starts there, up to `WARM_START_PASSES_MOST` passes, and the change is what is left
+/// there. Where `repeat` is given (a cycle that runs on from pass to pass) one more span is measured from the same
+/// rises (`repeat` holds the last one's settled rises and result meanwhile): the result is the last one's, with
+/// `WarmStart::repeat` how far apart the two settle, the temperatures alike, what differs being the motion. The caller
+/// keeps the last span's load as the measured one.
 #[allow(clippy::too_many_arguments)]
 fn warm_pass(
     sim: &mut Sim,
     started_at: &[f64],
     load: &CycleLoad,
     passes: usize,
-    before: &mut Option<(Vec<f64>, Vec<f64>)>,
+    before: &mut Vec<(Vec<f64>, Vec<f64>)>,
     period: &mut usize,
     history: &mut Vec<Vec<f64>>,
-    mut repeat: Option<&mut Option<(Vec<f64>, WarmStart)>>,
+    mut repeat: Option<&mut Option<(Vec<f64>, WarmStart, Option<f64>)>>,
 ) -> Option<WarmStart> {
     let settled = settled_rises(sim, load);
-    if let Some((first, done)) = repeat.as_mut().and_then(|r| r.take()) {
+    if let Some((first, done, between)) = repeat.as_mut().and_then(|r| r.take()) {
         // This span started where the one before did: how far apart the two settle.
-        let apart = settled.iter().zip(&first).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
-        return Some(WarmStart { repeat: Some(apart), ..done });
+        let apart = furthest(&settled, &first);
+        return Some(WarmStart { repeat: Some(apart), change: between.unwrap_or(done.change), ..done });
     }
     let change = settled
         .iter()
@@ -533,35 +557,126 @@ fn warm_pass(
     if *period == 1 {
         history.push(settled.clone());
     }
-    if passes == WARM_START_PASSES {
-        let found = (*period == 1).then(|| period_of(history)).flatten();
-        let Some(p) = found else {
-            let Some(r) = repeat else { return Some(done) };
-            // No period: one more span from the same rises tells whether the passes repeat at all.
-            *r = Some((settled, done));
-            set_rises(sim, started_at, load);
-            return None;
-        };
+    // Whether this span started where the spans on either side of a jump balance: they, with it or without.
+    let off = |spans: &[_]| balance(spans).map(|(at, off)| off + furthest(&at, started_at));
+    let others = off(before);
+    before.push((started_at.to_vec(), settled.clone()));
+    let between = others.into_iter().chain(off(before)).reduce(f64::min).filter(|c| *c <= WARM_START_TOLERANCE_K);
+    if passes == WARM_START_PASSES
+        && *period == 1
+        && let Some(p) = period_of(history)
+    {
         // The next span covers the period, from the mean of its passes' settled rises.
         let last = &history[history.len() - p..];
-        let mean: Vec<f64> = (0..settled.len()).map(|i| last.iter().map(|s| s[i]).sum::<f64>() / p as f64).collect();
-        (*period, *before) = (p, None);
-        set_rises(sim, &mean, load);
+        let mean = (0..settled.len()).map(|i| last.iter().map(|s| s[i]).sum::<f64>() / p as f64);
+        set_rises(sim, &mean.collect::<Vec<_>>(), load);
+        *period = p;
+        before.clear();
         return None;
     }
-    let next: Vec<f64> = (0..settled.len())
-        .map(|i| {
-            let (r, s) = (started_at[i], settled[i]);
-            let slope = before
-                .as_ref()
-                .filter(|(r0, _)| (r - r0[i]).abs() > 1e-9)
-                .map_or(0.0, |(r0, s0)| ((s - s0[i]) / (r - r0[i])).clamp(-20.0, 0.5));
-            (r + (s - r) / (1.0 - slope)).max(0.0)
-        })
-        .collect();
-    *before = Some((started_at.to_vec(), settled));
+    if passes >= WARM_START_PASSES_MOST || passes >= WARM_START_PASSES && between.is_some() {
+        let Some(r) = repeat else {
+            return Some(WarmStart { change: between.unwrap_or(change), ..done });
+        };
+        // One more span from the same rises tells whether the passes repeat at all.
+        *r = Some((settled, done, between));
+        set_rises(sim, started_at, load);
+        return None;
+    }
+    let next = balance(before).map_or_else(|| next_start(before), |(at, _)| at);
     set_rises(sim, &next, load);
     None
+}
+
+/// The most two lists of rises lie apart, K.
+fn furthest(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max)
+}
+
+/// The rises at which the spans' warming and cooling balance: r = sum l_k r_k with sum l_k (s_k - r_k) = 0 (l_k >= 0, sum 1)
+/// over the spans that started within `WARM_START_NEAR_K` of the last, and what is left of that sum, K. `None` where
+/// it is more than the tolerance, or fewer than two spans are so near.
+///
+/// The settled rise can jump: a loop near its limit rings a little longer or shorter for a start 0.05 K higher, and the
+/// windings settle 0.7 K apart. Then no rise settles at itself, and no step finds one. The machine, whose rises move
+/// by a thousandth of the difference in a pass, stays at the jump, some passes on this side of it and some on the other,
+/// l_k of each: there its mean loss holds the rise. Where s does not jump, r is the fixed point of the line through the spans.
+fn balance(spans: &[(Vec<f64>, Vec<f64>)]) -> Option<(Vec<f64>, f64)> {
+    let (last, _) = spans.last()?;
+    let near: Vec<_> = spans.iter().filter(|(r, _)| furthest(r, last) <= WARM_START_NEAR_K).collect();
+    if near.len() < 2 {
+        return None;
+    }
+    let gaps: Vec<Vec<f64>> = near.iter().map(|(r, s)| s.iter().zip(r).map(|(s, r)| s - r).collect()).collect();
+    // The shortest of the gaps' means: shares moved between two spans at a time, each move the best for that pair.
+    let mut share = vec![1.0 / near.len() as f64; near.len()];
+    let mean = |of: &dyn Fn(usize) -> f64, share: &[f64]| share.iter().enumerate().map(|(k, l)| l * of(k)).sum::<f64>();
+    let mut left: Vec<f64> = (0..last.len()).map(|i| mean(&|k| gaps[k][i], &share)).collect();
+    for _ in 0..200 {
+        for (a, b) in (0..near.len()).flat_map(|a| (0..a).map(move |b| (a, b))) {
+            let way: Vec<f64> = gaps[a].iter().zip(&gaps[b]).map(|(a, b)| a - b).collect();
+            let length: f64 = way.iter().map(|x| x * x).sum();
+            if length > 1e-18 {
+                let by = -left.iter().zip(&way).map(|(l, w)| l * w).sum::<f64>() / length;
+                let by = by.clamp(-share[a], share[b]);
+                (share[a], share[b]) = (share[a] + by, share[b] - by);
+                left.iter_mut().zip(&way).for_each(|(l, w)| *l += by * w);
+            }
+        }
+    }
+    let off = left.iter().fold(0.0, |m: f64, l| m.max(l.abs()));
+    let at = (0..last.len()).map(|i| mean(&|k| near[k].0[i], &share)).collect();
+    (off <= WARM_START_TOLERANCE_K).then_some((at, off))
+}
+
+/// The rises the next span starts at: the fixed point of s(r) as the `spans` so far (start and settled rises) let it be
+/// seen, s(r) taken as linear with slopes B, r + (I - B)^-1 (s - r) from the last span.
+///
+/// B is each rise's own slope over the last two spans (clamped to [-20, 0.5]; 0, plain substitution, after the first and
+/// where the start did not move), corrected so that it explains every span before too (Broyden's update, along the part of each
+/// step square to the newer ones): the rises act on one another (a warmer guide loads the winding less, its loss warms
+/// the gearbox), which a slope per rise takes for its own. Where that step is longer than a slope of 0.5 lets one be, twice
+/// the largest s - r, the slopes came from spans on both sides of a jump and each rise's own slope is taken instead.
+fn next_start(spans: &[(Vec<f64>, Vec<f64>)]) -> Vec<f64> {
+    let ((r, s), before) = spans.split_last().expect("a span was measured");
+    let n = r.len();
+    let less = |a: &[f64], b: &[f64]| -> Vec<f64> { a.iter().zip(b).map(|(a, b)| a - b).collect() };
+    let dot = |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(a, b)| a * b).sum() };
+    // The steps from the spans before to the last, the newest first.
+    let steps: Vec<_> = before.iter().rev().map(|(r0, s0)| (less(r, r0), less(s, s0))).collect();
+    let own: Vec<f64> = (0..n)
+        .map(|i| {
+            let moved = steps.first().filter(|(dr, _)| dr[i].abs() > 1e-9);
+            moved.map_or(0.0, |(dr, ds)| (ds[i] / dr[i]).clamp(-20.0, 0.5))
+        })
+        .collect();
+    let mut slopes: Vec<f64> = (0..n * n).map(|k| if k / n == k % n { own[k / n] } else { 0.0 }).collect();
+    let mut seen: Vec<Vec<f64>> = Vec::new();
+    for (dr, ds) in &steps {
+        let mut new = dr.clone();
+        for v in &seen {
+            let along = dot(&new, v) / dot(v, v);
+            new.iter_mut().zip(v).for_each(|(x, v)| *x -= along * v);
+        }
+        // A step the newer ones hold but for a tenth tells nothing sure of its own direction.
+        if dot(&new, &new) < 0.01 * dot(dr, dr) || dot(dr, dr) < 1e-18 {
+            continue;
+        }
+        let over = dot(&new, dr);
+        for i in 0..n {
+            let missed = ds[i] - dot(&slopes[i * n..(i + 1) * n], dr);
+            (0..n).for_each(|j| slopes[i * n + j] += missed * new[j] / over);
+        }
+        seen.push(new);
+    }
+    let step = |m: &[f64]| {
+        let left: Vec<f64> = (0..n * n).map(|k| f64::from(u8::from(k / n == k % n)) - m[k]).collect();
+        crate::chain::solve(&left, &less(s, r))
+    };
+    let alone: Vec<f64> = (0..n).map(|i| (s[i] - r[i]) / (1.0 - own[i])).collect();
+    let furthest_step = 2.0 * furthest(s, r);
+    let next = step(&slopes).filter(|d| d.iter().all(|d| d.abs() <= furthest_step)).unwrap_or(alone);
+    r.iter().zip(next).map(|(r, d)| (r + d).max(0.0)).collect()
 }
 
 /// The period, in passes, of a warm start whose passes do not converge: from the settled rises of its passes in order
@@ -631,6 +746,7 @@ pub struct Tally {
     /// The machine's rating checks, the places of their signal and `pair`, and per check the highest |signal| and the
     /// sums of the signal and its pair, one per sample.
     checks: Vec<(RatingCheck, usize, Option<usize>, f64, [f64; 2])>,
+    strength: Option<crate::strength::Watch>,
     /// The checks on `plan.<signal>` (a limit the plan keeps: an arm's flange spin), their places among
     /// `Machine::rating_checks` (and so in `Machine::rigid_checks`), and the highest |value| on the setpoint's rigid
     /// motion, once per sample.
@@ -671,6 +787,8 @@ pub struct Tally {
     /// the drives' electrical energy, copper loss per motor, the energies of resistor, rectifier, mains and line module
     /// since. The first `budget_skip` steps are not counted.
     losses: Vec<usize>,
+    /// Which of them take hold at once (`TAKES_HOLD`), taken over the sub-steps.
+    sudden: Vec<bool>,
     lost: Vec<f64>,
     energies: Vec<usize>,
     start: (Vec<f64>, f64, f64, f64),
@@ -726,6 +844,7 @@ pub struct Tally {
     held_motion: crate::gripper::HeldMotion,
     held: Vec<crate::gripper::Held>,
     liquid: Option<crate::liquid::Watch>,
+    grip: Option<[f64; 2]>,
     /// With `limit_plots`: what the held part is judged by, and per check the sample that has asked most so far; `held`
     /// then gets those alone.
     worst_hold: Option<(crate::gripper::Handling, [Option<(f64, crate::gripper::Held)>; 3])>,
@@ -846,6 +965,8 @@ impl Tally {
             .filter(|(_, c)| c.signal.starts_with("plan.") && !c.life)
             .map(|(i, c)| (c, i, 0.0))
             .collect();
+        let strength = sim.strength.as_ref().map(|s| crate::strength::Watch::new(s, &infos));
+        let strength_places: Vec<usize> = strength.iter().flat_map(|s| s.places()).collect();
         let base_only = tensions
             .iter()
             .chain(&radial)
@@ -855,11 +976,13 @@ impl Tally {
             .chain(&detuning)
             .chain(&condition)
             .chain(&check_places)
+            .chain(&strength_places)
             .all(|&i| i < base.len());
         Self {
             gear: sim.machine.motors().iter().map(gear).collect(),
             parts: sim.machine.motors().iter().map(|m| if views { parts(m) } else { None }).collect(),
             part_sums: vec![[(0.0, 0.0); 4]; motors],
+            sudden: losses.iter().map(|&i| TAKES_HOLD.contains(&&*own[i].id)).collect(),
             lost: vec![0.0; losses.len()],
             start: (energies.iter().map(|&i| machine_signals[i]).collect(), windings, capacitors, sim.payload_energy),
             end: (windings, capacitors, sim.payload_energy),
@@ -891,6 +1014,7 @@ impl Tally {
             condition_peak: 0.0,
             space_margin: f64::INFINITY,
             checks,
+            strength,
             plan_checks,
             radial_peak: 0.0,
             guide_loads: vec![(0.0, 0.0); guides.len()],
@@ -958,6 +1082,7 @@ impl Tally {
             missed_before: sim.control.conveyor().map_or(0, |(c, _)| c.missed),
             held_motion: crate::gripper::HeldMotion::new(sim.machine.axes()),
             held: Vec::new(),
+            grip: None,
             liquid: sim.control.liquid.map(|l| crate::liquid::Watch::new(l, sim.machine.axes())),
             worst_hold: None,
             plot_limit: usize::MAX,
@@ -1033,6 +1158,9 @@ impl Tally {
                     sums[1] += self.sample[*j];
                 }
             }
+            if let Some(strength) = &mut self.strength {
+                strength.sample(&self.sample);
+            }
             // A limit of the plan on the setpoint as the rigid model moves along it: the simulated machine's own
             // signal counts what the plan cannot hold (the gears' ringing, the servo's steps).
             if !self.plan_checks.is_empty() {
@@ -1073,6 +1201,10 @@ impl Tally {
             let held = sim.control.payload_attached && !sim.control.gripper_acting();
             if let Some(liquid) = &mut self.liquid {
                 liquid.sample(&tool, &rate, held, self.every as f64 * sim.dt);
+            }
+            if let Some(grasp) = sim.grasp.as_ref().filter(|_| held) {
+                let [slip, placed] = self.grip.unwrap_or_default();
+                self.grip = Some([slip.max(grasp.slipped()), placed.max(grasp.placed())]);
             }
             if let Some(sample) = self.held_motion.sample(&tool, &rate, held, self.every as f64 * sim.dt) {
                 match &mut self.worst_hold {
@@ -1148,8 +1280,9 @@ impl Tally {
             }
         }
         if self.steps >= self.budget_skip {
-            for (&i, lost) in self.losses.iter().zip(&mut self.lost) {
-                *lost += self.machine_signals[i] * sim.dt;
+            for (k, (&i, lost)) in self.losses.iter().zip(&mut self.lost).enumerate() {
+                let finer = sim.step_losses.get(k).filter(|_| self.sudden[k]);
+                *lost += finer.unwrap_or(&self.machine_signals[i]) * sim.dt;
             }
             // `Sim::step` has worked out the parts' losses of this step already.
             for (part, heat) in sim.heated.iter().zip(&mut self.heat) {
@@ -1193,7 +1326,9 @@ impl Tally {
             load.rms_current += current * current;
             let heating = sim.control.drives[k].thermal_current(sim.control.drive_params_of(k));
             load.thermal_current += heating * heating;
-            if let crate::drive::Motor::Stepper(_) = sim.control.drive_params_of(k).motor {
+            if let crate::drive::Motor::Stepper(s) = &sim.control.drive_params_of(k).motor
+                && !s.closed
+            {
                 let angle = sim.control.drives[k].phases.load_angle.abs();
                 load.load_angle = Some(load.load_angle.unwrap_or(0.0).max(angle));
             }
@@ -1241,7 +1376,7 @@ impl Tally {
             // delivers the curve and no more, so the delivered torque would never show a cycle beyond it.
             let (low, high) = sim.control.motor_torque_curve(k, self.speed[k]);
             let demand = drive.torque_demand;
-            let available = if demand >= 0.0 { high } else { -low };
+            let available = drive.standstill_share(own) * if demand >= 0.0 { high } else { -low };
             let used = demand.abs() / available.max(1e-9);
             if used > load.utilisation {
                 (load.utilisation, load.hardest) = (used, [demand.abs(), available.max(1e-9)]);
@@ -1280,7 +1415,8 @@ impl Tally {
                 sums.into_load(steps, self.cubic[k].1, load);
             }
             let (cubed, weight) = self.radial_sums[k];
-            load.radial_load_equivalent = self.pulley_radial[k].map(|_| equivalent_load(cubed, weight));
+            let sideways = sim.injection.side_load_factor(k);
+            load.radial_load_equivalent = self.pulley_radial[k].map(|_| sideways * equivalent_load(cubed, weight));
             load.radial_load_peak = self.pulley_radial[k].map(|_| self.radial_peaks[k]);
             let p = sim.control.drive_params_of(k);
             load.winding_rise = p.settled_rise(load.thermal_current, load.iron_loss);
@@ -1331,6 +1467,7 @@ impl Tally {
             belt_tooth_jumps: (!self.jumps.is_empty())
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
             held_alone: Vec::new(),
+            held: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),
             radial_load_peak: (!self.radial.is_empty()).then_some(self.radial_peak),
             condition_peak: self.condition.map(|_| self.condition_peak),
@@ -1359,6 +1496,7 @@ impl Tally {
             motors: self.loads,
             budget,
             part_rises,
+            strength: self.strength.take().map(|s| s.finish(duration)).unwrap_or_default(),
             checks: std::mem::take(&mut self.checks)
                 .into_iter()
                 .map(|(c, _, _, peak, [sum, pair])| {
@@ -1390,6 +1528,7 @@ impl Tally {
                 }
             }),
             liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * sim.dt)),
+            grip: self.grip,
             held_accelerations: match self.worst_hold {
                 Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
                 None => self.held,
@@ -1506,6 +1645,58 @@ pub fn analyse_cycle(sim: &mut Sim) -> Result<CycleLoad, CommandError> {
     analyse_cycle_with(sim, true)
 }
 
+/// The highest torque each motor needs to hold the machine still against gravity: over the ends (and the middles, up to
+/// four axes) of the strokes, then from each motor's worst pose along one axis after the other. A pose the machine refuses
+/// (`Machine::unreachable`: out of reach, or where no cable forces hold it) is left out.
+pub(crate) fn torque_at_rest(machine: &dyn sim_core::Machine) -> Vec<f64> {
+    let ends: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
+    let (n, motors) = (ends.len(), machine.motors().len());
+    let rest = vec![0.0; n];
+    let holds = |pose: &[f64]| {
+        let mut torque = vec![0.0; motors];
+        machine.feedforward_torque(pose, &rest, &mut torque);
+        torque
+    };
+    let at = |i: usize, share: f64| ends[i][0] + share * (ends[i][1] - ends[i][0]);
+    // Beyond twelve axes (movers on a track) only the middle: they do not carry each other.
+    let levels: &[f64] = match n {
+        0..=4 => &[0.0, 0.5, 1.0],
+        5..=12 => &[0.0, 1.0],
+        _ => &[0.5],
+    };
+    let mut worst = vec![(0.0_f64, (0..n).map(|i| at(i, 0.5)).collect::<Vec<f64>>()); motors];
+    let slack = machine.setpoint_slack();
+    let look = |pose: Vec<f64>, worst: &mut Vec<(f64, Vec<f64>)>| {
+        if machine.unreachable(&pose, slack).is_some() {
+            return;
+        }
+        for (w, t) in worst.iter_mut().zip(holds(&pose)) {
+            if t.abs() > w.0 {
+                *w = (t.abs(), pose.clone());
+            }
+        }
+    };
+    look(worst.first().map_or(Vec::new(), |w| w.1.clone()), &mut worst);
+    for corner in 0..levels.len().pow(n as u32) {
+        let digit = |i: usize| levels[corner / levels.len().pow(i as u32) % levels.len()];
+        look((0..n).map(|i| at(i, digit(i))).collect(), &mut worst);
+    }
+    // A stretched arm is worst between its ends: an eighth of the stroke, then finer around the best.
+    for step in [0.125, 0.03] {
+        for k in 0..motors {
+            for i in 0..n {
+                let from = worst[k].1.clone();
+                for j in -8..=8 {
+                    let mut pose = from.clone();
+                    pose[i] = (pose[i] + f64::from(j) * step * (ends[i][1] - ends[i][0])).clamp(ends[i][0], ends[i][1]);
+                    look(pose, &mut worst);
+                }
+            }
+        }
+    }
+    worst.into_iter().map(|w| w.0).collect()
+}
+
 /// `CycleLoad::held_alone`.
 fn held_alone(sim: &mut Sim) -> Vec<f64> {
     if !sim.machine.set_fault("balancer", "lost", 1.0) {
@@ -1529,10 +1720,12 @@ fn held_alone(sim: &mut Sim) -> Vec<f64> {
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
+    heavy("analyse_cycle");
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     let held_alone = held_alone(sim);
-    cycle_load(sim, views).map(|load| CycleLoad { held_alone, ..load })
+    let held = torque_at_rest(&*sim.machine);
+    cycle_load(sim, views).map(|load| CycleLoad { held_alone, held, ..load })
 }
 
 fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
@@ -1545,12 +1738,16 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     let mut tally = Tally::new(sim, views);
     let (mut passes, mut last, mut start) = (0usize, sim.control.cycle_passes(), 0.0);
-    let (mut started_at, mut before) = (Vec::new(), None);
+    let (mut started_at, mut before) = (Vec::new(), Vec::new());
     // The warm spans measured so far, of `period` passes each, from the pass `span_from`; the settled rises per pass.
     let (mut spans, mut period, mut span_from, mut history) = (0usize, 1usize, 2usize, Vec::new());
     let (mut repeat, mut measured) = (None, None);
     loop {
         sim.step();
+        // A pick refused at the grip (`Sim::pick_refused`): the rest would be the cycle without its payload.
+        if let Some(key) = sim.pick_refused {
+            return Err(CommandError { key });
+        }
         // One cycle can take a minute: a job cancelled meanwhile does not run it to its end.
         if tally.steps.is_multiple_of(4096) {
             check_cancelled();
@@ -1613,7 +1810,7 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     }
     let _ = sim.command(Command::Stop);
     // Stopped in the repeat span: the span before it stays the measured one, the repeat not told.
-    if let (Some((_, done)), Some(load)) = (repeat, measured) {
+    if let (Some((_, done, _)), Some(load)) = (repeat, measured) {
         return Ok(CycleLoad { warm_start: Some(done), ..load });
     }
     let duration = sim.time() - start;
@@ -1645,7 +1842,7 @@ pub fn analyse_trajectory_with(
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     // Every pass starts from the machine's start state (a copy taken here), with the rises the previous one settled.
     let start_state = sim.snapshot();
-    let mut before = None;
+    let mut before = Vec::new();
     for passes in 0.. {
         let started_at = fed_back_rises(sim);
         sim.command(Command::Trajectory(points.clone()))?;
@@ -1723,7 +1920,35 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// Keys that no default config has and a config file may add (see `load_config`): ratings that `verdicts` judges, the
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
-pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
+pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
+    // The strength of struts, welds, bolts and the stand (`strength`).
+    "strength",
+    "strength.strut",
+    "strength.weld",
+    "strength.bolt",
+    "strength.fatigue_safety_factor",
+    "strength.stand_detail_category_pa",
+    "ratings.stand_min_buckling_factor",
+    // The disk margin all loops together are to keep (`mimo`).
+    "ratings.min_disk_margin",
+    // At which temperature rise of its winding, by its sensor, a drive switches off (`fault::Settings`).
+    "drive.motor_temperature_trip_rise_k",
+    // The limit switches beyond the travel (`switches`).
+    "limit_switch",
+    "limit_switch.overtravel_m",
+    "limit_switch.overtravel_rad",
+    // What manufacture and assembly leave of the dimensions (`tolerances`).
+    "tolerances",
+    "tolerances.class",
+    "tolerances.distribution",
+    "tolerances.angle_rad",
+    "tolerances.joint_place_m",
+    "tolerances.zero_m",
+    "tolerances.zero_rad",
+    "tolerances.pitch_m_per_m",
+    "tolerances.squareness_rad",
+    "tolerances.straightness_m_per_m",
+    "tolerances.of",
     // The protective device, the wiring and the cabinet (`practice`).
     "safety",
     "safety.device",
@@ -1735,6 +1960,16 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "safety.drive_response_s",
     "safety.stop_category",
     "safety.distance_m",
+    "safety.curtain_top_m",
+    "safety.hazard_height_m",
+    "safety.edition",
+    "safety.supplement_z_m",
+    "safety.standstill_speed_m_s",
+    "safety.standstill_speed_rad_s",
+    "safety.standstill_window_m",
+    "safety.standstill_window_rad",
+    "safety.brake_reserve",
+    "safety.brake_torque_low_share",
     "wiring",
     "wiring.motor_cable_length_m",
     "wiring.motor_cable_mm2",
@@ -1748,6 +1983,15 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "wiring.supply_cable_mm2",
     "wiring.power_factor",
     "wiring.other_power_w",
+    "wiring.line_choke",
+    "wiring.power_factor_with_choke",
+    "wiring.precharge_ohm",
+    "wiring.motor_cable_max_m",
+    "wiring.supply_short_circuit_ka",
+    "wiring.breaker_capacity_ka",
+    "wiring.breaker_let_through_a2s",
+    "wiring.motor_ambient_c",
+    "wiring.altitude_m",
     "cabinet",
     "cabinet.width_m",
     "cabinet.height_m",
@@ -1758,7 +2002,37 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "cabinet.max_inside_c",
     "cabinet.other_heat_w",
     "cabinet.resistor_inside",
-    "cabinet.drive_loss_share",
+    "cabinet.drive_loss_idle_w",
+    "cabinet.drive_loss_w_per_a",
+    // The performance level of the stop function (`performance`).
+    "stop_function",
+    "stop_function.severity",
+    "stop_function.exposure",
+    "stop_function.avoidance",
+    "stop_function.operations_per_hour",
+    "stop_function.hours_per_day",
+    "stop_function.days_per_year",
+    "stop_input",
+    "stop_input.pfh_per_h",
+    "stop_input.category",
+    "stop_input.mttfd_years",
+    "stop_input.b10d_cycles",
+    "stop_input.dc_avg",
+    "stop_input.ccf_points",
+    "stop_logic",
+    "stop_logic.pfh_per_h",
+    "stop_logic.category",
+    "stop_logic.mttfd_years",
+    "stop_logic.b10d_cycles",
+    "stop_logic.dc_avg",
+    "stop_logic.ccf_points",
+    "stop_output",
+    "stop_output.pfh_per_h",
+    "stop_output.category",
+    "stop_output.mttfd_years",
+    "stop_output.b10d_cycles",
+    "stop_output.dc_avg",
+    "stop_output.ccf_points",
     // The workpiece and the force control (`press`).
     "contact",
     "contact.axis",
@@ -1817,6 +2091,8 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "gearbox.hysteresis_stiffness_factor",
     "gearbox.mesh_stiffness_factor",
     "rack.pressure_angle_deg",
+    // A screw shaft's axial stiffness, where its root section does not give it (`transmission::BallScrew`).
+    "screw.stiffness_ea_n",
     // The housing's highest rise (`charts::utilisation`).
     "ratings.housing_max_rise_k",
     // The maker's printed S1 curve (`s1_torque`).
@@ -1827,6 +2103,13 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "ratings.max_stopping_angle_rad",
     // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
     "ratings.gearbox_rated_input_speed_rpm",
+    // The other ratings a part of the catalogue brings where the config has none: a coupling's or gearbox's, and those of
+    // the bearing on a pulley's shaft.
+    "ratings.gearbox_rated_torque_nm",
+    "ratings.gearbox_max_torque_nm",
+    "ratings.gearbox_max_input_speed_rpm",
+    "ratings.gearbox_reference_speed_rpm",
+    "ratings.pulley_bearing_load_rating_n",
     // The torque the planet bearings' n2B is stated at (`gearbox_life_h`), which a catalogue gearbox with n2B brings.
     "ratings.gearbox_life_reference_torque_nm",
     // The guides' bristle damping fading with the speed (`mech::Lugre::damping`), off where a config has no switch.
@@ -1845,7 +2128,36 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "gripper.release_pressure_pa",
     "gripper.cup_area_m2",
     "gripper.friction_coefficient",
+    "gripper.grip_force_n",
     "gripper.lever_m",
+    // The gripper as a moving body (`grasp::Grasp`).
+    "effects.gripper_dynamics",
+    "gripper.jaw_drive",
+    "gripper.jaw_mass_kg",
+    "gripper.jaw_travel_m",
+    "gripper.jaw_friction_n",
+    "gripper.jaw_clearance_m",
+    "gripper.finger_stiffness_n_m",
+    "gripper.finger_damping_ratio",
+    "gripper.grip_force_n",
+    "gripper.piston_area_m2",
+    "gripper.chamber_dead_volume_m3",
+    "gripper.supply_pressure_bar",
+    "gripper.valve_c_dm3_s_bar",
+    "gripper.valve_b",
+    "gripper.drive_speed_m_s",
+    "gripper.drive_force_n",
+    "gripper.leak_flow_m3_s",
+    "gripper.part_inertia_kgm2",
+    "gripper.part_centre_m",
+    "gripper.stiffness_lateral_n_m",
+    "gripper.stiffness_axial_n_m",
+    "gripper.stiffness_tilt_nm_rad",
+    "gripper.stiffness_twist_nm_rad",
+    "gripper.compliance_damping_ratio",
+    "gripper.lose_slip_m",
+    "ratings.part_slip_tolerance_m",
+    "ratings.part_place_tolerance_m",
     // What the payload is (`gripper::Product`).
     "payload",
     "payload.product",
@@ -1888,9 +2200,10 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "ratings.tracking_tolerance_rad",
     "ratings.pulley_max_torque_nm",
     "ratings.motor_bearing_load_rating_n",
-    // Where the 3D view finds CAD meshes of the parts (`<id>.glb`), a directory relative to the config file (sim-app).
+    // Where the 3D view finds CAD files of the parts: a directory relative to the config file, or a list (sim-app).
     "scene",
     "scene.meshes_dir",
+    "scene.meshes",
     "conveyor",
     "conveyor.enabled",
     "conveyor.direction",
@@ -1915,12 +2228,29 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "conveyor.source.spread",
     "conveyor.source.camera_error",
     "conveyor.source.kinds",
+    // The machine elements of the catalogue (`catalog::ELEMENTS`) and what a named stepper brings.
+    "parts.coupling",
+    "parts.brake",
+    "parts.pinion",
+    "parts.rack",
+    "parts.valve",
+    "parts.cup",
+    "parts.ejector",
+    "parts.bearing",
+    "parts.chain",
+    "motor.pull_out_speed_rad_s",
+    "motor.pull_out_torque_nm",
     "motor.kind",
     "motor.rotor_teeth",
     "motor.detent_torque_nm",
     "effects.detent_torque",
     "drive.microsteps",
     "drive.stepper_current_a",
+    "drive.stepper_control",
+    "effects.standstill_current_reduction",
+    "drive.standstill_current_share",
+    "drive.standstill_delay_s",
+    "ratings.stepper_torque_reserve",
     "motor.rotor_resistance_ohm",
     "motor.magnetizing_inductance_h",
     "motor.stator_leakage_inductance_h",
@@ -2085,19 +2415,144 @@ pub const RATINGS_BEYOND_DEFAULT: [&str; 328] = [
     "fault_law.rod_axial_damping_n_s_m",
     "fault_law.cable_anchor_shift_at_full_m",
     "fault_law.drum_radius_added_at_full",
+    "fault_law.flange_side_friction_at_full",
+    "fault_law.tracking_touch_travel_m",
+    "fault_law.tracking_jam_at_full",
+    "fault_law.tooth_mesh_ripple_at_full",
+    "fault_law.idler_runout_at_full_m",
+    "fault_law.bald_spot_torque_share_at_full",
+    "fault_law.bald_spot_width_m",
+    "fault_law.clamp_plate_play_at_full_m",
+    "fault_law.belt_side_load_at_full",
+    "fault_law.web_width_carrying_at_full",
+    "fault_law.roll_eccentricity_at_full_m",
+    "fault_law.ratcheting_torque_share_at_full",
+    "fault_law.ratcheting_torque_riding",
+    "fault_law.screw_bow_at_full_m",
+    "fault_law.screw_whirl_damping",
+    "fault_law.guide_play_at_full_m",
+    "fault_law.rail_bow_at_full_m",
+    "fault_law.rail_stiffness_left_at_full",
+    "fault_law.chips_drag_at_full",
+    "fault_law.chips_width_m",
+    "fault_law.attraction_left_at_full",
+    "fault_law.turns_shorted_at_full",
+    "fault_law.rotor_bar_resistance_at_full",
+    "fault_law.brake_late_at_full_s",
+    "fault_law.drive_sink_resistance_added",
+    "fault_law.drive_sink_share",
+    "fault_law.drive_sink_derating_band",
+    "fault_law.drive_sink_time_constant_s",
+    "fault_law.transistor_open_at_full",
+    "fault_law.loop_gain_up_at_full",
+    "fault_law.current_gain_left_at_full",
+    "fault_law.current_gain_up_at_full",
+    "fault_law.gate_glitch_at_full_s",
+    "fault_law.overload_room_left_at_full",
+    "fault_law.mains_high_at_full",
+    "fault_law.mains_frequency_hz",
+    "fault_law.resistor_cooling_left_at_full",
+    "fault_law.resistor_size_left_at_full",
+    "fault_law.current_offset_at_full",
+    "fault_law.current_sensor_gain_at_full",
+    "fault_law.temperature_sensor_off_at_full_k",
+    "fault_law.scale_dirt_lost_at_full",
+    "fault_law.scale_dirt_width",
+    "fault_law.reference_switch_moved_at_full_m",
+    "fault_law.reference_switch_moved_at_full_rad",
+    "fault_law.limit_switch_moved_at_full_m",
+    "fault_law.limit_switch_moved_at_full_rad",
+    "fault_law.plc_slow_cycles_at_full",
+    "fault_law.clock_drift_at_full",
+    "fault_law.dancer_sensor_offset_at_full_m",
+    "fault_law.link_filled_mass_at_full",
+    "fault_law.dent_stiffness_left_at_full",
+    "fault_law.bearing_tilt_at_full_rad",
+    "fault_law.link_yield_moment_at_full_nm",
+    "fault_law.link_yield_damping_nm_s_rad",
+    "fault_law.link_bolt_play_at_full_rad",
+    "fault_law.stop_moved_at_full_m",
+    "fault_law.stop_moved_at_full_rad",
+    "fault_law.stop_left_at_full",
+    "fault_law.arm_length_error_at_full_m",
+    "fault_law.hook_snag_stiffness_at_full_n_m",
+    "fault_law.crank_pin_clearance_at_full_m",
+    "fault_law.crank_pin_stiffness_n_m",
+    "fault_law.crank_pin_damping_ratio",
+    "fault_law.cam_wear_at_full_m",
+    "fault_law.part_lost_at_m",
+    "fault_law.tool_play_at_full_m",
+    "fault_law.telescope_play_at_full_rad",
+    "fault_law.cardan_play_at_full_rad",
+    "fault_law.pad_friction_left_at_full",
+    "fault_law.gripper_force_left_at_full",
+    "fault_law.jaw_friction_left_at_full",
+    "fault_law.vacuum_left_at_full",
+    "fault_law.cup_leak_at_full",
+    "fault_law.dancer_pressure_left_at_full",
+    "fault_law.core_stiffness_nm_rad",
+    "fault_law.core_grip_share_sound",
+    "fault_law.core_grip_share_at_full",
+    "fault_law.rod_bow_at_full_m",
+    "fault_law.rod_bending_stiffness_nm2",
+    "fault_law.rod_length_error_at_full_m",
+    "fault_law.joint_grip_at_full_nm",
+    "fault_law.socket_play_at_full_m",
+    "fault_law.worn_socket_hold_at_full_n",
+    "fault_law.rod_springs_hold_at_full_n",
+    "fault_law.socket_depth_m",
+    "fault_law.cable_paid_out_at_full_m",
+    "fault_law.cable_creep_at_full",
+    "fault_law.cable_stretched_stiffness_left_at_full",
+    "fault_law.cable_strength_left_at_full",
+    "fault_law.cable_snag_grip_at_full_n",
+    "fault_law.wheel_grip_share_at_full",
+    "fault_law.stop_range_left_at_full",
+    "fault_law.crossbeam_stiffness_left_at_full",
+    "fault_law.hose_stiffness_at_full_nm_rad",
+    "fault_law.hose_snag_stiffness_at_full_nm_rad",
+    "fault_law.level_error_at_full_rad",
+    "fault_law.frame_warmed_at_full_k",
+    "fault_law.frame_expansion_1_k",
+    "fault_law.frame_half_width_m",
+    "fault_law.frame_height_m",
+    "fault_law.floor_speed_at_full_m_s",
+    "fault_law.floor_vibration_hz",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {
     Verdict { check, motor, value, limit, ok: value <= limit }
 }
 
+/// Whether the config's motor is a stepper on a closed-loop drive (`drive.stepper_control`).
+pub(crate) fn closed_loop_stepper(cfg: &Config) -> bool {
+    crate::catalog::motor_kind(cfg) == "stepper" && crate::stepper::closed_loop(cfg) == Ok(true)
+}
+
 fn at_least(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {
     Verdict { check, motor, value, limit, ok: value >= limit }
 }
 
+/// What a motor's holding brake may be asked to hold, N m: the lowest torque it is sure to have (the low bound of
+/// `motor.brake_torque_nm`, else `safety.brake_torque_low_share` of it) over the reserve `safety.brake_reserve`. `None`
+/// for a motor without a brake, and without effects.holding_brake.
+pub(crate) fn brake_limit(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigError> {
+    let own = crate::catalog::motor_config(cfg, id)?;
+    let torque = own.f64("motor.brake_torque_nm").unwrap_or(0.0);
+    if torque <= 0.0 || !cfg.bool("effects.holding_brake").unwrap_or(false) {
+        return Ok(None);
+    }
+    // The shared brake's bounds are not those of a motor with a brake of its own.
+    let path = Some(format!("motor.{id}.brake_torque_nm")).filter(|path| cfg.f64(path).is_ok());
+    let bound = cfg.f64s(&format!("bounds.{}", path.as_deref().unwrap_or("motor.brake_torque_nm"))).ok();
+    let low = bound.and_then(|b| b.first().copied()).filter(|low| *low <= torque);
+    let share = crate::practice::number(cfg, "safety.brake_torque_low_share", 0.0)?.min(1.0);
+    Ok(Some(low.unwrap_or(share * torque) / crate::practice::positive(cfg, "safety.brake_reserve")?))
+}
+
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
-pub const AT_LEAST: [&str; 14] = [
+pub const AT_LEAST: [&str; 15] = [
     "belt-least-tension",
     "pulley-bearing-life",
     "gearbox-life",
@@ -2112,6 +2567,7 @@ pub const AT_LEAST: [&str; 14] = [
     "fits-space",
     "stand-first-mode",
     "press-margin",
+    "stepper-torque-reserve",
 ];
 
 /// Above 1 it fails (but "belt-least-tension" at exactly 1). A check of `AT_LEAST` at or below zero (a contact, "collision" at no
@@ -2158,6 +2614,9 @@ pub fn utilisation(v: &Verdict) -> f64 {
 /// "pulley-bearing-life", "gearbox-life", "gearbox-gearing-life", "motor-bearing-life" and "guide-life" judge
 /// `pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h` and `guide_life_h` against
 /// `ratings.required_life_h` (they pass at or above it); "belt-tooth-load" judges `belt_tooth_utilisation` against 1.
+///
+/// The checks of `strength::CHECKS` judge the parts of `[strength]` and the stand's buckling, each by the part that uses the
+/// most of what it bears, against 1.
 ///
 /// "singularity" judges the highest condition number of the kinematics' Jacobian in the cycle
 /// (`CycleLoad::condition_peak`, where the machine reports it) against `ratings.max_condition_number`: near a singularity
@@ -2210,9 +2669,14 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         // Peak torque against the torque-speed curve, and the settled winding temperature against the rated rise.
         out.push(at_most("motor-peak", Some(k), m.utilisation, 1.0));
         out.push(at_most("motor-thermal", Some(k), m.winding_rise, rated_rise));
-        // A stepper's load angle against its pull-out angle, pi / 2 electrical: beyond it the rotor falls out of step.
+        // An open-loop stepper's load angle against its pull-out angle, pi / 2 electrical: beyond it the rotor falls out of
+        // step. A closed-loop one keeps its field on the rotor and cannot: it is judged by what its torque-speed curve has
+        // left where the cycle asks most of it.
         if let Some(angle) = m.load_angle {
             out.push(at_most("stepper-synchronism", Some(k), angle, std::f64::consts::FRAC_PI_2));
+        }
+        if let (true, Some(limit)) = (closed_loop_stepper(cfg), rating("stepper_torque_reserve")) {
+            out.push(at_least("stepper-torque-reserve", Some(k), 1.0 - m.utilisation, limit));
         }
         // Siemens' S1 check: the RMS torque at the mean speed against the S1 curve (`s1_torque`), for a servo motor; a
         // stepper's and an induction motor's heat is judged by "motor-thermal" alone.
@@ -2397,11 +2861,27 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     if let (Some(wave), Some(liquid)) = (load.liquid_wave, crate::liquid::Liquid::from_config(cfg)?) {
         out.push(at_most("liquid-spill", None, wave, liquid.limit()));
     }
+    if let Some([slip, placed]) = load.grip {
+        for (check, value, key) in
+            [("part-slip", slip, "part_slip_tolerance_m"), ("part-placed", placed, "part_place_tolerance_m")]
+        {
+            if let Some(limit) = rating(key) {
+                out.push(at_most(check, None, value, limit));
+            }
+        }
+    }
     // Each motor's brake against what it holds when a balancer fails; one without a brake holds nothing.
     for (k, &torque) in load.held_alone.iter().enumerate().filter(|(_, t)| **t > 1e-9) {
         let id = load.motors.get(k).map_or("", |m| &m.id);
         let brake = crate::catalog::motor_config(shared, id)?.f64("motor.brake_torque_nm").unwrap_or(0.0);
         out.push(at_most("brake-holds-alone", Some(k), torque, brake));
+    }
+    // And against what gravity asks of it at rest, with the reserve a brake needs. What gravity does not pull has no row.
+    for (k, &torque) in load.held.iter().enumerate() {
+        let id = load.motors.get(k).map_or("", |m| &m.id);
+        if let Some(limit) = brake_limit(shared, id)?.filter(|limit| torque > 1e-3 * limit) {
+            out.push(at_most("brake-reserve", Some(k), torque, limit));
+        }
     }
     // The machine on its stand against what the stand should sway at least at: a property of the two, not of the cycle.
     if let (Some(limit), Some(stand)) = (rating("stand_min_frequency_hz"), crate::stand::Stand::of(cfg, [0.0; 3])?) {
@@ -2441,6 +2921,7 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             at_most(check.check, check.motor, *value, check.limit)
         });
     }
+    out.extend(crate::strength::worst(&load.strength).map(|j| at_most(j.check, None, j.value, 1.0)));
     // The least clearance to the obstacles against `profile.min_clearance_m`; a contact fails whatever the limit.
     if let Some(clearance) = load.clearance {
         let limit = cfg.non_negative("profile.min_clearance_m")?;
@@ -3038,6 +3519,11 @@ pub fn belt_tooth_worst(cfg: &Config, m: &MotorLoad) -> Result<Option<[f64; 3]>,
 /// discharge while disabled), is checked and left out.
 /// A part by name (`[parts]`, `--motor`, `--drive`, ...) re-centres the bounds of the values it puts in: they are/// scaled by the part's value over the config's own (`catalog::set`), so that a band written for the config's motor and/// drive keeps its relative width around the named part's value. A list taken from a config before its parts were/// applied is read anew from the resolved config by the functions that run the bounds (`followed`).
 pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+    bounds_and(cfg, |_| false)
+}
+
+/// `bounds`, with those that no cycle uses but `also` does (a stop its brakes).
+pub(crate) fn bounds_and(cfg: &Config, also: impl Fn(&str) -> bool) -> Result<Vec<(String, f64, f64)>, ConfigError> {
     fn walk(
         path: &str,
         value: &toml::Value,
@@ -3063,7 +3549,7 @@ pub fn bounds(cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
     if let Ok(table) = cfg.get("bounds") {
         walk("", table, cfg, &mut out)?;
     }
-    out.retain(|(path, ..)| !effect_off(cfg, path));
+    out.retain(|(path, ..)| also(path) || !effect_off(cfg, path));
     Ok(out)
 }
 
@@ -3102,7 +3588,14 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
 /// of them are off. None: a value no cycle uses, the discharge of a disabled drive's DC link. The parts warm with
 /// effects.thermal_feedback too (`sim::heats`).
-const PATH_EFFECTS: [(&str, &[&str]); 37] = [
+const PATH_EFFECTS: [(&str, &[&str]); 44] = [
+    ("gripper.jaw_", &["gripper_dynamics"]),
+    ("gripper.finger_", &["gripper_dynamics"]),
+    ("gripper.valve_", &["gripper_dynamics"]),
+    ("gripper.part_", &["gripper_dynamics"]),
+    ("gripper.stiffness_", &["gripper_dynamics"]),
+    ("gripper.compliance_damping_ratio", &["gripper_dynamics"]),
+    ("drive.standstill_", &["standstill_current_reduction"]),
     ("follower.roller_width_m", &["follower_lift_off"]),
     ("follower.contact_", &["follower_lift_off"]),
     ("follower.guide_friction_n", &["follower_lift_off"]),
@@ -3190,20 +3683,53 @@ impl Band {
     }
 }
 
-/// The cycle of a config, judged.
-fn judged(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Verdict>, ConfigError> {
+/// How many cycles `configured_cycle` keeps.
+const KEPT_CYCLES: usize = 8;
+
+/// The cycle of a config as it is configured (its parts in), measured without the effect views, as `analyse_cycle_with`
+/// on a new `Sim` gives it. The last few are kept, by machine, config and the contents of the files it names: the
+/// verdicts, the error bands, the worst case, the sensitivities, the report and what helps the cycle each start from
+/// this run, and a run is the same whenever it is made (docs/validation.md). The changed configs of a search are not
+/// kept: each is run once.
+pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleLoad>, ConfigError> {
+    static KEPT: Mutex<VecDeque<(Vec<u8>, Arc<CycleLoad>)>> = Mutex::new(VecDeque::new());
+    // A run that panicked did so outside the lock.
+    let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    check_cancelled();
+    let mut key = format!("{}\n{}", entry.id, cfg.to_text()?).into_bytes();
+    for (_, file) in cfg.named_files() {
+        key.push(0);
+        key.extend(std::fs::read(&file).unwrap_or_default());
+    }
+    if let Some((_, load)) = kept().iter().find(|(k, _)| *k == key) {
+        return Ok(load.clone());
+    }
+    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = Arc::new(load);
+    let mut kept = kept();
+    kept.truncate(KEPT_CYCLES - 1);
+    kept.push_front((key, load.clone()));
+    Ok(load)
+}
+
+/// The cycle of a config, judged; `configured`: the config as it is, not one a search changed (`configured_cycle`).
+fn judged(entry: &MachineEntry, cfg: &Config, configured: bool) -> Result<Vec<Verdict>, ConfigError> {
+    if configured {
+        return verdicts(cfg, &*configured_cycle(entry, cfg)?);
+    }
     let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
     verdicts(cfg, &load)
 }
 
 /// The cycle of each config `make(0..count)` makes, judged; the runs are independent, so they share the processors.
-/// In the order of `make`.
+/// In the order of `make`. `configured`: run 0 is the config as it is.
 fn judge_each(
     entry: &MachineEntry,
+    configured: bool,
     count: usize,
     make: impl Fn(usize) -> Result<Config, ConfigError> + Sync,
 ) -> Vec<Result<Vec<Verdict>, ConfigError>> {
-    on_all_cores(count, |run| make(run).and_then(|cfg| judged(entry, &cfg)))
+    on_all_cores(count, |run| make(run).and_then(|cfg| judged(entry, &cfg, configured && run == 0)))
 }
 
 /// The most threads `on_all_cores` starts; 0: one per processor.
@@ -3215,12 +3741,52 @@ pub fn set_max_threads(count: usize) {
     MAX_THREADS.store(count, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`.
-fn threads() -> usize {
+/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`. For other work in parallel
+/// too, so that it keeps to the same share.
+pub fn threads() -> usize {
     match MAX_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
         0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
         count => count,
     }
+}
+
+/// What `set_worker_start` was given.
+static WORKER_START: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has every thread `on_all_cores` starts call `start` first: how a front end with a window ranks them below it. The
+/// first call counts.
+pub fn set_worker_start(start: fn()) {
+    let _ = WORKER_START.set(start);
+}
+
+/// Whether a window waits for this thread (`set_window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    No,
+    /// Its next frame does: what takes longer than a frame belongs in another thread.
+    Yes,
+    /// As `Yes`, and work that takes longer (`heavy`) panics: for tests.
+    Guarded,
+}
+
+thread_local! {
+    static WINDOW: std::cell::Cell<Window> = const { std::cell::Cell::new(Window::No) };
+}
+
+/// Says whether a window waits for this thread, and gives back what was said before.
+pub fn set_window(window: Window) -> Window {
+    WINDOW.replace(window)
+}
+
+/// Whether a window waits for this thread: work a caller elsewhere would wait for is then done in the background.
+pub fn on_window() -> bool {
+    WINDOW.get() != Window::No
+}
+
+/// At the start of work that takes longer than a frame of a window may: named and refused where the thread is guarded.
+#[track_caller]
+pub fn heavy(what: &str) {
+    assert!(WINDOW.get() != Window::Guarded, "{what} on the window's thread: the window stands still meanwhile");
 }
 
 thread_local! {
@@ -3339,6 +3905,7 @@ pub(crate) fn step_done() {
 /// job with the `Cancelled` unwind.
 pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::sync::atomic::Ordering::Relaxed;
+    heavy("on_all_cores");
     let job = current_job();
     plan_steps(count);
     let cancelled = || job.as_ref().is_some_and(|job| job.cancel.load(Relaxed));
@@ -3365,7 +3932,11 @@ pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sy
         worker()
     } else {
         std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(worker)).collect();
+            let ranked = || {
+                WORKER_START.get().inspect(|start| start());
+                worker()
+            };
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(ranked)).collect();
             // All joined before one is passed on: a worker left to the scope would replace the payload.
             let joined: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
             let mut runs = Vec::new();
@@ -3395,7 +3966,7 @@ fn envelope(
     changed: impl Fn(usize) -> Result<Config, ConfigError> + Sync,
 ) -> Result<Vec<Band>, ConfigError> {
     // Run 0 is the config as it is.
-    bands_of(judge_each(entry, count + 1, |run| if run == 0 { Ok(cfg.clone()) } else { changed(run - 1) }))
+    bands_of(judge_each(entry, true, count + 1, |run| if run == 0 { Ok(cfg.clone()) } else { changed(run - 1) }))
 }
 
 /// The bands of these judged runs: per check the envelope, whether every run passed, and the share that did.
@@ -3480,6 +4051,18 @@ pub fn verdict_bands_sampled(
     }
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
+    let rows = sampled(bounds, samples, seed);
+    envelope(entry, cfg, samples, |run| {
+        let mut changed = cfg.clone();
+        for ((path, ..), value) in bounds.iter().zip(&rows[run]) {
+            set_bounded(&mut changed, path, *value)?;
+        }
+        Ok(changed)
+    })
+}
+
+/// The Latin hypercube of `verdict_bands_sampled`: per run a value of each of `bounds`.
+pub(crate) fn sampled(bounds: &[(String, f64, f64)], samples: usize, seed: u64) -> Vec<Vec<f64>> {
     let mut random = sim_core::testkit::Noise(seed);
     let columns: Vec<Vec<f64>> = bounds
         .iter()
@@ -3493,13 +4076,7 @@ pub fn verdict_bands_sampled(
             values
         })
         .collect();
-    envelope(entry, cfg, samples, |run| {
-        let mut changed = cfg.clone();
-        for ((path, ..), values) in bounds.iter().zip(&columns) {
-            set_bounded(&mut changed, path, values[run])?;
-        }
-        Ok(changed)
-    })
+    (0..samples).map(|run| columns.iter().map(|values| values[run]).collect()).collect()
 }
 
 /// The worst combination of the bounds found for one verdict: the verdict as judged there, and per parameter of the
@@ -3590,7 +4167,7 @@ fn worst_search(
         set_bounded(cfg, &bounds[i].0, if high { bounds[i].2 } else { bounds[i].1 })
     };
     // Run 0 is the config as it is, then each parameter at its low and at its high bound.
-    let alone = judge_each(entry, 2 * n + 1, |run| {
+    let alone = judge_each(entry, true, 2 * n + 1, |run| {
         let mut changed = cfg.clone();
         if run > 0 {
             set(&mut changed, (run - 1) / 2, run % 2 == 0)?;
@@ -3641,7 +4218,7 @@ fn worst_search(
                 new.push(corner);
             }
         }
-        let judged = judge_each(entry, new.len(), |k| {
+        let judged = judge_each(entry, false, new.len(), |k| {
             let mut changed = cfg.clone();
             for (i, high) in new[k].iter().enumerate() {
                 set(&mut changed, i, *high)?;
@@ -4919,7 +5496,7 @@ pub fn sensitivity(
     // Run 0 is the config as it is, then each parameter at its low and at its high value.
     let mut runs = on_all_cores(2 * varied.len() + 1, |k| {
         if k == 0 {
-            return run(cfg);
+            return configured_cycle(entry, cfg).ok().map(|load| (*load).clone());
         }
         let (path, _, bounds) = varied[(k - 1) / 2];
         let mut changed = cfg.clone();
@@ -5133,7 +5710,7 @@ fn closed_loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
 }
 
 /// (settle, measure) steps of one frequency of `velocity_loop_response` (`loop_point`): at least 0.1 s and 5 periods each.
-fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
+pub(crate) fn loop_steps(frequency: f64, dt: f64) -> (u64, u64) {
     (whole_periods(frequency, dt, 0.1, 5.0), whole_periods(frequency, dt, 0.1, 5.0))
 }
 
@@ -5210,7 +5787,7 @@ pub struct StepResponse {
 }
 
 /// Tool position of one axis, after letting the machine come to rest at its start pose.
-fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64), ConfigError> {
+pub(crate) fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result<(Sim, f64), ConfigError> {
     check_cancelled();
     let mut sim = Sim::new(entry, cfg)?;
     if axis >= sim.machine.axes().len() {
@@ -5341,7 +5918,7 @@ pub fn velocity_loop_response(
 }
 
 /// The config a velocity loop is measured with (`velocity_loop_response`): effects.gearbox_efficiency off.
-fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
+pub(crate) fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
     let mut lossless = cfg.clone();
     if lossless.get("effects.gearbox_efficiency").is_ok() {
         lossless.set_text("effects.gearbox_efficiency = false")?;
@@ -5782,7 +6359,7 @@ fn margin_states(cfg: &Config) -> Result<Vec<(Vec<f64>, bool)>, ConfigError> {
 
 /// `cfg` with the machine starting at `pose`, with the payload gone (`effects.payload` off: its mass is 0) where it is
 /// not `payload`.
-fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
+pub(crate) fn at_pose(cfg: &Config, pose: &[f64], payload: bool) -> Result<Config, ConfigError> {
     let mut at = cfg.clone();
     at.set_text(&format!("start.pose = {pose:?}"))?;
     if !payload {
@@ -6629,6 +7206,45 @@ mod tests {
         assert_eq!(period_of(&rises(&[100.0, 90.0, 80.0, 100.0])), None);
     }
 
+    /// A winding that settles at 30 K started up to 25 K and at 24 K above it: no rise settles at itself. The spans from
+    /// 24.9 K (+5.1) and 25.1 K (-1.1) balance at shares 1.1 / 6.2 and 5.1 / 6.2: 24.9 + 0.2 x 5.1 / 6.2 = 25.0645 K. Where
+    /// the settled rise falls smoothly, 14 - 0.4 r, two spans give its fixed point 10 K; two on one side of it none.
+    #[test]
+    fn the_warm_start_stays_at_the_jump_of_a_settled_rise() {
+        let spans = |rises: &[[f64; 2]]| -> Vec<_> { rises.iter().map(|[r, s]| (vec![*r], vec![*s])).collect() };
+        let (at, off) = super::balance(&spans(&[[2.0, 30.0], [24.9, 30.0], [25.1, 24.0]])).unwrap();
+        assert!((at[0] - (24.9 + 0.2 * 5.1 / 6.2)).abs() < 1e-9 && off < 1e-9, "{at:?} {off}");
+        let (at, off) = super::balance(&spans(&[[9.6, 10.16], [10.3, 9.88]])).unwrap();
+        assert!((at[0] - 10.0).abs() < 1e-9 && off < 1e-9, "{at:?} {off}");
+        assert_eq!(super::balance(&spans(&[[9.2, 10.32], [9.5, 10.2]])), None);
+    }
+
+    /// Two rises that act on each other: a guide that settles at 14 - 0.4 g and a gearbox at 20 - 0.6 g - 0.5 h, by hand
+    /// g = 14 / 1.4 = 10 K and h = (20 - 6) / 1.5 = 9.3333 K. Three spans (two steps apart, as many as rises) show both
+    /// slopes of each, so the next starts at the fixed point; a slope per rise takes the guide's part of the gearbox's
+    /// change for the gearbox's own and is still 0.06 K off (as before 23 December 2026).
+    #[test]
+    fn the_warm_start_finds_the_fixed_point_of_rises_that_act_on_each_other() {
+        let settle = |r: &[f64]| vec![14.0 - 0.4 * r[0], 20.0 - 0.6 * r[0] - 0.5 * r[1]];
+        let mut spans: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
+        let mut start = vec![4.0, 1.0];
+        for _ in 0..3 {
+            let settled = settle(&start);
+            spans.push((start, settled));
+            start = super::next_start(&spans);
+        }
+        assert!((start[0] - 10.0).abs() < 1e-9 && (start[1] - 28.0 / 3.0).abs() < 1e-9, "{start:?}");
+    }
+
+    /// Spans on both sides of a jump whose slopes together send the next start 25 K off (to 64.9 and 41.1 K) for a gap of
+    /// 0.6 K: each rise's own slope, 0.875 and 1 clamped to 0.5, moves it by twice its gap, -2 x 0.6 and 2 x 0.4 K.
+    #[test]
+    fn the_warm_start_steps_no_further_than_twice_the_gap() {
+        let spans = [([40.0, 30.0], [40.3, 30.3]), ([40.5, 29.6], [39.8, 30.0]), ([39.7, 29.3], [39.1, 29.7])];
+        let start = super::next_start(&spans.map(|(r, s)| (r.to_vec(), s.to_vec())));
+        assert!((start[0] - 38.5).abs() < 1e-9 && (start[1] - 30.1).abs() < 1e-9, "{start:?}");
+    }
+
     /// Steps 1 to 5 where 5, 4 and 2 fail and 3 and 1 pass: the fastest that passes is 3, after judging 5, 4 and 3 (a
     /// bisection from 0 and 5 would judge 2, fail, and end at step 1). None pass: `None`, all five judged.
     #[test]
@@ -6826,6 +7442,7 @@ line_module_efficiency = 0.9
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            held: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,
             space_margin: None,
@@ -6853,6 +7470,7 @@ line_module_efficiency = 0.9
             budget: None,
             part_rises: Vec::new(),
             checks: Vec::new(),
+            strength: Vec::new(),
             clearance: None,
             contact: None,
             own_clearance: None,
@@ -6861,6 +7479,7 @@ line_module_efficiency = 0.9
             conveyor: None,
             held_accelerations: Vec::new(),
             liquid_wave: None,
+            grip: None,
         };
         close(guide_life_km(&cfg, &load).unwrap(), 6250.0, "guide km");
         close(guide_life_h(&cfg, &load).unwrap(), 6944.444, "guide h");

@@ -137,7 +137,12 @@ fn cruising(entry: &MachineEntry, mut cfg: Config, cruise: f64) -> Config {
 /// across 0.68 m; the whole lag is within 0.13 % of it.
 fn cruise_following_error(entry: &MachineEntry, edit: &[&str]) -> (f64, f64) {
     // 0.15 s to settle and 1600 base steps to measure on.
-    let cfg = cruising(entry, config(entry, edit), 0.25);
+    let mut cfg = cruising(entry, config(entry, edit), 0.25);
+    // A free cruise: the screw press reaches its forming within it (11 kN, the lag 1.5 % off v / Kv for as long as the
+    // torque rises; 0.09 % without, 24 December 2026).
+    if cfg.get("effects.process_force").is_ok() {
+        cfg.set_text("effects.process_force = false").unwrap();
+    }
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let v_max = sim.machine.axes()[0].max_vel;
     let kv = cfg.f64("drive.kv_1_s").unwrap();
@@ -334,8 +339,16 @@ fn a_move_arrives_and_comes_to_rest() {
 
 /// The machines that work on a process (a press, a cross cutter, a flying saw, a disc cam's stroke) and carry their load
 /// through the whole cycle: their cycles keep the payload, and no gripper acts.
-const NO_GRIPPER: &[&str] =
-    &["slider-crank", "rotary-knife", "flying-saw", "disc-cam", "toggle-press", "geneva-drive", "cam-indexer"];
+const NO_GRIPPER: &[&str] = &[
+    "slider-crank",
+    "rotary-knife",
+    "flying-saw",
+    "disc-cam",
+    "toggle-press",
+    "toggle-press-screw",
+    "geneva-drive",
+    "cam-indexer",
+];
 
 #[test]
 fn the_cycle_visits_every_segment_and_switches_the_payload() {
@@ -792,7 +805,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("delta-h4", "effects.arm_tube_inertia"),
     // The crank-cam crate's common switch: the disc cam works on no process.
     ("disc-cam", "effects.process_force"),
-    // The crank-cam crate's common switch: only the toggle press has a press frame to stretch.
+    // The crank-cam crate's common switch: only the toggle presses have a press frame to stretch.
     ("slider-crank", "effects.frame_stretch"),
     ("rotary-knife", "effects.frame_stretch"),
     ("flying-saw", "effects.frame_stretch"),
@@ -810,6 +823,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("rotary-knife", "effects.follower_lift_off"),
     ("flying-saw", "effects.follower_lift_off"),
     ("toggle-press", "effects.follower_lift_off"),
+    ("toggle-press-screw", "effects.follower_lift_off"),
     ("geneva-drive", "effects.follower_lift_off"),
     ("cam-indexer", "effects.follower_lift_off"),
     ("disc-cam", "effects.table_twist"),
@@ -817,6 +831,7 @@ const UNREAD: &[(&str, &str)] = &[
     ("rotary-knife", "effects.table_twist"),
     ("flying-saw", "effects.table_twist"),
     ("toggle-press", "effects.table_twist"),
+    ("toggle-press-screw", "effects.table_twist"),
     // Read by machine files' gantries only, as its config says.
     ("t-gantry", "effects.gantry_yaw"),
 ];
@@ -1550,6 +1565,7 @@ mod across_the_bounds {
         cam_indexer: "cam-indexer",
         mover_track: "mover-track",
         overhead_crane: "overhead-crane",
+        toggle_press_screw: "toggle-press-screw",
         exct_30: "EXCT-30",
         t_gantry_conveyor: "t-gantry-conveyor",
         arm5_tool: "arm5-tool",
@@ -1838,7 +1854,9 @@ fn a_cam_changed_under_way_leaves_the_shaper_the_plan_as_it_ran() {
 /// The crane's cycle picks at segment 2 with the hook at 2.85 m. With its hook block and the floor, the payload stands on
 /// the floor under the hook block: with the floor 2.7 m high the hook block would hang 0.15 m over it, inside the payload
 /// (the two boxes' half heights are 0.28 m), and the cycle is refused with the segment and that reason; 2.5 m high, 0.35
-/// m over it, it is taken, and without the hook block (the hook alone) at 2.7 m too.
+/// m over it, it is taken, and without the hook block (the hook alone) at 2.7 m too. The sling is 1 m: over a floor at
+/// 1.8 m the hook block would hang 1.05 m high, 5 cm short of the payload, and the cycle is refused for that; at 1.9 m
+/// (0.95 m) it is taken. Before, a payload appeared on the sling in the air.
 #[test]
 fn a_pick_whose_hook_block_would_hang_inside_the_payload_is_refused() {
     let entry = sim_machines::find("overhead-crane").unwrap();
@@ -1856,6 +1874,9 @@ fn a_pick_whose_hook_block_would_hang_inside_the_payload_is_refused() {
     assert_eq!(with(2.7, true), Some(("error-pick-hook-in-payload", "cycle.segment[2]".to_string())));
     assert_eq!(with(2.5, true), None);
     assert_eq!(with(2.7, false), None);
+    assert_eq!(with(1.8, true), Some(("error-pick-out-of-sling-reach", "cycle.segment[2]".to_string())));
+    assert_eq!(with(1.9, true), None);
+    assert_eq!(with(1.8, false), None);
 }
 
 /// The margins at a pose of the cycle are taken in the payload state the cycle has there (`margin_payloads`), not the

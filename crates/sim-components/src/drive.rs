@@ -13,7 +13,7 @@
 //! U / sqrt(3), that is U / sqrt(6) RMS: the winding gets sqrt(3/2) U at most (`WINDING_PER_DC_LINK`).
 
 use sim_core::testkit::Noise;
-use sim_core::{Config, ConfigError};
+use sim_core::{Config, ConfigError, Relaxing};
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
 
@@ -153,10 +153,17 @@ pub struct DriveParams {
     pub precontrol: Precontrol,
     /// motor.kind: the motor the drive turns (`Motor`); the servo motor this module models by default.
     pub motor: Motor,
+    /// The data of the injected faults (`motor_faults`).
+    #[serde(default)]
+    pub laws: crate::motor_faults::Laws,
+    /// The rectifier's voltage of the moment as a share of `bus_voltage`: below 1 with a phase of the mains gone alone
+    /// (`SupplyFaults::rectified`).
+    #[serde(default = "one")]
+    pub rectifier: f64,
 }
 
 /// motor.kind: "servo" (the default, the permanent-magnet servo motor of this module), "stepper" (`stepper::Stepper`
-/// behind an open-loop step and direction drive) or "induction" (`induction::Induction` on a frequency converter).
+/// behind an open-loop step and direction drive, or closed loop on its encoder) or "induction" (`induction::Induction` on a frequency converter).
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Motor {
     #[default]
@@ -175,12 +182,12 @@ impl Motor {
         }
     }
 
-    /// Whether the drive runs the motor without its speed loop: the stepper's step generator and the induction motor's
+    /// Whether the drive runs the motor without its speed loop: an open-loop stepper's step generator and the induction motor's
     /// V/f control follow the speed setpoint open loop, and take no torque setpoint.
     pub fn open_loop(&self) -> bool {
         match self {
             Self::Servo => false,
-            Self::Stepper(_) => true,
+            Self::Stepper(s) => !s.closed,
             Self::Induction(m) => !m.field_oriented,
         }
     }
@@ -191,6 +198,15 @@ impl Motor {
 /// first and the last three at rest; the other motors keep theirs in `Phases::x`.
 pub const WINDING_STATES: usize = 7;
 
+/// What of a winding holds over a base step, as its temperature moves only at the step's end: `Drive::flux` and
+/// `Drive::winding_resistance`; and whether a fault of the winding itself is there (`Drive::winding_faulty`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held {
+    pub flux: f64,
+    pub resistance: f64,
+    pub faulty: bool,
+}
+
 /// The state of a stepper's or an induction motor's windings and drive beside the servo's (`Motor`); unused for the servo.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Phases {
@@ -198,8 +214,14 @@ pub struct Phases {
     pub x: [f64; 4],
     /// The voltages held over the base step (stepper: phases a and b; induction: d and q).
     pub u: [f64; 2],
-    /// The current controllers' integrators (induction, field-oriented).
+    /// The current controllers' integrators (field-oriented: d and q).
     pub integral: [f64; 2],
+    /// Stepper: the voltages under way through the current loop's computation delay (closed loop), and for how long the
+    /// step generator has stood on its microstep, s (open loop).
+    #[serde(default)]
+    pub queue: VecDeque<[f64; 2]>,
+    #[serde(default)]
+    pub stood: f64,
     /// The rotor at the end of the last step: its angle and speed at the motor, rad and rad/s.
     pub angle: f64,
     pub speed: f64,
@@ -484,13 +506,21 @@ impl DriveParams {
         // The three switches of 14 November 2026 read as off where a config has none; their keys only when on.
         let switched =
             |effect: &str| -> Result<bool> { Ok(cfg.get(&format!("effects.{effect}")).is_ok() && on(effect)?) };
-        let field_weakening = if switched("field_weakening")? {
+        let motor = Motor::from_config(cfg)?;
+        // A closed-loop stepper's d-q model is its own two phases': the rotor teeth and the one inductance.
+        let closed_stepper = match &motor {
+            Motor::Stepper(s) if s.closed => Some(s.weakening(cfg.positive("motor.inductance_h")?)),
+            _ => None,
+        };
+        let field_weakening = if !switched("field_weakening")? {
+            None
+        } else if closed_stepper.is_some() {
+            closed_stepper
+        } else {
             Some(FieldWeakening {
                 pole_pairs: cfg.positive("motor.pole_pairs")?,
                 d_inductance: cfg.positive("motor.d_inductance_h")?,
             })
-        } else {
-            None
         };
         let thermal_time_constant = cfg.positive("motor.thermal_time_constant_s")?;
         let thermal_nodes = if switched("motor_thermal_nodes")? {
@@ -565,7 +595,6 @@ impl DriveParams {
         } else {
             None
         };
-        let motor = Motor::from_config(cfg)?;
         let servo = matches!(motor, Motor::Servo);
         let saturation = if on("torque_saturation")? { 1.0 - kt_at_max / kt } else { 0.0 };
         let max_current = cfg.positive("motor.max_current_a")?;
@@ -616,6 +645,8 @@ impl DriveParams {
             magnet_coefficient,
             resistor_heating,
             precontrol,
+            laws: crate::motor_faults::Laws::from_config(cfg)?,
+            rectifier: 1.0,
             motor,
             field_weakening,
             overload: Overload::from_config(cfg)?,
@@ -684,7 +715,7 @@ impl DriveParams {
             current_delay: delay("current_delay_cycles")?,
             velocity_delay: delay("velocity_delay_cycles")?,
             inductance: cfg.positive("motor.inductance_h")?,
-            pole_pairs: match (&field_weakening, cfg.get("motor.pole_pairs")) {
+            pole_pairs: match (closed_stepper.as_ref().or(field_weakening.as_ref()), cfg.get("motor.pole_pairs")) {
                 (Some(fw), _) => fw.pole_pairs,
                 (None, Ok(_)) => cfg.positive("motor.pole_pairs")?,
                 (None, Err(_)) => 0.0,
@@ -723,7 +754,7 @@ impl DriveParams {
             if self.limit { self.torque_curve_at(speed, max_voltage) } else { (f64::NEG_INFINITY, f64::INFINITY) };
         // The induction motor has no servo torque constant: its curve holds the drive's current itself
         // (`Induction::torque_curve`), as the field-weakened curve does (`field_weakened_torque`, the current circle).
-        let curve_has_it = matches!(self.motor, Motor::Induction(_)) || (self.limit && self.field_weakening.is_some());
+        let curve_has_it = matches!(&self.motor, Motor::Induction(_)) || (self.limit && self.field_weakening.is_some());
         if self.drive_max_current.is_finite() && !curve_has_it {
             let most = self.torque_of(self.drive_max_current);
             (low.max(-most), high.min(most))
@@ -794,13 +825,17 @@ impl DriveParams {
     /// The RMS phase current with which the winding, warm at its rated rise, holds the air-gap torque `torque` at `speed`,
     /// and the current that heats it (`Drive::thermal_current`): the d current of field weakening is in both, an
     /// induction motor's magnetizing current too and its rotor's loss in the second. For judging a plan without a run
-    /// (`control::cycle`). A stepper's are 0: its drive holds the same current whatever the motion, no plan changes it.
+    /// (`control::cycle`). An open-loop stepper's are 0: its drive sets its current whatever the torque, no plan changes it.
     pub fn steady_currents(&self, torque: f64, speed: f64) -> (f64, f64) {
         let resistance = if self.heating { self.resistance_at(self.rated_rise) } else { self.resistance };
         match &self.motor {
             Motor::Servo => {
                 let (q, most) = (self.current_for(torque), self.max_current.min(self.drive_max_current));
                 let current = q.hypot(self.d_current_for(q, speed, self.max_voltage, most, resistance, 1.0));
+                (current, current)
+            }
+            Motor::Stepper(s) if s.closed => {
+                let current = s.steady_current(self, torque, speed, resistance);
                 (current, current)
             }
             Motor::Stepper(_) => (0.0, 0.0),
@@ -894,8 +929,16 @@ impl DriveParams {
     /// current circle of the motor's maximum current and the voltage circle of `max_voltage`, over every d current
     /// from 0 to minus the maximum current (golden section; the torque rises to one top and falls).
     /// `imax` is the radius of the current circle, the phase current's: the motor's maximum current, or the drive's where
-    /// that is lower (`torque_curve_at`).
-    fn field_weakened_torque(&self, fw: &FieldWeakening, speed: f64, umax: f64, motoring: bool, imax: f64) -> f64 {
+    /// that is lower (`torque_curve_at`). No more than `most`, which the search stops at.
+    fn field_weakened_torque(
+        &self,
+        fw: &FieldWeakening,
+        speed: f64,
+        umax: f64,
+        motoring: bool,
+        imax: f64,
+        most: f64,
+    ) -> f64 {
         let r = self.resistance;
         let w = fw.pole_pairs * speed;
         let (a, b) = (w * fw.d_inductance, w * self.inductance);
@@ -921,11 +964,19 @@ impl DriveParams {
             let t = self.torque_with(q, d, 1.0);
             (if motoring { t } else { -t }).max(0.0)
         };
+        // Below the speed where the voltage counts the current circle alone gives it, without a d current.
+        let plain = torque(0.0);
+        if plain >= most {
+            return most;
+        }
         let (mut lo, mut hi) = (-imax, 0.0);
         let g = 0.5 * (5f64.sqrt() - 1.0);
         let (mut x1, mut x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
         let (mut f1, mut f2) = (torque(x1), torque(x2));
         for _ in 0..40 {
+            if f1.max(f2) >= most {
+                return most;
+            }
             if f1 < f2 {
                 (lo, x1, f1) = (x1, x2, f2);
                 x2 = lo + g * (hi - lo);
@@ -936,7 +987,7 @@ impl DriveParams {
                 f1 = torque(x1);
             }
         }
-        f1.max(f2).max(torque(0.0))
+        f1.max(f2).max(plain).min(most)
     }
 
     /// Without field weakening: the largest current magnitude the voltage `umax` leaves at a speed of at least 0, within the
@@ -1021,8 +1072,8 @@ impl DriveParams {
         if let Some(fw) = &self.field_weakening {
             let imax = self.max_current.min(self.drive_max_current);
             let (motoring, braking) = (
-                self.field_weakened_torque(fw, speed.abs(), max_voltage, true, imax).min(self.peak_torque),
-                self.field_weakened_torque(fw, speed.abs(), max_voltage, false, imax).min(self.peak_torque),
+                self.field_weakened_torque(fw, speed.abs(), max_voltage, true, imax, self.peak_torque),
+                self.field_weakened_torque(fw, speed.abs(), max_voltage, false, imax, self.peak_torque),
             );
             return if speed >= 0.0 { (-braking, motoring) } else { (-motoring, braking) };
         }
@@ -1085,8 +1136,8 @@ impl DriveParams {
         let umax = self.dc_gain() * dc_voltage;
         let (motoring, braking) = match &self.field_weakening {
             Some(fw) => (
-                self.field_weakened_torque(fw, speed.abs(), umax, true, self.max_current),
-                self.field_weakened_torque(fw, speed.abs(), umax, false, self.max_current),
+                self.field_weakened_torque(fw, speed.abs(), umax, true, self.max_current, f64::INFINITY),
+                self.field_weakened_torque(fw, speed.abs(), umax, false, self.max_current, f64::INFINITY),
             ),
             None => (
                 self.torque_of(self.voltage_limited_current(speed.abs(), umax, true)),
@@ -1098,14 +1149,15 @@ impl DriveParams {
 
     /// The rates of drive `d`'s electrical states `w` (`WINDING_STATES`, as `Drive::winding_states` gives them) at a
     /// moment of a base step, with the rotor at `angle` and `speed` at the motor, into `rates`; returns the motor torque.
-    /// The servo's are `winding_rates` and `torque_with`.
-    pub fn motor_rates(&self, d: &Drive, w: &[f64], angle: f64, speed: f64, rates: &mut [f64]) -> f64 {
-        match &self.motor {
+    /// The servo's are `winding_rates` and `torque_with`. `held` is `Drive::held` at the step's start.
+    pub fn motor_rates(&self, d: &Drive, held: Held, w: &[f64], angle: f64, speed: f64, rates: &mut [f64]) -> f64 {
+        let (angle, speed) = if held.faulty { d.seen(self, angle, speed) } else { (angle, speed) };
+        let torque = match &self.motor {
             Motor::Servo => {
-                let (i, flux) = (w[0], d.flux(self));
+                let (i, flux) = (w[0], held.flux);
                 rates[..4].copy_from_slice(&self.winding_rates(
                     d.voltage,
-                    d.winding_resistance(self),
+                    held.resistance,
                     i,
                     speed,
                     d.d_current,
@@ -1114,9 +1166,10 @@ impl DriveParams {
                 rates[4..].fill(0.0);
                 self.torque_with(i, d.d_current, flux) - self.iron_drag(speed)
             }
-            Motor::Stepper(s) => s.rates(self, d, w, angle, speed, rates),
-            Motor::Induction(m) => m.rates(self, d, w, speed, rates),
-        }
+            Motor::Stepper(s) => s.rates(self, d, held.resistance, w, angle, speed, rates),
+            Motor::Induction(m) => m.rates(self, d, held.resistance, w, angle, speed, rates),
+        };
+        if held.faulty { d.with_faults(self, w, torque, angle, speed, rates) } else { torque }
     }
 }
 
@@ -1203,61 +1256,89 @@ pub enum DriveMode {
 /// What the injected faults (`inject`) have done to one drive and its motor: set by `Controller::set_drive_fault`, read where
 /// the plant acts. The controller's own parameters (`DriveParams`) stay as built, so the drive does not know.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DriveFaults {
     /// The share of the magnets' flux that is gone (a demagnetised rotor), 0 to below 1: the motor makes `1 - flux_loss`
     /// of the torque for its current and puts out as much less back-EMF.
     pub flux_loss: f64,
     /// The share of the force constant that the motor's place takes (`Machine::motor_flux_loss`: a dead coil segment under a
     /// mover), set every step; the flux is what both leave.
-    #[serde(default)]
     pub segment_loss: f64,
+    /// What a linear motor's field has gained by its air gap (`linear_motor`, `gap_closed` and `gap_opened`), as a share of it: the root
+    /// of the attraction's gain, less 1.
+    pub gap: f64,
     /// The factor on the torque limits (a drive that derates, a supply that gives less current), above 0 and at most 1.
     pub limit_scale: f64,
     /// The encoder's constant error, rad at the motor (a slipped coupling or a loose scale).
     pub encoder_offset: f64,
     /// The inverter's dead zone (dead time, a worn output stage), as a share of the peak torque: the torque the drive gives
     /// is its command less this towards zero, so that a command inside the band gives nothing.
-    #[serde(default)]
     pub dead_band: f64,
     /// The encoder is stuck: it keeps the last reading (a broken cable, a hung interface). Intermittent, a dropout.
-    #[serde(default)]
     pub frozen: bool,
     /// The standard deviation of the noise on the reading, rad (a dirty scale, a loose connector).
-    #[serde(default)]
     pub noise: f64,
     /// The amplitude of the error once per revolution, rad (the disc mounted off-centre).
-    #[serde(default)]
     pub eccentricity: f64,
     /// A phase is open. Stepper: phase A's current setpoint is 0 (the chopper takes the current down at once), and the motor
     /// has the torque of phase B alone, which is nothing where the drive's vector points along A. Induction: phase a carries
     /// no current and the fluxes are kept in the stator's frame (`induction::Induction::reframe`).
-    #[serde(default)]
     pub phase_open: bool,
     /// The amplitude of a torque on the load once per revolution of the shaft, as a share of the peak torque (`Sim::disturbance`).
-    #[serde(default)]
     pub eccentric_load: f64,
     /// The share of a servo's torque a lost phase takes at the worst electrical angle (`Drive::phase_share`).
-    #[serde(default)]
     pub phase_lost: f64,
     /// The angle a servo's commutation is off by, electrical rad.
-    #[serde(default)]
     pub commutation: f64,
     /// What the velocity loop's gains have lost, 0 to below 1.
-    #[serde(default)]
     pub gain_loss: f64,
     /// What the winding's resistance has gained, as a share of it.
-    #[serde(default)]
     pub resistance_gain: f64,
     /// The amplitude of a resolver's error twice per electrical revolution, rad at the motor.
-    #[serde(default)]
     pub resolver: f64,
     /// The step the encoder's reading has fallen back to, rad; 0 its own.
-    #[serde(default)]
     pub coarse_step: f64,
     /// What the encoder reads beyond the motor's angle since the wrong gearbox was fitted: the axis was homed with it, so the reading
     /// was right where it was put on (`Controller::motors_rehomed`), rad.
-    #[serde(default)]
     pub homed: f64,
+    /// What the encoder reads beyond the motor's angle since the axis was homed on a reference switch that is not where it should be
+    /// (`switches::Switches::home`), rad.
+    pub reference: f64,
+    /// The share of one phase's turns that is short-circuited (`motor_faults`).
+    pub turns_shorted: f64,
+    /// The winding has a short to the frame: the drive trips (`fault::Monitor::GroundFault`).
+    pub ground_short: bool,
+    /// What an induction motor's rotor resistance has gained along one axis of the rotor (a broken bar), as a share of it.
+    pub rotor_bar: f64,
+    /// Two phases of the motor's cable are crossed.
+    pub swapped: bool,
+    /// The share of its phase's half waves a transistor that does not switch on takes at the worst electrical angle.
+    pub transistor_open: f64,
+    /// The servo's commutation goes by three Hall sensors, and one of them is stuck.
+    pub hall_steps: bool,
+    pub hall_stuck: bool,
+    /// Phase a's current sensor: its offset, A, and its gain's error.
+    pub current_offset: f64,
+    pub current_gain: f64,
+    /// What the current loop's gains have lost and gained, and what the velocity loop's have gained, as shares of them.
+    pub current_gain_loss: f64,
+    pub current_gain_up: f64,
+    pub gain_up: f64,
+    /// How long a gate still fires by itself, s, and the severity it was set off with (so that it goes off once as the fault comes).
+    pub glitch: f64,
+    pub glitch_set: f64,
+    /// What the heat sink's thermal resistance has gained without its fan, as a share of it, and its temperature then, in units of the one the
+    /// drive derates from (`Drive::warm_sink`).
+    pub fan: f64,
+    pub sink: f64,
+    /// What the drive's overload image has lost of its room between the rated load and the trip, as a share of it.
+    pub overload_early: f64,
+    /// What the winding's temperature sensor reads too much and too little, K.
+    pub temperature_high: f64,
+    pub temperature_low: f64,
+    /// How much of a cycle the drive's clock loses to the controller's in each, and how much of one it is behind now.
+    pub drift: f64,
+    pub behind: f64,
 }
 
 impl Default for DriveFaults {
@@ -1265,6 +1346,7 @@ impl Default for DriveFaults {
         Self {
             flux_loss: 0.0,
             segment_loss: 0.0,
+            gap: 0.0,
             limit_scale: 1.0,
             encoder_offset: 0.0,
             dead_band: 0.0,
@@ -1280,6 +1362,28 @@ impl Default for DriveFaults {
             resolver: 0.0,
             coarse_step: 0.0,
             homed: 0.0,
+            reference: 0.0,
+            turns_shorted: 0.0,
+            ground_short: false,
+            rotor_bar: 0.0,
+            swapped: false,
+            transistor_open: 0.0,
+            hall_steps: false,
+            hall_stuck: false,
+            current_offset: 0.0,
+            current_gain: 0.0,
+            current_gain_loss: 0.0,
+            current_gain_up: 0.0,
+            gain_up: 0.0,
+            glitch: 0.0,
+            glitch_set: 0.0,
+            fan: 0.0,
+            sink: 0.0,
+            overload_early: 0.0,
+            temperature_high: 0.0,
+            temperature_low: 0.0,
+            drift: 0.0,
+            behind: 0.0,
         }
     }
 }
@@ -1295,11 +1399,38 @@ pub struct SupplyFaults {
     pub resistor_open: bool,
     /// The factor on the DC link's capacitance (electrolytic capacitors that dry out).
     pub capacitance: f64,
+    /// The factor on a mains that is too high.
+    #[serde(default = "one")]
+    pub swell: f64,
+    /// A phase of the mains is gone: the rectifier has one line voltage left, whose pulses it charges the DC link with.
+    #[serde(default)]
+    pub phase_lost: bool,
+    /// The factors on what the braking resistor gives off to the air (dust on it) and on its powers (one too small).
+    #[serde(default = "one")]
+    pub resistor_cooling: f64,
+    #[serde(default = "one")]
+    pub resistor_size: f64,
+    /// The line module feeds nothing back.
+    #[serde(default)]
+    pub feedback_lost: bool,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 impl Default for SupplyFaults {
     fn default() -> Self {
-        Self { sag: 1.0, resistor_open: false, capacitance: 1.0 }
+        Self {
+            sag: 1.0,
+            resistor_open: false,
+            capacitance: 1.0,
+            swell: 1.0,
+            phase_lost: false,
+            resistor_cooling: 1.0,
+            resistor_size: 1.0,
+            feedback_lost: false,
+        }
     }
 }
 
@@ -1313,6 +1444,20 @@ impl DriveParams {
     pub(crate) fn set_supply_values(&mut self, v: [f64; 4]) {
         [self.bus_voltage, self.max_voltage, self.resistor_peak, self.dc_capacitance] = v;
     }
+
+    /// What a braking resistor's cooling and size and the line module's way back make of these parameters: the resistor's continuous power
+    /// and time constant (its heat capacity stays) and the power fed back, as `SupplyFaults::apply_heat` changes them.
+    pub(crate) fn heat_values(&self) -> [f64; 3] {
+        let r = self.resistor_heating.map_or([1.0; 2], |r| [r.continuous_power, r.time_constant]);
+        [r[0], r[1], self.line_max_power]
+    }
+
+    pub(crate) fn set_heat_values(&mut self, v: [f64; 3]) {
+        if let Some(r) = &mut self.resistor_heating {
+            [r.continuous_power, r.time_constant] = [v[0], v[1]];
+        }
+        self.line_max_power = v[2];
+    }
 }
 
 impl SupplyFaults {
@@ -1320,11 +1465,26 @@ impl SupplyFaults {
     pub(crate) fn apply(&self, built: [f64; 4]) -> [f64; 4] {
         // (An infinite voltage limit, the effect off, stays infinite.)
         [
-            built[0] * self.sag,
-            built[1] * self.sag,
-            if self.resistor_open { 0.0 } else { built[2] },
+            built[0] * self.sag * self.swell,
+            built[1] * self.sag * self.swell,
+            if self.resistor_open { 0.0 } else { built[2] * self.resistor_size },
             built[3] * self.capacitance,
         ]
+    }
+
+    /// The values `built` (`DriveParams::heat_values`) with the faults in force.
+    pub(crate) fn apply_heat(&self, built: [f64; 3]) -> [f64; 3] {
+        [
+            built[0] * self.resistor_cooling * self.resistor_size,
+            built[1] / self.resistor_cooling,
+            if self.feedback_lost { 0.0 } else { built[2] },
+        ]
+    }
+
+    /// The voltage a rectifier with one line voltage left gives at the time `t` (s), as a share of the one it holds with three, whose
+    /// peak that is.
+    pub(crate) fn rectified(&self, mains: f64, t: f64) -> f64 {
+        if self.phase_lost { (mains * t).sin().abs() } else { 1.0 }
     }
 }
 
@@ -1561,10 +1721,29 @@ impl Drive {
         let voltage = self.winding_resistance(p) * self.current;
         (self.voltage, self.current_integral) = (voltage, voltage);
         self.voltage_queue.iter_mut().for_each(|v| *v = voltage);
+        if let Motor::Stepper(s) = &p.motor
+            && s.closed
+        {
+            s.hold_voltage(self, p);
+        }
     }
 
     pub fn encoder(&self) -> f64 {
         self.encoder
+    }
+
+    /// The share of the curve's torque an open-loop stepper has with its current reduced at standstill
+    /// (`stepper::Stepper::standstill_share`); 1 for every other motor.
+    pub fn standstill_share(&self, p: &DriveParams) -> f64 {
+        match &p.motor {
+            Motor::Stepper(s) => s.standstill_share(&self.phases),
+            _ => 1.0,
+        }
+    }
+
+    /// The next number of the drive's own noise (standard deviation 1).
+    pub(crate) fn noise(&mut self) -> f64 {
+        self.noise.next()
     }
 
     pub fn mode(&self) -> DriveMode {
@@ -1628,13 +1807,12 @@ impl Drive {
     /// heating (the motor then stands at its rated rise throughout).
     /// shortcut: the rotor has no temperature of its own; give it a node if magnet heating by eddy currents matters.
     pub fn flux(&self, p: &DriveParams) -> f64 {
-        (1.0 - self.faults.flux_loss) * (1.0 - self.faults.segment_loss) * self.magnet_flux(p)
+        (1.0 - self.faults.segment_loss) * self.magnets(p)
     }
 
-    /// The share of its torque a servo's faults leave it with the motor at `pos` (rad): cos of the commutation's error, and
-    /// 1 - s sin^2 of the electrical angle with a phase lost.
-    pub fn phase_share(&self, p: &DriveParams, pos: f64) -> f64 {
-        self.faults.commutation.cos() * (1.0 - self.faults.phase_lost * (p.pole_pairs * pos).sin().powi(2))
+    /// `flux` without the share that goes by the motor's place (`DriveFaults::segment_loss`).
+    pub(crate) fn magnets(&self, p: &DriveParams) -> f64 {
+        (1.0 - self.faults.flux_loss) * (1.0 + self.faults.gap) * self.magnet_flux(p)
     }
 
     fn magnet_flux(&self, p: &DriveParams) -> f64 {
@@ -1673,7 +1851,8 @@ impl Drive {
             + self.faults.eccentricity * pos.sin()
             + self.faults.encoder_offset
             + self.faults.resolver * (2.0 * p.pole_pairs * pos).sin()
-            + self.faults.homed;
+            + self.faults.homed
+            + self.faults.reference;
         self.encoder = quantise(pos + noise + faulty, p.encoder_step.max(self.faults.coarse_step));
     }
 
@@ -1730,7 +1909,7 @@ impl Drive {
         };
 
         let error = self.speed_command - self.speed;
-        let gain = 1.0 - self.faults.gain_loss;
+        let gain = self.velocity_gain();
         let outside_torque = match mode {
             DriveMode::Torque(torque) => Some(torque),
             _ => None,
@@ -1757,7 +1936,8 @@ impl Drive {
         }
         // The torque-speed curve at the DC link's voltage of the moment: a sagging DC link limits the torque at speed.
         let (mut low, mut high) = p.torque_range_at(self.speed, self.max_voltage(p));
-        (low, high) = (low * self.faults.limit_scale, high * self.faults.limit_scale);
+        let scale = self.limit_scale(p);
+        (low, high) = (low * scale, high * scale);
         // An overloaded drive gives its base load current at most.
         // (The induction motor's converter holds it in its current setpoints, `Induction::control`.)
         if let (true, Some(o), false) = (self.overloaded, &p.overload, matches!(p.motor, Motor::Induction(_))) {
@@ -1783,11 +1963,18 @@ impl Drive {
     /// integrator takes the winding through it (`DriveParams::winding_rates`); then `winding_stepped`.
     pub fn current_control(&mut self, p: &DriveParams, speed: f64) {
         match &p.motor {
-            Motor::Stepper(s) => return s.control(self, p),
-            Motor::Induction(m) => return m.control(self, p, speed),
-            Motor::Servo => {}
+            Motor::Stepper(s) if s.closed => s.control_closed(self, p, speed),
+            Motor::Stepper(s) => s.control(self, p),
+            Motor::Induction(m) => m.control(self, p, speed),
+            Motor::Servo => self.servo_control(p, speed),
         }
-        let measured = self.current + if p.current_noise > 0.0 { p.current_noise * self.noise.next() } else { 0.0 };
+        self.misfire(p);
+    }
+
+    fn servo_control(&mut self, p: &DriveParams, speed: f64) {
+        let measured = self.current
+            + if p.current_noise > 0.0 { p.current_noise * self.noise.next() } else { 0.0 }
+            + self.q_sensor_error(p, self.current);
         let mut setpoint = p.current_for(self.torque_command);
         let max_voltage = self.max_voltage(p);
         // The d axis first, the q axis gets what it leaves of the voltage circle. The d axis's steady voltage is
@@ -1857,12 +2044,13 @@ impl Drive {
         // The drive adds the back-EMF it expects at this speed, as real drives do. Without that the
         // integrator would have to follow every speed change, at the slow pace of L / R.
         let back_emf = p.back_emf(self.current, speed) + coupling;
-        let wanted = p.current_kp * error + self.current_integral + back_emf;
+        let gain = self.current_gain();
+        let wanted = gain * p.current_kp * error + self.current_integral + back_emf;
         let limited = wanted.clamp(-q_voltage, q_voltage);
         self.voltage = delayed(&mut self.voltage_queue, limited, p.current_delay);
         // Anti-windup: the integrator stops while the bus voltage is used up.
         if wanted == limited {
-            self.current_integral += p.current_ki * error * p.current_cycle;
+            self.current_integral += gain * p.current_ki * error * p.current_cycle;
         }
     }
 
@@ -1870,6 +2058,26 @@ impl Drive {
     pub fn winding_resistance(&self, p: &DriveParams) -> f64 {
         (1.0 + self.faults.resistance_gain)
             * if p.heating { p.resistance_at(self.temperature_rise) } else { p.resistance }
+    }
+
+    /// What of the winding holds over a base step (`Held`).
+    pub fn held(&self, p: &DriveParams) -> Held {
+        Held { flux: self.flux(p), resistance: self.winding_resistance(p), faulty: self.winding_faulty() }
+    }
+
+    /// The winding's currents that relax at R / L over a base step (`Relaxing`; `entry` in `WINDING_STATES`): a
+    /// servo's, a stepper's two. None for an induction motor, whose four fluxes the frame's turning couples (the scheme
+    /// takes them whole), nor where nothing flows or resists.
+    pub fn relaxing(&self, p: &DriveParams, held: Held) -> [Option<Relaxing>; 2] {
+        let at = |entry: usize| {
+            (held.resistance > 0.0 && !self.pulses_off)
+                .then(|| Relaxing { entry, rate: held.resistance / p.inductance })
+        };
+        match &p.motor {
+            Motor::Servo => [at(0), None],
+            Motor::Stepper(_) => [at(0), at(4)],
+            Motor::Induction(_) => [None, None],
+        }
     }
 
     /// The base step done: the integrator has taken the winding through it (`DriveParams::winding_rates`) and left
@@ -1893,6 +2101,9 @@ impl Drive {
             Motor::Stepper(s) => s.stepped(self, p),
             Motor::Induction(m) => m.stepped(self, p),
         }
+        if self.winding_faulty() {
+            self.torque_with_faults(p);
+        }
         // A drive just enabled without the DC link simulated draws its winding's first L i^2 / 2 from the supply here.
         (self.power, self.copper_loss, self.shaft_power, self.discharge_power) =
             ((electrical + std::mem::take(&mut self.enable_energy)) / dt, copper / dt, work / dt, 0.0);
@@ -1907,10 +2118,11 @@ impl Drive {
     /// effects.drive_overload: the step's phase current on the drive's thermal image; at the trip level the drive lowers
     /// its limit to the base load current, back at the level of the rated current it lifts it again.
     fn load_power_unit(&mut self, p: &DriveParams) {
+        self.warm_sink(p);
         if let Some(o) = &p.overload {
             let [slow, chip] = o.nodes_after(self.overload_nodes(), self.phase_current(), p.current_cycle);
             (self.overload_image, self.overload_chip) = (slow + chip, chip);
-            if self.overload_image >= o.trip {
+            if self.overload_image >= o.trip - self.faults.overload_early * (o.trip - 1.0) {
                 self.overloaded = true;
             } else if self.overload_image <= 1.0 {
                 self.overloaded = false;
@@ -2023,12 +2235,9 @@ fn dc_link_step(p: &DriveParams, capacitance: f64, stored: f64, power: f64) -> D
     // as far as its peak power goes. Beyond that the voltage keeps rising.
     let burned = (energy - fed - at(p.braking_threshold)).clamp(0.0, p.resistor_peak * dt);
     // The rectifier feeds from the line as soon as the voltage would fall below the bus level.
-    let left = energy - fed - burned;
-    let (voltage, drawn) = if left > at(p.bus_voltage) {
-        ((2.0 * left / capacitance).sqrt(), 0.0)
-    } else {
-        (p.bus_voltage, at(p.bus_voltage) - left)
-    };
+    let (left, line) = (energy - fed - burned, p.rectifier * p.bus_voltage);
+    let (voltage, drawn) =
+        if left > at(line) { ((2.0 * left / capacitance).sqrt(), 0.0) } else { (line, at(line) - left) };
     // The line module (or an S210's rectifier) loses its share either way: it draws drawn / efficiency from the line, and
     // of what it feeds back the efficiency arrives there. A step does one or the other, never both.
     DcLinkStep {
@@ -2135,6 +2344,8 @@ pub(crate) mod tests {
             s1_curve: Vec::new(),
             magnet_coefficient: 0.0,
             resistor_heating: None,
+            laws: Default::default(),
+            rectifier: 1.0,
         }
     }
 
@@ -2788,6 +2999,22 @@ pub(crate) mod tests {
             field_weakening: Some(FieldWeakening { pole_pairs: 4.0, d_inductance: 0.010 }),
             ..params()
         }
+    }
+
+    /// The torque curve stops its search at the peak torque: it is the curve without that end (`voltage_limited_torque`)
+    /// cut off at the peak torque, to the bit, below, through and above the speeds where the voltage counts.
+    #[test]
+    fn the_torque_curve_is_the_voltages_cut_off_at_the_peak_torque() {
+        let p = weakening();
+        let (mut at_peak, mut below) = (0, 0);
+        for k in 0..60 {
+            let speed = 12.5 * f64::from(k);
+            let (low, high) = p.voltage_limited_torque(speed, p.max_voltage / p.dc_gain());
+            let (least, most) = p.torque_curve_at(speed, p.dc_gain() * (p.max_voltage / p.dc_gain()));
+            assert_eq!((least, most), (low.max(-p.peak_torque), high.min(p.peak_torque)), "at {speed} rad/s");
+            if most == p.peak_torque { at_peak += 1 } else { below += 1 }
+        }
+        assert!(at_peak > 10 && below > 10, "{at_peak} speeds at the peak torque, {below} below");
     }
 
     /// effects.field_weakening against a hand calculation. At 500 rad/s the back-EMF is 0.45 * 500 = 225 V, above the
@@ -3460,7 +3687,7 @@ pub(crate) mod tests {
         assert_eq!((p.iron_drag(-314.0), p.iron_drag(0.0)), (-p.iron_drag(314.0), 0.0));
         let mut rates = [0.0; WINDING_STATES];
         let drive = Drive { voltage: 30.0, ..Drive::default() };
-        let shaft = p.motor_rates(&drive, &[2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 314.0, &mut rates);
+        let shaft = p.motor_rates(&drive, drive.held(&p), &[2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 314.0, &mut rates);
         assert!((shaft - 1.025).abs() < 1e-9, "{shaft} N m");
         // The same instant's rates: u i - R i^2 - L i di/dt - shaft power = the drag's power.
         let r = p.winding_rates(30.0, 4.0, 2.5, 314.0, 0.0, 1.0);

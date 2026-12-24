@@ -226,8 +226,9 @@ impl Model {
         Ok(Self { entry, config_text: config_text.into(), lang: lang.into(), variables, guid, xml, fmi })
     }
 
-    /// The model description with who made the FMU, under which licence, which version of the model it is and when it was
-    /// written: what is given, nothing made up. The GUID stays: it stands for the variables, not for the paper.
+    /// The model description with who made the FMU, under which licence, which version of the model it is, when it was
+    /// written and by which commit of the program: what is given, nothing made up. The GUID stays: it stands for the
+    /// variables, not for the paper, and the FMU's binary, which works it out again, knows no commit.
     pub fn signed(mut self, by: &Signature) -> Self {
         let mut said = format!(r#"generationDateAndTime="{}""#, sim_components::report::now());
         for (name, value) in [("author", &by.author), ("version", &by.version), ("license", &by.licence)] {
@@ -236,6 +237,12 @@ impl Model {
             }
         }
         self.xml = self.xml.replacen("generationTool=", &format!("{said} generationTool="), 1);
+        let (commit, modified) = sim_components::provenance::commit();
+        if !commit.is_empty() {
+            let tool = format!("generationTool=\"sim-fmi {}", env!("CARGO_PKG_VERSION"));
+            let build = format!("{tool} ({commit}{})", if modified { ", modified" } else { "" });
+            self.xml = self.xml.replacen(&tool, &build, 1);
+        }
         self
     }
 
@@ -243,7 +250,12 @@ impl Model {
     /// translation key and its detail.
     pub fn archive(&self, binaries: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>, (&'static str, String)> {
         let mut files = self.files();
-        for (name, bytes) in binaries {
+        // FMI 3.0 has a folder per architecture: a universal macOS library goes in as its parts, one in each.
+        let thin = |(name, bytes): (String, Vec<u8>)| match architectures(&bytes) {
+            Some(parts) if self.fmi == 3 => parts.into_iter().map(|part| (name.clone(), part)).collect(),
+            _ => vec![(name, bytes)],
+        };
+        for (name, bytes) in binaries.into_iter().flat_map(thin) {
             let inside = binary_path(&name)
                 .and_then(|inside| if self.fmi == 3 { binary_path3(&name, &bytes) } else { Some(inside) })
                 .ok_or(("fmi-error-binary", name.clone()))?;
@@ -537,7 +549,8 @@ pub fn binary_path(file_name: &str) -> Option<String> {
 
 /// Where a binary goes in an FMI 3.0 FMU: `binaries/<architecture>-<system>/sim_fmi.<extension>`, the system from
 /// the extension and the architecture (x86_64 or aarch64) from the binary's header (PE, ELF or a thin 64-bit Mach-O).
-/// None for anything else, a universal Mach-O among it: FMI 3.0 wants one folder per architecture.
+/// None for anything else, a universal Mach-O among it: FMI 3.0 wants one folder per architecture (`Model::archive` takes
+/// such a file apart).
 pub fn binary_path3(file_name: &str, bytes: &[u8]) -> Option<String> {
     let extension = file_name.rsplit_once('.')?.1.to_ascii_lowercase();
     let u16_at = |i: usize| Some(u16::from_le_bytes(bytes.get(i..i.checked_add(2)?)?.try_into().ok()?));
@@ -561,6 +574,48 @@ pub fn binary_path3(file_name: &str, bytes: &[u8]) -> Option<String> {
         _ => return None,
     };
     Some(format!("binaries/{architecture}-{system}/{MODEL_IDENTIFIER}.{extension}"))
+}
+
+/// The libraries in a universal Mach-O file (big-endian: the magic number, their count, and of each its CPU type, subtype, offset,
+/// size and alignment); `None` for any other file.
+fn architectures(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let u32_at = |i: usize| Some(u32::from_be_bytes(bytes.get(i..i + 4)?.try_into().ok()?) as usize);
+    if u32_at(0)? != 0xcafe_babe {
+        return None;
+    }
+    let part = |i: usize| {
+        let (offset, size) = (u32_at(8 + 20 * i + 8)?, u32_at(8 + 20 * i + 12)?);
+        Some(bytes.get(offset..offset.checked_add(size)?)?.to_vec())
+    };
+    (0..u32_at(4)?).map(part).collect()
+}
+
+/// This build's own library, the binary of an FMU written here (file name and content): beside the program, where the
+/// packages put it, or where cargo leaves the one it built with the program. The error is the path looked for and why it
+/// cannot be read.
+pub fn own_library() -> Result<(String, Vec<u8>), String> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    library_in(program.parent().unwrap_or(std::path::Path::new("")))
+}
+
+fn library_in(folder: &std::path::Path) -> Result<(String, Vec<u8>), String> {
+    let name = format!("{}{MODEL_IDENTIFIER}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    let beside = folder.join(&name);
+    let path = if beside.is_file() { beside } else { built_with(folder, &name).unwrap_or(beside) };
+    std::fs::read(&path).map(|bytes| (name, bytes)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The newest library cargo built for a program in `folder`: in `build/<package>/<hash>/out`, or in `deps` before 1.100. A test's
+/// own program lies in such a folder itself.
+fn built_with(folder: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    let of_a_test = folder.ancestors().nth(3).filter(|build| folder.ends_with("out") && build.ends_with("build"));
+    let profile = of_a_test.and_then(|build| build.parent()).unwrap_or(folder);
+    let units = std::fs::read_dir(profile.join("build").join("sim-fmi")).into_iter().flatten().flatten();
+    let built = units.map(|unit| unit.path().join("out").join(name)).chain([profile.join("deps").join(name)]);
+    built
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file)))
+        .max_by_key(|(written, _)| *written)
+        .map(|(_, file)| file)
 }
 
 /// The CRC-32 a zip archive carries per file.
@@ -616,8 +671,38 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// The files of an archive `zip` wrote; `None` for anything else, a compressed one too.
+pub fn unzip(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize);
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let (mut out, mut at) = (Vec::new(), 0);
+    while u32_at(at)? == 0x0403_4b50 {
+        let (method, crc, size) = (u16_at(at + 8)?, u32_at(at + 14)?, u32_at(at + 18)? as usize);
+        let (name, more) = (u16_at(at + 26)?, u16_at(at + 28)?);
+        let start = at + 30 + name + more;
+        let data = bytes.get(start..start.checked_add(size)?)?;
+        if method != 0 || crc32(data) != crc {
+            return None;
+        }
+        out.push((String::from_utf8(bytes.get(at + 30..at + 30 + name)?.to_vec()).ok()?, data.to_vec()));
+        at = start + size;
+    }
+    (u32_at(at)? == 0x0201_4b50).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unzip_reads_what_zip_wrote_and_nothing_damaged() {
+        let files = vec![("a.txt".to_string(), b"one".to_vec()), ("b/c.bin".to_string(), vec![0, 255, 7])];
+        let mut bytes = super::zip(&files);
+        assert_eq!(super::unzip(&bytes), Some(files));
+        assert_eq!(super::unzip(&bytes[..40]), None);
+        // The first file's data starts behind its header of 30 bytes and its name of 5.
+        bytes[35] ^= 1;
+        assert_eq!(super::unzip(&bytes), None);
+    }
+
     #[test]
     fn crc32_of_the_standard_check_string() {
         assert_eq!(super::crc32(b"123456789"), 0xcbf4_3926);
@@ -663,6 +748,54 @@ mod tests {
         };
         let path = super::binary_path3(&format!("sim_fmi.{extension}"), &me).unwrap();
         assert!(path.contains(std::env::consts::ARCH), "{path}");
+    }
+
+    /// The library the packages lay beside the program is taken before the one cargo built with it, which a test's program
+    /// finds too; where there is none, the error names the place it belongs.
+    #[test]
+    fn the_library_is_found_beside_the_program_and_where_cargo_builds_it() {
+        let folder = std::env::temp_dir().join(format!("sim-fmi-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let out = |package: &str| folder.join("build").join(package).join("0123").join("out");
+        std::fs::create_dir_all(out("sim-fmi")).unwrap();
+        std::fs::create_dir_all(out("sim-app")).unwrap();
+        let name = format!("{}sim_fmi{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+        let missing = super::library_in(&folder).unwrap_err();
+        assert!(missing.starts_with(&folder.join(&name).display().to_string()), "{missing}");
+        std::fs::write(out("sim-fmi").join(&name), b"built").unwrap();
+        for program in [folder.clone(), out("sim-app")] {
+            assert_eq!(super::library_in(&program), Ok((name.clone(), b"built".to_vec())), "{}", program.display());
+        }
+        std::fs::write(folder.join(&name), b"beside").unwrap();
+        assert_eq!(super::library_in(&folder), Ok((name, b"beside".to_vec())));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The universal library the macOS package carries goes into an FMI 3.0 FMU as one library per architecture, and into an
+    /// FMI 2.0 one, which has one folder for macOS, as it is.
+    #[test]
+    fn a_universal_library_fills_a_folder_per_architecture() {
+        let thin = |cpu: u32| [&[0xcf, 0xfa, 0xed, 0xfe][..], &cpu.to_le_bytes(), &[7; 8]].concat();
+        let (intel, arm) = (thin(0x0100_0007), thin(0x0100_000c));
+        // Two entries of 20 bytes behind the 8 of the header: the libraries stand at 48 and 64.
+        let mut universal: Vec<u8> = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2];
+        for (cpu, offset) in [(0x0100_0007u32, 48u32), (0x0100_000c, 64)] {
+            universal.extend([cpu, 0, offset, 16, 0].iter().flat_map(|v| v.to_be_bytes()));
+        }
+        universal.extend([intel.clone(), arm.clone()].concat());
+        let entry = sim_machines::MACHINES[0];
+        let inside = |fmi: u8, bytes: &[u8]| -> Vec<(String, Vec<u8>)> {
+            let model = super::Model::with_fmi(entry, entry.default_config, "en", fmi).unwrap();
+            let file = model.archive(vec![("libsim_fmi.dylib".into(), bytes.to_vec())]).unwrap();
+            super::unzip(&file).unwrap().into_iter().filter(|(path, _)| path.starts_with("binaries/")).collect()
+        };
+        let folder = |name: &str| format!("binaries/{name}-darwin/sim_fmi.dylib");
+        assert_eq!(inside(3, &universal), [(folder("x86_64"), intel), (folder("aarch64"), arm)]);
+        assert_eq!(inside(2, &universal), [("binaries/darwin64/sim_fmi.dylib".to_string(), universal.clone())]);
+        // Cut off in its last library it is no library.
+        let model = super::Model::with_fmi(entry, entry.default_config, "en", 3).unwrap();
+        let cut = universal[..universal.len() - 1].to_vec();
+        assert_eq!(model.archive(vec![("libsim_fmi.dylib".into(), cut)]).unwrap_err().0, "fmi-error-binary");
     }
 
     /// Every key the export shows has a German and an English entry.

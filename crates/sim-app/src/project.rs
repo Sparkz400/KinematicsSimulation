@@ -6,7 +6,8 @@ use sim_components::project::{Checked, Project};
 use sim_machines::project;
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ProjectForm {
     pub folder: String,
     /// What the machine shown is called when it goes in as a variant.
@@ -85,11 +86,11 @@ impl Model {
         let Some(Opened { project, checked }) = &self.views.project else { return };
         let Some((variant, checked)) = project.variants.get(i).zip(checked.get(i)) else { return };
         let tr = crate::model::texts(self.lang, variant.entry);
-        let written = project.offer(i, checked, self.lang, &tr).map_err(wrong).and_then(|report| {
-            let bytes = report.file(path, self.lang).map_err(|e| (e.key(), e.detail().to_string()))?;
-            sim_core::files::write_atomic(Path::new(path), bytes)
-                .map_err(|e| ("ui-report-failed", format!("{path}: {e}")))
+        let (lang, path) = (self.lang, path.to_string());
+        let report = project.offer(i, checked, lang, &tr).map_err(wrong);
+        self.write_soon(move || {
+            let bytes = report.and_then(|r| r.file(&path, lang).map_err(|e| (e.key(), e.detail().to_string())));
+            vec![crate::practice::written(&path, bytes)]
         });
-        self.messages.push(written.map_or_else(|e| e, |()| ("ui-project-written", path.to_string())));
     }
 }

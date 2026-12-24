@@ -6,6 +6,7 @@
 use super::*;
 use sim_components::design::{dimensions, retuned_for, sized};
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 
 /// One value the dialog asks: its config path, the range it accepts (in the path's unit), and whether it is a dimension
 /// of the template (what hangs on it follows). `also`: paths set to the same value (a delta's speed limit holds for x, y
@@ -23,6 +24,7 @@ pub struct Family {
     pub key: &'static str,
     template: &'static str,
     read: OnceLock<Template>,
+    asked: AtomicBool,
 }
 
 struct Template {
@@ -33,15 +35,16 @@ struct Template {
 }
 
 const fn family(key: &'static str, template: &'static str) -> Family {
-    Family { key, template, read: OnceLock::new() }
+    Family { key, template, read: OnceLock::new(), asked: AtomicBool::new(false) }
 }
 
 /// The families the dialog offers: every machine file of `machines/`.
-pub static FAMILIES: [Family; 18] = [
+pub static FAMILIES: [Family; 21] = [
     family("ui-new-family-axis", include_str!("../../../../machines/single-axis.toml")),
     family("ui-new-family-gantry", include_str!("../../../../machines/t-gantry.toml")),
     family("ui-new-family-delta", include_str!("../../../../machines/delta-d3.toml")),
     family("ui-new-family-portal", include_str!("../../../../machines/xyz-portal.toml")),
+    family("ui-new-family-gripper-portal", include_str!("../../../../machines/gripper-portal.toml")),
     family("ui-new-family-screw-portal", include_str!("../../../../machines/screw-portal.toml")),
     family("ui-new-family-rack-gantry", include_str!("../../../../machines/rack-gantry.toml")),
     family("ui-new-family-dual-gantry", include_str!("../../../../machines/dual-gantry.toml")),
@@ -54,7 +57,9 @@ pub static FAMILIES: [Family; 18] = [
     family("ui-new-family-lift", include_str!("../../../../machines/induction-lift.toml")),
     family("ui-new-family-scissor", include_str!("../../../../machines/scissor-lift.toml")),
     family("ui-new-family-stepper", include_str!("../../../../machines/stepper-axis.toml")),
+    family("ui-new-family-stepper-servo", include_str!("../../../../machines/stepper-servo-axis.toml")),
     family("ui-new-family-pneumatic", include_str!("../../../../machines/pneumatic-axis.toml")),
+    family("ui-new-family-servo-pneumatic", include_str!("../../../../machines/servo-pneumatic-axis.toml")),
     family("ui-new-family-scara", include_str!("../../../../machines/scara.toml")),
 ];
 
@@ -111,6 +116,21 @@ impl Family {
         })
     }
 
+    /// Whether its template is read. That builds the machine: where a window waits, the first call has it done in the
+    /// background.
+    fn ready(&'static self) -> bool {
+        if self.read.get().is_none() && on_window() {
+            if !self.asked.swap(true, Relaxed) {
+                std::thread::spawn(|| {
+                    crate::threads::give_way();
+                    self.read();
+                });
+            }
+            return false;
+        }
+        true
+    }
+
     /// The machine file's text.
     pub fn template(&self) -> &'static str {
         self.template
@@ -129,7 +149,7 @@ impl Family {
 /// What the dialog holds while it is open: the family picked, the text of every field (in the order of its `fields`),
 /// the machine's name, and the parts as the config file row names them (motor, supply, gearbox, drive, belt, axis; ""
 /// keeps the template's).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NewMachine {
     pub family: usize,
     pub values: Vec<String>,
@@ -148,19 +168,31 @@ pub enum Refused {
 const PARTS_KEYS: [&str; 6] = ["motor", "motor_supply", "gearbox", "drive", "belt", "axis"];
 
 impl NewMachine {
-    /// The family's fields filled with its template's values.
+    /// The family's fields filled with its template's values; none while the template is still being read (`fill`).
     pub fn new(family: usize) -> Self {
+        if !FAMILIES[family].ready() {
+            return Self { family, values: Vec::new(), name: String::new(), parts: Default::default() };
+        }
         let template = FAMILIES[family].read();
+        let typed = |v| crate::numbers::shown(&plain(v));
         let values =
-            template.fields.iter().map(|f| template.config.f64(&f.path).map_or(String::new(), plain)).collect();
+            template.fields.iter().map(|f| template.config.f64(&f.path).map_or(String::new(), typed)).collect();
         let part = |key| template.config.get(&format!("parts.{key}")).ok().and_then(Value::as_str).unwrap_or_default();
         Self { family, values, name: String::new(), parts: PARTS_KEYS.map(|key| part(key).to_string()) }
+    }
+
+    /// Fills in the template's values once they are read: whether they are there.
+    pub fn fill(&mut self) -> bool {
+        if self.values.is_empty() {
+            *self = Self { name: std::mem::take(&mut self.name), ..Self::new(self.family) };
+        }
+        !self.values.is_empty()
     }
 
     /// Each field's value, or the field's index where its text is no number in its range.
     pub fn numbers(&self) -> Result<Vec<f64>, usize> {
         let read = |(i, (f, text)): (usize, (&Field, &String))| {
-            text.trim().parse::<f64>().ok().filter(|v| (f.low..=f.high).contains(v)).ok_or(i)
+            crate::numbers::typed(text).filter(|v| (f.low..=f.high).contains(v)).ok_or(i)
         };
         FAMILIES[self.family].fields().iter().zip(&self.values).enumerate().map(read).collect()
     }
@@ -274,35 +306,24 @@ impl Model {
     /// where. A value out of its range, a part the catalogue does not have, or a machine the file does not build is
     /// reported, and the machine shown stays. True where it opened.
     pub fn new_machine(&mut self, form: &NewMachine) -> bool {
-        let text = match form.text() {
-            Ok(text) => text,
-            Err(Refused::Field(i)) => {
-                let message = ("ui-new-out-of-range", self.new_machine_label(&FAMILIES[form.family].fields()[i]));
-                self.say(message);
-                return false;
-            }
-            Err(Refused::Machine(e)) => {
-                self.say((e.key(), e.detail().to_string()));
-                return false;
-            }
+        // The field out of its range is named here: its label is the machine's shown.
+        let fields = FAMILIES[form.family].fields();
+        let labels: Vec<String> = fields.iter().map(|f| self.new_machine_label(f)).collect();
+        let (form, lang, id) = (form.clone(), self.lang, form.id());
+        let start = move || {
+            let text = form.text().map_err(|e| match e {
+                Refused::Field(i) => ("ui-new-out-of-range", labels[i].clone()),
+                Refused::Machine(e) => refusal(e),
+            })?;
+            let entry = sim_machines::load_text(&text, &form.id()).map_err(refusal)?;
+            sim_components::catalog::resolve(entry, &entry.config()).map_err(refusal)?;
+            Self::with_config(entry, lang, entry.config(), text).map_err(refusal)
         };
-        let opened = sim_machines::load_text(&text, &form.id()).and_then(|entry| {
-            sim_components::catalog::resolve(entry, &entry.config())?;
-            Self::with_config(entry, self.lang, entry.config(), text)
-        });
-        match opened {
-            Ok(fresh) => {
-                self.restart(fresh);
-                self.inputs.config_file = String::new();
-                self.file = String::new();
-                self.say(("ui-new-opened", form.id()));
-                true
-            }
-            Err(e) => {
-                self.say((e.key(), e.detail().to_string()));
-                false
-            }
-        }
+        self.open_machine(Opened::New, start, |model, _| {
+            // Made: the dialog closes.
+            model.inputs.new_machine = None;
+            model.say(("ui-new-opened", id));
+        })
     }
 }
 

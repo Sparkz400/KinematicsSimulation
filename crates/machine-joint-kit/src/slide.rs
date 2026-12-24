@@ -11,6 +11,7 @@ use crate::{axis, gravity, machine, payload, required_life};
 use sim_components::chain::Mechanism;
 use sim_components::joint::RotaryJoint;
 use sim_components::transmission::{BallScrew, LinearMotor, RackPinion};
+use sim_core::draw::{self, Motor, add};
 use sim_core::{Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::TAU;
 
@@ -41,6 +42,8 @@ pub struct Slide {
     required_life: Option<f64>,
     /// A gearbox before screw or rack (drawn, and it warms).
     geared: bool,
+    /// Turns of the motor per turn of the screw or pinion.
+    ratio: f64,
 }
 
 pub fn build(cfg: &Config, kind: Kind) -> Result<Box<dyn Machine>, ConfigError> {
@@ -105,12 +108,34 @@ pub fn build(cfg: &Config, kind: Kind) -> Result<Box<dyn Machine>, ConfigError> 
         stroke: joint.range.1,
         required_life: required_life(cfg),
         geared: !joint.coupled,
+        ratio: joint.gearbox.ratio,
     };
     let x = axis(cfg, "x", "axis-x", "m", joint.range)?;
     machine(cfg, slide, vec![(joint, lever, "m")], vec![x])
 }
 
 impl Slide {
+    /// Where the carriage is drawn along the axis: at `q`, and `exaggeration` times as far off what the motor's shaft gives.
+    fn carriage_at(&self, q: &[f64], rotors: &[f64], exaggeration: f64) -> f64 {
+        let give = |per_turn: f64| draw::give(rotors[0] / self.ratio * per_turn, q[0], exaggeration);
+        match &self.drive {
+            Drive::Screw(s) => give(s.lead / TAU),
+            Drive::Rack(r, _) => give(r.radius()),
+            Drive::Linear(..) => q[0],
+        }
+    }
+
+    /// The carriage at `x` and what it carries, the axis level.
+    fn carriage(&self, x: f64) -> Vec<Part> {
+        let carriage = Shape::Box { size: [0.15, 0.12, 0.06] };
+        let mut parts = vec![Part::new("carriage", carriage, [x, 0.0, 0.03], [0.2, 0.22, 0.26])];
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            let load = Shape::Box { size: [0.1, 0.1, 0.08] };
+            parts.push(Part::new("payload", load, [x, 0.0, 0.1], [0.2, 0.7, 0.3]));
+        }
+        parts
+    }
+
     fn moving(&self) -> f64 {
         self.mass + self.payload_share * self.payload
     }
@@ -130,9 +155,9 @@ impl Mechanism for Slide {
             Drive::Screw(_) => f.angular[0] += rotor_spin[0],
             Drive::Rack(..) => f.angular[1] += rotor_spin[0],
             Drive::Linear(_, forcer) => {
-                f.mass += forcer;
+                // (Its own speed is the rotor's.)
+                sim_components::base::add_point(&mut f, forcer, [q[0], 0.0, 0.0], [0.0; 3]);
                 f.linear[0] += rotor_spin[0];
-                f.first_moment[0] += forcer * q[0];
             }
         }
         Some(f)
@@ -183,91 +208,131 @@ impl Mechanism for Slide {
         &["carriage", "payload"]
     }
 
-    /// Drawn along the incline: frame, the screw or rack, the carriage, the motor at the start of the stroke.
+    /// On the carriage: what the drive pushes it with, and what the rails carry it with, its friction in it.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qdd, force, .. } = moving;
+        let tilt = draw::inclined(self.incline);
+        let (sin, cos) = self.incline.sin_cos();
+        let (m, z) = (self.moving(), if matches!(self.drive, Drive::Rack(..)) { -0.04 } else { -0.03 });
+        let rails = [m * (qdd[0] + self.g * sin) - force[0], 0.0, m * self.g * cos];
+        let key = if matches!(self.drive, Drive::Screw(_)) { "force-screw" } else { "force-drive" };
+        for (up, force, owner_key) in [(z, [force[0], 0.0, 0.0], key), (0.0, rails, "force-guide")] {
+            let [pos, force] = [[q[0], 0.0, up], force].map(|v| draw::apply(&tilt, v));
+            out.push(sim_core::Arrow { pos, force, owner_key });
+        }
+    }
+
+    /// Drawn level and then inclined as a whole: the frame with its rails, the screw with its bearings, coupling and motor
+    /// at the start of the stroke, or the rack with the motor and pinion riding on the carriage, or the magnets; the
+    /// carriage and the payload. Where the drive gives, the carriage is drawn `out.exaggeration` times as far off it.
+    /// The carriage and its payload alone: the live check of the obstacles looks at them every step.
+    fn solids(&self, q: &[f64], rotors: &[f64], _: &[f64], out: &mut Scene) {
+        let (tilt, x) = (draw::inclined(self.incline), self.carriage_at(q, rotors, out.exaggeration));
+        out.parts.extend(self.carriage(x).into_iter().map(|p| p.carried(&tilt, [0.0; 3])));
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let (s, c) = self.incline.sin_cos();
-        let at = |x: f64, up: f64| [x * c - up * s, 0.0, x * s + up * c];
-        let grey = [0.62, 0.64, 0.68];
-        let half = 0.5 * self.stroke;
-        out.parts.push(Part::new(
-            "frame",
-            Shape::Segment { to: at(self.stroke + 0.1, -0.05), width: 0.08 },
-            at(-0.1, -0.05),
-            grey,
-        ));
-        let (drive_id, drive_colour) = match self.drive {
-            Drive::Screw(_) => ("screw", [0.75, 0.75, 0.78]),
-            Drive::Rack(..) => ("rack", [0.4, 0.4, 0.42]),
-            Drive::Linear(..) => ("magnet-track", [0.25, 0.3, 0.5]),
-        };
-        out.parts.push(Part::new(
-            drive_id,
-            Shape::Segment { to: at(self.stroke + 0.05, 0.0), width: 0.02 },
-            at(-0.05, 0.0),
-            drive_colour,
-        ));
-        out.parts.push(Part::new(
-            "carriage",
-            Shape::Box { size: [0.15, 0.12, 0.06] },
-            at(q[0], 0.03),
-            [0.2, 0.22, 0.26],
-        ));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new("payload", Shape::Box { size: [0.1, 0.1, 0.08] }, at(q[0], 0.1), [0.2, 0.7, 0.3]));
+        let (grey, steel, stroke) = ([0.62, 0.64, 0.68], [0.75, 0.75, 0.78], self.stroke);
+        let (mut parts, half) = (Vec::new(), 0.5 * stroke);
+        let x = self.carriage_at(q, rotors, out.exaggeration);
+        let bed = |size: [f64; 3], y: f64, z: f64| (Shape::Box { size }, [half, y, z]);
+        let (shape, at) = bed([stroke + 0.3, 0.16, 0.05], 0.0, -0.085);
+        parts.push(Part::new("frame", shape, at, grey));
+        for y in [-0.05, 0.05] {
+            let (shape, at) = bed([stroke + 0.26, 0.016, 0.04], y, -0.04);
+            parts.push(Part::new("rail", shape, at, steel).seen());
         }
-        let speed = rotor_speeds[0];
-        match self.drive {
-            Drive::Linear(..) => {
-                out.parts.push(Part::new(
-                    sim_core::scene::MOTOR_PART,
-                    Shape::Box { size: [0.12, 0.1, 0.02] },
-                    at(q[0], -0.01),
-                    [0.9, 0.45, 0.1],
-                ));
-                out.labels.push(Label {
-                    pos: at(q[0], 0.2),
-                    owner_key: "motor-joint-1",
-                    value: speed,
-                    unit_key: "unit-m-per-s",
-                    decimals: 2,
-                });
-            }
-            _ => {
-                let motor = at(-0.15, 0.0);
-                out.parts.push(Part::new(
-                    sim_core::scene::MOTOR_PART,
-                    Shape::Cylinder { radius: 0.05, length: 0.12 },
-                    motor,
-                    [0.9, 0.45, 0.1],
-                ));
-                if self.geared {
-                    out.parts.push(Part::new(
-                        "gearbox",
-                        Shape::Box { size: [0.08, 0.08, 0.08] },
-                        at(-0.05, 0.0),
-                        [0.25, 0.25, 0.28],
-                    ));
+        for (at, way) in [(-0.095, 1.0), (stroke + 0.095, -1.0)] {
+            draw::limit_stop(&mut parts, [at, 0.05, 0.03], [way, 0.0, 0.0], [0.0, 0.0, -0.05]);
+        }
+        let color = [0.9, 0.45, 0.1];
+        let geared = self.geared.then_some([0.036, 0.06]);
+        // The motor turns the screw against x and the pinion with y as the carriage goes forwards.
+        let unit = Motor { size: [0.07, 0.12, 0.07], gearbox: geared, rotor: rotors[0], reversed: true, color };
+        let (label, unit_key, value, decimals, plug) = match &self.drive {
+            Drive::Screw(s) => {
+                let (radius, turn, z) = (0.5 * s.nominal_diameter, rotors[0] / self.ratio, -0.03);
+                let screw = Shape::Screw { radius, length: stroke + 0.2, lead: s.lead };
+                let along = draw::facing([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+                parts.push(Part::new("screw", screw, [half, 0.0, z], steel).facing(along).turned(turn));
+                for at in [-0.09, stroke + 0.09] {
+                    draw::bearing_block(&mut parts, &along, [at, 0.0, z], radius.max(0.015));
                 }
-                out.parts.push(
-                    Part::new(
-                        "rotor-bar",
-                        Shape::Box { size: [0.07, 0.004, 0.012] },
-                        [motor[0], -0.07, motor[2]],
-                        [0.1, 0.1, 0.1],
-                    )
-                    .turned(rotors[0]),
+                let nut = Shape::Cylinder { radius: 1.6 * radius, length: 0.05 };
+                parts.push(Part::new("nut", nut, [x, 0.0, z], [0.5, 0.52, 0.55]).facing(along).seen());
+                let held = Shape::Box { size: [0.04, 0.04, 0.02] };
+                parts.push(Part::new("nut-bracket", held, [x, 0.0, -0.009], [0.35, 0.36, 0.4]).seen());
+                draw::coupling(&mut parts, &along, [-0.125, 0.0, z], 1.3 * radius, 0.04, turn);
+                let (at, rot) = ([-0.15, 0.0, z], draw::facing([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+                draw::motor(&mut parts, unit, &rot, at);
+                ([-0.22, 0.0, 0.08], "unit-rpm", rotor_speeds[0] * 60.0 / TAU, 0, unit.plug(&rot, at))
+            }
+            Drive::Rack(r, _) => {
+                let (radius, turn) = (r.radius(), rotors[0] / self.ratio);
+                // Its pitch line on the top of the rack, beside the frame.
+                let (y, z) = (0.095, -0.04);
+                let (shape, at) = bed([stroke + 0.3, 0.025, 0.03], y, z - 0.015);
+                parts.push(Part::new("rack", shape, at, [0.4, 0.4, 0.42]));
+                let wheel = Shape::Cylinder { radius, length: 0.025 };
+                let centre = [x, y, z + radius];
+                parts.push(Part::new("pinion-gear", wheel, centre, [0.55, 0.55, 0.6]).turned(-turn));
+                let at = [x, y + 0.013, z + radius];
+                draw::motor(&mut parts, unit, &draw::UPRIGHT, at);
+                let plug = unit.plug(&draw::UPRIGHT, at);
+                (add(plug[1], [0.0, 0.0, 0.04]), "unit-rpm", rotor_speeds[0] * 60.0 / TAU, 0, plug)
+            }
+            Drive::Linear(..) => {
+                let (shape, at) = bed([stroke + 0.2, 0.07, 0.02], 0.0, -0.05);
+                parts.push(Part::new("magnet-track", shape, at, [0.25, 0.3, 0.5]));
+                let forcer = Shape::Box { size: [0.12, 0.07, 0.03] };
+                parts.push(Part::new(sim_core::scene::MOTOR_PART, forcer, [x, 0.0, -0.02], color));
+                let plug = [[x - 0.05, 0.035, -0.02], [x - 0.05, 0.1, -0.02]];
+                ([x, 0.0, 0.2], "unit-m-per-s", rotor_speeds[0], 2, plug)
+            }
+        };
+        for (along, y) in [(-0.05, -0.05), (0.05, -0.05), (-0.05, 0.05), (0.05, 0.05)] {
+            let block = Shape::Box { size: [0.045, 0.034, 0.03] };
+            parts.push(Part::new("guide-block", block, [x + along, y, -0.015], [0.35, 0.36, 0.4]).seen());
+        }
+        parts.extend(self.carriage(x));
+        match self.drive {
+            // The motor stands: its cable down to the floor beside it.
+            Drive::Screw(_) => {
+                draw::motor_cable(&mut parts, &[plug[0], plug[1], [-0.32, 0.1, 0.0], [-0.34, 0.14, -0.1]])
+            }
+            // It rides: over a cable chain beside the frame, as long as the travel asks for.
+            _ => {
+                let (radius, y) = (0.0525, plug[1][1].max(0.0) + 0.06);
+                // Its lower run lies on the floor the bed stands on.
+                let fixed = [half, y, -0.105];
+                let length = half + std::f64::consts::PI * radius + 0.08;
+                let end = draw::cable_chain(
+                    &mut parts,
+                    fixed,
+                    [plug[1][0], y, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    radius,
+                    length,
                 );
-                out.labels.push(Label {
-                    pos: at(-0.15, 0.12),
-                    owner_key: "motor-joint-1",
-                    value: speed * 60.0 / TAU,
-                    unit_key: "unit-rpm",
-                    decimals: 0,
-                });
+                draw::motor_cable(&mut parts, &[plug[0], plug[1], end]);
+                draw::motor_cable(
+                    &mut parts,
+                    &[fixed, [half - 0.08, y + 0.02, -0.11], [half - 0.12, y + 0.08, -0.108]],
+                );
             }
         }
+        let tilt = draw::inclined(self.incline);
+        out.parts.extend(parts.into_iter().map(|p| p.carried(&tilt, [0.0; 3])));
+        out.tool = Some(draw::apply(&tilt, [x, 0.0, 0.0]));
         out.labels.push(Label {
-            pos: at(half, -0.15),
+            pos: draw::apply(&tilt, label),
+            owner_key: "motor-joint-1",
+            value,
+            unit_key,
+            decimals,
+        });
+        out.labels.push(Label {
+            pos: draw::apply(&tilt, [half, 0.0, -0.15]),
             owner_key: "axis-x",
             value: q[0],
             unit_key: "unit-m",

@@ -40,12 +40,16 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
             ui.radio_value(&mut plan.up, i, axis);
         }
     });
+    // Not among the parts left out, which are folded away: with another unit every figure below is wrong.
+    if let Some((key, what)) = work.model.skipped.iter().find(|(key, _)| *key == "step-no-unit") {
+        ui.colored_label(ink(noted()), format!("{}: {what}", tr(key)));
+    }
     if !work.model.skipped.is_empty() {
         egui::CollapsingHeader::new(format!("{} ({})", tr("ui-cad-skipped"), work.model.skipped.len())).show(
             ui,
             |ui| {
                 for (key, what) in work.model.skipped.iter().take(100) {
-                    ui.colored_label(ink(NOTE), format!("{}: {what}", tr(key)));
+                    ui.colored_label(ink(noted()), format!("{}: {what}", tr(key)));
                 }
             },
         );
@@ -67,8 +71,12 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     // What still keeps the machine from being made, said before the button is pressed.
     let refused = plan.chain(&work.model).err();
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(refused.is_none(), egui::Button::new(tr("ui-cad-build"))).clicked() {
+        let building = model.views.cad_build.is_some();
+        if ui.add_enabled(refused.is_none() && !building, egui::Button::new(tr("ui-cad-build"))).clicked() {
             actions.push(Action::Cad(CadAction::Build));
+        }
+        if building {
+            ui.spinner();
         }
         if ui.button(tr("ui-cad-plan-save")).on_hover_text(tr("ui-cad-plan-hint")).clicked() {
             actions.push(Action::Cad(CadAction::SavePlan));
@@ -78,7 +86,7 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
         }
     });
     if let Some(e) = refused {
-        ui.colored_label(ink(NOTE), format!("{}: {}", tr("ui-cad-missing"), model.tr.tr_arg(e.key(), e.detail())));
+        ui.colored_label(ink(noted()), format!("{}: {}", tr("ui-cad-missing"), model.tr.tr_arg(e.key(), e.detail())));
     }
     if plan != work.plan {
         actions.push(Action::Cad(CadAction::Plan(plan)));
@@ -95,7 +103,9 @@ fn picked(ui: &mut Ui, model: &Model, work: &CadWork, plan: &mut Plan, actions: 
     let solid = &work.model.solids[s];
     let kind = match solid.faces[f].surface {
         Surface::Plane { .. } => tr("ui-cad-plane"),
-        Surface::Cylinder { radius, .. } => format!("{} {:.2} mm", tr("ui-cad-cylinder"), 2e3 * radius),
+        Surface::Cylinder { radius, .. } => {
+            numbers::shown(&format!("{} {:.2} mm", tr("ui-cad-cylinder"), 2e3 * radius))
+        }
         Surface::Cone { .. } => tr("ui-cad-cone"),
         Surface::Torus { .. } => tr("ui-cad-torus"),
         Surface::Sphere { .. } | Surface::Other => tr("ui-cad-freeform"),
@@ -127,7 +137,7 @@ fn joints(ui: &mut Ui, model: &Model, work: &CadWork, plan: &mut Plan, actions: 
     for (k, joint) in plan.joints.iter_mut().enumerate() {
         ui.push_id(("cad-joint", k), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(ink(PALETTE[k % PALETTE.len()]), format!("{}", k + 1));
+                ui.colored_label(ink(colours()[k % colours().len()]), format!("{}", k + 1));
                 ui.add(TextEdit::singleline(&mut joint.name).desired_width(100.0));
                 ui.label(tr(if joint.slides { "ui-cad-slides" } else { "ui-cad-turns" }));
                 if ui.small_button(tr("ui-cad-flip")).on_hover_text(tr("ui-cad-flip-hint")).clicked() {
@@ -151,14 +161,14 @@ fn limits(ui: &mut Ui, model: &Model, joint: &mut Joint, at: Option<&mut f64>) {
     ui.label(model.tr.tr("ui-cad-limits"));
     for end in &mut joint.limits {
         let mut shown = *end * scale;
-        if ui.add(DragValue::new(&mut shown).speed(1.0).suffix(unit).max_decimals(2)).changed() {
+        if ui.add(drag(&mut shown).speed(1.0).suffix(unit).max_decimals(2)).changed() {
             *end = shown / scale;
         }
     }
     let Some(at) = at else { return };
     let mut shown = *at * scale;
     let [low, high] = joint.limits.map(|l| l * scale);
-    if low < high && ui.add(egui::Slider::new(&mut shown, low..=high).suffix(unit).max_decimals(1)).changed() {
+    if low < high && ui.add(slide(&mut shown, low..=high).suffix(unit).max_decimals(1)).changed() {
         *at = shown / scale;
     }
 }
@@ -184,7 +194,7 @@ fn solids(ui: &mut Ui, model: &Model, work: &CadWork, plan: &mut Plan) {
                 let label = ui.label(if marked { name.strong() } else { name }).on_hover_text(all[s].path.join(" / "));
                 if !all[s].closed {
                     label.on_hover_text(tr("ui-cad-open"));
-                    ui.colored_label(ink(NOTE), "!").on_hover_text(tr("ui-cad-open"));
+                    ui.colored_label(ink(noted()), "!").on_hover_text(tr("ui-cad-open"));
                 }
             });
         }
@@ -236,9 +246,9 @@ fn owner(ui: &mut Ui, model: &Model, work: &CadWork, plan: &mut Plan, s: usize, 
             }
         });
         match weight {
-            Weight::Density(d) => drop(ui.weak(format!("{:.3} kg", d * solid.volume))),
+            Weight::Density(d) => drop(ui.weak(numbers::shown(&format!("{:.3} kg", d * solid.volume)))),
             Weight::Mass(mut m) => {
-                let field = DragValue::new(&mut m).speed(0.01).range(1e-6..=1e6).max_decimals(4).suffix(" kg");
+                let field = drag(&mut m).speed(0.01).range(1e-6..=1e6).max_decimals(4).suffix(" kg");
                 if ui.add(field).changed() {
                     to = Some((link, Weight::Mass(m)));
                 }

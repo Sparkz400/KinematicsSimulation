@@ -177,7 +177,7 @@ fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their
             assert_eq!(source("motor.stall_current_a"), Source::Estimate, "{}", file.display());
         }
     }
-    assert_eq!(seen, 70, "configs with a required life");
+    assert_eq!(seen, 75, "configs with a required life");
 }
 
 /// The vertical induction lift's guide carries no load in the model: its axis runs along the weight and there is no
@@ -215,4 +215,26 @@ fn a_guide_the_model_puts_no_load_across_is_not_worked_out() {
     // A guide-load row means a guide is loaded: a guide life missing beside it is not for want of load.
     let unjudged = sim_components::marks::not_judged(entry, &cfg, [("guide-load", None)]).unwrap();
     assert!(!unjudged.iter().any(|n| n.reason == "not-judged-no-guide-load"), "{unjudged:?}");
+}
+
+/// Rods that pull 30 mm beside their guide's centre put moments on it: rated (as shipped) they are in the guide's load, and
+/// without a rating the list says which are missing. Through the centre nothing is missing.
+#[test]
+fn guide_moments_without_a_rating_are_named() {
+    let entry = sim_machines::find("delta-linear").unwrap();
+    let named = |offset: &str, rated: bool| {
+        let mut cfg = entry.config();
+        cfg.set_text(&format!("geometry.rod_joint_outward_m = {offset}")).unwrap();
+        if !rated {
+            let text = cfg.to_text().unwrap();
+            let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with("guide_moment_")).collect();
+            cfg = sim_core::Config::parse(&kept.join("\n")).unwrap();
+        }
+        let list =
+            sim_components::marks::not_judged(entry, &cfg, [("guide-load", None), ("guide-life", None)]).unwrap();
+        list.into_iter().find(|n| n.check == "guide-load").map(|n| n.detail)
+    };
+    let missing = "ratings.guide_moment_x_nm, ratings.guide_moment_y_nm, ratings.guide_moment_z_nm";
+    assert_eq!(named("0.03", false).as_deref(), Some(missing));
+    assert_eq!((named("0.03", true), named("0.0", false)), (None, None));
 }

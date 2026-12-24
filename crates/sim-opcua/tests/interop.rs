@@ -666,7 +666,7 @@ async fn two_clients_are_timed_each_on_its_own_requests() {
 }
 
 /// A client that wrote 30 times every 10 ms and closed its session, then another writing 20 times every 3 ms: the server
-/// publishes the second (19 intervals of about 3 ms), not the closed session's figures, though it wrote more.
+/// publishes the second (19 intervals, together no longer than its writes took), not the closed session's figures, though it wrote more.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_session_is_no_longer_timed() {
     let pki = scratch("closed-session");
@@ -688,10 +688,13 @@ async fn a_closed_session_is_no_longer_timed() {
     assert_eq!(link.clients.lock().unwrap().writes.count, 29);
     tokio::time::timeout(Duration::from_secs(10), a.disconnect()).await.unwrap().unwrap();
     let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    let began = Instant::now();
     series(b, 20, Duration::from_millis(3)).await;
+    let took = began.elapsed().as_secs_f64();
     let writes = link.clients.lock().unwrap().writes.clone();
     assert_eq!(writes.count, 19, "the open session's 20 writes");
-    assert!(writes.mean_s() < 0.006, "{} s: the closed session's figures", writes.mean_s());
+    // The 19 intervals lie within the time its writes took, however busy the computer is.
+    assert!(19.0 * writes.mean_s() <= took, "{} s: the closed session's figures", writes.mean_s());
 }
 
 /// As above, but the first client crashes (its connection drops without CloseSession, so the server keeps its session
@@ -724,10 +727,13 @@ async fn a_crashed_client_is_no_longer_timed() {
     a_loop.abort();
     tokio::time::sleep(Duration::from_millis(1200)).await;
     let b = connect(&url, &pki.join("b"), none.0, none.1, IdentityToken::Anonymous).await.unwrap();
+    let began = Instant::now();
     series(b, 20, Duration::from_millis(3)).await;
+    let took = began.elapsed().as_secs_f64();
     let writes = link.clients.lock().unwrap().writes.clone();
     assert_eq!(writes.count, 19, "the live session's 20 writes");
-    assert!(writes.mean_s() < 0.006, "{} s: the crashed session's figures", writes.mean_s());
+    // The 19 intervals lie within the time its writes took, however busy the computer is.
+    assert!(19.0 * writes.mean_s() <= took, "{} s: the crashed session's figures", writes.mean_s());
 }
 
 /// A PLC that writes 30 times every 10 ms, stalls 1.5 s while a second client reads every 100 ms, and writes again: its

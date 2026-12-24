@@ -91,6 +91,18 @@ Getriebeausgang, vor Spindel oder Ritzel. Der Wirkungsgrad des Wandlers wird get
 (`RotaryJoint::extra_efficiency`): Mit `effects.thermal_feedback` ändert die Temperatur des Getriebes nur dessen Anteil. Ein Schiebegelenk liest Reibung, Hub und Anschläge seiner Führungen
 aus `[slide]` (`RotaryJoint::linear_from_config`).
 
+Mit `effects.slide_presliding` (in `common.toml` des Gelenkbaukastens, im Auslieferungszustand aus; eine Konfiguration ohne
+den Schlüssel hat ihn aus) ist die Reibung der Führungen, mit dem Reibmoment der Vorspannung einer Spindelmutter und der
+Reibung aus der Anziehungskraft eines Linearmotors, ein Zustand des Vorgleitens (Modellreferenz, „Schlitten: Vorgleiten“) an
+Stelle der geglätteten Coulomb-Stufe. Seine Schlüssel in `[slide]`, in jeder Schlittenkonfiguration des Baukastens
+(Spindel, Zahnstange, Linearmotor, die Pinole des SCARA):
+
+| Schlüssel | Einheit | Was | Mitgeliefert |
+| --- | --- | --- | --- |
+| `friction_breakaway_n` | N | Die Losbrechkraft der Führungen in Ruhe; das Reibmoment der Mutter und die Reibung aus der Anziehung kommen dazu wie zum Coulomb-Wert; unter dem Coulomb-Wert zählt sie als dieser | das 1,5-Fache von `friction_coulomb_n`, Schätzung, Grenzen vom Coulomb-Wert bis zum Doppelten |
+| `friction_stribeck_m_s` | m/s | Die Geschwindigkeit, über der der Wert vom Losbrechen auf Coulomb fällt, exp(−(v / v_st)²) | 0,001, Schätzung, Grenzen 2e-4 bis 5e-3 |
+| `presliding_stiffness_n_m` | N/m | Dahls σ: die Steigung der Reibung über dem Weg, wo sie bei einer Umkehr dreht; von einem Gleitwert aus geht sie nach Wert · ln 2 / σ durch null | 1e7, Schätzung, Grenzen 2e6 bis 5e7 |
+
 ## Kugelgewindetrieb
 
 `transmission::BallScrew`, Konfiguration `[screw]`. Die Formeln sind die der ISO 3408-5 und der Herstellerkataloge:
@@ -342,14 +354,15 @@ Modellreferenz (docs/model-reference.md, Abschnitt „Delta picker D4“).
 
 Mit `effects.link_bending` (ausgeliefert aus) biegt sich jedes Glied eines Roboters mit einem Querschnitt in
 `[link_bending]` (ein rundes Rohr je Gelenk: Außendurchmesser, Wand, Elastizitätsmodul) als Kragarm von seinem Gelenk
-bis zum nächsten in seiner ersten Euler-Bernoulli-Eigenform, in der Ebene, in der sein Gelenk es dreht: modale Masse ein
-Viertel seiner URDF-Masse plus alles dahinter, Steifigkeit 1,875104^4 / 4 E I / L^3, angetrieben von dem, was die Körper
+bis zum nächsten in der Ebene, in der sein Gelenk es dreht, und zwar in den statischen Formen unter einer Kraft und
+unter einem Moment an der Spitze. Seine unterste Frequenz liegt damit höchstens 0,5 % neben der des genauen Balkens,
+was es auch trägt: seine URDF-Masse längs des Glieds verteilt plus alles dahinter, Steifigkeit 3 E I / L^3, angetrieben von dem, was die Körper
 dahinter von seiner Spitze brauchen (ihr m (a - g), ihr Moment über die Neigung der Spitze), und von seinem eigenen
 Gewicht und seiner Trägheit längs des Glieds. Das Werkzeug schwingt im Werkzeugraum mit; die Gelenke spüren es nicht
-(einseitig). Ein Stahlrohr 60 x 4 mm, 0,8 m lang und 4,5 kg schwer, schwingt allein mit den 88,96 Hz nach
-Euler-Bernoulli und hängt unter seinem Gewicht 49,2 um durch, 1,3 % über dem exakten q L^4 / (8 E I).
+(einseitig). Ein Stahlrohr 60 x 4 mm, 0,8 m lang und 4,5 kg schwer, schwingt allein mit 89,38 Hz
+(Euler-Bernoulli 88,96 Hz) und hängt unter seinem Gewicht um das exakte q L^4 / (8 E I) durch, 48,5 um.
 `link_bending.directions` fügt die Biegung quer zu dieser Ebene (`out_of_plane`) und die Verdrehung um die Länge des
-Glieds hinzu (`torsion`, Schubmodul `link_bending.shear_modulus_pa`), je eine erste Eigenform, die Körper dahinter als
+Glieds hinzu (`torsion`, Schubmodul `link_bending.shear_modulus_pa`), die Körper dahinter als
 Masse und Trägheit an der Spitze. Mit `effects.link_bending_reaction` wirkt die Biegung zurück: Gelenke, Getriebe und
 Glieder sind ein gekoppeltes System, die Motoren spüren das Schwingen der Glieder und regen es über ihre Regelkreise an,
 Energie und Dämpfung der Biegung gehören zur Maschine, und `modes` gibt die gekoppelten Eigenformen bei festgehaltenen
@@ -376,6 +389,7 @@ gemeinsamen Prüfungen sind dieselben wie oben.
 | `flying-saw` | Wagen 40 kg mit Säge 25 kg, Material mit 1 m/s, in Längen von 1,5 m in einem Fenster von 0,2 m geschnitten | Schrägverzahntes Ritzel auf Zahnstange hinter Planetengetriebe 5 | x (m) | `rack-feed-force` |
 | `disc-cam` | Kurvenscheibe: Grundkreis 60 mm, ein Rollenstößel von 2 kg (und ein Werkzeug von 1 kg), gegen seine Rückholfeder um 30 mm gehoben, 60 Umdrehungen je Minute | Planetengetriebe 10 | Scheibenwinkel (rad) | `disc-contact-force`, `disc-pressure-angle` |
 | `toggle-press` | Kniehebelpresse: Hebel von 150 mm in Linie zwischen Kopfstück und Stößel, eine Kurbel von 50 mm drückt das Knie über ein Pleuel von 250 mm, Stößel 20 kg und Werkzeug 8 kg, Hub 57,7 mm, Nennkraft 20 kN, Presskraft bis 12 kN | Planetengetriebe 10 | Kurbelwinkel (rad), 0 im Totpunkt der Hebel | `press-capacity`, `upper-link-force`, `lower-link-force`, `rod-force`, `frame-deflection` |
+| `toggle-press-screw` | dieselben Hebel, Stößel, Gestell und Prozess; das Knie auf der Mutter eines Kugelgewindetriebs 25 x 10, dessen Gehäuse mit Motor und Kupplung auf einem Schwenklager 320 mm neben dem gestreckten Knie schwenkt, Weg der Mutter im Zyklus 85 mm | Kupplung und Kugelgewindetrieb (Motor 5 N m, kein Getriebe) | Weg der Mutter auf der Spindel (m), 0 am Anschlag | `press-capacity`, `upper-link-force`, `lower-link-force`, `frame-deflection`; die der Spindel: `screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life` |
 | `geneva-drive` | Rundschalttisch mit 6 Stationen über ein Malteserkreuz mit 6 Schlitzen, Kurbel 60 mm, Achsabstand 120 mm; Tisch 0,4 kg m² mit sechs Teilen zu 0,5 kg auf 200 mm; ein Schritt je Sekunde | Planetengetriebe 20 | Kurbelwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 | `cam-indexer` | derselbe Tisch über ein Kurvenschrittgetriebe (Rollenkurve, modifizierter Sinus über 120° der Kurvendrehung, Rollen auf 80 mm) | Planetengetriebe 20 | Kurvenwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 
@@ -433,9 +447,8 @@ Scheibe liegt auf der ersten Hälfte des Hubs, wo s'' > 0 ist und Feder und Gewi
 sie gehalten wird; hinter der Mitte des Hubs drehen sie sie weg.
 
 **Kniehebelpresse.** Zwei Hebel in Linie zwischen dem Drehpunkt O im Kopfstück und dem Stößel, der obere a, der untere
-b, ihr Gelenk das Knie; eine Kurbel vom Radius r drückt das Knie über ein Pleuel der Länge c zur Seite. Eine Kurbel und
-kein Kugelgewindetrieb: der kurbelgetriebene Kniehebel ist die klassische Form und behält den drehenden Antrieb und die
-Kurvenscheibe der Kiste; der spindelgetriebene Kniehebel (das Knie an der Mutter) ist nicht gebaut. Mit dem oberen Hebel
+b, ihr Gelenk das Knie; eine Kurbel vom Radius r drückt das Knie über ein Pleuel der Länge c zur Seite (die
+klassische Form; bei der spindelgetriebenen weiter unten sitzt das Knie auf der Mutter eines Kugelgewindetriebs). Mit dem oberen Hebel
 um φ aus der Senkrechten steht der Stößel x = a cos φ + √(b² − a² sin² φ) unter O (die Formel der Schubkurbel, der obere
 Hebel ihre Kurbel), x = a + b, wo die Hebel gestreckt stehen (φ = 0, der Totpunkt). Das Gelenk ist der Kurbelwinkel q von
 diesem Totpunkt; der Mittelpunkt der Kurbel liegt so, dass das Pleuel dort waagerecht liegt, die Kurbel um
@@ -444,7 +457,7 @@ eine lange flache Rast). Das Knie schließt das Viergelenk O–Knie–Kurbelzapf
 geschlossener Form, φ' = D·P_q / D·K_φ und φ'' = −(E·E + D·(K_φφ φ'² − P_qq)) / D·K_φ aus der festen Länge des Pleuels
 (D = K − P, E = K_φ φ' − P_q), also x' = x_φ φ' und x'' = x_φφ φ'² + x_φ φ''. Die Übersetzung x' (m/rad) ist im
 Totpunkt null: ein Kurbelmoment τ hält am Stößel die Kraft τ / x', die in den Totpunkt hinein ohne Grenze wächst. Die
-Umkehrung von der Stößelhöhe hat zwei Äste, vor und nach dem Totpunkt (`TogglePress::crank_angle`); die Anschläge
+Umkehrung von der Stößelhöhe hat zwei Äste, vor und nach dem Totpunkt (`TogglePress::joint_at`); die Anschläge
 (`joint.max_angle_deg`) sagen, ob die Kurbel durch ihn hindurch darf. Die Massen: Kurbel und Pleuelende am Zapfen, der
 obere Hebel ein gleichförmiger Stab (m a² / 3 um O), das Knie mit dem anderen Pleuelende und einem Anteil des unteren
 Hebels, der Stößel mit Werkzeug und dem Rest: J(q) = J_Kurbel + m_Zapfen r² + (m_oben / 3 + m_Knie) a² φ'² + m_x x'²,
@@ -465,6 +478,25 @@ Abstand vom Totpunkt fallend, so dass eine Umformkraft früh im Hub sie verfehlt
 Kurbel in Linie mit dem Pleuel, wo sie das Gewicht des Stößels ohne Moment hält) in einer Bewegung in den Totpunkt,
 wobei die Übersetzung den Stößel über die letzten Millimeter verlangsamt, rastet dort unter 11,5 kN, während der Motor fast nichts gibt, und fährt zurück;
 `config/toggle-press-cam.toml` tut dasselbe mit einer Kurvenscheibe bei 30 Hüben je Minute.
+
+**Kniehebelpresse mit Spindel.** `toggle-press-screw` hat dieselben Hebel, denselben Stößel, dasselbe Gestell, denselben
+Prozess und dieselben Prüfungen; das Knie sitzt auf der Mutter eines Kugelgewindetriebs. Motor, Kupplung und Spindel
+stecken in einem Gehäuse, das auf einem Schwenklager T am Gestell schwenkt, auf der Höhe des gestreckten Knies und
+e = `toggle.trunnion_distance_m` von ihm entfernt. Das Gelenk ist der Weg q der Mutter auf der Spindel (m), die Hebel
+stehen bei q_d = `toggle.travel_at_dead_centre_m` gestreckt, die Mutter ist also l = e − q_d + q vom Schwenklager weg, und
+das Knie schließt das Dreieck O-K-T: die Formeln oben mit ruhendem P = T und c = l, das mit q wächst,
+φ' = l / D·K_φ, φ'' = −(φ'² K_φ·K_φ + D·K_φφ φ'² − 1) / D·K_φ. Im Totpunkt ist φ' = −1/a, x' = 0 und
+x'' = −(1/a + 1/b): im Abstand s davor ist die Übersetzung etwa (1/a + 1/b) s, und die Stößelkraft ist der Schub der
+Spindel geteilt durch sie, bei 2 mm das 37fache. Das Gehäuse dreht mit dem Winkel α von D: seine Masse, sein Schwerpunkt
+und sein Trägheitsmoment um das Schwenklager (`toggle.screw_swing_*`) gehen mit α'² in M(q) ein, sein Gewicht und sein
+Schwenken drücken das Knie quer zur Spindel (J_s α̈ + m_s g l_s cos α = S l), die Masse der Mutter
+(`toggle.nut_mass_kg`) geht mit dem Knie. Die Spindel ist die der anderen Spindelmaschinen (`transmission::BallScrew`,
+`[screw]`): sie dreht mit dem Rotor, ihre Welle (mit `effects.screw_stiffness_with_position` das Stück zwischen Lager und
+Mutter), Mutter und Lager sind eine Feder im Antriebsstrang, die Vorspannung der Mutter bremst, und sie wird auf
+kritische Drehzahl, d·n, Knicken, statische Last und Lebensdauer geprüft; der Schub in `press-capacity` ist der kleinste,
+den Motor, statische Last und Knicken erlauben. Der mitgelieferte Zyklus fährt von 10 mm Weg der Mutter (der Stößel 55 mm
+oben) in einer Bewegung in den Totpunkt, rastet dort unter 11,5 kN und fährt zurück;
+`config/toggle-press-screw-cam.toml` tut dasselbe mit einer Kurvenscheibe bei 30 Hüben je Minute.
 
 **Elektronische Kurvenscheibe.** `sim_components::cam` hält eine Kurvenscheibe als Folgewert über einem Leitwert,
 periodisch, der Folgewert steigt je Leitwertperiode um seinen Vorschub (Kurbel oder Messer eine Umdrehung, die Säge 0).
@@ -505,6 +537,67 @@ sim-cli verdicts flying-saw --set cam.run=true --set material.speed_m_s=1.2
 Moment und Schleppfehler kommen wie bei jeder Maschine aus dem Antriebsmodell; die Formeln der Kurvenscheiben und
 Mechanismen sind in `cam.rs` und den Tests von `machine-crank-cam` von Hand nachgerechnet (unten).
 
+### Rundschalttisch: Malteserkreuz und Kurvenschrittgetriebe (`geneva-drive`, `cam-indexer`)
+
+Ein Rundschalttisch schaltet je Umdrehung seines Antriebs um eine seiner n Stationen weiter und steht dazwischen still
+(die Rast), während die Stationen arbeiten. Das Gelenk ist der Winkel theta des Antriebs, 0 in der Mitte einer Teilung;
+der Tischwinkel phi(theta) folgt ihm über |theta - 2 pi k| < h und steht außerhalb still, je Umdrehung eine Station
+weiter (`src/indexer.rs`).
+
+- **Malteserkreuz** (`geneva-drive`): n radiale Schlitze, der Zapfen auf einer Kurbel vom Radius a tritt beim Achsabstand
+  C = a / sin(pi / n) radial in einen Schlitz ein. Mit lambda = sin(pi / n) und x, dem Kurbelwinkel ab der Verbindungslinie
+  der Mittelpunkte: tan(phi) = lambda sin x / (1 - lambda cos x), phi' = lambda (cos x - lambda) / (1 - 2 lambda cos x +
+  lambda²), phi'' = -lambda (1 - lambda²) sin x / (1 - 2 lambda cos x + lambda²)². Der Zapfen steckt über 2h = pi - 2 pi / n
+  der Umdrehung in einem Schlitz: Der Tisch bewegt sich über (n - 2) / (2n) davon und rastet über (n + 2) / (2n) (n = 6: ein
+  Drittel und zwei Drittel; das manchmal als Rast genannte „(n - 2) / (2n)“ ist der Anteil der Bewegung). Größtes
+  Drehzahlverhältnis lambda / (1 - lambda) (2,414, 1, 0,620 für n = 4, 6, 8), größtes Beschleunigungsverhältnis 5,41, 1,35,
+  0,700. Das Rad beginnt und endet in Ruhe, aber mit phi'' = ±tan(pi / n): Seine Beschleunigung springt, der Ruck ist
+  unendlich, und das Moment am Rad und die Kraft des Zapfens auf den Schlitz springen um J tan(pi / n) theta'² (12,5 N m und
+  121 N am mitgelieferten Tisch bei 60 Umdrehungen je Minute). Die Kurbel spürt den Sprung nicht (ihr Moment ist
+  J phi' phi'' theta'², und dort ist phi' = 0); der Tisch schon. Die Zapfenkraft ist das Moment am Rad durch den Abstand des
+  Zapfens von der Radmitte, C sqrt(1 - 2 lambda cos x + lambda²), quer zum radialen Schlitz. In der Rast hält die
+  Sperrscheibe das Rad.
+- **Kurvenschrittgetriebe** (`cam-indexer`), die moderne Alternative: Eine Globoidkurve mit Rollenstern bewegt den Tisch nach
+  dem modifizierten Sinus (VDI 2143: im ersten und letzten Achtel ein Viertelsinus der Beschleunigung, dazwischen ein halber
+  Sinus mit einem Drittel der Frequenz; größte Beschleunigung 4 pi² / (4 + pi) = 5,528, größte Geschwindigkeit 1,760) über
+  `indexer.index_angle_deg` ihrer Umdrehung und hält ihn über den Rest auf ihrem Raststeg. Kein Sprung der Beschleunigung an
+  beiden Enden: Ihr Ruck ist endlich. Die Rollen auf dem Teilkreisradius des Rollensterns nehmen dessen Moment über diesen
+  Radius auf, entlang der Normalen mit `indexer.cam_radius_m` (R_c): tan α = r_p φ' / R_c, N = F / cos α (mitgeliefert: α = 35°
+  an der schnellsten Stelle; die größte Kraft, in der Verzögerung, 2,1 % mehr: 359,8 N gegen 352,5 N bei 60 Teilungen je Minute).
+
+Das Rad, der Tisch und seine Teile (`mass.payload_kg` bei `table.station_radius_m`) ergeben J(theta) = J_driver + J_t phi'² und
+das Geschwindigkeitsglied J_t phi' phi'' theta'²; der Tisch liegt waagerecht, die Schwerkraft tut also nichts (ebenso
+Prozesskraft und Gestellnachgiebigkeit, ein Schalter, den diese Maschinen nicht lesen). Die **Teilgenauigkeit** in der Rast ist
+die der Verriegelung: das halbe `indexer.locking_play_rad` am Stationsradius (`index-accuracy` gegen
+`ratings.index_max_error_m`), gleich wie groß der Schleppfehler des Motors ist, denn die Sperrscheibe oder der Raststeg hält
+den Tisch, nicht der Servoantrieb. **Einschwingen**: Der Tisch verdreht sich auf seiner Welle gegen das gehaltene Rad
+(`table.stiffness_nm_rad` k, `table.damping_ratio`); über die Teilung folgt seine Verdrehung
+x'' + 2 zeta w_n x' + w_n² x = -phi'' theta'², w_n² = k / J_s mit J_s, dem Tisch und seinen Teilen (das Rad, von Kurve oder
+Zapfen gehalten, gehört nicht zur Eigenform), und das Schwingen, das am Ende der Teilung bleibt, klingt mit exp(-zeta w_n t) ab.
+Das Signal `table.settling_time` ist die Zeit, die der Tisch nach einer mit der jetzigen Antriebsdrehzahl gefahrenen Teilung
+über `ratings.index_settling_tolerance_m` hinaus schwingt (am Stationsradius), gelöst über 2000 Schritte mit der exakten Lösung
+des Schwingers für eine gehaltene Kraft: der letzte Zeitpunkt, zu dem die Verdrehung selbst in ihrem freien Abklingen nach der
+Teilung außerhalb des Bands liegt. Es springt um bis zu eine halbe Periode der Schwingung (5 ms), wo die Drehzahl des Antriebs
+eine weitere Spitze über das Band lässt. `index-settling` beurteilt es gegen `ratings.index_max_settling_s`. Am mitgelieferten
+Tisch (w_n = 620 rad/s, zeta 0,03) hinterlässt der Sprung des Malteserkreuzes 59 µrad, 11,9 µm, die bei 60 Teilungen je Minute
+in 5,7 ms auf 10 µm abklingen (5,7 ms im Lauf; 8,9 und 9,3 ms vor dem 13. Dezember 2026, als die Hüllkurve der Schwingung
+genommen wurde) und in 56 ms im Servozyklus, der die Teilung mit bis zu 10 rad/s fährt (59 ms davor); der modifizierte Sinus des
+Kurvenschrittgetriebes hinterlässt 8 µrad (sein Ruck durch w_n³) und ist eingeschwungen, wenn die Teilung endet. Das
+Schwingen wird neben der Dynamik gerechnet, nicht in ihr: Der Antrieb sieht es nicht. Mit `effects.table_twist` ist die
+Verdrehung ein eigenes passives Gelenk x: (J_d + J_t φ'²) θ'' + J_s φ' x'' + J_t φ' φ'' θ'² = Moment und
+J_s (φ' θ'' + x'' + φ'' θ'²) = −k x − c x', J_s der Tisch mit seinen Teilen, J_t mit dem Rad, c = 2 ζ √(k J_s); das Schwingen
+wirkt dann auf den Antrieb zurück (Signal `table.twist`, der Verlust des Dämpfers `power.table_twist`), und das Moment der Kurve
+am Rad ist J_w a_w abzüglich k x + c x' der Welle. Das Schwingen als Gelenk ist dasselbe wie das daneben gerechnete: 5,930e-5 rad
+gegen 5,940e-5 nach der Teilung des Malteserkreuzes bei 60 je Minute.
+
+Der mitgelieferte Zyklus dreht den Antrieb um eine Umdrehung (eine Teilung) aus der Mitte einer Rast und zurück;
+`config/geneva-drive-cam.toml` und `config/cam-indexer-cam.toml` drehen ihn mit 60 Umdrehungen je Minute weiter:
+
+```text
+sim-cli verdicts geneva-drive --config crates/machine-crank-cam/config/geneva-drive-cam.toml
+sim-cli verdicts cam-indexer --set cam.run=true --set indexer.turns_per_min=90
+```
+
 ## Fünfgelenk in der waagerechten Ebene (parallel-scara)
 
 Der Parallel-SCARA `parallel-scara` (eigenes Crate, keine Gelenkmaschine) ist ein liegendes Fünfgelenk: zwei Arme
@@ -521,7 +614,7 @@ Einheiten mit ihren Motoren, der Schlitten, die Nutzlast) zählt zur Masse der P
 stehen senkrecht zur Ebene und koppeln sonst nicht mit ihr. Die Werkzeugpose ist (x, y), (x, y, z), (x, y, c) oder
 (x, y, z, c), wie die beiden Schalter es sagen. Mit `effects.joint_elasticity` (mitgeliefert an) sind Hub und Drehung
 elastisch wie die Gelenke der Arme: der Läufer ein eigener Körper, dazwischen die Feder von Kupplung und Spindel (in
-Reihe) oder des Drehgetriebes. Siehe die [Modellreferenz](../model-reference.md).
+Reihe) oder des Drehgetriebes. Siehe die [Modellreferenz](modellreferenz.md).
 
 ## Zweiteilige Plattform mit Zahnstangen-Übersetzung (delta-h4)
 
@@ -539,7 +632,8 @@ Zahnradstufe mit Übersetzung i_p dreht das Werkzeug: c = kappa h, kappa = i_p /
 sind h = ±104,7 mm).
 
 Die Kinematik ist je Bein die des D3 am Unterarmende p -+ h d (geschlossene Rückwärtsrechnung; vorwärts nach Newton auf
-den vier Bedingungen, ausgehend von der Trilateration des D3), die Dynamik die des D3 nach dem Prinzip der virtuellen
+den vier Bedingungen, ausgehend von der Trilateration des D3; in der Dynamik von der Lage am nächsten Punkt eines
+1-mrad-Rasters der Armwinkel, mit der dort behaltenen Inversen), die Dynamik die des D3 nach dem Prinzip der virtuellen
 Arbeit mit der Jacobi-Matrix jedes Körpers: die beiden Teile, Schlitten und Nutzlast in p und die Drehung des Werkzeugs
 I_t c'^2 / 2 = I_t kappa^2 h'^2 / 2. Dieser letzte Term prägt die Maschine: Das Trägheitsmoment des Werkzeugs zählt in
 der Verschiebung mal kappa zum Quadrat (die 0,013 kg m^2 von Werkzeug und Nutzlast als 11,7 kg), und Verdrehung und
@@ -585,7 +679,7 @@ Station geprüft, `effector-direction`); ein Trum, das seine ganze Vorspannung v
 Kupplung und Spindel des Hubs ebenfalls eine Feder (in Reihe 4,56e7 N/m am fernen Ende der Mutter; mit `effects.screw_stiffness_with_position`, mitgeliefert an, an der
 Stelle der Mutter): Die Säule schwingt darauf bei gehaltenem Läufer mit 432 Hz in der Höhe der Startpose (321 Hz am
 fernen Ende), und die größte Kraft der Spindel im Standardzyklus steigt von 171,9 N (starr) auf 184,5 N. Siehe die
-[Modellreferenz](../model-reference.md#wafer-handler) und die
+[Modellreferenz](modellreferenz.md#wafer-handler) und die
 [Konfigurationsreferenz](../config-reference.md#wafer-handler).
 
 ## Parallelkinematiken: Hexapod und Seilroboter
@@ -616,22 +710,25 @@ Hubenden und der Motor sind die der Kugelgewindeachse oben. Die Mechanik gibt Ki
   L_i = `leg.closed_length_m` + q_i. Die Gelenke sitzen paarweise: Basispaare bei 120 k ± `hexapod.base_half_angle_deg`,
   Plattformpaare bei 120 k ± (60 − `platform_half_angle_deg`), jedes Bein zum benachbarten Paar.
 - Vorwärtskinematik nach Newton über die Bewegung der Plattform, von der Mitte des Werkzeugquaders aus:
-  xi = J^-1 (q − q(x)), p += v, R = exp(w) R, bis die Beine um weniger als 1e-13 m verfehlen; Beinlängen, die keine
+  xi = J^-1 (q − q(x)), p += v, R = exp(w) R, bis einen Schritt nach dem ersten Fehler unter 1e-11 m; Beinlängen, die keine
   Lage erfüllt (keine Konvergenz in 40 Schritten), geben NaN, was jeder Aufrufer ablehnt. Die Dynamik, viermal je
   Integrationsschritt, beginnt Newton stattdessen bei der Lage am nächsten Punkt eines 1-mm-Rasters der Beinlängen (aus
-  der Quadermitte gefunden, behalten, bis die Beine seine Zelle verlassen), verschoben um J^-1 (q − q_Raster): zwei
-  Schritte statt etwa fünf. Diese Lage weicht von der aus der Quadermitte um Newtons Toleranz ab und hängt nur von q ab,
-  nicht davon, was vorher aufgerufen wurde (ein Lauf, seine Wiedergabe und die gestörten Läufe einer Anpassung geben
-  dieselben Zahlen); die Kennzahlen des Standardzyklus ändern sich damit so viel, wie eine Änderung in der Rundung der
-  Lage sie ohnehin bewegt.
+  der Quadermitte gefunden, behalten, bis die Beine seine Zelle verlassen), verschoben um J^-1 (q − q_Raster), und
+  rechnet mit J^-1 dieses Punkts weiter, solange jeder Schritt den Fehler auf ein Hundertstel bringt, sonst mit J an der
+  ersten Lage, wo das nicht gelingt: zwei Auswertungen der Beine statt etwa sechs. Diese Lage weicht von der aus der Quadermitte um Newtons Toleranz
+  ab und hängt nur von q ab, nicht davon, was vorher aufgerufen wurde (ein Lauf, seine Wiedergabe und die gestörten Läufe
+  einer Anpassung geben dieselben Zahlen); die zuletzt gefundene Lage wird für eine zweite Frage beim bitgleichen q
+  behalten (die Signale und die erste Stufe des nächsten Schritts). Die Kennzahlen des Standardzyklus ändern sich damit
+  so viel, wie eine Änderung in der Rundung der Lage sie ohnehin bewegt.
 - Die Zeilen von J sind (u_i, b_i × u_i), u_i die Richtung des Beins und b_i = R a_i. Dynamik über die Bewegung der
   Plattform: M_xi xi' + c + g = J^T f, also im Beinraum M_q = J^-T M_xi J^-1 und h = J^-T (c + g − M_xi J^-1 a0), a0
   die Längenbeschleunigung der Beine bei der Bewegung (gegen die Lagrange-Gleichungen von M_q mit Differenzen geprüft:
   gleich auf 1e-9). Jedes Bein sind zwei Körper, die mit seiner Richtung schwenken: das Stangenteil (`leg.platform_share` von
   `leg.mass_kg`, Schwerpunkt `leg.platform_part_centre_m` vom Plattformgelenk) und das Gehäuseteil (der Rest,
   Schwerpunkt `leg.base_part_centre_m` vom Basisgelenk), jedes mit seiner Trägheit um den Schwerpunkt quer zum Bein; ihre
-  kinetische Energie geht in M_xi und c ein, ihr Gewicht in g. Die Nutzlast kann eine eigene Trägheit haben
-  (`mass.payload_inertia_kgm2`, 0: eine Punktmasse).
+  kinetische Energie geht in M_xi und c ein, ihr Gewicht in g. Die Dynamik löst nach der Beschleunigung der Plattform
+  auf, M_xi xi' = J^T f − c − g, und nimmt die der Beine daraus, q'' = J xi' + a0: eine 6-x-6-Matrix der Gelenke entsteht
+  dabei nicht. Die Nutzlast kann eine eigene Trägheit haben (`mass.payload_inertia_kgm2`, 0: eine Punktmasse).
 - Abgelehnt: ein Bein über seinen Hub hinaus (`error-joint-beyond-stop`), ein Bein steiler gegen die Normale der Basis
   oder der Plattform als `workspace.max_joint_angle_deg` (`error-hexapod-joint-angle`), eine Lage, deren Jacobi-Matrix
   eine Konditionszahl über `workspace.max_condition_number` hat, die Drehungen mit dem Plattformradius gewichtet
@@ -706,7 +803,7 @@ verbunden. Die Standardkonfiguration ist eine kleine Bewegungsplattform: 35 kg P
 SP100-04-50 an S210-Umrichtern 6SL3210-5HE10-8UF0 (Katalog). Werkzeuglage und Achsen wie beim Hexapod; die Gelenke sind die Kurbelwinkel (rad, 0 waagrecht,
 positiv hebt die Spitze). Jede Kurbel ist ein Gelenk von `chain::JointMachine` mit einem `joint::RotaryJoint`
 (Getriebesteifigkeit, Spiel, Wirkungsgrad, Reibung des Kurbellagers, Anschläge) wie bei den Delta-Pickern. Siehe die
-[Modellreferenz](../model-reference.md#hexapod-with-rotary-actuators-6-rss) und die
+[Modellreferenz](modellreferenz.md#hexapod-mit-drehantrieben-6-rss) und die
 [Konfigurationsreferenz](../config-reference.md#hexapod-with-rotary-actuators).
 
 - Geometrie: die Mitten der Kurbelachsen paarweise bei 120 k ± `platform.base_half_angle_deg` auf
@@ -717,7 +814,8 @@ positiv hebt die Spitze). Jede Kurbel ist ein Gelenk von `chain::JointMachine` m
   c = (|e|² + r² − L²) / 2r; θ = atan2(b, a) ∓ acos(c / √(a² + b²)), der Zweig einmal durch `crank.branch` festgelegt
   ("out": die Spitze vom Partner des Paars weg; "in" der andere); keine Lösung, wo |c| > √(a² + b²).
 - Vorwärtskinematik nach Newton über die Bewegung der Plattform, wie beim Hexapod; auch die Dynamik beginnt bei der
-  Lage am nächsten Punkt eines 1-mrad-Rasters der Kurbelwinkel, verschoben um K (q − q_Raster).
+  Lage am nächsten Punkt eines 1-mrad-Rasters der Kurbelwinkel, verschoben um K (q − q_Raster), rechnet mit der Inversen
+  dieses Punkts weiter und löst nach der Beschleunigung der Plattform auf.
 - Jacobi-Matrix: A ξ = diag(u_i · t_i) θ', die Zeilen von A (u_i, b_i × u_i), u_i die Richtung der Stange und t_i die
   Tangente der Kurbelspitze; u_i · t_i ist der Hebelarm des Motors. Die Konditionszahl der inversen Jacobi-Matrix
   (Drehungen mit dem Plattformradius gewichtet) zeigen die Arbeitsraumkarte und das Signal `kinematics.condition`; sie wächst
@@ -788,17 +886,33 @@ u der Einheitsvektor vom Anlenkpunkt zum Ablaufpunkt.
   der Trommel, Reibung von Lagern und Rolle (`effects.winch_friction`), Anschläge bei leerer und voller Trommel.
   Elastisch sind Trommel und Läufer eigene Körper hinter der Feder des Getriebes; starr behalten die Seile ihre Länge,
   und die Trägheit der Winden kommt zu der der Plattform.
+- Die Zahnreibung der Getriebe (`effects.gearbox_mesh_friction`) hält (1 − eta) des Moments, das jedes Getriebe durchleitet, und
+  das Getriebe einer Winde leitet immer die Vorspannung des Seils durch: bei den 250 N von cable-spatial, 30 mm Trommel, Übersetzung 5 und eta 0,95 ein Band
+  von ±12,5 N am Seil (±0,075 N m am Motor), in dem die Trommel stillsteht. Eine Drehung der Plattform bewegt
+  jedes Seil nur wenig (in der Grundstellung 35, 28 und 14 mm je rad für rx, ry, rz), die Summe der acht Bänder längs
+  einer Drehung, 3,5, 2,8 und 1,4 N m, ist also gegen die proportionale Steifigkeit des Lageregelkreises durch die Seile (830, 530 und
+  130 N m/rad) ohne den Integrator eine Totzone von 4, 5 und 11 mrad: von Hand verlangt ein Sinus von 0,5 mrad in rx bei 1 Hz
+  vom Regelkreis das 1,0- bis 1,1-Fache des Moments des Bands, in rz das 0,4-Fache, mit Tn des Drehzahlreglers von 30 ms folgten rx und ry
+  also bis 1,41 und 1,25 Hz, und rz hatte keine Bandbreite (simuliert ebenso; 4,44, 4,37 und 4,06 Hz mit ausgeschalteter Reibung). Die
+  Reibung ist physikalisch, geändert wurde also die Reglereinstellung: Tn 5 ms, nach dem symmetrischen Optimum aus der Durchtrittsfrequenz des Drehzahlreglers von 80 Hz
+  (Phasenreserve 60 Grad), lässt den Integrator die Verzahnungen innerhalb der Drehung losbrechen: 5,6, 5,2 und 4,4 Hz. Eine geringere
+  Vorspannung verengte das Band auch, aber unter 200 N bringt der Zyklus Seil 7 unter seine 20 N. Die Reibungsvorsteuerung aus der
+  Maschine (`drive.friction_feedforward_model = "machine"`) hat nun die Reibung der Verzahnungen aus der Seilkraft in Ruhe,
+  (1 − eta) des gehaltenen Moments jedes Getriebes längs der geplanten Bewegung, so dass der Integrator sie nicht mehr durch eine
+  Fahrt trägt und an deren Ende über das Ziel hinaus mitnimmt; sie wirkt auf die geplante Geschwindigkeit und erreicht keinen Sprung und keinen
+  Sinus auf dem Sollwert. In der Fahrt des PLCopen-Tests um 5 mrad in rz steht die Plattform dann 0,3 s nach Done 0,31 mrad hinter dem Ziel
+  und 1 s später 0,17 mrad (vorher 0,55 und 0,20), innerhalb der Drehtoleranz von 2 mrad, die die räumliche Konfiguration
+  nun nennt (`ratings.settling_tolerance_rad`). Der ebene Roboter bewegt seine Seile allein durch seine Verschiebungen und behält
+  30 ms (9,3 und 9,8 Hz).
 - Die Motorwinkel einer Lage sind die der freien Längen, die die Plattform dort in Ruhe halten, l = L / (1 + t / EA),
-  t die Kräfte der geschlossenen Form (die der Verteilung, wo kein Seil an einer Grenze sitzt), sodass Lagesollwerte und
+  t die Kräfte der Verteilung, wo immer es eine gibt (die der geschlossenen Form nur jenseits des kraftfähigen Arbeitsraums), sodass Lagesollwerte und
   Momentenvorsteuerung (die Kräfte der Verteilung für die Dyname der Plattform, dazu die Trägheit der Winden) dieselbe
   Vorspannung von den Seilen verlangen. Die Vorwärtskinematik ist Gauß-Newton über diese Längen; die Regelung braucht
   sie zweimal je Lagereglertakt (der Schleppfehler im Werkzeugraum), daher macht sie zuerst billige Schritte und nimmt
-  die numerische Jacobi-Matrix nur nahe am Rand des Arbeitsraums. Mit dehnbaren Seilen sucht sie danach die Ruhelage
-  der Plattform auf ihnen nach Newton; dieses Newton beginnt bei der Lage am nächsten Punkt eines 1-mm-Rasters der
-  freien Seillängen (wie zuvor gefunden, behalten, bis die Längen seine Zelle verlassen) mit deren Jacobi-Matrix
-  (Sehnenverfahren, die Matrix neu bestimmt, wo ein Schritt scheitert), was das Gauß-Newton und die meisten Residuen
-  spart. Die Lage weicht um Newtons Toleranz (1e-12 m) ab und hängt nur von den Motorwinkeln ab; die Kennzahlen der
-  Standardzyklen ändern sich damit um bis zu 1,5e-5.
+  die numerische Jacobi-Matrix nur nahe am Rand des Arbeitsraums. Mit dehnbaren Seilen hört sie 0,1 mm vor dieser Lage auf
+  und sucht nach Newton weiter die Ruhelage der Plattform auf den Seilen, die Steigung der Seilkräfte über der Lage
+  geschlossen gerechnet (`wrench_slope`; gegen Differenzen geprüft). Die Lage steht auf 1e-12 m fest und hängt nur von den
+  Motorwinkeln ab.
 - Signale je Seil: `cable.<k>.tension`, `cable.<k>.shortfall` (wie weit es unter der kleinsten Kraft liegt),
   `cable.<k>.length`; `platform.condition`, die Konditionszahl der Strukturmatrix. Prüfungen: `cable-max-tension`
   (höchste Seilkraft gegen die Nennkraft) und `cable-min-tension` (jedes Unterschreiten fällt durch), Motoren und
@@ -810,20 +924,25 @@ Enden 6 Δv / Δm² + 60 c / Δm³ = 67,4 rad/rad³ Ruck (Δv 1,468, Δm 0,5 rad
 Maschinen haben Tn 0,01 s (das Messer Kp 0,25): der Integrator nimmt die Reibung am Ende einer Fahrt dreimal so schnell
 auf wie mit 0,03 s, und die Fehler beim Verweilen fallen auf 0,13 mrad (Kurbel), 0,06 mrad (Messer), 0,03 mm (Säge) und
 0,02 mrad (Scheibe) (Messer, Säge und Scheibe mit der Reibungsvorsteuerung, mit der ihre Konfigurationen ausgeliefert
-werden), mit mindestens 36,5° und 10,0 dB Reserve (am 15. November neu eingestellt, damit die Reserven auch ohne Reibung halten:
-das Messer Kp 0,18, mindestens 37,8° und 9,9 dB, Schleppfehler im Zyklus 8,86 → 12,1 mrad; die Säge Tn 0,04 s, kv
-57 1/s und Kp 0,25 mit einem Kerbfilter auf der Resonanz von Getriebe und Zahnstange, 360 Hz, 250 Hz breit
-(`effects.notch_filter`, je Maschine der erste Schlüssel ihrer Datei), mindestens 40,2° und 11,51 dB, nach einer langen
-Fahrt 12,3 µm Bewegung in 0,2 s) in jedem Lauf über die Grenzen (`sim-cli margins <id>
---bands`); die Toleranzen des Einschwingens sind 0,3 mrad, 0,3 mrad, 0,25 mm und 0,5 mrad.
+werden), mit mindestens 36,5° und 10,0 dB Reserve in jedem Lauf über die Grenzen (`sim-cli margins <id> --bands`); die
+Toleranzen des Einschwingens sind 0,3 mrad, 0,3 mrad, 0,25 mm und 0,5 mrad. Am 15. November neu eingestellt, damit die Reserven auch ohne Reibung
+halten (die Prüfreihe `across_the_bounds`): das Messer Kp 0,18 (bei der weichsten Getriebedämpfung seiner Grenzen ließ 0,25 nur 29,7° übrig; nun
+mindestens 37,8° und 9,9 dB; der Schleppfehler seines Zyklus 8,86 → 12,1 mrad, der der Kurve 4,72 → 5,70 mrad, das Einschwingen 0,042 → 0,072 mrad),
+die Säge Tn 0,04 s, Lageregler kv 57 1/s, Kp 0,25 mit einem Kerbfilter auf der Resonanz von Getriebe und Zahnstange (360 Hz, 250 Hz breit;
+der reibungsfreie Wagen von 45 kg ließ mit Tn 0,03 s und ohne Kerbfilter 33,9° übrig; nun 40,2° und 11,51 dB; er kommt nach einer langen
+Fahrt mit einer Bewegung von 12,3 µm in 0,2 s zur Ruhe, vorher 13,5, unter den 20 des Tests; bei 400 Hz trieb die Phasennacheilung des Kerbfilters
+unterhalb seiner Mitte die ungedämpfte Getriebeeigenform bei 367 Hz in den verlustfreien Konfigurationen in die Instabilität). Der Schalter des Kerbfilters gehört jeder
+Kurbel- und Kurvenmaschine selbst (`effects.notch_filter`, der erste Schlüssel ihrer Datei, der auf die Tabelle `[effects]` am Ende von
+`config/common.toml` folgt); die anderen vier lassen ihn aus.
 
 ## Pneumatikzylinder neben Servoachsen (`[[machine.cylinder]]`)
 
 Die meisten Bestückautomaten haben neben ihren Servoachsen einen pneumatischen Antrieb: einen Z-Hub, einen
 Greiferschlitten, einen Stopper. Eine Maschinendatei fügt ihn mit einem Knoten `[[machine.cylinder]]` hinzu, dessen
 Tabelle `values` Zylinder, Ventil, Schlauch, Drosseln und Dämpfung enthält (`sim_components::pneumatic`, Schlüssel in
-[config-reference.md](../config-reference.md), Modell in [model-reference.md](../model-reference.md)). Er ist keine
-Werkzeugachse: kein Antrieb bewegt ihn, und die Steuerung plant für ihn nichts. Der Zyklus schaltet sein Ventil, sobald
+[config-reference.md](../config-reference.md), Modell in [model-reference.md](modellreferenz.md)). Er ist keine
+Werkzeugachse: kein Antrieb bewegt ihn, und die Steuerung plant für ihn nichts (mit Proportionalventil und Lageregler
+kann er eine sein, siehe unten). Der Zyklus schaltet sein Ventil, sobald
 ein Segment angekommen ist (`valves = { z = "extend" }`), und wartet auf seine Endlagensensoren
 (`wait = ["z.extended"]`), bevor die Verweilzeit zählt und das nächste Segment beginnt.
 
@@ -847,6 +966,17 @@ Bewegungsenergie beim Eintritt in die Dämpfung gegen ihren Nennwert, die Geschw
 Einschwingen, das Lastverhältnis, die Luft je Doppelhub und ihre Energie am Kompressor, die Druck- und
 Temperaturverläufe beider Kammern.
 
+`machines/servo-pneumatic-axis.toml` ist dieselbe Maschine mit einem servopneumatischen Z: der DSBC-32-100 an einem
+Proportionalventil (Festo MPYE-5-1/8-LF-010-B) mit Lageregler, `tool_axis = true` in seinem Knoten. Der Zyklus hat Punkte
+in x und z und hebt ein Teil über eine 40 mm hohe Stufe, ohne Anschlag. Z folgt seinem Sollwert auf 3,1 mm und ruht
+auf 0,35 mm genau, das Ventil öffnet höchstens 16 %, und die Empfindlichkeit des Regelkreises hat ihre Spitze bei 1,75
+(`cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`). Die Grenze setzt die Luft: Der
+Kolben schwingt auf ihr mit 12 bis 26 Hz, und nur ein um ein Mehrfaches schnelleres Ventil kann das dämpfen. Je
+leichter die Last, desto höher diese Frequenz: Mit 0,5 kg bewegter Masse ist dasselbe Ventil zu langsam.
+
+Ein Zylinder, der längs einer Achse liegt, die ihn trägt, drückt diese Achse zurück, und jeder ein Gestell, das nachgibt
+(`effects.base_compliance`); `effects.cylinder_reaction` schaltet beides.
+
 ## Auf- und Abwickler mit Tänzer (`machine-winder`)
 
 Die klassische Auslegungsaufgabe der Verarbeitungsmaschinen, und die einzige Maschine, deren Motoren ein Material koppelt
@@ -859,7 +989,7 @@ an einem 1FK2206-2AF mit Haltebremse hinter einem Planetengetriebe mit Übersetz
 von 80 mm auf einer senkrechten Führung, 4 kg und ein Gewicht von 2 kg, von einem Pneumatikzylinder nach unten gedrückt,
 ±50 mm Weg. Die Bahnposition läuft über die ersten 6 m des Wickels (`roll.run_from_m`, `run_m`), wo der Abwickler voll
 ist und der Aufwickler auf seinem Kern; der Zyklus fährt 3 m vor und zurück. Das Modell steht in der
-[Modellreferenz](../model-reference.md#winder-with-dancer).
+[Modellreferenz](modellreferenz.md#wickler-mit-tänzer).
 
 | Kennung | Mechanismus | Übertragung | Werkzeuglage | Eigene Prüfungen |
 | --- | --- | --- | --- | --- |
@@ -960,53 +1090,80 @@ sim-cli verdicts mover-track --set cam.run=true --set track.index_rate_hz=2.5 --
 
 ## Brückenkran (`machine-overhead-crane`)
 
-`overhead-crane` ist ein Einträger-Brückenkran mit 250 kg Tragfähigkeit: die Brücke fährt 10 m auf ihrer Kranbahn (x),
-die Katze 5 m am Träger (y), das Hubwerk auf der Katze wickelt ein einsträngiges Drahtseil von 6 mm auf seine Trommel. Die
-Werkzeuglage ist der Haken, wie die Antriebe ihn stellen: x der Brücke, y der Katze und die Höhe z der Last über dem
-Boden (m); das Pendeln der Last hat eigene Signale und eine eigene Prüfung. Jeder Antrieb ist ein Servomotor hinter
-einem Planetengetriebe (Siemens 1FK2104-6AF an Brücke und Katze, 1FK2105-6AF am Hubwerk, S210), Rad oder Trommel der
-Hebel: 30:1 auf Rädern von 80 mm, 25:1 auf 50 mm, 40:1 auf einer Trommel von 80 mm.
+`overhead-crane` ist ein Einträger-Brückenkran mit 250 kg Tragfähigkeit: eine Brücke, die 10 m auf ihrer Kranbahn fährt
+(x), eine Katze, die 5 m am Träger fährt (y), und ein Hubwerk auf der Katze, dessen Trommel ein einsträngiges Drahtseil
+von 6 mm zum Haken hinunter wickelt. Das Werkzeug ist der Haken, wie die Antriebe ihn stellen: x der Brücke, y der Katze und die Höhe z der Last über dem Boden
+(m); das Pendeln der Last ist nicht darin (ein Kran wird über Brücke und Katze positioniert), hat aber eigene Signale und eine eigene Prüfung. Jeder Antrieb
+ist ein Servomotor hinter einem Planetengetriebe (Siemens 1FK2104-6AF an Brücke und Katze, 1FK2105-6AF am
+Hubwerk, Antriebe S210), sein Rad oder seine Trommel der Hebel: 30:1 auf Rädern von 80 mm, 25:1 auf Rädern von 50 mm, 40:1 auf einer Trommel von 80 mm.
 
-- **Das Seil** läuft gerade von der Seilrolle der Katze in 5 m Höhe zum Lastpunkt (Haken und Last ein Massenpunkt). Gespannt
-  zieht es mit t = EA e / l + c / l (L' − l'), e = L − l die Dehnung über die freie Länge, drücken kann es nicht: unter null
-  wird es schlaff. Es zieht die Last zur Katze, die Katze (x an der Brücke, y an der Katze) und über die Ableitung seiner
-  Federenergie die Trommel mit t (1 + e / (2 l)): das Pendeln der Last wirkt auf beide Fahrantriebe zurück.
-- **Die Last** ist ein Kugelpendel an diesem Seil; ihre Schwingdauer bei kleinem Ausschlag 2π √(L / g) (2,84 s an 2 m
-  Seil, 4,01 s an 4 m). Starr (`effects.rope_stretch` aus) behält das Seil seine Länge, seine Kraft ist die
-  Zwangskraft (das Bezugsmodell für ein gespanntes Seil; es kann auch drücken).
-- **Die Antriebe** sind starr, mit Getriebewirkungsgrad, Motorreibung und Haltebremse wie an jeder Maschine; die Räder
-  rollen gegen `crane.rolling_coefficient` mal ihre Last (`effects.guide_friction`).
-- **Die Motorwinkel einer Lage** sind die des leeren Hakens; die Last hängt um ihre eigene Dehnung tiefer (6,8 mm an
-  4 m), und die Trommel steht still, wenn der Haken die Last nimmt oder abgibt. Aufnehmen und Absetzen sind quasistatisch.
-- **Eingangsformer gegen das Pendeln.** Die Maschine meldet die Pendelfrequenz √(g / L) / 2π einer Lage; mit
-  `effects.shaper_follows_pose` (in der Konfiguration an) folgt die Periode des Formers der Seillänge, wo der Plan steht,
-  sodass eine Fahrt, die dabei hebt, für die sich ändernde Länge geformt wird. `effects.input_shaping` selbst ist in der
-  ausgelieferten Konfiguration aus, wie an jeder Maschine; eingeschaltet mit `--set effects.input_shaping=true`. Gemessen
-  auf dem Rückweg des leeren Hakens, der beim Fahren von 4 m auf 2 m Seil hebt: ungeformt 0,43 m Restpendeln, mitgeführter
-  ZV (der ausgelieferte, eine halbe Pendelperiode hinter dem Plan) 0,017 m, ein ZV für die Länge am Ende der Fahrt
-  0,124 m, einer für die am Anfang 0,105 m (ZVD, eine ganze Periode dahinter: 0,012, 0,047 und 0,041 m).
-- **Der Zyklus** (fahren und absenken, zurück, aufnehmen, heben) ist ein kurzer Positionierzyklus, 7,0 s je Durchgang
-  (geformt 12,8 s), damit jede Prüfung über die Zyklen aller Maschinen ihn ganz sieht: aus der Fahrhöhe (z = 3 m, 2 m
-  Seil) 0,2 m und 0,1 m zur Ablage, dabei 0,15 m absenken. Geformt besteht er alle Prüfungen (Restpendeln 4,4 mm,
-  Seilkraft höchstens 2721 N und nie schlaff, Hubwerksbremse 5,4 von 7,5 N m belastet); ungeformt pendelt die Last
-  0,30 m, und `residual-sway` fällt durch (sein Warmstart konvergiert im Standardzyklus, 0,019 K; mit
-  `effects.hook_block` trägt sich das Pendeln eines Durchgangs in den nächsten, und die Prüfung `thermal-cycle-repeat`
-  nennt es). Ein echter Werkstattkranzyklus über die Kranbahn dauert eine Minute: ein Ziel von [8.0, 4.0, 1.0].
-- **Die Drehzahlregler** sind so steif eingestellt wie an den anderen Maschinen (Brücke und Katze etwa 60 Hz). Der des
-  Hubwerks wird in Ruhe unter den 265 kg (`sim-cli margins`) mit ausgeschaltetem Wirkungsgradeffekt gemessen: Der
-  Wirkungsgrad seines Getriebes (92 %), unter 0,5 W eingeblendet, wirkt sonst als Dämpfer von 1,1e6 N s/m am Seil,
-  4,5 N m s/rad am Motor, von dem das Testmoment nicht losbricht, und der Kreis zeigt keine Durchtrittsfrequenz. Ohne die
-  Getriebeverluste, mit einem Zehntel des eigenen Nennmoments des Hubmotors (0,66 N m) als Testmoment, liegt sie bei
-  50,5 Hz mit 77,6° und 20,95 dB (bei 0,32 N m, einem Zehntel des gemeinsamen Antriebswerts: 48,5 Hz, 83,1°, 21,3 dB; die
-  Reibung des Motors dämpft das kleinere Signal stärker).
-- **Eigene Prüfungen:** `rope-max-tension`, `rope-min-tension` (kein Schlaffseil), `residual-sway` (Amplitude des
-  Pendelns bei jedem Verweilen gegen `crane.residual_sway_max_m`), `hoist-brake` (Seilmoment am Hubmotor gegen das
-  Bremsmoment durch `hoist.brake_safety_factor`).
+- **Das Seil.** Es verlässt die Seilrolle der Katze bei T = (x, y, H), H = 5 m, und läuft gerade zum Lastpunkt P (Haken
+  und Last ein Massenpunkt). Seine Länge L = |P − T| über seiner freien Länge l (von der Trommel abgewickelt) ist eine Dehnung e = L − l;
+  gespannt zieht es mit t = EA e / l + c / l (L' − l') (`rope.ea_n`, `rope.specific_damping_n_s` mit
+  `effects.rope_damping`), sein Potential EA e² / (2 l), und drücken kann es nicht: unter null ist es schlaff. Es zieht die Last
+  mit −t u (u der Einheitsvektor von der Seilrolle zur Last), die Katze mit t u (x am Antrieb der Brücke, y an dem der
+  Katze, z in die Schienen) und über die Ableitung des Potentials nach l die Trommel mit t (1 + e / (2 l)): Das Pendeln
+  der Last wirkt auf beide Fahrantriebe zurück, und sein Ausschlag dehnt das Seil am Hubwerk.
+- **Die Last** ist ein Kugelpendel an diesem Seil, P'' = −t u / m − g e_z. Ihr kleiner Ausschlag hat die Schwingdauer
+  2π √(L / g): 2,84 s an 2 m Seil, 4,01 s an 4 m (`sim-cli modes overhead-crane` gibt die Frequenz über z an).
+  Mit frei rollender Katze ist es ein Zweimassenpendel, ω² = g / L (1 + m / M), M die Katze mit ihrem Rotor an der
+  Schiene. Starr (`effects.rope_stretch` aus) behält das Seil seine freie Länge: Seine Kraft ist die Zwangskraft, die
+  L'' = l'' hält, in jedem Schritt geschlossen gelöst; das Seil dieses Modells drückt auch (es ist der Bezug für ein gespanntes Seil).
+- **Die Antriebe** sind starr (`joint::RotaryJoint` mit einem `transmission::Converter`; Spiel und Verdrehung der Getriebe
+  wirken erst mit `effects.joint_elasticity`, die Nachgiebigkeit des Krans ist sonst die seines Seils), mit dem Wirkungsgrad des Getriebes auf die durchgeleitete Leistung und der eigenen
+  Reibung, Welligkeit und Haltebremse der Motoren wie an jeder Maschine. Die Räder rollen gegen `crane.rolling_coefficient` (0,006)
+  mal ihre Last, das Gewicht von Brücke und Katze und den Zug des Seils nach unten (`effects.guide_friction`). Puffer
+  an den Enden der Schienen und Anschläge bei leerer und voller Trommel (`effects.hard_stops`).
+- **Die Motorwinkel einer Lage** sind die des leeren Hakens: l = (H − z) / (1 + m_hook g / EA). Die Nutzlast hängt um ihre
+  eigene Dehnung tiefer als die Lage (6,8 mm an 4 m), und die Trommel steht still, wenn der Haken die Last nimmt oder abgibt, wie
+  die eines Hubwerks (`setpoint_slack` 7,8 mm). Aufnehmen und Absetzen sind quasistatisch: Die Nutzlast kommt an den Haken (und von ihm ab), wobei das Seil
+  sofort die Dehnung des neuen Gewichts hat, wie bei einer am Boden stehenden Last, die das Hubwerk langsam aufnimmt; ohne das
+  risse das Seil die Last mit dem Doppelten ihres Gewichts aus der Ruhe und schleuderte den leeren Haken von einem schlaffen Seil hoch.
+- **Input Shaping gegen das Pendeln.** Die Maschine meldet die Pendelfrequenz √(g / L) / 2π in einer Lage
+  (`Machine::resonance_hz`), und mit `effects.shaper_follows_pose` (in der mitgelieferten Konfiguration ein) folgt die Periode des
+  Input Shapers der Seillänge, wo der Plan steht, eine Fahrt, die dabei hebt, wird also für die sich ändernde Länge
+  geformt; `profile.shaper_axes = ["x", "y"]` lässt das Hubwerk ungeformt. `effects.input_shaping` selbst ist in
+  der mitgelieferten Konfiguration aus (wie an jeder Maschine, damit ein Sollwert von außen ankommt, wie er gesendet wurde); eingeschaltet wird es mit
+  `--set effects.input_shaping=true` (`machine_overhead_crane::shaped_config()`). Gemessen auf dem Rückweg des leeren Hakens,
+  der beim Fahren über 7 m von 4 m auf 2 m Seil hebt: ungeformt bleiben 0,43 m Pendeln, mit dem mitgeführten ZV (dem mitgelieferten
+  `profile.shaper_type`, eine halbe Pendelperiode hinter dem Plan) 0,017 m, mit einem ZV für die Länge am Ende der Fahrt 0,124 m,
+  mit einem für die am Anfang 0,105 m (ZVD, eine ganze Periode dahinter: 0,012, 0,047 und 0,041 m). Eine Fahrt ohne Verweilen beginnt,
+  wenn der Plan ankommt, während der Auslauf des Shapers noch unterwegs ist; bei einem Abschnitt, der gleich nach einer Fahrt senkt, ändert
+  sich die Pendelperiode also unter diesem Auslauf: Der Standardzyklus fährt und senkt stattdessen in einer Bewegung.
+- **Der zeitoptimale Plan** (`profile.cycle_timing = "time_optimal"`) kennt die Last als von der Katze mitgeführt,
+  nicht als pendelnd: Die Konfiguration behält 30 % jeder Grenze für das Pendeln zurück (`profile.time_optimal_margin` 0,7; mit der
+  vollen Drehzahl der Motoren geplant, trieb das Pendeln den Motor der Brücke über seine Leerlaufdrehzahl). Es ist kein Plan, der das Pendeln kennt.
+- **Der Standardzyklus** (fahren und senken, zurück, aufnehmen, heben): ein kurzer Positionierzyklus, 7,0 s je Durchlauf (geformt 12,8 s),
+  damit jede Prüfung über die Zyklen aller Maschinen ihn ganz sieht. Aus der Fahrhöhe (z = 3 m, 2 m Seil) über dem
+  Aufnahmeort fährt die Last 0,2 m und 0,1 m zur Ablage, wird dabei um 0,15 m gesenkt und losgelassen; der leere Haken
+  fährt in einer Bewegung hinauf und zurück, hinunter zur nächsten Last, 0,3 s, um sie anzuschlagen, und hebt sie. Jede Bewegung außer dem
+  Senken und Heben der Aufnahme fährt und ändert zugleich die Seillänge, jeder Antrieb bewegt sich also von Anfang an. Geformt
+  besteht jedes Prüfurteil (Restpendeln 4,4 mm, das Seil höchstens 2721 N und nie unter seiner kleinsten Kraft, die Bremse des Hubwerks
+  mit 5,4 von 7,5 N m belastet); ungeformt pendelt die Last mit 0,30 m weiter, und `residual-sway` fällt durch (sein Warmstart
+  konvergiert im Standardzyklus, 0,019 K; mit `effects.hook_block` trägt sich das Pendeln eines Durchlaufs in den nächsten, und
+  das Prüfurteil `thermal-cycle-repeat` nennt es). Der wirkliche Zyklus eines Werkstattkrans über die Kranbahn dauert eine Minute: das Ziel eines Abschnitts bei [8.0, 4.0, 1.0].
+- **Die Drehzahlregler der Antriebe** sind so steif eingestellt wie die der anderen Maschinen (Brücke und Katze etwa 60 Hz, 2,0 und 0,24
+  N m s/rad). Der des Hubwerks wird in Ruhe unter den 265 kg gemessen (`sim-cli margins`), mit ausgeschaltetem Wirkungsgradeffekt des Getriebes: Ist er ein, wirkt der Wirkungsgrad des Getriebes von 92 %, unter 0,5 W eingeblendet, als Dämpfer von 2601² ln(1 / 0,92) / 0,5 W = 1,1e6 N s/m am Seil, 4,5 N m s/rad am Motor, von dem das Testmoment nicht losbricht, und der Kreis zeigt keine Durchtrittsfrequenz. Ohne die Getriebeverluste, mit einem Zehntel des eigenen Bemessungsmoments des Hubmotors (0,66 N m) als Testmoment, liegt sie bei 50,5 Hz mit 77,6° und 20,95 dB (bei 0,32 N m, einem Zehntel des Bemessungswerts des gemeinsamen Antriebs: 48,5 Hz, 83,1°, 21,3 dB, wo die Reibung des Motors das kleinere Signal stärker dämpft).
+- **Eigene Prüfurteile:** `rope-max-tension` (die höchste Seilkraft gegen `rope.breaking_load_n` / `safety_factor`,
+  4444 N), `rope-min-tension` (jedes Unterschreiten von `rope.min_tension_n`, 50 N, fällt durch: kein Schlaffseil), `residual-sway` (die
+  Amplitude des Pendelns √(d² + (d' / ω)²) bei jedem Verweilen, d der waagerechte Versatz der Last gegen die Seilrolle, gegen
+  `crane.residual_sway_max_m`, 50 mm), `hoist-brake` (das Moment des Seils am Motor des Hubwerks, t (1 + e / (2 l)) r / i,
+  gegen `motor.hoist.brake_torque_nm` / `hoist.brake_safety_factor`, 12 / 1,6 = 7,5 N m). Signale `rope.tension`,
+  `rope.shortfall`, `rope.length`, `load.sway_angle`, `load.sway`, `load.residual_sway`, `hoist.brake_load`.
+- **3D-Ansicht:** die Schienen der Kranbahn auf ihren Säulen, der Träger, die Katze mit ihrer Trommel, Motor und
+  Getriebe jedes Antriebs, das Seil nach seiner Kraft gegen das Gewicht der Last gefärbt, Haken und Last; Beschriftungen mit den
+  Drehzahlen der Motoren, der Seilkraft und dem Pendeln in mm.
 
 ```text
 sim-cli verdicts overhead-crane --set effects.input_shaping=true
 sim-cli verdicts overhead-crane
+sim-cli modes overhead-crane --axis-index 2
 ```
+
+Eigene Schalter, in der mitgelieferten Konfiguration aus (das Modell oben): die eigene Masse des Seils (`effects.rope_mass`, 0,126 kg/m
+gegen 265 kg), eine Unterflasche und eine Last, die je für sich schwingen (`effects.hook_block`, ein Doppelpendel), eine Brücke auf zwei Antrieben, die
+schräg laufen kann (`effects.bridge_skew`), Spiel und Verdrehung der Getriebe (`effects.joint_elasticity`) und die beim Aufnehmen und Absetzen auf dem Boden stehende Last
+(`effects.floor_contact`). Weggelassen: die Biegung des Seils an der Seilrolle und das eigene Drehen der Last.
 
 ## Was von Hand nachgerechnet ist
 
@@ -1149,7 +1306,7 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
 
 ## Grenzen
 
-- Ein Glied biegt sich in einer Eigenform je Richtung (in der Ebene seines Gelenks; quer dazu und in Torsion mit
+- Ein Glied biegt sich einseitig in zwei Eigenformen je Richtung, zweiseitig in einer (in der Ebene seines Gelenks; quer dazu und in Torsion mit
   `link_bending.directions`); mit `effects.link_bending_reaction` wirkt die Biegung auf die Gelenke zurück, ohne
   Lagranges Glieder zweiter Ordnung in der kleinen Biegung.
 - Die Steifigkeit einer Spindel folgt der Mutter nur mit `effects.screw_stiffness_with_position` (in den mitgelieferten
@@ -1159,9 +1316,7 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
   Moment auf die Wagen), die Kreiselmomente der Motorläufer des Arms fehlen in der Führungslast, und die Wagen sind
   starre Lager (keine Steifigkeit der Führung: der Schlitten kippt nicht auf ihnen); die Führungslast wird dem
   zeitoptimalen Plan nicht mitgeteilt (`rigid_guide_loads`), der nur die Grenzen der Motoren und Getriebe einhält.
-- Ein Pneumatikzylinder ist keine Werkzeugachse und wirkt nicht auf die Achse zurück, die ihn trägt; sein Ventil
-  schaltet auf und zu (kein Proportionalventil, kein servopneumatischer Lageregelkreis); ein Schlauch ist ein
-  Durchflusselement, dessen Volumen in die Totvolumen geht; Festo druckt für die VUVG-Ventile kein C und b nach ISO 6358,
+- Ein Pneumatikzylinder kann nicht auf einer Drehachse mitfahren; ein Schlauch ist ein Durchflusselement, dessen Volumen in die Totvolumen geht; Festo druckt für die VUVG-Ventile kein C und b nach ISO 6358,
   daher sind die des ausgelieferten Ventils Schätzungen.
 - Ein vom Abtrieb zurückgetriebenes Schneckengetriebe verliert wie jedes Getriebe (1 / Wirkungsgrad) und hemmt nie selbst.
 - Keine Unwucht am Rundtisch, keine Lebensdauerformel der Zahnstange (keine veröffentlicht), keine Prüfung des
@@ -1174,7 +1329,7 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
   wenn der Stößel steigt (die Auffederung des Gestells ist eine masselose Feder, die Hebel sind starr), die Schnittkraft von Messer und Säge nur vorwärts.
 - Der Linear-Delta (`delta-linear`, drei Riemenachsen an Säulen, die sich neigen können,
   `geometry.column_incline_deg`) ist eine Parallelkinematik und keine dieser Maschinen; siehe die
-  [Modellreferenz](../model-reference.md#linear-delta).
+  [Modellreferenz](modellreferenz.md#linear-delta).
 
 - Hexapod: Das Drehen der Beine um ihre Basisgelenke und die Trägheit der Nutzlast fehlen; eine Steifigkeit je Bein
   (die der Spindel an der Mutter, `effects.screw_stiffness_with_position`, mitgeliefert an). Seine Eigenfrequenzen werden bei gehaltenen Motoren angegeben wie die der Roboter (`sim-cli modes hexapod`).

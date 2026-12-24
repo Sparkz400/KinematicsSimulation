@@ -430,3 +430,300 @@ cable_anchor_shift_at_full_m = 0.03
 # How much larger a winch's drum is with the cable lying on its own turns, at severity 1: 0.08. One layer of a 2 mm rope adds its
 # diameter to a drum of 25 mm radius. [estimate], bounds 0.02 to 0.2.
 drum_radius_added_at_full = 0.08
+
+# --- Belts: flanges, tracking, dirt, a bad stretch ---
+
+# The friction of a belt that has wandered against its pulley's flange at severity 1, as a share of its pretension, at the pulley's
+# radius: a side force of a tenth of the pretension (a toothed belt's tracking force) times 0.3, polyurethane on steel. [estimate], bounds
+# 0.005 to 0.15.
+flange_side_friction_at_full = 0.03
+
+# The travel from where it runs true over which a belt on a badly crowned or tilted pulley steers up to the flange at severity 1, m: a
+# belt moves aside by the tilt's tangent times its travel, 1 mm of clearance at 5 mm a metre (0.3 degrees). [estimate], bounds 0.02 to 5.
+tracking_touch_travel_m = 0.2
+
+# The drag of the belt when it has climbed the flange, as a multiple of its pretension: the edge rides on the rim and the teeth out of
+# their gaps. [estimate], bounds 0.5 to 10.
+tracking_jam_at_full = 2.0
+
+# The torque that swings with every tooth of the pulley as a belt full of oil and dust meshes, at severity 1, as a share of the motor's
+# peak torque. [estimate], bounds 0.005 to 0.1.
+tooth_mesh_ripple_at_full = 0.03
+
+# The throw of a bent or eccentric idler shaft at severity 1, m: 0.2 mm; the belt round it is longer and shorter by twice that. [estimate],
+# bounds 2e-5 to 1e-3.
+idler_runout_at_full_m = 0.0002
+
+# What the pulley still passes while a stretch of belt with its teeth sheared off lies on it, at severity 1, as a share of the motor's peak
+# torque, and how long the stretch is, m (six teeth of 5 mm). [estimate], bounds 0.005 to 0.5 and 0.01 to 0.2.
+bald_spot_torque_share_at_full = 0.05
+bald_spot_width_m = 0.03
+
+# The way a belt's clamping plate has on the carriage at severity 1 before its screws stop it, m: the clearance of an M5 screw in its
+# 5.5 mm hole. [estimate], bounds 5e-5 to 2e-3.
+clamp_plate_play_at_full_m = 0.0005
+
+# The side load a pulley out of line, or a belt on its flange, puts on its bearing at severity 1, as a share of the belt's radial pull.
+# [estimate], bounds 0.05 to 1.
+belt_side_load_at_full = 0.5
+
+# The share of a wrinkled web's width that carries its tension at severity 1. [estimate], bounds 0.2 to 0.9.
+web_width_carrying_at_full = 0.5
+
+# How far a roll's core sits off its shaft's axis at severity 1, m: 1 mm. [estimate], bounds 1e-4 to 5e-3.
+roll_eccentricity_at_full_m = 0.001
+
+# --- Strain wave gears ---
+
+# The torque at which a strain wave gear's teeth ride over each other (ratcheting), at severity 1, as a share of what the motor's peak torque
+# puts on it: a flexspline worn, or set off its centre when it was mounted, lets go below its rating. [estimate], bounds 0.1 to 1.5; what
+# the teeth still pass on the way to the next mesh, as a share of that torque. [estimate], bounds 0.05 to 0.6.
+ratcheting_torque_share_at_full = 0.5
+ratcheting_torque_riding = 0.2
+
+# --- Screws, guides, linear motors ---
+
+# How far a bent screw's middle runs out at severity 1, m: 0.3 mm (0.6 mm on the dial gauge). [estimate], bounds 5e-5 to 2e-3. And the
+# damping ratio of the shaft's first bending mode in its nut and bearings. [estimate], bounds 0.005 to 0.1.
+screw_bow_at_full_m = 0.0003
+screw_whirl_damping = 0.03
+
+# The clearance of a guide that has lost its preload, either way from the middle, at severity 1, m. [estimate], bounds 5e-6 to 1e-3.
+guide_play_at_full_m = 5e-5
+
+# How far a rail stands off its straight line in the middle of its travel at severity 1, m. [estimate], bounds 1e-5 to 2e-3.
+rail_bow_at_full_m = 0.0002
+
+# What a rail that has lost a support keeps of its bending stiffness at severity 1: it spans twice the length, and a beam sags with the cube
+# of its span, 1 / 2^3. [estimate], bounds 0.05 to 0.6 (a rail on more supports than two is held by its neighbours too).
+rail_stiffness_left_at_full = 0.125
+
+# The drag of iron chips on a linear motor's magnets, in the gap, at severity 1, as a share of the magnets' attraction, and how long the
+# place is, m. [estimate], bounds 0.002 to 0.2 and 0.005 to 0.1.
+chips_drag_at_full = 0.02
+chips_width_m = 0.03
+
+# What a linear motor's magnets keep of their attraction where the air gap has opened, at severity 1. The attraction goes with the square of
+# the field and the force constant with the field, so the motor keeps the root of it (as it gains the root of `attraction_up_at_full`).
+# [estimate], bounds 0.4 to 0.95.
+attraction_left_at_full = 0.7
+
+# --- Motors and windings (`src/motor_faults.rs`) ---
+
+# The share of a phase's turns that is short-circuited at severity 1. [estimate], bounds 0.005 to 0.3 (a single turn of some hundred up to
+# a coil).
+turns_shorted_at_full = 0.05
+
+# What an induction motor's rotor resistance gains along one axis of the rotor with bars broken, at severity 1, as a share of it.
+# [estimate], bounds 0.02 to 1.
+rotor_bar_resistance_at_full = 0.3
+
+# How much longer the holding brake takes to engage or to let go at severity 1, s: a worn lining's wider air gap, a slow relay, a missing
+# suppressor over its coil. [estimate], bounds 0.01 to 1.
+brake_late_at_full_s = 0.1
+
+# The drive's heat sink. What its thermal resistance gains without its fan at severity 1, as a share of it (three times as much in still
+# air) [estimate], bounds 0.5 to 6; its temperature rise at the rated current with the fan, as a share of the rise the drive derates from
+# [estimate], bounds 0.3 to 0.9; the band above that within which it takes the current to nothing, likewise [estimate], bounds 0.05 to 0.5;
+# and its time constant with the fan, s [estimate], bounds 30 to 1800.
+drive_sink_resistance_added = 2.0
+drive_sink_share = 0.6
+drive_sink_derating_band = 0.2
+drive_sink_time_constant_s = 300.0
+
+# --- Drives, supply, DC link ---
+
+# The share of its phase's half waves a transistor that does not switch on takes at severity 1: all. [estimate], bounds 0.05 to 1.
+transistor_open_at_full = 1.0
+
+# The velocity loop's gains at severity 1, times those set (its integrator with them). [estimate], bounds 1.2 to 20.
+loop_gain_up_at_full = 3.0
+
+# The current loop's gains at severity 1 where they are too low and too high, times those set. [estimate], bounds 0.02 to 0.9 and 1.2 to 10.
+current_gain_left_at_full = 0.3
+current_gain_up_at_full = 4.0
+
+# How long a gate that fires by itself puts the whole DC link on the winding at severity 1, s: half a period of 10 kHz. [estimate], bounds
+# 1e-6 to 2e-3.
+gate_glitch_at_full_s = 5e-5
+
+# What the drive's overload protection keeps of its room between the rated load and the trip at severity 1. [estimate], bounds 0.05 to 0.95.
+overload_room_left_at_full = 0.5
+
+# A mains that is too high, times the nominal one, at severity 1. [estimate], bounds 1.02 to 1.3.
+mains_high_at_full = 1.15
+
+# The mains' frequency, Hz (60 in America).
+mains_frequency_hz = 50.0
+
+# What a braking resistor with its cooling fouled still gives off, and what one that is too small has of the powers of the right one, at
+# severity 1. [estimate], bounds 0.1 to 0.95 both.
+resistor_cooling_left_at_full = 0.4
+resistor_size_left_at_full = 0.4
+
+# --- Sensors, switches, the control's clock ---
+
+# Phase a's current sensor at severity 1: its offset as a share of the motor's rated current, and its gain's error. [estimate], bounds
+# 0.002 to 0.3 and 0.005 to 0.5.
+current_offset_at_full = 0.05
+current_sensor_gain_at_full = 0.1
+
+# What the winding's temperature sensor reads too much or too little at severity 1, K. [estimate], bounds 5 to 150.
+temperature_sensor_off_at_full_k = 40.0
+
+# What a dirty place of the load-side scale loses at severity 1, and how long it is, in the axis's unit (m, rad). [estimate], bounds 1e-6 to
+# 1e-2 and 1e-3 to 0.5.
+scale_dirt_lost_at_full = 0.0002
+scale_dirt_width = 0.02
+
+# How much further on a reference switch sits than it should at severity 1, m and rad (at the gearbox's output): it has been knocked or
+# mounted again. [estimate], bounds 1e-5 to 0.05 and 1e-4 to 0.5.
+reference_switch_moved_at_full_m = 0.001
+reference_switch_moved_at_full_rad = 0.005
+
+# How much further in the limit switches sit than they should at severity 1. [estimate], bounds 1e-3 to 0.5 and 5e-3 to 2.
+limit_switch_moved_at_full_m = 0.05
+limit_switch_moved_at_full_rad = 0.2
+
+# Every how many cycles a controller that is too slow has a new setpoint at severity 1. [estimate], bounds 2 to 100.
+plc_slow_cycles_at_full = 4.0
+
+# How much of a cycle the drive's clock and the controller's run apart in each cycle at severity 1, once nothing holds them together: two
+# quartz clocks of 50 ppm each. [estimate], bounds 1e-6 to 1e-2.
+clock_drift_at_full = 1e-4
+
+# How far a dancer's position sensor is off at severity 1, m. [estimate], bounds 5e-4 to 0.05.
+dancer_sensor_offset_at_full_m = 0.005
+
+# --- Structure, frame, base (`src/base.rs`) ---
+
+# How far a machine is off level at severity 1, rad, about x and about y alike: 5 mm on a metre. [estimate], bounds 1e-4 to 0.05.
+level_error_at_full_rad = 0.005
+
+# A frame that has grown warm: its rise at severity 1, K [estimate], bounds 1 to 60; what it grows per kelvin, 1/K (structural steel,
+# EN 1993-1-1; aluminium 23e-6); and how far the tool's drives stand from its fixed foot, m, sideways and up [estimate], bounds 0.1 to 10.
+frame_warmed_at_full_k = 15.0
+frame_expansion_1_k = 12e-6
+frame_half_width_m = 0.5
+frame_height_m = 1.5
+
+# The floor under a machine that stands on a compliant base: its highest speed at severity 1, m/s [estimate], bounds 1e-5 to 0.05 (a floor
+# one just feels to a press next to the machine), and how often it swings, Hz [estimate], bounds 1 to 100.
+floor_speed_at_full_m_s = 0.002
+floor_vibration_hz = 10.0
+
+# --- Links of an arm (`arm/failures.rs`) ---
+
+# The mass and inertia of a hollow link that has filled with coolant, or has something tied to it, at severity 1, times those built.
+# [estimate], bounds 1.1 to 4.
+link_filled_mass_at_full = 1.5
+
+# What a dented link keeps of its bending stiffness at severity 1. [estimate], bounds 0.2 to 0.95.
+dent_stiffness_left_at_full = 0.7
+
+# How far worn bearings let a link tip across its joint's axis, either way, at severity 1, rad: 0.1 mm of clearance on 50 mm between the
+# bearings. [estimate], bounds 1e-4 to 0.02.
+bearing_tilt_at_full_rad = 0.002
+
+# The moment about its joint a link of severity 1 holds before it bends for good, N m (at severity s: over s) [estimate], bounds 20 to 5000;
+# and what holds the bending back then, N m s/rad [estimate], bounds 100 to 1e5.
+link_yield_moment_at_full_nm = 300.0
+link_yield_damping_nm_s_rad = 2000.0
+
+# The clearance of the bolts between a link and its gearbox's flange at severity 1, as the angle the link turns by on its bolt circle, rad:
+# 0.2 mm on a radius of 50 mm. [estimate], bounds 1e-4 to 0.03.
+link_bolt_play_at_full_rad = 0.004
+
+# How far further in than it should an end stop stands at severity 1, m and rad [estimate], bounds 1e-3 to 1 and 5e-3 to 3; and what a
+# damaged one has left of its stiffness and its damping [estimate], bounds 0.01 to 0.9.
+stop_moved_at_full_m = 0.05
+stop_moved_at_full_rad = 0.2
+stop_left_at_full = 0.1
+
+# The hose package of an arm's joint at severity 1, N m/rad: too stiff [estimate], bounds 1 to 200; and caught on something, once it is
+# tight [estimate], bounds 50 to 5000.
+hose_stiffness_at_full_nm_rad = 20.0
+hose_snag_stiffness_at_full_nm_rad = 500.0
+
+# What a joint's end stop leaves of its range at severity 1 [estimate], bounds 0.3 to 0.99; what loose bolts leave of a crossbeam's
+# stiffness against going askew [estimate], bounds 0.02 to 0.9.
+stop_range_left_at_full = 0.8
+crossbeam_stiffness_left_at_full = 0.2
+
+# The share of the motor's peak torque that a wheel passes to a greasy or wet rail at severity 1 [estimate], bounds 0.01 to 1.
+wheel_grip_share_at_full = 0.1
+
+# A delta's rod at severity 1: its bow, m [estimate], bounds 1e-4 to 0.05, with the bending stiffness E I of a carbon tube 12 x 10 mm, N m^2
+# (100 GPa x pi / 64 (0.012^4 - 0.010^4) = 52.7) [estimate], bounds 1 to 2000; what it is too long by, m [estimate], bounds 1e-5 to 0.01.
+rod_bow_at_full_m = 0.01
+rod_bending_stiffness_nm2 = 52.7
+rod_length_error_at_full_m = 5e-4
+
+# Its ball joint on the platform at severity 1: seized, the moment it grips with, N m [estimate], bounds 0.01 to 20; worn, the clearance all
+# round, m [estimate], bounds 1e-5 to 2e-3, and the pull at which its lip lets go, N [estimate], bounds 10 to 5000; the pull that weak springs
+# hold the socket on the ball against, N [estimate], bounds 1 to 2000, and how far the socket may lift, m [estimate], bounds 1e-3 to 0.02.
+joint_grip_at_full_nm = 1.0
+socket_play_at_full_m = 2e-4
+worn_socket_hold_at_full_n = 400.0
+rod_springs_hold_at_full_n = 40.0
+socket_depth_m = 0.005
+
+# A winch's cable that carries a platform at severity 1: how much too much its winch has paid out, m [estimate], bounds 1e-4 to 0.1; stretched for good, the
+# share it is longer by [estimate], bounds 1e-5 to 0.02 (construction stretch of steel ropes: some 0.1 to 1 %), and what is left of its E A
+# [estimate], bounds 0.3 to 1; frayed, the share of its breaking load left [estimate], bounds 0.02 to 0.95; what
+# an obstacle it has caught on holds of a difference in pull, N [estimate], bounds 1 to 2000.
+cable_paid_out_at_full_m = 0.01
+cable_creep_at_full = 0.005
+cable_stretched_stiffness_left_at_full = 0.8
+cable_strength_left_at_full = 0.3
+cable_snag_grip_at_full_n = 200.0
+
+# What an upper arm of a delta is made too long by at severity 1, m [estimate], bounds 1e-5 to 0.01.
+arm_length_error_at_full_m = 5e-4
+
+# What a crane's hook block hangs on when it has caught (a rack, a rail, a load beside it) gives way by this at severity 1, N/m
+# [estimate], bounds 1e4 to 1e7: a beam of 2 m clamped at one end, I = 1000 cm^4 in steel, gives 3 E I / L^3 = 8e5 N/m.
+hook_snag_stiffness_at_full_n_m = 5e5
+
+# A roll of web on its shaft: an expanding shaft or a chuck holds the core by friction. The torque it holds at severity 1, as a share
+# of the web tension's at the full roll [estimate], bounds 0.05 to 1.5, and a sound one's [estimate], bounds 1.5 to 10; and how stiffly
+# it holds it, N m/rad [estimate], bounds 1e3 to 1e6.
+core_grip_share_at_full = 0.5
+core_grip_share_sound = 3.0
+core_stiffness_nm_rad = 2e4
+
+# What is left of the air in a dancer's cylinder at severity 1 (a hose off, a regulator that fails) [estimate], bounds 0 to 0.9.
+dancer_pressure_left_at_full = 0.1
+
+# A vacuum cup with a torn lip at severity 1: the air it lets in at the generator's end vacuum, over the most the generator draws
+# [estimate], bounds 0.05 to 20. The end vacuum of a generator with too little air, over the one it should have [estimate], bounds 0 to 0.95.
+cup_leak_at_full = 3.0
+vacuum_left_at_full = 0.3
+# Jaws with worn or oily pads, and with a tired spring or too little air, at severity 1: friction and force over those they should have
+# [estimate], bounds 0.02 to 0.95.
+jaw_friction_left_at_full = 0.3
+gripper_force_left_at_full = 0.3
+# Under a part that stands on its tool (worn or dirty pads) at severity 1: friction over what it should be [estimate], bounds 0.02 to 0.95;
+# and how far it slides until it is off the tool, m [estimate], bounds 1e-3 to 0.5.
+pad_friction_left_at_full = 0.3
+part_lost_at_m = 0.02
+
+# A tool loose on its flange, or the slide it hangs on in its guide, at severity 1: how far its centre of mass goes to either side before it
+# is held, m [estimate], bounds 2e-5 to 2e-3.
+tool_play_at_full_m = 2e-4
+
+# A telescopic shaft with worn balls or splines, and its cardan joints with worn needles, at severity 1: how far the end turns with the
+# start held, rad: 0.5 and 0.3 degrees [estimate], bounds 5e-4 to 5e-2.
+telescope_play_at_full_rad = 0.0087
+cardan_play_at_full_rad = 0.0052
+
+# The pin between a crank mechanism's last link and its slider at severity 1: its clearance, m [estimate], bounds 2e-5 to 2e-3 (a new one
+# has some 1e-3 of its diameter); once it touches, its stiffness, N/m [estimate], bounds 1e7 to 1e9, and its damper as a share of critical
+# [estimate], bounds 0.02 to 0.5.
+crank_pin_clearance_at_full_m = 2e-4
+crank_pin_stiffness_n_m = 1e8
+crank_pin_damping_ratio = 0.1
+
+# What the surface of a disc cam has lost at its highest lift at severity 1, in proportion to the lift elsewhere, m [estimate], bounds 1e-5
+# to 2e-3.
+cam_wear_at_full_m = 3e-4

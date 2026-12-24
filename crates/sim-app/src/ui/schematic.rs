@@ -169,10 +169,10 @@ fn bar(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
 fn said(ui: &mut Ui, model: &Model, d: &Drawing) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     let Some((node, (key, what))) = &d.refused else {
-        ui.colored_label(PASS, tr("schematic-whole"));
+        ui.colored_label(passing(), tr("schematic-whole"));
         return;
     };
-    ui.colored_label(ink(LIMIT), tr("schematic-not-yet"));
+    ui.colored_label(ink(over_limit()), tr("schematic-not-yet"));
     let line = |key: &str, what: &str| {
         let text = tr(key);
         if text.contains(what) || what.is_empty() { text } else { format!("{text}: {what}") }
@@ -242,7 +242,7 @@ fn canvas(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name.clone()));
             let picked = d.selected.as_deref() == Some(n.id.as_str());
             let edge = if wrong(&n.id) {
-                Stroke::new(2.0, ink(LIMIT))
+                Stroke::new(2.0, ink(over_limit()))
             } else {
                 Stroke::new(if picked { 2.0 } else { 1.0 }, if picked { chalk() } else { dim() })
             };
@@ -293,19 +293,19 @@ fn typed(ui: &mut Ui, id: egui::Id, now: &str, label: &str, width: f32) -> Optio
     None
 }
 
-/// What was typed for a number: the number, or the path of one in quotes.
-fn number(text: &str) -> String {
-    let text = text.trim().replace(',', ".");
-    match text.parse::<f64>() {
-        Ok(v) if v.fract() == 0.0 && v.abs() < 1e9 && !text.contains(['.', 'e', 'E']) => format!("{v:.1}"),
-        Ok(_) => text,
-        Err(_) => Value::from(text).to_string(),
+/// What was typed for a number: the number, or the path of one in quotes. `None` for what is neither, which is told
+/// (`numbers::refused`).
+fn number(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        return Some(Value::from(text).to_string());
     }
+    numbers::parse(text).map(|v| format!("{v:?}"))
 }
 
 /// A number as a field shows it: itself, or the path it names.
 fn bare(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), str::to_string)
+    value.as_str().map_or_else(|| numbers::shown(&value.to_string()), str::to_string)
 }
 
 fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
@@ -316,12 +316,13 @@ fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
     };
     ui.strong(tr(&format!("node-{}", n.list)));
     for (_, (key, what)) in d.lacks.iter().filter(|(id, _)| *id == n.id) {
-        ui.colored_label(ink(LIMIT), model.tr.tr_arg(key, what));
+        ui.colored_label(ink(over_limit()), model.tr.tr_arg(key, what));
     }
     let ids = |lists: &[&str]| -> Vec<String> {
         d.nodes.iter().filter(|o| lists.contains(&o.list) && o.id != n.id).map(|o| o.id.clone()).collect()
     };
     let config: toml::Table = d.text.parse().unwrap_or_default();
+    let remove = |what: &str| model.tr.tr_arg("ui-schematic-remove-value", what);
     for f in schematic::fields(n.list) {
         let now = n.values.get(f.name);
         let label = field_name(model, f.name);
@@ -354,15 +355,19 @@ fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
                     // The number itself, where the field names one of the config: changed there.
                     let meant = path.and_then(|p| schematic::number_at(&config, p));
                     if let (Some(path), Some(meant)) = (path, meant)
-                        && let Some(new) = typed(ui, id.with("number"), &meant.to_string(), &label, 80.0)
+                        && let Some(new) =
+                            typed(ui, id.with("number"), &numbers::shown(&meant.to_string()), &label, 80.0)
+                        && let Some(new) = number(&new)
                     {
-                        actions.push(Action::Draw(Draw::Path(path.to_string(), number(&new))));
+                        actions.push(Action::Draw(Draw::Path(path.to_string(), new)));
                     }
                     let name =
                         if path.is_some() { format!("{label} ({})", tr("schematic-path")) } else { label.clone() };
                     if let Some(new) = typed(ui, id, &text, &name, if path.is_some() { 180.0 } else { 80.0 }) {
-                        let value = (!new.trim().is_empty()).then(|| number(&new));
-                        actions.push(Action::Draw(Draw::Field(n.id.clone(), f.name, value)));
+                        let value = number(&new);
+                        if value.is_some() || new.trim().is_empty() {
+                            actions.push(Action::Draw(Draw::Field(n.id.clone(), f.name, value)));
+                        }
                     }
                 });
             }
@@ -402,7 +407,7 @@ fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
                 };
                 ui.horizontal_wrapped(|ui| {
                     for (k, id) in now.iter().enumerate() {
-                        if ui.small_button(format!("{id} ✕")).clicked() {
+                        if ui.small_button(format!("{id} ×")).clicked() {
                             let mut left = now.clone();
                             left.remove(k);
                             set(write(left));
@@ -423,12 +428,14 @@ fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
                 for (to, c) in &now {
                     ui.horizontal(|ui| {
                         ui.label(to);
-                        if let Some(new) = typed(ui, id.with(to), &bare(c), &format!("{label} {to}"), 70.0) {
+                        if let Some(new) = typed(ui, id.with(to), &bare(c), &format!("{label} {to}"), 70.0)
+                            && let Some(new) = number(&new)
+                        {
                             let mut t = now.clone();
-                            t.insert(to.clone(), number(&new).parse().unwrap_or(Value::Float(0.0)));
+                            t.insert(to.clone(), new.parse().unwrap_or(Value::Float(0.0)));
                             set(write(t));
                         }
-                        if ui.small_button("✕").clicked() {
+                        if named(ui.small_button("×"), &remove(to)).clicked() {
                             let mut t = now.clone();
                             t.remove(to);
                             set(write(t));
@@ -453,13 +460,15 @@ fn values(ui: &mut Ui, model: &Model, d: &Drawing, actions: &mut Vec<Action>) {
                     for k in 0..3 {
                         let text = three.as_ref().and_then(|t| t.get(k)).map(bare).unwrap_or_default();
                         let axis = ["x", "y", "z"][k];
-                        if let Some(new) = typed(ui, id.with(k), &text, &format!("{label} {axis}"), 62.0) {
+                        if let Some(new) = typed(ui, id.with(k), &text, &format!("{label} {axis}"), 62.0)
+                            && let Some(new) = number(&new)
+                        {
                             let mut t = three.clone().unwrap_or_else(zero);
-                            t[k] = number(&new).parse().unwrap_or(Value::Float(0.0));
+                            t[k] = new.parse().unwrap_or(Value::Float(0.0));
                             set(Some(Value::Array(t).to_string()));
                         }
                     }
-                    if three.is_some() && !f.required && ui.small_button("✕").clicked() {
+                    if three.is_some() && !f.required && named(ui.small_button("×"), &remove(&label)).clicked() {
                         set(None);
                     }
                 });
@@ -487,7 +496,20 @@ fn parts(ui: &mut Ui, model: &Model, config: &toml::Table, motor: &str, actions:
     ui.separator();
     ui.strong(tr("ui-new-parts"));
     let supply = named("motor_supply").unwrap_or_default();
-    for (key, label) in [("motor", "ui-parts-motor"), ("gearbox", "ui-search-gearbox"), ("drive", "ui-parts-drive")] {
+    // The elements a motor can have of its own, where it has a place for them.
+    let config = catalog::motor_config(&model.config, motor).ok();
+    let place = |kind: &str| config.as_ref().is_some_and(|c| catalog::has_place(c, kind));
+    let shown = [
+        ("motor", "ui-parts-motor"),
+        ("gearbox", "ui-search-gearbox"),
+        ("drive", "ui-parts-drive"),
+        ("coupling", "ui-parts-coupling"),
+        ("brake", "ui-parts-brake"),
+    ];
+    for (key, label) in shown {
+        if ["coupling", "brake"].contains(&key) && !place(key) && named(key).is_none() {
+            continue;
+        }
         ui.label(tr(label));
         let now = named(key).unwrap_or_default();
         let mut article = now.clone();
@@ -497,8 +519,12 @@ fn parts(ui: &mut Ui, model: &Model, config: &toml::Table, motor: &str, actions:
                 article = new.trim().to_string();
             }
             catalogue_list(ui, model, key, &mut article, || match key {
-                "motor" => catalog::motor_articles_for(&supply).into_iter().map(String::from).collect(),
+                "motor" => {
+                    let articles = config.as_ref().map(|c| catalog::articles_for(c, &supply));
+                    articles.unwrap_or_default().into_iter().map(String::from).collect()
+                }
                 "gearbox" => catalog::gearboxes_for_motor(&named("motor").unwrap_or_default(), ""),
+                "coupling" | "brake" => catalog::element_names(key).into_iter().map(String::from).collect(),
                 _ => catalog::drives_for(&supply).into_iter().map(|(name, ..)| name.to_string()).collect(),
             });
         });

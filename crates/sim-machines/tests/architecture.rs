@@ -33,7 +33,7 @@ fn deps(manifest: &Table) -> Vec<(String, Value)> {
 /// files build (`sim-netlist`) is a machine like the others, but names none.
 fn layer(name: &str) -> u32 {
     match name {
-        "sim-core" => 0,
+        "sim-core" | "sim-build" => 0,
         "sim-components" => 1,
         n if n.starts_with("machine-") || n == "sim-netlist" => 2,
         "sim-machines" => 3,
@@ -67,8 +67,12 @@ fn dependencies_point_downwards() {
                 // derives the running simulation's snapshot (sim-fmi's FMU state, sim-py's snapshots);
                 // serde_json reads the catalogue's schemas, which a company's own parts are held to; proptest is a
                 // dev-dependency of the property tests.
+                // toml_edit in the core alone: it brings older files up to date with their comments kept (`upgrade`);
+                // sha2 in the components alone: the hashes of what a result was made with (`provenance`).
                 assert!(
-                    ["toml", "serde", "serde_json", "proptest"].contains(&dep.as_str()),
+                    ["toml", "serde", "serde_json", "proptest"].contains(&dep.as_str())
+                        || (name == "sim-core" && dep == "toml_edit")
+                        || (name == "sim-components" && dep == "sha2"),
                     "{name} must not depend on {dep}"
                 );
             }
@@ -156,9 +160,18 @@ fn no_machine_name_outside_its_crate() {
 }
 
 /// What a machine that wraps another may leave to the trait's default, with the reason: the default is built from
-/// methods the wrapper does forward, or asks both machines.
-const NOT_FORWARDED: &[(&str, &str)] =
-    &[("*", "signals"), ("*", "adopt_state"), ("MoverTrack", "modes_small_amplitude"), ("MoverTrack", "sway_modes")];
+/// methods the wrapper does forward, or asks both machines. The mass matrix and the momenta are asked by the base alone, of
+/// the machine it carries; the cylinders are on the base.
+const NOT_FORWARDED: &[(&str, &str)] = &[
+    ("*", "signals"),
+    ("*", "adopt_state"),
+    ("MoverTrack", "modes_small_amplitude"),
+    ("MoverTrack", "sway_modes"),
+    ("Based", "speed_mass"),
+    ("Based", "speed_momenta"),
+    ("Pneumatic", "speed_mass"),
+    ("Pneumatic", "speed_momenta"),
+];
 
 /// The names of the methods in the block that opens at `from`, up to the brace that closes it at the line's start.
 fn methods(source: &str, from: usize) -> Vec<&str> {

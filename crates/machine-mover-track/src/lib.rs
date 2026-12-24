@@ -39,10 +39,11 @@
 //! movers instead, as on every machine; `flying.toml` runs its cam, and `--set cam.run=true` the index cam.
 
 use sim_components::cam::{Cam, Law, Segment};
-use sim_components::chain::{JointMachine, JointSpec, MOTOR_IDS, Mechanism};
+use sim_components::chain::{JointMachine, JointSpec, MOTOR_IDS, Mechanism, OnBase};
 use sim_components::drive::DriveParams;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
+use sim_components::rigid::{Carried, V3, add, cross, dot};
 use sim_components::transmission::LinearMotor;
 use sim_core::{
     AxisInfo, BeltSection, CamMaster, Config, ConfigError, FrameMomentum, FrictionContact, Label, Machine,
@@ -73,10 +74,13 @@ const GUIDE: &str = "ratings.mover_guide_max_load_n";
 const LIFTOFF: &str = "ratings.mover_max_liftoff_ratio";
 const GAP: &str = "ratings.min_gap_m";
 const STATION: &str = "ratings.station_tolerance_m";
-/// Steps of the curve's table of points (drawing only).
+/// Steps of the curve's table of points.
 const CURVE_POINTS: usize = 2000;
 /// Strips a curve segment is drawn with.
 const CURVE_STRIPS: usize = 12;
+/// How far outside the centre line the middle of a mover is drawn, m, its inner half over the coils, and its rail there.
+const MOVER_OUT: f64 = 0.035;
+const RAIL_OUT: f64 = MOVER_OUT + 0.012;
 /// Bins of the moving average of the segment's loss over one pass.
 const BINS: usize = 256;
 
@@ -180,13 +184,15 @@ impl Track {
             segments: Vec::new(),
             points: Vec::with_capacity(CURVE_POINTS + 1),
         };
-        // The curve's points by the midpoint rule along its heading.
+        // The curve's points by Simpson's rule along its heading.
         let h = curve / CURVE_POINTS as f64;
         let mut p = [0.0, 0.0];
         t.points.push(p);
         for i in 0..CURVE_POINTS {
-            let theta = t.curve_heading((i as f64 + 0.5) * h);
-            p = [p[0] + h * theta.cos(), p[1] + h * theta.sin()];
+            for (at, weight) in [(0.0, 1.0), (0.5, 4.0), (1.0, 1.0)] {
+                let (sin, cos) = t.curve_heading((i as f64 + at) * h).sin_cos();
+                p = [p[0] + weight / 6.0 * h * cos, p[1] + weight / 6.0 * h * sin];
+            }
             t.points.push(p);
         }
         t.width = p[1];
@@ -308,20 +314,26 @@ impl Track {
         }
     }
 
-    /// The centre line's point at `s` (m, in the track's plane).
+    /// The centre line's point at `s` (m, in the track's plane): in a curve the cubic between two of its table's points that
+    /// leaves each along the heading there, so that it runs along `tangent` and turns without corners.
     pub fn point(&self, s: f64) -> [f64; 2] {
         let (r, _) = self.wrap(s);
         let (a, c, d) = (self.straight, self.curve, self.width);
         let local = |u: f64| {
-            let x = (u / c * CURVE_POINTS as f64).clamp(0.0, CURVE_POINTS as f64);
+            let h = c / CURVE_POINTS as f64;
+            let x = (u / h).clamp(0.0, CURVE_POINTS as f64);
             let i = (x.floor() as usize).min(CURVE_POINTS - 1);
             let (p, q, f) = (self.points[i], self.points[i + 1], x - i as f64);
-            [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]
+            let [from, to] = [i, i + 1].map(|i| <[f64; 2]>::from(self.curve_heading(i as f64 * h).sin_cos()));
+            std::array::from_fn(|k| {
+                let (from, to) = (h * from[1 - k], h * to[1 - k]);
+                p[k] + f * f * (3.0 - 2.0 * f) * (q[k] - p[k]) + f * (1.0 - f) * ((1.0 - f) * from - f * to)
+            })
         };
         if r < a {
             [r, 0.0]
         } else if r < a + c {
-            let p = local(r - a);
+            let p: [f64; 2] = local(r - a);
             [a + p[0], p[1]]
         } else if r < 2.0 * a + c {
             [a - (r - a - c), d]
@@ -331,27 +343,10 @@ impl Track {
         }
     }
 
-    /// The centre line's direction at `s`, d `point` / ds: a unit vector, along the curve's chord between two of its
-    /// table's points, where `point` runs.
+    /// The centre line's direction at `s`, d `point` / ds: a unit vector.
     pub fn tangent(&self, s: f64) -> [f64; 2] {
-        let (r, _) = self.wrap(s);
-        let (a, c) = (self.straight, self.curve);
-        let local = |u: f64| {
-            let x = (u / c * CURVE_POINTS as f64).clamp(0.0, CURVE_POINTS as f64);
-            let i = (x.floor() as usize).min(CURVE_POINTS - 1);
-            let (p, q, h) = (self.points[i], self.points[i + 1], c / CURVE_POINTS as f64);
-            [(q[0] - p[0]) / h, (q[1] - p[1]) / h]
-        };
-        if r < a {
-            [1.0, 0.0]
-        } else if r < a + c {
-            local(r - a)
-        } else if r < 2.0 * a + c {
-            [-1.0, 0.0]
-        } else {
-            let t = local(r - 2.0 * a - c);
-            [-t[0], -t[1]]
-        }
+        let (sin, cos) = self.heading(s).sin_cos();
+        [cos, sin]
     }
 
     /// Segment `j`'s start and end along the loop.
@@ -534,9 +529,9 @@ impl Movers {
 
     /// Mover `k`'s point in the scene and the track's heading there.
     fn place(&self, s: f64) -> ([f64; 3], f64) {
-        let (p, theta) = (self.track.point(s), self.track.heading(s));
+        let (p, theta) = (self.track.point(s), self.track.mean_heading(s, self.wheelbase));
         // Outside the loop: to the right of the direction of travel.
-        let out = 0.035;
+        let out = MOVER_OUT;
         ([p[0] + out * theta.sin(), p[1] - out * theta.cos(), 0.03], theta)
     }
 
@@ -611,11 +606,43 @@ impl Mechanism for Movers {
             f.linear[0] += plate[0];
             f.linear[1] += plate[1];
             f.angular[2] += px * plate[1] - py * plate[0];
-            f.first_moment[0] += self.plate_mass * px;
-            f.first_moment[1] += self.plate_mass * py;
-            f.mass += self.plate_mass;
+            // (Its own speed is the rotor's, above.)
+            sim_components::base::add_point(&mut f, self.plate_mass, [px, py, 0.0], [0.0; 3]);
         }
         Some(f)
+    }
+    /// Each mover's own body along its path, and its magnet plate at the rotor's speed: on a base that turns at W and moves
+    /// at V a body at p goes at V + W x p, which its path's direction and the plate's turn with (d tangent / ds = curvature x
+    /// normal).
+    fn on_base(
+        &self,
+        q: &[f64],
+        qd: &[f64],
+        rotor_spin: &[f64],
+        nu: Option<&[f64; 6]>,
+        joints: &mut [OnBase],
+        rotors: &mut [OnBase],
+    ) -> bool {
+        let (track, e, w) = (&self.track, self.centre_offset, self.wheelbase);
+        let body =
+            |mass: f64, com: V3| Carried { mass, inertia: [[0.0; 3]; 3], com, velocity: [0.0; 3], spin: [0.0; 3] };
+        for k in 0..self.n() {
+            let ([px, py], [tx, ty]) = (track.point(q[k]), track.tangent(q[k]));
+            let ((sin, cos), turn) = (track.mean_heading(q[k], w).sin_cos(), track.mean_curvature(q[k], w).0);
+            let way = [tx + e * turn * cos, ty + e * turn * sin, 0.0];
+            let mover = body(self.moving(), [px + e * sin, py - e * cos, 0.0]);
+            let (plate, along) = (body(1.0, [px, py, 0.0]), [tx, ty, 0.0]);
+            joints[k].momentum = mover.momentum((way, [0.0; 3]));
+            rotors[k].momentum = plate.momentum((along, [0.0; 3]));
+            if let Some(nu) = nu {
+                let carried = add([nu[0], nu[1], nu[2]], cross([nu[3], nu[4], nu[5]], plate.com));
+                let bend = track.curvature(q[k]) * (tx * carried[1] - ty * carried[0]);
+                rotors[k].force = qd[k] * bend;
+                joints[k].force = dot(way, mover.turning(nu).0) + self.plate_mass * dot(along, plate.turning(nu).0)
+                    - rotor_spin[k] * bend;
+            }
+        }
+        true
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.payload_share = if attached { 1.0 } else { 0.0 };
@@ -690,14 +717,26 @@ impl Mechanism for Movers {
         &[sim_core::scene::MOTOR_PART, "payload"]
     }
 
-    /// From above: the motor segments along the centre line (`MoverTrack::scene` shades them by their warmth), the
-    /// movers outside it as the motor parts (their coils' warmth shows on them), each with its payload.
+    /// From above: the motor segments along the centre line (`MoverTrack::scene` shades them by their warmth) and the rail
+    /// outside them on the machine's bed; the movers on the rail as the motor parts (their coils' warmth shows on them), each on
+    /// its rollers, its magnets along the segments, with its payload. A mover stands as its rollers do.
     fn scene(&self, q: &[f64], _rotors: &[f64], _rotor_speeds: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, FLAT, about, add, apply};
         let t = &self.track;
         let at = |s: f64| {
             let p = t.point(s);
             [p[0], p[1], 0.0]
         };
+        let beside = |s: f64, away: f64, z: f64| {
+            let (p, theta) = (t.point(s), t.heading(s));
+            [p[0] + away * theta.sin(), p[1] - away * theta.cos(), z]
+        };
+        let (steel, grey) = ([0.7, 0.7, 0.74], [0.62, 0.64, 0.68]);
+        // From one curve's outermost point to the other's, half a curve's length from its start.
+        let ends = [t.straight + 0.5 * t.curve, 2.0 * t.straight + 1.5 * t.curve].map(|s| t.point(s)[0]);
+        let size = [(ends[0] - ends[1]).abs() + 0.2, t.width + 0.2, 0.03];
+        let middle = [0.5 * (ends[0] + ends[1]), 0.5 * t.width, -0.027];
+        out.parts.push(Part::new("bed", Shape::Box { size }, middle, grey));
         for j in 0..t.segments.len() {
             let (start, end) = t.segment(j);
             let strips = if t.is_curve(j) { CURVE_STRIPS } else { 1 };
@@ -708,25 +747,58 @@ impl Mechanism for Movers {
                     start + (end - start) * (i + 1) as f64 / strips as f64,
                 );
                 out.parts.push(Part::new("segment", Shape::Segment { to: at(b), width: 0.04 }, at(a), colour));
+                let foot = Shape::Segment { to: beside(b, 0.0, -0.006), width: 0.02 };
+                out.parts.push(Part::new("segment-foot", foot, beside(a, 0.0, -0.006), grey).seen());
+                let rail = Shape::Segment { to: beside(b, RAIL_OUT, -0.005), width: 0.012 };
+                out.parts.push(Part::new("rail", rail, beside(a, RAIL_OUT, -0.005), steel));
             }
+            let middle = 0.5 * (start + end);
+            let way = [beside(middle, -0.018, 0.0), beside(middle, -0.05, 0.0), beside(middle, -0.06, -0.008)];
+            draw::motor_cable(&mut out.parts, &way);
         }
         let colours = [[0.85, 0.45, 0.1], [0.2, 0.5, 0.85], [0.25, 0.7, 0.3], [0.8, 0.25, 0.3], [0.6, 0.35, 0.75]];
         for (k, &s) in q.iter().enumerate().take(self.n()) {
-            let (p, _) = self.place(s);
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.06, 0.06, 0.05] },
-                p,
-                colours[k % colours.len()],
-            ));
-            if self.payload_share > 0.0 && self.payload > 0.0 {
-                out.parts.push(Part::new(
-                    "payload",
-                    Shape::Box { size: [0.04, 0.04, 0.04] },
-                    [p[0], p[1], p[2] + 0.045],
-                    [0.2, 0.7, 0.3],
-                ));
+            let (p, theta) = self.place(s);
+            let rot = about([0.0, 0.0, 1.0], theta);
+            // Along the mover, out of the loop and up from its middle.
+            let on = |along: f64, away: f64, up: f64| add(p, apply(&rot, [along, -away, up]));
+            let body = Shape::Box { size: [self.length, 0.06, 0.05] };
+            let part = Part::new(sim_core::scene::MOTOR_PART, body, p, colours[k % colours.len()]);
+            out.parts.push(part.facing(rot));
+            let plate = Shape::Box { size: [self.plate, 0.03, 0.003] };
+            out.parts.push(Part::new("magnets", plate, on(0.0, -0.015, -0.0265), steel).facing(rot).seen());
+            for along in [-0.5 * self.wheelbase, 0.5 * self.wheelbase] {
+                for side in [-1.0, 1.0] {
+                    // A roller rolls along the rail's flank, the outer ones clockwise seen from above.
+                    let roller = Shape::Cylinder { radius: 0.007, length: 0.01 };
+                    let at = on(along, RAIL_OUT - MOVER_OUT + side * 0.013, -0.034);
+                    let part = Part::new("roller", roller, at, [0.15; 3]).facing(FLAT);
+                    out.parts.push(part.turned(side * s / 0.007).seen());
+                }
             }
+            if self.payload_share > 0.0 && self.payload > 0.0 {
+                let load = Shape::Box { size: [0.04, 0.04, 0.04] };
+                out.parts.push(Part::new("payload", load, on(0.0, 0.0, 0.045), [0.2, 0.7, 0.3]).facing(rot));
+            }
+        }
+    }
+    /// On each mover its coils' push along the track, and its rail: what keeps it on the curve and carries its weight, less the
+    /// friction along it.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, force, .. } = moving;
+        let e = self.centre_offset;
+        for k in 0..self.n() {
+            let ((p, theta), v) = (self.place(q[k]), qd[k]);
+            let (turn, change) = self.track.mean_curvature(q[k], self.wheelbase);
+            let (sin, cos) = theta.sin_cos();
+            let along = qdd[k] * (1.0 + e * turn) + e * change * v * v;
+            let inward = v * v * turn * (1.0 + e * turn);
+            let m = self.moving();
+            let push = [force[k] * cos, force[k] * sin, 0.0];
+            let needed = [m * (along * cos - inward * sin), m * (along * sin + inward * cos), m * self.g];
+            let rail = std::array::from_fn(|i| needed[i] - push[i]);
+            out.push(sim_core::Arrow { pos: p, force: push, owner_key: "force-drive" });
+            out.push(sim_core::Arrow { pos: [p[0], p[1], 0.0], force: rail, owner_key: "force-guide" });
         }
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
@@ -955,11 +1027,30 @@ impl Machine for MoverTrack {
     fn own_legs(&self) -> bool {
         self.inner.own_legs()
     }
+    fn leg_lines(&self, tool_pose: &[f64]) -> Vec<sim_core::Leg> {
+        self.inner.leg_lines(tool_pose)
+    }
     fn frame_momentum(&self, state: &[f64]) -> Option<FrameMomentum> {
         self.inner.frame_momentum(state)
     }
+    fn speed_mass(&self, state: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        self.inner.speed_mass(state, speeds, out)
+    }
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
+        self.inner.speed_momenta(s, speeds, nu, out, turning)
+    }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
+    }
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        self.inner.tool_place(tool_pose)
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut out = self.inner.rating_checks();
@@ -1130,11 +1221,23 @@ impl Machine for MoverTrack {
     fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
         self.inner.fault_event(state, part, kind, severity)
     }
+    fn shake_floor(&mut self, state: &[f64], place: f64, speed: f64) -> Option<f64> {
+        self.inner.shake_floor(state, place, speed)
+    }
     fn thermal_values(&self, id: &str) -> Option<(f64, f64)> {
         self.inner.thermal_values(id)
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
+    }
+    fn set_tool_setpoint(&mut self, setpoint: Option<[&[f64]; 3]>) {
+        self.inner.set_tool_setpoint(setpoint)
+    }
+    fn own_errors(&self, out: &mut [f64]) {
+        self.inner.own_errors(out)
+    }
+    fn base_ride(&self, state: &[f64], along: &[f64], dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        self.inner.base_ride(state, along, dir)
     }
     fn substeps_wanted(&self, state: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         self.inner.substeps_wanted(state, torque, dt, substeps)
@@ -1151,6 +1254,9 @@ impl Machine for MoverTrack {
     /// The inner machine's, then each segment's warmth: the rise moves towards R_th P over the thermal time constant
     /// (first order, the loss of the step's forces held over it, exact for a held input, as `sim` warms the parts); the
     /// settled rise is R_th times the loss averaged over the last pass (a moving average of the energy in `BINS` bins).
+    fn fall(&mut self, state: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        self.inner.fall(state, dt, around);
+    }
     fn after_step(&mut self, state: &mut [f64], dt: f64) {
         self.inner.after_step(state, dt);
         let force = self.last_force.lock().map(|f| f.clone()).unwrap_or_default();
@@ -1372,11 +1478,17 @@ impl Machine for MoverTrack {
             });
         }
     }
+    fn forces(&self, state: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        self.inner.forces(state, torque, out);
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(tool_pose)
     }
     fn collision_bodies(&self, state: &[f64]) -> Vec<sim_core::Aabb> {
         self.inner.collision_bodies(state)
+    }
+    fn collision_turns(&self, state: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        self.inner.collision_turns(state)
     }
     fn collision_capsules(&self, state: &[f64]) -> Vec<sim_core::Capsule> {
         self.inner.collision_capsules(state)

@@ -41,7 +41,7 @@ pub struct FlyingSaw {
     g: f64,
 }
 
-/// The carriage's height in the scene (`scene`), m.
+/// The carriage's height in the scene (`scene`) alone, m.
 const CARRIAGE_Z: f64 = 0.35;
 
 /// The flying saw's cam (the module's): material at `speed`, mean synchronising acceleration `acc`, cut window `window`,
@@ -119,10 +119,10 @@ impl FlyingSaw {
 }
 
 impl Mechanism for FlyingSaw {
-    /// In the scene's frame: the carriage with the saw (and the blade, the payload) along x at its height, the pinion's
-    /// rotor about y; the cut pushing the carriage along the material.
+    /// In the tool pose's frame, which has the carriage at its x and at the height 0 (there is no z axis; a base's
+    /// `pivot_m` counts from there): the carriage with the saw (and the blade, the payload), the pinion's rotor about y; the cut pushing the carriage along the material.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
-        let at = [q[0], 0.0, CARRIAGE_Z];
+        let at = [q[0], 0.0, 0.0];
         let mut f = sim_core::FrameMomentum {
             gravity: [0.0, 0.0, -self.g],
             external: [self.cut_force(q[0], qd[0]), 0.0, 0.0],
@@ -186,76 +186,97 @@ impl Mechanism for FlyingSaw {
         &["carriage", "payload"]
     }
 
-    /// From the front: the material running past on its rollers, the carriage with the saw above it on the rack, the
-    /// window it cuts in marked on the frame.
+    /// From the front: the material on its table, the frame above it with the rails and the rack, the carriage hanging the
+    /// saw into the material while it runs forwards through the window it cuts in, which is marked on the frame.
+    /// On the carriage: the rack's push on the pinion, the cut's on the blade, and what the guides carry.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, force, .. } = moving;
+        let (x, m) = (q[0], self.moving());
+        let cut = self.cut_force(x, qd[0]);
+        let mut put = |pos, force, owner_key| out.push(sim_core::Arrow { pos, force, owner_key });
+        put([x, 0.1625, 0.31], [force[0], 0.0, 0.0], "force-drive");
+        put([x, 0.0, 0.0], [cut, 0.0, 0.0], "force-process");
+        put([x, 0.0, CARRIAGE_Z - 0.04], [m * qdd[0] - force[0] - cut, 0.0, m * self.g], "force-guide");
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let grey = [0.62, 0.64, 0.68];
+        use crate::draw::*;
         let end = self.home + self.stroke + 0.3;
-        out.parts.push(Part::new(
-            "frame",
-            Shape::Segment { to: [end, 0.0, 0.25], width: 0.08 },
-            [-0.3, 0.0, 0.25],
-            grey,
-        ));
-        out.parts.push(Part::new(
-            "rack",
-            Shape::Segment { to: [end, -0.05, 0.3], width: 0.02 },
-            [-0.3, -0.05, 0.3],
-            [0.4, 0.4, 0.42],
-        ));
-        out.parts.push(Part::new(
-            "material",
-            Shape::Box { size: [end + 1.0, 0.2, 0.04] },
-            [end / 2.0, 0.0, 0.0],
-            [0.7, 0.7, 0.75],
-        ));
-        let start = self.home + self.sync_distance;
-        out.parts.push(Part::new(
-            "window",
-            Shape::Box { size: [self.window, 0.01, 0.01] },
-            [start + self.window / 2.0, -0.12, 0.25],
-            [0.85, 0.3, 0.2],
-        ));
-        out.parts.push(Part::new(
-            "carriage",
-            Shape::Box { size: [0.25, 0.25, 0.08] },
-            [q[0], 0.0, 0.35],
-            [0.2, 0.22, 0.26],
-        ));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Cylinder { radius: 0.12, length: 0.01 },
-                [q[0], 0.0, 0.15],
-                [0.85, 0.85, 0.9],
-            ));
+        let x = q[0];
+        for y in [-0.1, 0.1] {
+            out.parts.push(block("frame", [-0.3, y - 0.03, 0.2], [end, y + 0.03, 0.29], GREY));
+            out.parts
+                .push(block("rail", [-0.25, y - 0.01, 0.29], [end - 0.05, y + 0.01, CARRIAGE_Z - 0.04], STEEL).seen());
+            for (post, foot) in [(-0.3, 0.06), (end - 0.06, 0.06)] {
+                let y = 2.0 * y;
+                out.parts.push(block("post", [post, y - 0.03, -0.1], [post + foot, y + 0.03, 0.25], GREY));
+            }
         }
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [q[0], -0.2, 0.45],
-            [0.9, 0.45, 0.1],
-        ));
-        // The gearbox between motor and pinion: the part that warms (`JointMachine::thermal_parts`).
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.06, 0.1] },
-            [q[0], -0.13, 0.45],
-            [0.25, 0.25, 0.28],
-        ));
+        for post in [-0.3, end - 0.06] {
+            out.parts.push(block("frame", [post, -0.17, 0.2], [post + 0.06, 0.17, 0.25], GREY));
+            // Under the table the material lies on.
+            out.parts.push(block("frame", [post, -0.17, -0.09], [post + 0.06, 0.17, -0.05], GREY));
+        }
+        let material = [[-0.5, -0.1, -0.02], [end + 0.5, 0.1, 0.02]];
+        out.parts.push(block("material", material[0], material[1], [0.7, 0.7, 0.75]));
+        out.parts.push(block("material-table", [-0.45, -0.13, -0.05], [end + 0.45, 0.13, -0.02], [0.4, 0.42, 0.45]));
+        let start = self.home + self.sync_distance;
+        out.parts.push(block("window", [start, -0.14, 0.24], [start + self.window, -0.13, 0.25], [0.85, 0.3, 0.2]));
+        let carriage = Shape::Box { size: [0.25, 0.25, 0.08] };
+        out.parts.push(Part::new("carriage", carriage, [x, 0.0, CARRIAGE_Z], DARK));
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            // The saw's own stroke is no axis of the model: it is drawn down where the cut's force acts, on the way through
+            // the window, a tenth of it to come in and to go out.
+            let edge = 0.1 * self.window;
+            let inside = ((x - start).min(start + self.window - x) / edge).clamp(0.0, 1.0);
+            let down = 0.055 * inside * forwards(rotor_speeds[0] * self.rack.radius(), 1e-3);
+            let z = 0.15 - down;
+            let blade = Shape::Cylinder { radius: 0.12, length: 0.004 };
+            let across = sim_core::draw::facing([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+            out.parts.push(Part::new("payload", blade, [x, 0.0, z], [0.85, 0.85, 0.9]).facing(across));
+            let spindle = Shape::Cylinder { radius: 0.03, length: 0.1 };
+            out.parts.push(Part::new("saw-spindle", spindle, [x + 0.05, 0.0, z], DISC).facing(across).seen());
+            out.parts.push(block("saw-arm", [x + 0.06, -0.02, z], [x + 0.1, 0.02, CARRIAGE_Z - 0.04], DISC).seen());
+        }
+        // The rack behind the frame, the pinion on top of it, the motor behind the pinion on the carriage's bracket.
+        let (y, radius) = (0.15, self.rack.radius());
+        out.parts.push(block("rack", [-0.3, y, 0.29], [end, y + 0.025, 0.31], [0.4, 0.4, 0.42]));
+        let pinion = Shape::Cylinder { radius, length: 0.025 };
+        let place = [x, y + 0.0125, 0.31 + radius];
+        out.parts.push(Part::new("pinion-gear", pinion, place, [0.55, 0.55, 0.6]).turned(-x / radius));
+        let at = [x, y + 0.026, 0.31 + radius];
         out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [q[0], -0.27, 0.45], [0.1, 0.1, 0.1])
-                .turned(rotors[0]),
+            block("bracket", [x - 0.06, 0.1, CARRIAGE_Z + 0.04], [x + 0.06, 0.2, CARRIAGE_Z + 0.05], DISC).seen(),
         );
+        let m = sim_core::draw::Motor {
+            size: [0.09, 0.13, 0.09],
+            gearbox: Some([0.045, 0.06]),
+            rotor: rotors[0],
+            reversed: true,
+            color: [0.9, 0.45, 0.1],
+        };
+        sim_core::draw::motor(&mut out.parts, m, &sim_core::draw::UPRIGHT, at);
+        let plug = m.plug(&sim_core::draw::UPRIGHT, at);
+        // Over a cable chain that lies along the frame's back.
+        let (middle, way) = (0.5 * end, [1.0, 0.0, 0.0]);
+        let (fixed, moving) = ([middle, 0.42, 0.2], [x, 0.42, 0.0]);
+        let length = 0.5 * end + 0.35;
+        let last = sim_core::draw::cable_chain(&mut out.parts, fixed, moving, way, [0.0, 0.0, 1.0], 0.06, length);
+        sim_core::draw::motor_cable(&mut out.parts, &[plug[0], plug[1], last]);
+        sim_core::draw::motor_cable(&mut out.parts, &[fixed, [middle - 0.1, 0.42, 0.18], [middle - 0.12, 0.42, -0.1]]);
+        out.parts.push(block("chain-tray", [-0.2, 0.39, 0.17], [end, 0.45, 0.18], GREY).seen());
+        for (at, way) in [(-0.14, 1.0), (end - 0.14, -1.0)] {
+            let foot = [0.0, 0.0, 0.29 - CARRIAGE_Z];
+            sim_core::draw::limit_stop(&mut out.parts, [at, -0.1, CARRIAGE_Z], [way, 0.0, 0.0], foot);
+        }
         out.labels.push(Label {
-            pos: [q[0], -0.2, 0.6],
+            pos: [x, 0.2, 0.55],
             owner_key: "motor-joint-1",
             value: rotor_speeds[0] * 60.0 / TAU,
             unit_key: "unit-rpm",
             decimals: 0,
         });
         out.labels.push(Label {
-            pos: [q[0], 0.0, 0.55],
+            pos: [x, 0.0, 0.5],
             owner_key: "axis-x",
             value: q[0],
             unit_key: "unit-m",

@@ -112,16 +112,21 @@ impl Knots {
         let last = self.knots.len() - self.degree - 1;
         (self.degree + self.knots[self.degree..last].partition_point(|k| *k <= t)).saturating_sub(1).max(self.degree)
     }
+    /// The turns of a closed one from `a` to `b`.
+    fn turns(&self, a: f64, b: f64) -> std::ops::RangeInclusive<i64> {
+        let turn = |t: f64| ((t - self.from) / (self.to - self.from)).floor() as i64;
+        if self.closed { turn(a)..=turn(b) } else { 0..=0 }
+    }
+    /// `between` where the work allowed is enough for it: the knots of each turn are counted before they are listed.
+    fn breaks(&self, a: f64, b: f64, file: &File) -> Option<Vec<f64>> {
+        let turns = self.turns(a, b).count();
+        file.burn(turns.saturating_mul(100 * self.knots.len())).then(|| self.between(a, b))
+    }
     /// The knots strictly between `a` < `b`, over the seam of a closed one too.
     fn between(&self, a: f64, b: f64) -> Vec<f64> {
         let period = self.to - self.from;
-        let turns = if self.closed {
-            ((a - self.from) / period).floor() as i64..=((b - self.from) / period).floor() as i64
-        } else {
-            0..=0
-        };
         let mut out: Vec<f64> = Vec::new();
-        for turn in turns {
+        for turn in self.turns(a, b) {
             let own = self.knots[self.degree..self.knots.len() - self.degree].iter().map(|k| k + turn as f64 * period);
             for k in own {
                 if k > a + 1e-9 * period && k < b - 1e-9 * period && out.last().is_none_or(|l| k > l + 1e-9 * period) {
@@ -218,7 +223,7 @@ impl Curve {
     }
 
     /// The parameter of the point of the curve that is nearest to `p` (for the conics: of `p` where it is on them).
-    pub fn find(&self, p: V3) -> f64 {
+    pub fn find(&self, p: V3, file: &File) -> f64 {
         match self {
             Curve::Line(o, d) => dot(sub(p, *o), *d),
             Curve::Ellipse(f, a, b) => {
@@ -230,7 +235,7 @@ impl Curve {
             Curve::Spline(s) => {
                 // An end first: the vertices of an edge are the ends of its curve as a rule, and exactly.
                 let (a, b) = (s.along.from, s.along.to);
-                let t = self.nearest(|c, d| (sub(c, p), d));
+                let t = self.nearest(|c, d| (sub(c, p), d), file);
                 let to = |t: f64| away(self.eval(t).0, p);
                 [a, b].into_iter().find(|end| to(*end) <= to(t) + 1e-9).unwrap_or(t)
             }
@@ -239,11 +244,14 @@ impl Curve {
 
     /// The parameter where the residual, made of point and derivative with its own derivative, is smallest: by
     /// Gauss-Newton from the best of some seeds. Of a curve with ends or one that closes.
-    fn nearest(&self, residual: impl Fn(V3, V3) -> (V3, V3)) -> f64 {
+    fn nearest(&self, residual: impl Fn(V3, V3) -> (V3, V3), file: &File) -> f64 {
         let seeds = match self {
             Curve::Spline(s) => s.along.seeds(2 * s.along.degree),
             _ => (0..=16).map(|i| TAU * f64::from(i) / 16.0).collect(),
         };
+        if !file.burn(40 * seeds.len()) {
+            return seeds[0];
+        }
         let square = |t: f64| {
             let (p, d) = self.eval(t);
             let (r, dr) = residual(p, d);
@@ -284,12 +292,12 @@ impl Curve {
         best.1
     }
 
-    /// Where the curve may bend anew between `a` < `b`: the pieces to sample it by.
-    pub fn breaks(&self, a: f64, b: f64) -> Vec<f64> {
+    /// Where the curve may bend anew between `a` < `b`: the pieces to sample it by. `None` where the work allowed is used up.
+    pub fn breaks(&self, a: f64, b: f64, file: &File) -> Option<Vec<f64>> {
         match self {
-            Curve::Spline(s) => s.along.between(a, b),
-            Curve::Ellipse(..) => quarters(a, b),
-            _ => Vec::new(),
+            Curve::Spline(s) => s.along.breaks(a, b, file),
+            Curve::Ellipse(..) => Some(quarters(a, b)),
+            _ => Some(Vec::new()),
         }
     }
 }
@@ -492,7 +500,7 @@ impl Surface {
             Shape::Extruded(curve, along) => {
                 let flat = |a: V3| sub(a, times(*along, dot(a, *along)));
                 file.burn(20_000);
-                let u = curve.nearest(|c, d| (flat(sub(c, p)), flat(d)));
+                let u = curve.nearest(|c, d| (flat(sub(c, p)), flat(d)), file);
                 [u, dot(sub(p, curve.eval(u).0), *along)]
             }
             Shape::Turned(f, curve) => {
@@ -503,12 +511,13 @@ impl Surface {
                     (q[2] - f.local(*o)[2]) / dot(*d, f.z)
                 } else {
                     file.burn(20_000);
-                    curve.nearest(|c, d| {
+                    let off = |c, d| {
                         let c = f.local(c);
                         let r = c[0].hypot(c[1]);
                         let dr = if r > 0.0 { (c[0] * dot(d, f.x) + c[1] * dot(d, f.y)) / r } else { 0.0 };
                         ([r - far, c[2] - q[2], 0.0], [dr, dot(d, f.z), 0.0])
-                    })
+                    };
+                    curve.nearest(off, file)
                 };
                 let base = f.local(curve.eval(v).0);
                 [round(q) - round(base), v]
@@ -534,6 +543,15 @@ impl Surface {
 
     /// Where in v the surface shrinks to a point for every u.
     pub fn poles(&self) -> [Option<f64>; 2] {
+        self.poles_of(self.swapped)
+    }
+
+    /// The same of the other direction: where in u for every v.
+    pub fn poles_across(&self) -> [Option<f64>; 2] {
+        self.poles_of(!self.swapped)
+    }
+
+    fn poles_of(&self, swapped: bool) -> [Option<f64>; 2] {
         let ends = |k: &Knots, at: &dyn Fn(f64, f64) -> V3, other: &Knots| {
             [k.from, k.to].map(|end| {
                 let first = at(end, other.from);
@@ -543,9 +561,9 @@ impl Surface {
             })
         };
         match &self.shape {
-            Shape::Sheet(s) if self.swapped => ends(&s.dirs[0], &|u, v| s.eval(u, v).0, &s.dirs[1]),
+            Shape::Sheet(s) if swapped => ends(&s.dirs[0], &|u, v| s.eval(u, v).0, &s.dirs[1]),
             Shape::Sheet(s) => ends(&s.dirs[1], &|v, u| s.eval(u, v).0, &s.dirs[0]),
-            _ if self.swapped => [None, None],
+            _ if swapped => [None, None],
             Shape::Cone(_, r, k) => [Some(-r / k), None],
             Shape::Sphere(..) => [Some(-FRAC_PI_2), Some(FRAC_PI_2)],
             Shape::Torus(_, major, r) if r >= major => {
@@ -568,13 +586,13 @@ impl Surface {
         }
     }
 
-    /// Where the surface may bend anew between `a` < `b` of u (`dir` 0) or v (1).
-    pub fn breaks(&self, dir: usize, a: f64, b: f64) -> Vec<f64> {
+    /// Where the surface may bend anew between `a` < `b` of u (`dir` 0) or v (1). `None` where the work allowed is used up.
+    pub fn breaks(&self, dir: usize, a: f64, b: f64, file: &File) -> Option<Vec<f64>> {
         match (&self.shape, dir ^ usize::from(self.swapped)) {
-            (Shape::Extruded(curve, _), 0) | (Shape::Turned(_, curve), 1) => curve.breaks(a, b),
-            (Shape::Sheet(s), dir) => s.dirs[dir].between(a, b),
-            (Shape::Plane(_), _) | (Shape::Cylinder(..) | Shape::Cone(..) | Shape::Extruded(..), 1) => Vec::new(),
-            _ => quarters(a, b),
+            (Shape::Extruded(curve, _), 0) | (Shape::Turned(_, curve), 1) => curve.breaks(a, b, file),
+            (Shape::Sheet(s), dir) => s.dirs[dir].breaks(a, b, file),
+            (Shape::Plane(_), _) | (Shape::Cylinder(..) | Shape::Cone(..) | Shape::Extruded(..), 1) => Some(Vec::new()),
+            _ => Some(quarters(a, b)),
         }
     }
 }

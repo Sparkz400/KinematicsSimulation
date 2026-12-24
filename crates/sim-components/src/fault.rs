@@ -55,6 +55,12 @@ pub enum Monitor {
     Standstill,
     Blocked,
     TorqueBand,
+    /// A phase of the winding against the frame: the power stage's own protection.
+    GroundFault,
+    /// The motor's temperature, as its sensor has it, above `drive.motor_temperature_trip_rise_k`.
+    MotorTemperature,
+    /// An axis on a limit switch of `[limit_switch]`.
+    LimitSwitch,
 }
 
 impl Monitor {
@@ -65,6 +71,9 @@ impl Monitor {
             Self::Standstill => "monitor-standstill",
             Self::Blocked => "monitor-blocked",
             Self::TorqueBand => "monitor-torque-band",
+            Self::GroundFault => "monitor-ground-fault",
+            Self::MotorTemperature => "monitor-motor-temperature",
+            Self::LimitSwitch => "monitor-limit-switch",
         }
     }
 }
@@ -94,6 +103,10 @@ pub struct Settings {
     /// one, else `Machine::steady_friction`) in `Drive::torque_hold`. A held load and the friction are expected, a lasting
     /// extra load is not.
     pub torque_band: f64,
+    /// The rise of the winding's temperature the drive trips at, K (`drive.motor_temperature_trip_rise_k`); without it the drive has no
+    /// sensor to go by.
+    #[serde(default)]
+    pub temperature_trip: Option<f64>,
 }
 
 impl Settings {
@@ -129,6 +142,10 @@ impl Settings {
             blocked_speed: value("blocked_speed_rad_s", 12.57)?,
             blocked_time: value("blocked_time_s", 3.0)?,
             torque_band: value("torque_band", 0.0)?,
+            temperature_trip: match cfg.get("drive.motor_temperature_trip_rise_k") {
+                Ok(_) => Some(cfg.positive("drive.motor_temperature_trip_rise_k")?),
+                Err(_) => None,
+            },
         })
     }
 
@@ -223,6 +240,7 @@ mod tests {
             blocked_speed: 12.57,
             blocked_time: 3.0,
             torque_band: 0.0,
+            temperature_trip: None,
         }
     }
 

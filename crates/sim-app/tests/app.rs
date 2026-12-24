@@ -54,7 +54,8 @@ macro_rules! per_machine {
     machine_28 28,
     machine_29 29,
     machine_30 30,
-    machine_31 31);
+    machine_31 31,
+    machine_32 32);
     };
     ($check:ident: $($test:ident $place:literal),*) => {
         mod $check {
@@ -71,7 +72,7 @@ macro_rules! per_machine {
 /// Every registered machine has its tests from `per_machine!`.
 #[test]
 fn every_machine_has_its_tests() {
-    assert_eq!(MACHINES.len(), 32, "give per_machine! a test for each machine");
+    assert_eq!(MACHINES.len(), 33, "give per_machine! a test for each machine");
 }
 
 /// Polls until the simulation thread has delivered samples and a scene.
@@ -175,8 +176,8 @@ fn window_code_holds_no_text_for_the_user() {
         let key_like = rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._/#".contains(c));
         let env_like = rest.chars().all(|c| c.is_ascii_uppercase() || c == '_');
         let no_letters = !rest.chars().any(char::is_alphabetic);
-        // Units read the same in every language, as do an axis's letter and a line break's.
-        let units = ["m", "s", "mm", "kg", "m³", "µm", "µrad", "Hz", "MPa", "RMS", "x", "y", "z", "n", "u"];
+        // Units read the same in every language, as do an axis's letter, a line break's and the sign for a difference.
+        let units = ["m", "s", "mm", "kg", "m³", "µm", "µrad", "Hz", "dB", "MPa", "RMS", "x", "y", "z", "n", "u", "Δ"];
         let units = rest.split(|c: char| !c.is_alphanumeric()).all(|word| word.is_empty() || units.contains(&word));
         assert!(key_like || env_like || no_letters || units, "text in window code: {literal:?}");
     }
@@ -881,6 +882,11 @@ fn latest(model: &Model, id: &str) -> f64 {
         [model.session.signals.iter().position(|s| s.id == id).unwrap_or_else(|| panic!("no signal {id}"))]
 }
 
+/// The part fields with the first of them filled.
+fn parts_of(first: &[&str]) -> [String; sim_app::model::PARTS.len()] {
+    std::array::from_fn(|i| first.get(i).copied().unwrap_or_default().to_string())
+}
+
 fn temp_file(entry: &MachineEntry, name: &str) -> String {
     std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("{}-app-{name}", entry.id))
@@ -1565,10 +1571,17 @@ fn the_drives_can_be_disabled_and_enabled_from_the_app(entry: &'static MachineEn
         .map(|(i, _)| i)
         .collect();
     assert_eq!(currents.len(), model.session.motors.len());
+    // What the simulation had ahead of the last sample read here is still from before the command: read on until none is.
+    model.poll();
     model.command(Command::Disable);
-    run(&mut model, 0.3);
-    let flowing = model.history.iter().rev().take(100).any(|row| currents.iter().any(|&i| row[i] != 0.0));
-    assert!(!flowing, "{}: current while disabled", entry.id);
+    let flowing =
+        |model: &Model| model.history.iter().rev().take(100).any(|row| currents.iter().any(|&i| row[i] != 0.0));
+    let asked = Instant::now();
+    while flowing(&model) && asked.elapsed() < PATIENCE {
+        run(&mut model, 0.1);
+    }
+    run(&mut model, 0.1);
+    assert!(!flowing(&model), "{}: current while disabled", entry.id);
     model.command(Command::MoveTo(model.target.clone()));
     // The refusal comes back from the simulation's thread; on a slow machine after more than 0.1 s of simulated
     // time, so wait for it (10 s at most) rather than for the clock.
@@ -1647,6 +1660,7 @@ fn a_refused_config_value_is_rolled_back_and_reported_once() {
     // the refused value in it, and the config is again the one the simulation runs.
     model.set_param("drive.velocity_cycle_s", toml::Value::Float(1.0e-4));
     model.set_param("mass.payload_kg", toml::Value::Float(4.5));
+    until(&mut model, &|model| model.config.f64("mass.payload_kg").unwrap() == 3.5);
     wait(&mut model);
     assert_eq!(
         (model.config.f64("mass.payload_kg").unwrap(), model.config.f64("drive.velocity_cycle_s").unwrap()),
@@ -1662,10 +1676,12 @@ fn a_refused_config_value_is_rolled_back_and_reported_once() {
         (3.5, 2.0 * good)
     );
     // A refused command twice over is one message as well.
+    let refused = |model: &Model| model.messages.iter().filter(|m| m.0 == "error-target-out-of-range").count();
     model.command(Command::MoveTo(Vec::new()));
     model.command(Command::MoveTo(Vec::new()));
+    until(&mut model, &|model| refused(model) > 0);
     wait(&mut model);
-    assert_eq!(model.messages.iter().filter(|m| m.0 == "error-target-out-of-range").count(), 1, "{:?}", model.messages);
+    assert_eq!(refused(&model), 1, "{:?}", model.messages);
 }
 
 /// The worst corner of the bounds, as `sim-cli verdicts --bands --worst` gives it: with both options on, the cycle
@@ -3028,9 +3044,9 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let entry = MACHINES[0];
     let motor = "1FK2104-5AK";
     let mut typed = Model::new(entry, "en");
-    assert_eq!(typed.inputs.parts, ["", "400v", "", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, parts_of(&["", "400v"]));
     // With the converter the search pairs with this motor, which its button names too.
-    typed.inputs.parts = [motor, "400v", "", "6SL3210-5HE11-5UF0", "", "", ""].map(String::from);
+    typed.inputs.parts = parts_of(&[motor, "400v", "", "6SL3210-5HE11-5UF0"]);
     typed.apply_parts();
     // The command line: `--motor 1FK2104-5AK --supply 400v`, the parts put in by `resolve`.
     let mut cli = entry.config();
@@ -3045,7 +3061,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     wait_for_analysis(&mut searched);
     assert_eq!(searched.search_table().unwrap()[1][0], motor);
     searched.use_candidate(0);
-    assert!(searched.config == typed.config, "{:?}", searched.messages);
+    assert!(searched.config == *typed.config, "{:?}", searched.messages);
     assert_eq!(searched.inputs.parts, typed.inputs.parts);
     // The running simulation takes it.
     let start = Instant::now();
@@ -3063,7 +3079,16 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     typed.apply_parts();
     assert_eq!(typed.config.get("parts.gearbox").unwrap().as_str(), Some(""));
 
-    // Names the catalogue does not have, and a supply it has no data for: refused, the config stays.
+    // Names the catalogue does not have, and a supply it has no data for: refused, the config stays. The simulation refuses
+    // the names, so its answer is waited for.
+    let refused = |model: &mut Model, said: (&'static str, &str)| {
+        let start = Instant::now();
+        while model.messages.last().is_none_or(|(key, name)| (*key, name.as_str()) != said) {
+            assert!(start.elapsed() < PATIENCE, "{said:?} is not said: {:?}", model.messages);
+            model.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     let before = typed.config.clone();
     for (parts, (key, name)) in [
         (["1FK9999-9XX", "400v", "", "", "", "", ""], ("error-config-part-motor", "1FK9999-9XX")),
@@ -3074,9 +3099,9 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
         ([motor, "400v", "", "", "", "EXCT-99", ""], ("error-config-part-axis", "EXCT-99")),
         ([motor, "400v", "", "", "", "", "8 81x40"], ("error-config-part-beam", "8 81x40")),
     ] {
-        typed.inputs.parts = parts.map(String::from);
+        typed.inputs.parts = parts_of(&parts);
         typed.apply_parts();
-        assert_eq!(typed.messages.last(), Some(&(key, name.to_string())));
+        refused(&mut typed, (key, name));
         assert!(typed.config == before && typed.tr.tr_arg(key, name).contains(name));
     }
     // A config without `[parts]` takes a name, as on the command line, and one the catalogue does not have is refused.
@@ -3085,11 +3110,11 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let file = temp_file(entry, "no-parts.toml");
     std::fs::write(&file, toml::to_string(&table).unwrap()).unwrap();
     typed.open_config(&file);
-    assert_eq!(typed.inputs.parts, ["", "", "", "", "", "", ""].map(String::from));
+    assert_eq!(typed.inputs.parts, parts_of(&[]));
     let opened = typed.config.clone();
     typed.inputs.parts[0] = "1FK9999-9XX".into();
     typed.apply_parts();
-    assert_eq!(typed.messages.last(), Some(&("error-config-part-motor", "1FK9999-9XX".to_string())));
+    refused(&mut typed, ("error-config-part-motor", "1FK9999-9XX"));
     assert!(typed.config == opened);
     typed.inputs.parts[0] = motor.into();
     typed.apply_parts();
@@ -4004,7 +4029,7 @@ fn drives_belts_and_axes_are_named_in_the_app_and_searched_over() {
     // The machine with a Z stroke, which the X/Z gantries of the catalogue fit.
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.stroke_z_m").is_ok()).unwrap();
     let mut typed = Model::new(entry, "en");
-    typed.inputs.parts = ["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30", ""].map(String::from);
+    typed.inputs.parts = parts_of(&["", "400v", "", "6SL3120-1TE15-0AD0", "MTD5-25", "EXCT-30"]);
     typed.apply_parts();
     assert!(typed.messages.iter().all(|m| m.0.starts_with("limit-")), "{:?}", typed.messages);
     let mut cli = entry.config();

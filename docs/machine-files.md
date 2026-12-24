@@ -71,9 +71,13 @@ Fourteen files ship in `machines/`:
 | `machines/delta-d3.toml` | the spatial delta of `crates/machine-delta-d3` as a linkage of three arms |
 | `machines/scissor-lift.toml` | a two-stage scissor lift table on a ball screw ([below](#a-scissor-lift)) |
 | `machines/stepper-axis.toml` | the single axis's netlist with a stepper motor on an open-loop drive (`motor.kind = "stepper"`, [user guide](user-guide.md#size-a-stepper-or-an-induction-motor)) |
+| `machines/stepper-servo-axis.toml` | the same axis with a stepper motor under control on its encoder (`drive.stepper_control = "closed_loop"`), a Festo EMMT-ST by name |
 | `machines/induction-lift.toml` | the single axis's netlist as a vertical lift with an induction motor, field-oriented (`motor.kind = "induction"`) |
+| `machines/pneumatic-axis.toml` | the single axis carrying a pneumatic Z on a switching valve ([below](#the-nodes)) |
+| `machines/servo-pneumatic-axis.toml` | the same with a proportional valve and a position loop: Z is a tool axis that stops anywhere |
 | `machines/dual-gantry.toml` | a dual-drive gantry: a yawing bridge on two racks, its drives in plain, master/slave or cross-coupled synchronisation ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)) |
 | `machines/portal-c.toml` | the screw portal with a C axis turning a gripper, its tip the tool centre point |
+| `machines/gripper-portal.toml` | the XYZ portal with a gripper simulated as a moving body, the part on its give (`effects.gripper_dynamics`) |
 | `machines/five-axis.toml` | the screw portal with a fork head (C and A), its tool's tip the tool centre point |
 | `machines/five-axis-table.toml` | the screw portal over a tilting rotary table (A and C carry the workpiece, table/table), the tip on the workpiece the tool centre point |
 
@@ -261,7 +265,8 @@ the file. The order of the motors in the file is the order of the motor signals 
 | `body` | `mass_kg` | required | mass, kg |
 | | `payload_kg` | | payload it carries while `effects.payload` is on and the gripper holds it, kg |
 | | `axes` | required | the axes it moves with; rotary axes among them carry it round, the first outermost |
-| | `offset_m` | | its centre of mass from where its axes put it, `[x, y, z]`, m: on rotary axes from where their axes meet at angle 0, turning with them ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)); on straight axes alone a constant offset that only its place in the frame momentum takes (the T-gantry's carriage `geometry.z_com_drop_m` above its Z axis: each entry of a point, here and in every `at_m`, `tool_m` and `table_pivot_m`, is a number or the path of one, as a number field) |
+| | `offset_m` | | its centre of mass from where its axes put it, `[x, y, z]`, m: on rotary axes from where their axes meet at angle 0, turning with them ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)); on straight axes alone a constant offset that only its place in the frame momentum takes (a leaning body's centre of mass hangs its `lean`'s `com_drop_m` under that on its own). Each entry of a point, here and in every `at_m`, `tool_m` and `table_pivot_m`, is a number or the path of one, as a number field |
+| | `clamp_at_m` | | where it holds the ends of the belts clamped to it, `[x, y, z]`, m from where its axes put it: the angular momentum of the belt's runs and the 3D view take the clamp there (the T-gantry's at the top of its Z axis); default `[0, 0, 0]` |
 | `guide` | `axis` | required | the axis it guides; one guide per axis at most; its loss is `power.<id>` |
 | | `friction` | required | the table of its friction values, laid out as `[friction_x]` |
 | | `carries` | | bodies whose weight across the axis it carries |
@@ -271,9 +276,10 @@ the file. The order of the motors in the file is the order of the motor signals 
 | | `side_load` | | the guide also carries the overhang's inertia force m a; default false |
 | `axis` | `cable_chain` | | the axis drags a cable chain fixed at its 0 end (`effects.cable_chain`, values in `[cable_chain]`); default false |
 | `pulley` | `at_m` | | where the 3D view draws it, `[x, y, z]`, m (from its body where it has one); default at an end of the first axis; its place in its belt's plane (the section's `plane`), which the wrap (`effects.belt_wrap`) and the places of the belt's runs in the frame momentum are worked out from |
+| | `drawn_at_m` | | `pulley` and `idler`: where the 3D view draws it if that is not `at_m`, from the same body (two belts one above the other); the model does not know it |
 | | `body` | | a body it rides on (a motor on a moving axis, as the portals' Y motor on the bridge): `at_m` is then from that body |
 | `pulley`, `idler` | `clockwise` | | the belt runs round it clockwise, followed along the routes in their order, seen in its belt's plane: from the front (x right, z up) in x-z, from above (x right, y away) in x-y, from +x (y right, z up) in y-z; its spin in the frame momentum and the wrap take this sense; default false |
-| `section` | `route` | | the pulleys, idlers and bodies (a clamp on it) the section runs past, in order, for the 3D view; default its pulleys and the body it is clamped to |
+| `section` | `route` | | the pulleys, idlers and bodies (a clamp on it) the section runs past, in order, for the 3D view; default its pulleys and the body it is clamped to. The view draws the clamp beside the body, where the run from the next wheel goes the way the body moves, and at least the wheel's radius and 20 mm out from its axis; the belt of a machine with one belt motor and no `idler` returns round a free pulley at the far end of the first axis |
 | | `plane` | | the plane its belt runs in, whose normal its wheels turn about: `"x-z"` standing along x (about y), `"x-y"` flat (about z), `"y-z"` standing along y (about x); the places of its route's wheels in it give the belt's runs their places in the frame momentum, the wrap and the wheels' check; sections that share a pulley or an idler lie in one plane (else refused); default `"x-z"`, or `"x-y"` for every section where one section's length changes with axes along x and along y and none along z (an H-bot's, a CoreXY's). The shipped portals' and gantries' Y belts lie flat (`"x-y"`, the pulley on the bridge); the 3D view draws a `"y-z"` belt's wheels facing the front |
 | `idler` | `speed` | required | belt speed past it per speed of each axis, m/s per m/s (`effects.idlers`), positive the way a positive turn of the first pulley feeding its section moves the belt (the sense of its spin in the frame momentum) |
 | | `radius_m`, `inertia_kgm2`, `friction_nm` | required | its radius, inertia and bearing friction torque |
@@ -298,7 +304,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | | `ratio` | required | its ratio, in place of the gearbox's |
 | | `efficiency`, `back_efficiency` | required | driven by the worm (above 0, at most 1) and back by the wheel (at most 1; 0 or less locks itself, which needs a driven efficiency below 0.5) |
 | `lean` | `body`, `axis` | required | a body leaning on its carriage along a horizontal axis it moves with (`effects.tool_flex`, elastic model); at most one ([below](#the-belts-wrap-and-a-leaning-axis)) |
-| | `com_drop_m`, `tool_drop_m` | required | its centre of mass and the tool tip below the guide with `lever_axis` at 0, m |
+| | `com_drop_m`, `tool_drop_m` | required | its centre of mass and the tool tip below the guide with `lever_axis` at 0, m; also with `effects.tool_flex` off, where a compliant base and the 3D view's path have them |
 | | `lever_axis` | | an axis whose travel raises both towards the guide |
 | | `lateral_stiffness_n_m`, `tilt_stiffness_nm_rad`, `damping_n_s_m` | required | the guide's stiffness sideways and in tilt, the lean's damping |
 | | `belt_offset_m` | | with `effects.belt_run_offset`: how far the belt's runs that reach the body from above meet it to either side of its line (the side their other wheel is on), m; the guide's tilt lengthens one and shortens the other by it times the tilt; default 0 |
@@ -329,12 +335,13 @@ A file may also have pneumatic cylinders, which are neither axes nor motors:
 | ---- | ----- | - | ------- |
 | `cylinder` | `values` | required | the table of its values: bore, rod, stroke, masses, dead volumes, supply, valve, tube, throttles, cushions, seals, sensors and ratings ([config-reference.md](config-reference.md#a-machine-files-pneumatic-cylinders)); signals `cylinder.<id>.*`, checks `cushion-energy` and `load-factor` |
 | | `key` | | translation key of its name; default `cylinder` |
+| | `tool_axis` | | `true`: the cylinder is an axis of the tool, called as its id and behind the file's others in every target; needs `valve = "proportional"`, the position loop's values and `[axis.<id>]`; checks `cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`; default `false` |
 
 A cylinder sits at the tool (its weight belongs in the body of the axis that carries it), and the cycle commands its
 valve: a `[[cycle.segment]]` with `valves = { <id> = "extend" }` (or `"retract"`, `"centre"`) switches it once the
 segment has arrived, and `wait = ["<id>.extended"]` holds the segment's dwell until the end-position sensor reports.
-It works beside any mechanism of a file. `machines/pneumatic-axis.toml` is a servo X with a pneumatic Z; the model is
-"Pneumatic cylinder" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
+It works beside any mechanism of a file whose carrying axes are linear. `machines/pneumatic-axis.toml` is a servo X with a
+pneumatic Z, `machines/servo-pneumatic-axis.toml` one whose Z is a tool axis; the model is "Pneumatic cylinder" and "Servo pneumatics" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
 
 ## Motors that differ
 
@@ -622,7 +629,9 @@ diameter_m = 0.09                     # its inertia as a round bar's; or inertia
 | `tool_m`, `tool_turned_rad` | on the last joint: the flange from it, and how it is turned |
 
 `sim-cli urdf arm.urdf --out arm.toml` writes such a file from a URDF file: its fixed joints are folded in, each motor, gearbox
-and limit is an [estimate] to replace. A URDF's meshes are not taken over. Joints do not mix with belts or bodies in one file.
+and limit is an [estimate] to replace. A URDF's meshes are not taken over. A link that a joint moves needs a mass
+(`<inertial><mass value="..."/>`): without one, or with 0 kg and nothing heavy fixed to it, the file is refused and the link named, here and
+wherever a config names a URDF (`arm.urdf_file`). A frame on a fixed joint needs none. Joints do not mix with belts or bodies in one file.
 
 ## Laws of size
 
@@ -659,6 +668,11 @@ k (1 / lateral + h h_tool / tilt) per metre of w. The body moves at its axis's s
 couples the axes and w; the spring acts inside, between carriage and body, the process force on the tool tip, and as
 the lever axis travels the stiffer spring pushes back on it by -w² / 2 dk/dz. The tool is at the tip (`tool_state`),
 the lean's damping is `power.tool_flex`, its tip travel `axis.<axis>.tool_deflection`, and the belt's mode includes it.
+
+The node also says where things hang when nothing leans: the tool pose's height is the tip's, so on a
+[compliant base](model-reference.md#compliant-base) the bodies' places, the wheels' `at_m` and the belt stand
+`tool_drop_m` over it, the leaning body's centre of mass `com_drop_m` under them, and the 3D view's path runs at the tip.
+Without a `lean` (or with a `tcp`, which has the tip itself) the tool is at the bodies' places.
 
 ```toml
 [[machine.lean]]           # machines/t-gantry.toml
@@ -846,19 +860,51 @@ each at the size the machine gives it. A part can be drawn from a CAD model inst
 meshes_dir = "meshes"       # a directory, relative to this file (or absolute)
 ```
 
-In that directory the app looks for `<part id>.glb` for every part of the scene, as the 3D view's part ids are named
-(`motor`, `belt`, ...; picking a part in the view shows its id). A part with a file is drawn from it; a part without one
-stays as it was, and so does the whole view where the key is absent or the directory is not there. Nothing is reported,
-since most parts have no model. Only glTF binary files (`.glb`) are read, and each must hold all it needs (embedded
-textures). A model keeps the size it was made at, with its origin at the part's place in the scene and glTF's axes as
-the 3D view has them (x to the right, y up, z towards the viewer); it moves and turns with the part and is not
-stretched to it. Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
-repository you publish. Where the key is absent, the meshes in the app's own `assets/meshes/<config file name>/`
-folder are still found.
+In that directory the app looks for `<part id>-<number>` (the second motor is `motor-2`), then `<part id>`, each as
+`.glb`, `.step`, `.stp` or `.stl`, for every part of the scene, as the 3D view's part ids are named (`motor`, `belt`,
+...; picking a part in the view shows its id). A part with a file is drawn from it; a part without one stays as it was,
+and so does the whole view where the key is absent or the directory is not there. Nothing is reported, since most parts
+have no model. Such a model lies with its origin at the part's place in the scene: a glTF file in metres with its axes as
+the 3D view has them (x to the right, y up, z towards the viewer), a STEP file in the unit it names and an STL file in mm,
+both with z up. It moves and turns with the part and is not stretched to it.
 
-`scene.meshes_dir` is a key that every machine's config takes. The app reads it again when the config changes (the
-parameter field takes `scene.meshes_dir = "meshes"`) and draws the parts anew; the command line and the other front
-ends ignore it.
+A file for one part, with its place, is an entry of `scene.meshes`; it comes before a file in the directory. "Choose a
+file …" at a picked part writes one:
+
+```toml
+[[scene.meshes]]
+part = "motor"              # the part's id
+number = 2                  # which of the parts with this id, from 1; without it all of them
+file = "cad/servo.step"     # relative to this file, or a full path
+scale = 1.0                 # metres per unit of the file; without it 0.001 for STL, else 1
+turn_deg = [0, 90, 0]       # about the view's x, then y (up), then z
+shift_m = [0, 0, 0.012]     # from the part's middle to the file's origin
+```
+
+The colours are those of the file; what has none is drawn in the part's own material. Of a `.glb` the bodies are drawn with
+their colour, metallic share and roughness; its pictures (textures) are not, which a message says, nor its cameras, lamps
+and animations, and a body with a skeleton or changing shapes is drawn at rest. The normals of a STEP file are those of its
+surfaces; those of an STL file, and of a `.glb` without any, are smoothed over edges flatter than 34 degrees.
+
+**What is not opened.** A config or a CAD file may come from someone else, so the app reads all of them itself, follows
+nothing they name, and says in a message what it leaves out; the part then keeps its simple shape.
+
+- A name that leads to another computer or a device (`\\computer\share\...`, `//computer/...`, `\\?\...`, `\\.\...`),
+  and one through a link: only asking whether such a file is there makes Windows sign in to that computer. A config that
+  you opened from a share still finds the files beside it.
+- A `.glb` that keeps its numbers in other files or as text: export it as one binary file. One that needs an extension for
+  its numbers (such as Draco compression) is not read either.
+- A file above 100 MB, and a `.glb` that would draw more than 4 million triangles, counted for each place a body is drawn
+  at, or that has more than 100 000 nodes, nodes more than 64 deep in one another or more than 10 MB of text. A small file
+  can name the same body many times over, so this is counted before anything is made ready.
+
+Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
+repository you publish. Where the keys are absent, the meshes in the app's own `assets/meshes/<config file name>/`
+folder are still found (`.glb`, read in the same way).
+
+`scene.meshes_dir` and `scene.meshes` are keys that every machine's config takes. The app reads them again when the config
+changes (the parameter field takes `scene.meshes_dir = "meshes"`) and draws the parts anew; the command line and the other
+front ends ignore them. Only the picture changes: the calculation and the collision checks keep the config's sizes.
 
 ## What is checked, and how errors read
 

@@ -6,6 +6,7 @@
 //! Every long call releases the GIL, so Python threads can run several at once.
 
 mod design;
+mod insight;
 mod practice;
 
 use numpy::{PyArray1, PyArray2};
@@ -30,6 +31,16 @@ use std::path::{Path, PathBuf};
 
 fn texts(entry: &MachineEntry) -> Translations {
     translations("en", entry)
+}
+
+/// Python warnings on what was changed in older files read since the last call.
+fn warn_upgrades(py: Python<'_>) -> PyResult<()> {
+    let tr = texts(MACHINES[0]);
+    for (key, detail) in sim_core::upgrade::noted() {
+        let text = std::ffi::CString::new(tr.tr_arg(key, &detail)).unwrap_or_default();
+        PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(), &text, 1)?;
+    }
+    Ok(())
 }
 
 fn config_error(entry: &MachineEntry, e: ConfigError) -> PyErr {
@@ -72,7 +83,7 @@ impl PyConfig {
                 .map_err(|e| config_error(self.entry, e))?;
         }
         let schema = sim_components::schema(self.entry, &cfg).map_err(|e| config_error(self.entry, e))?;
-        cfg.check_keys(&schema, &sim_components::analysis::RATINGS_BEYOND_DEFAULT)
+        cfg.check_keys(&schema, sim_components::analysis::RATINGS_BEYOND_DEFAULT)
             .map_err(|e| config_error(self.entry, e))?;
         self.cfg = cfg;
         Ok(())
@@ -111,6 +122,7 @@ impl PyConfig {
     #[new]
     #[pyo3(signature = (machine=None, text=None, path=None, *, machine_file=None))]
     fn new(
+        py: Python<'_>,
         machine: Option<&str>,
         text: Option<&str>,
         path: Option<std::path::PathBuf>,
@@ -142,6 +154,9 @@ impl PyConfig {
             ),
             (None, None) => (None, None),
         };
+        let named = source.clone().unwrap_or_default();
+        let text = text.map(|text| sim_core::upgrade::read(sim_core::upgrade::Kind::Config, text, &named));
+        warn_upgrades(py)?;
         let cfg = match &text {
             Some(text) => load_config(entry, text).map_err(|e| config_error(entry, e))?,
             None => entry.config(),
@@ -183,6 +198,23 @@ impl PyConfig {
     /// A copy, for a sweep that changes it.
     fn copy(&self) -> Self {
         self.clone()
+    }
+
+    /// What a result of this config is made with (docs/python.md): the program's version and commit, the SHA-256 of
+    /// the config's values with the parts put in, of the catalogue and of the files the config names, the values that are
+    /// estimates or placeholders, those without a stated source, and the effects switched off.
+    fn made_with(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use sim_components::provenance::{Provenance, table};
+        let refused = |e| config_error(self.entry, e);
+        let resolved = sim_components::catalog::resolve(self.entry, &self.cfg).map_err(refused)?;
+        let made = Provenance::of(self.entry, &self.text, &self.base, &resolved).map_err(refused)?;
+        from_toml(py, &toml::Value::Table(table(Some(&made), &[])))
+    }
+
+    /// The files the config names (a key ending in `_file`), as (key, name); not an empty name or one built in. They are
+    /// opened when the machine is built and to say what a result was made with.
+    fn named_files(&self) -> Vec<(String, String)> {
+        self.cfg.named_files()
     }
 
     /// Every value with its dotted path.
@@ -295,6 +327,24 @@ fn label(config: &PyConfig, key: &str, lang: &str) -> PyResult<String> {
     Ok(translations(lang, config.entry).tr(key).to_string())
 }
 
+/// `Config.named_files` of the TOML text of a config or a task before it is read as one, which opens them: what its
+/// `set` lines name too, and what it names as an upgrade would write it.
+#[pyfunction]
+fn named_files(text: &str) -> PyResult<Vec<(String, String)>> {
+    use sim_core::upgrade::{Kind, upgrade};
+    let named = |text: &str| -> PyResult<Vec<(String, String)>> {
+        let table = text.parse().map_err(|e: toml::de::Error| PyValueError::new_err(e.message().to_string()))?;
+        Ok(sim_core::config::named_files(&table, true))
+    };
+    let mut out = named(text)?;
+    for kind in [Kind::Config, Kind::Task] {
+        if let Ok(Some((upgraded, _))) = upgrade(kind, text) {
+            out.extend(named(&upgraded)?);
+        }
+    }
+    Ok(out)
+}
+
 /// Every signal of a run of this config, in the order `run` gives them: `{"id": [...], "unit": [...]}`.
 #[pyfunction]
 fn signals(py: Python<'_>, config: &PyConfig) -> PyResult<Py<PyDict>> {
@@ -362,7 +412,8 @@ const MAX_RUN_STEPS: f64 = sim_core::MOST_RUN_STEPS;
 const MAX_RUN_VALUES: f64 = 2.5e8;
 
 /// Simulates `time` seconds and returns every signal, sampled every `every` base steps, as
-/// `{signal id: numpy array}` (the first is "time"). `disable_at` switches the drives off at that time.
+/// `{signal id: numpy array}` (the first is "time"). `disable_at` switches the drives off at that time. A pick the
+/// machine refused during the run is told as a UserWarning.
 #[pyfunction]
 #[pyo3(signature = (config, *, cycle=false, move_to=None, path=None, path_file=None, trajectory=None, time_optimal=false, time=2.0, every=16, disable_at=None))]
 #[allow(clippy::too_many_arguments)]
@@ -385,7 +436,7 @@ fn run(
     }
     let every = every as u64;
     let (entry, cfg) = (config.entry, config.cfg.clone());
-    let (ids, columns) = py
+    let (ids, columns, refused) = py
         .detach(|| -> Result<_, String> {
             let tr = texts(entry);
             let mut sim = Sim::new(entry, &cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
@@ -427,9 +478,13 @@ fn run(
                 }
                 sim.step();
             }
-            Ok((ids, columns))
+            Ok((ids, columns, sim.pick_refused.map(|why| tr.tr(why).to_string())))
         })
         .map_err(PyValueError::new_err)?;
+    if let Some(text) = refused {
+        let text = std::ffi::CString::new(text).unwrap_or_default();
+        PyErr::warn(py, &py.get_type::<pyo3::exceptions::PyUserWarning>(), &text, 1)?;
+    }
     let out = PyDict::new(py);
     for (id, column) in ids.into_iter().zip(columns) {
         out.set_item(id, PyArray1::from_vec(py, column))?;
@@ -873,6 +928,31 @@ fn sizing(
             |f: &sim_components::search::Figures| f.checks.iter().find(|(c, _)| *c == check).map_or(f64::NAN, |c| c.1);
         out.set_item(format!("u_{check}"), figure(&of))?;
     }
+    Ok(out.unbind())
+}
+
+/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing" or "chain")
+/// in place of the config's on its cycle, all else as it is, as `sim-cli search --part` tries them: the passing ones first,
+/// the lightest at the top. Columns "part_number" (the name for `parts.<kind>`), "maker", "mass_kg", "passes",
+/// "tightest_check", "tightest_utilisation", "refused" (why the machine does not take the part or cannot run with it, else
+/// "") and "estimated" (lists).
+#[pyfunction]
+fn search_parts(py: Python<'_>, config: &PyConfig, kind: &str) -> PyResult<Py<PyDict>> {
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found = py
+        .detach(|| sim_components::catalog::search_elements(entry, &cfg, kind))
+        .map_err(|e| config_error(entry, e))?;
+    let out = PyDict::new(py);
+    out.set_item("part_number", found.iter().map(|c| c.name.clone()).collect::<Vec<_>>())?;
+    out.set_item("maker", found.iter().map(|c| c.maker).collect::<Vec<_>>())?;
+    let mass = found.iter().map(|c| c.mass_kg.unwrap_or(f64::NAN)).collect();
+    out.set_item("mass_kg", PyArray1::from_vec(py, mass))?;
+    out.set_item("passes", PyArray1::from_vec(py, found.iter().map(|c| c.passes()).collect()))?;
+    out.set_item("tightest_check", found.iter().map(|c| c.tightest().map_or("", |t| t.0)).collect::<Vec<_>>())?;
+    let share = found.iter().map(|c| c.tightest().map_or(f64::NAN, |t| t.1)).collect();
+    out.set_item("tightest_utilisation", PyArray1::from_vec(py, share))?;
+    out.set_item("refused", found.iter().map(|c| c.refused.clone()).collect::<Vec<_>>())?;
+    out.set_item("estimated", found.iter().map(|c| c.estimated.clone()).collect::<Vec<_>>())?;
     Ok(out.unbind())
 }
 
@@ -1499,10 +1579,21 @@ fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict
 /// target the columns "axis", "target", "mean_up", "mean_down", "std_up", "std_down"; per axis "summary", a dict of
 /// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A); at the
 /// tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
-/// dict of columns "check", "value", "limit", "ok" for the ratings the config has.
+/// dict of columns "check", "value", "limit", "ok" for the ratings the config has. With `bands` runs over what is
+/// uncertain, or with `report`, also "findings": the same figures as rows, as `safety` gives them.
 #[pyfunction]
-#[pyo3(signature = (config, *, points=5, repeats=5, dwell=0.3))]
-fn accuracy(py: Python<'_>, config: &PyConfig, points: usize, repeats: usize, dwell: f64) -> PyResult<Py<PyDict>> {
+#[pyo3(signature = (config, *, points=5, repeats=5, dwell=0.3, bands=0, seed=1, report=None, lang="en"))]
+fn accuracy(
+    py: Python<'_>,
+    config: &PyConfig,
+    points: usize,
+    repeats: usize,
+    dwell: f64,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
     if points < 2 || repeats < 1 || !(dwell > 0.0 && dwell.is_finite()) {
         return Err(PyValueError::new_err("points must be at least 2, repeats at least 1 and dwell above 0"));
     }
@@ -1537,6 +1628,11 @@ fn accuracy(py: Python<'_>, config: &PyConfig, points: usize, repeats: usize, dw
     verdicts.set_item("limit", column(py, study.verdicts.iter().map(|v| v.limit)))?;
     verdicts.set_item("ok", PyArray1::from_vec(py, study.verdicts.iter().map(|v| v.ok).collect()))?;
     out.set_item("verdicts", verdicts)?;
+    if bands > 0 || report.is_some() {
+        use sim_components::practice::{How, Study};
+        let how = How { samples: bands, seed, ..How::default() };
+        out.set_item("findings", practice::studied(py, config, Study::Accuracy(settings), how, report, lang)?)?;
+    }
     Ok(out.unbind())
 }
 
@@ -2237,13 +2333,25 @@ impl PyJob {
     }
 }
 
+/// The program itself: `version`, `commit` ("" for a build without git), `modified` (the source was changed since that
+/// commit) and `catalogue_sha256`.
+#[pyfunction]
+fn build(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let mut table = sim_components::provenance::table(None, &[]);
+    table.remove("date");
+    from_toml(py, &toml::Value::Table(table))
+}
+
 #[pymodule]
 fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
+    m.add_function(wrap_pyfunction!(build, m)?)?;
     m.add_class::<PyJob>()?;
     m.add("Cancelled", m.py().get_type::<Cancelled>())?;
     m.add_class::<PyConfig>()?;
     m.add_class::<PySim>()?;
     m.add_function(wrap_pyfunction!(machines, m)?)?;
+    m.add_function(wrap_pyfunction!(named_files, m)?)?;
     m.add_function(wrap_pyfunction!(signals, m)?)?;
     m.add_function(wrap_pyfunction!(label, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;
@@ -2252,6 +2360,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
+    m.add_function(wrap_pyfunction!(search_parts, m)?)?;
     m.add_function(wrap_pyfunction!(sweep, m)?)?;
     m.add_function(wrap_pyfunction!(optimise, m)?)?;
     m.add_function(wrap_pyfunction!(fit, m)?)?;
@@ -2286,14 +2395,28 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::tolerances, m)?)?;
     m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::stopping, m)?)?;
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::performance_level, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::coupled_margins, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::strength, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::full_physics, m)?)?;
     m.add_function(wrap_pyfunction!(practice::calibration_poses, m)?)?;
     m.add_function(wrap_pyfunction!(practice::calibrate, m)?)?;
     m.add_function(wrap_pyfunction!(practice::measuring_runs, m)?)?;
     m.add_function(wrap_pyfunction!(practice::measure, m)?)?;
     m.add_function(wrap_pyfunction!(practice::cad_solids, m)?)?;
     m.add_function(wrap_pyfunction!(practice::from_cad, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::diagnose, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::workspace, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::parts, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::transmission, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::compare_kinematics, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::tune, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::parameters, m)?)?;
+    m.add_function(wrap_pyfunction!(insight::upgrade_text, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

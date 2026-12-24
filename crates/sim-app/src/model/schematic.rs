@@ -93,7 +93,8 @@ pub enum Draw {
 }
 
 impl Model {
-    /// The schematic's change. Whether another machine is shown now.
+    /// The schematic's change. Where it makes another machine, that is opened (`Opened::Drawing`):
+    /// whether it is shown already.
     pub fn draw(&mut self, what: Draw) -> bool {
         match what {
             Draw::Open(canvas) => {
@@ -155,19 +156,19 @@ impl Model {
                 }
             }),
         };
-        let replaced = match next {
+        match next {
             Ok(new) => {
                 (d.text, d.selected) = (new, selected);
-                self.take_drawing(&mut d, moved)
+                self.drawing = Some(d);
+                self.take_drawing(moved)
             }
-            Err((key, what)) => {
+            Err(message) => {
                 d.text = text;
-                self.say((key, what));
+                self.drawing = Some(d);
+                self.say(message);
                 false
             }
-        };
-        self.drawing = Some(d);
-        replaced
+        }
     }
 
     /// Opens the schematic of the machine shown: a machine file's. A machine of a crate has none.
@@ -190,6 +191,16 @@ impl Model {
             }
             Ok(_) => self.say(("schematic-none", String::new())),
             Err(message) => self.say(message),
+        }
+    }
+
+    /// Opens the schematic with `text` drawn: a draft's, whether it is a whole machine or not.
+    pub(super) fn redraw(&mut self, text: String) {
+        self.open_drawing(true);
+        let Some(d) = &mut self.drawing else { return };
+        if d.text != text {
+            d.undone.push(std::mem::replace(&mut d.text, text));
+            self.take_drawing(false);
         }
     }
 
@@ -281,7 +292,8 @@ impl Model {
 
     /// Reads the text drawn, and where it is a machine puts it in place of the one shown. A box that only `moved` changes
     /// the text alone.
-    fn take_drawing(&mut self, d: &mut Drawing, moved: bool) -> bool {
+    fn take_drawing(&mut self, moved: bool) -> bool {
+        let Some(d) = &mut self.drawing else { return false };
         match schematic::nodes(&d.text) {
             Ok(nodes) => (d.lacks, d.nodes) = (schematic::lacks(&nodes), nodes),
             Err(e) => {
@@ -290,35 +302,57 @@ impl Model {
             }
         }
         d.selected = d.selected.take().filter(|id| d.nodes.iter().any(|n| n.id == *id));
-        let opened = sim_machines::load_text(&d.text, self.entry.id).and_then(|entry| {
-            sim_components::catalog::resolve(entry, &entry.config())?;
-            if moved && d.refused.is_none() {
-                return Ok((entry.config(), None));
-            }
-            let fresh = Self::with_config(entry, self.lang, entry.config(), d.text.clone())?;
-            Ok((entry.config(), Some(fresh)))
-        });
-        match opened {
-            Ok((config, fresh)) => {
-                d.refused = None;
-                d.at = config.clone();
-                let Some(fresh) = fresh else {
-                    (self.config, self.config_text) = (config, d.text.clone());
+        // A machine still on its way from the change before is in this text too.
+        let waiting = self.opening.as_ref().is_some_and(|o| o.kind == Opened::Drawing);
+        let only_text = moved && d.refused.is_none() && !waiting;
+        let (id, lang, text) = (self.entry.id, self.lang, d.text.clone());
+        let (old_entry, old_config) = (self.entry, self.config.clone());
+        let work = move || {
+            let opened = sim_machines::load_text(&text, id).and_then(|entry| {
+                sim_components::catalog::resolve(entry, &entry.config())?;
+                let fresh = (!only_text).then(|| Self::with_config(entry, lang, entry.config(), text.clone()));
+                Ok((entry.config(), text, fresh.transpose()?))
+            });
+            // What is refused is the drawing's to say, by its node.
+            let amplitude = default_sweep_amplitude(old_entry, &old_config).ok();
+            Ok(opened.map(|(config, text, fresh)| (config, text, fresh.map(|fresh| (fresh, amplitude)))))
+        };
+        self.open(Opened::Drawing, work, |model, opened| {
+            let mut drawing = model.drawing.take();
+            let (config, text, fresh) = match opened {
+                Ok(Ok(opened)) => opened,
+                refused => {
+                    if let Some(d) = &mut drawing {
+                        let node = match &refused {
+                            Ok(Err(e)) => schematic::node_of(&d.nodes, e.detail()),
+                            _ => None,
+                        };
+                        let message = match refused {
+                            Err(message) => message,
+                            Ok(refused) => refused.err().map(refusal).unwrap_or_default(),
+                        };
+                        d.refused = Some((node, message));
+                    }
+                    model.drawing = drawing;
                     return false;
-                };
-                // Still the file it was, and not saved: only the machine in it is another.
-                let (clean, file, named) =
-                    (self.clean.clone(), self.file.clone(), std::mem::take(&mut self.inputs.config_file));
-                self.restart(fresh);
-                (self.clean, self.file, self.inputs.config_file) = (clean, file, named);
-                true
+                }
+            };
+            if let Some(d) = &mut drawing {
+                (d.refused, d.at) = (None, config.clone());
             }
-            Err(e) => {
-                let node = schematic::node_of(&d.nodes, e.detail());
-                d.refused = Some((node, (e.key(), e.detail().to_string())));
-                false
-            }
-        }
+            let Some((fresh, amplitude)) = fresh else {
+                model.config.replace(config);
+                (model.config_text, model.drawing) = (text, drawing);
+                return false;
+            };
+            // Still the file it was, and not saved: only the machine in it is another.
+            let (clean, file, named) =
+                (model.clean.clone(), model.file.clone(), std::mem::take(&mut model.inputs.config_file));
+            let left = model.restart(fresh, amplitude);
+            std::thread::spawn(move || drop(left));
+            (model.clean, model.file, model.inputs.config_file, model.drawing) = (clean, file, named, drawing);
+            true
+        })
     }
 }
 

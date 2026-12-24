@@ -38,6 +38,11 @@ pub struct RotaryJoint {
     /// The configured gearbox has ratio 1: it is the coupling of a direct drive, also with a screw or rack behind it
     /// (which changes the ratio). Nothing then warms as a gearbox, and its loss is the coupling's.
     pub coupled: bool,
+    /// Behind a screw the shaft turns against the joint's travel (`spin`).
+    pub(crate) against: bool,
+    /// What a screw's or pinion's inertia J_c, reflected to the motor in `rotor_inertia` as J_c / i^2, has of angular
+    /// momentum more than that per rad/s of the motor, J_c (1 / i - 1 / i^2) behind the gear i (`spin`).
+    pub(crate) output_spin: f64,
 }
 
 impl RotaryJoint {
@@ -108,7 +113,11 @@ impl RotaryJoint {
     ) -> Result<Self, ConfigError> {
         let rotor_inertia =
             cfg.positive("motor.rotor_inertia_kgm2")? + cfg.non_negative("gearbox.inertia_at_input_kgm2")?;
-        let gearbox = Gearbox::from_config(cfg)?;
+        let mut gearbox = Gearbox::from_config(cfg)?;
+        if cfg.get("strain_wave").is_ok() && gearbox.ratio.abs() >= 30.0 {
+            // A flexspline has two teeth fewer than the circular spline and gives i = z / 2: one of its z = 2 i teeth is pi / i.
+            gearbox.loose.tooth = std::f64::consts::PI / gearbox.ratio.abs();
+        }
         Ok(Self {
             coupled: gearbox.is_coupling(),
             gearbox,
@@ -120,11 +129,24 @@ impl RotaryJoint {
             stops,
             range,
             extra_efficiency: 1.0,
+            against: false,
+            output_spin: 0.0,
         })
     }
 
     pub fn ratio(&self) -> f64 {
         self.gearbox.ratio
+    }
+
+    /// The angular momentum of all that turns with the motor per rad/s of it, kg m^2, about the joint's axis (a rack's
+    /// pinion's): J_r + J_c / i, the motor's rotor at its own speed and a screw or pinion behind the gear at 1 / i of it,
+    /// where the kinetic energy has J_c / i^2. Negative behind a screw, whose shaft turns against the way the joint
+    /// moves: a right-hand thread's nut, held from turning, moves by -lead a turn of the shaft about the same direction (a
+    /// screw turned clockwise seen from behind goes ahead of its nut, so one that cannot go ahead draws the nut back); a
+    /// turning nut on a held shaft drives it the same way. A gear that reverses (i < 0) has it in the motor's speed.
+    pub fn spin(&self) -> f64 {
+        let spin = self.rotor_inertia + self.output_spin;
+        if self.against { -spin } else { spin }
     }
 
     /// Its train for the time-optimal plan (`Machine::trains`): the gearbox's spring (K1, which holds a converter's own
@@ -210,7 +232,7 @@ impl RotaryJoint {
     /// Stribeck rise to the breakaway, both under the same tanh, the viscous part is linear. For the friction view.
     pub fn friction_split(&self, speed: f64) -> [f64; 3] {
         let f = &self.friction;
-        let (s, seals) = ((speed / f.smoothing).tanh(), f.oil.powf(f.seal_exponent));
+        let (s, seals) = (crate::mech::smooth_sign(speed / f.smoothing), f.seals);
         [seals * f.coulomb * s, f.viscous * speed, (f.level(speed) - seals * f.coulomb) * s]
     }
 

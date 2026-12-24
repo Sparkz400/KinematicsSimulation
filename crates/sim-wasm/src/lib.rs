@@ -55,6 +55,10 @@ pub const HEAD: usize = 8;
 pub const RECORD: usize = 20;
 /// The mesh number of an obstacle: a cube drawn see-through.
 pub const OBSTACLE_MESH: f32 = 2.0;
+
+/// The mesh of a triangle's plate: half the unit cube, cut along y: its corners in x and z are (-0.5, -0.5), (0.5, -0.5) and
+/// (-0.5, 0.5).
+pub const WEDGE_MESH: f32 = 3.0;
 /// The most simulated time one `frame` runs, s: more is refused rather than left to hang the page.
 pub const MAX_FRAME_S: f64 = 60.0;
 /// Floats of a sample in front of its motors: time, the tool's x, y, z, and its distance from the plan.
@@ -118,8 +122,11 @@ pub extern "C" fn out_len() -> usize {
 /// `ptr` comes from `alloc(len)` and holds `len` bytes written by the caller; it is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn call(kind: u32, ptr: *mut u8, len: usize) -> u32 {
+    sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
     let request = unsafe { Vec::from_raw_parts(ptr, len, len.max(1)) };
     SIMULATED.set((0.0, 0.0));
+    #[cfg(target_arch = "wasm32")]
+    sim_components::report::set_clock(unsafe { now() } as u64);
     sim_components::analysis::on_step(Some(stepped));
     let answer = handle(kind, &String::from_utf8_lossy(&request));
     // Only a request tells the page; the 3D view's `frame` steps without.
@@ -145,6 +152,8 @@ const PROGRESS_EVERY_S: f64 = 0.5;
 unsafe extern "C" {
     /// The page's (its worker's `env.progress`): seconds simulated so far in the current request.
     fn progress(simulated_s: f64);
+    /// The page's clock, s since 1970: the module has none of its own.
+    fn now() -> f64;
 }
 
 /// After every base step of a request: tells the page every `PROGRESS_EVERY_S` simulated.
@@ -177,6 +186,7 @@ pub fn handle(kind: u32, request: &str) -> Result<String, String> {
         8 => form(&r),
         9 => apply(&r),
         10 => scopes(&r),
+        11 => Ok(upgraded(&r)),
         _ => Err(format!("unknown request kind: {kind}")),
     }
 }
@@ -275,6 +285,15 @@ fn upload(name: &str, lang: &str, text: &str) -> Result<String, String> {
         quote(translations(lang, entry).tr(entry.key)),
         quote(entry.default_config)
     ))
+}
+
+/// A config or machine file the page opens, `id` its name, as this build reads it, and the lines on what was changed for
+/// it (`sim_core::upgrade`); a text that is not read here comes back as it is, and the request it goes to refuses it.
+fn upgraded(r: &Request) -> String {
+    let text = sim_core::upgrade::read(sim_core::upgrade::Kind::Config, r.config.to_string(), r.id);
+    let tr = translations(r.lang, MACHINES[0]);
+    let notes: Vec<String> = sim_core::upgrade::noted().iter().map(|(key, d)| tr.tr_arg(key, d)).collect();
+    format!("{{\"text\":{},\"notes\":{}}}", quote(&text), quote(&notes.join("\n")))
 }
 
 /// The machine, its translations with the checks' labels, and the config of the request, read and resolved.
@@ -414,11 +433,13 @@ impl Player {
         let tool = self.scene.tool.map_or([f32::NAN; 3], |p| p.map(|v| v as f32));
         self.frame.clear();
         let samples = self.samples.len() / sample_len(self.speed.len());
-        let (parts, obstacles) = (self.scene.parts.len(), self.scene.obstacles.iter().filter(|o| !o.away).count());
+        let mut drawn = Vec::new();
+        self.scene.parts.iter().for_each(|part| record(part, &mut drawn));
+        let (parts, obstacles) = (drawn.len() / RECORD, self.scene.obstacles.iter().filter(|o| !o.away).count());
         let head = [self.sim.time(), self.cycle_s, tool[0].into(), tool[1].into(), tool[2].into()];
         self.frame.extend(head.map(|v| v as f32));
         self.frame.extend([parts, obstacles, samples].map(|n| n as f32));
-        self.scene.parts.iter().for_each(|part| record(part, &mut self.frame));
+        self.frame.append(&mut drawn);
         self.scene.obstacles.iter().filter(|o| !o.away).for_each(|o| record_obstacle(o, &mut self.frame));
         self.frame.extend_from_slice(&self.samples);
     }
@@ -470,51 +491,51 @@ pub fn record_obstacle(obstacle: &Obstacle, out: &mut Vec<f32>) {
     out.extend(if obstacle.contact { [0.9, 0.15, 0.1] } else { [0.55, 0.57, 0.62] });
 }
 
-/// One part as the page draws it, `RECORD` floats: the mesh (0 a cube of side 1, 1 a cylinder of diameter and length
-/// 1 along y, both centred on the origin; turned as `Part::flat` says), the matrix that takes the mesh to the part in scene coordinates (4 × 4,
-/// column by column, as WebGL takes it), and the colour (`part_color`, red, green, blue in 0..1).
-/// A segment is a cube stretched from `pos` to `to`, `width` wide in the depth (y) and 4 mm thick, as in sim-app.
+/// One part as the page draws it, records of `RECORD` floats: the mesh (0 a cube of side 1, 1 a cylinder of diameter and
+/// length 1 along y, both centred on the origin, 3 `WEDGE_MESH`), the matrix that takes the mesh to the part in scene
+/// coordinates (4 × 4, column by column, as WebGL takes it), and the colour (`part_color`, red, green, blue in 0..1).
+/// A strip is a cube stretched from `pos` to `to`, or a cylinder where it is a rope or a rod; a plate of any outline
+/// (`Shape::Prism`) is a record per triangle of it, any other part one.
 pub fn record(part: &Part, out: &mut Vec<f32>) {
     // Sizes are drawn as their size, whatever the sign, and never flat, so that the shader can invert the matrix.
     let size = |v: f64| v.abs().max(1e-6);
-    let (mesh, columns, at) = match &part.shape {
-        Shape::Box { size: s } => {
-            let (sin, cos) = part.angle.sin_cos();
-            // The angle turns from +x towards +z, about y.
-            let x = [cos, 0.0, sin].map(|v| v * size(s[0]));
-            let z = [-sin, 0.0, cos].map(|v| v * size(s[2]));
-            (0.0, [x, [0.0, size(s[1]), 0.0], z], part.pos)
+    let stretch = |axes: [[f64; 3]; 3], sizes: [f64; 3]| -> [[f64; 3]; 3] {
+        std::array::from_fn(|k| axes[k].map(|v| v * size(sizes[k])))
+    };
+    let mut push = |mesh: f32, columns: [[f64; 3]; 3], at: [f64; 3]| {
+        out.push(mesh);
+        for c in columns {
+            out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 0.0]);
         }
-        Shape::Cylinder { radius, length } => {
-            let d = size(2.0 * radius);
-            (1.0, [[d, 0.0, 0.0], [0.0, size(*length), 0.0], [0.0, 0.0, d]], part.pos)
+        out.extend([at[0] as f32, at[1] as f32, at[2] as f32, 1.0]);
+        out.extend(part_color(part.color, part.highlight, part.heat));
+    };
+    let axes = part.axes();
+    match &part.shape {
+        Shape::Box { size: s } => push(0.0, stretch(axes, *s), part.pos),
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+            push(1.0, stretch(axes, [2.0 * radius, *length, 2.0 * radius]), part.pos)
         }
         Shape::Segment { to, width } => {
-            let along: [f64; 3] = std::array::from_fn(|i| to[i] - part.pos[i]);
-            let norm = along.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let length = size(norm);
-            // A segment of no length (an arm's last link where the flange sits at its last joint) has no direction: it
-            // lies along x, so that its width and thickness keep theirs and the matrix stays invertible.
-            let u = if norm > 0.0 { along.map(|v| v / norm) } else { [1.0, 0.0, 0.0] };
-            // The depth axis, or x for a segment along the depth, made square to the segment.
-            let near = if u[1].abs() > 0.99 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
-            let dot = (0..3).map(|i| near[i] * u[i]).sum::<f64>();
-            let w: [f64; 3] = std::array::from_fn(|i| near[i] - dot * u[i]);
-            let w_len = w.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let w = w.map(|v| v / w_len);
-            let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-            let mid = std::array::from_fn(|i| part.pos[i] + along[i] / 2.0);
-            (0.0, [u.map(|v| v * length), w.map(|v| v * size(*width)), n.map(|v| v * 0.004)], mid)
+            let ([along, across, through], length) = part.strip(*to);
+            let mid = std::array::from_fn(|i| 0.5 * (part.pos[i] + to[i]));
+            if part.is_round() {
+                push(1.0, stretch([across, along, through], [*width, length, *width]), mid)
+            } else {
+                push(0.0, stretch([along, across, through], [length, *width, part.thickness(*width)]), mid)
+            }
         }
-    };
-    // A segment is never flat (`Part::flat`), so this turns only boxes and cylinders.
-    let columns = columns.map(|c| part.oriented(c));
-    out.push(mesh);
-    for c in columns {
-        out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 0.0]);
+        Shape::Prism { outline, length } => {
+            let [x, y, z] = axes;
+            let point = |p: [f64; 2]| -> [f64; 3] { std::array::from_fn(|i| part.pos[i] + p[0] * x[i] + p[1] * z[i]) };
+            for corners in sim_core::draw::ears(outline) {
+                let [a, b, c] = corners.map(|i| point(outline[i]));
+                let side = |to: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| to[i] - a[i]) };
+                let middle = std::array::from_fn(|i| 0.5 * (b[i] + c[i]));
+                push(WEDGE_MESH, [side(b), y.map(|v| v * size(*length)), side(c)], middle);
+            }
+        }
     }
-    out.extend([at[0] as f32, at[1] as f32, at[2] as f32, 1.0]);
-    out.extend(part_color(part.color, part.highlight, part.heat));
 }
 
 /// The box with edges along the axes round every part of `records` (`RECORD` floats each): lowest and highest corner.
@@ -657,8 +678,15 @@ fn size(r: &Request) -> Result<String, String> {
     ];
     let machine_wide: Vec<String> = machine_wide.iter().map(|(k, v)| format!("{}:{}", quote(k), or_null(*v))).collect();
     let warnings: Vec<String> = warnings.iter().map(|w| quote(w)).collect();
+    let refused = |e: sim_core::ConfigError| tr.tr_arg(e.key(), e.detail());
+    let named =
+        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
+    let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
+    let made = sim_components::provenance::Provenance::of(entry, text, &named, &cfg).map_err(refused)?;
+    let made = sim_components::provenance::table(Some(&made), &[]).to_string();
     let mut json = format!(
-        "{{\"machine\":{},\"cycle_s\":{},\"tripped\":{},\"warnings\":[{}],{},\"motors\":[",
+        "{{\"made_with\":{},\"machine\":{},\"cycle_s\":{},\"tripped\":{},\"warnings\":[{}],{},\"motors\":[",
+        quote(&made),
         quote(entry.id),
         number(load.duration),
         load.tripped,
@@ -722,9 +750,6 @@ fn size(r: &Request) -> Result<String, String> {
         );
     }
     // What each verdict rests on and what was not judged (`marks`), as `sim-cli verdicts` gives it.
-    let named =
-        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
-    let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
     let origins = sim_components::marks::Origins::new(entry, text, &named, &cfg).map_err(refused)?;
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
     let unjudged =
@@ -968,17 +993,18 @@ fn form(r: &Request) -> Result<String, String> {
     let (supply, motor) = (named("motor_supply"), named("motor"));
     let mut parts = Vec::new();
     for key in PART_KEYS {
-        if cfg.get(&format!("parts.{key}")).is_err() {
+        if cfg.get(&format!("parts.{key}")).is_err() && !catalog::has_place(&cfg, key) {
             continue;
         }
         let options: Vec<String> = match key {
             "motor_supply" => SUPPLIES.iter().map(|s| s.to_string()).collect(),
-            "motor" => catalog::motor_articles_for(&supply).into_iter().map(String::from).collect(),
+            "motor" => catalog::articles_for(&cfg, &supply).into_iter().map(String::from).collect(),
             "gearbox" if !motor.is_empty() => catalog::gearboxes_for_motor(&motor, ""),
             "drive" => catalog::drives_for(&supply).into_iter().map(|d| d.0.to_string()).collect(),
             "axis" => catalog::axis_names(),
             "beam" => catalog::profiles().iter().map(|p| p.name.to_string()).collect(),
-            _ => Vec::new(),
+            "belt" => catalog::belt_names(),
+            _ => catalog::element_names(key).into_iter().map(String::from).collect(),
         };
         let options: Vec<String> = options.iter().map(|o| quote(o)).collect();
         parts.push(format!(
@@ -1038,19 +1064,24 @@ fn edited(text: &str, cfg: &Config) -> Result<String, sim_core::ConfigError> {
             Value::String(name) => toml_edit::Value::from(name),
             _ => return Ok(plain),
         };
+        let at = |path: &str| path.split('.').try_fold(doc.as_item(), |item, key| item.get(key));
         // The span is the value's own text: the comment behind it stays.
-        let span = path
-            .split('.')
-            .try_fold(doc.as_item(), |item, key| item.get(key))
-            .and_then(toml_edit::Item::as_value)
-            .and_then(toml_edit::Value::span);
-        let Some(span) = span else { return Ok(plain) };
-        edits.push((span, new.to_string()));
+        if let Some(span) = at(&path).and_then(toml_edit::Item::as_value).and_then(toml_edit::Value::span) {
+            edits.push((span, new.to_string().trim().to_string()));
+            continue;
+        }
+        // A key the file does not have (a kind of part none was named of): on a line below another value of its table.
+        let beside = path.rsplit_once('.').and_then(|(table, key)| {
+            let span = at(table)?.as_table()?.iter().find_map(|(_, item)| item.as_value()?.span())?;
+            Some((span.end + text[span.end..].find('\n')?, key))
+        });
+        let Some((end, key)) = beside else { return Ok(plain) };
+        edits.push((end..end, format!("\n{key} = {}", new.to_string().trim())));
     }
     edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut kept = text.to_string();
     for (span, new) in edits {
-        kept.replace_range(span, new.trim());
+        kept.replace_range(span, &new);
     }
     Ok(if Config::parse(&kept).is_ok_and(|parsed| parsed.same_as(cfg)) { kept } else { plain })
 }

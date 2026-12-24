@@ -28,7 +28,7 @@ paired_drive: from the system performance table of the row's voltage, which list
 Kept as printed although it looks like a misprint: the AKM2G-7x Motor Parameters table heads its seventh column "P"
   where the AKM2G-7x Performance Data table has AKM2G-72R; the columns are read in the performance table's order, so
   that column is AKM2G-72R (it is the 72's fourth winding, with the highest current).
-NOT checked against the document (attempt 2026-12-22): the guide's URL (kollmorgen.com, AKM2G-KM_SG_000315_RevE_EN_0.pdf) answers an automated request with a Cloudflare bot check ("Attention Required", HTTP 403), which is not bypassed; no other Kollmorgen-own copy was found. Every value of this table is as the extraction script read it in November 2026 and is unchecked.
+NOT checked against the document (attempts 2026-12-22 and 2026-12-23): the guide's URL (kollmorgen.com, AKM2G-KM_SG_000315_RevE_EN_0.pdf) answers an automated request with a Cloudflare bot check ("Attention Required", HTTP 403), which is not bypassed; no other Kollmorgen-own copy was found. Every value of this table is as the extraction script read it in November 2026 and is unchecked.
 '''
 
 [[sources]]

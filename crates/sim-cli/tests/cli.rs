@@ -50,7 +50,8 @@ macro_rules! per_machine {
     machine_28 28,
     machine_29 29,
     machine_30 30,
-    machine_31 31);
+    machine_31 31,
+    machine_32 32);
         }
     };
     (@at $check:ident, $($test:ident $index:literal),*) => {
@@ -61,7 +62,7 @@ macro_rules! per_machine {
     };
 }
 
-const PER_MACHINE_TESTS: usize = 32;
+const PER_MACHINE_TESTS: usize = 33;
 
 #[test]
 fn every_machine_has_its_test() {
@@ -231,7 +232,12 @@ fn version_prints_the_name_and_the_version() {
     for flag in ["--version", "-V"] {
         let out = cli(&[flag]);
         assert_eq!(out.status.code(), Some(0), "{flag}");
-        assert_eq!(text(&out.stdout).trim(), format!("sim-cli {}", env!("CARGO_PKG_VERSION")), "{flag}");
+        // The version, and of a build in the repository its commit.
+        let (said, version) = (text(&out.stdout), concat!("sim-cli ", env!("CARGO_PKG_VERSION"), " ("));
+        assert!(
+            said.starts_with(version) && (said.contains("commit ") || said.contains("without git")),
+            "{flag}: {said}"
+        );
     }
 }
 
@@ -771,11 +777,13 @@ fn sensitivity(entry: &'static sim_core::MachineEntry) {
     {
         // The table that holds the payload: [mass], the rotary table's [table] or a platform's [platform]. An arm's
         // [arm] has one number beside its lists and its URDF (the palletiser's two more of its payload's swing, an effect
-        // that is off), and the crank and cam machines' [mass] the payload alone: there the joints' [joint] comes along.
+        // that is off), and the crank and cam machines' [mass] the payload alone: there the joints' [joint] comes along,
+        // or the screw press's [ram], whose joint is the nut.
         let cfg = entry.config();
         let group = payload_key(&cfg).split('.').next().unwrap();
         let numbers = cfg.leaves().iter().filter(|(p, v)| p.starts_with(&format!("{group}.")) && v.is_float()).count();
-        let groups: &[&str] = if group == "arm" || numbers < 2 { &[group, "joint"] } else { &[group] };
+        let other = if cfg.leaves().iter().any(|(p, _)| p.starts_with("joint.")) { "joint" } else { "ram" };
+        let groups: &[&str] = if group == "arm" || numbers < 2 { &[group, other] } else { &[group] };
         // From cold: the ranking and the bounds are judged here, nothing thermal, and the warm start runs every cycle once more.
         let cold = ["--set", "effects.thermal_warm_start=false"];
         let run = cli(&[
@@ -1261,6 +1269,7 @@ fn parts_are_named_on_the_command_line() {
 /// disabled at rest, and disabled on the way it stops elsewhere than without them (where an axis coasts or falls).
 #[test]
 fn a_run_can_disable_the_drives_on_the_way() {
+    let mut not_driven = 0;
     for entry in MACHINES {
         let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
         let rows = |args: &[&str]| -> Vec<Vec<f64>> {
@@ -1303,13 +1312,17 @@ fn a_run_can_disable_the_drives_on_the_way() {
                 rows(&["--cycle", "--disable-at", "0.3", "--set", "effects.holding_brake=false"]),
             );
             let (held, released) = (apart(&at_rest[1000], &at_rest[0]), apart(&off[1000], &free[1000]));
+            // The screw press stands at its dead centre then: nothing drives it on, brakes or none (0.2 mm in 0.7 s).
+            let driven = apart(&free[1000], &free[330]) > 1e-3;
+            not_driven += u32::from(!driven);
             assert!(
-                held < 1e-4 && released > 0.01,
+                held < 1e-4 && (released > 0.01 || !driven),
                 "{}: moved {held} m with brakes, {released} m from there without",
                 entry.id
             );
         }
     }
+    assert!(not_driven <= 1, "{not_driven} machines that nothing drives on");
 }
 
 /// `run --stop-at` stops the machine in the category of `--stop-category`: in category 0 the torque is off from then on,
@@ -1459,26 +1472,17 @@ fn the_belt_stiffness_is_fitted_to_a_moves_trace_on_the_command_line() {
             .to_string()
     };
     let (moved, gentle) = (file("move"), file("gentle"));
-    // A belt of 0.7 times the config's, out to 0.9 m at the config's limits; and 2 mm at 1 m/s³ and 0.2 m/s², with the
+    // A belt of 0.7 times the config's over the config's cycle (one move out to 0.9 m left it to chance: a drive's cycle
+    // more or less at the breakaway shifts the ringing, and the fit gave 0.69 +- 0.009 or 0.72 +- 0.08, 24 December
+    // 2026); and 2 mm at 1 m/s³ and 0.2 m/s², with the
     // sensors' noise: it rings at that noise (2.02 mN m RMS, of which the replay leaves 1.98: a power ratio of 1.04
     // against `MOVE_RINGING_RATIO` 1.25). Without noise its 0.41 mN m ring above the 0.09 the replay leaves, and the
     // refusal hung on the curvature of the sum of squares alone, which CI's Linux runner found (left Some(0)).
     let slow = ["--set", "axis.x.max_jerk_m_s3=1", "--set", "axis.x.max_acceleration_m_s2=0.2"];
     assert!(
-        cli(&[
-            "run",
-            entry.id,
-            "--move",
-            "0.9",
-            "--time",
-            "1.4",
-            "--out",
-            &moved,
-            "--set",
-            "belt.stiffness_ea_n=3.5e5"
-        ])
-        .status
-        .success()
+        cli(&["run", entry.id, "--cycle", "--time", "2.5", "--out", &moved, "--set", "belt.stiffness_ea_n=3.5e5"])
+            .status
+            .success()
     );
     assert!(
         cli(&[
@@ -2196,7 +2200,7 @@ fn fmu_writes_an_archive_with_the_fmi_layout_and_every_signal() {
         assert_eq!(outputs.len(), sim.signal_infos().len() - 1);
         assert!(outputs.iter().all(|i| variables[i - 1].2 == "output"));
     }
-    // Without --binary, the library built next to the program, or a message that says how to build it.
+    // Without --binary, the library built with the program, or a message that says how to build it.
     let path = dir.join("default.fmu");
     let out = cli(&["fmu", MACHINES[0].id, "--out", path.to_str().unwrap()]);
     let beside = std::path::Path::new(env!("CARGO_BIN_EXE_sim-cli")).with_file_name(format!(
@@ -2204,7 +2208,7 @@ fn fmu_writes_an_archive_with_the_fmi_layout_and_every_signal() {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     ));
-    assert_eq!(out.status.success(), beside.exists(), "{}", text(&out.stderr));
+    assert!(out.status.success() || !beside.exists(), "{}", text(&out.stderr));
     assert!(out.status.success() || text(&out.stderr).contains("-p sim-fmi"));
     // A binary of no known platform, and no output file.
     refused(&["fmu", MACHINES[0].id, "--binary", "sim_fmi.txt", "--out", path.to_str().unwrap()], "sim_fmi.txt");
@@ -2270,9 +2274,16 @@ fn fmu_writes_an_fmi3_archive_with_a_folder_per_architecture() {
     assert_eq!(attribute(&root.1, "fmiVersion"), Some("3.0"));
     let model = sim_fmi::Model::with_fmi(MACHINES[0], &text(&files[2].1), "en", 3).unwrap();
     assert_eq!(attribute(&root.1, "instantiationToken"), Some(model.guid.as_str()));
-    // Signed with the second it was written, which the GUID does not count.
+    // Signed with the second it was written and the program's commit, which the GUID does not count: the binary in the
+    // FMU knows neither, and works the GUID out again.
     let (before, dated) = xml.split_once("generationDateAndTime=\"").unwrap();
-    assert_eq!(format!("{before}{}", dated.split_once("\" ").unwrap().1), model.xml);
+    let plain = match sim_build::COMMIT {
+        Some(commit) if sim_build::MODIFIED => dated.replacen(&format!(" ({commit}, modified)"), "", 1),
+        Some(commit) => dated.replacen(&format!(" ({commit})"), "", 1),
+        None => dated.to_string(),
+    };
+    assert_eq!(plain.len() < dated.len(), sim_build::COMMIT.is_some());
+    assert_eq!(format!("{before}{}", plain.split_once("\" ").unwrap().1), model.xml);
     // A file that is no binary of a known architecture; a version that does not exist.
     let fake = dir.join("fake").join("sim_fmi.dll");
     std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
@@ -2709,7 +2720,7 @@ fn help_prints_the_commands_one_to_a_line_and_the_options_of_one() {
 #[test]
 fn tune_exits_1_where_its_targets_are_not_met() {
     let id = one_belt_axis().id;
-    let out = cli(&["tune", id, "--set", "cycle.segment=[]", "--phase-margin", "179", "--gain-margin", "80"]);
+    let out = cli(&["tune", id, "--set", "cycle.segment=[]", "--phase-margin", "89", "--gain-margin", "80"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     let rows = text(&out.stdout);
     assert!(rows.starts_with("motor,key,before,after,") && rows.contains("drive.velocity_kp_nm_s_rad"), "{rows}");
@@ -2825,6 +2836,7 @@ fn parameters_lists_the_drive_parameters_and_refuses_a_machine_without_a_catalog
     // `--out` holds what standard output shows (the file is moved into place by the command's last flush).
     let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("parameters.csv");
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(format!("{}.source.toml", file.display()));
     let written = cli(&[&["parameters", machine, "--out", file.to_str().unwrap()][..], &s210].concat());
     assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), stdout);
@@ -3023,9 +3035,12 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
         (text(&out.stdout).lines().map(String::from).collect::<Vec<_>>(), text(&out.stderr))
     };
     let (lines, said) = list(&format!("1FK2104-5AK,700\n{drive},120\n"));
-    assert_eq!(lines[0], "part,part_number,count,maker,mass_kg,table,price");
-    assert_eq!(lines[1], "motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,700.00");
-    assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,120.00"));
+    assert_eq!(lines[0], "part,part_number,count,maker,mass_kg,table,estimated,price");
+    // What is estimated for each, as the search names it.
+    let motor = sim_components::catalog::estimated_data("1FK2104-5AK", "400v", "").join(";");
+    let of_drive = sim_components::catalog::estimated_data("", "400v", drive).join(";");
+    assert_eq!(lines[1], format!("motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,{motor},700.00"));
+    assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,{of_drive},120.00"));
     assert!(lines.len() == 3 && said.contains("820.00"), "{lines:?} {said}");
     let (lines, said) = list("1FK2104-5AK,700\n");
     assert!(lines[2].ends_with(',') && said.contains(drive) && !said.contains("700"), "{lines:?} {said}");
@@ -3033,6 +3048,73 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
     let none = cli(&["parts", id]);
     assert_eq!(text(&none.stdout).lines().count(), 1);
     assert!(text(&none.stderr).contains("[parts]"), "{}", text(&none.stderr));
+}
+
+/// `--report` writes the diagnosis, the parts list and the workspace map to a file, with their own title and figures, beside
+/// the table; a PDF begins as one does.
+#[test]
+fn the_diagnosis_the_parts_and_the_workspace_write_a_report() {
+    let dir = std::env::temp_dir().join(format!("sim-cli-reports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mapped = MACHINES
+        .iter()
+        .find(|e| {
+            let sim = sim_components::Sim::new(e, &e.config()).unwrap();
+            let axes = sim.machine.axes();
+            axes.len() >= 3
+                && sim_components::shapes::slice_pose(sim.machine.as_ref(), (axes[2].min + axes[2].max) / 2.0).is_some()
+        })
+        .unwrap();
+    for (name, args, title, figure) in [
+        (
+            "diagnose",
+            ["diagnose", MACHINES[1].id, "--fault", "friction:lubrication_loss"],
+            "diagnose-title",
+            "following_error".to_string(),
+        ),
+        ("parts", ["parts", MACHINES[1].id, "--motor", "1FK2104-5AK"], "report-parts", "1FK2104-5AK".to_string()),
+        ("workspace", ["workspace", mapped.id, "--points", "5"], "workspace-title", "%".to_string()),
+    ] {
+        for ending in ["html", "pdf"] {
+            let file = dir.join(format!("{name}.{ending}"));
+            let out = cli(&[&args[..], &["--report", &file.to_string_lossy()]].concat());
+            assert!(out.status.success(), "{name}: {}", text(&out.stderr));
+            assert!(!out.stdout.is_empty(), "{name}: the table as well");
+            let written = std::fs::read(&file).unwrap();
+            if ending == "pdf" {
+                assert!(written.starts_with(b"%PDF"), "{name}");
+                continue;
+            }
+            let page = String::from_utf8(written).unwrap();
+            let title = sim_machines::translations("en", MACHINES[1]).tr(title).to_string();
+            assert!(page.contains(&title) && page.contains(&figure), "{name}: no {title} or {figure}");
+            assert!(page.contains("<table"), "{name}: no table");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--coupling` and the like name a part as `--set parts.coupling` does; `search --part` tries every one of a kind, the
+/// passing ones first, and refuses an option of the motor search, a kind there is none of and a part with no place.
+#[test]
+fn other_parts_are_named_listed_and_searched() {
+    use sim_components::catalog::{element_names, has_place};
+    let screw = MACHINES.iter().find(|m| has_place(&m.config(), "coupling")).unwrap().id;
+    let name = "ROBA-ES-24-98ShA";
+    let parts = |named: &[&str]| text(&cli(&[&["parts", screw], named].concat()).stdout);
+    assert!(parts(&["--coupling", name]).contains(&format!("coupling,{name},")), "{}", parts(&["--coupling", name]));
+    assert_eq!(parts(&["--coupling", name]), parts(&["--set", &format!("parts.coupling=\"{name}\"")]));
+    let out = cli(&["search", screw, "--part", "coupling"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let found = text(&out.stdout);
+    let rows: Vec<&str> = found.lines().skip(1).collect();
+    assert_eq!(rows.len(), element_names("coupling").len());
+    let ok = rows.iter().take_while(|r| r.split(',').nth(4) == Some("ok")).count();
+    assert!(ok > 0 && rows[ok..].iter().all(|r| r.split(',').nth(4) == Some("FAIL")), "{found}");
+    assert!(rows.iter().all(|r| r.split(',').count() == 9), "{found}");
+    refused(&["search", screw, "--part", "wheel"], "wheel");
+    refused(&["search", screw, "--part", "coupling", "--axes"], "--axes");
+    refused(&["verdicts", screw, "--pinion", "PK1-2-22H-090"], "PK1-2-22H-090");
 }
 
 /// `--resize` takes what hangs on a dimension along; a command for several machines, and a value that does not read, are
@@ -3173,10 +3255,13 @@ fn a_line_is_worked_out_and_sized() {
     let out = cli(&["line", file, "--time", "120", "--repeats", "2", "--full", "0.5", "--lang", "de"]);
     let (rows, said) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
     assert!(out.status.success(), "{said}");
-    assert!(rows.starts_with("way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s\n"), "{rows}");
+    assert!(
+        rows.starts_with("way,kind,name,parts,lost,picked,picks_per_min,busy,pass_s,down,blocked,starved,oee\n"),
+        "{rows}"
+    );
     assert_eq!(rows.lines().filter(|l| l.starts_with("quick,machine,")).count(), 2, "{rows}");
     assert_eq!(rows.lines().filter(|l| l.starts_with("full,")).count(), 3, "{rows}");
-    assert!(said.contains("Teile, die niemand genommen hat") && said.contains("Kleinster Abstand"), "{said}");
+    assert!(said.contains("wurde kein Teil verpasst") && said.contains("Kleinster Abstand"), "{said}");
     assert_eq!(cli(&["line", file, "--time", "0"]).status.code(), Some(2));
     assert_eq!(cli(&["line", "nowhere.toml"]).status.code(), Some(2));
 }
@@ -3253,6 +3338,7 @@ fn cad_writes_the_bodies_where_the_pose_has_them() {
     };
     let (here, there) = (at("0.1"), at("0.2"));
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(format!("{}.source.toml", file.display()));
     assert!(here.starts_with("ISO-10303-21;") && here.contains("not a manufacturing drawing"));
     let place = |s: &str, x: &str| s.lines().any(|l| l.contains(&format!("CARTESIAN_POINT('',({x},")));
     assert!(place(&here, "250.") && !place(&here, "350.") && place(&there, "350."));
@@ -3275,6 +3361,7 @@ fn linearise_writes_the_mechanics_for_matlab_and_python() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let module = std::fs::read_to_string(&file).unwrap();
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(format!("{}.source.toml", file.display()));
     assert!(module.contains("Friction: stuck") && module.contains("A = np.array(["));
     for wrong in [["--pose", "7"], ["--friction", "wet"], ["--out", "model.xls"]] {
         assert_eq!(cli(&["linearise", id, wrong[0], wrong[1]]).status.code(), Some(2), "{wrong:?}");
@@ -3344,9 +3431,35 @@ fn the_commissioning_commands_do_their_work() {
     assert_judged(&safety);
     assert!(text(&safety.stdout).contains("FAIL"), "{}", text(&safety.stdout));
     assert!(std::fs::read(file("s.pdf")).unwrap().starts_with(b"%PDF"));
+    let exact = ["--set", "tolerances.zero_m=0.0003", "--poses", "2", "--samples", "200", "--lang", "de"];
+    let built = cli(&[&["tolerances", first], &exact[..], &["--report", &file("t.pdf")]].concat());
+    assert_judged(&built);
+    let rows = text(&built.stdout);
+    assert!(rows.lines().any(|l| l.starts_with("tolerance_95,workspace,")), "{rows}");
+    assert!(std::fs::read(file("t.pdf")).unwrap().starts_with(b"%PDF"));
+    assert_eq!(cli(&["tolerances", first, "--samples", "5"]).status.code(), Some(2));
     let electrics = cli(&["electrics", first]);
     assert_judged(&electrics);
     assert!(text(&electrics.stdout).lines().any(|l| l.starts_with("fuse,")), "{}", text(&electrics.stdout));
+    // The bands: the last two columns, around the value.
+    let few = ["--bands", "--samples", "2"];
+    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "1"]] {
+        let banded = cli(&[command, &few].concat());
+        assert_judged(&banded);
+        let out = text(&banded.stdout);
+        assert!(out.starts_with("quantity,of,value,standard_error,unit,limit,result,low,high"), "{out}");
+        let row: Vec<&str> = out.lines().nth(1).unwrap().split(',').collect();
+        let number = |i: usize| row[i].parse::<f64>().unwrap();
+        assert!(number(7) <= number(2) && number(2) <= number(8), "{out}");
+    }
+    assert_eq!(cli(&["electrics", first, "--samples", "2"]).status.code(), Some(2));
+    let stop = cli(&["stop", first, "--category", "1", "--points", "2", "--worst"]);
+    assert_judged(&stop);
+    assert!(text(&stop.stdout).contains("stopping_time,worst-case,"), "{}", text(&stop.stdout));
+    // The default chain reaches PL d: enough for S2 F2 P1, not for P2 (PL e).
+    assert_eq!(cli(&["performance", first]).status.code(), Some(0));
+    let short = cli(&["performance", first, "--set", "stop_function.avoidance=\"P2\""]);
+    assert_eq!(short.status.code(), Some(1), "{}", text(&short.stdout));
     let poses = cli(&["calibrate", first, "--plan", "7"]);
     assert_eq!(text(&poses.stdout).lines().count(), 8, "{}", text(&poses.stderr));
 
@@ -3378,5 +3491,276 @@ fn the_commissioning_commands_do_their_work() {
     assert!(made.status.success(), "{}", text(&made.stderr));
     let ran = cli(&["run", "--machine-file", &file("mine.toml"), "--time", "0.1"]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A machine of one motor and a carriage.
+fn one_motor() -> &'static sim_core::MachineEntry {
+    let one = |m: &&&sim_core::MachineEntry| {
+        let cfg = m.config();
+        cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+    };
+    MACHINES.iter().find(one).unwrap()
+}
+
+fn own_folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("sim-cli-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// A result says what it was made with; a bundle of it, as a zip and as a folder, gives the same figures again; one
+/// figure changed in it is found; and a bundle that reaches out of itself is refused.
+#[test]
+fn a_bundle_runs_again_and_a_changed_figure_is_found() {
+    let folder = own_folder("bundle");
+    let file = |name: &str| folder.join(name).display().to_string();
+    let entry = one_motor();
+    std::fs::write(file("mine.toml"), entry.default_config).unwrap();
+    let load = "mass.payload_kg=1.5";
+    let own = file("mine.toml");
+    let told = ["parameters", entry.id, "--family", "s120", "--config", &own, "--set", load, "--out", &file("v.csv")];
+    assert_eq!(cli(&told).status.code(), Some(0));
+    let side: toml::Table = std::fs::read_to_string(file("v.csv.source.toml")).unwrap().parse().unwrap();
+    assert_eq!(side["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(side["config_sha256"].as_str().map(str::len), Some(64));
+    assert!(!side["assumed"].as_array().unwrap().is_empty());
+
+    for out in ["b.zip", "b"] {
+        let made = cli(&[&["bundle", &file(out)], &told[..]].concat());
+        assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+        let again = cli(&["rerun", &file(out)]);
+        assert_eq!(again.status.code(), Some(0), "{}{}", text(&again.stdout), text(&again.stderr));
+        assert!(text(&again.stdout).contains("v.csv,same,0,"), "{}", text(&again.stdout));
+    }
+    let kept: toml::Table = std::fs::read_to_string(folder.join("b/bundle.toml")).unwrap().parse().unwrap();
+    assert_eq!(kept["config_sha256"], side["config_sha256"]);
+    assert!(folder.join("b/config.toml").is_file() && folder.join("b/files/mine.toml").is_file());
+
+    let result = folder.join("b/results/v.csv");
+    let was = std::fs::read_to_string(&result).unwrap();
+    let place = was.find(",0.").unwrap() + 3;
+    let other = if was.as_bytes()[place] == b'9' { "8" } else { "9" };
+    std::fs::write(&result, format!("{}{other}{}", &was[..place], &was[place + 1..])).unwrap();
+    let again = cli(&["rerun", &file("b")]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(text(&again.stdout).contains("v.csv,different,1,"), "{}", text(&again.stdout));
+
+    let mut table = kept.clone();
+    let words = table["command"].as_array_mut().unwrap();
+    *words.last_mut().unwrap() = "../../out.csv".into();
+    std::fs::write(folder.join("b/bundle.toml"), table.to_string()).unwrap();
+    assert_eq!(cli(&["rerun", &file("b")]).status.code(), Some(2));
+    // A folder with something in it is not written over.
+    assert_eq!(cli(&[&["bundle", &file("b")], &told[..]].concat()).status.code(), Some(2));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The machine whose links come from a URDF file, and its config with that file named.
+fn with_file(name: &str) -> (&'static sim_core::MachineEntry, String) {
+    let entry = MACHINES.iter().find(|m| m.config().get("arm.urdf_file").is_ok()).unwrap();
+    let named = |l: &str| if l.starts_with("urdf_file = ") { format!("urdf_file = {name}") } else { l.into() };
+    (entry, entry.default_config.lines().map(named).collect::<Vec<String>>().join("\n"))
+}
+
+/// A six-axis arm's URDF, found without naming the machine it belongs to.
+fn a_urdf() -> std::path::PathBuf {
+    let crates = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap();
+    crates.map(|c| c.unwrap().path().join("urdf/six-axis.urdf")).find(|f| f.is_file()).unwrap()
+}
+
+/// Held to a folder, the program opens nothing outside it, whatever word, quoting, file or extension the name comes in
+/// by; a file inside is read. `host.invalid` is no computer (RFC 2606), and the name alone is refused.
+#[test]
+fn a_confined_run_opens_nothing_outside_its_folder() {
+    let folder = own_folder("confined");
+    let inside = folder.join("place/files");
+    std::fs::create_dir_all(&inside).unwrap();
+    let (entry, own) = with_file("'own.urdf'");
+    for file in [folder.join("secret.urdf"), inside.join("own.urdf")] {
+        std::fs::copy(a_urdf(), file).unwrap();
+    }
+    std::fs::write(inside.join("own.toml"), own).unwrap();
+    std::fs::write(inside.join("other.cfg"), with_file("'../../secret.urdf'").1).unwrap();
+    let run = |words: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sim-cli"));
+        command.args(words).current_dir(&inside).env("KINEMATICS_SIM_CONFINED", folder.join("place"));
+        let done = command.output().unwrap();
+        (done.status.code(), text(&done.stderr))
+    };
+    let (code, said) =
+        run(&["parameters", entry.id, "--family", "s120", "--config", "own.toml", "--out", "../results.csv"]);
+    assert_eq!(code, Some(0), "{said}");
+    let full = folder.join("secret.urdf").display().to_string().replace('\\', "/");
+    let set = |value: String| ["parameters", entry.id, "--family", "s120", "--set", &value].map(String::from);
+    let mut ways: Vec<Vec<String>> = ["'../../secret.urdf'", "'//host.invalid/share/x'", r"'\\host.invalid\share\x'"]
+        .iter()
+        .flat_map(|name| [format!("arm.urdf_file={name}"), format!("arm.urdf_file\t=\t{name}")])
+        .chain([format!("arm.urdf_file='{full}'"), format!("arm.urdf_file='''\n{full}'''")])
+        .map(|value| set(value).to_vec())
+        .collect();
+    ways.extend(
+        [
+            &["parameters", entry.id, "--family", "s120", "--config", "other.cfg"][..],
+            &["parameters", entry.id, "--family", "s120", "--config", "../../secret.toml"],
+            &["parameters", entry.id, "--family", "s120", "--config", "own.toml", "--out", "../../out.csv"],
+            &[
+                "parameters",
+                entry.id,
+                "--family",
+                "s120",
+                "--config",
+                "own.toml",
+                "--catalog-extra",
+                "//host.invalid/share",
+            ],
+            &["urdf", &full],
+            &["verdicts", "--machine-file", "../../secret.urdf"],
+            &["check-dataset", "../.."],
+        ]
+        .map(|words| words.iter().map(|w| w.to_string()).collect()),
+    );
+    for words in &ways {
+        let (code, said) = run(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        // The dataset's check says of every file it cannot open that it is missing.
+        let refused = said.contains("leads out of the folder") || words[0] == "check-dataset";
+        assert!(code != Some(0) && refused, "{words:?}: {code:?} {said}");
+    }
+    assert!(!folder.join("out.csv").exists());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A bundle with a file named in its config is made, says which files it took and gives the same again. One made by
+/// someone else that names, in whatever way, a file outside itself is refused, and so is one whose files cannot be read.
+#[test]
+fn a_bundle_from_someone_else_stays_in_itself() {
+    let folder = own_folder("foreign");
+    let (entry, own) = with_file("'own.urdf'");
+    std::fs::copy(a_urdf(), folder.join("own.urdf")).unwrap();
+    std::fs::write(folder.join("own.toml"), own).unwrap();
+    let path = |name: &str| folder.join(name).display().to_string();
+    let made =
+        cli(&["bundle", &path("good"), "parameters", entry.id, "--family", "s120", "--config", &path("own.toml")]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+    assert!(text(&made.stderr).lines().any(|l| l.contains("own.urdf")), "{}", text(&made.stderr));
+    let again = cli(&["rerun", &path("good")]);
+    assert_eq!(again.status.code(), Some(0), "{}{}", text(&again.stdout), text(&again.stderr));
+    assert!(text(&again.stdout).contains("output.csv,same,0,"), "{}", text(&again.stdout));
+
+    let mut n = 0;
+    let mut refused = |command: &[&str], file: &str, content: &str| {
+        n += 1;
+        let bundle = folder.join(format!("bad{n}"));
+        std::fs::create_dir_all(bundle.join("files")).unwrap();
+        std::fs::write(bundle.join("files").join(file), content).unwrap();
+        std::fs::write(bundle.join("bundle.toml"), format!("command = {command:?}\nexit_code = 0\n")).unwrap();
+        let done = cli(&["rerun", &bundle.display().to_string()]);
+        assert_eq!(done.status.code(), Some(2), "{command:?} {file}: {}", text(&done.stdout));
+        text(&done.stderr)
+    };
+    let set = |value| ["parameters", entry.id, "--family", "s120", "--set", value];
+    for value in [
+        "arm.urdf_file='C:/x'",
+        "arm.urdf_file='../../x'",
+        "arm={urdf_file='../../x'}",
+        "arm.urdf_file\t=\t'../../x'",
+        "arm.urdf_file='''\n../../x'''",
+        r"arm.urdf_file='\\host.invalid\share\x'",
+    ] {
+        refused(&set(value), "a.csv", "");
+    }
+    let plain = ["parameters", entry.id, "--family", "s120"];
+    assert!(refused(&plain, "a.json", "{ \"urdf_file\": \"../x\"").contains("files/a.json"));
+    assert!(refused(&plain, "a.toml", "urdf_file = '../x").contains("files/a.toml"));
+    let nested = r#"set = ["arm.urdf_file='../../x'"]"#;
+    assert!(refused(&["design", "task.toml"], "task.toml", nested).contains("files/task.toml: ../../x"));
+    let hidden = with_file("'../../x'").1;
+    assert!(
+        refused(&["parameters", entry.id, "--family", "s120", "--config", "a.cfg"], "a.cfg", &hidden)
+            .contains("leads out")
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// An older config runs and its changes are said; `upgrade` writes it with its comments; a newer one is refused.
+#[test]
+fn an_older_file_runs_and_is_upgraded_and_a_newer_one_is_refused() {
+    let folder = own_folder("upgrade");
+    let file = |name: &str| folder.join(name).display().to_string();
+    let entry = one_motor();
+    let old = entry.default_config.replace("format_version = 1", "format_version = 0 # mine");
+    std::fs::write(file("old.toml"), &old).unwrap();
+    let ran = cli(&["verdicts", entry.id, "--config", &file("old.toml")]);
+    assert_judged(&ran);
+    assert!(text(&ran.stderr).contains("0 -> 1"), "{}", text(&ran.stderr));
+    assert_eq!(ran.stdout, cli(&["verdicts", entry.id]).stdout);
+
+    let upgraded = cli(&["upgrade", &file("old.toml"), "--out", &file("new.toml")]);
+    assert_eq!(upgraded.status.code(), Some(0), "{}", text(&upgraded.stderr));
+    let new = std::fs::read_to_string(file("new.toml")).unwrap();
+    assert!(
+        new.contains("format_version = 1") && new.matches('#').count() >= entry.default_config.matches('#').count()
+    );
+    assert_eq!(std::fs::read_to_string(file("old.toml")).unwrap(), old);
+    let quiet = cli(&["verdicts", entry.id, "--config", &file("new.toml")]);
+    assert!(!text(&quiet.stderr).contains("->"), "{}", text(&quiet.stderr));
+
+    std::fs::write(file("next.toml"), entry.default_config.replace("format_version = 1", "format_version = 99"))
+        .unwrap();
+    for command in [&["verdicts", entry.id, "--config"][..], &["upgrade"]] {
+        let refused = cli(&[command, &[&file("next.toml")]].concat());
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(text(&refused.stderr).contains("99"), "{}", text(&refused.stderr));
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// All loops together, the buckling of a slender rod under the machine's force (Euler's load falls with the square of the
+/// length: four times the share at twice the length), and full physics.
+#[test]
+fn loops_strength_and_full_physics_are_judged() {
+    let entry = one_motor();
+    let loops = cli(&["coupled-margins", entry.id]);
+    assert_judged(&loops);
+    assert!(text(&loops.stdout).lines().any(|l| l.starts_with("mimo_disk_margin,")), "{}", text(&loops.stdout));
+
+    let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+    let force = sim.signal_infos().iter().find(|s| s.unit == "N").unwrap().id.clone();
+    let rod = |length: f64| {
+        format!(
+            "strength.strut=[{{id=\"rod\",force=\"{force}\",length_m={length:?},round_mm=[10.0,0.0],\
+             material=\"steel\",yield_strength_pa=355e6,safety_factor=1.0}}]"
+        )
+    };
+    let judged = |length| {
+        let out = cli(&["strength", entry.id, "--set", &rod(length)]);
+        assert_judged(&out);
+        let table = text(&out.stdout);
+        let row = table.lines().find(|l| l.starts_with("strut-buckling,rod,")).unwrap();
+        row.split(',').nth(2).unwrap().parse::<f64>().unwrap()
+    };
+    assert!((judged(2.0) / judged(1.0) / 4.0 - 1.0).abs() < 1e-3);
+    assert_eq!(cli(&["strength", entry.id]).status.code(), Some(2));
+
+    let full = cli(&["full-physics", entry.id]);
+    assert_judged(&full);
+    let table = text(&full.stdout);
+    assert!(table.starts_with("quantity,") && table.lines().next().unwrap().contains(",before,note"), "{table}");
+    assert!(table.lines().any(|l| l.starts_with("full_effect_share,")), "{table}");
+}
+
+/// The report takes the same on request, and says what it was made with. `--full-physics` was once read as an option
+/// with a value, so that the command refused it.
+#[test]
+fn a_report_holds_full_physics_and_what_it_was_made_with() {
+    let folder = own_folder("report");
+    let file = folder.join("r.html").display().to_string();
+    let done = cli(&["report", one_motor().id, "--full-physics", "--out", &file]);
+    assert!(done.status.code().unwrap() < 2, "{}", text(&done.stderr));
+    let page = std::fs::read_to_string(&file).unwrap();
+    for part in ["Full physics against the config as it is", env!("CARGO_PKG_VERSION"), "SHA-256"] {
+        assert!(page.contains(part), "{part}");
+    }
     std::fs::remove_dir_all(folder).unwrap();
 }

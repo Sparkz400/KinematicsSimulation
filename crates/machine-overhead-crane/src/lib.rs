@@ -162,6 +162,10 @@ const FLOOR_ROUNDING: f64 = 1e-12;
 /// The hook block's and the payload's boxes as the scene draws them, centred on their points (m, x y z).
 const HOOK_BOX: V3 = [0.12, 0.08, 0.16];
 const PAYLOAD_BOX: V3 = [0.6, 0.6, 0.4];
+/// Without the sling the payload hangs right under the hook block.
+const PAYLOAD_UNDER: V3 = [0.0, 0.0, -0.3];
+/// The rope as drawn, m: twice as thick as a steel rope of 0.126 kg/m is, or it is not seen at a crane's distance.
+const ROPE_WIDTH: f64 = 0.012;
 
 /// Where the states of the new effects sit, and the generalised coordinates of `full.rs`.
 #[derive(Debug, Clone)]
@@ -296,8 +300,9 @@ pub struct Crane {
     free: bool,
     in_place: bool,
     appear: bool,
-    /// The length of the span at the last `after_step` while the payload is a mass in the equations (m).
-    reach: f64,
+    /// The span at the last `after_step` while the payload is a mass in the equations: its length and its part along the
+    /// floor (m).
+    reach: [f64; 2],
     /// effects.joint_elasticity.
     elastic_drives: bool,
     /// effects.bridge_skew: the yaw and the second end carriage's drive (the first is `drives[0]`).
@@ -318,7 +323,16 @@ pub struct Crane {
     sway_limit: f64,
     brake_limit: f64,
     drum_radius: f64,
+    /// For the scene: the bridge's and the trolley's wheels' radius and the bridge's wheelbase, m.
+    wheels: [f64; 2],
+    wheelbase: f64,
     strokes: [f64; 2],
+    /// How far in the end stop of a travel stands at severity 1 of `stop.x/moved`, m.
+    stop_moved_at_full: f64,
+    /// `hook/caught`: what the hook block hangs on gives way by that at severity 1, N/m (the law), how stiff it is now, and where it
+    /// caught.
+    snag_at_full: f64,
+    snag: Option<(f64, V3)>,
     dwelling: bool,
     brake_engaged: bool,
     /// An obstacle's push on the contact coordinates (`contact_state`: the load's point, and with the hook block the
@@ -366,6 +380,9 @@ impl Crane {
                 damping_ratio: 0.0,
             }
             .apply_to(&own, &mut joint, masses[k])?;
+            if k < 2 {
+                joint.gearbox.loose.end = sim_core::LooseEnd::Wheel;
+            }
             drives.push(joint);
         }
         let drives: [RotaryJoint; 3] = drives.try_into().map_err(|_| ConfigError::Invalid("motor".into()))?;
@@ -443,7 +460,7 @@ impl Crane {
             free: false,
             in_place: false,
             appear: false,
-            reach: 0.0,
+            reach: [0.0; 2],
             picked: false,
             pick_loss: 0.0,
             floor: if cfg.bool("effects.floor_contact")? {
@@ -471,7 +488,12 @@ impl Crane {
             sway_limit: cfg.positive("crane.residual_sway_max_m")?,
             brake_limit: hoist.non_negative("motor.brake_torque_nm")? / cfg.positive("hoist.brake_safety_factor")?,
             drum_radius,
+            wheels: wheel_radii,
+            wheelbase,
             strokes,
+            stop_moved_at_full: sim_components::inject::law(cfg, "stop_moved_at_full_m")?,
+            snag_at_full: sim_components::inject::law(cfg, "hook_snag_stiffness_at_full_n_m")?,
+            snag: None,
             dwelling: false,
             brake_engaged: false,
             push: Vec::new(),
@@ -481,13 +503,25 @@ impl Crane {
         })
     }
 
-    /// Hook and, while attached, payload.
-    /// An obstacle's push (`set_tool_force`) on the hook's point and, with the hook block, on the payload's (N).
-    fn push_on(&self) -> (V3, V3) {
+    /// What is not the crane's own on the hook's point (an obstacle's push, `set_tool_force`, and what the hook has caught on) and, with
+    /// the hook block, on the payload's (N).
+    fn push_on(&self, s: &[f64]) -> (V3, V3) {
         let at = |k: usize| self.push.get(k).copied().unwrap_or(0.0);
-        ([at(0), at(1), at(2)], [at(3), at(4), at(5)])
+        let (mut hook, payload) = ([at(0), at(1), at(2)], [at(3), at(4), at(5)]);
+        if self.snag.is_some() {
+            hook = add(hook, self.snagged(s).0);
+        }
+        (hook, payload)
     }
 
+    /// The force of what the hook has caught on, k (x0 - x), and its energy k |x0 - x|^2 / 2 (N, J).
+    fn snagged(&self, s: &[f64]) -> (V3, f64) {
+        let Some((k, place)) = self.snag.filter(|(_, at)| !at[0].is_nan()) else { return ([0.0; 3], 0.0) };
+        let off: V3 = std::array::from_fn(|i| place[i] - s[LOAD + i]);
+        (off.map(|v| k * v), 0.5 * k * dot(off, off))
+    }
+
+    /// Hook and, while attached, payload.
     pub fn load_mass(&self) -> f64 {
         self.hook + if self.attached { self.payload } else { 0.0 }
     }
@@ -524,7 +558,7 @@ impl Crane {
     /// block's speed: 250 / 2 x 0.0102^2 = 0.013 J booked.
     fn measure_reach(&mut self, s: &[f64]) {
         if self.body_mass() > 0.0 {
-            self.reach = self.payload_span(s).map_or(0.0, |(d, _)| norm(d));
+            self.reach = self.payload_span(s).map_or([0.0; 2], |(d, _)| [norm(d), d[0].hypot(d[1])]);
         }
     }
 
@@ -715,7 +749,7 @@ impl Crane {
         }
         let mut rope = self.rope(s);
         // An obstacle's push on the load (`set_tool_force`), beside its weight; in the rigid rope's tension too.
-        let push = self.push_on().0;
+        let push = self.push_on(s).0;
         let m = self.load_mass();
         let u = rope.u;
         let (mut drive, mut brake_rates) = ([0.0; 3], [0.0; 3]);
@@ -939,13 +973,15 @@ impl Crane {
     }
 
     fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
+        let caught = self.snagged(s).1;
         if self.full {
-            return self.full_energy(s);
+            let [kinetic, potential, elastic] = self.full_energy(s);
+            return [kinetic, potential, elastic + caught];
         }
         let m = self.load_mass();
         let v = [s[LOAD_SPEED], s[LOAD_SPEED + 1], s[LOAD_SPEED + 2]];
         let mut kinetic = 0.5 * m * dot(v, v);
-        let mut elastic = 0.0;
+        let mut elastic = caught;
         for k in 0..3 {
             let j = &self.drives[k];
             kinetic += 0.5 * (self.masses[k] + j.reflected_inertia()) * s[RATES + k].powi(2);
@@ -984,6 +1020,9 @@ impl Machine for Crane {
             let v = std::array::from_fn(|k| 0.5 * (sheave_speed[k] + paid * u[k] + speed[k]));
             add_point(&mut f, self.rope_mass * s[2], mid, v);
             add_point(&mut f, self.rope_mass * (self.capacity - s[2]), sheave, sheave_speed);
+        }
+        if self.snag.is_some() {
+            (f.external, f.external_at) = (self.snagged(s).0, load);
         }
         Some(f)
     }
@@ -1181,7 +1220,7 @@ impl Machine for Crane {
         }
         self.picked = true;
         if attached {
-            self.in_place = self.free && self.sling.is_some_and(|ls| self.reach <= ls);
+            self.in_place = self.free && self.sling.is_some_and(|ls| self.reach[0] <= ls);
             self.appear = self.free && !self.in_place;
             self.free = false;
         } else {
@@ -1192,11 +1231,17 @@ impl Machine for Crane {
 
     /// With the hook block and the floor: the payload stands on the floor under the hook block (`after_step`), so a hook
     /// block hanging lower over the floor than the two boxes' half heights (0.28 m, `full::faces`) would already be
-    /// inside it, which pushing it out would make energy.
+    /// inside it, which pushing it out would make energy; and one hanging higher over it than the sling is long does not
+    /// reach it. Nor does one whose sling could reach over the payload let go (`free`) along the floor but, swung aside or
+    /// too high, ends short of it. A payload lying further off than that was set down elsewhere: the pick is of the next.
     fn refuses_pick(&self, tool_pose: &[f64]) -> Option<&'static str> {
-        let floor = self.floor.filter(|_| self.layout.sling.is_some())?;
-        (tool_pose.len() == 3 && tool_pose[2] - floor < 0.5 * (HOOK_BOX[2] + PAYLOAD_BOX[2]))
-            .then_some("error-pick-hook-in-payload")
+        let floor = self.floor.filter(|_| self.layout.sling.is_some() && tool_pose.len() == 3)?;
+        let (over, sling) = (tool_pose[2] - floor, self.sling?);
+        if over < 0.5 * (HOOK_BOX[2] + PAYLOAD_BOX[2]) {
+            return Some("error-pick-hook-in-payload");
+        }
+        let short = self.free && self.reach[1] <= sling && self.reach[0] > sling;
+        (over > sling + FLOOR_ROUNDING || short).then_some("error-pick-out-of-sling-reach")
     }
 
     /// Pick and set-down are quasi-static: a load slung on the floor goes on as the hoist takes its weight up slowly,
@@ -1331,6 +1376,43 @@ impl Machine for Crane {
         }
         self.pick_loss += (before - self.energy(s)) / dt;
         self.measure_reach(s);
+    }
+
+    /// The end stops of the two travels, and the hook block, which can catch on something.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let stop =
+            |axis| sim_core::FaultPart { id: format!("stop.{axis}"), kinds: vec!["moved"], needs: Some("hard_stops") };
+        let mut parts: Vec<_> = ["x", "y"].map(stop).into();
+        parts.push(sim_core::FaultPart { id: "hook".into(), kinds: vec!["caught"], needs: None });
+        parts
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if (part, kind) == ("hook", "caught") {
+            let place = self.snag.map_or([f64::NAN; 3], |(_, place)| place);
+            self.snag = (severity > 0.0).then_some((severity * self.snag_at_full, place));
+            return true;
+        }
+        let Some(k) = ["stop.x", "stop.y"].iter().position(|p| *p == part).filter(|_| kind == "moved") else {
+            return false;
+        };
+        let end = self.strokes[k] - severity * self.stop_moved_at_full;
+        self.drives[k].range.1 = end;
+        self.side_b.iter_mut().filter(|_| k == 0).for_each(|j| j.range.1 = end);
+        true
+    }
+    /// It catches where it is.
+    fn fault_event(&mut self, s: &mut [f64], part: &str, _kind: &str, _severity: f64) {
+        if let Some((_, place)) = self.snag.as_mut().filter(|(_, at)| part == "hook" && at[0].is_nan()) {
+            place.copy_from_slice(&s[LOAD..LOAD + 3]);
+        }
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.snag.map_or(Vec::new(), |(_, place)| place.to_vec())
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        if let (Some((_, place)), Ok(kept)) = (&mut self.snag, breakage.try_into()) {
+            *place = kept;
+        }
     }
 
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
@@ -1603,9 +1685,11 @@ impl Machine for Crane {
             .collect()
     }
 
-    /// The runway's rails on their columns, the bridge's girder, the trolley with its drum, each drive's motor and
-    /// gearbox, the rope coloured by its tension against the load's weight, the hook and the load under it.
+    /// The runway's rails on their columns, the bridge on the wheels of its end carriages, under its girder's lower flange the
+    /// trolley with its hoist, the rope off the drum's rim through its guide, coloured by its tension against the load's weight,
+    /// the hook block and the load on its sling. A skew turns the bridge with all that hangs on it.
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, UPRIGHT, about, facing, hanging, line, mix, sub};
         out.parts.clear();
         out.labels.clear();
         // The rigid rope's tension needs the torques, which a scene does not have: it shows the load's weight.
@@ -1613,100 +1697,221 @@ impl Machine for Crane {
         if !self.elastic {
             rope.tension = self.load_mass() * self.g;
         }
-        let (xc, y, h) = (s[0], s[1], self.height);
-        // The trolley is on the girder, which a skew turns: at the sheave's x.
-        let x = self.sheave(s)[0];
-        let span = self.strokes[1];
-        let (steel, dark) = ([0.55, 0.57, 0.6], [0.25, 0.25, 0.28]);
+        let (h, up) = (self.height, [0.0, 0.0, 1.0]);
+        let [length, span] = [self.strokes[0], self.strokes[1]];
+        let (steel, dark, yellow) = ([0.55, 0.57, 0.6], [0.25, 0.25, 0.28], [0.85, 0.65, 0.1]);
+        let orange = [0.9, 0.45, 0.1];
+        let shine = [0.7, 0.7, 0.74];
+        let [bridge_wheel, trolley_wheel, r] = [self.wheels[0], self.wheels[1], self.drum_radius];
+        // With the sling the payload's own point stands on the floor (`crane.floor_height_m`), else the hook's 0.3 m over it.
+        let ground = match (self.sling, self.floor) {
+            (Some(_), Some(floor)) => floor - 0.5 * PAYLOAD_BOX[2],
+            _ => 0.0,
+        };
         let rail = h + 0.25;
-        // The steel as boxes (a segment is a flat strip, for belts and the rope): rails on their columns, the girder.
-        let length = self.strokes[0] + 1.0;
+        let half = 0.5 * self.wheelbase + 0.15;
+        let [first, last] = [-half - 0.2, length + half + 0.2];
         for side in [-0.3, span + 0.3] {
-            let rails = Shape::Box { size: [length, 0.15, 0.15] };
-            out.parts.push(Part::new("rail", rails, [0.5 * self.strokes[0], side, rail], steel));
-            for end in [-0.5, self.strokes[0] + 0.5] {
-                let column = Shape::Box { size: [0.2, 0.2, rail - 0.075] };
-                out.parts.push(Part::new("column", column, [end, side, 0.5 * (rail - 0.075)], steel));
+            let rails = Shape::Box { size: [last - first, 0.15, 0.15] };
+            out.parts.push(Part::new("rail", rails, [0.5 * length, side, rail], steel));
+            for (end, inward) in [(first, 1.0), (last, -1.0)] {
+                let column = Shape::Box { size: [0.2, 0.2, rail - 0.075 - ground] };
+                out.parts.push(Part::new("column", column, [end, side, 0.5 * (rail - 0.075 + ground)], steel));
+                // The buffer the end carriage runs against, 50 mm beyond its last place.
+                let block = Shape::Box { size: [0.05, 0.12, 0.2] };
+                let at = [end + 0.025 * inward, side, rail + 0.175];
+                out.parts.push(Part::new("limit-stop-bracket", block, at, steel).seen());
+                let rubber = Shape::Cylinder { radius: 0.04, length: 0.1 };
+                let at = [end + 0.1 * inward, side, rail + 0.18];
+                let along = facing([1.0, 0.0, 0.0], up);
+                out.parts.push(Part::new("limit-stop", rubber, at, [0.12; 3]).facing(along).seen());
             }
         }
-        let yellow = [0.85, 0.65, 0.1];
-        let (psi, _) = self.yaw(s);
-        if self.skew.is_some() {
-            // The girder yawed by psi (x = x_c + psi (y - y_c)): drawn upright along z, turned by -psi, then laid flat.
-            let girder = Shape::Box { size: [0.3, 0.35, span + 0.9] };
-            let mut part = Part::new("bridge", girder, [xc, -(rail + 0.25), 0.5 * span], yellow).turned(-psi);
-            part.lay_flat();
-            out.parts.push(part);
-        } else {
-            let girder = Shape::Box { size: [0.3, span + 0.9, 0.35] };
-            out.parts.push(Part::new("bridge", girder, [xc, 0.5 * span, rail + 0.25], yellow));
+        // The bridge, in its own frame: y along the girder from its middle, over the rails' ends at y = -c and c.
+        let psi = self.yaw(s).0;
+        let (turned, stand) = (about(up, -psi), [s[0], self.y_centre, 0.0]);
+        let marks = out.marks();
+        let parts = &mut out.parts;
+        let c = 0.5 * span + 0.3;
+        let (lower, flange) = (h + 0.325, 0.03);
+        let corner = |x: f64, z: f64| [x, z - 0.175];
+        let outline = vec![
+            corner(-0.15, 0.0),
+            corner(0.15, 0.0),
+            corner(0.15, flange),
+            corner(0.03, flange),
+            corner(0.03, 0.35 - flange),
+            corner(0.15, 0.35 - flange),
+            corner(0.15, 0.35),
+            corner(-0.15, 0.35),
+            corner(-0.15, 0.35 - flange),
+            corner(-0.03, 0.35 - flange),
+            corner(-0.03, flange),
+            corner(-0.15, flange),
+        ];
+        let girder = Shape::Prism { outline, length: span + 0.9 };
+        parts.push(Part::new("bridge", girder, [0.0, 0.0, h + 0.5], yellow));
+        let wheel = |radius: f64, width: f64| Shape::Cylinder { radius, length: width };
+        let spoke = |radius: f64, width: f64| Shape::Box { size: [1.7 * radius, width + 0.006, 0.25 * radius] };
+        let axle = rail + 0.075 + bridge_wheel;
+        for side in [-c, c] {
+            let carriage = Shape::Box { size: [2.0 * half, 0.14, 0.2] };
+            parts.push(Part::new("end-carriage", carriage, [0.0, side, axle + 0.045], yellow).seen());
+            for x in [-0.5, 0.5] {
+                let at = [x * self.wheelbase, side, axle];
+                let angle = -s[0] / bridge_wheel;
+                parts.push(Part::new("wheel", wheel(bridge_wheel, 0.15), at, dark).turned(angle).seen());
+                parts.push(Part::new("wheel-spoke", spoke(bridge_wheel, 0.15), at, shine).turned(angle).seen());
+            }
         }
-        out.parts.push(Part::new("trolley", Shape::Box { size: [0.6, 0.5, 0.3] }, [x, y, h + 0.15], dark));
-        out.parts.push(
-            Part::new(
-                "drum",
-                Shape::Cylinder { radius: self.drum_radius, length: 0.4 },
-                [x + 0.15, y, h + 0.15],
-                [0.75, 0.75, 0.78],
-            )
-            .turned(s[2] / self.drum_radius),
-        );
-        // Each drive: motor, its rotor's bar, gearbox; the bridge's at the girder's end, the others on the trolley.
-        let side_a = self.travel(s, 0).0;
-        let places = [[side_a - 0.45, -0.3, rail + 0.15], [x - 0.45, y + 0.15, h + 0.15], [x + 0.45, y, h + 0.15]];
-        for (k, place) in places.iter().enumerate() {
-            let j = &self.drives[k];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.14, 0.14, 0.14] },
-                add(*place, [0.0, 0.0, 0.2]),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.12, 0.006, 0.02] },
-                    add(*place, [0.0, 0.0, 0.3]),
-                    [0.1; 3],
-                )
-                .turned(j.ratio() * s[k]),
+        // The trolley, on the girder at y.
+        let y = s[1] - self.y_centre;
+        let on = lower + flange + trolley_wheel;
+        let place = |x: f64, along: f64, z: f64| [x, y + along, z];
+        let plate = Shape::Box { size: [0.4, 0.5, 0.03] };
+        parts.push(Part::new("trolley", plate, place(0.0, 0.0, h + 0.285), dark));
+        let across = facing([1.0, 0.0, 0.0], up);
+        for x in [-1.0, 1.0] {
+            let hanger = Shape::Box { size: [0.02, 0.5, on + 0.04 - h - 0.3] };
+            parts.push(
+                Part::new("trolley-side", hanger, place(0.18 * x, 0.0, 0.5 * (on + 0.04 + h + 0.3)), dark).seen(),
             );
-            out.parts.push(Part::new("gearbox", Shape::Box { size: [0.1, 0.1, 0.1] }, *place, dark));
+            for along in [-0.2, 0.2] {
+                let (at, angle) = (place(0.12 * x, along, on), s[1] / trolley_wheel);
+                let disc = Part::new("wheel", wheel(trolley_wheel, 0.05), at, steel).facing(across);
+                parts.push(disc.turned(angle).seen());
+                let bar = Part::new("wheel-spoke", spoke(trolley_wheel, 0.05), at, shine).facing(across);
+                parts.push(bar.turned(angle).seen());
+            }
+        }
+        // The drum beside the rope, which leaves its rim plumb over the guide it swings from.
+        let (centre, wound) = (place(r, 0.0, h + 0.15), s[2] / r);
+        parts.push(Part::new("drum", wheel(r, 0.3), centre, [0.75, 0.75, 0.78]).turned(wound));
+        let bar = Shape::Box { size: [1.7 * r, 0.306, 0.2 * r] };
+        parts.push(Part::new("drum-bar", bar, centre, dark).turned(wound).seen());
+        // What is wound on: the rope's turns side by side.
+        let left = (self.capacity - s[2]).max(0.0) / (TAU * r) * ROPE_WIDTH;
+        let coil = wheel(r + 0.5 * ROPE_WIDTH, left.clamp(0.005, 0.28));
+        parts.push(Part::new("rope-wound", coil, centre, sim_core::scene::BELT_COLOR).turned(wound).seen());
+        parts.push(Part::new("joint-pin", wheel(0.02, 0.36), centre, steel).seen());
+        for along in [-0.17, 0.17] {
+            let cheek = Shape::Box { size: [0.12, 0.02, 0.2] };
+            parts.push(Part::new("drum-cheek", cheek, place(r, along, h + 0.18), dark).seen());
+        }
+        let guide = Shape::Box { size: [0.06, 0.32, 0.012] };
+        parts.push(Part::new("rope-guide", guide, place(-0.045, 0.0, h), steel).seen());
+        parts.push(
+            Part::new("rope-guide", Shape::Box { size: [0.02, 0.32, 0.27] }, place(-0.07, 0.0, h + 0.135), dark).seen(),
+        );
+        // The drives: each behind the wheel or drum it turns, the bridge's outside the first rail.
+        let drive = |k: usize, size: V3, gearbox: [f64; 2]| {
+            let j = &self.drives[k];
+            let rotor = self.layout.rotor.map_or(j.ratio() * s[k], |at| s[at + k]);
+            Motor { size, gearbox: Some(gearbox), rotor, reversed: false, color: orange }
+        };
+        let units = [
+            (
+                drive(0, [0.14, 0.22, 0.14], [0.065, 0.12]),
+                facing([0.0, -1.0, 0.0], up),
+                [0.5 * self.wheelbase, -c - 0.08, axle],
+            ),
+            (drive(1, [0.1, 0.18, 0.1], [0.045, 0.08]), across, place(0.19, 0.2, on)),
+            (drive(2, [0.15, 0.24, 0.15], [0.07, 0.14]), UPRIGHT, place(r, 0.18, h + 0.15)),
+        ];
+        for (k, (motor, rot, at)) in units.iter().enumerate() {
+            draw::motor(&mut out.parts, *motor, rot, *at);
             out.labels.push(Label {
-                pos: add(*place, [0.0, 0.0, 0.45]),
+                pos: add(*at, [0.0, 0.0, 0.3]),
                 owner_key: MOTOR_KEYS[k],
-                value: j.ratio() * s[RATES + k] * 60.0 / TAU,
+                value: self.drives[k].ratio() * s[RATES + k] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
         }
-        let load = [s[LOAD], s[LOAD + 1], s[LOAD + 2]];
+        // The cables: in loops on runners along the girder to the trolley, along the rail to the bridge.
+        let loops = |parts: &mut Vec<Part>, from: V3, to: V3, longest: f64, count: usize| {
+            let first = parts.len();
+            for i in 0..count {
+                let [a, b] = [i, i + 1].map(|i| mix(from, to, i as f64 / count as f64));
+                line(parts, "motor-cable", &hanging(a, b, 1.15 * longest / count as f64, 8), 0.014, draw::CABLE_COLOR);
+            }
+            parts[first..].iter_mut().for_each(|part| part.visual = true);
+        };
+        let festoon = [-0.22, h + 0.32];
+        let start = [festoon[0], -c - 0.1, festoon[1]];
+        loops(&mut out.parts, start, [festoon[0], y - 0.25, festoon[1]], span + 0.6, 8);
+        for (motor, rot, at) in &units[1..] {
+            let plug = motor.plug(rot, *at);
+            let way = [
+                plug[0],
+                plug[1],
+                place(0.2, 0.28, h + 0.33),
+                place(-0.1, 0.27, h + 0.31),
+                [festoon[0], y - 0.25, festoon[1]],
+            ];
+            draw::motor_cable(&mut out.parts, &way);
+        }
+        let (motor, rot, at) = &units[0];
+        let plug = motor.plug(rot, *at);
+        draw::motor_cable(&mut out.parts, &[plug[0], plug[1], add(start, [0.2, -0.1, 0.15]), start]);
+        out.carry_since(marks, &turned, stand);
+        let end = add(draw::apply(&turned, start), stand);
+        loops(&mut out.parts, [first, end[1], end[2]], end, last - first, 12);
+        // The box on the first column the cables come from.
+        let (at, size) = ([first, end[1], end[2]], [0.12, 0.08, 0.16]);
+        out.parts.push(Part::new("cable-plug", Shape::Box { size }, at, [0.2, 0.21, 0.23]).seen());
+        let parts = &mut out.parts;
+        let (sheave, load) = (self.sheave(s), [s[LOAD], s[LOAD + 1], s[LOAD + 2]]);
         let sway = self.sway(s);
         let weight = (self.load_mass() * self.g).max(1.0);
-        out.parts.push(
-            Part::new("rope", Shape::Segment { to: load, width: 0.04 }, self.sheave(s), sim_core::scene::BELT_COLOR)
-                .highlighted(((rope.tension - weight) / weight).clamp(-1.0, 1.0) as f32),
-        );
-        out.parts.push(Part::new("hook", Shape::Box { size: HOOK_BOX }, load, [0.9, 0.75, 0.1]));
+        let shade = ((rope.tension - weight) / weight).clamp(-1.0, 1.0) as f32;
+        let eye = add(load, [0.0, 0.0, 0.5 * HOOK_BOX[2]]);
+        // Longer than the way to the load, a slack rope hangs through.
+        let slack = if self.elastic && rope.stretch < 0.0 { -rope.stretch } else { 0.0 };
+        let way = hanging(sheave, eye, draw::norm(sub(eye, sheave)) + slack, 8);
+        for pair in std::iter::once([add(sheave, [0.0, 0.0, 0.15]), sheave]).chain(way.windows(2).map(|p| [p[0], p[1]]))
+        {
+            let shape = Shape::Segment { to: pair[1], width: ROPE_WIDTH };
+            parts.push(Part::new("rope", shape, pair[0], sim_core::scene::BELT_COLOR).highlighted(shade));
+        }
+        // The hook block, as large as its box: the weight above, the hook under it.
+        let block = Shape::Box { size: [HOOK_BOX[0], HOOK_BOX[1], 0.09] };
+        parts.push(Part::new("hook", block, add(load, [0.0, 0.0, 0.035]), [0.9, 0.75, 0.1]));
+        let mut curve = vec![[0.0, 0.0, 0.0], [0.0, 0.0, -0.016]];
+        curve.extend((0..=8).map(|i| {
+            let a = 0.5 * std::f64::consts::PI - f64::from(i) * 0.15 * std::f64::consts::PI;
+            [0.026 * a.cos(), 0.0, -0.045 + 0.026 * a.sin()]
+        }));
+        let curve: Vec<V3> = curve.into_iter().map(|p| add(load, p)).collect();
+        line(parts, "hook-iron", &curve, 0.016, [0.3, 0.3, 0.33]);
+        let crate_at = |place: V3, id: &'static str, parts: &mut Vec<Part>| {
+            parts.push(Part::new(id, Shape::Box { size: PAYLOAD_BOX }, place, [0.2, 0.5, 0.75]));
+            for x in [-0.2, 0.2] {
+                let [_, wide, high] = PAYLOAD_BOX;
+                let strap = Shape::Box { size: [0.04, wide + 0.006, high + 0.006] };
+                parts.push(Part::new("strap", strap, add(place, [x, 0.0, 0.0]), [0.15; 3]).seen());
+            }
+        };
         if self.attached && self.payload > 0.0 {
-            // With the sling the payload hangs at its end (its centre there, the sling a line to the hook block).
-            let place = if self.sling.is_some() {
+            let eye = add(load, [0.0, 0.0, -0.066]);
+            if self.sling.is_some() {
                 let low = self.lower(s).0;
-                out.parts.push(Part::new(
-                    "sling",
-                    Shape::Segment { to: low, width: 0.02 },
-                    load,
-                    sim_core::scene::BELT_COLOR,
-                ));
-                low
+                crate_at(low, "payload", parts);
+                for [x, y] in [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]] {
+                    let corner = add(low, [x * PAYLOAD_BOX[0], y * PAYLOAD_BOX[1], 0.5 * PAYLOAD_BOX[2]]);
+                    let leg = Shape::Segment { to: corner, width: 0.012 };
+                    parts.push(Part::new("sling", leg, eye, sim_core::scene::BELT_COLOR));
+                }
             } else {
-                add(load, [0.0, 0.0, -0.3])
-            };
-            out.parts.push(Part::new("payload", Shape::Box { size: PAYLOAD_BOX }, place, [0.2, 0.5, 0.75]));
+                let place = add(load, PAYLOAD_UNDER);
+                crate_at(place, "payload", parts);
+                let bail = [[-0.05, -0.1], [-0.05, -0.06], [0.05, -0.06], [0.05, -0.1]];
+                let bail: Vec<V3> = bail.iter().map(|[y, z]| add(load, [0.0, *y, *z])).collect();
+                line(parts, "sling", &bail, 0.014, [0.3, 0.3, 0.33]);
+            }
         }
         if self.free {
-            let place = self.body(s).0;
-            out.parts.push(Part::new("payload-set-down", Shape::Box { size: PAYLOAD_BOX }, place, [0.2, 0.5, 0.75]));
+            crate_at(self.body(s).0, "payload-set-down", parts);
         }
         out.labels.push(Label {
             pos: add(self.sheave(s), [0.0, 0.0, -0.5 * rope.length]),
@@ -1724,13 +1929,30 @@ impl Machine for Crane {
         });
     }
 
+    /// On the hook what the rope pulls, on the trolley the same back; on the load the floor it stands on.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let motion = self.motion(s, torque);
+        let (load, pull) = ([s[LOAD], s[LOAD + 1], s[LOAD + 2]], motion.rope_state.tension);
+        let force = motion.rope_state.u.map(|u| -u * pull);
+        out.push(sim_core::Arrow { pos: load, force, owner_key: "force-rope" });
+        out.push(sim_core::Arrow { pos: self.sheave(s), force: force.map(|f| -f), owner_key: "force-rope" });
+        if motion.floor_force > 0.0 {
+            let force = [0.0, 0.0, motion.floor_force];
+            out.push(sim_core::Arrow { pos: self.body(s).0, force, owner_key: "force-contact" });
+        }
+    }
+
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some([tool[0], tool[1], tool[2]])
     }
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let mut scene = Scene::default();
-        self.scene(s, &mut scene);
-        sim_core::scene::scene_boxes(&scene.parts, &["hook", "payload"])
+        let load = [s[LOAD], s[LOAD + 1], s[LOAD + 2]];
+        let mut out = vec![sim_core::Aabb { centre: load, size: HOOK_BOX }];
+        if self.attached && self.payload > 0.0 {
+            let centre = if self.sling.is_some() { self.lower(s).0 } else { add(load, PAYLOAD_UNDER) };
+            out.push(sim_core::Aabb { centre, size: PAYLOAD_BOX });
+        }
+        out
     }
 }
 

@@ -53,11 +53,13 @@
 //! axis to edge line; the rod's radius and the plate's half thickness make it).
 
 use sim_components::chain::{
-    JOINT_KEYS, JointMachine, JointSpec, MOTOR_IDS, MOTOR_KEYS, Mechanism, condition_number, solve,
+    JOINT_KEYS, JointMachine, JointSpec, Last, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, condition_number,
 };
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
-use sim_components::rigid::{M3, V3, add, cross, dot, exp, log, matmul, mul, transpose};
+use sim_components::platform::{Anchors, M6, moved, settle, solve_mass, times};
+use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
+use sim_core::draw::{self, Motor};
 use sim_core::{
     AxisInfo, Config, ConfigError, Label, Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo,
 };
@@ -145,58 +147,6 @@ fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
-/// A 6 x 6 matrix factored by Gaussian elimination with partial pivoting (P A = L U), to solve with it more than once.
-struct Lu {
-    a: [f64; 36],
-    pivot: [usize; 6],
-}
-
-impl Lu {
-    /// The factors of `m` (row by row); `None` where it is singular.
-    fn of(m: &[f64]) -> Option<Lu> {
-        let mut a: [f64; 36] = std::array::from_fn(|k| m[k]);
-        let mut pivot = [0; 6];
-        for c in 0..6 {
-            let p = (c..6).max_by(|&i, &j| a[i * 6 + c].abs().total_cmp(&a[j * 6 + c].abs()))?;
-            if !(a[p * 6 + c].abs() > 1e-300) {
-                return None;
-            }
-            pivot[c] = p;
-            if p != c {
-                for k in 0..6 {
-                    a.swap(p * 6 + k, c * 6 + k);
-                }
-            }
-            for r in c + 1..6 {
-                let f = a[r * 6 + c] / a[c * 6 + c];
-                a[r * 6 + c] = f;
-                for k in c + 1..6 {
-                    a[r * 6 + k] -= f * a[c * 6 + k];
-                }
-            }
-        }
-        Some(Lu { a, pivot })
-    }
-
-    /// x with A x = b.
-    fn solve(&self, mut b: [f64; 6]) -> [f64; 6] {
-        // The rows' interchanges first, in their order: the multipliers moved with every later interchange.
-        for c in 0..6 {
-            b.swap(c, self.pivot[c]);
-        }
-        for c in 0..6 {
-            for r in c + 1..6 {
-                b[r] -= self.a[r * 6 + c] * b[c];
-            }
-        }
-        for c in (0..6).rev() {
-            let s: f64 = (c + 1..6).map(|k| self.a[c * 6 + k] * b[k]).sum();
-            b[c] = (b[c] - s) / self.a[c * 6 + c];
-        }
-        b
-    }
-}
-
 /// The least distance between the segments p0-p1 and q0-q1.
 pub fn segment_distance(p0: V3, p1: V3, q0: V3, q1: V3) -> f64 {
     let (d1, d2, r) = (sub(p1, p0), sub(q1, q0), sub(p0, q0));
@@ -241,6 +191,16 @@ pub struct Crank {
     pub cos: f64,
 }
 
+/// K = A^-1 diag(m) by rows: the platform's twist per crank rate, from A eliminated.
+fn crank_rates(a: &Lu<6>, legs: &[Leg; 6]) -> Option<M6> {
+    let mut k = [[0.0; 6]; 6];
+    for c in 0..6 {
+        let col = a.solve(std::array::from_fn(|i| if i == c { legs[c].arm } else { 0.0 }))?;
+        (0..6).for_each(|r| k[r][c] = col[r]);
+    }
+    Some(k)
+}
+
 /// The kinematics, apart from masses and drives.
 #[derive(Debug, Clone)]
 pub struct Geometry {
@@ -270,7 +230,7 @@ pub struct Geometry {
     /// The cranks' angles at `home` and the twist per crank angle there (K, 6 x 6): Newton starts from home moved by
     /// K (q - q_home), a guess that depends on q alone (`set_home`); it saves about two of its steps.
     home_q: [f64; 6],
-    home_k: [f64; 36],
+    home_k: M6,
 }
 
 impl Geometry {
@@ -314,25 +274,21 @@ impl Geometry {
             max_condition: f64::INFINITY,
             home: [0.0; 6],
             home_q: [0.0; 6],
-            home_k: [0.0; 36],
+            home_k: [[0.0; 6]; 6],
         }
     }
 
     /// Sets the pose the forward kinematics starts from, and its first-order guess there (none where home is out of
     /// reach or singular).
     pub fn set_home(&mut self, home: [f64; 6]) {
-        (self.home, self.home_q, self.home_k) = (home, [0.0; 6], [0.0; 36]);
+        (self.home, self.home_q, self.home_k) = (home, [0.0; 6], [[0.0; 6]; 6]);
         let mut q = [0.0; 6];
         if !self.inverse(&home, &mut q) {
             return;
         }
         let legs = self.legs_at(&q, [home[0], home[1], home[2]], &Self::rotation(&home));
-        let Some(lu) = Lu::of(&Self::constraint(&legs)) else { return };
-        for c in 0..6 {
-            let col = lu.solve(std::array::from_fn(|i| if i == c { legs[c].arm } else { 0.0 }));
-            (0..6).for_each(|r| self.home_k[r * 6 + c] = col[r]);
-        }
-        self.home_q = q;
+        let Some(k) = Lu::new(&Self::constraint(&legs)).and_then(|lu| crank_rates(&lu, &legs)) else { return };
+        (self.home_q, self.home_k) = (q, k);
     }
 
     pub fn rotation(tool: &[f64]) -> M3 {
@@ -405,74 +361,59 @@ impl Geometry {
         self.inverse(tool, &mut q).then(|| self.legs_at(&q, [tool[0], tool[1], tool[2]], &Self::rotation(tool)))
     }
 
-    /// A (6 x 6, row by row): row i (u_i, b_i x u_i), the rate of rod i's length over the platform's twist.
-    pub fn constraint(legs: &[Leg; 6]) -> [f64; 36] {
-        let mut a = [0.0; 36];
-        for (i, leg) in legs.iter().enumerate() {
-            let m = cross(leg.b, leg.u);
-            a[i * 6..i * 6 + 6].copy_from_slice(&[leg.u[0], leg.u[1], leg.u[2], m[0], m[1], m[2]]);
-        }
-        a
+    /// A by rows: row i (u_i, b_i x u_i), the rate of rod i's length over the platform's twist.
+    pub fn constraint(legs: &[Leg; 6]) -> M6 {
+        std::array::from_fn(|i| {
+            let (u, m) = (legs[i].u, cross(legs[i].b, legs[i].u));
+            [u[0], u[1], u[2], m[0], m[1], m[2]]
+        })
     }
 
     /// The inverse Jacobian (6 x 6, row by row): the crank rates per platform twist, theta' = diag(m)^-1 A xi.
     pub fn inverse_jacobian(legs: &[Leg; 6]) -> Vec<f64> {
         let mut j = Self::constraint(legs);
-        for (i, leg) in legs.iter().enumerate() {
-            j[i * 6..i * 6 + 6].iter_mut().for_each(|v| *v /= leg.arm);
+        for (row, leg) in j.iter_mut().zip(legs) {
+            row.iter_mut().for_each(|v| *v /= leg.arm);
         }
-        j.to_vec()
+        j.concat()
     }
 
     /// The platform's centre and rotation for crank angles, by Newton's method from `home`; `None` where it does not
     /// converge.
     pub fn pose(&self, q: &[f64]) -> Option<(V3, M3)> {
-        self.pose_on(&self.cranks(q), q)
+        self.pose_on(&self.cranks(q), q).map(|(p, r, _)| (p, r))
     }
 
-    /// `pose` with the cranks at `q` known.
-    fn pose_on(&self, cranks: &[Crank; 6], q: &[f64]) -> Option<(V3, M3)> {
+    /// `pose` and the legs there, with the cranks at `q` known.
+    fn pose_on(&self, cranks: &[Crank; 6], q: &[f64]) -> Option<(V3, M3, [Leg; 6])> {
         let dq: [f64; 6] = std::array::from_fn(|c| q[c] - self.home_q[c]);
-        let guess: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| self.home_k[r * 6 + c] * dq[c]).sum());
+        let guess = times(&self.home_k, &dq);
         // Far from home (or out of reach of the guess) Newton starts from home itself.
         let ok = guess.iter().all(|v| v.is_finite() && v.abs() < 0.5);
         let guess = if ok { guess } else { [0.0; 6] };
-        let p = add([self.home[0], self.home[1], self.home[2]], [guess[0], guess[1], guess[2]]);
-        let r = matmul(&exp([guess[3], guess[4], guess[5]]), &Self::rotation(&self.home));
-        self.pose_from(cranks, p, r)
+        let home = ([self.home[0], self.home[1], self.home[2]], Self::rotation(&self.home));
+        self.pose_from(cranks, moved(home, guess), None)
     }
 
-    /// `pose`'s Newton from the platform at `p` turned by `r`, for the cranks at the angles asked for.
-    fn pose_from(&self, cranks: &[Crank; 6], mut p: V3, mut r: M3) -> Option<(V3, M3)> {
-        for _ in 0..40 {
-            let legs = self.legs_on(cranks, p, &r);
-            let miss: [f64; 6] = std::array::from_fn(|i| self.rod - legs[i].length);
-            let worst = miss.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            if !worst.is_finite() {
-                return None;
-            }
-            let step = Lu::of(&Self::constraint(&legs))?.solve(miss);
-            p = add(p, [step[0], step[1], step[2]]);
-            r = matmul(&exp([step[3], step[4], step[5]]), &r);
-            // Within 1e-12 m one more step: Newton's square takes the rest to the rounding (stopping at 1e-13 left some
-            // poses unconverged by their rounding, stopping at 1e-12 left 1e-13 of noise in the pose, which the
-            // controller's differences of the forward kinematics amplify).
-            if worst < 1e-12 {
-                return Some((p, r));
-            }
-        }
-        None
+    /// `pose`'s Newton from the platform at `place`, A^-1 near by `chord`, for the cranks at the angles asked for, and the
+    /// legs (`platform::settle`).
+    fn pose_from(&self, cranks: &[Crank; 6], place: (V3, M3), chord: Option<&M6>) -> Option<(V3, M3, [Leg; 6])> {
+        let miss = |_, legs: &[Leg; 6]| std::array::from_fn(|i| self.rod - legs[i].length);
+        settle(place, chord, |p, r| self.legs_on(cranks, p, r), miss, Self::constraint)
     }
 
     /// The tool pose for crank angles (`pose`); NaN where it does not converge.
     pub fn forward(&self, q: &[f64], tool: &mut [f64]) {
         match self.pose(q) {
-            Some((p, r)) => {
-                let rv = log(&r);
-                tool[..6].copy_from_slice(&[p[0], p[1], p[2], rv[0], rv[1], rv[2]]);
-            }
+            Some((p, r)) => tool[..6].copy_from_slice(&Self::tool(p, &r)),
             None => tool.iter_mut().for_each(|v| *v = f64::NAN),
         }
+    }
+
+    /// The tool pose of the platform at `p` turned by `r`.
+    fn tool(p: V3, r: &M3) -> [f64; 6] {
+        let rv = log(r);
+        [p[0], p[1], p[2], rv[0], rv[1], rv[2]]
     }
 
     /// The condition number of the inverse Jacobian with the turns weighed by the platform radius (the platform
@@ -589,56 +530,31 @@ pub struct RotaryPlatform {
     /// (N); the ball joints' from the working range.
     dead_centre_limit: f64,
     buckling_limit: f64,
-    /// The grid point's pose the dynamics' Newton starts from (`warm_motion`).
-    last: LastFound,
+    /// The grid point's pose Newton starts from, and the last place found (`place`).
+    grid: Anchors,
+    last: Last<6, Place>,
 }
 
-/// What the platform's motion is at crank angles and rates: the pose, the legs, A^-1, K = A^-1 diag(m), the twist and
-/// its acceleration at theta'' = 0.
-struct Motion {
-    tool: [f64; 6],
-    r: M3,
-    legs: [Leg; 6],
-    k: [f64; 36],
-    xi: [f64; 6],
-    xi0: [f64; 6],
-}
-
-/// The pose at a point of the crank angles' grid (`ANCHOR_STEP`) the dynamics' Newton starts from: the grid point's
-/// index, its crank angles, the platform's centre and rotation, and K there.
+/// The platform's place at crank angles: its centre and rotation, its legs, A by rows and factored.
 #[derive(Debug, Clone, Copy)]
-struct Found {
-    key: [i64; 6],
-    q: [f64; 6],
+struct Place {
     p: V3,
     r: M3,
-    k: [f64; 36],
+    legs: [Leg; 6],
+    a: M6,
+    lu: Lu<6>,
+}
+
+/// What the platform's motion is at crank angles and rates: its place, the twist and its acceleration at theta'' = 0.
+struct Motion {
+    at: Place,
+    xi: [f64; 6],
+    xi0: [f64; 6],
 }
 
 /// The grid of crank angles the dynamics' Newton starts from, rad: from the nearest point, so the pose is a function of
 /// the angles alone, whatever was called before (a run, its replay and a perturbed run give the same numbers).
 const ANCHOR_STEP: f64 = 1e-3;
-
-/// The last grid point's pose behind a lock (`Mechanism` is `Send`, and the integrator calls `dynamics` through `&self`).
-#[derive(Debug, Default)]
-struct LastFound(std::sync::Mutex<Option<Found>>);
-
-impl LastFound {
-    fn get(&self) -> Option<Found> {
-        self.0.lock().ok().and_then(|f| *f)
-    }
-    fn set(&self, found: Option<Found>) {
-        if let Ok(mut f) = self.0.lock() {
-            *f = found;
-        }
-    }
-}
-
-impl Clone for LastFound {
-    fn clone(&self) -> Self {
-        Self(std::sync::Mutex::new(self.get()))
-    }
-}
 
 fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let (machine, _) = RotaryPlatform::from_config(cfg)?;
@@ -727,7 +643,8 @@ impl RotaryPlatform {
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             dead_centre_limit: FRAC_PI_2 - cfg.non_negative("ratings.crank_dead_centre_margin_deg")?.to_radians(),
             buckling_limit: euler / cfg.positive("ratings.rod_buckling_safety_factor")?,
-            last: LastFound::default(),
+            grid: Anchors::default(),
+            last: Last::default(),
         };
         let mut joint = RotaryJoint::from_config(cfg)?;
         // A clearance in the rod's ball joints is the crank's play over its length.
@@ -780,67 +697,47 @@ impl RotaryPlatform {
         self.buckling_limit
     }
 
-    /// The platform's motion at crank angles q and rates qd; `None` where the forward kinematics fails or A is
-    /// singular.
+    /// The platform's place at crank angles: Newton from the pose at the nearest point of the `ANCHOR_STEP` grid
+    /// (`Anchors`; the grid point's own as `Geometry::pose` finds it) with A^-1 there, which takes it three cheap steps
+    /// instead of about four; as `Geometry::pose` where that does not converge. `None` where the forward kinematics fails
+    /// or A is singular.
+    fn place(&self, q: &[f64]) -> Option<Place> {
+        self.last.at(q, || {
+            let cranks = self.geo.cranks(q);
+            let (p, r, legs) = self
+                .grid
+                .start(q, ANCHOR_STEP, |grid| {
+                    let (p, r, legs) = self.geo.pose_on(&self.geo.cranks(grid), grid)?;
+                    let lu = Lu::new(&Geometry::constraint(&legs))?;
+                    Some(((p, r), crank_rates(&lu, &legs)?, lu.inverse()?))
+                })
+                .and_then(|(start, chord)| self.geo.pose_from(&cranks, start, Some(&chord)))
+                .or_else(|| self.geo.pose_on(&cranks, q))?;
+            let a = Geometry::constraint(&legs);
+            Some(Place { p, r, legs, a, lu: Lu::new(&a)? })
+        })
+    }
+
+    /// The platform's motion at crank angles q and rates qd (`place`).
     fn motion(&self, q: &[f64], qd: &[f64]) -> Option<Motion> {
-        let cranks = self.geo.cranks(q);
-        self.motion_at(&cranks, qd, self.geo.pose_on(&cranks, q)?)
-    }
-
-    /// `motion` for the dynamics, which runs four times a sub-step: Newton starts from the pose at the nearest point of
-    /// the `ANCHOR_STEP` grid moved by K (q - q_grid), which takes it two steps instead of about four from `forward`'s
-    /// guess; as `motion` where that does not converge. The grid point's pose (by `motion`) is kept until the cranks
-    /// leave its cell. The pose differs from `forward`'s by Newton's tolerance (1e-12 m on the rods, and one step more).
-    fn warm_motion(&self, q: &[f64], qd: &[f64]) -> Option<Motion> {
-        let key: [i64; 6] = std::array::from_fn(|i| (q[i] / ANCHOR_STEP).round() as i64);
-        let cranks = self.geo.cranks(q);
-        let anchor = self.last.get().filter(|f| f.key == key).or_else(|| {
-            let g: [f64; 6] = std::array::from_fn(|i| key[i] as f64 * ANCHOR_STEP);
-            let at_grid = self.geo.cranks(&g);
-            let (p, r) = self.geo.pose_on(&at_grid, &g)?;
-            let found = Found { key, q: g, p, r, k: self.motion_at(&at_grid, &[0.0; 6], (p, r))?.k };
-            self.last.set(Some(found));
-            Some(found)
-        });
-        let warm = anchor.and_then(|f| {
-            let xi: [f64; 6] = std::array::from_fn(|r| (0..6).map(|c| f.k[r * 6 + c] * (q[c] - f.q[c])).sum());
-            self.geo.pose_from(&cranks, add(f.p, [xi[0], xi[1], xi[2]]), matmul(&exp([xi[3], xi[4], xi[5]]), &f.r))
-        });
-        let pose = match warm {
-            Some(pose) => pose,
-            None => self.geo.pose_on(&cranks, q)?,
-        };
-        self.motion_at(&cranks, qd, pose)
-    }
-
-    /// `motion` with the platform's centre and rotation known.
-    fn motion_at(&self, cranks: &[Crank; 6], qd: &[f64], (p, r): (V3, M3)) -> Option<Motion> {
-        let rv = log(&r);
-        let tool = [p[0], p[1], p[2], rv[0], rv[1], rv[2]];
-        let legs = self.geo.legs_on(cranks, p, &r);
-        let lu = Lu::of(&Geometry::constraint(&legs))?;
-        let mut k = [0.0; 36];
-        for c in 0..6 {
-            let col = lu.solve(std::array::from_fn(|i| if i == c { legs[c].arm } else { 0.0 }));
-            (0..6).for_each(|r| k[r * 6 + c] = col[r]);
-        }
-        let xi = lu.solve(std::array::from_fn(|i| legs[i].arm * qd[i]));
+        let at = self.place(q)?;
+        let legs = &at.legs;
+        let xi = at.lu.solve(std::array::from_fn(|i| legs[i].arm * qd[i]))?;
         let (v, w) = ([xi[0], xi[1], xi[2]], [xi[3], xi[4], xi[5]]);
-        let s: [f64; 6] = std::array::from_fn(|i| {
+        let xi0 = at.lu.solve(std::array::from_fn(|i| {
             let leg = &legs[i];
             let slip = sub(add(v, cross(w, leg.b)), scale(leg.t, qd[i]));
             dot(leg.u, leg.t2) * qd[i] * qd[i] - dot(slip, slip) / self.geo.rod - dot(leg.u, cross(w, cross(w, leg.b)))
-        });
-        let xi0 = lu.solve(s);
-        Some(Motion { tool, r, legs, k, xi, xi0 })
+        }))?;
+        Some(Motion { at, xi, xi0 })
     }
 
     /// The platform joint's velocity per crank rate (3 x 6, row by row): K_v + K_w x b.
-    fn joint_jacobian(m: &Motion, b: V3) -> [[f64; 6]; 3] {
+    fn joint_jacobian(k: &M6, b: V3) -> [[f64; 6]; 3] {
         let mut out = [[0.0; 6]; 3];
         for c in 0..6 {
-            let v = [m.k[c], m.k[6 + c], m.k[12 + c]];
-            let w = [m.k[18 + c], m.k[24 + c], m.k[30 + c]];
+            let v = [k[0][c], k[1][c], k[2][c]];
+            let w = [k[3][c], k[4][c], k[5][c]];
             let col = add(v, cross(w, b));
             (0..3).for_each(|r| out[r][c] = col[r]);
         }
@@ -849,42 +746,48 @@ impl RotaryPlatform {
 
     /// The body's mass matrix over the twist (6 x 6), its speed terms c and its weight G, in the base frame.
     /// `body` moves, `weight` weighs (the same but where the rods' shares differ).
-    fn twist_terms(&self, m: &Motion, body: &Body, weight: &Body) -> ([f64; 36], [f64; 6], [f64; 6]) {
-        let s = mul(&m.r, body.moment);
-        let inertia = matmul(&matmul(&m.r, &body.inertia), &transpose(&m.r));
-        let mut mx = [0.0; 36];
+    fn twist_terms(&self, m: &Motion, body: &Body, weight: &Body) -> (M6, [f64; 6], [f64; 6]) {
+        let s = mul(&m.at.r, body.moment);
+        let inertia = matmul(&matmul(&m.at.r, &body.inertia), &transpose(&m.at.r));
+        let mut mx = [[0.0; 6]; 6];
         for i in 0..3 {
-            mx[i * 6 + i] = body.mass;
+            mx[i][i] = body.mass;
             for j in 0..3 {
-                mx[(3 + i) * 6 + 3 + j] = inertia[i][j];
+                mx[3 + i][3 + j] = inertia[i][j];
             }
         }
         // [S]x in the lower left, -[S]x in the upper right.
         let sx = [[0.0, -s[2], s[1]], [s[2], 0.0, -s[0]], [-s[1], s[0], 0.0]];
         for i in 0..3 {
             for j in 0..3 {
-                mx[(3 + i) * 6 + j] = sx[i][j];
-                mx[i * 6 + 3 + j] = -sx[i][j];
+                mx[3 + i][j] = sx[i][j];
+                mx[i][3 + j] = -sx[i][j];
             }
         }
         let w = [m.xi[3], m.xi[4], m.xi[5]];
         let (f, t) = (cross(w, cross(w, s)), cross(w, mul(&inertia, w)));
-        let gw = cross(mul(&m.r, weight.moment), [0.0, 0.0, -self.g]);
+        let gw = cross(mul(&m.at.r, weight.moment), [0.0, 0.0, -self.g]);
         (mx, [f[0], f[1], f[2], t[0], t[1], t[2]], [0.0, 0.0, -weight.mass * self.g, gw[0], gw[1], gw[2]])
     }
 
     /// The force along each rod (compression positive, N) at crank angles, rates and accelerations: A^T f = W, the
     /// platform's required wrench with the rods' upper sixth and half their middle carried at the platform joints.
     pub fn rod_forces(&self, q: &[f64], qd: &[f64], qdd: &[f64]) -> Option<[f64; 6]> {
-        let m = self.motion(q, qd)?;
-        let xi_acc: [f64; 6] = std::array::from_fn(|r| m.xi0[r] + (0..6).map(|c| m.k[r * 6 + c] * qdd[c]).sum::<f64>());
+        self.rod_forces_in(&self.motion(q, qd)?, qd, qdd)
+    }
+
+    /// `rod_forces` in the platform's motion `m`.
+    fn rod_forces_in(&self, m: &Motion, qd: &[f64], qdd: &[f64]) -> Option<[f64; 6]> {
+        let legs = &m.at.legs;
+        let along = m.at.lu.solve(std::array::from_fn(|c| legs[c].arm * qdd[c]))?;
+        let xi_acc: [f64; 6] = std::array::from_fn(|r| m.xi0[r] + along[r]);
         let body = self.body();
-        let (mx, c, g) = self.twist_terms(&m, &body, &body);
-        let mut wrench: [f64; 6] =
-            std::array::from_fn(|r| (0..6).map(|k| mx[r * 6 + k] * xi_acc[k]).sum::<f64>() + c[r] - g[r]);
+        let (mx, c, g) = self.twist_terms(m, &body, &body);
+        let moved = times(&mx, &xi_acc);
+        let mut wrench: [f64; 6] = std::array::from_fn(|r| moved[r] + c[r] - g[r]);
         let (v_acc, w_acc, w) =
             ([xi_acc[0], xi_acc[1], xi_acc[2]], [xi_acc[3], xi_acc[4], xi_acc[5]], [m.xi[3], m.xi[4], m.xi[5]]);
-        for (i, leg) in m.legs.iter().enumerate() {
+        for (i, leg) in legs.iter().enumerate() {
             let a_high = add(add(v_acc, cross(w_acc, leg.b)), cross(w, cross(w, leg.b)));
             let a_low = add(scale(leg.t, qdd[i]), scale(leg.t2, qd[i] * qd[i]));
             let a_mid = scale(add(a_low, a_high), 0.5);
@@ -896,19 +799,136 @@ impl RotaryPlatform {
                 wrench[3 + k] += t[k];
             }
         }
-        let a = Geometry::constraint(&m.legs);
-        let at: Vec<f64> = (0..36).map(|k| a[(k % 6) * 6 + k / 6]).collect();
-        let f = solve(&at, &wrench)?;
-        Some(std::array::from_fn(|i| f[i]))
+        Lu::new(&std::array::from_fn(|r| std::array::from_fn(|c| m.at.a[c][r])))?.solve(wrench)
+    }
+}
+
+impl RotaryPlatform {
+    /// Base and platform as hexagons through their joints, each crank and rod, the motor with its gearbox behind each
+    /// crank along its axis, the payload at its centre of mass.
+    fn draw(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], cables: bool, out: &mut Scene) {
+        let mut tool = [0.0; 6];
+        self.geo.forward(q, &mut tool);
+        if !tool.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let r = Geometry::rotation(&tool);
+        let p = [tool[0], tool[1], tool[2]];
+        let legs = self.geo.legs_at(q, p, &r);
+        // Which way is out of the machine along each crank's axis: the axes of a pair point opposite ways.
+        let outwards = |i: usize| if dot(self.geo.axis[i], self.geo.base[i]) > 0.0 { 1.0 } else { -1.0 };
+        // The frame lies under the gearboxes, clear of the cranks.
+        let under =
+            |i: usize| add(self.geo.base[i], add(scale(self.geo.axis[i], 0.07 * outwards(i)), [0.0, 0.0, -0.065]));
+        for i in 0..6 {
+            let next = (i + 1) % 6;
+            out.parts.push(Part::new(
+                "base",
+                Shape::Segment { to: under(next), width: 0.04 },
+                under(i),
+                [0.55, 0.57, 0.6],
+            ));
+            out.parts.push(Part::new(
+                "platform",
+                Shape::Segment { to: legs[next].joint, width: 0.04 },
+                legs[i].joint,
+                [0.3, 0.45, 0.7],
+            ));
+        }
+        for (i, leg) in legs.iter().enumerate() {
+            let (b, k) = (self.geo.base[i], self.geo.axis[i]);
+            out.parts.push(Part::new("crank", Shape::Segment { to: leg.tip, width: 0.04 }, b, [0.45, 0.47, 0.5]));
+            out.parts.push(Part::new("rod", Shape::Segment { to: leg.joint, width: 0.02 }, leg.tip, [0.85, 0.86, 0.9]));
+            for joint in [leg.tip, leg.joint] {
+                let ball = Shape::Cylinder { radius: 0.026, length: 0.045 };
+                let across = draw::facing(k, [0.0, 0.0, 1.0]);
+                out.parts.push(Part::new("ball-joint", ball, joint, [0.7, 0.7, 0.74]).facing(across).seen());
+            }
+            // The motors stand outside, those of a pair mirrored. A positive crank angle lifts the crank from its zero
+            // direction, right-handed about its axis k: clockwise for a motor whose shaft points along -k.
+            let side = outwards(i);
+            let motor = Motor {
+                size: [0.09, 0.14, 0.09],
+                gearbox: Some([0.042, 0.09]),
+                rotor: rotors[i],
+                reversed: side > 0.0,
+                color: [0.9, 0.45, 0.1],
+            };
+            let plug = draw::swing_drive(&mut out.parts, b, scale(k, -side), [0.0, 0.0, 1.0], 0.05, 0.0, motor);
+            if cables {
+                // To a box on the frame between the pair's motors, over their middle's way out.
+                let middle = scale(add(under(i), under(i ^ 1)), 0.5);
+                let out_by = |by: f64, z: f64| {
+                    let radius = middle[0].hypot(middle[1]);
+                    let beside = scale(sub(under(i), middle), 0.02 / norm(sub(under(i), middle)).max(1e-9));
+                    add(add(scale([middle[0], middle[1], 0.0], 1.0 + by / radius), [0.0, 0.0, middle[2] + z]), beside)
+                };
+                draw::motor_cable(
+                    &mut out.parts,
+                    &[plug[0], plug[1], out_by(0.16, 0.05), out_by(0.05, 0.03), out_by(0.0, 0.03)],
+                );
+            }
+            out.labels.push(Label {
+                pos: add(b, add(scale(k, 0.3 * side), [0.0, 0.0, -0.05])),
+                owner_key: MOTOR_KEYS[i],
+                value: rotor_speeds[i] * 60.0 / TAU,
+                unit_key: "unit-rpm",
+                decimals: 0,
+            });
+            out.labels.push(Label {
+                pos: add(leg.tip, [0.0, 0.0, 0.05]),
+                owner_key: JOINT_KEYS[i],
+                value: q[i].to_degrees(),
+                unit_key: "unit-deg",
+                decimals: 1,
+            });
+        }
+        let joints: Vec<V3> = legs.iter().map(|leg| leg.joint).collect();
+        draw::deck(&mut out.parts, &joints, 0.012, [0.3, 0.45, 0.7]);
+        let (plate, middle) = (Shape::Box { size: [0.1, 0.1, 0.03] }, add(p, mul(&r, [0.0, 0.0, 0.015])));
+        out.parts.push(Part::new("tool", plate, middle, [0.2, 0.22, 0.26]).facing(r));
+        if self.payload_share > 0.0 && self.payload.mass > 0.0 {
+            let at = scale(self.payload.moment, 1.0 / self.payload.mass);
+            draw::gripper(&mut out.parts, middle, add(p, mul(&r, at)), 0.08);
+            let load = Shape::Box { size: [0.3, 0.3, 0.3] };
+            out.parts.push(Part::new("payload", load, add(p, mul(&r, at)), [0.2, 0.7, 0.3]).facing(r));
+        }
+        out.labels.push(Label {
+            pos: add(p, [0.0, 0.0, 0.5]),
+            owner_key: "axis-z",
+            value: p[2],
+            unit_key: "unit-m",
+            decimals: 3,
+        });
     }
 }
 
 impl Mechanism for RotaryPlatform {
+    fn as_it_is(&self) -> Option<Self> {
+        Some(self.clone())
+    }
     fn own_legs(&self) -> bool {
         true
     }
+    /// The joints' radii and half angles place them in their planes, `geometry.axis_turn_deg` turns the crank's axis in the
+    /// base's: a crank's axis can be off in height, its tip along the axis, a platform joint square to the platform, and the
+    /// axis can lean out of the base's plane.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let Some(legs) = self.geo.legs(tool) else { return Vec::new() };
+        let normal = mul(&Geometry::rotation(tool), Z);
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: legs[i].tip,
+            foot: legs[i].joint,
+            top_off: vec![Z, self.geo.axis[i]],
+            foot_off: vec![normal],
+            pivot: self.geo.base[i],
+            leans: vec![self.geo.dir[i]],
+        };
+        (0..6).map(leg).collect()
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        let Some(m) = self.warm_motion(q, qd) else {
+        let Some((m, k)) = self.motion(q, qd).and_then(|m| crank_rates(&m.at.lu, &m.at.legs).map(|k| (m, k))) else {
             mass.fill(f64::NAN);
             bias.fill(f64::NAN);
             return;
@@ -919,19 +939,19 @@ impl Mechanism for RotaryPlatform {
         // m/3 (L^T a_C + H^T a_P) + m/6 (L^T a_P + H^T a_C), t . a_C = t . t2 theta'^2 = 0. Their weight m/2 (L_z + H_z).
         let (inertial, weighing) = (self.body().plus(&self.rods_inertia), self.body().plus(&self.rods_weight));
         let (mx, c, g) = self.twist_terms(&m, &inertial, &weighing);
-        let need: [f64; 6] =
-            std::array::from_fn(|r| (0..6).map(|k| mx[r * 6 + k] * m.xi0[k]).sum::<f64>() + c[r] - g[r]);
+        let at_xi0 = times(&mx, &m.xi0);
+        let need: [f64; 6] = std::array::from_fn(|r| at_xi0[r] + c[r] - g[r]);
         // M_xi K, then K^T of it.
-        let mk: [f64; 36] = std::array::from_fn(|rc| (0..6).map(|k| mx[rc / 6 * 6 + k] * m.k[k * 6 + rc % 6]).sum());
+        let mk: M6 = std::array::from_fn(|r| std::array::from_fn(|c| (0..6).map(|l| mx[r][l] * k[l][c]).sum()));
         for i in 0..6 {
-            bias[i] = (0..6).map(|r| m.k[r * 6 + i] * need[r]).sum();
+            bias[i] = (0..6).map(|r| k[r][i] * need[r]).sum();
             for j in 0..6 {
-                mass[i * 6 + j] = (0..6).map(|r| m.k[r * 6 + i] * mk[r * 6 + j]).sum();
+                mass[i * 6 + j] = (0..6).map(|r| k[r][i] * mk[r][j]).sum();
             }
         }
         let (rod, w) = (self.rod_mass, [m.xi[3], m.xi[4], m.xi[5]]);
-        for (i, leg) in m.legs.iter().enumerate() {
-            let high = Self::joint_jacobian(&m, leg.b);
+        for (i, leg) in m.at.legs.iter().enumerate() {
+            let high = Self::joint_jacobian(&k, leg.b);
             let a_high = add(add([m.xi0[0], m.xi0[1], m.xi0[2]], cross([m.xi0[3], m.xi0[4], m.xi0[5]], leg.b)), {
                 cross(w, cross(w, leg.b))
             });
@@ -949,6 +969,51 @@ impl Mechanism for RotaryPlatform {
         }
     }
 
+    /// In the twist, without K: theta' = B xi, B = diag(1 / arm) A, theta'' = B (xi' - xi0). B^T times the joints' equation
+    /// (`dynamics`), with h_i = (t_i, b_i x t_i), the rate t_i . (v + w x b_i) of rod i's cross term over the twist:
+    ///
+    /// ```text
+    /// (M_xi + sum m/6 (h_i B_i^T + B_i h_i^T) + (I_c + m/3 t^2) B_i B_i^T) (xi' - xi0) = B^T (tau - s) - need
+    ///     - sum m/6 (a_C, b x a_C)
+    /// ```
+    ///
+    /// s the terms of h that act on the crank itself.
+    fn accelerate(&self, q: &[f64], qd: &[f64], force: &[f64], acc: &mut [f64]) -> bool {
+        let found = self.motion(q, qd).and_then(|m| {
+            let (inertial, weighing) = (self.body().plus(&self.rods_inertia), self.body().plus(&self.rods_weight));
+            let (mut mx, c, g) = self.twist_terms(&m, &inertial, &weighing);
+            let at_xi0 = times(&mx, &m.xi0);
+            let mut wrench: [f64; 6] = std::array::from_fn(|r| g[r] - at_xi0[r] - c[r]);
+            let (rod, w) = (self.rod_mass, [m.xi[3], m.xi[4], m.xi[5]]);
+            let (v0, w0) = ([m.xi0[0], m.xi0[1], m.xi0[2]], [m.xi0[3], m.xi0[4], m.xi0[5]]);
+            let turning = self.crank_inertia + rod / 3.0 * self.geo.crank * self.geo.crank;
+            let mut b = m.at.a;
+            for (i, leg) in m.at.legs.iter().enumerate() {
+                b[i].iter_mut().for_each(|v| *v /= leg.arm);
+                let a_high = add(add(v0, cross(w0, leg.b)), cross(w, cross(w, leg.b)));
+                let own = rod / 6.0 * dot(leg.t, a_high)
+                    + self.g * (self.crank_mass * self.crank_cg + 0.5 * rod * self.geo.crank) * leg.cos;
+                let a_low = scale(leg.t2, qd[i] * qd[i] * rod / 6.0);
+                let (turn, swing) = (cross(leg.b, leg.t), cross(leg.b, a_low));
+                let h = [leg.t[0], leg.t[1], leg.t[2], turn[0], turn[1], turn[2]].map(|v| rod / 6.0 * v);
+                let push = force[i] - own;
+                for r in 0..6 {
+                    wrench[r] += b[i][r] * push - if r < 3 { a_low[r] } else { swing[r - 3] };
+                    let half = h[r] + turning * b[i][r];
+                    for c in 0..6 {
+                        mx[r][c] += half * b[i][c] + b[i][r] * h[c];
+                    }
+                }
+            }
+            Some(times(&b, &solve_mass(&mx, wrench)?))
+        });
+        match found {
+            Some(theta) => acc[..6].copy_from_slice(&theta),
+            None => acc.fill(f64::NAN),
+        }
+        true
+    }
+
     /// The body at its centre of mass with its inertia about it, the rods' three points each, the cranks turning about
     /// their axes, each rotor spinning along its crank's axis.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
@@ -956,11 +1021,12 @@ impl Mechanism for RotaryPlatform {
         let m = self.motion(q, qd)?;
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         let body = self.body();
-        let (p, v, w) = ([m.tool[0], m.tool[1], m.tool[2]], [m.xi[0], m.xi[1], m.xi[2]], [m.xi[3], m.xi[4], m.xi[5]]);
+        let (p, turn) = (m.at.p, &m.at.r);
+        let (v, w) = ([m.xi[0], m.xi[1], m.xi[2]], [m.xi[3], m.xi[4], m.xi[5]]);
         if body.mass > 0.0 {
-            let rc = scale(mul(&m.r, body.moment), 1.0 / body.mass);
+            let rc = scale(mul(turn, body.moment), 1.0 / body.mass);
             add_point(&mut f, body.mass, add(p, rc), add(v, cross(w, rc)));
-            let about_p = matmul(&matmul(&m.r, &body.inertia), &transpose(&m.r));
+            let about_p = matmul(&matmul(turn, &body.inertia), &transpose(turn));
             let own: M3 = std::array::from_fn(|i| {
                 std::array::from_fn(|j| {
                     about_p[i][j] - body.mass * (if i == j { dot(rc, rc) } else { 0.0 } - rc[i] * rc[j])
@@ -968,8 +1034,9 @@ impl Mechanism for RotaryPlatform {
             });
             let spin = mul(&own, w);
             (0..3).for_each(|k| f.angular[k] += spin[k]);
+            sim_components::base::add_inertia(&mut f, &own);
         }
-        for (i, leg) in m.legs.iter().enumerate() {
+        for (i, leg) in m.at.legs.iter().enumerate() {
             let (v_low, v_high) = (scale(leg.t, qd[i]), add(v, cross(w, leg.b)));
             add_point(&mut f, self.rod_mass / 6.0, leg.tip, v_low);
             add_point(&mut f, self.rod_mass / 6.0, leg.joint, v_high);
@@ -996,14 +1063,11 @@ impl Mechanism for RotaryPlatform {
     }
 
     fn potential(&self, q: &[f64]) -> f64 {
-        let mut tool = [0.0; 6];
-        self.geo.forward(q, &mut tool);
-        let r = Geometry::rotation(&tool);
-        let legs = self.geo.legs_at(q, [tool[0], tool[1], tool[2]], &r);
+        let Some(Place { p, r, legs, .. }) = self.place(q) else { return f64::NAN };
         let body = self.body();
         let rods: f64 = legs.iter().map(|l| 0.5 * self.rod_mass * (l.tip[2] + l.joint[2])).sum();
         let cranks: f64 = q[..6].iter().map(|t| self.crank_mass * self.crank_cg * t.sin()).sum();
-        self.g * (body.mass * tool[2] + mul(&r, body.moment)[2] + rods + cranks)
+        self.g * (body.mass * p[2] + mul(&r, body.moment)[2] + rods + cranks)
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.payload_share = if attached { 1.0 } else { 0.0 };
@@ -1013,7 +1077,29 @@ impl Mechanism for RotaryPlatform {
     }
 
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
-        self.geo.forward(q, tool);
+        match self.place(q) {
+            Some(at) => tool[..6].copy_from_slice(&Geometry::tool(at.p, &at.r)),
+            None => tool.fill(f64::NAN),
+        }
+    }
+    /// The twist per crank K, its turns as the rotation vector's rates (`left_jacobian_inverse`).
+    fn forward_with_jacobian(&self, q: &[f64], tool: &mut [f64], jac: &mut [f64]) -> bool {
+        match self.place(q).and_then(|at| crank_rates(&at.lu, &at.legs).map(|k| (at, k))) {
+            Some((at, k)) => {
+                let pose = Geometry::tool(at.p, &at.r);
+                tool[..6].copy_from_slice(&pose);
+                let turns = left_jacobian_inverse([pose[3], pose[4], pose[5]]);
+                for c in 0..6 {
+                    let turn = mul(&turns, [k[3][c], k[4][c], k[5][c]]);
+                    (0..3).for_each(|r| (jac[r * 6 + c], jac[(3 + r) * 6 + c]) = (k[r][c], turn[r]));
+                }
+            }
+            None => {
+                tool.fill(f64::NAN);
+                jac.fill(f64::NAN);
+            }
+        }
+        true
     }
     fn inverse(&self, tool: &[f64], q: &mut [f64]) -> bool {
         self.geo.inverse(tool, q)
@@ -1083,12 +1169,12 @@ impl Mechanism for RotaryPlatform {
             out.extend(std::iter::repeat_n(f64::NAN, 31));
             return;
         };
-        let angles = self.geo.angles(&m.legs, &m.r);
-        let forces = self.rod_forces(q, qd, qdd).unwrap_or([f64::NAN; 6]);
+        let angles = self.geo.angles(&m.at.legs, &m.at.r);
+        let forces = self.rod_forces_in(&m, qd, qdd).unwrap_or([f64::NAN; 6]);
         for i in 0..6 {
             out.extend([angles[i][0], forces[i], forces[i].max(0.0), angles[i][1], angles[i][2]]);
         }
-        out.push(self.geo.condition(&m.tool));
+        out.push(self.geo.condition(&Geometry::tool(m.at.p, &m.at.r)));
     }
     /// Per leg: the dead centre's margin, the rod's buckling, both ball joints' angles.
     fn rating_checks(&self) -> Vec<RatingCheck> {
@@ -1133,89 +1219,21 @@ impl Mechanism for RotaryPlatform {
         &["tool", "payload"]
     }
 
-    /// Base and platform as hexagons through their joints, each crank and rod, the motor with its gearbox behind each
-    /// crank along its axis, the payload at its centre of mass.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let mut tool = [0.0; 6];
-        self.geo.forward(q, &mut tool);
-        if !tool.iter().all(|v| v.is_finite()) {
-            return;
+        self.draw(q, rotors, rotor_speeds, true, out);
+    }
+    /// Without the cables, which the collision checks do not look at.
+    fn solids(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.draw(q, rotors, rotor_speeds, false, out);
+    }
+    /// What each rod pushes the platform with, along itself, and its crank back.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
+        let (Some(at), Some(forces)) = (self.place(q), self.rod_forces(q, qd, qdd)) else { return };
+        for (leg, f) in at.legs.iter().zip(forces) {
+            out.push(sim_core::Arrow { pos: leg.joint, force: scale(leg.u, f), owner_key: "force-rod" });
+            out.push(sim_core::Arrow { pos: leg.tip, force: scale(leg.u, -f), owner_key: "force-rod" });
         }
-        let r = Geometry::rotation(&tool);
-        let p = [tool[0], tool[1], tool[2]];
-        let legs = self.geo.legs_at(q, p, &r);
-        for i in 0..6 {
-            let next = (i + 1) % 6;
-            out.parts.push(Part::new(
-                "base",
-                Shape::Segment { to: self.geo.base[next], width: 0.04 },
-                self.geo.base[i],
-                [0.55, 0.57, 0.6],
-            ));
-            out.parts.push(Part::new(
-                "platform",
-                Shape::Segment { to: legs[next].joint, width: 0.04 },
-                legs[i].joint,
-                [0.3, 0.45, 0.7],
-            ));
-        }
-        for (i, leg) in legs.iter().enumerate() {
-            let (b, k) = (self.geo.base[i], self.geo.axis[i]);
-            out.parts.push(Part::new("crank", Shape::Segment { to: leg.tip, width: 0.04 }, b, [0.45, 0.47, 0.5]));
-            out.parts.push(Part::new("rod", Shape::Segment { to: leg.joint, width: 0.02 }, leg.tip, [0.85, 0.86, 0.9]));
-            out.parts.push(Part::new(
-                "gearbox",
-                Shape::Segment { to: add(b, scale(k, -0.12)), width: 0.08 },
-                add(b, scale(k, -0.03)),
-                [0.25, 0.25, 0.28],
-            ));
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Segment { to: add(b, scale(k, -0.25)), width: 0.09 },
-                add(b, scale(k, -0.12)),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, add(b, scale(k, -0.27)), [0.1; 3])
-                    .turned(rotors[i]),
-            );
-            out.labels.push(Label {
-                pos: add(b, add(scale(k, -0.3), [0.0, 0.0, -0.05])),
-                owner_key: MOTOR_KEYS[i],
-                value: rotor_speeds[i] * 60.0 / TAU,
-                unit_key: "unit-rpm",
-                decimals: 0,
-            });
-            out.labels.push(Label {
-                pos: add(leg.tip, [0.0, 0.0, 0.05]),
-                owner_key: JOINT_KEYS[i],
-                value: q[i].to_degrees(),
-                unit_key: "unit-deg",
-                decimals: 1,
-            });
-        }
-        out.parts.push(Part::new(
-            "tool",
-            Shape::Box { size: [0.1, 0.1, 0.03] },
-            add(p, mul(&r, [0.0, 0.0, 0.015])),
-            [0.2, 0.22, 0.26],
-        ));
-        if self.payload_share > 0.0 && self.payload.mass > 0.0 {
-            let at = scale(self.payload.moment, 1.0 / self.payload.mass);
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.3, 0.3, 0.3] },
-                add(p, mul(&r, at)),
-                [0.2, 0.7, 0.3],
-            ));
-        }
-        out.labels.push(Label {
-            pos: add(p, [0.0, 0.0, 0.5]),
-            owner_key: "axis-z",
-            value: p[2],
-            unit_key: "unit-m",
-            decimals: 3,
-        });
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some([tool[0], tool[1], tool[2]])

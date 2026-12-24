@@ -72,6 +72,9 @@ impl<'a> Entity<'a> {
     }
 }
 
+/// Names are read so far, in bytes: one may be as long as the file and stand at everything in it.
+const LONGEST: usize = 200;
+
 /// Lists in lists: more than any schema has.
 const DEEPEST: usize = 24;
 
@@ -129,9 +132,13 @@ impl<'a> File<'a> {
     }
 
     pub fn get(&self, id: u64) -> Option<Entity<'a>> {
+        // What is not there is looked for as well.
+        if !self.burn(100) {
+            return None;
+        }
         let at = self.index.binary_search_by_key(&id, |entry| entry.0).ok()?;
         let (_, start, end) = self.index[at];
-        if !self.burn(4 * (end - start)) {
+        if !self.burn(10 * (end - start)) {
             return None;
         }
         let mut scan = Scan { text: &self.text[..end], at: start };
@@ -162,7 +169,8 @@ impl<'a> File<'a> {
 
     /// `#12 PLANE`, for the user to find it.
     pub fn show(&self, id: u64) -> String {
-        format!("#{id} {}", self.get(id).map_or("", |e| e.kind()))
+        let kind = self.get(id).map_or("", |e| e.kind());
+        format!("#{id} {}", &kind[..kind.len().min(LONGEST)])
     }
 }
 
@@ -305,6 +313,9 @@ impl<'a> Scan<'a> {
             }
             c if c.is_ascii_alphabetic() => {
                 self.word();
+                self.space();
+                // Only a list may follow: words after words would go as deep as there are any.
+                self.peek().filter(|c| *c == b'(')?;
                 match self.value(depth + 1)? {
                     Value::List(list) => Some(Value::Typed(list)),
                     _ => None,
@@ -324,6 +335,8 @@ impl<'a> Scan<'a> {
 /// A string of the file as it reads: `''`, `\\`, `\X\E4`, `\S\d`, `\X2\00E4\X0\` and `\X4\...\X0\` resolved; bytes past
 /// ASCII, which the norm does not have but programs write, as UTF-8 or else Latin-1.
 pub fn text(raw: &[u8]) -> String {
+    let within = |end: &usize| raw.get(*end).is_none_or(|b| b & 0xC0 != 0x80);
+    let raw = &raw[..(0..=raw.len().min(LONGEST)).rev().find(within).unwrap_or(0)];
     let raw: String = match std::str::from_utf8(raw) {
         Ok(text) => text.into(),
         Err(_) => raw.iter().map(|&b| b as char).collect(),

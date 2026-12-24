@@ -4,6 +4,7 @@
 //! or, slanted, capsules.
 
 use crate::conveyor::Conveyor;
+use sim_core::draw::M3;
 use sim_core::scene::{Course, Motion};
 use sim_core::{Aabb, Capsule, Config, ConfigError, Machine, MachineEntry, Obstacle};
 
@@ -128,12 +129,48 @@ impl Bodies {
         Self { boxes: machine.collision_bodies(state), capsules: machine.collision_capsules(state) }
     }
 
+    /// The machine's parts and the obstacles `around`, for what falls among them (`Machine::fall`).
+    pub fn among(machine: &dyn Machine, state: &[f64], around: &[Aabb]) -> Self {
+        let mut all = Self::of(machine, state);
+        all.boxes.extend_from_slice(around);
+        all
+    }
+
     /// The nearest points and the clearance (`Aabb::gap`, `Capsule::gap`) of the part nearest to the box `other`;
     /// `None` without parts.
     pub fn gap(&self, other: &Aabb) -> Option<([f64; 3], [f64; 3], f64)> {
         let boxes = self.boxes.iter().map(|b| b.gap(other));
         boxes.chain(self.capsules.iter().map(|c| c.gap(other))).min_by(|a, b| a.2.total_cmp(&b.2))
     }
+}
+
+/// How deep the parts of `machine` at `state` stand in the box `other` for the push it gives them (effects.crash): of the
+/// deepest one; negative, its clearance, where none touches. A box that stands turned (`Machine::collision_turns`) touches
+/// with its corners, each back from the furthest by what the turn puts it, and they share the push: the depth is
+/// sum d^3 / sum d^2 over the corners inside. That is d for a face that lies flat and for one corner alone, and between the
+/// two it goes smoothly, so that the push, its slope, comes from one energy and turns the face back flat. By the furthest
+/// corner alone the push jumped from one to the other step by step as a flat face rocked.
+pub fn shared_depth(machine: &dyn Machine, state: &[f64], other: &Aabb) -> f64 {
+    let bodies = Bodies::of(machine, state);
+    // The axis the box has to leave along and how far, where the two overlap (`Aabb::gap`).
+    let inside = |b: &Aabb| {
+        let ((lo, hi), (from, to)) = (b.extent(), other.extent());
+        let over = (0..3).map(|i| (i, f64::min(hi[i] - from[i], to[i] - lo[i])));
+        over.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, depth)| *depth > 0.0)
+    };
+    let touches = bodies.boxes.iter().any(|b| inside(b).is_some());
+    let turns = if touches { machine.collision_turns(state) } else { Vec::new() };
+    let turned = |i: usize| turns.get(i).filter(|_| turns.len() == bodies.boxes.len());
+    let boxes = bodies.boxes.iter().enumerate().map(|(i, b)| match (turned(i), inside(b)) {
+        (Some((size, rot)), Some((axis, depth))) => {
+            let edges: [f64; 3] = std::array::from_fn(|k| (rot[axis][k] * size[k]).abs());
+            let corner = |c: usize| depth - (0..3).filter(|k| (c >> k) & 1 == 1).map(|k| edges[k]).sum::<f64>();
+            let sum = |n: i32| (0..8).map(|c| corner(c).max(0.0).powi(n)).sum::<f64>();
+            sum(3) / sum(2)
+        }
+        _ => -b.gap(other).2,
+    });
+    boxes.chain(bodies.capsules.iter().map(|c| -c.gap(other).2)).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// The least clearance between the parts `bodies` and the obstacles: which obstacle, the nearest points and the
@@ -276,14 +313,28 @@ impl PlanCheck {
     pub(crate) fn look_at_own(&mut self, machine: &dyn Machine, state: &[f64], boxes: &[Aabb], pose: &[f64]) {
         let capsules = machine.self_collision_capsules(state);
         let connected = || machine.connected_bodies(state, boxes.len(), capsules.len());
-        self.look_at_parts(boxes, &capsules, connected, pose);
+        // Only a capsule asks how a box stands.
+        let turns = if capsules.is_empty() { Vec::new() } else { machine.collision_turns(state) };
+        self.look_at_turned(boxes, &turns, &capsules, connected, pose);
     }
 
-    /// `look_at_own` for parts given: `connected` tells the joined pairs of these parts where the machine knows them
-    /// (`Machine::connected_bodies`), asked once for each number of boxes and capsules that `at_start` did not see.
+    /// `look_at_turned` with all boxes upright.
     pub fn look_at_parts(
         &mut self,
         boxes: &[Aabb],
+        capsules: &[Capsule],
+        connected: impl FnOnce() -> Option<Vec<(usize, usize)>>,
+        pose: &[f64],
+    ) {
+        self.look_at_turned(boxes, &[], capsules, connected, pose);
+    }
+
+    /// `look_at_own` for parts given: `turned` are the boxes as they stand (`Machine::collision_turns`), `connected` tells
+    /// the joined pairs of these parts where the machine knows them (`Machine::connected_bodies`), asked once for each number of boxes and capsules that `at_start` did not see.
+    fn look_at_turned(
+        &mut self,
+        boxes: &[Aabb],
+        turned: &[([f64; 3], M3)],
         capsules: &[Capsule],
         connected: impl FnOnce() -> Option<Vec<(usize, usize)>>,
         pose: &[f64],
@@ -309,7 +360,20 @@ impl PlanCheck {
                 if bound > 0.0 && bound >= best {
                     continue;
                 }
-                let gap = a.gap(&b);
+                // A capsule against a box as it stands turned; against the box round it where that is far enough.
+                let stands = turned.get(i).filter(|_| j >= boxes.len());
+                let gap = match (a.gap(&b), stands) {
+                    (gap, Some((size, rot))) if gap < best => {
+                        let own = |p: [f64; 3]| {
+                            let d: [f64; 3] = std::array::from_fn(|k| p[k] - boxes[i].centre[k]);
+                            std::array::from_fn(|k| (0..3).map(|l| rot[l][k] * d[l]).sum())
+                        };
+                        let c = &capsules[j - boxes.len()];
+                        let c = Capsule { from: own(c.from), to: own(c.to), radius: c.radius };
+                        c.gap(&Aabb { centre: [0.0; 3], size: *size }).2
+                    }
+                    (gap, _) => gap,
+                };
                 if gap < best {
                     (best, found) = (gap, Some((i, j)));
                 }

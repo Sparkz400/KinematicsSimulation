@@ -214,6 +214,7 @@ pub fn build(entry: &MachineEntry, config: &Config) -> Result<Box<dyn Machine>, 
 /// a held 694.28 Hz mode was paired with a roller friction pole, 101.8 Hz, until 21 November), scaled so
 /// that the tool moves by at most 1 m per unit (or, where it does not move, the largest entry is 1).
 pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result<Vec<ModeView>, ConfigError> {
+    crate::analysis::heavy("mode_views");
     let machine = build(entry, config)?;
     let modes = machine.modes(pose);
     if modes.is_empty() {
@@ -382,6 +383,7 @@ pub fn slice_pose(machine: &dyn Machine, z: f64) -> Option<Vec<f64>> {
 /// The slice at `z` with `n` nodes a side (see `Slice`); the axes beyond the third at the middle of their ranges
 /// (`slice_pose`, which also says when there is none).
 pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) -> Option<Slice> {
+    crate::analysis::heavy("workspace_slice");
     let mut pose = slice_pose(machine, z)?;
     let axes = machine.axes();
     let span = |a: &sim_core::AxisInfo| (a.min - (a.max - a.min) / 2.0, a.max + (a.max - a.min) / 2.0);
@@ -389,6 +391,7 @@ pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) ->
     let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (n - 1) as f64;
     let mut slice = Slice { x, y, n, condition: Vec::new(), goes: Vec::new(), acceleration: Vec::new() };
     for j in 0..n {
+        crate::analysis::check_cancelled();
         for i in 0..n {
             (pose[0], pose[1], pose[2]) = (at(x, i), at(y, j), z);
             let condition = machine.condition(&pose).unwrap_or(f64::INFINITY);
@@ -402,6 +405,87 @@ pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) ->
         }
     }
     Some(slice)
+}
+
+/// The workspace map of a config (`workspace`).
+pub struct Workspace {
+    pub slice: Slice,
+    /// Where the third axis stands.
+    pub z: f64,
+    pub axes: Vec<sim_core::AxisInfo>,
+    /// The highest condition number the config rates (`ratings.max_condition_number`), 10 where it has none.
+    pub limit: f64,
+}
+
+/// The slice at `z` (the middle of the third axis's range without it) with `n` nodes a side, each motor at its own drive's
+/// peak torque. Refused for a machine without a map (`slice_pose`) and for a `z` outside the third axis's range.
+pub fn workspace(entry: &MachineEntry, cfg: &Config, z: Option<f64>, n: usize) -> Result<Workspace, ConfigError> {
+    let sim = crate::Sim::new(entry, cfg)?;
+    let none = || ConfigError::Part("workspace-none", entry.id.to_string());
+    let axes = sim.machine.axes().to_vec();
+    let third = axes.get(2).ok_or_else(none)?;
+    let z = z.unwrap_or((third.min + third.max) / 2.0);
+    if !(third.min..=third.max).contains(&z) {
+        return Err(ConfigError::Part("workspace-z", format!("z {z}, {} to {}", third.min, third.max)));
+    }
+    let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
+    let slice = workspace_slice(sim.machine.as_ref(), z, n, &peak).ok_or_else(none)?;
+    Ok(Workspace { slice, z, axes, limit: cfg.f64("ratings.max_condition_number").unwrap_or(10.0) })
+}
+
+impl Workspace {
+    /// Where node `k` of the slice is in the first two axes.
+    pub fn place(&self, k: usize) -> [f64; 2] {
+        let at = |(low, high): (f64, f64), i: usize| low + (high - low) * i as f64 / (self.slice.n - 1) as f64;
+        [at(self.slice.x, k % self.slice.n), at(self.slice.y, k / self.slice.n)]
+    }
+
+    /// The map in figures, over the nodes in the travel range of the first two axes: the share the machine goes to, and
+    /// where it goes the highest condition number, the lowest acceleration and how much is above the rated condition.
+    pub fn findings(&self) -> crate::finding::Findings {
+        use crate::finding::{Finding, Findings};
+        use crate::report::Plot;
+        let mut out = Findings::new("workspace-title");
+        // A node on the end of the range may lie a rounding error past it.
+        let within = |axis: &sim_core::AxisInfo, v: f64| {
+            let slack = 1e-9 * (axis.max - axis.min);
+            (axis.min - slack..=axis.max + slack).contains(&v)
+        };
+        let s = &self.slice;
+        let travel = |k: &usize| self.place(*k).iter().zip(&self.axes).all(|(v, axis)| within(axis, *v));
+        let nodes: Vec<usize> = (0..s.n * s.n).filter(travel).collect();
+        let goes: Vec<usize> = nodes.iter().copied().filter(|&k| s.goes[k] && s.condition[k].is_finite()).collect();
+        let slice = format!("{} = {:.4} {}", self.axes[2].id, self.z, self.axes[2].unit);
+        let share = |part: usize, of: usize| 100.0 * part as f64 / of as f64;
+        if !nodes.is_empty() {
+            out.rows.push(Finding::new("workspace_reached", &slice, share(goes.len(), nodes.len()), "%"));
+        }
+        if !goes.is_empty() {
+            let above = goes.iter().filter(|&&k| s.condition[k] > self.limit).count();
+            let worst = goes.iter().map(|&k| s.condition[k]).fold(0.0, f64::max);
+            let least = goes.iter().map(|&k| s.acceleration[k]).fold(f64::INFINITY, f64::min);
+            let most = goes.iter().map(|&k| s.acceleration[k]).fold(0.0, f64::max);
+            out.rows.push(Finding::new("workspace_condition", &slice, worst, "1"));
+            out.rows.push(Finding::new("workspace_above", &slice, share(above, goes.len()), "%"));
+            out.rows.push(Finding::new("workspace_least_acceleration", &slice, least, "m/s^2"));
+            out.rows.push(Finding::new("workspace_most_acceleration", &slice, most, "m/s^2"));
+        }
+        out.note("workspace-limit", format!("{}", self.limit));
+        // Every node the machine goes to, the travel range left or not, as the app draws the map.
+        let dots = |above: bool| -> Vec<[f64; 2]> {
+            let there = (0..s.n * s.n).filter(|&k| s.goes[k] && s.condition[k].is_finite());
+            there.filter(|&k| (s.condition[k] > self.limit) == above).map(|k| self.place(k)).collect()
+        };
+        let label = |axis: &sim_core::AxisInfo| format!("{} [{}]", axis.id, axis.unit);
+        let lines = [("workspace-within", dots(false)), ("workspace-over", dots(true))];
+        out.plots.push(Plot {
+            title: "workspace-title".into(),
+            x_label: label(&self.axes[0]),
+            y_label: label(&self.axes[1]),
+            series: lines.into_iter().map(|(name, dots)| (name.to_string(), dots, true)).collect(),
+        });
+        out
+    }
 }
 
 /// The lowest and the highest value at each sample over `traces`, sample by sample from their starts; where a trace is
@@ -505,6 +589,53 @@ mod tests {
         assert!(abs(sub(div(x[1], x[0]), exact)) < 1e-9 * w);
         let mode = as_mode(lambda);
         assert!((mode.hz - 10.0).abs() < 1e-9 && (mode.damping - z).abs() < 1e-9);
+    }
+
+    /// Two axes from 0 to 1 m and five nodes a side: nodes at -0.5, 0, 0.5, 1 and 1.5, nine of them in the travel range.
+    /// By hand: one of the nine is out of reach (8/9 reached), one of the other eight has condition 12 over the rated 10
+    /// (1/8), the accelerations go from 1.5 to 7. A node outside the travel range, worse in everything, does not count.
+    #[test]
+    fn the_workspace_figures_are_those_of_the_travel_range() {
+        let axis = |id| sim_core::AxisInfo {
+            id,
+            key: "",
+            unit: "m",
+            min: 0.0,
+            max: 1.0,
+            max_vel: 1.0,
+            max_acc: 1.0,
+            max_jerk: 1.0,
+        };
+        let mut slice = Slice {
+            x: (-0.5, 1.5),
+            y: (-0.5, 1.5),
+            n: 5,
+            condition: vec![2.0; 25],
+            goes: vec![true; 25],
+            acceleration: vec![3.0; 25],
+        };
+        let node = |i: usize, j: usize| i + 5 * j;
+        (slice.condition[node(0, 2)], slice.acceleration[node(0, 2)]) = (50.0, 0.1);
+        slice.goes[node(1, 1)] = false;
+        (slice.condition[node(3, 3)], slice.acceleration[node(3, 3)]) = (12.0, 1.5);
+        slice.acceleration[node(2, 1)] = 7.0;
+        let map = Workspace { slice, z: 0.5, axes: vec![axis("x"), axis("y"), axis("z")], limit: 10.0 };
+        assert_eq!(map.place(node(3, 1)), [1.0, 0.0]);
+        let found = map.findings();
+        let rows: Vec<(&str, f64)> = found.rows.iter().map(|r| (r.quantity, r.value)).collect();
+        let hand = [
+            ("workspace_reached", 800.0 / 9.0),
+            ("workspace_condition", 12.0),
+            ("workspace_above", 12.5),
+            ("workspace_least_acceleration", 1.5),
+            ("workspace_most_acceleration", 7.0),
+        ];
+        assert_eq!(rows.len(), hand.len());
+        for (row, hand) in rows.iter().zip(hand) {
+            assert!(row.0 == hand.0 && (row.1 - hand.1).abs() < 1e-9, "{row:?}, by hand {hand:?}");
+        }
+        // Drawn is every node it goes to: 24, two of them over the rated condition.
+        assert_eq!(found.plots[0].series.iter().map(|s| s.1.len()).collect::<Vec<_>>(), [22, 2]);
     }
 
     #[test]
