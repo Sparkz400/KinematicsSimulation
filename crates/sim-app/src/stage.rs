@@ -5,6 +5,7 @@ use crate::look::{smooth_noise, tiled};
 use crate::*;
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
+use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::core_pipeline::oit::OrderIndependentTransparencySettings;
 use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox};
@@ -15,6 +16,7 @@ use bevy::pbr::{
     ScreenSpaceAmbientOcclusionQualityLevel,
 };
 use bevy::post_process::bloom::Bloom;
+use bevy::post_process::motion_blur::MotionBlur;
 use bevy::render::render_resource::{AsBindGroup, PipelineCache};
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -404,7 +406,7 @@ pub fn fit_picture(
     let most = 8192.0;
     let size = Vec2::new(right - left, bottom - top);
     // A picture's edges are smooth already.
-    let oversize = if state.posed.is_some() { 1.0 } else { state.overlays.quality.oversize() };
+    let oversize = if state.posed.is_some() || state.overlays.steady { 1.0 } else { state.overlays.quality.oversize() };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
@@ -486,6 +488,8 @@ pub struct SetFor {
     quality: Quality,
     light: bool,
     ortho: bool,
+    blur: bool,
+    steady: bool,
     /// How far shadows reach, in m, in steps of a quarter, so that a zoom does not set the lamps up again every frame.
     reach: i32,
     /// The round of floor that is lit (`Mirrored::pool`).
@@ -528,6 +532,9 @@ pub fn light_stage(
         quality,
         light,
         ortho,
+        // A picture averaged of many has its own (`shoot`).
+        blur: state.overlays.blur && state.posed.is_none(),
+        steady: state.overlays.steady && !ortho && state.posed.is_none(),
         reach: (shadows.max(0.1).ln() / 1.25f32.ln()).ceil() as i32,
         pool: [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5],
     };
@@ -581,7 +588,8 @@ pub fn light_stage(
 
     // What is worked out from the picture is made for perspective and goes without it.
     let mut world = commands.entity(*camera);
-    world.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows)>().insert(Skybox {
+    world.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows, TemporalAntiAliasing, MotionBlur)>();
+    world.insert(Skybox {
         image: Some(stage.skies[usize::from(light)].clone()),
         brightness: SKY,
         ..default()
@@ -595,6 +603,12 @@ pub fn light_stage(
             world.insert((Smaa { preset: SmaaPreset::Ultra }, Bloom { intensity: 0.08, ..Bloom::NATURAL }))
         }
     };
+    if now.blur {
+        world.insert(MotionBlur { shutter_angle: motion::SHUTTER, samples: motion::SAMPLES });
+    }
+    if now.steady {
+        world.remove::<(Smaa, Fxaa)>().insert(TemporalAntiAliasing::default());
+    }
     if quality != Quality::Low && !ortho {
         let quality_level = match quality {
             Quality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,

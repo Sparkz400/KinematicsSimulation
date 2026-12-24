@@ -191,7 +191,7 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `low`, `medium`, `high`.
+/// `ortho`, `blur`, `steady`, `low`, `medium`, `high`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -218,6 +218,8 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "reach" => overlays.reach = true,
             "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
             "ortho" => overlays.ortho = true,
+            "blur" => overlays.blur = true,
+            "steady" => overlays.steady = true,
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
@@ -274,6 +276,9 @@ fn every_machine_from_two_sides() {
             let state = &mut *state;
             show(words, &mut state.overlays, &mut state.shown, &state.model.scene.parts);
         }
+        // For what only a moving machine has: motion blur, edges smoothed over time.
+        let paused = env("SIM_PICTURES_MOVING").is_none();
+        studio.state().model.set_paused(paused);
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{}-{side}.png", stem(&name)));
             studio.until("the bodies worked out", |s| !s.state().model.working());

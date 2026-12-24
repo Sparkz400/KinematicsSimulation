@@ -359,6 +359,10 @@ pub struct Overlays {
     pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+    /// Moving parts are blurred as by an open shutter, and teeth and threads too fast to follow drawn as their mean (`motion`).
+    pub blur: bool,
+    /// The edges are smoothed over the last pictures (TAA) and not within one.
+    pub steady: bool,
 }
 
 impl Overlays {
@@ -1138,6 +1142,9 @@ pub fn view_controls(
             ui.checkbox(&mut shown.grid, tr("ui-view-grid")).on_hover_text(tr("ui-view-grid-hint"));
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
+            ui.checkbox(&mut shown.blur, tr("ui-view-blur")).on_hover_text(tr("ui-view-blur-hint"));
+            let steady = ui.add_enabled(!shown.ortho, Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
+            steady.on_hover_text(tr("ui-view-steady-hint")).on_disabled_hover_text(tr("ui-view-steady-ortho"));
             ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
             ui.checkbox(&mut shown.frames, tr("ui-view-frames")).on_hover_text(tr("ui-view-frames-hint"));
             if shown != overlays {

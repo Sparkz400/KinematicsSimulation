@@ -14,6 +14,9 @@ pub struct Settings {
     pub light: Option<bool>,
     /// How much the 3D view asks of the graphics card: low, medium or high.
     pub quality: Option<String>,
+    /// Motion blur, and edges smoothed over time.
+    pub motion_blur: Option<bool>,
+    pub steady_edges: Option<bool>,
     /// All rows of the 3D view's controls shown.
     pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
@@ -70,6 +73,8 @@ impl Settings {
             lang: text("language"),
             light: flag("light"),
             quality: text("quality"),
+            motion_blur: flag("motion_blur"),
+            steady_edges: flag("steady_edges"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
@@ -115,6 +120,8 @@ impl Settings {
         }
         let flags = [
             ("light", self.light),
+            ("motion_blur", self.motion_blur),
+            ("steady_edges", self.steady_edges),
             ("view_controls", self.view_controls),
             ("rpm", self.rpm),
             ("mm", self.mm),
@@ -246,6 +253,8 @@ mod tests {
             lang: Some("de".into()),
             light: Some(true),
             quality: Some("high".into()),
+            motion_blur: Some(true),
+            steady_edges: Some(false),
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),

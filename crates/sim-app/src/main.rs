@@ -16,6 +16,7 @@ mod look;
 mod loop_view;
 mod marks;
 mod measure;
+mod motion;
 mod orbit;
 #[cfg(test)]
 mod pictures;
@@ -436,6 +437,8 @@ fn main() -> AppExit {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
+    state.overlays.blur = stored.motion_blur.unwrap_or(false);
+    state.overlays.steady = stored.steady_edges.unwrap_or(false);
     app.world_mut().insert_non_send(sound::Device::default());
     // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
     app.run()
@@ -577,6 +580,8 @@ fn settings_of(state: &State) -> Settings {
         lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
+        motion_blur: Some(state.overlays.blur),
+        steady_edges: Some(state.overlays.steady),
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
@@ -1466,15 +1471,22 @@ fn sync_scene(
     // The marks on parts that turn too fast to be followed from one picture to the next.
     let (mut seen, mut turned) = (std::collections::HashMap::new(), std::collections::HashMap::new());
     let mut fades: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
-    for (index, part) in scene.parts.iter().enumerate().filter(|(_, p)| look::is_mark(p) && p.id != "belt-tooth") {
+    let mut spins: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+    let turning = |p: &Part| matches!(p.shape, Shape::Cylinder { .. } | Shape::Screw { .. });
+    let turning = scene.parts.iter().enumerate().filter(|(_, p)| p.id != "belt-tooth" && turning(p) || look::is_mark(p));
+    for (index, part) in turning.filter(|(_, p)| p.id != "belt-tooth") {
         let key = occurrence(&mut seen, part.id);
         let went = state.turned.get(&key).map_or(0.0, |last| (part.angle - last) / std::f64::consts::TAU);
-        fades.insert(index, replay::mark_seen(went));
+        if look::is_mark(part) {
+            fades.insert(index, replay::mark_seen(went));
+        }
+        spins.insert(index, went);
         turned.insert(key, part.angle);
     }
     state.turned = turned;
     let touching = marks::touching(scene);
     let faulty = marks::faults(state, scene);
+    let blurred = state.overlays.blur && state.posed.is_none();
     let belt_cut = marks::belt_cut(state);
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         let (mut cad, mut design) = (false, None);
@@ -1488,7 +1500,16 @@ fn sync_scene(
                 let size = look::size_of(part);
                 let mut made = drawn.made;
                 // A plate cut otherwise than it was is another solid.
-                let design = if matches!(drawn.design, Design::Plate(_)) { look::cut_of(part) } else { drawn.design };
+                // Without the blur, and in a picture that is the mean of many, everything stands where it is.
+                let spin = if blurred { spins.get(&index).copied().unwrap_or(0.0) } else { 0.0 };
+                let design = match drawn.design {
+                    Design::Plate(_) => look::cut_of(part),
+                    design => motion::design(design, size, spin),
+                };
+                if matches!(design, Design::SpunPulley(_) | Design::SpunScrew(_)) {
+                    // Round, it need not turn: its motion vectors are those of its travel.
+                    transform.rotation = look::place(&Part { angle: 0.0, ..part.clone() }).rotation;
+                }
                 if !drawn.fits(size) || design != drawn.design {
                     made = size;
                     let anew = Drawn { made, design };
