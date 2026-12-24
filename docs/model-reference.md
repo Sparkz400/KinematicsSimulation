@@ -1349,12 +1349,12 @@ The six-axis arm's cycle in tool space (`arm-tool.toml`, the shipped `[link_bend
 
 | Bending | Path error peak | Path error RMS | Tracking peak | Dwell peak (settling) | Dwell angle peak |
 | --- | --- | --- | --- | --- | --- |
-| off (shipped) | 3.782e-3 | 1.717e-3 | 5.673e-3 | 2.330e-3 | 3.139e-3 |
-| one-way, in_plane | 3.923e-3 | 1.798e-3 | 5.875e-3 | 2.454e-3 | 3.329e-3 |
-| two-way, in_plane | 3.927e-3 | 1.795e-3 | 5.775e-3 | 2.501e-3 | 3.393e-3 |
-| two-way, all three directions | 3.933e-3 | 1.798e-3 | 5.775e-3 | 2.501e-3 | 3.393e-3 |
+| off (shipped) | 2.230e-3 | 1.224e-3 | 3.214e-3 | 1.465e-3 | 2.053e-3 |
+| one-way, in_plane | 2.344e-3 | 1.305e-3 | 3.384e-3 | 1.576e-3 | 2.220e-3 |
+| two-way, in_plane | 2.329e-3 | 1.305e-3 | 3.405e-3 | 1.601e-3 | 2.258e-3 |
+| two-way, all three directions | 2.336e-3 | 1.308e-3 | 3.405e-3 | 1.601e-3 | 2.258e-3 |
 
-The links' own modes (45.3, 78.7, 210.8, 428.5, 1014.8 and 3890 Hz at 2 % damping, two to a link, `sim-cli modes` with the bending on one-way) lie above the arm's lowest modes (8 to 28 Hz) and the position loops, so the bending adds 3 to 6 % to the tool's errors and the reaction changes them against one-way by less than 2 % (re-run 28 November 2026), the other directions by less again: the shipped default stays as it was (bending off, one-way when switched on); two-way is for links soft enough to come near the gears' or the loops' frequencies, and where the bending's energy or its load on the motors matters.
+The links' own modes (45.3, 78.7, 210.8, 428.5, 1014.8 and 3890 Hz at 2 % damping, two to a link, `sim-cli modes` with the bending on one-way) lie above the arm's lowest modes (8 to 28 Hz) and the position loops, so the bending adds 4 to 10 % to the tool's errors and the reaction changes them against one-way by less than 2 % (re-run 24 December 2026, with the friction feedforward shipped since), the other directions by less again: the shipped default stays as it was (bending off, one-way when switched on); two-way is for links soft enough to come near the gears' or the loops' frequencies, and where the bending's energy or its load on the motors matters.
 
 The joints' units are their own (`JointSpec::unit`), no longer the axes': a joint's position signal, its force's unit and whether it has a gearbox output torque follow the joint. The time-optimal planner reads the motors' limits through `feedforward_torque_moving`, so along a line of the tool it slows where a motor reaches its rated speed. Before timing a path as fast as the motors allow, `Controller::plan_path` checks the path as planned within the axis limits: a pose on it the machine cannot go to (a singularity, where the motors would have to turn infinitely fast) is refused with `error-path-range` at once, where the time-optimal timing would slow to a standstill there.
 
@@ -3387,7 +3387,7 @@ measured as one. Where there is none, no rise settles at itself, for one of two 
   limit, rings a little longer or shorter for a start 0.05 K higher, and its windings settle 0.7 K apart.
 - The cycle does not repeat: what one pass leaves moving carries into the next. The crane with `effects.hook_block` on
   its unshaped cycle: the double pendulum carries the swing (0.5 m at the dwells), and the bridge's winding settles at 1.9
-  to 4.7 K pass by pass at about the same start; shaped, the swing taken out, it converges to 0.015 K.
+  to 4.7 K pass by pass at about the same start, 2.7 K apart from the same one; shaped, the swing taken out, it converges to 0.025 K.
 
 The machine, whose rises move by about a thousandth of the difference in a pass, then stays at the balance r above,
 where the mean loss of the passes holds the rise (`the_warm_start_stays_at_the_jump_of_a_settled_rise`). The warm start

@@ -718,7 +718,9 @@ Fixed:
   passes started at about the same rises (3.1 to 3.2 K) settling 1.4 to 4.9 K apart; shaped, the same cycle converges
   (0.015 K). Where the warm start converges neither per pass nor over a period it now measures one more pass from the
   rises the last one started at (on this cycle 0.69 K apart, seven times the tolerance): the verdict row
-  `thermal-cycle-repeat` and the CLI's message name the cause.
+  `thermal-cycle-repeat` and the CLI's message name the cause. Since 24 December 2026 the warm start goes on until a
+  pass starts where the passes balance (0.072 K off here), and that pass is the measured one; from the same rises the
+  next settles 2.7 K apart.
 
 - The yaw path errors of `docs/machine-files.md` (H-bot 0.80 → 1.12 mm, rack gantry 0.20 → 0.23, CoreXY 0.06 → 0.02
   between the text of 14 November and 21 November): measured with `sim-cli analyze --machine-file FILE --set

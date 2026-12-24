@@ -1350,12 +1350,12 @@ Der Zyklus des sechsachsigen Arms im Werkzeugraum (`arm-tool.toml`, die mitgelie
 
 | Biegung | Bahnfehler Spitze | Bahnfehler effektiv | Schleppfehler Spitze | Spitze im Verweilen (Einschwingen) | Winkel im Verweilen, Spitze |
 | --- | --- | --- | --- | --- | --- |
-| aus (Auslieferungszustand) | 3,782e-3 | 1,717e-3 | 5,673e-3 | 2,330e-3 | 3,139e-3 |
-| einseitig, in_plane | 3,923e-3 | 1,798e-3 | 5,875e-3 | 2,454e-3 | 3,329e-3 |
-| beidseitig, in_plane | 3,927e-3 | 1,795e-3 | 5,775e-3 | 2,501e-3 | 3,393e-3 |
-| beidseitig, alle drei Richtungen | 3,933e-3 | 1,798e-3 | 5,775e-3 | 2,501e-3 | 3,393e-3 |
+| aus (Auslieferungszustand) | 2,230e-3 | 1,224e-3 | 3,214e-3 | 1,465e-3 | 2,053e-3 |
+| einseitig, in_plane | 2,344e-3 | 1,305e-3 | 3,384e-3 | 1,576e-3 | 2,220e-3 |
+| beidseitig, in_plane | 2,329e-3 | 1,305e-3 | 3,405e-3 | 1,601e-3 | 2,258e-3 |
+| beidseitig, alle drei Richtungen | 2,336e-3 | 1,308e-3 | 3,405e-3 | 1,601e-3 | 2,258e-3 |
 
-Die eigenen Eigenformen der Glieder (45,3, 78,7, 210,8, 428,5, 1014,8 und 3890 Hz bei 2 % Dämpfung, zwei je Glied, `sim-cli modes` mit einseitig eingeschalteter Biegung) liegen über den niedrigsten Eigenformen des Arms (8 bis 28 Hz) und den Lageregelkreisen, die Biegung fügt den Fehlern des Werkzeugs also 3 bis 6 % hinzu, und die Rückwirkung ändert sie gegen einseitig um weniger als 2 % (neu gerechnet am 28. November 2026), die anderen Richtungen noch weniger: Die Vorgabe im Auslieferungszustand bleibt, wie sie war (Biegung aus, eingeschaltet einseitig); beidseitig ist für Glieder, die weich genug sind, um in die Nähe der Frequenzen der Getriebe oder der Regelkreise zu kommen, und wo die Energie der Biegung oder ihre Last auf die Motoren zählt.
+Die eigenen Eigenformen der Glieder (45,3, 78,7, 210,8, 428,5, 1014,8 und 3890 Hz bei 2 % Dämpfung, zwei je Glied, `sim-cli modes` mit einseitig eingeschalteter Biegung) liegen über den niedrigsten Eigenformen des Arms (8 bis 28 Hz) und den Lageregelkreisen, die Biegung fügt den Fehlern des Werkzeugs also 4 bis 10 % hinzu, und die Rückwirkung ändert sie gegen einseitig um weniger als 2 % (neu gerechnet am 24. Dezember 2026, mit der seither mitgelieferten Reibungsvorsteuerung), die anderen Richtungen noch weniger: Die Vorgabe im Auslieferungszustand bleibt, wie sie war (Biegung aus, eingeschaltet einseitig); beidseitig ist für Glieder, die weich genug sind, um in die Nähe der Frequenzen der Getriebe oder der Regelkreise zu kommen, und wo die Energie der Biegung oder ihre Last auf die Motoren zählt.
 
 Die Einheiten der Gelenke sind ihre eigenen (`JointSpec::unit`), nicht mehr die der Achsen: Das Lagesignal eines Gelenks, die Einheit seiner Kraft und ob es ein Abtriebsmoment des Getriebes hat, folgen dem Gelenk. Der zeitoptimale Planer liest die Grenzen der Motoren über `feedforward_torque_moving`, längs einer Geraden des Werkzeugs wird er also langsamer, wo ein Motor seine Bemessungsdrehzahl erreicht. Bevor eine Bahn so schnell getaktet wird, wie die Motoren es zulassen, prüft `Controller::plan_path` die Bahn, wie sie innerhalb der Achsgrenzen geplant ist: Eine Lage darauf, in die die Maschine nicht fahren kann (eine Singularität, wo die Motoren unendlich schnell drehen müssten), wird sofort mit `error-path-range` abgelehnt, wo der zeitoptimale Plan dort bis zum Stillstand langsamer würde.
 
@@ -3356,7 +3356,7 @@ als eine gemessen. Wo es keine gibt, schwingt sich keine Übertemperatur bei sic
   Grenze, schwingt bei einem 0,05 K höheren Beginn etwas länger oder kürzer nach, und ihre Wicklungen schwingen sich 0,7 K auseinander ein.
 - Der Zyklus wiederholt sich nicht: Was ein Durchlauf in Bewegung lässt, geht in den nächsten über. Der Kran mit `effects.hook_block` in
   seinem ungeformten Zyklus: Das Doppelpendel trägt das Pendeln weiter (0,5 m in den Verweilzeiten), und die Wicklung der Brücke schwingt sich Durchlauf für Durchlauf
-  bei etwa gleichem Beginn bei 1,9 bis 4,7 K ein; geformt, das Pendeln herausgenommen, konvergiert er auf 0,015 K.
+  bei etwa gleichem Beginn bei 1,9 bis 4,7 K ein, bei demselben Beginn 2,7 K auseinander; geformt, das Pendeln herausgenommen, konvergiert er auf 0,025 K.
 
 Die Maschine, deren Übertemperaturen sich je Durchlauf um etwa ein Tausendstel des Unterschieds bewegen, bleibt dann beim Gleichgewicht r oben,
 wo der mittlere Verlust der Durchläufe die Übertemperatur hält (`the_warm_start_stays_at_the_jump_of_a_settled_rise`). Der Warmstart

@@ -1017,7 +1017,7 @@ fn the_default_cycle_with_elastic_drives_keeps_its_loops_stable() {
 /// pass to pass started at about the same rises. The warm start converges neither per pass nor over a period: it ends
 /// where the passes balance, and a last pass from the same rises settles well beyond the tolerance from the one before,
 /// which the verdict row `thermal-cycle-repeat` says (`WarmStart::repeat`). Shaped (effects.input_shaping, the swing
-/// taken out) the same cycle converges (0.015 K) and has no such row.
+/// taken out) the same cycle converges (0.025 K) and has no such row.
 #[test]
 fn the_unshaped_cycle_on_the_hook_block_does_not_repeat_and_the_warm_start_says_so() {
     use sim_components::analysis::{analyse_cycle, verdicts};
