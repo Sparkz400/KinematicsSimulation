@@ -260,6 +260,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - MCP: a file name with a colon ("a.txt:b.html") is refused; on Windows it wrote into a hidden stream of another file.
 - A DXF file that was cut off is refused; it ran with the part of the drawing it still had.
 - `tune` refuses a phase margin outside 0 to 90 degrees and a gain margin below 0 dB.
+- `aas`: names over 128 characters are cut, with the whole text as the description; the metamodel refused them.
 - A command of an evidence bundle that crashes on Windows is no longer taken for its result.
 - The pick-and-place task example and both user guides named a key that does not exist, `cycle.timing`; it is
   `profile.cycle_timing`.
