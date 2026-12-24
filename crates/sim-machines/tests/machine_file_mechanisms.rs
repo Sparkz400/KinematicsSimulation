@@ -405,14 +405,15 @@ fn a_base_feels_the_forcer_of_a_linear_motor() {
 }
 
 /// Every registered machine's motor signals are in its motors' units: m, m/s and N for the linear motors (the joint kit's
-/// linear motor axis, the mover track), rad, rad/s and N m for every other.
+/// linear motor axis, the mover track, the planar motor's x, y and z), rad, rad/s and N m for every other.
 #[test]
 fn the_motor_signals_carry_the_motors_units() {
     for entry in MACHINES {
         let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
-        let linear = ["linear-motor-axis", "mover-track"].contains(&entry.id);
         let infos = sim.signal_infos();
         for (k, motor) in sim.machine.motors().iter().enumerate() {
+            let linear =
+                ["linear-motor-axis", "mover-track"].contains(&entry.id) || entry.id == "planar-motor" && k < 3;
             assert_eq!(sim.machine.motor_linear(k), linear, "{} motor {}", entry.id, motor.id);
             let unit = |name: &str| {
                 let id = format!("motor.{}.{name}", motor.id);

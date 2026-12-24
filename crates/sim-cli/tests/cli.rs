@@ -51,7 +51,7 @@ macro_rules! per_machine {
     machine_29 29,
     machine_30 30,
     machine_31 31,
-    machine_32 32);
+    machine_32 32, machine_33 33, machine_34 34, machine_35 35, machine_36 36);
         }
     };
     (@at $check:ident, $($test:ident $index:literal),*) => {
@@ -62,7 +62,7 @@ macro_rules! per_machine {
     };
 }
 
-const PER_MACHINE_TESTS: usize = 33;
+const PER_MACHINE_TESTS: usize = 37;
 
 #[test]
 fn every_machine_has_its_test() {

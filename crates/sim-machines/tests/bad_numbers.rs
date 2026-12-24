@@ -264,6 +264,10 @@ default_config! {
     default_geneva_drive: "geneva-drive";
     default_cam_indexer: "cam-indexer";
     default_mover_track: "mover-track";
+    default_dual_scara: "dual-scara";
+    default_stacker_crane: "stacker-crane";
+    default_belt_conveyor: "belt-conveyor";
+    default_planar_motor: "planar-motor";
 }
 
 shipped_config! {

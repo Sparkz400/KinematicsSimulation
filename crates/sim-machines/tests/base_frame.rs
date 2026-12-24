@@ -68,6 +68,7 @@ fn payload_off_the_tool(name: &str) -> V3 {
         "tripod" => [0.05, 0.0, 0.1],     // the workpiece stands on the platform, geometry.payload_centre_m
         "hexapod-rotary" => [0.0, 0.0, 0.3], // the same
         "t-gantry" | "t-gantry.toml" => [0.0, 0.0, 0.4], // held in the Z axis, whose centre is 0.7 - 0.3 m over the tip
+        "planar-motor" => [0.0, 0.0, 0.03985], // the tool is the mover's underside: 9.85 mm of mover, half the 60 mm box
         _ => [0.0; 3],
     }
 }
@@ -458,7 +459,7 @@ fn a_machine_says_what_a_turning_base_puts_on_its_speeds() {
         assert!((0..want.len()).all(near), "{id}: {got:?}, by the momentum {want:?}");
     }
     assert!(
-        ["scara", "urdf-arm", "palletiser", "arm-on-track"].iter().all(|id| said.iter().any(|s| s == id)),
+        ["scara", "dual-scara", "urdf-arm", "palletiser", "arm-on-track"].iter().all(|id| said.iter().any(|s| s == id)),
         "{said:?}"
     );
 }
