@@ -76,6 +76,13 @@ pub struct Cut {
     hatch: Vec4,
 }
 
+impl Cut {
+    /// The plane, and for a cut face how far apart its lines are.
+    pub fn lies(&self) -> (Vec4, Option<f32>) {
+        (self.plane, (self.hatch.y != 0.0).then_some(self.hatch.x))
+    }
+}
+
 /// The shader's name of its own: it is compiled in, not loaded.
 const CUT_SHADER: Handle<Shader> = bevy::asset::uuid_handle!("0b7a5f0c-6d0e-4a7b-8f56-2f4f0f0d7c11");
 

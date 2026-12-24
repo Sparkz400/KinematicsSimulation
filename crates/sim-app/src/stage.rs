@@ -7,7 +7,7 @@ use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox};
-use bevy::math::Affine2;
+use bevy::math::{Affine2, Vec4Swizzles};
 use bevy::pbr::generate::{GeneratorBindGroups, GeneratorPipelines};
 use bevy::pbr::{
     ContactShadows, ExtendedMaterial, MaterialExtension, ScreenSpaceAmbientOcclusion,
@@ -97,6 +97,13 @@ pub struct Mirrored {
     backdrop: Vec4,
     #[uniform(104)]
     pool: Vec4,
+}
+
+impl Mirrored {
+    /// Round where the floor fades, from how far and to where, and into what.
+    pub fn fades(&self) -> (Vec2, [f32; 2], Vec3) {
+        (self.pool.xy(), [self.pool.z, self.pool.w], self.backdrop.truncate())
+    }
 }
 
 /// The floor's shader, by a name of its own: it is compiled in, not loaded.
@@ -205,6 +212,18 @@ pub fn studio(light: bool) -> Image {
     })
 }
 
+/// How bright the room is, in cd/m² where its picture is 1, and how bright the background: so that it is on the screen as
+/// its picture has it.
+fn room_light(light: bool) -> f32 {
+    if light { 1000.0 } else { 1400.0 }
+}
+const SKY: f32 = 998.0;
+
+/// The room that lights the parts and the background behind them, each with its brightness.
+pub fn surroundings(light: bool) -> [(Image, f32); 2] {
+    [(studio(light), room_light(light)), (sky(light), SKY)]
+}
+
 /// The background: the theme's colour at the horizon and below it, where the floor fades into it, a little lighter just
 /// above and darker towards the top.
 fn sky(light: bool) -> Image {
@@ -290,7 +309,7 @@ impl Stage {
             rooms: [false, true].map(|light| {
                 let room = GeneratedEnvironmentMapLight {
                     environment_map: images.add(studio(light)),
-                    intensity: if light { 1000.0 } else { 1400.0 },
+                    intensity: room_light(light),
                     ..default()
                 };
                 commands.spawn(room).id()
@@ -467,6 +486,16 @@ pub struct SetFor {
 /// Which way the main light shines from: over the viewer's right shoulder.
 const SUN: Vec3 = Vec3::new(2.2, 4.4, 4.2);
 
+/// The main light and the one from behind, which only rims the edges: where from, how wide (`LAMP`), how much light in lux,
+/// and its colour.
+pub fn lamps(light: bool) -> [(Vec3, f32, f32, Color); 2] {
+    let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
+    [
+        (SUN, LAMP, sun, Color::srgb(1.0, 0.985, 0.96)),
+        (Vec3::new(-3.0, 2.0, -4.0), LAMP, rim, Color::srgb(0.9, 0.95, 1.0)),
+    ]
+}
+
 /// Puts the quality and the theme in place, when either changes: what the cameras work out from the picture, the lamps
 /// and their shadows, the room and the background. And, as the camera moves, where the floor fades away.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -475,7 +504,7 @@ pub fn light_stage(
     stage: Res<Stage>,
     mut commands: Commands,
     camera: Single<Entity, With<WorldCamera>>,
-    lamps: Query<Entity, With<Lamp>>,
+    old: Query<Entity, With<Lamp>>,
     (mut floors, mut solids): (ResMut<Assets<FloorMaterial>>, ResMut<Assets<StandardMaterial>>),
     mut clear: ResMut<ClearColor>,
     mut last: Local<Option<SetFor>>,
@@ -500,7 +529,7 @@ pub fn light_stage(
     let far = 1.25f32.powi(now.reach);
 
     // The lamps: a wide one is several, each a share of the light, set round a ring as wide as a softbox.
-    lamps.iter().for_each(|lamp| commands.entity(lamp).despawn());
+    old.iter().for_each(|lamp| commands.entity(lamp).despawn());
     let (map, cascades) = match quality {
         // A picture is no smaller for a smaller window.
         _ if state.posed.is_some() => (4096, 2),
@@ -517,7 +546,7 @@ pub fn light_stage(
         ..default()
     }
     .build();
-    let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
+    let [(.., sun, color), (behind, _, rim, rim_color)] = lamps(light);
     let count = quality.lamps();
     for i in 0..count {
         let round = std::f32::consts::TAU * i as f32 / count as f32;
@@ -528,7 +557,7 @@ pub fn light_stage(
                 illuminance: sun / count as f32,
                 shadow_maps_enabled: true,
                 contact_shadows_enabled: quality != Quality::Low && !ortho,
-                color: Color::srgb(1.0, 0.985, 0.96),
+                color,
                 ..default()
             },
             shadow.clone(),
@@ -538,15 +567,15 @@ pub fn light_stage(
     // The room fills the shade; the back light only rims the edges.
     commands.spawn((
         Lamp,
-        DirectionalLight { illuminance: rim, color: Color::srgb(0.9, 0.95, 1.0), ..default() },
-        Transform::from_xyz(-3.0, 2.0, -4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        DirectionalLight { illuminance: rim, color: rim_color, ..default() },
+        Transform::from_translation(behind).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
     // What is worked out from the picture is made for perspective and goes without it.
     let mut world = commands.entity(*camera);
     world.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows)>().insert(Skybox {
         image: Some(stage.skies[usize::from(light)].clone()),
-        brightness: 998.0,
+        brightness: SKY,
         ..default()
     });
     match quality {

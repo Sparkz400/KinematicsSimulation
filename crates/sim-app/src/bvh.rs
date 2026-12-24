@@ -31,8 +31,10 @@ pub struct Bvh {
 pub struct Hit {
     /// How far along the ray, in lengths of its direction.
     pub t: f32,
-    /// The triangle, by its place among those the tree was made of, and the weights of its second and third corner.
+    /// The triangle, by its place among those the tree was made of and by its place in the tree, and the weights of its
+    /// second and third corner.
     pub triangle: u32,
+    pub at: u32,
     pub u: f32,
     pub v: f32,
     /// It is met from behind: the corners run clockwise.
@@ -82,6 +84,12 @@ impl Bvh {
         self.nodes.first().map(|n| (n.low.into(), n.high.into()))
     }
 
+    /// Which way a triangle faces, by its place in the tree (`Hit::at`): its corners run round against the clock there.
+    pub fn normal(&self, at: u32) -> Vec3 {
+        let [_, ab, ac] = self.triangles[at as usize];
+        ab.cross(ac).normalize_or_zero().into()
+    }
+
     /// The first triangle a ray meets between `from` and `to` along it that `takes` wants.
     pub fn hit(
         &self,
@@ -123,7 +131,7 @@ impl Bvh {
                     let v = direction.dot(q) * over;
                     let t = ac.dot(q) * over;
                     if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > from && t < to {
-                        let hit = Hit { t, triangle: self.order[i as usize], u, v, behind: det < 0.0 };
+                        let hit = Hit { t, triangle: self.order[i as usize], at: i, u, v, behind: det < 0.0 };
                         if takes(&hit) {
                             (to, found) = (t, Some(hit));
                         }

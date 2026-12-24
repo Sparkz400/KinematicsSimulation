@@ -26,6 +26,7 @@ mod shown;
 mod solid;
 mod stage;
 mod stand;
+mod traced;
 mod trail;
 mod ui;
 mod views;
@@ -152,6 +153,8 @@ struct State {
     /// The view's recording, while the Record button is on, and the videos still being made from stopped ones.
     recording: Option<video::Recording>,
     encodings: Vec<video::Encoding>,
+    /// The dialog for a picture or film of the view, and the one being made.
+    shooting: shoot::Shooting,
     /// What the plot pictures saved say, from the screenshot's observer, for the messages.
     notes: std::sync::Arc<std::sync::Mutex<Vec<Message>>>,
     /// What floats over the 3D view this frame: its controls, the timeline and the tool view.
@@ -331,6 +334,16 @@ fn main() {
     let file = args.windows(2).find(|w| w[0] == "--machine-file").map(|w| w[1].clone());
     // `sim-app --set path=value`, repeatable: any config value by its dotted path, as `sim-cli --set` takes it.
     let sets: Vec<String> = args.windows(2).filter(|w| w[0] == "--set").map(|w| w[1].clone()).collect();
+    if let Some(done) = shoot_as_told(&args, file.as_deref(), &sets, &stored, lang) {
+        match done {
+            Ok(said) => said.iter().for_each(|(key, detail)| println!("{}", texts.tr_arg(key, detail))),
+            Err((key, detail)) => {
+                eprintln!("{}", texts.tr_arg(key, &detail));
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     // The names given above are from where the app was started; those typed in the window are from the user's folder.
     let file = file.map(|file| std::path::absolute(&file).map_or(file, |path| path.display().to_string()));
     if own.is_some() {
@@ -410,6 +423,7 @@ fn main() {
         ..default()
     };
     state.desk.set_folder(stored.folder);
+    state.shooting.chosen = stored.ffmpeg;
     if let Some(own) = own {
         let said = state.desk.start(&own);
         state.model.messages.extend(said);
@@ -418,6 +432,94 @@ fn main() {
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
     app.run();
+}
+
+/// `sim-app --export-picture FILE` and `--export-video FILE`: makes them of the machine named, without a window, and ends;
+/// `None` without either.
+fn shoot_as_told(
+    args: &[String],
+    file: Option<&str>,
+    sets: &[String],
+    stored: &Settings,
+    lang: &'static str,
+) -> Option<Result<Vec<Message>, Message>> {
+    let told = |option: &str| args.windows(2).find(|w| w[0] == option).map(|w| w[1].as_str());
+    let given = |option: &str| args.iter().any(|arg| arg == option);
+    let (picture, film) = (told("--export-picture"), told("--export-video"));
+    if !given("--export-picture") && !given("--export-video") {
+        return None;
+    }
+    let make = || {
+        let path = std::path::PathBuf::from(picture.or(film).ok_or(("ui-shoot-no-file", String::new()))?);
+        let number = |option: &'static str, usual: f64| match told(option) {
+            Some(text) => {
+                let number = text.parse::<f64>().ok().filter(|n| n.is_finite());
+                number.ok_or(("ui-shoot-unread", format!("{option} {text}")))
+            }
+            None if given(option) => Err(("ui-shoot-unread", option.to_string())),
+            None => Ok(usual),
+        };
+        let pair = |option: &'static str, by: char, usual: [f64; 2]| match told(option) {
+            Some(text) => {
+                let two = text.split_once(by).and_then(|(a, b)| Some([a.trim().parse().ok()?, b.trim().parse().ok()?]));
+                two.filter(|two: &[f64; 2]| two.iter().all(|n| n.is_finite()))
+                    .ok_or(("ui-shoot-unread", format!("{option} {text}")))
+            }
+            None => Ok(usual),
+        };
+        let mut model = match (file, told("--machine")) {
+            (Some(file), _) => Model::of_start_file(file, lang),
+            (None, Some(id)) => {
+                Model::new(sim_machines::find(id).ok_or(("ui-shoot-no-machine", id.to_string()))?, lang)
+            }
+            (None, None) => return Err(("ui-shoot-which", String::new())),
+        };
+        // A file that cannot be read leaves the first machine there, which nobody asked for.
+        if file.is_some() && model.file.is_empty() {
+            return Err(model.messages.pop().unwrap_or(("ui-shoot-which", String::new())));
+        }
+        model.set_at_start(sets)?;
+        let mut form = shoot::Form::default();
+        let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        form.kind = match (picture, given("--traced")) {
+            (Some(_), true) => shoot::Kind::Traced,
+            (Some(_), false) => shoot::Kind::Picture,
+            (None, _) => shoot::Kind::Film,
+        };
+        if form.kind == shoot::Kind::Film {
+            let endings = [shoot::Ending::Mp4, shoot::Ending::Webm, shoot::Ending::Png];
+            let known = endings.into_iter().find(|e| e.id() == ending);
+            form.ending = known.ok_or(("ui-film-ending", path.display().to_string()))?;
+        }
+        let at = number("--at", 0.0)?;
+        form.size = pair("--size", 'x', form.size.map(f64::from))?.map(|s| s as u32);
+        (form.marks, form.clear) = (!given("--no-marks"), given("--transparent"));
+        form.timing.start = at;
+        form.timing.length = number("--seconds", model.performance_s().unwrap_or(form.timing.length))?;
+        form.timing.speed = number("--speed", 1.0)?;
+        form.timing.fps = number("--fps", 60.0)? as u32;
+        let samples = number("--samples", 0.0)? as usize;
+        if samples > 0 {
+            (form.timing.samples, form.paths) = (samples, samples as u32);
+        }
+        let [yaw, pitch] = pair("--view", ',', [START_YAW, START_PITCH].map(|v| f64::from(v.to_degrees())))?;
+        let turned = ((yaw as f32).to_radians(), (pitch as f32).to_radians());
+        let look = shoot::Look::plain(&model, turned, Quality::High);
+        let ffmpeg = sim_app::film::find_ffmpeg(stored.ffmpeg.as_deref());
+        let order = form.order(look, at, path, ffmpeg);
+        // Made on a thread of its own, as from the window; how far it is goes to the terminal.
+        let mut shooting = shoot::Shooting::default();
+        shooting.start(order);
+        let mut said = Vec::new();
+        while said.is_empty() {
+            said = shooting.poll(std::time::Duration::from_secs(1));
+            if let Some((done, total)) = shooting.progress().filter(|(_, total)| *total > 0) {
+                eprintln!("{} %", 100 * done / total);
+            }
+        }
+        if said[0].0 == "ui-shoot-saved" { Ok(said) } else { Err(said.remove(0)) }
+    };
+    Some(make())
 }
 
 /// How long the window waits, before it opens, for the machine of the last run.
@@ -475,6 +577,7 @@ fn settings_of(state: &State) -> Settings {
         text_size: state.panels.text.map(|size| (size as f64 * 100.0).round() / 100.0),
         distinct: Some(state.panels.distinct),
         folder: state.desk.folder.clone(),
+        ffmpeg: state.shooting.chosen.clone(),
         formulas: Some(model.math.formulas.clone()).filter(|list| !list.is_empty()),
         speed: Some(model.speed),
         // The file opened or saved to, not the field: a JSON machine file is reopened too, and a path typed but not
@@ -574,6 +677,7 @@ fn add_app(app: &mut App, model: Model) {
             ghost_parts: Vec::new(),
             recording: None,
             encodings: Vec::new(),
+            shooting: Default::default(),
             notes: Default::default(),
             covered: Vec::new(),
             posed: None,
@@ -1877,6 +1981,7 @@ fn moving(state: &State) -> bool {
         || state.seen.is_some_and(|seen| seen != state.orbit)
         || state.recording.is_some()
         || !state.encodings.is_empty()
+        || state.shooting.progress().is_some()
         || state.model.working()
         || (state.model.views.line_shown && state.model.views.recorded.as_ref().is_some_and(|r| r.playing))
 }
@@ -2121,6 +2226,8 @@ fn panels(
                     compare: (state.ghost.is_some() || state.ghost_job.is_some(), &state.compare_effect),
                     starting: state.ghost_job.is_some(),
                     recording: state.recording.is_some(),
+                    shooting: &state.shooting,
+                    panels: state.panels,
                     time: state.timeline.time,
                     looked: ui::inspect::Looked {
                         scene,
@@ -2202,6 +2309,11 @@ fn panels(
                 ui::options::settings(ctx, &state.model, state.panels, state.desk.folder.as_deref(), &mut actions)
             }
             ui::Over::Help => ui::options::help(ctx, &state.model, state.panels, &mut actions),
+            ui::Over::Export => {
+                let [left, top, right, bottom] = state.view_rect;
+                let of = ((right - left).max(1.0) / (bottom - top).max(1.0), state.model.performance_s());
+                ui::export::window(ctx, &state.model, state.panels, &state.shooting, of, &mut actions)
+            }
         }
     } else if let Some(ask) = &state.ask {
         let key = match ask {
@@ -2349,6 +2461,7 @@ fn panels(
                 }
             }
             Action::Record(on) => set_recording(state, on),
+            Action::Shoot(what) => export(state, what),
             Action::Timeline(timeline) => set_timeline(state, timeline),
             Action::Step(on) => {
                 let Some((last, _)) = state.recorded.back() else { continue };
@@ -2378,6 +2491,9 @@ fn panels(
                         state.overlays.mode = false;
                         end_ghost(state);
                     }
+                }
+                if panels.over == Some(ui::Over::Export) && state.panels.over != panels.over {
+                    state.shooting.open(state.model.performance_s());
                 }
                 state.panels = panels;
             }
@@ -2982,6 +3098,42 @@ fn forget_run(state: &mut State) {
     state.trail_points.clear();
 }
 
+/// What the "Picture or video" dialog asks for.
+fn export(state: &mut State, what: ui::export::Export) {
+    use ui::export::Export;
+    match what {
+        Export::Form(form) => state.shooting.form = form,
+        Export::Start => {
+            let file = state.shooting.form.file();
+            let named = format!("{}.{file}", state.model.entry.id);
+            let folder = places::folder(state.desk.folder.as_deref(), places::Kind::Videos);
+            let dialog = desk::dialog().add_filter(file, &[file]).set_file_name(named);
+            // Where the recordings are, once there is such a folder.
+            let dialog = match folder.filter(|folder| folder.is_dir()) {
+                Some(folder) => dialog.set_directory(folder),
+                None => dialog,
+            };
+            if let Some(path) = desk::picked(dialog.save_file()) {
+                shoot_to(state, path);
+            }
+        }
+        Export::Cancel => state.shooting.stop(),
+        Export::Ffmpeg => {
+            if let Some(path) = desk::dialog().pick_file() {
+                state.shooting.chosen = Some(path.display().to_string());
+                state.shooting.look();
+            }
+        }
+    }
+}
+
+/// Has the view's picture or film made into `path`, and the dialog closed: the view says how far it is.
+fn shoot_to(state: &mut State, path: std::path::PathBuf) {
+    let order = state.shooting.form.order(shoot::Look::of(state), 0.0, path, state.shooting.ffmpeg.clone());
+    state.shooting.start(order);
+    state.panels.over = None;
+}
+
 /// Starts recording the view, or stops and has the video made.
 fn set_recording(state: &mut State, on: bool) {
     match (on, state.recording.take()) {
@@ -3024,6 +3176,7 @@ fn record(
         done.append(&mut notes);
     }
     state.encodings.retain_mut(|encoding| encoding.poll().map(|messages| done.extend(messages)).is_none());
+    done.extend(state.shooting.poll(std::time::Duration::ZERO));
     state.model.messages.extend(done);
 }
 
@@ -3035,6 +3188,9 @@ fn finish_videos(mut exits: MessageReader<AppExit>, mut state: ResMut<State>) {
         return;
     }
     set_recording(&mut state, false);
+    // What there is of a picture or film is of no use, and is taken away by its own thread.
+    state.shooting.stop();
+    state.shooting.poll(std::time::Duration::from_secs(5));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     for encoding in std::mem::take(&mut state.encodings) {
         for (key, arg) in encoding.finish(deadline) {

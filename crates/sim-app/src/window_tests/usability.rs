@@ -346,7 +346,7 @@ fn every_control_has_a_name() {
             d.tab(key);
             look(&mut d, key);
         }
-        for over in [ui::Over::Options, ui::Over::Help] {
+        for over in [ui::Over::Options, ui::Over::Help, ui::Over::Export] {
             d.state_mut().panels.over = Some(over);
             d.frames(3);
             look(&mut d, &format!("{over:?}"));

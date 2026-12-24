@@ -146,7 +146,7 @@ pub fn shoot(
 }
 
 /// The screen's scale (sRGB) and light, both 0 to 1.
-fn to_linear(v: f32) -> f32 {
+pub fn to_linear(v: f32) -> f32 {
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 

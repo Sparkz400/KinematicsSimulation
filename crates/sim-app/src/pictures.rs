@@ -10,7 +10,8 @@
 //! `SIM_PICTURES_NEAR=motor:1:4` looks at the second motor from four times as near, `SIM_PICTURES_SET=a.b=1;c.d=2` sets
 //! config values first, and `SIM_PICTURES_SHOW` switches the view's own (`show`). `SIM_PICTURES_EXPORT` makes each side's
 //! picture as the export does too (`shoot`), beside the window's: `still`, `clear` (without a background), `bare` (without
-//! marks) or `film` (half a second of it as PNG files), `SIM_PICTURES_SIZE=3840x2160` as large.
+//! marks), `traced` (by the ray tracer, `SIM_PICTURES_PATHS=256` paths a pixel) or `film` (half a second of it as PNG files),
+//! `SIM_PICTURES_SIZE=3840x2160` as large.
 
 use super::*;
 use bevy::render::RenderPlugin;
@@ -169,6 +170,9 @@ fn every_machine_from_two_sides() {
             let Some(how) = &export else { continue };
             let path = out.join(format!("{}-{side}-{how}.png", stem(&name)));
             let what = match how.as_str() {
+                "traced" => {
+                    shoot::What::Traced { at, paths: env("SIM_PICTURES_PATHS").map_or(256, |n| n.parse().unwrap()) }
+                }
                 "film" => shoot::What::Film {
                     timing: Timing { start: at, length: 0.5, speed: 1.0, fps: 30, samples: 16, open: 1.0 },
                     ffmpeg: None,

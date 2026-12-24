@@ -372,7 +372,7 @@ enum Report {
 /// a file opened, the window closed).
 pub struct Job<T> {
     answer: Mutex<Receiver<Result<T, Message>>>,
-    pub(crate) progress: Arc<Progress>,
+    pub progress: Arc<Progress>,
 }
 
 /// What a cancelled job says: not an error, the earlier results stay as they were.

@@ -16,12 +16,14 @@ use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::render_resource::{BlendState, PollType, TextureUsages};
 use bevy::render::renderer::RenderDevice;
+use bevy::render::settings::WgpuSettings;
 use bevy::window::WindowResolution;
 use bevy::winit::WinitPlugin;
 use bevy_egui::{EguiContext, EguiSchedule};
 use sim_app::film::{self, Exposure, Reel, Timing};
 use sim_app::model::Sitting;
 use sim_app::session::Driver;
+use sim_app::tracer;
 use sim_components::analysis::Progress;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
@@ -120,10 +122,151 @@ pub enum What {
         at: f64,
         samples: usize,
     },
+    /// The same moment ray-traced on the processor, with so many paths for each pixel; without marks.
+    Traced {
+        at: f64,
+        paths: u32,
+    },
     Film {
         timing: Timing,
         ffmpeg: Option<PathBuf>,
     },
+}
+
+/// What the dialog makes (`ui::export`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Picture,
+    Traced,
+    Film,
+}
+
+/// The kind of a film's file; `Png` is a folder of numbered pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    Mp4,
+    Webm,
+    Png,
+}
+
+impl Ending {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+            Self::Png => "png",
+        }
+    }
+}
+
+/// What the dialog is asked with; kept while the app runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Form {
+    pub kind: Kind,
+    pub size: [u32; 2],
+    pub marks: bool,
+    pub clear: bool,
+    /// Of a ray-traced picture: paths for each pixel.
+    pub paths: u32,
+    pub timing: Timing,
+    pub ending: Ending,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            kind: Kind::Picture,
+            size: [3840, 2160],
+            marks: true,
+            clear: false,
+            paths: 512,
+            timing: Timing { start: 0.0, length: 5.0, speed: 1.0, fps: 60, samples: 16, open: 0.5 },
+            ending: Ending::Mp4,
+        }
+    }
+}
+
+impl Form {
+    /// The ending of the file it makes.
+    pub fn file(&self) -> &'static str {
+        if self.kind == Kind::Film { self.ending.id() } else { "png" }
+    }
+
+    /// The work it asks for. `at`: the moment of a picture of a look without one, s.
+    pub fn order(&self, look: Look, at: f64, path: PathBuf, ffmpeg: Option<PathBuf>) -> Order {
+        // Another ending would make another kind of file.
+        let named = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(self.file()));
+        let path = if named { path } else { PathBuf::from(format!("{}.{}", path.display(), self.file())) };
+        let (what, clear, size) = match self.kind {
+            Kind::Picture => (What::Still { at, samples: STILL_SAMPLES }, self.clear, self.size),
+            Kind::Traced => (What::Traced { at, paths: self.paths }, self.clear, self.size),
+            // The usual codecs store colour at half the size, and no transparency.
+            Kind::Film => (
+                What::Film { timing: self.timing, ffmpeg },
+                self.clear && self.ending == Ending::Png,
+                self.size.map(|s| s & !1),
+            ),
+        };
+        Order { look, size, marks: self.marks, clear, path, what }
+    }
+}
+
+/// The dialog's form and the picture or film on its way.
+#[derive(Default)]
+pub struct Shooting {
+    pub form: Form,
+    /// The ffmpeg the user has chosen, for the settings, and the one there is.
+    pub chosen: Option<String>,
+    pub ffmpeg: Option<PathBuf>,
+    job: Option<Job<Vec<Message>>>,
+}
+
+impl Shooting {
+    /// The dialog is opened: a film shows the whole motion, `whole` long, unless it was asked for otherwise.
+    pub fn open(&mut self, whole: Option<f64>) {
+        self.look();
+        if let Some(whole) = whole.filter(|_| self.form.timing == Form::default().timing) {
+            self.form.timing.length = whole;
+        }
+    }
+
+    /// Looks for ffmpeg, which may have been installed since.
+    pub fn look(&mut self) {
+        self.ffmpeg = film::find_ffmpeg(self.chosen.as_deref());
+    }
+
+    pub fn start(&mut self, order: Order) {
+        self.job = Some(Job::spawn(move |progress| make(order, progress)));
+    }
+
+    /// Pictures or rows of them done, of how many; 0 of 0 until it can begin.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        let progress = &self.job.as_ref()?.progress;
+        Some((progress.done.load(Relaxed), progress.total.load(Relaxed)))
+    }
+
+    pub fn stop(&self) {
+        if let Some(job) = &self.job {
+            job.progress.cancel.store(true, Relaxed);
+        }
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.progress.cancel.load(Relaxed))
+    }
+
+    /// What it has to say once it has ended; waited for no longer than `patience`. A stopped one has taken away what it had
+    /// written by then.
+    pub fn poll(&mut self, patience: std::time::Duration) -> Vec<Message> {
+        let Some(ended) = self.job.as_ref().and_then(|job| job.wait(patience)) else { return Vec::new() };
+        let stopped = self.stopping();
+        self.job = None;
+        match ended {
+            Ok(said) => said,
+            Err(_) if stopped => vec![("ui-shoot-stopped", String::new())],
+            Err(why) => vec![why],
+        }
+    }
 }
 
 /// The largest side a picture can have: what every graphics card can draw at once.
@@ -140,9 +283,15 @@ pub fn make(order: Order, progress: &Progress) -> Result<Vec<Message>, Message> 
     let Order { look, size, marks, clear, path, what } = order;
     let failed = |why: String| ("ui-film-failed", why);
     if size.iter().any(|s| !(16..=LARGEST).contains(s)) {
-        return Err(failed(format!("{} x {}", size[0], size[1])));
+        return Err(("ui-shoot-size", format!("{} x {}", size[0], size[1])));
     }
-    let mut studio = Studio::new(look, size, marks, clear)?;
+    if let What::Film { timing: t, .. } = &what
+        && !(t.start >= 0.0 && t.length > 0.0 && t.speed > 0.0 && t.fps > 0 && t.samples > 0)
+    {
+        return Err(("ui-shoot-timing", format!("{} s, {} s, {}, {}/s", t.start, t.length, t.speed, t.fps)));
+    }
+    let traced = matches!(what, What::Traced { .. });
+    let mut studio = Studio::new(look, size, marks && !traced, clear, !traced)?;
     match what {
         What::Still { at, samples } => {
             studio.come_to(at, progress)?;
@@ -158,6 +307,20 @@ pub fn make(order: Order, progress: &Progress) -> Result<Vec<Message>, Message> 
             film::save_png(&path, size, exposure.develop(clear))
                 .map_err(|why| failed(format!("{}: {why}", path.display())))?;
             Ok(vec![("ui-shoot-saved", path.display().to_string())])
+        }
+        What::Traced { at, paths } => {
+            studio.come_to(at, progress)?;
+            studio.pose(0, 1);
+            studio.ready(progress)?;
+            let scene = traced::gather(studio.app.world_mut());
+            let said = studio.said();
+            // Its memory is wanted for the picture.
+            drop(studio);
+            let (scene, eye, tones) = scene.ok_or(("ui-shoot-not-ready", String::new()))?;
+            let light = tracer::trace(&scene, &eye, size, paths, progress)?;
+            film::save_png(&path, size, tracer::develop(&light, size[0] as usize, &tones))
+                .map_err(|why| failed(format!("{}: {why}", path.display())))?;
+            Ok([("ui-shoot-saved", path.display().to_string())].into_iter().chain(said).collect())
         }
         What::Film { timing, ffmpeg } => {
             studio.perform(timing.start, progress)?;
@@ -203,6 +366,8 @@ struct Studio {
     taken: usize,
     /// The camera's turn at the film's start, where it goes round the machine.
     from: f32,
+    /// The graphics card draws; without it the app only puts everything in its place.
+    draws: bool,
 }
 
 struct Aim {
@@ -214,7 +379,7 @@ struct Aim {
 }
 
 impl Studio {
-    fn new(look: Look, size: [u32; 2], marks: bool, clear: bool) -> Result<Self, Message> {
+    fn new(look: Look, size: [u32; 2], marks: bool, clear: bool, draws: bool) -> Result<Self, Message> {
         let wrong = |e: sim_core::ConfigError| (e.key(), e.detail().to_string());
         let (model, driver) = Model::of_sitting(look.sitting)?;
         let version = model.config.version();
@@ -224,6 +389,7 @@ impl Studio {
         let scale = size[1] as f32 / 1080.0;
         let [width, height] = size.map(|s| s as f32 / scale);
         let resolution = WindowResolution::new(size[0], size[1]).with_scale_factor_override(scale);
+        let card = if draws { default() } else { WgpuSettings { backends: None, ..default() } };
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -233,7 +399,7 @@ impl Studio {
                 .disable::<TerminalCtrlCHandlerPlugin>()
                 .disable::<WinitPlugin>()
                 .disable::<PipelinedRenderingPlugin>()
-                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .set(RenderPlugin { synchronous_pipeline_compilation: true, render_creation: card.into(), ..default() })
                 .set(WindowPlugin {
                     primary_window: Some(Window { resolution, ..default() }),
                     close_when_requested: false,
@@ -280,7 +446,7 @@ impl Studio {
         let orbit = look.orbit.map(|orbit| Orbit { distance: orbit.distance * further, ..orbit });
         let from = orbit.map_or(look.turned.0, |orbit| orbit.yaw);
         let aim = Aim { overlays, shown: look.shown, measure: look.measure, orbit, turned: look.turned };
-        Ok(Self { app, driver, ghost: ghost_driver, look: Some(aim), scene: look.scene, taken: 0, from })
+        Ok(Self { app, driver, ghost: ghost_driver, look: Some(aim), scene: look.scene, taken: 0, from, draws })
     }
 
     fn state(&mut self) -> Mut<'_, State> {
@@ -377,6 +543,7 @@ impl Studio {
             let loads = files
                 .into_iter()
                 .any(|file| !server.is_loaded_with_dependencies(file) && !server.load_state(file).is_failed());
+            let waits = waits && self.draws;
             let state = self.state();
             let framed = !state.fit;
             if state.bounds.is_none() || waits || loads || state.model.working() {
@@ -394,7 +561,9 @@ impl Studio {
             }
             still += 1;
         }
-        self.expose();
+        if self.draws {
+            self.expose();
+        }
         Ok(())
     }
 

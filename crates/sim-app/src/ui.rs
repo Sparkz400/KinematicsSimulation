@@ -30,6 +30,7 @@ use toml::Value;
 mod cad;
 pub mod cycle;
 mod design;
+pub mod export;
 pub mod fmu;
 pub mod inspect;
 pub mod lesson;
@@ -422,9 +423,12 @@ pub struct ViewInfo<'a> {
     pub starting: bool,
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
+    /// The picture or film being made of it.
+    pub shooting: &'a crate::shoot::Shooting,
     /// The time shown, `None` live (`Timeline::time`).
     pub time: Option<f64>,
     pub looked: inspect::Looked<'a>,
+    pub panels: PanelState,
 }
 
 /// Which of the tool's abilities the view shows (`Overlays::ability`), with its values along x, y and z and in words.
@@ -573,6 +577,8 @@ impl PanelState {
 pub enum Over {
     Options,
     Help,
+    /// A picture or a film of the view (`export`).
+    Export,
 }
 
 /// What the user did this frame. Collected while drawing, applied afterwards.
@@ -604,6 +610,8 @@ pub enum Action {
     Section,
     /// Start or stop recording the view.
     Record(bool),
+    /// The dialog for a picture or film (`export`).
+    Shoot(export::Export),
     /// The timeline was scrubbed, replayed, stopped or sent live.
     Timeline(Timeline),
     /// One recorded scene on (`true`) or back.
@@ -1064,6 +1072,10 @@ pub fn view_controls(
             {
                 actions.push(Action::Record(!view.recording));
             }
+            if ui.button(tr("ui-view-export")).on_hover_text(tr("ui-view-export-hint")).clicked() {
+                actions.push(Action::Panels(PanelState { over: Some(Over::Export), ..view.panels }));
+            }
+            export::progress(ui, model, view.shooting, actions);
             let mut shown = overlays;
             let label = |quality: Quality| tr(&format!("ui-view-quality-{}", quality.id()));
             // A list does not go to the next row by itself as a button does: in a narrow view it ran over the panel beside.

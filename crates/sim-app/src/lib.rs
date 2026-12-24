@@ -30,6 +30,7 @@ pub mod simple;
 pub mod slice;
 pub mod terminal;
 pub mod threads;
+pub mod tracer;
 pub mod video;
 
 /// (language code, translation file contents) for the app's own labels.

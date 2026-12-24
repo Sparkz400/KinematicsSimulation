@@ -26,6 +26,7 @@ enum What {
     Isolate,
     ShowAll,
     Follow,
+    Export,
 }
 
 struct Shortcut {
@@ -47,7 +48,7 @@ const fn of(keys: (Modifiers, Key), what: What, help: &'static str, writing: boo
 }
 
 /// Those with more modifiers first: Ctrl+Z also fits Ctrl+Shift+Z.
-const SHORTCUTS: [Shortcut; 17] = [
+const SHORTCUTS: [Shortcut; 18] = [
     of((CTRL_SHIFT, Key::S), What::SaveAs, "key-save-as", true, true),
     of((CTRL, Key::S), What::Save, "key-save", true, true),
     of((CTRL, Key::O), What::Open, "key-open", true, true),
@@ -55,6 +56,7 @@ const SHORTCUTS: [Shortcut; 17] = [
     of((CTRL_SHIFT, Key::Z), What::Redo, "key-redo", false, false),
     of((CTRL, Key::Y), What::Redo, "key-redo", false, false),
     of((CTRL, Key::Z), What::Undo, "key-undo", false, false),
+    of((CTRL, Key::E), What::Export, "key-export", true, true),
     of((CTRL, Key::Comma), What::Settings, "key-settings", true, false),
     of((Modifiers::NONE, Key::F1), What::Help, "key-help", true, false),
     of((Modifiers::NONE, Key::Space), What::RunPause, "key-run", false, false),
@@ -146,6 +148,7 @@ fn action(
         What::Redo => Action::Redo,
         What::Settings => Action::Panels(PanelState { over: Some(Over::Options), ..panels }),
         What::Help => Action::Panels(PanelState { over: Some(Over::Help), ..panels }),
+        What::Export => Action::Panels(PanelState { over: Some(Over::Export), ..panels }),
         // What runs in the view stops: the replay where the timeline shows the past, else the machine.
         What::RunPause => match span {
             Some(span) if timeline.time.is_some() => Action::Timeline(timeline.toggled(span)),
