@@ -4,9 +4,12 @@ name: Pages
 # and the documentation (docs/, mdBook) beside it: https://sparkz400.github.io/KinematicsSimulation/docs/
 # the validation dashboard: https://sparkz400.github.io/KinematicsSimulation/validation/
 # and the API docs (rustdoc): https://sparkz400.github.io/KinematicsSimulation/api/
-# By hand, at a release: the dashboard's tests run for four to nine hours, which every push to main cost before.
+# When a release is published, and by hand: the dashboard's tests run for four to nine hours, which every push to main
+# cost before.
 on:
   workflow_dispatch:
+  release:
+    types: [published]
 
 # The build runs third-party actions with read access only; the deploy job alone may write Pages and get an OIDC token.
 permissions:
@@ -21,13 +24,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # A release's run stands on its tag, and the environment github-pages takes deployments from main alone: it starts a
+  # run on main.
+  at-release:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main --repo "$GITHUB_REPOSITORY"
+
   build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: "1.98.1"
           targets: wasm32-unknown-unknown
@@ -80,7 +96,7 @@ jobs:
       # The validation dashboard under /validation/: the tests docs/validation.md names, run with their values written to
       # a file (KS_VALIDATION_OUT), and a page made from the tables, the run's JUnit file and the values. A failed test
       # shows as failed on the page; CI's own jobs are the gate, so the page is published either way.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-nextest
       - name: Run the validation tests and build the dashboard
@@ -92,7 +108,7 @@ jobs:
             --records "$RUNNER_TEMP/validation.jsonl" --out site/validation \
             --repo "https://github.com/${{ github.repository }}/blob/${{ github.sha }}" \
             --stamp "Run of commit ${GITHUB_SHA::12} on $(date -u +'%Y-%m-%d %H:%M UTC')."
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
 
@@ -107,4 +123,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

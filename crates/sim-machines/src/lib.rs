@@ -91,8 +91,17 @@ pub fn translations(lang: &str, machine: &MachineEntry) -> Translations {
 /// (`urdf_as_machine_file`). Front ends take it like an entry of `MACHINES`. An error names the line
 /// in a TOML file; in a JSON file the key alone.
 pub fn load_file(path: &Path) -> Result<&'static MachineEntry, FileError> {
+    let text = files::read_to_string(path).map_err(|e| FileError {
+        file: path.into(),
+        line: None,
+        error: ConfigError::Parse(e.to_string()),
+    })?;
+    load_as(path, text)
+}
+
+/// `load_file` for a text at hand: `path` is the name an error gives, and its extension says how the text is read.
+pub fn load_as(path: &Path, text: String) -> Result<&'static MachineEntry, FileError> {
     let fail = |error, line| FileError { file: path.into(), line, error };
-    let text = files::read_to_string(path).map_err(|e| fail(ConfigError::Parse(e.to_string()), None))?;
     let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("machine");
     let urdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("urdf"));

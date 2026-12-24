@@ -3,16 +3,17 @@
 //! picked. Which parts are fixed is told by where the axes take them (`Session::reach`), never by the machine.
 
 use crate::extent;
+use crate::frame::{self, Bar, Body};
 use crate::look::is;
-use crate::solid::{Solid, bevelled};
+use crate::solid::{Solid, anchor, bead, bevelled, hollow, mitred};
 use bevy::prelude::*;
 use sim_core::{Part, Shape};
 
 /// A box of the stand: its middle and its size.
-type Beam = (Vec3, Vec3);
+pub type Beam = (Vec3, Vec3);
 
 /// The least and the greatest corner of a part.
-type Room = (Vec3, Vec3);
+pub type Room = (Vec3, Vec3);
 
 /// Whether a machine can stand on a part: not on its drives, on what is soft or on what it handles.
 fn holds(part: &Part) -> bool {
@@ -27,7 +28,7 @@ fn loose(part: &Part) -> bool {
 
 /// The parts of `parts` no axis moves on which the machine can stand, and where all of them go, from `reach`: the same
 /// parts again and again, with the axes elsewhere. None where the two do not match part by part.
-fn fixed(parts: &[Part], reach: &[Part]) -> Option<(Vec<usize>, Vec<Room>)> {
+pub fn fixed(parts: &[Part], reach: &[Part]) -> Option<(Vec<usize>, Vec<Room>)> {
     // A belt's teeth go from one run to the other as it moves, so that its pieces do not match.
     let own: Vec<usize> = (0..parts.len()).filter(|&i| !is(&parts[i], &["belt"])).collect();
     let (all, reach): (_, Vec<&Part>) = (reach, reach.iter().filter(|p| !is(p, &["belt"])).collect());
@@ -185,8 +186,8 @@ pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
         }
         return posts;
     }
-    // Else round everything the machine reaches: four posts, a ring on them, and two beams across it that hold the part
-    // from its sides, or from above or below where something passes there.
+    // Else round everything the machine reaches: four posts, a ring on them with mitred corners, and two beams across
+    // it that hold the part from its sides, or from above or below where something passes there.
     let (l, h) = (all.0 - 1.2 * w, all.1 + 1.2 * w);
     let heights = [(low.y + high.y) / 2.0, high.y + w / 2.0, low.y - w / 2.0];
     let across = |y: f32| {
@@ -197,26 +198,78 @@ pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
     let y = heights.into_iter().find(|y| across(*y).iter().all(clear)).unwrap_or(heights[0]);
     let mut beams: Vec<Beam> = [(l.x, l.z), (l.x, h.z), (h.x, l.z), (h.x, h.z)]
         .into_iter()
-        .flat_map(|(x, z)| post(x, z, y + w / 2.0))
+        .flat_map(|(x, z)| post(x, z, y - w / 2.0))
         .collect();
     let long = |a: Vec3, b: Vec3| between(a - Vec3::splat(w / 2.0), b + Vec3::splat(w / 2.0));
     for z in [l.z, h.z] {
-        beams.push(long(Vec3::new(l.x + w, y, z), Vec3::new(h.x - w, y, z)));
+        beams.push(long(Vec3::new(l.x, y, z), Vec3::new(h.x, y, z)));
     }
     for x in [l.x, h.x] {
-        beams.push(long(Vec3::new(x, y, l.z + w), Vec3::new(x, y, h.z - w)));
+        beams.push(long(Vec3::new(x, y, l.z), Vec3::new(x, y, h.z)));
     }
     beams.extend(across(y));
     beams
 }
 
-/// The beams as one mesh.
-pub fn mesh(beams: &[Beam]) -> Mesh {
+/// The stand as it is drawn, in the scene's own place: its bars of hollow section, mitred where two meet in a corner, the
+/// plates of its feet, and what joins them to one another, to `held` (what of the machine stands on it) and to the floor.
+pub fn whole(beams: &[Beam], held: &[Part], rooms: &[Room], floor: f32) -> Solid {
     let mut all = Solid::new(Vec3::Y);
-    for (at, size) in beams {
-        all.add(&bevelled(*size, 0.06 * size.min_element()), Transform::from_translation(*at));
+    let mut put = |solid: &Solid, place: Transform| all.add(solid, place);
+    // A plate or a short foot: no bar.
+    let is_bar = |size: &Vec3| size.max_element() > 2.5 * (size.element_sum() - size.max_element()) / 2.0;
+    let bodies: Vec<Body> = beams.iter().map(|(at, size)| Body::of(*at - *size / 2.0, *at + *size / 2.0)).collect();
+    let on = held.iter().map(extent).map(|(low, high)| Body::of(low, high));
+    let on: Vec<Body> = bodies.iter().copied().chain(on).collect();
+    for (i, ((at, size), body)) in beams.iter().zip(&bodies).enumerate() {
+        if !is_bar(size) {
+            let bevel = (0.06 * size.min_element()).min(0.004);
+            put(&bevelled(*size, bevel), Transform::from_translation(*at));
+            // The plate a post stands on is held to the floor.
+            if size.y < 0.5 * size.x && at.y - size.y / 2.0 < floor + 1e-3 {
+                let thread = (0.05 * size.x).clamp(0.006, 0.02);
+                let to = (*size / 2.0 - 1.8 * thread).with_y(size.y / 2.0);
+                for corner in [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]] {
+                    let place = *at + to * Vec3::new(corner[0], 1.0, corner[1]);
+                    put(&anchor(thread), Transform::from_translation(place));
+                }
+            }
+            continue;
+        }
+        // The bars it meets in a corner, both going on to the other's outer side.
+        let (thick, long) = (body.size.x, body.size.y);
+        let corner = |b: &Body, s: f32| b.place.transform_point(Vec3::Y * s * (b.size.y - b.size.x) / 2.0);
+        let mut cuts = Vec::new();
+        for s in [1.0f32, -1.0] {
+            let here = corner(body, s);
+            for (k, other) in bodies.iter().enumerate().filter(|(k, _)| *k != i && is_bar(&beams[*k].1)) {
+                let met = [1.0, -1.0].into_iter().find(|t| corner(other, *t).distance(here) < 2e-3);
+                if let Some(t) = met {
+                    let away = body.place.rotation.inverse() * (other.place.rotation * Vec3::Y * -t);
+                    cuts.push((s, away));
+                    // The weld of the corner, on top of it and below, laid once.
+                    if i < k {
+                        let diagonal = away * thick - Vec3::Y * s * thick;
+                        let turn = Quat::from_rotation_arc(Vec3::Y, diagonal.normalize());
+                        for up in [0.5, -0.5] {
+                            let middle = Vec3::Y * s * (long - thick) / 2.0 + away.cross(Vec3::Y) * up * thick;
+                            let place = body.place * Transform::from_translation(middle).with_rotation(turn);
+                            put(&bead(diagonal.length() * 0.96, 0.03 * thick), place);
+                        }
+                    }
+                }
+            }
+        }
+        let made = mitred(hollow(body.size.x, long, body.size.z), long, &cuts, thick);
+        put(&made, body.place);
+        if cuts.is_empty() {
+            let others: Vec<Body> = on.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, b)| *b).collect();
+            for (_, solid) in frame::ends(&Bar { body: *body, slotted: false }, &others, rooms, floor) {
+                put(&solid, Transform::IDENTITY);
+            }
+        }
     }
-    all.mesh()
+    all
 }
 
 #[cfg(test)]

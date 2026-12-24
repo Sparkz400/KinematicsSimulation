@@ -62,6 +62,13 @@ async fn connect_with(entry: &'static MachineEntry, cfg: &sim_core::Config, name
     Plc { session, namespace, _link: link, id: entry.id }
 }
 
+/// Ends the machine's server: a test over every machine would run them all beside the last.
+impl Drop for Plc {
+    fn drop(&mut self) {
+        self._link.handle.cancel();
+    }
+}
+
 impl Plc {
     fn node(&self, name: &str) -> NodeId {
         NodeId::new(self.namespace, name.to_string())
@@ -120,6 +127,10 @@ impl Plc {
         );
     }
 
+    async fn planning(&self) -> bool {
+        matches!(self.read(&["status.planning".to_string()]).await[0], Variant::Boolean(true))
+    }
+
     async fn busy(&self) -> bool {
         matches!(self.read(&["status.busy".to_string()]).await[0], Variant::Boolean(true))
     }
@@ -128,7 +139,7 @@ impl Plc {
     /// (`simulated`): two more ticks of its loop (`status.cycles`), as the first may have taken its commands before the
     /// write came. Waits in wall time ended before that on a loaded host, and on the machines the simulator runs no
     /// faster than real time (the six-legged platform, the platform on cables in space), whose ticks take 0.1 s of simulated time each and
-    /// longer than that.
+    /// longer than that. A path is carried out once it is planned, beside the loop.
     async fn carried_out(&self, seconds: f64) {
         let ticks = || async {
             match self.read(&["status.cycles".to_string()]).await[0] {
@@ -137,10 +148,10 @@ impl Plc {
             }
         };
         let (until, start) = (ticks().await + 2, std::time::Instant::now());
-        while ticks().await < until {
+        while ticks().await < until || self.planning().await {
             assert!(
                 start.elapsed() < Duration::from_secs(120),
-                "{}: the server did not tick twice within 120 s",
+                "{}: the server did not tick twice and plan the path within 120 s",
                 self.id
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -608,6 +619,47 @@ async fn run_path_written_before_the_path_runs_the_new_path() {
     }
 }
 
+/// While a path is planned the loop keeps its beat: a zigzag of 4000 lines, planned as fast as the motors allow, takes the
+/// planner far longer than a tick, and `status.cycles` counts on meanwhile (planned inside the tick, it stood still and
+/// `status.planning` was never seen). The machine counts as busy, a move is refused, and a disable drops the plan: no
+/// path runs after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_loop_keeps_its_beat_while_a_path_is_planned() {
+    let entry = MACHINES[0];
+    let plc = connect(entry, "plan-beside").await;
+    let axes = Sim::new(entry, &entry.config()).unwrap().machine.axes().to_vec();
+    let point =
+        |share: f64| axes.iter().map(|a| format!("{}", a.min + share * (a.max - a.min))).collect::<Vec<_>>().join(",");
+    let zigzag: String = (0..4000).map(|i| format!("line,{}\n", point(if i % 2 == 0 { 0.4 } else { 0.6 }))).collect();
+    let set = |name: &str| (name.to_string(), Variant::Boolean(true));
+    plc.write(vec![
+        ("command.path".into(), Variant::from(zigzag.as_str())),
+        set("command.path_time_optimal"),
+        set("command.run_path"),
+    ])
+    .await;
+    let names = ["status.planning", "status.busy", "status.cycles"].map(String::from);
+    let start = std::time::Instant::now();
+    let mut beats = Vec::new();
+    while beats.len() < 2 || beats[beats.len() - 1] < beats[0] + 20 {
+        assert!(start.elapsed() < Duration::from_secs(60), "20 beats while planning not seen: {beats:?}");
+        match plc.read(&names).await[..] {
+            [Variant::Boolean(true), Variant::Boolean(busy), Variant::UInt64(cycles)] => {
+                assert!(busy, "planning and not busy");
+                beats.push(cycles);
+            }
+            _ => assert!(beats.is_empty(), "planned within {} beats: too short a plan for this test", beats.len()),
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    plc.write(vec![set("command.move")]).await;
+    assert_eq!(refusal(&plc, "error-busy").await, Variant::from("error-busy"));
+    assert!(plc.planning().await, "the refused move ended the plan");
+    plc.write(vec![set("command.disable")]).await;
+    plc.carried_out(0.0).await;
+    assert!(start.elapsed() < Duration::from_secs(60) && !plc.busy().await, "the plan outlived the disable");
+}
+
 /// How far `pose` is from the polyline through `points`, over the axes `group`.
 fn off_path(points: &[(f64, Vec<f64>)], pose: &[f64], group: &[usize]) -> f64 {
     let segment = |a: &[f64], b: &[f64]| {
@@ -643,25 +695,31 @@ async fn run_path(plc: &Plc, text: &str, time_optimal: bool, planned: f64, posit
     ];
     // The time before the write: the path starts after it. Without it the first poll, late behind a slow write, was
     // taken for the start (the delta busy for 0.27 s of a 0.31 s plan).
-    let before = plc.numbers(&["signal.time".to_string()]).await[0];
+    let mut before = plc.numbers(&["signal.time".to_string()]).await[0];
     assert!(plc.write(writes).await.iter().all(|s| s.is_good()));
-    // Busy and the time in one read, so that a slow answer does not put time between them.
+    // Busy, planning and the time in one read, so that a slow answer does not put time between them.
     let mut names = position.to_vec();
-    names.extend(["signal.time".into(), "status.busy".into()]);
+    names.extend(["signal.time".into(), "status.busy".into(), "status.planning".into()]);
     let (mut poses, mut started, mut times, wall) = (Vec::new(), None, vec![before], std::time::Instant::now());
     loop {
         tokio::time::sleep(Duration::from_millis(10)).await;
         let mut values = plc.read(&names).await;
+        let planning = matches!(values.pop(), Some(Variant::Boolean(true)));
         let busy = matches!(values.pop(), Some(Variant::Boolean(true)));
         let mut read: Vec<f64> = values
             .into_iter()
             .map(|v| if let Variant::Double(x) = v { x } else { panic!("not a number: {v:?}") })
             .collect();
         let time = read.pop().unwrap();
+        // The machine stands, with the time going on, while the path is planned beside the loop: the path starts after it.
+        if planning {
+            (before, times) = (time, vec![time]);
+            assert!(wall.elapsed() < Duration::from_secs(120), "{}: still planning", plc.id);
+            continue;
+        }
         times.push(time);
         // The planned time and ten seconds of simulated time (a thousand polls of 10 ms of wall time ran out on a loaded
-        // host, where the tick that plans the path took seconds and the simulation runs slower than the wall clock); two minutes of wall time
-        // only against a hang.
+        // host, where the simulation runs slower than the wall clock); two minutes of wall time only against a hang.
         assert!(
             time - before < planned + 10.0 && wall.elapsed() < Duration::from_secs(120),
             "{}: the path planned for {planned} s did not start and finish within ten seconds more",
@@ -671,14 +729,9 @@ async fn run_path(plc: &Plc, text: &str, time_optimal: bool, planned: f64, posit
             (true, None) => started = Some(time),
             (false, Some(start)) => {
                 let steps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
-                // The polls while the tick that took the path planned it (the palletiser's, for seconds on a loaded
-                // host) read the time before it all along: their steps of zero, right before the first busy poll, are
-                // left out of the mean, which they made a third of the step the path was polled at.
-                let first_busy = times.len() - 1 - poses.len();
-                let stalled = times[..first_busy].iter().rev().take_while(|t| **t == times[first_busy - 1]).count() - 1;
                 let (largest_step, mean_step) = (
                     steps.iter().fold(0.0, |a: f64, b| a.max(*b)),
-                    (times[times.len() - 1] - times[0]) / (steps.len() - stalled) as f64,
+                    (times[times.len() - 1] - times[0]) / steps.len() as f64,
                 );
                 return Polled { poses, busy: time - start, largest_step, mean_step };
             }

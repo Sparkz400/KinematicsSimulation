@@ -141,15 +141,7 @@ impl Picture {
     }
 
     fn html(&self) -> String {
-        const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut data = String::with_capacity(self.bytes.len() * 4 / 3 + 4);
-        for three in self.bytes.chunks(3) {
-            let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
-            for i in 0..4 {
-                let letter = LETTERS[(n >> (18 - 6 * i)) as usize & 63];
-                data.push(if i > three.len() { '=' } else { letter as char });
-            }
-        }
+        let data = base64(&self.bytes);
         format!("<img alt=\"\" style=\"max-height:80px;max-width:320px\" src=\"data:{};base64,{data}\">", self.mime)
     }
 }
@@ -656,6 +648,20 @@ fn margin(share: f64) -> String {
 
 /// The time a browser told (`set_clock`), s since 1970.
 static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `bytes` in base64, as a data URL has them.
+pub fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut data = String::with_capacity(bytes.len() * 4 / 3 + 4);
+    for three in bytes.chunks(3) {
+        let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+        for i in 0..4 {
+            let letter = LETTERS[(n >> (18 - 6 * i)) as usize & 63];
+            data.push(if i > three.len() { '=' } else { letter as char });
+        }
+    }
+    data
+}
 
 /// Tells the time, s since 1970, where the system has no clock to ask: a WebAssembly module, in which `SystemTime::now`
 /// ends the program. Everywhere else the system's clock is asked all the same.

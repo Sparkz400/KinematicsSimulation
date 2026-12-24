@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -16,14 +16,14 @@ sim-components = { path = "crates/sim-components" }
 sim-machines = { path = "crates/sim-machines" }
 sim-netlist = { path = "crates/sim-netlist" }
 sim-build = { path = "crates/sim-build" }
-toml = "=1.2.1"
+toml = "=1.2.3"
 # Machine files may be JSON as well as TOML (read in sim-machines); already in the lock file through the app.
 serde_json = "=1.0.157"
 # A running simulation's snapshot as bytes (sim-fmi's serialized FMU state); both already in the lock file.
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # Hashes of the config and the catalogue a result was made with (sim-components); already in the lock file.
-sha2 = "=0.10.9"
-postcard = { version = "=1.1.3", default-features = false, features = ["alloc"] }
+sha2 = "=0.11.3"
+postcard = { version = "=1.2.0", default-features = false, features = ["alloc"] }
 # Only the app may depend on these six; the browser front end (sim-wasm) uses toml_edit too.
 # accesskit_unix and bevy_egui's accesskit: the panels for a screen reader (Windows, macOS, and AT-SPI on Linux).
 # The features are what Bevy calls "3d" without its glTF reader, which follows the names in a file: sim-app has its own.
@@ -39,12 +39,12 @@ gltf = { version = "=1.4.1", default-features = false }
 # The native file dialog of the app's config file buttons.
 rfd = "=0.18.0"
 # Writes a changed config over the file it came from, keeping its comments; already built for Bevy's macros.
-toml_edit = "=0.25.19"
+toml_edit = "=0.25.22"
 # Only the PLC link may depend on these three. async-trait is async-opcua's own (already in the lock): the link's node
 # manager implements its trait to time the clients' requests.
-async-opcua = "=0.19.0"
+async-opcua = "=0.20.1"
 async-trait = "=0.1.92"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "=1.55.0", features = ["rt-multi-thread", "macros", "time", "sync"] }
 # Test-only: property tests of the readers of untrusted input (configs, machine files, traces, programs, URDF, cam
 # tables, the FMI C API); without fork and timeout, which re-run a test in a child process.
 proptest = { version = "=1.12.0", default-features = false, features = ["std", "bit-set"] }
@@ -88,6 +88,6 @@ needless_range_loop = "allow"
 type_complexity = "allow"
 too_many_arguments = "allow"
 
-# `ks_work`: the build that counts the work of a simulated second (tools/work.sh).
+# `ks_work`: the build that counts the work of a simulated second (tools/work.sh). `coverage`: cargo-llvm-cov's.
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ks_work)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ks_work)", "cfg(coverage)"] }

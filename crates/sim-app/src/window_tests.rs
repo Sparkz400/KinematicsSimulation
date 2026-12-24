@@ -2132,6 +2132,120 @@ fn the_views_aids_switch_on_from_its_controls() {
     assert_eq!(projection(&mut d), (false, true));
 }
 
+/// Bevy's shader is the one `look::keep_grain` knows, and works out a brushed metal's grain once the app has started.
+#[test]
+fn bevys_shader_is_given_the_metals_grain() {
+    let d = Driver::new();
+    let shaders = d.app.world().resource::<Assets<Shader>>();
+    let (_, shader) = shaders.iter().find(|(_, s)| s.path.ends_with("pbr_fragment.wesl")).expect("Bevy's shader");
+    let source = shader.source.as_str();
+    assert!(source.contains("(LOAD_PREPASS_NORMALS && !STANDARD_MATERIAL_ANISOTROPY)"));
+    assert!(!source.contains("PBR_ANISOTROPY_TEXTURE_SUPPORTED &&"));
+}
+
+/// Hall, cabinet and person appear when switched on and go again. The fence's switch starts the safety study, and the fence
+/// comes with its distance: 2 m high, all round what the machine reaches. None of it is in the machine's parts.
+#[test]
+fn what_stands_round_the_machine_is_switched_on() {
+    let mut d = Driver::new();
+    d.state_mut().overlays.controls = true;
+    d.settle();
+    let around = |d: &mut Driver| d.app.world_mut().query::<&hall::Around>().iter(d.app.world()).count();
+    let parts = d.state().parts.len();
+    assert_eq!(around(&mut d), 0, "all start off");
+    for key in ["ui-view-hall", "ui-view-cabinet", "ui-view-person"] {
+        let label = d.tr(key);
+        d.click(Role::CheckBox, &label);
+        d.frames(3);
+        assert!(around(&mut d) > 0, "{key}");
+        d.click(Role::CheckBox, &label);
+        d.frames(3);
+        assert_eq!(around(&mut d), 0, "{key} off again");
+    }
+    let label = d.tr("ui-view-fence");
+    d.click(Role::CheckBox, &label);
+    d.frames(1);
+    assert_eq!(around(&mut d), 0, "no fence without its distance");
+    d.wait_result("the safety study", |d| hall::distance(&d.state().model).is_some());
+    d.frames(3);
+    assert!(around(&mut d) > 0);
+    // Another config has another distance: the fence goes until that is worked out.
+    let (key, value, other) = edit_a_parameter(&mut d);
+    assert_ne!(value, other, "{key}");
+    d.wait("the fence gone", |d| hall::distance(&d.state().model).is_none());
+    d.frames(3);
+    assert_eq!(around(&mut d), 0);
+    assert_eq!(d.state().parts.len(), parts);
+}
+
+/// The motor the config names is drawn from the user's folder of makers' files, found by its order number: here a 1FK2104 as
+/// its data sheet has it (shaft 19 x 40 mm, flange 80 mm), of blocks, in mm. By hand: laid by the catalogue's shaft, its
+/// flange's face is at the drawn motor's end, half its length from its middle. Without the folder the simple shape is back;
+/// a block without that shaft is refused and said so.
+#[test]
+fn a_makers_file_is_drawn_for_the_motor_the_config_names() {
+    let block = |low: [f32; 3], high: [f32; 3]| {
+        let corner = move |i: usize| [[low, high][i & 1][0], [low, high][i >> 1 & 1][1], [low, high][i >> 2][2]];
+        let faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        faces.map(|[a, b, c, d]| [[a, b, c], [a, c, d]]).concat().into_iter().map(move |t| t.map(corner))
+    };
+    let stl = |triangles: Vec<[[f32; 3]; 3]>| {
+        let mut out = vec![0u8; 80];
+        out.extend((triangles.len() as u32).to_le_bytes());
+        for triangle in triangles {
+            out.extend([0u8; 12]);
+            out.extend(triangle.as_flattened().iter().flat_map(|v| v.to_le_bytes()));
+            out.extend([0u8; 2]);
+        }
+        out
+    };
+    let housing = || block([-40.0, -40.0, -150.0], [40.0, 40.0, 0.0]);
+    let whole = stl(block([-9.5, -9.5, 0.0], [9.5, 9.5, 40.0]).chain(housing()).collect());
+    let root = std::env::temp_dir().join(format!("sim-app-makers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("siemens")).unwrap();
+    let supply = Model::new(MACHINES[0], "en").inputs.parts[1].clone();
+    let mut articles = sim_components::catalog::motor_articles_for(&supply).into_iter();
+    let article = articles.find(|a| a.starts_with("1FK2104")).expect("the motor in the catalogue");
+    let file = root.join(format!("siemens/{article} 3D.stl"));
+    std::fs::write(&file, whole).unwrap();
+    let mut d = Driver::new();
+    let cad = |d: &mut Driver| -> Vec<(usize, Vec3)> {
+        let world = d.app.world_mut();
+        world.query::<&CadPart>().iter(world).map(|c| (c.0, c.1.transform_point(Vec3::ZERO))).collect()
+    };
+    d.state_mut().model.set_value(&format!("parts.motor = \"{article}\""));
+    let folder = root.to_string_lossy().into_owned();
+    d.state_mut().cad_files.look_in(Some(&folder));
+    d.eventually("the motors drawn from the file", |d| {
+        let drawn = cad(d);
+        let motors = d.state().drawn.parts.iter().filter(|p| p.id == "motor").count();
+        if drawn.len() == motors {
+            Ok(())
+        } else {
+            Err(format!("{drawn:?} of {motors}, {:?}", d.state().model.messages))
+        }
+    });
+    for (index, flange) in cad(&mut d) {
+        let part = d.state().drawn.parts[index].clone();
+        let expected = Vec3::Z * look::size_of(&part).z / 2.0;
+        assert_eq!(part.id, "motor");
+        assert!(flange.distance(expected) < 1e-4, "{flange}, expected {expected}");
+    }
+    d.state_mut().cad_files.look_in(None);
+    d.wait("the simple shapes", |d| d.state().cad_files.library.is_none());
+    d.frames(3);
+    assert!(cad(&mut d).is_empty());
+    // Another part's file under the same name.
+    std::fs::write(&file, stl(housing().collect())).unwrap();
+    let mut d = Driver::new();
+    d.state_mut().model.set_value(&format!("parts.motor = \"{article}\""));
+    d.state_mut().cad_files.look_in(Some(&folder));
+    d.wait("its refusal", |d| d.messages().contains(&"ui-cad-unfit"));
+    assert!(cad(&mut d).is_empty());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// Each axis's travel is a line through the scene from its lower limit to its upper one, from the machine's own
 /// `scene_point`, so that no machine is named: on the default machine, every line has ends that are apart.
 #[test]
@@ -2321,7 +2435,7 @@ fn picking_and_framing_hold_at_every_display_scale_and_window_size() {
     }
 }
 
-/// Every machine's parts are drawn: each has a mesh of its own, or is a strip of a belt that one mesh draws; and no
+/// Every machine's parts are drawn: each has a mesh of its own, or is a strip of a belt or cable that one mesh draws; and no
 /// motor is drawn as a plain box.
 #[test]
 fn every_part_of_every_machine_is_drawn() {
@@ -2336,7 +2450,7 @@ fn every_part_of_every_machine_is_drawn() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let parts = scene.unwrap_or_else(|| panic!("{}: no scene", entry.id)).parts;
-        let belts: usize = belt::runs(&parts).iter().map(Vec::len).sum();
+        let belts: usize = belt::runs(&parts).iter().chain(&lines::runs(&parts)).map(Vec::len).sum();
         let mut strips = 0;
         for part in &parts {
             let design = look::design(part, &parts);

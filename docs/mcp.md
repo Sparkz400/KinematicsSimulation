@@ -72,7 +72,7 @@ environment) and no `args` does the same.
 | --- | --- |
 | `list_machines` | Every machine: id and name |
 | `describe_machine` | A machine or session: name, motors and axes, the settings that matter with their labels and units, the estimates with their `[bounds]` (value, low, high), the effects on and off |
-| `create_session` | A named config in the server's memory: a machine's default, TOML text, or a copy of another session |
+| `create_session` | A named config in the server's memory: a machine's default, TOML text, a copy of another session, or a machine of your own: `machine_file` names a [machine file](machine-files.md) in the [input folder](#files-the-input-folder), `machine_toml` is the text of one. Both are checked as `sim-cli --machine-file` checks them, and an error names the line |
 | `list_sessions` | The sessions, their machines and how many values differ from the default |
 | `get_config` | Values by dotted path, every value under a prefix (`motor.`), or the whole config as TOML |
 | `set_config_values` | Values by dotted path, all or nothing; a misspelt key is refused with the keys it may have meant |
@@ -142,7 +142,7 @@ injection). So the two tools that write files write only where the operator, who
 | Variable | Effect |
 | --- | --- |
 | `KINEMATICS_SIM_MCP_OUT_DIR` | The output folder (created if missing). Default: `kinematics-sim-output` in the server's working directory, which is wherever the client starts it: set it |
-| `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a recording, or a file named by a config value, may be read from (see below). Unset, no file is readable |
+| `KINEMATICS_SIM_MCP_IN_DIR` | The input folder: the only place a machine file, a recording, or a file named by a config value may be read from (see below). Unset, only machine files are readable, from the server's working directory |
 | `KINEMATICS_SIM_MCP_CATALOG` | A catalogue folder in place of the built-in one, as `sim-cli --catalog` |
 | `KINEMATICS_SIM_MCP_CATALOG_EXTRA` | A folder with your own parts over the catalogue, as `sim-cli --catalog-extra` |
 | `KINEMATICS_SIM_MCP_OVERWRITE` | `1` lets a tool replace an existing file; otherwise an existing name is refused |
@@ -164,6 +164,11 @@ refused path is never opened; `..` and links out of the folder are refused, and 
 relative path is the server's working directory's. File settings inside tables, lists of any depth and a task's `set`
 lines count too: the simulator's own reader lists them, and the finished config is asked again before it becomes a
 session. Anything else gets one fixed refusal that does not say whether the file exists. The CLI and the app read any path.
+
+Your own machines (`create_session` with `machine_file`) come from the same folder, or from the server's working directory
+where the folder is not set: a `.toml`, `.json` or `.urdf` file of at most 5 MB, named relative to it. `..`, links out of the folder and any
+other file are refused with one message. The files a machine file names (`arm.urdf_file`, `table_file`) need the folder to be
+set, as above. The tools only read a machine file; none writes one.
 
 The recordings of a real machine (`replay_recording`, `fit_recording`, `identify_drive_train`, `measure_machine`) come from
 the same folder, named relative to it, with the same limit and the same refusal. Without the folder these tools read nothing.

@@ -604,6 +604,7 @@ async fn a_user_certificate_lets_in_its_holder_only() {
         };
         let (cert, key) = (users.join(format!("{name}.der")), users.join(format!("{name}.pem")));
         opcua::crypto::CertificateStore::create_certificate_and_key(
+            opcua::crypto::ApplicationCertificateKind::RSA,
             &opcua::crypto::X509Data::from(description),
             true,
             &cert,

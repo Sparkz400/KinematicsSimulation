@@ -44,6 +44,11 @@ pub fn keys(parts: &[Part]) -> Vec<Key> {
     for (n, run) in belt::runs(parts).into_iter().enumerate() {
         belts.extend(run.into_iter().map(|i| (i, n)));
     }
+    // A cable's strips and a chain's links go by the first of them.
+    let mut led = std::collections::HashMap::new();
+    for run in crate::lines::runs(parts).into_iter().chain(crate::lines::chains(parts)) {
+        led.extend(run.iter().map(|i| (*i, run[0])));
+    }
     let (mut seen, mut last, mut last_belt) = (std::collections::HashMap::new(), None, 0);
     let mut keys: Vec<Key> = Vec::with_capacity(parts.len());
     for (i, part) in parts.iter().enumerate() {
@@ -55,6 +60,8 @@ pub fn keys(parts: &[Part]) -> Vec<Key> {
             ("belt", last_belt)
         } else if is_mark(part) {
             last.unwrap_or(own)
+        } else if let Some(first) = led.get(&i).filter(|first| **first < i) {
+            keys[*first]
         } else {
             last = Some(own);
             own

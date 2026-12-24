@@ -4047,11 +4047,11 @@ pub fn on_all_cores_until<T: Send>(
     let part = |_| std::sync::Arc::new(Progress { within: within.clone(), ..Progress::default() });
     let parts: Vec<_> = (0..count).map(part).collect();
     on_all_cores(count, |run| {
-        let of_run = || {
-            check_cancelled();
-            work(run)
-        };
-        let found = with_progress(&parts[run], of_run).ok()?;
+        // Asked, not unwound: on one thread a run is stopped before it starts, and WebAssembly cannot unwind.
+        if parts[run].stopped() {
+            return None;
+        }
+        let found = with_progress(&parts[run], || work(run)).ok()?;
         if enough(&found) {
             parts[run + 1..].iter().for_each(|later| later.cancel.store(true, std::sync::atomic::Ordering::Relaxed));
         }

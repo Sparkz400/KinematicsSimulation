@@ -12,6 +12,8 @@ Everything here is built into the workflows; without the secrets below a run say
    `tools/release_gate.sh`: tag, `Cargo.toml` and `CITATION.cff` agree, the commit is on main, and on this very commit a run
    of `ci.yml` on main passed, by push or by hand (the Monday run of `deny` does not count), and so did a dry run on main
    (one on a side branch or a tag does not count). Then everything is built once more, attested with the tag's name, and drafted.
+   Where GitHub had no macOS runner, the run is red and drafts nothing, though Windows and Linux were tried: `rerun.yml` starts the
+   missing jobs again every hour. A release always has a real macOS run behind it.
 4. Read the draft and publish it. `release-verify.yml` then checks every file's attestation against the tag; a file that
    was not built by that tag's run turns the release into a draft again.
 

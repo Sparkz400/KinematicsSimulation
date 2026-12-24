@@ -512,7 +512,9 @@ impl Mechanism for DiscCam {
         let from = out.parts.len();
         sim_core::draw::line(&mut out.parts, "spring", &coil, 0.0025, [0.3, 0.32, 0.36]);
         out.parts[from..].iter_mut().for_each(|p| p.visual = true);
-        motor_behind(&mut out.parts, [0.0, 0.09, 0.0], rotors[0], &[[0.02, 0.3, bed], [0.05, 0.34, bed - 0.02]]);
+        // The cable's end lies on the floor beside the bed.
+        let edge = [[0.02, 0.3, bed], [0.05, 0.34, bed - 0.02], [0.08, 0.44, bed - 0.02]];
+        motor_behind(&mut out.parts, [0.0, 0.09, 0.0], rotors[0], &edge);
         out.labels.push(Label {
             pos: [-most, 0.0, most + 0.02],
             owner_key: "motor-joint-1",

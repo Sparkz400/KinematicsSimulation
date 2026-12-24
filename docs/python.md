@@ -57,7 +57,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | --- | --- | --- |
 | `machines(lang="en")` | the machines of the registry, with their names in English or German | `sim-cli list` |
 | `Config(machine, text=None, path=None)` | a machine's default config, a config in TOML text, or a config file | `--config FILE` |
-| `Config(machine_file=FILE, text=None, path=None)` | the same for a machine from a machine file ([machine files](machine-files.md)); an error in the file names the file and line | `--machine-file FILE` |
+| `Config(machine_file=FILE, text=None, path=None)` | the same for a machine from a machine file ([machine files](machine-files.md)), or with `machine_text=TOML` from the text of one; an error in the file names the file and line | `--machine-file FILE` |
 | `cfg[path] = value`, `cfg.set("path = value")` | a value set on top. A part named under `[parts]` (`cfg["parts.motor"] = "1FK2104-5AK"`) acts as `--motor` and the other part options: all named parts come in from the catalogue together, and every other value set stays on top of theirs, in whatever order the two were set | `--set`, `--motor` and the other part options |
 | `signals(cfg)` | `{"id": [...], "unit": [...]}`, the signals in the order `run` gives them | the header of `sim-cli run` |
 | `label(cfg, key, lang="en")` | the text of a message key for the machine, e.g. `"check-motor-thermal"` (what a verdict judges, with its unit); a key with no text comes back as it is | the texts of `sim-app` and the report |

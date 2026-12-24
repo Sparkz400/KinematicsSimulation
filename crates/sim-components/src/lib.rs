@@ -88,6 +88,7 @@ pub mod shaper;
 pub mod shapes;
 pub mod shell;
 pub mod sim;
+pub mod simple;
 pub mod space;
 pub mod stand;
 pub mod step;

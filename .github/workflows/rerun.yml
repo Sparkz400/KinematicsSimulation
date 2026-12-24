@@ -1,0 +1,30 @@
+name: Re-run jobs without a runner
+
+# GitHub drops a job no runner took within 15 minutes ("not acquired by Runner", macOS at busy times). It was not
+# tested, so its run is red. Every hour this starts such jobs again, and what depends on them, where nothing else in the
+# run failed: tools/rerun_without_runner.py.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # To list the runs and start their jobs again; to read why a job ended.
+  actions: write
+  checks: read
+
+concurrency:
+  group: rerun
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/rerun_without_runner.py "$GITHUB_REPOSITORY"

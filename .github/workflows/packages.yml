@@ -56,7 +56,7 @@ jobs:
         with:
           persist-credentials: false
       # Third-party actions pinned to a commit: their output ends up in the release. No build cache for the same reason.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: "1.98.1"
           targets: ${{ matrix.targets || '' }}
@@ -91,8 +91,11 @@ jobs:
 
   # Signs and packs on a fresh runner, the only job in the environment with the secrets. No cargo here, and each secret is
   # in the one step that needs it: those run signtool, or codesign and notarytool, or SignPath's action, and nothing else.
+  # Each platform goes on without the others (`!cancelled()`): with a plain "needs" a missing macOS runner skipped every
+  # later job, Windows and Linux too (run 51599894889). The run stays red, and release.yml goes on only from a green one.
   package:
     needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
@@ -189,6 +192,7 @@ jobs:
   # On a runner that built nothing: installed over the published version, tried as a normal user, removed.
   install-windows:
     needs: package
+    if: ${{ !cancelled() && needs.package.result != 'skipped' }}
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -226,6 +230,7 @@ jobs:
 
   install-deb:
     needs: package
+    if: ${{ !cancelled() && needs.package.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
@@ -252,6 +257,7 @@ jobs:
   # The Linux tarball where it was built for, the macOS one on Apple silicon (and as x86_64 through Rosetta).
   try-tarball:
     needs: package
+    if: ${{ !cancelled() && needs.package.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:
@@ -293,6 +299,7 @@ jobs:
   # The FMUs from the packed libraries, the signed ones where they are signed. Nothing from PyPI here.
   fmu:
     needs: package
+    if: ${{ !cancelled() && needs.package.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -307,11 +314,17 @@ jobs:
       - name: FMUs with the three binaries
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          unzip -q packages/*-windows-x64.zip
+          unzip -q 'packages/*-windows-x64.zip' || true
           for file in packages/*.tar.gz; do tar -xzf "$file"; done
           bin() { echo "kinematics-simulation-$version-$1/bin/$2"; }
           # The universal dylib serves both Mac architectures from darwin64 (FMI 2.0); it is not run here.
-          all=(--binary "$(bin windows-x64 sim_fmi.dll)" --binary "$(bin linux-x64 libsim_fmi.so)" --binary "$(bin macos-universal libsim_fmi.dylib)")
+          # A platform whose package is missing makes the run red by itself; the others' binaries are tried all the same.
+          all=()
+          for file in "$(bin windows-x64 sim_fmi.dll)" "$(bin linux-x64 libsim_fmi.so)" "$(bin macos-universal libsim_fmi.dylib)"; do
+            if [ -f "$file" ]; then all+=(--binary "$file")
+            elif [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then echo "::error::$file is missing"; exit 1
+            else echo "::warning::$file is missing: these FMUs are NOT for a release"; fi
+          done
           cli=$(bin linux-x64 sim-cli)
           mkdir fmu
           "$cli" fmu t-gantry "${all[@]}" --out "fmu/t-gantry-$version.fmu"

@@ -49,8 +49,7 @@ Modelle nutzen heute nicht mehr davon (zum Beispiel wird `geometry.z_com_drop_m`
 gesetzt). Zwei Dinge überlassen die Werkzeuge Ihnen: `[bounds]` eines Werts, der nun aus dem CAD kommt, bleiben, wie
 sie waren, so dass `--bands` ihn weiter über den Bereich der alten Schätzung variiert (enger fassen oder entfernen);
 und die `upper_arm_*`-Werte des Deltas sind der Arm ohne Ellbogenblock, der in `mass.elbow_kg` steht: den
-Ellbogenblock nicht markieren, sonst zählt er doppelt. `delta-d3` ist nutzbar, sobald der Simulator diese Maschine
-registriert (`sim-cli list`).
+Ellbogenblock nicht markieren, sonst zählt er doppelt.
 
 ## (a) STEP-Dateien
 
@@ -235,8 +234,8 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `fmu` | „FMU…“ | `fmu` | `export_fmu` |
 | `aas` | „Verwaltungsschale schreiben…“ | `aas` | `export_shell` |
 | `parameters` | „Antriebsparameter für die Inbetriebnahme“ | `parameters` | `drive_parameters` |
-| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | — macht eine Maschinendatei, und eine Sitzung hält eine der Maschinen von `list_machines` |
-| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — wie bei `urdf`; welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
+| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | `create_session` |
+| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
 | `tolerances` | „Posenfehler berechnen“ | `tolerances` | `tolerances` |
 | `safety` | „Abstand berechnen“ | `safety` | `safety_distance` |
 | `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |
