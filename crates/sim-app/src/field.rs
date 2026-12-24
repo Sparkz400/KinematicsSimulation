@@ -22,10 +22,12 @@ pub enum Field {
     Stress,
     /// The rise above the surroundings (`Part::warmth`).
     Temperature,
+    /// The same, where the analysed cycle settles it (`Model::settle` puts it into the scene).
+    Settled,
 }
 
 impl Field {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Stress, Self::Temperature];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Stress, Self::Temperature, Self::Settled];
 
     /// Its name in the settings file; its label is the translation key `ui-view-field-<id>`.
     pub fn id(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Field {
             Self::Off => "off",
             Self::Stress => "stress",
             Self::Temperature => "temperature",
+            Self::Settled => "settled",
         }
     }
 
@@ -50,7 +53,7 @@ impl Field {
                     |xi: f64| rim(stress.round).into_iter().map(move |(p, _)| stress.at(xi, p.x as f64, p.y as f64));
                 Some(at(0.0).chain(at(1.0)).fold(0.0, f64::max) as f32)
             }
-            Self::Temperature => part.warmth.map(|[inside, outside]| inside.max(outside)),
+            Self::Temperature | Self::Settled => part.warmth.map(|[inside, outside]| inside.max(outside)),
         }
     }
 
@@ -59,7 +62,7 @@ impl Field {
         match self {
             Self::Off => false,
             Self::Stress => part.stress.is_some(),
-            Self::Temperature => part.warmth.is_some(),
+            Self::Temperature | Self::Settled => part.warmth.is_some(),
         }
     }
 
@@ -68,7 +71,7 @@ impl Field {
         match self {
             Self::Off => false,
             Self::Stress => part.stress.is_some(),
-            Self::Temperature => {
+            Self::Temperature | Self::Settled => {
                 part.warmth.is_some_and(|[inside, outside]| inside != outside) && motor_size(part).is_some()
             }
         }
@@ -280,7 +283,7 @@ fn body(field: Field, part: &Part, top: f32, eye: Vec3) -> Option<(Body, Transfo
         (Field::Stress, Shape::Box { size }) => {
             (member(part.stress.as_deref()?, size[0].abs() as f32, top), to_bevy(part.pos), [x, y, z])
         }
-        (Field::Temperature, _) => {
+        (Field::Temperature | Field::Settled, _) => {
             let ((size, round), warmth) = (motor_size(part)?, part.warmth?);
             // Open towards the viewer.
             let (middle, axes) = (to_bevy(part.pos), [y, z, x]);

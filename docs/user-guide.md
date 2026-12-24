@@ -3176,15 +3176,18 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 
 **Ray tracing while the machine moves.** "Ray tracing" works out the light of the view by following rays on the graphics card: the soft shadows of a wide lamp, light thrown from part to part, parts and floor that mirror one another. It needs a card and driver with ray queries (on an NVIDIA card: RTX); elsewhere the switch is grey and its tooltip says why. It is built on Bevy's `bevy_solari`, which its makers call experimental. A few light paths a pixel are grainy, so the app averages them over the last 20 pictures at most and over neighbouring pixels of the same face: a fast shadow or reflection lags a little, and a fine pattern inside a reflection is lost. See-through bodies, belts' colours, lines and marks are drawn without its light or without being mirrored right. The orthographic view and a section are drawn without it. The floor is a little brighter than without it, since it mirrors more at a flat angle. For a still picture, *Ray-traced picture* in the export needs no graphics card and is more exact.
 
-**Stress and warmth in the parts.** "Parts show" colours each part by what goes on inside it, from blue (nothing) to red (the top of the scale, beside the view's legend; it grows in round steps and stays). The colours show what the model computes and nothing more; a part of which it knows nothing is grey. Nothing is shown unless the effect that computes it is on:
+**Stress and warmth in the parts.** "Parts show" colours each part by what goes on inside it, from blue (nothing) to red (the top of the scale, beside the view's legend; it grows in round steps and stays). The colours show what the model computes and nothing more; a part of which it knows nothing is grey. What each needs:
 
 | Shown | Where | Needs |
 |---|---|---|
 | Stress: bending over the beam's length and height | X beam of the T-gantry | `effects.beam_sag` or its mode, and `beam.section_modulus_m3` |
 | Stress: pull and bending about both axes | members of a stand | `[[stand.member]]`; their twist is left out, as in the stand's check |
-| Stress: bending and twist | links of an arm | `effects.link_bending`; their pull is left out, and along a link the moment runs in a straight line, so that a link's own weight reads 5/12 of q L² at the joint where the exact beam has 1/2 |
+| Stress: pull or push, the same all over the rod | rods, legs, connecting rods and links of deltas, hexapods, tripod, parallel SCARA, slider-crank and toggle presses; cables of the cable robots, rope of the overhead crane | the part's `[[section]]`, which these machines ship with; a pair of parallel rods shares its force alike |
+| Stress: pull, bending and twist | links of an arm | the tubes of `[link_bending]`, not the effect: from the forces and moments that hold and move the bodies behind. With `effects.link_bending` on, the bending of the links' own swinging instead, without the pull. Along a link the moment runs in a straight line. Not for an arm with parallelogram bars |
+| Stress: bending along and across | mast of the stacker crane | `effects.mast_flex` (on as shipped) |
 | Temperature: winding, slot insulation, stator and housing in a motor drawn cut open | every motor | `effects.motor_thermal_nodes`; the flange has the housing's temperature, the model has none of its own for it |
 | One temperature for the whole part | motors without those nodes, heated gearboxes and guides | `effects.winding_heating`, `effects.part_heating` |
+| Settled temperature ("warmth, settled") | motors; gearboxes and guides with `effects.part_heating` | an analysis of the cycle: what it settles at after hours, at once and standing still |
 
 The stress is the equivalent stress (von Mises) of the cross-section as a beam. The peaks at joints, bolts and notches are not in it. Bending leaves the middle of a beam unstressed, which is why it stays blue between two coloured edges.
 

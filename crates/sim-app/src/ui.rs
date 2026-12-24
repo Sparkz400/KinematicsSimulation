@@ -1143,7 +1143,14 @@ pub fn view_controls(
             ui.label(tr("ui-view-field")).on_hover_text(tr("ui-view-field-hint"));
             for field in Field::ALL {
                 let id = field.id();
-                let one = ui.radio_value(&mut shown.field, field, tr(&format!("ui-view-field-{id}")));
+                // Before a cycle is analysed there are no settled temperatures.
+                let there = field != Field::Settled || model.cycle_report.is_some() || shown.field == field;
+                let one = egui::RadioButton::new(shown.field == field, tr(&format!("ui-view-field-{id}")));
+                let one = ui.add_enabled(there, one);
+                if one.clicked() {
+                    shown.field = field;
+                }
+                let one = one.on_disabled_hover_text(tr("ui-legend-settled-none"));
                 if field != Field::Off {
                     one.on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
                 }

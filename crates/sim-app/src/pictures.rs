@@ -237,6 +237,7 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "ortho" => overlays.ortho = true,
             "stress" => overlays.field = Field::Stress,
             "warmth" => overlays.field = Field::Temperature,
+            "settled" => overlays.field = Field::Settled,
             "blur" => overlays.blur = true,
             "steady" => overlays.steady = true,
             "rays" => overlays.rays = true,
