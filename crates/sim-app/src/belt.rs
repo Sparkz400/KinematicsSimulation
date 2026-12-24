@@ -332,8 +332,7 @@ mod tests {
         config.set("belt.tooth_pitch_m", toml::Value::Float(0.008)).unwrap();
         let mut scene = Scene::default();
         sim_app::session::Runner::new(entry, &config).unwrap().sim.scene(&mut scene);
-        let on: Vec<f32> =
-            scene.parts.iter().filter(|p| p.id == "pulley").map(|p| pitch_on(p, &scene.parts)).collect();
+        let on: Vec<f32> = scene.parts.iter().filter(|p| p.id == "pulley").map(|p| pitch_on(p, &scene.parts)).collect();
         assert!(!on.is_empty() && on.iter().all(|pitch| *pitch == 0.008), "{on:?}");
         assert!(scene.parts.iter().filter(|p| p.id == "belt").all(|p| p.pitch == 0.008));
     }

@@ -718,20 +718,25 @@ mod tests {
     /// next by no more than a tenth of the most (the corner of a line through the points would have it all at once).
     #[test]
     fn a_cable_lies_in_even_bends() {
-        let way = laid(&[[0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 1.0]], 0.1, 60);
+        let corner = [[0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
+        let way = laid(&corner, 0.1, 60);
         assert_eq!(way.len(), 121);
         assert!(near(way[0], [0.0; 3]) && near(way[120], [1.0, 0.0, 1.0]));
         assert!(near(sub(way[60], [0.0, 0.0, 1.0]), [0.1 / 6.0, 0.0, -0.1 / 6.0]), "{:?}", way[60]);
-        let bent: Vec<f64> = way
-            .windows(3)
-            .map(|p| {
+        let bends = |way: &[V3]| -> Vec<f64> {
+            let bend = |p: &[V3]| {
                 let (a, b) = (sub(p[1], p[0]), sub(p[2], p[1]));
                 2.0 * norm(cross(a, b)) / (norm(a) * norm(b) * norm(sub(p[2], p[0])))
-            })
-            .collect();
+            };
+            way.windows(3).map(bend).collect()
+        };
+        // Finer, for the radii: a circle through three points reads the mean of what lies between them.
+        let fine = bends(&laid(&corner, 0.1, 1200));
+        let tightest = 1.0 / fine.iter().copied().fold(0.0, f64::max);
+        assert!((1.0 / fine[1199] - 0.1 * 0.125f64.sqrt()).abs() < 1e-4, "{} m", 1.0 / fine[1199]);
+        assert!((tightest - 0.03304).abs() < 1e-5, "{tightest} m");
+        let bent = bends(&way);
         let most = bent.iter().copied().fold(0.0, f64::max);
-        assert!((1.0 / bent[59] - 0.1 * 0.125f64.sqrt()).abs() < 1e-4, "{} m", 1.0 / bent[59]);
-        assert!((1.0 / most - 0.03304).abs() < 4e-4, "{} m", 1.0 / most);
         assert!(bent.windows(2).all(|b| (b[1] - b[0]).abs() < 0.1 * most) && bent[0] < 1e-6, "{bent:?}");
     }
 
