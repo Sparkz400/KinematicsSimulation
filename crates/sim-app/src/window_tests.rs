@@ -2136,7 +2136,12 @@ fn the_views_aids_switch_on_from_its_controls() {
 /// how rough it is by how it bends within a pixel; the one that smooths edges finds them by how the eye sees them.
 #[test]
 fn bevys_shaders_are_mended() {
-    let d = Driver::new();
+    let mut d = Driver::new();
+    // Bevy loads this one only where there is a graphics card.
+    let smaa: Handle<Shader> =
+        d.app.world().resource::<AssetServer>().load("embedded://bevy_anti_alias/smaa/smaa.wesl");
+    d.wait("the shader", |d| d.app.world().resource::<Assets<Shader>>().contains(&smaa));
+    d.frames(2);
     let shaders = d.app.world().resource::<Assets<Shader>>();
     let of = |name| shaders.iter().find(|(_, s)| s.path.ends_with(name)).expect("Bevy's shader").1.source.as_str();
     assert_eq!(of("smaa.wesl").matches("= luma(textureSample(").count(), 7);
