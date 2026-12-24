@@ -707,7 +707,7 @@ def test_the_parts_come_with_prices_only_where_given():
     out = call("parts_list", session="p")
     assert [r["part_number"] for r in out["rows"]][0] == "1FK2205-4AF" and "price" not in out["rows"][0]
     (error, text), = calls(("parts_list", {"session": "p", "prices": "1FK2205-4AF,512.50"}))
-    assert error and "line 1" in text  # no header
+    assert error and "line 1" in text and "must start with the header" in text
     out = call("parts_list", session="p", prices="part_number,price\n1FK2205-4AF,512.50")
     assert out["rows"][0]["price"] == 512.5 and out["total"]["price"] == 512.5 * out["rows"][0]["count"]
 

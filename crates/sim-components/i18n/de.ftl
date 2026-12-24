@@ -1839,3 +1839,10 @@ param-part_place_tolerance_m = Erlaubter Abstand des Teils von seinem Platz beim
 param-gripper_safety_factor = Sicherheitsfaktor der Haltekraft der Sauger
 param-close_s = Zeit, die der Greifer zum Schließen braucht [s]
 param-open_s = Zeit, die der Greifer zum Öffnen braucht [s]
+# What a price list has wrong (`catalog::PriceList::parse`).
+cli-error-prices-header = Die Preisliste muss mit der Kopfzeile part_number,price oder part_number,price,currency,date beginnen: { $arg }
+cli-error-prices-fields = Die Preisliste braucht zwei Felder je Zeile, Artikelnummer und Preis: { $arg }
+cli-error-prices-value = Der Preis ist keine positive Zahl: { $arg }
+cli-error-prices-duplicate = Die Artikelnummer steht zweimal in der Liste: { $arg }
+cli-error-prices-currency = Eine Währung für die ganze Liste, als drei Großbuchstaben (EUR): { $arg }
+cli-error-prices-date = Der Tag eines Preises wird JJJJ-MM-TT geschrieben: { $arg }
