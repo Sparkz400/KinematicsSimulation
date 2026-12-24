@@ -2687,7 +2687,7 @@ impl Machine for TGantry {
         let pieces = if self.beam.is_some() { BEAM_PIECES } else { 1 };
         let long = (end - 0.14) / pieces as f64;
         let force = match (&self.beam, self.vertical()) {
-            (Some(beam), Some(_)) => beam.stiffness(x) * w,
+            (Some(beam), Some(_)) => beam.stiffness(x) * self.beam_low(s),
             _ => self.on_beam_weight(),
         };
         // It hangs through: its upper edge is pressed, its lower one pulled.
