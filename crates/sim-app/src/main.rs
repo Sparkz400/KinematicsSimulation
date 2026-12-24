@@ -282,7 +282,7 @@ struct WorldCamera;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct PathGizmos;
 
-fn main() {
+fn main() -> AppExit {
     // First of all: everything below may have something to say.
     terminal::attach();
     sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
@@ -300,10 +300,12 @@ fn main() {
     sim_app::threads::share();
     let texts = sim_app::model::texts(lang, MACHINES[0]);
     if std::env::args().skip(1).any(|arg| matches!(arg.as_str(), "--help" | "-h")) {
-        return println!("{}", terminal::help(&texts));
+        println!("{}", terminal::help(&texts));
+        return AppExit::Success;
     }
     if std::env::args().skip(1).any(|arg| arg == "--version") {
-        return println!("{}", desk::version());
+        println!("{}", desk::version());
+        return AppExit::Success;
     }
     // Beside the settings, so that a test or the screenshot hook, which have none, leaves the user's alone.
     let own = settings_file.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
@@ -343,7 +345,7 @@ fn main() {
                 std::process::exit(2);
             }
         }
-        return;
+        return AppExit::Success;
     }
     // The names given above are from where the app was started; those typed in the window are from the user's folder.
     let file = file.map(|file| std::path::absolute(&file).map_or(file, |path| path.display().to_string()));
@@ -431,7 +433,8 @@ fn main() {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
-    app.run();
+    // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
+    app.run()
 }
 
 /// `sim-app --export-picture FILE` and `--export-video FILE`: makes them of the machine named, without a window, and ends;
