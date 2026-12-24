@@ -443,6 +443,38 @@ mod tests {
         assert!(loose_ends.is_empty(), "{}", loose_ends.join("\n"));
     }
 
+    /// A connector that stays 3 cm over the floor gets a box round it with its cable's way in at a face: 0.02 + 0.09 / 2 = 65 mm on
+    /// from it, 90 mm wide, on the floor. One 50 mm beside it goes into the same box, 140 mm wide; one on a plate gets its own,
+    /// on the plate; none is for one 0.3 m up, nor for one that moves.
+    #[test]
+    fn a_cable_on_the_floor_ends_in_a_junction_box() {
+        use sim_core::draw::motor_cable;
+        let scene = |ends: &[[f64; 3]]| {
+            let mut parts = vec![Part::new("base", Shape::Box { size: [0.4, 0.4, 0.1] }, [0.0, 0.0, 0.05], [0.5; 3])];
+            for &[x, y, z] in ends {
+                motor_cable(&mut parts, &[[x, y - 0.3, z], [x, y - 0.15, z], [x, y, z]]);
+            }
+            parts
+        };
+        let boxes = |start: &[[f64; 3]], end: &[[f64; 3]]| {
+            junctions(&scene(start), &[scene(start), scene(end), scene(start)].concat(), 0.0)
+        };
+        let still = |ends: &[[f64; 3]]| boxes(ends, ends);
+        let near = |a: Vec3, b: [f32; 3]| assert!(a.distance(b.into()) < 5e-3, "{a} for {b:?}");
+        let one = still(&[[1.0, 1.0, 0.03]]);
+        assert_eq!(one.len(), 1);
+        near(one[0].0.translation, [1.0, 0.035, -1.065]);
+        near(one[0].1, [0.09, 0.07, 0.09]);
+        let two = still(&[[1.0, 1.0, 0.03], [1.05, 1.0, 0.03]]);
+        assert_eq!(two.len(), 1);
+        near(two[0].1, [0.14, 0.07, 0.09]);
+        let on_plate = still(&[[0.0, 0.0, 0.13]]);
+        assert_eq!(on_plate.len(), 1);
+        near(on_plate[0].0.translation, [0.0, 0.135, -0.065]);
+        assert!(still(&[[1.0, 1.0, 0.3]]).is_empty(), "in the air");
+        assert!(boxes(&[[1.0, 1.0, 0.03]], &[[1.2, 1.0, 0.03]]).is_empty(), "it moves");
+    }
+
     /// A rod that breaks off falls to the floor the view draws, on every machine that knows that fault: the piece's floor is
     /// that one to 2 mm, and after 4 s it lies still on it or higher up on the machine, never in it.
     #[test]

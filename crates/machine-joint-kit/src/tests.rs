@@ -51,6 +51,58 @@ fn planar_motor_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&PLANAR_MOTOR);
 }
 
+/// The racks drawn beside the stacker crane are where its cycle works: each load it lets go of lies on two angles of the rack
+/// (their tops at its underside to 1 cm, the crane's sway and sag, under its left and its right), and nothing it moves passes
+/// through a tote, a beam or a post on the way.
+#[test]
+fn the_stacker_crane_sets_its_loads_down_on_the_rack_and_passes_through_none_of_it() {
+    let mut sim = Sim::new(&STACKER_CRANE, &STACKER_CRANE.config()).unwrap();
+    sim.command(Command::StartCycle).unwrap();
+    let (mut last, mut down): (Option<Part>, usize) = (None, 0);
+    while sim.control.cycle_passes() < 1 {
+        sim.run(0.02, |_| {});
+        assert!(sim.time() < 300.0, "the cycle does not end");
+        let mut scene = Scene::default();
+        sim.scene(&mut scene);
+        let room = |p: &Part| {
+            let half = p.half_extent();
+            [0, 1, 2].map(|k| [p.pos[k] - half[k], p.pos[k] + half[k]])
+        };
+        let within = |a: &Part, b: &Part, by: f64| {
+            room(a).iter().zip(room(b)).all(|(a, b)| a[0] + by < b[1] && b[0] + by < a[1])
+        };
+        let of = |ids: &'static [&'static str]| scene.parts.iter().filter(move |p| ids.contains(&p.id));
+        for moved in of(&["payload", "fork", "fork-middle", "lift-carriage"]) {
+            for fixed in of(&["tote", "rack-beam", "rack-post"]) {
+                assert!(
+                    !within(moved, fixed, 2e-3),
+                    "{} in {} at {:?}, t = {}",
+                    moved.id,
+                    fixed.id,
+                    fixed.pos,
+                    sim.time()
+                );
+            }
+        }
+        let load = of(&["payload"]).next().cloned();
+        if let (Some(load), None) = (&last, &load) {
+            let [x, y, z] = room(load);
+            let under = of(&["rack-angle"]).filter(|a| {
+                let [ax, ay, az] = room(a);
+                ax[0] > x[0] - 0.02
+                    && ax[1] < x[1] + 0.02
+                    && ay[0] < y[1]
+                    && ay[1] > y[0]
+                    && (az[1] - z[0]).abs() < 0.01
+            });
+            assert_eq!(under.count(), 2, "nothing under the load let go of at {:?}", load.pos);
+            down += 1;
+        }
+        last = load;
+    }
+    assert!(down >= 1, "nothing was set down");
+}
+
 /// Runs a machine's default cycle and judges it.
 pub fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
     let mut sim = sim_components::Sim::new(entry, cfg).unwrap();

@@ -289,7 +289,7 @@ impl Oil {
         // The return filter's head on the lid.
         let back = [-0.02 * long, -0.28 * deep, lid];
         put("unit-filter", round([0.045, 0.09]), add(back, [0.0, 0.0, 0.045]), dark, standing);
-        // [estimate] from memory: a bladder accumulator of 1 l is 114 mm thick; its steel takes half as much again as its gas.
+        // [estimate] a bladder accumulator takes half as much room again as its gas and is 2.65 times as long as thick.
         let gas = self.accumulator[0];
         if gas > 0.0 {
             let radius = cube(1.5 * gas / (5.3 * std::f64::consts::PI));
@@ -569,6 +569,31 @@ mod tests {
         }
         let pure = cylinder(&["effects.cylinder_entrained_air = false"]).oil.unwrap();
         near(pure.stiffness(5e6), 1.6e9 * (1.0 - 4.898675e6 / 1.6e9), 1e-9, "E without air");
+    }
+
+    /// The power unit is as large as what the config gives it, by hand: three minutes of 27 l/min are 81 l, with 15 % of air a
+    /// tank of 0.09315 m3; 1 l of gas takes a bottle of 1.5 l, 2.65 times as long as thick: a radius of (1.5e-3 / (5.3 pi))^(1/3)
+    /// = 44.83 mm. Eight times the gas is twice as thick, and without an accumulator there is none.
+    #[test]
+    fn the_power_unit_is_drawn_as_large_as_the_config_s_flow_and_gas_ask_for() {
+        let drawn = |changes: &[&str]| {
+            let mut parts = Vec::new();
+            cylinder(changes).oil.unwrap().draw_unit([0.0; 3], &mut parts);
+            let of = |id: &str| parts.iter().find(|p| p.id == id).map(|p| p.shape.clone());
+            let Some(Shape::Box { size }) = of("unit-tank") else { panic!("no tank") };
+            let bottle = of("unit-accumulator").map(|s| match s {
+                Shape::Cylinder { radius, length } => [radius, length],
+                _ => panic!("no bottle"),
+            });
+            (size[0] * size[1] * size[2], bottle)
+        };
+        let (tank, bottle) = drawn(&[]);
+        near(tank, 0.09315, 1e-9, "the tank");
+        let [radius, length] = bottle.unwrap();
+        near(radius, 0.04483, 1e-3, "the bottle's radius");
+        near(length, 5.3 * 0.04483, 1e-3, "the bottle's length");
+        near(drawn(&["c.accumulator_volume_m3 = 8.0e-3"]).1.unwrap()[0], 2.0 * 0.04483, 1e-3, "of 8 l");
+        near(drawn(&["c.pump_flow_l_min = 54.0"]).0, 2.0 * 0.09315, 1e-9, "the tank of twice the flow");
     }
 
     /// A valve of 24 l/min at 35 bar per edge lets 24 sqrt(2) = 33.941 l/min through at 70 bar (the laminar 1 bar takes 5e-5 of it), as
