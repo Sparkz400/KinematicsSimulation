@@ -7,6 +7,8 @@
 set -euo pipefail
 fail() { echo "FAILED: $1" >&2; exit 1; }
 ok() { echo "ok: $1"; }
+# "sim-cli VERSION", alone or with the commit after it.
+is_version() { [[ "$1 " == "sim-cli $version "* ]]; }
 
 # The programs in $1 with the example configs in $2, each command run by the words from $3 on.
 try() {
@@ -14,8 +16,10 @@ try() {
   shift 2
   work=$(mktemp -d)
   chmod 777 "$work"
-  [ "$("$@" "$bin/sim-cli" --version)" = "sim-cli $version" ] || fail "sim-cli --version is not $version"
-  ok "sim-cli $version"
+  local said
+  said=$("$@" "$bin/sim-cli" --version)
+  is_version "$said" || fail "sim-cli --version is not $version: $said"
+  ok "$said"
   "$@" "$bin/sim-cli" run single-axis --config "$configs/single-axis/default.toml" --move 0.5 --time 0.5 --out "$work/run.csv"
   [ "$(wc -l < "$work/run.csv")" -gt 100 ] || fail "the run wrote no trace"
   ok "a run from the installed place"
@@ -92,7 +96,7 @@ case "$1" in
         echo "::notice::the macOS files are not signed by a Developer ID"
       fi
       for arch in arm64 x86_64; do
-        [ "$(arch -$arch "$bin/sim-cli" --version)" = "sim-cli $version" ] || fail "sim-cli does not run as $arch"
+        is_version "$(arch -$arch "$bin/sim-cli" --version)" || fail "sim-cli does not run as $arch"
         ok "sim-cli runs as $arch"
       done
       try "$bin" "$folder/$name/configs" env
