@@ -1185,12 +1185,12 @@ impl Machine for Pneumatic {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
     }
-    /// The machine's own, and a cylinder meeting its stop within the step (`HardStop::substeps`).
+    /// The machine's own, and a cylinder at the face of its stop within the step (`HardStop::substeps_at_the_face`).
     fn substeps_wanted(&self, state: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         let n = self.n();
         let cylinders = self.cylinders.iter().enumerate().map(|(k, c)| {
             let at = n + STATES * k;
-            c.stops.substeps(state[at + X], state[at + V], c.stroke, dt)
+            c.stops.substeps_at_the_face(state[at + X], state[at + V], c.stroke, dt)
         });
         cylinders.fold(self.inner.substeps_wanted(&state[..n], torque, dt, substeps), u32::max)
     }
