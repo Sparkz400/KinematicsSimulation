@@ -270,8 +270,8 @@ time_s,setpoint_rad,angle_rad,error_rad,current_a
 peak following error 9.615e-02 rad
 ```
 
-The script measures the inertia at the motor with two torques (1.452e-4 kg m², the Python module's
-value), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.025 rad short
+The script measures the inertia at the motor with two torques (1.452e-4 kg m², as the Python module's; by hand
+1.323e-4: the viscous friction differs between the two runs), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.025 rad short
 at rest, where 0.127 A still push against the friction a PD without integrator cannot overcome. The current is the
 winding's, through the drive's current loop. In Simulink, Dymola or OpenModelica the same two
 inputs do it ([docs/fmi.md](../docs/fmi.md#your-own-controller-torque-and-velocity-mode)). These two run in
