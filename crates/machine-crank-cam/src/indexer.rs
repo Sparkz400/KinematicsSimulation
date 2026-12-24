@@ -605,6 +605,28 @@ impl Mechanism for Indexer {
             owner_key: "force-contact",
         });
     }
+    /// The table with its stations and their parts: all the collisions are looked for with.
+    fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
+        use crate::draw::*;
+        let (r, step) = (self.station_radius, self.step());
+        // The table turns the twist beyond the wheel, drawn as many times as far as the scene asks for.
+        let phi = self.motion(q[0])[0] + out.exaggeration * q.get(1).copied().unwrap_or(0.0);
+        let table = Shape::Cylinder { radius: r, length: 0.03 };
+        out.parts.push(Part::new("table", table, [0.0; 3], DISC).turned(-phi));
+        for i in 0..self.stations {
+            let a = -phi + step * i as f64;
+            let at = |y: f64| [0.85 * r * a.cos(), y, 0.85 * r * a.sin()];
+            let mark = Shape::Box { size: [0.5 * r, 0.004, 0.012] };
+            let place = [0.45 * r * a.cos(), -0.016, 0.45 * r * a.sin()];
+            out.parts.push(Part::new("table-mark", mark, place, BLACK).turned(a));
+            let fixture = Shape::Box { size: [0.05, 0.01, 0.05] };
+            out.parts.push(Part::new("station", fixture, at(-0.02), [0.6, 0.62, 0.66]).turned(a));
+            if self.payload_share > 0.0 && self.payload > 0.0 {
+                out.parts
+                    .push(Part::new("payload", Shape::Box { size: [0.04, 0.03, 0.04] }, at(-0.04), LOAD).turned(a));
+            }
+        }
+    }
     /// Seen from the front, turning about the axes `frame_momentum` has: the table with its stations and their parts, behind
     /// it on the same column the wheel; beside the wheel the driver at its true distance, the Geneva's crank with pin and
     /// locking disc, or the cam lying across with its rib between the wheel's rollers; the motor on the driver's shaft.
@@ -613,23 +635,9 @@ impl Mechanism for Indexer {
         use sim_core::draw as d;
         let (r, step) = (self.station_radius, self.step());
         let wheel = self.motion(q[0])[0];
-        // The table turns the twist beyond the wheel, drawn as many times as far as the scene asks for.
         let phi = wheel + out.exaggeration * q.get(1).copied().unwrap_or(0.0);
+        self.solids(q, rotors, rotor_speeds, out);
         let mut parts = Vec::new();
-        let table = Shape::Cylinder { radius: r, length: 0.03 };
-        parts.push(Part::new("table", table, [0.0; 3], DISC).turned(-phi));
-        for i in 0..self.stations {
-            let a = -phi + step * i as f64;
-            let at = |y: f64| [0.85 * r * a.cos(), y, 0.85 * r * a.sin()];
-            let mark = Shape::Box { size: [0.5 * r, 0.004, 0.012] };
-            let place = [0.45 * r * a.cos(), -0.016, 0.45 * r * a.sin()];
-            parts.push(Part::new("table-mark", mark, place, BLACK).turned(a));
-            let fixture = Shape::Box { size: [0.05, 0.01, 0.05] };
-            parts.push(Part::new("station", fixture, at(-0.02), [0.6, 0.62, 0.66]).turned(a));
-            if self.payload_share > 0.0 && self.payload > 0.0 {
-                parts.push(Part::new("payload", Shape::Box { size: [0.04, 0.03, 0.04] }, at(-0.04), LOAD).turned(a));
-            }
-        }
         // The wheel, 0.1 m behind the table, half a step on where the driver is half through the index.
         let (level, turned) = (0.1, 0.5 * step - wheel);
         parts.push(shaft("column", [0.0, 0.0], [0.015, level + 0.05], 0.2 * r.min(0.1), -wheel));

@@ -684,9 +684,9 @@ impl Tripod {
         [0.0, 0.0, m * self.g, self.g * s[1], -self.g * s[0], 0.0]
     }
 
-    /// How the platform is held as it moves (the module's head): the legs, G and M_xi with M_xi beta + c + g, the wrench it
-    /// takes at q'' = 0.
-    fn held(&self, q: &[f64], qd: &[f64]) -> Option<(Legs, Lu<6>, M6, [f64; 6])> {
+    /// How the platform is held as it moves (the module's head): the legs, G, A and M_xi with M_xi beta + c + g, the wrench
+    /// it takes at q'' = 0.
+    fn held(&self, q: &[f64], qd: &[f64]) -> Option<(Legs, Lu<6>, [[f64; 6]; 3], M6, [f64; 6])> {
         let (_, r, legs) = self.platform_at(q)?;
         let lu = Lu::new(&self.geo.constraint_matrix(&legs))?;
         // A = the first three columns of G^-1.
@@ -710,7 +710,7 @@ impl Tripod {
             legs.leg(i).add_parts(&self.parts, (v, w), self.g, &mut mx, &mut held);
         }
         let moved = times(&mx, &beta);
-        Some((legs, lu, mx, std::array::from_fn(|k| moved[k] + held[k])))
+        Some((legs, lu, a, mx, std::array::from_fn(|k| moved[k] + held[k])))
     }
 
     /// The forces the legs push the platform with to hold it at rest at a tool pose: A^T g, N.
@@ -740,8 +740,7 @@ impl Mechanism for Tripod {
             mass.fill(f64::NAN);
             bias.fill(f64::NAN);
         };
-        let Some((_, lu, mx, held)) = self.held(q, qd) else { return fail(mass, bias) };
-        let Some(a) = leg_columns(&lu) else { return fail(mass, bias) };
+        let Some((_, _, a, mx, held)) = self.held(q, qd) else { return fail(mass, bias) };
         let ma = a.map(|column| times(&mx, &column));
         for i in 0..3 {
             bias[i] = (0..6).map(|k| a[i][k] * held[k]).sum();
@@ -1004,7 +1003,7 @@ impl Mechanism for Tripod {
     /// its hinge, what keeps the platform in the legs' planes: G^T (f, lambda) = the wrench the platform takes.
     fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
         let sim_components::chain::Moving { q, qd, qdd, push, .. } = moving;
-        let Some((legs, lu, mx, mut wrench)) = self.held(q, qd) else { return };
+        let Some((legs, lu, _, mx, mut wrench)) = self.held(q, qd) else { return };
         let Some(inverse) = lu.inverse() else { return };
         let xi: [f64; 6] = std::array::from_fn(|r| (0..3).map(|c| inverse[r][c] * qdd[c]).sum());
         wrench.iter_mut().zip(times(&mx, &xi)).for_each(|(w, more)| *w += more);
