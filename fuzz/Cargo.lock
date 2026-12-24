@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "machine-cable-robot"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "machine-crank-cam"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-d2"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-d3"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-d4"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "machine-delta-d3",
  "sim-components",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-h4"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "machine-delta-linear"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "machine-hexapod"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "machine-hexapod-rotary"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "machine-joint-kit"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "machine-mover-track"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "machine-overhead-crane"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "machine-parallel-scara"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "machine-single-axis"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "machine-t-gantry"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "machine-tripod"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "machine-wafer-handler"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "machine-winder"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
@@ -409,7 +409,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim-components"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "sim-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "serde",
  "toml",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "sim-machines"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "machine-cable-robot",
  "machine-crank-cam",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "sim-netlist"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "sim-components",
  "sim-core",
