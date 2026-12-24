@@ -950,7 +950,7 @@ route = ["pulley_b", "upper_right", "z_axis"]
 pos = [450, 380]
 
 # The carriage, level with the motors' pulleys. The Z axis's centre of mass and the tool's tip hang under it as
-# [[machine.lean]] below says, also where nothing leans: that is where a compliant base has them.
+# machine.lean below says, also where nothing leans: that is where a compliant base has them.
 [[machine.body]]
 id = "carriage"
 mass_kg = "mass.carriage_kg"

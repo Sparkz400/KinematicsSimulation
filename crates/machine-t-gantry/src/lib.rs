@@ -1881,9 +1881,7 @@ impl Machine for TGantry {
         let hung = self.balance.coupling(1, 0);
         let process = self.process_force();
         let mut tool = [0.0; 2];
-        if process != [0.0; 2] {
-            self.tool_state(s, &mut tool, &mut [0.0; 2]);
-        }
+        self.tool_state(s, &mut tool, &mut [0.0; 2]);
         // The belt (`belt_mass`'s runs): its horizontal runs' momenta cancel, its vertical ones, (4 s + 2 sz) long, move at
         // (vx, vz) with the carriage and the Z axis, and all of it sways with the frame (`belt_sway`); its first moment
         // moves with x and z alike, mu (4 s + 2 sz) (x, z), and with the frame, from where its runs are at x = z = 0.

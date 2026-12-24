@@ -1032,12 +1032,14 @@ fn the_t_gantry_file_has_its_crates_angular_momentum() {
 /// The one-axis machine up a slope, crate against file: a base takes both in the tool pose's frame, x along the axis and z
 /// across it, so at 30 degrees and upright all of the frame momentum agrees, the weight -g (sin, 0, cos) and the process
 /// force included. The file had it in the scene's directions: upright its x momentum was 0 and its force along z,
-/// while the base moved the tool along x.
+/// while the base moved the tool along x. (The wheels' spin without the belt's lumped mass is the crate's against its sign:
+/// the file's carriage hangs on the lower run, the crate's on the upper.)
 #[test]
 fn an_axis_up_a_slope_stands_in_its_own_frame_as_the_crates() {
     for (degrees, down) in [(30.0, [0.5, 0.0, 0.75f64.sqrt()]), (90.0, [1.0, 0.0, 0.0])] {
         let incline = format!("geometry.incline_deg = {degrees:?}");
-        let changes = [&incline[..], "effects.process_force = true", "process.force_x_n = 7.0"];
+        let changes =
+            [&incline[..], "effects.process_force = true", "process.force_x_n = 7.0", "effects.belt_mass = false"];
         let [(ea, ca), (eb, cb)] = pair("single-axis", "single-axis.toml", &changes);
         let (mut a, mut b) = ((ea.build)(&ca).unwrap(), (eb.build)(&cb).unwrap());
         let at = |m: &mut Box<dyn Machine>| {
@@ -1051,7 +1053,7 @@ fn an_axis_up_a_slope_stands_in_its_own_frame_as_the_crates() {
         assert!((fb.linear[0] - 0.5 * fb.mass).abs() < 1e-9 && fb.linear[2].abs() < 1e-12, "{:?}", fb.linear);
         assert!((0..3).all(|k| (fb.gravity[k] + 9.80665 * down[k]).abs() < 1e-9), "{:?}", fb.gravity);
         assert_close("linear", &fa.linear, &fb.linear, 1e-9);
-        assert_close("angular", &fa.angular, &fb.angular, 1e-9);
+        assert_close("angular", &fa.angular.map(|l| -l), &fb.angular, 1e-9);
         assert_close("first moment", &fa.first_moment, &fb.first_moment, 1e-9);
         assert_close("inertia", &fa.inertia.concat(), &fb.inertia.concat(), 1e-9);
         assert_close("gravity", &fa.gravity, &fb.gravity, 1e-9);
