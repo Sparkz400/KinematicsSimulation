@@ -938,6 +938,27 @@ fn the_rotary_hexapod_stops_at_the_face() {
 fn the_hexapod_stops_at_the_face() {
     assert_stops_at_the_face("hexapod", &[0.0, 0.0, 0.445, 0.0, 0.0, 0.0], 2.5);
 }
+
+/// Its plate comes down flat on a slab, all its corners at once, and stays level: the push is shared among them. At the
+/// nearest corner alone it jumped from one to the other step by step, the plate rattled by 1.2e-4 rad 25 ms after the touch,
+/// and 2.4e-3 of the supply was missing in the budget of `the_hexapod_stops_at_the_face` (24 December 2026).
+#[test]
+fn a_plate_pushed_flat_onto_a_slab_stays_level() {
+    let target = [0.0, 0.0, 0.445, 0.0, 0.0, 0.0];
+    let slab = slab_across("hexapod", &target, &[]);
+    let mut sim =
+        Sim::new(find("hexapod").unwrap(), &with(find("hexapod").unwrap(), &[&slab, "effects.crash = true"])).unwrap();
+    sim.command(Command::MoveTo(target.to_vec())).unwrap();
+    let mut most = 0.0f64;
+    while sim.time() < 0.4 {
+        sim.step();
+        let (mut pose, mut speed) = ([0.0; 6], [0.0; 6]);
+        sim.machine.tool_state(&sim.state, &mut pose, &mut speed);
+        most = most.max(pose[3].abs()).max(pose[4].abs());
+    }
+    println!("tilted by {most} rad at most, {} N", sim.contact_force);
+    assert!(sim.contact_force > 1e4 && most < 1e-6, "{most} rad, {} N", sim.contact_force);
+}
 #[test]
 fn the_parallel_scara_stops_at_the_face() {
     assert_stops_at_the_face("parallel-scara", &[0.15, -0.8, 0.075, 0.0], 2.5);

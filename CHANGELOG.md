@@ -180,7 +180,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - The motor search on a stepper or induction axis tries those motors, each once whatever the supply.
 - `sim-cli parts` has one more column, `estimated`, before `price`.
 - Bending arms ring at the exact beam's frequency two-way too: within 0.5 % whatever the link carries (was up to 15.7 % high with a tip inertia).
-- An obstacle's push acts on the part that touches, on every machine.
+- An obstacle's push acts on the part that touches, on every machine, and on all corners of a face that lies flat.
 - A base that turns (`effects.base_reaction`) has its gyroscopic and centrifugal terms and turns with the inertia the machine has where it is. Where an obstacle can push, the base is always two-way.
 - A gearbox's switch between driving and driven back without mesh friction is resolved without cutting the step.
 - The crane refuses a pick its sling does not reach, before the run and at the grip, with a message.
