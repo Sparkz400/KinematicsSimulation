@@ -26,8 +26,8 @@ pub fn gather(world: &mut World) -> Option<(tracer::World, Eye, Tones)> {
         Option<&'a MeshMaterial3d<CutMaterial>>,
         Option<&'a MeshMaterial3d<stage::FloorMaterial>>,
     );
-    let mut drawn =
-        world.query::<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility, Has<marks::Annotation>, Worn)>();
+    type Mark = (Has<marks::Annotation>, Has<hall::Around>);
+    let mut drawn = world.query::<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility, Mark, Worn)>();
     let (meshes, images) = (world.resource::<Assets<Mesh>>(), world.resource::<Assets<Image>>());
     let solids = world.resource::<Assets<StandardMaterial>>();
     let cuts = world.resource::<Assets<CutMaterial>>();
@@ -35,8 +35,8 @@ pub fn gather(world: &mut World) -> Option<(tracer::World, Eye, Tones)> {
     let mut taken = Taken { images, pictures: Vec::new(), known: HashMap::new() };
     let (mut corners, mut faces, mut surfaces) = (Vec::new(), Vec::new(), Vec::new());
     let mut known: HashMap<bevy::asset::UntypedAssetId, u32> = HashMap::new();
-    for (entity, Mesh3d(mesh), place, seen, mark, (solid, cut, floor)) in drawn.iter(world) {
-        if !seen.get() || (mark && stand != Some(entity)) || (clear && floor.is_some()) {
+    for (entity, Mesh3d(mesh), place, seen, (mark, around), (solid, cut, floor)) in drawn.iter(world) {
+        if !seen.get() || (mark && !around && stand != Some(entity)) || (clear && floor.is_some()) {
             continue;
         }
         let Some(mesh) = meshes.get(mesh) else { continue };

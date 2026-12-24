@@ -42,6 +42,9 @@ pub struct Part {
     pub visual: bool,
     /// Of a motor: its positive torque turns the shaft against `angle` (`draw::motor`).
     pub reversed: bool,
+    /// Of a belt: how far apart its teeth are, m; 0 where nothing says so. Set by the simulation from the config
+    /// (`belt.tooth_pitch_m`), or by a machine that knows it otherwise.
+    pub pitch: f32,
     /// How warm the part is above its surroundings, K, inside and at its surface, where that is simulated: a motor's
     /// winding and housing, the same twice where the model has one temperature for it. Set like `heat`.
     pub warmth: Option<[f32; 2]>,
@@ -75,9 +78,10 @@ impl Stress {
 
 impl Part {
     pub fn new(id: &'static str, shape: Shape, pos: [f64; 3], color: [f32; 3]) -> Self {
-        let (highlight, heat, visual, reversed) = (0.0, None, false, false);
+        let (highlight, heat, visual, reversed, pitch) = (0.0, None, false, false, 0.0);
         let (warmth, stress) = (None, None);
-        Self { id, shape, pos, angle: 0.0, rot: UPRIGHT, color, highlight, heat, visual, reversed, warmth, stress }
+        let (angle, rot) = (0.0, UPRIGHT);
+        Self { id, shape, pos, angle, rot, color, highlight, heat, visual, reversed, warmth, stress, pitch }
     }
     pub fn turned(mut self, angle: f64) -> Self {
         self.angle = angle;
@@ -207,6 +211,7 @@ impl Part {
             },
             visual: near.visual,
             reversed: near.reversed,
+            pitch: near.pitch,
             warmth: near.warmth,
             stress: near.stress.clone(),
         }
@@ -799,8 +804,9 @@ pub fn belt_through(
         let [x, front, z] = columns(faces);
         let angle = dot(way, z).atan2(dot(way, x));
         while next_tooth < c1 {
-            let pos = add(mix(a, b, (next_tooth - c0) / (c1 - c0)), front.map(|v| -0.001 * v));
-            let mark = Part::new("belt-tooth", Shape::Box { size: [0.004, width, 0.007] }, pos, tooth);
+            // Painted across the belt, a hair over its back and its front edge: it is some 3 mm thick.
+            let pos = add(mix(a, b, (next_tooth - c0) / (c1 - c0)), front.map(|v| -0.0002 * v));
+            let mark = Part::new("belt-tooth", Shape::Box { size: [0.004, width, 0.0034] }, pos, tooth);
             out.push(mark.facing(*faces).turned(angle));
             next_tooth += tooth_spacing;
         }
@@ -817,21 +823,21 @@ pub const MOTOR_PART: &str = "motor";
 pub fn drive_unit(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, pulley_angle: f64, motor: Motor) {
     crate::draw::motor(out, motor, &UPRIGHT, [centre[0], y + 0.015, centre[1]]);
     let at = |depth: f64| [centre[0], y + depth, centre[1]];
-    let spoke = |size, color| Part::new("pulley-spoke", Shape::Box { size }, at(-0.017), color).turned(pulley_angle);
+    let spoke = |size, color| Part::new("pulley-spoke", Shape::Box { size }, at(-0.0151), color).turned(pulley_angle);
     out.extend([
         Part::new("pulley", Shape::Cylinder { radius, length: 0.03 }, at(0.0), [0.55, 0.55, 0.6]).turned(pulley_angle),
-        spoke([1.8 * radius, 0.004, 0.22 * radius], [0.95, 0.95, 0.95]),
-        spoke([0.22 * radius, 0.004, 1.8 * radius], [0.2, 0.2, 0.2]),
+        spoke([1.8 * radius, 0.0006, 0.1 * radius], [0.95, 0.95, 0.95]),
+        spoke([0.1 * radius, 0.0006, 1.8 * radius], [0.2, 0.2, 0.2]),
     ]);
 }
 
 /// Draws a free-running pulley with a bar that shows its rotation.
 pub fn idler(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, angle: f64) {
-    let bar = Shape::Box { size: [1.7 * radius, 0.004, 0.25 * radius] };
+    let bar = Shape::Box { size: [1.7 * radius, 0.0006, 0.12 * radius] };
     out.extend([
         Part::new("idler", Shape::Cylinder { radius, length: 0.03 }, [centre[0], y, centre[1]], [0.5, 0.5, 0.55])
             .turned(angle),
-        Part::new("idler-bar", bar, [centre[0], y - 0.017, centre[1]], [0.9, 0.9, 0.9]).turned(angle),
+        Part::new("idler-bar", bar, [centre[0], y - 0.0151, centre[1]], [0.9, 0.9, 0.9]).turned(angle),
         // The axle it turns on, out behind it.
         Part::new(
             "idler-axle",

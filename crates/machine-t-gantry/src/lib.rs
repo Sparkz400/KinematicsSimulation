@@ -2970,7 +2970,7 @@ fn cable_chain(parts: &mut Vec<Part>, end: f64, x: f64, cx: f64, beam_half: f64,
             let round = (along - lower) / radius;
             ([turn - radius * round.sin(), (low + high) / 2.0 - radius * round.cos()], -round)
         } else {
-            ([turn + along - lower - PI * radius, high], 0.0)
+            ([turn + along - lower - PI * radius, high], -PI)
         };
         Part::new("cable-chain", Shape::Box { size: [0.9 * pitch, width, height] }, [pos[0], depth, pos[1]], colour)
             .turned(angle)

@@ -62,8 +62,9 @@ class Config:
         path: str | PathLike[str] | None = None,
         *,
         machine_file: str | PathLike[str] | None = None,
+        machine_text: str | None = None,
     ) -> Config:
-        """A registered machine by id, or a machine file (docs/machine-files.md); one of the two."""
+        """A registered machine by id, a machine file (docs/machine-files.md) or the text of one (TOML); one of the three."""
     @property
     def machine(self) -> str: ...
     def __getitem__(self, path: str, /) -> Any: ...

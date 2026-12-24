@@ -369,6 +369,8 @@ pub struct Overlays {
     /// What of the parts' insides their colour shows, and how far its scale goes, Pa or K.
     pub field: Field,
     pub field_top: f32,
+    /// What stands round the machine to be seen with it; kept in the settings.
+    pub around: crate::hall::Surroundings,
 }
 
 impl Overlays {
@@ -1151,6 +1153,31 @@ pub fn view_controls(
             }
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
+            }
+        });
+        // What stands round the machine.
+        ui.horizontal_wrapped(|ui| {
+            let mut shown = overlays;
+            ui.label(tr("ui-view-around"));
+            for (on, name) in shown.around.flags().into_iter().zip(crate::hall::Surroundings::NAMES) {
+                ui.checkbox(on, tr(&format!("ui-view-{name}"))).on_hover_text(tr(&format!("ui-view-{name}-hint")));
+            }
+            if shown.around.fence && !overlays.around.fence && crate::hall::distance(model).is_none() {
+                actions.push(Action::RunView(sim_app::search_views::ViewJob::Safety));
+            }
+            if shown != overlays {
+                actions.push(Action::Overlays(shown));
+            }
+            if overlays.around.fence {
+                if let Some(m) = crate::hall::distance(model) {
+                    let mm = numbers::shown(&format!("{:.0}", m * 1e3));
+                    ui.colored_label(ink(measured()), model.tr.tr_arg("ui-view-fence-at", &mm));
+                } else if model.views.running(sim_app::search_views::ViewJob::Safety) {
+                    ui.spinner();
+                } else if ui.button(tr("ui-view-fence-none")).on_hover_text(tr("ui-view-fence-none-hint")).clicked() {
+                    // The config changed since, or the study found no distance: none is drawn.
+                    actions.push(Action::RunView(sim_app::search_views::ViewJob::Safety));
+                }
             }
         });
         // The aids for reading the view: which way the axes point, how large things are, how far each axis goes, and a
@@ -2013,7 +2040,7 @@ pub fn label_text(model: &Model, label: &sim_core::Label) -> String {
 fn inspector(
     ui: &mut Ui,
     model: &Model,
-    scene: &Scene,
+    (scene, library): (&Scene, Option<&crate::maker_cad::Library>),
     (id, nth): (&'static str, usize),
     panels: PanelState,
     actions: &mut Vec<Action>,
@@ -2042,7 +2069,7 @@ fn inspector(
             use sim_app::model::Draw;
             actions.extend([Draw::Open(false), Draw::Select(Some(body))].map(Action::Draw));
         }
-        inspect::cad_file(ui, model, scene, (id, nth), actions);
+        inspect::cad_file(ui, model, scene, library, (id, nth), actions);
         // The labels drawn near the part are its live values.
         // shortcut: near is within 0.2 m of the part's middle, which fits drive units of a few hundred millimetres; upgrade to
         // labels naming their part when a machine puts them further away.
@@ -2160,7 +2187,7 @@ pub fn timeline(
 pub fn tools(
     ui: &mut Ui,
     model: &Model,
-    scene: &Scene,
+    (scene, library): (&Scene, Option<&crate::maker_cad::Library>),
     panels: PanelState,
     actions: &mut Vec<Action>,
     scroll: Option<f32>,
@@ -2192,7 +2219,7 @@ pub fn tools(
     area.show(ui, |ui| {
         let mut inputs = model.inputs.clone();
         if let Some(part) = panels.part {
-            inspector(ui, model, scene, part, panels, actions);
+            inspector(ui, model, (scene, library), part, panels, actions);
         }
         match panels.tools {
             ToolTab::Cycle => {

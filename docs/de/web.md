@@ -7,7 +7,8 @@ geöffnet oder in den Editor eingefügt), ihre Konfiguration bearbeiten, ihren Z
 Seite zeigt die Maschine in 3D mit ihren Hindernissen und der Spur des Werkzeugs, Zeitverläufe von Moment, Drehzahl und
 Schleppfehler je Motor und eine Auslegungsprüfung mit jedem Prüfurteil, jeder Spalte von `sim-cli analyze` und den
 Arbeitspunkten über der Drehmoment-Drehzahl-Kennlinie. Dazu ein Frequenzgang und eine Anpassung von Massen und Reibung
-an eine gemessene Aufzeichnung. Nichts verlässt den Browser; ein Server muss nur zwei Dateien ausliefern. Die Seite ist
+an eine gemessene Aufzeichnung, die Fehlerbänder, die Motorsuche im Katalog und der Auslegungsbericht als PDF. Ein
+Umschalter oben führt in die einfache Ansicht der App mit wenigen Schiebereglern und einer Ampel. Nichts verlässt den Browser; ein Server muss nur zwei Dateien ausliefern. Die Seite ist
 deutsch und englisch (Umschalter oben; zuerst die Sprache des Browsers).
 
 Sie ist die Werkbank ohne Installation: jede eingebaute Maschine und jede Maschinendatei aus `machines/` in der Auswahl;
@@ -19,8 +20,8 @@ Prüfung; Scopes von Lage, Drehzahl, Moment, Strom, Schleppfehler und Übertempe
 Durchlauf des Zyklus oder den Lauf eines Pfads, mit Zoom und den Werten unter dem Zeiger; und ein Link zum Teilen, der
 die geänderten Werte im Fragment der URL trägt.
 
-**Live-Seite:** https://sparkz400.github.io/KinematicsSimulation/, bei jedem Push auf `main` vom Workflow
-[`pages.yml`](../../.github/workflows/pages.yml) gebaut.
+**Live-Seite:** https://sparkz400.github.io/KinematicsSimulation/, aus `main` vom Workflow
+[`pages.yml`](../../.github/workflows/pages.yml) gebaut, wenn eine Version veröffentlicht wird, und von Hand.
 
 ## Bauen und öffnen
 
@@ -38,17 +39,19 @@ veröffentlicht es auf GitHub Pages.
 
 Das Profil `wasm` (Wurzel-`Cargo.toml`) ist das Release-Profil mit Link-Time-Optimierung und einer Codegen-Einheit: am
 T-Portal etwa 5 % schneller und 10 % kleiner als `--release` (14. November 2026). Kein wasm-bindgen, kein wasm-opt und
-keine JavaScript-Werkzeuge; `cargo` ist das einzige Bauwerkzeug. Das Modul hat 2.887.035 Byte (14. November 2026, mit
-den eingebauten Maschinendateien).
+keine JavaScript-Werkzeuge; `cargo` ist das einzige Bauwerkzeug. Das Modul hat 13.260.294 Byte (24. Dezember 2026,
+mit den eingebauten Maschinendateien und dem Katalog; die Seite übersetzt es einmal für ihre drei Worker).
 
 ## Geschwindigkeit
 
-Das Modul läuft in zwei Web Workern, damit die Seite bedienbar bleibt: einer rechnet die 3D-Ansicht, der andere die
-Auslegungsprüfung, den Frequenzgang und die Anpassung, die vorher die Seite sekundenlang blockierten. Jeder Worker hat
-sein eigenes Modul und damit seine eigenen Maschinendateien; die Seite gibt eine geöffnete Datei beiden. Das Modul
+Die Seite übersetzt das Modul einmal und lässt es in drei Web Workern laufen, damit sie bedienbar bleibt: einer rechnet die
+3D-Ansicht, einer beantwortet, was die Seite beim Bedienen fragt (Texte, Formular, Schieberegler), einer rechnet die
+Analysen, eine nach der anderen. Jeder Worker hat seine eigene Instanz und damit seine eigenen Maschinendateien; die Seite
+gibt eine geöffnete Datei allen dreien. „Abbrechen“ beendet den Worker der Analysen, woran er auch rechnet, und startet
+einen neuen mit denselben Maschinendateien. Das Modul
 importiert zwei Funktionen: `env.now()`, die Uhr der Seite in Sekunden seit 1970 für das Datum im Nachweis eines
-Ergebnisses, und `env.progress(sekunden)`, das es während einer Anfrage aufruft, alle 0,5 s simulierter
-Maschinenzeit (`sim_components::analysis::on_step` zählt die Grundschritte); der Worker schickt das an die Seite, die
+Ergebnisses, und `env.progress(sekunden, läufe, von)`, das es während einer Anfrage aufruft, alle 0,5 s simulierter Maschinenzeit, mit der
+Zahl der fertigen und der geplanten Läufe (Suche, Fehlerbänder) (`sim_components::analysis::on_step` zählt die Grundschritte); der Worker schickt das an die Seite, die
 „Auslegung: bisher 12.0 s Maschinenzeit simuliert“ zeigt und danach dasselbe für die Scopes. Es ist simulierte Zeit,
 kein Anteil: Der Warmstart rechnet Durchläufe, bis die Erwärmungen stehen, die Gesamtzeit ist vorher nicht bekannt. Auf
 dem T-Portal brauchten die beiden Anfragen der Seite in Chrome 11,8 s (13. Dezember 2026), während ein 50-ms-Takt der
@@ -77,9 +80,9 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 
 | Anfrage | Zeilen | Antwort (JSON) |
 | --- | --- | --- |
-| 0 | Sprache | jede Maschine: `[{"id", "name", "file", "of"}]`, die eingebauten, dann die Maschinendateien unter ihrem eigenen `[machine]`-Namen (übersetzt, wo der Name ein Übersetzungsschlüssel ist, sonst wie die Datei ihn schreibt); `of` ist die eingebaute Maschine, deren Namen eine Datei trägt (die Seite schreibt „Dateiform der eingebauten Maschine“ dazu), sonst null |
+| 0 | Sprache | jede Maschine: `[{"id", "name", "file", "of"}]`, die eingebauten (mit `use`, `plain` und `what`: Gruppe, schlichter Name und Satz ihrer Karte in der einfachen Ansicht), dann die Maschinendateien unter ihrem eigenen `[machine]`-Namen (übersetzt, wo der Name ein Übersetzungsschlüssel ist, sonst wie die Datei ihn schreibt); `of` ist die eingebaute Maschine, deren Namen eine Datei trägt (die Seite schreibt „Dateiform der eingebauten Maschine“ dazu), sonst null |
 | 1 | Maschine | `{"config"}`: die Standardkonfiguration (einer Maschinendatei: die Datei) |
-| 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` (Prüfung, Beschriftung, Motor, Wert, Grenze, Reserve, ok) |
+| 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` (Prüfung, Beschriftung, Motor, Wert, Grenze, Reserve, ok) und bei einem Zyklus `simple`: das Ergebnis in den Worten der einfachen Ansicht (`light`, `sentences`, `estimates`, `figures`) |
 | 3 | Maschine, Sprache und Optionen, Konfiguration | startet die 3D-Ansicht: `{"dt_s", "centre", "radius", "motors", "sample"}` |
 | 4 | Dateiname, Sprache, Maschinendatei (TOML, oder JSON nach der Endung `.json` des Namens) | `{"id", "name", "config"}`: die Datei geprüft wie von `sim-cli --machine-file` (ein Fehler nennt Datei und Zeile; eine JSON-Datei wird zuerst in TOML gewandelt wie von `sim_machines::load_file`) |
 | 5 | Maschine, Sprache und Optionen, Konfiguration | `{"motor", "amplitude_nm", "points": [[Frequenz Hz, Verstärkung rad/s je N m, Phase °]], "note"}` wie `sim-cli sweep`; `note` nennt die ausgelassenen Frequenzen (die Maschine ist dorthin gedriftet, wo ihr Modell keine Antwort hat, oder nie eingeschwungen), leer, wo keine war |
@@ -88,12 +91,20 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 | 8 | Maschine, Sprache, Konfiguration | das Formular: `params` (`path`, `group`, `label`, `value` als TOML-Text: jede Zahl außer `[effects]` und `[bounds]`, beschriftet wie im Parameterbereich der App) und `parts` (`key`, `value`, `options`: die Einspeisungen, die Motoren der Einspeisung der Konfiguration, die Getriebe, die an den genannten Motor passen, die Antriebe der Einspeisung, die Riemenachsen) |
 | 9 | Maschine, Sprache, Konfiguration, `---`, Zeilen `Pfad = Wert` | `{"config", "changed", "compact"}`: die Werte über ihren eigenen Text in der Konfiguration gesetzt (Kommentare und Anordnung bleiben; ein unbekannter Schlüssel oder ein anderer Typ wird abgelehnt, wie `Config::set_text` ihn ablehnt), jeder Wert, der von der Vorgabe der Maschine abweicht, als Zeile `Pfad = Wert`, und ob diese Zeilen auf der Vorgabe die Konfiguration wiedergeben |
 | 10 | Maschine, Sprache, Konfiguration | die Scopes: `step_s`, `time`, `signals` (`id`, `label`, `unit`) und je Motor `data`, ein Feld je Signal: `angle`, `speed`, `torque`, `current`, `following_error`, `winding_temperature` eines Durchlaufs des Zyklus, wie `record_cycle` (`sim-cli compare`) ihn aufhebt, oder mit der Option `path` des Laufs eines Pfads aus dem Stillstand bis 0,3 s nach seinem Ende, einmal je Millisekunde, 6 signifikante Stellen |
+| 11 | Dateiname, Sprache, ihr Text | `{"text", "notes"}`: eine Konfiguration oder Maschinendatei einer früheren Version, wie diese sie liest (`sim_core::upgrade`), und eine Zeile zu allem, was dafür geändert wurde |
+| 12 | Maschine, Sprache, Konfiguration | die Fehlerbänder des Zyklus der Konfiguration wie `sim-cli verdicts --bands`: `summary`, `all_pass`, `rows` (`check`, `label`, `motor`, `low`, `high`, `limit` kleinste und größte Grenze, `ok` des schlimmsten Falls, `share` der bestandenen Läufe, %); ohne `[bounds]` abgelehnt |
+| 13 | Maschine, Sprache und Optionen, Konfiguration | die Motoren des Katalogs am Zyklus der Konfiguration, gereiht wie von `sim-cli search`: `rows` (`motor`, `gearbox`, `drive`, `supply`, `mass`, `cost`, `ok`, `check` die knappste Prüfung oder warum nicht gerechnet wurde, `share` Wert durch Grenze, `set` die Zeilen, die die Teile mit Anfrage 9 in die Konfiguration schreiben) |
+| 14 | Maschine, Sprache und Optionen, Konfiguration | `{"pdf"}`: der Bericht von `sim-cli report` in base64 |
+| 15 | Maschine, Sprache, Konfiguration, `---`, eine Änderung oder nichts | was die einfache Ansicht von einer Konfiguration zeigt: `config` ihr Text, `dials` (`slider`, `label`, `hint`, `unit`, `value`, `min`, `max`, `decimals`), `faults` (`label`, `on`), `hidden` die Werte, die beide nicht zeigen. Die Änderung: `start` (eine Konfiguration, die noch die der Maschine ist, wird die, mit der diese Ansicht beginnt), `dial N WERT`, `fault N on` oder `off` |
+| 16 | Maschine, Sprache, Konfiguration | „Mach, dass es klappt“: `{"config", "lines"}`, eine Einstellung, die jede Prüfung besteht, und was dafür geändert wurde; `config` ist null, wo keine gefunden wurde, mit dem, was stattdessen zu ändern ist |
 
 Optionen: `path` fährt den Pfad nach `---` (Format: `sim_components::path`, die Datei von `sim-cli --path`) ab der
 Startpose statt des Zyklus, in den Achsgrenzen oder mit `time-optimal` so schnell, wie die Motoren können (Anfragen 2
 und 3); Anfrage 2 warnt wie `sim-cli`, wo der geplante Pfad von den gegebenen Geraden und Bögen abweicht. `motor=K`,
 `from=HZ`, `to=HZ`, `count=N`, `amplitude=NM` stellen den Frequenzgang wie bei `sim-cli sweep` ein (die Seite fragt 40
-Punkte statt 120 an: jeder ist ein eigener Lauf).
+Punkte statt 120 an: jeder ist ein eigener Lauf). `series=ANFANG` beschränkt Anfrage 13 auf Artikelnummern, die so
+beginnen, `supply=NAME` nimmt diese Einspeisung statt der der Konfiguration, `supply=all` jede. `bands` nimmt die
+Fehlerbänder in den Bericht auf (Anfrage 14).
 
 ## Was gerechnet wird
 
@@ -101,9 +112,10 @@ Dieselbe Rechnung wie `sim-cli verdicts` und `sim-cli analyze` für den Zyklus d
 Durchlauf, gemessen, nachdem die Maschine in den Zyklus eingeschwungen ist, oder der Pfad einmal durchgefahren,
 beurteilt gegen die Motor- und Antriebsdaten und die `[ratings]` der Konfiguration, mit jeder Spalte, die
 `sim-cli analyze` schreibt (Gehäuseerwärmung, Überlast des Antriebs, Effektiv- und Spitzenstrom, Energien,
-Zwischenkreis, Lebensdauern, Riemenspannung, Bahn- und Folgefehler, Änderung beim Warmstart). Was die Seite nicht gibt:
-`--breakdown` und `--budget` von `analyze` (die Effektansichten; die Seite rechnet ohne sie, wie `verdicts`), die
-Fehlerbänder und Stichproben von `verdicts --bands` und die Katalogsuche.
+Zwischenkreis, Lebensdauern, Riemenspannung, Bahn- und Folgefehler, Änderung beim Warmstart). Fehlerbänder, Motorsuche und Bericht gelten dem Zyklus der Konfiguration, auch wo ein Pfad gewählt ist. Was die Seite nicht
+gibt: `--breakdown` und `--budget` von `analyze` (die Effektansichten; die Seite rechnet ohne sie, wie `verdicts`), die
+Stichproben und die schlimmste Ecke von `verdicts` und die weiteren Optionen der Suche (Getriebereihen, Achsen, Preise,
+Lastgemische).
 
 Eine Größe, deren Effekt aus ist, zeigt „–“ (null in der Antwort), nicht die 0, die die Analyse darin lässt: die
 Erwärmung des Gehäuses ohne `effects.motor_thermal_nodes`, die Überlast des Antriebs ohne `effects.drive_overload`,
@@ -133,6 +145,25 @@ Grenze übrig ist, 1 − Wert / Grenze, oder 1 − Grenze / Wert bei einer Prüf
 (`analysis::utilisation`); eine Prüfung besteht genau dort, wo sie nicht unter 0 liegt, und eine unter 10 % kennzeichnet
 die Seite rot.
 
+## Wozu ein Ergebnis gehört
+
+Eine Analyse liest Maschine, Konfiguration und Pfad einmal, wenn sie beginnt, und alle ihre Anfragen nehmen diese: Die
+Prüfurteile und die Scopes eines Laufs gelten immer derselben Konfiguration, was auch inzwischen getippt wird. Ein
+Ergebnis, dessen Maschine, Konfiguration oder Bewegung nicht mehr die der Seite ist, wird blass und sagt es, auch eines,
+das erst nach der Änderung eintrifft; zurück bei der früheren Konfiguration verschwindet der Hinweis. Die 3D-Ansicht sagt
+dasselbe von ihrem Lauf, bis zum Neustart. Eine andere Maschine bricht ab, was läuft, und löscht jedes Ergebnis. (Vor
+1.2.1 ließ eine im Editor getippte Konfiguration die Ergebnisse der früheren wortlos stehen, und eine Änderung während
+eines Laufs gab die Prüfurteile der einen mit den Scopes der anderen Konfiguration.)
+
+## Die einfache Ansicht
+
+Die einfache Ansicht der App nach denselben Regeln (`sim_components::simple`): die Maschinen nach ihrem Zweck, die
+Schieberegler und Fehler, die jede Maschine anbietet, und nach „Start“ die Ampel, das Ergebnis in einfachen Worten, Zeit,
+Teile je Stunde, Strom und Genauigkeit. „Mach, dass es klappt“ repariert, probiert stärkere Motoren, wo nur die Antriebe
+versagen und die Suche keine zwei Minuten brauchte, und verlangsamt sonst den Zyklus; der Browser rechnet einen Zyklus nach
+dem anderen, darum kommt es dort eher dazu als in der App. Die Änderung lässt sich rückgängig machen. Die Konfiguration
+dahinter ist dieselbe wie in der Expertenansicht.
+
 ## Scopes, das Formular und der Link zum Teilen
 
 „Auslegung prüfen“ rechnet nach den Prüfurteilen die Scopes: den Zyklus der Konfiguration noch einmal, über seinen
@@ -148,7 +179,8 @@ jede Millisekunde davon hält.
 
 Das Formular ist Anfrage 8 über der Konfiguration im Editor. Ein geändertes Feld geht an Anfrage 9, die den Wert über
 seinen eigenen Text in der Konfiguration schreibt (so speichert auch die App eine Konfiguration über ihre Datei), und die
-3D-Ansicht startet damit neu; die Auslegungsprüfung wird von Hand noch einmal gerechnet. Das Feld eines Teils nimmt jeden
+3D-Ansicht startet damit neu; die Auslegungsprüfung wird von Hand noch einmal gerechnet, und bis dahin bleibt ihr letztes
+Ergebnis mit Hinweis stehen. Das Feld eines Teils nimmt jeden
 Namen und bietet die des Katalogs an (ein Getriebe nur zu einem genannten Motor); leer behält es die eigenen Werte der
 Konfiguration. „Konfiguration öffnen…“ liest eine TOML-Konfiguration in den Editor, „Konfiguration speichern“ schreibt den
 Text des Editors als `<Maschine>.toml`.
@@ -156,7 +188,7 @@ Text des Editors als `<Maschine>.toml`.
 Der Link zum Teilen ist die Adresse der Seite mit einem Fragment (hinter `#`, das Browser nicht an einen Server
 schicken): `m=<Maschine>`, dann `set=<Pfad> = <Wert>` für jeden Wert, der von der Vorgabe der Maschine abweicht, oder, wo
 diese Zeilen die Konfiguration nicht wiedergeben (ein geändertes Feld von Werten, etwa ein Zyklusabschnitt), `toml=` die
-ganze Konfiguration, mit Deflate gepackt und in base64url; `path=` und `optimal=1` für einen Pfad. Die Seite hält ihre
+ganze Konfiguration, mit Deflate gepackt und in base64url; `path=` und `optimal=1` für einen Pfad, `simple=1` für die einfache Ansicht. Die Seite hält ihre
 Adresse aktuell, während sich die Konfiguration ändert, und „Link zum Teilen kopieren“ kopiert sie; wer ihn öffnet, bekommt
 Maschine, Konfiguration und Pfad gesetzt. Eine von der Platte geöffnete Maschinendatei hat keinen Link: Ihr Text ist nicht
 im Modul dessen, der den Link öffnet.
@@ -207,7 +239,9 @@ zeichnet Arbeitspunkte und Frequenzgang.
 WebAssembly startet keine Threads. Die Analysen, die nativ die Prozessoren teilen (Fehlerbänder, Stichprobenläufe, die
 Katalogsuche, die Stabilitätsreserven, der Vergleich eines Effekts an und aus, die Kandidaten des Optimierers), laufen
 dort nacheinander; der Code nimmt einen einzigen Thread, wo `std::thread::available_parallelism` einen nennt oder keinen
-kennt. Die Seite bietet Auslegungsprüfung, Frequenzgang und Anpassung, jede ein Lauf oder eine Reihe kurzer Läufe. Maschinendateien sind TOML oder JSON. Die Anpassung nimmt eine
+kennt. Eine Suche über alle Motoren einer Einspeisung dauert darum Minuten: Ein Anfang der Artikelnummer verkürzt sie, und
+„Abbrechen“ beendet sie. Der Bericht rechnet rund zwanzig Zyklen (sein Abschnitt dazu, warum der Zyklus so lange
+dauert): 133 s am T-Portal (Chrome, 24. Dezember 2026). Maschinendateien sind TOML oder JSON. Die Anpassung nimmt eine
 Aufzeichnung in den Spalten des Simulators oder einen Herstellerexport über seine Zuordnungsdatei (zuerst öffnen; eine
 UTF-16-Datei wie ein CODESYS-`.trace` wird nach ihrer Bytereihenfolgemarke gelesen) und passt Massen und Reibung an, mit
 dem angekreuzten Feld die Steifigkeit aus den eigenen Fahrten der Aufzeichnung und aus einem gemessenen Frequenzgang
@@ -218,7 +252,7 @@ dem angekreuzten Feld die Steifigkeit aus den eigenen Fahrten der Aufzeichnung u
 `cargo test -p sim-wasm --release` rechnet die Anfragen des Moduls nativ: jede Maschine aufgeführt, die Auslegungsprüfung
 mit denselben Prüfungen, Werten und derselben Zykluszeit wie die Analyse- und Prüffunktionen der Befehlszeile, eine
 Konfiguration von der Seite wie eine Konfigurationsdatei gelesen (ein falsch geschriebener Schlüssel mit Namen
-abgelehnt) und die C-Funktionen, die JSON zurückgeben. Maschinendateien: die acht aus `machines/` aufgeführt und
+abgelehnt) und die C-Funktionen, die JSON zurückgeben. Maschinendateien: die aus `machines/` aufgeführt und
 gerechnet, eine übergebene mit derselben Auslegungsprüfung wie die eingebaute Kopie, ein falsch geschriebener Schlüssel
 mit Datei und Zeile abgelehnt. Pfade: die Auslegungsprüfung eines Pfads gegen `analyse_trajectory` derselben geplanten
 Posen, auch zeitoptimal, die Ansicht steht, wo ein nativer Lauf des Pfads steht, ein unlesbarer und ein leerer Pfad
@@ -237,11 +271,22 @@ Anpassung des Datensatzes `example-synthetic-belt-axis` über seine Zuordnungsda
 Werkbank: die Reserve jedes Prüfurteils (eine von Hand, und eine Prüfung besteht genau dort, wo ihre Reserve nicht unter
 0 liegt), die Scopes gegen die Zeilen von `record_cycle`, Werte, Beschriftungen und Katalognamen des Formulars, eine
 Änderung mit jedem erhaltenen Kommentar der Vorgabe geschrieben und bei unbekanntem Schlüssel oder anderem Typ
-abgelehnt, die Zeilen des Links zum Teilen, die dieselbe Konfiguration wiedergeben, und die Änderung eines Felds von
-Werten, durch die er den ganzen Text trägt. Und das gebaute `sim_wasm.wasm` in Node gegen die nativen Zahlen gerechnet
+abgelehnt, die Zeilen des Links zum Teilen, die dieselbe Konfiguration wiedergeben, und die Änderung eines Felds von Werten, durch die er den ganzen Text trägt. Die Fehlerbänder und die Motorsuche Zeile für
+Zeile gegen `verdict_bands` und `catalog::search`, die Zeilen eines gefundenen Motors mit seinem Ergebnis in der
+Auslegungsprüfung, der Bericht ein PDF; die Schieberegler der einfachen Ansicht an ihren Enden, ein Fehler hinein und
+heraus, die Ampel, „Mach, dass es klappt“ an einer defekten Maschine; jeder Text der Seite in beiden Sprachen. Und das gebaute `sim_wasm.wasm` in Node gegen die nativen Zahlen gerechnet
 (`the_wasm_build_agrees_with_the_native_numbers`): Werte, Grenzen und Reserven der Prüfurteile, Zykluszeit und die
 Spitzen- und Effektivwerte der Scopes je Signal am T-Portal und an der CoreXY-Datei auf 1e-4 relativ; er besteht mit
 einem Hinweis, wo das Modul nicht gebaut ist oder Node fehlt (der CI-Job `wasm` baut das Modul vor seinen Tests).
+
+Die Seite wurde am 24. Dezember 2026 in Chrome 159 durchgespielt, am T-Portal, wo nichts anderes steht: Eine
+Konfiguration, geändert, während die Auslegungsprüfung lief, gab Prüfurteile und Scopes der Konfiguration vom Beginn, bis
+zur letzten Stelle, und stand mit Hinweis da (auf der Seite von 1.2.0 waren die Scopes von der geänderten, und kein
+Hinweis stand da); „Abbrechen“ beendete die Fehlerbänder sofort, und der nächste Lauf begann; die Suche über zwölf
+Motoren, einer eingesetzt; der Bericht gespeichert; eine Maschinendatei aus dem Editor, nach „Abbrechen“ noch bekannt; die
+einfache Ansicht in beiden Sprachen mit gerissenem Riemen, repariert von „Mach, dass es klappt“. Mit gerissenem Riemen und
+12 kg antwortete das nach zwei Minuten, dass auch beim langsamsten Tempo nicht alles hält. Nicht probiert: ein anderer
+Browser, ein Telefon.
 
 Die Seite selbst lief im kopflosen Chrome (puppeteer-core mit dem installierten Chrome, 14. November 2026): das T-Portal
 in Echtzeit mit seinen Verläufen, die Prüfung bestanden bei 6,080 s Zyklus; auf Deutsch die CoreXY-Maschinendatei mit

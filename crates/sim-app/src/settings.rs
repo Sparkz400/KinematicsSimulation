@@ -21,6 +21,10 @@ pub struct Settings {
     pub ray_tracing: Option<bool>,
     /// What the parts are coloured by (`field::Field::id`).
     pub field: Option<String>,
+    /// The user's folder of makers' CAD files (`maker_cad`).
+    pub cad_folder: Option<String>,
+    /// What is shown round the machine (`hall::Surroundings`), by name, separated by commas.
+    pub surroundings: Option<String>,
     /// All rows of the 3D view's controls shown.
     pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
@@ -81,6 +85,8 @@ impl Settings {
             steady_edges: flag("steady_edges"),
             ray_tracing: flag("ray_tracing"),
             field: text("part_colours"),
+            surroundings: text("surroundings"),
+            cad_folder: text("cad_folder"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
@@ -115,6 +121,8 @@ impl Settings {
             ("language", &self.lang),
             ("quality", &self.quality),
             ("part_colours", &self.field),
+            ("surroundings", &self.surroundings),
+            ("cad_folder", &self.cad_folder),
             ("config_file", &self.config_file),
             ("machine", &self.machine),
             ("folder", &self.folder),
@@ -265,6 +273,8 @@ mod tests {
             steady_edges: Some(false),
             ray_tracing: Some(true),
             field: Some("stress".into()),
+            surroundings: Some("hall,person".into()),
+            cad_folder: Some("D:\\CAD \"new\"".into()),
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),

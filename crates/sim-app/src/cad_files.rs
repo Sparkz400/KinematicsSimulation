@@ -3,12 +3,14 @@
 
 pub mod glb;
 
+use crate::maker_cad::{self, Library, Named};
 use crate::*;
 use bevy::tasks::{IoTaskPool, Task, futures::check_ready};
 use serde::Deserialize;
 use sim_app::facets;
 use sim_components::step;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Arc;
 
 /// The files that are read, in the order they are looked for beside each other.
 pub const KINDS: [&str; 4] = ["glb", "step", "stp", "stl"];
@@ -99,7 +101,7 @@ fn unit_of(file: &str) -> f64 {
     if kind(Path::new(file)) == "stl" { 1e-3 } else { 1.0 }
 }
 
-fn kind(file: &Path) -> String {
+pub fn kind(file: &Path) -> String {
     file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
@@ -122,6 +124,9 @@ pub struct MeshSource {
     /// What is wrong with the config's entries, which are then none.
     pub wrong: Option<String>,
     pub read: usize,
+    /// The user's folder of makers' files, and the order numbers to look for in it (`maker_cad`).
+    pub library: Option<Arc<Library>>,
+    pub named: Vec<Named>,
 }
 
 /// A CAD file in its part.
@@ -129,16 +134,24 @@ pub struct MeshSource {
 pub struct Found {
     pub file: PathBuf,
     pub place: Transform,
+    /// The part it was found for in the user's folder: where it lies is told by its shape (`Files::lie`).
+    pub named: Option<Named>,
 }
 
 impl MeshSource {
+    /// `of`, with the user's folder of makers' files.
+    pub fn with(model: &Model, library: Option<&Arc<Library>>) -> Self {
+        let named = library.map_or_else(Vec::new, |_| maker_cad::named(&model.config, &model.session.motors));
+        Self { library: library.cloned(), named, ..Self::of(model) }
+    }
+
     pub fn of(model: &Model) -> Self {
         let dir = model.config.get("scene.meshes_dir").ok().and_then(|v| v.as_str()).map(str::to_string);
         let (entries, wrong) = match entries(model) {
             Ok(entries) => (entries, None),
             Err(why) => (Vec::new(), Some(why)),
         };
-        Self { file: model.file.clone(), dir, entries, wrong, read: 0 }
+        Self { file: model.file.clone(), dir, entries, wrong, ..default() }
     }
 
     /// What a path of the config stands for: relative to the config or machine file. None where it is not `local`, or goes
@@ -182,7 +195,7 @@ impl MeshSource {
     pub fn mesh(&self, id: &str, nth: usize) -> Option<Found> {
         let mine = self.entries.iter().filter(|e| e.is_for(id, nth)).max_by_key(|e| e.number.is_some());
         if let Some(entry) = mine {
-            return Some(Found { file: self.beside(&entry.file)?, place: entry.place() });
+            return Some(Found { file: self.beside(&entry.file)?, place: entry.place(), named: None });
         }
         // The id comes from a file too: as a file's name it must not lead anywhere else.
         if id.contains(['/', '\\', ':']) || !matches!(Path::new(id).components().next(), Some(Component::Normal(_))) {
@@ -193,12 +206,21 @@ impl MeshSource {
             let names = [format!("{id}-{}", nth + 1), id.to_string()];
             let mut files = names.iter().flat_map(|n| KINDS.map(|k| self.beside(&format!("{dir}/{n}.{k}")))).flatten();
             if let Some(file) = files.find(|f| f.is_file()) {
-                return Some(Found { place: as_is(&file), file });
+                return Some(Found { place: as_is(&file), file, named: None });
             }
         }
         let name = Path::new(&self.file).file_stem()?.to_str()?;
         let file = FileAssetReader::get_base_path().join("assets/meshes").join(name).join(format!("{id}.glb"));
-        file.is_file().then_some(Found { file, place: Transform::IDENTITY })
+        file.is_file().then_some(Found { file, place: Transform::IDENTITY, named: None })
+    }
+
+    /// `mesh`, else the maker's own file in the user's folder (`maker_cad`) for the `nth` of `count` parts with this id.
+    pub fn found(&self, id: &str, nth: usize, count: usize) -> Option<Found> {
+        self.mesh(id, nth).or_else(|| {
+            let named = maker_cad::of(&self.named, id, nth, count)?;
+            let file = self.library.as_ref()?.find(&named.number)?.to_path_buf();
+            Some(Found { file, place: Transform::IDENTITY, named: Some(named.clone()) })
+        })
     }
 }
 
@@ -254,6 +276,13 @@ pub struct Files {
     pub pick: Option<CadPick>,
     /// A file that is to be fitted to a part once it is read.
     fitting: Option<(PathBuf, Entry, Vec3)>,
+    /// The user's folder of makers' files, once its names have been read, and the one being read.
+    pub library: Option<Arc<Library>>,
+    scanning: Option<Task<Library>>,
+    /// The corners of each file read from it, by which it is laid into its part.
+    corners: std::collections::HashMap<PathBuf, Vec<Vec3>>,
+    /// Such files that turned out to be another part's: said once.
+    unfit: Vec<(PathBuf, String)>,
 }
 
 impl Files {
@@ -266,9 +295,51 @@ impl Files {
         if let Stage::Read(handle) = stage { Some(handle.clone()) } else { None }
     }
 
+    /// Looks through `dir` for makers' files, or forgets the folder.
+    pub fn look_in(&mut self, dir: Option<&str>) {
+        self.library = None;
+        // As a config's path: a folder on another computer is not asked for (`local`).
+        let dir = dir.map(str::trim).filter(|d| !d.is_empty() && local(d)).map(PathBuf::from);
+        self.scanning = dir.map(|dir| IoTaskPool::get().spawn(async move { Library::read(&dir) }));
+    }
+
+    /// Where a file found for a `named` part lies in the part drawn (in the axes the part is drawn in), once it has been
+    /// read: a motor's by its shaft and flange, its flange on the end of the part its shaft comes from; a gearbox's in the
+    /// middle, turned as it fits best. None, and noted, where it cannot be that part.
+    pub fn lie(&mut self, file: &Path, named: &Named, part: &Part) -> Option<Transform> {
+        let points = self.corners.get(file)?;
+        let units: &[f64] = if kind(file) == "stl" { &[1e-3, 1.0, 0.0254] } else { &[1.0] };
+        let size = look::size_of(part);
+        let place = match &named.shaft {
+            Some(shaft) => maker_cad::lie(points, shaft, units).map(|lies| {
+                // A motor in a box has its shaft along the drawn part's z, one in a cylinder along its y.
+                let round = matches!(part.shape, Shape::Cylinder { .. });
+                let turn = if round { Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
+                let out = if round { Vec3::Y * size.y } else { Vec3::Z * size.z };
+                Transform::from_translation(out / 2.0).with_rotation(turn) * lies
+            }),
+            None => {
+                let (low, high) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+                let (scale, turn) = fit((high - low).max(Vec3::splat(1e-9)), size, units);
+                let is = (turn * (high - low) * scale as f32).abs();
+                // Twice as large or half as large is another part.
+                let near = (is / size).max_element() < 2.0 && (is / size).min_element() > 0.5;
+                let shift = -(turn * ((low + high) / 2.0 * scale as f32));
+                near.then(|| {
+                    Transform::from_translation(shift).with_rotation(turn).with_scale(Vec3::splat(scale as f32))
+                })
+            }
+        };
+        let known = (file.to_path_buf(), named.number.clone());
+        if place.is_none() && !self.unfit.contains(&known) {
+            self.unfit.push(known);
+        }
+        place
+    }
+
     /// Files are being read.
     pub fn reading(&self) -> bool {
-        self.known.values().any(|stage| matches!(stage, Stage::Reading(_)))
+        self.scanning.is_some() || self.known.values().any(|stage| matches!(stage, Stage::Reading(_)))
     }
 }
 
@@ -279,8 +350,19 @@ pub fn watch(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut seen: Local<MeshSource>,
+    mut said: Local<usize>,
 ) {
     let state = &mut *state;
+    if let Some(library) = state.cad_files.scanning.as_mut().and_then(check_ready) {
+        state.cad_files.scanning = None;
+        state.model.say(("ui-cad-folder-read", format!("{} ({})", library.dir.display(), library.len())));
+        state.cad_files.library = Some(Arc::new(library));
+    }
+    // Those said already stay in the list, up to where it was said.
+    while let Some((file, number)) = state.cad_files.unfit.get(*said).cloned() {
+        *said += 1;
+        state.model.say(("ui-cad-unfit", format!("{number}: {}", file.display())));
+    }
     let now = MeshSource::of(&state.model);
     if now != *seen {
         if let Some(why) = &now.wrong {
@@ -305,6 +387,10 @@ pub fn watch(
                     }
                     let mut world = World::new();
                     let root = world.spawn((Transform::default(), Visibility::default())).id();
+                    if files.library.as_ref().is_some_and(|l| file.starts_with(&l.dir)) {
+                        let corners = |b: &Body| facets::triangles(&b.mesh).into_iter().flatten().collect::<Vec<_>>();
+                        files.corners.insert(file.clone(), bodies.iter().flat_map(corners).collect());
+                    }
                     for Body { mesh, look } in bodies {
                         files.glass |= look.as_ref().is_some_and(|look| look.alpha_mode == AlphaMode::Blend);
                         // The default material is one that the part's own finish paints (`paint_cad_parts`).
@@ -393,15 +479,41 @@ fn fit(from: Vec3, to: Vec3, units: &[f64]) -> (f64, Quat) {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CadPick {
     /// A file from a dialog, for this part or for all of its id.
-    Choose { part: shown::Key, all: bool },
+    Choose {
+        part: shown::Key,
+        all: bool,
+    },
     /// A quarter turn about an axis of the view.
-    Turn { part: shown::Key, axis: usize },
+    Turn {
+        part: shown::Key,
+        axis: usize,
+    },
     /// The simple shape again.
     Remove(shown::Key),
+    /// The user's folder of makers' files, picked in a dialog.
+    Folder,
+    NoFolder,
+    /// The maker's page with the part's CAD data, in the user's browser.
+    Page(String),
 }
 
 fn apply(state: &mut State, pick: CadPick) {
     match pick {
+        CadPick::Folder => {
+            if let Some(folder) = desk::dialog().pick_folder() {
+                state.cad_folder = Some(folder.display().to_string());
+                state.cad_files.look_in(state.cad_folder.as_deref());
+            }
+        }
+        CadPick::NoFolder => {
+            state.cad_folder = None;
+            state.cad_files.look_in(None);
+        }
+        CadPick::Page(address) => {
+            if let Err(why) = sim_app::places::show(Path::new(&address)) {
+                state.model.say(why);
+            }
+        }
         CadPick::Choose { part, all } => {
             if let Some(path) = desk::dialog().add_filter("CAD", &KINDS).pick_file() {
                 choose(state, part, all, &path);

@@ -16,7 +16,7 @@ pub const SAMPLES: u32 = 8;
 /// The design a part is drawn in that is drawn as `now`, is `size` large and went on by `turns` since the last picture: its
 /// mean from half a pitch on, itself again below four tenths, so that it does not flicker between them.
 pub fn design(now: Design, size: Vec3, turns: f64) -> Design {
-    let of = |pitch: u8| turns.abs() * teeth(size.x / 2.0, pitch as f32 * 1e-3) as f64;
+    let of = |pitch: f32| turns.abs() * teeth(size.x / 2.0, pitch) as f64;
     match now {
         Design::Pulley(pitch) if of(pitch) > 0.5 => Design::SpunPulley(pitch),
         Design::SpunPulley(pitch) if of(pitch) < 0.4 => Design::Pulley(pitch),
@@ -35,7 +35,7 @@ pub fn belt(is: bool, teeth: f32) -> bool {
 /// A pulley's mean over a turn. Its teeth fill half the ring they stand in.
 pub fn spun_pulley(radius: f32, length: f32) -> Pieces {
     let (outer, inner) = crate::solid::tooth(radius);
-    let (body, h) = (round_bar(inner, 0.84 * length, 0.0), 0.42 * length);
+    let (body, h) = (round_bar(inner, 0.88 * length, 0.0), 0.44 * length);
     vec![(Skin::Body, wheel(radius, length, body)), (Skin::Haze, turned(&[[outer, -h], [outer, h]]))]
 }
 
@@ -55,7 +55,7 @@ mod tests {
     /// go on by 0.17, which is seen. Between 0.4 and 0.5 it stays as it is.
     #[test]
     fn teeth_that_pass_too_fast_to_follow_are_drawn_as_their_mean() {
-        let (size, sharp, spun) = (Vec3::new(0.04, 0.03, 0.04), Design::Pulley(5), Design::SpunPulley(5));
+        let (size, sharp, spun) = (Vec3::new(0.04, 0.03, 0.04), Design::Pulley(0.005), Design::SpunPulley(0.005));
         assert_eq!(teeth(0.02, 0.005), 25);
         assert_eq!(design(sharp, size, 10.0 / 144.0), spun);
         assert_eq!(design(spun, size, -1.0 / 144.0), sharp);

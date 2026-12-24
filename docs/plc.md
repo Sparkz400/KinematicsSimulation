@@ -50,15 +50,15 @@ The server offers seven endpoints, all at the same URL `opc.tcp://HOST:PORT/`:
 | Aes128_Sha256_RsaOaep | Sign, SignAndEncrypt | Yes |
 | Aes256_Sha256_RsaPss | Sign, SignAndEncrypt | Yes |
 
-Basic256Sha256 is the policy that S7-1500, TwinCAT TF6100 and the CODESYS OPC UA client all offer; the two Aes policies are the newer ones of OPC UA 1.04 and later, for clients that have them. These are all the policies async-opcua 0.19 has that OPC UA does not deprecate: Basic128Rsa15 and Basic256 are left out.
+Basic256Sha256 is the policy that S7-1500, TwinCAT TF6100 and the CODESYS OPC UA client all offer; the two Aes policies are the newer ones of OPC UA 1.04 and later, for clients that have them. These are all the policies async-opcua 0.20 has that OPC UA does not deprecate: Basic128Rsa15 and Basic256 are left out.
 
-**Residual risk: RSA timing (RUSTSEC-2023-0071, "Marvin").** async-opcua 0.19.0, the newest release (checked 14 November 2026), uses the `rsa` crate 0.9, whose RSA decryption is not constant-time; `rsa` 0.10.0 (8 November 2026) fixes it, but no async-opcua release uses it yet. The server decrypts with its private key on every secured endpoint: the OpenSecureChannel request is always encrypted, in Sign mode as well as in SignAndEncrypt, and async-opcua decrypts it before it looks whether the client's certificate is trusted; an encrypted password is decrypted as well. So anyone who can reach the port can send handshakes and time the answers, and with very many of them might recover the server's private key, then decrypt recorded sessions or pose as the server. Neither Sign-only nor trusting only known client certificates closes this. What limits it:
+**On a network.** The link is a commissioning tool, not a production server:
 
-- The link listens on 127.0.0.1 unless `--host` names another address. Give `--host` only an address on a commissioning network that untrusted machines cannot reach, never one routed from the internet; a firewall rule that admits only the PLC's address keeps the others from even starting a handshake.
+- It listens on 127.0.0.1 unless `--host` names another address. Give `--host` only an address on a commissioning network that untrusted machines cannot reach, never one routed from the internet; a firewall rule that admits only the PLC's address keeps the others from even starting a handshake.
 - The key is the server's own, made on this computer and used for nothing else: `--renew-certificate` replaces it whenever exposure is suspected, and at the latest after a year.
-- The simulator is a commissioning tool, not a production server: do not leave it running unattended on a shared network.
+- Do not leave it running unattended on a shared network.
 
-The ignore in `deny.toml` stays until an async-opcua release uses `rsa` 0.10.
+Up to version 1.2.0 the server's RSA decryption did not run in constant time (RUSTSEC-2023-0071, "Marvin", in the `rsa` crate 0.9 under async-opcua 0.19): with very many timed handshakes someone who could reach the port might have recovered the server's private key. Since 1.2.1 it uses async-opcua 0.20.1 with `rsa` 0.10, which fixes this. Where an older version ran on a network others could reach, start once with `--renew-certificate`.
 
 **The server's certificate.** On the first start the link creates its application instance certificate in the pki folder (`--pki`, default `pki` in the working directory; `/pki` is ignored by git):
 
@@ -95,7 +95,7 @@ Every variable is a scalar (ValueRank −1) in the namespace `urn:kinematics-sim
 | `command.path` | String | STRING | read, write |
 | `command.fault` | String | STRING | read, write |
 | `command.stop_category` | Int32 | DINT | read, write |
-| `status.busy` | Boolean | BOOL | read |
+| `status.busy`, `status.planning`, `status.behind` | Boolean | BOOL | read |
 | `status.refused` | String | STRING | read |
 | `status.overruns`, `status.cycles`, `status.steps`, `status.client_writes`, `status.client_reads` | UInt64 | ULINT | read |
 | `status.*` | Double | LREAL | read |
@@ -220,6 +220,19 @@ The link measures the time between wake-ups since the start or since `command.re
 | `command.reset_pacing` | Boolean, write | `true` starts the measurement anew |
 
 On Windows the runtime's timer follows the system clock of 15.6 ms. With a 10 ms cycle the wake-ups therefore come 0 to 15.6 ms late, which shows as jitter of several milliseconds while the mean period and the real-time factor stay exact. A dedicated thread with the standard library's high-resolution sleep was tried and was worse on a loaded host. On Linux the timer has a resolution of about 1 ms. Neither is a real-time system: other load on the host shows directly in the jitter.
+
+### When the loop falls behind or stops
+
+A client sees from the values themselves whether they are the machine's:
+
+| What happens | What the client sees |
+| --- | --- |
+| A path is planned (`command.run_path`) | `status.planning` and `status.busy` are `true`; the loop keeps its beat, as a thread of its own plans on a copy of the machine. A new move, setpoint, cycle or path is refused with `error-busy` meanwhile; `command.disable` and `command.stop_category` drop the plan |
+| The loop cannot keep up and drops simulated time | `status.behind` is `true`, until a second after the last drop: the machine runs in slow motion, and times measured by the PLC are not the machine's |
+| The loop has not ticked for 2 s | Every value the loop writes gets the status `UncertainLastUsableValue` (16#40900000) and keeps its last value and time; the next tick makes them Good again |
+| The simulation ends by itself (a defect) | The same values turn `BadDeviceFailure` (16#808B0000), without a value, and the server's state `Failed`; writes are refused with `BadShutdown`. Five seconds later the server ends, and `sim-opcua` with exit code 1 and the reason on stderr |
+
+A PLC program should therefore look at the status code of each read and can watch `status.cycles`, which counts up with every wake-up, as a sign of life. To have the link started again after a failure, run it under a service manager that restarts on an exit code other than 0, with systemd for example `Restart=on-failure`. The machine then starts anew from its config.
 
 ### The client's cycle
 

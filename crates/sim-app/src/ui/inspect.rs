@@ -300,7 +300,14 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
 }
 
 /// The CAD file the picked part is drawn from in place of its simple shape: chosen, turned, taken away.
-pub fn cad_file(ui: &mut Ui, model: &Model, scene: &Scene, part: Key, actions: &mut Vec<Action>) {
+pub fn cad_file(
+    ui: &mut Ui,
+    model: &Model,
+    scene: &Scene,
+    library: Option<&crate::maker_cad::Library>,
+    part: Key,
+    actions: &mut Vec<Action>,
+) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     if model.views.machine_hidden() {
         return;
@@ -332,6 +339,31 @@ pub fn cad_file(ui: &mut Ui, model: &Model, scene: &Scene, part: Key, actions: &
         }
         if ui.small_button(tr("ui-mesh-remove")).clicked() {
             ask(CadPick::Remove(part));
+        }
+    });
+    // The maker's own model of the part the config names.
+    let named = crate::maker_cad::named(&model.config, &model.session.motors);
+    let count = scene.parts.iter().filter(|p| p.id == id).count();
+    let Some(named) = crate::maker_cad::of(&named, id, nth, count) else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(&named.number);
+        if let Some(page) = crate::maker_cad::page(&named.maker, &named.number) {
+            let hint = format!("{}\n{page}", tr("ui-cad-page-hint"));
+            if ui.small_button(tr("ui-cad-page")).on_hover_text(hint).clicked() {
+                ask(CadPick::Page(page));
+            }
+        }
+        if ui.small_button(tr("ui-cad-folder")).on_hover_text(tr("ui-cad-folder-hint")).clicked() {
+            ask(CadPick::Folder);
+        }
+        if let Some(library) = library {
+            let found = library.find(&named.number).filter(|_| entry.is_none());
+            let shown = found.unwrap_or(&library.dir).to_string_lossy().into_owned();
+            let key = if found.is_some() { "ui-cad-found" } else { "ui-cad-not-found" };
+            ui.label(RichText::new(tr(key)).small().color(dim())).on_hover_text(shown);
+            if ui.small_button(tr("ui-cad-folder-off")).clicked() {
+                ask(CadPick::NoFolder);
+            }
         }
     });
 }
