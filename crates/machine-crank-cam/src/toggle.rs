@@ -845,6 +845,7 @@ impl Mechanism for TogglePress {
         let (_, stretch) = self.press_at(x, 0.0);
         let at = |v: [f64; 2], y: f64| [v[0], y, v[1]];
         let ram = -(x - out.exaggeration * stretch);
+        out.tool = Some([0.0, 0.0, ram]);
         // The bed's top 5 mm below the die at the dead centre: the part's thickness.
         let bottom = -(a + b) - 0.13;
         out.parts.push(Part::new("crown", Shape::Box { size: [0.36, 0.2, 0.05] }, [0.0, 0.0, 0.05], GREY));

@@ -610,3 +610,30 @@ fn a_wheel_across_from_the_beams_is_carried() {
     println!("{carried:?}");
     assert!(carried.len() > 3 && carried.iter().all(|d| *d < 0.1), "{carried:?}");
 }
+
+/// Where a press's frame stretches under the force, the tool's point stays on the ram as it is drawn, a thousand times as
+/// far off too: on top of the ram, which is 60 mm high and drawn about its middle.
+#[test]
+fn a_presss_tool_stays_on_its_ram_however_large_the_stretch_is_drawn() {
+    let mut presses = 0;
+    for entry in sim_machines::MACHINES.iter().filter(|e| e.id.contains("press")) {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let at = |sim: &Sim, exaggeration: f64| {
+            let mut scene = Scene { exaggeration, ..Scene::default() };
+            sim.scene(&mut scene);
+            let ram = scene.parts.iter().find(|p| p.id == "ram").unwrap().pos;
+            (scene.tool.unwrap(), [ram[0], ram[1], ram[2] + 0.03])
+        };
+        presses += 1;
+        sim.command(Command::StartCycle).unwrap();
+        let mut most = 0.0f64;
+        for _ in 0..40 {
+            sim.run(0.05, |_| {});
+            let (true_size, (tool, ram)) = (at(&sim, 1.0).1, at(&sim, 1000.0));
+            most = most.max(ram[2] - true_size[2]);
+            assert!((0..3).all(|i| (tool[i] - ram[i]).abs() < 1e-9), "{}: {tool:?} {ram:?}", entry.id);
+        }
+        assert!(most > 0.05, "{}: the frame did not stretch: {most}", entry.id);
+    }
+    assert!(presses > 0);
+}
