@@ -608,12 +608,8 @@ fn the_carriages_carry_momentum_along_their_columns() {
 #[test]
 fn the_guides_moments_from_the_joints_offset_add_to_its_equivalent_load() {
     let plain = delta(&[]);
-    // The moment ratings are keys a config file may add (`analysis::RATINGS_BEYOND_DEFAULT`).
-    let rated = "\n[ratings]\nguide_moment_y_nm = 20.0\nguide_moment_z_nm = 20.0\n";
-    let mut cfg =
-        sim_components::load_config(&ENTRY, &ENTRY.default_config.replacen("\n[ratings]\n", rated, 1)).unwrap();
-    cfg.set_text("geometry.rod_joint_along_m = 0.05").unwrap();
-    let m = LinearDelta::new(&cfg).unwrap();
+    let mut m = delta(&["geometry.rod_joint_along_m = 0.05"]);
+    m.guide_moment_max = [None, Some(20.0), Some(20.0)];
     let h = plain.legs.inverse([0.1, 0.05, -1.0]).unwrap();
     let across = plain.guide_loads(h, [0.0; 3]);
     let p = m.pose(h).0;
@@ -630,7 +626,8 @@ fn the_guides_moments_from_the_joints_offset_add_to_its_equivalent_load() {
         close(load, across[k] + 3050.0 * (moments[1].abs() + moments[2].abs()) / 20.0, 1e-12, "equivalent load");
         assert!(load > across[k], "moments add");
     }
-    assert_eq!(delta(&["geometry.rod_joint_along_m = 0.05"]).guide_loads(h, [0.0; 3]), across);
+    m.guide_moment_max = [None; 3];
+    assert_eq!(m.guide_loads(h, [0.0; 3]), across);
 }
 
 /// The friction's load factor under motion is the fixed point of scale -> acceleration -> load -> scale: put back
@@ -764,5 +761,42 @@ fn the_carriages_meet_their_stops_with_the_energy_at_the_integrators_level() {
         let (drift, injected) = sim_core::testkit::energy_drift(m.as_ref());
         println!("{drift} J of {injected} J");
         assert!(injected > 0.0 && drift < 1e-8 * injected, "{drift} J of {injected} J");
+    }
+}
+
+/// The friction's gain on itself (`friction_gain`) by hand, the plate over the centre and the three carriages going the
+/// same way: a friction force F more on each brakes all by a = 3 F / (3 m_c + m), the plate with them, so each rod pair
+/// pulls m a / 3 less along the column and m a / (3 H) per metre of its length, H its height and rho its reach. That
+/// loads the guide with rho and, its joint t off the guide's centre tangentially, with F_max t (rho / Mx_max + H /
+/// Mz_max), over the preload P0: gain = F m / (3 m_c + m) (rho + F_max t (rho / Mx_max + H / Mz_max)) / (H P0). With other
+/// ways to go it is more, by the same factor for every t (the arm is the same).  A joint 1 m off, with a gain beyond 1, is refused by its key (the run gave
+/// signals that are not finite); 0.1 m off the machine is built.
+#[test]
+fn a_guide_that_jams_under_its_own_friction_is_refused() {
+    let set = |t: f64| format!("geometry.rod_joint_tangent_m = {t}");
+    let mut ratio = f64::NAN;
+    for t in [0.0, 0.05, 0.1] {
+        let d = delta(&["workspace.radius_m = 1e-6", &set(t)]);
+        let (l, rho) = (d.legs.l, d.column_radius - d.plate_radius);
+        let high = (l * l - rho * rho).sqrt();
+        let (f, m) = (&d.friction[0], d.m_nt());
+        let [x, _, z] = d.guide_moment_max.map(|m| m.unwrap());
+        let arm = rho + d.guide_max_load.unwrap() * t * (rho / x + high / z);
+        let hand = f.stiction * m / (3.0 * d.m_c + m) * arm / (high * f.preload);
+        let over = d.friction_gain() / hand;
+        assert!(
+            over >= 1.0 && (ratio.is_nan() || (over / ratio - 1.0).abs() < 1e-6),
+            "{t}: {over} times {hand}, {ratio}"
+        );
+        ratio = over;
+    }
+    for (key, far) in [("tangent", -1.0), ("tangent", 1.0), ("outward", 1.0), ("along", -1.0)] {
+        let mut cfg = ENTRY.config();
+        cfg.set_text(&format!("geometry.rod_joint_{key}_m = {far:?}")).unwrap();
+        let refused = (ENTRY.build)(&cfg).err().map(|e| format!("{e:?}"));
+        assert!(
+            refused.as_ref().is_some_and(|e| e.contains(&format!("rod_joint_{key}_m"))),
+            "{key} {far}: {refused:?}"
+        );
     }
 }
