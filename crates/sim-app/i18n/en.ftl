@@ -1922,3 +1922,7 @@ key-hide = Hide the part clicked in the view
 key-isolate = Show only the part clicked in the view
 key-show-all = Show all parts again
 key-follow = Camera follows the tool, or stays
+ui-practice-mains = Mains: dip and outage
+ui-practice-supply_24v = 24 V network
+ui-practice-networks-hint = A voltage dip, a mains outage and all axes at once; whether the 24 V supply, its fuses and cables suffice and the holding brakes open in time.
+ui-practice-networks-run = Work out the supply networks

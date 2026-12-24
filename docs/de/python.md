@@ -83,6 +83,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `tolerances(config, poses=20, samples=2000, seed=1, report=None, lang="en")` | wie weit das Werkzeug durch Fertigungs- und Montagetoleranzen danebensteht (`[tolerances]`): Mittel, 95 % und 99,7 % je Pose und über den Arbeitsraum, dazu der Anteil jeder Toleranz, Form wie bei `safety` | `sim-cli tolerances` |
 | `stopping(config, category=None, stops=20, worst=True, bands=0, seed=1, report=None, lang="en")` | Zeit und Weg eines Stopps, Form wie bei `safety` | `sim-cli stop --worst` |
 | `electrics(config, bands=0, seed=1, report=None, lang="en")` | Motorleitungen, Spannungsabfall, Einspeisung, Schutzschalter, Kurzschluss, Oberschwingungen und Schrankwärme, Form wie bei `safety` | `sim-cli electrics` |
+| `supply_networks(config, bands=0, seed=1, report=None, lang="en")` | das Netz und das 24-V-Netz über der Zeit: Einbruch, Ausfall, Kurzschlüsse, Netzteil, Sicherungen, Bremsen, Form wie bei `safety` | `sim-cli networks` |
 | `performance_level(config, report=None, lang="en")` | Performance Level der Stoppfunktion (ISO 13849-1), verlangt und erreicht, Form wie bei `safety` | `sim-cli performance` |
 | `strength(config, report=None, lang="en")` | Stäbe, Schweißnähte, Schrauben und Gestell unter den Kräften des Zyklus, Form wie bei `safety` | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | die Stabilität aller Regelkreise zusammen, Form wie bei `safety` | `sim-cli coupled-margins` |

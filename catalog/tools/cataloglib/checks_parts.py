@@ -296,6 +296,25 @@ def iwis_chains_are_plausible(tables):
     return _each(path, sorted(tables[path], key=lambda r: need(r, "strands")), chain)
 
 
+def siemens_24v_supplies_are_plausible(tables):
+    """SITOP PSU8200: 150 % for 5 s, 300 % for 25 ms, a lasting overload between the rated and the 5 s current; it runs below its rated
+    mains voltage and holds up for 10 to 100 ms."""
+    path = "siemens/power_supplies_24v.csv"
+    if not have(tables, path):
+        return []
+
+    def supply(r):
+        rated = need(r, "rated_current_a")
+        if need(r, "boost_current_a") != 1.5 * rated or need(r, "short_time_current_a") != 3 * rated:
+            yield "not 1.5 and 3 times the rated current"
+        if not rated < need(r, "overload_current_a") < need(r, "boost_current_a"):
+            yield "overload current out of order"
+        if not need(r, "min_input_v") < need(r, "rated_input_v") or not inside(need(r, "hold_up_s"), 0.01, 0.1):
+            yield "mains voltage or hold-up time out of band"
+
+    return _each(path, tables[path], supply)
+
+
 PART_CHECKS = [
     stepper_motors_agree_with_their_own_physics,
     induction_motors_agree_with_their_own_physics,
@@ -306,4 +325,5 @@ PART_CHECKS = [
     festo_cups_and_ejectors_are_plausible,
     schaeffler_bearings_are_plausible,
     iwis_chains_are_plausible,
+    siemens_24v_supplies_are_plausible,
 ]

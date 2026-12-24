@@ -98,6 +98,66 @@ altitude_m = 1000.0
 # [estimate] What else hangs on the supply: 24 V supplies, controller, fans.
 other_power_w = 200.0
 
+[mains]
+# A dip of the mains the machine has to run on through: the share of the voltage left and how long, and an interruption it has to
+# run on through (IEC 60204-1, 4.3.2: 20 % for more than one cycle, 3 ms).
+dip_share = 0.8
+dip_s = 0.02
+interruption_s = 0.003
+# [estimate] How long the control takes to notice an outage, and whether it then stops every axis on its ramp from what the DC links
+# hold (a category 1 stop); without it the drives run on until their DC link is empty.
+outage_detection_s = 0.02
+outage_stop = true
+# The DC link voltage the drives switch off below, of that without load, where the config has no ratings.dc_link_undervoltage_v:
+# 330 V of 540 V (Siemens S210 at 400 V, F30003); an S120 line-up with 360 V has 0.67.
+undervoltage_share = 0.61
+
+[supply_24v]
+# The supply: 0 takes the smallest one of the catalogue that suffices, with its own data; else its rated current and, of it, what it
+# limits a lasting overload to, what it gives for 5 s and for 25 ms, how long it holds up at the rated current without mains and
+# the least share of the mains voltage it runs on (Siemens SITOP PSU8200, 20 A, three phases).
+rated_current_a = 0.0
+overload = 1.15
+boost = 1.5
+short_time = 3.0
+hold_up_s = 0.015
+least_input_share = 0.8
+# How much longer a buffer module or a DC UPS holds the 24 V.
+buffer_s = 0.0
+voltage_v = 24.0
+tolerance = 0.03
+# [estimate] What switches each branch off: "electronic" (a selectivity module), "breaker-b" or "breaker-c".
+protection = "electronic"
+# [estimate] The controller with its inputs and outputs, its cable (0 chooses the cross-section), the least voltage it works on and how
+# long it bridges a gap (Siemens S7-1500: 19.2 V, 5 ms).
+controller_a = 2.0
+controller_cable_m = 2.0
+controller_cable_mm2 = 0.0
+controller_least_v = 19.2
+controller_bridges_s = 0.005
+# A drive's electronics (Siemens S210: 0.8 to 1.2 A, 24 V less 15 %) and the [estimate] cable to the farthest one.
+drive_a = 1.2
+drives_cable_m = 2.0
+drives_cable_mm2 = 0.0
+drive_least_v = 20.4
+# A holding brake as it opens and as it is held open, one value or one per motor (Siemens 1FK2: 0.6 to 1.5 A and 0.1 to 0.5 A), the
+# least voltage at it (24 V less 10 %), its cores in the motor cable and the [estimate] voltage it does not open at any more.
+brake_opening_a = 1.2
+brake_holding_a = 0.35
+brake_least_v = 21.6
+brake_pull_in_v = 16.0
+brake_core_mm2 = 1.5
+# [estimate] A valve's coil, one for each cylinder and one for the gripper, and the cable to the farthest one.
+valve_a = 0.1
+valves_cable_m = 10.0
+valves_cable_mm2 = 0.0
+valve_least_v = 21.6
+# [estimate] Contactors, sensors and lamps.
+other_a = 1.0
+other_cable_m = 10.0
+other_cable_mm2 = 0.0
+other_least_v = 20.4
+
 [cabinet]
 # [estimate] A compact cabinet of painted sheet steel.
 width_m = 0.8
@@ -174,3 +234,7 @@ cabinet.heat_transfer_w_m2k = [5.0, 6.0]
 cabinet.other_heat_w = [30.0, 100.0]
 cabinet.drive_loss_idle_w = [5.0, 60.0]
 cabinet.drive_loss_w_per_a = [8.0, 16.0]
+mains.outage_detection_s = [0.01, 0.05]
+supply_24v.controller_a = [1.0, 4.0]
+supply_24v.other_a = [0.5, 2.0]
+supply_24v.brake_pull_in_v = [14.0, 18.0]

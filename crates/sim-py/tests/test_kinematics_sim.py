@@ -929,6 +929,8 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     assert (tmp_path / "s.html").read_text(encoding="utf-8").count("<tr") > 5
     cabinet = {r["quantity"]: r for r in ks.electrics(config, lang="de")["rows"]}
     assert cabinet["fuse"]["ok"] and cabinet["motor_cable_section"]["unit"] == "mm²"
+    supply = {(r["quantity"], r["of"]): r for r in ks.supply_networks(config)["rows"]}
+    assert supply["link_lowest", "dip"]["value"] <= supply["link_lowest", "cycle"]["value"]
     # The worst stop within the bounds is no shorter than the one as configured, and a given setting is not called missing.
     stops = {(r["quantity"], r["of"]): r for r in ks.stopping(config, category=1, stops=2, bands=2)["rows"]}
     as_set = stops["stopping_time", ""]

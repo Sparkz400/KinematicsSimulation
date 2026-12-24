@@ -1922,3 +1922,7 @@ key-hide = Das angeklickte Teil ausblenden
 key-isolate = Nur das angeklickte Teil zeigen
 key-show-all = Alle Teile wieder zeigen
 key-follow = Kamera folgt dem Werkzeug oder bleibt stehen
+ui-practice-mains = Netz: Einbruch und Ausfall
+ui-practice-supply_24v = 24-V-Netz
+ui-practice-networks-hint = Netzeinbruch, Netzausfall und alle Achsen zugleich; ob 24-V-Netzteil, Sicherungen und Leitungen reichen und die Haltebremsen rechtzeitig öffnen.
+ui-practice-networks-run = Versorgungsnetze berechnen

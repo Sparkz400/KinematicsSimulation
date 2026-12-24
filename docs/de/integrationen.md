@@ -239,6 +239,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `tolerances` | „Posenfehler berechnen“ | `tolerances` | `tolerances` |
 | `safety` | „Abstand berechnen“ | `safety` | `safety_distance` |
 | `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |
+| `networks` | „Versorgungsnetze berechnen“ | `supply_networks` | `supply_networks` |
 | `performance` | „Performance Level berechnen“ | `performance_level` | `performance_level` |
 | `calibrate` | „Geometrie bestimmen“ | `calibrate`, `calibration_poses` | `calibrate_geometry` |
 | `measure` | „Abgleichen und prüfen“ | `measure`, `measuring_runs` | `measure_machine` |

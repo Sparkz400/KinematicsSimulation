@@ -67,7 +67,7 @@ const HORIZON_FACTOR: f64 = 3.0;
 /// tool turn with a large payload rings for several seconds.
 const RINGING_HORIZON_S: f64 = 30.0;
 /// How long every axis has to stay slow for the machine to count as stopped, s.
-const STANDING_S: f64 = 0.1;
+pub(crate) const STANDING_S: f64 = 0.1;
 /// The longest pass of a cycle, s.
 const LONGEST_PASS_S: f64 = 60.0;
 
@@ -75,7 +75,7 @@ const LONGEST_PASS_S: f64 = 60.0;
 /// would call a fast axis standing at a speed that still hurts. An axis that has turned round is not travelling any more
 /// but swinging on its belt and brake: it stands while it stays within `window` of where it last turned, as a drive's safe
 /// operating stop (SOS) watches a place and not a speed.
-struct Standstill {
+pub(crate) struct Standstill {
     slow: f64,
     window: f64,
     way: f64,
@@ -85,12 +85,12 @@ struct Standstill {
 }
 
 impl Standstill {
-    fn new(slow: f64, window: f64) -> Self {
+    pub(crate) fn new(slow: f64, window: f64) -> Self {
         Self { slow, window, way: 0.0, turned: None, waited: 0.0 }
     }
 
     /// The axis's place and speed after a step; whether it moves.
-    fn moves(&mut self, x: f64, v: f64) -> bool {
+    pub(crate) fn moves(&mut self, x: f64, v: f64) -> bool {
         if v * self.way < 0.0 {
             self.turned = Some(x);
         }
@@ -111,7 +111,7 @@ impl Standstill {
 
 /// Each axis's standstill speed (`safety.standstill_speed_m_s`, `_rad_s`) and window (`safety.standstill_window_m`,
 /// `_rad`), in its unit.
-fn standstill(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<[f64; 2]>, ConfigError> {
+pub(crate) fn standstill(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<[f64; 2]>, ConfigError> {
     let of = |axis: &sim_core::AxisInfo| {
         let unit = if axis.unit == "m" { "m" } else { "rad" };
         let slow = practice::positive(cfg, &format!("safety.standstill_speed_{unit}_s"))?;
@@ -121,7 +121,7 @@ fn standstill(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Vec<[f64; 2]>
 }
 
 /// A run of the config's cycle or path, from its start.
-fn started(entry: &MachineEntry, cfg: &Config) -> Result<Sim, ConfigError> {
+pub(crate) fn started(entry: &MachineEntry, cfg: &Config) -> Result<Sim, ConfigError> {
     let mut sim = Sim::new(entry, cfg)?;
     let command = match sim.plan_configured_path() {
         Some(points) => Command::Trajectory(points.map_err(|e| ConfigError::Invalid(e.key.into()))?),

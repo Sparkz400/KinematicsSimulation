@@ -1,9 +1,9 @@
-//! The settings of `tolerances`, `safety`, `stop`, `electrics` and `performance`: a config's own tables,
+//! The settings of `tolerances`, `safety`, `stop`, `electrics`, `networks` and `performance`: a config's own tables,
 //! and `practice.toml` for what they leave out; which those were (`assumed`), and what the uncertain values do to a study
 //! (`banded`).
 
 use crate::finding::Findings;
-use crate::{StopCategory, accuracy, electrics, performance, safety, stop};
+use crate::{StopCategory, accuracy, electrics, networks, performance, safety, stop};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::sync::LazyLock;
 
@@ -40,6 +40,7 @@ pub enum Study {
     /// `None`: the category of `safety.stop_category`.
     Stop(Option<StopCategory>),
     Electrics,
+    Networks,
     Accuracy(accuracy::Settings),
     Performance,
 }
@@ -84,6 +85,7 @@ pub fn study(
             stop::findings(entry, cfg, category, how.stops, worst)
         }
         Study::Electrics => electrics::study(entry, named, cfg),
+        Study::Networks => networks::study(entry, named, cfg),
         Study::Accuracy(settings) => accuracy::findings(entry, cfg, settings),
         Study::Performance => performance::study(cfg),
     };
@@ -194,6 +196,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "stop_function.avoidance" => &["P1", "P2"],
         "stop_input.category" | "stop_logic.category" | "stop_output.category" => &crate::performance::CATEGORIES,
         "wiring.method" => &crate::electrics::METHODS,
+        "supply_24v.protection" => &crate::networks::PROTECTIONS,
         "cabinet.placement" => &crate::electrics::PLACEMENTS,
         _ => &[],
     }

@@ -2119,6 +2119,27 @@ survives it. The distortion of the line current is given with and without a chok
 row. Not covered: EMC, control cables and the makers' own breaker and cable tables. In the app it is in the tab Commissioning, in Python
 `electrics`, over MCP `cables_and_cabinet`.
 
+### Voltage dips, mains outage and the 24 V network
+
+`sim-cli networks delta-d3` follows both supplies over the cycle, millisecond by millisecond, and says pass or fail with value and limit.
+
+- **Mains.** How low the DC links get in the cycle, with all axes accelerating at once, and through a dip (`mains.dip_share`, `dip_s`; 20 %
+  for one cycle as given). Whether the drives run on, and how far the tool gets off its path meanwhile. Below
+  `ratings.dc_link_undervoltage_v` a drive switches off, also in a normal run.
+- **Outage.** The mains go at the worst moments: each axis at its fastest, the largest energy, the highest power. After
+  `mains.outage_detection_s` the control stops every axis on its ramp, from what the DC links hold and what the braking axes give back. You get
+  the longest way and time until the machine stands, whether the energy was enough, and how fast the motors still were as the holding brakes closed.
+- **24 V.** The smallest supply of the catalogue that carries everything, also as all brakes open together; for each branch its fuse, its
+  cable and the voltage at its end; for each holding brake the voltage at the end of its motor cable and when it is open. A brake that opens late
+  or never makes the axis drive against it: the motor's torque then is given.
+- **Short circuit.** At the end of each branch: how long it lasts and what voltage the others keep. The controller has to stay on.
+- **Both together.** Without mains the 24 V supply holds for some 15 to 35 ms at its rated current, longer with less. Then the brakes fall in, moving or
+  not. `supply_24v.buffer_s` is the time a buffer module or a DC UPS adds.
+
+The curves of currents, DC link voltage and motion are in the app (tab Commissioning) and in the report (`--report networks.pdf`). Settings are
+in [`[mains]` and `[supply_24v]`](config-reference.md#safety-wiring-and-cabinet); the result names every one you left out. Not covered: switching
+spikes, EMC, an electronic circuit in detail. In Python and over MCP `supply_networks`.
+
 ## How accurate and repeatable is an axis?
 
 Run the machine to a line of targets along each axis, as a laser interferometer test does, and see where the tool really stands at each one:

@@ -59,6 +59,7 @@ fn every_key_has_an_entry_in_every_language() {
                 "monitor-ground-fault",
                 "monitor-motor-temperature",
                 "monitor-limit-switch",
+                "monitor-undervoltage",
                 "reaction-off1",
                 "reaction-off3",
                 "reaction-sto",

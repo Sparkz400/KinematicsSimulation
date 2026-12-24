@@ -6,7 +6,7 @@ use sim_components::finding::Findings;
 use sim_components::practice::{How, Study, study};
 use sim_components::rigid::{exp, mul};
 use sim_components::trace::Trace;
-use sim_components::{electrics, safety, set_config_text};
+use sim_components::{electrics, networks, safety, set_config_text};
 use sim_core::{Config, MachineEntry};
 use sim_machines::find;
 
@@ -528,7 +528,7 @@ fn bands_hold_what_the_config_gives() {
     // Without the runs that settle its warmth.
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     let how = How { stops: 0, worst: false, samples: 4, seed: 3 };
-    for what in [Study::Safety, Study::Stop(None), Study::Electrics] {
+    for what in [Study::Safety, Study::Stop(None), Study::Electrics, Study::Networks] {
         let found = study(entry, &cfg, &cfg, what, how).unwrap();
         let wide = found.rows.iter().filter(|r| r.band.is_some_and(|b| b[1] > b[0])).count();
         assert!(wide > 2, "{what:?}: {}", found.csv());
@@ -558,9 +558,73 @@ fn machines_of_every_kind_have_their_electrics() {
                 let cfg = entry.config();
                 let found = electrics::study(entry, &cfg, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
                 assert!(found.rows.iter().all(|r| r.value.is_finite()), "{}: {}", entry.id, found.csv());
+                let found = networks::study(entry, &cfg, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
+                assert!(found.get("link_lowest", "cycle").unwrap().value > 0.0, "{}: {}", entry.id, found.csv());
             });
         }
     });
+}
+
+/// The supply networks of the single axis. By hand, with a 10 A supply that holds up for 15 ms: controller 2 A, a drive
+/// 1.2 A, a brake held open 0.35 A, the gripper's valve 0.1 A and the rest 1 A are 4.65 A, so it holds for 15 ms * 10 / 4.65 =
+/// 32.26 ms, and a buffer of 1 s is added to it. As the brake opens it takes 1.2 A in place of 0.35: 5.5 A. The guided
+/// stop takes longer than 32 ms: without the buffer the brake falls in on the way.
+#[test]
+fn networks_hold_the_24_v_for_what_the_supply_stores() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    set_config_text(entry, &mut cfg, "supply_24v.rated_current_a = 10.0").unwrap();
+    let bare = networks::study(entry, &cfg, &cfg).unwrap();
+    let of = |found: &Findings, quantity: &str| found.get(quantity, "").unwrap_or_else(|| panic!("{quantity}")).clone();
+    assert!((of(&bare, "hold_up_24v").value - 0.15 / 4.65).abs() < 1e-9, "{}", bare.csv());
+    assert!((of(&bare, "supply_24v_peak").value - 5.5).abs() < 1e-9);
+    assert_eq!(of(&bare, "hold_up_24v").ok, Some(false), "{}", bare.csv());
+    assert_eq!(of(&bare, "brake_closes_at").ok, Some(false), "{}", bare.csv());
+    set_config_text(entry, &mut cfg, "supply_24v.buffer_s = 1.0").unwrap();
+    let buffered = networks::study(entry, &cfg, &cfg).unwrap();
+    assert!((of(&buffered, "hold_up_24v").value - 1.0 - 0.15 / 4.65).abs() < 1e-9);
+    assert_eq!(of(&buffered, "hold_up_24v").ok, Some(true), "{}", buffered.csv());
+    assert_eq!(of(&buffered, "brake_closes_at").ok, Some(true), "{}", buffered.csv());
+}
+
+/// The dip of IEC 60204-1 leaves the single axis running; without mains for a second every drive switches off, at the
+/// voltage the config gives.
+#[test]
+fn networks_carry_a_machine_through_a_dip_or_switch_it_off() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    let short = networks::study(entry, &cfg, &cfg).unwrap();
+    assert_eq!(short.get("dip_runs_on", "").unwrap().value, 100.0, "{}", short.csv());
+    // Without voltage no torque, also where the config leaves the limit out.
+    let gone = ["mains.dip_share = 0.0", "mains.dip_s = 1.0", "effects.voltage_limit = false"];
+    for text in gone.into_iter().chain(["ratings.dc_link_undervoltage_v = 120.0", "supply_24v.buffer_s = 5.0"]) {
+        set_config_text(entry, &mut cfg, text).unwrap();
+    }
+    let long = networks::study(entry, &cfg, &cfg).unwrap();
+    let lowest = long.get("link_lowest", "dip").unwrap();
+    assert!(lowest.limit == Some(120.0) && lowest.ok == Some(false), "{}", long.csv());
+    assert!(long.get("dip_runs_on", "").unwrap().value < 100.0, "{}", long.csv());
+    assert!(long.get("ride_through", "").unwrap().value < 1.0, "{}", long.csv());
+    assert!(long.get("dip_tool_off", "").unwrap().value > 0.0, "{}", long.csv());
+    // A dip without end would run without end.
+    set_config_text(entry, &mut cfg, "mains.dip_s = 1e9").unwrap();
+    assert!(networks::study(entry, &cfg, &cfg).is_err());
+}
+
+/// By hand: 30 m of 0.5 mm^2 are 2.476 ohm out and back, a brake of 1.2 A is a coil of 20 ohm: of 24 V less 3 % it gets 23.28 *
+/// 20 / 22.476 = 20.72 V. Below the 21.6 V its data hold for it opens late, and the axis starts against it.
+#[test]
+fn networks_show_the_brake_that_a_long_cable_opens_late() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    set_config_text(entry, &mut cfg, "wiring.motor_cable_length_m = 30.0").unwrap();
+    set_config_text(entry, &mut cfg, "supply_24v.brake_core_mm2 = 0.5").unwrap();
+    let found = networks::study(entry, &cfg, &cfg).unwrap();
+    let motor = (entry.build)(&cfg).unwrap().motors()[0].id;
+    let volts = found.get("brake_voltage", motor).unwrap();
+    assert!((volts.value - 20.715).abs() < 0.01 && volts.ok == Some(false), "{}", found.csv());
+    assert_eq!(found.get("brake_opens_after", motor).unwrap().ok, Some(false));
+    assert!(found.get("torque_against_brake", "").unwrap().value > 0.0, "{}", found.csv());
 }
 
 /// A winder turns on past the study's horizon: such a stop gives no distance, not the least one of the formula, and a

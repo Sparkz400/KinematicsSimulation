@@ -654,7 +654,7 @@ drawn  = ½ · C · U_bus² − (E − fed − burned)            was der Gleich
 line   = drawn / η_line                                 was er dem Netz entnimmt; η_line = ratings.line_module_efficiency
 mains  = η_line · fed                                   was eine rückspeisefähige Einspeisung dem Netz gibt
 loss   = (1 / η_line − 1) · drawn + (1 − η_line) · fed  der Verlust der Einspeisung (oder des Gleichrichters eines S210), Bilanzzeile line_module
-trip   : U > dc_link_overvoltage_v
+trip   : U > dc_link_overvoltage_v, and U < dc_link_undervoltage_v where it is given
 ```
 
 `ratings.line_module_efficiency` (höchstens 1) wird mit `effects.dc_link` gelesen; die mitgelieferten Konfigurationen haben 0,98. Ohne simulierten Zwischenkreis gibt die Versorgung verlustfrei, was die Motoren aufnehmen.
@@ -2894,6 +2894,32 @@ Leistungsfaktor. Ein Motor behält nach Luft und Aufstellhöhe 0,67 bis 1 seines
 Der Schaltschrank stellt sich auf die Temperatur seiner Umgebungsluft plus Wärme durch k A ein, mit A nach IEC 60890:
 frei stehend 1,8 h (w + d) + 1,4 w d, an einer Wand 1,4 w (h + d) + 1,8 d h. Wo das zu warm ist: 3,1 P / ΔT m³/h Luft oder ein Kühlgerät für das, was die
 Wände nicht abführen.
+
+## Versorgungsnetze
+
+Quelle: [`networks.rs`](../../crates/sim-components/src/networks.rs)
+
+**Netz.** Die Zwischenkreise hängen an einer Spannung U₀ hinter R = 2 R_Leitung + (3/π) X (einphasig: 2/π), X die Reaktanz aus dem Kurzschlussstrom; 3/π X geht verloren, während der Strom von
+einer Diode zur nächsten wechselt. In jedem Schritt laden die Kreise unter dem Knoten daraus: Σ (U₀ - U)/R = Σ C_k dU/dt, implizit gelöst. Kreise über dem Knoten nehmen nichts, ein Gleichrichter gibt nichts zurück.
+Eine Dauerleistung P lässt U = (U₀ + √(U₀² - 4 R P))/2. „Alle Achsen zugleich“ ist das mit der Summe der höchsten Leistungen aller Antriebe (Mittel einer Millisekunde).
+
+Ein Einbruch lässt für seine Dauer einen Anteil von U₀, ein Ausfall nichts. Beides wird von den schlimmsten Augenblicken des Zyklus aus gerechnet: jede Achse am schnellsten, größte Energie, höchste Leistung. Weg: wie
+weit das Werkzeug von seinem Ort beim Ausfall wegkommt; Abweichung beim Einbruch: gegen denselben Augenblick ohne Einbruch. Geführter Halt: ein Halt der Kategorie 1 nach `mains.outage_detection_s`.
+Ein Antrieb, dessen Zwischenkreis unter `ratings.dc_link_undervoltage_v` fällt, nimmt seine Pulse weg.
+
+**24 V.** Das Netzteil hält t_N I_N / I (t_N beim Nennstrom I_N), 3 ms danach verlieren die Antriebe ihre Elektronik und die Bremsen fallen ein. Spannung am Ende einer Schleife R:
+Spule U / (1 + R I/24 V), Elektronik (feste Leistung) (U + √(U² - 4 R · 24 V · I))/2. Spule einer Bremse: i ~ 1 - e^(-t/τ), offen, sobald i den Wert hat, auf den `brake_pull_in_v` führt, τ so, dass
+`brake.release_delay_s` bei `brake_least_v` stimmt:
+
+```text
+t_open = release_delay * ln(1 - U_in / U) / ln(1 - U_in / U_least)     never at U <= U_in
+```
+
+Späte Bremsen: Die Maschine wird mit ihnen eingeschaltet und gestartet, angegeben ist das höchste Motormoment, bevor sie offen sind. Sicherungen: die kleinste, die den Dauerstrom und für weniger als eine Sekunde
+die Spitze hält. Ein elektronisches Modul begrenzt einen Kurzschluss auf das 1,5-Fache seines Einstellwerts und schaltet nach 0,1 s ab; ein Leitungsschutzschalter löst ab 1,5 × 5 (B) oder 1,5 × 10 (C) mal
+Nennstrom sofort aus, wenn das Netzteil ihn 15 ms lang liefert, sonst über sein Bimetall nach einer Minute oder Stunde. Was das Netzteil nicht liefert, nimmt die Spannung für alle Zweige herunter.
+
+Mittelwerte über Millisekunden: keine Schaltspitzen, keine EMV, kein Prellen der Schütze. Die Regelung des Netzteils gilt bis an seine Grenzen als ideal.
 
 ## Geometrische Kalibrierung
 

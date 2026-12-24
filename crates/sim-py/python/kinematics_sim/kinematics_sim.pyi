@@ -543,6 +543,14 @@ def electrics(
     """Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth over the cycle, as
     `safety` gives its findings; settings in [wiring] and [cabinet]."""
 
+def supply_networks(
+    config: Config, *, bands: int = 0, seed: int = 1, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """The mains and the 24 V network over time: whether the drives run on through a dip, how far the axes travel in an
+    outage, whether supply, fuses and cables of the 24 V network suffice, whether the holding brakes open in time and what a
+    short circuit in one branch leaves of the others. As `safety` gives its findings; settings in [mains], [supply_24v] and
+    [wiring]."""
+
 def performance_level(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """Performance level of the stop function (ISO 13849-1:2015): required and reached, findings as `safety` gives them, the
     levels as numbers 1 (a) to 5 (e); settings in [stop_function], [stop_input], [stop_logic] and [stop_output]. An estimate

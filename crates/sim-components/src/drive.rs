@@ -2249,6 +2249,26 @@ fn dc_link_step(p: &DriveParams, capacitance: f64, stored: f64, power: f64) -> D
     }
 }
 
+/// The voltage after `dt` of the node a line of `open` V behind `ohm` charges the DC links `links` from (capacitance and
+/// voltage of each), every one through diodes of its own: the links below the node rise to it with the energy the line gives,
+/// sum of C (V^2 - V_k^2) / 2 = V (open - V) / ohm dt. Implicit, so it is stable however small `ohm` is.
+pub(crate) fn common_node(links: &[[f64; 2]], open: f64, ohm: f64, dt: f64) -> f64 {
+    let lowest = links.iter().map(|l| l[1]).fold(f64::INFINITY, f64::min);
+    if lowest >= open {
+        return lowest;
+    }
+    let short = |v: f64| {
+        let taken: f64 = links.iter().map(|[c, at]| 0.5 * c * (v * v - at * at).max(0.0)).sum();
+        taken * ohm < v * (open - v) * dt
+    };
+    let (mut low, mut high) = (lowest, open);
+    while high - low > 1e-9 * open {
+        let middle = 0.5 * (low + high);
+        if short(middle) { low = middle } else { high = middle }
+    }
+    low
+}
+
 /// One base step of the DC link that all `drives` share, after their current loops: one Line Module, one DC
 /// link, as on a SINAMICS S120. What a braking motor feeds back, a motoring one draws; only the net power
 /// charges the capacitors. The link has the capacitance of all drives together (each brings
@@ -2275,6 +2295,26 @@ pub(crate) fn quantise(pos: f64, step: f64) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// By hand: 540 V behind 1 ohm onto 1 mF at 500 V has a time constant of 1 ms: after it 540 - 40 / e = 525.3 V. Two links
+    /// of 0.5 mF do the same; one at 530 V beside them keeps its voltage until the node has got there. Without a line
+    /// (0 V) nothing comes, without resistance the node is at the line's voltage at once.
+    #[test]
+    fn a_line_charges_the_links_through_its_resistance() {
+        let dt = 1e-5;
+        let mut one = [[1e-3, 500.0]];
+        let mut two = [[0.5e-3, 500.0], [0.5e-3, 500.0], [0.5e-3, 530.0]];
+        for _ in 0..100 {
+            for links in [&mut one[..], &mut two[..]] {
+                let node = common_node(links, 540.0, 1.0, dt);
+                links.iter_mut().for_each(|l| l[1] = l[1].max(node));
+            }
+        }
+        assert!((one[0][1] - (540.0 - 40.0 * (-1f64).exp())).abs() < 0.1, "{one:?}");
+        assert!((one[0][1] - two[0][1]).abs() < 1e-6 && two[2][1] == 530.0, "{two:?}");
+        assert_eq!(common_node(&one, 0.0, 1.0, dt), one[0][1]);
+        assert!((common_node(&one, 540.0, 0.0, dt) - 540.0).abs() < 1e-6);
+    }
 
     /// A drive of round numbers for the unit tests (the charts' too).
     pub(crate) fn params() -> DriveParams {

@@ -9,6 +9,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli networks`, also in the app, the report, Python and MCP (`supply_networks`): the mains and the 24 V network over the cycle. Voltage dip, all axes at once, outage with a guided stop; 24 V supply, fuses, cables, short circuits, holding brakes that open late or close while moving.
+- `ratings.dc_link_undervoltage_v`: a drive whose DC link gets lower switches off, also in a normal run (`mains_sag`).
+- Catalogue: `siemens/power_supplies_24v.csv`, five SITOP PSU8200.
 - `sim-cli stop --worst`, also in the app, Python (`stopping`) and MCP (`stopping_time`): the longest and the farthest stop within the bounds of payload, friction and brakes, and which values gave them. `sim-cli safety` takes this longest stop.
 - `--bands` for `stop`, `safety`, `electrics` and `accuracy`, also in the app, the report, Python and MCP: the lowest and highest value of each row with everything uncertain between its bounds.
 - `sim-cli performance`, also in the app, Python and MCP: the performance level the stop function needs and reaches (ISO 13849-1:2015). An estimate, no proof.

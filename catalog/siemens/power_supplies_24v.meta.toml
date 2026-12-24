@@ -1,0 +1,36 @@
+schema_version = 1
+class = "power_supply"
+key = ["part_number"]
+default_source = "psu8200_1ph"
+notes = '''
+Read by: the study of the supply networks (sim-components networks.rs).
+SITOP PSU8200, 24 V DC: rated current, the current it limits a lasting overload to (constant current), 150 % of the rated current for 5 s
+in a minute (boost_current_a), and the current it gives for 25 ms at a short circuit in operation (short_time_current_a, 300 %).
+hold_up_s: "power failure buffering" at the rated current; one phase at 230 V.
+min_input_v: the lower end of the input range; of the one-phase units with automatic switch-over the 230 V range.
+The 6EP3333/6EP3334 limit at 1.2 times the rated current. The 6EP3333's and 6EP3334's own continuous short-circuit currents
+(3.5 A and 7 A RMS) are not in the table.
+'''
+
+[[sources]]
+id = "psu8200_1ph"
+document = "Siemens, SITOP PSU8200 1ph manual, C98130-A7633-A1-3-7629"
+date = "2014-11"
+locator = "Chapter 6, technical data"
+method = "manual: typed in from the manual"
+url = "https://cache.industry.siemens.com/dl/files/279/92575279/att_40839/v1/SITOP_PSU8200_1ph_Handbuch_englisch_en-US.pdf"
+retrieved = "2026-12-24"
+
+[[sources]]
+id = "psu8200_3ph"
+document = "Siemens, SITOP PSU8200 3ph manual, C98130-A7638-A1-2-7629"
+date = "2014-11"
+locator = "Chapter 6, technical data"
+method = "manual: typed in from the manual"
+url = "https://cache.industry.siemens.com/dl/files/448/98767448/att_77229/v1/Handbuch_SITOP_PSU8200_3ph_englisch_en-US.pdf"
+retrieved = "2026-12-24"
+
+[[provenance]]
+rows = ["6EP3436-8SB00-0AY0", "6EP1437-3BA10"]
+fields = ["vendor", "series", "phases", "rated_input_v", "min_input_v", "rated_current_a", "overload_current_a", "boost_current_a", "short_time_current_a", "hold_up_s", "efficiency"]
+source = "psu8200_3ph"

@@ -6849,3 +6849,25 @@ Later sync: `git diff 4459ce3d..main -- docs/*.md` shows what to translate; chec
 - A film into a folder that exists is refused only after the run up to its start.
 
 Not done: the energy balance of seized parts on every machine (22 done) and of the other faults (every ninth kind, 19 machines, none open); how much longer a run takes with a seized part.
+
+## Supply networks: the mains over time and the 24 V network (24 December 2026)
+
+- What: `sim-cli networks` (app: tab Commissioning; report, Python, MCP `supply_networks`). Voltage dip, all axes at once, outage with a guided stop; 24 V supply, branches' fuses and cables, short circuits, holding brakes that open late or fall in while moving. `ratings.dc_link_undervoltage_v`: a drive switches off on a link too low, in every run (monitor `monitor-undervoltage`).
+- Where: `networks.rs` (new); `drive.rs` `common_node`, `control.rs` `charge_links`, `fault.rs`, `practice.toml` `[mains]`, `[supply_24v]`; `catalog/siemens/power_supplies_24v.csv`.
+- Checked by hand: link behind a resistance, coil and constant-power load at a cable's end, brake opening time, short circuit behind 1 ohm with each protection, hold-up time 15 ms x 10 A / 4.65 A = 32.26 ms, brake behind 30 m of 0.5 mm2 (20.72 V).
+- Sources: IEC 60204-1 as quoted in secondary copies (dip 20 % for more than a cycle, interruption 3 ms); Siemens S210 (330 V), SITOP PSU8200 and PSE200U data; Phoenix Contact SFB (15 ms). Estimated: the 24 V loads, a brake's pull-in voltage (16 V), a breaker's factor 1.5 on direct current.
+
+Shipped machines, defaults (20 % dip for 20 ms; outage at the worst of the cycle's moments):
+
+| Machine | Link in the dip | Runs on without mains | Outage: way, time | Hold-up of 24 V | Motor as the brakes fall in |
+| --- | --- | --- | --- | --- | --- |
+| single axis | 131.0 V of 155 | 48 ms | 64 mm, 0.10 s | 65 ms | 73 rad/s |
+| T-gantry | 132.9 V of 155 | 47 ms | 48 mm, 0.31 s | 48 ms | 109 rad/s |
+| delta D3 | 431.5 V of 540 | 11 ms | 185 mm, 0.12 s (link too low on the way) | 39 ms | 108 rad/s |
+| SCARA | 431.8 V of 540 | 29 ms | 11 mm at the quill, 0.74 s | 32 ms | 234 rad/s |
+| hexapod | 473.4 V of 540 | 134 ms | 15 mm, 0.06 s | 24 ms | 121 rad/s |
+| winder | 431.7 V of 540 | 28 ms | 194 mm of web, 0.19 s (link too low on the way) | 48 ms | 314 rad/s |
+
+All run on through the dip; the tool leaves its path only on the overhead crane (0.03 mm), as the other motors have voltage to spare. None has a 24 V supply that lasts until it stands: the check `hold_up_24v` fails; with `supply_24v.buffer_s` = 1 s it passes on the single axis (tested).
+
+Limits: means over milliseconds, no switching spikes, no EMC. The app's new texts and curves were not looked at on a screen.

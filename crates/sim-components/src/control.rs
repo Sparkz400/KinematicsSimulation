@@ -1599,13 +1599,7 @@ impl Controller {
     /// A monitor of drive `k` has tripped at `time`: the motion is dropped and every drive stops by its own fault
     /// reaction (`react`). The first trip since the last enable is kept in `fault`.
     fn trip(&mut self, monitor: Monitor, k: usize, time: f64, machine: &dyn Machine, state: &[f64]) {
-        if self.fault.is_none() {
-            let axes = self.set_pos.len();
-            let (mut pose, mut rate) = (vec![0.0; axes], vec![0.0; axes]);
-            machine.tool_state(state, &mut pose, &mut rate);
-            let stopping = vec![0.0; axes];
-            self.fault = Some(Fault { monitor, drive: k, time, pose, stopping, stopped: None });
-        }
+        self.keep_fault(monitor, k, time, machine, state);
         (self.motion, self.cycle, self.stopping) = (Motion::Idle, None, false);
         self.drives.iter_mut().for_each(|d| d.torque_window = None);
         let ramps = self.drives.iter_mut().zip(&self.fault_settings).map(|(d, s)| {
@@ -1613,6 +1607,47 @@ impl Controller {
             (!d.pulses_off).then(|| d.measured_speed())
         });
         self.reacting = Some(ramps.collect());
+    }
+
+    fn keep_fault(&mut self, monitor: Monitor, k: usize, time: f64, machine: &dyn Machine, state: &[f64]) {
+        if self.fault.is_none() {
+            let axes = self.set_pos.len();
+            let (mut pose, mut rate) = (vec![0.0; axes], vec![0.0; axes]);
+            machine.tool_state(state, &mut pose, &mut rate);
+            let stopping = vec![0.0; axes];
+            self.fault = Some(Fault { monitor, drive: k, time, pose, stopping, stopped: None });
+        }
+    }
+
+    /// Whether drive `k`'s DC link is too low for its power stage (`fault::Settings::undervoltage`).
+    fn undervoltage(&self, k: usize) -> bool {
+        self.fault_settings[k].undervoltage.is_some_and(|least| self.drives[k].dc_voltage < least)
+    }
+
+    /// Charges the DC links from one line in place of the rectifiers' stiff voltage (`networks`): `open` V behind `ohm`, all
+    /// links on one node, each through its own diodes (`drive::common_node`). Gives the power drawn from the line, W.
+    pub(crate) fn charge_links(&mut self, open: f64, ohm: f64) -> f64 {
+        let dt = self.params.current_cycle;
+        let n = self.drives.len();
+        let (links, each) = if self.params.shared_dc_link { (1, n) } else { (n, 1) };
+        let mut held: Vec<[f64; 2]> = (0..links)
+            .map(|k| [self.motor_params[k].dc_capacitance * each as f64, self.drives[k].dc_voltage])
+            .collect();
+        let node = crate::drive::common_node(&held, open, ohm, dt);
+        let mut drawn = 0.0;
+        for (k, link) in held.iter_mut().enumerate() {
+            let [capacitance, before] = *link;
+            let after = before.max(node);
+            let p = &self.motor_params[k];
+            let power = 0.5 * capacitance * (after * after - before * before) / dt / p.line_efficiency;
+            drawn += power;
+            for drive in &mut self.drives[k..k + each] {
+                (drive.dc_voltage, drive.rectifier_power) = (after, power);
+                drive.line_loss += (1.0 - p.line_efficiency) * power;
+            }
+        }
+        std::iter::once(&mut self.params).chain(&mut self.motor_params).for_each(|p| p.rectifier = 0.0);
+        drawn
     }
 
     /// One base step of the drives stopping after a trip: each with a ramp has its speed setpoint taken down by it and
@@ -1624,6 +1659,13 @@ impl Controller {
         let Some(mut ramps) = self.reacting.take() else { return };
         let dt = self.profile_cycle / self.n_profile as f64;
         let velocity_due = step.is_multiple_of(self.n_velocity);
+        // The DC link ran empty on the way: no torque from there on.
+        for (k, ramp) in ramps.iter_mut().enumerate() {
+            if ramp.is_some() && self.undervoltage(k) {
+                self.keep_fault(Monitor::Undervoltage, k, step as f64 * dt, machine, state);
+                (*ramp, self.drives[k].pulses_off) = (None, true);
+            }
+        }
         // A category 1 stop: every drive on its OFF3 ramp, its pulses off only together, once all stand and their brakes
         // have had their engagement delay, or when the SS1 timer runs out.
         if let Some(halt) = &mut self.halt {
@@ -2624,16 +2666,22 @@ impl Controller {
     }
 
     /// What trips a drive whatever `effects.drive_monitoring` says: a short to the frame, which its own power stage switches off at once;
-    /// the temperature of its motor, where the config gives the rise it trips at; an axis on its limit switch.
+    /// a DC link too low, where the config gives the voltage (the others stop by their reaction until theirs is too low as
+    /// well, `react`); the temperature of its motor, where the config gives the rise it trips at; an axis on its limit switch.
     fn watch_faults(&mut self, time: f64, machine: &dyn Machine, state: &[f64]) {
         let mut each = self.drives.iter().zip(&self.fault_settings);
-        if !self.switches.has_limits() && !each.any(|(d, s)| d.faults.ground_short || s.temperature_trip.is_some()) {
+        let watched = |(d, s): (&Drive, &fault::Settings)| {
+            d.faults.ground_short || s.temperature_trip.is_some() || s.undervoltage.is_some()
+        };
+        if !self.switches.has_limits() && !each.any(watched) {
             return;
         }
         let shorted = self.drives.iter().position(|d| d.faults.ground_short);
         let hot = |(d, s): (&Drive, &fault::Settings)| s.temperature_trip.is_some_and(|most| d.sensed_rise() > most);
         let tripped = if let Some(k) = shorted {
             Some((Monitor::GroundFault, k))
+        } else if let Some(k) = (0..self.drives.len()).find(|k| self.undervoltage(*k)) {
+            Some((Monitor::Undervoltage, k))
         } else if let Some(k) = self.drives.iter().zip(&self.fault_settings).position(hot) {
             Some((Monitor::MotorTemperature, k))
         } else if self.switches.has_limits() {

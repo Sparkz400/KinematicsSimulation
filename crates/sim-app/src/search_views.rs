@@ -585,6 +585,7 @@ pub enum ViewJob {
     Safety,
     Stop,
     Electrics,
+    Networks,
     Accuracy,
     Performance,
     Measure,
@@ -707,6 +708,7 @@ impl Views {
             | ViewJob::Safety
             | ViewJob::Stop
             | ViewJob::Electrics
+            | ViewJob::Networks
             | ViewJob::Accuracy
             | ViewJob::Performance
             | ViewJob::Measure
@@ -857,6 +859,7 @@ mod tests {
             ViewJob::Safety => "`safety`",
             ViewJob::Stop => "`stop`",
             ViewJob::Electrics => "`electrics`",
+            ViewJob::Networks => "`networks`",
             ViewJob::Accuracy => "`accuracy`",
             ViewJob::Performance => "`performance`",
             ViewJob::Measure => "`measure`",
@@ -887,6 +890,7 @@ mod tests {
             ViewJob::Safety,
             ViewJob::Stop,
             ViewJob::Electrics,
+            ViewJob::Networks,
             ViewJob::Accuracy,
             ViewJob::Performance,
             ViewJob::Measure,

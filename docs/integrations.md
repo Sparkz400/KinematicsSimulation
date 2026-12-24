@@ -229,6 +229,7 @@ is in here.
 | `tolerances` | "Work out the pose error" | `tolerances` | `tolerances` |
 | `safety` | "Work out the distance" | `safety` | `safety_distance` |
 | `electrics` | "Work out cables and cabinet" | `electrics` | `cables_and_cabinet` |
+| `networks` | "Work out the supply networks" | `supply_networks` | `supply_networks` |
 | `performance` | "Work out the performance level" | `performance_level` | `performance_level` |
 | `calibrate` | "Find the geometry" | `calibrate`, `calibration_poses` | `calibrate_geometry` |
 | `measure` | "Match and check" | `measure`, `measuring_runs` | `measure_machine` |
