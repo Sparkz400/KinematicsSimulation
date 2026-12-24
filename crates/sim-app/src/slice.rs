@@ -5,6 +5,8 @@ use bevy::math::{Vec2, Vec3};
 
 /// More pieces of outline than this are not filled: a body of so many facets would hold up the picture each time it moves.
 const MOST: usize = 20_000;
+/// Nor one whose pieces run beside each other so often, over all bands: a file of a megabyte could ask for gigabytes.
+const MOST_BESIDE: usize = 5_000_000;
 
 /// The triangles of the cut face, their fronts towards `normal`, where the plane of the points `p` with `normal`·`p` = `at`
 /// crosses the body.
@@ -44,6 +46,7 @@ pub fn slice(body: impl Iterator<Item = [Vec3; 3]>, normal: Vec3, at: f32) -> Ve
     let finest = 1e-6 * (heights[heights.len() - 1] - heights[0]);
     heights.dedup_by(|next, last| *next - *last <= finest);
     let mut bands: Vec<Vec<u32>> = vec![Vec::new(); heights.len().saturating_sub(1)];
+    let mut beside = 0;
     for (i, [a, b]) in outline.iter().enumerate() {
         let (low, high) = (a.y.min(b.y), a.y.max(b.y));
         let first = heights.partition_point(|h| *h < low - finest);
@@ -53,6 +56,10 @@ pub fn slice(body: impl Iterator<Item = [Vec3; 3]>, normal: Vec3, at: f32) -> Ve
                 break;
             }
             if middle > low {
+                beside += 1;
+                if beside > MOST_BESIDE {
+                    return Vec::new();
+                }
                 band.push(i as u32);
             }
         }
@@ -114,6 +121,25 @@ mod tests {
         let wanted = std::f32::consts::PI * 0.25 / n.y;
         assert!((area(&cut(&bar, n, 0.1), n) / wanted - 1.0).abs() < 1e-3);
         assert!(cut(&bar, n, 0.1).iter().flatten().all(|p| (p.dot(n) - 0.1).abs() < 1e-5));
+    }
+
+    /// 4000 slats, each a little higher than the one before: 8000 pieces beside each other in 8000 bands, half of them in the
+    /// mean, are 32 million, which are not worked through. A hundred are 20,000 and are filled.
+    #[test]
+    fn what_a_file_of_slats_asks_for_is_bounded() {
+        let slats = |count: usize| {
+            let wall = |x: f32, low: f32, turned: bool| {
+                let at = |up: f32, z: f32| Vec3::new(up, x, z);
+                let [a, b, c] = [at(low - 1.0, -1.0), at(low + 3.0, -1.0), at(low + 1.0, 1.0)];
+                if turned { [a, c, b] } else { [a, b, c] }
+            };
+            let of = |i: usize| (i as f32 / count as f32, 0.4 / count as f32);
+            let body = (0..count).flat_map(move |i| [wall(of(i).0, of(i).0, false), wall(of(i).0 + of(i).1, of(i).0, true)]);
+            area(&slice(body, Vec3::Z, 0.0), Vec3::Z).abs()
+        };
+        // Each slat is 2 m high where it is cut and all of them together 0.4 m wide.
+        assert!((slats(100) - 0.8).abs() < 1e-3, "{}", slats(100));
+        assert_eq!(slats(4000), 0.0);
     }
 
     /// A pipe's section is a ring, and what is loose in it a face of its own. One wall missing, nothing is filled where the
