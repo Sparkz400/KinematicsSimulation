@@ -2932,7 +2932,6 @@ struct Place {
 /// A motor's friction against the guides it drives at the speed w along the path,
 /// f(w) = c + sum level exp(-(w / speed)^2) + b w, a [level, speed] per guide (`Machine::rigid_friction`,
 /// `rigid_friction_rise`), and the speeds of its interior extremes, f'(w) = b - sum 2 level w / speed^2 exp(-(w / speed)^2) = 0.
-/// interior extremes, f'(w) = b - sum 2 level w / speed^2 exp(-(w / speed)^2) = 0.
 #[derive(Clone, Debug, Default)]
 struct Friction {
     c: f64,

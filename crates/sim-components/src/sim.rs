@@ -2079,9 +2079,6 @@ impl Sim {
         state.copy_from_slice(&joint[..n]);
     }
 
-    /// Hands the machine the severity each fault has at this time (`Injection`) where it has changed since, and books
-    /// what that took out of or put into the machine's energy (`fault_energy`), where `book` says so: the machine's
-    /// stored energy changes when a part is made softer or is gone, with no work done.
     /// Whether the machine's brake is engaged: as the controller commands it, unless a brake fault holds it (`inject`).
     /// The pristine model gets the command.
     fn plant_brake(&self) -> bool {
@@ -2180,6 +2177,9 @@ impl Sim {
         });
     }
 
+    /// Hands the machine the severity each fault has at this time (`Injection`) where it has changed since, and books
+    /// what that took out of or put into the machine's energy (`fault_energy`), where `book` says so: the machine's
+    /// stored energy changes when a part is made softer or is gone, with no work done.
     fn apply_faults(&mut self, book: bool) {
         self.apply_faults_after(book, None);
     }
