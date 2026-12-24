@@ -35,17 +35,23 @@ fn sizing_matches_the_command_line_verdicts() {
     }
 }
 
+/// A sizing check's answer without `made_with`, which tells the second it was made at.
+fn figures(request: &str) -> String {
+    let answer = handle(2, request).unwrap();
+    format!("{{{}", &answer[answer.find("\"machine\":").expect("whose figures")..])
+}
+
 /// A config the page sends is read as a config file: a changed value counts, a misspelt key is refused by name.
 #[test]
 fn a_config_from_the_page_is_checked_and_used() {
     let entry = sim_machines::MACHINES[0];
-    let base = handle(2, &format!("{}\nen\n", entry.id)).unwrap();
+    let base = figures(&format!("{}\nen\n", entry.id));
     // The config's own text, its tags with it: the same check, every limit's source as the shipped config gives it.
-    assert_eq!(handle(2, &format!("{}\nen\n{}", entry.id, entry.default_config)).unwrap(), base);
+    assert_eq!(figures(&format!("{}\nen\n{}", entry.id, entry.default_config)), base);
     // A changed value counts.
     let mut cfg = entry.config();
     cfg.set_text(&format!("mass.payload_kg = {:?}", 2.0 * cfg.f64("mass.payload_kg").unwrap())).unwrap();
-    assert_ne!(handle(2, &format!("{}\nen\n{}", entry.id, cfg.to_text().unwrap())).unwrap(), base);
+    assert_ne!(figures(&format!("{}\nen\n{}", entry.id, cfg.to_text().unwrap())), base);
     let error = handle(2, &format!("{}\nen\n{}\n[no_such_table]\nno_such_key = 1\n", entry.id, entry.default_config))
         .unwrap_err();
     assert!(error.contains("no_such"), "{error}");
@@ -251,13 +257,13 @@ fn machine_files_are_listed_handed_in_and_run() {
     assert_ne!(single(&rows), single(&names_de), "translated");
     let text = include_str!("../../../machines/single-axis.toml");
     assert!(handle(1, "file:single-axis.toml").unwrap().contains("[machine]"));
-    let shipped = handle(2, "file:single-axis.toml\nen\n").unwrap();
+    let shipped = figures("file:single-axis.toml\nen\n");
     assert!(shipped.contains("\"verdicts\":[{"), "{shipped}");
     // Handed in under a name of its own: the same machine and config give the same sizing check.
     let loaded = handle(4, &format!("mine.toml\nen\n{text}")).unwrap();
     assert!(loaded.starts_with("{\"id\":\"upload:mine.toml\""), "{loaded}");
     assert!(handle(0, "en").unwrap().contains("\"id\":\"upload:mine.toml\""));
-    assert_eq!(handle(2, "upload:mine.toml\nen\n").unwrap(), shipped);
+    assert_eq!(figures("upload:mine.toml\nen\n"), shipped);
     assert!(handle(3, "upload:mine.toml\nen\n").unwrap().contains("\"radius\":"));
     // A misspelt key in the file: refused, by file, line and key.
     let broken = text.replacen("[sim]\n", "[sim]\nno_such_key = 1\n", 1);
@@ -277,8 +283,8 @@ fn a_json_machine_file_is_the_same_machine() {
     assert!(loaded.starts_with("{\"id\":\"upload:mine.json\""), "{loaded}");
     // The same check; a JSON file carries no comments, so its limits' sources are "not stated" but those a named part
     // brings.
-    let untagged = |answer: String| {
-        let mut json: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let untagged = |request: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(&figures(request)).unwrap();
         let mut sources = Vec::new();
         for row in json["verdicts"].as_array_mut().unwrap() {
             let row = row.as_object_mut().unwrap();
@@ -287,10 +293,7 @@ fn a_json_machine_file_is_the_same_machine() {
         }
         (json, sources)
     };
-    let (json, file) = (
-        untagged(handle(2, "upload:mine.json\nen\n").unwrap()),
-        untagged(handle(2, "file:single-axis.toml\nen\n").unwrap()),
-    );
+    let (json, file) = (untagged("upload:mine.json\nen\n"), untagged("file:single-axis.toml\nen\n"));
     assert_eq!(json.0, file.0);
     let unstated = |sources: &[serde_json::Value]| sources.iter().filter(|s| *s == "not-stated").count();
     assert!(unstated(&json.1) > unstated(&file.1), "{:?} against {:?}", json.1, file.1);
@@ -869,11 +872,6 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
 #[test]
 fn a_path_of_robot_moves_is_read_like_a_path_file() {
     let entry = sim_machines::MACHINES[1];
-    // Without the second it was made at (`made_with`), which may pass between the two.
-    let request = |path: &str| {
-        let answer = handle(2, &format!("{}\nen path\n\n---\n{path}", entry.id)).unwrap();
-        let (before, after) = answer.split_once("date = ").expect("it says when");
-        format!("{before}{}", after.split_once("\\n").expect("a line of its own").1)
-    };
+    let request = |path: &str| figures(&format!("{}\nen path\n\n---\n{path}", entry.id));
     assert_eq!(request("movel,0.5\nmovel,0.2\n"), request("line,0.5\nline,0.2\n"));
 }
