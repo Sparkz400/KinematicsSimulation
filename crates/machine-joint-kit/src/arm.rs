@@ -2170,7 +2170,9 @@ impl Mechanism for Arm {
         }
     }
     fn dead_modes(&self) -> Vec<usize> {
-        (0..self.bending.len()).filter(|&i| self.dead(&self.bending[i])).collect()
+        // Two-way only the first shapes are states (`lean`).
+        let states = self.bending.iter().filter(|l| !(self.reaction && l.second));
+        states.enumerate().filter(|(_, l)| self.dead(l)).map(|(i, _)| i).collect()
     }
     fn fall(&mut self, dt: f64) {
         let g = self.g;
