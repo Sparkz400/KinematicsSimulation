@@ -494,7 +494,7 @@ mod tests {
             let mut s = Pose::level(at, [0.0; 3]);
             (s[6], s[8]) = ((0.5 * degrees.to_radians()).cos(), (0.5 * degrees.to_radians()).sin());
             let pose = Pose::of(&s).unwrap();
-            sim_core::scene::scene_boxes(&[payload.clone().carried(&pose.rot, pose.at)], &["payload"])[0].clone()
+            sim_core::scene::scene_boxes(&[payload.clone().carried(&pose.rot, pose.at)], &["payload"])[0]
         };
         let near = |b: sim_core::Aabb, centre: V3, size: V3| {
             (0..3).all(|k| (b.centre[k] - centre[k]).abs() < 1e-5 && (b.size[k] - size[k]).abs() < 1e-5)

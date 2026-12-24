@@ -2474,6 +2474,7 @@ fn the_idlers_ride_on_the_speed_along_the_beam_alone() {
 ///   2 x 0.065 x (-0.341 x 2 + 0.021 x 4) = -0.07774;
 /// - up to the clamp, 0.015 kg each, from the idlers' flanks (0.032 m up, 0.029 where the slanting run leaves) to
 ///   0.15 m: 2 x 0.015 x 0.0895 x 2 = 0.00537.
+///
 /// Together -0.0620 N m s, to 1 %. With the bottom idler 0.08 m under the Z axis's point and the clamp
 /// at it, as it was until 24 December 2026, it was +0.0074.
 #[test]
