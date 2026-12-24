@@ -1772,7 +1772,8 @@ impl Model {
     /// Puts a freshly started model in place of this one, keeping how the window is set up and the fields as
     /// typed, except those that belong to the machine and config left: the config file (Save would write the
     /// new config over it), a motor number the new machine may not have, and the sweep amplitude where it is
-    /// still the default for the old motors (`old_amplitude`). The model left is given back.
+    /// still the default for the old motors (`old_amplitude`), and the "Export FMU" dialog, which was about the machine
+    /// left. The model left is given back.
     fn restart(&mut self, fresh: Self, old_amplitude: Option<f64>) -> Self {
         let (paused, speed, exaggeration, window, inputs) =
             (self.paused, self.speed, self.exaggeration, self.window_s, self.inputs.clone());
@@ -1806,7 +1807,7 @@ impl Model {
             self.inputs.compare_effect.clone()
         };
         (self.window_s, self.inputs) =
-            (window, Inputs { parts, config_file, sweep_motor, sweep_amplitude, compare_effect, ..inputs });
+            (window, Inputs { parts, config_file, sweep_motor, sweep_amplitude, compare_effect, fmu: None, ..inputs });
         self.set_paused(paused);
         self.set_speed(speed);
         self.set_exaggeration(exaggeration);

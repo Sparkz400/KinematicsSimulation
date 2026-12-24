@@ -3634,6 +3634,20 @@ fn the_fmu_dialog_writes_what_it_shows() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// Opened while another machine is on its way, the dialog closes when that is there: it is about the machine left, and
+/// nothing works out its content any more.
+#[test]
+fn the_fmu_dialog_closes_with_its_machine() {
+    let mut d = Driver::new();
+    d.on_window(|d| {
+        switch_machine(&mut d.state_mut(), MACHINES[1]);
+        d.state_mut().model.open_fmu();
+    });
+    assert!(d.state().model.inputs.fmu.is_some());
+    d.wait("the other machine", |d| d.state().model.entry.id == MACHINES[1].id);
+    assert!(d.state().model.inputs.fmu.is_none());
+}
+
 /// The commissioning tab: a setting goes into the config, the distance follows from it, and a recording of a machine with a
 /// heavier carriage gives its mass, which is taken over. It is recorded at every step of the simulation, several to each
 /// setpoint, as a drive may: without `one_per_setpoint` the match found nothing (4.00 kg, 1.9 rad of difference left).
