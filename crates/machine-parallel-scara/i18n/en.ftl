@@ -8,6 +8,7 @@ quantity-condition-number = Condition number of the Jacobian
 group-kinematics = Kinematics
 group-workspace = Working range
 effect-joint_elasticity = Gearbox elasticity (off: rigid model)
+effect-forearm_inertia = Forearms as rigid rods with their inertia (off: lumped at elbow and plate)
 param-base_radius_m = Base radius (centre to shoulder axis)
 param-platform_radius_m = Plate half width (centre to forearm pair)
 param-upper_arm_m = Upper arm length

@@ -3,7 +3,7 @@
 use super::*;
 
 fn arm(cfg: &Config) -> Arm {
-    assemble(cfg, chain(cfg).unwrap(), cfg.f64s("arm.gear_ratios").unwrap()).unwrap().0
+    assemble(cfg, chain(cfg).unwrap(), cfg.f64s("arm.gear_ratios").unwrap(), 0).unwrap().0
 }
 
 fn edited(default: &str, edits: &[&str]) -> Config {

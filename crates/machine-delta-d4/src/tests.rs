@@ -337,18 +337,21 @@ fn the_tools_place_error_is_the_same_with_and_without_its_turn() {
 /// tool's joint had the arms' 1FK2105-4AF and its gearbox checks the arms' NRB080.
 #[test]
 fn the_tool_motors_own_tables_are_read() {
-    let m = d4(&[]);
+    let m = d4(&["effects.gearbox_drag = false"]);
     close(m.tool_joint().rotor_inertia, 4.38e-5, 1e-12, "rotor and gearbox input");
     close(m.tool_joint().ratio(), 8.0, 1e-12, "ratio");
     close(m.tool_joint().gearbox.efficiency, 0.97, 1e-12, "efficiency");
     close(m.arms().axes().len() as f64, 3.0, 0.0, "arms");
-    let sim = Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    let sim = Sim::new(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config())).unwrap();
     close(sim.control.drive_params_of(3).peak_torque, 3.75, 1e-12, "tool drive's peak");
     close(sim.control.drive_params_of(0).peak_torque, 15.0, 1e-12, "arm drive's peak");
-    let own = motor_config(&ENTRY.config(), "4").unwrap();
+    let own = motor_config(&sim_core::testkit::by_hand(ENTRY.config()), "4").unwrap();
     close(own.f64("ratings.gearbox_max_torque_nm").unwrap(), 29.0, 0.0, "tool gearbox limit");
     close(
-        motor_config(&ENTRY.config(), "1").unwrap().f64("ratings.gearbox_max_torque_nm").unwrap(),
+        motor_config(&sim_core::testkit::by_hand(ENTRY.config()), "1")
+            .unwrap()
+            .f64("ratings.gearbox_max_torque_nm")
+            .unwrap(),
         192.0,
         0.0,
         "arms",
@@ -466,7 +469,7 @@ fn the_motor_and_gearbox_above_the_base_are_collision_bodies() {
 /// feedforward takes its own size off the arms' integrators.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
-    let m = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let m = (ENTRY.build)(&sim_core::testkit::by_hand(ENTRY.config())).unwrap();
     let mut out = [0.0; 4];
     m.steady_friction(&[0.0, 0.0, -0.85, 0.0], &[0.0, 0.0, -0.5, 5.0], &mut out);
     let expected = [0.138415, 0.138415, 0.138415, 0.025778];
@@ -474,7 +477,7 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
         assert!((out[k] - expected[k]).abs() < 1e-5, "{out:?}, by hand {expected:?}");
     }
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

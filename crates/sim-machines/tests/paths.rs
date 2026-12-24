@@ -290,7 +290,7 @@ fn feed_override_scales_the_feed_within_the_machines_limits() {
 #[test]
 fn a_motor_whose_friction_exceeds_its_reserve_is_planned_slower_within_its_peak() {
     let entry = file("xyz-portal.toml");
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     cfg.set_text("drive.mz.peak_torque_nm = 0.2").unwrap();
     let pieces = [Piece::Line(vec![0.1, 0.1, 0.02]), Piece::Line(vec![0.3, 0.2, 0.2])];
     let mut sim = Sim::new(entry, &cfg).unwrap();

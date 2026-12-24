@@ -34,9 +34,25 @@ fn palletiser_passes_the_standard_suite() {
 fn arm_on_track_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&ARM_ON_TRACK);
 }
+#[test]
+fn dual_scara_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&DUAL_SCARA);
+}
+#[test]
+fn stacker_crane_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&STACKER_CRANE);
+}
+#[test]
+fn belt_conveyor_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&BELT_CONVEYOR);
+}
+#[test]
+fn planar_motor_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&PLANAR_MOTOR);
+}
 
 /// Runs a machine's default cycle and judges it.
-fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
+pub fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
     let mut sim = sim_components::Sim::new(entry, cfg).unwrap();
     let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
     let verdicts = sim_components::analysis::verdicts(cfg, &load).unwrap();
@@ -46,7 +62,20 @@ fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
 /// Each machine's default config passes every verdict of its own cycle: the defaults are a sized example.
 #[test]
 fn every_default_cycle_passes_its_verdicts() {
-    for entry in [&SCREW, &RACK, &LINEAR_MOTOR, &ROTARY_TABLE, &URDF_ARM, &SCARA, &PALLETISER, &ARM_ON_TRACK] {
+    for entry in [
+        &SCREW,
+        &RACK,
+        &LINEAR_MOTOR,
+        &ROTARY_TABLE,
+        &URDF_ARM,
+        &SCARA,
+        &PALLETISER,
+        &ARM_ON_TRACK,
+        &DUAL_SCARA,
+        &STACKER_CRANE,
+        &BELT_CONVEYOR,
+        &PLANAR_MOTOR,
+    ] {
         let (load, verdicts) = judged(entry, &entry.config());
         assert!(!load.tripped, "{}", entry.id);
         for v in verdicts {
@@ -62,11 +91,11 @@ fn rigid(entry: &MachineEntry) -> Config {
     cfg
 }
 
-fn value(verdicts: &[Verdict], check: &str) -> f64 {
+pub fn value(verdicts: &[Verdict], check: &str) -> f64 {
     verdicts.iter().find(|v| v.check == check).unwrap_or_else(|| panic!("no verdict {check}")).value
 }
 
-fn near(a: f64, b: f64, share: f64, what: &str) {
+pub fn near(a: f64, b: f64, share: f64, what: &str) {
     assert!((a / b - 1.0).abs() < share, "{what}: {a}, by hand {b}");
 }
 
@@ -1155,29 +1184,33 @@ fn two_way_bending_keeps_the_six_axis_arms_energy() {
 /// The fastest rate of the six-axis arm linearised at rest (|A^200 x|^(1/200) of `shapes::linearised`), its links two-way in
 /// all directions, under gravity on its elastic gears with their mesh friction as a running simulation has it (`after_step`):
 /// inside what a classical Runge-Kutta step of 62.5 us / 4 holds on the negative real axis, 2.785 / 15.6 us = 1.78e5 1/s.
-/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.)
+/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.) As shipped
+/// the gears' hysteresis stiffens them besides (`effects.gearbox_lost_motion`): 1.05e5 1/s.
 #[test]
 fn two_way_bending_leaves_the_arm_within_the_integrators_reach() {
-    let mut cfg = URDF_ARM.config();
-    for edit in ["effects.link_bending = true", "effects.link_bending_reaction = true", ALL_DIRECTIONS] {
-        cfg.set_text(edit).unwrap();
-    }
-    let mut m = (URDF_ARM.build)(&cfg).unwrap();
-    for pose in [[0.0; 6], [0.4, 0.9, -1.2, 0.3, 0.8, -0.5]] {
-        let (mut state, mut hold) = (Vec::new(), vec![0.0; 6]);
-        m.equilibrium(&pose, &mut state, &mut hold);
-        m.after_step(&mut state, sim_core::testkit::DT);
-        let (_, a) = sim_components::shapes::linearised(m.as_ref(), &pose);
-        let n = a.len().isqrt();
-        let (mut x, mut grown) = ((0..n).map(|i| 1.0 + 0.1 * i as f64).collect::<Vec<_>>(), 0.0);
-        for _ in 0..200 {
-            x = a.chunks(n).map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum()).collect();
-            let size = x.iter().map(|v| v * v).sum::<f64>().sqrt();
-            x.iter_mut().for_each(|v| *v /= size);
-            grown += size.ln() / 200.0;
+    let shipped = URDF_ARM.config();
+    let plain = sim_core::testkit::by_hand(URDF_ARM.config());
+    for (mut cfg, most) in [(plain, 1.0e5), (shipped, 1.78e5)] {
+        for edit in ["effects.link_bending = true", "effects.link_bending_reaction = true", ALL_DIRECTIONS] {
+            cfg.set_text(edit).unwrap();
         }
-        println!("{pose:?}: {} 1/s", grown.exp());
-        assert!(grown.exp() < 1.0e5, "{} 1/s at {pose:?}", grown.exp());
+        let mut m = (URDF_ARM.build)(&cfg).unwrap();
+        for pose in [[0.0; 6], [0.4, 0.9, -1.2, 0.3, 0.8, -0.5]] {
+            let (mut state, mut hold) = (Vec::new(), vec![0.0; 6]);
+            m.equilibrium(&pose, &mut state, &mut hold);
+            m.after_step(&mut state, sim_core::testkit::DT);
+            let (_, a) = sim_components::shapes::linearised(m.as_ref(), &pose);
+            let n = a.len().isqrt();
+            let (mut x, mut grown) = ((0..n).map(|i| 1.0 + 0.1 * i as f64).collect::<Vec<_>>(), 0.0);
+            for _ in 0..200 {
+                x = a.chunks(n).map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum()).collect();
+                let size = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+                x.iter_mut().for_each(|v| *v /= size);
+                grown += size.ln() / 200.0;
+            }
+            println!("{pose:?}: {} 1/s", grown.exp());
+            assert!(grown.exp() < most, "{} 1/s at {pose:?}", grown.exp());
+        }
     }
 }
 
@@ -3322,4 +3355,33 @@ fn a_parallelogram_bar_of_its_own_moves_with_its_pin_and_turns_with_its_link() {
     let h = 1e-5;
     let change = (m.energy(&along(h)) - m.energy(&along(-h))) / (2.0 * h);
     assert!(change.abs() < 1e-6, "palletiser: the energy changes by {change} W");
+}
+
+/// h of M(q) q'' + h = Q from the mass matrix and the potential alone (Lagrange's equation, by central differences):
+/// h_i = sum_jk dM_ij/dq_k q_j' q_k' - 1/2 q'^T dM/dq_i q' + dV/dq_i. What a loss-free mechanism's `dynamics` has to say.
+pub fn lagrange_bias(m: &impl Mechanism, q: &[f64], qd: &[f64]) -> Vec<f64> {
+    let (n, step) = (q.len(), 1e-5);
+    let mass = |q: &[f64]| {
+        let (mut mass, mut bias) = (vec![0.0; n * n], vec![0.0; n]);
+        m.dynamics(q, qd, &mut mass, &mut bias);
+        mass
+    };
+    let moved = |k: usize, by: f64| -> Vec<f64> { (0..n).map(|i| q[i] + if i == k { by } else { 0.0 }).collect() };
+    let slope: Vec<Vec<f64>> = (0..n)
+        .map(|k| {
+            let (a, b) = (mass(&moved(k, step)), mass(&moved(k, -step)));
+            a.iter().zip(b).map(|(a, b)| (a - b) / (2.0 * step)).collect()
+        })
+        .collect();
+    (0..n)
+        .map(|i| {
+            let mut h = (m.potential(&moved(i, step)) - m.potential(&moved(i, -step))) / (2.0 * step);
+            for j in 0..n {
+                for k in 0..n {
+                    h += (slope[k][i * n + j] - 0.5 * slope[i][j * n + k]) * qd[j] * qd[k];
+                }
+            }
+            h
+        })
+        .collect()
 }

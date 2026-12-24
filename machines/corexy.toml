@@ -59,15 +59,14 @@ motor_friction = true
 gearbox_backlash = true
 gearbox_efficiency = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false

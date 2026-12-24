@@ -393,14 +393,14 @@ fn the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor() {
 #[test]
 fn the_flying_saw_s_machine_friction_feedforward_is_its_characteristic_and_the_integrator_carries_nothing() {
     let expected = 1.440917;
-    let saw = (FLYING_SAW.build)(&FLYING_SAW.config()).unwrap();
+    let saw = (FLYING_SAW.build)(&sim_core::testkit::by_hand(FLYING_SAW.config())).unwrap();
     let mut out = [0.0];
     for v in [1.2, -1.2] {
         saw.steady_friction(&[0.4], &[v], &mut out);
         assert!((out[0] - expected * v.signum()).abs() < 1e-5, "at {v} m/s: {} N m, by hand {expected}", out[0]);
     }
     let cruise = |model: bool| {
-        let mut cfg = FLYING_SAW.config();
+        let mut cfg = sim_core::testkit::by_hand(FLYING_SAW.config());
         cfg.set_text("effects.process_force = false").unwrap();
         cfg.set_text("drive.friction_feedforward_torque_nm = [0.0, 0.0]").unwrap();
         let source = if model { "machine" } else { "characteristic" };

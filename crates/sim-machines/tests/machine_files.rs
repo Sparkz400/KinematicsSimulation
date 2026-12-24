@@ -21,7 +21,7 @@ fn pair(id: &str, file_name: &str, changes: &[&str]) -> [(&'static MachineEntry,
     let (krate, from_file) = (find(id).unwrap(), file(file_name));
     let mut a = krate.config();
     if id == "t-gantry" {
-        for off in ["frame_compliance", "tool_flex"] {
+        for off in ["frame_compliance", "tool_flex", "beam_sag"] {
             a.set_text(&format!("effects.{off} = false")).unwrap();
         }
     }
@@ -534,7 +534,7 @@ fn every_machine_file_passes_the_standard_suite() {
     }
     // The pneumatic axis's cylinder rests in its end stop through the suite (it has no motor; the suite's pulse is on the
     // servo X): its own energy and step checks are in tests/pneumatic.rs and sim_components::pneumatic. The
-    // servo-pneumatic axis is not here: no motor says where its cylinder is, so the suite's round trip has none to
+    // servo-pneumatic and the hydraulic axis are not here: no motor says where their cylinder is, so the suite's round trip has none to
     // make, and nothing without a loop holds it still; tests/pneumatic.rs has its budget, repeat.rs its determinism.
     let files = [
         "single-axis.toml",
@@ -663,7 +663,7 @@ fn the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand() {
     for (name, pose, vel, by_hand) in cases {
         let entry = file(name);
         let lossless = |edits: &[&str]| {
-            let mut cfg = entry.config();
+            let mut cfg = sim_core::testkit::by_hand(entry.config());
             for effect in [
                 "belt_damping",
                 "guide_friction",

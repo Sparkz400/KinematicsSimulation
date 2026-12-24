@@ -27,7 +27,7 @@ fn subjects() -> Vec<(String, &'static MachineEntry)> {
 
 /// The machine with a process force of 7 N along each axis that can have one, at work, and a pose off the middle.
 fn at_work(entry: &MachineEntry) -> (Box<dyn Machine>, Vec<f64>) {
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for axis in (entry.build)(&cfg).unwrap().axes() {
         let key = format!("process.force_{}_n", axis.id);
         if cfg.f64(&key).is_ok() {
@@ -68,6 +68,7 @@ fn payload_off_the_tool(name: &str) -> V3 {
         "tripod" => [0.05, 0.0, 0.1],     // the workpiece stands on the platform, geometry.payload_centre_m
         "hexapod-rotary" => [0.0, 0.0, 0.3], // the same
         "t-gantry" | "t-gantry.toml" => [0.0, 0.0, 0.4], // held in the Z axis, whose centre is 0.7 - 0.3 m over the tip
+        "planar-motor" => [0.0, 0.0, 0.03985], // the tool is the mover's underside: 9.85 mm of mover, half the 60 mm box
         _ => [0.0; 3],
     }
 }
@@ -110,7 +111,8 @@ fn a_tilt_moves_the_tool_where_the_forces_and_masses_have_it() {
                 for (i, id) in ids.iter().enumerate() {
                     let Some(at) = id else { continue };
                     // The servo cylinder's stroke, a tool axis, counts down.
-                    let sense = if name == "servo-pneumatic-axis.toml" && i == 2 { -1.0 } else { 1.0 };
+                    let servo = ["servo-pneumatic-axis.toml", "hydraulic-axis.toml"].contains(&name.as_str());
+                    let sense = if servo && i == 2 { -1.0 } else { 1.0 };
                     if (sense * got[*at] - want[i]).abs() >= 1e-6 * theta {
                         wrong.push(format!("{name}: {what} at {r:?}, about {k}: {got:?}"));
                     }
@@ -457,7 +459,7 @@ fn a_machine_says_what_a_turning_base_puts_on_its_speeds() {
         assert!((0..want.len()).all(near), "{id}: {got:?}, by the momentum {want:?}");
     }
     assert!(
-        ["scara", "urdf-arm", "palletiser", "arm-on-track"].iter().all(|id| said.iter().any(|s| s == id)),
+        ["scara", "dual-scara", "urdf-arm", "palletiser", "arm-on-track"].iter().all(|id| said.iter().any(|s| s == id)),
         "{said:?}"
     );
 }
@@ -547,6 +549,12 @@ fn a_machine_says_the_mass_matrix_its_energy_has() {
     }
     // Few speeds or an energy that costs next to nothing: the base asks that. (A cylinder's machine stands on its base
     // without the cylinder, which has no base under itself.)
-    let others = ["overhead-crane", "pneumatic-axis.toml", "scissor-lift.toml", "servo-pneumatic-axis.toml"];
+    let others = [
+        "overhead-crane",
+        "hydraulic-axis.toml",
+        "pneumatic-axis.toml",
+        "scissor-lift.toml",
+        "servo-pneumatic-axis.toml",
+    ];
     assert_eq!(silent, others);
 }

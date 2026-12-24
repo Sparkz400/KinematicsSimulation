@@ -424,8 +424,8 @@ def test_modes_match_the_cli():
 
 
 def test_accuracy_matches_the_cli():
-    result = ks.accuracy(ks.Config(FIRST), points=2, repeats=1)
-    rows = cli("accuracy", FIRST, "--points", "2", "--repeats", "1")
+    result = ks.accuracy(ks.Config(FIRST), points=2, repeats=2)
+    rows = cli("accuracy", FIRST, "--points", "2", "--repeats", "2")
     assert result["axis"] == [r["axis"] for r in rows]
     # The CLI prints four decimals of the mantissa.
     for column in ("target", "mean_up", "mean_down"):
@@ -942,7 +942,7 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
         ks.stopping(config, category=3)
     levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}
     assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
-    rows = ks.accuracy(config, points=2, repeats=1, bands=2)["findings"]["rows"]
+    rows = ks.accuracy(config, points=2, repeats=2, bands=2)["findings"]["rows"]
     assert all(r["low"] <= r["value"] <= r["high"] for r in rows)
 
 

@@ -142,7 +142,7 @@ impl Slide {
 }
 
 impl Mechanism for Slide {
-    fn linear_motor(&self) -> bool {
+    fn linear_motor(&self, _: usize) -> bool {
         matches!(self.drive, Drive::Linear(..))
     }
     /// Along the axis, x, with z across it: the carriage and payload, and the drive's rotor, a screw's about x, a

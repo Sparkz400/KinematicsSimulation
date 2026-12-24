@@ -4,13 +4,14 @@
 //! Every part names the signals that load it, so any force a machine reports can be put on any part. The signals are read
 //! once a millisecond, as every rating check is: a swing far faster than that is not in the spectrum.
 //!
-//! - **Struts** (rods, posts, cylinder rods, screws): the critical load over the slenderness s = K L / r, r = sqrt(I / A),
-//!   Euler's pi^2 E A / s^2 from s1 = sqrt(2 pi^2 E / Re) on and below it J. B. Johnson's parabola Re A (1 - Re s^2 /
-//!   (4 pi^2 E)), which meets it at half the yield stress.
+//! - **Struts** (rods, posts, cylinder rods, screws): the buckling resistance of a bar that is not quite straight, chi A Re
+//!   with chi = 1 / (phi + sqrt(phi^2 - l^2)) <= 1, phi = (1 + alpha (l - l0) + l^2) / 2 over the relative slenderness l =
+//!   sqrt(A Re / Ncr), Ncr = pi^2 E I / (K L)^2: steel by EN 1993-1-1:2005, 6.3.1.2, aluminium by EN 1999-1-1:2007, 6.3.1.2.
 //! - **Fatigue** by nominal stresses: the stress over the cycle is cut into closed ranges (rainflow for a repeating
 //!   history, ASTM E1049-85, 5.4.5), each used up by the design line of its detail category (the range endured 2 million
 //!   times): EN 1993-1-9:2005, 7.1, m = 3 to 5 million cycles, 5 to 100 million, none beyond, for shear m = 5 to 100
-//!   million. The shares add up (Palmgren and Miner), those of normal and shear stress together (8(3)). An IIW FAT class is
+//!   million. Aluminium by EN 1999-1-3:2007, 6.2: a category comes with its own slopes, m1 to 5 million cycles, m2 to 100
+//!   million, none beyond. The shares add up (Palmgren and Miner), those of normal and shear stress together (8(3)). An IIW FAT class is
 //!   the same figure; `curve = "iiw"` goes on with the first slope without a knee, which is on the safe side of the IIW
 //!   recommendations' own line beyond theirs (10 million cycles for normal, 100 million for shear stress).
 //! - **Bolts** in the manner of VDI 2230 part 1: assembly preload for 90 % of the proof stress with the thread's torsion,
@@ -93,6 +94,37 @@ struct Strut {
     young_modulus_pa: Option<f64>,
     yield_strength_pa: f64,
     safety_factor: f64,
+    /// One of `CURVES`; left out: "c" for steel, "class-a" for a catalogue profile, "class-b" for other aluminium.
+    buckling_curve: Option<String>,
+}
+
+/// Buckling curves: alpha and the end of the plateau l0. EN 1993-1-1:2005, table 6.1 ("a" for hollow sections finished hot, "c"
+/// for those formed cold and for solid ones, table 6.2); EN 1999-1-1:2007, table 6.6 ("class-b": 6000 alloys in temper T4 and
+/// 5000 alloys, "class-a": 6000 alloys aged artificially).
+const CURVES: [(&str, f64, f64); 7] = [
+    ("a0", 0.13, 0.2),
+    ("a", 0.21, 0.2),
+    ("b", 0.34, 0.2),
+    ("c", 0.49, 0.2),
+    ("d", 0.76, 0.2),
+    ("class-a", 0.20, 0.1),
+    ("class-b", 0.32, 0.0),
+];
+
+impl Strut {
+    /// alpha and l0 of its curve; `None` for a name that is none, or one of the other material.
+    fn curve(&self, steel: bool) -> Option<(f64, f64)> {
+        let left_out = if steel {
+            "c"
+        } else if self.profile.is_some() {
+            "class-a"
+        } else {
+            "class-b"
+        };
+        let name = self.buckling_curve.as_deref().unwrap_or(left_out);
+        let (name, alpha, plateau) = *CURVES.iter().find(|(n, ..)| *n == name)?;
+        (name.starts_with("class") != steel).then_some((alpha, plateau))
+    }
 }
 
 /// A detail that is judged for fatigue by its nominal stress: a weld, a hole, a notch.
@@ -127,6 +159,8 @@ pub enum Curve {
     #[default]
     En,
     Iiw,
+    /// EN 1999-1-3: the slopes [m1, m2] that stand with the detail category (63-4,3: m1 = 4.3).
+    Aluminium([f64; 2]),
 }
 
 /// The bolts of a joint, all alike; the highest loaded one is judged.
@@ -230,14 +264,10 @@ impl Thread {
     }
 }
 
-/// The critical load of a bar (see the module).
-pub fn critical_load(e: f64, area: f64, second_moment: f64, effective_length: f64, yield_strength: f64) -> f64 {
-    let s = effective_length / (second_moment / area).sqrt();
-    if s * s >= 2.0 * PI * PI * e / yield_strength {
-        PI * PI * e * area / (s * s)
-    } else {
-        yield_strength * area * (1.0 - yield_strength * s * s / (4.0 * PI * PI * e))
-    }
+/// The share chi of its yield load a bar of relative slenderness `l` bears without buckling (see the module).
+pub fn buckling_reduction(l: f64, (alpha, plateau): (f64, f64)) -> f64 {
+    let phi = 0.5 * (1.0 + alpha * (l - plateau) + l * l);
+    if l <= plateau { 1.0 } else { 1.0 / (phi + (phi * phi - l * l).sqrt()) }
 }
 
 /// The turning points of a history, kept as it comes.
@@ -289,15 +319,17 @@ impl Turns {
 
 /// How often a stress range is endured: `category` the range endured 2 million times, already over the partial factor.
 pub fn endured(range: f64, category: f64, shear: bool, curve: Curve) -> f64 {
-    let line = |at: f64, cycles: f64, m: i32| cycles * (at / range).powi(m);
-    let knee = category * (2.0_f64 / 5.0).cbrt();
+    let line = |at: f64, cycles: f64, m: f64| cycles * (at / range).powf(m);
+    let (first, second) = if let Curve::Aluminium([first, second]) = curve { (first, second) } else { (3.0, 5.0) };
+    let knee = category * (2.0_f64 / 5.0).powf(1.0 / first);
     match (curve, shear) {
         // Of a run gone unstable: no life to pass with.
         _ if range.is_nan() => f64::NAN,
-        (Curve::Iiw, _) => line(category, 2e6, if shear { 5 } else { 3 }),
-        (Curve::En, true) if range >= category * (2.0_f64 / 100.0).powf(0.2) => line(category, 2e6, 5),
-        (Curve::En, false) if range >= knee => line(category, 2e6, 3),
-        (Curve::En, false) if range >= knee * (5.0_f64 / 100.0).powf(0.2) => line(knee, 5e6, 5),
+        (Curve::Iiw, _) => line(category, 2e6, if shear { 5.0 } else { 3.0 }),
+        (Curve::En, true) if range >= category * (2.0_f64 / 100.0).powf(0.2) => line(category, 2e6, 5.0),
+        (Curve::En, true) => f64::INFINITY,
+        _ if range >= knee => line(category, 2e6, first),
+        _ if range >= knee * (5.0_f64 / 100.0).powf(1.0 / second) => line(knee, 5e6, second),
         _ => f64::INFINITY,
     }
 }
@@ -310,7 +342,8 @@ pub fn damage(ranges: &[f64], times: f64, category: f64, shear: bool, curve: Cur
 /// The strength section of a config with everything its checks need.
 #[derive(Debug, Clone)]
 pub struct Strength {
-    struts: Vec<(Strut, Section, f64)>,
+    /// With its section, Young's modulus and buckling curve.
+    struts: Vec<(Strut, Section, f64, (f64, f64))>,
     welds: Vec<Weld>,
     bolts: Vec<(Bolt, Thread)>,
     stand: Option<Frame>,
@@ -323,9 +356,24 @@ pub struct Strength {
 struct Frame {
     stand: Stand,
     cfg: Config,
-    /// `ratings.stand_min_buckling_factor` and `strength.stand_detail_category_pa`.
+    /// `ratings.stand_min_buckling_factor`.
     least: Option<f64>,
-    category: Option<f64>,
+    /// `strength.stand_detail_category_pa` for steel members, `strength.stand_aluminium_category_pa` and `_slopes` for the
+    /// others.
+    steel: Option<f64>,
+    aluminium: Option<(f64, Curve)>,
+}
+
+impl Frame {
+    /// The detail category of a member of this material, with its design line.
+    fn category(&self, section: &Section) -> Option<(f64, Curve)> {
+        if section.steel { self.steel.map(|c| (c, Curve::En)) } else { self.aluminium }
+    }
+}
+
+/// Slopes a design line can have.
+fn slopes(m: [f64; 2]) -> bool {
+    m.iter().all(|m| *m >= 1.0 && m.is_finite())
 }
 
 fn invalid(what: String) -> ConfigError {
@@ -369,7 +417,8 @@ impl Strength {
             )?;
             let section = Section::given(s.profile.as_deref(), s.tube_mm, s.round_mm, s.material.as_deref(), &whose)?;
             let e = s.young_modulus_pa.unwrap_or(section.e);
-            struts.push((s, section, e));
+            let curve = s.curve(section.steel).ok_or_else(|| invalid(format!("{whose}.buckling_curve")))?;
+            struts.push((s, section, e, curve));
         }
         let welds: Vec<Weld> = read(cfg, "strength.weld")?;
         for (i, w) in welds.iter().enumerate() {
@@ -441,18 +490,39 @@ impl Strength {
             bolts.push((b, thread));
         }
 
+        for (i, w) in welds.iter().enumerate() {
+            // The category for shear has slopes of its own, which nothing here gives.
+            if matches!(w.curve, Curve::Aluminium(m) if w.shear.is_some() || !slopes(m)) {
+                return Err(invalid(format!("strength.weld[{i}].curve")));
+            }
+        }
         let category = given("strength.stand_detail_category_pa")?;
+        let aluminium = match given("strength.stand_aluminium_category_pa")? {
+            Some(c) => match cfg.f64s("strength.stand_aluminium_slopes")?[..] {
+                [first, second] if slopes([first, second]) => Some((c, Curve::Aluminium([first, second]))),
+                _ => return Err(invalid("strength.stand_aluminium_slopes".into())),
+            },
+            None => None,
+        };
+        let judged = category.is_some() || aluminium.is_some();
         let based = crate::stand::given(cfg) && cfg.bool("effects.base_compliance").unwrap_or(false);
-        if !based && (least.is_some() || category.is_some()) {
+        if !based && (least.is_some() || judged) {
             return Err(ConfigError::Missing("stand.member, effects.base_compliance".into()));
         }
         let stand = if based {
-            Stand::of(cfg, gravity)?.map(|stand| Frame { stand, cfg: cfg.clone(), least, category })
+            Stand::of(cfg, gravity)?.map(|stand| Frame { stand, cfg: cfg.clone(), least, steel: category, aluminium })
         } else {
             None
         };
-        let fatigue =
-            category.is_some() || welds.iter().any(|w| w.detail_category_pa.is_some() || w.shear_category_pa.is_some());
+        // With a category for one of its materials, a stand's members of the other would pass unjudged.
+        if let Some(frame) = stand.as_ref().filter(|_| judged) {
+            let lacking = frame.stand.members.iter().find(|(s, _)| frame.category(s).is_none());
+            if let Some((section, _)) = lacking {
+                let kind = if section.steel { "detail" } else { "aluminium" };
+                return Err(ConfigError::Missing(format!("strength.stand_{kind}_category_pa")));
+            }
+        }
+        let fatigue = judged || welds.iter().any(|w| w.detail_category_pa.is_some() || w.shear_category_pa.is_some());
         let (fatigue_factor, life_h) = (given("strength.fatigue_safety_factor")?, given("ratings.required_life_h")?);
         if fatigue && (fatigue_factor.is_none() || life_h.is_none()) {
             let key = if life_h.is_none() { "ratings.required_life_h" } else { "strength.fatigue_safety_factor" };
@@ -567,7 +637,7 @@ impl Watch {
             for (member, _, [up, _]) in &ends {
                 self.bent[*member] = worse(self.bent[*member], up.abs());
             }
-            if frame.category.is_some() {
+            if frame.steel.is_some() || frame.aluminium.is_some() {
                 self.corners.resize(4 * ends.len(), Turns::default());
                 for (at, (member, n, [up, side])) in ends.iter().enumerate() {
                     let s = &frame.stand.members[*member].0;
@@ -589,15 +659,16 @@ impl Watch {
             out.push(Judged { check, of: of.into(), value, formula: Formula { text, terms } });
         };
         let term = |symbol, value, unit, key| Term { symbol, value, unit, from: From::Label(key) };
-        for ((strut, section, e), (press, pull)) in s.struts.iter().zip(&self.struts) {
+        for ((strut, section, e, curve), (press, pull)) in s.struts.iter().zip(&self.struts) {
             let i = section.second_moment[0].min(section.second_moment[1]);
             let length = strut.effective_length_factor * strut.length_m;
-            let bears = critical_load(*e, section.area, i, length, strut.yield_strength_pa);
+            let yields = section.area * strut.yield_strength_pa;
+            let slenderness = (yields / (PI * PI * e * i)).sqrt() * length;
+            let bears = buckling_reduction(slenderness, *curve) * yields;
             let safety = term("S", strut.safety_factor, "1", "term-safety");
             let terms =
                 vec![term("F", *press, "N", "term-run"), safety.clone(), term("Fk", bears, "N", "term-buckling-load")];
             put("strut-buckling", &strut.id, press * strut.safety_factor / bears, "F * S / Fk", terms);
-            let yields = section.area * strut.yield_strength_pa;
             let terms = vec![term("F", *pull, "N", "term-run"), safety, term("Fy", yields, "N", "term-yield-load")];
             put("strut-tension", &strut.id, pull * strut.safety_factor / yields, "F * S / Fy", terms);
         }
@@ -705,11 +776,13 @@ impl Watch {
                 put("stand-lateral-buckling", &frame.stand.names[i], least / a, "a0 / a", asked(a));
             }
         }
-        if let Some(category) = frame.category {
+        if frame.steel.is_some() || frame.aluminium.is_some() {
             let mut worst = vec![0.0; frame.stand.members.len()];
             // Four elements' ends a member with four corners each.
             for (member, turns) in self.corners.iter().enumerate().map(|(at, turns)| (at / 16, turns)) {
-                let used = damage(&turns.ranges(), times, category / factor, false, Curve::En);
+                // Every member's material has its category (`Strength::new`).
+                let (category, curve) = frame.category(&frame.stand.members[member].0).unwrap_or((f64::NAN, Curve::En));
+                let used = damage(&turns.ranges(), times, category / factor, false, curve);
                 worst[member] = worse(worst[member], used);
             }
             for (name, d) in frame.stand.names.iter().zip(worst) {
@@ -721,7 +794,7 @@ impl Watch {
 }
 
 /// The larger, and no number where either is none: a run gone unstable must not pass.
-fn worse(a: f64, b: f64) -> f64 {
+pub(crate) fn worse(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
 }
 
@@ -801,18 +874,35 @@ mod tests {
         near(endured(20e6, c, false, Curve::Iiw), 2e6 * (c / 20e6).powi(3));
     }
 
-    /// Aluminium 2024 (Wikipedia, "Johnson's parabolic formula"): E 73.1 GPa, yield 324 MPa, the lines meet at a
-    /// slenderness of 66.7 and half the yield stress. A round bar of 20 mm: A = 314.16 mm2, I = 7853.98 mm4, r = 5 mm; 1 m
-    /// long s = 200, pi^2 E A / s^2 = 5666.4 N; 0.1 m long s = 20: 324 (1 - 324e6 400 / (4 pi^2 73.1e9)) = 309.4 MPa, 97216 N.
+    /// By hand at a relative slenderness of 1. Curve c (alpha 0.49): phi = (1 + 0.49 * 0.8 + 1) / 2 = 1.196, chi = 1 / (1.196 +
+    /// sqrt(1.196^2 - 1)) = 0.540; class B (alpha 0.32, no plateau): phi = 1.16, chi = 0.5721. Class A at 0.580: 0.880, as in the
+    /// European Aluminium Association's "Design of aluminium structures: Introduction to Eurocode 9 with worked examples". On
+    /// the plateau the whole yield load, and never more than Euler's 1 / l^2.
     #[test]
-    fn a_bar_buckles_by_euler_and_johnson() {
-        let (e, y) = (73.1e9, 324e6);
-        let (a, i) = (PI * 1e-4, PI * 1e-8 / 4.0);
-        let at = |s: f64| critical_load(e, a, i, s * 5e-3, y) / a;
-        assert!((at(66.73) / (y / 2.0) - 1.0).abs() < 1e-3, "{}", at(66.73));
-        assert!((at(66.6) / at(66.8) - 1.0).abs() < 1e-2);
-        assert!((critical_load(e, a, i, 1.0, y) - 5666.4).abs() < 0.5);
-        assert!((critical_load(e, a, i, 0.1, y) / 97_216.0 - 1.0).abs() < 1e-3, "{}", critical_load(e, a, i, 0.1, y));
+    fn a_bar_buckles_by_the_eurocodes_curves() {
+        let chi = |name: &str, l: f64| {
+            let (_, alpha, plateau) = *CURVES.iter().find(|(n, ..)| *n == name).unwrap();
+            buckling_reduction(l, (alpha, plateau))
+        };
+        assert!((chi("c", 1.0) - 0.540).abs() < 5e-4 && (chi("class-b", 1.0) - 0.5721).abs() < 1e-4);
+        assert!((chi("class-a", 0.580) - 0.880).abs() < 5e-4, "{}", chi("class-a", 0.58));
+        for (name, ..) in CURVES {
+            assert_eq!(chi(name, 0.0), 1.0);
+            assert!([0.3, 1.0, 3.0, 10.0].iter().all(|l| chi(name, *l) < 1.0_f64.min(1.0 / (l * l))), "{name}");
+        }
+    }
+
+    /// EN 1999-1-3's detail 63-4,3 (a butt weld) by hand: at 40 MPa 2e6 (63 / 40)^4.3 = 1.4094e7 would lie beyond the knee,
+    /// 63 (2 / 5)^(1 / 4.3) = 50.909 MPa: 5e6 (50.909 / 40)^6.3 = 2.2846e7; at 60 MPa 2e6 (63 / 60)^4.3 = 2.4669e6; below
+    /// 50.909 (5 / 100)^(1 / 6.3) = 31.643 MPa for ever. The steel line's first slope gives 7.8e6 at 40 MPa.
+    #[test]
+    fn aluminium_has_its_own_design_line() {
+        let line = Curve::Aluminium([4.3, 6.3]);
+        let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 1e-3, "{a} {b}");
+        near(endured(60e6, 63e6, false, line), 2.4669e6);
+        near(endured(40e6, 63e6, false, line), 2.2846e7);
+        assert_eq!(endured(31.6e6, 63e6, false, line), f64::INFINITY);
+        assert!(endured(31.7e6, 63e6, false, line) < 1e8);
     }
 
     /// M12 8.8 by hand: P = 1.75, d2 = 10.863, d3 = 9.853, dS = 10.358 mm, AS = 84.27 mm2 (ISO 898-1: 84.3); at a thread
@@ -850,8 +940,10 @@ bolt = [{ id = "flange", size = "M12", grade = "8.8", count = 2.0, axial = "f", 
         let of = |check: &str| judged.iter().find(|j| j.check == check).unwrap().value;
         let near =
             |check: &str, by_hand: f64| assert!((of(check) / by_hand - 1.0).abs() < 2e-3, "{check} {}", of(check));
-        // 500 N * 2 / 5666.4 N, and 1000 * 2 / (314.16 mm2 * 324 MPa).
-        near("strut-buckling", 0.17648);
+        // The rod of 20 mm: A = 314.16 mm2, r = 5 mm, 1 m long a relative slenderness of 200 / (pi sqrt(73.1 GPa / 324 MPa)) =
+        // 4.2383; solid, so curve c: phi = 10.471, chi = 0.049885, 5077.7 N (Euler's load is 5666.4 N). 500 N * 2 / 5077.7 N,
+        // and 1000 * 2 / (314.16 mm2 * 324 MPa).
+        near("strut-buckling", 0.19694);
         near("strut-tension", 0.019649);
         // 100 MPa to -50 MPa: 150 MPa, 1000 h of 3.6 s are 1e6 cycles, 2e6 (80/150)^3 = 303407 endured.
         near("weld-static", 0.5);
@@ -947,6 +1039,21 @@ member = [{ from = "floor", to = "top", tube_mm = [60.0, 40.0, 4.0] }]
         assert_eq!((still("stand-fatigue"), still("stand-buckling")), (0.0, 0.0));
         let moved = share(&[[0.0; 6], [0.0, 0.0, -1e-3, 0.0, 1.2447468e-3, 0.0]]);
         assert!((moved("stand-fatigue") / 0.10977 - 1.0).abs() < 1e-3, "{}", moved("stand-fatigue"));
+        // The same tube of aluminium (E 70, G 26.3 GPa) on the line of a detail 6.3-4,3: F = 41.752 N, a range of 4.3561 MPa between
+        // the knee at 5.0909 and the cut-off at 3.1643 MPa, 5e6 (5.0909 / 4.3561)^6.3 = 1.3349e+07 cycles, 1e6 of them 0.07491.
+        // With a category for steel alone it is refused.
+        let text = text.replace("4.0] }", "4.0], material = \"aluminium\" }");
+        let lacks = Strength::new(&Config::parse(&text).unwrap(), [0.0; 3]).unwrap_err();
+        assert_eq!(lacks.detail(), "strength.stand_aluminium_category_pa");
+        let text = text.replace(
+            "stand_detail_category_pa = 20e6",
+            "stand_aluminium_category_pa = 6.3e6\nstand_aluminium_slopes = [4.3, 6.3]",
+        );
+        let s = Strength::new(&Config::parse(&text).unwrap(), [0.0, 0.0, -9.80665]).unwrap().unwrap();
+        let mut w = Watch::new(&s, &ids);
+        [[0.0; 6], [0.0, 0.0, -1e-3, 0.0, 1.2446076e-03, 0.0]].iter().for_each(|x| w.sample(x));
+        let used = w.finish(3.6).into_iter().find(|j| j.check == "stand-fatigue").unwrap().value;
+        assert!((used / 0.07491 - 1.0).abs() < 1e-3, "{used}");
         let broken = share(&[[0.0; 6], [f64::NAN; 6]]);
         assert!(["stand-fatigue", "stand-buckling", "stand-lateral-buckling"].iter().all(|c| !(broken(c) <= 1.0)));
     }

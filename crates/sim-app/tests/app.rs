@@ -55,7 +55,7 @@ macro_rules! per_machine {
     machine_29 29,
     machine_30 30,
     machine_31 31,
-    machine_32 32);
+    machine_32 32, machine_33 33, machine_34 34, machine_35 35, machine_36 36);
     };
     ($check:ident: $($test:ident $place:literal),*) => {
         mod $check {
@@ -72,7 +72,7 @@ macro_rules! per_machine {
 /// Every registered machine has its tests from `per_machine!`.
 #[test]
 fn every_machine_has_its_tests() {
-    assert_eq!(MACHINES.len(), 33, "give per_machine! a test for each machine");
+    assert_eq!(MACHINES.len(), 37, "give per_machine! a test for each machine");
 }
 
 /// Polls until the simulation thread has delivered samples and a scene.
@@ -346,7 +346,8 @@ fn cycle_time(entry: &'static MachineEntry, cfg: &Config) -> f64 {
 /// Checked for every switch of every machine, against a run that was left alone. Every machine on a thread of its own:
 /// one after the other, the 22 machines of 14 November 2026 with some 80 switches each took too long.
 fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static MachineEntry) {
-    let base = demanding(entry);
+    // Without the gears' drag, which leaves the SCARA's motors too little to reach the field weakening in.
+    let base = sim_core::testkit::by_hand(demanding(entry));
     let limit = cycle_time(entry, &base);
     let effects: Vec<String> =
         base.leaves().into_iter().map(|(p, _)| p).filter(|p| p.starts_with("effects.")).collect();
@@ -980,7 +981,11 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     let expected: Vec<(&str, Option<f64>)> =
         expected.into_iter().chain(turned).filter(|(_, value)| value.is_some()).collect();
     assert!(expected.len() >= 3);
-    assert_eq!(summary.len(), 1 + expected.len(), "{}: {summary:?}", entry.id);
+    // And below them, a row each, the effects of the real machine that are switched off.
+    let left = sim_components::full_physics::left_out(entry, &entry.config()).unwrap();
+    let left = sim_components::full_physics::left_out_lines(&left, &model.tr);
+    assert_eq!(summary.len(), 1 + expected.len() + left.len(), "{}: {summary:?}", entry.id);
+    assert!(summary[1 + expected.len()..].iter().map(|r| &r[1]).eq(&left), "{}: {summary:?}", entry.id);
     // A guide life above `marks::LIFE_CAP_H` hours is shown as such, not as a figure.
     let cap = sim_components::marks::LIFE_CAP_H;
     for (label, value) in expected {

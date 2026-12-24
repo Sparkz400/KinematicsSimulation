@@ -47,14 +47,16 @@ pub struct Stop {
     pub tripped: bool,
 }
 
-/// The stops of `study`, in the order of their moments, the index of the one with the longest tool distance, and the
-/// verdicts on it: `stopping-distance` against `ratings.max_stopping_distance_m` (where the config has it) and, with the
+/// The stops of `study`, in the order of their moments, the index of the one with the longest tool distance, whether the
+/// pass was seen to its end (else the drives switched off in it, and what comes after was not looked at), and the
+/// verdicts on the worst: `stopping-distance` against `ratings.max_stopping_distance_m` (where the config has it) and, with the
 /// DC link simulated, `stop-dc-link`, its peak voltage against the trip level, failed when a stop tripped a drive. Both
-/// fail when a stop did not end within its horizon (`Stop::ended`): its figures are cut short.
+/// fail when a stop did not end within its horizon (`Stop::ended`), its figures being cut short, and when the pass did not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Study {
     pub stops: Vec<Stop>,
     pub worst: usize,
+    pub whole: bool,
     pub verdicts: Vec<Verdict>,
 }
 
@@ -68,8 +70,6 @@ const HORIZON_FACTOR: f64 = 3.0;
 const RINGING_HORIZON_S: f64 = 30.0;
 /// How long every axis has to stay slow for the machine to count as stopped, s.
 pub(crate) const STANDING_S: f64 = 0.1;
-/// The longest pass of a cycle, s.
-const LONGEST_PASS_S: f64 = 60.0;
 
 /// Whether one axis stands: slower than the low speed `slow`, an absolute one, as a share of the axis's own speed limit
 /// would call a fast axis standing at a speed that still hurts. An axis that has turned round is not travelling any more
@@ -131,7 +131,23 @@ pub(crate) fn started(entry: &MachineEntry, cfg: &Config) -> Result<Sim, ConfigE
     Ok(sim)
 }
 
-/// The config's cycle, or its `[path]` (`sim::with_path`), run once; stops of `category` triggered at the moments where
+/// Whether the first pass of a `started` run goes on: until the cycle starts again or the path has run, or until the drives
+/// switch off. A pass of over an hour is refused.
+pub(crate) fn passing(sim: &Sim) -> Result<bool, ConfigError> {
+    if sim.time() > crate::analysis::LONGEST_RUN_S {
+        return Err(ConfigError::Part("error-cycle-timeout", String::new()));
+    }
+    let on = sim.control.enabled() && sim.control.fault.is_none();
+    Ok(on && sim.control.busy() && !passed(sim))
+}
+
+/// Whether that pass came to its end.
+pub(crate) fn passed(sim: &Sim) -> bool {
+    let on = sim.control.enabled() && sim.control.fault.is_none();
+    on && if sim.path.is_some() { !sim.control.busy() } else { sim.control.cycle_passes() >= 2 }
+}
+
+/// The config's cycle, or its `[path]` (`sim::with_path`), run once whatever its length; stops of `category` triggered at the moments where
 /// each tool axis is fastest, where the energy is largest, and at `grid` moments evenly over the pass (from its start).
 pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: usize) -> Result<Study, ConfigError> {
     // The pass: until the cycle starts again, or the path has run.
@@ -141,8 +157,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
     let (mut pose, mut rate) = (vec![0.0; axes.len()], vec![0.0; axes.len()]);
     let mut fastest = vec![(0.0f64, 0u64); axes.len()];
     let mut energy = (f64::NEG_INFINITY, 0u64);
-    let path = sim.path.is_some();
-    while sim.time() < LONGEST_PASS_S && if path { sim.control.busy() } else { sim.control.cycle_passes() < 2 } {
+    while passing(&sim)? {
         sim.step();
         if sim.step % every == 0 {
             crate::analysis::check_cancelled();
@@ -158,7 +173,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
             }
         }
     }
-    let pass = sim.step;
+    let (pass, whole) = (sim.step, passed(&sim));
     let mut moments: Vec<(u64, Moment)> = (0..grid).map(|i| (pass * i as u64 / grid as u64, Moment::Grid)).collect();
     moments.extend(fastest.iter().enumerate().filter(|(_, f)| f.0 > 0.0).map(|(k, f)| (f.1, Moment::Fastest(k))));
     moments.push((energy.1, Moment::Energy));
@@ -178,15 +193,15 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
         let value = w.tool_distance;
         // A stop that ran into an end stop has its distance cut short by it, so any such stop fails, not only the worst.
         // A stop that did not end within its horizon is cut short by it too.
-        let ok = value <= limit && stops.iter().all(|s| !s.hard_stop && s.ended);
+        let ok = value <= limit && whole && stops.iter().all(|s| !s.hard_stop && s.ended);
         verdicts.push(Verdict { check: "stopping-distance", motor: None, value, limit, ok });
     }
     if p.dc_link {
         let value = stops.iter().map(|s| s.peak_dc_voltage).fold(0.0, f64::max);
-        let ok = stops.iter().all(|s| !s.tripped && s.ended);
+        let ok = whole && stops.iter().all(|s| !s.tripped && s.ended);
         verdicts.push(Verdict { check: "stop-dc-link", motor: None, value, limit: p.overvoltage, ok });
     }
-    Ok(Study { stops, worst, verdicts })
+    Ok(Study { stops, worst, whole, verdicts })
 }
 
 /// The stops of `category` at `moments` (steps into the run, rising), and the first drive's settings.
@@ -321,7 +336,7 @@ pub struct WorstCase {
     /// s, and in the unit of `Stop::tool_distance`.
     pub time: f64,
     pub distance: f64,
-    /// Every stop on the way ended, none in an end stop.
+    /// Every stop on the way ended, none in an end stop, and so did every pass.
     pub ended: bool,
     /// What was not as configured at the longest and at the farthest stop, and its value there.
     pub time_with: Vec<(String, f64)>,
@@ -378,6 +393,7 @@ pub fn worst_case(
         ([most(|s| s.time), most(|s| s.tool_distance)], stops.iter().all(|s| s.ended && !s.hard_stop))
     };
     let ([time, distance], ended) = figures(&nominal.stops);
+    let ended = ended && nominal.whole;
     let mut worst = WorstCase { time, distance, ended, time_with: Vec::new(), distance_with: Vec::new() };
     let longest = nominal.stops.iter().max_by(|a, b| a.time.total_cmp(&b.time));
     let (Some(longest), Some(farthest), true) = (longest, nominal.stops.get(nominal.worst), ended) else {
@@ -428,8 +444,9 @@ pub fn worst_case(
     }
     let studies = crate::analysis::on_all_cores(corners.len(), |k| study(entry, &with(&corners[k])?, category, grid));
     for (corner, study) in corners.iter().zip(studies) {
-        let (most, ended) = figures(&study?.stops);
-        take(most, ended, corner);
+        let study = study?;
+        let (most, ended) = figures(&study.stops);
+        take(most, ended && study.whole, corner);
     }
     Ok(worst)
 }
@@ -448,7 +465,7 @@ pub fn findings(
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     let deceleration = if unit == "m" { "m/s²" } else { "rad/s²" };
     let most = |of: &dyn Fn(&Stop) -> f64| study.stops.iter().map(of).fold(0.0, f64::max);
-    let ended = study.stops.iter().all(|s| s.ended && !s.hard_stop);
+    let ended = study.whole && study.stops.iter().all(|s| s.ended && !s.hard_stop);
     let limit = study.verdicts.iter().find(|v| v.check == "stopping-distance").map(|v| v.limit);
     let judged = |row: Finding, ended: bool| match limit {
         Some(limit) if ended => row.at_most(limit),
@@ -476,7 +493,7 @@ pub fn findings(
         note_worst(&mut found, &case);
     }
     if !ended {
-        found.note("safety-not-stopped", "");
+        found.note(if study.whole { "safety-not-stopped" } else { "stop-pass-cut" }, "");
     }
     practice::assumed(&mut found, cfg, STANDSTILL);
     Ok(found)

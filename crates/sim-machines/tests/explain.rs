@@ -128,7 +128,8 @@ fn every_formula_shown_gives_the_number_of_its_verdict() {
             let _ = more.set(&format!("effects.{effect}"), true.into());
         }
         sim_components::set_config_text(entry, &mut more, "ratings.max_mean_power_w = 100").unwrap();
-        for cfg in [entry.config(), more] {
+        // The first without the gearboxes' drag, which leaves the braking resistors nothing.
+        for cfg in [sim_core::testkit::by_hand(entry.config()), more] {
             let load = analysis::analyse_cycle_with(&mut Sim::new(entry, &cfg).unwrap(), false).unwrap();
             check(entry, &cfg, &load, &mut seen);
         }

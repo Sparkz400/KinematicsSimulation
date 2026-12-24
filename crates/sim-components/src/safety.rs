@@ -179,7 +179,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
     let longest = stops.stops.iter().max_by(|a, b| a.time.total_cmp(&b.time)).ok_or_else(|| invalid("cycle"))?;
     let travel = stops.stops.iter().map(|s| s.tool_distance).fold(0.0, f64::max);
     // A stop cut short by its horizon, or by an end stop, has no stopping time to build a distance on.
-    let mut ended = stops.stops.iter().all(|s| s.ended && !s.hard_stop);
+    let mut ended = stops.whole && stops.stops.iter().all(|s| s.ended && !s.hard_stop);
     let time = |ended: bool, t: f64| if ended { t } else { f64::NAN };
     found.rows.push(Finding::new("stopping_time", "", time(ended, longest.time), "s"));
     found.rows.push(Finding::new("travel_while_stopping", "", travel, unit));
@@ -213,7 +213,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
     }
     if !ended {
         found.rows.push(Finding { ok: Some(false), ..Finding::new("stop_ends", "", 0.0, "") });
-        found.note("safety-not-stopped", "");
+        found.note(if stops.whole { "safety-not-stopped" } else { "stop-pass-cut" }, "");
     } else {
         found.note("safety-longest-stop", format!("{:.3} s", longest.at));
     }

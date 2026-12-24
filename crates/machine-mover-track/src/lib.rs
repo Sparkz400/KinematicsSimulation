@@ -566,7 +566,7 @@ impl Movers {
 }
 
 impl Mechanism for Movers {
-    fn linear_motor(&self) -> bool {
+    fn linear_motor(&self, _: usize) -> bool {
         true
     }
     /// The mass centre runs at v (1 + e k(s)) with the centre line's speed v: T = m (1 + e k)^2 v^2 / 2, so the mass is

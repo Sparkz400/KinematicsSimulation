@@ -84,7 +84,7 @@ per_machine!(machine_00 0, machine_01 1, machine_02 2, machine_03 3, machine_04 
     machine_29 29,
     machine_30 30,
     machine_31 31,
-    machine_32 32);
+    machine_32 32, machine_33 33, machine_34 34, machine_35 35, machine_36 36);
 
 #[test]
 fn every_machine_has_its_test() {

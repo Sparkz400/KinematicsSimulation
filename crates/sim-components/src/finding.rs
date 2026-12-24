@@ -15,7 +15,8 @@ pub struct Finding {
     pub value: f64,
     /// The standard error, where the value was fitted.
     pub error: Option<f64>,
-    /// The lowest and the highest value within the bounds of what is uncertain (`practice::banded`).
+    /// The lowest and the highest value within the bounds of what is uncertain (`practice::banded`), or that a repeatability
+    /// from few repeats may have (`accuracy::std_interval`).
     pub band: Option<[f64; 2]>,
     pub unit: &'static str,
     /// What the value is judged against, and whether it passes.

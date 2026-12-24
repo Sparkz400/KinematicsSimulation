@@ -71,7 +71,8 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
     // on 14 November 2026, 0.076 on the default config with its damping). The tripod's legs alike: utilisation 1.1e11 to
     // 2.0e11 undamped, 0.053 with 0.05 N m s/rad at each coupling (15 November 2026; the default config has 0.3).
     out.retain(|(name, _)| {
-        !(["scara", "hexapod", "tripod"].contains(&entry.id) && (name == "loss-free 2" || name == "loss-free 3"))
+        !(["scara", "dual-scara", "hexapod", "tripod"].contains(&entry.id)
+            && (name == "loss-free 2" || name == "loss-free 3"))
     });
     if entry.id == machine_t_gantry::ENTRY.id {
         out.push(("EXCT-30".into(), sim_components::load_config(entry, machine_t_gantry::EXCT_30_CONFIG).unwrap()));
@@ -385,7 +386,11 @@ fn a_direct_drive_has_no_gearbox_that_warms() {
             .collect::<Vec<_>>()
     };
     for entry in MACHINES {
-        let direct_drive = ratios(&entry.config()).iter().map(|key| format!("{key} = 1.0")).collect::<Vec<_>>();
+        let mut direct_drive = ratios(&entry.config()).iter().map(|key| format!("{key} = 1.0")).collect::<Vec<_>>();
+        // A gearbox named for one motor would bring its ratio back.
+        let named = entry.config().leaves().into_iter().map(|(key, _)| key);
+        let named = named.filter(|key| key.starts_with("parts.") && key.ends_with(".gearbox"));
+        direct_drive.extend(named.map(|key| format!("{key} = \"\"")));
         let direct_drive = with(&entry.config(), &direct_drive.iter().map(String::as_str).collect::<Vec<_>>());
         for (name, cfg) in configs(entry).into_iter().chain([("ratio 1".to_string(), direct_drive)]) {
             let machine = (entry.build)(&cfg).unwrap();
@@ -722,7 +727,7 @@ fn a_switch_the_machine_does_not_model_is_refused_switched_on() {
             refused += usize::from(ours);
         }
     }
-    assert_eq!(refused, 5 * 4 + 3 * 3 + 2 + 4 * 2);
+    assert_eq!(refused, 5 * 4 + 3 * 3 + 2 + 8 * 2);
 }
 
 /// The cycle optimiser's second input shaper on the crane (`second_shaper_frequency`) is a swing the shaper acts on

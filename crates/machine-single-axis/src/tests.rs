@@ -248,7 +248,7 @@ fn stiff_belt_converges_to_the_rigid_reference() {
     let travel = |edit: &[&str], substeps: u32| {
         let mut all = vec!["effects.gearbox_backlash = false"];
         all.extend(edit);
-        let m = machine(ENTRY.config(), &all);
+        let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &all);
         let mut run = PulseRun::new(&m, DT, 1.0, 0.1);
         run.substeps = substeps;
         let start = run.tool_pos()[0];
@@ -1364,7 +1364,7 @@ fn the_optimiser_at_the_worst_corner_steps_back_to_a_setting_that_passes_there()
 /// puts into the DC link), within 3 % (the copper loss of the starts falls too, some 0.03 J).
 #[test]
 fn a_lower_acceleration_takes_the_hand_calculated_braking_energy_less_from_the_supply() {
-    use sim_components::analysis::supply_energy;
+    use sim_components::analysis::link_energy;
     let run = |a: f64| {
         let mut cfg = ideal_rigid();
         for e in [
@@ -1375,7 +1375,7 @@ fn a_lower_acceleration_takes_the_hand_calculated_braking_energy_less_from_the_s
             cfg.set_text(&e).unwrap();
         }
         let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
-        (load.motors[0].energy_regenerated, supply_energy(&cfg, &load))
+        (load.motors[0].energy_regenerated, link_energy(&cfg, &load))
     };
     // The peak speed of the triangle: v^2 + (a^2/j) v - a d = 0.
     let kinetic = |a: f64| {
@@ -1434,13 +1434,13 @@ fn a_warm_path_pass_starts_from_the_machines_start_state() {
     assert_eq!(figures(&warm), figures(&second));
 }
 
-/// The energy from the supply (`supply_energy`, from the drives' sums) against the DC link's own books (the energy
+/// The energy from the supply (`link_energy`, from the drives' sums) against the DC link's own books (the energy
 /// budget): what the rectifier or line module drew from the line, less what the mains got back and what the capacitors
 /// hold more at the end. With the DC link and the regenerative supply (efficiency 0.98 both ways, the line module's loss
 /// counted on both) and with the DC link alone (the rectifier's loss on what it draws).
 #[test]
 fn the_supply_energy_closes_with_the_dc_links_books() {
-    use sim_components::analysis::supply_energy;
+    use sim_components::analysis::link_energy;
     for regenerative in [true, false] {
         let mut cfg = ideal_rigid();
         for e in [
@@ -1454,7 +1454,7 @@ fn the_supply_energy_closes_with_the_dc_links_books() {
         let budget = load.budget.as_ref().unwrap();
         let row = |id: &str| budget.rows.iter().filter(|r| r.id == id).map(|r| r.energy).sum::<f64>();
         let books = budget.supply - row("mains") - row("capacitors");
-        let ours = supply_energy(&cfg, &load);
+        let ours = link_energy(&cfg, &load);
         assert!(row("line_module") > 0.0 && (row("mains") > 0.0) == regenerative, "{:?}", budget.rows);
         assert!((ours - books).abs() < 1e-6 * books.abs(), "{regenerative}: {ours} J against the books' {books} J");
     }
@@ -1525,7 +1525,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
             cfg.set_text(&format!("{path} = {:?}", cfg.f64(path).unwrap() * factor)).unwrap();
         }
     };
-    let mut truth = ENTRY.config();
+    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
     scale(&mut truth, &["mass.carriage_kg", "mass.payload_kg"], 1.25);
     scale(&mut truth, &coulomb, 1.4);
     scale(&mut truth, &viscous, 1.3);
@@ -1533,7 +1533,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
     let trace = noisy_trace(&truth, &mut Noise(1), NOISE);
 
     // Stage 1, the rigid values. The lumped mass of the config: 6 kg plus pulley, rotor and belt.
-    let mut cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
     let fit = fit_rigid(&ENTRY, &cfg, &trace).unwrap()[0].clone().unwrap();
     let m_total = 6.0 + (1.0e-4 + 25.0 * 0.3e-4 + 0.1 * 2.6 * 0.02 * 0.02) / (0.02 * 0.02);
     assert!((fit.config[0] - m_total).abs() < 0.03 * m_total, "config mass {} kg, by hand {m_total} kg", fit.config[0]);
@@ -2726,7 +2726,7 @@ fn a_held_force_moves_the_base_and_the_tool_by_force_over_stiffness() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -2914,6 +2914,30 @@ fn the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps
     let free = with_gripper(&cup(63.0 / 60000.0), &["effects.belt_stretch = false"]);
     let unbound = optimise_cycle(&ENTRY, &free, 14).unwrap();
     assert!(found.after.duration > unbound.after.duration + 1e-3, "{:?} against {:?}", found.changes, unbound.changes);
+}
+
+/// The cup's check needs a part that was held: with the held samples gone, as in a run whose pick never came, there is no
+/// "gripper-hold" row of 0 N that passes, and the check is named as never held, a gap in the sign-off.
+#[test]
+fn a_part_that_was_never_held_does_not_pass_the_gripper_s_check() {
+    use sim_components::analysis::{analyse_cycle, verdicts};
+    let cup = "kind = \"vacuum\"\ncup_volume_m3 = 2.0e-5\ngenerator_flow_m3_s = 1.6666666666666666e-4\n\
+               vacuum_pa = 80000.0\nholding_pressure_pa = 60000.0\nvent_flow_m3_s = 6.666666666666667e-4\n\
+               release_pressure_pa = 10000.0\ncup_area_m2 = 1.0e-3\nfriction_coefficient = 0.5\n";
+    let cfg = with_gripper(cup, &[]);
+    let cfg = cfg.to_text().unwrap().replace("[ratings]\n", "[ratings]\ngripper_safety_factor = 1.0\n");
+    let cfg = Config::parse(&cfg).unwrap();
+    let mut load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    for held in [true, false] {
+        if !held {
+            load.held_accelerations.clear();
+        }
+        let rows = verdicts(&cfg, &load).unwrap();
+        assert_eq!(rows.iter().any(|v| v.check == "gripper-hold"), held);
+        let open = sim_components::marks::not_judged(&ENTRY, &cfg, rows.iter().map(|v| (v.check, v.motor))).unwrap();
+        let never = open.iter().find(|n| n.check == "gripper-hold");
+        assert_eq!(never.map(|n| (n.reason, n.is_gap())), (!held).then_some(("not-judged-never-held", true)));
+    }
 }
 
 /// A run stepped from outside with its plots limited (`Tally::limit_plots`, as `kinematics_sim.Sim` does) keeps of the

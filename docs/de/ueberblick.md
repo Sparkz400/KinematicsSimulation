@@ -30,7 +30,7 @@ Was hinter den Zahlen steht ([docs/de/validierung.md](validierung.md)):
 | Geprüft gegen | Was | Wo |
 | --- | --- | --- |
 | Handrechnungen | Zu jedem Bauteil und jeder Kennzahl der Analyse gibt es einen Test, der sie mit einer von Hand gerechneten Zahl vergleicht: Riemenfrequenz, Reibungswerte, Lose, Zyklusmoment, Wicklungstemperatur, Zwischenkreisspannung, Führungs- und Wellenlasten, Bahnfehler, Stopps, Schritt- und Asynchronmotor, der Zylinder und mehr | [Validierung](validierung.md) |
-| Unabhängige Implementierungen | Die Bewegung des T-Portals ohne Regelung gegen SciPy (0,2 % des Wegs); die Starrkörperdynamik der Roboter und die Lage ihres Flanschs gegen MuJoCo 4.0.1 (sechs URDF-Dateien, je 60 Zustände, auf 1e-9 relativ geprüft, die größte gesehene Abweichung 2e-14); die Dynamik des D3 gegen eine Lagrange-Rechnung in SymPy und seine Massenaufteilung gegen ein Mehrkörpermodell in MuJoCo; die inverse Dynamik von D2, Linear-Delta, D4 und H4 gegen Lagrange-Rechnungen; der geschlossene Regelkreis des Antriebs an der Einzelachse gegen eine Python-Implementierung, die nach der Modellreferenz geschrieben ist (vier Stufen, 5e-10 bis 1,1e-4 der Spitze jedes Signals) | [unabhängige Referenz](validierung.md#unabhängige-referenz) |
+| Unabhängige Implementierungen | Die Bewegung des T-Portals ohne Regelung gegen SciPy (0,2 % des Wegs); die Starrkörperdynamik der Roboter und die Lage ihres Flanschs gegen MuJoCo 4.0.1 (sechs URDF-Dateien, je 60 Zustände, auf 1e-9 relativ geprüft, die größte gesehene Abweichung 2e-14); Hexapod, Tripod, Parallel-SCARA und beide Seilroboter, Motormomente ihrer Zyklen und eine freie Antwort, gegen MuJoCo-Modelle mit geschlossenen Schleifen und Sehnen (1e-6); die Dynamik des D3 gegen eine Lagrange-Rechnung in SymPy und seine Massenaufteilung gegen ein Mehrkörpermodell in MuJoCo; die inverse Dynamik von D2, Linear-Delta, D4 und H4 gegen Lagrange-Rechnungen; der geschlossene Regelkreis des Antriebs an der Einzelachse gegen eine Python-Implementierung, die nach der Modellreferenz geschrieben ist (vier Stufen, 5e-10 bis 1,1e-4 der Spitze jedes Signals) | [unabhängige Referenz](validierung.md#unabhängige-referenz) |
 | Messdaten | Ein Kugelgewinde-Prüfstand des ISW der Universität Stuttgart (öffentliche Aufzeichnungen), nachgefahren und angepasst; was übereinstimmte und was nicht, steht unten. Eine Zeile je Datensatz, erzeugt aus dem jeweiligen `fit --dataset --report`: [datasets/RESULTS.md](../../datasets/RESULTS.md); eine Maschine hinzufügen: [eine vermessene Maschine beitragen](messanleitung.md#eine-vermessene-maschine-beitragen-schritt-für-schritt) | [gegen Messdaten](validierung.md#gegen-messdaten), [Ergebnisse je Datensatz](../../datasets/RESULTS.md) |
 | Formeln und Dokumente der Hersteller | Festos eigene Momentenformel für die EXCT-30 auf 2 %; dieselben Siemens-Motoren, von zwei Skripten aus zwei Dokumenten gelesen, müssen übereinstimmen; Katalogwerte müssen zu ihrer eigenen Physik passen | [Katalog](../catalogue.md) (englisch) |
 | Schlechte Eingaben | Property-Tests von Konfigurationen, Maschinendateien, Programmen, Aufzeichnungen, URDF, CAD-Dateien (STEP, DXF) und den C-Funktionen der FMU; jede Zahl jeder mitgelieferten Konfiguration auf schlechte Werte gesetzt; Fuzz-Ziele für die Leser nicht vertrauenswürdiger Eingaben | [Validierung](validierung.md) |
@@ -96,6 +96,10 @@ cam-indexer	Indexing table with cam index drive
 mover-track	Mover track (independent movers on a closed loop)
 overhead-crane	Overhead crane (bridge, trolley, hoist)
 toggle-press-screw	Toggle press driven by a ball screw
+dual-scara	Dual-arm SCARA (URDF)
+stacker-crane	Storage and retrieval machine (miniload crane)
+belt-conveyor	Belt conveyor
+planar-motor	Planar motor with a floating mover
 ```
 
 Eine Maschinendatei läuft wie eine eingebaute Maschine: `sim-cli verdicts --machine-file machines/h-bot.toml` oder `sim-app --machine-file machines/h-bot.toml`.

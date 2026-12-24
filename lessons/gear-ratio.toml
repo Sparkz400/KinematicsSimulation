@@ -1,6 +1,7 @@
 # Speed against torque: what a gearbox trades.
 machine = "single-axis"
-set = { "gearbox.ratio" = 5.0 }
+# The bare law: without the gearbox's own drag and play, which every machine as shipped has.
+set = { "gearbox.ratio" = 5.0, "effects.gearbox_drag" = false, "effects.gearbox_lost_motion" = false, "effects.motor_stiction" = false }
 
 [[step]]
 highlight = ["gearbox"]

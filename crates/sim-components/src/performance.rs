@@ -1,10 +1,14 @@
-//! The performance level of the machine's stop function after ISO 13849-1:2015: what the risk asks for (PLr), and what the
+//! The performance level of the machine's stop function after ISO 13849-1:2023: what the risk asks for (PLr), and what the
 //! chain of a sensor, a logic and what switches off reaches, each from its maker's figure or from its architecture:
 //! category, mean time to a dangerous failure, diagnostic coverage and measures against a common cause. An estimate
 //! for the layout, no proof: that also wants the software, the systematic failures and a validation.
+//!
+//! What the edition of 2023 changed is taken from its authors at the IFA ("Fourth edition of EN ISO 13849-1", DGUV p022540),
+//! not from the standard's own text: the simplified procedure and Annex K stayed but for two things, the conditions on
+//! the tests of category 2 hold everywhere, and no level e rests on fault exclusions alone. So the numbers of 2015 stand.
 
 use crate::finding::{Finding, Findings};
-use crate::practice::{assumed, choice, keys_of, number, positive, value};
+use crate::practice::{assumed, choice, keys_of, number, positive, switch, value};
 use sim_core::{Config, ConfigError};
 
 /// The categories of `stop_input.category` and its like, in the order of `Category`.
@@ -14,10 +18,15 @@ const LEVELS: [(&str, f64); 5] = [("a", 1e-4), ("b", 1e-5), ("c", 3e-6), ("d", 1
 const HOURS_PER_YEAR: f64 = 8760.0;
 /// The points Annex F asks for from category 2 on.
 const COMMON_CAUSE_POINTS: f64 = 65.0;
+/// Category 2 is tested this many times as often as it is asked for (or on demand, before the hazard); down to a quarter of it
+/// its failures count 1.1 times (IFA Report 2/2017e, on Annex K).
+const TESTS_PER_DEMAND: f64 = 100.0;
+const FEWEST_TESTS_PER_DEMAND: f64 = 25.0;
+const RARELY_TESTED: f64 = 1.1;
 /// How long the standard takes a safety function to be used, years.
 const MISSION_YEARS: f64 = 20.0;
 
-/// ISO 13849-1:2015, Table K.1, as Omron reprints it (Safety Solution Advanced Guide, Y221-E1): per mean time to a dangerous
+/// ISO 13849-1, Table K.1, as Omron reprints it (Safety Solution Advanced Guide, Y221-E1, edition 2015): per mean time to a dangerous
 /// failure of a channel (years) the probability of a dangerous failure per hour of category 2 with low and with medium
 /// diagnostic coverage, and of category 3 with the same. Low is calculated with 60 %, medium with 90 %. Categories B and 1
 /// are 1 / MTTFd.
@@ -134,18 +143,25 @@ pub struct Architecture {
     pub mttfd: f64,
     pub coverage: f64,
     pub common_cause: f64,
+    /// Category 2 only: mean time to a dangerous failure of the channel that tests, years, and the tests per demand.
+    pub test_mttfd: f64,
+    pub tests_per_demand: f64,
 }
 
 impl Architecture {
     /// The probability of a dangerous failure per hour, from the next lower row of the table. `None` where the category's
     /// demands are not met: a channel of at least 3 years (30 in the categories 1 and 4), a coverage of at least 60 % in 2
-    /// and 3 and 99 % in 4, and 65 points against a common cause from 2 on.
+    /// and 3 and 99 % in 4, and 65 points against a common cause from 2 on; in 2 `tested`.
     pub fn failures_per_hour(&self) -> Option<f64> {
         // A channel counts for at most 100 years, in category 4 for 2500.
         let years = self.mttfd.min(if self.category == 4 { 2500.0 } else { 100.0 });
         let least = if matches!(self.category, 1 | 4) { 30.0 } else { 3.0 };
         let covered = [0.0, 0.0, 0.60, 0.60, 0.99][self.category];
-        if years < least || self.coverage < covered || (self.category >= 2 && self.common_cause < COMMON_CAUSE_POINTS) {
+        if (self.category == 2 && !self.tested())
+            || years < least
+            || self.coverage < covered
+            || (self.category >= 2 && self.common_cause < COMMON_CAUSE_POINTS)
+        {
             return None;
         }
         let medium = usize::from(self.coverage >= 0.90);
@@ -154,8 +170,17 @@ impl Architecture {
             0 => Some(1.0 / (years.min(30.0) * HOURS_PER_YEAR)),
             1 => Some(1.0 / (years * HOURS_PER_YEAR)),
             4 => TABLE_K1_CATEGORY_4.iter().rfind(|r| r.0 <= years).map(|r| r.1),
-            c => TABLE_K1.iter().rfind(|r| r.0 <= years).map(|r| r.1[2 * (c - 2) + medium]),
+            c => {
+                let rarely = c == 2 && self.tests_per_demand < TESTS_PER_DEMAND;
+                let row = TABLE_K1.iter().rfind(|r| r.0 <= years)?;
+                Some(row.1[2 * (c - 2) + medium] * if rarely { RARELY_TESTED } else { 1.0 })
+            }
         }
+    }
+
+    /// What category 2 asks of its tests: often enough, and by a channel that lasts more than half as long as the tested one.
+    fn tested(&self) -> bool {
+        self.tests_per_demand >= FEWEST_TESTS_PER_DEMAND && self.test_mttfd > 0.5 * self.mttfd
     }
 
     /// The highest level the category allows, 0 to 4.
@@ -192,11 +217,16 @@ pub fn study(cfg: &Config) -> Result<Findings, ConfigError> {
     found.rows.push(Finding::new("operations_per_year", "", operations, "1/a"));
     let mut used: Vec<String> = keys_of("stop_function").collect();
     let (mut sum, mut lowest, mut short, mut wearing) = (0.0, Some(4), Vec::new(), Vec::new());
+    let (mut untested, mut excluded) = (Vec::new(), Vec::new());
     for part in ["input", "logic", "output"] {
         let table = format!("stop_{part}");
         let key = |key: &str| format!("{table}.{key}");
         let given = number(cfg, &key("pfh_per_h"), 0.0)?;
-        let (pfh, highest) = if given > 0.0 {
+        let (pfh, highest) = if switch(cfg, &key("fault_exclusion"))? {
+            // No dangerous failure is left to count, but level e must not rest on that alone.
+            excluded.push(table.clone());
+            (Some(0.0), 3)
+        } else if given > 0.0 {
             used.push(key("pfh_per_h"));
             (Some(given), 4)
         } else {
@@ -215,7 +245,12 @@ pub fn study(cfg: &Config) -> Result<Findings, ConfigError> {
             }
             let common_cause = number(cfg, &key("ccf_points"), 0.0)?;
             let category = choice(cfg, &key("category"), &CATEGORIES)?;
-            let built = Architecture { category, mttfd, coverage, common_cause };
+            let test_mttfd = number(cfg, &key("test_channel_mttfd_years"), 0.0)?;
+            let tests_per_demand = number(cfg, &key("tests_per_demand"), 0.0)?;
+            let built = Architecture { category, mttfd, coverage, common_cause, test_mttfd, tests_per_demand };
+            if category == 2 && !built.tested() {
+                untested.push(table.clone());
+            }
             found.rows.push(Finding::new("channel_mttfd", part, mttfd, "a"));
             // A tenth of the parts have failed dangerously after T10d = B10d / n_op: they are changed by then.
             if let Some(least) = cycles.iter().copied().reduce(f64::min) {
@@ -243,6 +278,12 @@ pub fn study(cfg: &Config) -> Result<Findings, ConfigError> {
     found.rows.push(Finding { limit: Some(LEVELS[wanted].1), ok, ..row });
     if !short.is_empty() {
         found.note("performance-architecture", short.join(", "));
+    }
+    if !untested.is_empty() {
+        found.note("performance-untested", untested.join(", "));
+    }
+    if !excluded.is_empty() {
+        found.note("performance-excluded", excluded.join(", "));
     }
     if !wearing.is_empty() {
         found.note("performance-replace", wearing.join(", "));
@@ -275,7 +316,8 @@ mod tests {
     #[test]
     fn the_table_is_read_on_the_safe_side() {
         let at = |category, mttfd, coverage, common_cause| {
-            Architecture { category, mttfd, coverage, common_cause }.failures_per_hour()
+            let (test_mttfd, tests_per_demand) = (60.0, 100.0);
+            Architecture { category, mttfd, coverage, common_cause, test_mttfd, tests_per_demand }.failures_per_hour()
         };
         assert!((at(1, 30.0, 0.0, 0.0).unwrap() - 3.805e-6).abs() < 1e-9);
         assert_eq!((at(3, 100.0, 0.9, 65.0), at(3, 200.0, 0.99, 65.0)), (Some(4.29e-8), Some(4.29e-8)));
@@ -288,6 +330,44 @@ mod tests {
         assert!(TABLE_K1.windows(2).all(|w| w[0].0 < w[1].0 && (0..4).all(|c| w[0].1[c] > w[1].1[c])));
         assert!(TABLE_K1.iter().all(|r| r.1[0] > r.1[1] && r.1[1] > r.1[2] && r.1[2] > r.1[3]));
         assert!(TABLE_K1_CATEGORY_4.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 > w[1].1));
+    }
+
+    /// Category 2 of ISO 13849-1:2023, a channel of 100 years at low coverage, 5.28e-7: tested 100 times per demand by a channel of
+    /// more than 50 years it stands; tested 25 times it counts 1.1 times, 5.808e-7; less often, or by one of 50 years, it is none.
+    #[test]
+    fn category_2_is_as_good_as_its_tests() {
+        let at = |test_mttfd, tests_per_demand| {
+            let (mttfd, coverage, common_cause) = (100.0, 0.6, 65.0);
+            Architecture { category: 2, mttfd, coverage, common_cause, test_mttfd, tests_per_demand }
+                .failures_per_hour()
+        };
+        assert_eq!(at(51.0, 100.0), Some(5.28e-7));
+        assert!((at(51.0, 25.0).unwrap() - 5.808e-7).abs() < 1e-15);
+        assert_eq!((at(51.0, 24.0), at(50.0, 100.0)), (None, None));
+        // In the chain: without a word on the testing channel the part has no level, and the result says why.
+        let text = "format_version = 1\n[stop_logic]\ncategory = \"2\"\n";
+        let cfg = Config::parse(text).unwrap();
+        let found = study(&cfg).unwrap();
+        assert!(!found.passed() && found.notes.iter().any(|n| *n == ("performance-untested", "stop_logic".into())));
+        let cfg = Config::parse(&format!("{text}test_channel_mttfd_years = 60.0\n")).unwrap();
+        assert!(study(&cfg).unwrap().notes.iter().all(|n| n.0 != "performance-untested"));
+    }
+
+    /// Every fault of the input excluded: nothing to add, 2.47e-8 + 6.62e-8 is left. Of a chain that would be PL e (a maker's
+    /// 1e-9 for the others) it leaves PL d.
+    #[test]
+    fn no_level_e_on_fault_exclusions() {
+        let text = |rest: &str| format!("format_version = 1\n[stop_input]\nfault_exclusion = true\n{rest}");
+        let level = |text: &str| {
+            let found = study(&Config::parse(text).unwrap()).unwrap();
+            assert!(found.notes.iter().any(|n| *n == ("performance-excluded", "stop_input".into())));
+            found.rows.iter().find(|r| r.quantity == "performance_level").cloned().unwrap()
+        };
+        assert!((level(&text("")).value - (2.47e-8 + 6.62e-8)).abs() < 1e-15);
+        let makers = "[stop_logic]\npfh_per_h = 1e-9\n[stop_output]\npfh_per_h = 1e-9\n";
+        assert_eq!(level(&text(makers)).of, "PL d");
+        let without = text(makers).replace("fault_exclusion = true", "pfh_per_h = 1e-9");
+        assert_eq!(study(&Config::parse(&without).unwrap()).unwrap().rows.last().unwrap().of, "PL e");
     }
 
     /// The chain of `practice.toml`: 250 d * 16 h * 10 = 40 000 operations a year. The contactor's 1.3e6 cycles are

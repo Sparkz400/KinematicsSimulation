@@ -334,6 +334,14 @@ slider = false
 keys = ["cylinder_?.seal_leak_c_dm3_s_bar"]
 
 [[wear]]
+part = "cylinder"
+kind = "oil_seal_leak"
+law = "oil_seal_leak_added"
+mode = "add"
+slider = false
+keys = ["cylinder_?.seal_leak_l_min_bar"]
+
+[[wear]]
 part = "motor"
 kind = "brake_wear"
 law = "brake_torque_left_at_full"

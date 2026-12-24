@@ -1462,11 +1462,11 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
         [("palletiser", "1", 0.86), ("arm-on-track", "5", 0.24), ("overhead-crane", "hoist", 0.66)]
     {
         let entry = sim_machines::find(id).unwrap();
-        let found = loop_amplitude(entry, &entry.config(), motor).unwrap();
+        let found = loop_amplitude(entry, &sim_core::testkit::by_hand(entry.config()), motor).unwrap();
         assert!((found - amplitude).abs() < 1e-9, "{id} motor {motor}: {found} N m");
     }
     let entry = sim_machines::find("overhead-crane").unwrap();
-    let cfg = entry.config();
+    let cfg = sim_core::testkit::by_hand(entry.config());
     let near = |m: &sim_components::analysis::LoopMargins, hz: f64, deg: f64, db: f64| {
         assert!(
             m.stable()
@@ -1566,6 +1566,10 @@ mod across_the_bounds {
         mover_track: "mover-track",
         overhead_crane: "overhead-crane",
         toggle_press_screw: "toggle-press-screw",
+        dual_scara: "dual-scara",
+        stacker_crane: "stacker-crane",
+        belt_conveyor: "belt-conveyor",
+        planar_motor: "planar-motor",
         exct_30: "EXCT-30",
         t_gantry_conveyor: "t-gantry-conveyor",
         arm5_tool: "arm5-tool",

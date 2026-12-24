@@ -144,7 +144,7 @@ fn the_search_across_makers_ranks_their_motors_together() {
     let wanted = |a: &str| ["HK-KT1034W", "SGM7A-08A", "AKM41C", "8LSAA4.ee030"].contains(&a);
     let found = sim_components::catalog::search_supplies(
         &machine_t_gantry::ENTRY,
-        &exct_30(),
+        &sim_core::testkit::by_hand(exct_30()),
         SUPPLIES,
         &wanted,
         None,

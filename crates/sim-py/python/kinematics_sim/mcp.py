@@ -706,7 +706,8 @@ async def check_sizing(
 ) -> dict[str, Any]:
     """Pass or fail of the configured cycle (or a `path`, text of a path file) against every rating: per check and
     motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
-    tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
+    tightest first. not_judged lists the checks asked for that were not judged, and why; left_out the effects of the real
+    machine the config has off, with their size where it is known without a run (full_physics runs them). `bands` adds each check's
     range with each estimate alone at its bounds and whether that worst case passes (slower). passed: no check failed,
     none that could be judged was left unjudged (gap), and with `bands` none failed in its worst case either."""
     cfg = _config(session)
@@ -731,6 +732,7 @@ async def check_sizing(
         "passed": not failed and not any(n["gap"] for n in not_judged) and not (bands and worst_case_failed),
         "failed": failed,
         "not_judged": not_judged,
+        "left_out": ks.left_out(cfg)["text"],
         # As `sim-cli verdicts` names them: a value no tag names is no better than an estimate.
         "on_estimates": sorted(
             {x["check"] for x in nominal if x["source"] in ("not-stated", "estimate", "placeholder")}
@@ -1179,10 +1181,11 @@ async def stopping_time(
 
 @_tool
 async def performance_level(session: str) -> dict[str, Any]:
-    """The performance level the risk asks of the stop function and the one its parts reach (ISO 13849-1:2015), levels as
+    """The performance level the risk asks of the stop function and the one its parts reach (ISO 13849-1:2023), levels as
     numbers 1 (a) to 5 (e). Settings: [stop_function] (severity "S1"/"S2", exposure "F1"/"F2", avoidance "P1"/"P2",
     operations_per_hour, hours_per_day, days_per_year) and per part [stop_input], [stop_logic], [stop_output] (category "B",
-    "1" to "4", mttfd_years or b10d_cycles, dc_avg, ccf_points, or the maker's pfh_per_h). No safety proof. The notes name
+    "1" to "4", mttfd_years or b10d_cycles, dc_avg, ccf_points, in category 2 test_channel_mttfd_years and tests_per_demand;
+    or fault_exclusion; or the maker's pfh_per_h). No safety proof. The notes name
     every setting that was not given: ask the user for those, do not invent them."""
     return _findings(ks.performance_level(_config(session)))
 

@@ -55,15 +55,14 @@ motor_friction = true
 gearbox_backlash = true
 gearbox_efficiency = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false
@@ -108,11 +107,11 @@ drive_current_limit = true
 field_weakening = false
 drive_overload = false
 motor_thermal_nodes = false
-# Motor electrical and thermal model (14 November 2026). On here: field weakening above (the d-q voltage limit), the
-# stator's iron loss heating the motor (motor.stall_current_a) and the braking resistor's temperature
+# Motor electrical and thermal model (14 November 2026). On here: the stator's iron
+# loss heating the motor and drawn from the converter (motor.rated_iron_loss_w) and the braking resistor's temperature
 # (ratings.braking_resistor_time_constant_s, braking_resistor_rated_rise_k; with dc_link only). Off: the magnets' flux
 # over temperature (motor.magnet_temperature_coefficient_1_k).
-iron_loss = false
+iron_loss = true
 magnet_temperature = false
 braking_resistor_heating = true
 corner_blending = false
@@ -226,6 +225,10 @@ rotor_resistance_ohm = 3.5
 magnetizing_inductance_h = 0.45
 stator_leakage_inductance_h = 0.02
 rotor_leakage_inductance_h = 0.02
+# With effects.iron_loss [estimate]: the stator's iron loss at 400 V and 50 Hz. A fifth of the 258 W the 1LE1003-0EB4 loses at
+# full load (1500 W, efficiency 0.853): the iron's average share in common motors; 15 to 25 % are the bounds.
+# [bounds] 38 ... 65
+rated_iron_loss_w = 52.0
 rotor_inertia_kgm2 = 0.0035
 friction_coulomb_nm = 0.05
 friction_viscous_nm_s_rad = 2.0e-4
@@ -252,9 +255,7 @@ d_inductance_h = 0.01
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
 # [estimate] the rated current: a motor named in [parts] brings its catalogue stall current (static torque over
-# torque constant) in its place. With effects.iron_loss the copper loss at it brings the winding to its rated
-# rise, and the iron loss at the rated speed is the rest of that loss at the rated current; the S1 check ("motor-s1")
-# starts at kt times it.
+# torque constant) in its place. A servo's iron loss is told by it; an induction motor has its own above.
 stall_current_a = 3.3
 # With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
 # [bounds] -0.0013 ... -0.0009
@@ -693,6 +694,7 @@ base.stiffness_x_n_m = [1.0e6, 6.25e6]
 base.damping_ratio_x = [0.01, 0.05]
 motor.rotor_resistance_ohm = [3.0, 4.2]
 motor.magnetizing_inductance_h = [0.40, 0.50]
+motor.rated_iron_loss_w = [38.0, 65.0]
 motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
 ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]

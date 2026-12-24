@@ -57,6 +57,7 @@ Test files, abbreviated in the tables:
 - [Hand calculations: toggle press](#hand-calculations-toggle-press)
 - [Hand calculations: indexing table](#hand-calculations-indexing-table)
 - [Hand calculations: overhead crane](#hand-calculations-overhead-crane)
+- [Hand calculations: stacker crane, belt conveyor, planar motor, dual SCARA](#hand-calculations-stacker-crane-belt-conveyor-planar-motor-dual-scara)
 - [Hand calculations: fault injection](#hand-calculations-fault-injection)
 - [Friction feedforward in the shipped configs](#friction-feedforward-in-the-shipped-configs)
 - [Vendor formulas and vendor documents](#vendor-formulas-and-vendor-documents)
@@ -132,6 +133,18 @@ The arm on its track (`arm-on-track.csv`, added on 15 November 2026 at the end o
 The palletiser's parallelogram is the config's `arm.joint_coupling` (the URDF's five joints as sums of the four motors' joints, q_urdf = C q). MuJoCo works on the serial URDF chain at C q, C q̇, C q̈; the script takes its numbers to the motors' joints, M = Cᵀ M_urdf C and τ = Cᵀ τ_urdf, as a mimic joint would. That map is written twice (here and in `arm.rs`), so it is checked as the T-gantry's equations are: a slip, not a wrong idea.
 
 What it does not cover: the motors' rotors, the gearboxes' inertia, efficiency, mesh friction and elasticity, friction, the drives, the payload (and its swing), bending links and the compliant base; the parallelogram's bars as bodies of their own (the palletiser's rod and crank, compared with them left out, as the URDF and the reference have them); the tool-space kinematics (`tool::Pose`, `tool::Scara`) beyond the flange's pose.
+
+### The parallel machines and the cable robots against MuJoCo
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Hexapod, tripod, parallel SCARA, planar and spatial cable robot, along the shipped cycle with the payload (40 states a leg, the axes' limits): the motors' angles and the motor torques of inverse dynamics, rotors, gearboxes and screw shafts included (the cable robots, whose tensions are not unique: the force the torques give the platform, Gᵀτ) | [MuJoCo](https://mujoco.org) 4.0.1, models built from the configs' geometry and masses by [`mujoco_reference.py`](../crates/sim-machines/reference/mujoco_reference.py): the legs' and forearms' loops closed by its equality constraints, the cables its tendons round the pulleys; one committed CSV per machine | 1e-6 of the quantity's largest value (the worst seen is 8e-8, the simulator's own second difference of the forward kinematics) | `the_parallel_machines_and_cable_robots_match_mujoco` in [`sim-machines/tests/mujoco.rs`](../crates/sim-machines/tests/mujoco.rs) |
+| The same machines let go under constant motor torques for 0.1 to 0.2 s: the tool's coordinates and speeds | MuJoCo's own time integration (RK4, 0.05 ms) | 1e-6 of the largest move and speed (the worst seen is 3e-7: MuJoCo's constraints are stiff springs, and halving its step takes the difference to a quarter) | the same |
+| A mass, an inertia or an offset 1 % off or a length 0.1 mm off in the config | The same files | off by ten times the tolerance and more | `a_wrong_mass_or_length_is_caught` |
+
+The simulator's side is each machine's rigid, loss-free model; the cables have no mass and do not stretch here. What the comparison found: the parallel SCARA's forearms were lumped at elbow and plate, 0.153 N m of the arms' largest 6.50 N m off from rods; they are rods now (`effects.forearm_inertia`, on as shipped). Not covered: friction, gearbox losses, elasticity, the cables' own mass and stretch.
+
+### The delta picker D3 against a Lagrangian
 
 **Delta picker D3** ([`crates/machine-delta-d3/reference/`](../crates/machine-delta-d3/reference), tests in [`tests/reference.rs`](../crates/machine-delta-d3/tests/reference.rs)). The rigid, loss-free model of the [model reference](model-reference.md#delta-picker-d3), written again from the document (not from the Rust source) by another route: the arm angles and the platform's position are the coordinates, every body's energy is written out, SymPy differentiates the Lagrangian, and the legs' constraints enter with Lagrange multipliers; the crate instead eliminates the platform through its Jacobian. The inverse kinematics is a root search on each leg's constraint, the forward kinematics a Newton iteration. The rods' spin is worked out from the frame of the pair's plane (n′ · (e × n)), not from the document's closed form.
 
@@ -357,6 +370,9 @@ Induction motor (`motor.kind = "induction"`), in induction: four poles, 400 V, 5
 | Field-oriented flux build-up from no flux | L_r / R_r = 134.3 ms: 63.2 % at one, 95.0 % at three | 0.01 | `the_rotor_flux_builds_with_l_r_over_r_r` |
 | Field-oriented torque step of 5 N m, rotor held | 63.2 % after the current loop's T = σ L_s / Kp = 0.5 ms; 5 N m held | 0.05; 0.2 % | `under_field_orientation_a_torque_step_answers_with_the_current_loops_time_constant` |
 | The induction lift (`machines/induction-lift.toml`) field-oriented; flat on V/f | Every check passes, no `motor-s1`; on V/f the motor checks pass and the carriage stops 2 to 20 mm off its targets (open loop); the energy budgets close | 1e-6 (electrical), 1e-3 | `the_induction_lift_runs_its_cycle_field_oriented`, `the_induction_axis_runs_its_cycle_on_v_f`, motor_kinds |
+| Iron loss (`effects.iron_loss`), 60 W at 400 V and 50 Hz, V/f at synchronous speed without R_s | 60 W at 50 Hz and 60 · 0.5^1.5 = 21.21 W at 25 Hz, all of it drawn from the converter | 0.01 W; 0.05 W | `the_iron_loss_follows_flux_and_frequency_and_is_drawn_from_the_converter` |
+| Settled rise at the name plate's point with stator, rotor and 60 W of iron, one thermal node and three | The rated rise; with half the iron 30 W (three nodes: 0.7 · 30 W) less, through the resistance's rise | 1e-9 K | `an_induction_motor_s_iron_and_rotor_heat_it_to_its_rated_rise`, motor_kinds |
+| The iron loss of a motor by name (1LE1003-0EB4) | 0.2 · 1500 W (1/0.853 − 1) = 51.70 W | 0.01 W | `a_fifth_of_the_printed_losses_is_the_iron_s`, other_motors; `a_named_induction_motor_brings_its_iron_loss`, motor_kinds |
 
 Thermal model of gearboxes and guides (`effects.part_heating`), in views:
 
@@ -773,6 +789,13 @@ The cylinder of `sim_components::pneumatic` (unit tests there, a DSBC-32-like cy
 | A rod of 0.5 kg that goes 100 mm out along a free carriage, 7.885 kg in all with belt and rotor | the carriage goes 100 · 0.5 / 7.885 = 6.341 mm back | 0.2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
 | A rod with 2.5 kg halfway through its stroke at 0.3 m/s, on a frame of 100 kg on 2.5e7 N/m along it | the frame's spring has taken 2.5 · 0.3 = 0.75 N s, and none at the end; on one that also tilts the energy budget closes to 1e-6 | 5 % | `a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`, `the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way` |
 | The servo-pneumatic Z sent to x 0.3 m, z 40 mm | there within 0.1 mm and 0.5 mm; every check passes; with `loop_damping = 1.5` the stability check says 1000, it follows 1.8 times worse and rests 0.78 mm off | as said | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
+| Oil of 1.6 GPa with 0.5 % air at 50 bar absolute | bubbles 0.005 (1.01325/50)^(1/1.4) = 3.0868e-4; v = 0.99226; E = 1.48995 GPa | 1e-6 | `air_in_the_oil_softens_it_by_the_hand_calculated_amount` |
+| Flow through an edge of 24 l/min at 35 bar, at 70 bar | 24 √2 = 33.941 l/min | 1e-4 | `an_edge_lets_through_by_the_square_root_of_its_drop` |
+| Hydraulic natural frequency, A = 1.256637e-3 m², V = 3.513e-4 m³, E = 1.595 GPa, 50 kg | sqrt(4 E A²/(V m)) = 757.3 1/s, 120.5 Hz | 1e-3; ringing 0.2 % | `the_piston_rings_at_the_hydraulic_natural_frequency` |
+| Steady speed at 100 bar, valve fully open, 40/28 mm | k sqrt((p A1 − F)/(A1³ + A2³/s²)): 0.5056 m/s free, 0.3923 against 5 kN, 0.4349 on a 2:1 spool | 0.5 % | `a_loaded_piston_runs_at_the_hand_calculated_speed` |
+| Accumulator of 1 l, 80 bar precharge, 0.1 l drawn from 100 bar | 81.01/0.953252^1.4 = 86.63 bar absolute | 3e-4 | `the_accumulator_gives_its_oil_by_the_gas_s_law` |
+| Balance of a hydraulic stroke out and back | pump's work = stored + throttling heat + seals and stops | 1e-6 | `the_pump_s_work_is_stored_throttled_or_rubbed_away` |
+| The hydraulic Z on equal edges, or with a tenth of the pump and no accumulator | the hanging load would need −9.6 bar on the cap side: `cylinder-suction` fails; `cylinder-supply` fails; shipped every check passes | as said | `a_hydraulic_axis_passes_and_its_checks_tell_a_wrong_valve_and_a_small_supply` |
 | A cylinder too stiff for the step | refused with `error-cylinder-unstable` (1e-9 m³ dead volume) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Hand calculations: winder with dancer
@@ -886,6 +909,26 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 | Signals at rest, the pose 2 m below the sheave | `rope.tension` 2598.76 N, `rope.length` 2.0034047 m, `hoist.brake_load` and the hoist's gravity torque 5.2 N m, `energy.elastic` 4.6895 J | 0.5 N, 1e-6 m, 0.01 | `the_signals_at_rest_are_the_hand_calculated_ones` |
 | Input shaping against the sway | A travel on 2 m of rope: the ZVD leaves under a tenth of the unshaped sway (0.072 m unshaped, 3e-5 m shaped). Hoisting from 4 to 2 m while travelling 7 m: following the rope's length 0.012 m, under a third of a ZVD set for either end's length (0.047, 0.041 m), under a tenth of unshaped (0.43 m) | as stated | `the_shaper_cancels_the_sway_and_following_the_rope_length_beats_a_fixed_period` |
 | The default cycle | Shaped, every verdict passes, the rope within 7 % of the load's weight and never slack; unshaped, `residual-sway` fails | as stated | `the_default_cycle_passes_with_the_shaper_and_leaves_the_load_swinging_without` |
+
+## Hand calculations: stacker crane, belt conveyor, planar motor, dual SCARA
+
+Tests in [`crane_tests.rs`](../crates/machine-joint-kit/src/crane_tests.rs), [`conveyor_tests.rs`](../crates/machine-joint-kit/src/conveyor_tests.rs),
+[`planar_tests.rs`](../crates/machine-joint-kit/src/planar_tests.rs) and [`dual_tests.rs`](../crates/machine-joint-kit/src/dual_tests.rs); each has its calculation in its comment. No such machine has been measured.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Crane, lift carriage at 4 m: the mast's modal mass, stiffness, frequency, its top's deflection at 1 m/s² | 33/140 · 418.5 + 30 + 0.337865² · 182 = 149.4222 kg; 65462.96 − 265.24 = 65197.72 N/m; 3.32452 Hz; 3.81039 mm | 1e-5 | `the_mast_has_the_hand_calculated_frequency_and_deflection` |
+| The wheel's adhesion at 1 m/s², the stress and the sway with the top 5 mm off | 910.5 / 4800.94 = 0.189651; 5.83333 N/mm²; 1.68932 mm | 1e-5 | `adhesion_stress_and_sway_are_the_hand_calculated_ones` |
+| The velocity terms of crane and inclined belt | Lagrange's equation of their energies, by differences; the slope's pull 102.1742 N at 10° | 1e-5 | `the_velocity_terms_follow_from_the_energies`, `the_inclined_belts_terms_follow_from_the_energies` |
+| The mast's ringing after a travel at the top | shaped, under a third of the unshaped and under 0.5 mm | as stated | `the_shaped_travel_leaves_the_mast_at_rest` |
+| Belt at a steady 1 m/s: pull, strands, grip, sag, creep | 154.2664 + 117.6798 = 271.9462 N; 1635.97 and 1364.03 N; 0.181207; 0.778105 %; 0.687472 mm/s | 1e-3 to 5e-3 | `a_steady_belt_takes_the_hand_calculated_pull_tensions_and_creep` |
+| A belt pretensioned with 300 N only | slips at 600 · (e^(0.35π) − 1)/(e^(0.35π) + 1) = 300.150 N | 2e-3 | `a_slack_belt_slips_at_eulers_and_eytelweins_limit` |
+| Goods on a belt started at 6 m/s² | speed up at 0.4 g = 3.92266 m/s² | 5e-3 | `goods_slip_where_the_belt_starts_faster_than_their_friction` |
+| The floating mover with its payload: coil loss at 1 and 2.5 mm, gap tilted | 1.8 Ω · 3.693838² = 24.5600 W; · e^(4π 1.5/30) = 46.0367 W; 2.5 − 59 sin 0.02 = 1.320079 mm | 2e-3 | `the_floating_mover_takes_the_hand_calculated_power` |
+| The six drives against the four arrays | A Aᵀ of the eight forces is diagonal with the drives' constants squared | 1e-12 | `six_drives_lose_what_the_four_arrays_coils_lose` |
+| The moment that holds a speeding mover upright | (0.6 · 0.03985 + 0.23 · 0.004925) · 10 = 0.2504275 N m | 1e-9 | `speeding_up_asks_for_the_hand_calculated_torque` |
+| Each of the two arms | the mass matrix and velocity terms of the SCARA at the same joints and payload | 1e-9 | `each_arm_feels_the_scaras_own_mass_matrix` |
+| The arms' cycle and one that brings both into the middle | the first keeps over 0.1 m, the second fails `self-collision` | as stated | `arms_that_take_turns_keep_clear_and_arms_that_do_not_are_told` |
 
 ## Hand calculations: fault injection
 
@@ -1480,6 +1523,7 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
 | Six-joint arm out of a URDF file, the places of its joints and its flange ±0.3 mm | √21 · 0.1 = 0.458 mm | 1.5 % |
 | The bar in the error budget, a zero of ±0.3 mm | 0.1 mm; the other figures as without `[tolerances]` | 1 nm |
 | Every machine as shipped: Monte Carlo against the linear sum | equal | 11 % (400 machines) |
+| A length of 10 m in class m, beyond the table of ISO 2768-1 | 2 mm · 10 / 4 = 5 mm, named as not of the table (`a_length_beyond_the_table_is_said_to_be`, in `tolerances.rs`) | exact |
 
 **Not checked:** against a measured series of machines; the default tolerances are estimates.
 
@@ -1494,11 +1538,12 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
   (`the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake`).
 - Brake reserve: the single axis upright, 24 kg · 9.81 · 0.02 m / 5 = 0.942 N m against 0.8 / 1.3 = 0.615 N m (`a_holding_brake_has_a_reserve_over_gravity`).
 - Performance level: the risk graph, rows of Table K.1, and a chain of three parts, 2 · 2.47e-8 + 6.62e-8 = 1.156e-7 per hour, PL d (`the_chain_adds_up`). The table was
-  copied from a maker's reprint and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h).
+  copied from a maker's reprint of the 2015 edition and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h). Category 2 of the 2023 edition: 5.28e-7 per hour,
+  1.1 times that with 25 tests per demand, no level with fewer or with a test channel of 50 years (`category_2_is_as_good_as_its_tests`); excluded faults leave PL d (`no_level_e_on_fault_exclusions`).
 - Supply: two drives with a rectifier each take the sum of their positive powers, not the positive part of the sum (`a_rectifier_of_its_own_takes_nothing_back`); inrush, bimetal, short
-  circuit, disconnecting time and distortion by hand in `electrics.rs`.
+  circuit, disconnecting time and distortion by hand in `electrics.rs`; a breaker of 16 A carries 15.04 A at 40 °C (`a_breaker_carries_less_in_a_warm_cabinet`).
 - Supply networks: a DC link charged through a resistance against 1 - 1/e, the link under a lasting power, a brake's voltage after 30 m and its opening time, a
-  short circuit behind 1 Ω with each kind of fuse, all by hand (`networks.rs`, `drive.rs`); hold-up time, a deep dip and a thin brake cable on machines (`networks_*` in `practice.rs`).
+  short circuit behind 1 Ω with each kind of fuse, all by hand (`networks.rs`, `drive.rs`); a brake coil at 120 °C draws 1 / 1.39 of its cold current (`a_warm_brake_coil_draws_less`); hold-up time, a deep dip and a thin brake cable on machines (`networks_*` in `practice.rs`).
 - Cable: 15.2 A at 1.5 mm² (way C, 40 °C), 8.72 A at 50 °C with three bundled; breaker with and without peaks; both cabinet surfaces; 50 m
   of 1.5 mm² on the single axis with its loss and what it leaves of the torque (`the_cable_and_the_cabinet_follow_from_the_cycle`).
 - Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics
@@ -1508,7 +1553,7 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
   (`a_constant_pull_is_found_and_hides_no_friction_error`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
 - STEP: volume and inertia of thirteen files within 1e-4 of OpenCascade; a link from CAD holds the torque its density, volume and lever give, to 1e-3
   (`a_link_from_cad_weighs_what_its_volume_does`).
-- **Not checked:** the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
+- **Not checked:** the text of ISO 13849-1:2023 (its changes are taken from what its authors at the IFA published, Table K.1 from a reprint of 2015), the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
   measured. No STEP export of SolidWorks, NX or Inventor was read.
 
 ## Hand calculations: strength
@@ -1520,7 +1565,9 @@ Tests in [`strength.rs`](../crates/sim-components/src/strength.rs) and [`stand.r
 | Rainflow of a repeating history | ASTM E1049-85, 5.4.5: ranges 3, 4, 7, 9 | the same |
 | Cycles endured, category 90, γ 1.15, 60 and 50 MPa; shear 100, 60 and 40 MPa | IDEA StatiCa's published example of EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | within 0.1 % |
 | Damage of its three blocks, normal and shear | 0.632, 0.148 | the same |
-| Johnson and Euler, aluminium 2024 | meet at a slenderness of 66.7 and half the yield stress (published); 5666.4 N, 97.2 kN by hand | within 0.1 % |
+| Buckling reduction χ | curve c at λ = 1: 0.540, class B at 1: 0.5721 by hand; class A at 0.580: 0.880 (European Aluminium Association's worked example) | the same to the last digit given |
+| Cycles endured, aluminium detail 63-4,3, 60 and 40 MPa; none below 31.643 MPa | 2.4669·10⁶, 2.2846·10⁷ | within 0.1 % |
+| Fatigue of a stand's aluminium tube moved by 1 mm a million times | 4.356 MPa, share 0.07491 | within 0.1 % |
 | Preload of an M12 8.8, thread friction 0.14 | 41.9 kN (table of VDI 2230 as Bossard prints it) | 41.98 kN |
 | A strut, a seam and a flange over two samples of a load | each share worked out in the test | within 0.2 % |
 | A post in a frame | Euler's load | see `a_post_buckles_at_eulers_load` |
@@ -1541,6 +1588,9 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 - **Strength and margins of a real machine.** No part has been tested to failure and no loop's disk margin measured on a drive.
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.
+- **Stacker crane, belt conveyor, planar motor, dual-arm SCARA and hydraulic axis against real ones.** None has been measured.
+  Masses, frictions and stiffnesses are estimates; the planar motor's coils (force constant, resistance, the field over the gap) are
+  not published by any maker, so its powers and currents are orders of magnitude, not a maker's.
 - **The overhead crane against a real crane.** No crane has been measured: its masses, the rope's EA and damping, the
   rolling coefficient, the brake's torque and the drives' tuning are estimates. As shipped the load is one point mass on a
   massless rope, the bridge one drive, the drives rigid, and pick and set-down are quasi-static. The switches

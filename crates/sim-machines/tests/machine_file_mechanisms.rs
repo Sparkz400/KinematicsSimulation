@@ -32,7 +32,7 @@ fn signal(machine: &dyn Machine, state: &[f64], torque: &[f64], id: &str) -> f64
 /// the belt's teeth. The gearbox's (and screw's, rack's) efficiency stays.
 fn rigid(name: &str) -> Box<dyn Machine> {
     let entry = file(name);
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for off in ["belt_stretch", "guide_friction", "motor_friction", "torque_ripple", "tooth_meshing"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }
@@ -405,14 +405,15 @@ fn a_base_feels_the_forcer_of_a_linear_motor() {
 }
 
 /// Every registered machine's motor signals are in its motors' units: m, m/s and N for the linear motors (the joint kit's
-/// linear motor axis, the mover track), rad, rad/s and N m for every other.
+/// linear motor axis, the mover track, the planar motor's x, y and z), rad, rad/s and N m for every other.
 #[test]
 fn the_motor_signals_carry_the_motors_units() {
     for entry in MACHINES {
         let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
-        let linear = ["linear-motor-axis", "mover-track"].contains(&entry.id);
         let infos = sim.signal_infos();
         for (k, motor) in sim.machine.motors().iter().enumerate() {
+            let linear =
+                ["linear-motor-axis", "mover-track"].contains(&entry.id) || entry.id == "planar-motor" && k < 3;
             assert_eq!(sim.machine.motor_linear(k), linear, "{} motor {}", entry.id, motor.id);
             let unit = |name: &str| {
                 let id = format!("motor.{}.{name}", motor.id);
@@ -473,7 +474,7 @@ fn a_rotary_axis_has_the_hand_calculated_bearing_friction() {
         "strain_wave = \"strain_wave\", friction_coulomb_nm = 2.0, friction_viscous_nm_s_rad = 0.5",
     );
     let friction = |on: bool| {
-        let mut cfg = kit_as_file("rotary-table", &netlist);
+        let mut cfg = sim_core::testkit::by_hand(kit_as_file("rotary-table", &netlist));
         for off in ["belt_stretch", "motor_friction", "gearbox_efficiency", "torque_ripple"] {
             cfg.set_text(&format!("effects.{off} = false")).unwrap();
         }

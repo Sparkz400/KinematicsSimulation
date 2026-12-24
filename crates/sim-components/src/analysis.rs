@@ -759,6 +759,8 @@ pub struct Tally {
     /// Per guide: highest load and the sum of the load cubed times its axis's |speed| (rolling damage goes with distance;
     /// time where the axis is unknown), one per sample; and the sum of that weight.
     guide_loads: Vec<(f64, f64)>,
+    /// `guide_life_law`.
+    guide_law: (f64, f64),
     guide_weights: Vec<f64>,
     /// Per guide the place of its axis among the machine's axes, and the sum of that axis's |speed|, one per sample.
     guide_axes: Vec<Option<usize>>,
@@ -1018,6 +1020,7 @@ impl Tally {
             plan_checks,
             radial_peak: 0.0,
             guide_loads: vec![(0.0, 0.0); guides.len()],
+            guide_law: sim.guide_law,
             guide_weights: vec![0.0; guides.len()],
             guide_axes: guides
                 .iter()
@@ -1177,7 +1180,7 @@ impl Tally {
                 let weight = self.guide_axes[k].map_or(1.0, |a| rate[a].abs());
                 // The load's size: a guide pressed from the other side wears it alike (ISO 14728-1 takes |F|).
                 let load = self.sample[i].abs();
-                (*peak, *cubed) = (peak.max(load), *cubed + load.powi(3) * weight);
+                (*peak, *cubed) = (peak.max(load), *cubed + load.powf(self.guide_law.0) * weight);
                 self.guide_weights[k] += weight;
             }
             if let (0, Some(i)) = (self.steps, self.slack) {
@@ -1355,7 +1358,7 @@ impl Tally {
                 load.largest_regeneration = load.largest_regeneration.max(self.braking[k]);
             }
             load.rms_torque += torque * torque;
-            load.iron_loss += sim.control.drives[k].iron_loss;
+            load.iron_loss += sim.control.drives[k].housing_loss(sim.control.drive_params_of(k));
             self.cubic[k] =
                 (self.cubic[k].0 + torque.abs().powi(3) * self.speed[k].abs(), self.cubic[k].1 + self.speed[k].abs());
             self.heat_sums[k] += self.speed[k].abs().powf(5.0 / 3.0);
@@ -1448,9 +1451,10 @@ impl Tally {
         let samples = self.path_error[0].2.max(1) as f64;
         // Per guide: its equivalent load (cubic mean over distance) and mean speed. The life estimate is about the guide
         // that wears out first: life in hours goes with 1/(P^3 v); the peak is the highest of all guides.
-        let equivalent = |g: usize| equivalent_load(self.guide_loads[g].1, self.guide_weights[g]);
+        let exponent = self.guide_law.0;
+        let equivalent = |g: usize| mean_load(self.guide_loads[g].1, self.guide_weights[g], exponent);
         let speed = |g: usize| self.guide_axes[g].map(|_| self.guide_speeds[g] / samples);
-        let wear = |g: usize| equivalent(g).powi(3) * speed(g).unwrap_or(1.0);
+        let wear = |g: usize| equivalent(g).powf(exponent) * speed(g).unwrap_or(1.0);
         // A guide the model puts no load across has no figures worked out (`CycleLoad::guides`).
         let loaded: Vec<usize> = (0..self.guide_loads.len()).filter(|&g| self.guide_loads[g].0 > 0.0).collect();
         let guide = loaded.iter().copied().max_by(|&a, &b| wear(a).total_cmp(&wear(b)));
@@ -1728,6 +1732,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     cycle_load(sim, views).map(|load| CycleLoad { held_alone, held, ..load })
 }
 
+/// How long a run waits for the cycle to repeat, simulated s: a cycle that takes longer is refused, never cut.
+pub(crate) const LONGEST_RUN_S: f64 = 3600.0;
+
 fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     if let Some(points) = sim.plan_configured_path() {
         let points = points?;
@@ -1795,7 +1802,7 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
             }
         }
         last = now;
-        if sim.time() > 600.0 {
+        if sim.time() > LONGEST_RUN_S {
             return Err(CommandError { key: "error-cycle-timeout" });
         }
         // A conveyor cycle ends where no part can be picked any more; a drive's trip (the fault reaction) also drops the motion.
@@ -1928,7 +1935,13 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "strength.bolt",
     "strength.fatigue_safety_factor",
     "strength.stand_detail_category_pa",
+    "strength.stand_aluminium_category_pa",
+    "strength.stand_aluminium_slopes",
     "ratings.stand_min_buckling_factor",
+    // Guides on rollers (`guide_life_law`).
+    "ratings.guide_rollers",
+    // The iron loss of an induction motor (`induction`).
+    "motor.rated_iron_loss_w",
     // The disk margin all loops together are to keep (`mimo`).
     "ratings.min_disk_margin",
     // At which temperature rise of its winding, by its sensor, a drive switches off (`fault::Settings`).
@@ -2025,6 +2038,7 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "supply_24v.brake_holding_a",
     "supply_24v.brake_least_v",
     "supply_24v.brake_pull_in_v",
+    "supply_24v.brake_coil_c",
     "supply_24v.brake_core_mm2",
     "supply_24v.valve_a",
     "supply_24v.valves_cable_m",
@@ -2042,6 +2056,7 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "cabinet.heat_transfer_w_m2k",
     "cabinet.ambient_c",
     "cabinet.max_inside_c",
+    "cabinet.breaker_derating_1_k",
     "cabinet.other_heat_w",
     "cabinet.resistor_inside",
     "cabinet.drive_loss_idle_w",
@@ -2061,6 +2076,9 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "stop_input.b10d_cycles",
     "stop_input.dc_avg",
     "stop_input.ccf_points",
+    "stop_input.test_channel_mttfd_years",
+    "stop_input.tests_per_demand",
+    "stop_input.fault_exclusion",
     "stop_logic",
     "stop_logic.pfh_per_h",
     "stop_logic.category",
@@ -2068,6 +2086,9 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "stop_logic.b10d_cycles",
     "stop_logic.dc_avg",
     "stop_logic.ccf_points",
+    "stop_logic.test_channel_mttfd_years",
+    "stop_logic.tests_per_demand",
+    "stop_logic.fault_exclusion",
     "stop_output",
     "stop_output.pfh_per_h",
     "stop_output.category",
@@ -2075,6 +2096,9 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "stop_output.b10d_cycles",
     "stop_output.dc_avg",
     "stop_output.ccf_points",
+    "stop_output.test_channel_mttfd_years",
+    "stop_output.tests_per_demand",
+    "stop_output.fault_exclusion",
     // The workpiece and the force control (`press`).
     "contact",
     "contact.axis",
@@ -2114,6 +2138,8 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "space.centre_m",
     "space.size_m",
     "ratings.max_mean_power_w",
+    // What a drive turns to heat (`electrics::drive_losses`), which a catalogue drive brings.
+    "ratings.drive_power_loss_w",
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -2325,6 +2351,7 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "fault_law",
     "fault_law.guide_friction_at_full",
     "fault_law.seal_leak_added",
+    "fault_law.oil_seal_leak_added",
     "fault_law.brake_torque_left_at_full",
     "fault_law.tooth_jump_factor_left_at_full",
     "fault_law.tooth_mesh_stiffness_left_at_full",
@@ -2890,11 +2917,14 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             }
         }
         let stands = handling.product.is_some_and(|p| p.stands.is_some());
-        if let (Some((hold, ..)), Some(factor), false) = (handling.cup, rating("gripper_safety_factor"), stands) {
+        // Not where the run never held the part: a row would pass on one nobody moved (`marks::not_judged` names it).
+        let held = !load.held_accelerations.is_empty();
+        if let (Some((hold, ..)), Some(factor), false, true) =
+            (handling.cup, rating("gripper_safety_factor"), stands, held)
+        {
             out.push(at_most("gripper-hold", None, most[0], hold / factor));
         }
-        // Not where the run never held it: a row would pass on a product nobody moved.
-        if stands && !load.held_accelerations.is_empty() {
+        if stands && held {
             let limit = 1.0 / rating("product_safety_factor").unwrap_or(1.0);
             out.push(at_most("product-tip", None, most[1], limit));
             out.push(at_most("product-slip", None, most[2], limit));
@@ -3110,6 +3140,17 @@ fn equivalent_load(cubed_sum: f64, weight_sum: f64) -> f64 {
     if weight_sum > 0.0 { (cubed_sum / weight_sum).cbrt() } else { 0.0 }
 }
 
+/// The same with the life's own exponent p: (sum x^p w / sum w)^(1/p).
+fn mean_load(sum: f64, weight_sum: f64, exponent: f64) -> f64 {
+    if exponent == 3.0 {
+        equivalent_load(sum, weight_sum)
+    } else if weight_sum > 0.0 {
+        (sum / weight_sum).powf(1.0 / exponent)
+    } else {
+        0.0
+    }
+}
+
 /// The energy a braking resistor takes per cycle, J, and the most the DC link's capacitors would have to hold, J, from the
 /// cycle's stretches `events` (`MotorLoad::regeneration_events`: fed back positive, drawn negative) when the capacitors
 /// hold `room` J above the bus: the link fills with what is fed back, spills what is above its room into the resistor and
@@ -3221,9 +3262,15 @@ fn link_step(pass: &mut [f64; 3], e: f64, room: f64) {
     pass[0] = fill.min(room);
 }
 
+/// The exponent of a guide's life and the distance its rating C holds for, km (ISO 14728-1, as THK prints it): balls 3 and
+/// 50 km, rollers (`ratings.guide_rollers`) 10/3 and 100 km.
+pub fn guide_life_law(cfg: &Config) -> (f64, f64) {
+    if cfg.bool("ratings.guide_rollers").unwrap_or(false) { (10.0 / 3.0, 100.0) } else { (3.0, 50.0) }
+}
+
 /// Nominal life of the guide that has the least, in km, where the machine reports guide loads and the config has
-/// `ratings.guide_dynamic_load_rating_n`: L10 = (C / P)^3 * 50 km, the catalogue formula for ball guides,
-/// with the dynamic load rating C and for P the cubic mean of the guide load over the cycle's distance (weighted by
+/// `ratings.guide_dynamic_load_rating_n`: L10 = (C / P)^p * L (`guide_life_law`), the catalogue formula,
+/// with the dynamic load rating C and for P the mean with the same exponent of the guide load over the cycle's distance (weighted by
 /// the axis's |speed|, as the pulley's radial load is; over time where the guide's axis is unknown). The lowest over
 /// all guides (`CycleLoad::guides`).
 ///
@@ -3232,7 +3279,8 @@ fn link_step(pass: &mut [f64; 3], e: f64, room: f64) {
 /// and a guide load that is itself an estimate from the rigid model.
 pub fn guide_life_km(cfg: &Config, load: &CycleLoad) -> Option<f64> {
     let rating = cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
-    guides_of(load).iter().map(|g| (rating / g.equivalent).powi(3) * 50.0).reduce(f64::min)
+    let (p, km) = guide_life_law(cfg);
+    guides_of(load).iter().map(|g| (rating / g.equivalent).powf(p) * km).reduce(f64::min)
 }
 
 /// `guide_life_km` in hours: the distance over the mean speed of the guide's axis over the cycle (`GuideLoad::speed`),
@@ -3241,13 +3289,15 @@ pub fn guide_life_km(cfg: &Config, load: &CycleLoad) -> Option<f64> {
 pub fn guide_life_h(cfg: &Config, load: &CycleLoad) -> Option<f64> {
     let rating = cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
     let g = shortest_lived_guide(cfg, load)?;
-    Some((rating / g.equivalent).powi(3) * 50.0 * 1e3 / (g.speed? * 3600.0) * reliability_factor(cfg)?)
+    let (p, km) = guide_life_law(cfg);
+    Some((rating / g.equivalent).powf(p) * km * 1e3 / (g.speed? * 3600.0) * reliability_factor(cfg)?)
 }
 
-/// The guide whose life in hours is the shortest: the one with the highest F^3 v.
+/// The guide whose life in hours is the shortest: the one with the highest F^p v.
 pub fn shortest_lived_guide(cfg: &Config, load: &CycleLoad) -> Option<GuideLoad> {
     cfg.f64("ratings.guide_dynamic_load_rating_n").ok()?;
-    let wear = |g: &GuideLoad| g.speed.map(|v| g.equivalent.powi(3) * v);
+    let p = guide_life_law(cfg).0;
+    let wear = |g: &GuideLoad| g.speed.map(|v| g.equivalent.powf(p) * v);
     guides_of(load)
         .into_iter()
         .filter(|g| g.speed.is_some())
@@ -4412,28 +4462,48 @@ pub struct FrontPoint {
     pub shaping: bool,
 }
 
-/// The energy a cycle takes from the supply, J: what the drives drew less what they fed back, plus what the braking
-/// resistor burned of what they fed back (with the DC link simulated; a shared one counted once). What the capacitors
-/// hold more at the end than at the start counts as fed back. With the DC link simulated also what the bleeders took
-/// out of it and the line module's (or an S210's rectifier's) own loss, `effects.dc_link`'s
-/// `ratings.line_module_efficiency` eta both ways: it draws `drawn / eta` from the line for the `drawn` it puts into the
-/// DC link and gives the mains `eta * fed` of the `fed` it takes out (`effects.regenerative_supply`), so it loses
-/// `(1/eta - 1) drawn + (1 - eta) fed`; with the load's `line_module_energy = drawn + fed` and `mains_energy = eta * fed`,
-/// `fed = mains_energy / eta`. The DC link's balance, drawn - fed = net + burned + bleeders (+ what the capacitors gain),
-/// makes this the energy drawn from the line less what the mains got back. A shared link is counted once, with the
-/// shared config's efficiency; a link of its own with its motor's (`catalog::motor_config`).
+/// The energy a cycle takes from the supply, J: what goes through the DC links (`link_energy`) and what the drives' own
+/// electronics turn to heat meanwhile (`electrics::drive_losses`, the same as the cabinet's). What else hangs on the
+/// supply (`wiring.other_power_w`) is not in it.
 pub fn supply_energy(cfg: &Config, load: &CycleLoad) -> f64 {
+    // A config whose losses cannot be read has no energy that would pass.
+    let drives = crate::electrics::drive_losses(cfg, &load.motors).unwrap_or(f64::NAN);
+    link_energy(cfg, load) + drives * load.duration
+}
+
+/// The energy the DC links take from the supply over a cycle, J: what the drives drew less what they fed back, plus what the
+/// braking resistor burned of what they fed back (with the DC link simulated; a shared one counted once). What the capacitors
+/// hold more at the end than at the start counts as fed back. With the DC link simulated also what the bleeders took
+/// out of it and the line module's own loss (`line_loss`). The DC link's balance, drawn - fed = net + burned + bleeders
+/// (+ what the capacitors gain), makes this the energy drawn from the line less what the mains got back.
+pub fn link_energy(cfg: &Config, load: &CycleLoad) -> f64 {
     let net: f64 = load.motors.iter().map(|m| m.energy_in - m.energy_regenerated).sum();
-    let shared = cfg.bool("effects.shared_dc_link").unwrap_or(false);
-    // Every drive of a shared link reports the link's resistor and line module as its own.
-    let links: Vec<&MotorLoad> =
-        if shared { load.motors.iter().take(1).collect() } else { load.motors.iter().collect() };
-    let burned: f64 = links.iter().map(|m| m.resistor_energy).sum();
+    let burned: f64 = links(cfg, load).iter().map(|m| m.resistor_energy).sum();
     if !cfg.bool("effects.dc_link").unwrap_or(false) {
         return net + burned;
     }
     let bled: f64 = load.motors.iter().map(|m| m.discharge_energy).sum();
-    let line: f64 = links
+    net + burned + bled + line_loss(cfg, load)
+}
+
+/// Every drive of a shared link reports the link's resistor and line module as its own.
+fn links<'a>(cfg: &Config, load: &'a CycleLoad) -> &'a [MotorLoad] {
+    let shared = cfg.bool("effects.shared_dc_link").unwrap_or(false);
+    if shared { &load.motors[..load.motors.len().min(1)] } else { &load.motors }
+}
+
+/// What the line module (or an S210's rectifier) loses over a cycle, J, with the DC link simulated (else 0), by `effects.dc_link`'s
+/// `ratings.line_module_efficiency` eta, of what it draws and of what it feeds back, each by itself: it draws `drawn / eta` from the line for the `drawn` it puts into the
+/// DC link and gives the mains `eta * fed` of the `fed` it takes out (`effects.regenerative_supply`), so it loses
+/// `(1/eta - 1) drawn + (1 - eta) fed`; with the load's `line_module_energy = drawn + fed` and `mains_energy = eta * fed`,
+/// `fed = mains_energy / eta`. A shared link is counted once, with the shared config's efficiency; a link of its own with
+/// its motor's (`catalog::motor_config`).
+pub fn line_loss(cfg: &Config, load: &CycleLoad) -> f64 {
+    if !cfg.bool("effects.dc_link").unwrap_or(false) {
+        return 0.0;
+    }
+    let shared = cfg.bool("effects.shared_dc_link").unwrap_or(false);
+    links(cfg, load)
         .iter()
         .map(|m| {
             let own = if shared { None } else { crate::catalog::motor_config(cfg, &m.id).ok() };
@@ -4441,8 +4511,7 @@ pub fn supply_energy(cfg: &Config, load: &CycleLoad) -> f64 {
             let fed = m.mains_energy / eta;
             (1.0 / eta - 1.0) * (m.line_module_energy - fed) + (1.0 - eta) * fed
         })
-        .sum();
-    net + burned + bled + line
+        .sum()
 }
 
 /// A motor's DC link room above the bus, J: 1/2 C (U_threshold^2 - U_bus^2) from its own `ratings.dc_link_capacitance_uf`
@@ -5939,7 +6008,9 @@ pub struct LoopPoint {
 ///
 /// Measured with `effects.gearbox_efficiency` off: at standstill the efficiency's fade with the transmitted power
 /// (`Gearbox::loss_factor`) would act as a large damper on the small-signal torque and hide the loop (a crane hoist read
-/// no gain crossover); the small-signal loop is that of the lossless gearbox. And with the motor encoders unrounded and
+/// no gain crossover); the small-signal loop is that of the lossless gearbox. So are, since they are on as shipped, the
+/// gearbox's drag, its flanks' hysteresis and the shaft's breaking away: at rest they damp the test torque, not the moving
+/// axis (the belt axis read 81.6 degrees of phase margin for 56.6). And with the motor encoders unrounded and
 /// without noise (`Controller::unrounded_encoders`), their speed still the difference per cycle: above some 270 Hz the
 /// test swing of a track of linear-motor movers is less than a count, and the rounding read its gain margin as 16.3 to
 /// 32.9 dB, mover by mover as each stood in its count, where the loop has 16.96 to 17.29 dB (its force ripple's +-2 %).
@@ -5959,11 +6030,13 @@ pub fn velocity_loop_response(
         .collect()
 }
 
-/// The config a velocity loop is measured with (`velocity_loop_response`): effects.gearbox_efficiency off.
+/// The config a velocity loop is measured with (`velocity_loop_response`): what damps the loop only at rest is off.
 pub(crate) fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
     let mut lossless = cfg.clone();
-    if lossless.get("effects.gearbox_efficiency").is_ok() {
-        lossless.set_text("effects.gearbox_efficiency = false")?;
+    for effect in ["gearbox_efficiency", "gearbox_drag", "gearbox_lost_motion", "motor_stiction"] {
+        if lossless.get(&format!("effects.{effect}")).is_ok() {
+            lossless.set_text(&format!("effects.{effect} = false"))?;
+        }
     }
     Ok(lossless)
 }
@@ -6843,7 +6916,7 @@ pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>,
             }
         }
         last = now;
-        if sim.time() > 600.0 {
+        if sim.time() > LONGEST_RUN_S {
             return Err(refused(CommandError { key: "error-cycle-timeout" }));
         }
         if let Some(first) = start.filter(|first| (sim.step - first) % every == 0) {
@@ -7307,7 +7380,9 @@ mod tests {
     /// 40 J into it, the bleeder took 2 J, so the module put 102 J in and took the 40 J out (mains 36 J arrive, through the
     /// module 142 J). The line gives 102 / 0.9 = 113.33 J and gets 36 J back, 77.33 J from the supply: the DC side's net
     /// 60 J, the bleeder's 2 J and the loss (1 / 0.9 - 1) 102 + (1 - 0.9) 40 = 15.33 J. Without the DC link simulated the
-    /// net 60 J alone.
+    /// net 60 J alone. The drives' electronics on top, over a cycle of 2 s: one prints 50 W, the other is estimated by 25 W and
+    /// 10 W/A at 3 A, 55 W: 105 W * 2 s = 210 J. And by itself the module: 1000 J drawn from the line and 800 J taken out of the
+    /// link to feed back at 0.98 lose 20 + 16 = 36 J (980 J arrive in the link, 784 J in the mains), not 0.02 of the 200 J left.
     #[test]
     fn the_supply_energy_has_the_line_modules_loss() {
         let cfg = Config::parse(
@@ -7329,9 +7404,19 @@ line_module_efficiency = 0.9
             ..MotorLoad::default()
         };
         let load = CycleLoad { motors: vec![motor], ..CycleLoad::default() };
-        assert!((supply_energy(&cfg, &load) - (102.0 / 0.9 - 36.0)).abs() < 1e-9, "{}", supply_energy(&cfg, &load));
+        assert!((link_energy(&cfg, &load) - (102.0 / 0.9 - 36.0)).abs() < 1e-9, "{}", link_energy(&cfg, &load));
         let off = Config::parse("format_version = 1\n[effects]\ndc_link = false\n").unwrap();
-        assert!((supply_energy(&off, &load) - 60.0).abs() < 1e-12);
+        assert!((link_energy(&off, &load) - 60.0).abs() < 1e-12);
+        let drives = "format_version = 1\n[effects]\ndc_link = false\n[ratings]\ndrive_power_loss_w = 0.0\nmax_mean_power_w = 130.0\n\
+                      [ratings.a]\ndrive_power_loss_w = 50.0\n[cabinet]\ndrive_loss_idle_w = 25.0\ndrive_loss_w_per_a = 10.0\n";
+        let drives = Config::parse(drives).unwrap();
+        let motor = |id: &str| MotorLoad { id: id.into(), energy_in: 30.0, rms_current: 3.0, ..MotorLoad::default() };
+        let two = CycleLoad { motors: vec![motor("a"), motor("b")], duration: 2.0, ..CycleLoad::default() };
+        assert!((supply_energy(&drives, &two) - (60.0 + 210.0)).abs() < 1e-9, "{}", supply_energy(&drives, &two));
+        let shares = cfg.to_text().unwrap().replace("0.9", "0.98");
+        let motor = MotorLoad { mains_energy: 784.0, line_module_energy: 980.0 + 800.0, ..MotorLoad::default() };
+        let load = CycleLoad { motors: vec![motor], ..CycleLoad::default() };
+        assert!((line_loss(&Config::parse(&shares).unwrap(), &load) - 36.0).abs() < 1e-9);
     }
 
     /// The tool's error while it moves is judged only where the config asks a limit for it, in m and in rad each on
@@ -7531,6 +7616,15 @@ line_module_efficiency = 0.9
         let two = CycleLoad { guides: vec![guide(2000.0, 0.1), guide(1000.0, 3.0)], ..load.clone() };
         close(guide_life_km(&cfg, &two).unwrap(), 781.25, "lowest guide km");
         close(guide_life_h(&cfg, &two).unwrap(), 578.704, "lowest guide h");
+        // On rollers: (5000 / 1000)^(10/3) * 100 km = 213.75 * 100 km, 23 750 h at 0.25 m/s; and the mean of a load of 1000 N over one
+        // half of the way and 2000 N over the other is ((1 + 2^(10/3)) / 2)^0.3 kN = 1671.3 N, with balls (4.5)^(1/3) = 1651.0 N.
+        let mut rollers = cfg.clone();
+        rollers.set_text_within("ratings.guide_rollers = true", &cfg, &["ratings.guide_rollers"]).unwrap();
+        close(guide_life_km(&rollers, &load).unwrap(), 21374.7, "roller guide km");
+        close(guide_life_h(&rollers, &load).unwrap(), 23749.7, "roller guide h");
+        let half = |p: f64| mean_load(0.5 * 1000f64.powf(p) + 0.5 * 2000f64.powf(p), 1.0, p);
+        close(half(guide_life_law(&rollers).0), 1671.266, "mean on rollers");
+        close(half(guide_life_law(&cfg).0), 1650.96, "mean on balls");
         // What a config or a machine lacks gives no figure: no output torque, no radial load, no rating.
         assert_eq!(belt_tooth_utilisation(&cfg, &MotorLoad { gearbox_torque: None, ..m.clone() }).unwrap(), None);
         assert_eq!(pulley_bearing_life_h(&cfg, &MotorLoad { radial_load_equivalent: None, ..m.clone() }), None);

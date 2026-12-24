@@ -1,5 +1,7 @@
 # What a motor has to do: a force for every kilogram it speeds up.
 machine = "single-axis"
+# The bare law: without the gearbox's own drag and play, which every machine as shipped has.
+set = { "effects.gearbox_drag" = false, "effects.gearbox_lost_motion" = false, "effects.motor_stiction" = false }
 
 [[step]]
 highlight = ["motor"]

@@ -1,7 +1,7 @@
 //! The motors of the catalogue that are no servo motors: stepper motors (`stepper`) and induction motors (`induction`), as
 //! `parts.motor` puts them into a config of that `motor.kind`.
 
-use super::{Row, number, rows, set, set_curve, set_if_present, table, table_names, unknown};
+use super::{Row, number, rows, set, set_curve, set_if_present, set_or_add, table, table_names, unknown};
 use sim_core::{Config, ConfigError};
 use std::f64::consts::{SQRT_2, TAU};
 
@@ -193,6 +193,8 @@ struct Plate {
     torque: f64,
     breakdown_torque: f64,
     starting_current: f64,
+    /// What of the rated losses is the iron's, W: 0 books them all on the windings.
+    iron: f64,
 }
 
 impl Plate {
@@ -257,11 +259,11 @@ impl Plate {
 /// The equivalent circuit an induction motor's name plate leads to [estimate]: no maker prints the resistances and
 /// inductances. The rated point (torque, speed, voltage, current, power factor) and the breakdown torque fix the rotor
 /// resistance, the magnetizing reactance and the leakage (taken alike in stator and rotor) for a given stator resistance. That
-/// is at most what the rated losses leave beside the rotor's, (P_in - T omega_s) / (3 I^2), all of them taken as the
-/// stator winding's; it is lowered until the current with the rotor locked is no higher than the printed one.
+/// is at most what the rated losses leave beside the rotor's, (P_in - T omega_s) / (3 I^2), all of them but `Plate::iron`
+/// taken as the stator winding's; it is lowered until the current with the rotor locked is no higher than the printed one.
 fn circuit(plate: &Plate) -> Option<Circuit> {
     let input = 3.0 * plate.voltage * plate.current * plate.power_factor;
-    let most = (input - plate.torque * plate.synchronous) / (3.0 * plate.current * plate.current);
+    let most = (input - plate.iron - plate.torque * plate.synchronous) / (3.0 * plate.current * plate.current);
     let fits = |stator: f64| plate.with_breakdown(stator).filter(|c| plate.starting(c) <= plate.starting_current);
     if let Some(c) = fits(most) {
         return Some(c);
@@ -280,6 +282,18 @@ fn circuit(plate: &Plate) -> Option<Circuit> {
 
 /// The equivalent circuit of an induction motor of the catalogue; `None` for a part number that is none.
 pub fn induction_circuit(article: &str) -> Option<Circuit> {
+    circuit_beside(article, 0.0)
+}
+
+/// The iron loss of an induction motor of the catalogue at its rated voltage and frequency, W [estimate]: 20 % of its printed
+/// losses at full load, the mean of common motors (15 to 25 %). Its efficiencies at part load do not tell it: what they leave
+/// at no load beside the magnetizing current's copper loss comes out at 0 for the motors with six and eight poles.
+fn induction_iron(article: &str) -> Option<f64> {
+    let (_, row, _) = find(article)?;
+    Some(0.2 * number(&row, "rated_power_w")? * (1.0 / number(&row, "efficiency_full_load")? - 1.0))
+}
+
+fn circuit_beside(article: &str, iron: f64) -> Option<Circuit> {
     let (kind, row, _) = find(article)?;
     if kind != "induction" {
         return None;
@@ -297,6 +311,7 @@ pub fn induction_circuit(article: &str) -> Option<Circuit> {
         torque,
         breakdown_torque: get("breakdown_torque_ratio")? * torque,
         starting_current: get("starting_current_ratio")? * current,
+        iron,
     })
 }
 
@@ -307,7 +322,14 @@ fn induction(cfg: &mut Config, article: &str, brake: bool, need: Need) -> Result
     if brake {
         return Err(unknown("motor", &format!("{article} with brake")));
     }
-    let c = induction_circuit(article).ok_or_else(|| unknown("motor", article))?;
+    let mut c = induction_circuit(article).ok_or_else(|| unknown("motor", article))?;
+    // With the iron loss on it is told apart from the stator winding's.
+    if cfg.bool("effects.iron_loss").unwrap_or(false) {
+        let beside = induction_iron(article).and_then(|iron| Some((iron, circuit_beside(article, iron)?)));
+        let (iron, circuit) = beside.ok_or_else(|| unknown("motor", article))?;
+        c = circuit;
+        set_or_add(cfg, "motor.rated_iron_loss_w", iron)?;
+    }
     let frequency = need("rated_frequency_hz")?;
     let (torque, speed, current) = (need("rated_torque_nm")?, need("rated_speed_rad_s")?, need("rated_current_a")?);
     let pairs = need("pole_pairs")?;
@@ -386,12 +408,26 @@ mod tests {
             torque,
             breakdown_torque: breakdown,
             starting_current: at(1.0).0 * 1.0001,
+            iron: 0.0,
         };
         let c = circuit(&plate).unwrap();
         for (found, wanted, what) in
             [(c.stator, rs, "Rs"), (c.rotor, rr, "Rr"), (c.leakage, x, "X"), (c.magnetizing, xm, "Xm")]
         {
             assert!((found / wanted - 1.0).abs() < 2e-3, "{what}: {found}, {wanted}");
+        }
+    }
+
+    /// 1LE1003-0EB4 by hand: 1500 W (1 / 0.853 - 1) = 258.50 W lost, a fifth of it 51.70 W in the iron. Every motor of the
+    /// catalogue has a circuit beside its iron loss, whose stator winding loses that much less at most.
+    #[test]
+    fn a_fifth_of_the_printed_losses_is_the_iron_s() {
+        assert!((induction_iron("1LE1003-0EB4").unwrap() - 51.70).abs() < 0.01);
+        for article in other_motor_articles("induction") {
+            let iron = induction_iron(article).unwrap();
+            let (all, beside) = (induction_circuit(article).unwrap(), circuit_beside(article, iron));
+            let beside = beside.unwrap_or_else(|| panic!("{article}"));
+            assert!(iron > 0.0 && beside.stator > 0.0 && beside.stator <= all.stator * (1.0 + 1e-9), "{article}");
         }
     }
 
@@ -415,6 +451,7 @@ mod tests {
                 torque,
                 breakdown_torque: 0.0,
                 starting_current: 0.0,
+                iron: 0.0,
             };
             let breakdown = plate.breakdown(&c) / torque / get("breakdown_torque_ratio");
             assert!((breakdown - 1.0).abs() < 1e-6, "{article}: breakdown torque {breakdown} of the printed one");

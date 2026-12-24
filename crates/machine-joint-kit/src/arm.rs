@@ -7,7 +7,7 @@
 //! and `tool_max`; poses near a singularity (`workspace.max_condition_number`) are refused.
 //!
 //! Config `[arm]`: `urdf_file` (a path, or "builtin:six-axis" / "builtin:scara" / "builtin:five-axis" /
-//! "builtin:seven-axis" / "builtin:palletiser" / "builtin:arm-on-track" for the files in `urdf/`), `gear_ratios` (one per motor, before any
+//! "builtin:dual-scara" / "builtin:seven-axis" / "builtin:palletiser" / "builtin:arm-on-track" for the files in `urdf/`), `gear_ratios` (one per motor, before any
 //! screw), `payload_kg`, `payload_offset_m` (its centre from the URDF's tip frame) and `payload_inertia_kgm2` (about its
 //! centre in the tip frame: xx, yy, zz, xy, xz, yz), `joint_coupling` (the URDF's joints as sums of the motors' joints,
 //! one row per URDF joint: a parallelogram that keeps a palletiser's flange level; `[]` for one motor per joint).
@@ -50,9 +50,10 @@ mod scene;
 mod tests;
 use failures::Failures;
 
-const BUILTIN: [(&str, &str); 6] = [
+const BUILTIN: [(&str, &str); 7] = [
     ("builtin:six-axis", include_str!("../urdf/six-axis.urdf")),
     ("builtin:scara", include_str!("../urdf/scara.urdf")),
+    ("builtin:dual-scara", include_str!("../urdf/dual-scara.urdf")),
     ("builtin:five-axis", include_str!("../urdf/five-axis.urdf")),
     ("builtin:seven-axis", include_str!("../urdf/seven-axis.urdf")),
     ("builtin:palletiser", include_str!("../urdf/palletiser.urdf")),
@@ -71,6 +72,8 @@ pub struct Arm {
     moving: Chain,
     /// Each body's inertial as built, which `set_link_change` changes from.
     built: Vec<Inertial>,
+    /// The number of its first motor among the machine's: 0 but for the second of two arms (`dual`).
+    first: usize,
     g: f64,
     /// The payload in the last body's frame (fixed to it), or on the swing's last body.
     payload: Inertial,
@@ -897,19 +900,20 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 /// The arm of `chain`, its joints' gear ratios `ratios`: `build`'s from the URDF file, a machine file's from its joints.
 pub fn build_chain(cfg: &Config, chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
-    let (arm, joints, axes) = assemble(cfg, chain, ratios)?;
+    let (arm, joints, axes) = assemble(cfg, chain, ratios, 0)?;
     machine(cfg, arm, joints, axes)
 }
 
 /// The arm, its motors' joints (each with its gear's lever and its unit) and its tool axes.
-type Assembled = (Arm, Vec<(RotaryJoint, Option<f64>, &'static str)>, Vec<AxisInfo>);
+pub type Assembled = (Arm, Vec<(RotaryJoint, Option<f64>, &'static str)>, Vec<AxisInfo>);
 
-fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assembled, ConfigError> {
+/// `first` the number of the arm's first motor among the machine's.
+pub fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>, first: usize) -> Result<Assembled, ConfigError> {
     let bars = bars(cfg, &mut chain)?;
     let u = chain.len();
     let coupling = coupling(cfg, u)?;
     let n = coupling.as_ref().map_or(u, |c| c[0].len());
-    if n == 0 || n > MOTOR_IDS.len() {
+    if n == 0 || first + n > MOTOR_IDS.len() {
         return Err(ConfigError::Invalid("arm.urdf_file".into()));
     }
     // The URDF joint that a motor joint is alone in, with its factor: its limits and its kind are the motor joint's.
@@ -935,7 +939,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
     if ratios.len() != n || ratios.iter().any(|x| !(*x > 0.0)) {
         return Err(ConfigError::Invalid("arm.gear_ratios".into()));
     }
-    let owns: Vec<Config> = (0..n).map(|k| motor_config(cfg, MOTOR_IDS[k])).collect::<Result<_, _>>()?;
+    let owns: Vec<Config> = (0..n).map(|k| motor_config(cfg, MOTOR_IDS[first + k])).collect::<Result<_, _>>()?;
     let rack = if cfg.get("rack").is_ok() { Some(RackPinion::from_config(cfg)?) } else { None };
     let screw = if rack.is_none() && prismatic.iter().any(|p| *p) { Some(BallScrew::from_config(cfg)?) } else { None };
     // The gearbox lives take a motor's speed through its own `gearbox.ratio` (`analysis::output_rpm`, the motor's table
@@ -1029,7 +1033,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
             joint.range = if factor > 0.0 { (low / factor, high / factor) } else { (high / factor, low / factor) };
         }
         let unit = if prismatic[k] { "m" } else { "rad" };
-        axes.push(axis(cfg, AXIS_IDS[k], JOINT_KEYS[k], unit, joint.range)?);
+        axes.push(axis(cfg, AXIS_IDS[first + k], JOINT_KEYS[first + k], unit, joint.range)?);
         joints.push((joint, lever, unit));
     }
     bar_springs(cfg, &mut joints)?;
@@ -1084,6 +1088,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
         moving,
         payload,
         swing,
+        first,
         g: gravity(cfg)?,
         attached: true,
         payload_share: 1.0,
@@ -1217,6 +1222,10 @@ fn payload_about(in_tip: &Inertial, tip_rot: &M3) -> Inertial {
 const ROOM: usize = 10;
 
 impl Arm {
+    /// Whether a payload hangs on its flange.
+    pub fn carries(&self) -> bool {
+        self.attached && self.payload.mass > 0.0
+    }
     /// The dynamics of the chain `moving` and the bars, M_c and h_c over the chain's joints, taken to the mechanism's
     /// joints q (qm = T q): M = T^T M_c T, h = T^T h_c. A bar pinned before the rocking's first body (the crank) turns with
     /// the motor joint alone: it goes by the joints without the rocking, and by T without its column (`Rocking`).
@@ -2421,7 +2430,7 @@ impl Mechanism for Arm {
     fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut out = Vec::new();
         for k in 0..self.ratios.len() {
-            let (id, key) = (MOTOR_IDS[k], JOINT_KEYS[k]);
+            let (id, key) = (MOTOR_IDS[self.first + k], JOINT_KEYS[self.first + k]);
             match (self.prismatic[k], &self.screw, &self.strain_waves[k], &self.racks[k]) {
                 (_, _, _, Some((r, ..))) => out.extend([
                     r.signal_info(id, key),
@@ -2488,13 +2497,14 @@ impl Mechanism for Arm {
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut out = Vec::new();
         for k in 0..self.ratios.len() {
+            let at = self.first + k;
+            let id = MOTOR_IDS[at];
             if let Some((r, _, radial)) = &self.racks[k] {
-                let id = MOTOR_IDS[k];
-                out.extend(r.rating_checks(id, k));
+                out.extend(r.rating_checks(id, at));
                 out.extend(radial.map(|limit| RatingCheck {
                     check: "gearbox-radial-load",
                     signal: format!("rack.{id}.radial_load"),
-                    motor: Some(k),
+                    motor: Some(at),
                     limit,
                     life: false,
                     pair: None,
@@ -2503,8 +2513,8 @@ impl Mechanism for Arm {
                 continue;
             }
             match (self.prismatic[k], &self.screw, &self.strain_waves[k], self.required_life) {
-                (true, Some(s), ..) => out.extend(s.rating_checks(MOTOR_IDS[k], k, self.required_life)),
-                (false, _, Some(g), Some(life)) => out.push(g.rating_check(MOTOR_IDS[k], k, life)),
+                (true, Some(s), ..) => out.extend(s.rating_checks(id, at, self.required_life)),
+                (false, _, Some(g), Some(life)) => out.push(g.rating_check(id, at, life)),
                 _ => {}
             }
         }

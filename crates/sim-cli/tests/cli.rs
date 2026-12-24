@@ -51,7 +51,7 @@ macro_rules! per_machine {
     machine_29 29,
     machine_30 30,
     machine_31 31,
-    machine_32 32);
+    machine_32 32, machine_33 33, machine_34 34, machine_35 35, machine_36 36);
         }
     };
     (@at $check:ident, $($test:ident $index:literal),*) => {
@@ -62,7 +62,7 @@ macro_rules! per_machine {
     };
 }
 
-const PER_MACHINE_TESTS: usize = 33;
+const PER_MACHINE_TESTS: usize = 37;
 
 #[test]
 fn every_machine_has_its_test() {
@@ -1840,17 +1840,14 @@ fn a_path_tolerance_shortens_a_rounded_path_and_the_deviation_is_reported() {
             end[1] + 0.1 * dz
         );
         std::fs::write(&path, pieces).unwrap();
-        // `analyze` ends its error stream with how the run was started (effects.thermal_warm_start, since 13 November):
-        // what it says before that line.
+        // `analyze` ends its error stream with how the run was started (effects.thermal_warm_start, since 13 November) and
+        // what the result leaves out: what it says before those lines.
         let said_before_start = |out: &Output| {
             let all = text(&out.stderr);
-            let (said, start) = all.trim_end().rsplit_once('\n').unwrap_or(("", all.trim_end()));
-            assert!(
-                start.starts_with("Thermal start: ") || start.starts_with("Thermischer Start: "),
-                "{}: {all:?}",
-                entry.id
-            );
-            said.to_string()
+            let start = ["Thermal start: ", "Thermischer Start: "].iter().find_map(|s| all.find(s));
+            let start = start.unwrap_or_else(|| panic!("{}: {all:?}", entry.id));
+            assert!(start == 0 || all[..start].ends_with('\n'), "{all:?}");
+            all[..start].trim_end().to_string()
         };
         let analysed = |extra: &[&str]| -> (f64, String) {
             let out = cli(&[&["analyze", entry.id, "--path", &path], extra].concat());
@@ -3446,7 +3443,7 @@ fn the_commissioning_commands_do_their_work() {
     assert!(text(&networks.stdout).lines().any(|l| l.starts_with("link_lowest,dip,")), "{}", text(&networks.stdout));
     // The bands: the last two columns, around the value.
     let few = ["--bands", "--samples", "2"];
-    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "1"]] {
+    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "2"]] {
         let banded = cli(&[command, &few].concat());
         assert_judged(&banded);
         let out = text(&banded.stdout);
