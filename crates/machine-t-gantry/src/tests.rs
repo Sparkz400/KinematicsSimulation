@@ -2702,8 +2702,7 @@ fn the_base_feels_the_t_gantry_in_the_tool_poses_frame() {
 /// highest under the carriage, what `beam.stress` says; nothing at the posts; the upper edge pressed, and so the lower pulled.
 #[test]
 fn the_beams_stress_is_drawn_along_it_as_its_moment_by_hand() {
-    let text = ENTRY.default_config.replace("\nspan_m = 1.3", "\nspan_m = 1.3\nsection_modulus_m3 = 3.0e-5");
-    let m = machine(Config::parse(&text).unwrap(), &["effects.beam_sag = true"]);
+    let m = machine(ENTRY.config(), &["beam.section_modulus_m3 = 3.0e-5", "effects.beam_sag = true"]);
     let (mut s, mut hold) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&[0.35, 0.1], &mut s, &mut hold);
     let mut values = Vec::new();

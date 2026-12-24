@@ -752,6 +752,11 @@ fn the_tool_space_cycles_pass_their_verdicts() {
 /// One steel tube of 60 x 4 mm, 0.8 m long and 4.5 kg, on a joint about y, lying along x: as a link that bends
 /// (effects.link_bending) it is a cantilever from its joint, with nothing at its tip.
 fn one_bending_link() -> Box<dyn Machine> {
+    one_link(true)
+}
+
+/// That link, bending or stiff.
+fn one_link(bends: bool) -> Box<dyn Machine> {
     let path = std::env::temp_dir().join(format!("joint-kit-test-one-link-{}.urdf", std::process::id()));
     std::fs::write(
         &path,
@@ -786,7 +791,7 @@ fn one_bending_link() -> Box<dyn Machine> {
         format!("arm.urdf_file = {:?}", path.to_str().unwrap()),
         "arm.gear_ratios = [120.0]".into(),
         "effects.payload = false".into(),
-        "effects.link_bending = true".into(),
+        format!("effects.link_bending = {bends}"),
         "link_bending.outer_diameter_m = [0.06]".into(),
         "link_bending.wall_m = [0.004]".into(),
         "link_bending.youngs_modulus_pa = 2.1e11".into(),
@@ -795,6 +800,31 @@ fn one_bending_link() -> Box<dyn Machine> {
         cfg.set_text(&edit).unwrap();
     }
     (URDF_ARM.build)(&cfg).unwrap()
+}
+
+/// The same tube level and stiff, with no bending effect: its weight m g L / 2 = 4.5 x 9.80665 x 0.4 = 17.652 N m at the joint
+/// over W = 9.24215e-6 m^3 is 1.90995 MPa, the exact beam's, pulled above and pressed below; none at its free end. Hanging
+/// down, 44.130 N on pi / 4 (60^2 - 52^2) = 703.7 mm^2 pull it with 0.06271 MPa at the joint.
+#[test]
+fn a_stiff_links_stress_needs_no_bending_effect() {
+    let m = one_link(false);
+    let shown = |q: f64| {
+        let (mut state, mut torque) = (Vec::new(), vec![0.0]);
+        m.equilibrium(&[q], &mut state, &mut torque);
+        let mut scene = sim_core::Scene::default();
+        m.scene(&state, &mut scene);
+        m.stresses(&state, &torque, &mut scene.parts);
+        let part = scene.parts.into_iter().find(|p| p.stress.is_some()).unwrap();
+        let sim_core::Shape::Segment { to, .. } = part.shape else { panic!() };
+        let [_, y, z] = part.strip(to).0;
+        let [joint, tip] = part.stress.unwrap().ends;
+        // What bending adds at the tube's top.
+        (joint[0], y[2] * joint[1] + z[2] * joint[2], y[2] * tip[1] + z[2] * tip[2])
+    };
+    let (pull, top, free) = shown(0.0);
+    near(top, 1.909_95e6, 1e-4, "level, at the joint");
+    assert!(pull.abs() < 1.0 && free.abs() < 1.0, "{pull} {free}");
+    near(shown(std::f64::consts::FRAC_PI_2).0, 0.062_71e6, 1e-3, "hanging, at the joint");
 }
 
 /// The one-way bend's Ritz pair over w = a xi^2 + b xi^3 (`arm::BentLink`) by hand: a cantilever of E I `ei`, its own

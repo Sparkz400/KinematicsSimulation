@@ -325,6 +325,12 @@ payload = true
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn connecting rods carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] a steel shank of 30 mm: 1.1 kg over the 0.2 m, the rest of the 3 kg its two heads.
+[[section]]
+part = "rod"
+round_mm = [30.0, 0.0]
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds]
 brake.engage_delay_s = [0.01, 0.06]

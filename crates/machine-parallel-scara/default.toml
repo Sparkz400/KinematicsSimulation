@@ -762,6 +762,12 @@ vertical_axis = ""
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn forearms carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] a carbon tube 20 x 1.5 mm as the D3's: 0.1 kg of a rod's 0.3 kg, the rest its ball cups and end pieces.
+[[section]]
+part = "forearm"
+round_mm = [20.0, 17.0]
+
 [bounds]
 screw.friction_coefficient = [0.002, 0.01]
 brake.engage_delay_s = [0.01, 0.06]

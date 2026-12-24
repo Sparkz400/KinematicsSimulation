@@ -907,6 +907,8 @@ pub trait Mechanism: Send {
     /// The forces worth seeing (`Machine::forces`), at the joints' places, speeds and accelerations and the force (torque)
     /// `force` each transmission gives its joint, as `signals` has them.
     fn forces(&self, _moving: Moving, _out: &mut Vec<sim_core::Arrow>) {}
+    /// Gives the scene's parts the stress in them (`Machine::stresses`).
+    fn stresses(&self, _moving: Moving, _parts: &mut [sim_core::Part]) {}
     fn scene_point(&self, _tool: &[f64]) -> Option<[f64; 3]> {
         None
     }
@@ -1574,6 +1576,17 @@ impl<M: Mechanism> JointMachine<M> {
     /// Where the passive joints' angles start in the state; their speeds follow them.
     fn passive_at(&self) -> usize {
         self.n() * if self.elastic { 5 } else { 3 }
+    }
+
+    /// Calls `with` with how the joints are and move, and the obstacle's push.
+    fn moving<R>(&self, s: &[f64], torque: &[f64], with: impl FnOnce(Moving) -> R) -> R {
+        let ((q, qd), (acc, force)) = (self.all_joints(s), self.motion(s, torque));
+        let along = |key: &str| {
+            let place = self.axes.iter().position(|a| a.key == key).filter(|&i| self.axes[i].unit == "m");
+            place.and_then(|i| self.push.get(i)).copied().unwrap_or(0.0)
+        };
+        let push = ["axis-x", "axis-y", "axis-z"].map(along);
+        with(Moving { q: &q, qd: &qd, qdd: &acc, force: &force, push })
     }
 
     /// All joints' positions and speeds, passive ones after the driven ones.
@@ -2884,13 +2897,10 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         self.mechanism.bent_scene(&q, self.flex_state(s).0, &rotor, &speed, out);
     }
     fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
-        let ((q, qd), (acc, force)) = (self.all_joints(s), self.motion(s, torque));
-        let along = |key: &str| {
-            let place = self.axes.iter().position(|a| a.key == key).filter(|&i| self.axes[i].unit == "m");
-            place.and_then(|i| self.push.get(i)).copied().unwrap_or(0.0)
-        };
-        let push = ["axis-x", "axis-y", "axis-z"].map(along);
-        self.mechanism.forces(Moving { q: &q, qd: &qd, qdd: &acc, force: &force, push }, out);
+        self.moving(s, torque, |moving| self.mechanism.forces(moving, out));
+    }
+    fn stresses(&self, s: &[f64], torque: &[f64], parts: &mut [sim_core::Part]) {
+        self.moving(s, torque, |moving| self.mechanism.stresses(moving, parts));
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         self.mechanism.scene_point(tool)

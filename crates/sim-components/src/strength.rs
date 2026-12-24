@@ -670,7 +670,8 @@ impl Watch {
                 vec![term("F", *press, "N", "term-run"), safety.clone(), term("Fk", bears, "N", "term-buckling-load")];
             put("strut-buckling", &strut.id, press * strut.safety_factor / bears, "F * S / Fk", terms);
             let terms = vec![term("F", *pull, "N", "term-run"), safety, term("Fy", yields, "N", "term-yield-load")];
-            put("strut-tension", &strut.id, pull * strut.safety_factor / yields, "F * S / Fy", terms);
+            let used = crate::carried::axial(*pull, section.area) * strut.safety_factor / strut.yield_strength_pa;
+            put("strut-tension", &strut.id, used, "F * S / Fy", terms);
         }
         let times = s.life_h.map_or(f64::NAN, |h| h * 3600.0 / duration);
         let factor = s.fatigue_factor.unwrap_or(f64::NAN);

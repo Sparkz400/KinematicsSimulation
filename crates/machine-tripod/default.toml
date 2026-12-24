@@ -509,6 +509,12 @@ payload = false
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn legs carry their force over, for the stress shown in them (no part of the physics).
+# [catalogue] the ball screw's root (screw.root_diameter_m), the thinnest place of the leg.
+[[section]]
+part = "rod"
+round_mm = [17.324, 0.0]
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds]
 screw.friction_coefficient = [0.002, 0.01]

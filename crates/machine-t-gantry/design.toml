@@ -7,6 +7,7 @@ stays = [
     "mass.payload_kg",
     "beam.carriage_at_zero_m",
     "beam.bending_stiffness_nm2",
+    "beam.section_modulus_m3",
     "beam.mass_kg_m",
     "beam.damping_ratio",
 ]

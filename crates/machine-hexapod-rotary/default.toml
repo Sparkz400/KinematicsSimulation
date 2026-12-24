@@ -561,6 +561,12 @@ tilt_stiffness_x_nm_rad = 0.0
 tilt_stiffness_y_nm_rad = 0.0
 tilt_stiffness_z_nm_rad = 0.0
 
+# What the drawn rods carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] the tube of [rod].
+[[section]]
+part = "rod"
+round_mm = [20.0, 16.0]
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds]
 brake.engage_delay_s = [0.01, 0.06]

@@ -480,6 +480,8 @@ payload = false
 # The arms' tubes as they are drawn and checked for collisions, per joint (0: as the arm's size has it). [estimate]
 [link_bending]
 outer_diameter_m = [0.12, 0.1, 0.0]
+# [estimate] Their walls, as config/scara.toml's: for the stress shown in them.
+wall_m = [0.008, 0.006, 0.0]
 
 # With effects.base_compliance [estimate]: the arms' common base and its table tilt about x and y at 30 Hz (60 kg m^2
 # about the floor, twice one arm's: k = 60 (2 pi 30)^2 = 2.1e6 N m/rad) and twist about z at 40 Hz (25 kg m^2: 11 of a
