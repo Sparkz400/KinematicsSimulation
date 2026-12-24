@@ -832,7 +832,7 @@ reports can be put on any part. Every value is the design's own: mark estimates 
 | `length_m`, `effective_length_factor` | m, – | Its length and how its ends are held: 1 hinged at both (left out), 0.7 one clamped, 0.5 both clamped, 2 one end free. |
 | `round_mm`, `tube_mm`, `profile` | mm | One of them: `[outer, inner]` diameter, `[height, width, wall]`, or a catalogue profile's name; `material` `"steel"` or `"aluminium"` with the first two, or `young_modulus_pa`. A screw: its core diameter. |
 | `yield_strength_pa`, `safety_factor` | Pa, – | Of the material; asked for against buckling and yielding. |
-| `[[strength.weld]]` | | A weld, a hole or a notch judged by its nominal stress: `force` / `area_m2` + `moment` / `modulus_m3` + `stress` (a signal that is a stress), and `shear` / `shear_area_m2`. |
+| `[[strength.weld]]` | | A weld, a hole or a notch judged by its nominal stress: `force` / `area_m2` + `moment` / `modulus_m3` + `stress` (a signal that is a stress), the moment also with the other sign for the other side, and `shear` / `shear_area_m2`. |
 | `detail_category_pa`, `shear_category_pa` | Pa | The stress range it bears 2 million times: the detail category of EN 1993-1-9 (tables 8.1 to 8.10) or the FAT class of the IIW. |
 | `curve` | | `"en"` (left out) or `"iiw"`. |
 | `reversing` | | `true` where the signal is a size whose direction may turn round (a resultant force): every peak then swings to both sides. |

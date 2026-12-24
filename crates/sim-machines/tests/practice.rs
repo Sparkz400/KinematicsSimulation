@@ -158,6 +158,35 @@ fn the_zeros_used_as_the_note_says_leave_no_error() {
     }
 }
 
+/// The other way round: a SCARA's tool angle measured to 0.1 urad beside places to 50 um. The angle shows only the sum of
+/// the joints' zeros, the places each of them, however little they weigh beside it: joint 1 stands 0.2 degrees further than
+/// its motor says (ratio 100: 0.34907 rad at the motor), joint 2 0.3 degrees back (ratio 80: -0.41888 rad). 50 um over some
+/// 0.3 m and 48 poses are some 2e-5 rad at a joint, 2 mrad at its motor.
+#[test]
+fn a_good_angle_does_not_hide_what_the_places_show() {
+    let entry = find("scara").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("kinematics.tool_space", true.into()).unwrap();
+    let machine = (entry.build)(&cfg).unwrap();
+    let axes = machine.axes().to_vec();
+    let noise = std::cell::RefCell::new(sim_core::testkit::Noise(7));
+    let real = |given: &[f64]| {
+        let mut q = given[axes.len()..].to_vec();
+        (q[0], q[1]) = (q[0] + 0.34907, q[1] - 0.41888);
+        let mut tool = vec![0.0; axes.len()];
+        machine.forward(&q, &mut tool);
+        let mut noise = noise.borrow_mut();
+        let of = tool.iter().zip(&axes);
+        of.map(|(v, a)| v + (2.0 * noise.uniform() - 1.0) * if a.unit == "rad" { 1e-7 } else { 5e-5 }).collect()
+    };
+    let poses = measured(entry, &cfg, 60, real);
+    let found = fit(entry, &cfg, &poses, true).unwrap().findings;
+    for (motor, zero) in [(0, 0.34907), (1, -0.41888)] {
+        let row = found.get("zero_offset", machine.motors()[motor].id).unwrap_or_else(|| panic!("{}", found.csv()));
+        assert!((row.value - zero).abs() < 0.01, "{row:?}");
+    }
+}
+
 /// A delta with a turning tool, measured to 10 um and, by a poor instrument, to 5 mrad: the tool's turn says nothing about the
 /// arms, so the angles beside the places leave the arms' zeros as certain as the places alone do (to a tenth for the
 /// estimated scatter). Counted alike, 5 mrad would weigh as 5 mm and make each some hundred times less certain.
@@ -328,6 +357,37 @@ fn the_cable_and_the_cabinet_follow_from_the_cycle() {
     assert!((value("cabinet_heat") - heat).abs() < 1e-3 * heat, "{} {heat}\n{}", value("cabinet_heat"), found.csv());
     assert!((value("cabinet_surface") - 1.996).abs() < 1e-9);
     assert!((value("cabinet_temperature") - (30.0 + value("cabinet_heat") / (5.5 * 1.996))).abs() < 1e-9);
+}
+
+/// 100 m of 1.5 mm^2 are 0.02063 * 100 / 1.5 = 1.3753 ohm a conductor. A stepper has two to each of its two phases: 2.7507 ohm
+/// times the square of its current vector's 3.5 A is their loss, 100 * 2.7507 * 3.5 / 48 = 20.06 % of its 48 V their drop. An
+/// induction motor has three, 4.126 ohm times its phase current squared. What the cable warms with the line gives, no more;
+/// some of it on the lift comes from the falling load, which the braking resistor had.
+#[test]
+fn a_cable_has_the_conductors_its_motor_needs() {
+    for (file, ohm) in [("stepper-axis", 2.7507), ("induction-lift", 4.126)] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../machines/{file}.toml"));
+        let entry = sim_machines::load_file(&path).unwrap();
+        let study = |metres: f64| {
+            let mut cfg = entry.config();
+            for text in [&*format!("wiring.motor_cable_length_m = {metres:.1}"), "wiring.motor_cable_mm2 = 1.5"] {
+                set_config_text(entry, &mut cfg, text).unwrap();
+            }
+            electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap()
+        };
+        let (none, long) = (study(0.0), study(100.0));
+        let value =
+            |f: &sim_components::finding::Findings, q: &str| f.rows.iter().find(|r| r.quantity == q).unwrap().value;
+        let loss = value(&long, "motor_cable_loss");
+        // The drive's own loss in the table is 25 W + 10 W/A.
+        let rms = (value(&long, "drive_loss") - 25.0) / 10.0;
+        assert!((loss / (ohm * rms * rms) - 1.0).abs() < 1e-3, "{file}: {loss} {rms}");
+        let drawn = value(&long, "supply_power") - value(&none, "supply_power");
+        assert!((0.6..1.05).contains(&(drawn / loss)), "{file}: {drawn} {loss}");
+        if file == "stepper-axis" {
+            assert!((value(&long, "motor_cable_drop") - 20.06).abs() < 0.1, "{}", long.csv());
+        }
+    }
 }
 
 /// The machine's config with one more line in its `[bounds]`.
@@ -643,4 +703,17 @@ fn every_machine_builds_at_the_bounds_of_its_worst_stop() {
             assert!(path != "mass.payload_kg" || low <= 1e-3 * cfg.f64(&path).unwrap(), "{}: {low}", entry.id);
         }
     }
+}
+
+/// A switch that is no yes or no is refused on a closed-loop stepper as on every other motor; it was read as off.
+#[test]
+fn a_closed_steppers_switch_must_be_one() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/stepper-servo-axis.toml");
+    let entry = sim_machines::load_file(&path).unwrap();
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    assert!(sim_components::Sim::new(entry, &cfg).is_ok());
+    let text = cfg.to_text().unwrap();
+    let wrong = text.replace("field_weakening = false", "field_weakening = \"yes\"");
+    assert_ne!(text, wrong);
+    assert!(sim_components::Sim::new(entry, &Config::parse(&wrong).unwrap()).is_err());
 }

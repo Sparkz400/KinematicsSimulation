@@ -330,6 +330,36 @@ fn the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way() {
     }
 }
 
+/// What is added to an axis's setpoint (`Controller::setpoint_offset`: a step response, a learned correction) reaches the
+/// cylinder's loop as it does a motor's: a step of 5 mm ends within the axis's 0.5 mm of it. It stood still, so its step
+/// had no rise time and its frequency response no gain.
+#[test]
+fn a_step_reaches_the_cylinder_that_is_an_axis() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let step = sim_components::analysis::step_response(entry, &cfg, 1, 5e-3, 1.0).unwrap();
+    let end = step.trace.last().unwrap().1;
+    assert!((end - 5e-3).abs() < 5e-4, "{end}");
+}
+
+/// A scale reads the cylinder that is a tool axis where its rod is, as the tool has it on a stiff machine. A position loop
+/// on that scale (effects.load_encoder) and the error budget, which reads it, take such a machine (both panicked).
+#[test]
+fn a_scale_reads_the_cylinder_that_is_an_axis() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let mut cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    cfg.set("effects.load_encoder", true.into()).unwrap();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.command(Command::MoveTo(vec![0.2, 0.05])).unwrap();
+    sim.run(1.0, |_| {});
+    let [mut tool, mut scale, mut rate] = [[0.0; 2]; 3];
+    sim.machine.tool_state(&sim.state, &mut tool, &mut rate);
+    sim.machine.scale_state(&sim.state, &mut scale, &mut rate);
+    assert_eq!(scale[1], tool[1]);
+    assert!((scale[0] - 0.2).abs() < 1e-4 && (scale[1] - 0.05).abs() < 5e-4, "{scale:?}");
+    sim_components::error_budget::budget(entry, &entry.config()).unwrap();
+}
+
 /// A tool axis needs a valve that meters.
 #[test]
 fn a_cylinder_on_a_switching_valve_is_no_tool_axis() {

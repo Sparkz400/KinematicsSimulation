@@ -835,6 +835,8 @@ pub struct Pneumatic {
     driven: Vec<usize>,
     /// An obstacle's push on the machine's contact coordinates (`Machine::set_tool_force`), beside the cylinders' own.
     push: Vec<f64>,
+    /// The cylinders' own there, as the last step's end left them (`load`).
+    carried: Vec<f64>,
 }
 
 /// The signal of the power the cylinders' pistons take out of what carries them.
@@ -905,7 +907,8 @@ pub fn attach(
     for (&k, x) in driven.iter().zip(&pose[own..]) {
         cylinders[k].servo_at(*x);
     }
-    Ok(Box::new(Pneumatic { inner_base_signals: signals.len(), inner: machine, cylinders, axes, driven, push }))
+    let (inner_base_signals, carried) = (signals.len(), vec![0.0; push.len()]);
+    Ok(Box::new(Pneumatic { inner_base_signals, inner: machine, cylinders, axes, driven, push, carried }))
 }
 
 /// The id of a carrying axis that a cylinder extending at `incline` (rad, above x in the x-z plane) pushes on: a rotary one
@@ -928,6 +931,14 @@ impl Pneumatic {
     }
     fn own_mut<'a>(&self, tool: &'a mut [f64]) -> &'a mut [f64] {
         &mut tool[..self.inner.axes().len()]
+    }
+    /// The place and speed of the cylinders that are axes, behind the machine's own.
+    fn rods(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let own = self.inner.axes().len();
+        for (j, &k) in self.driven.iter().enumerate() {
+            let s = self.of(state, k);
+            (pos[own + j], vel[own + j]) = (s[X], s[V]);
+        }
     }
     /// The tool's place and speed as the machine alone has them.
     fn carrier(&self, state: &[f64]) -> [Vec<f64>; 2] {
@@ -955,7 +966,11 @@ impl Pneumatic {
                 }
             }
         }
-        force.iter_mut().zip(&self.push).for_each(|(f, p)| *f += p);
+        self.carried = force;
+        self.hand_load();
+    }
+    fn hand_load(&mut self) {
+        let force: Vec<f64> = self.carried.iter().zip(&self.push).map(|(c, p)| c + p).collect();
         self.inner.set_tool_force(&force);
     }
     /// What the cylinders' forces took out of the machine over the last step, W: a row of its energy budget (`CARRIED`).
@@ -1098,11 +1113,7 @@ impl Machine for Pneumatic {
     }
     fn tool_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         self.inner.tool_state(&state[..self.n()], self.own_mut(pos), self.own_mut(vel));
-        let own = self.inner.axes().len();
-        for (j, &k) in self.driven.iter().enumerate() {
-            let s = self.of(state, k);
-            (pos[own + j], vel[own + j]) = (s[X], s[V]);
-        }
+        self.rods(state, pos, vel);
     }
     fn set_tool_velocity(&self, state: &mut [f64], vel: &[f64]) {
         let n = self.n();
@@ -1244,19 +1255,25 @@ impl Machine for Pneumatic {
             m.extend(c.servo.as_ref().map_or([0.0; KEPT], |s| s.kept.to_vec()));
             m.extend(c.ride.kept);
         }
+        m.extend(&self.carried);
         m
     }
     fn set_memory(&mut self, memory: &[f64]) {
         const EACH: usize = TRACK + KEPT + RIDDEN;
+        let (memory, carried) = memory.split_at(memory.len() - self.carried.len());
         let own = EACH * self.cylinders.len();
         let (inner, own) = memory.split_at(memory.len() - own);
         self.inner.set_memory(inner);
+        self.carried.copy_from_slice(carried);
         for (c, m) in self.cylinders.iter_mut().zip(own.chunks(EACH)) {
             c.track = Track::from_slice(m);
             if let Some(s) = &mut c.servo {
                 s.kept = Kept::from_slice(&m[TRACK..]);
             }
             c.ride.kept.copy_from_slice(&m[TRACK + KEPT..]);
+        }
+        if self.rides() {
+            self.hand_load();
         }
     }
     fn set_part_temperatures(&mut self, rises: &[f64]) {
@@ -1449,7 +1466,8 @@ impl Machine for Pneumatic {
         self.inner.motor_flux_loss(&state[..self.n()])
     }
     fn scale_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        self.inner.scale_state(&state[..self.n()], pos, vel)
+        self.inner.scale_state(&state[..self.n()], self.own_mut(pos), self.own_mut(vel));
+        self.rods(state, pos, vel);
     }
     fn rigid_checks(&self, tool_pos: &[f64], tool_vel: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
         let at = out.len();
