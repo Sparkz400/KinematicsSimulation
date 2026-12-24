@@ -233,7 +233,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `fmu` | „FMU…“ | `fmu` | `export_fmu` |
 | `aas` | „Verwaltungsschale schreiben…“ | `aas` | `export_shell` |
 | `parameters` | „Antriebsparameter für die Inbetriebnahme“ | `parameters` | `drive_parameters` |
-| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | `create_session`, das die `.urdf` selbst nimmt |
+| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | `create_session` |
 | `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
 | `tolerances` | „Posenfehler berechnen“ | `tolerances` | `tolerances` |
 | `safety` | „Abstand berechnen“ | `safety` | `safety_distance` |

@@ -878,25 +878,21 @@ fn a_path_of_robot_moves_is_read_like_a_path_file() {
     assert_eq!(request("movel,0.5\nmovel,0.2\n"), request("line,0.5\nline,0.2\n"));
 }
 
-/// The machine with one motor of the catalogue, uncertain values and the shortest cycle: for the tests that run it many
-/// times.
-fn quickest() -> &'static sim_core::MachineEntry {
-    use sim_components::{analysis::bounds, catalog::Parts, simple::planned};
+/// Of the machines `with` something the one with the shortest cycle: for the tests that run it many times.
+fn quickest(with: impl Fn(&sim_core::Config) -> bool) -> &'static sim_core::MachineEntry {
     let time = |m: &'static sim_core::MachineEntry| {
         let cfg = m.config();
-        let one = (m.build)(&cfg).ok()?.motors().len() == 1;
-        let named = Parts::of(&cfg).is_ok_and(|p| !p.supply.is_empty()) && bounds(&cfg).is_ok_and(|b| !b.is_empty());
-        (one && named).then(|| planned(m, &cfg)).flatten()
+        with(&cfg).then(|| sim_components::simple::planned(m, &cfg)).flatten()
     };
     let timed = sim_machines::MACHINES.iter().filter_map(|m| Some((*m, time(m)?)));
-    timed.min_by(|a, b| a.1.total_cmp(&b.1)).expect("a machine with one motor").0
+    timed.min_by(|a, b| a.1.total_cmp(&b.1)).expect("such a machine").0
 }
 
 /// The error bands of the page are those of `sim-cli verdicts --bands`, row for row; without `[bounds]` it says so.
 #[test]
 fn the_error_bands_are_the_command_lines() {
     use sim_components::analysis::{bounds, verdict_bands};
-    let entry = quickest();
+    let entry = quickest(|cfg| bounds(cfg).is_ok_and(|b| !b.is_empty()));
     // Two bounds are enough to compare.
     let kept: Vec<_> = bounds(&entry.config()).unwrap().into_iter().take(2).collect();
     let with = |bounds: &[(String, f64, f64)]| {
@@ -926,7 +922,7 @@ fn the_error_bands_are_the_command_lines() {
 #[test]
 fn the_motor_search_is_the_command_lines_and_its_parts_can_be_used() {
     use sim_components::catalog::{Options, Parts, motor_articles_for, search};
-    let entry = quickest();
+    let entry = quickest(|cfg| Parts::of(cfg).is_ok_and(|p| p.supply == "400v"));
     let cfg = entry.config();
     let supply = Parts::of(&cfg).unwrap().supply;
     // All articles that begin as the first does but for its last characters: a handful.
@@ -956,7 +952,7 @@ fn the_motor_search_is_the_command_lines_and_its_parts_can_be_used() {
 fn the_report_is_a_pdf_in_base64() {
     use sim_components::report::base64;
     assert_eq!([b"f".as_slice(), b"fo", b"foo"].map(base64), ["Zg==", "Zm8=", "Zm9v"]);
-    let answer = json(&handle(14, &format!("{}\nde\n", quickest().id)).unwrap());
+    let answer = json(&handle(14, &format!("{}\nde\n", quickest(|_| true).id)).unwrap());
     let pdf = answer["pdf"].as_str().unwrap();
     // "%PDF-1" is six bytes: whole groups of three.
     assert!(pdf.starts_with(&base64(b"%PDF-1")), "{}", &pdf[..20]);

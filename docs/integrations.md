@@ -223,7 +223,7 @@ is in here.
 | `fmu` | "FMU…" | `fmu` | `export_fmu` |
 | `aas` | "Write Asset Administration Shell…" | `aas` | `export_shell` |
 | `parameters` | "Drive parameters for commissioning" | `parameters` | `drive_parameters` |
-| `urdf` | "Open…" | `urdf_as_machine_file` | `create_session`, which takes the `.urdf` itself |
+| `urdf` | "Open…" | `urdf_as_machine_file` | `create_session` |
 | `from-cad` | "Machine from a CAD file" | `from_cad`, `cad_solids` | — which face is a joint is chosen by eye |
 | `tolerances` | "Work out the pose error" | `tolerances` | `tolerances` |
 | `safety` | "Work out the distance" | `safety` | `safety_distance` |
