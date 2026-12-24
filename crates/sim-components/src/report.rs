@@ -624,17 +624,37 @@ fn margin(share: f64) -> String {
     if share.is_finite() { format!("{:+.1} %", share * 100.0) } else { "–".into() }
 }
 
+/// The time a browser told (`set_clock`), s since 1970.
+static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Tells the time, s since 1970, where the system has no clock to ask: a WebAssembly module, in which `SystemTime::now`
+/// ends the program. Everywhere else the system's clock is asked all the same.
+pub fn set_clock(seconds: u64) {
+    CLOCK.store(seconds, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Seconds since 1970 (UTC).
+fn seconds() -> u64 {
+    if cfg!(target_family = "wasm") {
+        return CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// Now as `2026-12-23T14:05:09Z`.
 pub fn now() -> String {
-    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) % 86_400;
-    format!("{}T{:02}:{:02}:{:02}Z", today(), s / 3600, s / 60 % 60, s % 60)
+    let now = seconds();
+    let s = now % 86_400;
+    format!("{}T{:02}:{:02}:{:02}Z", date(now), s / 3600, s / 60 % 60, s % 60)
 }
 
 /// Today's date (UTC) as YYYY-MM-DD, from the days since 1970 (H. Hinnant's civil-from-days).
 pub fn today() -> String {
-    let days =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400) as i64;
-    let z = days + 719_468;
+    date(seconds())
+}
+
+fn date(seconds: u64) -> String {
+    let z = (seconds / 86_400) as i64 + 719_468;
     let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);

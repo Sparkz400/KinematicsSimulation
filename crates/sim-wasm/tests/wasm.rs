@@ -800,7 +800,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     let script = [
         "const [file, kind, text] = process.argv.slice(1);",
         // The page's import: the last seconds simulated it was told go to stderr.
-        "let told = 0; const env = { progress: (s) => { told = s; } };",
+        "let told = 0; const env = { progress: (s) => { told = s; }, now: () => 86400 * 366 };",
         "WebAssembly.instantiate(require('fs').readFileSync(file), { env }).then(({ instance: { exports: w } }) => {",
         "const bytes = new TextEncoder().encode(text), ptr = w.alloc(bytes.length);",
         "new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);",
@@ -832,6 +832,8 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     for id in [first(), "file:corexy.toml"] {
         let request = format!("{id}\nen\n");
         let Some(wasm) = in_wasm(2, &request) else { return };
+        // The page's clock: here 366 days after 1 January 1970.
+        assert!(wasm["made_with"].as_str().unwrap().contains("1971-01-02T00:00:00Z"), "{}", wasm["made_with"]);
         let native = json(&handle(2, &request).unwrap());
         close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 4, "cycle_s");
         // The page heard how far it got: at least the measured cycle, less the 0.5 s between two reports. (How many

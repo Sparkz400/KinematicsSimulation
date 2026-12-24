@@ -45,8 +45,9 @@ den eingebauten Maschinendateien).
 
 Das Modul läuft in zwei Web Workern, damit die Seite bedienbar bleibt: einer rechnet die 3D-Ansicht, der andere die
 Auslegungsprüfung, den Frequenzgang und die Anpassung, die vorher die Seite sekundenlang blockierten. Jeder Worker hat
-sein eigenes Modul und damit seine eigenen Maschinendateien; die Seite gibt eine geöffnete Datei beiden. Während eine
-Anfrage läuft, ruft das Modul die eine Funktion, die es importiert, `env.progress(sekunden)`, alle 0,5 s simulierter
+sein eigenes Modul und damit seine eigenen Maschinendateien; die Seite gibt eine geöffnete Datei beiden. Das Modul
+importiert zwei Funktionen: `env.now()`, die Uhr der Seite in Sekunden seit 1970 für das Datum im Nachweis eines
+Ergebnisses, und `env.progress(sekunden)`, das es während einer Anfrage aufruft, alle 0,5 s simulierter
 Maschinenzeit (`sim_components::analysis::on_step` zählt die Grundschritte); der Worker schickt das an die Seite, die
 „Auslegung: bisher 12.0 s Maschinenzeit simuliert“ zeigt und danach dasselbe für die Scopes. Es ist simulierte Zeit,
 kein Anteil: Der Warmstart rechnet Durchläufe, bis die Erwärmungen stehen, die Gesamtzeit ist vorher nicht bekannt. Auf

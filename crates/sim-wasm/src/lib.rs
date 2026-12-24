@@ -125,6 +125,8 @@ pub unsafe extern "C" fn call(kind: u32, ptr: *mut u8, len: usize) -> u32 {
     sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
     let request = unsafe { Vec::from_raw_parts(ptr, len, len.max(1)) };
     SIMULATED.set((0.0, 0.0));
+    #[cfg(target_arch = "wasm32")]
+    sim_components::report::set_clock(unsafe { now() } as u64);
     sim_components::analysis::on_step(Some(stepped));
     let answer = handle(kind, &String::from_utf8_lossy(&request));
     // Only a request tells the page; the 3D view's `frame` steps without.
@@ -150,6 +152,8 @@ const PROGRESS_EVERY_S: f64 = 0.5;
 unsafe extern "C" {
     /// The page's (its worker's `env.progress`): seconds simulated so far in the current request.
     fn progress(simulated_s: f64);
+    /// The page's clock, s since 1970: the module has none of its own.
+    fn now() -> f64;
 }
 
 /// After every base step of a request: tells the page every `PROGRESS_EVERY_S` simulated.
