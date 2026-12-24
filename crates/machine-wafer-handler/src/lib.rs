@@ -1070,6 +1070,25 @@ impl WaferHandler {
         out.extend(losses);
     }
 
+    /// The effector as the scene draws it, from behind the wrist to under the wafer's middle, at the height `z`.
+    fn effector(&self, q: &Q, z: f64) -> Part {
+        let (wrist, centre) = (self.arm.point(q, 1, self.arm.link), self.arm.wafer_centre(q));
+        let (dx, dy) = (centre[0] - wrist[0], centre[1] - wrist[1]);
+        let at = [0.5 * (wrist[0] + centre[0]), 0.5 * (wrist[1] + centre[1]), z];
+        let shape = Shape::Box { size: [dx.hypot(dy) + 0.06, 0.06, 0.006] };
+        let turned = sim_core::draw::about([0.0, 0.0, 1.0], dy.atan2(dx));
+        Part::new("effector", shape, at, [0.85, 0.85, 0.8]).facing(turned)
+    }
+
+    /// The parts an obstacle can hit: the wafer as the box round it, and the effector.
+    fn bodies(&self, s: &[f64]) -> Vec<Part> {
+        let (q, _) = self.coordinates(s);
+        let z = self.lift_state(s)[0] + 0.07;
+        let mut out: Vec<Part> = self.on_effector(&q, z).into_iter().filter(|part| part.id == "wafer").collect();
+        out.push(self.effector(&q, z));
+        out
+    }
+
     /// The scene's parts that move with the wafer: the effector and the wafer at the arm's coordinates.
     fn on_effector(&self, q: &Q, z: f64) -> Vec<Part> {
         let wrist = self.arm.point(q, 1, self.arm.link);
@@ -1729,7 +1748,7 @@ impl Machine for WaferHandler {
     /// them the carriage with motor 1 and its gearbox under it, which turn the column; on the column's head motor 2 with its
     /// gearbox under the shoulder; the upper arm, the forearm, the effector and the wafer.
     fn scene(&self, s: &[f64], out: &mut Scene) {
-        use sim_core::draw::{self, Motor, about, facing, mix};
+        use sim_core::draw::{self, Motor, about, facing};
         let (q, _) = self.coordinates(s);
         let (rotor, rotor_speed) = self.rotors(s);
         let lift = self.lift_state(s);
@@ -1813,11 +1832,7 @@ impl Machine for WaferHandler {
                 part.shape = Shape::Cylinder { radius: 0.15, length: 0.002 };
                 part.rot = upright;
             } else {
-                let centre = self.arm.wafer_centre(&q);
-                let [dx, dy] = [centre[0] - points[2][0], centre[1] - points[2][1]];
-                part.shape = Shape::Box { size: [dx.hypot(dy) + 0.06, 0.06, 0.006] };
-                part.pos = mix([points[2][0], points[2][1], z + 0.07], [centre[0], centre[1], z + 0.07], 0.5);
-                part.rot = about(up, dy.atan2(dx));
+                part = self.effector(&q, z + 0.07);
             }
             out.parts.push(part);
         }
@@ -1891,17 +1906,12 @@ impl Machine for WaferHandler {
         Some([tool_pose[0] * c[0], tool_pose[0] * c[1], tool_pose[2] + 0.075])
     }
 
-    /// The wafer, where `scene` draws it, and the effector as the box around its strip.
+    /// The wafer and the effector, where `scene` draws them.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let (q, _) = self.coordinates(s);
-        let z = self.lift_state(s)[0] + 0.07;
-        let mut out = sim_core::scene::scene_boxes(&self.on_effector(&q, z), &["wafer"]);
-        let (wrist, centre) = (self.arm.point(&q, 1, self.arm.link), self.arm.wafer_centre(&q));
-        out.push(sim_core::Aabb {
-            centre: [0.5 * (wrist[0] + centre[0]), 0.5 * (wrist[1] + centre[1]), z],
-            size: [(wrist[0] - centre[0]).abs() + 0.06, (wrist[1] - centre[1]).abs() + 0.06, 0.01],
-        });
-        out
+        sim_core::scene::scene_boxes(&self.bodies(s), &["wafer", "effector"])
+    }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        sim_core::scene::scene_turns(&self.bodies(s), &["wafer", "effector"])
     }
 }
 

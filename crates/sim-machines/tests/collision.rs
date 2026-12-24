@@ -543,7 +543,8 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
                 }
             }
             for body in bodies {
-                // A box drawn as such (turned: the least box round it), a drawn round one's side or a piece of its length (the
+                // A box drawn as such (turned: the least box round it) or the longest part of one (the crane's hook block, its
+                // box down to the hook's end), a drawn round one's side or a piece of its length (the
                 // parallel SCARA's quill, whose thread goes on up through the plate), or the box around a piece of a drawn segment (the delta's forearm rods): its
                 // centre on the segment, no wider than the segment's extent plus its width.
                 let along = |from: [f64; 3], to: [f64; 3], width: f64| {
@@ -559,7 +560,9 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
                 let drawn = scene.parts.iter().any(|p| match p.shape {
                     sim_core::Shape::Box { .. } => {
                         let upright = sim_core::Part { angle: 0.0, ..p.clone() };
-                        upright.half_extent().map(|h| 2.0 * h) == body.size && p.pos == body.centre
+                        let (half, off) = (upright.half_extent(), |i: usize| (body.centre[i] - p.pos[i]).abs());
+                        (0..3).all(|i| off(i) + half[i] <= 0.5 * body.size[i] + 1e-12)
+                            && (0..3).filter(|&i| (half[i] - 0.5 * body.size[i]).abs() < 1e-12).count() >= 2
                     }
                     sim_core::Shape::Cylinder { .. } | sim_core::Shape::Screw { .. } => {
                         let (round, off) = (p.half_extent(), |i: usize| (body.centre[i] - p.pos[i]).abs());

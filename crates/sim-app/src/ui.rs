@@ -1051,7 +1051,7 @@ pub fn view_controls(
     actions: &mut Vec<Action>,
 ) {
     let tr = |key: &str| model.tr.tr(key).to_string();
-    Frame::new().fill(floating()).corner_radius(4).inner_margin(Margin::same(8)).show(ui, |ui| {
+    Frame::new().fill(floating()).corner_radius(4).inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for (key, yaw, pitch) in [
                 ("ui-view-front", 0.0, 0.0),
