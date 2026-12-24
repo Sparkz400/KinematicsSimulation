@@ -28,24 +28,34 @@ fn loose(part: &Part) -> bool {
 /// The parts of `parts` no axis moves on which the machine can stand, and where all of them go, from `reach`: the same
 /// parts again and again, with the axes elsewhere. None where the two do not match part by part.
 fn fixed(parts: &[Part], reach: &[Part]) -> Option<(Vec<usize>, Vec<Room>)> {
+    // A belt's teeth go from one run to the other as it moves, so that its pieces do not match.
+    let own: Vec<usize> = (0..parts.len()).filter(|&i| !is(&parts[i], &["belt"])).collect();
+    let (all, reach): (_, Vec<&Part>) = (reach, reach.iter().filter(|p| !is(p, &["belt"])).collect());
     // The live scene may hold a payload the resting poses do not, or the other way round: matched from the front.
-    let len = (1..=reach.len()).find(|n| {
+    // One pose alone would tell nothing of what moves.
+    let len = (1..reach.len()).find(|n| {
         reach.len().is_multiple_of(*n)
             && reach.chunks(*n).all(|c| c[0].id == reach[0].id)
-            && reach.chunks(*n).all(|c| c.iter().zip(reach).all(|(a, b)| a.id == b.id))
+            && reach.chunks(*n).all(|c| c.iter().zip(&reach).all(|(a, b)| a.id == b.id))
     })?;
-    let poses: Vec<Vec<Room>> = reach.chunks(len).map(|pose| pose.iter().map(extent).collect()).collect();
+    let poses: Vec<Vec<Room>> = reach.chunks(len).map(|pose| pose.iter().map(|p| extent(p)).collect()).collect();
     let middle = |r: &Room| (r.0 + r.1) / 2.0;
-    let still = (0..len.min(parts.len()))
+    // A pulley turns where it is: nothing stands on it.
+    let turned = |a: &Part, b: &Part| {
+        let rot = a.rot.iter().flatten().zip(b.rot.iter().flatten());
+        (a.angle - b.angle).abs().max(rot.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)) > 0.02
+    };
+    let still = (0..len.min(own.len()))
         // Half a centimetre: a beam sags under a load that moves along it, and is fixed for that.
         .filter(|&i| {
-            holds(&parts[i])
-                && reach[i].id == parts[i].id
+            holds(&parts[own[i]])
+                && reach[i].id == parts[own[i]].id
                 && poses.iter().all(|p| middle(&p[i]).distance(middle(&poses[0][i])) < 5e-3)
+                && !reach.chunks(len).any(|p| turned(p[i], reach[i]))
         })
+        .map(|i| own[i])
         .collect();
-    let solid = |(room, part): (Room, &Part)| (!loose(part)).then_some(room);
-    Some((still, poses.into_iter().flatten().zip(reach).filter_map(solid).collect()))
+    Some((still, all.iter().filter(|p| !loose(p)).map(extent).collect()))
 }
 
 /// How high the lowest of the fixed parts is over the floor, and whether that is high enough for a stand; less needs feet.
@@ -72,13 +82,13 @@ fn touch(a: &Room, b: &Room) -> bool {
     (a.0 - 0.02).cmple(b.1).all() && (b.0 - 0.02).cmple(a.1).all()
 }
 
-/// Feet for a machine whose lowest fixed parts are `gap` over the floor, less than a stand is for: a block under the ends of
-/// a bar, the corners of a plate, further in where something passes there.
-fn feet(lowest: impl Iterator<Item = Part>, gap: f32, floor: f32, clear: impl Fn(&Beam) -> bool) -> Vec<Beam> {
+/// Feet for a machine whose lowest fixed parts are less over the floor than a stand is for: a block under the ends of a bar,
+/// the corners of a plate, further in where something passes there.
+fn feet(lowest: impl Iterator<Item = Part>, floor: f32, clear: impl Fn(&Beam) -> bool) -> Vec<Beam> {
     let mut out: Vec<Beam> = Vec::new();
     for part in lowest {
         let (low, high) = extent(&part);
-        let size = (high - low).xz();
+        let (size, gap) = ((high - low).xz(), low.y - floor);
         let w = match part.shape {
             Shape::Segment { width, .. } => width as f32,
             _ => size.min_element(),
@@ -129,8 +139,12 @@ pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
         return Vec::new();
     }
     if !high_up {
-        let lowest = still.iter().map(|&i| &parts[i]).filter(|p| extent(p).0.y < floor + gap + 0.01);
-        return feet(lowest.cloned(), gap, floor, clear);
+        // Higher parts too where something passes under the lowest: a hexapod's ring instead of its joints.
+        let under = |more: f32| {
+            let lowest = still.iter().map(|&i| &parts[i]).filter(|p| extent(p).0.y < floor + gap + more);
+            feet(lowest.cloned(), floor, clear)
+        };
+        return Some(under(0.01)).filter(|feet| feet.len() >= 2).unwrap_or_else(|| under(0.05));
     }
     // A foot and a post on it, from the floor up to `top`.
     let post = |x: f32, z: f32, top: f32| {

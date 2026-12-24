@@ -712,7 +712,7 @@ fn part_transform(part: &Part) -> Transform {
 
 /// The least and the greatest corner of a part as it stands in the scene.
 fn extent(part: &Part) -> (Vec3, Vec3) {
-    if matches!(part.shape, Shape::Prism { .. }) {
+    if !matches!(part.shape, Shape::Segment { .. }) {
         let (at, half) = (part.pos, part.half_extent());
         let corner = |s: f64| to_bevy(std::array::from_fn(|i| at[i] + s * half[i]));
         return (corner(-1.0).min(corner(1.0)), corner(-1.0).max(corner(1.0)));

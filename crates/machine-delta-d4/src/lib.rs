@@ -964,8 +964,9 @@ impl Machine for Delta4 {
         let (down, foot) = (draw::facing([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), [0.0, 0.0, 0.04]);
         draw::motor(&mut out.parts, motor, &down, foot);
         let plug = motor.plug(&down, foot);
-        // To the box the arms' motors have, beside theirs.
-        let end = draw::add(self.arms.cable_box(), [0.0, 0.0, 0.02]);
+        // Onto the plate beside the arms' cables.
+        let [x, y, z] = self.arms.cable_box();
+        let end = [0.8 * x, 0.8 * y, z];
         let mut way = plug.to_vec();
         way.extend(draw::led_round([1.2 * plug[1][0], 1.2 * plug[1][1], 0.15], end));
         draw::motor_cable(&mut out.parts, &way);
