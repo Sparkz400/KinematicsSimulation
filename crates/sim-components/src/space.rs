@@ -30,16 +30,8 @@ pub fn join(a: Option<Extent>, b: Extent) -> Extent {
     (std::array::from_fn(|i| a.0[i].min(b.0[i])), std::array::from_fn(|i| a.1[i].max(b.1[i])))
 }
 
-/// How far a box of half sizes `half` reaches along the scene's axes, turned by `angle` about the depth axis (from +x
-/// towards +z) and laid flat or not (`Part::angle`, `Part::flat`).
-fn reach(half: [f64; 3], angle: f64, flat: bool) -> [f64; 3] {
-    let (s, c) = (angle.sin().abs(), angle.cos().abs());
-    let [x, y, z] = [c * half[0] + s * half[2], half[1], s * half[0] + c * half[2]];
-    if flat { [x, z, y] } else { [x, y, z] }
-}
-
 /// The room everything of the machine takes at `state`: the parts it draws and the bodies it is checked for collisions
-/// with. `None` for a machine that shows neither.
+/// with, but not what is only there to be seen (`Part::visual`: cables, hoses). `None` for a machine that shows neither.
 pub fn extent(machine: &dyn Machine, state: &[f64]) -> Option<Extent> {
     let mut scene = sim_core::scene::Scene::default();
     machine.scene(state, &mut scene);
@@ -47,13 +39,9 @@ pub fn extent(machine: &dyn Machine, state: &[f64]) -> Option<Extent> {
         (std::array::from_fn(|i| centre[i] - half[i]), std::array::from_fn(|i| centre[i] + half[i]))
     };
     let segment = |a: [f64; 3], b: [f64; 3], r: f64| join(Some(around(a, [r; 3])), around(b, [r; 3]));
-    let drawn = scene.parts.iter().map(|part| match part.shape {
-        Shape::Box { size } => around(part.pos, reach(size.map(|s| s.abs() / 2.0), part.angle, part.flat)),
-        // Its axis along the depth: the angle turns it in itself.
-        Shape::Cylinder { radius, length } => {
-            around(part.pos, reach([radius, length.abs() / 2.0, radius], 0.0, part.flat))
-        }
+    let drawn = scene.parts.iter().filter(|part| !part.visual).map(|part| match part.shape {
         Shape::Segment { to, width } => segment(part.pos, to, width / 2.0),
+        _ => around(part.pos, part.half_extent()),
     });
     let bodies = Bodies::of(machine, state);
     let boxes = bodies.boxes.iter().map(|b| b.extent());
@@ -98,11 +86,14 @@ mod tests {
     /// (0.284808, 0.1, 0.193301) m; laid flat its depth and height change places.
     #[test]
     fn a_turned_box_reaches_as_far_as_by_hand() {
-        let upright = reach([0.3, 0.1, 0.05], 30f64.to_radians(), false);
+        let plate = Shape::Box { size: [0.6, 0.2, 0.1] };
+        let mut part = sim_core::Part::new("plate", plate, [0.0; 3], [0.5; 3]).turned(30f64.to_radians());
+        let upright = part.half_extent();
         for (got, hand) in upright.iter().zip([0.284808, 0.1, 0.193301]) {
             assert!((got - hand).abs() < 1e-6, "{upright:?}");
         }
-        assert_eq!(reach([0.3, 0.1, 0.05], 30f64.to_radians(), true), [upright[0], upright[2], upright[1]]);
+        part.lay_flat();
+        assert_eq!(part.half_extent(), [upright[0], upright[2], upright[1]]);
     }
 
     /// A machine from (-0.2, 0, 0) to (0.4, 0.1, 0.9) in a room of 1 m around (0, 0, 0.45): 0.05 m is left above

@@ -1020,6 +1020,9 @@ impl Machine for Pneumatic {
     fn gantry_motors(&self) -> Option<[usize; 2]> {
         self.inner.gantry_motors()
     }
+    fn collision_turns(&self, state: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        self.inner.collision_turns(&state[..self.n()])
+    }
     fn collision_capsules(&self, state: &[f64]) -> Vec<sim_core::Capsule> {
         self.inner.collision_capsules(&state[..self.n()])
     }
@@ -1197,6 +1200,10 @@ impl Machine for Pneumatic {
     fn end_sensors(&self, valve: usize) -> [bool; 2] {
         self.cylinders.get(valve).map_or([false; 2], Cylinder::sensors)
     }
+    fn fall(&mut self, state: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        let n = self.n();
+        self.inner.fall(&state[..n], dt, around)
+    }
     fn after_step(&mut self, state: &mut [f64], dt: f64) {
         let n = self.n();
         self.inner.after_step(&mut state[..n], dt);
@@ -1331,33 +1338,59 @@ impl Machine for Pneumatic {
         self.inner.loss_powers(&state[..self.n()], torque, out);
         self.carried_power(out);
     }
-    /// The machine's scene, and each cylinder at the tool: its body and its rod along its stroke (along x tilted by its
-    /// incline, in the x-z plane), the rod out by the piston's position.
+    /// The machine's scene, and each cylinder at the tool, its front face there: its barrel with the end caps and the valve on
+    /// it, the hoses from the valve to both chambers, and its rod, out by the piston's position, with the plate it pushes with.
     fn scene(&self, state: &[f64], out: &mut Scene) {
+        use sim_core::draw::{add, apply, facing, hose};
+        use sim_core::scene::{Part, Shape};
         let n = self.n();
         self.inner.scene(&state[..n], out);
         let [pose, _] = self.carrier(state);
+        let Some(tool) = out.tool.or_else(|| self.inner.scene_point(&pose)) else { return };
+        for (k, c) in self.cylinders.iter().enumerate() {
+            let x = self.of(state, k)[X];
+            let rot = facing(c.direction(), [-c.incline.sin(), 0.0, c.incline.cos()]);
+            let at = |along: f64, up: f64| add(tool, apply(&rot, [0.0, along, up]));
+            let bore = (c.a1 / std::f64::consts::PI).sqrt();
+            let rod = ((c.a1 - c.a2).max(0.04 * c.a1) / std::f64::consts::PI).sqrt();
+            let (long, wide) = (c.stroke + 0.05, 2.0 * bore + 0.02);
+            let round = |radius: f64, length: f64| Shape::Cylinder { radius, length };
+            let mut put = |id, shape: Shape, along: f64, up: f64, color, seen: bool| {
+                let part = Part::new(id, shape, at(along, up), color).facing(rot);
+                out.parts.push(if seen { part.seen() } else { part });
+            };
+            put("cylinder-body", round(bore + 0.005, long), -0.5 * long, 0.0, [0.6, 0.65, 0.7], false);
+            for along in [-0.009, 0.009 - long] {
+                put("cylinder-cap", Shape::Box { size: [wide, 0.018, wide] }, along, 0.0, [0.35, 0.37, 0.42], true);
+            }
+            put("cylinder-rod", round(rod, long), x + 0.02 - 0.5 * long, 0.0, [0.85; 3], false);
+            put("cylinder-plate", round(1.8 * rod, 0.008), x + 0.024, 0.0, [0.3, 0.32, 0.36], true);
+            let valve = 0.5 * wide + 0.012;
+            put("valve", Shape::Box { size: [0.03, 0.05, 0.024] }, -0.5 * long, valve, [0.15, 0.35, 0.75], true);
+            for end in [-0.5, 0.5] {
+                let port = -0.5 * long + end * (long - 0.018);
+                let way = [
+                    at(-0.5 * long + 0.05 * end, valve),
+                    at(0.5 * (port - 0.5 * long), valve + 0.02),
+                    at(port, 0.5 * wide),
+                ];
+                hose(&mut out.parts, &way);
+            }
+        }
+    }
+    /// The machine's, and what the air pushes each piston out with.
+    fn forces(&self, state: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let n = self.n();
+        self.inner.forces(&state[..n], torque, out);
+        let [pose, _] = self.carrier(state);
         let Some(tool) = self.inner.scene_point(&pose) else { return };
         for (k, c) in self.cylinders.iter().enumerate() {
-            let (dir, x) = (c.direction(), self.of(state, k)[X]);
-            let at = |along: f64| std::array::from_fn(|i| tool[i] + along * dir[i]);
-            let size = |length: f64, thick: f64| {
-                let s: [f64; 3] = std::array::from_fn(|i| (length * dir[i]).abs().max(thick));
-                sim_core::scene::Shape::Box { size: s }
-            };
-            let width = 2.0 * (c.a1 / std::f64::consts::PI).sqrt() + 0.02;
-            out.parts.push(sim_core::scene::Part::new(
-                "cylinder-body",
-                size(c.stroke + 0.05, width),
-                at(-0.5 * (c.stroke + 0.05)),
-                [0.6, 0.65, 0.7],
-            ));
-            out.parts.push(sim_core::scene::Part::new(
-                "cylinder-rod",
-                size(x.max(0.0) + 0.01, 0.4 * width),
-                at(0.5 * x.max(0.0)),
-                [0.85, 0.85, 0.85],
-            ));
+            let s = self.of(state, k);
+            let dir = c.direction();
+            let [cap, rod] = c.gas(s)[0];
+            let force = (cap - c.ambient) * c.a1 - (rod - c.ambient) * c.a2;
+            let pos = std::array::from_fn(|i| tool[i] + (s[X] + 0.02) * dir[i]);
+            out.push(sim_core::Arrow { pos, force: dir.map(|d| force * d), owner_key: "force-cylinder" });
         }
     }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {

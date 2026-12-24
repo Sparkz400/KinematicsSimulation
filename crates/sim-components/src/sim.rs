@@ -1574,6 +1574,8 @@ impl Sim {
         }
         self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
+        let around: Vec<_> = self.obstacles.iter().filter(|o| !o.away).map(|o| o.aabb).collect();
+        self.machine.fall(&self.state, self.dt, &around);
         if !self.injection.is_empty() {
             // What the friction of loose connections took over the step.
             let heat = |l: &mut sim_core::Loose| std::mem::take(&mut l.heat);
@@ -2525,8 +2527,13 @@ impl Sim {
     /// motor k's winding rise over its rise at rated current; where the parts warm, each heated part by its rise over
     /// its rated rise.
     pub fn scene(&self, out: &mut Scene) {
+        out.tool = None;
         self.machine.scene(&self.state, out);
-        out.tool = self.tool_point();
+        let torque: Vec<f64> = self.control.drives.iter().map(|d| d.torque).collect();
+        self.machine.forces(&self.state, &torque, &mut out.arrows);
+        out.time = self.time();
+        // Where the machine draws it, with its deflections as large as the parts'; else where it is.
+        out.tool = out.tool.or_else(|| self.tool_point());
         out.obstacles.clone_from(&self.obstacles);
         let bodies = crate::collision::Bodies::of(self.machine.as_ref(), &self.state);
         out.clearance = crate::collision::nearest(&bodies, &self.obstacles).map(|(_, gap)| gap);

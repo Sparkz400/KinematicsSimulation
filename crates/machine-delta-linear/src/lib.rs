@@ -43,9 +43,10 @@
 use sim_components::mech::{
     Belt, Gearbox, HardStop, HoldingBrake, Lugre, Ripple, SectionForce, ShaftFriction, ThermalFeedback,
 };
+use sim_core::draw::Motor;
 use sim_core::{
-    AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label,
-    Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
+    Arrow, AxisInfo, BeltSection, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX,
+    Label, Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
 pub static ENTRY: MachineEntry = MachineEntry {
@@ -253,8 +254,7 @@ type Balance = (M3, V3, [[SectionForce; 2]; 3]);
 #[derive(Clone)]
 pub struct LinearDelta {
     legs: Legs,
-    /// The geometry as configured, for the scene: the columns' incline (rad), column and plate radius, the rods' spacing.
-    incline: f64,
+    /// The geometry as configured, for the scene: column and plate radius, the rods' spacing.
     column_radius: f64,
     plate_radius: f64,
     rod_spacing: f64,
@@ -421,7 +421,6 @@ impl LinearDelta {
         let rating = |key: &str| cfg.positive(&format!("ratings.{key}")).ok();
         let mut m = Self {
             legs: Legs::new(column_radius - plate_radius, l, incline),
-            incline,
             column_radius,
             plate_radius,
             rod_spacing: cfg.non_negative("geometry.rod_spacing_m")?,
@@ -1141,6 +1140,13 @@ impl LinearDelta {
         );
     }
 
+    /// Column k as drawn: the foot of its joints' line and its frame, x inwards, y against the tangent, z up along it.
+    fn column_frame(&self, k: usize) -> (V3, M3) {
+        let ((c, sin), z) = (self.legs.azimuth[k], self.legs.dir[k]);
+        let y = [sin, -c, 0.0];
+        ([self.column_radius * c, self.column_radius * sin, 0.0], transpose(&[cross(y, z), y, z]))
+    }
+
     /// The plate at `p` and the payload under it, as `scene` draws them.
     fn on_plate(&self, p: V3) -> Vec<Part> {
         let size = 2.4 * self.plate_radius.max(0.03);
@@ -1152,10 +1158,16 @@ impl LinearDelta {
                 [p[0], p[1], p[2] - 0.06],
                 [0.2, 0.7, 0.3],
             ));
+            sim_core::draw::gripper(&mut parts, p, [p[0], p[1], p[2] - 0.06], 0.04);
         }
         parts
     }
 }
+
+/// How thick a rod is drawn, m.
+const ROD_WIDTH: f64 = 0.012;
+/// The pieces a column's belt is drawn with: three straight runs and the arcs round its two pulleys.
+const BELT_PIECES: usize = 2 * sim_core::draw::ARC + 3;
 
 impl Machine for LinearDelta {
     fn own_legs(&self) -> bool {
@@ -1419,11 +1431,17 @@ impl Machine for LinearDelta {
     fn set_payload_share(&mut self, share: f64) {
         self.payload_share = share;
     }
+    fn fall(&mut self, s: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        if self.loose.as_ref().is_some_and(|l| !l.fallen.is_empty()) {
+            let (around, g) = (sim_components::collision::Bodies::among(self, s, around), self.g);
+            self.loose.iter_mut().flat_map(|l| &mut l.fallen).for_each(|(_, piece)| piece.advance(dt, g, &around));
+        }
+    }
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
-    fn after_step(&mut self, s: &mut [f64], dt: f64) {
-        let (at, g) = (self.whole_len(), self.g);
+    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+        let at = self.whole_len();
         if let Some(loose) = &mut self.loose {
-            loose.step(&mut s[at..], dt, g);
+            loose.step(&mut s[at..]);
         }
         if self.elastic {
             for k in 0..3 {
@@ -1691,7 +1709,7 @@ impl Machine for LinearDelta {
 
     /// The gearboxes (not the shipped couplings, which lose nothing), the three guides and the three belts, each warming
     /// with its loss (power.gearbox_<k>, power.guide_<k>, power.belt_<k>, the belt's damping); shown on the gearbox and the
-    /// carriage of its column, the belt on the first segment drawn of its loop (seven to a column, never of zero length).
+    /// carriage of its column, the belt on the first segment drawn of its loop (`BELT_PIECES` to a column, never of zero length).
     /// A belt's resistance and time constant follow from its size (`thermal_values`), its rated rise is `thermal.belt_max_rise_k`.
     fn thermal_parts(&self) -> Vec<ThermalPart> {
         let part =
@@ -1709,8 +1727,8 @@ impl Machine for LinearDelta {
             part("guide_2", "guide", CARRIAGES[1], "carriage", 1),
             part("guide_3", "guide", CARRIAGES[2], "carriage", 2),
             part("belt_1", "belt", CARRIAGES[0], "belt", 0),
-            part("belt_2", "belt", CARRIAGES[1], "belt", 7),
-            part("belt_3", "belt", CARRIAGES[2], "belt", 14),
+            part("belt_2", "belt", CARRIAGES[1], "belt", BELT_PIECES),
+            part("belt_3", "belt", CARRIAGES[2], "belt", 2 * BELT_PIECES),
         ]);
         out
     }
@@ -1732,13 +1750,13 @@ impl Machine for LinearDelta {
         }
     }
 
-    /// Each column's belt loop in the vertical plane through the column, seen from outside: the motor at the top, an
-    /// idler at the bottom, the carriage on the front run. The scene helpers draw in an x-z plane at a depth y, so each
-    /// loop is drawn in the plane parallel to x-z through its column, a little in front of it. An inclined column's loop
-    /// is drawn upright, its z the travel along the column, and then sheared onto the column: (x, y, z) to
-    /// (x, y, 0) + z d, the pulleys' axes kept along y.
+    /// Each column in its own frame: x inwards, y the way its motor lies (against the tangent, about which its pulley lifts the
+    /// carriage), z up along the column, from the foot of the joints' line. On x, from the joints outwards: the carriage, the
+    /// belt's run it is clamped to, the pulleys, the column with its two rails. The hose goes to the first carriage in a cable
+    /// chain, then along a rod to the plate.
     fn scene(&self, s: &[f64], out: &mut Scene) {
-        use sim_core::scene::{belt, drive_unit, idler};
+        use sim_core::draw::{self, add, apply, mix, round_pulleys};
+        use sim_core::scene::{belt_along, drive_unit, idler};
         let (h, _) = self.heights(s);
         let (rotor, rotor_speed) = self.rotors(s);
         let (p, rods) = (self.plate(s), self.rod_lines(s));
@@ -1746,77 +1764,106 @@ impl Machine for LinearDelta {
         let tensions = self.tensions(s);
         out.parts.clear();
         out.labels.clear();
-        let grey = [0.62, 0.64, 0.68];
+        let (grey, steel) = ([0.62, 0.64, 0.68], [0.7, 0.7, 0.74]);
         let (top, bottom) = (self.top_stop + self.span_min, self.h_min() - self.span_min);
-        let rim = self.column_radius + 0.08;
-        out.parts.push(Part::new(
-            "frame",
-            Shape::Box { size: [2.0 * rim, 2.0 * rim, 0.04] },
-            [0.0, 0.0, (top + 0.12) * self.legs.dir[0][2]],
-            grey,
-        ));
+        // The guide's centre from the joints'.
+        let [a, b, t] = self.joint_offset;
+        let car = [if b < 0.0 { b } else { -0.04 }, t, -a];
+        let axis = car[0] - 0.01 - r;
+        let face = axis - 0.045;
+        let ceiling = {
+            let (foot, rot) = self.column_frame(0);
+            add(apply(&rot, [face, 0.0, top + 0.1]), foot)
+        };
+        let half = ceiling[0].hypot(ceiling[1]) + 0.12;
+        let plate = Shape::Box { size: [2.0 * half, 2.0 * half, 0.04] };
+        out.parts.push(Part::new("frame", plate, [0.0, 0.0, ceiling[2] + 0.02], grey));
         for k in 0..3 {
-            let (c, sn) = self.legs.azimuth[k];
-            let (cx, cy) = (self.column_radius * c, self.column_radius * sn);
-            let d = self.legs.dir[k];
-            let onto = |q: [f64; 3]| [q[0] + q[2] * d[0], q[1] + q[2] * d[1], q[2] * d[2]];
-            let first = out.parts.len();
-            let (cx_rim, cy_rim) = (cx * rim / self.column_radius, cy * rim / self.column_radius);
-            out.parts.push(if self.incline == 0.0 {
-                Part::new(
-                    "column",
-                    Shape::Box { size: [0.08, 0.08, top - bottom + 0.2] },
-                    [cx_rim, cy_rim, 0.5 * (top + bottom)],
-                    grey,
-                )
-            } else {
-                // Sheared below with the loop: from the foot to the head of the column.
-                let to = [cx_rim, cy_rim, top + 0.1];
-                Part::new("column", Shape::Segment { to, width: 0.08 }, [cx_rim, cy_rim, bottom - 0.1], grey)
-            });
+            let (foot, rot) = self.column_frame(k);
+            let marks = out.marks();
+            let parts = &mut out.parts;
+            let column = Shape::Box { size: [0.08, 0.08, top - bottom + 0.2] };
+            let at = |x: f64, y: f64, z: f64| [x, y + t, z];
+            parts.push(Part::new("column", column, at(face - 0.04, 0.0, 0.5 * (top + bottom)), grey));
+            for y in [-0.03, 0.03] {
+                let rail = Shape::Box { size: [0.012, 0.015, self.stroke + 0.2] };
+                let middle = self.top_stop - 0.5 * self.stroke - a;
+                parts.push(Part::new("rail", rail, at(face + 0.006, y, middle), steel).seen());
+                let shoe = Shape::Box { size: [car[0] - 0.02 - face - 0.004, 0.024, 0.08] };
+                let place = at(0.5 * (car[0] - 0.02 + face + 0.004), y, h[k] - a);
+                parts.push(Part::new("shoe", shoe, place, [0.35, 0.37, 0.42]).seen());
+                for (end, towards) in [(self.top_stop + 0.05, -1.0), (self.h_min() - 0.05, 1.0)] {
+                    draw::limit_stop(parts, at(face + 0.025, y, end - a), [0.0, 0.0, towards], [-0.025, 0.0, 0.0]);
+                }
+            }
             let pulley = if self.elastic { s[3 + k] } else { rotor[k] / self.gearbox.ratio };
-            // The belt's plane, in front of the column's centre; x across it, z up.
-            let y = cy - 0.05;
             let shade = [0, 1].map(|i| {
                 ((tensions[2 * k + i] - self.belt.pretension) / self.belt.pretension.max(1.0)).clamp(-1.0, 1.0) as f32
             });
-            // A positive pulley angle lifts the carriage on the run at x = cx + r: the pulley turns anticlockwise seen
-            // from the front.
-            drive_unit(&mut out.parts, [cx, top], y, r, pulley, rotor[k], [0.9, 0.45, 0.1]);
-            idler(&mut out.parts, [cx, bottom], y, r, pulley);
-            let path = [
-                [cx + r, h[k]],
-                [cx + r, top],
-                [cx, top + r],
-                [cx - r, top],
-                [cx - r, bottom],
-                [cx, bottom - r],
-                [cx + r, bottom],
-                [cx + r, h[k]],
-            ];
-            belt(&mut out.parts, &path, y, 0.025, 0.003 * 8.0, |i| shade[if i < 2 { 0 } else { 1 }]);
-            out.parts.push(Part::new(
-                "carriage",
-                Shape::Box { size: [0.12, 0.06, 0.1] },
-                [cx + r, cy - 0.02, h[k]],
-                [0.2, 0.22, 0.26],
-            ));
-            for part in &mut out.parts[first..] {
-                part.pos = onto(part.pos);
-                if let Shape::Segment { to, .. } = &mut part.shape {
-                    *to = onto(*to);
-                }
+            let motor = Motor::geared(rotor[k], false, [0.9, 0.45, 0.1]);
+            drive_unit(parts, [axis, top], t, r, pulley, motor);
+            idler(parts, [axis, bottom], t, r, pulley);
+            let bracket = Shape::Box { size: [0.09, 0.008, 0.09] };
+            for z in [top, bottom] {
+                parts.push(Part::new("bracket", bracket.clone(), at(axis - 0.003, 0.021, z), grey).seen());
             }
-            for [from, to] in rods[2 * k..2 * k + 2].iter().flatten().copied() {
-                out.parts.push(Part::new("rod", Shape::Segment { to, width: 0.012 }, from, [0.15, 0.15, 0.15]));
+            // From the clamp on the carriage up over the motor's pulley and down round the idler.
+            let clamp = ([axis + r, h[k] - a], 0.0);
+            let (path, along) = round_pulleys(&[clamp, ([axis, top], r), ([axis, bottom], r), clamp], false);
+            belt_along(parts, &path, &along, t, 0.025, 0.024, |i| shade[usize::from(i > draw::ARC / 2)]);
+            let body = Shape::Box { size: [0.04, 0.12, 0.1] };
+            parts.push(Part::new("carriage", body, add([0.0, 0.0, h[k]], car), [0.2, 0.22, 0.26]));
+            let fork = Shape::Segment { to: [0.0, 0.0, h[k]], width: 0.03 };
+            parts.push(Part::new("joint-fork", fork, add([0.0, 0.0, h[k]], car), [0.2, 0.22, 0.26]).seen());
+            let axle = Shape::Cylinder { radius: 0.007, length: self.rod_spacing };
+            parts.push(Part::new("joint-axle", axle.clone(), [0.0, 0.0, h[k]], steel).seen());
+            if k == 0 {
+                let (x, reach) = (face - 0.04, 0.03);
+                let fixed = at(x, -0.065, self.top_stop - 0.5 * self.stroke);
+                let length = 0.5 * self.stroke + std::f64::consts::PI * reach + 0.04;
+                let moving = at(x, -0.065, h[k]);
+                draw::cable_chain(parts, fixed, moving, [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], reach, length);
             }
             out.labels.push(Label {
-                pos: onto([cx, cy, top + 0.25]),
+                pos: [axis, 0.0, top + 0.25],
                 owner_key: self.motors[k].key,
                 value: rotor_speed[k] * 60.0 / std::f64::consts::TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
+            out.carry_since(marks, &rot, foot);
+            let plug = motor.plug(&rot, add(apply(&rot, [axis, t + 0.015, top]), foot));
+            let over = ceiling[2] + 0.07;
+            let [x, y, _] = plug[1];
+            let way = [
+                plug[0],
+                plug[1],
+                [0.9 * x, 0.9 * y, over],
+                [0.5 * x, 0.5 * y, over],
+                [0.15 * x, 0.15 * y, over - 0.02],
+            ];
+            draw::motor_cable(&mut out.parts, &way);
+            let pair = &rods[2 * k..2 * k + 2];
+            for [from, to] in pair.iter().flatten().copied() {
+                out.parts.push(Part::new("rod", Shape::Segment { to, width: ROD_WIDTH }, from, [0.15, 0.15, 0.15]));
+                for at in [from, to] {
+                    let ball = Shape::Cylinder { radius: 0.012, length: 0.018 };
+                    out.parts.push(Part::new("ball-joint", ball, at, steel).facing(rot).seen());
+                }
+            }
+            let Some([[_, one], [_, other]]) = pair[0].zip(pair[1]).map(|(a, b)| [a, b]) else { continue };
+            if self.loose_pose(s).is_none() {
+                out.parts.push(Part::new("plate-axle", axle, mix(one, other, 0.5), steel).facing(rot).seen());
+            }
+            if let ([Some([from, to]), _], true) = (pair, k == 0 && self.payload_share > 0.0 && self.m_payload > 0.0) {
+                let place = |v: V3| add(apply(&rot, v), foot);
+                let beside = |f: f64| add(mix(*from, *to, f), apply(&rot, [0.0, -0.02, 0.02]));
+                let above = |z: f64| [p[0], p[1], p[2] + z];
+                let chain = place([face + 0.02, t - 0.065, h[k]]);
+                let edge = place([car[0], car[1] - 0.075, h[k] + 0.03]);
+                let way = [chain, edge, beside(0.05), beside(0.5), beside(0.95), above(0.05), above(0.015)];
+                draw::hose(&mut out.parts, &way);
+            }
         }
         match self.loose_pose(s) {
             Some(pose) => self.loose_parts(&pose, &mut out.parts),
@@ -1831,6 +1878,27 @@ impl Machine for LinearDelta {
         });
     }
 
+    /// On the plate each rod pair's pull; on each carriage the belt's two sections and the rods' pull back.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<Arrow>) {
+        use sim_core::draw::{add, apply, scale};
+        if self.loose_pose(s).is_some() {
+            return;
+        }
+        let h = self.heights(s).0;
+        let (acc, m) = (self.plate_acceleration(s, self.carriage_acceleration(s, torque)), self.m_nt());
+        let needed = std::array::from_fn(|i| m * (acc[i] + if i == 2 { self.g } else { 0.0 }) - self.push[i]);
+        let (tensions, rods) = (self.tensions(s), self.rod_lines(s));
+        let pairs = sim_components::base::rod_pairs(&rods);
+        sim_components::base::rod_arrows(&pairs, needed, out);
+        for k in 0..3 {
+            let (foot, rot) = self.column_frame(k);
+            for (end, tension) in [(0.05, tensions[2 * k]), (-0.05, -tensions[2 * k + 1])] {
+                let pos = add(apply(&rot, [-0.05, 0.0, h[k] + end]), foot);
+                out.push(Arrow { pos, force: scale(self.legs.dir[k], tension), owner_key: "force-belt" });
+            }
+        }
+    }
+
     /// The plate's centre: the machine's frame is the scene's.
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         Some([tool_pose[0], tool_pose[1], tool_pose[2]])
@@ -1838,6 +1906,11 @@ impl Machine for LinearDelta {
 
     /// The plate and the payload under it, where `scene` draws them; the rods are left out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
+        if let Some(pose) = self.loose_pose(s) {
+            // The tilted plate's bars are among the capsules.
+            let parts = self.on_plate([0.0; 3]).into_iter().map(|p| p.carried(&pose.rot, pose.at));
+            return sim_core::scene::scene_boxes(&parts.collect::<Vec<_>>(), &["payload"]);
+        }
         sim_core::scene::scene_boxes(&self.on_plate(self.plate(s)), &["plate", "payload"])
     }
 }

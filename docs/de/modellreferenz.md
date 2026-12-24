@@ -3155,9 +3155,13 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   Der Rang ist im ganzen Arbeitsbereich 7 (jede Stange, r bis 0,65 m), aber der Halt ist schwächer: Der kleinste Singulärwert (Drehungen mal den
   70 mm der Platte) fällt in der Mitte von 0,40 auf 0,22 und am Rand von 0,21 auf 0,04. Die Stangen des Modells sind starr; solche mit 5 MN/m ließen die Platte
   in der Mitte um 0,3 mrad je N m und am Rand um 3,4 mrad je N m kippen, was nicht simuliert wird.
-- **Was abbricht** ([`fallen.rs`](../../crates/sim-components/src/fallen.rs)), fällt frei mit der Geschwindigkeit und dem Drall, die es hatte, liegt, wo es
-  den Boden trifft (das untere Ende des Arbeitsbereichs), und drückt nichts: Kein Kontakt mit einem Hindernis oder der Maschine und keine Prüfung von Abstand oder
-  Eigenkollision zählt es. Es steht in Momentaufnahmen und in der Szene (Teil `fallen`).
+- **Was abbricht** ([`fallen.rs`](../../crates/sim-components/src/fallen.rs)), fällt als starrer Körper mit der Geschwindigkeit und dem Drall, die es
+  hatte, und trifft den Boden (das Tiefste, was Plattform und Nutzlast der Maschine erreichen; dort zeichnet ihn auch die 3D-Ansicht), die Hindernisse der
+  Konfiguration und die Teile der Maschine. Ein Kontakt nimmt die Geschwindigkeit aufeinander zu sofort weg (kein Rückprall) und reibt mit
+  Coulombscher Reibung, Beiwert 0,4 (`[estimate]`: trockener Stahl auf einem Boden oder auf Aluminium), als Stöße an den Punkten, die sich berühren; ein Stab,
+  der auf einem Ende aufkommt, kippt also um und bleibt liegen. Es ruht, sobald es 0,15 s lang still war (`[estimate]`). Die Maschine spürt das Teil nicht: Der
+  Gegenstoß auf sie fehlt, und keine Prüfung von Abstand oder Eigenkollision zählt es. Es steht in Momentaufnahmen und in der Szene (Teil `fallen`).
+  Eine Plattform, die sich gelöst hat, zählt in der Prüfung auf Eigenkollision als die gekippte Platte mit Nutzlast, die sie ist.
 - **Die verschobene Seilrolle und die falsch bewickelte Trommel eines Seilroboters** (`cable.<n>`/`anchor_shift`, `spooling`): Die verschobene Seilrolle ist Geometrie allein der
   Strecke. Eine Trommel mit dem Seil auf seinen eigenen Windungen gibt beim l der Trommel l + δ (l − l_start) ab, und das Seil zieht sie mit dem
   (1 + δ)-Fachen seiner Kraft, die Leistung ist also auf beiden Seiten dieselbe. Bei gehaltenen Trommeln geht die Plattform dorthin, wo die Federn EA / l wieder

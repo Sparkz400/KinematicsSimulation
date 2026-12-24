@@ -43,7 +43,7 @@ pub struct Sized {
 
 /// The full simulation's scenes, one every `FRAME`, and where its replay stands.
 pub struct Recorded {
-    pub scenes: Vec<Scene>,
+    pub scenes: crate::replay::Scenes,
     /// The full simulation, stopped at its end: `Running::sentences`. Locked, as a machine is not `Sync`.
     pub end: Mutex<Running>,
     pub time: f64,
@@ -55,8 +55,8 @@ impl Recorded {
         (self.scenes.len() - 1) as f64 * FRAME
     }
 
-    pub fn scene(&self) -> &Scene {
-        &self.scenes[((self.time / FRAME) as usize).min(self.scenes.len() - 1)]
+    pub fn scene(&self) -> Scene {
+        crate::replay::at(&self.scenes, self.time).unwrap_or_default()
     }
 
     /// Plays on by `dt`, from the start again after the end.
@@ -100,7 +100,8 @@ pub fn record(form: &LineForm, progress: &Progress) -> Result<Recorded, Message>
     // At most a minute: some 3000 scenes of a few hundred parts.
     let frames = (form.seconds.clamp(FRAME, 60.0) / FRAME).round() as usize;
     progress.total.store(frames as _, Ordering::Relaxed);
-    let mut scenes = vec![end.scene()];
+    let told = |end: &mut Running, time: f64| (time, Scene { time, ..end.scene() });
+    let mut scenes = crate::replay::Scenes::from([told(&mut end, 0.0)]);
     for _ in 0..frames {
         if progress.cancel.load(Ordering::Relaxed) {
             return Err(("ui-line-stopped", String::new()));
@@ -109,7 +110,7 @@ pub fn record(form: &LineForm, progress: &Progress) -> Result<Recorded, Message>
         while end.time() < until {
             end.step();
         }
-        scenes.push(end.scene());
+        scenes.push_back(told(&mut end, scenes.len() as f64 * FRAME));
         progress.done.fetch_add(1, Ordering::Relaxed);
     }
     Ok(Recorded { scenes, end: Mutex::new(end), time: 0.0, playing: true })

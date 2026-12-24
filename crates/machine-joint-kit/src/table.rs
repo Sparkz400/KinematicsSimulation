@@ -15,6 +15,7 @@ use crate::{axis, machine, payload, required_life};
 use sim_components::chain::Mechanism;
 use sim_components::joint::RotaryJoint;
 use sim_components::transmission::{StrainWave, WormGear};
+use sim_core::draw::{self, Motor};
 use sim_core::{Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::TAU;
 
@@ -126,65 +127,64 @@ impl Mechanism for Table {
         &["fixture", "payload"]
     }
 
-    /// The table seen from the front, its index mark turning, the fixture on it; the motor beneath it.
+    /// The table on its frame, with the fixture and the payload turning about z; the motor hangs beneath it, or lies beside
+    /// the worm gear's housing.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let r = self.radius;
-        out.parts.push(Part::new(
-            "base",
-            Shape::Box { size: [2.2 * r, 2.2 * r, 0.1] },
-            [0.0, 0.0, -0.1],
-            [0.62, 0.64, 0.68],
-        ));
-        out.parts.push(Part::new(
-            "table",
-            Shape::Cylinder { radius: r, length: 0.04 },
-            [0.0, 0.0, 0.25],
-            [0.55, 0.55, 0.6],
-        ));
-        out.parts.push(
-            Part::new("index-mark", Shape::Box { size: [1.8 * r, 0.004, 0.02] }, [0.0, -0.025, 0.25], [0.1, 0.1, 0.1])
-                .turned(q[0]),
-        );
-        // The fixture as the box it turns within, for the collision with obstacles.
-        out.parts.push(Part::new(
-            "fixture",
-            Shape::Box { size: [1.2 * r, 0.08, 0.1] },
-            [0.0, 0.0, 0.32],
-            [0.45, 0.45, 0.5],
-        ));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.4 * r, 0.06, 0.4 * r] },
-                [0.6 * r * q[0].cos(), -0.05, 0.25 + 0.6 * r * q[0].sin()],
-                [0.2, 0.7, 0.3],
-            ));
+        let (r, grey) = (self.radius, [0.62, 0.64, 0.68]);
+        let side = 1.5 * r;
+        for z in [0.015, 0.215] {
+            let plate = Shape::Box { size: [side, side, 0.03] };
+            out.parts.push(Part::new("base", plate, [0.0, 0.0, z], grey));
         }
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [r + 0.15, 0.0, 0.0],
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.1, 0.1] },
-            [r + 0.15, 0.0, 0.12],
-            [0.25, 0.25, 0.28],
-        ));
-        out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [r + 0.15, -0.07, 0.0], [0.1, 0.1, 0.1])
-                .turned(rotors[0]),
-        );
+        for (x, y) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let post = Shape::Box { size: [0.04, 0.04, 0.17] };
+            let at = 0.5 * side - 0.02;
+            out.parts.push(Part::new("base", post, [x * at, y * at, 0.115], grey));
+        }
+        let turned = draw::about([0.0, 0.0, 1.0], q[0]);
+        let steel = [0.55, 0.55, 0.6];
+        let disc = Part::new("table", Shape::Cylinder { radius: r, length: 0.04 }, [0.0, 0.0, 0.25], steel);
+        out.parts.push(disc.facing(draw::FLAT).turned(q[0]));
+        let mut on = |id, size: [f64; 3], at: [f64; 3], color| {
+            out.parts.push(Part::new(id, Shape::Box { size }, at, color).carried(&turned, [0.0; 3]));
+        };
+        on("index-mark", [0.3 * r, 0.02, 0.004], [0.8 * r, 0.0, 0.271], [0.1, 0.1, 0.1]);
+        on("fixture", [1.2 * r, 0.08, 0.1], [0.0, 0.0, 0.32], [0.45, 0.45, 0.5]);
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            on("payload", [0.4 * r, 0.4 * r, 0.06], [0.35 * r, 0.0, 0.4], [0.2, 0.7, 0.3]);
+        }
+        let color = [0.9, 0.45, 0.1];
+        let (size, rotor) = ([0.08, 0.12, 0.08], rotors[0]);
+        let axis = self.rotor_axis;
+        let (motor, rot, at) = if axis[2] == 0.0 {
+            // Beside the worm wheel, whose housing is on the table's axis.
+            let across = [-axis[1], axis[0], 0.0];
+            let housing = Shape::Cylinder { radius: 0.35 * r, length: 0.09 };
+            out.parts.push(Part::new("gearbox", housing, [0.0, 0.0, 0.155], [0.25, 0.25, 0.28]).facing(draw::FLAT));
+            let case = Shape::Cylinder { radius: 0.035, length: 0.8 * r };
+            let middle = draw::add(draw::scale(across, 0.35 * r), [0.0, 0.0, 0.13]);
+            let rot = draw::facing(axis, [0.0, 0.0, 1.0]);
+            out.parts.push(Part::new("gear-housing", case, middle, [0.25, 0.25, 0.28]).facing(rot).seen());
+            let motor = Motor { size, gearbox: None, rotor, reversed: true, color };
+            (motor, rot, draw::add(middle, draw::scale(axis, 0.4 * r)))
+        } else {
+            let motor = Motor { size, gearbox: Some([0.06, 0.05]), rotor, reversed: axis[2] < 0.0, color };
+            (motor, draw::facing([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]), [0.0, 0.0, 0.2])
+        };
+        draw::motor(&mut out.parts, motor, &rot, at);
+        let plug = motor.plug(&rot, at);
+        let edge = 0.5 * side + 0.08;
+        let floor = [draw::add(plug[1], [0.1 * r, 0.0, -0.02]), [edge, 0.0, 0.04], [edge + 0.06, 0.02, 0.005]];
+        draw::motor_cable(&mut out.parts, &[&plug[..], &floor[..]].concat());
         out.labels.push(Label {
-            pos: [r + 0.15, 0.0, -0.12],
+            pos: [edge + 0.05, 0.0, 0.1],
             owner_key: "motor-joint-1",
             value: rotor_speeds[0] * 60.0 / TAU,
             unit_key: "unit-rpm",
             decimals: 0,
         });
         out.labels.push(Label {
-            pos: [0.0, 0.0, 0.25 + 1.2 * r],
+            pos: [0.0, 0.0, 0.5],
             owner_key: "axis-c",
             value: q[0].to_degrees(),
             unit_key: "unit-deg",

@@ -356,7 +356,7 @@ impl Arm {
     /// centre and that centre's speed (its momentum over its mass), its spin the broken link's.
     fn piece(&self, k: usize, q: &[f64], qd: &[f64]) -> Option<Fallen> {
         // The base's frame stands on the floor.
-        const FLOOR: f64 = 0.0;
+        let size = [0.5 * self.link_width(k + 1), 0.0];
         let f = self.failed();
         let w = f.whole.as_ref()?;
         let joints = |v: &[f64]| {
@@ -370,7 +370,7 @@ impl Arm {
         if k == f.state.len() {
             let bar = Self::bar_state(&f.healthy.bars[f.rod?.0], &states);
             let far = add(bar.com, sub(bar.com, bar.origin));
-            return Some(Fallen::new(&[[bar.origin, far]], bar.com, bar.velocity, bar.spin, FLOOR));
+            return Some(Fallen::new(&[[bar.origin, far]], bar.com, bar.velocity, bar.spin, size));
         }
         let (b, to, full) = (&states[k], end(&w.chain, k), self.full(q));
         let along = |share: f64| add(b.origin, mul(&b.rot, to.map(|v| share * v)));
@@ -390,9 +390,9 @@ impl Arm {
             momentum = add(momentum, v.map(|x| m * x));
         }
         if !(mass > 0.0) {
-            return Some(Fallen::new(&outline, outer, own, b.spin, FLOOR));
+            return Some(Fallen::new(&outline, outer, own, b.spin, size));
         }
-        Some(Fallen::new(&outline, com.map(|v| v / mass), momentum.map(|v| v / mass), b.spin, FLOOR))
+        Some(Fallen::new(&outline, com.map(|v| v / mass), momentum.map(|v| v / mass), b.spin, size))
     }
 
     /// What has come off by the failures as they are now and is not falling yet.

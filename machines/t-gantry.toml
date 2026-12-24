@@ -1051,6 +1051,7 @@ inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "z_axis"
 at_m = [0.0, 0.0, -0.08]
+drawn_at_m = [0.0, 0.0, -0.65]  # the Z stroke and span_min_m under the clamp, where the belt's length has it
 pos = [1050, 300]
 
 # The frame sways along X (effects.frame_compliance).

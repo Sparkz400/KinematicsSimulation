@@ -1,0 +1,539 @@
+//! What the 3D view draws of every machine and machine file, over its cycle: nothing floats, what is bolted together stays
+//! together, a belt runs as fast as its pulleys' faces, and every part whose warmth is shown is there.
+
+use sim_components::{Command, Sim};
+use sim_core::draw::{add, cross, dot, norm, scale, sub};
+use sim_core::{MachineEntry, Part, Scene, Shape};
+use std::path::Path;
+
+type V3 = [f64; 3];
+
+/// Every machine and every file of `machines/`.
+fn subjects() -> Vec<&'static MachineEntry> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines");
+    let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).collect();
+    files.retain(|f| f.extension().is_some_and(|e| e == "toml"));
+    files.sort();
+    let files = files.iter().map(|f| sim_machines::load_file(f).unwrap_or_else(|e| panic!("{e}")));
+    sim_machines::MACHINES.iter().copied().chain(files).collect()
+}
+
+fn scene(sim: &mut Sim) -> Scene {
+    let mut scene = Scene::default();
+    sim.scene(&mut scene);
+    scene
+}
+
+/// `check` on every subject, a thread each; what they find wrong, all of it.
+fn over_all(check: impl Fn(&'static MachineEntry) -> Vec<String> + Sync) {
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let check = &check;
+        let work: Vec<_> = subjects().into_iter().map(|e| (e.id, scope.spawn(move || check(e)))).collect();
+        let found = |(id, work): (&str, std::thread::ScopedJoinHandle<Vec<String>>)| {
+            work.join().unwrap().into_iter().map(|w| format!("{id}: {w}")).collect::<Vec<_>>()
+        };
+        work.into_iter().flat_map(found).collect()
+    });
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The nearest point of a part's solid to `p`.
+fn nearest(part: &Part, p: V3) -> V3 {
+    let within = |v: f64, half: f64| v.clamp(-half, half);
+    let place = |axes: [V3; 3], middle: V3, own: &dyn Fn(V3) -> V3| {
+        let d = sub(p, middle);
+        let q = own(axes.map(|a| dot(a, d)));
+        (0..3).fold(middle, |at, i| add(at, scale(axes[i], q[i])))
+    };
+    let round = |radius: f64, length: f64| {
+        move |v: V3| {
+            let far = (v[0].hypot(v[2]) / radius).max(1.0);
+            [v[0] / far, within(v[1], length / 2.0), v[2] / far]
+        }
+    };
+    match &part.shape {
+        Shape::Box { size } => {
+            place(part.axes(), part.pos, &|v| std::array::from_fn(|i| within(v[i], size[i].abs() / 2.0)))
+        }
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+            place(part.axes(), part.pos, &round(*radius, *length))
+        }
+        Shape::Segment { to, width } => {
+            let ([along, across, through], length) = part.strip(*to);
+            let middle = scale(add(part.pos, *to), 0.5);
+            if part.is_round() {
+                place([across, along, through], middle, &round(width / 2.0, length))
+            } else {
+                let half = [length / 2.0, width / 2.0, part.thickness(*width) / 2.0];
+                place([along, across, through], middle, &|v| std::array::from_fn(|i| within(v[i], half[i])))
+            }
+        }
+        Shape::Prism { outline, length } => place(part.axes(), part.pos, &|v| {
+            let (mut inside, mut best) = (false, (f64::INFINITY, [0.0; 2]));
+            for (i, a) in outline.iter().enumerate() {
+                let b = outline[(i + 1) % outline.len()];
+                if (a[1] > v[2]) != (b[1] > v[2]) && v[0] < a[0] + (v[2] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                    inside = !inside;
+                }
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let t = ((v[0] - a[0]) * d[0] + (v[2] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-18);
+                let q = [a[0] + t.clamp(0.0, 1.0) * d[0], a[1] + t.clamp(0.0, 1.0) * d[1]];
+                let far = (q[0] - v[0]).hypot(q[1] - v[2]);
+                if far < best.0 {
+                    best = (far, q);
+                }
+            }
+            let [x, z] = if inside { [v[0], v[2]] } else { best.1 };
+            [x, within(v[1], length / 2.0), z]
+        }),
+    }
+}
+
+/// A part's middle and how far it reaches from there.
+fn ball(part: &Part) -> (V3, f64) {
+    match &part.shape {
+        Shape::Box { size } => (part.pos, norm(*size) / 2.0),
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+            (part.pos, radius.hypot(length / 2.0))
+        }
+        Shape::Segment { to, width } => (scale(add(part.pos, *to), 0.5), norm(sub(*to, part.pos)) / 2.0 + width),
+        Shape::Prism { outline, length } => {
+            (part.pos, outline.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f64::max).hypot(length / 2.0))
+        }
+    }
+}
+
+/// The gap between two parts, by going to and fro between their nearest points; at most a little too large. Infinite where
+/// it is over `most` for certain.
+fn gap(a: &Part, b: &Part, most: f64) -> f64 {
+    let ((ca, ra), (cb, rb)) = (ball(a), ball(b));
+    if norm(sub(ca, cb)) - ra - rb > most {
+        return f64::INFINITY;
+    }
+    let ends = |p: &Part| match &p.shape {
+        Shape::Segment { to, .. } => vec![p.pos, *to],
+        _ => vec![ball(p).0],
+    };
+    let from = ends(a).into_iter().chain(ends(b));
+    from.map(|mut p| {
+        let mut d = f64::INFINITY;
+        for _ in 0..200 {
+            let q = nearest(b, p);
+            p = nearest(a, q);
+            let now = norm(sub(p, q));
+            if now < GAP || d - now < 1e-9 {
+                return now;
+            }
+            d = now;
+        }
+        d
+    })
+    .fold(f64::INFINITY, f64::min)
+}
+
+/// Two parts closer than this are taken to touch, m.
+const GAP: f64 = 0.004;
+
+/// The parts of `scene` that hang together with none of its others but few, group by group; the largest is the machine.
+fn afloat(scene: &Scene) -> Vec<Vec<usize>> {
+    let parts = &scene.parts;
+    let mut group: Vec<usize> = (0..parts.len()).collect();
+    fn root(group: &[usize], mut i: usize) -> usize {
+        while group[i] != i {
+            i = group[i];
+        }
+        i
+    }
+    for i in 0..parts.len() {
+        for j in 0..i {
+            let (a, b) = (root(&group, i), root(&group, j));
+            if a != b && gap(&parts[i], &parts[j], GAP) < GAP {
+                group[a] = b;
+            }
+        }
+    }
+    let mut found = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+    (0..parts.len()).for_each(|i| found.entry(root(&group, i)).or_default().push(i));
+    let mut found: Vec<_> = found.into_values().collect();
+    found.sort_by_key(|g| std::cmp::Reverse(g.len()));
+    found.split_off(1)
+}
+
+/// Every part touches another, and all of them together hang on one structure, at rest and in three places of the cycle.
+#[test]
+fn nothing_floats() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut wrong = Vec::new();
+        for at in [0.0, 0.3, 0.8, 1.7] {
+            if at > 0.0 && sim.time() == 0.0 {
+                sim.command(Command::StartCycle).unwrap();
+            }
+            sim.run(at - sim.time(), |_| {});
+            let scene = scene(&mut sim);
+            for group in afloat(&scene) {
+                let ids: Vec<&str> = group.iter().map(|&i| scene.parts[i].id).collect();
+                let others = (0..scene.parts.len()).filter(|i| !group.contains(i));
+                let pairs = others.flat_map(|j| group.iter().map(move |&i| (i, j)));
+                let far = pairs.map(|(i, j)| (gap(&scene.parts[i], &scene.parts[j], 0.2), i, j));
+                let (far, i, j) = far.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+                let [i, j] = [i, j].map(|i| scene.parts[i].id);
+                wrong.push(format!("at {at} s {i} is {:.1} mm off {j}: {ids:?} float", 1e3 * far));
+            }
+        }
+        wrong
+    });
+}
+
+/// Every number of the drawing is one, each part's attitude is a turn and nothing else, and the parts whose warmth is shown
+/// (`ThermalPart::scene_part`) are there.
+#[test]
+fn every_part_is_a_solid_in_a_place() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        sim.command(Command::StartCycle).unwrap();
+        let mut wrong = Vec::new();
+        for _ in 0..5 {
+            sim.run(0.3, |_| {});
+            let scene = scene(&mut sim);
+            for (i, part) in scene.parts.iter().enumerate() {
+                let [x, y, z] = part.axes();
+                let right = norm(sub(cross(x, y), z)) < 1e-9 && (norm(x) - 1.0).abs() < 1e-9 && dot(x, y).abs() < 1e-9;
+                if !right || !part.pos.iter().all(|v| v.is_finite()) || !ball(part).1.is_finite() {
+                    wrong.push(format!("part {i} {}: {part:?}", part.id));
+                }
+            }
+            for warm in sim.machine.thermal_parts() {
+                if scene.parts.iter().filter(|p| p.id == warm.scene_part).count() <= warm.scene_index {
+                    wrong.push(format!("no {} number {} for {}", warm.scene_part, warm.scene_index, warm.id));
+                }
+            }
+        }
+        wrong
+    });
+}
+
+/// A part's place and axes as another part has them.
+fn seen_from(a: &Part, b: &Part) -> [V3; 4] {
+    let own = |v: V3| a.axes().map(|x| dot(x, v));
+    let [x, y, z] = b.axes();
+    [own(sub(b.pos, a.pos)), own(x), own(y), own(z)]
+}
+
+/// What `draw::motor` and the machines bolt together keeps its place on one another over the cycle: a gearbox on its motor,
+/// the hub at the motor's end (but for its turn), the payload on the part that carries it.
+#[test]
+fn what_is_bolted_together_stays_together() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let first = scene(&mut sim);
+        // The parts drawn right after a motor's housing are its own.
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for (i, part) in first.parts.iter().enumerate().filter(|(_, p)| p.id == "motor") {
+            let own = first.parts[i + 1..].iter().take_while(|p| ["gearbox", "rotor-hub", "rotor-bar"].contains(&p.id));
+            pairs.extend((1..=own.count()).map(|k| (i, i + k)));
+            assert_eq!(part.angle, 0.0, "{}: a motor's housing does not spin", entry.id);
+        }
+        sim.command(Command::StartCycle).unwrap();
+        let mut wrong = Vec::new();
+        for _ in 0..12 {
+            sim.run(0.15, |_| {});
+            let now = scene(&mut sim);
+            if now.parts.len() != first.parts.len() {
+                continue;
+            }
+            for &(i, k) in &pairs {
+                let (was, is) = (seen_from(&first.parts[i], &first.parts[k]), seen_from(&now.parts[i], &now.parts[k]));
+                // A gear in an arm's joint turns with what it drives.
+                let spins = first.parts[k].id.starts_with("rotor") || first.parts[k].angle != now.parts[k].angle;
+                let same = |c: usize| norm(sub(was[c], is[c])) < 1e-6;
+                if !same(0) || !same(2) || !(spins || same(1)) {
+                    wrong.push(format!("at {:.2} s {} {k} moved on its motor", sim.time(), first.parts[k].id));
+                }
+            }
+        }
+        wrong
+    });
+}
+
+/// Rolling: over a millisecond a tooth of the belt on a pulley goes as far as the pulley's face does, and the same way.
+#[test]
+fn a_belt_runs_as_fast_as_its_pulleys() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        sim.command(Command::StartCycle).unwrap();
+        let (mut wrong, mut met, mut fastest) = (Vec::new(), 0, 0f64);
+        for _ in 0..12 {
+            sim.run(0.2, |_| {});
+            let before = scene(&mut sim);
+            sim.run(1e-3, |_| {});
+            let after = scene(&mut sim);
+            let teeth = |s: &Scene| -> Vec<Part> { s.parts.iter().filter(|p| p.id == "belt-tooth").cloned().collect() };
+            let (from, to) = (teeth(&before), teeth(&after));
+            for (i, wheel) in before.parts.iter().enumerate().filter(|(_, p)| p.is(&["pulley", "idler"])) {
+                let Shape::Cylinder { radius, length } = wheel.shape else { continue };
+                let (Some(later), axis) = (after.parts.get(i).filter(|p| p.id == wheel.id), wheel.axes()[1]) else {
+                    continue;
+                };
+                // The part turns from its x towards its z: right-handed about its -y.
+                let spin = scale(axis, wheel.angle - later.angle);
+                for tooth in &from {
+                    let arm = sub(tooth.pos, wheel.pos);
+                    let arm = sub(arm, scale(axis, dot(arm, axis)));
+                    let along = tooth.axes()[0];
+                    let tooth = &tooth.pos;
+                    if (norm(arm) - radius).abs() > 1.5e-3 || dot(sub(*tooth, wheel.pos), axis).abs() > 0.5 * length {
+                        continue;
+                    }
+                    let face = add(cross(spin, arm), sub(later.pos, wheel.pos));
+                    let went = to
+                        .iter()
+                        .map(|t| sub(t.pos, *tooth))
+                        .min_by(|a, b| norm(sub(*a, face)).total_cmp(&norm(sub(*b, face))));
+                    let Some(went) = went else { continue };
+                    (met, fastest) = (met + 1, fastest.max(norm(went)));
+                    // A tooth on the drawn arc's chords, and the belt's own stretch.
+                    if dot(sub(went, face), along).abs() > 5e-5 + 0.03 * norm(face) {
+                        wrong.push(format!(
+                            "at {:.2} s {} {i}: a tooth goes {went:.6?} on a face that goes {face:.6?}",
+                            sim.time(),
+                            wheel.id
+                        ));
+                    }
+                }
+            }
+        }
+        if !sim.machine.belt_sections().is_empty() && (met == 0 || fastest < 1e-5) {
+            wrong.push(format!("{met} teeth on pulleys, {fastest} m at most: nothing seen to run"));
+        }
+        wrong.truncate(6);
+        wrong
+    });
+}
+
+/// The rods, links and arms end on what they are pinned to: each end lies within another part.
+#[test]
+fn rods_end_on_their_joints() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut wrong = Vec::new();
+        for at in [0.0, 0.4, 1.1] {
+            if at > 0.0 && sim.time() == 0.0 {
+                sim.command(Command::StartCycle).unwrap();
+            }
+            sim.run(at - sim.time(), |_| {});
+            let scene = scene(&mut sim);
+            for (i, part) in scene.parts.iter().enumerate() {
+                let Shape::Segment { to, .. } = part.shape else { continue };
+                if !part.is(&["rod", "lever", "forearm", "link", "arm", "cable", "rope", "hose", "chain", "web"]) {
+                    continue;
+                }
+                for (end, name) in [(part.pos, "start"), (to, "end")] {
+                    let others = scene.parts.iter().enumerate().filter(|(k, _)| *k != i);
+                    let d = others.map(|(_, p)| norm(sub(nearest(p, end), end))).fold(f64::INFINITY, f64::min);
+                    if d > 0.005 {
+                        wrong.push(format!("at {at} s the {name} of {} {i} hangs {:.1} mm off", part.id, 1e3 * d));
+                    }
+                }
+            }
+        }
+        wrong
+    });
+}
+
+/// Newton on what the force arrows hold: over the cycle the arrows on the platform (hook, plate) add up to M (a + g) + s m
+/// (b + g), M its mass and a the acceleration of where the drawn tool goes, m the payload's, b that of where it is drawn
+/// and s the share of it that is held; the arrow of a grip is the payload's part alone. The accelerations are (p(t + h) -
+/// 2 p(t) + p(t - h)) / h^2 of the drawn places, which is the mean of a over t - h .. t + h, weighed from nothing at its ends
+/// to the most at t; the arrows are taken over the same time with the same weights. The masses are the best for all moments; no moment strays from them by over
+/// 6 % of the largest force.
+#[test]
+fn the_arrows_on_the_tool_move_it_and_carry_it() {
+    // What the arrows on the tool are named, and whether each has its opposite right after it.
+    let of = |id: &str| match id {
+        "delta-d2" | "delta-d3" | "delta-h4" | "delta-linear" | "hexapod" | "hexapod-rotary" | "tripod"
+        | "parallel-scara" => Some(("force-rod", 2)),
+        "cable-planar" | "cable-spatial" => Some(("force-cable", 2)),
+        "overhead-crane" => Some(("force-rope", 2)),
+        "urdf-arm" | "scara" | "palletiser" | "wafer-handler" => Some(("force-grip", 1)),
+        _ => None,
+    };
+    let met = std::sync::atomic::AtomicUsize::new(0);
+    over_all(|entry| {
+        let Some((key, step)) = of(entry.id) else { return Vec::new() };
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        sim.command(Command::StartCycle).unwrap();
+        let (mut held, h) = (Vec::new(), 2e-3);
+        for _ in 0..40 {
+            sim.run(0.03, |_| {});
+            const N: usize = 8;
+            let mut seen: Vec<(Scene, f64)> = Vec::new();
+            for k in 0..=2 * N {
+                sim.run(if k == 0 { 0.0 } else { h / N as f64 }, |_| {});
+                let mut row = Vec::new();
+                sim.sample_base(&mut row);
+                seen.push((scene(&mut sim), row[1]));
+            }
+            let [a, b, c] = [0, N, 2 * N].map(|k| &seen[k].0);
+            let share = seen[N].1;
+            let needs = |place: &dyn Fn(&Scene) -> Option<V3>| -> Option<V3> {
+                let [p, q, r] = [place(a)?, place(b)?, place(c)?];
+                Some(std::array::from_fn(|i| (p[i] - 2.0 * q[i] + r[i]) / (h * h) + if i == 2 { 9.81 } else { 0.0 }))
+            };
+            let mut force = [0.0; 3];
+            for (k, (scene, _)) in seen.iter().enumerate() {
+                let weight = (1.0 - k.abs_diff(N) as f64 / N as f64) / N as f64;
+                let arrows = scene.arrows.iter().filter(|a| a.owner_key == key).step_by(step);
+                force = arrows.fold(force, |sum, a| add(sum, scale(a.force, weight)));
+            }
+            let Some(own) = needs(&|s| s.tool) else { continue };
+            let load = needs(&|s| s.parts.iter().find(|p| ["payload", "wafer"].contains(&p.id)).map(|p| p.pos));
+            // Taken up or set down meanwhile.
+            if load.is_none() && share > 0.0 {
+                continue;
+            }
+            let load = load.unwrap_or_default();
+            if norm(force) > 0.0 {
+                held.push((sim.time(), force, scale(own, f64::from(step == 2)), scale(load, share)));
+            }
+        }
+        // What holds in the level plane only leaves the weight to the joints.
+        if held.iter().all(|(_, f, ..)| f[2] == 0.0) {
+            held.iter_mut().for_each(|(_, _, a, b)| (a[2], b[2]) = (0.0, 0.0));
+        }
+        // The least squares' normal equations; two that move alike share the mass between them.
+        let sum = |f: &dyn Fn(&(f64, V3, V3, V3)) -> f64| held.iter().map(f).sum::<f64>();
+        let (aa, bb) = (sum(&|(_, _, a, _)| dot(*a, *a)), sum(&|(_, _, _, b)| dot(*b, *b)));
+        let (ab, slight) = (sum(&|(_, _, a, b)| dot(*a, *b)), 1e-9 * (aa + bb));
+        let (fa, fb) = (sum(&|(_, f, a, _)| dot(*f, *a)), sum(&|(_, f, _, b)| dot(*f, *b)));
+        let det = (aa + slight) * (bb + slight) - ab * ab;
+        let (own, load) = ((fa * (bb + slight) - fb * ab) / det, (fb * (aa + slight) - fa * ab) / det);
+        let most = held.iter().map(|(_, f, ..)| norm(*f)).fold(0.0, f64::max);
+        let moved = held.iter().map(|(_, _, a, b)| norm(*a).max(norm(*b))).fold(0.0, f64::max);
+        println!("{}: {} moments, {own:.3} + {load:.3} kg, {moved:.2} m/s2 at most", entry.id, held.len());
+        met.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let left = |(_, f, a, b): &(f64, V3, V3, V3)| sub(*f, add(scale(*a, own), scale(*b, load)));
+        let far = held.iter().filter(|h| norm(left(h)) > 0.06 * most);
+        let far = far.map(|h| format!("at {:.3} s {:.2?} N, {:.2?} N too much, held {:.2?}", h.0, h.1, left(h), h.3));
+        let mut wrong: Vec<String> = far.collect();
+        if held.len() < 5 || own < -0.1 || load < -0.1 || own + load <= 0.0 {
+            wrong.push(format!("{} moments, {own} + {load} kg: nothing to see", held.len()));
+        }
+        wrong.truncate(5);
+        wrong
+    });
+    assert!(met.into_inner() >= 14, "machines renamed?");
+}
+
+/// Every machine shows forces while it works, but for those that only turn.
+#[test]
+fn every_machine_shows_its_forces() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        sim.command(Command::StartCycle).unwrap();
+        let mut most = 0f64;
+        for _ in 0..20 {
+            sim.run(0.1, |_| {});
+            for arrow in &scene(&mut sim).arrows {
+                assert!(arrow.force.iter().chain(&arrow.pos).all(|v| v.is_finite()), "{}: {arrow:?}", entry.id);
+                most = most.max(norm(arrow.force));
+            }
+        }
+        let turns_only = sim.machine.axes().iter().all(|a| a.unit != "m") && entry.id.contains("table");
+        if most > 0.5 || turns_only { Vec::new() } else { vec![format!("{most} N at most")] }
+    });
+}
+
+/// Belts, ropes, cables and webs go round the wheels they run on and never through them: no straight piece of one comes
+/// nearer to a wheel's axis than its radius, less the 1.5 % an arc drawn as chords is inside it.
+#[test]
+fn belts_ropes_and_webs_go_round_their_wheels() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        sim.command(Command::StartCycle).unwrap();
+        let mut wrong = Vec::new();
+        for _ in 0..8 {
+            sim.run(0.25, |_| {});
+            let scene = scene(&mut sim);
+            let bends = |p: &&Part| p.is(&["belt", "web", "rope", "cable"]) && !p.visual;
+            for wheel in scene.parts.iter().filter(|p| p.is(&["pulley", "idler", "roll", "roller", "drum", "sheave"])) {
+                let Shape::Cylinder { radius, length } = wheel.shape else { continue };
+                let axis = wheel.axes()[1];
+                for strip in scene.parts.iter().filter(bends) {
+                    let Shape::Segment { to, .. } = strip.shape else { continue };
+                    let (from, way) = (sub(strip.pos, wheel.pos), sub(to, strip.pos));
+                    if dot(way, axis).abs() > 1e-3 * norm(way) || dot(from, axis).abs() > 0.5 * length {
+                        continue;
+                    }
+                    let flat = sub(from, scale(axis, dot(from, axis)));
+                    let share = (-dot(flat, way) / dot(way, way).max(1e-18)).clamp(0.0, 1.0);
+                    let near = norm(add(flat, scale(way, share)));
+                    if near < 0.985 * radius - 1e-4 {
+                        wrong.push(format!(
+                            "at {:.2} s a {} runs {:.2} mm from the axis of a {} of {:.2} mm",
+                            sim.time(),
+                            strip.id,
+                            1e3 * near,
+                            wheel.id,
+                            1e3 * radius
+                        ));
+                    }
+                }
+            }
+        }
+        wrong.truncate(4);
+        wrong
+    });
+}
+
+/// A machine with `set` in its config over its cycle, in `n` scenes `dt` apart.
+fn over_cycle(id: &str, set: &str, n: usize, dt: f64) -> Vec<Scene> {
+    let entry = sim_machines::find(id).unwrap();
+    let mut cfg = entry.config();
+    if !set.is_empty() {
+        cfg.set_text(set).unwrap();
+    }
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.command(Command::StartCycle).unwrap();
+    (0..n)
+        .map(|_| {
+            sim.run(dt, |_| {});
+            scene(&mut sim)
+        })
+        .collect()
+}
+
+fn one<'a>(scene: &'a Scene, id: &str) -> &'a Part {
+    scene.parts.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("no {id}"))
+}
+
+/// The disc cam is cut as its lift law and roller have it: wherever it stands, its contour is the roller's radius from the
+/// roller's middle, within 0.05 mm.
+#[test]
+fn the_follower_s_roller_touches_the_cam_at_every_angle() {
+    let scenes = over_cycle("disc-cam", "cam.run = true", 400, 0.01);
+    let turned = |s: &Scene| one(s, "disc").angle;
+    assert!((turned(&scenes[399]) - turned(&scenes[0])).abs() > std::f64::consts::TAU, "the cam goes round once");
+    for s in &scenes {
+        let (cam, roller) = (one(s, "disc"), one(s, "roller"));
+        let Shape::Cylinder { radius, .. } = roller.shape else { panic!("a roller is round") };
+        let off = norm(sub(nearest(cam, roller.pos), roller.pos)) - radius;
+        assert!(off.abs() < 5e-5, "{:.4} mm off at {:.3} rad", 1e3 * off, turned(s));
+    }
+}
+
+/// The Geneva drive's pin lies in a slot of the wheel or clear of it, never in its metal, and touches the slot's side while it
+/// indexes.
+#[test]
+fn the_geneva_pin_runs_in_the_slots() {
+    let (mut inside, mut index) = (f64::INFINITY, 0);
+    for s in over_cycle("geneva-drive", "", 400, 0.005) {
+        let (wheel, pin) = (one(&s, "wheel"), one(&s, "pin"));
+        let Shape::Cylinder { radius, .. } = pin.shape else { panic!("a pin is round") };
+        let clear = norm(sub(nearest(wheel, pin.pos), pin.pos)) - radius;
+        inside = inside.min(clear);
+        index += usize::from(clear < 1e-4);
+    }
+    assert!(inside > -2e-4, "{:.3} mm in the metal", 1e3 * inside);
+    assert!(index > 20, "in a slot in {index} of 400 scenes");
+}

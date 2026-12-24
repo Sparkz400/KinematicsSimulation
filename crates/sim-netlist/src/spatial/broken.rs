@@ -37,7 +37,9 @@ impl Broken {
         let rods: Vec<Rod> = joints.map(|on| Rod { on, length: delta.legs.lb, mass: 0.5 * delta.m_forearms }).collect();
         let platform = delta.m_platform - 3.0 * ((1.0 - delta.forearm_share) * delta.m_forearms - delta.m_rod_middle);
         let kinds = ["rod_break", "arm_break"];
-        let Some(loose) = Loose::from_config(cfg, &kinds, rods, platform, delta.axes[2].min)? else { return Ok(None) };
+        let Some(loose) = Loose::from_config(cfg, &kinds, rods, platform, [0.5 * ROD_WIDTH, delta.ground()])? else {
+            return Ok(None);
+        };
         let break_at = sim_components::inject::law(cfg, "link_break_at")?.min(1.0);
         Ok(Some(Self { loose, stub: [false; 3], break_at, arm }))
     }
@@ -263,15 +265,10 @@ impl Delta {
         }
     }
 
-    /// The loose platform as drawn (it tilts): a spoke to each arm's rods, the payload under its middle, and what has come off.
+    /// The loose platform as drawn (it tilts), and what has come off.
     pub(super) fn loose_parts(&self, pose: &Pose, parts: &mut Vec<Part>) {
-        let b = self.broken();
-        b.loose.draw(pose, "platform", ROD_WIDTH, parts);
-        if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            let at = pose.point([0.0, 0.0, -0.06]).0;
-            parts.push(Part::new("payload", Shape::Box { size: [0.1, 0.1, 0.08] }, at, [0.2, 0.7, 0.3]));
-        }
-        b.loose.fallen.iter().filter(|(k, _)| *k >= 6).for_each(|(_, piece)| piece.draw(ARM_WIDTH, parts));
+        parts.extend(self.on_platform([0.0; 3]).into_iter().map(|p| p.carried(&pose.rot, pose.at)));
+        self.broken().loose.draw(parts);
     }
 
     pub(super) fn break_parts(&self) -> Vec<sim_core::FaultPart> {
@@ -325,7 +322,8 @@ impl Delta {
             let middle = 0.5 * (1.0 + b.break_at);
             let spin = cross(sub(to, from), d1).map(|v| v * w[k] / self.legs.la.powi(2));
             let velocity = d1.map(|v| middle * v * w[k]);
-            off.push((6 + k, Fallen::new(&[[along(b.break_at), to]], along(middle), velocity, spin, b.loose.floor)));
+            let size = [0.5 * ARM_WIDTH, b.loose.floor];
+            off.push((6 + k, Fallen::new(&[[along(b.break_at), to]], along(middle), velocity, spin, size)));
         }
         let stub = b.stub;
         if self.bending.is_some() {
@@ -343,10 +341,9 @@ impl Delta {
         }
     }
 
-    pub(super) fn loose_step(&mut self, s: &mut [f64], dt: f64) {
-        let (at, g) = (self.loose_at(), self.g);
-        if let (Some(at), Some(b)) = (at, &mut self.broken) {
-            b.loose.step(&mut s[at..at + STATES], dt, g);
+    pub(super) fn loose_step(&mut self, s: &mut [f64]) {
+        if let (Some(at), Some(b)) = (self.loose_at(), &mut self.broken) {
+            b.loose.step(&mut s[at..at + STATES]);
         }
     }
 }

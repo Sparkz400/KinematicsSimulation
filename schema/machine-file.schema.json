@@ -587,6 +587,24 @@
                 "description": "The belt runs round it clockwise, followed along the routes in their order, seen in its belt's plane (its section's `plane`): from the front (x to the right, z up) in x-z, from above (x to the right, y away) in x-y, from +x (y to the right, z up) in y-z. Its spin in the frame momentum takes this sense, and effects.belt_wrap the wrap. Default false (anticlockwise).",
                 "type": "boolean"
               },
+              "drawn_at_m": {
+                "description": "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
               "friction_nm": {
                 "description": "Bearing friction torque, N m.",
                 "oneOf": [
@@ -1541,6 +1559,24 @@
               "clockwise": {
                 "description": "The belt runs round it clockwise, followed along the routes in their order, seen in its belt's plane (its section's `plane`): from the front (x to the right, z up) in x-z, from above (x to the right, y away) in x-y, from +x (y to the right, z up) in y-z. Its spin in the frame momentum takes this sense, and effects.belt_wrap the wrap. Default false (anticlockwise).",
                 "type": "boolean"
+              },
+              "drawn_at_m": {
+                "description": "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
               },
               "gearbox": {
                 "description": "The gearbox that turns it. Id of a machine.gearbox node.",

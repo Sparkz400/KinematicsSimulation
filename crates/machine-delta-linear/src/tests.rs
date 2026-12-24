@@ -473,10 +473,17 @@ fn the_guides_warm_with_their_loss() {
         ("guide_2", "guide", "carriage", 1),
         ("guide_3", "guide", "carriage", 2),
         ("belt_1", "belt", "belt", 0),
-        ("belt_2", "belt", "belt", 7),
-        ("belt_3", "belt", "belt", 14),
+        ("belt_2", "belt", "belt", BELT_PIECES),
+        ("belt_3", "belt", "belt", 2 * BELT_PIECES),
     ];
     assert_eq!(named, guides);
+    // Each belt's heat colours that belt: as many pieces are drawn for each of the three.
+    let m = delta(&[]);
+    let (mut rest, mut torque) = (Vec::new(), vec![0.0; 3]);
+    m.equilibrium(&[0.0, 0.0, -1.15], &mut rest, &mut torque);
+    let mut scene = sim_core::Scene::default();
+    m.scene(&rest, &mut scene);
+    assert_eq!(scene.parts.iter().filter(|p| p.id == "belt").count(), 3 * BELT_PIECES);
     let mut cfg = ENTRY.config();
     for edit in [
         "effects.part_heating = true",
@@ -684,14 +691,14 @@ fn a_belt_warms_with_its_damping_loss_through_its_surface() {
     close(tau, 0.07 * 1.8 * 1500.0 * r, 1e-12, "time constant");
     close(tau, 181.347, 1e-5, "time constant by hand");
     assert!(delta(&[]).thermal_values("guide_1").is_none());
-    // Each loop is drawn as seven strips (the belt parts 0, 7 and 14 are the loops' first), none of zero length: the
+    // Each loop is drawn as 35 strips (the belt parts 0, 35 and 70 are the loops' first), none of zero length: the
     // pulleys stand `span_min_m` beyond the stops. At the working range's top and bottom.
     let d = delta(&[]);
     for z in [-1.12, -1.22] {
         let (mut state, mut torque, mut scene) = (Vec::new(), [0.0; 3], sim_core::Scene::default());
         d.equilibrium(&[0.0, 0.0, z], &mut state, &mut torque);
         d.scene(&state, &mut scene);
-        assert_eq!(scene.parts.iter().filter(|p| p.id == "belt").count(), 21, "at z = {z}");
+        assert_eq!(scene.parts.iter().filter(|p| p.id == "belt").count(), 105, "at z = {z}");
     }
     let mut cfg = ENTRY.config();
     for edit in

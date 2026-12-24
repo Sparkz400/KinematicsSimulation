@@ -107,7 +107,7 @@ pub fn draw_solids(
 }
 
 /// The parts that stand for a link where it has no mesh of its own: they are not drawn beside one.
-pub const STICKS: [&str; 6] = ["base", "link", "rail", "flange", "gearbox", "rotor-bar"];
+pub const STICKS: [&str; 7] = ["base", "link", "lever", "rail", "flange", "gearbox", "rotor-bar"];
 
 /// The scene's frames that have a mesh, `<frame>.glb` in the config's `scene.meshes_dir` (`MeshSource`).
 #[derive(Default)]
@@ -131,7 +131,7 @@ pub fn draw_links(
     mut dressed: ResMut<Dressed>,
     mut transforms: Query<&mut Transform, With<LinkMesh>>,
 ) {
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     let hidden = state.model.views.machine_hidden();
     let same = links.source.as_ref().is_some_and(|(source, ids)| {
         !hidden && *source == state.meshes && ids.iter().eq(scene.frames.iter().map(|f| &f.id))

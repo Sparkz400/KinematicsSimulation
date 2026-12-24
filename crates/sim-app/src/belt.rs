@@ -42,6 +42,64 @@ fn pitch(length: f32) -> f32 {
     }
 }
 
+/// The middle of the round piece of a belt that runs on `part`, a pulley, as its place among the belt's points and how long
+/// the belt is up to there.
+fn wrap(points: &[Vec3], part: &Part) -> Option<(usize, f32)> {
+    let Shape::Cylinder { radius, .. } = part.shape else { return None };
+    let (centre, axis) = (to_bevy(part.pos), to_bevy(part.axes()[1]));
+    let on = |p: &Vec3| {
+        let d = *p - centre;
+        (d.length() - radius as f32).abs() < 1e-3 + 0.05 * radius as f32 && d.dot(axis).abs() < 0.05
+    };
+    // The longest piece: a belt's end may stand just as far from the axis as its round piece.
+    let mut first = 0;
+    let pieces = points.chunk_by(|a, b| on(a) == on(b)).map(|piece| {
+        first += piece.len();
+        (first - piece.len(), piece)
+    });
+    let (first, count) = pieces.filter(|(_, p)| on(&p[0])).map(|(i, p)| (i, p.len())).max_by_key(|p| p.1)?;
+    let middle = first + count / 2;
+    let along = points[..=middle].windows(2).map(|p| p[0].distance(p[1])).sum();
+    (count > 2).then_some((middle, along))
+}
+
+/// The points a run of strips goes through, and its width.
+fn points(run: &[usize], parts: &[Part]) -> (Vec<Vec3>, f32) {
+    let (mut points, mut width) = (vec![to_bevy(parts[run[0]].pos)], 0.0);
+    for &k in run {
+        if let Shape::Segment { to, width: w } = &parts[k].shape {
+            (width, _) = (*w as f32, points.push(to_bevy(*to)));
+        }
+    }
+    (points, width)
+}
+
+/// How far apart the teeth of a pulley are drawn, mm: as those of the belt on it.
+pub fn pitch_on(part: &Part, parts: &[Part]) -> u8 {
+    let belts = runs(parts).into_iter().map(|run| points(&run, parts).0);
+    let on = belts.into_iter().find(|p| wrap(p, part).is_some());
+    let long = on.map_or(0.0, |p| p.windows(2).map(|w| w[0].distance(w[1])).sum());
+    (pitch(long) * 1e3).round() as u8
+}
+
+/// How much further round its axis a pulley is drawn so that its gaps take the teeth of the belt through `points`: never
+/// more than half a tooth, which the belt's stretch and a radius that is no whole number of teeth leave between them.
+fn mesh_turn(points: &[Vec3], part: &Part) -> Option<Quat> {
+    let (middle, along) = wrap(points, part)?;
+    let pitch = pitch(points.windows(2).map(|p| p[0].distance(p[1])).sum());
+    let place = crate::look::place(part);
+    let radius = crate::look::size_of(part).x / 2.0;
+    let teeth = crate::solid::teeth(radius, pitch) as f32;
+    // The belt's tooth nearest to the middle, on ahead by `off`.
+    let off = ((along / pitch).floor() + 0.5) * pitch - along;
+    let way = (points[middle + 1] - points[middle - 1]).normalize_or_zero();
+    let arm = (points[middle] - place.translation).normalize_or_zero();
+    let tooth = place.rotation.inverse() * (arm * (off / radius).cos() + way * (off / radius).sin());
+    // As `solid::extruded` lays the outline: (u, v) to (x, y, -z).
+    let turns = f32::atan2(-tooth.z, tooth.x) / std::f32::consts::TAU * teeth - crate::solid::GAP;
+    Some(Quat::from_rotation_y((turns - turns.round()) / teeth * std::f32::consts::TAU))
+}
+
 /// A cut belt: its longest strip, the lowest of those about as long, parted in the middle, with both ends hanging. (How
 /// they hang is drawn, not computed.) Its points and colours, and the strip between the two ends, where there is no belt.
 fn cut(points: &[Vec3], colours: &[Color]) -> (Vec<Vec3>, Vec<Color>, usize) {
@@ -149,8 +207,9 @@ pub fn sync_belts(
     mut drawn: Local<Vec<Drawn>>,
     mut belts: Query<&mut Belt>,
     cad: Query<(), With<CadPart>>,
+    mut pulleys: Query<(&mut Transform, &crate::look::Drawn), Without<Belt>>,
 ) {
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     // Nothing before the parts themselves are drawn (`sync_scene`); a belt with a CAD mesh of its own is drawn as that.
     let mut runs = if state.parts.is_empty() { Vec::new() } else { runs(&scene.parts) };
     runs.retain(|run| !state.parts.get(run[0]).is_some_and(|(entity, _)| cad.contains(*entity)));
@@ -171,12 +230,13 @@ pub fn sync_belts(
         commands.entity(old.entity).despawn();
     }
     for (i, run) in runs.into_iter().enumerate() {
-        let strips: Vec<&Part> = run.iter().map(|&k| &scene.parts[k]).collect();
-        let mut points = vec![to_bevy(strips[0].pos)];
-        let mut width = 0.0;
-        for part in &strips {
-            if let Shape::Segment { to, width: w } = &part.shape {
-                (width, _) = (*w as f32, points.push(to_bevy(*to)));
+        let (mut points, width) = points(&run, &scene.parts);
+        for (part, (entity, _)) in scene.parts.iter().zip(&state.parts) {
+            if let Ok((mut at, drawn)) = pulleys.get_mut(*entity)
+                && matches!(drawn.design, Design::Pulley(_))
+                && let Some(turn) = mesh_turn(&points, part)
+            {
+                at.rotation *= turn;
             }
         }
         let mut colours: Vec<Color> =
@@ -260,6 +320,48 @@ mod tests {
         assert_eq!((&hung[..3], &hung[hung.len() - 2..]), (&points[..3], &points[3..]));
         let faces = |gap| band(&hung, 0.02, &tints, gap).count_vertices();
         assert_eq!(faces(None) - faces(Some(gap)), 20, "five faces of four corners");
+    }
+
+    /// A belt round two pulleys, at any place it has run to: at the middle of either wrap a tooth of the belt stands in the
+    /// middle of a gap, and the pulley is drawn no further round than half a tooth.
+    #[test]
+    fn a_belts_teeth_stand_in_the_pulleys_gaps() {
+        let radius = 30.0 * 0.005 / std::f64::consts::TAU;
+        for angle in [0.0, 0.3, 1.234, 4.0] {
+            // The belt begins where its clamp has gone.
+            let start = ([radius * angle, -radius], 0.0);
+            let round = [start, ([0.5, 0.0], radius), ([0.0, 0.0], radius), start];
+            let (path, along) = sim_core::draw::round_pulleys(&round, false);
+            let mut parts = Vec::new();
+            sim_core::scene::belt_along(&mut parts, &path, &along, 0.0, 0.02, 0.1, |_| 0.0);
+            let points = points(&runs(&parts)[0], &parts).0;
+            for x in [0.0, 0.5] {
+                let wheel = Shape::Cylinder { radius, length: 0.03 };
+                let part = Part::new("pulley", wheel, [x, 0.0, 0.0], [0.5; 3]).turned(angle);
+                assert_eq!(pitch_on(&part, &parts), 5);
+                let turn = mesh_turn(&points, &part).expect("the belt runs on it");
+                assert!(turn.to_axis_angle().1.abs() <= std::f32::consts::PI / 30.0 + 1e-5);
+                let (middle, along) = wrap(&points, &part).unwrap();
+                let off = (((along / 0.005).floor() + 0.5) * 0.005 - along) / radius as f32;
+                // Counter-clockwise round both, seen from the front.
+                let arm = points[middle] - to_bevy(part.pos);
+                let tooth = f32::atan2(arm.y, arm.x) + off;
+                let at = crate::look::place(&part).rotation * turn;
+                let gaps = (0..30).map(|i| {
+                    let own = std::f32::consts::TAU * (i as f32 + crate::solid::GAP) / 30.0;
+                    let gap = at * Vec3::new(own.cos(), 0.0, -own.sin());
+                    (f32::atan2(gap.y, gap.x) - tooth).sin().hypot((f32::atan2(gap.y, gap.x) - tooth).cos() - 1.0)
+                });
+                assert!(gaps.fold(f32::MAX, f32::min) < 2e-3);
+            }
+        }
+        assert!(
+            mesh_turn(
+                &[Vec3::ZERO, Vec3::X, Vec3::Y],
+                &Part::new("pulley", Shape::Cylinder { radius: 0.1, length: 0.1 }, [5.0; 3], [0.5; 3])
+            )
+            .is_none()
+        );
     }
 
     /// By hand: a belt round a square of 0.1 m, counter-clockwise, has its teeth towards the square's middle: the tops of

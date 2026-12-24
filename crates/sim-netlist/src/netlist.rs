@@ -116,6 +116,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 "Where the 3D view draws it, [x, y, z], m (from its body where it has one); default at an end of the first axis. Its place in its belt's plane (its section's `plane`) is what the wrap (effects.belt_wrap) and the places of the belt's runs in the frame momentum are worked out from.",
             ),
             field(
+                "drawn_at_m",
+                Kind::Point,
+                false,
+                "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
+            ),
+            field(
                 "body",
                 Kind::Ref("body"),
                 false,
@@ -258,6 +264,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 Kind::Point,
                 false,
                 "Where the 3D view draws it, [x, y, z], m (from its body where it has one); its place in its belt's plane (the plane of the section whose route has it), as for a pulley.",
+            ),
+            field(
+                "drawn_at_m",
+                Kind::Point,
+                false,
+                "Where the 3D view draws it, where that is not at_m, [x, y, z], m, from the same body; the model does not know it.",
             ),
             CLOCKWISE,
             POS,
@@ -855,6 +867,8 @@ pub struct MotorNode {
     pub inertia: f64,
     pub pulley: String,
     pub at: Option<[f64; 3]>,
+    /// Where the 3D view draws it instead.
+    pub drawn_at: Option<[f64; 3]>,
     /// The body its pulley rides on (`machine.pulley.body`), which `at` is from.
     pub body: Option<usize>,
     /// The belt runs round its pulley clockwise (`machine.pulley.clockwise`).
@@ -921,6 +935,8 @@ pub struct IdlerNode {
     pub friction: f64,
     pub body: Option<usize>,
     pub at: Option<[f64; 3]>,
+    /// Where the 3D view draws it instead.
+    pub drawn_at: Option<[f64; 3]>,
     pub clockwise: bool,
 }
 
@@ -1367,6 +1383,7 @@ impl Netlist {
                                     inertia,
                                     pulley: id_of(pulley),
                                     at: pulley.point(cfg, "at_m", &mut refs)?,
+                                    drawn_at: pulley.point(cfg, "drawn_at_m", &mut refs)?,
                                     body: pulley
                                         .text("body")?
                                         .map(|id| find(&bodies, pulley, "body", id))
@@ -1435,6 +1452,7 @@ impl Netlist {
                 inertia: 0.0,
                 pulley: String::new(),
                 at: None,
+                drawn_at: None,
                 body: None,
                 clockwise: false,
                 transmission,
@@ -1658,6 +1676,7 @@ impl Netlist {
                 friction,
                 body,
                 at: node.point(cfg, "at_m", &mut refs)?,
+                drawn_at: node.point(cfg, "drawn_at_m", &mut refs)?,
                 clockwise: node.bool("clockwise")?,
             });
         }

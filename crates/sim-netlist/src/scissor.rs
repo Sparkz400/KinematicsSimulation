@@ -157,6 +157,7 @@ pub(crate) fn read(
             inertia: 0.0,
             pulley: String::new(),
             at: None,
+            drawn_at: None,
             body: None,
             clockwise: false,
             transmission: Transmission::Belt,
@@ -721,64 +722,90 @@ impl Machine for ScissorMachine {
         }]
     }
 
-    /// The lift in the plane y = 0: the base, the motor and gearbox at the fixed foot, the screw to the sliding foot,
-    /// the crossed arms of every stage, the platform and the payload on it.
+    /// The lift from the front: the base, the motor and gearbox at the fixed foot, the screw through the nut on the sliding
+    /// foot's axle, the crossed arms of every stage in two planes, each pair on its pins, the platform and the payload on it.
+    /// The left ends stand one over the other; the right ones slide as the arms rise.
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, facing, inclined, scale};
         let h = self.height(s[0])[0];
         let (rotor, rotor_speed) = self.rotor(s);
-        let Stages { stages, arm, .. } = self.geometry;
+        let Stages { stages, arm, lever, .. } = self.geometry;
         let (n, u) = (stages as usize, (arm * arm - (h / stages).powi(2)).max(0.0).sqrt());
-        let grey = [0.62, 0.64, 0.68];
+        let (grey, steel) = ([0.62, 0.64, 0.68], [0.7, 0.7, 0.74]);
         out.parts.clear();
         out.labels.clear();
         let width = arm.max(0.2);
-        out.parts.push(Part::new("base", Shape::Box { size: [width + 0.2, 0.4, 0.04] }, [0.0, 0.0, -0.02], grey));
-        let foot = [-0.5 * u, 0.0, 0.0];
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Box { size: [0.12, 0.09, 0.09] },
-            [-0.5 * width - 0.2, 0.0, 0.06],
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.06, 0.09, 0.09] },
-            [-0.5 * width - 0.11, 0.0, 0.06],
-            [0.25, 0.25, 0.28],
-        ));
-        out.parts.push(
-            Part::new(
-                "rotor-bar",
-                Shape::Box { size: [0.004, 0.07, 0.012] },
-                [-0.5 * width - 0.27, 0.0, 0.06],
-                [0.1, 0.1, 0.1],
-            )
-            .turned(rotor),
+        // The pins lie half an arm's width off the base and the platform.
+        let (pins, left) = (-0.02, -0.5 * width);
+        let slide = left + u;
+        let base = Shape::Box { size: [width + 0.2, 0.44, 0.04] };
+        out.parts.push(Part::new("base", base, [0.0, 0.0, pins - 0.04], grey));
+        // A positive screw angle draws the sliding foot in, towards the motor: a right-hand thread's nut goes the way the
+        // screw's turn, clockwise seen from the motor, drives it.
+        let (up, inwards) = ([0.0, 0.0, 1.0], facing([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+        let motor = Motor {
+            size: [0.09, 0.14, 0.09],
+            gearbox: Some([0.04, 0.06]),
+            rotor,
+            reversed: false,
+            color: [0.9, 0.45, 0.1],
+        };
+        let output = [left - 0.15, 0.0, pins];
+        draw::motor(&mut out.parts, motor, &inwards, output);
+        let plug = motor.plug(&inwards, output);
+        let aside = |y: f64, z: f64| [plug[1][0], y, z];
+        draw::motor_cable(
+            &mut out.parts,
+            &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.07), aside(-0.3, -0.075)],
         );
-        out.parts.push(Part::new(
-            "screw",
-            Shape::Segment { to: [0.5 * u, 0.0, 0.06], width: 0.016 },
-            [-0.5 * width - 0.08, 0.0, 0.06],
-            [0.5, 0.5, 0.55],
-        ));
+        let (from, to) = (left - 0.1, 0.5 * width + 0.02);
+        let screw = Shape::Screw { radius: 0.008, length: to - from, lead: std::f64::consts::TAU * lever };
+        let thread = Part::new("screw", screw, [0.5 * (from + to), 0.0, pins], [0.5, 0.5, 0.55]);
+        out.parts.push(thread.facing(inwards).turned(s[0]));
+        draw::coupling(&mut out.parts, &inwards, [left - 0.125, 0.0, pins], 0.018, 0.04, s[0]);
+        for x in [left - 0.08, to] {
+            draw::bearing_block(&mut out.parts, &inwards, [x, 0.0, pins], 0.009);
+        }
+        let nut = Shape::Box { size: [0.05, 0.05, 0.034] };
+        out.parts.push(Part::new("nut", nut, [slide, 0.0, pins], [0.35, 0.37, 0.42]).seen());
         let stage = h / stages;
-        for k in 0..n {
-            let (low, high) = (k as f64 * stage, (k + 1) as f64 * stage);
-            for (from, to) in [(foot[0], 0.5 * u), (0.5 * u, foot[0])] {
-                out.parts.push(Part::new(
-                    "arm",
-                    Shape::Segment { to: [to, 0.0, high], width: 0.03 },
-                    [from, 0.0, low],
-                    [0.2, 0.22, 0.26],
-                ));
+        let tilt = stage.atan2(u);
+        for (k, side) in (0..n).flat_map(|k| [(k, -0.19), (k, 0.19)]) {
+            let (low, high) = (pins + k as f64 * stage, pins + (k + 1) as f64 * stage);
+            // The two arms of a pair side by side, the one that rises to the right outside.
+            for (y, a, b, turn) in [(1.0, left, slide, tilt), (-1.0, slide, left, -tilt)] {
+                let y = side + 0.012 * y * f64::signum(side);
+                let shape = Shape::Box { size: [arm + 0.03, 0.02, 0.03] };
+                let part = Part::new("arm", shape, [0.5 * (a + b), y, 0.5 * (low + high)], [0.2, 0.22, 0.26]);
+                out.parts.push(part.facing(inclined(turn)));
+            }
+            let pin = Shape::Cylinder { radius: 0.007, length: 0.052 };
+            for at in [[left, side, low], [slide, side, low], [left + 0.5 * u, side, 0.5 * (low + high)]] {
+                out.parts.push(Part::new("joint-pin", pin.clone(), at, steel).seen());
+            }
+            if k + 1 == n {
+                for x in [left, slide] {
+                    out.parts.push(Part::new("joint-pin", pin.clone(), [x, side, high], steel).seen());
+                }
             }
         }
-        out.parts.push(Part::new(
-            "platform",
-            Shape::Box { size: [width, 0.4, 0.03] },
-            [0.0, 0.0, h + 0.015],
-            [0.55, 0.55, 0.6],
-        ));
+        for z in [pins, pins + h] {
+            let axle = Shape::Cylinder { radius: 0.007, length: 0.36 };
+            out.parts.push(Part::new("joint-pin", axle, [slide, 0.0, z], steel).seen());
+        }
+        for z in [pins, h + pins] {
+            // The brackets that hold the fixed ends' pins on the base and under the platform.
+            for y in [-0.155, 0.155] {
+                let bracket = Shape::Box { size: [0.03, 0.012, 0.04] };
+                out.parts.push(Part::new("bracket", bracket, [left, y, z], grey).seen());
+            }
+        }
+        let ends = [self.min_height, self.max_height].map(|h| (arm * arm - (h / stages).powi(2)).max(0.0).sqrt());
+        for (end, way, gap) in [(ends[0], -1.0, 0.035), (ends[1], 1.0, -0.035)] {
+            draw::limit_stop(&mut out.parts, [left + end + gap, 0.06, pins], [way, 0.0, 0.0], scale(up, -0.02));
+        }
+        let plate = Shape::Box { size: [width + 0.04, 0.44, 0.03] };
+        out.parts.push(Part::new("platform", plate, [0.0, 0.0, h + 0.015], [0.55, 0.55, 0.6]));
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
             out.parts.push(Part::new(
                 "payload",
@@ -788,7 +815,7 @@ impl Machine for ScissorMachine {
             ));
         }
         out.labels.push(Label {
-            pos: [-0.5 * width - 0.2, 0.0, 0.16],
+            pos: [left - 0.28, 0.0, 0.1],
             owner_key: self.motors[0].key,
             value: rotor_speed * 60.0 / std::f64::consts::TAU,
             unit_key: "unit-rpm",
@@ -801,6 +828,19 @@ impl Machine for ScissorMachine {
             unit_key: "unit-m",
             decimals: 3,
         });
+    }
+
+    /// What the arms lift the platform with, and what the screw draws the sliding foot in with.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let h = self.height(s[0])[0];
+        let acc = sim_components::base::tool_rates(self, s, torque)[0];
+        let lift = self.m_nt() * acc + self.m_g() * self.g - self.tool_push;
+        out.push(sim_core::Arrow { pos: [0.0, 0.0, h], force: [0.0, 0.0, lift], owner_key: "force-rod" });
+        let Stages { stages, arm, lever, .. } = self.geometry;
+        let u = (arm * arm - (h / stages).powi(2)).max(0.0).sqrt();
+        let pull = self.gear(s, torque[0]) / lever;
+        let foot = [u - 0.5 * arm.max(0.2), 0.0, -0.02];
+        out.push(sim_core::Arrow { pos: foot, force: [-pull, 0.0, 0.0], owner_key: "force-screw" });
     }
 
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {

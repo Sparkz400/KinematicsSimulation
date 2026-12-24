@@ -59,6 +59,7 @@ use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
 use sim_components::platform::{Anchors, M6, moved, settle, solve_mass, times};
 use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
+use sim_core::draw::{self, Motor};
 use sim_core::{
     AxisInfo, Config, ConfigError, Label, Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo,
 };
@@ -802,6 +803,106 @@ impl RotaryPlatform {
     }
 }
 
+impl RotaryPlatform {
+    /// Base and platform as hexagons through their joints, each crank and rod, the motor with its gearbox behind each
+    /// crank along its axis, the payload at its centre of mass.
+    fn draw(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], cables: bool, out: &mut Scene) {
+        let mut tool = [0.0; 6];
+        self.geo.forward(q, &mut tool);
+        if !tool.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let r = Geometry::rotation(&tool);
+        let p = [tool[0], tool[1], tool[2]];
+        let legs = self.geo.legs_at(q, p, &r);
+        // Which way is out of the machine along each crank's axis: the axes of a pair point opposite ways.
+        let outwards = |i: usize| if dot(self.geo.axis[i], self.geo.base[i]) > 0.0 { 1.0 } else { -1.0 };
+        // The frame lies under the gearboxes, clear of the cranks.
+        let under =
+            |i: usize| add(self.geo.base[i], add(scale(self.geo.axis[i], 0.07 * outwards(i)), [0.0, 0.0, -0.065]));
+        for i in 0..6 {
+            let next = (i + 1) % 6;
+            out.parts.push(Part::new(
+                "base",
+                Shape::Segment { to: under(next), width: 0.04 },
+                under(i),
+                [0.55, 0.57, 0.6],
+            ));
+            out.parts.push(Part::new(
+                "platform",
+                Shape::Segment { to: legs[next].joint, width: 0.04 },
+                legs[i].joint,
+                [0.3, 0.45, 0.7],
+            ));
+        }
+        for (i, leg) in legs.iter().enumerate() {
+            let (b, k) = (self.geo.base[i], self.geo.axis[i]);
+            out.parts.push(Part::new("crank", Shape::Segment { to: leg.tip, width: 0.04 }, b, [0.45, 0.47, 0.5]));
+            out.parts.push(Part::new("rod", Shape::Segment { to: leg.joint, width: 0.02 }, leg.tip, [0.85, 0.86, 0.9]));
+            for joint in [leg.tip, leg.joint] {
+                let ball = Shape::Cylinder { radius: 0.026, length: 0.045 };
+                let across = draw::facing(k, [0.0, 0.0, 1.0]);
+                out.parts.push(Part::new("ball-joint", ball, joint, [0.7, 0.7, 0.74]).facing(across).seen());
+            }
+            // The motors stand outside, those of a pair mirrored. A positive crank angle lifts the crank from its zero
+            // direction, right-handed about its axis k: clockwise for a motor whose shaft points along -k.
+            let side = outwards(i);
+            let motor = Motor {
+                size: [0.09, 0.14, 0.09],
+                gearbox: Some([0.042, 0.09]),
+                rotor: rotors[i],
+                reversed: side > 0.0,
+                color: [0.9, 0.45, 0.1],
+            };
+            let plug = draw::swing_drive(&mut out.parts, b, scale(k, -side), [0.0, 0.0, 1.0], 0.05, 0.0, motor);
+            if cables {
+                // To a box on the frame between the pair's motors, over their middle's way out.
+                let middle = scale(add(under(i), under(i ^ 1)), 0.5);
+                let out_by = |by: f64, z: f64| {
+                    let radius = middle[0].hypot(middle[1]);
+                    let beside = scale(sub(under(i), middle), 0.02 / norm(sub(under(i), middle)).max(1e-9));
+                    add(add(scale([middle[0], middle[1], 0.0], 1.0 + by / radius), [0.0, 0.0, middle[2] + z]), beside)
+                };
+                draw::motor_cable(
+                    &mut out.parts,
+                    &[plug[0], plug[1], out_by(0.16, 0.05), out_by(0.05, 0.03), out_by(0.0, 0.03)],
+                );
+            }
+            out.labels.push(Label {
+                pos: add(b, add(scale(k, 0.3 * side), [0.0, 0.0, -0.05])),
+                owner_key: MOTOR_KEYS[i],
+                value: rotor_speeds[i] * 60.0 / TAU,
+                unit_key: "unit-rpm",
+                decimals: 0,
+            });
+            out.labels.push(Label {
+                pos: add(leg.tip, [0.0, 0.0, 0.05]),
+                owner_key: JOINT_KEYS[i],
+                value: q[i].to_degrees(),
+                unit_key: "unit-deg",
+                decimals: 1,
+            });
+        }
+        let joints: Vec<V3> = legs.iter().map(|leg| leg.joint).collect();
+        draw::deck(&mut out.parts, &joints, 0.012, [0.3, 0.45, 0.7]);
+        let (plate, middle) = (Shape::Box { size: [0.1, 0.1, 0.03] }, add(p, mul(&r, [0.0, 0.0, 0.015])));
+        out.parts.push(Part::new("tool", plate, middle, [0.2, 0.22, 0.26]).facing(r));
+        if self.payload_share > 0.0 && self.payload.mass > 0.0 {
+            let at = scale(self.payload.moment, 1.0 / self.payload.mass);
+            draw::gripper(&mut out.parts, middle, add(p, mul(&r, at)), 0.08);
+            let load = Shape::Box { size: [0.3, 0.3, 0.3] };
+            out.parts.push(Part::new("payload", load, add(p, mul(&r, at)), [0.2, 0.7, 0.3]).facing(r));
+        }
+        out.labels.push(Label {
+            pos: add(p, [0.0, 0.0, 0.5]),
+            owner_key: "axis-z",
+            value: p[2],
+            unit_key: "unit-m",
+            decimals: 3,
+        });
+    }
+}
+
 impl Mechanism for RotaryPlatform {
     fn as_it_is(&self) -> Option<Self> {
         Some(self.clone())
@@ -1100,89 +1201,21 @@ impl Mechanism for RotaryPlatform {
         &["tool", "payload"]
     }
 
-    /// Base and platform as hexagons through their joints, each crank and rod, the motor with its gearbox behind each
-    /// crank along its axis, the payload at its centre of mass.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let mut tool = [0.0; 6];
-        self.geo.forward(q, &mut tool);
-        if !tool.iter().all(|v| v.is_finite()) {
-            return;
+        self.draw(q, rotors, rotor_speeds, true, out);
+    }
+    /// Without the cables, which the collision checks do not look at.
+    fn solids(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.draw(q, rotors, rotor_speeds, false, out);
+    }
+    /// What each rod pushes the platform with, along itself, and its crank back.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
+        let (Some(at), Some(forces)) = (self.place(q), self.rod_forces(q, qd, qdd)) else { return };
+        for (leg, f) in at.legs.iter().zip(forces) {
+            out.push(sim_core::Arrow { pos: leg.joint, force: scale(leg.u, f), owner_key: "force-rod" });
+            out.push(sim_core::Arrow { pos: leg.tip, force: scale(leg.u, -f), owner_key: "force-rod" });
         }
-        let r = Geometry::rotation(&tool);
-        let p = [tool[0], tool[1], tool[2]];
-        let legs = self.geo.legs_at(q, p, &r);
-        for i in 0..6 {
-            let next = (i + 1) % 6;
-            out.parts.push(Part::new(
-                "base",
-                Shape::Segment { to: self.geo.base[next], width: 0.04 },
-                self.geo.base[i],
-                [0.55, 0.57, 0.6],
-            ));
-            out.parts.push(Part::new(
-                "platform",
-                Shape::Segment { to: legs[next].joint, width: 0.04 },
-                legs[i].joint,
-                [0.3, 0.45, 0.7],
-            ));
-        }
-        for (i, leg) in legs.iter().enumerate() {
-            let (b, k) = (self.geo.base[i], self.geo.axis[i]);
-            out.parts.push(Part::new("crank", Shape::Segment { to: leg.tip, width: 0.04 }, b, [0.45, 0.47, 0.5]));
-            out.parts.push(Part::new("rod", Shape::Segment { to: leg.joint, width: 0.02 }, leg.tip, [0.85, 0.86, 0.9]));
-            out.parts.push(Part::new(
-                "gearbox",
-                Shape::Segment { to: add(b, scale(k, -0.12)), width: 0.08 },
-                add(b, scale(k, -0.03)),
-                [0.25, 0.25, 0.28],
-            ));
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Segment { to: add(b, scale(k, -0.25)), width: 0.09 },
-                add(b, scale(k, -0.12)),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, add(b, scale(k, -0.27)), [0.1; 3])
-                    .turned(rotors[i]),
-            );
-            out.labels.push(Label {
-                pos: add(b, add(scale(k, -0.3), [0.0, 0.0, -0.05])),
-                owner_key: MOTOR_KEYS[i],
-                value: rotor_speeds[i] * 60.0 / TAU,
-                unit_key: "unit-rpm",
-                decimals: 0,
-            });
-            out.labels.push(Label {
-                pos: add(leg.tip, [0.0, 0.0, 0.05]),
-                owner_key: JOINT_KEYS[i],
-                value: q[i].to_degrees(),
-                unit_key: "unit-deg",
-                decimals: 1,
-            });
-        }
-        out.parts.push(Part::new(
-            "tool",
-            Shape::Box { size: [0.1, 0.1, 0.03] },
-            add(p, mul(&r, [0.0, 0.0, 0.015])),
-            [0.2, 0.22, 0.26],
-        ));
-        if self.payload_share > 0.0 && self.payload.mass > 0.0 {
-            let at = scale(self.payload.moment, 1.0 / self.payload.mass);
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.3, 0.3, 0.3] },
-                add(p, mul(&r, at)),
-                [0.2, 0.7, 0.3],
-            ));
-        }
-        out.labels.push(Label {
-            pos: add(p, [0.0, 0.0, 0.5]),
-            owner_key: "axis-z",
-            value: p[2],
-            unit_key: "unit-m",
-            decimals: 3,
-        });
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some([tool[0], tool[1], tool[2]])

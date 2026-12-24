@@ -151,10 +151,11 @@ impl Trail {
 }
 
 impl Piece {
-    /// The points its line goes through up to `time`.
-    fn line(&self, time: f64) -> impl Iterator<Item = &TrailPoint> + Clone {
-        // The path's newest point ends the line, also where it is one the line leaves out.
-        let open = self.open.iter().rev().find(|p| p.time <= time);
+    /// The points its line goes through up to `time`, `end` being the path's last by then: it ends the line, also where it
+    /// is one the line leaves out, or the live line would trail the tool by a few points and catch up in jumps.
+    fn line<'a>(&'a self, time: f64, end: Option<&'a TrailPoint>) -> impl Iterator<Item = &'a TrailPoint> + Clone {
+        let end = end.filter(move |p| p.time >= self.from && p.time <= self.to);
+        let open = end.or_else(|| self.open.last().filter(|p| p.time <= time));
         self.kept.iter().take_while(move |p| p.time <= time).chain(open)
     }
 }
@@ -222,7 +223,9 @@ pub fn draw(
         }
         None => palette(ui::measured()),
     };
-    let time = state.timeline.time.unwrap_or(f64::INFINITY);
+    // The live view draws a moment just before the newest (`replay::Pace`): the line ends at the tool there too.
+    let time = state.drawn.time;
+    let end = sim_app::runs::trail_until(&state.trail_points, Some(time)).last();
     for piece in &mut state.trail.pieces {
         let shows = (paint, if piece.from <= time { piece.count } else { 0 }, time.min(piece.to));
         if piece.shows == Some(shows) {
@@ -232,7 +235,7 @@ pub fn draw(
         let place = |p: &TrailPoint| to_bevy(form.place(p));
         let mut lines_of = std::mem::take(&mut piece.lines);
         // Two points make a line.
-        let any = shows.1 > 0 && piece.line(time).nth(1).is_some();
+        let any = shows.1 > 0 && piece.line(time, end).nth(1).is_some();
         for (slot, of, wanted) in lines_of
             .iter_mut()
             .zip([LineOf::Travelled, LineOf::Plan])
@@ -245,14 +248,16 @@ pub fn draw(
             }
             set_line(slot, of, &mut commands, (&mut assets, &lines), |line| match of {
                 LineOf::Travelled => {
-                    line.linestrip_gradient(piece.line(time).map(|p| (place(p), color(p))));
+                    line.linestrip_gradient(piece.line(time, end).map(|p| (place(p), color(p))));
                     // The gap itself every 2 cm of travel, from the plan to the point drawn.
                     for p in piece.gaps.iter().take_while(|p| p.time <= time) {
                         line.line(to_bevy(p.planned), place(p), GAP);
                     }
                 }
-                _ => line
-                    .linestrip(piece.line(time).map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.35)),
+                _ => line.linestrip(
+                    piece.line(time, end).map(|p| to_bevy(p.planned)),
+                    palette(ui::planned()).with_alpha(0.35),
+                ),
             });
         }
         piece.lines = lines_of;
@@ -343,8 +348,9 @@ mod tests {
         }
         let mut at_once = Trail::default();
         at_once.follow(&points, FORM);
-        let line =
-            |t: &Trail| -> Vec<TrailPoint> { t.pieces.iter().flat_map(|p| p.line(f64::INFINITY)).copied().collect() };
+        let line = |t: &Trail| -> Vec<TrailPoint> {
+            t.pieces.iter().flat_map(|p| p.line(f64::INFINITY, None)).copied().collect()
+        };
         assert_eq!(line(&trail), line(&at_once));
         let thinned = line(&trail);
         assert!(thinned.len() < points.len() / 3, "{} points", thinned.len());
@@ -380,15 +386,13 @@ mod tests {
         assert_eq!(trail.pieces[0].kept.len(), before[1]);
         // The line has no gap between two pieces.
         for pair in trail.pieces.windows(2) {
-            assert_eq!(pair[0].line(f64::INFINITY).last(), pair[1].line(f64::INFINITY).next());
+            assert_eq!(pair[0].line(f64::INFINITY, None).last(), pair[1].line(f64::INFINITY, None).next());
         }
         // Scrubbed back, it ends at the time.
         let cut = points[2 * PIECE + 3].time;
-        assert_eq!(
-            trail.pieces[1].line(cut).last().map(|p| p.time),
-            Some(trail.pieces[1].line(cut).map(|p| p.time).fold(0.0, f64::max))
-        );
-        assert!(trail.pieces[1].line(cut).all(|p| p.time <= cut));
+        let end = Some(&points[2 * PIECE + 3]);
+        assert_eq!(trail.pieces[1].line(cut, end).last(), end);
+        assert!(trail.pieces[1].line(cut, end).all(|p| p.time <= cut));
         let later: Vec<_> = (10_000..10_010).map(point).collect();
         trail.follow(&later, FORM);
         assert_eq!(trail.pieces.iter().map(|p| p.count).collect::<Vec<_>>(), [10]);

@@ -231,6 +231,44 @@ pub fn round_bar(radius: f32, length: f32, bevel: f32) -> Solid {
     turned(&[[0.0, -h], [radius - b, -h], [radius, -h + b], [radius, h - b], [radius - b, h], [0.0, h]])
 }
 
+/// A cylinder about y with a ring of bolts round the middle of either face.
+pub fn bolted_disc(radius: f32, length: f32, bevel: f32) -> Pieces {
+    let thread = (0.08 * radius).clamp(0.002, 0.012);
+    let ring = |y: f32| {
+        (0..6).map(move |i| Quat::from_rotation_y(TAU * i as f32 / 6.0) * Vec3::X * 0.55 * radius + Vec3::Y * y)
+    };
+    let mut heads = bolts(thread, Vec3::Y, ring(length / 2.0));
+    heads.add(&bolts(thread, Vec3::NEG_Y, ring(-length / 2.0)), Transform::IDENTITY);
+    vec![(Skin::Body, round_bar(radius, length, bevel)), (Skin::Bolt, heads)]
+}
+
+/// A screw about y: its right-handed thread, a round groove, climbs `lead` a turn.
+pub fn screw(radius: f32, length: f32, lead: f32) -> Solid {
+    const ROUND: usize = 20;
+    let (lead, h) = (lead.abs().max(1e-3), length / 2.0);
+    // Eight rings a thread, fewer on a screw so long and fine that nobody could tell.
+    let rings = (8.0 * length / lead).ceil().clamp(1.0, 1200.0) as usize;
+    let deep = (0.12 * radius).min(0.25 * lead);
+    let mut solid = round_bar(radius - deep, length, 0.0);
+    let point = |i: usize, k: usize| {
+        let (a, y) = (TAU * k as f32 / ROUND as f32, length * i as f32 / rings as f32 - h);
+        let phase = (y / lead - k as f32 / ROUND as f32).rem_euclid(1.0);
+        // From -0.5 to 0.5 across the groove, half a lead wide.
+        let across = ((phase - 0.5) / 0.25).clamp(-1.0, 1.0);
+        let groove = 1.0 - across * across;
+        let slope = if across.abs() < 1.0 { 2.0 * across * deep / (0.25 * lead) } else { 0.0 };
+        let out = Vec3::new(a.cos(), 0.0, -a.sin());
+        (out * (radius - deep * groove) + Vec3::Y * y, (out - Vec3::Y * slope).normalize())
+    };
+    for i in 0..rings {
+        for k in 0..ROUND {
+            let corners = [point(i, k), point(i, k + 1), point(i + 1, k + 1), point(i + 1, k)];
+            solid.quad(corners.map(|c| c.0), corners.map(|c| c.1));
+        }
+    }
+    solid
+}
+
 /// A ball about the origin.
 pub fn ball(radius: f32) -> Solid {
     let outline: Vec<_> = (0..=10)
@@ -240,31 +278,9 @@ pub fn ball(radius: f32) -> Solid {
     turned(&outline)
 }
 
-/// The triangles that fill a simple polygon (counter-clockwise), by cutting its ears off; as places in `outline`.
+/// The triangles that fill a simple polygon (counter-clockwise), as places in `outline`.
 fn ears(outline: &[Vec2]) -> Vec<[usize; 3]> {
-    let mut left: Vec<usize> = (0..outline.len()).collect();
-    let mut triangles = Vec::new();
-    let cross = |a: Vec2, b: Vec2, c: Vec2| (b - a).perp_dot(c - b);
-    while left.len() > 3 {
-        let n = left.len();
-        let ear = (0..n).find(|&i| {
-            let (ia, ib, ic) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
-            let (a, b, c) = (outline[ia], outline[ib], outline[ic]);
-            cross(a, b, c) > 1e-12
-                && left.iter().filter(|&&j| j != ia && j != ib && j != ic).all(|&j| {
-                    let p = outline[j];
-                    !(cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0)
-                })
-        });
-        // A sliver no ear is found in: the corner is dropped, which leaves a hair of the end face out.
-        let i = ear.unwrap_or(0);
-        if ear.is_some() {
-            triangles.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
-        }
-        left.remove(i);
-    }
-    triangles.push([left[0], left[1], left[2]]);
-    triangles
+    sim_core::draw::ears(&outline.iter().map(|p| [p.x as f64, p.y as f64]).collect::<Vec<_>>())
 }
 
 /// The closed `outline` (counter-clockwise in x and z seen from above, z downwards) drawn out along y by `length`, about
@@ -507,9 +523,17 @@ pub fn gearbox(radius: f32, length: f32) -> Pieces {
     vec![(Skin::Body, housing), (Skin::Bolt, heads)]
 }
 
+/// How many teeth a pulley has whose belt runs at `radius` and has its teeth `pitch` apart.
+pub fn teeth(radius: f32, pitch: f32) -> usize {
+    (TAU * radius / pitch).round().max(6.0) as usize
+}
+
+/// Where the middle of a pulley's gap is, as a share of a tooth from the tooth's start.
+pub const GAP: f32 = 0.725;
+
 /// A toothed pulley about y: `radius` to where the belt runs, with a flange either side that holds the belt.
-pub fn pulley(radius: f32, length: f32) -> Pieces {
-    let teeth = (TAU * radius / 0.005).round().clamp(12.0, 120.0) as usize;
+pub fn pulley(radius: f32, length: f32, pitch: f32) -> Pieces {
+    let teeth = teeth(radius, pitch);
     let (outer, inner) = (radius - 0.0006, radius - 0.0024_f32.min(0.2 * radius));
     let gear: Vec<Vec2> = (0..teeth)
         .flat_map(|i| {
@@ -640,7 +664,7 @@ mod tests {
             ("motor the other way", square_motor(size, Vec3::NEG_Z), size, 0.005),
             ("round motor", round_motor(0.05, 0.1, -1.0), Vec3::splat(0.1), 0.003),
             ("gearbox", gearbox(0.05, 0.1), Vec3::splat(0.1), 0.004),
-            ("pulley", pulley(0.03, 0.03), Vec3::new(0.06, 0.03, 0.06), 0.004),
+            ("pulley", pulley(0.03, 0.03, 0.005), Vec3::new(0.06, 0.03, 0.06), 0.004),
             ("rail", rail(Vec3::new(0.02, 0.8, 0.015)), Vec3::new(0.02, 0.8, 0.015), 0.001),
             ("rod", jointed_rod(0.006, 0.4), Vec3::new(0.012, 0.4, 0.012), 0.011),
             ("bar", vec![(Skin::Body, round_bar(0.02, 0.1, 0.002))], Vec3::new(0.04, 0.1, 0.04), 0.0),
