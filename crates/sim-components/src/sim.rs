@@ -2084,7 +2084,7 @@ impl Sim {
     /// stored energy changes when a part is made softer or is gone, with no work done.
     /// Whether the machine's brake is engaged: as the controller commands it, unless a brake fault holds it (`inject`).
     /// The pristine model gets the command.
-    fn plant_brake(&self) -> bool {
+    pub fn plant_brake(&self) -> bool {
         self.injection.brake_override().unwrap_or_else(|| self.control.brake_engaged())
     }
 

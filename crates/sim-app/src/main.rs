@@ -25,6 +25,7 @@ mod section;
 mod shoot;
 mod shown;
 mod solid;
+mod sound;
 mod stage;
 mod stand;
 mod traced;
@@ -420,6 +421,8 @@ fn main() -> AppExit {
         light: stored.light.unwrap_or(false),
         distinct: stored.distinct.unwrap_or(false),
         text: stored.text_size.map(|size| size as f32),
+        sound: stored.sound.unwrap_or(false),
+        loud: stored.volume.map(|volume| volume as f32),
         simple,
         look,
         ..default()
@@ -433,6 +436,7 @@ fn main() -> AppExit {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
+    app.world_mut().insert_non_send(sound::Device::default());
     // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
     app.run()
 }
@@ -579,6 +583,8 @@ fn settings_of(state: &State) -> Settings {
         comma: Some(model.units.comma),
         text_size: state.panels.text.map(|size| (size as f64 * 100.0).round() / 100.0),
         distinct: Some(state.panels.distinct),
+        sound: Some(state.panels.sound),
+        volume: state.panels.loud.map(|volume| (volume as f64 * 100.0).round() / 100.0),
         folder: state.desk.folder.clone(),
         ffmpeg: state.shooting.chosen.clone(),
         formulas: Some(model.math.formulas.clone()).filter(|list| !list.is_empty()),
@@ -720,6 +726,7 @@ fn add_app(app: &mut App, model: Model) {
                 (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::sort_glass, stage::follow_mirror)
                     .chain(),
                 follow_tool,
+                sound::play,
                 developer_hooks.run_if(|| std::env::var_os("SIM_APP_SCREENSHOT").is_some()),
                 record,
                 on_close_request,

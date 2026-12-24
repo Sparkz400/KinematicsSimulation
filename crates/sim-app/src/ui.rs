@@ -554,6 +554,9 @@ pub struct PanelState {
     pub distinct: bool,
     /// How large the text is where the user picked it (`text_size`).
     pub text: Option<f32>,
+    /// The machine's sound (`sound`), and how loud where the user picked it (`volume`).
+    pub sound: bool,
+    pub loud: Option<f32>,
     /// The settings or the help, open over everything.
     pub over: Option<Over>,
     /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
@@ -564,6 +567,10 @@ pub struct PanelState {
 impl PanelState {
     pub fn text_size(self) -> f32 {
         self.text.unwrap_or(1.0).clamp(0.5, 3.0)
+    }
+
+    pub fn volume(self) -> f32 {
+        self.loud.unwrap_or(0.5).clamp(0.0, 1.0)
     }
 
     /// Whether `other` is drawn with the same fonts and colours (`apply_theme`).

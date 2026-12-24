@@ -32,6 +32,8 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_anti_alias", "bevy_pbr", "bevy_post_process", "scene", "picking", "accesskit_unix",
 ] }
 bevy_egui = { version = "=0.43.1", default-features = false, features = ["render", "default_fonts", "manage_clipboard", "accesskit"] }
+# The sound card, for the machine's sound; already in the lock file for Bevy's own (unused) sound.
+cpal = "=0.17.3"
 # egui_plot 0.37 is the release that shares egui 0.36 with bevy_egui 0.43.
 egui_plot = "=0.37.0"
 # Takes the text of a binary glTF file apart (a part's CAD file, read by the app itself).

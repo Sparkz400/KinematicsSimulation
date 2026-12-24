@@ -6582,6 +6582,7 @@ version = "1.2.0"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "cpal",
  "egui_plot",
  "gltf",
  "rfd",
