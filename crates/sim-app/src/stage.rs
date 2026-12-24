@@ -566,7 +566,7 @@ pub fn light_stage(
         // A picture is no smaller for a smaller window.
         _ if state.posed.is_some() => (4096, 2),
         Quality::Low => (1024, 1),
-        // One map of 4096 is as fine near by as two of 2048, finer further off, and half the views to draw for.
+        // One map of 4096: near by a tenth coarser than the first of two of 2048 was, further off finer, and half the views.
         Quality::Medium | Quality::High => (4096, 1),
     };
     commands.insert_resource(DirectionalLightShadowMap { size: map });
