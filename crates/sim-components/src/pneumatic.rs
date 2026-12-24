@@ -929,6 +929,14 @@ impl Pneumatic {
     fn own_mut<'a>(&self, tool: &'a mut [f64]) -> &'a mut [f64] {
         &mut tool[..self.inner.axes().len()]
     }
+    /// The place and speed of the cylinders that are axes, behind the machine's own.
+    fn rods(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
+        let own = self.inner.axes().len();
+        for (j, &k) in self.driven.iter().enumerate() {
+            let s = self.of(state, k);
+            (pos[own + j], vel[own + j]) = (s[X], s[V]);
+        }
+    }
     /// The tool's place and speed as the machine alone has them.
     fn carrier(&self, state: &[f64]) -> [Vec<f64>; 2] {
         let mut out = [vec![0.0; self.inner.axes().len()], vec![0.0; self.inner.axes().len()]];
@@ -1095,11 +1103,7 @@ impl Machine for Pneumatic {
     }
     fn tool_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         self.inner.tool_state(&state[..self.n()], self.own_mut(pos), self.own_mut(vel));
-        let own = self.inner.axes().len();
-        for (j, &k) in self.driven.iter().enumerate() {
-            let s = self.of(state, k);
-            (pos[own + j], vel[own + j]) = (s[X], s[V]);
-        }
+        self.rods(state, pos, vel);
     }
     fn set_tool_velocity(&self, state: &mut [f64], vel: &[f64]) {
         let n = self.n();
@@ -1446,7 +1450,8 @@ impl Machine for Pneumatic {
         self.inner.motor_flux_loss(&state[..self.n()])
     }
     fn scale_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        self.inner.scale_state(&state[..self.n()], pos, vel)
+        self.inner.scale_state(&state[..self.n()], self.own_mut(pos), self.own_mut(vel));
+        self.rods(state, pos, vel);
     }
     fn rigid_checks(&self, tool_pos: &[f64], tool_vel: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
         let at = out.len();

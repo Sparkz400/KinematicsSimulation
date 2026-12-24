@@ -330,6 +330,24 @@ fn the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way() {
     }
 }
 
+/// A scale reads the cylinder that is a tool axis where its rod is, as the tool has it on a stiff machine. A position loop
+/// on that scale (effects.load_encoder) and the error budget, which reads it, take such a machine (both panicked).
+#[test]
+fn a_scale_reads_the_cylinder_that_is_an_axis() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let mut cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    cfg.set("effects.load_encoder", true.into()).unwrap();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    sim.command(Command::MoveTo(vec![0.2, 0.05])).unwrap();
+    sim.run(1.0, |_| {});
+    let [mut tool, mut scale, mut rate] = [[0.0; 2]; 3];
+    sim.machine.tool_state(&sim.state, &mut tool, &mut rate);
+    sim.machine.scale_state(&sim.state, &mut scale, &mut rate);
+    assert_eq!(scale[1], tool[1]);
+    assert!((scale[0] - 0.2).abs() < 1e-4 && (scale[1] - 0.05).abs() < 5e-4, "{scale:?}");
+    sim_components::error_budget::budget(entry, &entry.config()).unwrap();
+}
+
 /// A tool axis needs a valve that meters.
 #[test]
 fn a_cylinder_on_a_switching_valve_is_no_tool_axis() {
