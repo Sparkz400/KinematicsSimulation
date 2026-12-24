@@ -223,6 +223,30 @@ impl ConfigMachine {
         edge
     }
 
+    /// What carries the pulleys and idlers that stand across from the beams: a bar from the nearest beam to under each.
+    fn struts(&self, q: &[f64], out: &mut Vec<Part>) {
+        let beams: Vec<Part> = out.iter().filter(|p| p.id == "beam").cloned().collect();
+        let pulleys = (0..self.m()).filter(|&kk| self.direct[kk].is_none() && self.pulley_body[kk].is_none());
+        let idlers = self.idlers.iter().filter(|d| d.body.is_none());
+        let wheels = pulleys.map(|kk| self.pulley_scene_at(kk, q)).chain(idlers.map(|d| self.idler_scene_at(d, q)));
+        for at in wheels {
+            let on = |b: &Part| {
+                let (along, Shape::Box { size }) = (b.axes()[0], &b.shape) else { return b.pos };
+                let half = 0.5 * size[0] - 0.02;
+                add(b.pos, scale(along, dot(&sub(at, b.pos), &along).clamp(-half, half)))
+            };
+            let far = |p: &V3| (p[0] - at[0]).hypot(p[1] - at[1]);
+            let Some(foot) = beams.iter().map(on).min_by(|a, b| far(a).total_cmp(&far(b))) else { continue };
+            // Those on the beam's own ends sit on it.
+            if far(&foot) > 0.2 && (foot[2] - at[2]).abs() < 0.1 {
+                let way = sub([at[0], at[1], foot[2]], foot);
+                let bar = Shape::Box { size: [sim_core::draw::norm(way), 0.04, 0.04] };
+                let bar = Part::new("strut", bar, add(foot, scale(way, 0.5)), [0.62, 0.64, 0.68]);
+                out.push(bar.facing(running(sim_core::draw::unit(way))).seen());
+            }
+        }
+    }
+
     pub(super) fn draw(&self, s: &[f64], out: &mut Scene) {
         use std::f64::consts::TAU;
         let (n, m) = (self.n(), self.m());
@@ -241,6 +265,7 @@ impl ConfigMachine {
         }
         // The cables end in a box on the beam; without one beside the machine.
         let edge = self.guides(q, out).unwrap_or([-0.2, 0.25, -0.12]);
+        self.struts(q, &mut out.parts);
         for (b, body) in self.bodies.iter().enumerate() {
             let (at, shade) = (self.body_scene_at(body, q), 0.2 + 0.1 * b as f32);
             let slider = Shape::Box { size: [0.16, 0.05, 0.03] };
@@ -255,6 +280,7 @@ impl ConfigMachine {
             }
             out.parts.push(Part::new("carriage", slider, at, color).facing(rot));
         }
+        let mut housings = Vec::new();
         for kk in 0..m {
             let before = out.parts.len();
             let at = match &self.direct[kk] {
@@ -271,9 +297,7 @@ impl ConfigMachine {
                     at
                 }
             };
-            if let Some(housing) = out.parts[before..].iter().find(|p| p.id == MOTOR_PART).cloned() {
-                self.cable(&housing, kk, edge, q, out);
-            }
+            housings.extend(out.parts[before..].iter().find(|p| p.id == MOTOR_PART).cloned().map(|h| (kk, h)));
             let linear = matches!(self.direct[kk], Some(Direct { kind: DirectKind::Linear { .. }, .. }));
             let (value, unit_key, decimals) = if linear {
                 (rotor_speed[kk], "unit-m-per-s", 2)
@@ -287,6 +311,10 @@ impl ConfigMachine {
                 unit_key,
                 decimals,
             });
+        }
+        // Once every motor stands: they go round them all.
+        for (kk, housing) in housings {
+            self.cable(&housing, kk, edge, q, out);
         }
         for (i, d) in self.idlers.iter().enumerate() {
             let w = Waypoint::Idler(i);
