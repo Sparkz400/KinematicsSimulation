@@ -6007,7 +6007,9 @@ pub struct LoopPoint {
 ///
 /// Measured with `effects.gearbox_efficiency` off: at standstill the efficiency's fade with the transmitted power
 /// (`Gearbox::loss_factor`) would act as a large damper on the small-signal torque and hide the loop (a crane hoist read
-/// no gain crossover); the small-signal loop is that of the lossless gearbox. And with the motor encoders unrounded and
+/// no gain crossover); the small-signal loop is that of the lossless gearbox. So are, since they are on as shipped, the
+/// gearbox's drag, its flanks' hysteresis and the shaft's breaking away: at rest they damp the test torque, not the moving
+/// axis (the belt axis read 81.6 degrees of phase margin for 56.6). And with the motor encoders unrounded and
 /// without noise (`Controller::unrounded_encoders`), their speed still the difference per cycle: above some 270 Hz the
 /// test swing of a track of linear-motor movers is less than a count, and the rounding read its gain margin as 16.3 to
 /// 32.9 dB, mover by mover as each stood in its count, where the loop has 16.96 to 17.29 dB (its force ripple's +-2 %).
@@ -6027,11 +6029,13 @@ pub fn velocity_loop_response(
         .collect()
 }
 
-/// The config a velocity loop is measured with (`velocity_loop_response`): effects.gearbox_efficiency off.
+/// The config a velocity loop is measured with (`velocity_loop_response`): what damps the loop only at rest is off.
 pub(crate) fn lossless(cfg: &Config) -> Result<Config, ConfigError> {
     let mut lossless = cfg.clone();
-    if lossless.get("effects.gearbox_efficiency").is_ok() {
-        lossless.set_text("effects.gearbox_efficiency = false")?;
+    for effect in ["gearbox_efficiency", "gearbox_drag", "gearbox_lost_motion", "motor_stiction"] {
+        if lossless.get(&format!("effects.{effect}")).is_ok() {
+            lossless.set_text(&format!("effects.{effect} = false"))?;
+        }
     }
     Ok(lossless)
 }

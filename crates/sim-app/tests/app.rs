@@ -346,7 +346,8 @@ fn cycle_time(entry: &'static MachineEntry, cfg: &Config) -> f64 {
 /// Checked for every switch of every machine, against a run that was left alone. Every machine on a thread of its own:
 /// one after the other, the 22 machines of 14 November 2026 with some 80 switches each took too long.
 fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static MachineEntry) {
-    let base = demanding(entry);
+    // Without the gears' drag, which leaves the SCARA's motors too little to reach the field weakening in.
+    let base = sim_core::testkit::by_hand(demanding(entry));
     let limit = cycle_time(entry, &base);
     let effects: Vec<String> =
         base.leaves().into_iter().map(|(p, _)| p).filter(|p| p.starts_with("effects.")).collect();
