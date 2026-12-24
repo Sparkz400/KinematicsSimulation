@@ -612,7 +612,7 @@ frame_height_m = 1.5
 floor_speed_at_full_m_s = 0.002
 floor_vibration_hz = 10.0
 
-# --- Links of an arm (`machine-joint-kit`, `arm/failures.rs`) ---
+# --- Links of an arm (`arm/failures.rs`) ---
 
 # The mass and inertia of a hollow link that has filled with coolant, or has something tied to it, at severity 1, times those built.
 # [estimate], bounds 1.1 to 4.
@@ -685,7 +685,7 @@ arm_length_error_at_full_m = 5e-4
 # [estimate], bounds 1e4 to 1e7: a beam of 2 m clamped at one end, I = 1000 cm^4 in steel, gives 3 E I / L^3 = 8e5 N/m.
 hook_snag_stiffness_at_full_n_m = 5e5
 
-# A winder's roll on its shaft: an expanding shaft or a chuck holds the core by friction. The torque it holds at severity 1, as a share
+# A roll of web on its shaft: an expanding shaft or a chuck holds the core by friction. The torque it holds at severity 1, as a share
 # of the web tension's at the full roll [estimate], bounds 0.05 to 1.5, and a sound one's [estimate], bounds 1.5 to 10; and how stiffly
 # it holds it, N m/rad [estimate], bounds 1e3 to 1e6.
 core_grip_share_at_full = 0.5

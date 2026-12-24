@@ -1185,6 +1185,9 @@ impl Machine for Pneumatic {
             c.command(command);
         }
     }
+    fn shake_floor(&mut self, state: &[f64], place: f64, speed: f64) -> Option<f64> {
+        self.inner.shake_floor(&state[..self.n()], place, speed)
+    }
     fn set_tool_setpoint(&mut self, setpoint: Option<[&[f64]; 3]>) {
         self.inner.set_tool_setpoint(setpoint.map(|s| s.map(|of| self.own(of))));
         let own = self.inner.axes().len();
