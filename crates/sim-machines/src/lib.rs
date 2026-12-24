@@ -46,6 +46,10 @@ pub static MACHINES: &[&MachineEntry] = &[
     &machine_mover_track::ENTRY,
     &machine_overhead_crane::ENTRY,
     &machine_crank_cam::TOGGLE_PRESS_SCREW,
+    &machine_joint_kit::DUAL_SCARA,
+    &machine_joint_kit::STACKER_CRANE,
+    &machine_joint_kit::BELT_CONVEYOR,
+    &machine_joint_kit::PLANAR_MOTOR,
 ];
 
 pub const LANGUAGES: &[&str] = &["en", "de"];

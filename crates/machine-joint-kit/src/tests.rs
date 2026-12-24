@@ -34,9 +34,25 @@ fn palletiser_passes_the_standard_suite() {
 fn arm_on_track_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&ARM_ON_TRACK);
 }
+#[test]
+fn dual_scara_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&DUAL_SCARA);
+}
+#[test]
+fn stacker_crane_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&STACKER_CRANE);
+}
+#[test]
+fn belt_conveyor_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&BELT_CONVEYOR);
+}
+#[test]
+fn planar_motor_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&PLANAR_MOTOR);
+}
 
 /// Runs a machine's default cycle and judges it.
-fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
+pub fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
     let mut sim = sim_components::Sim::new(entry, cfg).unwrap();
     let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
     let verdicts = sim_components::analysis::verdicts(cfg, &load).unwrap();
@@ -46,7 +62,20 @@ fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
 /// Each machine's default config passes every verdict of its own cycle: the defaults are a sized example.
 #[test]
 fn every_default_cycle_passes_its_verdicts() {
-    for entry in [&SCREW, &RACK, &LINEAR_MOTOR, &ROTARY_TABLE, &URDF_ARM, &SCARA, &PALLETISER, &ARM_ON_TRACK] {
+    for entry in [
+        &SCREW,
+        &RACK,
+        &LINEAR_MOTOR,
+        &ROTARY_TABLE,
+        &URDF_ARM,
+        &SCARA,
+        &PALLETISER,
+        &ARM_ON_TRACK,
+        &DUAL_SCARA,
+        &STACKER_CRANE,
+        &BELT_CONVEYOR,
+        &PLANAR_MOTOR,
+    ] {
         let (load, verdicts) = judged(entry, &entry.config());
         assert!(!load.tripped, "{}", entry.id);
         for v in verdicts {
@@ -62,11 +91,11 @@ fn rigid(entry: &MachineEntry) -> Config {
     cfg
 }
 
-fn value(verdicts: &[Verdict], check: &str) -> f64 {
+pub fn value(verdicts: &[Verdict], check: &str) -> f64 {
     verdicts.iter().find(|v| v.check == check).unwrap_or_else(|| panic!("no verdict {check}")).value
 }
 
-fn near(a: f64, b: f64, share: f64, what: &str) {
+pub fn near(a: f64, b: f64, share: f64, what: &str) {
     assert!((a / b - 1.0).abs() < share, "{what}: {a}, by hand {b}");
 }
 
@@ -3298,4 +3327,33 @@ fn a_parallelogram_bar_of_its_own_moves_with_its_pin_and_turns_with_its_link() {
     let h = 1e-5;
     let change = (m.energy(&along(h)) - m.energy(&along(-h))) / (2.0 * h);
     assert!(change.abs() < 1e-6, "palletiser: the energy changes by {change} W");
+}
+
+/// h of M(q) q'' + h = Q from the mass matrix and the potential alone (Lagrange's equation, by central differences):
+/// h_i = sum_jk dM_ij/dq_k q_j' q_k' - 1/2 q'^T dM/dq_i q' + dV/dq_i. What a loss-free mechanism's `dynamics` has to say.
+pub fn lagrange_bias(m: &impl Mechanism, q: &[f64], qd: &[f64]) -> Vec<f64> {
+    let (n, step) = (q.len(), 1e-5);
+    let mass = |q: &[f64]| {
+        let (mut mass, mut bias) = (vec![0.0; n * n], vec![0.0; n]);
+        m.dynamics(q, qd, &mut mass, &mut bias);
+        mass
+    };
+    let moved = |k: usize, by: f64| -> Vec<f64> { (0..n).map(|i| q[i] + if i == k { by } else { 0.0 }).collect() };
+    let slope: Vec<Vec<f64>> = (0..n)
+        .map(|k| {
+            let (a, b) = (mass(&moved(k, step)), mass(&moved(k, -step)));
+            a.iter().zip(b).map(|(a, b)| (a - b) / (2.0 * step)).collect()
+        })
+        .collect();
+    (0..n)
+        .map(|i| {
+            let mut h = (m.potential(&moved(i, step)) - m.potential(&moved(i, -step))) / (2.0 * step);
+            for j in 0..n {
+                for k in 0..n {
+                    h += (slope[k][i * n + j] - 0.5 * slope[i][j * n + k]) * qd[j] * qd[k];
+                }
+            }
+            h
+        })
+        .collect()
 }

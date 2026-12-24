@@ -676,8 +676,8 @@ pub trait Mechanism: Send {
     /// As `Machine::set_payload_share`: the share of the payload carried, told after every `set_payload_attached`.
     /// Ignored by default: the payload comes and goes as a step.
     fn set_payload_share(&mut self, _share: f64) {}
-    /// Whether the motors are linear motors (their signals in m, m/s, N): `Machine::motor_linear`. False by default.
-    fn linear_motor(&self) -> bool {
+    /// Whether a motor is a linear motor (its signals in m, m/s, N): `Machine::motor_linear`. False by default.
+    fn linear_motor(&self, _motor: usize) -> bool {
         false
     }
     /// As `Machine::links` and `Machine::set_link_change`: the bodies whose inertial parameters a trace can be fitted for.
@@ -830,6 +830,17 @@ pub trait Mechanism: Send {
     /// obstacle's part. Empty by default: the machine's own parts are then those of `collision_parts`.
     fn collision_links(&self) -> &'static [&'static str] {
         &[]
+    }
+    /// Of a mechanism of several arms, whose `scene` draws one after the other: how many of the `boxes` of
+    /// `collision_parts` each of them has, their links in equal shares. Parts of two arms are always checked against
+    /// each other. One arm by default.
+    fn collision_arms(&self, boxes: usize) -> Vec<usize> {
+        vec![boxes]
+    }
+    /// As `Machine::base_shift`, for tool axes that are not one tool's x, y, z and turns: `false`, the default, where
+    /// they are.
+    fn base_shift(&self, _tool: &[f64], _pivot: [f64; 3], _shift: &[f64; 6], _out: &mut [f64]) -> bool {
+        false
     }
 
     /// For effects.base_compliance (`Machine::frame_momentum`): the load's momentum at joints q and speeds qd (passive
@@ -2072,8 +2083,8 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     fn motors(&self) -> &[MotorInfo] {
         &self.motors
     }
-    fn motor_linear(&self, _motor: usize) -> bool {
-        self.mechanism.linear_motor()
+    fn motor_linear(&self, motor: usize) -> bool {
+        self.mechanism.linear_motor(motor)
     }
 
     fn rating_checks(&self) -> Vec<RatingCheck> {
@@ -2254,6 +2265,11 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         out[n..2 * n].copy_from_slice(&acc[..n]);
         out[at + p..at + 2 * p].copy_from_slice(&acc[n..n + p]);
         self.flex_rates(s, acc, out);
+    }
+    fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
+        if !self.mechanism.base_shift(tool_pose, pivot, shift, out) {
+            sim_core::shift_on_axes(&self.axes, self.tool_place(tool_pose), pivot, shift, out);
+        }
     }
 
     fn tool_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
@@ -2939,25 +2955,33 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let length = |c: &sim_core::Capsule| (0..3).map(|i| (c.to[i] - c.from[i]).powi(2)).sum::<f64>().sqrt();
         let long: Vec<bool> = all.iter().map(|c| length(c) > 1e-6).collect();
         let mut pairs = Vec::new();
+        let arms = self.mechanism.collision_arms(boxes);
+        let links = (capsules - own) / arms.len().max(1);
         for i in own..capsules {
+            let end = own + ((i - own) / links + 1) * links;
             // Up to and including the next link that has a length, and the links of no length at its end (a point at the
             // flange sits on the quill, at its length from the arm before).
             let mut reached = false;
-            for j in i + 1..capsules {
+            for j in i + 1..end {
                 if reached && long[j] {
                     break;
                 }
                 pairs.push((boxes + i, boxes + j));
                 // Two links on either side of one shorter than they are thick overlap at every pose.
-                let thick = all[i].radius + all.get(j + 1).map_or(0.0, |next| next.radius);
+                let thick = all[i].radius + all[..end].get(j + 1).map_or(0.0, |next| next.radius);
                 reached |= long[j] && length(&all[j]) > thick;
             }
         }
         // The last two links with a length, and what comes after them.
-        let from = (own..capsules).rev().filter(|k| long[*k]).nth(1).unwrap_or(own);
-        for b in 0..boxes {
-            pairs.extend((from..capsules).map(|k| (b, boxes + k)));
-            pairs.extend((0..b).map(|a| (a, b)));
+        let mut before = 0;
+        for (arm, count) in arms.into_iter().enumerate() {
+            let (low, high) = (own + arm * links, own + (arm + 1) * links);
+            let from = (low..high).rev().filter(|k| long[*k]).nth(1).unwrap_or(low);
+            for b in before..before + count {
+                pairs.extend((from..high).map(|k| (b, boxes + k)));
+                pairs.extend((before..b).map(|a| (a, b)));
+            }
+            before += count;
         }
         Some(pairs)
     }

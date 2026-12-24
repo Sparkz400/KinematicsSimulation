@@ -521,6 +521,10 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "tracking-angle"
         // Nothing damps a load on a rope: it swings on through any pause.
         | "residual-sway"
+        // Goods and wheels slip at a share of their own weight.
+        | "fork-sway"
+        | "load-grip"
+        | "wheel-adhesion"
         // Neither does the liquid's or the product's weight change when it goes.
         | "liquid-spill"
         | "product-tip"
@@ -541,6 +545,7 @@ fn remedy(check: &str) -> &'static [&'static str] {
         "press-capacity" | "frame-deflection" | "upper-link-force" | "lower-link-force" | "crank-bearing-load" => {
             &["gentler"]
         }
+        "belt-sag" => &["lighter"],
         "web-tension" | "tension-torque-at-full-roll" => &["looser"],
         "belt-span-resonance"
         | "belt-tooth-jump"

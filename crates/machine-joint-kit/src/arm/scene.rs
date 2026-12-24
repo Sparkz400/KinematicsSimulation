@@ -239,7 +239,7 @@ impl Arm {
             plugs.push((on, plug));
             out.labels.push(Label {
                 pos: add(plug[1], [0.0, 0.0, 0.04]),
-                owner_key: MOTOR_KEYS[m],
+                owner_key: MOTOR_KEYS[self.first + m],
                 value: rotor_speeds[m] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
