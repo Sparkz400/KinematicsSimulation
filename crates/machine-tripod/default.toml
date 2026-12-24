@@ -411,10 +411,10 @@ peak_torque_nm = 3.75
 rated_torque_nm = 1.27
 rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.2185 V s/rad
-no_load_speed_rad_s = 542.8
+no_load_speed_rad_s = 542.7685
 # [estimate] The highest speed the motor may turn at; here the no-load speed, where the torque-speed curve ends (the
 # catalogue's 754 rad/s is beyond it).
-max_speed_rad_s = 542.8
+max_speed_rad_s = 542.7685
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3

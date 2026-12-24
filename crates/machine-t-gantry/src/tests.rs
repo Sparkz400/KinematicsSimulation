@@ -185,7 +185,7 @@ fn reference_pulse(t: f64) -> f64 {
 #[test]
 fn reference_move_matches_scipy() {
     // The SciPy implementation has no leaning Z axis.
-    let m = machine(ENTRY.config(), &["effects.tool_flex = false"]);
+    let m = machine(hand_config(), &["effects.tool_flex = false"]);
     let pose = [0.5, 0.25];
     let (mut state, mut hold) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&pose, &mut state, &mut hold);
@@ -511,7 +511,7 @@ fn input_shaping_leaves_under_a_tenth_of_the_tool_swing() {
 /// mass); 0.13 is allowed.
 #[test]
 fn a_shaper_that_follows_the_height_leaves_about_a_tenth_at_both_heights() {
-    let m = machine(ENTRY.config(), &["effects.frame_compliance = false"]);
+    let m = machine(hand_config(), &["effects.frame_compliance = false"]);
     for (z, model, by_hand) in [(0.05, 24.344, 24.62), (0.15, 34.590, 35.52)] {
         let told = m.resonance_hz(&[0.9, z]).unwrap();
         assert!(
@@ -520,7 +520,7 @@ fn a_shaper_that_follows_the_height_leaves_about_a_tenth_at_both_heights() {
         );
     }
     // The rigid model has no mode; without the leaning Z axis the carriage on the belt is the lowest.
-    let upright = machine(ENTRY.config(), &["effects.tool_flex = false", "effects.frame_compliance = false"]);
+    let upright = machine(hand_config(), &["effects.tool_flex = false", "effects.frame_compliance = false"]);
     assert!(upright.resonance_hz(&[0.9, 0.05]).unwrap() > 40.0);
     assert!(rigid(&[]).resonance_hz(&[0.9, 0.05]).is_none());
 
@@ -550,7 +550,7 @@ fn a_shaper_that_follows_the_height_leaves_about_a_tenth_at_both_heights() {
 
     // A move that changes the height changes the shaper's period on the way. Its weights still add up to
     // one, so the setpoint ends on the target exactly.
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in ["effects.input_shaping = true", "effects.shaper_follows_pose = true", "start.pose = [0.1, 0.05]"] {
         cfg.set_text(e).unwrap();
     }
@@ -1097,7 +1097,7 @@ fn plan_use(sim: &sim_components::Sim, cfg: &Config, points: &[(f64, Vec<f64>)])
 fn the_time_optimal_plan_keeps_the_belt_within_its_tension_limit() {
     let pieces = sim_components::path::parse("line,0.95,0.35").unwrap();
     let run = |rated: f64| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         for e in ["axis.x.max_jerk_m_s3 = 300.0", "axis.z.max_jerk_m_s3 = 300.0", "start.pose = [0.7, 0.35]"] {
             cfg.set_text(e).unwrap();
         }
@@ -1130,7 +1130,7 @@ fn the_time_optimal_plan_keeps_the_belt_within_its_tension_limit() {
         (most_acc, most_used, most_tension, verdict)
     };
     // The tension law of the rigid model, by hand, at rest and accelerating at x = 0.9.
-    let machine = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let machine = (ENTRY.build)(&hand_config()).unwrap();
     let mut at = Vec::new();
     machine.rigid_tensions(&[0.9, 0.35], &[10.0, 0.0], &mut at);
     // At x = 0.9: L1 = 1.55, L3 = 0.75.
@@ -1197,7 +1197,7 @@ fn belt_bound(x: f64) -> f64 {
 /// apart here on a profile cycle of 125 us, where the earlier plan ended at 0.85175 s.
 #[test]
 fn the_time_optimal_plan_takes_the_belt_limit_where_it_is_along_a_line() {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     // The motors' maximum speed at their rated speed: above it the plan would follow their curves (limits.rs).
     for e in [
         "axis.x.max_jerk_m_s3 = 300.0",
@@ -1757,7 +1757,7 @@ fn the_scene_point_of_a_tool_pose_is_where_the_scene_draws_the_tool() {
 // Effect views
 
 fn machine_config(edit: &[&str]) -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edit {
         cfg.set_text(e).unwrap();
     }
@@ -1955,7 +1955,7 @@ fn the_modes_are_the_generalised_eigenvalues_of_the_carriage_the_frame_and_the_z
     let (a, b, c) = (mx * mq - mxq * mxq, kb * mq + kq * mx, kb * kq);
     let root = (b * b - 4.0 * a * c).sqrt();
     let by_hand = [(b - root) / (2.0 * a), (b + root) / (2.0 * a)].map(|w2: f64| w2.sqrt() / std::f64::consts::TAU);
-    let m = machine(ENTRY.config(), &["effects.tool_flex = false"]);
+    let m = machine(hand_config(), &["effects.tool_flex = false"]);
     let modes = m.modes(&[0.5, 0.25]);
     assert_eq!(modes.len(), 3, "{modes:?}");
     for (mode, hz) in modes.iter().zip(by_hand) {
@@ -1964,10 +1964,10 @@ fn the_modes_are_the_generalised_eigenvalues_of_the_carriage_the_frame_and_the_z
     assert!((by_hand[0] - 20.60).abs() < 0.005 && (by_hand[1] - 55.64).abs() < 0.005, "{by_hand:?}");
     assert!(modes[2].hz > modes[1].hz);
     assert_eq!(m.resonance_hz(&[0.5, 0.25]), Some(modes[0].hz));
-    let flexible = machine(ENTRY.config(), &[]).modes(&[0.5, 0.25]);
+    let flexible = machine(hand_config(), &[]).modes(&[0.5, 0.25]);
     assert_eq!(flexible.len(), 4);
     assert!(flexible.windows(2).all(|w| w[0].hz <= w[1].hz));
-    let plain = machine(ENTRY.config(), &["effects.tool_flex = false", "effects.frame_compliance = false"]);
+    let plain = machine(hand_config(), &["effects.tool_flex = false", "effects.frame_compliance = false"]);
     let hz = (kb / 11.32).sqrt() / std::f64::consts::TAU;
     assert!((hz - 46.18).abs() < 0.005 && (plain.modes(&[0.5, 0.25])[0].hz - hz).abs() < 1e-3, "{hz}");
     assert!(rigid(&[]).modes(&[0.5, 0.25]).is_empty());
@@ -1981,7 +1981,7 @@ fn the_modes_are_the_generalised_eigenvalues_of_the_carriage_the_frame_and_the_z
 #[test]
 fn the_second_shaper_follows_the_second_mode_at_each_pose() {
     let shaper = |follows: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         for edit in [
             "effects.input_shaping = true",
             "profile.shaper2_frequency_hz = 100.0",
@@ -2054,7 +2054,7 @@ fn the_belt_wraps_both_motor_pulleys_by_half_a_turn_and_the_teeth_climb_out_at_k
 /// with the tool at a pose the Z axis stands that much higher on its belt, and the tool is where it was asked to be.
 #[test]
 fn the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei() {
-    let m = machine(ENTRY.config(), &["effects.beam_sag = true"]);
+    let m = machine(hand_config(), &["effects.beam_sag = true"]);
     let (mut state, mut torque) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&[0.5, 0.25], &mut state, &mut torque);
     let weight = (11.0 + 0.16 + 0.13) * 9.80665;
@@ -2076,11 +2076,11 @@ fn the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei() {
 /// guide's give in series: 1 / (1 / 2e7 + 0.3^2 / 1.2e4 + 0.3^3 / 4.2e4) = 1.22058e5 N/m.
 #[test]
 fn the_z_axis_bends_as_a_cantilever_from_the_carriage() {
-    let alone = machine(ENTRY.config(), &["effects.tool_flex = false", "effects.z_axis_bending = true"]);
+    let alone = machine(hand_config(), &["effects.tool_flex = false", "effects.z_axis_bending = true"]);
     let (k, _, tip) = alone.flex_at(0.0);
     assert!((k - 1.555_556e6).abs() < 1.0, "{k}");
     assert!((tip - 3.0).abs() < 1e-12, "{tip}");
-    let both = machine(ENTRY.config(), &["effects.z_axis_bending = true"]);
+    let both = machine(hand_config(), &["effects.z_axis_bending = true"]);
     assert!((both.flex_at(0.0).0 - 1.220_575e5).abs() < 0.1, "{}", both.flex_at(0.0).0);
     // dk/dz against central differences: the spring stiffens as the Z axis rises.
     let (h, dk) = (1e-6, both.flex_at(0.1).1);
@@ -2166,7 +2166,7 @@ fn a_coupled_base_along_x_moves_as_the_frame_mode() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool, elastic: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         cfg.set_text(&format!("effects.belt_stretch = {elastic}")).unwrap();
         let source = if model { "machine" } else { "characteristic" };

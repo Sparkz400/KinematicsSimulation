@@ -2536,7 +2536,7 @@ fn the_scene_point_of_a_tool_pose_is_where_the_scene_draws_the_carriage() {
 fn holding_the_vertical_axis_is_all_gravity() {
     let by_hand = 6.0 * G * 0.02 / 5.0;
     assert!((by_hand - 0.235360).abs() < 1e-6);
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for edit in ["geometry.incline_deg = 90.0", "effects.torque_ripple = false", "effects.tooth_meshing = false"] {
         cfg.set_text(edit).unwrap();
     }
@@ -2577,7 +2577,7 @@ fn the_friction_curve_is_the_formula() {
 /// The rigid model tells none.
 #[test]
 fn the_carriage_mode_is_the_hand_calculated_one_at_two_places() {
-    let m = machine(ENTRY.config(), &[]);
+    let m = machine(hand_config(), &[]);
     for (x, hz, damping) in [(0.5, 65.8222, 0.040299), (0.1, 96.6813, 0.027436)] {
         let modes = m.modes(&[x]);
         assert!(
@@ -2588,7 +2588,7 @@ fn the_carriage_mode_is_the_hand_calculated_one_at_two_places() {
     }
     assert!(rigid(&[]).modes(&[0.5]).is_empty());
     // The clamp holds the belt at the pulley's height, the idler at the far end is as large as the pulley: half a turn.
-    let wraps = machine(ENTRY.config(), &["effects.belt_wrap = true"]).belt_wraps(&[0.3]);
+    let wraps = machine(hand_config(), &["effects.belt_wrap = true"]).belt_wraps(&[0.3]);
     assert!(wraps.len() == 1 && (wraps[0] - std::f64::consts::PI).abs() < 1e-12, "{wraps:?}");
 }
 
@@ -2726,7 +2726,7 @@ fn a_held_force_moves_the_base_and_the_tool_by_force_over_stiffness() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -2761,7 +2761,7 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
 /// than without.
 #[test]
 fn the_friction_feedforward_holds_the_guide_at_the_end_of_a_move() {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.friction_feedforward = true").unwrap();
     cfg.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
     let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

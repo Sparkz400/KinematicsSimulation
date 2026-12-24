@@ -6,7 +6,7 @@ use super::*;
 /// The default config with frame compliance and tool flex on (as it has them), at rest at `pose`, with the frame
 /// swayed by `q` and the Z axis's centre of mass moved by `u`.
 fn deflected(pose: [f64; 2], q: f64, u: f64) -> (TGantry, Vec<f64>) {
-    let m = TGantry::new(&ENTRY.config()).unwrap();
+    let m = TGantry::new(&hand_config()).unwrap();
     let mut state = Vec::new();
     m.equilibrium(&pose, &mut state, &mut [0.0; 2]);
     (state[Q], state[U]) = (q, u);

@@ -8,7 +8,7 @@ const G: f64 = 9.80665;
 use sim_components::{Command, Sim};
 
 fn delta(edits: &[&str]) -> Delta {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -1122,7 +1122,7 @@ line,-0.5,0.0,-0.85",
 /// plus the twist, (2.5e-4 + 0.5 / 6 x 0.1^2 / 4) (1.5 / 0.4)^2 = 4.58333e-4 x 14.0625 = 6.4453e-3 kg: 0.601922 kg.
 #[test]
 fn the_arm_tube_and_the_elbow_twist_take_part_in_the_bending() {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.link_elasticity = true").unwrap();
     let plain = Delta::new(&cfg).unwrap();
     cfg.set_text("effects.arm_tube_inertia = true").unwrap();
@@ -1150,7 +1150,7 @@ fn the_arm_tube_and_the_elbow_twist_take_part_in_the_bending() {
 #[test]
 fn the_tubes_mode_and_sag_are_the_exact_cantilevers() {
     use sim_components::beam::cantilever_first_frequency;
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.link_elasticity = true").unwrap();
     let plain = Delta::new(&cfg).unwrap();
     cfg.set_text("effects.arm_tube_inertia = true").unwrap();
@@ -1180,14 +1180,14 @@ fn the_tubes_mode_and_sag_are_the_exact_cantilevers() {
 /// nothing; without the feedforward they carry the friction.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
-    let m = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let m = (ENTRY.build)(&hand_config()).unwrap();
     let mut out = [0.0; 3];
     m.steady_friction(&[0.0, 0.0, -0.85], &[0.0, 0.0, -0.5], &mut out);
     for f in out {
         assert!((f - 0.233030).abs() < 1e-5, "{out:?}");
     }
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

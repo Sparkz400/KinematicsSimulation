@@ -78,10 +78,29 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(WaferHandler::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 7] = [
+    "screw.nominal_diameter_m = 0.016",
+    "screw.root_diameter_m = 0.0135",
+    "screw.nut_stiffness_n_m = 2.0e+08",
+    "screw.preload_n = 200.0",
+    "screw.dynamic_load_rating_n = 7000.0",
+    "screw.static_load_rating_n = 12000.0",
+    "screw.max_dn = 70000.0",
+];
+
+/// The shipped config with `HAND_VALUES`.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off: the effects above, the dampers of the gearboxes, the stops and
 /// the bands.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

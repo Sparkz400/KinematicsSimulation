@@ -9,12 +9,12 @@
 //! the gearbox's backlash. The backlash's contact is a kink in the equations, through which the fixed RK4 step (15.6 µs)
 //! is less exact than an adaptive one: up to 7e-5 of the peak where the torque reverses, in stages 3 and 4.
 
-use machine_single_axis::ENTRY;
+use machine_single_axis::{ENTRY, hand_config};
 use sim_components::{Command, Sim};
 
 /// Runs the simulator as the reference file says and returns the largest difference of each column over its peak.
 fn worst(reference: &str) -> Vec<(String, f64)> {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     let (mut target, mut seconds, mut every) = (None, None, None);
     for line in reference.lines().filter_map(|l| l.strip_prefix("# ")) {
         if let Some(set) = line.strip_prefix("set ") {

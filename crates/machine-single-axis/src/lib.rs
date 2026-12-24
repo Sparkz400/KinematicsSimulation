@@ -51,9 +51,27 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(SingleAxis::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 6] = [
+    "geometry.pulley_radius_m = 0.02",
+    "belt.stiffness_ea_n = 500000.0",
+    "belt.mass_kg_m = 0.1",
+    "ratings.belt_max_tension_n = 1500.0",
+    "ratings.guide_max_load_n = 2000.0",
+    "ratings.guide_dynamic_load_rating_n = 5000.0",
+];
+
+/// The shipped config with `HAND_VALUES`.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
