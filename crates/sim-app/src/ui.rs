@@ -364,6 +364,8 @@ pub struct Overlays {
     pub blur: bool,
     /// The edges are smoothed over the last pictures (TAA) and not within one.
     pub steady: bool,
+    /// Ray traced as it runs, where the graphics card can (`live`).
+    pub rays: bool,
     /// What of the parts' insides their colour shows, and how far its scale goes, Pa or K.
     pub field: Field,
     pub field_top: f32,
@@ -423,6 +425,8 @@ pub fn trail_scale(overlays: Overlays, range: (f64, f64)) -> (f64, f64) {
 pub struct ViewInfo<'a> {
     /// The machine tells a mode to show.
     pub has_mode: bool,
+    /// The graphics card can trace rays.
+    pub can_trace: bool,
     /// The lowest and highest value the travelled path is coloured by, in SI units.
     pub range: Option<(f64, f64)>,
     /// The run compared beside the machine's: whether it runs, and the effect (its config path) switched in it.
@@ -1160,6 +1164,9 @@ pub fn view_controls(
             ui.checkbox(&mut shown.blur, tr("ui-view-blur")).on_hover_text(tr("ui-view-blur-hint"));
             let steady = ui.add_enabled(!shown.ortho, Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
             steady.on_hover_text(tr("ui-view-steady-hint")).on_disabled_hover_text(tr("ui-view-steady-ortho"));
+            let against = crate::live::why_not(view.can_trace, &shown);
+            let rays = ui.add_enabled(against.is_none(), Checkbox::new(&mut shown.rays, tr("ui-view-rays")));
+            rays.on_hover_text(tr("ui-view-rays-hint")).on_disabled_hover_text(tr(against.unwrap_or("ui-view-rays-hint")));
             ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
             ui.checkbox(&mut shown.frames, tr("ui-view-frames")).on_hover_text(tr("ui-view-frames-hint"));
             if shown != overlays {

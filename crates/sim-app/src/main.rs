@@ -13,6 +13,7 @@ mod field;
 mod frames;
 mod keys;
 mod labels;
+mod live;
 mod look;
 mod loop_view;
 mod marks;
@@ -105,6 +106,8 @@ struct State {
     /// The user has moved the camera since it last framed the machine: a resized view leaves it where it is.
     moved: bool,
     overlays: ui::Overlays,
+    /// The graphics card can trace rays (`live`).
+    can_trace: bool,
     /// Which parts are drawn, and the measuring tool while it is taken with what it reads.
     shown: shown::Shown,
     measure: Option<measure::Measure>,
@@ -441,6 +444,7 @@ fn main() -> AppExit {
     state.overlays.controls = stored.view_controls.unwrap_or(false);
     state.overlays.blur = stored.motion_blur.unwrap_or(false);
     state.overlays.steady = stored.steady_edges.unwrap_or(false);
+    state.overlays.rays = stored.ray_tracing.unwrap_or(false);
     state.overlays.field = stored.field.as_deref().and_then(Field::from_id).unwrap_or_default();
     app.world_mut().insert_non_send(sound::Device::default());
     // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
@@ -585,6 +589,7 @@ fn settings_of(state: &State) -> Settings {
         quality: Some(state.overlays.quality.id().to_string()),
         motion_blur: Some(state.overlays.blur),
         steady_edges: Some(state.overlays.steady),
+        ray_tracing: Some(state.overlays.rays),
         field: Some(state.overlays.field.id().to_string()),
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
@@ -663,6 +668,7 @@ fn add_app(app: &mut App, model: Model) {
             fit: false,
             moved: false,
             overlays: ui::Overlays::default(),
+            can_trace: false,
             shown: Default::default(),
             measure: None,
             reading: None,
@@ -710,7 +716,7 @@ fn add_app(app: &mut App, model: Model) {
         .init_gizmo_group::<measure::OnTop>()
         .init_resource::<Solids>()
         .init_resource::<cad_view::Dressed>()
-        .add_plugins((stage::add, section::add))
+        .add_plugins((stage::add, section::add, live::Rays))
         .add_systems(Startup, (setup, stage::suit_card))
         .add_systems(
             Update,
@@ -728,7 +734,7 @@ fn add_app(app: &mut App, model: Model) {
                     .chain(),
                 marks::draw_ability,
                 (cad_view::draw_links, cad_view::draw_solids, reach_view::draw).chain(),
-                (shown::hide_parts, section::cut_parts, measure::read, measure::draw).chain(),
+                (shown::hide_parts, section::cut_parts, live::trace, measure::read, measure::draw).chain(),
                 (draw_paths, trail::draw, trail::draw_run, trail::look).chain(),
                 orbit_camera,
                 camera_projection,
@@ -2239,6 +2245,7 @@ fn panels(
                 }
                 let view = ui::ViewInfo {
                     has_mode: state.has_mode,
+                    can_trace: state.can_trace,
                     range: match state.overlays.trail {
                         // In a cycle the line shown is the last seconds' (`draw_paths`), which has the speed alone.
                         by if state.model.trail.is_none() => (by == ui::TrailColor::Speed)

@@ -17,6 +17,8 @@ pub struct Settings {
     /// Motion blur, and edges smoothed over time.
     pub motion_blur: Option<bool>,
     pub steady_edges: Option<bool>,
+    /// The 3D view ray traced as it runs (`live`).
+    pub ray_tracing: Option<bool>,
     /// What the parts are coloured by (`field::Field::id`).
     pub field: Option<String>,
     /// All rows of the 3D view's controls shown.
@@ -77,6 +79,7 @@ impl Settings {
             quality: text("quality"),
             motion_blur: flag("motion_blur"),
             steady_edges: flag("steady_edges"),
+            ray_tracing: flag("ray_tracing"),
             field: text("part_colours"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
@@ -126,6 +129,7 @@ impl Settings {
             ("light", self.light),
             ("motion_blur", self.motion_blur),
             ("steady_edges", self.steady_edges),
+            ("ray_tracing", self.ray_tracing),
             ("view_controls", self.view_controls),
             ("rpm", self.rpm),
             ("mm", self.mm),
@@ -259,6 +263,7 @@ mod tests {
             quality: Some("high".into()),
             motion_blur: Some(true),
             steady_edges: Some(false),
+            ray_tracing: Some(true),
             field: Some("stress".into()),
             view_controls: Some(true),
             rpm: Some(true),

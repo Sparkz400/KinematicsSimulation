@@ -191,7 +191,7 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `stress`, `warmth`, `blur`, `steady`, `low`, `medium`, `high`.
+/// `ortho`, `stress`, `warmth`, `blur`, `steady`, `rays`, `low`, `medium`, `high`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -222,6 +222,7 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "warmth" => overlays.field = Field::Temperature,
             "blur" => overlays.blur = true,
             "steady" => overlays.steady = true,
+            "rays" => overlays.rays = true,
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
@@ -308,5 +309,36 @@ fn every_machine_from_two_sides() {
             println!("{said:?} in {:.1} s", started.elapsed().as_secs_f64());
             said.unwrap();
         }
+    }
+}
+
+/// Live ray tracing switched on and off, with all that stands against it coming and going, on a running machine: no error
+/// of the graphics card (which ends the app). On a card that cannot trace rays the view is drawn as ever.
+#[test]
+#[ignore = "draws on the graphics card; run by hand"]
+fn ray_tracing_comes_and_goes() {
+    let mut studio = Studio::of(Model::new(MACHINES[0], "en"), false);
+    studio.until("the first scene", |s| s.state().bounds.is_some());
+    studio.state().model.set_paused(false);
+    let section = section::Section { axis: 1, at: 0.0, before: false };
+    let turns: [(&str, fn(&mut ui::Overlays, section::Section)); 10] = [
+        ("on", |o, _| o.rays = true),
+        ("the tool's view", |o, _| o.tool_view = true),
+        ("over time", |o, _| (o.steady, o.blur) = (true, true)),
+        ("a section", |o, s| o.section = Some(s)),
+        ("whole again", |o, _| o.section = None),
+        ("parallel", |o, _| o.ortho = true),
+        ("perspective", |o, _| (o.ortho, o.steady) = (false, false)),
+        ("high", |o, _| o.quality = Quality::High),
+        ("off", |o, _| o.rays = false),
+        ("on again, see-through", |o, _| (o.rays, o.xray, o.reach) = (true, true, true)),
+    ];
+    for (what, turn) in turns {
+        turn(&mut studio.state().overlays, section);
+        (0..20).for_each(|_| studio.0.update());
+        let state = studio.state();
+        println!("{what}: traced {}", live::on(&state));
+        assert_eq!(live::on(&state), state.can_trace && state.overlays.rays && !state.overlays.ortho
+            && state.overlays.section.is_none());
     }
 }
