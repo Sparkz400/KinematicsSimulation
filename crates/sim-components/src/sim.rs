@@ -207,6 +207,8 @@ pub struct Sim {
     pub state: Vec<f64>,
     pub torque: Vec<f64>,
     pub step: u64,
+    /// `analysis::guide_life_law`, for the mean load the tally takes.
+    pub guide_law: (f64, f64),
     pub dt: f64,
     substeps: u32,
     rk: Rk4,
@@ -895,6 +897,7 @@ impl Sim {
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
         let mut sim = Self {
+            guide_law: crate::analysis::guide_life_law(cfg),
             strength,
             slosh,
             letting_go,

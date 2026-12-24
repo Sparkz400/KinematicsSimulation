@@ -14,8 +14,10 @@ synthetic = true
 simulator = "single-axis"
 # What the recording was made with beyond the default config (its notes below).
 # Recorded before the guides' bristle damping faded by default (13 December 2026): the trace has it constant; and before
-# the machine's friction was fed forward by default (22 December 2026): the trace has no friction feedforward.
-set = ["effects.payload = false", "effects.bristle_damping_fade = false", "effects.friction_feedforward = false"]
+# the machine's friction was fed forward by default (22 December 2026): the trace has no friction feedforward; and before
+# the gearbox's drag and lost motion and the shaft's breaking away were on by default (24 December 2026): the trace has none.
+set = ["effects.payload = false", "effects.bristle_damping_fade = false", "effects.friction_feedforward = false",
+       "effects.gearbox_drag = false", "effects.gearbox_lost_motion = false", "effects.motor_stiction = false"]
 kind = "single belt axis"
 transmission = "toothed belt, pulley radius 0.02 m, planetary gearbox"
 mounting = "horizontal"

@@ -37,7 +37,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 pub const CLASSES: [&str; 4] = ["f", "m", "c", "v"];
 pub const DISTRIBUTIONS: [&str; 2] = ["normal", "uniform"];
 /// The permissible deviation, mm, up to each length, mm, as amesweb.info gives ISO 2768-1:1989, table 1. Where the table
-/// has none (v up to 3 mm, f over 2 m) the nearest that it has.
+/// has none (v up to 3 mm, f over 2 m) the nearest that it has. It ends at 4 m.
 const LENGTHS: [(f64, [f64; 4]); 8] = [
     (3.0, [0.05, 0.1, 0.2, 0.5]),
     (6.0, [0.05, 0.1, 0.3, 0.5]),
@@ -46,7 +46,7 @@ const LENGTHS: [(f64, [f64; 4]); 8] = [
     (400.0, [0.2, 0.5, 1.2, 2.5]),
     (1000.0, [0.3, 0.8, 2.0, 4.0]),
     (2000.0, [0.5, 1.2, 3.0, 6.0]),
-    (f64::INFINITY, [2.0, 2.0, 4.0, 8.0]),
+    (4000.0, [2.0, 2.0, 4.0, 8.0]),
 ];
 /// Monte Carlo and the linear sum are said to differ from here on.
 const DIFFER: f64 = 0.05;
@@ -68,10 +68,16 @@ impl Default for Settings {
     }
 }
 
-/// The tolerance of a length of `nominal` m in class `class`, m.
-pub fn of_length(class: usize, nominal: f64) -> f64 {
-    let row = LENGTHS.iter().find(|(up_to, _)| 1e3 * nominal.abs() <= *up_to + 1e-9);
-    1e-3 * row.expect("the last row has no end").1[class]
+/// The tolerance of a length of `nominal` m in class `class`, m, and whether the standard's table has it. Beyond the table's
+/// 4 m its last row grows with the length: more than the rows before grow (from 2 to 4 m by 1.67 in class m), so on the
+/// safe side.
+pub fn of_length(class: usize, nominal: f64) -> (f64, bool) {
+    let mm = 1e3 * nominal.abs();
+    let last = LENGTHS[LENGTHS.len() - 1];
+    let (up_to, row) = *LENGTHS.iter().find(|(up_to, _)| mm <= *up_to + 1e-9).unwrap_or(&last);
+    let beyond = mm > up_to + 1e-9;
+    let blank = (class == 0 && up_to > 2000.0) || (class == 3 && up_to <= 3.0);
+    (1e-3 * row[class] * if beyond { mm / up_to } else { 1.0 }, !beyond && !blank)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -246,7 +252,7 @@ impl<'a> Geometry<'a> {
         // The dimensions, and which of them only scale the motors' readings.
         let mut pitched: Vec<Option<f64>> = vec![None; motors.len()];
         let mut lengths = Vec::new();
-        let mut unnamed = Vec::new();
+        let (mut unnamed, mut off_table) = (Vec::new(), Vec::new());
         for key in dimensions(entry, &cfg, &readings, &point_lists(&cfg)?)? {
             match alike(entry, &cfg, &key, &poses)? {
                 Alike::Scales(of) => {
@@ -283,7 +289,13 @@ impl<'a> Geometry<'a> {
                     (Some((_, t)), _) => *t,
                     // A toothed or wound part holds its pitch, and with it its size.
                     (None, "m") if wound(key) => pitch * nominal.abs(),
-                    (None, "m") => of_length(class, key.size(&cfg)),
+                    (None, "m") => {
+                        let (tolerance, in_table) = of_length(class, key.size(&cfg));
+                        if !in_table && !off_table.contains(&key.name()) {
+                            off_table.push(key.name());
+                        }
+                        tolerance
+                    }
                     (None, unit) => {
                         let angle = least("angle_rad")?;
                         if unit == "rad" { angle } else { angle.to_degrees() }
@@ -443,6 +455,9 @@ impl<'a> Geometry<'a> {
         }
         if !unnamed.is_empty() {
             notes.push(("tolerances-too-small", unnamed.join(", ")));
+        }
+        if !off_table.is_empty() {
+            notes.push(("tolerances-off-table", off_table.join(", ")));
         }
         if lengths.is_empty() && !placed && !lean_unknown.is_empty() {
             notes.push(("tolerances-no-dimensions", String::new()));
@@ -807,4 +822,25 @@ pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<F
 /// Whether the config gives tolerances: without them the error budget has no bar for them.
 pub(crate) fn given(cfg: &Config) -> bool {
     cfg.get("tolerances").is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::of_length;
+
+    /// ISO 2768-1 table 1, class m: 2 mm from 2 to 4 m. It ends there: 10 m get 2 mm * 10 / 4 = 5 mm and are not of the table.
+    /// Class f has no value over 2 m, class v none up to 3 mm.
+    #[test]
+    fn a_length_beyond_the_table_is_said_to_be() {
+        let near = |(t, inside): (f64, bool), mm: f64, wanted: bool| {
+            assert!((1e3 * t - mm).abs() < 1e-9 && inside == wanted, "{t} {inside}");
+        };
+        near(of_length(1, 0.3), 0.5, true);
+        near(of_length(1, 4.0), 2.0, true);
+        near(of_length(1, 10.0), 5.0, false);
+        near(of_length(3, -8.0), 16.0, false);
+        near(of_length(0, 1.5), 0.5, true);
+        near(of_length(0, 3.0), 2.0, false);
+        near(of_length(3, 0.002), 0.5, false);
+    }
 }

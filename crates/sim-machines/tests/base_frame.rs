@@ -27,7 +27,7 @@ fn subjects() -> Vec<(String, &'static MachineEntry)> {
 
 /// The machine with a process force of 7 N along each axis that can have one, at work, and a pose off the middle.
 fn at_work(entry: &MachineEntry) -> (Box<dyn Machine>, Vec<f64>) {
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for axis in (entry.build)(&cfg).unwrap().axes() {
         let key = format!("process.force_{}_n", axis.id);
         if cfg.f64(&key).is_ok() {

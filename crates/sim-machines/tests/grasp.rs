@@ -68,6 +68,8 @@ fn a_free_carriage_and_its_part_swing_against_each_other() {
         "effects.guide_friction = false",
         "effects.motor_friction = false",
         "effects.gearbox_efficiency = false",
+        "effects.gearbox_drag = false",
+        "effects.gearbox_lost_motion = false",
         "effects.torque_ripple = false",
         "effects.holding_brake = false",
         "effects.iron_loss = false",

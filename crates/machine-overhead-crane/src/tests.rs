@@ -15,7 +15,7 @@ fn crane(cfg: &Config) -> Crane {
 }
 
 fn with(edits: &[&str]) -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
     for e in edits {
         cfg.set_text(e).unwrap();
     }

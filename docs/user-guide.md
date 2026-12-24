@@ -270,6 +270,12 @@ place of "every check passes"; a check the machine or its cycle has nothing to j
 placeholder or a value no tag names, which a run with `--bands` tests at their bounds (a value without bounds in
 `[bounds]` at its own value only).
 
+Last come the effects of the real machine the result leaves out because the config has them off, with the size of each that
+can be worked out at rest: at the tool against the settling tolerance (the beam's sag, half the play, half the lost
+motion), at the motor against its rated torque (the gearbox's drag, the shaft's breaking away). The others are named
+without a size: `sim-cli full-physics` runs the cycle with them. `analyze` says the same; the report has it after the
+checks, the app in the cycle's table, Python as `left_out`, MCP in `check_sizing`.
+
 | Check | Value | Limit | Unit |
 | --- | --- | --- | --- |
 | `motor-peak` | `utilisation` (the torque asked for, not the torque delivered) | 1 | fraction |
@@ -628,7 +634,7 @@ The search above answers "which is the lightest motor that passes". The same sea
 | `front` | `true` for a passing candidate that no other passing one beats in all of cost, drive size (its rated current), margin (`tightest_utilisation`), energy, following error and cycle time at once: the candidates worth a look whatever weighs most |
 | `cycle_s` | Cycle time (with a duty mix the mean per cycle, weighted) |
 | `unslowed_cycle_s` | Only where a time-optimal cycle was slowed for the candidate (`profile.time_optimal_cycle_limits`): the cycle time as fast as its torque allows. It passes, but not at that time; compare `cycle_s` with the other rows, or use `--rank-by time`. Empty: nothing was slowed |
-| `energy_j` | Energy from the supply per cycle, J: what the drives drew less what they fed back, plus what the braking resistor burned (as the optimiser's front counts it) |
+| `energy_j` | Energy from the supply per cycle, J: what the drives drew less what they fed back, plus what the braking resistor burned (as the optimiser's front counts it), and what the drives' own electronics turn to heat |
 | `thermal_utilisation` | RMS torque over the torque the motor gives continuously, the highest of the motors |
 | `drive_current_utilisation` | The drive's RMS current over its rated current (the `drive-current` check) |
 | `following_error_m`, `settling_error_m` | The most the tool lagged behind its setpoint, and the most it was off its target late in a dwell, m |
@@ -2079,9 +2085,10 @@ FBHM-005 on vertical axes. `safety.brake_reserve` and `safety.brake_torque_low_s
 
 ### Which performance level does the stop need?
 
-`sim-cli performance delta-d3` works out the performance level the risk asks of the stop function (S, F and P of ISO 13849-1), and the one its
+`sim-cli performance delta-d3` works out the performance level the risk asks of the stop function (S, F and P of ISO 13849-1:2023), and the one its
 three parts reach in a row: the sensor, the logic, and what switches off. Each part has the maker's failures per hour (`pfh_per_h`), or
-its category, mean time to a dangerous failure or B10d cycles, diagnostic coverage and points against a common cause. The keys are in
+its category, mean time to a dangerous failure or B10d cycles, diagnostic coverage and points against a common cause; in category 2 also
+how often it is tested and by what. The keys are in
 [`[stop_function]` and its parts](config-reference.md#stop-function). It also says how soon parts that wear have to be replaced.
 **An estimate for the layout, no proof:** software, systematic failures and the validation are not looked at. In the app it is in the tab
 Commissioning, in Python `performance_level`, over MCP `performance_level`.
@@ -2115,7 +2122,8 @@ for the warmth of its bimetal over the pass. Also judged: the motor cable's leng
 and altitude, the current at switching on, the short circuit at the cabinet, how soon a fault to earth is switched off, and the cable that
 survives it. The distortion of the line current is given with and without a choke. Lengths, way of laying, supply and cabinet are in
 [`[wiring]` and `[cabinet]`](config-reference.md#safety-wiring-and-cabinet). Drives of the catalogue count with their printed loss, others with
-25 W and 10 W per ampere, an estimate the result names, as it names every setting not given. `--bands` adds the lowest and highest value of each
+25 W and 10 W per ampere (the same losses are in the energy from the supply and in `supply-power`), and a rectifier or line module with its loss
+on what it draws and on what it feeds back, each by itself. The 25 W and 10 W are an estimate the result names, as it names every setting not given. `--bands` adds the lowest and highest value of each
 row. Not covered: EMC, control cables and the makers' own breaker and cable tables. In the app it is in the tab Commissioning, in Python
 `electrics`, over MCP `cables_and_cabinet`.
 
@@ -2159,8 +2167,8 @@ Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.
 ```
 
 - `--bands` adds the lowest and highest value of each figure over runs with everything uncertain between its bounds (`--samples`, 20), `--report FILE` writes them as .pdf or .html; both give one row per figure. In the app: tab Commissioning.
-- The test (`sim_components::accuracy::study`): per axis `--points` targets (5) evenly over the middle 80 % of its stroke, the other axes at the start pose; ISO 230-2's linear cycle run `--repeats` times (5): up through all targets, each approached from below, then down, each approached from above, with an overrun of 5 % of the stroke before the first target of each pass. At each target the machine rests `--dwell` seconds (0.3) and the tool's real pose is averaged over the last tenth of that. Targets the machine cannot reach (with their overruns) are left out; one simulation runs the whole test, so the parts warm as it goes.
-- Per target the mean deviation (real less target) and its standard deviation from below (`up`) and from above (`down`), and their difference, the reversal. Per axis ISO 230-2's figures: B the largest reversal error, R the bidirectional repeatability (the largest of 2s↑ + 2s↓ + |B_j|, 4s↑ and 4s↓), E the systematic deviation (range of all means), M the range of the mean bidirectional deviation, A the accuracy (max(x̄ + 2s) − min(x̄ − 2s)). At the tool, over the axes in metres, ISO 9283's: AP the largest distance of a target's barycentre (per direction) from the target, RP the largest l̄ + 3 S_l, vAP the largest distance between the two directions' barycentres.
+- The test (`sim_components::accuracy::study`): per axis `--points` targets (5) evenly over the middle 80 % of its stroke, the other axes at the start pose; ISO 230-2's linear cycle run `--repeats` times (5): up through all targets, each approached from below, then down, each approached from above, with an overrun of 5 % of the stroke before the first target of each pass. At each target the machine rests `--dwell` seconds (0.3) and the tool's real pose is averaged over the last tenth of that. Targets the machine cannot reach (with their overruns) are left out, an axis with fewer than two left is named as not measured, a target not reached within ten minutes is an error; one simulation runs the whole test, so the parts warm as it goes.
+- Per target the mean deviation (real less target) and its standard deviation from below (`up`) and from above (`down`), and their difference, the reversal. Per axis ISO 230-2's figures: B the largest reversal error, R the bidirectional repeatability (the largest of 2s↑ + 2s↓ + |B_j|, 4s↑ and 4s↓; beside it what R lies between with 95 % confidence for this number of repeats, from the chi-squared distribution: five leave each s between 0.60 and 2.87 times the one found; one approach has no spread and is refused), E the systematic deviation (range of all means), M the range of the mean bidirectional deviation, A the accuracy (max(x̄ + 2s) − min(x̄ − 2s)). At the tool, over the axes in metres, ISO 9283's: AP the largest distance of a target's barycentre (per direction) from the target, RP the largest l̄ + 3 S_l (beside it its 95 % interval; two repeats leave it open upwards, since two approaches always lie equally far from their barycentre), vAP the largest distance between the two directions' barycentres.
 - What puts the tool off: everything the simulation has, as configured: backlash, gearbox twist and belt stretch under the load the axis holds at rest, guide and frame compliance, the encoder's step, sensor noise (`effects.sensor_noise`, off in the shipped configs, so the repeatability there is the reversal alone), friction where the axis settles. On the T-gantry the Z axis stands 52 µm low under its own weight on the belt; on the single axis the gearbox's 3 arcmin of backlash give 17 µm of the 29 to 52 µm reversal (`sim-cli accuracy single-axis --points 3 --repeats 2`).
 - Two more effects, both off unless a config file switches them on in `[effects]`: **`thermal_growth`**, the screw or belt grown with its temperature, and **`lead_error`**, a lead (pitch) error table. They act on the axes listed in `[accuracy]`:
 
@@ -2186,7 +2194,7 @@ Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.
   ```
 
   The real position is then the one the motor encoder holds plus expansion × (rise_k + the heated part's rise) × (x − fixed_end) plus the table's error at x. `heated_part` is one of the machine's heated parts (`effects.part_heating`; the gearbox and guide ids of the [thermal view](model-reference.md#thermal-model-and-view)); without part heating its rise stays 0. With `effects.load_encoder` neither effect applies: the scale reads the carriage itself.
-- The verdicts: `positioning-accuracy` judges the largest A of the axes in metres against `ratings.max_positioning_error_m`, `positioning-repeatability` their largest R against `ratings.max_repeatability_m`; without the rating, no verdict.
+- The verdicts: `positioning-accuracy` judges the largest A of the axes in metres against `ratings.max_positioning_error_m`, `positioning-repeatability` their largest R against `ratings.max_repeatability_m`; without the rating, no verdict. Where nothing was measured they fail.
 - From Python: `ks.accuracy(config, points=5, repeats=5, dwell=0.3)`, the same columns, a `summary` per axis, the tool's figures and the verdicts.
 - What it does not know: the growth and the pitch error are a map from the encoder's position to the real one, applied to the tool pose at rest; the run's signals and dynamics do not carry them. The frame's own growth, a temperature gradient along the screw and the screw's own heating from its nut are not modelled (give them as `rise_k`). See [validation](validation.md#hand-calculations-positioning-accuracy).
 

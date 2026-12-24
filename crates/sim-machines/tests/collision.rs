@@ -1203,7 +1203,8 @@ const GANTRY_SETTINGS: [&str; 3] = [
 
 fn gantry_with(cycle: &str) -> (&'static sim_core::MachineEntry, Config) {
     let entry = find("t-gantry").unwrap();
-    (entry, with(entry, &[GANTRY_SETTINGS[0], GANTRY_SETTINGS[1], GANTRY_SETTINGS[2], cycle]))
+    let cfg = with(entry, &[GANTRY_SETTINGS[0], GANTRY_SETTINGS[1], GANTRY_SETTINGS[2], cycle]);
+    (entry, sim_core::testkit::by_hand(cfg))
 }
 
 #[test]

@@ -38,15 +38,15 @@ joint_friction = true
 motor_friction = true
 gearbox_backlash = true
 gearbox_efficiency = true
-# The gearbox's no-load running torque at its input (gearbox.no_load_*). Off here: WITTENSTEIN's figure for this ratio
-# is not in the catalogue.
-gearbox_drag = false
+# The gearbox's no-load running torque at its input (gearbox.no_load_*). An [estimate]: WITTENSTEIN's figure for this
+# ratio is not in the catalogue.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false

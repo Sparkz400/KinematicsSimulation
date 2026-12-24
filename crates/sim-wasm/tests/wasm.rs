@@ -30,7 +30,15 @@ fn sizing_matches_the_command_line_verdicts() {
     // Labels come from the translations, not the check ids.
     assert!(json.contains("Winding rise"), "{json}");
     // Each row says its unit, its limit's source and its notes; the summary and the checks not judged come along.
-    for key in ["\"unit\":", "\"source\":", "\"note_ids\":", "\"capped\":", "\"summary\":", "\"not_judged\":["] {
+    for key in [
+        "\"unit\":",
+        "\"source\":",
+        "\"note_ids\":",
+        "\"capped\":",
+        "\"summary\":",
+        "\"not_judged\":[",
+        "\"left_out\":[{",
+    ] {
         assert!(json.contains(key), "{key} missing in {json}");
     }
 }

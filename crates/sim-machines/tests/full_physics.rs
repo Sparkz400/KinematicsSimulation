@@ -2,7 +2,7 @@
 //! (`sim_components::mimo`) on whole machines.
 
 use sim_components::analysis::{Progress, analyse_cycle, velocity_loop_margins, velocity_loop_responses, verdicts};
-use sim_components::full_physics::{Kind, Off, full, kind, study};
+use sim_components::full_physics::{Kind, Off, Size, full, kind, left_out, left_out_lines, study};
 use sim_components::{Sim, mimo};
 use sim_core::Config;
 use sim_machines::{MACHINES, find};
@@ -41,12 +41,46 @@ fn every_switch_of_every_config_is_physics_or_a_choice() {
     assert!(seen > 1000, "{seen}");
 }
 
+/// What the T-gantry's results leave out, by hand, with its carriage in the middle of the beam: the sag 110.717 N * (1.3 m)^3 /
+/// (48 * 8.4e4 N m2) = 60.33 um (`the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei`), 60 % of the settling tolerance
+/// of 100 um; the drag 0.125 N m of 1.27 N m; the stiction 0.03 - 0.02 N m; the lost motion (1.454e-4 + 1.454e-4) / 2 rad at
+/// each of the two pulleys of 20 mm, which move the tool by r / sqrt(2) a rad each: 4.11 um. Switched on, an effect is no
+/// longer named; one that is a choice never is.
+#[test]
+fn what_a_result_leaves_out_is_named_with_its_size() {
+    let entry = find("t-gantry").unwrap();
+    let mut cfg = entry.config();
+    let middle = toml::toml! { segment = [{ target = [0.5, 0.25], dwell_s = 0.1, payload = true }] };
+    cfg.set("cycle.segment", middle["segment"].clone()).unwrap();
+    for off in ["beam_sag", "gearbox_drag", "motor_stiction", "gearbox_lost_motion"] {
+        cfg.set_text(&format!("effects.{off} = false")).unwrap();
+    }
+    let found = left_out(entry, &cfg).unwrap();
+    let size = |name: &str| found.iter().find(|l| l.effect == name).and_then(|l| l.size);
+    let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 1e-3, "{a} {b}");
+    let Some(Size::Tool(sag, Some(share))) = size("beam_sag") else { panic!("{found:?}") };
+    near(sag, 60.329e-6);
+    near(share, 0.60329);
+    let Some(Size::Tool(lost, _)) = size("gearbox_lost_motion") else { panic!("{found:?}") };
+    near(lost, 2.0 * 1.454e-4 * 0.02 / 2f64.sqrt());
+    for (name, torque) in [("gearbox_drag", 0.125), ("motor_stiction", 0.01)] {
+        let Some(Size::Torque(t, false, share)) = size(name) else { panic!("{found:?}") };
+        near(t, torque);
+        near(share, torque / 1.27);
+    }
+    assert!(found.iter().all(|l| kind(l.effect) == Some(Kind::Physics)));
+    let tr = sim_machines::translations("en", entry);
+    assert!(left_out_lines(&found, &tr)[0].contains("60.33 µm at the tool at rest (60 % of the settling tolerance)"));
+    cfg.set_text("effects.beam_sag = true").unwrap();
+    assert!(left_out(entry, &cfg).unwrap().iter().all(|l| l.effect != "beam_sag"));
+}
+
 /// One motor on one belt: S is one number, so its peak and the margins of its one eigenvalue are the single loop's own,
 /// measured there with another set of frequencies.
 #[test]
 fn one_loop_together_is_the_loop_alone() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     cfg.set_text("effects.gearbox_backlash = false").unwrap();
     let together = mimo::margins(entry, &cfg).unwrap();
     let alone = velocity_loop_margins(entry, &cfg, &[]).unwrap();
