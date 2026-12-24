@@ -748,7 +748,9 @@ impl Mechanism for TogglePress {
         let capacity = self.capacity(q[0]);
         let mut links = self.link_forces(q[0], qd[0], qdd[0]);
         // The frame's stretch changes with the angle and (where the force fades as the ram rises) with the speed.
-        let mut at: Box<dyn Fn(f64, f64) -> f64> = Box::new(|q, w| self.press_force(q, w).1);
+        // (With a worn pin by the ram's own place and speed; what the ram's jerk adds where the force fades is left out then.)
+        let own = self.worn().is_some();
+        let at = |q: f64, w: f64| if own { self.press_at(q, w).1 } else { self.press_force(q, w).1 };
         let (h, crank, mut jerk) = (1e-7, q[0], qddd[0]);
         let ([g, gd, gdd], (mut q, mut w, mut a)) = (gap(q, qd, qdd), (q[0], qd[0], qdd[0]));
         let mut ram = [p.x[0], p.x[1] * w, p.x[2] * w * w + p.x[1] * a];
@@ -756,8 +758,6 @@ impl Mechanism for TogglePress {
             ram = [ram[0] + g, ram[1] + gd, ram[2] + gdd];
             (force, stretch) = self.press_at(ram[0], ram[1]);
             links = self.link_forces_under(pin.hold(self.m_x(), g, gd)[0], q, w, a);
-            // The stretch by the ram's own place and speed (what the ram's jerk adds where the force fades, left out).
-            at = Box::new(|x, v| self.press_at(x, v).1);
             ([q, w, a], jerk) = (ram, 0.0);
         }
         let [upper, lower, rod] = links;
