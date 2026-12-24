@@ -28,8 +28,9 @@ use crate::netlist::{AxisNode, Kind, MotorNode, NODES, Netlist, Node, Transmissi
 use sim_components::catalog::motor_config;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
+use sim_core::draw::{self, Motor};
 use sim_core::{
-    AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MotorInfo, Part, Scene, Shape,
+    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MotorInfo, Part, Scene, Shape,
     SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 use toml::Value;
@@ -311,6 +312,7 @@ pub(crate) fn read(
             inertia: 0.0,
             pulley: String::new(),
             at: None,
+            drawn_at: None,
             body: None,
             clockwise: false,
             transmission: Transmission::Belt,
@@ -572,6 +574,7 @@ impl LinkageMachine {
                 [p[0], 0.0, p[1] - 0.07],
                 [0.2, 0.7, 0.3],
             ));
+            sim_core::draw::gripper(&mut parts, [p[0], 0.0, p[1]], [p[0], 0.0, p[1] - 0.07], 0.04);
         }
         parts
     }
@@ -1332,8 +1335,21 @@ impl Machine for LinkageMachine {
             .collect()
     }
 
-    /// The machine in the plane y = 0 of the scene: base beam, per arm a motor and a gearbox box with a bar turned by
-    /// the rotor angle, the arm, the forearm pair's two rods (apart along y, the joints' axis), the plate, the payload.
+    /// On the plate the push of each forearm pair: together they hold it against its weight and what pushes on the tool.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<Arrow>) {
+        let (t, _) = self.arms(s);
+        let p = self.pose(t).0;
+        let acc = sim_components::base::tool_rates(self, s, torque);
+        let rods: [_; 2] = std::array::from_fn(|k| {
+            let ([elbow, ..], out) = (self.legs.elbow(k, t[k]), SIDE[k] * self.platform_radius);
+            [[elbow[0] + out, 0.0, elbow[1]], [p[0] + out, 0.0, p[1]]]
+        });
+        let needed = |i: usize, g: f64| self.m_nt() * (acc[i] + g) - self.tool_push[i];
+        sim_components::base::rod_arrows(&rods, [needed(0, 0.0), 0.0, needed(1, self.g)], out);
+    }
+
+    /// The machine in the plane y = 0 of the scene: base beam, per arm its motor behind it on the arm's axis with the hub it
+    /// swings, the arm, the forearm pair's two rods (apart along y, the joints' axis), the plate, the payload.
     fn scene(&self, s: &[f64], out: &mut Scene) {
         let (t, _) = self.arms(s);
         let (rotor, rotor_speed) = self.rotors(s);
@@ -1347,38 +1363,60 @@ impl Machine for LinkageMachine {
             [0.0, 0.0, 0.1],
             grey,
         ));
+        let (up, tangent) = ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
         for k in 0..2 {
             let side = SIDE[k];
             let shoulder = [side * self.base_radius, 0.0, 0.0];
             // The elbow drawn where the arm ends: the legs' elbow is at e, the arm's end at the base radius.
             let [elbow, ..] = self.legs.elbow(k, t[k]);
             let arm_end = [elbow[0] + side * self.platform_radius, 0.0, elbow[1]];
-            let at = |z: f64| [side * self.base_radius, 0.0, z];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.09, 0.09, 0.12] },
-                at(0.16),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(Part::new("gearbox", Shape::Box { size: [0.09, 0.09, 0.06] }, at(0.05), [0.25, 0.25, 0.28]));
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, at(0.225), [0.1, 0.1, 0.1])
-                    .turned(rotor[k]),
-            );
+            // Behind the arms; an arm angle lowers its arm, the right one's turn against the left one's.
+            let motor = Motor {
+                size: [0.07, 0.11, 0.07],
+                gearbox: Some([0.035, 0.05]),
+                rotor: rotor[k],
+                reversed: side > 0.0,
+                color: [0.9, 0.45, 0.1],
+            };
+            let from = 0.5 * self.rod_spacing + 0.02;
+            let plug = draw::swing_drive(&mut out.parts, shoulder, [0.0, -1.0, 0.0], up, 2.0 * from, 0.08, motor);
+            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], [0.5 * plug[1][0], 0.12, 0.15], [0.0, 0.05, 0.13]]);
             out.parts.push(Part::new("arm", Shape::Segment { to: arm_end, width: 0.04 }, shoulder, [0.2, 0.22, 0.26]));
             let platform_end = [p[0] + side * self.platform_radius, 0.0, p[1]];
+            let rot = draw::facing(tangent, up);
+            for at in [arm_end, platform_end] {
+                let axle = Shape::Cylinder { radius: 0.007, length: self.rod_spacing + 0.016 };
+                out.parts.push(Part::new("elbow-axle", axle, at, [0.7, 0.7, 0.74]).facing(rot).seen());
+            }
             for half in [-0.5 * self.rod_spacing, 0.5 * self.rod_spacing] {
                 let (from, to) = ([arm_end[0], half, arm_end[2]], [platform_end[0], half, platform_end[2]]);
                 out.parts.push(Part::new("forearm", Shape::Segment { to, width: 0.012 }, from, [0.15, 0.15, 0.15]));
             }
             out.labels.push(Label {
-                pos: at(0.3),
+                pos: [1.3 * shoulder[0], 0.0, 0.2],
                 owner_key: self.motors[k].key,
                 value: rotor_speed[k] * 60.0 / std::f64::consts::TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
         }
+        let parts = self.on_platform(p);
+        if parts.len() > 1 {
+            let (end, foot) = (self.legs.elbow(0, t[0])[0], [p[0] + SIDE[0] * self.platform_radius, 0.0, p[1]]);
+            let elbow = [end[0] + SIDE[0] * self.platform_radius, 0.0, end[1]];
+            let over = |at: [f64; 3]| draw::add(at, [-0.03, 0.0, 0.05]);
+            let shoulder = [SIDE[0] * self.base_radius, 0.0, 0.0];
+            let way = [
+                [0.4 * shoulder[0], 0.0, 0.08],
+                over(draw::mix(shoulder, elbow, 0.35)),
+                over(elbow),
+                over(draw::mix(elbow, foot, 0.5)),
+                [p[0], 0.0, p[1] + 0.06],
+                [p[0], 0.0, p[1] + 0.012],
+            ];
+            draw::hose(&mut out.parts, &way);
+        }
+        out.parts.extend(parts);
         out.parts.extend(self.on_platform(p));
         out.labels.push(Label {
             pos: [p[0], 0.0, p[1] - 0.17],

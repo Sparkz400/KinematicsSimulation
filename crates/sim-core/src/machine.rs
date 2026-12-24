@@ -594,6 +594,9 @@ pub trait Machine: Send {
     /// the machine may change `state` and must report what that took out of its energy among its loss powers
     /// over this step of `dt` seconds, so that the energy budget closes.
     fn after_step(&mut self, _state: &mut [f64], _dt: f64) {}
+    /// After `after_step`: what has broken off the machine falls on by `dt` seconds, among the machine's own parts and the
+    /// obstacles `around`.
+    fn fall(&mut self, _state: &[f64], _dt: f64, _around: &[crate::Aabb]) {}
     /// What the machine carries from one step to the next outside `state` (the gearboxes' hysteresis anchors that
     /// `after_step` moves on, a numerical inverse's last solution), as a fixed count of numbers: a snapshot of the
     /// simulation keeps them and sets them back with `set_memory`. None by default.
@@ -768,6 +771,10 @@ pub trait Machine: Send {
         self.effect_signals(state, torque, out);
     }
     fn scene(&self, state: &[f64], out: &mut Scene);
+    /// The forces worth seeing at `state` with the motors at `torque`, as arrows in the scene: what a belt, a rope, a rod
+    /// or a guide pulls or pushes a part with, where it does. Those on the tool's body add up to its mass times what its
+    /// acceleration has over gravity's.
+    fn forces(&self, _state: &[f64], _torque: &[f64], _out: &mut Vec<crate::Arrow>) {}
     /// Where the scene draws the tool when it is at `tool_pose`, in scene coordinates, so that a front end can
     /// draw a path of the tool into the scene. `None` for a machine that has no such mapping.
     fn scene_point(&self, _tool_pose: &[f64]) -> Option<[f64; 3]> {
@@ -781,6 +788,12 @@ pub trait Machine: Send {
         let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
         self.tool_state(state, &mut pos, &mut vel);
         self.scene_point(&pos).map(|centre| crate::Aabb { centre, size: [0.0; 3] }).into_iter().collect()
+    }
+    /// The boxes of `collision_bodies` as they stand turned, one for one: each its own size and its attitude. The planning
+    /// check of the machine's own parts judges a box against a capsule with them; `collision_bodies` gives the least upright
+    /// box round each. Empty, the default, where they stand upright.
+    fn collision_turns(&self, _state: &[f64]) -> Vec<([f64; 3], crate::draw::M3)> {
+        Vec::new()
     }
     /// The slanted parts of the machine that can hit an obstacle (rods, arms, shafts), as capsules in scene coordinates
     /// at `state`, beside the boxes of `collision_bodies`. None by default.

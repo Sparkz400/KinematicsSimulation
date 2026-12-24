@@ -51,6 +51,7 @@ use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
 use sim_components::platform::{Anchors, LegAt, LegPart, M6, settle, solve_mass, times};
 use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
 use sim_components::transmission::BallScrew;
+use sim_core::draw::{self, Motor};
 use sim_core::{
     AxisInfo, Config, ConfigError, Label, Machine, MachineEntry, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo,
 };
@@ -731,7 +732,7 @@ impl Mechanism for Hexapod {
     /// Base and platform as hexagons through their joints, each leg as its cylinder and rod, the motors below the
     /// base joints.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let Some((tool, Place { legs, .. })) = self.pose(q) else { return };
+        let Some((tool, Place { legs, r, .. })) = self.pose(q) else { return };
         let p = [tool[0], tool[1], tool[2]];
         let top: Vec<V3> = (0..6).map(|i| add(p, legs.b[i])).collect();
         for i in 0..6 {
@@ -749,56 +750,39 @@ impl Mechanism for Hexapod {
                 [0.3, 0.45, 0.7],
             ));
         }
-        let body = 0.6 * self.geo.closed;
         for i in 0..6 {
-            let (b, u) = (self.geo.base[i], legs.u[i]);
-            let end = add(b, u.map(|v| v * body));
-            out.parts.push(Part::new("cylinder", Shape::Segment { to: end, width: 0.05 }, b, [0.75, 0.75, 0.78]));
-            out.parts.push(Part::new(
-                "rod",
-                Shape::Segment { to: add(b, u.map(|v| v * 0.9 * body)), width: 0.025 },
-                top[i],
-                [0.85, 0.86, 0.9],
-            ));
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.07, 0.07, 0.09] },
-                add(b, [0.0, 0.0, -0.06]),
-                [0.9, 0.45, 0.1],
-            ));
-            // The shaft's bar below the motor turns with the rotor, as on every machine.
-            out.parts.push(
-                Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, add(b, [0.0, 0.0, -0.11]), [0.1; 3])
-                    .turned(rotors[i]),
+            let b = self.geo.base[i];
+            let outward = [b[0], b[1], 0.0];
+            let (color, size) = ([0.9, 0.45, 0.1], [0.07, 0.11, 0.07]);
+            let motor = Motor { size, gearbox: None, rotor: rotors[i], reversed: false, color };
+            let plug = draw::electric_cylinder(&mut out.parts, [b, top[i]], self.geo.closed, 0.05, outward, motor);
+            let foot = |f: f64, z: f64| [f * b[0], f * b[1], b[2] + z];
+            draw::motor_cable(
+                &mut out.parts,
+                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.05), foot(2.0, -0.05)],
             );
             out.labels.push(Label {
-                pos: add(b, [0.0, 0.0, -0.14]),
+                pos: add(b, [0.0, 0.0, -0.1]),
                 owner_key: MOTOR_KEYS[i],
                 value: rotor_speeds[i] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
             out.labels.push(Label {
-                pos: add(b, u.map(|v| v * 0.5 * legs.length[i])),
+                pos: add(b, legs.u[i].map(|v| v * 0.5 * legs.length[i])),
                 owner_key: JOINT_KEYS[i],
                 value: legs.length[i],
                 unit_key: "unit-m",
                 decimals: 3,
             });
         }
-        out.parts.push(Part::new(
-            "tool",
-            Shape::Box { size: [0.06, 0.06, 0.03] },
-            add(p, [0.0, 0.0, 0.015]),
-            [0.2, 0.22, 0.26],
-        ));
+        draw::deck(&mut out.parts, &top, 0.012, [0.3, 0.45, 0.7]);
+        let on = |z: f64| add(p, draw::apply(&r, [0.0, 0.0, z]));
+        let plate = Shape::Box { size: [0.06, 0.06, 0.03] };
+        out.parts.push(Part::new("tool", plate, on(0.015), [0.2, 0.22, 0.26]).facing(r));
         if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.12, 0.12, 0.08] },
-                add(p, [0.0, 0.0, 0.07]),
-                [0.2, 0.7, 0.3],
-            ));
+            let load = Shape::Box { size: [0.12, 0.12, 0.08] };
+            out.parts.push(Part::new("payload", load, on(0.07), [0.2, 0.7, 0.3]).facing(r));
         }
         out.labels.push(Label {
             pos: add(p, [0.0, 0.0, 0.2]),
@@ -807,6 +791,19 @@ impl Mechanism for Hexapod {
             unit_key: "unit-m",
             decimals: 3,
         });
+    }
+    /// What each leg pushes the platform with, along itself, and the base back.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let q = moving.q;
+        let force = moving.on_load(self, |q| self.pose(q).map(|(tool, ..)| [tool[0], tool[1], tool[2]]));
+        use sim_core::draw::scale;
+        let Some((_, Place { legs, .. })) = self.pose(q) else { return };
+        for i in 0..6 {
+            let push = scale(legs.u[i], force[i]);
+            let end = add(self.geo.base[i], scale(legs.u[i], legs.length[i]));
+            out.push(sim_core::Arrow { pos: end, force: push, owner_key: "force-rod" });
+            out.push(sim_core::Arrow { pos: self.geo.base[i], force: scale(push, -1.0), owner_key: "force-rod" });
+        }
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some([tool[0], tool[1], tool[2]])

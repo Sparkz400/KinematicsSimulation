@@ -3,10 +3,10 @@
 //! picked. Which parts are fixed is told by where the axes take them (`Session::reach`), never by the machine.
 
 use crate::extent;
-use crate::look::{Design, design, is};
+use crate::look::is;
 use crate::solid::{Solid, bevelled};
 use bevy::prelude::*;
-use sim_core::Part;
+use sim_core::{Part, Shape};
 
 /// A box of the stand: its middle and its size.
 type Beam = (Vec3, Vec3);
@@ -14,24 +14,55 @@ type Beam = (Vec3, Vec3);
 /// The least and the greatest corner of a part.
 type Room = (Vec3, Vec3);
 
-/// The parts of `parts` no axis moves, and where the others and these go, from `reach`: the same parts again and again,
-/// with the axes elsewhere. None where the two do not match part by part.
+/// Whether a machine can stand on a part: not on its drives, on what is soft or on what it handles.
+fn holds(part: &Part) -> bool {
+    let not = ["motor", "rotor", "gearbox", "belt", "rope", "web", "payload", "material"];
+    !is(part, &not) && !loose(part)
+}
+
+/// Cables, hoses and chains that are only to be seen: they hold nothing up and stand in nobody's way.
+fn loose(part: &Part) -> bool {
+    part.visual && is(part, &["cable", "plug", "hose"])
+}
+
+/// The parts of `parts` no axis moves on which the machine can stand, and where all of them go, from `reach`: the same
+/// parts again and again, with the axes elsewhere. None where the two do not match part by part.
 fn fixed(parts: &[Part], reach: &[Part]) -> Option<(Vec<usize>, Vec<Room>)> {
+    // A belt's teeth go from one run to the other as it moves, so that its pieces do not match.
+    let own: Vec<usize> = (0..parts.len()).filter(|&i| !is(&parts[i], &["belt"])).collect();
+    let (all, reach): (_, Vec<&Part>) = (reach, reach.iter().filter(|p| !is(p, &["belt"])).collect());
     // The live scene may hold a payload the resting poses do not, or the other way round: matched from the front.
-    let len = (1..=reach.len()).find(|n| {
+    // One pose alone would tell nothing of what moves.
+    let len = (1..reach.len()).find(|n| {
         reach.len().is_multiple_of(*n)
             && reach.chunks(*n).all(|c| c[0].id == reach[0].id)
-            && reach.chunks(*n).all(|c| c.iter().zip(reach).all(|(a, b)| a.id == b.id))
+            && reach.chunks(*n).all(|c| c.iter().zip(&reach).all(|(a, b)| a.id == b.id))
     })?;
-    let poses: Vec<Vec<Room>> = reach.chunks(len).map(|pose| pose.iter().map(extent).collect()).collect();
+    let poses: Vec<Vec<Room>> = reach.chunks(len).map(|pose| pose.iter().map(|p| extent(p)).collect()).collect();
     let middle = |r: &Room| (r.0 + r.1) / 2.0;
-    let still = (0..len.min(parts.len()))
+    // A pulley turns where it is: nothing stands on it.
+    let turned = |a: &Part, b: &Part| {
+        let rot = a.rot.iter().flatten().zip(b.rot.iter().flatten());
+        (a.angle - b.angle).abs().max(rot.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)) > 0.02
+    };
+    let still = (0..len.min(own.len()))
         // Half a centimetre: a beam sags under a load that moves along it, and is fixed for that.
         .filter(|&i| {
-            reach[i].id == parts[i].id && poses.iter().all(|p| middle(&p[i]).distance(middle(&poses[0][i])) < 5e-3)
+            holds(&parts[own[i]])
+                && reach[i].id == parts[own[i]].id
+                && poses.iter().all(|p| middle(&p[i]).distance(middle(&poses[0][i])) < 5e-3)
+                && !reach.chunks(len).any(|p| turned(p[i], reach[i]))
         })
+        .map(|i| own[i])
         .collect();
-    Some((still, poses.into_iter().flatten().collect()))
+    Some((still, all.iter().filter(|p| !loose(p)).map(extent).collect()))
+}
+
+/// How high the lowest of the fixed parts is over the floor, and whether that is high enough for a stand; less needs feet.
+fn hangs(parts: &[Part], still: &[usize], rooms: &[Room], floor: f32) -> (f32, bool) {
+    let lowest = still.iter().map(|&i| extent(&parts[i]).0.y).fold(f32::MAX, f32::min);
+    let top = rooms.iter().map(|r| r.1.y).fold(f32::MIN, f32::max);
+    (lowest - floor, lowest - floor >= 0.08 * (top - floor))
 }
 
 /// Where the floor is: under everything the machine reaches; but a machine that stands on a fixed part of its own, with
@@ -40,10 +71,52 @@ fn fixed(parts: &[Part], reach: &[Part]) -> Option<(Vec<usize>, Vec<Room>)> {
 pub fn floor(parts: &[Part], reach: &[Part]) -> f32 {
     let low = |parts: &mut dyn Iterator<Item = &Part>| parts.map(|p| extent(p).0.y).fold(f32::MAX, f32::min);
     let (start, deepest) = (low(&mut parts.iter()), low(&mut parts.iter().chain(reach)));
-    let stands = fixed(parts, reach).is_some_and(|(still, _)| {
-        !beams(parts, reach, deepest).is_empty() && still.iter().any(|&i| extent(&parts[i]).0.y < start + 1e-3)
+    let stands = fixed(parts, reach).is_some_and(|(still, rooms)| {
+        hangs(parts, &still, &rooms, deepest).1 && still.iter().any(|&i| extent(&parts[i]).0.y < start + 1e-3)
     });
     if stands { start } else { deepest }
+}
+
+/// Whether two rooms are less than 2 cm apart.
+fn touch(a: &Room, b: &Room) -> bool {
+    (a.0 - 0.02).cmple(b.1).all() && (b.0 - 0.02).cmple(a.1).all()
+}
+
+/// Feet for a machine whose lowest fixed parts are less over the floor than a stand is for: a block under the ends of a bar,
+/// the corners of a plate, further in where something passes there.
+fn feet(lowest: impl Iterator<Item = Part>, floor: f32, clear: impl Fn(&Beam) -> bool) -> Vec<Beam> {
+    let mut out: Vec<Beam> = Vec::new();
+    for part in lowest {
+        let (low, high) = extent(&part);
+        let (size, gap) = ((high - low).xz(), low.y - floor);
+        let w = match part.shape {
+            Shape::Segment { width, .. } => width as f32,
+            _ => size.min_element(),
+        }
+        .clamp(0.03, 0.1);
+        let ends = |low: f32, high: f32| {
+            if high - low < 2.5 * w { vec![(low + high) / 2.0] } else { vec![low + w / 2.0, high - w / 2.0] }
+        };
+        let spots: Vec<Vec2> = match part.shape {
+            Shape::Segment { to, .. } if size.max_element() > 2.5 * w => {
+                [part.pos, to].map(|p| crate::to_bevy(p).xz()).into()
+            }
+            _ => ends(low.x, high.x)
+                .into_iter()
+                .flat_map(|x| ends(low.z, high.z).into_iter().map(move |z| Vec2::new(x, z)))
+                .collect(),
+        };
+        let middle = spots.iter().sum::<Vec2>() / spots.len() as f32;
+        for spot in spots {
+            let foot = [0.0, 0.1, 0.2, 0.3, 0.4].into_iter().find_map(|inwards| {
+                let at = spot.lerp(middle, inwards);
+                let foot = (Vec3::new(at.x, floor + gap / 2.0, at.y), Vec3::new(w, gap, w));
+                clear(&foot).then_some(foot)
+            });
+            out.extend(foot.filter(|foot| out.iter().all(|f| f.0.distance(foot.0) > 1.5 * w)));
+        }
+    }
+    out
 }
 
 /// The stand's beams for a machine that stands over a floor at the height `floor`: none for one whose fixed parts reach
@@ -51,25 +124,28 @@ pub fn floor(parts: &[Part], reach: &[Part]) -> f32 {
 pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
     let Some((still, rooms)) = fixed(parts, reach) else { return Vec::new() };
     let all = rooms.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), r| (l.min(r.0), h.max(r.1)));
-    let lowest = still.iter().map(|&i| extent(&parts[i]).0.y).fold(f32::MAX, f32::min);
-    // What it holds: the largest fixed part that is no drive.
-    let drive = |p: &Part| matches!(design(p, parts), Design::Motor(_) | Design::RoundMotor(_) | Design::Gearbox);
-    let held = still
-        .iter()
-        .map(|&i| &parts[i])
-        .filter(|p| !drive(p) && !is(p, &["belt", "rope", "cable", "web", "payload", "material"]))
-        .map(extent);
+    // What it holds: the largest fixed part.
+    let held = still.iter().map(|&i| extent(&parts[i]));
     let volume = |r: &Room| (r.1 - r.0).element_product();
     let Some((low, high)) = held.max_by(|a, b| volume(a).total_cmp(&volume(b))) else { return Vec::new() };
-    if lowest - floor < 0.08 * (all.1.y - floor) {
-        return Vec::new();
-    }
     let w = (0.045 * (low.y - floor)).clamp(0.03, 0.2);
     let between = |a: Vec3, b: Vec3| ((a + b) / 2.0, (b - a).abs());
     let clear = |(at, size): &Beam| {
         let half = *size / 2.0 - 1e-3;
         !rooms.iter().any(|(l, h)| (*at - half).cmplt(*h).all() && (*at + half).cmpgt(*l).all())
     };
+    let (gap, high_up) = hangs(parts, &still, &rooms, floor);
+    if gap < 2e-3 {
+        return Vec::new();
+    }
+    if !high_up {
+        // Higher parts too where something passes under the lowest: the ring its legs stand on instead of their joints.
+        let under = |more: f32| {
+            let lowest = still.iter().map(|&i| &parts[i]).filter(|p| extent(p).0.y < floor + gap + more);
+            feet(lowest.cloned(), floor, clear)
+        };
+        return Some(under(0.01)).filter(|feet| feet.len() >= 2).unwrap_or_else(|| under(0.05));
+    }
     // A foot and a post on it, from the floor up to `top`.
     let post = |x: f32, z: f32, top: f32| {
         let foot = 0.2 * w;
@@ -86,16 +162,28 @@ pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
             vec![low + inset * (high - low), high - inset * (high - low)]
         }
     };
-    for inset in [0.06, 0.12, 0.2, 0.3] {
-        let posts: Vec<Beam> = places(low.x, high.x, inset)
-            .into_iter()
-            .flat_map(|x| places(low.z, high.z, inset).into_iter().map(move |z| (x, z)))
-            .flat_map(|(x, z)| post(x, z, low.y))
-            .collect();
-        // Two posts at least, or what they hold would stand on one leg.
-        if posts.len() >= 4 && posts.iter().all(clear) {
-            return posts;
+    let on_posts = |(low, high): Room| {
+        [0.06, 0.12, 0.2, 0.3].into_iter().find_map(|inset| {
+            let posts: Vec<Beam> = places(low.x, high.x, inset)
+                .into_iter()
+                .flat_map(|x| places(low.z, high.z, inset).into_iter().map(move |z| (x, z)))
+                .flat_map(|(x, z)| post(x, z, low.y))
+                .collect();
+            // Two posts at least, or what they hold would stand on one leg.
+            (posts.len() >= 4 && posts.iter().all(clear)).then_some(posts)
+        })
+    };
+    if let Some(mut posts) = on_posts((low, high)) {
+        // As long a part that touches nothing held yet needs its own: a gantry's second rail.
+        let long = |r: &Room| (r.1 - r.0).max_element();
+        let mut done = vec![(low, high)];
+        for room in still.iter().map(|&i| extent(&parts[i])).filter(|r| long(r) > 0.5 * long(&(low, high))) {
+            if !done.iter().any(|d| touch(d, &room)) {
+                posts.extend(on_posts(room).unwrap_or_default());
+            }
+            done.push(room);
         }
+        return posts;
     }
     // Else round everything the machine reaches: four posts, a ring on them, and two beams across it that hold the part
     // from its sides, or from above or below where something passes there.
@@ -136,9 +224,17 @@ mod tests {
     use super::*;
     use sim_machines::MACHINES;
 
+    /// Every machine and every machine file.
+    fn all() -> Vec<&'static sim_core::MachineEntry> {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines");
+        let files = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path());
+        let files = files.filter(|f| f.extension().is_some_and(|e| e == "toml"));
+        let files = files.map(|f| sim_machines::load_file(&f).unwrap_or_else(|e| panic!("{e}")));
+        MACHINES.iter().copied().chain(files).collect()
+    }
+
     /// The stand of a machine as it ships, and the height of the floor under it.
-    fn of(id: &str) -> (Vec<Beam>, Vec<Part>, f32) {
-        let entry = MACHINES.iter().find(|m| m.id == id).unwrap();
+    fn of(entry: &'static sim_core::MachineEntry) -> (Vec<Beam>, Vec<Part>, f32) {
         let runner = sim_app::session::Runner::new(entry, &entry.config()).unwrap();
         let machine = runner.sim.machine.as_ref();
         let reach = sim_app::session::reach_parts(machine, runner.sim.control.planned_pos());
@@ -149,13 +245,14 @@ mod tests {
         (beams(&parts, &reach, floor), parts, floor)
     }
 
-    /// Of every shipped machine: one that stands on the floor gets no stand, and what a stand holds hangs in the air;
-    /// a stand reaches the floor, and nothing the axes move ever passes through a post of it.
+    /// Of every shipped machine and machine file: one that stands on the floor gets no stand, and what a stand holds hangs in
+    /// the air, a little over the floor on feet; a stand reaches the floor, and nothing the axes move ever passes through a
+    /// post of it. Cables, which hang out of the way, do not count.
     #[test]
     fn only_a_machine_in_the_air_gets_a_stand_and_nothing_passes_through_it() {
         let (mut hanging, mut standing) = (0, 0);
-        for entry in MACHINES {
-            let (beams, parts, floor) = of(entry.id);
+        for entry in all() {
+            let (beams, parts, floor) = of(entry);
             // Nothing is in the floor where the machine starts.
             assert!(parts.iter().all(|p| extent(p).0.y > floor - 1e-3), "{}", entry.id);
             let runner = sim_app::session::Runner::new(entry, &entry.config()).unwrap();
@@ -163,18 +260,24 @@ mod tests {
             // How high its lowest fixed part is over the floor, as a share of the whole height.
             let (still, rooms) = fixed(&parts, &reach).unwrap();
             let lowest = still.iter().map(|&i| extent(&parts[i]).0.y).fold(f32::MAX, f32::min);
+            println!("{}: {:.4} m over the floor, {} beams", entry.id, lowest - floor, beams.len());
             let share = (lowest - floor) / (rooms.iter().map(|r| r.1.y).fold(f32::MIN, f32::max) - floor);
+            // On two feet at least, or it would stand on one leg.
+            if !still.is_empty() && lowest - floor > 2e-3 {
+                assert!(beams.len() >= 2, "{} floats: {} beams", entry.id, beams.len());
+            }
             if !still.is_empty() && share > 0.3 {
                 hanging += 1;
                 assert!(!beams.is_empty(), "{} hangs in the air", entry.id);
             }
-            if share < 0.01 {
+            if lowest - floor < 2e-3 {
                 standing += 1;
                 assert!(beams.is_empty(), "{} stands on the floor", entry.id);
             }
             for (at, size) in beams.iter().filter(|(_, size)| size.y > size.x.max(size.z)) {
-                assert!((at.y - size.y / 2.0 - floor) < 0.1 * size.y, "{}: a post in the air", entry.id);
-                for part in &reach {
+                // On the floor or on its foot, a fifth of its width high.
+                assert!((at.y - size.y / 2.0 - floor) < 0.21 * size.x, "{}: a post in the air", entry.id);
+                for part in reach.iter().filter(|p| !p.visual) {
                     let (low, high) = extent(part);
                     let half = *size / 2.0 - 2e-3;
                     assert!(
@@ -187,5 +290,68 @@ mod tests {
             }
         }
         assert!(hanging >= 3 && standing >= 5, "{hanging} machines hang, {standing} stand");
+    }
+
+    /// No cable ends in the air, on any machine or machine file: each connector lies on a part of the machine or on the
+    /// floor, and so does the fixed end of each cable chain.
+    #[test]
+    fn cables_end_on_something() {
+        let mut loose_ends = Vec::new();
+        for entry in all() {
+            let (_, parts, floor) = of(entry);
+            let solid: Vec<Room> = parts.iter().filter(|p| !loose(p)).map(extent).collect();
+            let link = |p: &Part| p.id == "cable-chain";
+            let chain: Vec<Room> = parts.iter().filter(|p| link(p)).map(extent).collect();
+            for (i, part) in parts.iter().enumerate() {
+                // A chain is drawn from its fixed end on.
+                let held = match part.id {
+                    "cable-plug" => &chain[..],
+                    "cable-chain" if i == 0 || !link(&parts[i - 1]) => &[],
+                    _ => continue,
+                };
+                let room = extent(part);
+                if room.0.y - floor > 0.02 && !solid.iter().chain(held).any(|s| touch(s, &room)) {
+                    loose_ends.push(format!(
+                        "{}: {} at {:?}, {:.3} m up",
+                        entry.id,
+                        part.id,
+                        part.pos,
+                        room.0.y - floor
+                    ));
+                }
+            }
+        }
+        assert!(loose_ends.is_empty(), "{}", loose_ends.join("\n"));
+    }
+
+    /// A rod that breaks off falls to the floor the view draws, on every machine that knows that fault: the piece's floor is
+    /// that one to 2 mm, and after 4 s it lies still on it or higher up on the machine, never in it.
+    #[test]
+    fn a_broken_rod_lies_on_the_drawn_floor() {
+        let (mut seen, mut down) = (0, 0);
+        for entry in MACHINES {
+            let mut cfg = entry.config();
+            let mut runner = sim_app::session::Runner::new(entry, &cfg).unwrap();
+            let breaks = |f: &sim_core::FaultPart| f.kinds.contains(&"rod_break");
+            let Some(rod) = runner.sim.machine.fault_parts().iter().find(|f| breaks(f)).map(|f| f.id.to_string())
+            else {
+                continue;
+            };
+            let floor = of(entry).2;
+            runner.sim.inject(entry, &mut cfg, &format!("{rod}:rod_break")).unwrap();
+            runner.sim.run(4.0, |_| {});
+            let mut scene = sim_core::Scene::default();
+            runner.sim.scene(&mut scene);
+            let pieces = scene.parts.iter().filter(|p| p.id == sim_components::fallen::FALLEN_PART);
+            let low = pieces.map(|p| extent(p).0.y).fold(f32::MAX, f32::min);
+            let kept = runner.sim.machine.breakage();
+            // A bar's 21 numbers, on some machines after which rod it is.
+            let piece = sim_components::fallen::Fallen::read(&mut &kept[kept.len() - 21..]).unwrap();
+            println!("{}: lies at {low}, floor {floor}, its own {}, {:?}", entry.id, piece.floor, piece.velocity);
+            assert!((piece.floor as f32 - floor).abs() < 2e-3, "{}: {} and {floor}", entry.id, piece.floor);
+            assert!(low > floor - 2e-3 && piece.velocity == [0.0; 3], "{}: {low}, {piece:?}", entry.id);
+            (seen, down) = (seen + 1, down + usize::from(low < floor + 2e-3));
+        }
+        assert!(seen >= 4 && down >= 1, "{seen} machines with rods that break, {down} rods on the floor");
     }
 }

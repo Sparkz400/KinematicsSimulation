@@ -174,6 +174,9 @@ fn the_mode_shape_drawn_moves_the_flange_by_its_amplitude() {
         let shift = part(&drawn(&m, &moved, k), "flange", 0).pos[0] - part(&drawn(&m, &rest, k), "flange", 0).pos[0];
         let by_hand = 1e-3 * (shape[X] + k * (shape[Q] + tip * shape[U]));
         assert!((shift - by_hand).abs() < 1e-12, "x{k}: flange moves {shift}, by hand {by_hand}");
+        // The tool's mark and its trail go as far as the flange that carries it.
+        let tool = drawn(&m, &moved, k).tool.unwrap()[0] - drawn(&m, &rest, k).tool.unwrap()[0];
+        assert!((tool - by_hand).abs() < 1e-12, "x{k}: the tool's mark moves {tool}, by hand {by_hand}");
     }
 }
 
@@ -192,7 +195,8 @@ fn belt_length(points: &[[f64; 3]]) -> f64 {
 }
 
 /// The sag of the upper left span (from the left motor pulley's top to the carriage idler's bottom, both at
-/// z = r = 0.02 m), at x = 0.4: L = 0.15 + 0.4 - 0.03 = 0.52 m, w = 0.1 kg/m * 9.80665 = 0.981 N/m, and T that
+/// z = r = 0.02 m), at x = 0.4: the idler of radius 0.012 stands with its side 0.03 m from the carriage's middle and is met
+/// over its centre, L = 0.15 + 0.4 - 0.03 - 0.012 = 0.508 m, w = 0.1 kg/m * 9.80665 = 0.981 N/m, and T that
 /// section's tension (about the 300 N pretension): s = w L^2 / (8 T) = 1.1e-4 m, the parabola's depth at its middle.
 /// The span is drawn leaving the pulley level, as off its wrap, so it is that deep a third of the way from the
 /// idler (a drawn point: the second of six). Drawn 100 times larger, 100 times as deep. With pulley A turned
@@ -203,7 +207,7 @@ fn a_belt_span_sags_by_its_catenary() {
     let mut slack = rest.clone();
     slack[A] += 0.1;
     assert_eq!(m.sections(&slack)[0].tension, 0.0);
-    let (span, r) = (0.52, 0.02);
+    let (span, r) = (0.508, 0.02);
     // The deepest drawn point of the upper left span.
     let middle = |scene: &Scene| {
         let (points, _) = belt_drawn(scene);
@@ -247,7 +251,7 @@ fn belt_teeth_stay_put_and_the_sag_lengthens_the_belt_as_its_shape_says() {
     let (m, rest) = deflected([0.4, 0.2], 0.0, 0.0);
     let mut slack = rest.clone();
     slack[A] += 0.1;
-    let (span, s0, s1) = (0.52, span_sag(0.1 * 9.80665, 0.52, m.sections(&rest)[0].tension), 0.015);
+    let (span, s0, s1) = (0.508, span_sag(0.1 * 9.80665, 0.508, m.sections(&rest)[0].tension), 0.015);
     let longer =
         belt_length(&belt_drawn(&drawn(&m, &slack, 1.0)).0) - belt_length(&belt_drawn(&drawn(&m, &rest, 1.0)).0);
     let smooth = 3.0375 * (s1 * s1 - s0 * s0) / span;

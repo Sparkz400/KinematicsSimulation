@@ -3,7 +3,7 @@
 //! its shape alone. The textures are made here, once, when the window opens.
 
 use crate::solid::{self, Pieces, Skin, Solid};
-use crate::{part_transform, to_bevy};
+use crate::{part_transform, to_bevy, turn_of};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::math::Affine2;
@@ -12,19 +12,24 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim_core::{Part, Shape};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::hash::Hasher;
 
 /// The solid a part is drawn as.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Design {
-    /// A servo motor in a box, its flange towards this direction (one of the box's axes).
-    Motor(Vec3),
-    /// A motor in a cylinder, its flange at the top (`true`) or the bottom of the cylinder's axis.
-    RoundMotor(bool),
+    /// A servo motor in a box, its shaft towards the part's own -y (`sim_core::draw::motor`).
+    Motor,
+    /// A motor in a cylinder, its shaft the same way.
+    RoundMotor,
     Gearbox,
-    /// A toothed pulley with flanges.
-    Pulley,
+    /// A toothed pulley with flanges, the teeth so many millimetres apart as those of the belt on it are drawn.
+    Pulley(u8),
     /// A cylinder with bevelled rims: a roller, a drum, a table.
     Round,
+    /// A screw whose thread climbs so many metres a turn.
+    Screw(f32),
+    /// A plate of any outline: which one, as a number of its corners.
+    Plate(u64),
     /// A thin tube with a ball joint at each end.
     Rod,
     /// An aluminium profile with T-slots along this axis of the box (0 x, 1 y, 2 z of Bevy's).
@@ -52,9 +57,11 @@ pub enum Design {
 pub fn size_of(part: &Part) -> Vec3 {
     match &part.shape {
         Shape::Box { size } => Vec3::new(size[0] as f32, size[2] as f32, size[1] as f32).abs(),
-        Shape::Cylinder { radius, length } => {
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
             Vec3::new(2.0 * *radius as f32, *length as f32, 2.0 * *radius as f32).abs()
         }
+        // Made as large as it is; only its thickness could be stretched.
+        Shape::Prism { length, .. } => Vec3::new(1.0, *length as f32, 1.0).abs(),
         Shape::Segment { to, width } => {
             Vec3::new(*width as f32, (to_bevy(*to) - to_bevy(part.pos)).length().max(1e-6), *width as f32)
         }
@@ -66,21 +73,29 @@ pub fn size_of(part: &Part) -> Vec3 {
 /// length along y, upright.
 pub fn place(part: &Part) -> Transform {
     if let Shape::Segment { to, .. } = &part.shape {
-        let (from, to) = (to_bevy(part.pos), to_bevy(*to));
-        let along = (to - from).try_normalize().unwrap_or(Vec3::Y);
-        if design_of_strip(part, &[]) == Design::Sheet {
-            // A web lies across the scene's depth, Bevy's z, however its piece runs.
-            let turn = Quat::from_rotation_arc(Vec3::X, along) * Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
-            return Transform::from_translation((from + to) / 2.0).with_rotation(turn);
-        }
-        return Transform::from_translation((from + to) / 2.0).with_rotation(solid::upright(along));
+        let ([along, across, through], _) = part.strip(*to);
+        let back = |v: [f64; 3]| v.map(|c| -c);
+        return Transform::from_translation((to_bevy(part.pos) + to_bevy(*to)) / 2.0).with_rotation(turn_of([
+            back(through),
+            along,
+            back(across),
+        ]));
     }
     part_transform(part).with_scale(Vec3::ONE)
 }
 
 /// The words of a part's id: "rotor-bar" is a rotor's and a bar.
 pub fn is(part: &Part, words: &[&str]) -> bool {
-    part.id.split(['-', '_', '.', ' ']).any(|word| words.contains(&word))
+    part.is(words)
+}
+
+/// The design of a plate of any outline (`Shape::Prism`).
+pub fn cut_of(part: &Part) -> Design {
+    let mut hash = std::hash::DefaultHasher::new();
+    if let Shape::Prism { outline, .. } = &part.shape {
+        outline.iter().flatten().for_each(|v| hash.write_u64(v.to_bits()));
+    }
+    Design::Plate(hash.finish())
 }
 
 /// A small sign on a turning part that shows its turn: a pulley's spoke, a shaft's bar.
@@ -98,11 +113,13 @@ fn grey(part: &Part) -> bool {
 pub fn design(part: &Part, parts: &[Part]) -> Design {
     let size = size_of(part);
     match &part.shape {
-        Shape::Cylinder { .. } if is(part, &["motor"]) => {
-            RoundMotorTowards::of(part, parts).map_or(Design::RoundMotor(true), |up| Design::RoundMotor(up.0))
-        }
+        Shape::Prism { .. } => cut_of(part),
+        Shape::Screw { lead, .. } => Design::Screw(*lead as f32),
+        Shape::Cylinder { .. } if is(part, &["motor"]) => Design::RoundMotor,
         Shape::Cylinder { .. } if is(part, &["gearbox", "gear"]) => Design::Gearbox,
-        Shape::Cylinder { .. } if is(part, &["pulley", "idler"]) && size.y < 1.5 * size.x => Design::Pulley,
+        Shape::Cylinder { .. } if is(part, &["pulley", "idler"]) && size.y < 1.5 * size.x => {
+            Design::Pulley(crate::belt::pitch_on(part, parts))
+        }
         Shape::Cylinder { .. } if is(part, &["rod", "forearm"]) && size.y > 8.0 * size.x => Design::Rod,
         Shape::Cylinder { .. } => Design::Round,
         Shape::Segment { .. } => design_of_strip(part, parts),
@@ -116,7 +133,7 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
                 && size.min_element() > 0.4 * size.max_element()
                 && !parts.iter().any(|p| is(p, &["segment", "magnet"]))
             {
-                return Design::Motor(motor_axis(part, parts));
+                return Design::Motor;
             }
             if is(part, &["rail"]) {
                 return Design::Rail;
@@ -147,7 +164,7 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
     let size = size_of(part);
     match part.id {
         "belt" => Design::Belt,
-        _ if is(part, &["motor"]) => Design::RoundMotor(true),
+        _ if is(part, &["motor"]) => Design::RoundMotor,
         _ if is(part, &["web", "film", "sheet"]) => Design::Sheet,
         _ if is(part, &["cable", "rope", "sling", "hose", "wire"]) => Design::Cable,
         // A cylinder's rod slides into it: a plain round bar however far it is out.
@@ -157,7 +174,7 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
         {
             Design::Rod
         }
-        _ if is(part, &["cylinder", "rod", "forearm", "link", "arm", "shaft", "screw", "ram", "quill"]) => Design::Tube,
+        _ if is(part, &["cylinder", "rod", "forearm", "link", "lever", "arm", "shaft", "ram", "quill"]) => Design::Tube,
         _ if is(part, &["column", "gearbox"]) => Design::Tube,
         // Steel bars, solid: a rack, a crank, a linear motor's track.
         _ if is(part, &["rack", "crank", "segment", "effector"]) => Design::Beam,
@@ -166,65 +183,28 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
     }
 }
 
-/// The nearest part to `part` that a motor drives or stands on, as a direction in the scene; else away from the bar on
-/// its shaft, which is drawn at a motor's far end.
-fn driven(part: &Part, parts: &[Part]) -> Option<Vec3> {
-    let at = to_bevy(part.pos);
-    let nearest = |words: &[&str]| {
-        parts
-            .iter()
-            .filter(|p| !is_mark(p) && is(p, words))
-            .map(|p| place(p).translation - at)
-            .filter(|d| d.length() > 1e-4)
-            .min_by(|a, b| a.length().total_cmp(&b.length()))
-            // Only one that touches it: a machine's other motors' gearboxes say nothing.
-            .filter(|d| d.length() < 2.0 * size_of(part).max_element())
-    };
-    let bar = |parts: &[Part]| {
-        parts
-            .iter()
-            .filter(|p| p.id == "rotor-bar")
-            .map(|p| at - to_bevy(p.pos))
-            .filter(|d| d.length() > 1e-4 && d.length() < 2.0 * size_of(part).max_element())
-            .min_by(|a, b| a.length().total_cmp(&b.length()))
-    };
-    nearest(&["gearbox", "pulley", "drum", "roll", "screw", "disc"]).or_else(|| bar(parts))
-}
-
-/// The axis of a motor in a box, in the box's own frame, towards its flange: the box's longest edge, or where none is
-/// clearly longest the one that points at what it drives.
-fn motor_axis(part: &Part, parts: &[Part]) -> Vec3 {
-    let size = size_of(part);
-    let long = solid::longest(size);
-    let towards = driven(part, parts).map(|d| place(part).rotation.inverse() * d);
-    let second = (0..3).filter(|i| *i != long).map(|i| size[i]).fold(0.0, f32::max);
-    let axis = match towards {
-        Some(d) if size[long] < 1.15 * second => solid::longest(d.abs()),
-        _ => long,
-    };
-    let sign = towards.map_or(-1.0, |d| if d[axis] < 0.0 { -1.0 } else { 1.0 });
-    Vec3::AXES[axis] * sign
-}
-
-/// Which end of a motor in a cylinder its flange is at: `None` where what it drives stands beside it.
-struct RoundMotorTowards(bool);
-
-impl RoundMotorTowards {
-    fn of(part: &Part, parts: &[Part]) -> Option<Self> {
-        let d = place(part).rotation.inverse() * driven(part, parts)?;
-        (d.y.abs() > 0.3 * d.length()).then_some(Self(d.y > 0.0))
-    }
-}
-
 /// The pieces a part of this design and size is put together from. `None`: nothing of its own (`Design::Belt`).
-pub fn pieces(design: Design, size: Vec3) -> Option<Pieces> {
+pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
     let body = |solid: Solid| Some(vec![(Skin::Body, solid)]);
     let bevel = solid::bevel_of(size);
     match design {
-        Design::Motor(towards) => Some(solid::square_motor(size, towards)),
-        Design::RoundMotor(up) => Some(solid::round_motor(size.x / 2.0, size.y, if up { 1.0 } else { -1.0 })),
+        // The scene's depth is Bevy's -z.
+        Design::Motor => Some(solid::square_motor(size, Vec3::Z)),
+        Design::RoundMotor => Some(solid::round_motor(size.x / 2.0, size.y, 1.0)),
+        Design::Screw(lead) => body(solid::screw(size.x / 2.0, size.y, lead)),
+        Design::Plate(_) => {
+            let Shape::Prism { outline, .. } = &part.shape else { return None };
+            body(solid::extruded(
+                &outline.iter().map(|p| Vec2::new(p[0] as f32, p[1] as f32)).collect::<Vec<_>>(),
+                size.y,
+            ))
+        }
+        // A wheel, a drum, a table: bolted round its hub, so that its turn is seen.
+        Design::Round if size.x > 0.03 && !is(part, &["hub", "coupling", "roller", "core", "base", "bearing"]) => {
+            Some(solid::bolted_disc(size.x / 2.0, size.y, bevel))
+        }
         Design::Gearbox => Some(solid::gearbox(size.x / 2.0, size.y)),
-        Design::Pulley => Some(solid::pulley(size.x / 2.0, size.y)),
+        Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch as f32 * 1e-3)),
         Design::Round | Design::Tube => body(solid::round_bar(size.x / 2.0, size.y, bevel)),
         Design::Rod => Some(solid::jointed_rod(size.x / 2.0, size.y)),
         Design::Profile(axis) => {
@@ -268,7 +248,7 @@ pub struct Solids(Vec<(Drawn, Vec<(Skin, Handle<Mesh>)>)>);
 
 impl Solids {
     /// The meshes of the pieces of a part so drawn; none for one that is not drawn by itself (`Design::Belt`).
-    fn meshes(&mut self, drawn: Drawn, meshes: &mut Assets<Mesh>) -> Vec<(Skin, Handle<Mesh>)> {
+    fn meshes(&mut self, drawn: Drawn, part: &Part, meshes: &mut Assets<Mesh>) -> Vec<(Skin, Handle<Mesh>)> {
         if let Some((_, made)) = self.0.iter().find(|(d, _)| *d == drawn) {
             return made.clone();
         }
@@ -276,7 +256,7 @@ impl Solids {
         if self.0.len() > 256 {
             self.0.clear();
         }
-        let made: Vec<_> = pieces(drawn.design, drawn.made)
+        let made: Vec<_> = pieces(drawn.design, drawn.made, part)
             .into_iter()
             .flatten()
             .map(|(skin, solid)| (skin, meshes.add(solid.mesh())))
@@ -290,12 +270,13 @@ impl Solids {
         &mut self,
         entity: &mut EntityCommands,
         drawn: Drawn,
+        part: &Part,
         material: &Handle<StandardMaterial>,
         meshes: &mut Assets<Mesh>,
         textures: &Textures,
     ) {
         entity.despawn_related::<Children>().insert(drawn);
-        for (skin, mesh) in self.meshes(drawn, meshes) {
+        for (skin, mesh) in self.meshes(drawn, part, meshes) {
             if skin == Skin::Body {
                 entity.insert((Mesh3d(mesh), MeshMaterial3d(material.clone())));
             } else {
@@ -363,7 +344,7 @@ pub fn color(part: &Part) -> [f32; 3] {
     }
     match part {
         _ if is(part, &["gearbox"]) => [0.50, 0.47, 0.43],
-        _ if is(part, &["carriage", "slider", "trolley", "ram", "arm", "link", "tool"]) => [0.29, 0.36, 0.46],
+        _ if is(part, &["carriage", "slider", "trolley", "ram", "arm", "link", "lever", "tool"]) => [0.29, 0.36, 0.46],
         _ => [0.38, 0.40, 0.43],
     }
 }
@@ -376,9 +357,9 @@ pub fn finish(part: &Part, design: Design) -> Finish {
         Design::Belt => RUBBER,
         Design::Cable => ROPE,
         Design::Sheet => Finish { roughness: 0.3, ..PLASTIC },
-        Design::Motor(_) | Design::RoundMotor(_) => PAINT,
+        Design::Motor | Design::RoundMotor => PAINT,
         _ if part.id == "belt-tooth" || is(part, &["conveyor"]) => RUBBER,
-        _ if is(part, &["screw"]) => Finish { grain: Grain::Laid, ..STEEL },
+        _ if is(part, &["screw"]) => STEEL,
         _ if is(part, &["chain", "payload", "box", "workpiece", "core", "material"]) => PLASTIC,
         _ if is(part, &["roll"]) => Finish { roughness: 0.55, ..PLASTIC },
         _ if is(part, &["wafer"]) => MIRROR,
@@ -592,7 +573,7 @@ mod tests {
         assert_eq!(bar([0.1, 0.1, 0.1]), Design::Block);
         assert_eq!(of("thing", Shape::Cylinder { radius: 0.04, length: 0.1 }), Design::Round);
         assert_eq!(of("gearbox", Shape::Cylinder { radius: 0.04, length: 0.07 }), Design::Gearbox);
-        assert_eq!(of("pulley", Shape::Cylinder { radius: 0.04, length: 0.03 }), Design::Pulley);
+        assert_eq!(of("pulley", Shape::Cylinder { radius: 0.04, length: 0.03 }), Design::Pulley(5));
         assert_eq!(of("rail", Shape::Box { size: [1.0, 0.02, 0.02] }), Design::Rail);
         assert_eq!(of("carriage", Shape::Box { size: [0.1, 0.1, 0.02] }), Design::Bolted);
         let strip = |width: f64| Shape::Segment { to: [1.0, 0.0, 0.0], width };
@@ -604,7 +585,8 @@ mod tests {
         // A payload is no profile, however long.
         assert_eq!(of("payload", Shape::Box { size: [1.4, 0.04, 0.04] }), Design::Block);
         for id in ["thing", "motor", "gearbox", "rail", "rod"] {
-            assert!(pieces(design(&part(id, strip(0.03)), &[]), Vec3::new(0.03, 1.0, 0.03)).is_some());
+            let one = part(id, strip(0.03));
+            assert!(pieces(design(&one, &[]), Vec3::new(0.03, 1.0, 0.03), &one).is_some());
         }
     }
 
@@ -633,24 +615,21 @@ mod tests {
         assert_eq!(design(&strip("rod", 1.0), &[]), Design::Rod);
         assert_eq!(design(&strip("rod", 1.0), &[strip("cylinder", 0.5)]), Design::Tube);
         let mover = part("motor", Shape::Box { size: [0.1, 0.08, 0.06] });
-        assert!(matches!(design(&mover, &[]), Design::Motor(_)));
+        assert_eq!(design(&mover, &[]), Design::Motor);
         assert_eq!(design(&mover, &[strip("segment", 1.0)]), Design::Bolted);
     }
 
-    /// A motor's flange faces what it drives: the gearbox in front of it (the scene's -y is Bevy's +z), whether the motor's
-    /// box is longest along that axis or a cube; without one, away from the bar on its shaft.
+    /// A motor drawn by `sim_core::draw::motor` with its shaft along +x has its flange, the design's +z, there; round or
+    /// square.
     #[test]
     fn a_motor_faces_what_it_drives() {
-        let motor = |size: [f64; 3]| part("motor", Shape::Box { size });
-        let gearbox = |pos| Part::new("gearbox", Shape::Cylinder { radius: 0.03, length: 0.06 }, pos, [0.3; 3]);
-        let front = [gearbox([0.0, -0.1, 0.0])];
-        assert_eq!(design(&motor([0.07, 0.13, 0.07]), &front), Design::Motor(Vec3::Z));
-        assert_eq!(design(&motor([0.08, 0.08, 0.08]), &[gearbox([0.1, 0.0, 0.0])]), Design::Motor(Vec3::X));
-        assert_eq!(design(&motor([0.08, 0.08, 0.08]), &[gearbox([0.0, 0.0, -0.1])]), Design::Motor(Vec3::NEG_Y));
-        let bar = Part::new("rotor-bar", Shape::Box { size: [0.06, 0.004, 0.01] }, [0.0, 0.0, 0.07], [0.1; 3]);
-        assert_eq!(design(&motor([0.07, 0.07, 0.13]), &[bar]), Design::Motor(Vec3::NEG_Y));
-        let round = part("motor", Shape::Cylinder { radius: 0.04, length: 0.08 });
-        assert_eq!(design(&round, &front), Design::RoundMotor(true));
+        let rot = sim_core::draw::facing([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let square = part("motor", Shape::Box { size: [0.08, 0.13, 0.08] }).facing(rot);
+        assert_eq!(design(&square, &[]), Design::Motor);
+        assert!((place(&square).rotation * Vec3::Z).distance(Vec3::X) < 1e-6);
+        let round = part("motor", Shape::Cylinder { radius: 0.04, length: 0.08 }).facing(rot);
+        assert_eq!(design(&round, &[]), Design::RoundMotor);
+        assert!((place(&round).rotation * Vec3::Y).distance(Vec3::X) < 1e-6);
     }
 
     /// Bare metal is a metal, a paint is none, and a belt is rubber; a colour that means something is always matt paint.

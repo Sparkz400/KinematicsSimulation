@@ -1394,7 +1394,9 @@ pub struct Model {
     measured: Vec<Option<f64>>,
     /// Seconds of history the scopes show.
     pub window_s: f64,
+    /// The newest scene; and those that came since the view last took them, for it to draw between them (`replay`).
     pub scene: Scene,
+    pub arrived: crate::replay::Scenes,
     pub paused: bool,
     pub speed: f64,
     /// How many times larger the 3D view draws the parts' deflections (`Scene::exaggeration`).
@@ -1620,6 +1622,7 @@ impl Model {
             measured: Vec::new(),
             window_s: 5.0,
             scene: Scene::default(),
+            arrived: crate::replay::Scenes::new(),
             paused: false,
             speed: 1.0,
             exaggeration: 1.0,
@@ -2540,7 +2543,12 @@ impl Model {
         for event in self.session.drain() {
             match event {
                 Event::Sample(sample) => self.history.push(&sample),
-                Event::Scene(scene) => self.scene = scene,
+                Event::Scene(scene) => {
+                    self.arrived.push_back((scene.time, scene.clone()));
+                    // Bounded, for a model nobody draws (the tests).
+                    self.arrived.drain(..self.arrived.len().saturating_sub(100));
+                    self.scene = scene;
+                }
                 Event::Segment(next, time) => {
                     // The segment left has run from its start to its end only if one follows it.
                     if let (Some((i, since)), Some(_)) = (self.segment, next)

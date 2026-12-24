@@ -43,6 +43,7 @@ use sim_core::{AxisInfo, Config, ConfigError, Frame, Label, Machine, Part, Ratin
 use std::f64::consts::TAU;
 
 mod failures;
+mod scene;
 #[cfg(test)]
 mod tests;
 use failures::Failures;
@@ -107,6 +108,8 @@ pub struct Arm {
     max_condition: f64,
     /// effects.link_bending: the links' modes, per link in the order of `link_bending.directions`.
     bending: Vec<BentLink>,
+    /// `link_bending.outer_diameter_m`, per link after its joint, as it is drawn and checked for collisions; empty without.
+    tubes: Vec<f64>,
     /// effects.link_bending_reaction: the modes two-way (`Mechanism::flex_coupling`).
     reaction: bool,
     /// The bars that are bodies of their own (`bars`), after the chain's bodies in `with_bars`.
@@ -1085,6 +1088,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
         max_condition,
         tool: Tool::Joints,
         bending,
+        tubes: cfg.f64s("link_bending.outer_diameter_m").unwrap_or_default(),
         reaction,
         bars,
         rocking,
@@ -2174,9 +2178,9 @@ impl Mechanism for Arm {
         let states = self.bending.iter().filter(|l| !(self.reaction && l.second));
         states.enumerate().filter(|(_, l)| self.dead(l)).map(|(i, _)| i).collect()
     }
-    fn fall(&mut self, dt: f64) {
+    fn fall(&mut self, dt: f64, around: &sim_components::collision::Bodies) {
         let g = self.g;
-        self.failures.iter_mut().flat_map(|f| &mut f.fallen).for_each(|(_, piece)| piece.advance(dt, g));
+        self.failures.iter_mut().flat_map(|f| &mut f.fallen).for_each(|(_, piece)| piece.advance(dt, g, around));
     }
     fn breakage(&self) -> Vec<f64> {
         self.failures_kept()
@@ -2372,97 +2376,53 @@ impl Mechanism for Arm {
         &["link"]
     }
 
-    /// Each body as a bar from its joint to the next, each motor joint's motor with its shaft bar and speed at the first
-    /// URDF joint it turns; the flange and the payload as boxes (the payload where it swings to, on a line from the
-    /// flange), for the collision with obstacles.
-    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let n = self.ratios.len();
-        let full = self.full(q);
-        let frames = self.chain.frames(&full);
-        let (_, tip) = self.chain.tip(&full);
-        out.parts.push(Part::new(
-            "base",
-            Shape::Box { size: [0.3, 0.3, 0.05] },
-            [0.0, 0.0, -0.025],
-            [0.62, 0.64, 0.68],
-        ));
-        if let (Some(_), Some((low, high))) = (self.track, self.chain.bodies[0].limits) {
-            // The rails from one end of the travel to the other, under the carriage's origin.
-            let end = |x: f64| add(self.chain.bodies[0].origin_pos, [x, 0.0, 0.0]);
-            out.parts.push(Part::new(
-                "rail",
-                Shape::Segment { to: end(high), width: 0.08 },
-                end(low),
-                [0.62, 0.64, 0.68],
-            ));
+    /// At each joint what the link before it gives the rest of the arm: it holds that against its weight, moves it and stands
+    /// against what pushes on the tool; and at the payload what holds it. Where bars close a loop with the links, only the first
+    /// joint carries all that follows.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, push, .. } = moving;
+        const STEP: f64 = 1e-5;
+        let at = |t: f64| {
+            let place = |k: usize| q[k] + t * qd[k] + 0.5 * t * t * qdd[k];
+            let speed = |k: usize| qd[k] + t * qdd[k];
+            let joints = 0..q.len();
+            self.bodies(&joints.clone().map(place).collect::<Vec<_>>(), &joints.map(speed).collect::<Vec<_>>())
+        };
+        let (before, now, after) = (at(-STEP), at(0.0), at(STEP));
+        let needs = |mass: f64, a: V3, b: V3| -> V3 {
+            std::array::from_fn(|i| mass * ((b[i] - a[i]) / (2.0 * STEP) + if i == 2 { self.g } else { 0.0 }))
+        };
+        let on: Vec<V3> =
+            (0..now.len()).map(|i| needs(now[i].inertial.mass, before[i].velocity, after[i].velocity)).collect();
+        let joints = if self.bars.is_empty() { self.cut().unwrap_or(usize::MAX).min(self.chain.len()) } else { 1 };
+        for k in 0..joints {
+            let whole = on[k..].iter().fold([0.0; 3], |sum, f| add(sum, *f));
+            let force = std::array::from_fn(|i| whole[i] - push[i]);
+            out.push(sim_core::Arrow { pos: now[k].origin, force, owner_key: "force-joint" });
         }
-        // Up to a break the links as they are, the stub the last; what broke off where it falls.
-        let standing = self.cut().map_or(frames.len(), |b| b + 1);
-        let link = |(k, (rot, pos)): (usize, &(M3, V3))| Frame { id: format!("link-{k}"), pos: *pos, rot: *rot };
-        out.frames = std::iter::once(&(IDENTITY, [0.0; 3])).chain(&frames[..standing]).enumerate().map(link).collect();
-        let mut from = [0.0; 3];
-        for (_, at) in &frames[..standing] {
-            out.parts.push(Part::new("link", Shape::Segment { to: *at, width: 0.05 }, from, [0.2, 0.22, 0.26]));
-            from = *at;
-        }
-        for k in (0..n).filter(|&k| self.motor_body(k) < standing) {
-            let at = frames[self.motor_body(k)].1;
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Cylinder { radius: 0.04, length: 0.08 },
-                at,
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.06, 0.004, 0.01] },
-                    [at[0], at[1] - 0.05, at[2]],
-                    [0.1, 0.1, 0.1],
-                )
-                .turned(rotors[k]),
-            );
-            if !self.prismatic[k] {
-                out.parts.push(Part::new(
-                    "gearbox",
-                    Shape::Box { size: [0.07, 0.07, 0.05] },
-                    [at[0], at[1], at[2] - 0.06],
-                    [0.25, 0.25, 0.28],
-                ));
+        let last = self.chain.len() - 1;
+        let held = match (self.extra(), &self.swing) {
+            (Some(load), _) => {
+                let place = |b: &BodyState| add(b.origin, mul(&b.rot, load.com));
+                let speed = |b: &BodyState| add(b.velocity, cross(b.spin, sub(place(b), b.com)));
+                Some((place(&now[last]), needs(load.mass, speed(&before[last]), speed(&after[last]))))
             }
-            out.labels.push(Label {
-                pos: [at[0], at[1], at[2] + 0.08],
-                owner_key: MOTOR_KEYS[k],
-                value: rotor_speeds[k] * 60.0 / TAU,
-                unit_key: "unit-rpm",
-                decimals: 0,
-            });
+            (None, Some(_)) if self.cut().is_none() && now.len() > last + 2 => Some((now[last + 2].com, on[last + 2])),
+            _ => None,
+        };
+        if let Some((pos, force)) = held {
+            out.push(sim_core::Arrow { pos, force, owner_key: "force-grip" });
         }
-        out.parts.push(Part::new("link", Shape::Segment { to: tip, width: 0.03 }, from, [0.2, 0.22, 0.26]));
-        self.failures.iter().flat_map(|f| &f.fallen).for_each(|(_, piece)| piece.draw(0.05, &mut out.parts));
-        if self.cut().is_some() {
-            return;
-        }
-        out.parts.push(Part::new("flange", Shape::Box { size: [0.06, 0.06, 0.06] }, tip, [0.3, 0.3, 0.32]));
-        if self.attached && self.payload.mass > 0.0 {
-            let centre = if self.swing.is_some() && q.len() > n + self.rocks() {
-                let swung = self.moving.frames(&self.moving_joints(q));
-                let (rot, at) = swung[swung.len() - 1];
-                let centre = add(at, mul(&rot, self.moving.bodies[self.moving.len() - 1].inertial.com));
-                out.parts.push(Part::new("sling", Shape::Segment { to: centre, width: 0.01 }, tip, [0.1, 0.1, 0.1]));
-                centre
-            } else {
-                tip
-            };
-            out.parts.push(Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.08] }, centre, [0.2, 0.7, 0.3]));
-        }
-        out.labels.push(Label {
-            pos: [tip[0], tip[1], tip[2] - 0.1],
-            owner_key: "axis-z",
-            value: tip[2],
-            unit_key: "unit-m",
-            decimals: 3,
-        });
+    }
+    fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
+        self.draw(q, &[], &[], &[], out);
+    }
+    /// The arm as it stands (`scene.rs`), its links straight.
+    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.draw(q, &[], rotors, rotor_speeds, out);
+    }
+    fn bent_scene(&self, q: &[f64], d: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        self.draw(q, d, rotors, rotor_speeds, out);
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         match &self.tool {

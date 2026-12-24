@@ -484,8 +484,8 @@ fn the_scene_draws_the_girder_yawed() {
     let mut scene = Scene::default();
     m.scene(&s, &mut scene);
     let girder = scene.parts.iter().find(|p| p.id == "bridge").unwrap();
-    let axis = girder.oriented([-girder.angle.sin(), 0.0, girder.angle.cos()]);
-    assert!(girder.flat && (axis[0] - psi.sin()).abs() < 1e-15 && (axis[1] - psi.cos()).abs() < 1e-15, "{axis:?}");
+    let axis = girder.axes()[1];
+    assert!((axis[0] - psi.sin()).abs() < 1e-15 && (axis[1] - psi.cos()).abs() < 1e-15, "{axis:?}");
     assert!(girder.pos == [5.0, 0.5 * m.strokes[1], m.height + 0.5]);
 }
 

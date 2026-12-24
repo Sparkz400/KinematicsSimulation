@@ -746,9 +746,9 @@ impl Views {
 
     /// What the 3D view draws in place of the machine: the recorded line, or the room of the CAD file, whose solids it
     /// draws itself.
-    pub fn line_scene(&self) -> Option<&sim_core::Scene> {
+    pub fn line_scene(&self) -> Option<sim_core::Scene> {
         if let Some(work) = self.cad.as_ref().filter(|_| self.cad_shown) {
-            return Some(&work.stand_in);
+            return Some(work.stand_in.clone());
         }
         self.recorded.as_ref().filter(|_| self.line_shown).map(line::Recorded::scene)
     }

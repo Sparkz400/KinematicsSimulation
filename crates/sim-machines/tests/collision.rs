@@ -1047,7 +1047,8 @@ fn the_rewind_roll_grows_into_a_wall_beside_it() {
     let start = entry.config().f64s("start.pose").unwrap()[0];
     let radius = |s: f64| (0.045f64 * 0.045 + 50e-6 * s / std::f64::consts::PI).sqrt();
     let deep = radius(start + 3.0) - radius(start) - 5e-5;
-    let face = 0.35 + radius(start) + 5e-5;
+    // The roll's shaft, where it is drawn: 3 roller radii of 40 mm, the full roll's 150 mm and 50 mm beside the web.
+    let face = 0.32 + radius(start) + 5e-5;
     let wall =
         format!("obstacles = [{{ name = \"wall\", centre_m = [{}, 0.0, 0.0], size_m = [2.0, 5.0, 0.1] }}]", face + 1.0);
     let mut sim = Sim::new(entry, &with(entry, &[&wall, "effects.crash = true"])).unwrap();

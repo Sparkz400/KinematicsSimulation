@@ -76,7 +76,7 @@ use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label, Machine,
     MachineEntry, Mode, MotorInfo, Part, RatingCheck, Scene, Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 const I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))];
 
@@ -440,6 +440,8 @@ pub struct CableRobot {
     /// D = E + r axis (`frame.run_lengths_m`), m; 0 without it. Its mass rho r runs at the drum's speed (in `drum_mass`),
     /// and the cable paid out is lifted from the drum's height to the pulley's, h = z_E - z_D (`drop`).
     runs: Vec<f64>,
+    /// `frame.run_lengths_m` as given, for the scene.
+    drawn_runs: Vec<f64>,
     /// Each winch's spin axis (unit), about which the drum and the rotor turn.
     spin: Vec<V3>,
     damping: f64,
@@ -646,6 +648,7 @@ impl CableRobot {
             rope,
             cable_moving,
             runs: runs.clone(),
+            drawn_runs: cfg.f64s("frame.run_lengths_m").unwrap_or_default(),
             spin,
             spatial,
             size: anchors.iter().map(|a| norm(*a)).fold(0.0, f64::max).max(0.1),
@@ -2328,98 +2331,138 @@ impl Machine for CableRobot {
             .collect()
     }
 
-    /// The frame's posts, each winch (motor and gearbox) behind its pulley, the cables coloured by their tension against
-    /// the reference, the platform.
+    /// Per cable a post outside it, on it the winch and the pulley that swivels about the cable's way in: the cable runs from the
+    /// drum's rim to the pulley, round it and on to the platform, coloured by its tension against the reference. It hangs through by
+    /// its weight, or, slack, by what it is too long. The motor drives its drum about the winch's axis (`spin`).
     fn scene(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, facing, line, mix, motor_cable, unit};
         out.parts.clear();
         out.labels.clear();
         let (pose, _) = self.platform(s);
         let Some(spans) = self.spans(pose) else { return };
-        let (p, _) = self.place(pose);
+        let (p, turned) = self.place(pose);
         // The torques of the last signals (zero before any): the rigid model's tensions depend on them.
         let mut torque = self.last_torque.0.lock().map(|t| t.clone()).unwrap_or_default();
         torque.resize(self.m(), 0.0);
         let tension = self.state_tensions(s, &torque);
-        let (_, _, rotor, speed) = self.winch_state(s, &spans);
-        let grey = [0.55, 0.57, 0.6];
-        let floor = self.frame.iter().map(|e| e[2]).fold(f64::INFINITY, f64::min) - 0.1;
+        let (drums, rates, rotor, speed) = self.winch_state(s, &spans);
+        let free = self.paid(&drums, &rates).0;
+        let (grey, steel) = ([0.55, 0.57, 0.6], [0.7, 0.7, 0.74]);
+        let (r, count) = (self.drum_radius, self.frame.len() as f64);
+        let middle = scale(self.frame.iter().fold([0.0; 3], |sum, e| add(sum, *e)), 1.0 / count);
+        let run = |k: usize| self.drawn_runs.get(k).copied().unwrap_or(0.15);
+        // The drum turns about h; paid out, its rim goes against the axis where the cable leaves it.
+        let drum = |k: usize, c: &Cable| add(add(c.exit, scale(c.axis, run(k))), scale(cross(c.axis, self.spin[k]), r));
+        let outward = |at: V3| unit([at[0] - middle[0], at[1] - middle[1], 0.0]);
+        let heights = || self.cables.iter().enumerate().flat_map(|(k, c)| [c.exit[2], drum(k, c)[2]]);
+        let floor = heights().fold(f64::INFINITY, f64::min) - 0.12;
         for (k, c) in self.cables.iter().enumerate() {
             // The posts stand where they were built; a pulley that gave way is drawn off its own.
             let at = self.frame[k];
-            let post = [at[0], at[1], floor];
-            let same = |e: &&V3| (e[0] - at[0]).abs() < 1e-6 && (e[1] - at[1]).abs() < 1e-6;
-            if !self.frame[..k].iter().any(|e| same(&e)) {
-                let top = self.frame.iter().filter(same);
-                let height = top.map(|e| e[2]).fold(f64::NEG_INFINITY, f64::max) + 0.1;
-                out.parts.push(Part::new(
-                    "frame",
-                    Shape::Segment { to: [at[0], at[1], height], width: 0.05 },
-                    post,
-                    grey,
-                ));
+            let post = |z: f64| add([at[0], at[1], z], scale(outward(at), 0.16));
+            let same = |e: &V3| (e[0] - at[0]).abs() < 1e-6 && (e[1] - at[1]).abs() < 1e-6;
+            if !self.frame[..k].iter().any(same) {
+                let mine = |(i, c): (usize, &Cable)| same(&self.frame[i]).then(|| drum(i, c)[2].max(self.frame[i][2]));
+                let top = self.cables.iter().enumerate().filter_map(mine).fold(f64::NEG_INFINITY, f64::max) + 0.1;
+                let shape = Shape::Segment { to: post(top), width: 0.05 };
+                out.parts.push(Part::new("frame", shape, post(floor), grey));
+                let foot = Shape::Box { size: [0.16, 0.16, 0.012] };
+                out.parts.push(Part::new("foot", foot, post(floor + 0.006), grey).seen());
             }
-            let back = add(c.exit, scale(c.axis, 0.12));
-            out.parts.push(Part::new(
-                "pulley",
-                Shape::Cylinder { radius: self.pulley, length: 0.02 },
-                c.exit,
-                [0.3, 0.3, 0.32],
-            ));
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.08, 0.08, 0.08] },
-                add(back, scale(c.ref_x, -0.1)),
-                [0.9, 0.45, 0.1],
-            ));
-            // The shaft's bar behind the motor turns with the rotor, as on every machine.
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.07, 0.004, 0.012] },
-                    add(back, scale(c.ref_x, -0.15)),
-                    [0.1; 3],
-                )
-                .turned(rotor[k]),
-            );
-            out.parts.push(Part::new(
-                "gearbox",
-                Shape::Box { size: [0.06, 0.06, 0.06] },
-                add(back, scale(c.ref_x, -0.03)),
-                [0.25, 0.25, 0.28],
-            ));
-            out.parts.push(Part::new(
-                "drum",
-                Shape::Cylinder { radius: self.drum_radius, length: 0.05 },
-                add(back, scale(c.ref_x, 0.04)),
-                [0.75, 0.75, 0.78],
-            ));
+            // The winch.
+            let (centre, h) = (drum(k, c), self.spin[k]);
+            let winch = facing(scale(h, -1.0), c.axis);
+            let wound = drums[k] / r;
+            let barrel = Shape::Cylinder { radius: r, length: 0.05 };
+            out.parts.push(Part::new("drum", barrel, centre, [0.75, 0.75, 0.78]).facing(winch).turned(wound));
+            for y in [-0.027, 0.027] {
+                let flange = Shape::Cylinder { radius: 1.35 * r, length: 0.004 };
+                let place = add(centre, scale(h, y));
+                out.parts.push(Part::new("drum-flange", flange, place, steel).facing(winch).turned(wound).seen());
+                let bar = Shape::Box { size: [2.4 * r, 0.004, 0.2 * r] };
+                let place = add(centre, scale(h, y * 1.12));
+                out.parts.push(Part::new("drum-bar", bar, place, [0.2, 0.2, 0.22]).facing(winch).turned(wound).seen());
+            }
+            // Its motor on the side away from the middle, or behind.
+            let away = dot(h, sub(at, middle)) + 1e-3 * h[1] >= 0.0;
+            let side = if away { h } else { scale(h, -1.0) };
+            let drive = Motor {
+                size: [0.07, 0.11, 0.07],
+                gearbox: (!self.winches[k].coupled).then_some([0.032, 0.05]),
+                rotor: rotor[k],
+                reversed: away,
+                color: [0.9, 0.45, 0.1],
+            };
+            let (stand, output) = (facing(side, [0.0, 0.0, 1.0]), add(centre, scale(side, 0.045)));
+            draw::motor(&mut out.parts, drive, &stand, output);
+            let plug = drive.plug(&stand, output);
+            let down = |z: f64| add(post(z), add(scale(side, 0.04), scale(outward(at), 0.02)));
+            let way =
+                [plug[0], plug[1], down(centre[2] - 0.12), down(mix(centre, post(floor), 0.6)[2]), down(floor + 0.03)];
+            motor_cable(&mut out.parts, &way);
+            // What holds the drum's bearings and the pulley's swivel, off the post.
+            for offset in [-0.036, 0.036] {
+                let end = add(centre, scale(side, offset));
+                let arm = Shape::Segment { to: end, width: 0.014 };
+                out.parts
+                    .push(Part::new("winch-arm", arm, add(post(centre[2]), scale(side, 0.5 * offset)), grey).seen());
+            }
+            let sleeve = add(c.exit, scale(c.axis, 0.03));
+            let arm = Shape::Segment { to: sleeve, width: 0.02 };
+            let holder = add(post(sleeve[2]), sub([c.exit[0], c.exit[1], 0.0], [at[0], at[1], 0.0]));
+            out.parts.push(Part::new("pulley-arm", arm, holder, grey).seen());
+            let ring = Shape::Cylinder { radius: 0.014, length: 0.025 };
+            out.parts.push(Part::new("swivel", ring, sleeve, steel).facing(facing(c.axis, c.ref_x)).seen());
+            // The pulley in the plane it has swivelled into, and the cable round it.
+            let anchor = add(p, spans[k].b);
+            let Some((eu, pu, pw, m)) = pulley_plane(c, self.pulley, anchor) else { continue };
+            let (hub, ev) = (add(c.exit, scale(eu, self.pulley)), cross(c.axis, eu));
+            let wheel = facing(scale(ev, -1.0), c.axis);
+            let rolled = -drums[k] / self.pulley;
+            let sheave = Shape::Cylinder { radius: self.pulley, length: 0.016 };
+            out.parts.push(Part::new("pulley", sheave, hub, [0.3, 0.3, 0.32]).facing(wheel).turned(rolled));
+            let bar = Shape::Box { size: [1.7 * self.pulley, 0.02, 0.2 * self.pulley] };
+            out.parts.push(Part::new("pulley-spoke", bar, hub, [0.9; 3]).facing(wheel).turned(rolled).seen());
+            for y in [-0.014, 0.014] {
+                let cheek = Shape::Segment { to: add(hub, scale(ev, y)), width: 0.007 };
+                out.parts.push(Part::new("pulley-fork", cheek, add(sleeve, scale(ev, y)), grey).seen());
+            }
+            let wrap = (pw.atan2(pu - self.pulley) - (self.pulley / m).acos() - PI).rem_euclid(TAU);
+            let mut way = vec![add(c.exit, scale(c.axis, run(k)))];
+            way.extend((0..=8).map(|i| {
+                let turn = PI + wrap * f64::from(i) / 8.0;
+                add(hub, add(scale(eu, self.pulley * turn.cos()), scale(c.axis, self.pulley * turn.sin())))
+            }));
+            let (from, straight) = (spans[k].exit, spans[k].straight);
+            let slack = if self.elastic { free[k] - spans[k].length } else { 0.0 };
+            if tension[k] > 1e-3 * self.t_ref || slack <= 0.0 {
+                let hang = out.exaggeration * self.rope * self.g * straight * straight
+                    / (8.0 * tension[k].max(1e-3 * self.t_ref));
+                way.extend((1..=8).map(|i| {
+                    let f = f64::from(i) / 8.0;
+                    let on = mix(from, anchor, f);
+                    [on[0], on[1], on[2] - 4.0 * hang * f * (1.0 - f)]
+                }));
+            } else {
+                way.extend(draw::hanging(from, anchor, straight + slack, 8).into_iter().skip(1));
+            }
             let level = ((tension[k] - self.t_ref) / self.t_ref).clamp(-1.0, 1.0) as f32;
-            out.parts.push(
-                Part::new(
-                    "cable",
-                    Shape::Segment { to: add(p, spans[k].b), width: 0.006 },
-                    spans[k].exit,
-                    sim_core::scene::BELT_COLOR,
-                )
-                .highlighted(level),
-            );
+            let first = out.parts.len();
+            line(&mut out.parts, "cable", &way, 0.006, sim_core::scene::BELT_COLOR);
+            out.parts[first..].iter_mut().for_each(|part| part.highlight = level);
             if self.spatial {
-                out.parts.push(Part::new(
-                    "platform",
-                    Shape::Segment { to: add(p, spans[k].b), width: 0.02 },
-                    p,
-                    [0.3, 0.45, 0.7],
-                ));
+                let spoke = Shape::Segment { to: anchor, width: 0.02 };
+                out.parts.push(Part::new("platform", spoke, p, [0.3, 0.45, 0.7]));
             }
             out.labels.push(Label {
-                pos: add(back, [0.0, 0.0, 0.1]),
+                pos: add(centre, [0.0, 0.0, 0.1]),
                 owner_key: MOTOR_KEYS[k],
                 value: speed[k] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
             });
             out.labels.push(Label {
-                pos: scale(add(spans[k].exit, add(p, spans[k].b)), 0.5),
+                pos: mix(from, anchor, 0.5),
                 owner_key: CABLE_KEYS[k],
                 value: tension[k],
                 unit_key: "unit-n",
@@ -2427,14 +2470,24 @@ impl Machine for CableRobot {
             });
         }
         let size = if self.spatial { 0.08 } else { 0.1 };
-        out.parts.push(Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]));
+        let body = Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]);
+        out.parts.push(body.facing(turned));
         if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.08, 0.08, 0.06] },
-                add(p, [0.0, 0.0, -0.08]),
-                [0.2, 0.7, 0.3],
-            ));
+            let place = add(p, mul(&turned, [0.0, 0.0, -0.08]));
+            sim_core::draw::gripper(&mut out.parts, p, place, 0.03);
+            let load = Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.06] }, place, [0.2, 0.7, 0.3]);
+            out.parts.push(load.facing(turned));
+        }
+    }
+    /// What each cable pulls the platform with, and the pulley it runs over.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
+        let pose = self.platform(s).0;
+        let Some(spans) = self.spans(pose) else { return };
+        let p = self.place(pose).0;
+        for (span, t) in spans.iter().zip(self.state_tensions(s, torque)) {
+            let force = scale(span.u, t);
+            out.push(sim_core::Arrow { pos: add(p, span.b), force, owner_key: "force-cable" });
+            out.push(sim_core::Arrow { pos: span.exit, force: scale(force, -1.0), owner_key: "force-cable" });
         }
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {

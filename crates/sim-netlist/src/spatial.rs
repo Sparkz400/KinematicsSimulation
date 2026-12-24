@@ -59,8 +59,8 @@ use crate::netlist::Netlist;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{GearTorque, ShaftFriction, ThermalFeedback};
 use sim_core::{
-    AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene, Shape,
-    SignalInfo, TORQUE_PARTS, ThermalPart,
+    Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene,
+    Shape, SignalInfo, TORQUE_PARTS, ThermalPart,
 };
 
 mod broken;
@@ -457,19 +457,122 @@ struct Losses {
 }
 
 impl Delta {
+    /// The machine as it stands: the base plate, per arm its motor lying along the arm's axis with the hub it swings, the arm
+    /// bent from its root to its elbow, the rods between their ball joints, and the platform with what it carries. The motors'
+    /// cables go up over the base, the vacuum hose along the first arm to the platform.
+    fn draw(&self, s: &[f64], out: &mut Scene) {
+        use sim_core::draw::{self, Motor, mix};
+        let ((root, _), (t, _), (y, _)) = (self.arms(s), self.elbows(s), self.lateral(s));
+        let (rotor, rotor_speed) = self.rotors(s);
+        let (p, _) = self.platform(s);
+        let rods = self.rod_lines(s);
+        out.parts.clear();
+        out.labels.clear();
+        let up = [0.0, 0.0, 1.0];
+        let plate = Shape::Box { size: [2.4 * self.base_radius, 2.4 * self.base_radius, 0.04] };
+        out.parts.push(Part::new("base", plate, [0.0, 0.0, 0.1], [0.62, 0.64, 0.68]));
+        let ball = |at: V3, tangent: V3| {
+            let shape = Shape::Cylinder { radius: ROD_WIDTH, length: 1.6 * ROD_WIDTH };
+            Part::new("ball-joint", shape, at, [0.7, 0.7, 0.74]).facing(draw::facing(tangent, up)).seen()
+        };
+        for k in 0..3 {
+            let (c, sn) = self.legs.azimuth[k];
+            let tangent = self.legs.tangent(k);
+            let (shoulder, arm_end) = self.arm_line(k, t, y);
+            let straight = self.arm_line(k, root, [0.0; 3]).1;
+            let at = |r: f64, z: f64| [r * c, r * sn, z];
+            // A positive arm angle lowers the arm: right-handed about its tangent.
+            let color = [0.9, 0.45, 0.1];
+            let motor = Motor {
+                size: [0.07, 0.11, 0.07],
+                gearbox: Some([0.035, 0.05]),
+                rotor: rotor[k],
+                reversed: false,
+                color,
+            };
+            let plug = draw::swing_drive(&mut out.parts, shoulder, tangent, up, 1.2 * ARM_WIDTH, 0.08, motor);
+            // Up through the plate and round its middle, where a fourth motor may stand, to a box on it.
+            let mut way = plug.to_vec();
+            way.extend(draw::led_round(at(0.75 * self.base_radius, 0.13), self.cable_box()));
+            draw::motor_cable(&mut out.parts, &way);
+            let bent = draw::bent_bar(shoulder, straight, arm_end, if self.bending.is_some() { 6 } else { 1 });
+            draw::line(&mut out.parts, "arm", &bent, ARM_WIDTH, [0.2, 0.22, 0.26]);
+            let pair = &rods[2 * k..2 * k + 2];
+            // The axle at the elbow that carries the two rods of the forearm pair, apart along it (tangential to the base).
+            if pair.iter().any(|r| r.is_some()) {
+                let axle = Shape::Cylinder { radius: 0.6 * ROD_WIDTH, length: self.rod_spacing };
+                let rot = draw::facing(tangent, up);
+                out.parts.push(Part::new("elbow-axle", axle, arm_end, [0.7, 0.7, 0.74]).facing(rot).seen());
+            }
+            for [from, to] in pair.iter().flatten().copied() {
+                out.parts.push(Part::new("forearm", Shape::Segment { to, width: ROD_WIDTH }, from, [0.15, 0.15, 0.15]));
+                out.parts.extend([ball(from, tangent), ball(to, tangent)]);
+            }
+            out.labels.push(Label {
+                pos: at(1.25 * self.base_radius, 0.2),
+                owner_key: self.motors[k].key,
+                value: rotor_speed[k] * 60.0 / std::f64::consts::TAU,
+                unit_key: "unit-rpm",
+                decimals: 0,
+            });
+        }
+        match self.loose_pose(s) {
+            Some(pose) => self.loose_parts(&pose, &mut out.parts),
+            None => {
+                out.parts.extend(self.on_platform(p));
+                if let (Some([top, foot]), true) = (rods[0], self.payload_share > 0.0 && self.m_payload > 0.0) {
+                    let (c, sn) = self.legs.azimuth[0];
+                    let side = |at: V3, by: f64| draw::add(at, [-by * c, -by * sn, 0.5 * by]);
+                    let (shoulder, end) = self.arm_line(0, t, y);
+                    let way = [
+                        [0.4 * self.base_radius * c, 0.4 * self.base_radius * sn, 0.08],
+                        side(mix(shoulder, end, 0.3), 0.05),
+                        side(end, 0.05),
+                        side(mix(top, foot, 0.5), 0.04),
+                        [p[0], p[1], p[2] + 0.06],
+                        [p[0], p[1], p[2] + 0.015],
+                    ];
+                    draw::hose(&mut out.parts, &way);
+                }
+            }
+        }
+        out.tool = Some(p);
+        out.labels.push(Label {
+            pos: [p[0], p[1], p[2] - 0.15],
+            owner_key: self.axes[2].key,
+            value: p[2],
+            unit_key: "unit-m",
+            decimals: 3,
+        });
+    }
+
     /// The platform at `p` and the payload under it, as `scene` draws them.
     fn on_platform(&self, p: [f64; 3]) -> Vec<Part> {
         let size = 2.4 * self.platform_radius.max(0.03);
         let mut parts = vec![Part::new("platform", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.1, 0.1, 0.08] },
-                [p[0], p[1], p[2] - 0.06],
-                [0.2, 0.7, 0.3],
-            ));
+            let load = Shape::Box { size: [0.1, 0.1, 0.08] };
+            parts.push(Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]));
+            sim_core::draw::gripper(&mut parts, p, [p[0], p[1], p[2] - 0.06], 0.04);
         }
         parts
+    }
+
+    /// Whether a rod or an arm has broken and the platform hangs on the others.
+    pub fn is_loose(&self, s: &[f64]) -> bool {
+        self.loose_pose(s).is_some()
+    }
+
+    /// The height of the floor that what breaks off falls to: under the platform and its payload at its lowest.
+    fn ground(&self) -> f64 {
+        sim_core::scene::lowest(&self.on_platform([0.0, 0.0, self.axes[2].min]))
+    }
+
+    /// Where the motors' cables end: on the plate, between the first two arms.
+    pub fn cable_box(&self) -> V3 {
+        let ((c, sn), r) = (self.legs.azimuth[0], 0.9 * self.base_radius);
+        let (sin, cos) = (std::f64::consts::PI / 3.0).sin_cos();
+        [r * (c * cos - sn * sin), r * (sn * cos + c * sin), 0.13]
     }
 
     /// Upper arm k from its shoulder to its end, as `scene` draws it: the legs' elbow is at e, the arm's end at the base
@@ -1629,10 +1732,17 @@ impl Machine for Delta {
         (0..t.len()).map(|k| self.joints[k].stop_substeps(t[k], w[k], dt)).max().unwrap_or(1)
     }
 
+    fn fall(&mut self, s: &[f64], dt: f64, around: &[sim_core::Aabb]) {
+        if self.broken.as_ref().is_some_and(|b| !b.loose.fallen.is_empty()) {
+            let (around, g) = (sim_components::collision::Bodies::among(self, s, around), self.g);
+            let pieces = self.broken.iter_mut().flat_map(|b| &mut b.loose.fallen);
+            pieces.for_each(|(_, piece)| piece.advance(dt, g, &around));
+        }
+    }
     /// The gearboxes, in the order of `thermal_parts`.
     /// The gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
-    fn after_step(&mut self, s: &mut [f64], dt: f64) {
-        self.loose_step(s, dt);
+    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+        self.loose_step(s);
         if self.elastic {
             for k in 0..3 {
                 self.joints[k].gearbox.commit(s[6 + k], s[k]);
@@ -1800,75 +1910,28 @@ impl Machine for Delta {
             .collect()
     }
 
+    /// On the platform the push of each forearm pair: together they hold it against its weight, the telescope's friction and
+    /// what pushes on the tool.
+    fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<Arrow>) {
+        if self.loose_pose(s).is_some() {
+            return;
+        }
+        let ((p, v), acc) = (self.platform(s), sim_components::base::tool_rates(self, s, torque));
+        let held = self.drag.as_ref().map_or([0.0; 3], |drag| drag.force(p, v));
+        let up = |i| if i == 2 { self.g } else { 0.0 };
+        let needed = std::array::from_fn(|i| self.m_nt() * (acc[i] + up(i)) - self.tool_push[i] - held[i]);
+        sim_components::base::rod_arrows(&sim_components::base::rod_pairs(&self.rod_lines(s)), needed, out);
+    }
+
     fn scene(&self, s: &[f64], out: &mut Scene) {
-        // The arms drawn straight to their elbows, bent or not.
-        let ((t, _), (y, _)) = (self.elbows(s), self.lateral(s));
-        let (rotor, rotor_speed) = self.rotors(s);
-        let (p, _) = self.platform(s);
-        let rods = self.rod_lines(s);
-        out.parts.clear();
-        out.labels.clear();
-        let grey = [0.62, 0.64, 0.68];
-        out.parts.push(Part::new(
-            "base",
-            Shape::Box { size: [2.4 * self.base_radius, 2.4 * self.base_radius, 0.04] },
-            [0.0, 0.0, 0.1],
-            grey,
-        ));
-        for k in 0..3 {
-            let (c, sn) = self.legs.azimuth[k];
-            let (shoulder, arm_end) = self.arm_line(k, t, y);
-            let at = |r: f64, z: f64| [r * c, r * sn, z];
-            out.parts.push(Part::new(
-                sim_core::scene::MOTOR_PART,
-                Shape::Box { size: [0.09, 0.09, 0.12] },
-                at(self.base_radius, 0.16),
-                [0.9, 0.45, 0.1],
-            ));
-            out.parts.push(Part::new(
-                "gearbox",
-                Shape::Box { size: [0.09, 0.09, 0.06] },
-                at(self.base_radius, 0.05),
-                [0.25, 0.25, 0.28],
-            ));
-            out.parts.push(
-                Part::new(
-                    "rotor-bar",
-                    Shape::Box { size: [0.07, 0.004, 0.012] },
-                    at(self.base_radius, 0.225),
-                    [0.1, 0.1, 0.1],
-                )
-                .turned(rotor[k]),
-            );
-            out.parts.push(Part::new(
-                "arm",
-                Shape::Segment { to: arm_end, width: ARM_WIDTH },
-                shoulder,
-                [0.2, 0.22, 0.26],
-            ));
-            // The two rods of the forearm pair, apart along the elbow's axis (tangential to the base).
-            for [from, to] in rods[2 * k..2 * k + 2].iter().flatten().copied() {
-                out.parts.push(Part::new("forearm", Shape::Segment { to, width: ROD_WIDTH }, from, [0.15, 0.15, 0.15]));
-            }
-            out.labels.push(Label {
-                pos: at(self.base_radius, 0.3),
-                owner_key: self.motors[k].key,
-                value: rotor_speed[k] * 60.0 / std::f64::consts::TAU,
-                unit_key: "unit-rpm",
-                decimals: 0,
-            });
+        self.draw(s, out);
+        if out.exaggeration != 1.0 && self.bending.is_some() && self.loose_pose(s).is_none() {
+            // The same with the arms straight, from which the bend is drawn larger.
+            let (mut still, mut rest) = (s.to_vec(), Scene::default());
+            still[self.bend_at()..self.bend_at() + 12].fill(0.0);
+            self.draw(&still, &mut rest);
+            out.enlarge(&rest);
         }
-        match self.loose_pose(s) {
-            Some(pose) => self.loose_parts(&pose, &mut out.parts),
-            None => out.parts.extend(self.on_platform(p)),
-        }
-        out.labels.push(Label {
-            pos: [p[0], p[1], p[2] - 0.15],
-            owner_key: self.axes[2].key,
-            value: p[2],
-            unit_key: "unit-m",
-            decimals: 3,
-        });
     }
 
     /// The platform's centre: the machine's frame is the scene's.
@@ -1877,12 +1940,16 @@ impl Machine for Delta {
     }
 
     /// The platform and the payload under it, where `scene` draws them, without drawing the rest: the live check asks
-    /// for them every base step; a loose platform's as it tumbles (`loose::Pose::round_box`). The rods and arms are
+    /// for them every base step; a loose platform's as it tumbles. The rods and arms are
     /// `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
+        if let Some(pose) = self.loose_pose(s) {
+            // The tilted plate's bars are among the capsules.
+            let parts = self.on_platform([0.0; 3]).into_iter().map(|p| p.carried(&pose.rot, pose.at));
+            return sim_core::scene::scene_boxes(&parts.collect::<Vec<_>>(), &["payload"]);
+        }
         let p = self.platform(s).0;
-        let level = sim_core::scene::scene_boxes(&self.on_platform(p), &["platform", "payload"]);
-        self.loose_pose(s).map_or_else(|| level.clone(), |pose| level.iter().map(|b| pose.round_box(b)).collect())
+        sim_core::scene::scene_boxes(&self.on_platform(p), &["platform", "payload"])
     }
 
     /// The six forearm rods and the three upper arms, each the capsule along the segment `scene` draws, of half its
@@ -1896,6 +1963,9 @@ impl Machine for Delta {
         for k in 0..3 {
             let (from, to) = self.arm_line(k, t, y);
             out.push(sim_core::Capsule { from, to, radius: ARM_WIDTH / 2.0 });
+        }
+        if let Some(pose) = self.loose_pose(s) {
+            out.extend(sim_components::loose::Loose::plate(&pose, 2.4 * self.platform_radius.max(0.03), 0.03));
         }
         out
     }

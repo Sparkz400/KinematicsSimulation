@@ -2,6 +2,7 @@
 
 pub mod balance;
 pub mod config;
+pub mod draw;
 pub mod files;
 pub mod i18n;
 pub mod integrate;

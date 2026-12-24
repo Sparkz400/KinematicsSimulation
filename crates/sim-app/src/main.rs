@@ -15,6 +15,8 @@ mod look;
 mod loop_view;
 mod marks;
 mod orbit;
+#[cfg(test)]
+mod pictures;
 mod plots_window;
 mod solid;
 mod stage;
@@ -56,6 +58,7 @@ use sim_app::design::TakeOver;
 use sim_app::model::{Analysis, Draw, Job, JobRef, Message, Model, Opened, answer};
 use sim_app::practice::{File, PracticeAction};
 use sim_app::project::ProjectAction;
+use sim_app::replay::{self, Scenes};
 use sim_app::runs::{History, RunKind, Units, trail_until};
 use sim_app::search_views::ViewJob;
 use sim_app::session::{Event, Request, Session, TrailPoint};
@@ -66,7 +69,6 @@ use sim_components::analysis::{Window as Mark, set_window};
 use sim_core::{Config, Part, Scene, Shape};
 use sim_machines::{LANGUAGES, MACHINES};
 use stage::{Quality, Stage};
-use std::collections::VecDeque;
 use ui::Action;
 
 #[derive(Resource)]
@@ -108,9 +110,15 @@ struct State {
     frame: u32,
     /// Where the screenshot hook scrolls the right panel to, in pixels from its top.
     scroll: Option<f32>,
-    /// The scenes as they arrived, each with the simulated time of the newest sample then, over the scopes' window
-    /// and at most one per `RECORDED`th of it: what the timeline scrubs and replays.
-    recorded: VecDeque<(f64, Scene)>,
+    /// The scenes over the scopes' window, for the timeline to scrub and replay (`replay::record`); the newest few, which
+    /// the live view draws between, and the moment it has come to; and what the view draws this frame (`picture`).
+    recorded: Scenes,
+    live: Scenes,
+    pace: replay::Pace,
+    now: f64,
+    drawn: Scene,
+    /// How far each part was turned about its own axis in the last picture, by its id and how many of that id came before.
+    turned: std::collections::HashMap<(&'static str, usize), f64>,
     timeline: ui::Timeline,
     /// Whether the simulation was paused when the timeline left the newest scene, to be so again when it returns.
     was_paused: bool,
@@ -173,10 +181,13 @@ struct Ghost {
     scene: Scene,
     /// Paused, speed and exaggeration as last sent, to follow the machine's run.
     sent: Option<(bool, f64, f64)>,
-    /// Its samples, for keeping its window as a run (`Action::KeepGhost`), and its scenes at the machine's time when
-    /// they arrived, as `State::recorded` has the machine's, so that the timeline shows both at the same time.
+    /// Its samples, for keeping its window as a run (`Action::KeepGhost`), and its scenes by the machine's time, as
+    /// `State::recorded` and `State::live` have the machine's, so that both are drawn at the same moment.
     history: History,
-    recorded: VecDeque<(f64, Scene)>,
+    recorded: Scenes,
+    live: Scenes,
+    /// The machine's time less its own: the two runs started at different times on clocks of their own.
+    ahead: Option<f64>,
 }
 
 /// The ghost's colour: a light neutral grey, see-through, none of the palette's meaning colours.
@@ -233,10 +244,6 @@ struct ToolCamera;
 /// A part of the compared run's ghost (`Ghost`).
 #[derive(Component)]
 struct GhostPart;
-
-/// At most this many scenes are recorded, spread over the scopes' window: a scene of a few hundred parts is some
-/// 50 kB, so this holds the recording to about 50 MB however long the window.
-const RECORDED: usize = 1000;
 
 /// The unit box and cylinder (diameter and height 1), stretched to a part: the compared run's ghost and the obstacles.
 #[derive(Resource)]
@@ -525,7 +532,12 @@ fn add_app(app: &mut App, model: Model) {
             view_rect: [0.0; 4],
             frame: 0,
             scroll: None,
-            recorded: VecDeque::new(),
+            recorded: Scenes::new(),
+            live: Scenes::new(),
+            pace: replay::Pace::default(),
+            now: 0.0,
+            drawn: Scene::default(),
+            turned: std::collections::HashMap::new(),
             timeline: ui::Timeline::default(),
             was_paused: false,
             trail_points: Vec::new(),
@@ -667,33 +679,44 @@ fn to_bevy(p: [f64; 3]) -> Vec3 {
     Vec3::new(p[0] as f32, p[2] as f32, -p[1] as f32)
 }
 
+/// The turn whose x, y and z are these directions of the scene.
+fn turn_of(axes: [[f64; 3]; 3]) -> Quat {
+    Quat::from_mat3(&Mat3::from_cols(to_bevy(axes[0]), to_bevy(axes[1]), to_bevy(axes[2]))).normalize()
+}
+
 fn part_transform(part: &Part) -> Transform {
-    let at = to_bevy(part.pos);
-    // Laid flat (`Part::flat`): the scene's (x, y, z) to (x, z, -y) is a quarter turn back about Bevy's x axis.
-    let flat = if part.flat { Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
-    let transform = match &part.shape {
-        // The part's angle turns from +x towards up, which is a turn about Bevy's z axis.
-        Shape::Box { size } => Transform::from_translation(at)
-            .with_rotation(Quat::from_rotation_z(part.angle as f32))
-            .with_scale(Vec3::new(size[0] as f32, size[2] as f32, size[1] as f32)),
-        Shape::Cylinder { radius, length } => Transform::from_translation(at)
-            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+    let at = Transform::from_translation(to_bevy(part.pos));
+    let ([x, y, z], back) = (part.axes(), |v: [f64; 3]| v.map(|c| -c));
+    match &part.shape {
+        Shape::Box { size } => at.with_rotation(turn_of([x, z, back(y)])).with_scale(Vec3::new(
+            size[0] as f32,
+            size[2] as f32,
+            size[1] as f32,
+        )),
+        // A mesh of a turned or cut part stands along its y, its top where the scene has the part's front.
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => at
+            .with_rotation(turn_of([x, back(y), back(z)]))
             .with_scale(Vec3::new(2.0 * *radius as f32, *length as f32, 2.0 * *radius as f32)),
-        Shape::Segment { to, width } => {
-            let along = to_bevy(*to) - at;
-            let length = along.length().max(1e-6);
-            // A belt or a web is a strip, anything else as thick as it is wide.
-            let thin = matches!(look::design(part, &[]), Design::Belt | Design::Sheet);
-            Transform::from_translation(at + along / 2.0)
-                .with_rotation(Quat::from_rotation_arc(Vec3::X, along / length))
-                .with_scale(Vec3::new(length, if thin { 0.004 } else { *width as f32 }, *width as f32))
+        Shape::Prism { length, .. } => {
+            at.with_rotation(turn_of([x, back(y), back(z)])).with_scale(Vec3::new(1.0, *length as f32, 1.0))
         }
-    };
-    transform.with_rotation(flat * transform.rotation)
+        Shape::Segment { to, width } => {
+            let ([along, across, through], length) = part.strip(*to);
+            let middle = (at.translation + to_bevy(*to)) / 2.0;
+            Transform::from_translation(middle)
+                .with_rotation(turn_of([along, through, back(across)]))
+                .with_scale(Vec3::new(length.max(1e-6) as f32, part.thickness(*width) as f32, *width as f32))
+        }
+    }
 }
 
 /// The least and the greatest corner of a part as it stands in the scene.
 fn extent(part: &Part) -> (Vec3, Vec3) {
+    if !matches!(part.shape, Shape::Segment { .. }) {
+        let (at, half) = (part.pos, part.half_extent());
+        let corner = |s: f64| to_bevy(std::array::from_fn(|i| at[i] + s * half[i]));
+        return (corner(-1.0).min(corner(1.0)), corner(-1.0).max(corner(1.0)));
+    }
     let t = part_transform(part);
     // Half the box along each axis: what its turned edges reach together.
     let (turned, half) = (Mat3::from_quat(t.rotation), t.scale.abs() / 2.0);
@@ -703,6 +726,10 @@ fn extent(part: &Part) -> (Vec3, Vec3) {
 
 /// The eight corners of a part's box, turned as the part is.
 fn corners(part: &Part) -> [Vec3; 8] {
+    if matches!(part.shape, Shape::Prism { .. }) {
+        let (low, high) = extent(part);
+        return std::array::from_fn(|i| Vec3::select(BVec3::new(i & 1 > 0, i >> 1 & 1 > 0, i >> 2 > 0), high, low));
+    }
     let t = part_transform(part);
     std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
@@ -770,15 +797,18 @@ fn load_mesh(asset_server: &AssetServer, mesh: CadFile) -> Handle<WorldAsset> {
     }
 }
 
-/// The scene the 3D view draws: the newest, or while the timeline is away from it the one recorded last at or
-/// before the timeline's time.
-fn shown<'a>(model: &'a Model, recorded: &'a VecDeque<(f64, Scene)>, timeline: ui::Timeline) -> &'a Scene {
-    if let Some(line) = model.views.line_scene() {
+/// The scene the 3D view draws this frame, once `sync_scene` has run: what stands in the machine's place, the timeline's
+/// moment of what was recorded, or live the moment `Pace` has come to; a mode swings as it comes, at no simulated time.
+fn picture(state: &State) -> Scene {
+    if let Some(line) = state.model.views.line_scene() {
         return line;
     }
-    let Some(time) = timeline.time else { return &model.scene };
-    let after = recorded.partition_point(|(t, _)| *t <= time);
-    recorded.get(after.saturating_sub(1)).map_or(&model.scene, |(_, scene)| scene)
+    let between = match state.timeline.time {
+        Some(time) => replay::at(&state.recorded, time),
+        None if state.mode_sent => None,
+        None => replay::at(&state.live, state.now),
+    };
+    between.unwrap_or_else(|| state.model.scene.clone())
 }
 
 /// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
@@ -807,7 +837,7 @@ fn paint_cad_parts(
     mut meshes: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&VendorMaterial>)>,
 ) {
     let colourless = GltfAssetLabel::DefaultMaterial.to_string();
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     for (root, CadPart(index)) in &cad_parts {
         let (Some(part), Some((_, ours))) = (scene.parts.get(*index), state.parts.get(*index)) else { continue };
         let coloured = part.heat.is_some()
@@ -881,7 +911,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         gizmos.line(to_bevy(handle.from), end, palette(ui::measured()));
         gizmos.sphere(Isometry3d::from_translation(end), 0.022, palette(ui::measured()));
     }
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     // The part's own box, a little larger so that it shows around it. A CAD part's box is the size the scene gives
     // it, which its mesh roughly fills.
     if let Some((id, nth)) = state.panels.part
@@ -949,7 +979,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
     if state.model.trail.is_none() {
         // No path is run: the tool's way of the last seconds, which fades towards its end.
         let recent = marks::recent(&state.recorded);
-        let points = trail_until(&recent, state.timeline.time);
+        let points = trail_until(&recent, Some(state.drawn.time));
         let by = Some(state.overlays.trail).filter(|by| *by == ui::TrailColor::Speed);
         let range = by.and_then(|by| trail_range(&recent, by)).map(|range| ui::trail_scale(state.overlays, range));
         let count = points.len().max(1) as f32;
@@ -965,7 +995,7 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         }
         return;
     }
-    let points = trail_until(&state.trail_points, state.timeline.time);
+    let points = trail_until(&state.trail_points, Some(state.drawn.time));
     // Scrubbed: the tool's error at that moment as an arrow from the path to the tool, as many times longer as the
     // deflections are drawn, so that its direction across or along the path shows.
     if let (Some(_), Some(p)) = (state.timeline.time, points.last()) {
@@ -995,7 +1025,7 @@ fn trail_range(points: &[TrailPoint], by: ui::TrailColor) -> Option<(f64, f64)> 
 /// view, and where the scene has no tool.
 fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), With<ToolCamera>>) {
     let (mut transform, mut camera) = camera.into_inner();
-    let tool = shown(&state.model, &state.recorded, state.timeline).tool.map(to_bevy);
+    let tool = state.drawn.tool.map(to_bevy);
     camera.is_active = state.overlays.tool_view && tool.is_some();
     if let Some(tool) = tool {
         *transform = Transform::from_translation(tool + TOOL_VIEW_FROM).looking_at(tool, Vec3::Y);
@@ -1020,7 +1050,9 @@ fn start_ghost(state: &mut State, effect: String) {
             scene: Scene::default(),
             sent: None,
             history: History::new(sim_app::model::HISTORY),
-            recorded: VecDeque::new(),
+            recorded: Scenes::new(),
+            live: Scenes::new(),
+            ahead: None,
         })
     }));
     take_ghost(state);
@@ -1041,11 +1073,13 @@ fn end_ghost(state: &mut State) {
     (state.ghost, state.ghost_job) = (None, None);
 }
 
-/// The ghost's scene the view draws: as `shown` picks the machine's, from the ghost's recorded scenes.
-fn shown_ghost(ghost: &Ghost, timeline: ui::Timeline) -> &Scene {
-    let Some(time) = timeline.time else { return &ghost.scene };
-    let after = ghost.recorded.partition_point(|(t, _)| *t <= time);
-    ghost.recorded.get(after.saturating_sub(1)).map_or(&ghost.scene, |(_, scene)| scene)
+/// The ghost's scene the view draws: at the machine's moment (`picture`), from the ghost's scenes.
+fn shown_ghost(ghost: &Ghost, timeline: ui::Timeline, now: f64) -> Scene {
+    let between = match timeline.time {
+        Some(time) => replay::at(&ghost.recorded, time),
+        None => replay::at(&ghost.live, now),
+    };
+    between.unwrap_or_else(|| ghost.scene.clone())
 }
 
 /// Whether what `action` starts would go with the machine shown, another being opened in its place: it is said and not
@@ -1095,23 +1129,18 @@ fn sync_ghost(
             .for_each(|r| ghost.session.send(r));
         ghost.sent = Some(wanted);
     }
-    let (now, window) = (state.model.history.back().map(|row| row[0]), state.model.window_s);
+    let (now, window) = (state.model.scene.time, state.model.window_s);
     for event in ghost.session.drain() {
         match event {
             Event::Sample(sample) => ghost.history.push(&sample),
             Event::Scene(scene) => {
-                // Stamped with the machine's time: the two runs started at different times on clocks of their own.
-                if let Some(now) = now.filter(|_| !state.mode_sent) {
-                    let recorded = &mut ghost.recorded;
-                    if recorded.back().is_some_and(|(t, _)| *t > now) {
-                        recorded.clear();
-                    }
-                    if recorded.back().is_none_or(|(t, _)| now - *t >= window / RECORDED as f64) {
-                        recorded.push_back((now, scene.clone()));
-                    }
-                    while recorded.len() > RECORDED || recorded.front().is_some_and(|(t, _)| *t < now - window) {
-                        recorded.pop_front();
-                    }
+                // Both clocks run at the same pace; one that fell behind is set anew.
+                let ahead = ghost.ahead.filter(|a| (scene.time + a - now).abs() < 0.1 * state.model.speed.max(1.0));
+                let ahead = ahead.unwrap_or(now - scene.time);
+                ghost.ahead = Some(ahead);
+                if !state.mode_sent {
+                    replay::record(&mut ghost.recorded, scene.time + ahead, &scene, window);
+                    replay::arrive(&mut ghost.live, scene.time + ahead, scene.clone());
                 }
                 ghost.scene = scene
             }
@@ -1133,12 +1162,13 @@ fn sync_ghost(
             })
         })
         .clone();
-    let parts = &shown_ghost(ghost, state.timeline).parts;
+    let parts = &shown_ghost(ghost, state.timeline, state.now).parts;
     for (entity, _) in state.ghost_parts.drain(parts.len().min(state.ghost_parts.len())..) {
         commands.entity(entity).despawn();
     }
     for (index, part) in parts.iter().enumerate() {
-        let round = matches!(part.shape, Shape::Cylinder { .. });
+        let round = !matches!(part.shape, Shape::Box { .. })
+            && (part.is_round() || !matches!(part.shape, Shape::Segment { .. }));
         let mesh = if round { shapes.cylinder.clone() } else { shapes.cube.clone() };
         match state.ghost_parts.get_mut(index) {
             Some((entity, was_round)) => {
@@ -1213,22 +1243,14 @@ fn sync_scene(
         state.model.session.send(Request::Mode(mode));
         state.mode_sent = mode;
     }
-    if let Some(now) = state.model.history.back().map(|row| row[0]) {
-        let recorded = &mut state.recorded;
-        // Time running again from the start is another run (another machine or config): its scenes do not follow.
-        if recorded.back().is_some_and(|(t, _)| *t > now) {
-            recorded.clear();
-        }
-        // Only a changed scene (paused, the same one arrives again and again), and not closer to the last than a
-        // `RECORDED`th of the window, so that the recording reaches back over all of it.
-        let step = state.model.window_s / RECORDED as f64;
-        if !state.mode_sent && recorded.back().is_none_or(|(t, scene)| now - *t >= step && *scene != state.model.scene)
-        {
-            recorded.push_back((now, state.model.scene.clone()));
-        }
-        while recorded.len() > RECORDED || recorded.front().is_some_and(|(t, _)| *t < now - state.model.window_s) {
-            recorded.pop_front();
-        }
+    // A scene of the mode is of no moment of the run.
+    for (time, scene) in std::mem::take(&mut state.model.arrived).into_iter().filter(|_| !mode) {
+        replay::record(&mut state.recorded, time, &scene, state.model.window_s);
+        replay::arrive(&mut state.live, time, scene);
+    }
+    if let Some((newest, _)) = state.live.back() {
+        let speed = if state.model.paused { 0.0 } else { state.model.speed };
+        state.now = state.pace.step(*newest, clock.delta_secs_f64(), speed);
     }
     let timeline = &mut state.timeline;
     if timeline.playing
@@ -1253,7 +1275,8 @@ fn sync_scene(
         state.part_ids.clear();
         state.panels.part = None;
     }
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    state.drawn = picture(state);
+    let scene = &state.drawn;
     let ids: Vec<&'static str> = scene.parts.iter().map(|p| p.id).collect();
     // Nothing is drawn before the panels have been laid out once: the camera is fitted to the view they leave.
     if state.view_rect[2] <= state.view_rect[0] {
@@ -1299,7 +1322,7 @@ fn sync_scene(
             let made = look::size_of(part);
             let drawn = Drawn { design: look::design(part, &scene.parts), made };
             let mut entity = commands.spawn((look::place(part), Visibility::default()));
-            solids.dress(&mut entity, drawn, &material, &mut meshes, &textures);
+            solids.dress(&mut entity, drawn, part, &material, &mut meshes, &textures);
             let entity = entity.id();
             state.parts.push((entity, material));
         }
@@ -1342,6 +1365,16 @@ fn sync_scene(
         state.part_ids = ids;
         // On to the move below: the parts kept were drawn where the last scene had them.
     }
+    // The marks on parts that turn too fast to be followed from one picture to the next.
+    let (mut seen, mut turned) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+    let mut fades: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
+    for (index, part) in scene.parts.iter().enumerate().filter(|(_, p)| look::is_mark(p) && p.id != "belt-tooth") {
+        let key = occurrence(&mut seen, part.id);
+        let went = state.turned.get(&key).map_or(0.0, |last| (part.angle - last) / std::f64::consts::TAU);
+        fades.insert(index, replay::mark_seen(went));
+        turned.insert(key, part.angle);
+    }
+    state.turned = turned;
     let touching = marks::touching(scene);
     let faulty = marks::faults(state, scene);
     let belt_cut = marks::belt_cut(state);
@@ -1353,10 +1386,12 @@ fn sync_scene(
             if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
                 let size = look::size_of(part);
                 let mut made = drawn.made;
-                if !drawn.fits(size) {
+                // A plate cut otherwise than it was is another solid.
+                let design = if matches!(drawn.design, Design::Plate(_)) { look::cut_of(part) } else { drawn.design };
+                if !drawn.fits(size) || design != drawn.design {
                     made = size;
-                    let anew = Drawn { made, ..*drawn };
-                    solids.dress(&mut commands.entity(*entity), anew, material, &mut meshes, &textures);
+                    let anew = Drawn { made, design };
+                    solids.dress(&mut commands.entity(*entity), anew, part, material, &mut meshes, &textures);
                 }
                 transform.scale = size / made;
             }
@@ -1385,8 +1420,11 @@ fn sync_scene(
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
         let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
+        let fades = fades.remove(&index).unwrap_or(1.0);
         let (color, mode) = if cad && state.overlays.xray {
             (own.with_alpha(0.18), AlphaMode::Blend)
+        } else if fades < 1.0 {
+            (own.with_alpha(fades), AlphaMode::Blend)
         } else {
             (own, AlphaMode::Opaque)
         };
@@ -1418,7 +1456,7 @@ fn fill_obstacles(
     mut faces: Local<Vec<(Entity, Handle<StandardMaterial>)>>,
     mut transforms: Query<&mut Transform, With<ObstacleFace>>,
 ) {
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     if faces.len() != scene.obstacles.len() {
         for (entity, _) in faces.drain(..) {
             commands.entity(entity).despawn();
@@ -1607,7 +1645,7 @@ fn orbit_camera(
         let hit = ray_at(lens, seen_from, &state, at)
             .and_then(|ray| ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.point)));
         // A CAD mesh's pieces are children of its part's entity, some levels down.
-        let scene = shown(&state.model, &state.recorded, state.timeline);
+        let scene = &state.drawn;
         let index = hit.and_then(|(hit, point)| {
             // A belt is one mesh for all its strips.
             if let Ok(belt) = belts.get(hit) {
@@ -1919,7 +1957,7 @@ fn panels(
             .response
             .rect
     };
-    let scene = shown(&state.model, &state.recorded, state.timeline);
+    let scene = &state.drawn;
     let right = steps.unwrap_or_else(|| {
         egui::Panel::right("tools")
             .resizable(true)
@@ -2063,7 +2101,7 @@ fn panels(
     // Each motor's torque beside its arrow, and what a fault does to the part it acts on.
     let torques = if state.overlays.forces { marks::torques(state, scene) } else { Vec::new() };
     let torques = torques.into_iter().map(|(part, torque)| {
-        let (place, reach) = marks::torque_place(&scene.parts[part], &scene.parts);
+        let (place, reach) = marks::torque_place(&scene.parts[part]);
         (2, place * (Vec3::X * reach), format!("{torque:.2} {}", marks::TORQUE_UNIT))
     });
     let faults = marks::faults(state, scene).into_iter().map(|(part, fault)| {
@@ -3242,7 +3280,7 @@ fn developer_hooks(
         // Nearer, to the picked part where there is one, in time for the camera to have come to rest.
         440 => {
             if let Some(factor) = std::env::var("SIM_APP_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()) {
-                let scene = shown(&state.model, &state.recorded, state.timeline);
+                let scene = &state.drawn;
                 let place = state.panels.part.and_then(|(id, nth)| scene.parts.iter().filter(|p| p.id == id).nth(nth));
                 if let Some(place) = place.map(|p| to_bevy(p.pos)) {
                     state.orbit.target = place;

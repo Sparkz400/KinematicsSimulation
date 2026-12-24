@@ -13,7 +13,7 @@ impl LinearDelta {
     pub(super) fn breakable(&self, cfg: &Config) -> Result<Option<Loose>, ConfigError> {
         let rods = (0..6).map(|r| Rod { on: self.joints(r).1, length: self.legs.l, mass: 0.5 * self.m_rods }).collect();
         let plate = self.m_plate - 3.0 * (1.0 - self.rod_share) * self.m_rods;
-        Loose::from_config(cfg, &["rod_break"], rods, plate, self.axes[2].min)
+        Loose::from_config(cfg, &["rod_break"], rods, plate, [0.5 * ROD_WIDTH, self.ground()])
     }
 
     /// Rod r's joint on its carriage at travel 0, and the one on the plate from the plate's centre, as drawn: the two of a pair apart
@@ -156,13 +156,15 @@ impl LinearDelta {
         (0..6).map(|r| Some([tops[r].at, std::array::from_fn(|k| p[k] + self.joints(r).1[k])])).collect()
     }
 
-    /// The loose plate as drawn (it tilts): a spoke to each column's rods, the payload under its middle, and what has come off.
+    /// The height of the floor that what breaks off falls to: under the plate and its payload at its lowest.
+    fn ground(&self) -> f64 {
+        sim_core::scene::lowest(&self.on_plate([0.0, 0.0, self.axes[2].min]))
+    }
+
+    /// The loose plate as drawn (it tilts), and what has come off.
     pub(super) fn loose_parts(&self, pose: &Pose, parts: &mut Vec<Part>) {
-        self.broken().draw(pose, "plate", 0.012, parts);
-        if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            let at = pose.point([0.0, 0.0, -0.06]).0;
-            parts.push(Part::new("payload", Shape::Box { size: [0.1, 0.1, 0.08] }, at, [0.2, 0.7, 0.3]));
-        }
+        parts.extend(self.on_plate([0.0; 3]).into_iter().map(|p| p.carried(&pose.rot, pose.at)));
+        self.broken().draw(parts);
     }
 
     /// The plate comes loose where it is, level, and the broken rod falls.

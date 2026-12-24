@@ -61,6 +61,9 @@ pub struct DiscCam {
     pub base_radius: f64,
     pub roller_radius: f64,
     pub offset: f64,
+    /// What the 3D view cuts the disc to, and the way along it (`trace`).
+    contour: Vec<[f64; 2]>,
+    along: Vec<f64>,
     pub j_disc: f64,
     /// The follower's own mass, the tool on it (payload) apart.
     pub m_follower: f64,
@@ -91,6 +94,9 @@ pub struct LiftOff {
 
 /// The speed at which the guide's friction reaches its full level (tanh), m/s.
 const GUIDE_SMOOTHING: f64 = 1e-3;
+
+/// Points the contour is drawn with, 2 degrees of the disc's turn apart.
+const CONTOUR: usize = 180;
 
 /// Palmgren's line contact of steel, d = PALMGREN Q^0.9 / l^0.8 in m, N, m: 3.84e-5 mm N^-0.9 mm^0.8, times 1e-3 m/mm
 /// over 1000^0.8 for l in m.
@@ -134,7 +140,9 @@ impl DiscCam {
         let cam = Cam::from_segments(&[Segment { master: TAU, slave: TAU, law: Law::Linear }])
             .expect("one turn at constant speed");
         let master = master(cfg, TAU * cfg.positive("disc.turns_per_min")? / 60.0, cam.period)?;
-        Ok(DiscCam {
+        let mut disc = DiscCam {
+            contour: Vec::new(),
+            along: Vec::new(),
             lift,
             base_radius,
             roller_radius,
@@ -161,7 +169,9 @@ impl DiscCam {
                 cfg.f64("ratings.disc_max_contact_force_n").unwrap_or(f64::INFINITY),
                 cfg.f64("ratings.disc_max_pressure_angle_deg").map_or(f64::INFINITY, f64::to_radians),
             ],
-        })
+        };
+        (disc.contour, disc.along) = disc.trace();
+        Ok(disc)
     }
 
     fn m(&self) -> f64 {
@@ -172,6 +182,38 @@ impl DiscCam {
     pub fn s0(&self) -> f64 {
         let pitch = self.base_radius + self.roller_radius;
         (pitch * pitch - self.offset * self.offset).sqrt()
+    }
+
+    /// The disc's contour in its own frame, `CONTOUR` points counter-clockwise from angle 0, and how far along it the
+    /// roller has come at each: the inner parallel of the pitch curve. The roller's centre (e, s0 + s) stands still while the
+    /// disc turns by theta, so in the disc it is turned back by theta; the contact lies r_r from it against the common normal
+    /// (-sin phi, cos phi), phi the pressure angle.
+    fn trace(&self) -> (Vec<[f64; 2]>, Vec<f64>) {
+        let at = |i: usize| {
+            let theta = TAU * i as f64 / CONTOUR as f64;
+            let ((s, c), (sp, cp)) = (theta.sin_cos(), self.pressure_angle(theta).sin_cos());
+            let (x, z) =
+                (self.offset + self.roller_radius * sp, self.s0() + self.lift.at(theta)[0] - self.roller_radius * cp);
+            [x * c + z * s, z * c - x * s]
+        };
+        // Clockwise as theta grows.
+        let mut points: Vec<_> = (0..CONTOUR).map(at).collect();
+        let mut along = vec![0.0];
+        for i in 0..CONTOUR {
+            let (a, b) = (points[i], points[(i + 1) % CONTOUR]);
+            along.push(along[i] + (b[0] - a[0]).hypot(b[1] - a[1]));
+        }
+        points.reverse();
+        (points, along)
+    }
+
+    /// How much of the contour has passed under the roller since angle 0, m.
+    fn rolled(&self, theta: f64) -> f64 {
+        let turns = (theta / TAU).floor();
+        let place = (theta / TAU - turns) * CONTOUR as f64;
+        let i = (place as usize).min(CONTOUR - 1);
+        let (a, b) = (self.along[i], self.along[i + 1]);
+        turns * self.along[CONTOUR] + a + (place - i as f64) * (b - a)
     }
 
     /// The pressure angle at the disc's angle, rad (the module's formula).
@@ -369,52 +411,83 @@ impl Mechanism for DiscCam {
         &["follower", "payload"]
     }
 
-    /// Seen from the front: the disc at the origin with a mark that turns with it, the roller on it at the follower's
-    /// offset and lift, the follower above; the motor behind the disc.
+    /// Seen from the front: the cam at the origin with its true contour, the roller rolling on it at the follower's offset
+    /// and lift, the follower above in its guide with its spring; the motor behind the cam.
+    /// On the follower: the disc's push at the roller's contact, along their common normal, the guide's across, the spring's down.
+    fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
+        let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
+        let mut row = Vec::new();
+        self.signals(q, qd, qdd, &[], &mut row);
+        let (contact, slope, guide) = (row[3], row[4], row[5]);
+        let up = self.s0() + row[0];
+        let normal = [-slope.sin(), slope.cos()];
+        let (r, e) = (self.roller_radius, self.offset);
+        let mut put = |x: f64, z: f64, force: [f64; 2], owner_key| {
+            out.push(sim_core::Arrow { pos: [x, 0.0, z], force: [force[0], 0.0, force[1]], owner_key });
+        };
+        put(e - r * normal[0], up - r * normal[1], normal.map(|n| contact * n), "force-contact");
+        put(e, up + r + 0.045, [guide, 0.0], "force-guide");
+        put(e, up + r + 0.008, [0.0, -self.preload - self.spring * row[0]], "force-spring");
+    }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        use crate::draw::*;
         let (r, e) = (self.base_radius, self.offset);
         let s = self.lift.at(q[0])[0] + q.get(1).copied().unwrap_or(0.0);
         let roller = [e, 0.0, self.s0() + s];
-        out.parts.push(Part::new("disc", Shape::Cylinder { radius: r, length: 0.02 }, [0.0; 3], [0.45, 0.47, 0.5]));
-        out.parts.push(
-            Part::new("disc-mark", Shape::Box { size: [r, 0.004, 0.1 * r] }, [0.0, -0.012, 0.0], [0.1, 0.1, 0.1])
-                .turned(q[0]),
-        );
-        out.parts.push(Part::new(
-            "roller",
-            Shape::Cylinder { radius: self.roller_radius, length: 0.02 },
-            roller,
-            [0.2, 0.22, 0.26],
-        ));
+        let most = self.contour.iter().map(|p| p[0].hypot(p[1])).fold(r, f64::max);
+        let width = self.lift_off.map_or(0.02, |lo| lo.width);
+        let cam = Shape::Prism { outline: self.contour.clone(), length: width };
+        out.parts.push(Part::new("disc", cam, [0.0; 3], DISC).turned(q[0]));
+        out.parts.push(shaft("disc-hub", [0.0, 0.0], [-0.5 * width - 0.012, 0.09], 0.25 * r, q[0]));
+        let along = [0.55 * r * q[0].cos(), -0.5 * width - 0.002, 0.55 * r * q[0].sin()];
+        let mark = Shape::Box { size: [0.5 * r, 0.004, 0.1 * r] };
+        out.parts.push(Part::new("disc-mark", mark, along, BLACK).turned(q[0]));
+        // It rolls on the contour: past the contact goes as much of its rim as of the cam's.
+        let turn = self.pressure_angle(q[0]) - self.rolled(q[0]) / self.roller_radius;
+        let rolls = Shape::Cylinder { radius: self.roller_radius, length: width };
+        out.parts.push(Part::new("roller", rolls, roller, DARK).turned(turn));
+        let (front, half) = (-0.5 * width - 0.001, 0.5 * self.roller_radius);
+        let dot = Shape::Box { size: [0.7 * self.roller_radius, 0.002, 0.2 * self.roller_radius] };
+        let at = [e + half * turn.cos(), front, roller[2] + half * turn.sin()];
+        out.parts.push(Part::new("roller-mark", dot, at, [0.9, 0.8, 0.2]).turned(turn).seen());
+        // The fork beside the roller, in front and behind, that holds its pin.
+        for y in [-0.5 * width - 0.005, 0.5 * width + 0.005] {
+            let cheek = Shape::Box { size: [0.014, 0.004, 0.03] };
+            out.parts.push(Part::new("follower-fork", cheek, [e, y, roller[2] + 0.012], STEEL).seen());
+        }
         let top = [e, 0.0, roller[2] + 0.15];
         // A rod as a box, so that it is the follower's collision box (`collision_parts`).
-        out.parts.push(Part::new(
-            "follower",
-            Shape::Box { size: [0.02, 0.02, 0.15] },
-            [e, 0.0, roller[2] + 0.075],
-            [0.75, 0.75, 0.78],
-        ));
+        let (foot, rod) = (self.roller_radius + 0.004, 0.15);
+        let size = [0.02, 0.02, rod - foot];
+        out.parts.push(Part::new("follower", Shape::Box { size }, [e, 0.0, roller[2] + 0.5 * (rod + foot)], STEEL));
         if self.payload_share > 0.0 && self.payload > 0.0 {
-            out.parts.push(Part::new("payload", Shape::Box { size: [0.06, 0.06, 0.04] }, top, [0.2, 0.7, 0.3]));
+            out.parts.push(Part::new("payload", Shape::Box { size: [0.06, 0.06, 0.04] }, top, LOAD));
         }
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [0.0, 0.12, 0.0],
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.06, 0.1] },
-            [0.0, 0.06, 0.0],
-            [0.25, 0.25, 0.28],
-        ));
+        // The guide above the highest lift, on a post behind the cam; the spring between it and the follower's collar.
+        let lift = most - r;
+        let guide = self.s0() + lift + self.roller_radius + 0.045;
+        out.parts.push(block("guide", [e - 0.03, -0.02, guide], [e + 0.03, 0.05, guide + 0.02], GREY).seen());
+        let post = 0.05;
+        out.parts.push(block("frame", [e - 0.03, post, -most - 0.04], [e + 0.03, post + 0.02, guide + 0.02], GREY));
+        let bed = -most - 0.04;
+        out.parts.push(block("frame", [-most, -0.06, bed - 0.03], [most, 0.12, bed], GREY));
+        let collar = roller[2] + foot + 0.004;
         out.parts.push(
-            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, [0.0, 0.19, 0.0], [0.1, 0.1, 0.1])
-                .turned(rotors[0]),
+            block("spring-collar", [e - 0.016, -0.016, collar - 0.004], [e + 0.016, 0.016, collar], STEEL).seen(),
         );
+        let turns = 6;
+        let coil: Vec<_> = (0..=8 * turns)
+            .map(|i| {
+                let (a, f) = (TAU * i as f64 / 8.0, i as f64 / (8 * turns) as f64);
+                [e + 0.0145 * a.cos(), 0.0145 * a.sin(), collar + f * (guide - collar)]
+            })
+            .collect();
+        let from = out.parts.len();
+        sim_core::draw::line(&mut out.parts, "spring", &coil, 0.0025, [0.3, 0.32, 0.36]);
+        out.parts[from..].iter_mut().for_each(|p| p.visual = true);
+        motor_behind(&mut out.parts, [0.0, 0.09, 0.0], rotors[0], &[[0.02, 0.3, bed], [0.05, 0.34, bed - 0.02]]);
         out.labels.push(Label {
-            pos: [0.0, 0.0, r + 0.08],
+            pos: [-most, 0.0, most + 0.02],
             owner_key: "motor-joint-1",
             value: rotor_speeds[0] * 60.0 / TAU,
             unit_key: "unit-rpm",
