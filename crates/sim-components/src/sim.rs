@@ -1554,7 +1554,8 @@ impl Sim {
             });
             if plain {
                 let (machine, state, torque) = (self.machine.as_ref(), &mut self.state, &self.torque);
-                self.cuts = machine.substeps_wanted(state, torque, self.dt, self.substeps).clamp(1, sim_core::MOST_CUTS);
+                self.cuts =
+                    machine.substeps_wanted(state, torque, self.dt, self.substeps).clamp(1, sim_core::MOST_CUTS);
                 self.stop_loss.begin(machine, state, torque, self.cuts);
                 let h = self.dt / f64::from(self.cuts);
                 for _ in 0..self.cuts {

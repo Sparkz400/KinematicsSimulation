@@ -1132,8 +1132,7 @@ impl Machine for Winder {
             pos[..3].copy_from_slice(&[s[2], s[0], s[1]]);
             vel[..3].copy_from_slice(&[s[5], s[3], s[4]]);
         } else {
-            let (wound, v) =
-                (self.wound_up(s[1]), [self.unwind_radius(s[0]) * s[2], self.rewind_radius(s[1]) * s[3]]);
+            let (wound, v) = (self.wound_up(s[1]), [self.unwind_radius(s[0]) * s[2], self.rewind_radius(s[1]) * s[3]]);
             pos[..2].copy_from_slice(&[0.5 * (self.paid_out(s[0]) - wound), wound]);
             vel[..2].copy_from_slice(&[0.5 * (v[0] - v[1]), v[1]]);
         }

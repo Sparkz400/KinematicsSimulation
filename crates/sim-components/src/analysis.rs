@@ -417,9 +417,11 @@ pub fn missed_per_minute(missed: u64, offered: f64, duration: f64, step: f64) ->
 /// K: a tenth of a kelvin moves a winding's resistance by 0.04 % and a guide's viscosity by 0.5 %.
 pub const WARM_START_TOLERANCE_K: f64 = 0.1;
 
-/// The most warm passes of a warm start (`analyse_cycle_with`) before the last is measured, converged or not; as many
-/// again of periods, where the passes it took repeat every few (`period_of`).
+/// The warm passes of a warm start (`analyse_cycle_with`) after which it asks why it has not converged: passes that repeat
+/// every few (`period_of`) go on as spans of such a period, others end where they balance (`balance`).
 pub const WARM_START_PASSES: usize = 4;
+/// The most warm passes, or spans of a period, before the last is measured, converged or not.
+pub const WARM_START_PASSES_MOST: usize = 12;
 /// Spans that started so near each other show one place of the settled rises' course (`balance`), K.
 const WARM_START_NEAR_K: f64 = 1.0;
 
@@ -432,10 +434,12 @@ pub const WARM_START_PERIOD_MOST: usize = 3;
 /// lies from the one it settles at, K (infinite where a rise does not settle, or the run stopped). `period`: the passes
 /// the measured span covers, more than one where the cycle repeats only every so many passes (a pick that alternates
 /// between two places loads the motors differently pass by pass): the rises then settle over the period, not per pass.
-/// `repeat`: where the passes converged neither per pass nor over a period, how far apart (K) the rises settle of two
-/// passes started at the same rises, the measured one and one more run after it (`None` where not measured). Beyond the
-/// tolerance the cycle's motion does not repeat itself: what one pass leaves moving (a load still swinging) carries into
-/// the next and loads the motors differently, which no start temperature can settle.
+/// Where no pass settles where it starts, nor over a period (the settled rise jumps, or the cycle does not repeat),
+/// `change` is what the start lacks to where the passes balance (`balance`).
+/// `repeat`: there, how far apart (K) the rises settle of two passes started at the same rises, the measured one and one
+/// more run after it (`None` where not measured). Beyond the tolerance the cycle's motion does not repeat itself: what
+/// one pass leaves moving (a load still swinging) carries into the next and loads the motors differently, which no
+/// start temperature can settle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WarmStart {
     pub passes: usize,
@@ -500,18 +504,20 @@ fn set_rises(sim: &mut Sim, rises: &[f64], load: &CycleLoad) {
 /// settles where `load` says: `None` to measure another span from the next rises (already set), or the result.
 /// `before` is the start and settled rises of the spans so far; `history` the settled rises of every
 /// span so far of one pass, from which, where the passes do not converge, `period_of` finds a period of a few passes:
-/// the spans then cover it, from the mean of its passes' settled rises, again up to `WARM_START_PASSES` of them.
+/// the spans then cover it, from the mean of its passes' settled rises, up to `WARM_START_PASSES_MOST` of them.
 ///
 /// The next start: s(r), the rise a pass settles at for the rise it starts at, falls with r where the warmth thins a
 /// lubricant (a warmer guide loses less), so plain substitution r = s oscillates and converges slowly (about -0.4 on the
 /// EXCT-30's guide: still 0.3 K off after four passes); `next_start` steps to the fixed point the spans' slopes show, and
 /// where the spans near by lie on both sides of it, `balance` takes the place between them.
 ///
-/// Where the spans converge neither per pass nor over a period, and `repeat` is given (a cycle that runs on from pass to
-/// pass), one more span is measured from the rises the last one started at (`repeat` holds the last one's settled rises
-/// and result meanwhile): the result is the last one's, with `WarmStart::repeat` how far apart the two settle, the
-/// temperatures alike, what differs being the motion. Where they settle alike but s(r) jumps at the rises the last one
-/// started at, the start is the one the machine stays at (`balance`), and the change what is left there. The caller keeps the last span's load as the measured one.
+/// Where no span settles where it started, nor over a period, the settled rise jumps at that start, or the cycle does not
+/// repeat and settles another rise pass by pass. The machine then stays where the passes balance (`balance`): the warm
+/// start goes on until a span starts there, up to `WARM_START_PASSES_MOST` passes, and the change is what is left
+/// there. Where `repeat` is given (a cycle that runs on from pass to pass) one more span is measured from the same
+/// rises (`repeat` holds the last one's settled rises and result meanwhile): the result is the last one's, with
+/// `WarmStart::repeat` how far apart the two settle, the temperatures alike, what differs being the motion. The caller
+/// keeps the last span's load as the measured one.
 #[allow(clippy::too_many_arguments)]
 fn warm_pass(
     sim: &mut Sim,
@@ -527,8 +533,7 @@ fn warm_pass(
     if let Some((first, done, between)) = repeat.as_mut().and_then(|r| r.take()) {
         // This span started where the one before did: how far apart the two settle.
         let apart = furthest(&settled, &first);
-        let change = between.filter(|_| apart <= WARM_START_TOLERANCE_K).unwrap_or(done.change);
-        return Some(WarmStart { repeat: Some(apart), change, ..done });
+        return Some(WarmStart { repeat: Some(apart), change: between.unwrap_or(done.change), ..done });
     }
     let change = settled
         .iter()
@@ -543,31 +548,32 @@ fn warm_pass(
     if *period == 1 {
         history.push(settled.clone());
     }
-    if passes == WARM_START_PASSES {
-        let found = (*period == 1).then(|| period_of(history)).flatten();
-        let Some(p) = found else {
-            // Whether this span started where the spans on either side of a jump balance: they, with it or without.
-            let off = |spans: &[_]| balance(spans).map(|(at, off)| off + furthest(&at, started_at));
-            let others = off(before);
-            before.push((started_at.to_vec(), settled.clone()));
-            let between = others.into_iter().chain(off(before)).reduce(f64::min).filter(|c| *c <= WARM_START_TOLERANCE_K);
-            let Some(r) = repeat else {
-                return Some(WarmStart { change: between.unwrap_or(change), ..done });
-            };
-            // No period: one more span from the same rises tells whether the passes repeat at all.
-            *r = Some((settled, done, between));
-            set_rises(sim, started_at, load);
-            return None;
-        };
+    // Whether this span started where the spans on either side of a jump balance: they, with it or without.
+    let off = |spans: &[_]| balance(spans).map(|(at, off)| off + furthest(&at, started_at));
+    let others = off(before);
+    before.push((started_at.to_vec(), settled.clone()));
+    let between = others.into_iter().chain(off(before)).reduce(f64::min).filter(|c| *c <= WARM_START_TOLERANCE_K);
+    if passes == WARM_START_PASSES
+        && *period == 1
+        && let Some(p) = period_of(history)
+    {
         // The next span covers the period, from the mean of its passes' settled rises.
         let last = &history[history.len() - p..];
-        let mean: Vec<f64> = (0..settled.len()).map(|i| last.iter().map(|s| s[i]).sum::<f64>() / p as f64).collect();
+        let mean = (0..settled.len()).map(|i| last.iter().map(|s| s[i]).sum::<f64>() / p as f64);
+        set_rises(sim, &mean.collect::<Vec<_>>(), load);
         *period = p;
         before.clear();
-        set_rises(sim, &mean, load);
         return None;
     }
-    before.push((started_at.to_vec(), settled));
+    if passes >= WARM_START_PASSES_MOST || passes >= WARM_START_PASSES && between.is_some() {
+        let Some(r) = repeat else {
+            return Some(WarmStart { change: between.unwrap_or(change), ..done });
+        };
+        // One more span from the same rises tells whether the passes repeat at all.
+        *r = Some((settled, done, between));
+        set_rises(sim, started_at, load);
+        return None;
+    }
     let next = balance(before).map_or_else(|| next_start(before), |(at, _)| at);
     set_rises(sim, &next, load);
     None

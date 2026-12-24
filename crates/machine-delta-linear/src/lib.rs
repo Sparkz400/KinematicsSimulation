@@ -1169,7 +1169,8 @@ impl Machine for LinearDelta {
         let leg = |i: usize| {
             let (d, (c, s)) = (self.legs.dir[i], self.legs.azimuth[i]);
             let across = [-s, c, 0.0];
-            let square = std::array::from_fn(|k| across[(k + 1) % 3] * d[(k + 2) % 3] - across[(k + 2) % 3] * d[(k + 1) % 3]);
+            let square =
+                std::array::from_fn(|k| across[(k + 1) % 3] * d[(k + 2) % 3] - across[(k + 2) % 3] * d[(k + 1) % 3]);
             sim_core::Leg {
                 motor: i,
                 top: self.legs.joint(i, h[i]),

@@ -425,7 +425,10 @@ impl<'a> Geometry<'a> {
             ("zero_m", (0..motors.len()).any(|k| pitched[k].is_some() || (even[k] && part(k, "m") > 0.0))),
             ("zero_rad", (0..motors.len()).any(|k| pitched[k].is_none() && !(even[k] && part(k, "m") > 0.0))),
             ("pitch_m_per_m", pitched.iter().any(Option::is_some) || lengths.iter().any(wound)),
-            ("squareness_rad", causes.iter().any(|c| ["tolerance_share_square", "tolerance_share_tilt"].contains(&c.quantity))),
+            (
+                "squareness_rad",
+                causes.iter().any(|c| ["tolerance_share_square", "tolerance_share_tilt"].contains(&c.quantity)),
+            ),
             ("straightness_m_per_m", causes.iter().any(|c| matches!(c.source, Source::Bow { .. }))),
         ] {
             if used && cfg.get(&format!("tolerances.{key}")).is_err() {

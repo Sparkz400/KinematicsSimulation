@@ -230,7 +230,8 @@ fn guide_moments_without_a_rating_are_named() {
             let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with("guide_moment_")).collect();
             cfg = sim_core::Config::parse(&kept.join("\n")).unwrap();
         }
-        let list = sim_components::marks::not_judged(entry, &cfg, [("guide-load", None), ("guide-life", None)]).unwrap();
+        let list =
+            sim_components::marks::not_judged(entry, &cfg, [("guide-load", None), ("guide-life", None)]).unwrap();
         list.into_iter().find(|n| n.check == "guide-load").map(|n| n.detail)
     };
     let missing = "ratings.guide_moment_x_nm, ratings.guide_moment_y_nm, ratings.guide_moment_z_nm";

@@ -243,7 +243,9 @@ fn a_deltas_leaning_arms_move_its_plate_as_three_spheres_do() {
 /// x of a x = b, a by rows, by Cramer's rule.
 fn solve(a: [[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
     let det = |m: [[f64; 3]; 3]| {
-        (0..3).map(|k| m[0][k] * (m[1][(k + 1) % 3] * m[2][(k + 2) % 3] - m[1][(k + 2) % 3] * m[2][(k + 1) % 3])).sum::<f64>()
+        (0..3)
+            .map(|k| m[0][k] * (m[1][(k + 1) % 3] * m[2][(k + 2) % 3] - m[1][(k + 2) % 3] * m[2][(k + 1) % 3]))
+            .sum::<f64>()
     };
     std::array::from_fn(|k| {
         let mut with = a;

@@ -1014,11 +1014,10 @@ fn the_default_cycle_with_elastic_drives_keeps_its_loops_stable() {
 
 /// The shipped cycle with the hook block, unshaped, does not repeat itself: the double pendulum carries the swing one pass
 /// leaves (0.5 m at the dwells, `residual-sway`) into the next, and the bridge's winding settles at 1.9 to 4.7 K from
-/// pass to pass started at about the same rises. The warm start converges neither per pass nor over a period; a last
-/// pass from the rises the one before started at settles 0.69 K from it (measured), seven times the tolerance, and the
-/// verdict row `thermal-cycle-repeat` says so (`WarmStart::repeat`; before, the message said only "not converged", 3.88
-/// K). Shaped (effects.input_shaping, the
-/// swing taken out) the same cycle converges (0.015 K) and has no such row.
+/// pass to pass started at about the same rises. The warm start converges neither per pass nor over a period: it ends
+/// where the passes balance, and a last pass from the same rises settles well beyond the tolerance from the one before,
+/// which the verdict row `thermal-cycle-repeat` says (`WarmStart::repeat`). Shaped (effects.input_shaping, the swing
+/// taken out) the same cycle converges (0.015 K) and has no such row.
 #[test]
 fn the_unshaped_cycle_on_the_hook_block_does_not_repeat_and_the_warm_start_says_so() {
     use sim_components::analysis::{analyse_cycle, verdicts};
@@ -1030,10 +1029,12 @@ fn the_unshaped_cycle_on_the_hook_block_does_not_repeat_and_the_warm_start_says_
         let start = load.warm_start.unwrap();
         let rows = verdicts(&cfg, &load).unwrap();
         let repeat = rows.iter().find(|v| v.check == "thermal-cycle-repeat");
+        println!("shaped {shaped}: {start:?}");
+        assert!(start.converged(), "{start:?}");
         if shaped {
-            assert!(start.converged() && repeat.is_none(), "{start:?}");
+            assert!(repeat.is_none(), "{start:?}");
         } else {
-            assert!(!start.converged() && repeat.is_some_and(|v| !v.ok), "{start:?} {repeat:?}");
+            assert!(repeat.is_some_and(|v| !v.ok), "{start:?} {repeat:?}");
         }
     }
 }
@@ -1225,7 +1226,10 @@ fn a_pick_out_of_the_slings_reach_is_refused_at_the_grip() {
         (sim.pick_refused, sim.payload_energy - let_go, sim.control.payload_attached, sim.state[a0])
     };
     let (refused, energy, held, at) = grip(0.30);
-    assert!(refused.is_none() && held && energy.abs() < 1e-9 && (at - 0.30).abs() < 1e-3, "{refused:?} {energy} {held} {at}");
+    assert!(
+        refused.is_none() && held && energy.abs() < 1e-9 && (at - 0.30).abs() < 1e-3,
+        "{refused:?} {energy} {held} {at}"
+    );
     let (refused, energy, held, at) = grip(0.33);
     assert_eq!((refused, energy, held), (Some("error-pick-out-of-sling-reach"), 0.0, false));
     assert!((at - 0.33).abs() < 1e-3, "{at}");

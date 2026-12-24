@@ -2681,7 +2681,8 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             let [tip, move_by, turn] = self.mechanism.bent_tool(&q, self.flex_state(s).0);
             for b in &mut boxes {
                 let r: [f64; 3] = std::array::from_fn(|i| b.centre[i] - tip[i]);
-                let swing = [turn[1] * r[2] - turn[2] * r[1], turn[2] * r[0] - turn[0] * r[2], turn[0] * r[1] - turn[1] * r[0]];
+                let swing =
+                    [turn[1] * r[2] - turn[2] * r[1], turn[2] * r[0] - turn[0] * r[2], turn[0] * r[1] - turn[1] * r[0]];
                 b.centre = std::array::from_fn(|i| b.centre[i] + move_by[i] + swing[i]);
             }
         }

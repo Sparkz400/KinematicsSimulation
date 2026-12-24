@@ -2207,32 +2207,32 @@ Checks: a free base of 17 kg and the arm on it, no gravity, thrown into a turn o
 
 The springs of `[base]` pull along x's own components, which for a small tilt is exact enough (a real base's stiffness is known to some ten per cent). The frame of the T-gantry and the machine files (`frame_compliance`) is the two-way base along one axis, in series with this one. The machine files' belt drives count their pulleys', rotors' and idlers' spin about the normal of the belt's plane (a screw's rotor about its axis); the table's worm motor spins about the worm's own axis (`worm.motor_axis`), the T-gantry counts its idlers' spin and its belt runs' angular momentum (`idler_angular`, `belt_angular`); the parallel SCARA's arm has its first moment m c from `mass.upper_arm_cg_m` (its weight being out of the plane), the crank-cam machines' rotors turn about −y with their crank, roll or disc (the saw's pinion about y), and the knife's cut acts at the cut point.
 
-The cycles of the default configs with the shipped estimates (`[base]` of each config): base off → on one-way → on two-way (`base_reaction`), tracking error peak and dwell error peak (what the settling verdict judges), m (rad where the tool is a turn or the joints). Measured on 15 November 2026, re-run 17 November; after the model changes of November 2026 spot-checked on the D3 (off, one-way), the T-gantry (off) and the single axis (off, two-way), which agree to the third digit, and on 21 November 2026 the T-gantry, screw axis, rack axis, parallel SCARA and hexapod rows (after the screw and rack damping, the screw stiffness at the nut and the T-gantry's belt runs' weight), and every row but the six-axis arm and the palletiser again on 26 November 2026 (the figures above; those two on 28 November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, with `--set effects.base_compliance=true` and then `--set effects.base_reaction=true`); the H4 (its SP+ 100 gearbox), rotary table, SCARA and six-axis arm (the joint kit's strain wave curve on) again on 14 December 2026; the two-way runs took 3 to 10 times as long as the one-way ones (the H4 161 s against 17 s, the SCARA 301 s against 34 s).
+The cycles of the default configs with the shipped estimates (`[base]` of each config): base off → on one-way → on two-way (`base_reaction`), tracking error peak and dwell error peak (what the settling verdict judges), m (rad where the tool is a turn or the joints). Every row but the crank and cam machines' measured on 24 December 2026, with the turning base's terms; before, on 15 November 2026, re-run 17 November; after the model changes of November 2026 spot-checked on the D3 (off, one-way), the T-gantry (off) and the single axis (off, two-way), which agree to the third digit, and on 21 November 2026 the T-gantry, screw axis, rack axis, parallel SCARA and hexapod rows (after the screw and rack damping, the screw stiffness at the nut and the T-gantry's belt runs' weight), and every row but the six-axis arm and the palletiser again on 26 November 2026 (the figures above; those two on 28 November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, with `--set effects.base_compliance=true` and then `--set effects.base_reaction=true`); the H4 (its SP+ 100 gearbox), rotary table, SCARA and six-axis arm (the joint kit's strain wave curve on) again on 14 December 2026; the two-way runs took 3 to 10 times as long as the one-way ones (the H4 161 s against 17 s, the SCARA 301 s against 34 s).
 
 | Machine | Base | Tracking peak off → one-way → two-way | Dwell peak off → one-way → two-way |
 | --- | --- | --- | --- |
-| D2 | 300 kg, 15/15/40 Hz | 1.061e-3 → 1.270e-3 → 1.277e-3 | 3.696e-4 → 3.714e-4 → 3.555e-4 |
-| D3 | 300 kg, 15/15/40 Hz | 1.460e-3 → 1.601e-3 → 1.625e-3 | 3.052e-4 → 3.177e-4 → 3.002e-4 |
-| D4 | 300 kg, 15/15/40 Hz | 3.655e-3 → 3.806e-3 → 3.844e-3 | 3.879e-4 → 3.463e-4 → 3.707e-4 |
-| H4 | 300 kg, 15/15/40 Hz | 1.913e-3 → 2.196e-3 → 2.222e-3 | 3.636e-4 → 3.686e-4 → 3.417e-4 |
-| H4, its turn c (rad) | | 1.761e-2 → 1.761e-2 → 1.699e-2 | 3.273e-3 → 3.273e-3 → 3.385e-3 |
-| Linear delta | 300 kg, 15/15/40 Hz | 7.004e-4 → 7.136e-4 → 6.811e-4 | 7.352e-5 → 9.171e-5 → 6.653e-5 |
-| Parallel SCARA | 300 kg, 15/15/40 Hz | 1.012e-3 → 1.227e-3 → 1.336e-3 | 3.347e-4 → 5.910e-4 → 3.200e-4 |
-| T-gantry | 150 kg, 20/20/50 Hz | 2.015e-4 → 2.759e-4 → 2.358e-4 | 4.88e-5 → 5.03e-5 → 5.49e-5 |
-| Single axis | 100 kg, 25 Hz along x | 2.011e-4 → 2.115e-4 → 2.078e-4 | 2.076e-5 → 2.534e-5 → 2.542e-5 |
-| Screw axis | 100 kg, 25 Hz along x | 7.985e-5 → 1.764e-4 → 1.819e-4 | 4.52e-5 → 1.181e-4 → 1.040e-4 |
-| Rack axis | 100 kg, 25 Hz along x | 1.184e-4 → 4.012e-4 → 3.643e-4 | 6.17e-5 → 1.634e-4 → 9.30e-5 |
-| Linear motor axis | 100 kg, 25 Hz along x | 5.652e-5 → 2.538e-4 → 2.776e-4 | 2.954e-5 → 1.324e-4 → 1.460e-4 |
-| Rotary table (rad) | 20 kg m², 30 Hz twist | 1.813e-3 → 2.026e-3 → 2.035e-3 | 3.41e-5 → 4.04e-5 → 4.63e-5 |
-| SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.504e-3 → 1.504e-3 → 1.538e-3 | 2.705e-4 → 2.705e-4 → 2.721e-4 |
-| Six-axis arm (rad, joints) | 60 kg m² tilts, 10 twist | 2.796e-3 → 2.796e-3 → refused | 1.533e-3 → 1.533e-3 → refused |
-| Palletiser (m) | as the six-axis arm | 5.794e-3 → 7.071e-3 → refused | 2.185e-3 → 2.735e-3 → refused |
+| D2 | 300 kg, 15/15/40 Hz | 1.061e-3 → 1.270e-3 → 1.273e-3 | 3.696e-4 → 3.714e-4 → 3.573e-4 |
+| D3 | 300 kg, 15/15/40 Hz | 1.460e-3 → 1.601e-3 → 1.622e-3 | 3.052e-4 → 3.177e-4 → 3.017e-4 |
+| D4 | 300 kg, 15/15/40 Hz | 3.655e-3 → 3.806e-3 → 3.841e-3 | 3.879e-4 → 3.463e-4 → 3.709e-4 |
+| H4 | 300 kg, 15/15/40 Hz | 1.913e-3 → 2.196e-3 → 2.218e-3 | 3.636e-4 → 3.686e-4 → 3.428e-4 |
+| H4, its turn c (rad) | | 1.761e-2 → 1.761e-2 → 1.697e-2 | 3.272e-3 → 3.272e-3 → 3.387e-3 |
+| Linear delta | 300 kg, 15/15/40 Hz | 6.613e-4 → 6.790e-4 → 6.418e-4 | 6.332e-5 → 9.257e-5 → 6.752e-5 |
+| Parallel SCARA | 300 kg, 15/15/40 Hz | 1.018e-3 → 1.231e-3 → 1.353e-3 | 3.215e-4 → 5.893e-4 → 3.193e-4 |
+| T-gantry | 150 kg, 20/20/50 Hz | 1.984e-4 → 2.708e-4 → 2.337e-4 | 4.933e-5 → 5.092e-5 → 5.557e-5 |
+| Single axis | 100 kg, 25 Hz along x | 1.936e-4 → 2.044e-4 → 2.013e-4 | 1.918e-5 → 2.369e-5 → 2.361e-5 |
+| Screw axis | 100 kg, 25 Hz along x | 6.552e-5 → 1.614e-4 → 1.755e-4 | 4.019e-5 → 1.120e-4 → 9.437e-5 |
+| Rack axis | 100 kg, 25 Hz along x | 1.184e-4 → 4.012e-4 → 3.644e-4 | 6.167e-5 → 1.634e-4 → 8.540e-5 |
+| Linear motor axis | 100 kg, 25 Hz along x | 5.652e-5 → 2.538e-4 → 3.198e-4 | 2.954e-5 → 1.324e-4 → 1.418e-4 |
+| Rotary table (rad) | 20 kg m², 30 Hz twist | 1.813e-3 → 2.026e-3 → 2.035e-3 | 3.406e-5 → 4.038e-5 → 4.634e-5 |
+| SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.504e-3 → 1.504e-3 → 1.539e-3 | 2.705e-4 → 2.705e-4 → 2.724e-4 |
+| Six-axis arm (rad, joints) | 100 kg m² tilts, 12 twist | 2.796e-3 → 2.796e-3 → 2.831e-3 | 1.533e-3 → 1.533e-3 → 1.536e-3 |
+| Palletiser (m) | 260 kg m² tilts, 80 twist | 5.794e-3 → 6.084e-3 → 6.078e-3 | 2.185e-3 → 2.311e-3 → 2.345e-3 |
 | Slider-crank, rotary knife, flying saw, disc cam | 20 kg m², 30 Hz twist about z | unchanged (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad off; one-way and two-way equal them, 26 November) | unchanged |
-| Hexapod | 150 kg, 20/20/50 Hz | 2.540e-5 → 1.470e-4 → 1.482e-4 | 1.551e-5 → 4.144e-5 → 4.65e-5 |
+| Hexapod | 150 kg, 20/20/50 Hz | 2.830e-5 → 1.505e-4 → 1.558e-4 | 1.746e-5 → 4.196e-5 → 4.571e-5 |
 | Planar cable robot | 20 kg m², 30 Hz twist about z | 7.142e-4, unchanged | 1.577e-4, unchanged |
-| Spatial cable robot, its turn (rad) | as the planar | 1.441e-3, unchanged (place 2.977e-4 m unchanged) | 7.217e-4 → 7.204e-4 → 7.138e-4 (place 3.674e-5 → 3.680e-5 → 3.704e-5 m) |
+| Spatial cable robot, its turn (rad) | as the planar | 1.441e-3, unchanged (place 2.977e-4 m unchanged) | 7.217e-4 → 7.205e-4 → 7.143e-4 (place 3.674e-5 → 3.680e-5 → 3.700e-5 m) |
 
-The deltas' dwell error is their own settling, which the base's 0.1 mm sway shifts in phase; the T-gantry's tracking error grows by 37 % one-way, its traverse pushing the stand along x, and by 17 % two-way, where the drives hold the carriage against the stand's sway, but its dwell error is 13 % higher. The axes on their bed (25 Hz) feel it most: one-way the bed's sway is all in the tool's error, two-way the rack axis's dwell error is 43 % lower, as its drive holds the carriage still over the moving bed. Where the tool is the joints (SCARA, six-axis arm) the one-way base moves nothing (`base_shift`) and only the two-way base shows, in the motors. Two-way refused the six-axis arm and the palletiser: their pedestal's 60 kg m² about x is less than what the arm moves on it there (64.6 kg m²; the palletiser 110 and 185 kg m² about x and y), so `base.inertia_*_kgm2` of those configs has to be raised before they can stand on a two-way base. The crank and cam machines' base turns about z only, and their motion is in the x-z plane: it does not move. The hexapod's two-way cycle (elastic legs), stopped after 20 minutes on 15 November, ran on 17 November.
+The deltas' dwell error is their own settling, which the base's 0.1 mm sway shifts in phase; the T-gantry's tracking error grows by 36 % one-way, its traverse pushing the stand along x, and by 18 % two-way, where the drives hold the carriage against the stand's sway, but its dwell error is 13 % higher. The axes on their bed (25 Hz) feel it most: one-way the bed's sway is all in the tool's error, two-way the rack axis's dwell error is 48 % lower, as its drive holds the carriage still over the moving bed. Where the tool is the joints (SCARA, six-axis arm) the one-way base moves nothing (`base_shift`) and only the two-way base shows, in the motors. The six-axis arm and the palletiser were refused two-way until 23 December, their pedestal's configured inertia being less than the arm's own; on the raised one the base moves their errors by 1 to 7 %. The crank and cam machines' base turns about z only, and their motion is in the x-z plane: it does not move. The hexapod's two-way cycle (elastic legs), stopped after 20 minutes on 15 November, ran on 17 November.
 
 ## Motion controller
 
@@ -3371,30 +3371,31 @@ pass k + 1             the fixed point of the straight course through the passes
                        to pass through every pass before too (Broyden's update); m alone where that step is
                        longer than 2 max |s_k − r_k|
                        or, where passes within 1 K lie on both sides, the balance r = Σ λ_k r_k, Σ λ_k (s_k − r_k) = 0
-stop                   when max |s_k − r_k| ≤ 0.1 K (WARM_START_TOLERANCE_K), or after 4 warm passes (WARM_START_PASSES)
+stop                   when max |s_k − r_k| ≤ 0.1 K (WARM_START_TOLERANCE_K), or, after 4 warm passes (WARM_START_PASSES), when a pass
+                       started within 0.1 K of the balance, or after 12 (WARM_START_PASSES_MOST)
 ```
 
 The step: a warmer guide or gearbox loses less (its lubricant thins), so the rise a pass settles at falls with the rise it starts at, and plain substitution r = s oscillates towards the fixed point; on the EXCT-30's guide (slope about −0.4) it was still 0.3 K off after four passes. A winding's settled rise depends on its current alone, which a warmer guide changes: a slope per rise takes that for the winding's own, and with the passes before in B it is told apart (as many passes as rises give all of B; `the_warm_start_finds_the_fixed_point_of_rises_that_act_on_each_other`).
 
 The last measured pass is the result; `CycleLoad::warm_start` has the warm passes and the last change, and the verdicts a row `thermal-warm-start` (that change against 0.1 K). A rise that does not settle (a winding loaded beyond what its copper can shed) ends the iteration at once, not converged. So does a run that stops (a drive trips, the machine hits an obstacle) in a warm pass; one that stops before a warm pass began was measured from cold, as `CycleLoad::warm_start` then says. Neither has a `thermal-warm-start` row: the trip, the crash or `motor-thermal` fails for it. Over a measured pass the rises drift with their time constants, by a hundredth of a kelvin in a cycle of seconds. A trajectory or path (`analyze --path`) counts as a cycle that repeats: between passes the machine goes back to its start (`Command::MoveTo`) and rests 0.3 s; the rises are set after that, and what the way back left ringing in a lightly damped machine is in the next pass. Each warm pass costs one more cycle. On the shipped configs one (the windings alone converge in one: their settled rise depends only on the current); with part heating and the feedback on, two (T-gantry, delta picker) or three (single axis, EXCT-30, which ends 0.045 K off). `verdicts` on the default T-gantry with the feedback on took 3.8 s against 2.9 s from cold.
 
-Where the passes do not converge within the 4 warm passes, the settled rises may repeat over a period of 2 or 3 passes
+Where the passes do not converge within 4 warm passes, the settled rises may repeat over a period of 2 or 3 passes
 (a pick that alternates between two places): `period_of` finds it, and the warm start goes on with spans of that period,
-measured as one. Where there is none, one more span is run from the rises the last one started at, the last one staying
-the measured pass (`WarmStart::repeat`, verdict row `thermal-cycle-repeat`): two passes started at the same rises settle alike unless the
-cycle's motion itself differs from pass to pass, so a gap beyond the tolerance says the cycle does not repeat. The crane
-with `effects.hook_block` on its unshaped cycle is such a one: the double pendulum carries the swing one pass leaves
-(0.5 m at the dwells) into the next, the bridge's winding settles at 1.9 to 4.7 K pass by pass at about the same start,
-and no start temperature settles that; shaped, the swing taken out, it converges to 0.015 K.
+measured as one. Where there is none, no rise settles at itself, for one of two reasons:
 
-The settled rise can also jump: the EXCT-30 on some 1FK2 motors at the worst corner of its bounds, its velocity loop near
-its limit, rings a little longer or shorter for a start 0.05 K higher, and its windings settle 0.7 K apart, though two
-passes from the same rises settle within 0.002 K. No rise settles at itself then. The machine, whose rises move by about a
-thousandth of the difference in a pass, stays at the jump, some passes on each side of it: the balance r above, where
-the mean loss of the passes holds the rise (`the_warm_start_stays_at_the_jump_of_a_settled_rise`). The measured pass
-starts there, `thermal-warm-start` says how far that start is from the balance and how far the balance from
-closing, and `thermal-cycle-repeat` that a second pass from there settles alike. The measured pass itself is one of the
-two sides: its winding rise is up to the jump off the mean.
+- The settled rise jumps. The EXCT-30 on some 1FK2 motors at the worst corners of its bounds, its velocity loop near its
+  limit, rings a little longer or shorter for a start 0.05 K higher, and its windings settle 0.7 K apart.
+- The cycle does not repeat: what one pass leaves moving carries into the next. The crane with `effects.hook_block` on
+  its unshaped cycle: the double pendulum carries the swing (0.5 m at the dwells), and the bridge's winding settles at 1.9
+  to 4.7 K pass by pass at about the same start; shaped, the swing taken out, it converges to 0.015 K.
+
+The machine, whose rises move by about a thousandth of the difference in a pass, then stays at the balance r above,
+where the mean loss of the passes holds the rise (`the_warm_start_stays_at_the_jump_of_a_settled_rise`). The warm start
+goes on until a pass starts there, and that is the measured pass; `thermal-warm-start` is how far its start is from the
+balance plus what the balance lacks to close. One more pass is run from the same rises (`WarmStart::repeat`, verdict row
+`thermal-cycle-repeat`): settle the two alike, the rise jumps there; further apart than the tolerance, the motion itself
+differs from pass to pass. The measured pass is one of those that balance: its winding rise is up to their spread off
+the mean.
 
 What it moves: the windings settle at 1 to 2 K on the shipped cycles, so the shipped verdicts move in the fourth digit. With part heating and the feedback on, the single axis's guide settles at 10.03 K instead of 12.51 K (its viscous friction is 0.637 of the cold one there, not 1) and its `gearbox-continuous` falls from 0.806 to 0.695 N m; the T-gantry's guide at 3.86 K instead of 4.19 K; the EXCT-30's X guide at 15.90 K instead of 23.68 K, its windings at 8.87 and 8.51 K instead of 9.04 and 8.62 K (`sim-cli verdicts` with `--set effects.part_heating=true`, and `--set effects.thermal_feedback=true` added, 26 November 2026, windings by `sim-cli analyze`; 9.05 on 21 November; 8.81 and 8.46 K instead of 8.98 and 8.56 K on 17 November; 6.62 and 6.08 K instead of 6.88 and 6.24 K before). A 0.5 A-rated winding (single axis) settles at 73.8 K, and the measured pass's copper loss is R (1 + 0.0039 · 73.8) I² = 1.026 W instead of the cold 0.797 W.
 

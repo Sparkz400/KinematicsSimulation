@@ -1697,7 +1697,8 @@ impl Arm {
             let back = transpose(&b.rot);
             for i in 0..f {
                 let (t, r) = fields[i][k];
-                let (push, turn) = (t.map(|v| v * b.inertial.mass), mul(&b.rot, mul(&b.inertial.inertia, mul(&back, r))));
+                let (push, turn) =
+                    (t.map(|v| v * b.inertial.mass), mul(&b.rot, mul(&b.inertial.inertia, mul(&back, r))));
                 for j in 0..=i {
                     let (u, s) = fields[j][k];
                     mass[i * f + j] += dot(push, u) + dot(turn, s);

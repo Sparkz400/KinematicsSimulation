@@ -771,11 +771,7 @@ fn one_bending_link() -> Box<dyn Machine> {
 /// det(K - w^2 M) = 0: both frequencies (Hz), lowest first.
 fn ritz_hz(ei: f64, m: f64, length: f64, tip: f64, j: f64, over: f64) -> [f64; 2] {
     let (r, o) = (j / (length * length), over / (length * length));
-    let mass = [
-        m / 5.0 + tip + 4.0 * r + o,
-        m / 6.0 + tip + 6.0 * r + 0.9 * o,
-        m / 7.0 + tip + 9.0 * r + 0.81 * o,
-    ];
+    let mass = [m / 5.0 + tip + 4.0 * r + o, m / 6.0 + tip + 6.0 * r + 0.9 * o, m / 7.0 + tip + 9.0 * r + 0.81 * o];
     let k = ei / length.powi(3);
     let stiffness = [4.0 * k, 6.0 * k, 12.0 * k];
     let a = mass[0] * mass[2] - mass[1] * mass[1];
@@ -2099,7 +2095,9 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
             sum += w / std::f64::consts::TAU / 3000.0;
             speed *= (-drain * 1e-3).exp();
         }
-        println!("{gains:?}: with the rotor's friction {sum} Hz against {rung}, linear {f}; swing {swing:?}, {speed} left");
+        println!(
+            "{gains:?}: with the rotor's friction {sum} Hz against {rung}, linear {f}; swing {swing:?}, {speed} left"
+        );
         assert!((sum / rung - 1.0).abs() < 0.005, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
     }
 }
@@ -2911,7 +2909,10 @@ fn two_bending_links_ring_as_the_exact_beams_at_every_elbow() {
                 let (found, exact) = (m.modes(&[0.3, elbow, 0.0])[0].hz, beams.lowest());
                 let off = found / exact - 1.0;
                 if off.abs() > worst.abs() {
-                    println!("{load} kg, J {j}, k {spring}, elbow {elbow}: {found} Hz, exact {exact} Hz, {:+.3} %", 100.0 * off);
+                    println!(
+                        "{load} kg, J {j}, k {spring}, elbow {elbow}: {found} Hz, exact {exact} Hz, {:+.3} %",
+                        100.0 * off
+                    );
                     worst = off;
                 }
             }

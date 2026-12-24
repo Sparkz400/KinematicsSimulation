@@ -321,7 +321,8 @@ impl ScissorMachine {
         machine.rest_slack = machine.rest_sag();
         // The least inertia the screw drives over the stroke, the platform empty (`Gearbox::fit_switch`).
         machine.payload_share = 0.0;
-        let least = (0..=32).map(|i| machine.load(theta_max * f64::from(i) / 32.0, 0.0).0).fold(f64::INFINITY, f64::min);
+        let least =
+            (0..=32).map(|i| machine.load(theta_max * f64::from(i) / 32.0, 0.0).0).fold(f64::INFINITY, f64::min);
         machine.payload_share = 1.0;
         machine.joint.gearbox.fit_switch(least);
         Ok(machine)

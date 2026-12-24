@@ -2213,32 +2213,32 @@ Prüfungen: Ein freier Grund von 17 kg und der Arm darauf, ohne Schwerkraft, in 
 
 Die Federn von `[base]` ziehen längs der eigenen Komponenten von x, was für eine kleine Neigung genau genug ist (die Steifigkeit eines wirklichen Grunds kennt man auf einige zehn Prozent). Das Gestell des T-Portals und der Maschinendateien (`frame_compliance`) ist der beidseitige Grund längs einer Achse, in Reihe mit diesem. Die Riementriebe der Maschinendateien zählen den Drall ihrer Riemenscheiben, Rotoren und Umlenkrollen um die Normale der Riemenebene (den des Rotors einer Spindel um deren Achse); der Schneckenmotor des Tischs dreht um die eigene Achse der Schnecke (`worm.motor_axis`), das T-Portal zählt den Drall seiner Umlenkrollen und den Drehimpuls seiner Riementrume (`idler_angular`, `belt_angular`); der Arm des Parallel-SCARA hat sein erstes Moment m c aus `mass.upper_arm_cg_m` (sein Gewicht liegt außerhalb der Ebene), die Rotoren der Kurbel- und Kurvenmaschinen drehen um −y mit ihrer Kurbel, Walze oder Scheibe (das Ritzel der Säge um y), und der Schnitt des Messers wirkt am Schnittpunkt.
 
-Die Zyklen der Standardkonfigurationen mit den mitgelieferten Schätzungen (`[base]` jeder Konfiguration): Grund aus → ein, einseitig → ein, beidseitig (`base_reaction`), Spitze des Schleppfehlers und Spitze des Fehlers im Verweilen (was das Prüfurteil zum Einschwingen beurteilt), m (rad, wo das Werkzeug eine Drehung ist oder die Gelenke sind). Gemessen am 15. November 2026, wiederholt am 17. November; nach den Modelländerungen vom November 2026 stichprobenweise am D3 (aus, einseitig), am T-Portal (aus) und an der Einzelachse (aus, beidseitig) geprüft, die bis zur dritten Stelle übereinstimmen, und am 21. November 2026 die Zeilen von T-Portal, Spindelachse, Zahnstangenachse, Parallel-SCARA und Hexapod (nach der Dämpfung von Spindel und Zahnstange, der Spindelsteifigkeit an der Mutter und dem Gewicht der Riementrume des T-Portals) und jede Zeile außer dem Sechsachsarm und dem Palettierer noch einmal am 26. November 2026 (die Zahlen oben; diese beiden am 28. November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, mit `--set effects.base_compliance=true` und dann `--set effects.base_reaction=true`); der H4 (sein Getriebe SP+ 100), der Rundtisch, der SCARA und der Sechsachsarm (mit der Kennlinie des Wellgetriebes des Gelenkbaukastens) noch einmal am 14. Dezember 2026; die beidseitigen Läufe dauerten 3- bis 10-mal so lange wie die einseitigen (der H4 161 s gegen 17 s, der SCARA 301 s gegen 34 s).
+Die Zyklen der Standardkonfigurationen mit den mitgelieferten Schätzungen (`[base]` jeder Konfiguration): Grund aus → ein, einseitig → ein, beidseitig (`base_reaction`), Spitze des Schleppfehlers und Spitze des Fehlers im Verweilen (was das Prüfurteil zum Einschwingen beurteilt), m (rad, wo das Werkzeug eine Drehung ist oder die Gelenke sind). Jede Zeile außer der der Kurbel- und Kurvenmaschinen gemessen am 24. Dezember 2026, mit den Gliedern des drehenden Grunds; vorher am 15. November 2026, wiederholt am 17. November; nach den Modelländerungen vom November 2026 stichprobenweise am D3 (aus, einseitig), am T-Portal (aus) und an der Einzelachse (aus, beidseitig) geprüft, die bis zur dritten Stelle übereinstimmen, und am 21. November 2026 die Zeilen von T-Portal, Spindelachse, Zahnstangenachse, Parallel-SCARA und Hexapod (nach der Dämpfung von Spindel und Zahnstange, der Spindelsteifigkeit an der Mutter und dem Gewicht der Riementrume des T-Portals) und jede Zeile außer dem Sechsachsarm und dem Palettierer noch einmal am 26. November 2026 (die Zahlen oben; diese beiden am 28. November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, mit `--set effects.base_compliance=true` und dann `--set effects.base_reaction=true`); der H4 (sein Getriebe SP+ 100), der Rundtisch, der SCARA und der Sechsachsarm (mit der Kennlinie des Wellgetriebes des Gelenkbaukastens) noch einmal am 14. Dezember 2026; die beidseitigen Läufe dauerten 3- bis 10-mal so lange wie die einseitigen (der H4 161 s gegen 17 s, der SCARA 301 s gegen 34 s).
 
 | Maschine | Grund | Spitze des Schleppfehlers aus → einseitig → beidseitig | Spitze im Verweilen aus → einseitig → beidseitig |
 | --- | --- | --- | --- |
-| D2 | 300 kg, 15/15/40 Hz | 1,061e-3 → 1,270e-3 → 1,277e-3 | 3,696e-4 → 3,714e-4 → 3,555e-4 |
-| D3 | 300 kg, 15/15/40 Hz | 1,460e-3 → 1,601e-3 → 1,625e-3 | 3,052e-4 → 3,177e-4 → 3,002e-4 |
-| D4 | 300 kg, 15/15/40 Hz | 3,655e-3 → 3,806e-3 → 3,844e-3 | 3,879e-4 → 3,463e-4 → 3,707e-4 |
-| H4 | 300 kg, 15/15/40 Hz | 1,913e-3 → 2,196e-3 → 2,222e-3 | 3,636e-4 → 3,686e-4 → 3,417e-4 |
-| H4, seine Drehung c (rad) | | 1,761e-2 → 1,761e-2 → 1,699e-2 | 3,273e-3 → 3,273e-3 → 3,385e-3 |
-| Lineardelta | 300 kg, 15/15/40 Hz | 7,004e-4 → 7,136e-4 → 6,811e-4 | 7,352e-5 → 9,171e-5 → 6,653e-5 |
-| Parallel-SCARA | 300 kg, 15/15/40 Hz | 1,012e-3 → 1,227e-3 → 1,336e-3 | 3,347e-4 → 5,910e-4 → 3,200e-4 |
-| T-Portal | 150 kg, 20/20/50 Hz | 2,015e-4 → 2,759e-4 → 2,358e-4 | 4,88e-5 → 5,03e-5 → 5,49e-5 |
-| Einzelachse | 100 kg, 25 Hz längs x | 2,011e-4 → 2,115e-4 → 2,078e-4 | 2,076e-5 → 2,534e-5 → 2,542e-5 |
-| Spindelachse | 100 kg, 25 Hz längs x | 7,985e-5 → 1,764e-4 → 1,819e-4 | 4,52e-5 → 1,181e-4 → 1,040e-4 |
-| Zahnstangenachse | 100 kg, 25 Hz längs x | 1,184e-4 → 4,012e-4 → 3,643e-4 | 6,17e-5 → 1,634e-4 → 9,30e-5 |
-| Linearmotorachse | 100 kg, 25 Hz längs x | 5,652e-5 → 2,538e-4 → 2,776e-4 | 2,954e-5 → 1,324e-4 → 1,460e-4 |
-| Rundtisch (rad) | 20 kg m², 30 Hz Verdrehung | 1,813e-3 → 2,026e-3 → 2,035e-3 | 3,41e-5 → 4,04e-5 → 4,63e-5 |
-| SCARA (rad, Gelenke) | 30 kg m² Neigungen, 5 Verdrehung | 1,504e-3 → 1,504e-3 → 1,538e-3 | 2,705e-4 → 2,705e-4 → 2,721e-4 |
-| Sechsachsarm (rad, Gelenke) | 60 kg m² Neigungen, 10 Verdrehung | 2.796e-3 → 2.796e-3 → abgelehnt | 1.533e-3 → 1.533e-3 → abgelehnt |
-| Palettierer (m) | wie der Sechsachsarm | 5.794e-3 → 7.071e-3 → abgelehnt | 2.185e-3 → 2.735e-3 → abgelehnt |
+| D2 | 300 kg, 15/15/40 Hz | 1,061e-3 → 1,270e-3 → 1,273e-3 | 3,696e-4 → 3,714e-4 → 3,573e-4 |
+| D3 | 300 kg, 15/15/40 Hz | 1,460e-3 → 1,601e-3 → 1,622e-3 | 3,052e-4 → 3,177e-4 → 3,017e-4 |
+| D4 | 300 kg, 15/15/40 Hz | 3,655e-3 → 3,806e-3 → 3,841e-3 | 3,879e-4 → 3,463e-4 → 3,709e-4 |
+| H4 | 300 kg, 15/15/40 Hz | 1,913e-3 → 2,196e-3 → 2,218e-3 | 3,636e-4 → 3,686e-4 → 3,428e-4 |
+| H4, seine Drehung c (rad) | | 1,761e-2 → 1,761e-2 → 1,697e-2 | 3,272e-3 → 3,272e-3 → 3,387e-3 |
+| Lineardelta | 300 kg, 15/15/40 Hz | 6,613e-4 → 6,790e-4 → 6,418e-4 | 6,332e-5 → 9,257e-5 → 6,752e-5 |
+| Parallel-SCARA | 300 kg, 15/15/40 Hz | 1,018e-3 → 1,231e-3 → 1,353e-3 | 3,215e-4 → 5,893e-4 → 3,193e-4 |
+| T-Portal | 150 kg, 20/20/50 Hz | 1,984e-4 → 2,708e-4 → 2,337e-4 | 4,933e-5 → 5,092e-5 → 5,557e-5 |
+| Einzelachse | 100 kg, 25 Hz längs x | 1,936e-4 → 2,044e-4 → 2,013e-4 | 1,918e-5 → 2,369e-5 → 2,361e-5 |
+| Spindelachse | 100 kg, 25 Hz längs x | 6,552e-5 → 1,614e-4 → 1,755e-4 | 4,019e-5 → 1,120e-4 → 9,437e-5 |
+| Zahnstangenachse | 100 kg, 25 Hz längs x | 1,184e-4 → 4,012e-4 → 3,644e-4 | 6,167e-5 → 1,634e-4 → 8,540e-5 |
+| Linearmotorachse | 100 kg, 25 Hz längs x | 5,652e-5 → 2,538e-4 → 3,198e-4 | 2,954e-5 → 1,324e-4 → 1,418e-4 |
+| Rundtisch (rad) | 20 kg m², 30 Hz Verdrehung | 1,813e-3 → 2,026e-3 → 2,035e-3 | 3,406e-5 → 4,038e-5 → 4,634e-5 |
+| SCARA (rad, Gelenke) | 30 kg m² Neigungen, 5 Verdrehung | 1,504e-3 → 1,504e-3 → 1,539e-3 | 2,705e-4 → 2,705e-4 → 2,724e-4 |
+| Sechsachsarm (rad, Gelenke) | 100 kg m² Neigungen, 12 Verdrehung | 2,796e-3 → 2,796e-3 → 2,831e-3 | 1,533e-3 → 1,533e-3 → 1,536e-3 |
+| Palettierer (m) | 260 kg m² Neigungen, 80 Verdrehung | 5,794e-3 → 6,084e-3 → 6,078e-3 | 2,185e-3 → 2,311e-3 → 2,345e-3 |
 | Schubkurbel, Rotationsmesser, fliegende Säge, Kurvenscheibe | 20 kg m², 30 Hz Verdrehung um z | unverändert (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad aus; einseitig und beidseitig gleich, 26. November) | unverändert |
-| Hexapod | 150 kg, 20/20/50 Hz | 2,540e-5 → 1,470e-4 → 1,482e-4 | 1,551e-5 → 4,144e-5 → 4,65e-5 |
+| Hexapod | 150 kg, 20/20/50 Hz | 2,830e-5 → 1,505e-4 → 1,558e-4 | 1,746e-5 → 4,196e-5 → 4,571e-5 |
 | Ebener Seilroboter | 20 kg m², 30 Hz Verdrehung um z | 7.142e-4, unverändert | 1.577e-4, unverändert |
-| Räumlicher Seilroboter, seine Drehung (rad) | wie der ebene | 1.441e-3, unverändert (Ort 2.977e-4 m unverändert) | 7.217e-4 → 7.204e-4 → 7.138e-4 (Ort 3.674e-5 → 3.680e-5 → 3.704e-5 m) |
+| Räumlicher Seilroboter, seine Drehung (rad) | wie der ebene | 1.441e-3, unverändert (Ort 2.977e-4 m unverändert) | 7.217e-4 → 7.205e-4 → 7.143e-4 (Ort 3.674e-5 → 3.680e-5 → 3.700e-5 m) |
 
-Der Fehler der Deltas im Verweilen ist ihr eigenes Einschwingen, das die 0,1 mm Schwanken des Grunds in der Phase verschiebt; der Schleppfehler des T-Portals wächst einseitig um 37 %, da seine Querfahrt das Gestell längs x schiebt, und beidseitig um 17 %, wo die Antriebe den Wagen gegen das Schwanken des Gestells halten, sein Fehler im Verweilen ist aber um 13 % höher. Die Achsen auf ihrem Bett (25 Hz) spüren es am meisten: Einseitig steht das Schwanken des Betts ganz im Fehler des Werkzeugs, beidseitig ist der Fehler der Zahnstangenachse im Verweilen um 43 % kleiner, da ihr Antrieb den Schlitten über dem bewegten Bett still hält. Wo das Werkzeug die Gelenke sind (SCARA, Sechsachsarm), bewegt der einseitige Grund nichts (`base_shift`), und nur der beidseitige zeigt sich, in den Motoren. Beidseitig wurden der Sechsachsarm und der Palettierer abgelehnt: Die 60 kg m² ihres Sockels um x sind weniger, als der Arm dort auf ihm bewegt (64,6 kg m²; der Palettierer 110 und 185 kg m² um x und y), `base.inertia_*_kgm2` dieser Konfigurationen muss also erhöht werden, bevor sie auf einem beidseitigen Grund stehen können. Der Grund der Kurbel- und Kurvenmaschinen dreht nur um z, und ihre Bewegung liegt in der x-z-Ebene: Er bewegt sich nicht. Der beidseitige Zyklus des Hexapods (elastische Beine), am 15. November nach 20 Minuten abgebrochen, lief am 17. November.
+Der Fehler der Deltas im Verweilen ist ihr eigenes Einschwingen, das die 0,1 mm Schwanken des Grunds in der Phase verschiebt; der Schleppfehler des T-Portals wächst einseitig um 36 %, da seine Querfahrt das Gestell längs x schiebt, und beidseitig um 18 %, wo die Antriebe den Wagen gegen das Schwanken des Gestells halten, sein Fehler im Verweilen ist aber um 13 % höher. Die Achsen auf ihrem Bett (25 Hz) spüren es am meisten: Einseitig steht das Schwanken des Betts ganz im Fehler des Werkzeugs, beidseitig ist der Fehler der Zahnstangenachse im Verweilen um 48 % kleiner, da ihr Antrieb den Schlitten über dem bewegten Bett still hält. Wo das Werkzeug die Gelenke sind (SCARA, Sechsachsarm), bewegt der einseitige Grund nichts (`base_shift`), und nur der beidseitige zeigt sich, in den Motoren. Der Sechsachsarm und der Palettierer wurden bis zum 23. Dezember beidseitig abgelehnt, da die eingestellte Trägheit ihres Sockels kleiner war als die eigene des Arms; mit der angehobenen verschiebt der Grund ihre Fehler um 1 bis 7 %. Der Grund der Kurbel- und Kurvenmaschinen dreht nur um z, und ihre Bewegung liegt in der x-z-Ebene: Er bewegt sich nicht. Der beidseitige Zyklus des Hexapods (elastische Beine), am 15. November nach 20 Minuten abgebrochen, lief am 17. November.
 
 ## Bewegungssteuerung
 
@@ -3340,30 +3340,31 @@ Durchlauf k + 1        der Fixpunkt des geraden Verlaufs durch die Durchläufe: 
                        korrigiert, so dass sie auch durch jeden früheren Durchlauf geht (Broydens Korrektur); m allein,
                        wo dieser Schritt länger als 2 max |s_k − r_k| ist
                        oder, wo Durchläufe innerhalb von 1 K auf beiden Seiten liegen, das Gleichgewicht r = Σ λ_k r_k, Σ λ_k (s_k − r_k) = 0
-Ende                   wenn max |s_k − r_k| ≤ 0.1 K (WARM_START_TOLERANCE_K), oder nach 4 warmen Durchläufen (WARM_START_PASSES)
+Ende                   wenn max |s_k − r_k| ≤ 0.1 K (WARM_START_TOLERANCE_K), oder nach 4 warmen Durchläufen (WARM_START_PASSES), sobald einer
+                       innerhalb von 0.1 K des Gleichgewichts begann, oder nach 12 (WARM_START_PASSES_MOST)
 ```
 
 Der Schritt: Eine wärmere Führung oder ein wärmeres Getriebe verliert weniger (der Schmierstoff wird dünner), die Übertemperatur, bei der sich ein Durchlauf einschwingt, fällt also mit der, bei der er beginnt, und einfaches Einsetzen r = s pendelt auf den Fixpunkt zu; an der Führung der EXCT-30 (Steigung etwa −0,4) lag es nach vier Durchläufen noch 0,3 K daneben. Die eingeschwungene Übertemperatur einer Wicklung hängt allein von ihrem Strom ab, den eine wärmere Führung ändert: Eine Steigung je Übertemperatur hält das für die der Wicklung selbst, und mit den früheren Durchläufen in B wird es davon getrennt (so viele Durchläufe wie Übertemperaturen geben ganz B; `the_warm_start_finds_the_fixed_point_of_rises_that_act_on_each_other`).
 
 Der letzte gemessene Durchlauf ist das Ergebnis; `CycleLoad::warm_start` hat die warmen Durchläufe und die letzte Änderung und die Prüfurteile eine Zeile `thermal-warm-start` (diese Änderung gegen 0,1 K). Eine Übertemperatur, die sich nicht einschwingt (eine Wicklung, die über das hinaus belastet ist, was ihr Kupfer abgeben kann), beendet die Iteration sofort, nicht konvergiert. Ebenso ein Lauf, der in einem warmen Durchlauf anhält (ein Antrieb schaltet ab, die Maschine trifft ein Hindernis); einer, der anhält, bevor ein warmer Durchlauf begann, wurde aus dem Kalten gemessen, wie `CycleLoad::warm_start` dann sagt. Keiner von beiden hat eine Zeile `thermal-warm-start`: Das Abschalten, der Zusammenstoß oder `motor-thermal` fällt dafür durch. Über einen gemessenen Durchlauf driften die Übertemperaturen mit ihren Zeitkonstanten, um ein hundertstel Kelvin in einem Zyklus von Sekunden. Eine Trajektorie oder Bahn (`analyze --path`) zählt als Zyklus, der sich wiederholt: Zwischen den Durchläufen fährt die Maschine zu ihrem Anfang zurück (`Command::MoveTo`) und ruht 0,3 s; danach werden die Übertemperaturen gesetzt, und was der Rückweg an einer schwach gedämpften Maschine schwingend zurückließ, ist im nächsten Durchlauf. Jeder warme Durchlauf kostet einen Zyklus mehr. An den mitgelieferten Konfigurationen einer (die Wicklungen allein konvergieren in einem: ihre eingeschwungene Übertemperatur hängt nur vom Strom ab); mit eingeschalteter Teilerwärmung und Rückwirkung zwei (T-Portal, Delta-Picker) oder drei (Einzelachse, EXCT-30, die 0,045 K daneben endet). `verdicts` am Standard-T-Portal mit eingeschalteter Rückwirkung dauerte 3,8 s gegen 2,9 s aus dem Kalten.
 
-Wo die Durchläufe nicht innerhalb der 4 warmen konvergieren, können sich die eingeschwungenen Übertemperaturen über eine Periode von 2 oder 3 Durchläufen
+Wo die Durchläufe nicht innerhalb von 4 warmen konvergieren, können sich die eingeschwungenen Übertemperaturen über eine Periode von 2 oder 3 Durchläufen
 wiederholen (eine Aufnahme, die zwischen zwei Orten wechselt): `period_of` findet sie, und der Warmstart macht mit Spannen dieser Periode weiter,
-als eine gemessen. Wo es keine gibt, wird noch eine Spanne ab den Übertemperaturen gefahren, mit denen die letzte begann, wobei die letzte der
-gemessene Durchlauf bleibt (`WarmStart::repeat`, Zeile `thermal-cycle-repeat` der Prüfurteile): Zwei mit denselben Übertemperaturen begonnene Durchläufe schwingen sich gleich ein, es sei denn, die
-Bewegung des Zyklus selbst ist von Durchlauf zu Durchlauf verschieden, ein Abstand jenseits der Toleranz sagt also, dass sich der Zyklus nicht wiederholt. Der Kran
-mit `effects.hook_block` in seinem ungeformten Zyklus ist ein solcher: Das Doppelpendel trägt das Pendeln, das ein Durchlauf übrig lässt
-(0,5 m in den Verweilzeiten), in den nächsten, die Wicklung der Brücke schwingt sich Durchlauf für Durchlauf bei etwa gleichem Beginn bei 1,9 bis 4,7 K ein,
-und keine Starttemperatur beruhigt das; geformt, das Pendeln herausgenommen, konvergiert er auf 0,015 K.
+als eine gemessen. Wo es keine gibt, schwingt sich keine Übertemperatur bei sich selbst ein, aus einem von zwei Gründen:
 
-Die eingeschwungene Übertemperatur kann auch springen: Die EXCT-30 mit einigen 1FK2-Motoren in der ungünstigsten Ecke ihrer Schranken, ihr Drehzahlregler nahe
-an seiner Grenze, schwingt bei einem 0,05 K höheren Beginn etwas länger oder kürzer nach, und ihre Wicklungen schwingen sich 0,7 K auseinander ein, obwohl zwei
-Durchläufe ab denselben Übertemperaturen auf 0,002 K gleich enden. Dann schwingt sich keine Übertemperatur bei sich selbst ein. Die Maschine, deren Übertemperaturen sich je Durchlauf um etwa
-ein Tausendstel des Unterschieds bewegen, bleibt am Sprung, einige Durchläufe auf jeder Seite davon: das Gleichgewicht r oben, wo
-der mittlere Verlust der Durchläufe die Übertemperatur hält (`the_warm_start_stays_at_the_jump_of_a_settled_rise`). Der gemessene Durchlauf
-beginnt dort, `thermal-warm-start` sagt, wie weit dieser Beginn vom Gleichgewicht liegt und wie viel dem Gleichgewicht
-zum Schließen fehlt, und `thermal-cycle-repeat`, dass sich ein zweiter Durchlauf von dort gleich einschwingt. Der gemessene Durchlauf selbst ist eine der
-beiden Seiten: Die Übertemperatur seiner Wicklung liegt um bis zu dem Sprung neben dem Mittel.
+- Die eingeschwungene Übertemperatur springt. Die EXCT-30 mit einigen 1FK2-Motoren in den ungünstigsten Ecken ihrer Schranken, ihr Drehzahlregler nahe an seiner
+  Grenze, schwingt bei einem 0,05 K höheren Beginn etwas länger oder kürzer nach, und ihre Wicklungen schwingen sich 0,7 K auseinander ein.
+- Der Zyklus wiederholt sich nicht: Was ein Durchlauf in Bewegung lässt, geht in den nächsten über. Der Kran mit `effects.hook_block` in
+  seinem ungeformten Zyklus: Das Doppelpendel trägt das Pendeln weiter (0,5 m in den Verweilzeiten), und die Wicklung der Brücke schwingt sich Durchlauf für Durchlauf
+  bei etwa gleichem Beginn bei 1,9 bis 4,7 K ein; geformt, das Pendeln herausgenommen, konvergiert er auf 0,015 K.
+
+Die Maschine, deren Übertemperaturen sich je Durchlauf um etwa ein Tausendstel des Unterschieds bewegen, bleibt dann beim Gleichgewicht r oben,
+wo der mittlere Verlust der Durchläufe die Übertemperatur hält (`the_warm_start_stays_at_the_jump_of_a_settled_rise`). Der Warmstart
+macht weiter, bis ein Durchlauf dort beginnt, und der ist der gemessene; `thermal-warm-start` ist, wie weit sein Beginn vom
+Gleichgewicht liegt, plus was dem Gleichgewicht zum Schließen fehlt. Ein weiterer Durchlauf beginnt bei denselben Übertemperaturen (`WarmStart::repeat`, Zeile
+`thermal-cycle-repeat` der Prüfurteile): Schwingen sich die beiden gleich ein, springt die Übertemperatur dort; liegen sie weiter auseinander als die Toleranz, ist die Bewegung selbst
+von Durchlauf zu Durchlauf verschieden. Der gemessene Durchlauf ist einer von denen, die sich ausgleichen: Die Übertemperatur seiner Wicklung liegt um bis zu deren Streuung neben
+dem Mittel.
 
 Was er verschiebt: Die Wicklungen schwingen sich in den mitgelieferten Zyklen bei 1 bis 2 K ein, die mitgelieferten Prüfurteile ändern sich also in der vierten Stelle. Mit eingeschalteter Teilerwärmung und Rückwirkung schwingt sich die Führung der Einzelachse bei 10,03 K statt 12,51 K ein (ihre viskose Reibung ist dort das 0,637-Fache der kalten, nicht das 1-Fache), und ihr `gearbox-continuous` fällt von 0,806 auf 0,695 N m; die Führung des T-Portals bei 3,86 K statt 4,19 K; die X-Führung der EXCT-30 bei 15,90 K statt 23,68 K, ihre Wicklungen bei 8,87 und 8,51 K statt 9,04 und 8,62 K (`sim-cli verdicts` mit `--set effects.part_heating=true` und zusätzlich `--set effects.thermal_feedback=true`, 26. November 2026, Wicklungen mit `sim-cli analyze`; 9,05 am 21. November; 8,81 und 8,46 K statt 8,98 und 8,56 K am 17. November; vorher 6,62 und 6,08 K statt 6,88 und 6,24 K). Eine auf 0,5 A bemessene Wicklung (Einzelachse) schwingt sich bei 73,8 K ein, und der Kupferverlust des gemessenen Durchlaufs ist R (1 + 0,0039 · 73,8) I² = 1,026 W statt der kalten 0,797 W.
 

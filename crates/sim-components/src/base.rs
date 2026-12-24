@@ -714,8 +714,7 @@ impl Based {
         let (nu, g) = (turned.rate, tmul(&turned.r, r.gravity));
         let (now, then) = (self.first_moment(&f), first_of(&r.at_rest));
         let more = f.mass - r.at_rest[0][0];
-        let weight: f64 =
-            (0..3).map(|k| more * r.gravity[k] * d[k] + (g[k] - r.gravity[k]) * (now[k] - then[k])).sum();
+        let weight: f64 = (0..3).map(|k| more * r.gravity[k] * d[k] + (g[k] - r.gravity[k]) * (now[k] - then[k])).sum();
         [
             0.5 * dot6(&nu, &mul6(&self.whole_mass(r, &f), &nu)) + dot6(&nu, &momentum(&f, self.pivot)),
             -weight,
@@ -1658,7 +1657,13 @@ mod tests {
 
     /// `inner` at `pose` on a base that nothing holds (springs at zero), free along `dofs`, `whole` all that sways with it at
     /// that pose about `pivot`, base and machine together: a free-floating pair. With its state at rest.
-    fn floating(inner: Box<dyn Machine>, pose: f64, pivot: [f64; 3], dofs: &[usize], whole: [f64; 6]) -> (Based, Vec<f64>) {
+    fn floating(
+        inner: Box<dyn Machine>,
+        pose: f64,
+        pivot: [f64; 3],
+        dofs: &[usize],
+        whole: [f64; 6],
+    ) -> (Based, Vec<f64>) {
         let (mut state, mut torque) = (Vec::new(), [0.0]);
         inner.equilibrium(&[pose], &mut state, &mut torque);
         let at_rest = inner.frame_momentum(&state).unwrap();
@@ -1684,9 +1689,9 @@ mod tests {
     /// 20 kg and 2, 2.5 and 3 kg m^2 about the pivot (0.1, 0.05, -0.2) in all at the start pose, nothing holding them, no
     /// gravity. The base starts turning at (0.4, -0.2, 0.6) rad/s and a torque pulse swings the arm. Checked with the two
     /// bodies' own places over ground, not with the machine's formulas: the arm's mass at u + P + R (r - P), its speed that
-    /// place's change (central differences over 1 us of the motion); the base body with its centre of mass at c_b = -3 (r0
-    /// - P) / 17 from the pivot (so that the two balance there at the start) and its inertia what is left of the 2, 2.5 and
-    /// 3 about it; the rotor J (w_y - a') about the arm's axis. Their linear momentum and their angular momentum about the
+    /// place's change (central differences over 1 us of the motion); the base body with its centre of mass at
+    /// c_b = 3 (P - r0) / 17 from the pivot (so that the two balance there at the start) and its inertia what is left of
+    /// the 2, 2.5 and 3 about it; the rotor J (w_y - a') about the arm's axis. Their linear momentum and their angular momentum about the
     /// ground's origin stay at their start values to 1e-8 of the largest part for 1 s, while the base turns by 0.6 rad.
     /// (With the turning base's own terms left out, as before 23 December 2026, 1.5e-1 of it is gone.)
     #[test]
@@ -1719,7 +1724,8 @@ mod tests {
             let (arm_at, base_at, r) = at(s);
             let (va, vb) = (speed(arm_on, arm_back), speed(base_on, base_back));
             // The base's turn over 2 us in its own axes.
-            let w = crate::rigid::log(&crate::rigid::matmul(&crate::rigid::transpose(&r_back), &r_on)).map(|w| w / (2.0 * H));
+            let w = crate::rigid::log(&crate::rigid::matmul(&crate::rigid::transpose(&r_back), &r_on))
+                .map(|w| w / (2.0 * H));
             let mut own_turn = crate::rigid::mul(&body, w);
             own_turn[1] -= 0.02 * s[1];
             let turning = crate::rigid::mul(&r, own_turn);
@@ -1757,8 +1763,7 @@ mod tests {
     /// v = sqrt((20 - 200 / 13) / 2) = 1.519109 m/s. Without the base's terms on it the slider stood still.
     #[test]
     fn a_slider_flung_out_slows_the_turning_base_as_a_skaters_arms_do() {
-        let (m, mut state) =
-            floating(Box::new(slider()), 0.5, [0.0; 3], &[5], [200.0, 200.0, 200.0, 10.0, 10.0, 10.0]);
+        let (m, mut state) = floating(Box::new(slider()), 0.5, [0.0; 3], &[5], [200.0, 200.0, 200.0, 10.0, 10.0, 10.0]);
         state[3] = 2.0;
         let energy = m.energy(&state);
         let mut rk = Rk4::new(state.len());

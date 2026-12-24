@@ -1048,13 +1048,20 @@ fn the_rewind_roll_grows_into_a_wall_beside_it() {
     let radius = |s: f64| (0.045f64 * 0.045 + 50e-6 * s / std::f64::consts::PI).sqrt();
     let deep = radius(start + 3.0) - radius(start) - 5e-5;
     let face = 0.35 + radius(start) + 5e-5;
-    let wall = format!("obstacles = [{{ name = \"wall\", centre_m = [{}, 0.0, 0.0], size_m = [2.0, 5.0, 0.1] }}]", face + 1.0);
+    let wall =
+        format!("obstacles = [{{ name = \"wall\", centre_m = [{}, 0.0, 0.0], size_m = [2.0, 5.0, 0.1] }}]", face + 1.0);
     let mut sim = Sim::new(entry, &with(entry, &[&wall, "effects.crash = true"])).unwrap();
     let points = sim.plan_path(&[Piece::Line(vec![start + 3.0])], false).unwrap();
     let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
     let budget = load.budget.unwrap();
     let crash = budget.rows.iter().find(|r| r.id == "crash").map_or(0.0, |r| r.energy);
-    println!("{} m deep, by hand {deep}; {} N; crash {crash} J of {} J, {} open", -sim.clearance, sim.contact_force, budget.supply, budget.unaccounted());
+    println!(
+        "{} m deep, by hand {deep}; {} N; crash {crash} J of {} J, {} open",
+        -sim.clearance,
+        sim.contact_force,
+        budget.supply,
+        budget.unaccounted()
+    );
     assert!(deep > 1e-4 && (-sim.clearance / deep - 1.0).abs() < 0.01, "{} against {deep}", -sim.clearance);
     assert!((sim.contact_force / (1e7 * deep) - 1.0).abs() < 0.01, "{} N", sim.contact_force);
     assert!((crash / (0.5e7 * deep * deep) - 1.0).abs() < 0.03, "crash {crash} J");
@@ -1526,7 +1533,11 @@ fn every_part_is_pushed_at_its_own_speed() {
             let off = (own.iter().zip(&by_slopes))
                 .map(|(a, b)| size(std::array::from_fn(|i| a[i] - b[i])))
                 .fold(0.0, f64::max);
-            println!("{} {settings:?}: {} points, {n} coordinates, fastest {fastest} m/s, off by {off}", entry.id, own.len());
+            println!(
+                "{} {settings:?}: {} points, {n} coordinates, fastest {fastest} m/s, off by {off}",
+                entry.id,
+                own.len()
+            );
             if !(off < 1e-4 * fastest.max(1e-3)) {
                 wrong.push(format!("{} {settings:?}: off by {off} of {fastest} m/s", entry.id));
             }
