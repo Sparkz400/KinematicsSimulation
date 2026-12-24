@@ -445,6 +445,7 @@ motor 1FK2205-2AF 230v: motor.torque_constant_at_max_current_nm_a = Float(1.1368
 motor 1FK2205-2AF 230v: motor.torque_constant_nm_a = Float(1.2413793103448276)
 motor 1FK2205-2AF 230v: ratings.braking_threshold_v = Float(470.64558757171403)
 motor 1FK2205-2AF 230v: ratings.dc_link_overvoltage_v = Float(539.6764004383421)
+motor 1FK2205-2AF 230v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-2AF 230v: paired "6SL3210-5HB10-8UF0", mass Some(3.75)
 motor 1FK2205-2AF 230v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-2AF 230v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -468,6 +469,7 @@ motor 1FK2205-4AF 230v: motor.torque_constant_at_max_current_nm_a = Float(1.1920
 motor 1FK2205-4AF 230v: motor.torque_constant_nm_a = Float(1.276595744680851)
 motor 1FK2205-4AF 230v: ratings.braking_threshold_v = Float(470.64558757171403)
 motor 1FK2205-4AF 230v: ratings.dc_link_overvoltage_v = Float(539.6764004383421)
+motor 1FK2205-4AF 230v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-4AF 230v: paired "6SL3210-5HE11-5UF0", mass Some(5.2)
 motor 1FK2205-4AF 230v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-4AF 230v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -2209,6 +2211,7 @@ motor 1FK2205-2AF 400v: motor.torque_constant_at_max_current_nm_a = Float(1.1368
 motor 1FK2205-2AF 400v: motor.torque_constant_nm_a = Float(1.2413793103448276)
 motor 1FK2205-2AF 400v: ratings.braking_threshold_v = Float(781.9957455037711)
 motor 1FK2205-2AF 400v: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
+motor 1FK2205-2AF 400v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-2AF 400v: paired "6SL3210-5HE11-0UF0", mass Some(3.75)
 motor 1FK2205-2AF 400v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-2AF 400v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -2232,6 +2235,7 @@ motor 1FK2205-4AF 400v: motor.torque_constant_at_max_current_nm_a = Float(1.1920
 motor 1FK2205-4AF 400v: motor.torque_constant_nm_a = Float(1.276595744680851)
 motor 1FK2205-4AF 400v: ratings.braking_threshold_v = Float(781.9957455037711)
 motor 1FK2205-4AF 400v: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
+motor 1FK2205-4AF 400v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-4AF 400v: paired "6SL3210-5HE11-5UF0", mass Some(5.2)
 motor 1FK2205-4AF 400v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-4AF 400v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -8154,6 +8158,7 @@ motor 1FK2205-2AF s120: motor.torque_constant_at_max_current_nm_a = Float(1.1368
 motor 1FK2205-2AF s120: motor.torque_constant_nm_a = Float(1.2413793103448276)
 motor 1FK2205-2AF s120: ratings.braking_threshold_v = Float(781.9957455037711)
 motor 1FK2205-2AF s120: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
+motor 1FK2205-2AF s120: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-2AF s120: paired "6SL3120-1TE13-0AD0", mass Some(3.75)
 motor 1FK2205-2AF s120: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-2AF s120: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -8177,6 +8182,7 @@ motor 1FK2205-4AF s120: motor.torque_constant_at_max_current_nm_a = Float(1.1920
 motor 1FK2205-4AF s120: motor.torque_constant_nm_a = Float(1.276595744680851)
 motor 1FK2205-4AF s120: ratings.braking_threshold_v = Float(781.9957455037711)
 motor 1FK2205-4AF s120: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
+motor 1FK2205-4AF s120: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-4AF s120: paired "6SL3120-1TE15-0AD0", mass Some(5.2)
 motor 1FK2205-4AF s120: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-4AF s120: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -9625,6 +9631,7 @@ motor 1FK2205-2AF s210new-230v: motor.torque_constant_at_max_current_nm_a = Floa
 motor 1FK2205-2AF s210new-230v: motor.torque_constant_nm_a = Float(1.2413793103448276)
 motor 1FK2205-2AF s210new-230v: ratings.braking_threshold_v = Float(470.64558757171403)
 motor 1FK2205-2AF s210new-230v: ratings.dc_link_overvoltage_v = Float(539.6764004383421)
+motor 1FK2205-2AF s210new-230v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-2AF s210new-230v: paired "6SL5310-1BB10-8CF0", mass Some(3.75)
 motor 1FK2205-2AF s210new-230v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-2AF s210new-230v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -9648,6 +9655,7 @@ motor 1FK2205-4AF s210new-230v: motor.torque_constant_at_max_current_nm_a = Floa
 motor 1FK2205-4AF s210new-230v: motor.torque_constant_nm_a = Float(1.276595744680851)
 motor 1FK2205-4AF s210new-230v: ratings.braking_threshold_v = Float(470.64558757171403)
 motor 1FK2205-4AF s210new-230v: ratings.dc_link_overvoltage_v = Float(539.6764004383421)
+motor 1FK2205-4AF s210new-230v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-4AF s210new-230v: paired "6SL5310-1BE11-5DF0", mass Some(5.2)
 motor 1FK2205-4AF s210new-230v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-4AF s210new-230v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -11389,6 +11397,7 @@ motor 1FK2205-2AF s210new-400v: motor.torque_constant_at_max_current_nm_a = Floa
 motor 1FK2205-2AF s210new-400v: motor.torque_constant_nm_a = Float(1.2413793103448276)
 motor 1FK2205-2AF s210new-400v: ratings.braking_threshold_v = Float(781.9957455037711)
 motor 1FK2205-2AF s210new-400v: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
+motor 1FK2205-2AF s210new-400v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-2AF s210new-400v: paired "6SL5310-1BE11-0DF0", mass Some(3.75)
 motor 1FK2205-2AF s210new-400v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-2AF s210new-400v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -11412,6 +11421,7 @@ motor 1FK2205-4AF s210new-400v: motor.torque_constant_at_max_current_nm_a = Floa
 motor 1FK2205-4AF s210new-400v: motor.torque_constant_nm_a = Float(1.276595744680851)
 motor 1FK2205-4AF s210new-400v: ratings.braking_threshold_v = Float(781.9957455037711)
 motor 1FK2205-4AF s210new-400v: ratings.dc_link_overvoltage_v = Float(896.6930961129376)
+motor 1FK2205-4AF s210new-400v: ratings.motor_bearing_load_rating_n = Float(13104.0)
 motor 1FK2205-4AF s210new-400v: paired "6SL5310-1BE11-5DF0", mass Some(5.2)
 motor 1FK2205-4AF s210new-400v: NRB ["NRB060-05-3", "NRB060-05-4", "NRB060-05-5", "NRB060-05-7", "NRB060-05-8", "NRB060-05-9", "NRB080-05-3", "NRB080-05-4", "NRB080-05-5", "NRB080-05-7", "NRB080-05-8", "NRB080-05-10", "NRB080-05-9", "NRB120-05-3", "NRB120-05-4", "NRB120-05-5", "NRB120-05-7", "NRB120-05-8", "NRB120-05-10", "NRB120-05-9", "NRB160-05-3", "NRB160-05-4", "NRB160-05-5", "NRB160-05-8"]
 motor 1FK2205-4AF s210new-400v: NRK ["NRK070-05-3", "NRK070-05-4", "NRK070-05-5", "NRK070-05-7", "NRK070-05-8", "NRK070-05-9", "NRK090-05-3", "NRK090-05-4", "NRK090-05-5", "NRK090-05-7", "NRK090-05-8", "NRK090-05-10", "NRK090-05-9", "NRK120-05-3", "NRK120-05-4", "NRK120-05-5", "NRK120-05-7", "NRK120-05-8", "NRK120-05-10", "NRK120-05-9", "NRK155-05-4", "NRK155-05-5", "NRK155-05-10"]
@@ -73183,6 +73193,7 @@ axis EXCT-100 on exct: parts.drive = String("")
 axis EXCT-100 on exct: parts.motor = String("")
 axis EXCT-100 on exct: ratings.belt_max_tension_n = Float(2140.7142857142853)
 axis EXCT-100 on exct: ratings.belt_teeth_in_mesh = Float(12.5)
+axis EXCT-100 on exct: ratings.motor_bearing_load_rating_n = Float(13104.0)
 axis EXCT-100 on exct: ratings.pulley_max_torque_nm = Float(22.1)
 axis EXCT-100 on exct, no machine: belt.mass_kg_m = Float(0.09785714285714285)
 axis EXCT-100 on exct, no machine: belt.stiffness_ea_n = Float(666666.6666666666)
@@ -73212,6 +73223,7 @@ axis EXCT-30 on exct: motor.torque_constant_nm_a = Float(1.276595744680851)
 axis EXCT-30 on exct: parts.drive = String("")
 axis EXCT-30 on exct: parts.motor = String("")
 axis EXCT-30 on exct: ratings.belt_max_tension_n = Float(2140.7142857142853)
+axis EXCT-30 on exct: ratings.motor_bearing_load_rating_n = Float(13104.0)
 axis EXCT-30 on exct, no machine: belt.mass_kg_m = Float(0.09785714285714285)
 axis EXCT-30 on exct, no machine: belt.stiffness_ea_n = Float(666666.6666666666)
 axis EXCT-30 on exct, no machine: ratings.belt_max_tension_n = Float(2140.7142857142853)
@@ -73237,6 +73249,7 @@ axis ELZI-30 on exct: parts.motor = String("")
 axis ELZI-30 on exct: ratings.belt_max_tension_n = Float(1005.0)
 axis ELZI-30 on exct: ratings.belt_teeth_in_mesh = Float(12.0)
 axis ELZI-30 on exct: ratings.belt_width_mm = Float(15.0)
+axis ELZI-30 on exct: ratings.motor_bearing_load_rating_n = Float(13104.0)
 axis ELZI-30 on exct: ratings.pulley_max_torque_nm = Float(9.16732472209317)
 axis ELZI-30 on exct, no machine: belt.mass_kg_m = Float(0.05)
 axis ELZI-30 on exct, no machine: belt.stiffness_ea_n = Float(251250.0)
@@ -73268,6 +73281,7 @@ axis ELZI-40 on exct: parts.motor = String("")
 axis ELZI-40 on exct: ratings.belt_max_tension_n = Float(1805.0)
 axis ELZI-40 on exct: ratings.belt_teeth_in_mesh = Float(16.0)
 axis ELZI-40 on exct: ratings.belt_width_mm = Float(25.0)
+axis ELZI-40 on exct: ratings.motor_bearing_load_rating_n = Float(13104.0)
 axis ELZI-40 on exct: ratings.pulley_max_torque_nm = Float(25.464790894703256)
 axis ELZI-40 on exct, no machine: belt.mass_kg_m = Float(0.08)
 axis ELZI-40 on exct, no machine: belt.stiffness_ea_n = Float(451250.0)
@@ -73300,6 +73314,7 @@ axis ELZI-60 on exct: parts.drive = String("")
 axis ELZI-60 on exct: parts.motor = String("")
 axis ELZI-60 on exct: ratings.belt_max_tension_n = Float(4750.0)
 axis ELZI-60 on exct: ratings.belt_teeth_in_mesh = Float(14.0)
+axis ELZI-60 on exct: ratings.motor_bearing_load_rating_n = Float(13104.0)
 axis ELZI-60 on exct: ratings.pulley_max_torque_nm = Float(74.50997815790171)
 axis ELZI-60 on exct, no machine: belt.mass_kg_m = Float(0.185)
 axis ELZI-60 on exct, no machine: belt.stiffness_ea_n = Float(1187500.0)
