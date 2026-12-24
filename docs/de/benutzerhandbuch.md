@@ -284,6 +284,12 @@ dafür 0, und wo sie hier bewertet werden könnte und es nicht wird (eine Kennza
 Schätzung, ein Platzhalter oder ein Wert ohne Kennzeichnung ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen
 (ein Wert ohne Grenzen in `[bounds]` nur an seinem eigenen Wert).
 
+Zuletzt stehen die Effekte der wirklichen Maschine, die das Ergebnis weglässt, weil die Konfiguration sie abgeschaltet hat, mit
+der Größe derer, die sich in Ruhe ausrechnen lassen: am Werkzeug gegen die Toleranz des Einschwingens (die Durchbiegung des Balkens,
+das halbe Spiel, der halbe Leerweg), am Motor gegen sein Bemessungsmoment (das Schleppmoment des Getriebes, das Losbrechen der
+Welle). Die anderen werden ohne Größe genannt: `sim-cli full-physics` lässt den Zyklus mit ihnen laufen. `analyze` sagt dasselbe; im
+Bericht steht es nach den Prüfungen, in der App in der Tabelle des Zyklus, in Python als `left_out`, über MCP in `check_sizing`.
+
 Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wie in der zweiten Spalte angegeben.
 
 | Prüfung | Name in der App | Wert | Grenze | Einheit |
@@ -646,7 +652,7 @@ Die Suche oben beantwortet „welcher ist der leichteste Motor, der besteht“. 
 | `front` | `true` für einen bestandenen Kandidaten, den kein anderer bestandener in Kosten, Antriebsgröße (sein Nennstrom), Reserve (`tightest_utilisation`), Energie, Schleppfehler und Zykluszeit zugleich schlägt: die Kandidaten, die einen Blick wert sind, was auch immer am meisten zählt |
 | `cycle_s` | Zykluszeit (mit Lastmix das gewichtete Mittel je Zyklus) |
 | `unslowed_cycle_s` | Nur wo ein zeitoptimaler Zyklus für den Kandidaten verlangsamt wurde (`profile.time_optimal_cycle_limits`): die Zykluszeit, die sein Moment zuließe. Er besteht, aber nicht in dieser Zeit; vergleichen Sie `cycle_s` mit den anderen Zeilen oder ordnen Sie mit `--rank-by time`. Leer: nichts wurde verlangsamt |
-| `energy_j` | Energie aus dem Netz je Zyklus, J: was die Antriebe aufnahmen, weniger was sie zurückspeisten, plus was der Bremswiderstand verheizte (wie die Front des Optimierers sie zählt) |
+| `energy_j` | Energie aus dem Netz je Zyklus, J: was die Antriebe aufnahmen, weniger was sie zurückspeisten, plus was der Bremswiderstand verheizte (wie die Front des Optimierers sie zählt), und was die Elektronik der Antriebe selbst in Wärme umsetzt |
 | `thermal_utilisation` | Effektivmoment über dem Dauermoment des Motors, das höchste der Motoren |
 | `drive_current_utilisation` | Effektivstrom des Antriebs über seinem Nennstrom (die Prüfung `drive-current`) |
 | `following_error_m`, `settling_error_m` | Wie weit das Werkzeug seinem Sollwert höchstens nachlief, und wie weit es spät in einer Verweilzeit höchstens neben seinem Ziel stand, m |
@@ -2146,9 +2152,9 @@ DGUV-Blatt FBHM-005 für vertikale Achsen. `safety.brake_reserve` und `safety.br
 ### Welchen Performance Level braucht der Stopp?
 
 `sim-cli performance delta-d3 --lang de` berechnet den Performance Level, den das Risiko von der Stoppfunktion verlangt (S, F und P der
-ISO 13849-1), und den, den ihre drei Teile hintereinander erreichen: Sensor, Logik und Abschalten. Jedes Teil hat die Ausfälle pro Stunde vom
+ISO 13849-1:2023), und den, den ihre drei Teile hintereinander erreichen: Sensor, Logik und Abschalten. Jedes Teil hat die Ausfälle pro Stunde vom
 Hersteller (`pfh_per_h`) oder seine Kategorie, die mittlere Zeit bis zum gefährlichen Ausfall oder B10d-Zyklen, den Diagnosedeckungsgrad und die
-Punkte gegen gemeinsame Ursachen. Die Schlüssel stehen in [`[stop_function]` und den Teilen](../config-reference.md#stop-function). Es sagt auch, wann Verschleißteile zu tauschen sind.
+Punkte gegen gemeinsame Ursachen; in Kategorie 2 auch, wie oft und wodurch es getestet wird. Die Schlüssel stehen in [`[stop_function]` und den Teilen](../config-reference.md#stop-function). Es sagt auch, wann Verschleißteile zu tauschen sind.
 **Eine Schätzung für die Auslegung, kein Nachweis:** Software, systematische Ausfälle und die Validierung sind nicht betrachtet. In der App im Reiter
 Inbetriebnahme, in Python `performance_level`, über MCP `performance_level`.
 
@@ -2181,7 +2187,8 @@ und nach der Wärme seines Bimetalls über den Durchlauf gewählt. Beurteilt wer
 Antriebs, das Moment der Motoren in ihrer Luft und Höhe, der Strom beim Einschalten, der Kurzschluss am Schrank, wie schnell ein Erdschluss
 abgeschaltet ist und welche Leitung ihn übersteht. Die Verzerrung des Netzstroms steht mit und ohne Drossel da. Längen, Verlegeart, Netz und
 Schrank stehen in [`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer
-gedruckten Verlustleistung, andere mit 25 W und 10 W je Ampere, einer Schätzung, die das Ergebnis nennt, wie jede nicht angegebene Einstellung. `--bands`
+gedruckten Verlustleistung, andere mit 25 W und 10 W je Ampere (dieselben Verluste stecken in der Energie aus dem Netz und in `supply-power`), ein Gleichrichter oder Line
+Module mit seinem Verlust auf dem, was er bezieht, und auf dem, was er zurückspeist, jedes für sich. Die 25 W und 10 W sind eine Schätzung, die das Ergebnis nennt, wie jede nicht angegebene Einstellung. `--bands`
 nennt dazu den kleinsten und größten Wert jeder Zeile. Nicht abgedeckt: EMV, Steuerleitungen und die eigenen Tabellen der Schalter- und Leitungshersteller. In
 der App im Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
 
@@ -2225,8 +2232,8 @@ Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.
 ```
 
 - `--bands` nennt dazu den kleinsten und größten Wert jeder Größe aus Läufen, in denen alles Unsichere zwischen seinen Grenzen liegt (`--samples`, 20), `--report DATEI` schreibt sie als .pdf oder .html; beide geben eine Zeile je Größe. In der App: Reiter Inbetriebnahme.
-- Der Ablauf (`sim_components::accuracy::study`): je Achse `--points` Ziele (5) gleichmäßig über die mittleren 80 % ihres Hubs, die anderen Achsen in der Startlage; der lineare Zyklus der ISO 230-2 `--repeats`-mal (5): aufwärts durch alle Ziele, jedes von unten angefahren, dann abwärts, jedes von oben, mit einem Überlauf von 5 % des Hubs vor dem ersten Ziel jedes Durchgangs. An jedem Ziel ruht die Maschine `--dwell` Sekunden (0,3); gemessen wird die wirkliche Lage des Werkzeugs, gemittelt über das letzte Zehntel davon. Nicht erreichbare Ziele fallen weg; der ganze Test läuft in einer Simulation, die Teile erwärmen sich also dabei.
-- Je Ziel die mittlere Abweichung (wirklich minus Ziel) und ihre Standardabweichung von unten (`up`) und von oben (`down`) und ihre Differenz, die Umkehrspanne. Je Achse die Kennwerte der ISO 230-2: B größte Umkehrspanne, R die beidseitige Wiederholpräzision (der größte Wert aus 2s↑ + 2s↓ + |B_j|, 4s↑ und 4s↓), E die systematische Abweichung (Spanne aller Mittelwerte), M die Spanne der mittleren beidseitigen Abweichung, A die Positionsgenauigkeit (max(x̄ + 2s) − min(x̄ − 2s)). Am Werkzeug, über die Achsen in Metern, die der ISO 9283: AP die Posegenauigkeit, der größte Abstand des Schwerpunkts eines Ziels (je Richtung) vom Ziel, RP die Pose-Wiederholgenauigkeit, das größte l̄ + 3 S_l, vAP der größte Abstand zwischen den Schwerpunkten beider Anfahrrichtungen.
+- Der Ablauf (`sim_components::accuracy::study`): je Achse `--points` Ziele (5) gleichmäßig über die mittleren 80 % ihres Hubs, die anderen Achsen in der Startlage; der lineare Zyklus der ISO 230-2 `--repeats`-mal (5): aufwärts durch alle Ziele, jedes von unten angefahren, dann abwärts, jedes von oben, mit einem Überlauf von 5 % des Hubs vor dem ersten Ziel jedes Durchgangs. An jedem Ziel ruht die Maschine `--dwell` Sekunden (0,3); gemessen wird die wirkliche Lage des Werkzeugs, gemittelt über das letzte Zehntel davon. Nicht erreichbare Ziele fallen weg, eine Achse, der weniger als zwei bleiben, wird als nicht gemessen genannt, ein Ziel, das nach zehn Minuten nicht erreicht ist, ist ein Fehler; der ganze Test läuft in einer Simulation, die Teile erwärmen sich also dabei.
+- Je Ziel die mittlere Abweichung (wirklich minus Ziel) und ihre Standardabweichung von unten (`up`) und von oben (`down`) und ihre Differenz, die Umkehrspanne. Je Achse die Kennwerte der ISO 230-2: B größte Umkehrspanne, R die beidseitige Wiederholpräzision (der größte Wert aus 2s↑ + 2s↓ + |B_j|, 4s↑ und 4s↓; daneben, zwischen welchen Werten R mit 95 % Sicherheit bei dieser Zahl von Wiederholungen liegt, aus der Chi-Quadrat-Verteilung: Fünf lassen jedes s zwischen dem 0,60- und dem 2,87-Fachen des gefundenen; eine einzige Anfahrt hat keine Streuung und wird abgelehnt), E die systematische Abweichung (Spanne aller Mittelwerte), M die Spanne der mittleren beidseitigen Abweichung, A die Positionsgenauigkeit (max(x̄ + 2s) − min(x̄ − 2s)). Am Werkzeug, über die Achsen in Metern, die der ISO 9283: AP die Posegenauigkeit, der größte Abstand des Schwerpunkts eines Ziels (je Richtung) vom Ziel, RP die Pose-Wiederholgenauigkeit, das größte l̄ + 3 S_l (daneben sein 95-%-Bereich; zwei Wiederholungen lassen ihn nach oben offen, denn zwei Anfahrten liegen immer gleich weit von ihrem Schwerpunkt), vAP der größte Abstand zwischen den Schwerpunkten beider Anfahrrichtungen.
 - Was das Werkzeug versetzt: alles, was die Simulation hat: Spiel, Verdrehung des Getriebes und Dehnung des Riemens unter der Last in Ruhe, Nachgiebigkeit von Führung und Gestell, der Schritt des Gebers, Sensorrauschen (`effects.sensor_noise`, in den mitgelieferten Konfigurationen aus, die Wiederholpräzision dort ist also allein die Umkehrspanne), die Reibung dort, wo die Achse zur Ruhe kommt. Am T-Portal steht die Z-Achse unter ihrem eigenen Gewicht am Riemen 52 µm zu tief; an der Einzelachse geben die 3 Winkelminuten Spiel des Getriebes 17 µm der 29 bis 52 µm Umkehrspanne (`sim-cli accuracy single-axis --points 3 --repeats 2`).
 - Zwei weitere Effekte, beide aus, solange eine Konfigurationsdatei sie nicht unter `[effects]` einschaltet: **`thermal_growth`**, die mit ihrer Temperatur gewachsene Spindel oder der gewachsene Riemen, und **`lead_error`**, eine Tabelle des Steigungsfehlers. Sie wirken auf die Achsen, die `[accuracy]` nennt:
 
@@ -2252,7 +2259,7 @@ Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.
   ```
 
   Die wirkliche Lage ist dann die, die der Motorgeber hält, plus Ausdehnungskoeffizient × (rise_k + Erwärmung des genannten Teils) × (x − fixed_end) plus der Fehler der Tabelle bei x. `heated_part` ist eines der erwärmten Teile der Maschine (`effects.part_heating`; die IDs von Getrieben und Führungen aus der [thermischen Ansicht](modellreferenz.md#wärmemodell-und-wärmeansicht)); ohne die Erwärmung der Teile bleibt ihre Übertemperatur 0. Mit `effects.load_encoder` wirkt keiner von beiden: Der Maßstab misst den Schlitten selbst.
-- Die Bewertungen: `positioning-accuracy` vergleicht das größte A der Achsen in Metern mit `ratings.max_positioning_error_m`, `positioning-repeatability` ihr größtes R mit `ratings.max_repeatability_m`; ohne die Grenze keine Bewertung. Aus Python: `ks.accuracy(config, points=5, repeats=5, dwell=0.3)`.
+- Die Bewertungen: `positioning-accuracy` vergleicht das größte A der Achsen in Metern mit `ratings.max_positioning_error_m`, `positioning-repeatability` ihr größtes R mit `ratings.max_repeatability_m`; ohne die Grenze keine Bewertung. Wo nichts gemessen wurde, bestehen sie nicht. Aus Python: `ks.accuracy(config, points=5, repeats=5, dwell=0.3)`.
 - Was sie nicht weiß: Dehnung und Steigungsfehler sind eine Abbildung von der Lage des Gebers auf die wirkliche, angewandt auf die Lage des Werkzeugs in Ruhe; Signale und Dynamik des Laufs tragen sie nicht. Die Dehnung des Gestells, ein Temperaturgefälle längs der Spindel und die Erwärmung der Spindel durch ihre Mutter sind nicht modelliert (geben Sie sie als `rise_k` an). Siehe [Validierung](validierung.md#handrechnungen-positioniergenauigkeit).
 
 ## Programme: G-Code und Roboterprogramme

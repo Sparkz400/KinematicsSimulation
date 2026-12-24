@@ -13,7 +13,7 @@ fn the_spatial_cable_robot_passes_the_standard_suite() {
 
 /// The planar robot without its cables' own mass: the hand calculations below are those of massless cables.
 fn planar() -> CableRobot {
-    let mut cfg = PLANAR.config();
+    let mut cfg = sim_core::testkit::by_hand(PLANAR.config());
     cfg.set_text("cable.mass_per_m_kg = 0.0").unwrap();
     CableRobot::new(&cfg).unwrap()
 }
@@ -973,7 +973,7 @@ fn the_time_optimal_cycle_keeps_the_cables_in_their_band() {
 /// The default cycle's key figures: per motor its peak and RMS torque and the energy it drew and fed back, then the
 /// tool's path error (peak, RMS), tracking error, and the same of its turn.
 fn cycle_figures(entry: &MachineEntry) -> Vec<f64> {
-    let cfg = entry.config();
+    let cfg = sim_core::testkit::by_hand(entry.config());
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let mut out: Vec<f64> =

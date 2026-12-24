@@ -10,7 +10,7 @@ use sim_components::{Command, Sim};
 use std::f64::consts::PI;
 
 fn shipped(changes: &[&str]) -> Config {
-    let mut cfg = TOGGLE_PRESS.config();
+    let mut cfg = sim_core::testkit::by_hand(TOGGLE_PRESS.config());
     for c in changes {
         cfg.set_text(c).unwrap();
     }

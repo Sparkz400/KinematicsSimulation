@@ -2,7 +2,7 @@
 //! transformation round trip, static hold, energy conservation, step-size convergence, determinism, and the
 //! energy balance with the losses the machine reports.
 
-use crate::{ENERGY_PARTS, LOSS_PREFIX, Machine, MachineEntry, Rk4, advance, advance_refined};
+use crate::{Config, ENERGY_PARTS, LOSS_PREFIX, Machine, MachineEntry, Rk4, advance, advance_refined};
 
 pub const DT: f64 = 62.5e-6;
 pub const SUBSTEPS: u32 = 4;
@@ -33,6 +33,17 @@ pub fn run_standard_suite(entry: &MachineEntry) {
             });
         }
     });
+}
+
+/// `cfg` without the beam's sag, the gearbox's drag and lost motion and the shaft's breaking away, where it has them: on in the
+/// shipped files, and left out where a test calculates by hand.
+pub fn by_hand(mut cfg: Config) -> Config {
+    for effect in ["beam_sag", "gearbox_drag", "gearbox_lost_motion", "motor_stiction"] {
+        if cfg.get(&format!("effects.{effect}")).is_ok() {
+            cfg.set_text(&format!("effects.{effect} = false")).unwrap();
+        }
+    }
+    cfg
 }
 
 /// Repeatable measurement noise from a linear congruential generator: for tests, and for the drives'

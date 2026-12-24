@@ -357,6 +357,9 @@ Induction motor (`motor.kind = "induction"`), in induction: four poles, 400 V, 5
 | Field-oriented flux build-up from no flux | L_r / R_r = 134.3 ms: 63.2 % at one, 95.0 % at three | 0.01 | `the_rotor_flux_builds_with_l_r_over_r_r` |
 | Field-oriented torque step of 5 N m, rotor held | 63.2 % after the current loop's T = σ L_s / Kp = 0.5 ms; 5 N m held | 0.05; 0.2 % | `under_field_orientation_a_torque_step_answers_with_the_current_loops_time_constant` |
 | The induction lift (`machines/induction-lift.toml`) field-oriented; flat on V/f | Every check passes, no `motor-s1`; on V/f the motor checks pass and the carriage stops 2 to 20 mm off its targets (open loop); the energy budgets close | 1e-6 (electrical), 1e-3 | `the_induction_lift_runs_its_cycle_field_oriented`, `the_induction_axis_runs_its_cycle_on_v_f`, motor_kinds |
+| Iron loss (`effects.iron_loss`), 60 W at 400 V and 50 Hz, V/f at synchronous speed without R_s | 60 W at 50 Hz and 60 · 0.5^1.5 = 21.21 W at 25 Hz, all of it drawn from the converter | 0.01 W; 0.05 W | `the_iron_loss_follows_flux_and_frequency_and_is_drawn_from_the_converter` |
+| Settled rise at the name plate's point with stator, rotor and 60 W of iron, one thermal node and three | The rated rise; with half the iron 30 W (three nodes: 0.7 · 30 W) less, through the resistance's rise | 1e-9 K | `an_induction_motor_s_iron_and_rotor_heat_it_to_its_rated_rise`, motor_kinds |
+| The iron loss of a motor by name (1LE1003-0EB4) | 0.2 · 1500 W (1/0.853 − 1) = 51.70 W | 0.01 W | `a_fifth_of_the_printed_losses_is_the_iron_s`, other_motors; `a_named_induction_motor_brings_its_iron_loss`, motor_kinds |
 
 Thermal model of gearboxes and guides (`effects.part_heating`), in views:
 
@@ -1488,6 +1491,7 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
 | Six-joint arm out of a URDF file, the places of its joints and its flange ±0.3 mm | √21 · 0.1 = 0.458 mm | 1.5 % |
 | The bar in the error budget, a zero of ±0.3 mm | 0.1 mm; the other figures as without `[tolerances]` | 1 nm |
 | Every machine as shipped: Monte Carlo against the linear sum | equal | 11 % (400 machines) |
+| A length of 10 m in class m, beyond the table of ISO 2768-1 | 2 mm · 10 / 4 = 5 mm, named as not of the table (`a_length_beyond_the_table_is_said_to_be`, in `tolerances.rs`) | exact |
 
 **Not checked:** against a measured series of machines; the default tolerances are estimates.
 
@@ -1502,11 +1506,12 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
   (`the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake`).
 - Brake reserve: the single axis upright, 24 kg · 9.81 · 0.02 m / 5 = 0.942 N m against 0.8 / 1.3 = 0.615 N m (`a_holding_brake_has_a_reserve_over_gravity`).
 - Performance level: the risk graph, rows of Table K.1, and a chain of three parts, 2 · 2.47e-8 + 6.62e-8 = 1.156e-7 per hour, PL d (`the_chain_adds_up`). The table was
-  copied from a maker's reprint and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h).
+  copied from a maker's reprint of the 2015 edition and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h). Category 2 of the 2023 edition: 5.28e-7 per hour,
+  1.1 times that with 25 tests per demand, no level with fewer or with a test channel of 50 years (`category_2_is_as_good_as_its_tests`); excluded faults leave PL d (`no_level_e_on_fault_exclusions`).
 - Supply: two drives with a rectifier each take the sum of their positive powers, not the positive part of the sum (`a_rectifier_of_its_own_takes_nothing_back`); inrush, bimetal, short
-  circuit, disconnecting time and distortion by hand in `electrics.rs`.
+  circuit, disconnecting time and distortion by hand in `electrics.rs`; a breaker of 16 A carries 15.04 A at 40 °C (`a_breaker_carries_less_in_a_warm_cabinet`).
 - Supply networks: a DC link charged through a resistance against 1 - 1/e, the link under a lasting power, a brake's voltage after 30 m and its opening time, a
-  short circuit behind 1 Ω with each kind of fuse, all by hand (`networks.rs`, `drive.rs`); hold-up time, a deep dip and a thin brake cable on machines (`networks_*` in `practice.rs`).
+  short circuit behind 1 Ω with each kind of fuse, all by hand (`networks.rs`, `drive.rs`); a brake coil at 120 °C draws 1 / 1.39 of its cold current (`a_warm_brake_coil_draws_less`); hold-up time, a deep dip and a thin brake cable on machines (`networks_*` in `practice.rs`).
 - Cable: 15.2 A at 1.5 mm² (way C, 40 °C), 8.72 A at 50 °C with three bundled; breaker with and without peaks; both cabinet surfaces; 50 m
   of 1.5 mm² on the single axis with its loss and what it leaves of the torque (`the_cable_and_the_cabinet_follow_from_the_cycle`).
 - Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics
@@ -1516,7 +1521,7 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
   (`a_constant_pull_is_found_and_hides_no_friction_error`). Tried by hand on a delta (upper arm 0.90 to 1.17 kg: 1.1698 found) and a SCARA (3.9 kg: 3.8997).
 - STEP: volume and inertia of thirteen files within 1e-4 of OpenCascade; a link from CAD holds the torque its density, volume and lever give, to 1e-3
   (`a_link_from_cad_weighs_what_its_volume_does`).
-- **Not checked:** the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
+- **Not checked:** the text of ISO 13849-1:2023 (its changes are taken from what its authors at the IFA published, Table K.1 from a reprint of 2015), the standards' own texts of 2024 and the makers' breaker curves were not read, only public reprints; no performance level was compared with SISTEMA; all recordings and poses were simulated; no real machine has been matched or calibrated. Loss and warmth of a real cabinet were not
   measured. No STEP export of SolidWorks, NX or Inventor was read.
 
 ## Hand calculations: strength
@@ -1528,7 +1533,9 @@ Tests in [`strength.rs`](../crates/sim-components/src/strength.rs) and [`stand.r
 | Rainflow of a repeating history | ASTM E1049-85, 5.4.5: ranges 3, 4, 7, 9 | the same |
 | Cycles endured, category 90, γ 1.15, 60 and 50 MPa; shear 100, 60 and 40 MPa | IDEA StatiCa's published example of EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | within 0.1 % |
 | Damage of its three blocks, normal and shear | 0.632, 0.148 | the same |
-| Johnson and Euler, aluminium 2024 | meet at a slenderness of 66.7 and half the yield stress (published); 5666.4 N, 97.2 kN by hand | within 0.1 % |
+| Buckling reduction χ | curve c at λ = 1: 0.540, class B at 1: 0.5721 by hand; class A at 0.580: 0.880 (European Aluminium Association's worked example) | the same to the last digit given |
+| Cycles endured, aluminium detail 63-4,3, 60 and 40 MPa; none below 31.643 MPa | 2.4669·10⁶, 2.2846·10⁷ | within 0.1 % |
+| Fatigue of a stand's aluminium tube moved by 1 mm a million times | 4.356 MPa, share 0.07491 | within 0.1 % |
 | Preload of an M12 8.8, thread friction 0.14 | 41.9 kN (table of VDI 2230 as Bossard prints it) | 41.98 kN |
 | A strut, a seam and a flange over two samples of a load | each share worked out in the test | within 0.2 % |
 | A post in a frame | Euler's load | see `a_post_buckles_at_eulers_load` |

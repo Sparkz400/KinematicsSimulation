@@ -11,7 +11,7 @@ __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "search_parts", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
     "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
-    "path_notes", "not_judged", "faults", "fault_run",
+    "path_notes", "not_judged", "left_out", "faults", "fault_run",
     "accuracy", "__version__",
 ]
 
@@ -195,6 +195,11 @@ def not_judged(config: Config, judged: dict[str, Any], *, lang: Literal["en", "d
     """The checks the config asks for that `judged` (a `verdicts` result of the same config) has no row of: check,
     motor, reason and gap (True where it could be judged here and is not: a rating missing, or judged by the stop study
     alone; False where the machine or its cycle has nothing it could judge). No pass and no failure."""
+
+def left_out(config: Config, *, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """The physical effects the config has off, so left out of every result with it: effect, size and unit (how far it
+    moves the tool at rest, or its torque at the motor; NaN where only `full_physics` tells), share (of the settling
+    tolerance or the motor's rated torque) and text. The largest share first."""
 
 def sizing(
     config: Config,
@@ -380,8 +385,9 @@ def accuracy(
     report: str | None = None, lang: Literal["en", "de"] = "en",
 ) -> dict[str, Any]:
     """Static positioning accuracy along ISO 230-2 and ISO 9283: per axis and target axis, target, mean_up, mean_down,
-    std_up, std_down; "summary" per axis (reversal, repeatability, systematic, mean_range, accuracy); tool_accuracy,
-    tool_repeatability, tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
+    std_up, std_down; "summary" per axis (reversal, repeatability and, 95 % sure, repeatability_low
+    and _high, systematic, mean_range, accuracy); tool_accuracy, tool_repeatability, tool_repeatability_interval,
+    tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
     "findings", the figures as rows as `safety` gives them."""
 
 def modes(config: Config, *, axis_index: int = 0, points: int = 21) -> dict[str, FloatArray]:
@@ -561,7 +567,7 @@ def supply_networks(
     [wiring]."""
 
 def performance_level(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
-    """Performance level of the stop function (ISO 13849-1:2015): required and reached, findings as `safety` gives them, the
+    """Performance level of the stop function (ISO 13849-1:2023): required and reached, findings as `safety` gives them, the
     levels as numbers 1 (a) to 5 (e); settings in [stop_function], [stop_input], [stop_logic] and [stop_output]. An estimate
     for the layout, no proof."""
 

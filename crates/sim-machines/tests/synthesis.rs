@@ -37,6 +37,10 @@ fn the_most_economical_pulley_of_a_belt_axis_is_the_root_of_inertia_over_mass() 
     {
         cfg.set_text(set).unwrap();
     }
+    // The copper loss alone: the drives' own (25 W and 10 W/A) would flatten the optimum below what the search resolves.
+    for set in ["cabinet.drive_loss_idle_w = 0.0", "cabinet.drive_loss_w_per_a = 0.0"] {
+        sim_components::set_config_text(entry, &mut cfg, set).unwrap();
+    }
     let motor = "1FK2104-5AF";
     let parts = catalog::Parts { motor, supply: "400v", ..Default::default() };
     let inertia = catalog::with_named(entry, &cfg, &parts).unwrap().f64("motor.rotor_inertia_kgm2").unwrap();

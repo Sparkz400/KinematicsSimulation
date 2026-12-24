@@ -516,6 +516,12 @@ pub fn make(
         blocks
             .push(Block::Table(["report-check", "report-motor", "report-not-judged"].map(t).to_vec(), rows.collect()));
     }
+    let left_out = crate::full_physics::left_out(entry, &resolved)?;
+    if !left_out.is_empty() {
+        blocks.push(Block::Text(format!("{}:", t("left-out-title"))));
+        let lines = crate::full_physics::left_out_lines(&left_out, tr);
+        blocks.extend(lines.into_iter().map(|line| Block::Text(format!("• {line}"))));
+    }
     if !bands {
         let resting = crate::marks::on_estimates(&origins, &ids, &nominal);
         if !resting.is_empty() {

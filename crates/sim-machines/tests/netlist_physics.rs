@@ -255,6 +255,8 @@ fn lossless_gantry(on: &[&str]) -> Box<dyn Machine> {
         "load_dependent_friction",
         "motor_friction",
         "gearbox_efficiency",
+        "gearbox_drag",
+        "gearbox_lost_motion",
         "gearbox_backlash",
         "torque_ripple",
         "tooth_meshing",
@@ -347,7 +349,7 @@ fn the_files_lowest_mode_is_the_crates() {
     let krate = find("t-gantry").unwrap();
     let entry = load_file(&root().join("machines").join("t-gantry.toml")).unwrap_or_else(|e| panic!("{e}"));
     for on in [vec!["tool_flex"], vec!["frame_compliance", "tool_flex", "idlers"]] {
-        let (mut a, mut b) = (krate.config(), entry.config());
+        let (mut a, mut b) = (sim_core::testkit::by_hand(krate.config()), sim_core::testkit::by_hand(entry.config()));
         for cfg in [&mut a, &mut b] {
             for effect in ["frame_compliance", "tool_flex", "idlers"] {
                 cfg.set_text(&format!("effects.{effect} = {}", on.contains(&effect))).unwrap();

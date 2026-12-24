@@ -306,8 +306,11 @@ fn an_induction_motor_by_its_name_plate_gives_the_plates_torques() {
     assert!((rms / 3.15 - 1.0).abs() < 0.05, "{rms} A at the rated slip");
     let breakdown = motor.breakdown(p.resistance, u, w);
     assert!((breakdown / 35.7 - 1.0).abs() < 0.02, "{breakdown} N m");
+    // With the iron loss off all of the printed losses are the windings': the plate's own circuit.
+    let mut plain = config.clone();
+    plain.set_text("effects.iron_loss = false").unwrap();
     let c = induction_circuit("1LE1003-0EB4").unwrap();
-    has(&cfg, "motor.magnetizing_inductance_h", c.magnetizing / w);
+    has(&resolve(entry, &plain).unwrap(), "motor.magnetizing_inductance_h", c.magnetizing / w);
     let load = analyse_cycle(&mut Sim::new(entry, &config).unwrap()).unwrap();
     let failed: Vec<_> = verdicts(&cfg, &load).unwrap().into_iter().filter(|v| !v.ok).collect();
     assert!(failed.is_empty(), "{failed:?}");

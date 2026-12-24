@@ -217,6 +217,9 @@ fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_
             &[
                 "motor.rated_current_a = 0.5",
                 "motor.stall_current_a = 0.5",
+                "effects.gearbox_drag = false",
+                "effects.gearbox_lost_motion = false",
+                "effects.motor_stiction = false",
                 &format!("effects.thermal_warm_start = {warm}"),
             ],
         );
@@ -424,7 +427,7 @@ fn a_span_vibrates_at_its_string_frequency_and_a_cruise_on_resonance_fails() {
     }
     assert_eq!(signal(&sim, "belt.span_detuning"), 1.0);
     let gantry = &machine_t_gantry::ENTRY;
-    let cfg = edited(gantry, &["effects.belt_span_vibration = true"]);
+    let cfg = sim_core::testkit::by_hand(edited(gantry, &["effects.belt_span_vibration = true"]));
     let sim = Sim::new(gantry, &cfg).unwrap();
     let (z, t1) = (cfg.f64s("start.pose").unwrap()[1], signal(&sim, "belt.1.tension"));
     let by_hand = (t1 / 0.1f64).sqrt() / (2.0 * (0.15 + z));

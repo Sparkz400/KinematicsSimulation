@@ -508,7 +508,7 @@ impl Runner {
         if !self.sim.control.enabled() {
             return failed("error-learn-tripped");
         }
-        if self.sim.time() > 1800.0 {
+        if self.sim.time() > crate::analysis::LONGEST_RUN_S {
             return failed("error-cycle-timeout");
         }
         if self.path.is_none() && !self.sim.control.busy() {

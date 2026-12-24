@@ -85,9 +85,10 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `stopping(config, category=None, stops=20, worst=True, bands=0, seed=1, report=None, lang="en")` | Zeit und Weg eines Stopps, Form wie bei `safety` | `sim-cli stop --worst` |
 | `electrics(config, bands=0, seed=1, report=None, lang="en")` | Motorleitungen, Spannungsabfall, Einspeisung, Schutzschalter, Kurzschluss, Oberschwingungen und Schrankwärme, Form wie bei `safety` | `sim-cli electrics` |
 | `supply_networks(config, bands=0, seed=1, report=None, lang="en")` | das Netz und das 24-V-Netz über der Zeit: Einbruch, Ausfall, Kurzschlüsse, Netzteil, Sicherungen, Bremsen, Form wie bei `safety` | `sim-cli networks` |
-| `performance_level(config, report=None, lang="en")` | Performance Level der Stoppfunktion (ISO 13849-1), verlangt und erreicht, Form wie bei `safety` | `sim-cli performance` |
+| `performance_level(config, report=None, lang="en")` | Performance Level der Stoppfunktion (ISO 13849-1:2023), verlangt und erreicht, Form wie bei `safety` | `sim-cli performance` |
 | `strength(config, report=None, lang="en")` | Stäbe, Schweißnähte, Schrauben und Gestell unter den Kräften des Zyklus, Form wie bei `safety` | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | die Stabilität aller Regelkreise zusammen, Form wie bei `safety` | `sim-cli coupled-margins` |
+| `left_out(config, lang="en")` | die Effekte der wirklichen Maschine, die die Konfiguration abgeschaltet hat: `effect`, `size`, `unit`, `share` und `text`; NaN, wo sich in Ruhe keine Größe ausrechnen lässt | was `sim-cli verdicts` zuletzt ausgibt |
 | `full_physics(config, report=None, lang="en")` | der Zyklus mit allen physikalischen Effekten: jede Zeile hat zusätzlich `before` und `note` | `sim-cli full-physics` |
 | `config.named_files()`, `named_files(text)` | die Dateien, die eine Konfiguration nennt (Schlüssel auf `_file`), als (Schlüssel, Name); mit einem TOML-Text, ohne sie zu öffnen | |
 | `config.made_with()`, `build()` | worauf ein Ergebnis beruht: `version`, `commit` und `modified` des Programms, die Prüfsummen von Konfiguration und Katalog, `assumed`; jedes Ergebnis einer Konfiguration trägt es als `result.made_with` | `sim-cli --version`, die Datei `<out>.source.toml` |

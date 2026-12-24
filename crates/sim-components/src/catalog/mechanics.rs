@@ -365,6 +365,10 @@ fn apply_guides(cfg: &mut Config, r: &Row, count: f64) -> Result<(), ConfigError
         let targets: Vec<String> = levels.iter().map(|l| format!("{table}.{l}")).collect();
         swap(cfg, &format!("{table}.seal_drag_n"), &targets, count * each)?;
     }
+    // Every set of the catalogue runs on balls (their C is made one for 50 km above).
+    if cfg.get("ratings.guide_rollers").is_ok() {
+        cfg.set("ratings.guide_rollers", false.into())?;
+    }
     set_if_present(cfg, "ratings.guide_dynamic_load_rating_n", count * dynamic)?;
     set_if_present(cfg, "ratings.guide_max_load_n", count * stat / GUIDE_STATIC_SAFETY)
 }

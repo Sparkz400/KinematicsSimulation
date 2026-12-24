@@ -90,8 +90,16 @@ entry!(CAM_INDEXER, "cam-indexer", "cam-indexer.toml", indexer::build_cam, INDEX
 const G: f64 = 9.80665;
 
 /// Effects that take energy out or put it in; the standard suite runs with them off.
-pub const LOSSY_EFFECTS: [&str; 6] =
-    ["joint_friction", "motor_friction", "gearbox_efficiency", "torque_ripple", "holding_brake", "process_force"];
+pub const LOSSY_EFFECTS: [&str; 8] = [
+    "joint_friction",
+    "motor_friction",
+    "gearbox_efficiency",
+    "gearbox_drag",
+    "gearbox_lost_motion",
+    "torque_ripple",
+    "holding_brake",
+    "process_force",
+];
 
 /// The default config with every loss switched off.
 pub fn lossless_config(entry: &MachineEntry) -> Config {

@@ -49,8 +49,8 @@ base_reaction = false
 # [tool_flex]; with tool_flex off it only bends). Off as shipped: the stiffness is an [estimate].
 z_axis_bending = false
 # The X beam sags under the carriage and the Z axis, as a simple span between the posts ([beam]), and lowers the tool
-# by m g a^2 b^2 / (3 EI L); quasi-static. Off as shipped: the beam's stiffness is an [estimate].
-beam_sag = false
+# by m g a^2 b^2 / (3 EI L); quasi-static. The beam's stiffness is an [estimate].
+beam_sag = true
 # The beam's first vertical mode with the carriage on it as one more coordinate w (the beam's deflection under the
 # carriage, [beam]): its modal mass from the beam's mass per metre, its stiffness the quasi-static span's, so that it
 # rests at the beam_sag value; a Z move's acceleration and the carriage's weight riding along the beam excite it.
@@ -74,15 +74,14 @@ motor_friction = true
 gearbox_backlash = true
 gearbox_efficiency = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false

@@ -23,7 +23,7 @@ fn entry() -> &'static MachineEntry {
 /// the motor shaft at 250 rad/s 0.02 + 1e-4 x 250 = 0.045 N m.
 #[test]
 fn the_servo_x_s_friction_passes_through() {
-    let machine = (entry().build)(&entry().config()).unwrap();
+    let machine = (entry().build)(&sim_core::testkit::by_hand(entry().config())).unwrap();
     let (mut steady, mut planned) = ([0.0], [0.0]);
     machine.steady_friction(&[0.5], &[1.0], &mut steady);
     machine.planned_friction(&[0.5], &[1.0], &[0.0], 1e-3, &mut Vec::new(), &mut planned);
@@ -177,7 +177,7 @@ fn a_cylinder_too_stiff_for_the_step_is_refused_in_a_file() {
 #[test]
 fn a_cylinder_along_its_carriage_pushes_it_back() {
     let moved = |reaction: bool| {
-        let mut cfg = entry().config();
+        let mut cfg = sim_core::testkit::by_hand(entry().config());
         for change in [
             "cylinder_z.incline_deg = 0.0",
             "start.pose = [0.5]",

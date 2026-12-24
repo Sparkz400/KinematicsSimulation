@@ -319,7 +319,10 @@ fn of_cycle(cfg: &Config, load: &CycleLoad, v: &Verdict) -> Result<Option<Formul
                 label("v", g.speed?, "m/s", "term-guide-speed"),
             ];
             terms.extend(key(cfg, "C", "N", "ratings.guide_dynamic_load_rating_n"));
-            formula("a1 * (C / F)^3 * 50 * 1000 / (v * 3600)", terms)
+            let rollers = analysis::guide_life_law(cfg).0 > 3.0;
+            let [balls, rolls] =
+                ["a1 * (C / F)^3 * 50 * 1000 / (v * 3600)", "a1 * (C / F)^(10 / 3) * 100 * 1000 / (v * 3600)"];
+            formula(if rollers { rolls } else { balls }, terms)
         }),
         "press-force" => {
             presses().max_by(|(a, f), (b, g)| (a.end - f).abs().total_cmp(&(b.end - g).abs())).and_then(|(p, force)| {

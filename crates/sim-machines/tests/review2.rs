@@ -618,7 +618,7 @@ fn a_cycle_that_trips_before_the_measured_pass_reports_the_run_up_to_the_trip() 
     // machine's friction was fed forward as shipped, 22 December 2026), which the cold pass, started a few mK
     // warm, misses by more than 0.1 K. One pass started there settles within 0.1 K (2e-6 K: the warmer winding asks for
     // more voltage, not more current), so the controller has begun its fourth pass.
-    let mut sim = Sim::new(entry, &entry.config()).unwrap();
+    let mut sim = Sim::new(entry, &sim_core::testkit::by_hand(entry.config())).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let warm = load.warm_start.unwrap();
     assert!(

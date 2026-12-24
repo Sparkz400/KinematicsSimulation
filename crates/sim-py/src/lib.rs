@@ -854,6 +854,36 @@ fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lan
     Ok(out.unbind())
 }
 
+/// The physical effects the config has off (`full_physics::left_out`), so left out of every result with it: a dict of columns
+/// "effect", "size" and "unit" (how far it moves the tool at rest in m or rad, or its torque at the motor in N m or N; NaN and
+/// "" where only a run tells: `full_physics`), "share" (of the settling tolerance, or of the motor's rated torque; else NaN)
+/// and "text" (in `lang`). The largest share first.
+#[pyfunction]
+#[pyo3(signature = (config, *, lang="en"))]
+fn left_out(py: Python<'_>, config: &PyConfig, lang: &str) -> PyResult<Py<PyDict>> {
+    use sim_components::full_physics::Size;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found =
+        py.detach(|| sim_components::full_physics::left_out(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    let tr = translations(lang, entry);
+    let sizes: Vec<(f64, &str, f64)> = found
+        .iter()
+        .map(|l| match l.size {
+            None => (f64::NAN, "", f64::NAN),
+            Some(Size::Tool(size, share)) => (size, "m", share.unwrap_or(f64::NAN)),
+            Some(Size::Turn(size, share)) => (size, "rad", share.unwrap_or(f64::NAN)),
+            Some(Size::Torque(size, linear, share)) => (size, if linear { "N" } else { "N m" }, share),
+        })
+        .collect();
+    let out = PyDict::new(py);
+    out.set_item("effect", found.iter().map(|l| l.effect).collect::<Vec<_>>())?;
+    out.set_item("size", column(py, sizes.iter().map(|s| s.0)))?;
+    out.set_item("unit", sizes.iter().map(|s| s.1).collect::<Vec<_>>())?;
+    out.set_item("share", column(py, sizes.iter().map(|s| s.2)))?;
+    out.set_item("text", found.iter().map(|l| l.text(&tr)).collect::<Vec<_>>())?;
+    Ok(out.unbind())
+}
+
 /// Every motor of the catalogue on the cycle of the config, each with the drive the catalogue pairs with it, the
 /// passing ones first, cheapest first, as `sim-cli search` gives them: a dict of columns, one row per candidate.
 /// `series` keeps article numbers starting with it, `supply` is one of the catalogue's supplies ("230v", "400v", "s120",
@@ -1635,8 +1665,9 @@ fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict
 /// The static positioning accuracy and repeatability (`sim_components::accuracy::study`), as `sim-cli accuracy` gives
 /// it: `points` targets per axis, each approached `repeats` times from each side, resting `dwell` seconds. Per axis and
 /// target the columns "axis", "target", "mean_up", "mean_down", "std_up", "std_down"; per axis "summary", a dict of
-/// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A); at the
-/// tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
+/// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A) and
+/// "repeatability_low" and "repeatability_high", between which R lies with 95 % confidence for this many repeats (as
+/// "tool_repeatability_interval" at the tool); at the tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
 /// dict of columns "check", "value", "limit", "ok" for the ratings the config has. With `bands` runs over what is
 /// uncertain, or with `report`, also "findings": the same figures as rows, as `safety` gives them.
 #[pyfunction]
@@ -1652,8 +1683,8 @@ fn accuracy(
     report: Option<&str>,
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
-    if points < 2 || repeats < 1 || !(dwell > 0.0 && dwell.is_finite()) {
-        return Err(PyValueError::new_err("points must be at least 2, repeats at least 1 and dwell above 0"));
+    if points < 2 || repeats < 2 || !(dwell > 0.0 && dwell.is_finite()) {
+        return Err(PyValueError::new_err("points and repeats must be at least 2 and dwell above 0"));
     }
     let (entry, cfg) = (config.entry, config.cfg.clone());
     let axes: Vec<&'static str> = built(config)?.axes().iter().map(|a| a.id).collect();
@@ -1673,12 +1704,16 @@ fn accuracy(
     summary.set_item("axis", study.axes.iter().map(|r| axes[r.axis]).collect::<Vec<_>>())?;
     summary.set_item("reversal", column(py, study.axes.iter().map(|r| r.reversal)))?;
     summary.set_item("repeatability", column(py, study.axes.iter().map(|r| r.repeatability)))?;
+    for (k, name) in ["repeatability_low", "repeatability_high"].into_iter().enumerate() {
+        summary.set_item(name, column(py, study.axes.iter().map(|r| r.repeatability_interval[k])))?;
+    }
     summary.set_item("systematic", column(py, study.axes.iter().map(|r| r.systematic)))?;
     summary.set_item("mean_range", column(py, study.axes.iter().map(|r| r.mean_range)))?;
     summary.set_item("accuracy", column(py, study.axes.iter().map(|r| r.accuracy)))?;
     out.set_item("summary", summary)?;
     out.set_item("tool_accuracy", study.tool.accuracy)?;
     out.set_item("tool_repeatability", study.tool.repeatability)?;
+    out.set_item("tool_repeatability_interval", study.tool.repeatability_interval.to_vec())?;
     out.set_item("tool_direction_variation", study.tool.direction_variation)?;
     let verdicts = PyDict::new(py);
     verdicts.set_item("check", study.verdicts.iter().map(|v| v.check).collect::<Vec<_>>())?;
@@ -2427,6 +2462,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
     m.add_function(wrap_pyfunction!(numerics, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
+    m.add_function(wrap_pyfunction!(left_out, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
     m.add_function(wrap_pyfunction!(search_parts, m)?)?;
     m.add_function(wrap_pyfunction!(sweep, m)?)?;

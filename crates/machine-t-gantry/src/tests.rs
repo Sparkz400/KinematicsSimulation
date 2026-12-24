@@ -153,7 +153,7 @@ fn stiff_belt_converges_to_the_rigid_reference() {
         let mut all =
             vec!["effects.gearbox_backlash = false", "effects.frame_compliance = false", "effects.tool_flex = false"];
         all.extend(edit);
-        let m = machine(ENTRY.config(), &all);
+        let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &all);
         let mut run = PulseRun::new(&m, DT, 1.0, 0.2);
         run.substeps = substeps;
         let start = run.tool_pos();
@@ -185,7 +185,7 @@ fn reference_pulse(t: f64) -> f64 {
 #[test]
 fn reference_move_matches_scipy() {
     // The SciPy implementation has no leaning Z axis.
-    let m = machine(ENTRY.config(), &["effects.tool_flex = false"]);
+    let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &["effects.tool_flex = false"]);
     let pose = [0.5, 0.25];
     let (mut state, mut hold) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&pose, &mut state, &mut hold);
@@ -800,7 +800,7 @@ fn holding_brakes_hold_the_z_axis_when_they_are_strong_enough() {
 /// one standard error.
 #[test]
 fn the_fit_tells_the_two_axes_apart() {
-    let mut truth = ENTRY.config();
+    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
     for (path, value) in [
         ("mass.carriage_kg", 5.0),
         ("mass.payload_kg", 3.0),
@@ -830,7 +830,8 @@ fn the_fit_tells_the_two_axes_apart() {
             m.angle[row] += 1e-5 * noise.next();
         }
     }
-    let fits = sim_components::identify::fit_rigid(&ENTRY, &ENTRY.config(), &trace).unwrap();
+    let fits =
+        sim_components::identify::fit_rigid(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config()), &trace).unwrap();
     // Per axis: more mass in kg, the factor on the Coulomb friction, more constant force in N.
     for (fit, expected) in fits.iter().zip([[2.0, 1.3, 0.0], [1.0, 1.3, G]]) {
         let fit = fit.as_ref().unwrap();
@@ -1534,7 +1535,7 @@ fn the_tool_position_includes_the_frame_deflection() {
         "{pos:?}, {vel:?}"
     );
 
-    let mut sim = sim_components::Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    let mut sim = sim_components::Sim::new(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config())).unwrap();
     let [position, frame, lean] =
         ["axis.x.position", "frame.deflection", "axis.x.tool_deflection"].map(|id| sim.signal_index(id).unwrap());
     sim.command(sim_components::Command::StartCycle).unwrap();
@@ -1955,7 +1956,7 @@ fn the_modes_are_the_generalised_eigenvalues_of_the_carriage_the_frame_and_the_z
     let (a, b, c) = (mx * mq - mxq * mxq, kb * mq + kq * mx, kb * kq);
     let root = (b * b - 4.0 * a * c).sqrt();
     let by_hand = [(b - root) / (2.0 * a), (b + root) / (2.0 * a)].map(|w2: f64| w2.sqrt() / std::f64::consts::TAU);
-    let m = machine(ENTRY.config(), &["effects.tool_flex = false"]);
+    let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &["effects.tool_flex = false"]);
     let modes = m.modes(&[0.5, 0.25]);
     assert_eq!(modes.len(), 3, "{modes:?}");
     for (mode, hz) in modes.iter().zip(by_hand) {
@@ -1964,10 +1965,13 @@ fn the_modes_are_the_generalised_eigenvalues_of_the_carriage_the_frame_and_the_z
     assert!((by_hand[0] - 20.60).abs() < 0.005 && (by_hand[1] - 55.64).abs() < 0.005, "{by_hand:?}");
     assert!(modes[2].hz > modes[1].hz);
     assert_eq!(m.resonance_hz(&[0.5, 0.25]), Some(modes[0].hz));
-    let flexible = machine(ENTRY.config(), &[]).modes(&[0.5, 0.25]);
+    let flexible = machine(sim_core::testkit::by_hand(ENTRY.config()), &[]).modes(&[0.5, 0.25]);
     assert_eq!(flexible.len(), 4);
     assert!(flexible.windows(2).all(|w| w[0].hz <= w[1].hz));
-    let plain = machine(ENTRY.config(), &["effects.tool_flex = false", "effects.frame_compliance = false"]);
+    let plain = machine(
+        sim_core::testkit::by_hand(ENTRY.config()),
+        &["effects.tool_flex = false", "effects.frame_compliance = false"],
+    );
     let hz = (kb / 11.32).sqrt() / std::f64::consts::TAU;
     assert!((hz - 46.18).abs() < 0.005 && (plain.modes(&[0.5, 0.25])[0].hz - hz).abs() < 1e-3, "{hz}");
     assert!(rigid(&[]).modes(&[0.5, 0.25]).is_empty());
@@ -1981,7 +1985,7 @@ fn the_modes_are_the_generalised_eigenvalues_of_the_carriage_the_frame_and_the_z
 #[test]
 fn the_second_shaper_follows_the_second_mode_at_each_pose() {
     let shaper = |follows: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
         for edit in [
             "effects.input_shaping = true",
             "profile.shaper2_frequency_hz = 100.0",
@@ -2166,7 +2170,7 @@ fn a_coupled_base_along_x_moves_as_the_frame_mode() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool, elastic: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         cfg.set_text(&format!("effects.belt_stretch = {elastic}")).unwrap();
         let source = if model { "machine" } else { "characteristic" };

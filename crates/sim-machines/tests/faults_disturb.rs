@@ -797,7 +797,7 @@ fn a_rack_puts_the_carriage_off_by_its_error() {
     let entry = find("rack-axis").unwrap();
     let base = with(
         entry,
-        entry.config(),
+        sim_core::testkit::by_hand(entry.config()),
         &["effects.joint_friction = false", "effects.gearbox_efficiency = false", "effects.gearbox_backlash = false"],
     );
     let start = pose(&Sim::new(entry, &base).unwrap())[0];
