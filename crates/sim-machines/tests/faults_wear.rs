@@ -237,6 +237,32 @@ fn wear_is_refused_where_nothing_would_change() {
     assert!(matches!(error, ConfigError::Part("error-fault-needs-value", _)), "{error:?}");
 }
 
+/// A refusal that names a switch names one the machine has: whoever follows it must not be told the switch does not exist (the
+/// belt faults of a screw axis asked for `effects.belt_stretch`, which that machine's config refuses).
+#[test]
+fn a_refusal_names_only_switches_the_machine_has() {
+    let mut wrong = Vec::new();
+    for id in ["screw-axis", "overhead-crane", "disc-cam"] {
+        let entry = find(id).unwrap();
+        let cfg = entry.config();
+        let mut switches: Vec<String> = sim_components::inject::fault_table(entry, &cfg)
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| row.refused.filter(|(key, _)| *key == "error-fault-needs-effect"))
+            .flat_map(|(_, named)| named.split(" / ").map(str::to_owned).collect::<Vec<_>>())
+            .collect();
+        switches.sort();
+        switches.dedup();
+        for switch in switches {
+            let set = sim_components::set_config_text(entry, &mut cfg.clone(), &format!("{switch} = true"));
+            if let Err(e) = set {
+                wrong.push(format!("{}: {switch}: {e:?}", entry.id));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The slider at 0.5 sets every kind of wear the machine has values for to severity 0.5: the plant is the one of the same
 /// faults listed one by one, and the machine without wear (level 0) is the healthy one.
 #[test]
