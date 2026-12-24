@@ -1031,6 +1031,8 @@ impl<M: Mechanism> JointMachine<M> {
         if self.joints.iter().all(|j| j.drive.gearbox.efficiency == 1.0) {
             return;
         }
+        // The inverse from no last solution, whose memory stays as the run has it (`rest_slack`).
+        let kept = self.mechanism.memory();
         for carried in [!attached, attached] {
             self.mechanism.set_payload_attached(carried);
             for pose in 0..POSES {
@@ -1038,6 +1040,7 @@ impl<M: Mechanism> JointMachine<M> {
                 let tool: Vec<f64> =
                     self.axes.iter().enumerate().map(|(i, a)| a.min + (a.max - a.min) * along(i)).collect();
                 let mut q = vec![0.0; n];
+                self.mechanism.set_memory(&[]);
                 self.mechanism.inverse(&tool, &mut q);
                 if !q.iter().all(|q| q.is_finite()) {
                     continue;
@@ -1047,6 +1050,7 @@ impl<M: Mechanism> JointMachine<M> {
                 least.iter_mut().zip(inertia).filter(|(_, j)| *j > 0.0).for_each(|(l, j)| *l = l.min(j));
             }
         }
+        self.mechanism.set_memory(&kept);
         if self.payload_share != f64::from(u8::from(attached)) {
             self.mechanism.set_payload_share(self.payload_share);
         }

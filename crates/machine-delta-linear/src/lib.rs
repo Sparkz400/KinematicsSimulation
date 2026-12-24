@@ -511,7 +511,8 @@ impl LinearDelta {
         let resistance = 1.0 / conductance;
         let capacity = cfg.positive("belt.mass_kg_m")? * length * cfg.positive("belt.specific_heat_j_kg_k")?;
         m.belt_thermal = (resistance, capacity * resistance);
-        if m.friction_gain() >= 1.0 {
+        // (With the joints in the centre only a seized guide's friction gets there, which holds the carriage anyway.)
+        if m.joint_offset != [0.0; 3] && m.friction_gain() >= 1.0 {
             let far = (0..3).fold(0, |a, i| if m.joint_offset[i].abs() > m.joint_offset[a].abs() { i } else { a });
             let key = ["along", "outward", "tangent"][far];
             return Err(ConfigError::Invalid(format!("geometry.rod_joint_{key}_m")));

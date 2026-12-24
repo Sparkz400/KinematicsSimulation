@@ -508,8 +508,13 @@ fn the_tool_configs_are_the_defaults_but_for_tool_space_start_cycle_and_settling
         assert!(tool.bool("kinematics.tool_space").unwrap());
         tool.set_text("kinematics.tool_space = false").unwrap();
         // The settling tolerances are the joints' in joint space, the flange's place and orientation in tool space.
+        // And the base's inertia about z holds the arm where it starts, its stiffness the same frequency on it.
+        let base = ["base.inertia_z_kgm2", "base.tilt_stiffness_z_nm_rad"];
         for key in ["start.pose", "cycle", "ratings.settling_tolerance_rad", "ratings.settling_tolerance_m"] {
             tool.set(key, default.get(key).unwrap().clone()).unwrap();
+        }
+        for key in base.into_iter().flat_map(|k| [k.to_string(), format!("bounds.{k}")]) {
+            tool.set(&key, default.get(&key).unwrap().clone()).unwrap();
         }
         assert_eq!(tool.to_text().unwrap(), default.to_text().unwrap(), "{}", entry.id);
     }
