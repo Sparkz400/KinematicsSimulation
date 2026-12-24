@@ -488,13 +488,15 @@ cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
 torque_constant_nm_a = 1.07527
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 2.0
-inductance_h = 0.010
+# [derived] The 1FK2105-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 2.661
+inductance_h = 0.03489
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.01
+d_inductance_h = 0.03489
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
@@ -549,22 +551,23 @@ precontrol_balance_s = 0.0
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
 load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+current_kp_v_a = 139.6
+current_tn_s = 0.01311
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.1807
 # [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
 peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.07527 N m/A
-no_load_speed_rad_s = 615.07
+# sqrt(3/2) * 540 V / 1.1807 V s/rad
+no_load_speed_rad_s = 560.1
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 615.07
+max_speed_rad_s = 560.1
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -889,7 +892,7 @@ ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]
 ratings.braking_resistor_time_constant_s = [20.0, 300.0]
 ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
-motor.d_inductance_h = [0.008, 0.012]
+motor.d_inductance_h = [0.02791, 0.03663]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
@@ -911,8 +914,8 @@ motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
-motor.resistance_ohm = [1.5, 3.0]
-motor.inductance_h = [0.008, 0.012]
+motor.resistance_ohm = [2.422, 3.114]
+motor.inductance_h = [0.02791, 0.03663]
 strain_wave.rated_torque_nm = [120.0, 150.0]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]
 thermal.gearbox_time_constant_s = [600.0, 2400.0]

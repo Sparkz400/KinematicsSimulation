@@ -355,6 +355,13 @@ backlash_rad = 0.0
 stiffness_nm_rad = 2500.0
 damping_nm_s_rad = 0.1
 inertia_at_input_kgm2 = 5.0e-6
+stiffness_k2_nm_rad = 2500.0
+stiffness_k3_nm_rad = 2500.0
+stiffness_t1_nm = 1.0
+stiffness_t2_nm = 1.0
+efficiency_torque_nm = 1.0
+lost_motion_band_rad = 0.0
+hysteresis_rad = 0.0
 
 # The Z axis's ball screw (transmission::BallScrew, laid out as [screw] of the joint kit's screw axis): 16 x 10, ground,
 # with a preloaded nut, fixed at the motor and supported at the far end. Placeholders as the makers' catalogues list a
@@ -367,6 +374,10 @@ backlash_rad = 0.0
 stiffness_nm_rad = 3000.0
 damping_nm_s_rad = 2.0
 inertia_at_input_kgm2 = 2.0e-6
+stiffness_k2_nm_rad = 3000.0
+stiffness_k3_nm_rad = 3000.0
+stiffness_t1_nm = 195.0
+stiffness_t2_nm = 195.0
 
 [screw_z]
 lead_m = 0.01

@@ -179,13 +179,17 @@ max_condition_number = 10.0
 # [estimate] all: a carbon tube arm with an aluminium elbow block, carbon rods with ball cups, an aluminium plate;
 # heavier than the D3's for the 5 kg payload.
 [mass]
-# The arm's tube's inertia about the shoulder axis (uniform tube of 1.2 kg: m L^2 / 3 = 0.064 kg m^2), without the
-# elbow block.
-upper_arm_inertia_kgm2 = 0.064
-# The tube's mass and its centre's distance from the shoulder axis, the uniform tube's 1.2 kg at L / 2. Its weight is out
-# of the plane: only the frame's momentum (a base's tilt under it) takes them.
-upper_arm_kg = 1.2
-upper_arm_cg_m = 0.2
+# An upper arm without its elbow block: its tube from the shoulder axis to the elbow and the hub that clamps it on the
+# gearbox's flange. [estimate] the carbon tube 60 x 2.5 mm (451.6 mm^2, 1550 kg/m^3), 0.280 kg, and an aluminium disc
+# 110 x 25 mm, 0.642 kg. Until 24 December 2026 1.2 kg: a uniform tube some four times as heavy as its
+# section.
+# Its centre of mass from the shoulder axis, 0.280 * 0.2 / 0.922 m, and its inertia about that axis, the tube's
+# m L^2 / 3 and the disc's m r^2 / 2: 0.280 * 0.4^2 / 3 + 9.7e-4 kg m^2.
+upper_arm_inertia_kgm2 = 0.0159
+# Their weight is out of the plane: only the frame's momentum (a base's tilt under it) takes the arm's mass and centre.
+# [estimate] as above.
+upper_arm_kg = 0.922
+upper_arm_cg_m = 0.0607
 elbow_kg = 0.4
 forearm_pair_kg = 0.6
 # The share of a forearm pair's mass counted at the elbow (the rest at the plate): 2/3 matches the rod's inertia
@@ -225,13 +229,15 @@ cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
 torque_constant_nm_a = 1.07527
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 2.0
-inductance_h = 0.010
+# [derived] The 1FK2105-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 2.661
+inductance_h = 0.03489
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.01
+d_inductance_h = 0.03489
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
@@ -310,12 +316,13 @@ stall_current_a = 1.06
 thermal_time_constant_s = 1020.0
 max_current_a = 3.95
 torque_constant_at_max_current_nm_a = 0.4936709
-# [estimate] Siemens publishes neither for the 1FK2: about a fifth of the copper of the arms' motor, with the same
-# electrical time constant L / R = 5 ms; the current loop's gain drive.3.current_kp_v_a goes with L.
-resistance_ohm = 9.0
-inductance_h = 0.045
+# [derived] The 1FK2103-2AH's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 29.33
+inductance_h = 0.07823
 # With effects.field_weakening: its own d-axis inductance, that of its q axis, not the arms'.
-d_inductance_h = 0.045
+d_inductance_h = 0.07823
 # [estimate] the D 32 gives no brake torque; above the 1.95 N m the motor has, as the arms' 8 N m above their 15 N m
 # is not.
 brake_torque_nm = 1.0
@@ -333,12 +340,13 @@ stall_current_a = 1.06
 thermal_time_constant_s = 1020.0
 max_current_a = 3.95
 torque_constant_at_max_current_nm_a = 0.4936709
-# [estimate] Siemens publishes neither for the 1FK2: about a fifth of the copper of the arms' motor, with the same
-# electrical time constant L / R = 5 ms; the current loop's gain drive.4.current_kp_v_a goes with L.
-resistance_ohm = 9.0
-inductance_h = 0.045
+# [derived] The 1FK2103-2AH's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 29.33
+inductance_h = 0.07823
 # With effects.field_weakening: its own d-axis inductance, that of its q axis, not the arms'.
-d_inductance_h = 0.045
+d_inductance_h = 0.07823
 # [estimate] the D 32 gives no brake torque; above the 1.95 N m the motor has, as the arms' 8 N m above their 15 N m
 # is not.
 brake_torque_nm = 1.0
@@ -351,6 +359,13 @@ backlash_rad = 0.0
 stiffness_nm_rad = 3000.0
 damping_nm_s_rad = 0.2
 inertia_at_input_kgm2 = 5.0e-6
+stiffness_k2_nm_rad = 3000.0
+stiffness_k3_nm_rad = 3000.0
+stiffness_t1_nm = 1.0
+stiffness_t2_nm = 1.0
+efficiency_torque_nm = 1.0
+lost_motion_band_rad = 0.0
+hysteresis_rad = 0.0
 
 # The tool turn's gearbox, on motor 4, the D4's. [catalogue] Siemens NRB060-03-8 for the 1FK2103
 # (catalog/siemens/gearbox_nrb.csv): ratio 8, 97 %, 8251 N m/rad, 0.067 kg cm2 at the input; 18 N m rated, 29 N m
@@ -363,6 +378,11 @@ stiffness_nm_rad = 8250.592
 # [estimate] as the arms' gearboxes.
 damping_nm_s_rad = 5.0
 inertia_at_input_kgm2 = 6.7e-6
+stiffness_k2_nm_rad = 8250.592
+stiffness_k3_nm_rad = 8250.592
+stiffness_t1_nm = 18.0
+stiffness_t2_nm = 18.0
+efficiency_torque_nm = 18.0
 
 # With effects.part_heating: each gearbox warms with its loss (power.gearbox_*). [estimate] as for the D3.
 [thermal]
@@ -515,18 +535,19 @@ precontrol_balance_s = 0.0
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
 load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+current_kp_v_a = 139.6
+current_tn_s = 0.01311
 # [catalogue] a 400 V line: 540 V DC link (as catalog.rs puts it for a 400 V motor)
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.1807
 # [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
 peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.07527 N m/A
-no_load_speed_rad_s = 615.07
+# sqrt(3/2) * 540 V / 1.1807 V s/rad
+no_load_speed_rad_s = 560.1
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -542,7 +563,7 @@ braking_module = false
 
 # The Z motor's and the tool turn motor's drives: their own values over [drive], the cycle times, filters, noise and
 # DC link the shared ones. [catalogue] the 1FK2103-2AH at 400 V (D 32): 1.95 N m maximum, 0.59 N m rated at
-# 4500 r/min; no-load speed sqrt(3/2) * 540 V / 0.6037736 N m/A. The current loop's gain for the winding's 45 mH, as
+# 4500 r/min; no-load speed sqrt(3/2) * 540 V / 0.6736 V s/rad. The current loop's gain for the winding's 78 mH, as
 # the D4's tool motor. The velocity loops, checked with `sim-cli margins parallel-scara`: the Z motor's the D4's tool
 # motor's 0.0443 behind a speed filter of its own, 1 ms: the screw's axial mode (about 2.7 % damped through the nut,
 # `screw.axial_damping_ratio`) rang at the peak torque behind the shared 0.1 ms (motor 3 at 1.80 of its peak in
@@ -562,7 +583,7 @@ braking_module = false
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 615.07
+max_speed_rad_s = 560.1
 blocked_speed_rad_s = 12.57
 blocked_time_s = 3.0
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
@@ -588,23 +609,27 @@ torque_band = 0.0
 peak_torque_nm = 1.95
 rated_torque_nm = 0.59
 rated_speed_rad_s = 471.239
-no_load_speed_rad_s = 1095.38
+no_load_speed_rad_s = 981.8
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
 velocity_kp_nm_s_rad = 0.042
 velocity_filter_s = 0.5e-3
-current_kp_v_a = 180.0
+current_kp_v_a = 312.9
+current_tn_s = 0.002668
+back_emf_constant_v_s_rad = 0.6736
 
 [drive.4]
 peak_torque_nm = 1.95
 rated_torque_nm = 0.59
 rated_speed_rad_s = 471.239
-no_load_speed_rad_s = 1095.38
+no_load_speed_rad_s = 981.8
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
 velocity_kp_nm_s_rad = 0.033
 velocity_tn_s = 0.01
-current_kp_v_a = 180.0
+current_kp_v_a = 312.9
+current_tn_s = 0.002668
+back_emf_constant_v_s_rad = 0.6736
 
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged.
 [ratings]
@@ -764,7 +789,7 @@ screw.friction_coefficient = [0.002, 0.01]
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 motor.pole_pairs = [3.0, 5.0]
-motor.d_inductance_h = [0.008, 0.012]
+motor.d_inductance_h = [0.02791, 0.03663]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
@@ -774,8 +799,8 @@ geometry.base_radius_m = [0.13, 0.17]
 geometry.platform_radius_m = [0.04, 0.06]
 geometry.upper_arm_m = [0.38, 0.42]
 geometry.forearm_m = [0.68, 0.72]
-mass.upper_arm_inertia_kgm2 = [0.043, 0.085]
-mass.upper_arm_kg = [0.8, 1.6]
+mass.upper_arm_inertia_kgm2 = [0.012, 0.021]
+mass.upper_arm_kg = [0.7, 1.2]
 mass.elbow_kg = [0.25, 0.6]
 mass.forearm_pair_kg = [0.4, 0.8]
 mass.forearm_elbow_share = [0.5, 0.667]
@@ -786,7 +811,7 @@ motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
-motor.resistance_ohm = [1.5, 3.0]
+motor.resistance_ohm = [2.422, 3.114]
 gearbox.damping_nm_s_rad = [2.0, 10.0]
 gearbox.backlash_rad = [0.0004363, 0.0008727]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]
@@ -806,10 +831,10 @@ slide.friction_coulomb_n = [5.0, 20.0]
 slide.friction_viscous_n_s_m = [10.0, 40.0]
 screw.preload_n = [100.0, 300.0]
 gearbox.3.inertia_at_input_kgm2 = [3.0e-6, 1.0e-5]
-motor.3.resistance_ohm = [5.0, 15.0]
-motor.3.inductance_h = [0.025, 0.07]
-motor.4.resistance_ohm = [5.0, 15.0]
-motor.4.inductance_h = [0.025, 0.07]
+motor.3.resistance_ohm = [26.68, 34.32]
+motor.3.inductance_h = [0.06258, 0.08214]
+motor.4.resistance_ohm = [26.68, 34.32]
+motor.4.inductance_h = [0.06258, 0.08214]
 ratings.3.drive_base_load_current_a = [0.95, 1.08]
 ratings.4.drive_base_load_current_a = [0.95, 1.08]
 

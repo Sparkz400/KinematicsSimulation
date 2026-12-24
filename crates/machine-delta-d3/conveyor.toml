@@ -186,22 +186,28 @@ max_condition_number = 10.0
 # [estimate] all: a carbon tube arm with an aluminium elbow block, carbon rods with ball cups, an aluminium platform
 # with the ISO 9409-1-63 flange. Autonox's 32 kg of mechanics are mostly base frame.
 [mass]
-upper_arm_kg = 0.9
-# Centre of mass of the arm's tube from the shoulder axis, and its inertia about the shoulder axis (uniform tube:
-# m L^2 / 3 = 0.048 kg m^2), without the elbow block.
-upper_arm_cg_m = 0.2
-upper_arm_inertia_kgm2 = 0.048
+# An upper arm without its elbow block: its tube from the shoulder axis to the elbow and the hub that clamps it on the
+# gearbox's flange. [estimate] the carbon tube 50 x 2 mm (301.6 mm^2, 1550 kg/m^3), 0.187 kg, and an aluminium disc
+# 90 x 20 mm, 0.344 kg. Until 24 December 2026 0.9 kg: a uniform tube some four times as heavy as its
+# section.
+upper_arm_kg = 0.531
+# Its centre of mass from the shoulder axis, 0.187 * 0.2 / 0.531 m, and its inertia about that axis, the tube's
+# m L^2 / 3 and the disc's m r^2 / 2: 0.187 * 0.4^2 / 3 + 3.5e-4 kg m^2.
+upper_arm_cg_m = 0.0704
+upper_arm_inertia_kgm2 = 0.0103
 elbow_kg = 0.3
 # With effects.arm_tube_inertia: the elbow block's inertia about the arm's normal through it, which turns as the arm
 # bends out of its plane. [estimate] an aluminium block of 0.3 kg and 0.1 m across: m w^2 / 12 = 2.5e-4 kg m^2.
 elbow_twist_inertia_kgm2 = 2.5e-4
+# [estimate] two rods of 0.128 kg (below) and four ball cups of 0.06 kg.
 forearm_pair_kg = 0.5
 # The share of a forearm pair's mass counted at the elbow (the rest at the platform): 2/3 matches the rod's inertia
 # about its end, m L^2 / 3 (Codourey 1998, Olsson 2009). Only with effects.forearm_inertia off (the lumped model).
 forearm_elbow_share = 0.6667
-# With effects.forearm_inertia: each rod's inertia about its own axis. [estimate] a carbon tube 20 x 1.5 mm of 0.15 kg,
-# m (r_o^2 + r_i^2) / 2 = 0.15 (0.01^2 + 0.0085^2) / 2 = 1.29e-5 kg m^2; the ball cups on the axis add little.
-forearm_rod_spin_inertia_kgm2 = 1.3e-5
+# With effects.forearm_inertia: each rod's inertia about its own axis. [estimate] a carbon tube 20 x 1.5 mm of 0.95 m and
+# 0.128 kg (87.2 mm^2, 1550 kg/m^3), m (r_o^2 + r_i^2) / 2 = 0.128 (0.01^2 + 0.0085^2) / 2 = 1.10e-5 kg m^2; the ball cups
+# on the axis add little.
+forearm_rod_spin_inertia_kgm2 = 1.1e-5
 platform_kg = 1.2
 # [catalogue] Autonox: rated payload 3 kg
 payload_kg = 3.0
@@ -254,13 +260,15 @@ cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
 torque_constant_nm_a = 1.07527
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 2.0
-inductance_h = 0.010
+# [derived] The 1FK2105-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 2.661
+inductance_h = 0.03489
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.01
+d_inductance_h = 0.03489
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
@@ -404,22 +412,23 @@ precontrol_balance_s = 0.0
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
 load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+current_kp_v_a = 139.6
+current_tn_s = 0.01311
 # [catalogue] a 400 V line: 540 V DC link (as catalog.rs puts it for a 400 V motor)
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.1807
 # [catalogue] 1FT2105-4AF at 400 V (as the 1FK2105-4AF): 15 N m maximum, 4.6 N m rated at 3000 r/min
 peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.07527 N m/A
-no_load_speed_rad_s = 615.07
+# sqrt(3/2) * 540 V / 1.1807 V s/rad
+no_load_speed_rad_s = 560.1
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 615.07
+max_speed_rad_s = 560.1
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -635,7 +644,7 @@ ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]
 ratings.braking_resistor_time_constant_s = [20.0, 300.0]
 ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
-motor.d_inductance_h = [0.008, 0.012]
+motor.d_inductance_h = [0.02791, 0.03663]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
@@ -645,8 +654,8 @@ geometry.base_radius_m = [0.18, 0.22]
 geometry.platform_radius_m = [0.04, 0.06]
 geometry.upper_arm_m = [0.38, 0.42]
 geometry.forearm_m = [0.92, 0.98]
-mass.upper_arm_kg = [0.6, 1.2]
-mass.upper_arm_inertia_kgm2 = [0.032, 0.064]
+mass.upper_arm_kg = [0.4, 0.7]
+mass.upper_arm_inertia_kgm2 = [0.0075, 0.014]
 mass.elbow_kg = [0.2, 0.45]
 mass.elbow_twist_inertia_kgm2 = [1.2e-4, 5.0e-4]
 mass.forearm_pair_kg = [0.35, 0.7]
@@ -663,7 +672,7 @@ motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
-motor.resistance_ohm = [1.5, 3.0]
+motor.resistance_ohm = [2.422, 3.114]
 gearbox.damping_nm_s_rad = [2.0, 10.0]
 gearbox.stiffness_nm_rad = [75000.0, 120000.0]
 gearbox.backlash_rad = [4.363e-4, 8.727e-4]

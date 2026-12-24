@@ -298,8 +298,6 @@ damping_nm_s_rad = 0.2
 # The gearbox's own inertia at its input, which turns with the rotor. A gearbox named in [parts] brings it.
 inertia_at_input_kgm2 = 0.0
 
-# Each X motor's gearbox: ratio 10, stiffness and damping as the joint kit's rack axis's planetary gearbox (as the
-# delta picker's NRB080 at ratio 20). Placeholders.
 # The torque at which `efficiency` holds: [catalogue] the rated torque, where the makers give "efficiency at full load".
 efficiency_torque_nm = 195.0
 hysteresis_rad = 1.454e-4
@@ -317,15 +315,31 @@ stiffness_k3_nm_rad = 10000.0
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
 stiffness_t1_nm = 195.0
 stiffness_t2_nm = 195.0
+# [catalogue] Siemens NRB080-03-10 (catalog/siemens/gearbox_nrb.csv): ratio 10, 96 % at full load, 26814 N m/rad,
+# 0.359 kg cm2, 38 N m rated and 61 N m at most. [estimate] the damping.
 [gearbox.mx1]
 ratio = 10.0
-stiffness_nm_rad = 35752.6
+stiffness_nm_rad = 26814.4
 damping_nm_s_rad = 5.0
+efficiency = 0.96
+efficiency_torque_nm = 38.0
+inertia_at_input_kgm2 = 3.59e-5
+stiffness_k2_nm_rad = 26814.4
+stiffness_k3_nm_rad = 26814.4
+stiffness_t1_nm = 38.0
+stiffness_t2_nm = 38.0
 
 [gearbox.mx2]
 ratio = 10.0
-stiffness_nm_rad = 35752.6
+stiffness_nm_rad = 26814.4
 damping_nm_s_rad = 5.0
+efficiency = 0.96
+efficiency_torque_nm = 38.0
+inertia_at_input_kgm2 = 3.59e-5
+stiffness_k2_nm_rad = 26814.4
+stiffness_k3_nm_rad = 26814.4
+stiffness_t1_nm = 38.0
+stiffness_t2_nm = 38.0
 
 # The X axis's rack and pinion (transmission::RackPinion, laid out as [rack] of the joint kit's rack axis): module 2,
 # 30 teeth, 19.5283 degrees helix, 200 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
@@ -636,6 +650,16 @@ braking_resistor_time_constant_s = 60.0
 drive_chip_share = 0.3
 drive_chip_time_constant_s = 1.0
 
+[ratings.mx1]
+# [catalogue] NRB080-03-10
+gearbox_rated_torque_nm = 38.0
+gearbox_max_torque_nm = 61.0
+
+[ratings.mx2]
+# [catalogue] NRB080-03-10
+gearbox_rated_torque_nm = 38.0
+gearbox_max_torque_nm = 61.0
+
 [profile]
 cycle_s = 1.0e-3
 # With effects.fieldbus_delay: whole profile cycles between the controller computing the motor setpoints
@@ -758,9 +782,9 @@ thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
 rack_x.efficiency = [0.95, 0.98]
 rack_x.stiffness_n_m = [6.0e7, 1.5e8]
 rack_x.damping_ratio = [0.01, 0.05]
-gearbox.mx1.stiffness_nm_rad = [25000.0, 40000.0]
+gearbox.mx1.stiffness_nm_rad = [21450.0, 32180.0]
 gearbox.mx1.damping_nm_s_rad = [2.0, 10.0]
-gearbox.mx2.stiffness_nm_rad = [25000.0, 40000.0]
+gearbox.mx2.stiffness_nm_rad = [21450.0, 32180.0]
 gearbox.mx2.damping_nm_s_rad = [2.0, 10.0]
 gantry.inertia_kgm2 = [2.0, 3.5]
 gantry.stiffness_nm_rad = [5.0e4, 5.0e5]

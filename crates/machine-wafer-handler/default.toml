@@ -231,12 +231,14 @@ ripple_order = 24.0
 cogging_nm = 0.004
 cogging_order = 24.0
 torque_constant_nm_a = 0.6037736
-# [estimate] Siemens publishes neither for the 1FK2: with the electrical time constant L / R = 5 ms.
-resistance_ohm = 9.0
-inductance_h = 0.045
+# [derived] The 1FK2103-2AH's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 29.33
+inductance_h = 0.07823
 # With effects.field_weakening [estimate]: pole pairs and the d-axis inductance (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.045
+d_inductance_h = 0.07823
 # With effects.motor_thermal_nodes [estimate].
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
@@ -288,6 +290,13 @@ backlash_rad = 0.0
 stiffness_nm_rad = 3000.0
 damping_nm_s_rad = 0.2
 inertia_at_input_kgm2 = 5.0e-6
+stiffness_k2_nm_rad = 3000.0
+stiffness_k3_nm_rad = 3000.0
+stiffness_t1_nm = 1.0
+stiffness_t2_nm = 1.0
+efficiency_torque_nm = 1.0
+lost_motion_band_rad = 0.0
+hysteresis_rad = 0.0
 
 # With effects.part_heating: each gearbox warms with its loss (power.gearbox_*). [estimate]
 [thermal]
@@ -400,16 +409,17 @@ precontrol_balance_s = 0.0
 overmodulation = false
 load_encoder_step = 1.0e-6
 # [catalogue] the 1FK2103-2AH at 400 V (D 32): 1.95 N m maximum, 0.59 N m rated at 4500 r/min; no-load speed
-# sqrt(3/2) * 540 V / 0.6037736 N m/A. The current loop's gain for the winding's 45 mH.
-current_kp_v_a = 180.0
-current_tn_s = 5.0e-3
+# sqrt(3/2) * 540 V / 0.6736 V s/rad. The current loop's gain for the winding's 78 mH.
+current_kp_v_a = 312.9
+current_tn_s = 0.002668
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 0.6736
 peak_torque_nm = 1.95
 rated_torque_nm = 0.59
 rated_speed_rad_s = 471.239
-no_load_speed_rad_s = 1095.38
+no_load_speed_rad_s = 981.8
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -575,10 +585,10 @@ motor.friction_coulomb_nm = [0.005, 0.02]
 motor.friction_viscous_nm_s_rad = [2.0e-5, 8.0e-5]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.002, 0.008]
-motor.resistance_ohm = [5.0, 15.0]
-motor.inductance_h = [0.025, 0.07]
+motor.resistance_ohm = [26.68, 34.32]
+motor.inductance_h = [0.06258, 0.08214]
 motor.pole_pairs = [3.0, 5.0]
-motor.d_inductance_h = [0.025, 0.07]
+motor.d_inductance_h = [0.06258, 0.08214]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 motor.friction_breakaway_nm = [0.01, 0.03]

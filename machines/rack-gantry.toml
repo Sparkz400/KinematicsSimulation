@@ -314,13 +314,21 @@ stiffness_k2_nm_rad = 10000.0
 stiffness_k3_nm_rad = 10000.0
 
 # The X motor's gearbox: ratio 10, so that the long axis's carriage seen at the motor (12 + 4 + 1 kg through the
-# pinion's 31.8 mm over 10: 1.7e-4 kg m2) is about what the portal's belt X has (2.2e-4). Stiffness and damping are
-# the joint kit's rack axis's planetary gearbox (as the delta picker's NRB080 at ratio 20): with the belt motors' small
-# gearbox at its upper bound (1.3e4 N m/rad) the X axis rang (settling 1.2 mm, 4863 N on the rack). Placeholders.
+# pinion's 31.8 mm over 10: 1.7e-4 kg m2) is about what the portal's belt X has (2.2e-4). With the belt motors'
+# small gearbox at its upper bound (1.3e4 N m/rad) the X axis rang (settling 1.2 mm, 4863 N on the rack).
+# [catalogue] Siemens NRB080-03-10 (catalog/siemens/gearbox_nrb.csv): ratio 10, 96 % at full load, 26814 N m/rad,
+# 0.359 kg cm2, 38 N m rated and 61 N m at most. [estimate] the damping.
 [gearbox.mx]
 ratio = 10.0
-stiffness_nm_rad = 35752.6
+stiffness_nm_rad = 26814.4
 damping_nm_s_rad = 5.0
+efficiency = 0.96
+efficiency_torque_nm = 38.0
+inertia_at_input_kgm2 = 3.59e-5
+stiffness_k2_nm_rad = 26814.4
+stiffness_k3_nm_rad = 26814.4
+stiffness_t1_nm = 38.0
+stiffness_t2_nm = 38.0
 
 # The X axis's rack and pinion (transmission::RackPinion, laid out as [rack] of the joint kit's rack axis): module 2,
 # 30 teeth, 19.5283 degrees helix, 200 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
@@ -620,6 +628,11 @@ drive_chip_time_constant_s = 1.0
 drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
+[ratings.mx]
+# [catalogue] NRB080-03-10
+gearbox_rated_torque_nm = 38.0
+gearbox_max_torque_nm = 61.0
+
 [profile]
 cycle_s = 1.0e-3
 # With effects.fieldbus_delay: whole profile cycles between the controller computing the motor setpoints
@@ -779,7 +792,7 @@ thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
 rack_x.efficiency = [0.95, 0.98]
 rack_x.stiffness_n_m = [6.0e7, 1.5e8]
 rack_x.damping_ratio = [0.01, 0.05]
-gearbox.mx.stiffness_nm_rad = [25000.0, 40000.0]
+gearbox.mx.stiffness_nm_rad = [21450.0, 32180.0]
 gearbox.mx.damping_nm_s_rad = [2.0, 10.0]
 motor.friction_breakaway_nm = [0.02, 0.04]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
