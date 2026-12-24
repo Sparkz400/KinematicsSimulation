@@ -312,7 +312,7 @@ impl Mechanism for Planar {
     fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
         self.mover(q, &mut out.parts);
     }
-    /// The floor of tiles on its frame, and the mover above it with what it carries.
+    /// The floor of tiles on its table with their supply, and the mover above it with what it carries.
     fn scene(&self, q: &[f64], _: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         let (grey, tile) = ([0.62, 0.64, 0.68], self.tile);
         let [nx, ny] = self.tiles;
@@ -320,9 +320,11 @@ impl Mechanism for Planar {
         for i in 0..nx {
             for j in 0..ny {
                 let at = [(i as f64 + 0.5) * tile, (j as f64 + 0.5) * tile, -0.02];
-                let shade = if (i + j) % 2 == 0 { 0.2 } else { 0.24 };
                 let shape = Shape::Box { size: [tile - 0.002, tile - 0.002, 0.04] };
-                out.parts.push(Part::new("tile", shape, at, [shade, shade + 0.02, shade + 0.05]));
+                out.parts.push(Part::new("stator", shape, at, [0.5, 0.52, 0.55]));
+                // The smooth sheet over the coils, a hair of the housing left round it.
+                let face = Shape::Box { size: [tile - 0.008, tile - 0.008, 0.003] };
+                out.parts.push(Part::new("tile", face, [at[0], at[1], -0.0015], [0.1, 0.11, 0.13]).seen());
             }
         }
         // The coils at work under the mover, a strip for each drive's winding: x, y, z and the turns about them.
@@ -335,9 +337,23 @@ impl Mechanism for Planar {
         let bed = Shape::Box { size: [lx + 0.04, ly + 0.04, 0.06] };
         out.parts.push(Part::new("base", bed, [0.5 * lx, 0.5 * ly, -0.07], grey));
         for (x, y) in [(0.05, 0.05), (lx - 0.05, 0.05), (0.05, ly - 0.05), (lx - 0.05, ly - 0.05)] {
-            let leg = Shape::Box { size: [0.05, 0.05, 0.3] };
-            out.parts.push(Part::new("base", leg, [x, y, -0.25], grey));
+            let leg = Shape::Box { size: [0.05, 0.05, 0.3 - draw::FOOT] };
+            out.parts.push(Part::new("base", leg, [x, y, -0.25 + 0.5 * draw::FOOT], grey));
+            draw::levelling_foot(&mut out.parts, [x, y, -0.4]);
         }
+        // Below the tiles the box their supply and their bus come into, its cable down behind a leg.
+        let supply = Shape::Box { size: [0.16, 0.1, 0.06] };
+        let (x, y) = (lx - 0.2, ly - 0.09);
+        out.parts.push(Part::new("cabinet", supply, [x, y, -0.13], [0.25, 0.26, 0.28]).seen());
+        let way = [
+            [x + 0.08, y, -0.13],
+            [x + 0.12, y + 0.01, -0.14],
+            [lx - 0.05, ly - 0.005, -0.2],
+            [lx - 0.05, ly - 0.005, -0.33],
+            [lx - 0.05, ly + 0.05, -0.39],
+            [lx - 0.05, ly + 0.2, -0.39],
+        ];
+        draw::motor_cable(&mut out.parts, &way);
         self.mover(q, &mut out.parts);
         out.tool = Some([q[0], q[1], q[2]]);
         let up = q[2] + self.thick + self.load_size[2] + 0.04;
@@ -360,6 +376,10 @@ impl Planar {
             parts.push(Part::new(id, Shape::Box { size }, [0.0, 0.0, middle], color).carried(&rot, at));
         };
         put("mover", [self.side, self.side, self.thick], 0.5 * self.thick, [0.78, 0.8, 0.83]);
+        // The magnets under the plate, and the bumper round it.
+        let edge = self.side + 0.003;
+        put("magnets", [self.side - 0.004, self.side - 0.004, 0.002], -0.0005, [0.12, 0.12, 0.13]);
+        put("bumper", [edge, edge, 0.3 * self.thick], 0.4 * self.thick, [0.08, 0.08, 0.09]);
         if self.payload_share > 0.0 && self.load.mass > 0.0 {
             put("payload", self.load_size, self.load.height, [0.2, 0.55, 0.75]);
         }
