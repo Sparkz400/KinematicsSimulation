@@ -88,6 +88,6 @@ needless_range_loop = "allow"
 type_complexity = "allow"
 too_many_arguments = "allow"
 
-# `ks_work`: the build that counts the work of a simulated second (tools/work.sh).
+# `ks_work`: the build that counts the work of a simulated second (tools/work.sh). `coverage`: cargo-llvm-cov's.
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ks_work)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ks_work)", "cfg(coverage)"] }
