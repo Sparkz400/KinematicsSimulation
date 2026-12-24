@@ -512,7 +512,6 @@ impl Crane {
     }
 
     /// Hook and, while attached, payload.
-
     pub fn load_mass(&self) -> f64 {
         self.hook + if self.attached { self.payload } else { 0.0 }
     }

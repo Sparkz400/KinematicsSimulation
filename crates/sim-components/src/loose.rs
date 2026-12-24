@@ -1074,11 +1074,11 @@ mod tests {
             let (mut loose, mut s) = (sound.clone(), start);
             loose.laws.depth = 0.005;
             // (Let down through its play first: the jolt of that asks more.)
-            loose.flaws[0] = Flaw { lets_go: f64::INFINITY, ..flaw.clone() };
+            loose.flaws[0] = Flaw { lets_go: f64::INFINITY, ..flaw };
             let_free(&mut loose, &tops, &mut s);
             for step in 0..2500 {
                 if step == 500 {
-                    loose.flaws[0] = flaw.clone();
+                    loose.flaws[0] = flaw;
                 }
                 run(&loose, &tops, &mut s, 64, 0.9998);
                 loose.step(&mut s, 0.001, G);
