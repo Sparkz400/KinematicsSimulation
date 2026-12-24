@@ -46,8 +46,10 @@
 //! c is the Coriolis and centrifugal force of the turning base on the machine's speed k, w the turn of gravity in its
 //! frame; d/dt goes along the machine's motion and d/dq_k along the way a unit of speed k takes it (`Reaction::ways`),
 //! both by central differences. On a base that only shifts (W = 0) c is zero, as A's upper half is the first moment's
-//! slope, and is not worked out. M and A come from the machine at once where it has them (`Machine::speed_mass`,
-//! `Machine::speed_momenta`), else from its energy and its momentum at unit speeds. The base's equation with v' put in, on the directions that give way (B^T), is
+//! slope, and is not worked out. M, A and c come from the machine at once where it has them (`Machine::speed_mass`,
+//! `Machine::speed_momenta`), else from its energy and its momentum as said. Its own c is right too where a speed is no
+//! coordinate's rate (a platform's turn in space), which Lagrange's form of c_k takes it for. The base's equation with v'
+//! put in, on the directions that give way (B^T), is
 //!
 //!   B^T N B x'' = B^T (L - M_L' nu - (W x p, W x L + V x p) + A M^-1 (c - A^T w) - N B' x') - K x - C x',
 //!   N = M_L - A M^-1 A^T,

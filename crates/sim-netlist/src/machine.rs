@@ -3442,7 +3442,7 @@ impl ConfigMachine {
         let (route, plane) = (self.route_waypoints(s), self.plane(s));
         let mut wheels: Vec<(Wheel, [f64; 3])> = route.iter().map(|&w| self.drawn_wheel(w, q, plane)).collect();
         let mut rides: Vec<Vec<bool>> = route.iter().map(|w| self.rides_on(*w)).collect();
-        if let ([_, _], Some(at)) = (&route[..], self.far_idler())
+        if let ([_, _], Some(at)) = (route, self.far_idler())
             && self.sections[s].c[0] < 0.0
         {
             let far = Wheel {

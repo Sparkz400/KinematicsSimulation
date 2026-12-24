@@ -1323,8 +1323,7 @@ impl Arm {
     /// The chain the dynamics are of (with the swing's bodies while they carry the payload; `extra` is the payload
     /// otherwise) and its joints at the mechanism's joints `q`, the swing's at rest where `q` has the motors' only.
     fn loaded(&self, q: &[f64]) -> (&Chain, Vec<f64>) {
-        let detached_swing = self.swing.is_some() && !(self.attached && self.payload.mass > 0.0);
-        let chain = if detached_swing { &self.chain } else { &self.moving };
+        let chain = self.dynamic_chain();
         let mut joints = self.moving_joints(q);
         joints.resize(chain.len(), 0.0);
         (chain, joints)
