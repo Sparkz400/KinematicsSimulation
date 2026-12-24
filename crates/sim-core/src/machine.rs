@@ -856,7 +856,8 @@ pub trait Machine: Send {
         self.scene_point(&pos).map(|centre| crate::Aabb { centre, size: [0.0; 3] }).into_iter().collect()
     }
     /// The boxes of `collision_bodies` as they stand turned, one for one: each its own size and its attitude. The planning
-    /// check of the machine's own parts judges a box against a capsule with them; `collision_bodies` gives the least upright
+    /// check of the machine's own parts judges a box against a capsule with them, and an obstacle's push is shared among
+    /// their corners (`collision::shared_depth`); `collision_bodies` gives the least upright
     /// box round each. Empty, the default, where they stand upright.
     fn collision_turns(&self, _state: &[f64]) -> Vec<([f64; 3], crate::draw::M3)> {
         Vec::new()

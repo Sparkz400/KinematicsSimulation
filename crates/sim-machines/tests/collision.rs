@@ -506,6 +506,7 @@ fn a_time_optimal_path_into_an_obstacle_is_refused() {
 /// without the payload.
 #[test]
 fn the_collision_bodies_are_boxes_of_the_scene() {
+    let mut wrong = Vec::new();
     for entry in MACHINES {
         let mut sim = Sim::new(entry, &entry.config()).unwrap();
         sim.command(Command::StartCycle).unwrap();
@@ -529,7 +530,8 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
                 assert!(drawn, "{}: {capsule:?} is not drawn", entry.id);
             }
             for body in bodies {
-                // A box drawn as such, or the box around a piece of a drawn segment (the delta's forearm rods): its
+                // A box drawn as such (turned: the least box round it), a drawn round one's side or a piece of its length (the
+                // parallel SCARA's quill, whose thread goes on up through the plate), or the box around a piece of a drawn segment (the delta's forearm rods): its
                 // centre on the segment, no wider than the segment's extent plus its width.
                 let along = |from: [f64; 3], to: [f64; 3], width: f64| {
                     let d: Vec<f64> = (0..3).map(|i| to[i] - from[i]).collect();
@@ -542,11 +544,21 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
                         })
                 };
                 let drawn = scene.parts.iter().any(|p| match p.shape {
-                    sim_core::Shape::Box { size } => size.map(f64::abs) == body.size && p.pos == body.centre,
+                    sim_core::Shape::Box { .. } => {
+                        let upright = sim_core::Part { angle: 0.0, ..p.clone() };
+                        upright.half_extent().map(|h| 2.0 * h) == body.size && p.pos == body.centre
+                    }
+                    sim_core::Shape::Cylinder { .. } | sim_core::Shape::Screw { .. } => {
+                        let (round, off) = (p.half_extent(), |i: usize| (body.centre[i] - p.pos[i]).abs());
+                        (0..3).all(|i| off(i) + 0.5 * body.size[i] <= round[i] + 1e-9)
+                            && (0..3).filter(|&i| (0.5 * body.size[i] - round[i]).abs() < 1e-9).count() >= 2
+                    }
                     sim_core::Shape::Segment { to, width } => along(p.pos, to, width),
                     _ => false,
                 });
-                assert!(drawn, "{}: {body:?} is not drawn", entry.id);
+                if !drawn {
+                    wrong.push(format!("{} at {k}: {body:?} is not drawn", entry.id));
+                }
                 checked += 1;
             }
         }
@@ -555,6 +567,7 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
         let least = if ["rotary-knife", "flying-saw"].contains(&entry.id) { 12 } else { 18 };
         assert!(checked >= least, "{}: {checked}", entry.id);
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// An obstacle entry with a misspelt key, a size of zero or two numbers is refused by name.
@@ -940,7 +953,7 @@ fn the_hexapod_stops_at_the_face() {
 }
 
 /// Its plate comes down flat on a slab, all its corners at once, and stays level: the push is shared among them. At the
-/// nearest corner alone it jumped from one to the other step by step, the plate rattled by 1.2e-4 rad 25 ms after the touch,
+/// nearest corner alone it jumped from one to the other step by step, the plate tilted by up to 1.2e-4 rad 25 ms after the touch,
 /// and 2.4e-3 of the supply was missing in the budget of `the_hexapod_stops_at_the_face` (24 December 2026).
 #[test]
 fn a_plate_pushed_flat_onto_a_slab_stays_level() {

@@ -1642,6 +1642,9 @@ impl Machine for ParallelScara {
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         sim_core::scene::scene_boxes(&self.on_platform(&self.tool_pose(s)), &["platform", "quill", "tool", "payload"])
     }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        sim_core::scene::scene_turns(&self.on_platform(&self.tool_pose(s)), &["platform", "quill", "tool", "payload"])
+    }
 }
 
 #[cfg(test)]

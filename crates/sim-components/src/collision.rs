@@ -144,6 +144,35 @@ impl Bodies {
     }
 }
 
+/// How deep the parts of `machine` at `state` stand in the box `other` for the push it gives them (effects.crash): of the
+/// deepest one; negative, its clearance, where none touches. A box that stands turned (`Machine::collision_turns`) touches
+/// with its corners, each back from the furthest by what the turn puts it, and they share the push: the depth is
+/// sum d^3 / sum d^2 over the corners inside. That is d for a face that lies flat and for one corner alone, and between the
+/// two it goes smoothly, so that the push, its slope, comes from one energy and turns the face back flat. By the furthest
+/// corner alone the push jumped from one to the other step by step as a flat face rocked.
+pub fn shared_depth(machine: &dyn Machine, state: &[f64], other: &Aabb) -> f64 {
+    let bodies = Bodies::of(machine, state);
+    // The axis the box has to leave along and how far, where the two overlap (`Aabb::gap`).
+    let inside = |b: &Aabb| {
+        let ((lo, hi), (from, to)) = (b.extent(), other.extent());
+        let over = (0..3).map(|i| (i, f64::min(hi[i] - from[i], to[i] - lo[i])));
+        over.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, depth)| *depth > 0.0)
+    };
+    let touches = bodies.boxes.iter().any(|b| inside(b).is_some());
+    let turns = if touches { machine.collision_turns(state) } else { Vec::new() };
+    let turned = |i: usize| turns.get(i).filter(|_| turns.len() == bodies.boxes.len());
+    let boxes = bodies.boxes.iter().enumerate().map(|(i, b)| match (turned(i), inside(b)) {
+        (Some((size, rot)), Some((axis, depth))) => {
+            let edges: [f64; 3] = std::array::from_fn(|k| (rot[axis][k] * size[k]).abs());
+            let corner = |c: usize| depth - (0..3).filter(|k| (c >> k) & 1 == 1).map(|k| edges[k]).sum::<f64>();
+            let sum = |n: i32| (0..8).map(|c| corner(c).max(0.0).powi(n)).sum::<f64>();
+            sum(3) / sum(2)
+        }
+        _ => -b.gap(other).2,
+    });
+    boxes.chain(bodies.capsules.iter().map(|c| -c.gap(other).2)).fold(f64::NEG_INFINITY, f64::max)
+}
+
 /// The least clearance between the parts `bodies` and the obstacles: which obstacle, the nearest points and the
 /// clearance (negative in an overlap). `None` without parts or obstacles.
 pub fn nearest(bodies: &Bodies, obstacles: &[Obstacle]) -> Option<(usize, ([f64; 3], [f64; 3], f64))> {
@@ -284,7 +313,9 @@ impl PlanCheck {
     pub(crate) fn look_at_own(&mut self, machine: &dyn Machine, state: &[f64], boxes: &[Aabb], pose: &[f64]) {
         let capsules = machine.self_collision_capsules(state);
         let connected = || machine.connected_bodies(state, boxes.len(), capsules.len());
-        self.look_at_turned(boxes, &machine.collision_turns(state), &capsules, connected, pose);
+        // Only a capsule asks how a box stands.
+        let turns = if capsules.is_empty() { Vec::new() } else { machine.collision_turns(state) };
+        self.look_at_turned(boxes, &turns, &capsules, connected, pose);
     }
 
     /// `look_at_turned` with all boxes upright.

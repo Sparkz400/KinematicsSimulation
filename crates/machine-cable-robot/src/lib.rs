@@ -769,6 +769,20 @@ impl CableRobot {
         self.mass + self.payload_share * self.payload
     }
 
+    /// The platform at `p` turned by `turned` and the payload under it, as `scene` draws them.
+    fn on_platform(&self, p: V3, turned: M3) -> Vec<Part> {
+        let size = if self.spatial { 0.08 } else { 0.1 };
+        let body = Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]);
+        let mut parts = vec![body.facing(turned)];
+        if self.payload_share > 0.0 && self.payload > 0.0 {
+            let place = add(p, mul(&turned, [0.0, 0.0, -0.08]));
+            sim_core::draw::gripper(&mut parts, p, place, 0.03);
+            let load = Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.06] }, place, [0.2, 0.7, 0.3]);
+            parts.push(load.facing(turned));
+        }
+        parts
+    }
+
     /// Position and rotation of a pose.
     fn place(&self, pose: &[f64]) -> (V3, M3) {
         let mut full = [0.0; 6];
@@ -2580,15 +2594,7 @@ impl Machine for CableRobot {
                 decimals: 0,
             });
         }
-        let size = if self.spatial { 0.08 } else { 0.1 };
-        let body = Part::new("tool", Shape::Box { size: [size, size, size] }, p, [0.2, 0.22, 0.26]);
-        out.parts.push(body.facing(turned));
-        if self.payload_share > 0.0 && self.payload > 0.0 {
-            let place = add(p, mul(&turned, [0.0, 0.0, -0.08]));
-            sim_core::draw::gripper(&mut out.parts, p, place, 0.03);
-            let load = Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.06] }, place, [0.2, 0.7, 0.3]);
-            out.parts.push(load.facing(turned));
-        }
+        out.parts.extend(self.on_platform(p, turned));
     }
     /// What each cable pulls the platform with, and the pulley it runs over.
     fn forces(&self, s: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
@@ -2605,9 +2611,12 @@ impl Machine for CableRobot {
         Some(self.place(tool).0)
     }
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let mut scene = Scene::default();
-        self.scene(s, &mut scene);
-        sim_core::scene::scene_boxes(&scene.parts, &["tool", "payload"])
+        let (p, turned) = self.place(self.platform(s).0);
+        sim_core::scene::scene_boxes(&self.on_platform(p, turned), &["tool", "payload"])
+    }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        let (p, turned) = self.place(self.platform(s).0);
+        sim_core::scene::scene_turns(&self.on_platform(p, turned), &["tool", "payload"])
     }
 }
 

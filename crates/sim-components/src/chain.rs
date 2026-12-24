@@ -2897,16 +2897,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         boxes
     }
 
-    /// The payload of an arm turns with its flange, near its links: the check of its own parts takes it as it stands.
+    /// The payload of an arm turns with its flange, near its links, and a platform tilts with its plate.
     fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
-        if self.mechanism.collision_links().is_empty() {
-            return Vec::new();
-        }
-        let (scene, ids) = (self.stiff_scene(s), self.mechanism.collision_parts());
-        let boxes = scene.parts.iter().filter(|part| ids.contains(&part.id));
-        boxes
-            .filter_map(|p| if let sim_core::Shape::Box { size } = p.shape { Some((size, p.rot)) } else { None })
-            .collect()
+        sim_core::scene::scene_turns(&self.stiff_scene(s).parts, self.mechanism.collision_parts())
     }
 
     /// The links of the mechanism (`Mechanism::collision_links`) as capsules, for the check of the machine's own parts.

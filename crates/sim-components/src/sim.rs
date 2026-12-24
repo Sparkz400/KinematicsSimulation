@@ -60,8 +60,6 @@ const PUSH_SUBSTEPS: u32 = 4;
 /// The step in a motor's angle (or a linear motor's position) by which the slope of a clearance is worked out, by
 /// central differences.
 const SLOPE_STEP: f64 = 1e-6;
-/// The furthest a contact coordinate is led to see whether a push is shared (m or rad; see `Sim::pushes`).
-const MOST_TILT: f64 = 0.03;
 
 /// An obstacle's push on the machine over one base step (effects.crash), linear in the motors' angles about where the
 /// step starts: the depth of the machine in it there (the clearance of the rigid kinematics at those angles, negated),
@@ -1802,8 +1800,7 @@ impl Sim {
             if near.is_empty() {
                 return own.into_iter().collect();
             }
-            let bodies = crate::collision::Bodies::of(machine, &state);
-            let gap = |&k: &usize| bodies.gap(&self.obstacles[k].aabb).map_or(f64::INFINITY, |g| g.2);
+            let gap = |&k: &usize| -crate::collision::shared_depth(machine, &state, &self.obstacles[k].aabb);
             near.iter().map(gap).chain(own).collect()
         };
         // At the tool the depth is that of the parts where they are (the clearance after the last step), not where the
@@ -1811,7 +1808,8 @@ impl Sim {
         // lean, and is held at its face where it touches.
         let depths: Vec<f64> = if tool_route {
             let own = workpiece.map(|w| depth_in(w, machine, &self.state));
-            near.iter().map(|&k| -self.gaps[k]).chain(own).collect()
+            let depth = |&k: &usize| crate::collision::shared_depth(machine, &self.state, &self.obstacles[k].aabb);
+            near.iter().map(depth).chain(own).collect()
         } else {
             gaps_at(&angle).into_iter().map(|g| -g).collect()
         };
@@ -1825,33 +1823,16 @@ impl Sim {
             let down = gaps_at(&at);
             for (j, slope) in slopes.iter_mut().enumerate() {
                 slope[m] = (up[j] - down[j]) / (2.0 * SLOPE_STEP);
-                // A face that lies flat on another touches with all its corners, and the clearance, the nearest one's, falls
-                // whichever way it tilts: at the nearest alone the push jumped from corner to corner step by step, and
-                // the plate rattled. The contact's give shares the push out: the slope is taken over the way the give
-                // lets the face tilt, 3 times the depth at its edge (a bed of springs: M = F theta a^2 / (12 depth), the
-                // edge a / 2 out), where the clearance falls to both sides over it.
-                let steepest = (up[j] + depths[j]).abs().max((down[j] + depths[j]).abs()) / SLOPE_STEP;
-                let wide = (3.0 * depths[j] / steepest).min(MOST_TILT);
-                if wide > SLOPE_STEP {
-                    at[m] = angle[m] + wide;
-                    let up = gaps_at(&at)[j];
-                    at[m] = angle[m] - wide;
-                    let down = gaps_at(&at)[j];
-                    if up + down + 2.0 * depths[j] < -0.01 * steepest * wide {
-                        slope[m] = (up - down) / (2.0 * wide);
-                    }
-                }
             }
         }
         let own = workpiece.and_then(|w| Some((w, depths.last().copied()?, slopes.last().cloned()?)));
-        let bodies = crate::collision::Bodies::of(machine, &self.state);
         for ((&k, depth), slope) in near.iter().zip(depths).zip(slopes) {
             let Obstacle { stiffness, damping, velocity, .. } = self.obstacles[k];
             // The clearance as the obstacle alone goes on for a moment and back.
             let after = |t: f64| {
                 let mut there = self.obstacles[k].aabb;
                 there.centre = std::array::from_fn(|i| there.centre[i] + velocity[i] * t);
-                bodies.gap(&there).map_or(f64::INFINITY, |g| g.2)
+                -crate::collision::shared_depth(machine, &self.state, &there)
             };
             let speed = velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
             let rate = if speed > 0.0 {

@@ -2665,6 +2665,10 @@ impl Machine for H4 {
         let (x, ..) = self.pose_at(s);
         sim_core::scene::scene_boxes(&self.on_carriage([x[0], x[1], x[2]], self.turn(s).0), &["carriage", "payload"])
     }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        let (x, ..) = self.pose_at(s);
+        sim_core::scene::scene_turns(&self.on_carriage([x[0], x[1], x[2]], self.turn(s).0), &["carriage", "payload"])
+    }
 
     /// The two plate parts, the eight forearm rods, the four upper arms and the tool's bar under the carriage, each
     /// the capsule along the segment `scene` draws, of half its width: exact for a round piece of that width, and no

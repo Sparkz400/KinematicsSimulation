@@ -661,6 +661,12 @@ pub fn scene_boxes(parts: &[Part], ids: &[&str]) -> Vec<Aabb> {
         .collect()
 }
 
+/// How the boxes of `scene_boxes` stand, one for one: each its own size and attitude (`Machine::collision_turns`).
+pub fn scene_turns(parts: &[Part], ids: &[&str]) -> Vec<(V3, crate::draw::M3)> {
+    let boxes = parts.iter().filter(|part| ids.contains(&part.id));
+    boxes.filter_map(|p| if let Shape::Box { size } = p.shape { Some((size, p.rot)) } else { None }).collect()
+}
+
 /// The colour of the heat scale at a temperature rise of `heat` times the rated one: cold blue, yellow at half, red at
 /// the rated rise, and magenta beyond it.
 pub fn heat_color(heat: f32) -> [f32; 3] {

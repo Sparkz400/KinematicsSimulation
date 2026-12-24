@@ -1069,6 +1069,18 @@ impl Machine for Delta4 {
         out.extend([MOTOR_BOX, GEARBOX_BOX]);
         out
     }
+    fn collision_turns(&self, s: &[f64]) -> Vec<([f64; 3], sim_core::draw::M3)> {
+        let held = usize::from(!self.arms.is_loose(&s[..self.n3]));
+        let carried = self.arms.collision_bodies(&s[..self.n3]);
+        let turn = |i: usize| if i < held { 0.0 } else { self.turn(s).0 };
+        let mut out: Vec<_> = carried
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.size, sim_core::draw::about([0.0, 0.0, 1.0], turn(i))))
+            .collect();
+        out.extend([MOTOR_BOX, GEARBOX_BOX].map(|b| (b.size, sim_core::draw::about([0.0, 0.0, 1.0], 0.0))));
+        out
+    }
 
     /// The D3's capsules (forearm rods, upper arms) and the telescopic shaft between its joints.
     fn collision_capsules(&self, s: &[f64]) -> Vec<sim_core::Capsule> {
