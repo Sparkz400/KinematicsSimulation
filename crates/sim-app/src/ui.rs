@@ -374,6 +374,12 @@ pub struct Overlays {
 }
 
 impl Overlays {
+    /// Whether the edges can be smoothed over time: the motion of every pixel is worked out from the picture, for which low
+    /// quality spares nothing and which goes without parallel lines of sight.
+    pub fn can_steady(&self) -> bool {
+        !self.ortho && self.quality != Quality::Low
+    }
+
     /// The machine alone, without what is written and drawn around it.
     pub fn unmarked(self) -> Self {
         Self {
@@ -1196,7 +1202,7 @@ pub fn view_controls(
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
             ui.checkbox(&mut shown.blur, tr("ui-view-blur")).on_hover_text(tr("ui-view-blur-hint"));
-            let steady = ui.add_enabled(!shown.ortho, Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
+            let steady = ui.add_enabled(shown.can_steady(), Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
             steady.on_hover_text(tr("ui-view-steady-hint")).on_disabled_hover_text(tr("ui-view-steady-ortho"));
             let against = crate::live::why_not(view.can_trace, &shown);
             let rays = ui.add_enabled(against.is_none(), Checkbox::new(&mut shown.rays, tr("ui-view-rays")));

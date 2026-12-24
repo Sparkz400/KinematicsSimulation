@@ -451,7 +451,7 @@ fn main() -> AppExit {
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
     state.overlays.blur = stored.motion_blur.unwrap_or(false);
-    state.overlays.steady = stored.steady_edges.unwrap_or(false);
+    state.overlays.steady = stored.steady_edges.unwrap_or(true);
     state.overlays.rays = stored.ray_tracing.unwrap_or(false);
     state.overlays.field = stored.field.as_deref().and_then(Field::from_id).unwrap_or_default();
     state.overlays.around = hall::Surroundings::named(stored.surroundings.as_deref().unwrap_or_default());
