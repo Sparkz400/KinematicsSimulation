@@ -118,30 +118,30 @@ impl PyConfig {
 #[pymethods]
 impl PyConfig {
     /// The default config of `machine`, or the config in `text` (TOML), or in the file at `path`. Instead of a
-    /// registered machine, `machine_file` names a machine file (docs/machine-files.md), as `sim-cli --machine-file`.
+    /// registered machine, `machine_file` names a machine file (docs/machine-files.md), as `sim-cli --machine-file`, and
+    /// `machine_text` is the text of one (TOML), checked the same.
     #[new]
-    #[pyo3(signature = (machine=None, text=None, path=None, *, machine_file=None))]
+    #[pyo3(signature = (machine=None, text=None, path=None, *, machine_file=None, machine_text=None))]
     fn new(
         py: Python<'_>,
         machine: Option<&str>,
         text: Option<&str>,
         path: Option<std::path::PathBuf>,
         machine_file: Option<std::path::PathBuf>,
+        machine_text: Option<String>,
     ) -> PyResult<Self> {
-        let entry = match (machine, machine_file) {
-            (Some(id), None) => self::machine(id)?,
-            (None, Some(file)) => sim_machines::load_file(&file).map_err(|e| {
-                let at = e.line.map_or(String::new(), |line| format!(":{line}"));
-                // The core's and the components' messages; any machine brings them.
-                let tr = texts(MACHINES[0]);
-                PyValueError::new_err(format!(
-                    "{}{at}: {}",
-                    e.file.display(),
-                    tr.tr_arg(e.error.key(), e.error.detail())
-                ))
-            })?,
-            _ => return Err(PyValueError::new_err("give machine or machine_file, one of them")),
+        let loaded = match (machine, machine_file, machine_text) {
+            (Some(id), None, None) => Ok(self::machine(id)?),
+            (None, Some(file), None) => sim_machines::load_file(&file),
+            (None, None, Some(text)) => sim_machines::load_as("machine.toml".as_ref(), text),
+            _ => return Err(PyValueError::new_err("give machine, machine_file or machine_text, one of them")),
         };
+        let entry = loaded.map_err(|e| {
+            let at = e.line.map_or(String::new(), |line| format!(":{line}"));
+            // The core's and the components' messages; any machine brings them.
+            let tr = texts(MACHINES[0]);
+            PyValueError::new_err(format!("{}{at}: {}", e.file.display(), tr.tr_arg(e.error.key(), e.error.detail())))
+        })?;
         let (text, source) = match (text, path) {
             (Some(_), Some(_)) => return Err(PyValueError::new_err("give text or path, not both")),
             (Some(text), None) => (Some(text.to_string()), Some("text".to_string())),

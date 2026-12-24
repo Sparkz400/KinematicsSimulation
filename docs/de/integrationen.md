@@ -233,8 +233,8 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `fmu` | „FMU…“ | `fmu` | `export_fmu` |
 | `aas` | „Verwaltungsschale schreiben…“ | `aas` | `export_shell` |
 | `parameters` | „Antriebsparameter für die Inbetriebnahme“ | `parameters` | `drive_parameters` |
-| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | — macht eine Maschinendatei, und eine Sitzung hält eine der Maschinen von `list_machines` |
-| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — wie bei `urdf`; welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
+| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | `create_session`, das die `.urdf` selbst nimmt |
+| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
 | `tolerances` | „Posenfehler berechnen“ | `tolerances` | `tolerances` |
 | `safety` | „Abstand berechnen“ | `safety` | `safety_distance` |
 | `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |
