@@ -71,9 +71,13 @@ Fourteen files ship in `machines/`:
 | `machines/delta-d3.toml` | the spatial delta of `crates/machine-delta-d3` as a linkage of three arms |
 | `machines/scissor-lift.toml` | a two-stage scissor lift table on a ball screw ([below](#a-scissor-lift)) |
 | `machines/stepper-axis.toml` | the single axis's netlist with a stepper motor on an open-loop drive (`motor.kind = "stepper"`, [user guide](user-guide.md#size-a-stepper-or-an-induction-motor)) |
+| `machines/stepper-servo-axis.toml` | the same axis with a stepper motor under control on its encoder (`drive.stepper_control = "closed_loop"`), a Festo EMMT-ST by name |
 | `machines/induction-lift.toml` | the single axis's netlist as a vertical lift with an induction motor, field-oriented (`motor.kind = "induction"`) |
+| `machines/pneumatic-axis.toml` | the single axis carrying a pneumatic Z on a switching valve ([below](#the-nodes)) |
+| `machines/servo-pneumatic-axis.toml` | the same with a proportional valve and a position loop: Z is a tool axis that stops anywhere |
 | `machines/dual-gantry.toml` | a dual-drive gantry: a yawing bridge on two racks, its drives in plain, master/slave or cross-coupled synchronisation ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)) |
 | `machines/portal-c.toml` | the screw portal with a C axis turning a gripper, its tip the tool centre point |
+| `machines/gripper-portal.toml` | the XYZ portal with a gripper simulated as a moving body, the part on its give (`effects.gripper_dynamics`) |
 | `machines/five-axis.toml` | the screw portal with a fork head (C and A), its tool's tip the tool centre point |
 | `machines/five-axis-table.toml` | the screw portal over a tilting rotary table (A and C carry the workpiece, table/table), the tip on the workpiece the tool centre point |
 
@@ -329,12 +333,13 @@ A file may also have pneumatic cylinders, which are neither axes nor motors:
 | ---- | ----- | - | ------- |
 | `cylinder` | `values` | required | the table of its values: bore, rod, stroke, masses, dead volumes, supply, valve, tube, throttles, cushions, seals, sensors and ratings ([config-reference.md](config-reference.md#a-machine-files-pneumatic-cylinders)); signals `cylinder.<id>.*`, checks `cushion-energy` and `load-factor` |
 | | `key` | | translation key of its name; default `cylinder` |
+| | `tool_axis` | | `true`: the cylinder is an axis of the tool, called as its id and behind the file's others in every target; needs `valve = "proportional"`, the position loop's values and `[axis.<id>]`; checks `cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`; default `false` |
 
 A cylinder sits at the tool (its weight belongs in the body of the axis that carries it), and the cycle commands its
 valve: a `[[cycle.segment]]` with `valves = { <id> = "extend" }` (or `"retract"`, `"centre"`) switches it once the
 segment has arrived, and `wait = ["<id>.extended"]` holds the segment's dwell until the end-position sensor reports.
-It works beside any mechanism of a file. `machines/pneumatic-axis.toml` is a servo X with a pneumatic Z; the model is
-"Pneumatic cylinder" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
+It works beside any mechanism of a file whose carrying axes are linear. `machines/pneumatic-axis.toml` is a servo X with a
+pneumatic Z, `machines/servo-pneumatic-axis.toml` one whose Z is a tool axis; the model is "Pneumatic cylinder" and "Servo pneumatics" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
 
 ## Motors that differ
 

@@ -1,5 +1,6 @@
 """Extracts Festo's stepper motors EMMT-ST (2026/09) and EMMS-ST (2023/06) into catalog/festo/stepper_motors.csv, and the
-peak torque over speed of the EMMT-ST at 48 V DC into catalog/festo/stepper_torque_curves.csv.
+peak torque over speed of the EMMT-ST at 48 V DC, without and with field weakening, into
+catalog/festo/stepper_torque_curves.csv.
 
     pdftotext -table -enc UTF-8 EMMT-ST_EN.PDF emmt.txt      (xpdf 4.x; EMMS-ST alike)
     python tools/catalog.py extract festo_steppers emmt.txt emms.txt EMMT-ST_EN.PDF
@@ -7,7 +8,8 @@ peak torque over speed of the EMMT-ST at 48 V DC into catalog/festo/stepper_torq
 A row of the data tables has one value per motor length, or one value for all, or merged cells: then a value holds for
 the lengths up to where the next value stands. The curves (EMMT-ST pages 11 to 13) are read from the PDF's vector paths;
 the curve "[2] Peak torque at 48V DC" is the one that starts at the printed peak torque and ends without torque at the
-printed "Max. rotational speed" (within 1 %).
+printed "Max. rotational speed" (within 1 %). "[4] Field weakened peak torque at 48V DC" is the one that holds the peak
+torque up to the highest speed; its last line falls straight down where the drive's frequency ends.
 """
 import re
 import sys
@@ -160,16 +162,20 @@ def curves(pdf, motors):
         per_rpm, per_nm = n_max / (ticks_x[-1] - ticks_x[0]), m_max / (ticks_y[-1] - ticks_y[0])
         motor = next(m for m in motors if m["part_number"] == "EMMT-ST-" + name)
         peak, limit = float(motor["max_torque_nm"]), float(motor["max_speed_rad_s"]) / to_si_rpm()
-        found = []
-        for s in joined([s for s in strokes(paths, 0.5) if all(x0 - 1 < x < x1 + 1 and y0 - 1 < y < y1 + 1 for x, y in s)], x0):
-            points = sorted(((x - ticks_x[0]) * per_rpm, (y - ticks_y[0]) * per_nm) for x, y in s)
-            if abs(points[-1][0] / limit - 1) < 0.01 and abs(points[-1][1]) < 0.02 * m_max and abs(points[0][1] / peak - 1) < 0.02:
-                found.append(points)
+        drawn = [sorted(((x - ticks_x[0]) * per_rpm, (y - ticks_y[0]) * per_nm) for x, y in s) for s in joined(
+            [s for s in strokes(paths, 0.5) if all(x0 - 1 < x < x1 + 1 and y0 - 1 < y < y1 + 1 for x, y in s)], x0)]
+        drawn = [points for points in drawn if abs(points[0][1] / peak - 1) < 0.02]
+        found = [points for points in drawn if abs(points[-1][0] / limit - 1) < 0.01 and abs(points[-1][1]) < 0.02 * m_max]
         if len(found) != 1:
             raise ValueError(f"EMMT-ST-{name}: {len(found)} curves end at {limit:.0f} r/min, {found}")
-        for speed, torque in found[0]:
-            rows.append({"part_number": "EMMT-ST-" + name, "quantity": "peak_torque_48v", "speed_rad_s": to_si(f"{max(speed, 0):.0f}", "rpm"),
-                         "torque_nm": repr(round(max(torque, 0), 3))})
+        weakened = max((points for points in drawn if len(points) > 5), key=lambda points: points[1][0])
+        # Its end: the last torque, then nothing one r/min on (the vertical line's two ends have one speed).
+        end = [points for points in weakened if points[0] > weakened[-1][0] - 2]
+        weakened = weakened[:-len(end)] + [(end[0][0], max(m for _, m in end)), (end[0][0] + 1, 0.0)]
+        for quantity, points in (("peak_torque_48v", found[0]), ("field_weakened_peak_torque_48v", weakened)):
+            for speed, torque in points:
+                rows.append({"part_number": "EMMT-ST-" + name, "quantity": quantity, "speed_rad_s": to_si(f"{max(speed, 0):.0f}", "rpm"),
+                             "torque_nm": repr(round(max(torque, 0), 3))})
     return rows
 
 

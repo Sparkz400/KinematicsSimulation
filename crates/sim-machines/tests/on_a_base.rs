@@ -50,7 +50,7 @@ fn the_crane_on_a_base_keeps_its_sway_as_its_resonance() {
 /// valves and end sensors, on the base as off it.
 #[test]
 fn the_wrapper_forwards_cam_gantry_twist_and_valves() {
-    for id in ["toggle-press", "flying-saw", "slider-crank"] {
+    for id in ["toggle-press", "toggle-press-screw", "flying-saw", "slider-crank"] {
         let entry = find(id).unwrap();
         let cam = |on: bool| build(entry, on, &["cam.run = true"]).cam().is_some();
         assert!(cam(false) && cam(true), "{id}");

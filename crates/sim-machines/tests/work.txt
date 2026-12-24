@@ -32,3 +32,4 @@ geneva-drive 253.84 85.63
 cam-indexer 253.84 85.72
 mover-track 344.58 379.19
 overhead-crane 102.86 195.03
+toggle-press-screw 313.48 140.17

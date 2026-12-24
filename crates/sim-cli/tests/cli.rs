@@ -50,7 +50,8 @@ macro_rules! per_machine {
     machine_28 28,
     machine_29 29,
     machine_30 30,
-    machine_31 31);
+    machine_31 31,
+    machine_32 32);
         }
     };
     (@at $check:ident, $($test:ident $index:literal),*) => {
@@ -61,7 +62,7 @@ macro_rules! per_machine {
     };
 }
 
-const PER_MACHINE_TESTS: usize = 32;
+const PER_MACHINE_TESTS: usize = 33;
 
 #[test]
 fn every_machine_has_its_test() {
@@ -776,11 +777,13 @@ fn sensitivity(entry: &'static sim_core::MachineEntry) {
     {
         // The table that holds the payload: [mass], the rotary table's [table] or a platform's [platform]. An arm's
         // [arm] has one number beside its lists and its URDF (the palletiser's two more of its payload's swing, an effect
-        // that is off), and the crank and cam machines' [mass] the payload alone: there the joints' [joint] comes along.
+        // that is off), and the crank and cam machines' [mass] the payload alone: there the joints' [joint] comes along,
+        // or the screw press's [ram], whose joint is the nut.
         let cfg = entry.config();
         let group = payload_key(&cfg).split('.').next().unwrap();
         let numbers = cfg.leaves().iter().filter(|(p, v)| p.starts_with(&format!("{group}.")) && v.is_float()).count();
-        let groups: &[&str] = if group == "arm" || numbers < 2 { &[group, "joint"] } else { &[group] };
+        let other = if cfg.leaves().iter().any(|(p, _)| p.starts_with("joint.")) { "joint" } else { "ram" };
+        let groups: &[&str] = if group == "arm" || numbers < 2 { &[group, other] } else { &[group] };
         // From cold: the ranking and the bounds are judged here, nothing thermal, and the warm start runs every cycle once more.
         let cold = ["--set", "effects.thermal_warm_start=false"];
         let run = cli(&[

@@ -706,7 +706,7 @@ then chopper, rectifier and trip as above, once, with one resistor of `braking_r
 
 ### Stepper motor
 
-`motor.kind = "stepper"`. Source: [`stepper.rs`](../crates/sim-components/src/stepper.rs). A two-phase hybrid stepper in its usual sinusoidal form behind an open-loop step and direction drive. With N rotor teeth (`motor.rotor_teeth`, 50 for 1.8°) and the rotor's electrical angle e = N (θ − θ₀), counted from where the drive was enabled:
+`motor.kind = "stepper"`. Source: [`stepper.rs`](../crates/sim-components/src/stepper.rs). A two-phase hybrid stepper in its usual sinusoidal form behind an open-loop step and direction drive (`drive.stepper_control = "open_loop"`, or no such key; with an encoder: [closed-loop stepper](#closed-loop-stepper)). With N rotor teeth (`motor.rotor_teeth`, 50 for 1.8°) and the rotor's electrical angle e = N (θ − θ₀), counted from where the drive was enabled:
 
 ```text
 τ         = k_t (i_b cos e − i_a sin e) − T_d sin 4e        T_d: effects.detent_torque, motor.detent_torque_nm (4 N periods a turn)
@@ -722,9 +722,29 @@ The chopper sets each base step the voltages that bring both currents to their s
 
 **Pull-out curve.** In steady state at the electrical frequency N ω, with phasors (the back-EMF E = k_e ω as the real axis, Z = R + j N ω L): τ = k_t Re(I) and V = Z I + E. The pull-out torque is k_t times the highest Re(I) within |I| ≤ I and |Z I + E| ≤ U, the rightmost point of the intersection of two discs (braking: E with the other sign). It is the holding torque up to (R I + k_e ω)² + (N ω L I)² = U² and falls above. It is the stepper's torque-speed curve: "motor-peak" judges the delivered torque against it (open loop nothing asks for a torque), and the chart shows it.
 
-**Enable and detent.** The electrical grid (the electrical zero and the detent's) is the rotor's own: the first enable puts it where the rotor stands, later enables keep it, and the drive's count starts on the grid's full step nearest the rotor, which the magnetic spring then pulls there by the model's dynamics (no jump of the state); the count stays that far from the controller's setpoint, as an open-loop drive's does (`Stepper::re_enabled`, `Phases::offset`; test `an_enable_keeps_the_grid_and_pulls_the_rotor_to_the_nearest_full_step`). The detent torque is the magnets' and acts with the drive enabled or disabled (since 22 November; before, a disabled drive gave none): disabled, the controller adds −T_d sin 4e at the step's start angle to the iron's drag and holds it over the step as it does the drag (`Controller::update`). It is conservative, its potential U = −T_d cos(4e) / (4N) (`Stepper::detent_potential`). Its work is part of the shaft's, and what the magnets give for it, the step's change of U from the rotor's angle at the step's start to its end, is booked as the drive's `emf_loss` (the budget's row "emf", `Drive::detent_moved`; disabled, the held torque's work as for the drag): U is never stored, so nothing appears or vanishes at an enable or a disable, and the budget closes inside a step (`the_budget_closes_inside_one_step_with_the_detents_potential`, 1e-9 J, and the step's U by hand to 1e-15 J). Before 22 November U was stored while the drive was enabled only, so up to T_d / (4N) entered or left the books unbooked at each switch: on the stepper axis without its losses, moved, disabled 50 ms and enabled again, 9.8e-5 J open, now 2.3e-6 J, the same moves with the detent off 2.1e-6 J (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`, sim-machines). Left out: a drive whose pulses a trip took off coasts on the iron's drag alone, without the detent (`Sim::advance_with_windings`; the books stay closed, the detent's torque is missing there).
+**Enable and detent.** The electrical grid (the electrical zero and the detent's) is the rotor's own: the first enable puts it where the rotor stands, later enables keep it, and the drive's count starts on the grid's full step nearest the rotor, which the magnetic spring then pulls there by the model's dynamics (no jump of the state); the count stays that far from the controller's setpoint, as an open-loop drive's does (`Stepper::re_enabled`, `Phases::offset`; test `an_enable_keeps_the_grid_and_pulls_the_rotor_to_the_nearest_full_step`). The detent torque is the magnets' and acts with the drive enabled or disabled (since 22 November; before, a disabled drive gave none): disabled, the controller adds −T_d sin 4e at the step's start angle to the iron's drag and holds it over the step as it does the drag (`Controller::update`). It is conservative, its potential U = −T_d cos(4e) / (4N) (`Stepper::detent_potential`). Its work is part of the shaft's, and what the magnets give for it, the step's change of U from the rotor's angle at the step's start to its end, is booked as the drive's `emf_loss` (the budget's row "emf", `Drive::detent_moved`; disabled, the held torque's work as for the drag): U is never stored, so nothing appears or vanishes at an enable or a disable, and the budget closes inside a step (`the_budget_closes_inside_one_step_with_the_detents_potential`, 1e-9 J, and the step's U by hand to 1e-15 J). Before 22 November U was stored while the drive was enabled only, so up to T_d / (4N) entered or left the books unbooked at each switch: on the stepper axis without its losses, moved, disabled 50 ms and enabled again, 9.8e-5 J open, now 2.3e-6 J, the same moves with the detent off 2.1e-6 J (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`, sim-machines). A drive whose pulses a trip took off coasts on the iron's drag and the detent alike (`Sim::advance_with_windings`).
 
-Assumptions: sinusoidal phases (no full-step or half-step current shapes); `drive.overmodulation` raises the H-bridges' limit to the square wave's fundamental, 4/π of the sinusoidal one, without the harmonics; no standstill current reduction; after a trip's pulse stop the detent torque is left out (above); no iron loss; the detent torque's shape is its first harmonic. Tests (`stepper::tests`): holding torque k_t I and the load angle asin(0.99) under 0.99 of it; the resonance 112.5 Hz of N = 50, T_hold = 1 N m, J = 1e-4 kg m² within 1 %; the corner speeds 31.89 rad/s (current, unloaded) and 39.70 rad/s (torque); a load of 1.3 T_hold slips by whole multiples of four full steps; jerk-limited ramps at 80 % of the pull-out torque keep in step and at 110 % fall out, below the corner and at 55 rad/s (0.793 N m by hand).
+Assumptions: sinusoidal phases (no full-step or half-step current shapes); `drive.overmodulation` raises the H-bridges' limit to the square wave's fundamental, 4/π of the sinusoidal one, without the harmonics; no iron loss; the detent torque's shape is its first harmonic. Tests (`stepper::tests`): holding torque k_t I and the load angle asin(0.99) under 0.99 of it; the resonance 112.5 Hz of N = 50, T_hold = 1 N m, J = 1e-4 kg m² within 1 %; the corner speeds 31.89 rad/s (current, unloaded) and 39.70 rad/s (torque); a load of 1.3 T_hold slips by whole multiples of four full steps; jerk-limited ramps at 80 % of the pull-out torque keep in step and at 110 % fall out, below the corner and at 55 rad/s (0.793 N m by hand).
+
+**Standstill current reduction** (`effects.standstill_current_reduction`, off as shipped). Once the step generator has given no step for `drive.standstill_delay_s`, the drive turns the current vector's amplitude down to `drive.standstill_current_share` of `drive.stepper_current_a`, and back up with the next step (stepper drives offer it as a hold current beside the run current with a delay between them, such as IHOLD, IRUN and TPOWERDOWN of the Trinamic TMC drivers). The holding torque falls with the current, the copper loss with its square; the load angle under a standing load rises to asin(T / (share · T_hold)), and a load above the share pulls the motor out of step. `motor-peak` judges a standstill against the share's torque from the moment it is lowered. The share and the delay are `[estimate]`: they are settings.
+
+### Closed-loop stepper
+
+`motor.kind = "stepper"` with `drive.stepper_control = "closed_loop"`. Source: [`stepper_foc.rs`](../crates/sim-components/src/stepper_foc.rs). The same motor, two phases and detent torque, with an encoder on its shaft and a field-oriented drive: the position and speed loops, the feedforwards, the filters and the monitoring are those of the servo. In the rotor's frame at the electrical angle e = N (θ_encoder − θ₀):
+
+```text
+i_d = i_a cos e + i_b sin e        L di_d/dt = u_d − R i_d + N ω L i_q
+i_q = i_b cos e − i_a sin e        L di_q/dt = u_q − R i_q − N ω L i_d − k_e ω
+τ   = k_t i_q − T_d sin 4e         |i| ≤ min(motor.max_current_a, ratings.drive_max_current_a),  |u| ≤ U
+```
+
+(Bodson, Chiasson, Novotnak, Rekowski, "High-performance nonlinear feedback control of a permanent magnet stepper motor", IEEE Transactions on Control Systems Technology 1, 1993.) The torque setpoint asks for i_q = τ / k_t; i_d is 0. A PI controller per axis (`drive.current_kp_v_a` = L / T, `current_tn_s` = L / R) gives the current each axis is to have at the end of the current cycle, and the voltages that take the phases there while the rotor turns on are worked out exactly, as the open-loop chopper's are: fifty electrical turns a revolution are 0.3 rad in a cycle of 62.5 µs at 1000 rpm, too many for a decoupling that is a cycle late. `drive.current_delay_cycles` holds the voltages back as for the servo. The voltage vector is held within the supply, the d axis first; an axis that is cut stops its integrator. The detent torque is not known to the drive: the speed loop works against it.
+
+**Field weakening** (`effects.field_weakening`): above the speed at which the voltage is used up a negative i_d takes the back-EMF back, the least one that leaves the voltage for the i_q asked for, within the current circle. The rotor teeth are the pole pairs and both axes have the winding's inductance (`motor.pole_pairs` and `d_inductance_h` are a servo's and not read). Festo prints the EMMT-ST's peak torque at 48 V without and with it, so a motor by name brings the curve that fits the switch: the EMMT-ST-57-M gives nothing beyond 2600 rpm without and 0.24 N m at 3782 rpm with it.
+
+**Torque curve and verdicts.** The curve is k_t times the highest i_q the two circles leave in steady state, up to `drive.peak_torque_nm` and the maker's printed curve. A rotor under control does not fall out of step for a load it cannot carry, it lags; so there is no load angle to judge (`stepper-synchronism` is not made). `stepper-torque-reserve` asks for the share of the curve left free at the worst point of the cycle, 1 − max(|τ| / τ_max(ω)), of at least `ratings.stepper_torque_reserve`. A following error, an overcurrent, a stop or a fault acts as on a servo ([drive monitoring](#obstacles-and-crash)). An encoder that slipped or stands still, or a wrong commutation angle, turns the current vector against the field by N times the angle at the shaft: 1.8° on the shaft is 90° and no torque.
+
+Assumptions: one inductance for both axes (no reluctance torque), no saturation, no iron loss, the drive knows R, L and k_e exactly. Tests (`stepper_foc::tests`, `motor_kinds.rs`, `catalog_elements.rs`): [validation](validation.md).
 
 ### Induction motor
 
@@ -746,7 +766,7 @@ R_s is `motor.resistance_ohm` (warming with `effects.winding_heating`), R_r, L_m
 
 Assumptions: no saturation of L_m, no iron loss, no skin effect in the rotor bars (R_r constant); V/f without a current limit controller; the field-oriented drive knows the motor's parameters exactly (no detuning unless the config's values differ from the motor's, which they cannot here). Tests (`induction::tests`, a 1.5 kW four-pole motor of round numbers): synchronous speed 1500 rpm and rated slip 4 % from the name plate; Kloss with R_s = 0 at three slips within 0.2 % (τ_b = 37.96 N m at s_b = 0.2846) and the breakdown with R_s, 27.10 N m, against the curve's top; the starting current 22.385 A amplitude (15.83 A RMS); a 5 N m load step under V/f costs 2.947 rad/s of slip by hand (within 6 %) and less than 0.4 rad/s compensated; the flux builds with L_r / R_r = 134 ms (63.2 % at one, 95 % at three); a torque step answers with the current loop's 0.5 ms.
 
-**Machine files and verdicts.** [`machines/stepper-axis.toml`](../machines/stepper-axis.toml) (a NEMA 23 stepper on a small belt axis, 48 V, 16 microsteps) and [`machines/induction-lift.toml`](../machines/induction-lift.toml) (a 1.5 kW four-pole motor, gearbox 10, vertical belt lift, field-oriented), [estimate] values both. Siemens' S1 check ("motor-s1") is a servo motor's and not made for the other kinds; "stepper-synchronism" judges a stepper's highest load angle over the pass against the pull-out angle π/2 (above π it has lost steps). Tests: `crates/sim-machines/tests/motor_kinds.rs`.
+**Machine files and verdicts.** [`machines/stepper-axis.toml`](../machines/stepper-axis.toml) (a NEMA 23 stepper on a small belt axis, 48 V, 16 microsteps), [`machines/stepper-servo-axis.toml`](../machines/stepper-servo-axis.toml) (the same axis with a Festo EMMT-ST-57-M under control, three times as fast) and [`machines/induction-lift.toml`](../machines/induction-lift.toml) (a 1.5 kW four-pole motor, gearbox 10, vertical belt lift, field-oriented), with [estimate] values. Siemens' S1 check ("motor-s1") is a servo motor's and not made for the other kinds; "stepper-synchronism" judges a stepper's highest load angle over the pass against the pull-out angle π/2 (above π it has lost steps). Tests: `crates/sim-machines/tests/motor_kinds.rs`.
 ### Start, disable, enable
 
 A drive starts at rest already delivering the torque that holds the load, so a hanging axis does not sag: the velocity integrator, the torque filter and delay hold that torque, the current loop's integrator, output and delay the voltage R(ϑ) · i that holds its current, with the winding's resistance at its start temperature (before 14 November 2026 the cold one: a winding started or enabled warm began with a step of (R(ϑ) − R) i). At the start the holding torque is the machine's equilibrium at the pose the tool stands at (since 15 November 2026; before, at the pose the motor encoders read, the forward transformation of the motor angles, which the gearbox's twist or a belt's stretch puts some micrometres away: on the single axis with its backlash 8.7 µm, 5.3e-4 N m against 0.8e-4 N m of cogging and tooth meshing). An Enable has no machine state and holds at the pose the encoders read. At the start the DC link is at the bus voltage: the ½ L i² of the holding current is taken from it only at an Enable (below). Disabled drives give zero torque, current and voltage; their windings cool (with `effects.winding_heating`) and their DC links discharge (with `effects.dc_link`). The current in a winding when the pulses stop freewheels through the inverter's diodes into the DC link within microseconds, so in the first disabled step its energy ½ L i² is fed back (the drive's power for that step is −½ L i² / dt; without the DC link simulated it goes back to the supply). Enable restarts the loops holding where the motors stand; a winding keeps the temperature it has and a DC link the charge it has, less the ½ L i² of the current that holds the load (below the bus level the rectifier makes that up at the next step). A drive that tripped and is enabled again while its link is still above the trip level trips again unless the chopper brings it below within the step. Test: `disable_and_enable_conserve_the_electrical_energy` (windings plus capacitors across Disable and Enable, to 1e-9 relative).
@@ -1483,9 +1503,24 @@ m_knee g, u_a = K / a, n_a = K_φ / a, u_b = (R − K) / b, u_rod = (K − P) / 
 rod are two-force members, so their pins carry the same. Capacity at q: min(F_rated, τ_max / |x'|), τ_max = peak torque ·
 ratio · efficiency, at most the gearbox's maximum torque.
 
-**Limits.** The crank-driven form only (the screw-driven toggle is the same links with a linear joint at the knee, not
-built); the links, the pins and the crank are rigid (only the gearbox and the frame give); the frame's stretch is
-quasi-static (no frame mode); the part's springback is a fade over a speed, not a stiffness.
+**Screw-driven form** (`toggle-press-screw`, `Knee::Screw`). The joint is the nut's travel q (m); the trunnion T = (e, −a)
+stands still and the nut is l = e − q_d + q from it, so |K − T| = l(q) gives, with D = K − T,
+φ' = l / D·K_φ and φ'' = −(φ'² K_φ·K_φ + D·K_φφ φ'² − 1) / D·K_φ (at the dead centre
+φ' = −1/a, x'' = −(1/a + 1/b)). The housing with motor and screw swings by α = atan2(D_z, D_x):
+α' = (D × K') / l², α'' = (D × K'') / l² − 2 α' / l. M(q) = J_s α'² + (m_up / 3 + m_knee) a² φ'² + m_x x'²,
+h = (J_s α' α'' + (m_up / 3 + m_knee) a² φ' φ'' + m_x x' x'') q'² + g (m_s l_s cos α α' + (m_knee + m_up / 2) a sin φ φ'
+− m_x x'), J_s, m_s, l_s = `toggle.screw_swing_inertia_kgm2`, `_mass_kg`, `_centre_m`, m_knee with the nut
+(`toggle.nut_mass_kg`). The knee's balance gains −S n, S = (J_s α̈ + m_s g l_s cos α) / l the side force that carries the
+housing, n across the screw; its thrust `screw.1.thrust` is solved from the forces and equals the joint's force from the
+work, M q̈ + h + F x'. The screw is the [screw axis](#axes-of-the-joint-kit-screw-rack-linear-motor-rotary-table)'s, behind the coupling: i = 2π / lead rad/m, rotor-side
+inertia, axial spring with `effects.screw_stiffness_with_position`, preload drag in the joint's Coulomb friction, checks
+`screw-*`. Capacity: τ_max i η_s, at most C0a / f_s and the buckling load over its factor, for τ_max of the crank. The
+rotor's spin acts on the frame along the screw.
+
+**Limits.** The links, the pins and the crank are rigid (only the gearbox or the screw and the frame give); the frame's
+stretch is quasi-static (no frame mode); the part's springback is a fade over a speed, not a stiffness; the
+side force S on the nut (some 20 N as shipped) is in the forces but not in the nut's life, and buckling and critical
+speed are judged with the free end the mounting names, not with the nut as a support (the safe side).
 
 ## Arm on a track
 
@@ -1933,7 +1968,7 @@ Source: [`machine-crank-cam`](../crates/machine-crank-cam/src/lib.rs); the mecha
 [mechanisms](mechanisms.md#crank-and-cam-mechanisms-machine-crank-cam). Each is one motor-driven joint
 (`chain::JointMachine`), so motor, gearbox, drive, friction feedforward, `rigid_checks` and the two-mass mode are the
 joint machine's; each can run its electronic cam (`cam.run`, off as shipped: then the config's cycle segments run).
-The [toggle press](#toggle-press) is the sixth.
+The [toggle presses](#toggle-press), crank-driven and screw-driven, are two more.
 
 **Slider-crank** (`slider-crank`, [`crank.rs`](../crates/machine-crank-cam/src/crank.rs)): x(θ) = r cos θ + √(l² − r²
 sin² θ) from the crank's centre, θ = 0 at the outer dead centre. The rod's mass is split at `rod.crank_end_share`:
@@ -2263,7 +2298,7 @@ The tool position error is the plan at the moment of the sample less where the t
 
 **Gripper** (`effects.gripper_time`, `[gripper]`, `crates/sim-components/src/gripper.rs`). Jaws (`kind = "mechanical"`) close in `close_s` and open in `open_s`. A vacuum gripper (`kind = "vacuum"`): the generator of suction flow Q evacuates the cup of volume V as a first-order lag towards its vacuum p_v, Δp(t) = p_v (1 − e^(−tQ/V)), and the grip is made when the vacuum switch sees p_hold: t_grip = V/Q · ln(p_v / (p_v − p_hold)). Vented with Q_vent it lets go at p_release: t_release = V/Q_vent · ln(p_v / p_release). The cup of area A holds A · p_hold along its axis. While the cycle stands at the pick or place for that time the settling verdict judges it as before (the second half of the dwell, which now lasts at least the gripper's time).
 
-The take-over (`Controller::payload_share`, `Machine::set_payload_share`): over the gripper's time T (its close or open time, in whole profile cycles) the machine carries the share s(t) = t / T of the payload's mass while it grips and 1 − t / T while it lets go, t from the arrival, evaluated every base step; its weight, inertia and the rigid model of the feedforward with it. The signal `payload` is that share. A pick the machine refuses where its tool is (`Machine::refuses_pick`: the crane's hook block inside the payload) is refused as the gripper starts to close, before it carries any of it, and the gripper stops (`a_pick_with_the_gripper_time_is_refused_as_the_gripper_starts_to_close`). Where the machine sets the load down or takes it up on a hoist (the scissor lift's platform settling on and lifting off its load's support) the load passes from the support to the machine as the support's and the machine's stiffness share it, over a time and not in one base step, and the ramp stands for that. Where jaws or a cup pick a part from a fixed support, the support carries the part's weight until the machine lifts it off: the grip itself takes no weight, and the ramp over the close time is a smoothing choice there, not the physics, which would hand the weight over as the lift begins. Either way: as a step the 200 kg on the scissor lift rang the gearbox from 31.2 to 37.1 N m within a 15.6 µs step, and the peak the verdict saw depended on whether a base step's sample met that spike (35.94 / 36.96 N m at 62.5 / 31.25 µs). The straight line is the simplest shape that is continuous; the jaws' or the support's stiffness, which give the real curve, are not modelled. The energy the share brings or takes is booked every step in the budget's payload row. Machines whose payload is not a plain mass (the overhead crane's sling, the joint arm's swing) take it as a step when the gripper is done. Tests: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`, `the_scissor_lifts_budget_closes_while_the_load_is_taken_over` (machine_file_linkage), `every_machine_with_a_payload_mass_carries_the_share_taken_over` (effects).
+The take-over (`Controller::payload_share`, `Machine::set_payload_share`): over the gripper's time T (its close or open time, in whole profile cycles) the machine carries the share s(t) = t / T of the payload's mass while it grips and 1 − t / T while it lets go, t from the arrival, evaluated every base step; its weight, inertia and the rigid model of the feedforward with it. The signal `payload` is that share. A pick the machine refuses where its tool is (`Machine::refuses_pick`: the crane's hook block inside the payload) is refused as the gripper starts to close, before it carries any of it, and the gripper stops (`a_pick_with_the_gripper_time_is_refused_as_the_gripper_starts_to_close`). Where the machine sets the load down or takes it up on a hoist (the scissor lift's platform settling on and lifting off its load's support) the load passes from the support to the machine as the support's and the machine's stiffness share it, over a time and not in one base step, and the ramp stands for that. Where jaws or a cup pick a part from a fixed support, the support carries the part's weight until the machine lifts it off: the grip itself takes no weight, and the ramp over the close time is a smoothing choice there, not the physics, which would hand the weight over as the lift begins. Either way: as a step the 200 kg on the scissor lift rang the gearbox from 31.2 to 37.1 N m within a 15.6 µs step, and the peak the verdict saw depended on whether a base step's sample met that spike (35.94 / 36.96 N m at 62.5 / 31.25 µs). The straight line is the simplest shape that is continuous; the support's stiffness, which gives the real curve, is not modelled (the grip's is, with `effects.gripper_dynamics`: [The gripper as a moving body](#the-gripper-as-a-moving-body)). The energy the share brings or takes is booked every step in the budget's payload row. Machines whose payload is not a plain mass (the overhead crane's sling, the joint arm's swing) take it as a step when the gripper is done. Tests: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`, `the_scissor_lifts_budget_closes_while_the_load_is_taken_over` (machine_file_linkage), `every_machine_with_a_payload_mass_carries_the_share_taken_over` (effects).
 
 The verdict `gripper-hold` (vacuum gripper, with `ratings.gripper_safety_factor` S): the cup sits above the part, its axis vertical. The held part of mass m (the payload) at the tool's acceleration a pulls off the cup with m (a_z + g) and pushes sideways with m |a_xy|, which the cup holds by friction μ (`gripper.friction_coefficient`) on what the pull leaves of its force; it slips when m |a_xy| > μ (A p_hold − m (a_z + g)). The verdict judges the most the part asks over the measured pass, m (a_z + g) + m |a_xy| / μ, against A p_hold / S. The acceleration is the tool's along its axes x, y, z (in m), from its speed sampled a millisecond apart while the gripper holds and is not acting; a machine without such axes is not judged. The optimiser judges it as any other verdict. Tests: `the_vacuum_gripper_takes_the_hand_calculated_times_and_holds_area_times_pressure`, `the_part_asks_the_hold_exactly_at_the_hand_calculated_slip_acceleration` (gripper.rs); `the_gripper_time_lengthens_the_dwells_and_moves_the_payload_switch_by_hand`, `the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps_to_it` (single axis).
 
@@ -2613,7 +2648,8 @@ Per motor:
 | `motor-peak` | Utilisation | 1 |
 | `motor-thermal` | Settled winding rise | `motor.rated_temperature_rise_k` |
 | `motor-s1` | RMS torque, servo motors only, where the config has `motor.stall_current_a` (see [S1 check](#torque-speed-curve)) | The S1 torque at the mean speed (`s1_torque`) |
-| `stepper-synchronism` | A stepper's highest load angle over the pass, electrical rad (above π it has lost steps); only for `motor.kind = "stepper"` (see [stepper motor](#stepper-motor)) | π/2, the pull-out angle |
+| `stepper-synchronism` | A stepper's highest load angle over the pass, electrical rad (above π it has lost steps); only for `motor.kind = "stepper"` on an open-loop drive (see [stepper motor](#stepper-motor)) | π/2, the pull-out angle |
+| `stepper-torque-reserve` | The least share of its torque-speed curve a closed-loop stepper has left over the pass, 1 − the `motor-peak` value; only with `drive.stepper_control = "closed_loop"` (see [closed-loop stepper](#closed-loop-stepper)) | at least `ratings.stepper_torque_reserve` |
 | `motor-speed` | Peak motor speed in rad/s, where the config gives a maximum speed (a catalogue motor does) | `drive.max_speed_rad_s` |
 | `drive-current` | RMS current | `ratings.drive_rated_current_a`: the drive's rated output current (a drive by name sets it). The cycle's RMS against the rated current: the power unit warms in seconds to minutes, about as long as a cycle |
 | `drive-peak-current` | Peak current; with `effects.drive_current_limit` the current the velocity loop asks for where that is higher (see [drive current limit](#drive-current-limit)) | `ratings.drive_max_current_a`: the drive's maximum output current. With the effect the simulated current stays within it, and a cycle that needs more lags and fails here; without, the motor's maximum current stays the limit of the run |
@@ -3104,7 +3140,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **Inside the motor and its inverter** (`motor_faults.rs`; e the electrical angle p θ, zero where phase a's EMF is). A share m of a phase's turns shorted is a winding of its
   own: EMF m E, resistance m R, inductance m² L. It takes m E² / (R (1 + (ω m L / R)²)) of the rotor and burns it in the winding; the phase makes 1 − 2/3 m sin² e
   of the torque. A transistor that does not switch on takes 1 − sin² e of the torque's half waves of one sign. Two phases crossed turn the current vector the other way
-  round: a servo keeps −cos 2 e, an open-loop motor is itself in a mirror. Three Hall sensors give the middle of each sixth of a turn, 3 / π = 0.955 of the torque on average; with one
+  round: a servo or a closed-loop stepper keeps −cos 2 e, an open-loop motor is itself in a mirror. Three Hall sensors give the middle of each sixth of a turn, 3 / π = 0.955 of the torque on average; with one
   stuck, 2 / π = 0.637. An error of phase a's current sensor is 2/3 of it along phase a, on the q axis −sin e times that. A rotor with a broken bar has a higher
   resistance along one axis that turns with it: at small slip the torque is 1 − x / (1 + x) sin² of the slip's angle, x the resistance added. Not modelled: the heat's own spot
   in the shorted turns, the bar's third-harmonic field, the magnetic pull of an unbalanced rotor.
@@ -3295,7 +3331,7 @@ electrical  = supply − copper − resistor − discharge − mains − line mo
 
 **The electrical side is checked on its own** (`EnergyBudget::electrical_unaccounted`): the supply against copper loss, resistor, the discharge of drives switched off, mains, line module, the windings' and the capacitors' stored energy and the work the torques did on the shafts, integrated with the windings (`EnergyBudget::shaft_work`). Within `ELECTRICAL_TOLERANCE` = 1e-6 of the supply on every machine and config, the loss-free ones included: measured at most 3.2e-7 (single axis, loss-free inclined), 1e-12 on the default configs; it falls by 15 with each halving of the integration step, as fourth order does. With `effects.back_emf` off the shaft work comes from nowhere and this does not close; no shipped config has it off. What `unaccounted` holds beyond it is the machine's own balance.
 
-**Tolerance.** What is not accounted for stays below `BUDGET_TOLERANCE` = 0.1 % of the supply on every config, the loss-free ones included: measured 0.0004 % on the default T-gantry (−6.4e-4 J of 144.1 J, `sim-cli analyze t-gantry --budget FILE`, 21 November 2026; −7.1e-4 J of 142.9 J on 17 November, −5.4e-4 J of 143.0 J earlier that day; 0.009 %, 1.2e-2 J of 139.5 J before), 0.00001 % on the single axis, 0.0004 % on the EXCT-30, at most 0.03 % on the loss-free elastic T-gantry (`the_energy_budget_closes_on_every_machine_and_config`). It is the machine's losses taken at the end of each base step and summed times the step, the trapezoid rule but for the ends of the pass, and the undamped ringing knocking through the gearbox backlash on the loss-free configs, which the fixed step integrates through without events. An axis in an end stop is the exception: the stop's damper takes kilowatts from the moment of contact, which the value at the step's end misses for up to a whole step, so there `power.hard_stops` is summed over the sub-steps the step is cut into (`sim::StopLoss`). Before 23 December the rotary hexapod, its platform fallen 0.24 m onto its cranks' stops with slipping couplings, was 0.5 J of 276 J off; since then 6 mJ, one sub-step's share.
+**Tolerance.** What is not accounted for stays below `BUDGET_TOLERANCE` = 0.1 % of the supply on every config, the loss-free ones included: measured 0.0004 % on the default T-gantry (−6.4e-4 J of 144.1 J, `sim-cli analyze t-gantry --budget FILE`, 21 November 2026; −7.1e-4 J of 142.9 J on 17 November, −5.4e-4 J of 143.0 J earlier that day; 0.009 %, 1.2e-2 J of 139.5 J before), 0.00001 % on the single axis, 0.0004 % on the EXCT-30, at most 0.03 % on the loss-free elastic T-gantry (`the_energy_budget_closes_on_every_machine_and_config`). It is the machine's losses taken at the end of each base step and summed times the step, the trapezoid rule but for the ends of the pass, and the undamped ringing knocking through the gearbox backlash on the loss-free configs, which the fixed step integrates through without events. An axis in an end stop is the exception: the stop's damper takes kilowatts from the moment of contact, which the value at the step's end misses for up to a whole step, so there `power.hard_stops` is summed over the sub-steps the step is cut into (`Sim::step_losses`). Before 23 December the rotary hexapod, its platform fallen 0.24 m onto its cranks' stops with slipping couplings, was 0.5 J of 276 J off; since then 6 mJ, one sub-step's share.
 
 ### Friction view
 
@@ -3441,7 +3477,7 @@ The acceleration is the second difference of the axis's travel (an encoder's pos
 ## Pneumatic cylinder
 
 Source: [`pneumatic.rs`](../crates/sim-components/src/pneumatic.rs). A machine file attaches one with a
-`[[machine.cylinder]]` node ([machine-files.md](machine-files.md)); the cylinder is no tool axis and has no drive: the
+`[[machine.cylinder]]` node ([machine-files.md](machine-files.md)). On a switching valve the cylinder is no tool axis: the
 cycle commands its valve and waits for its end-position sensors (`[[cycle.segment]]` `valves` and `wait`, see
 [config-reference.md](config-reference.md)). Its states follow the machine's: piston position x (0 retracted, s
 extended) and speed v, and per chamber the air's mass m and internal energy U, then running totals for the balances.
@@ -3504,6 +3540,18 @@ the load factor. Checks: `cushion-energy` (the highest kinetic energy entering t
 `rated_cushion_energy_j`) and `load-factor` (the force the cylinder works against, load and weight, over p_g A1
 extending or p_g A2 retracting, the worse, against `load_factor_limit`, 0.7 by the usual rule).
 
+**The ride** (`effects.cylinder_reaction`, `Ride` in [`pneumatic/servo.rs`](../crates/sim-components/src/pneumatic/servo.rs)).
+The moved mass m is among the masses of the body that carries the cylinder. A cylinder along a linear axis that carries
+it (leaning on it by an angle: by the cosine), or on a compliant base, feels the carrier's acceleration along its
+stroke, −m A, and pushes the carrier back by its piston's change of speed against it, −m dv/dt. Both are taken as the
+last base step had them, 62.5 µs late, so over a run each impulse is m times the change of speed exactly. The work goes
+through the budget's row `power.cylinder_reaction`. By hand: a rod of 0.5 kg going 100 mm out along a free carriage of 7.885 kg in
+all pushes it 6.341 mm back (`a_cylinder_along_its_carriage_pushes_it_back`). A compliant base takes the push along the whole
+stroke, tilt included, also where no tool axis lies along it (`Machine::base_ride`): 2.5 kg at 0.3 m/s give the frame under a
+Z cylinder 0.75 N s (`a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`); the row holds that work only where the base is
+in the budget (`effects.base_reaction`). On a rotary axis, or on one that takes no force at its
+tool, a cylinder is refused.
+
 **Energy.** The cylinder is an open system: `Machine::energy` and the energy view leave it out. Its own balance: the
 change of U1 + U2 + ½ m v² + (m g sin + F_load + p_atm (A1 − A2)) x + the stops' springs equals the enthalpy from the
 supply less that to the exhaust, plus the heat from the wall, less the seals' and the stops' dampers' work, each
@@ -3512,9 +3560,60 @@ integrated as a state.
 **Step.** The model is stiff where a chamber is small: the flow law's straight end, the air spring of the dead volume,
 the stops, the seal's smoothing and the heat transfer each give a rate; a cylinder whose largest rate times the
 integrator's sub-step (`sim.dt_s / sim.substeps`) exceeds 2 is refused with `error-cylinder-unstable`, naming the rate
-and the largest sub-step that would do (RK4 is stable to 2.8). Not modelled: a proportional valve with a position loop
-(servo-pneumatics), the valve's spool travel (it switches at once after its delay), tube dynamics (a tube is a flow
-element; its volume belongs in the dead volumes), the cylinder's reaction on the axis that carries it.
+and the largest sub-step that would do (RK4 is stable to 2.8). Not modelled: a switching valve's spool travel (it switches at once after its delay), tube dynamics (a tube is a flow
+element; its volume belongs in the dead volumes), a cylinder on a rotary axis.
+
+## Servo pneumatics
+
+Source: [`pneumatic/servo.rs`](../crates/sim-components/src/pneumatic/servo.rs). A proportional valve in place of the
+switching one, and with `tool_axis = true` in the node a position loop on it that makes the cylinder an axis of the
+tool: it follows the cycle's, a path's or a program's setpoint together with the servo axes, at any place of its stroke.
+
+**The valve** (`valve = "proportional"`), a 5/3 spool with four metering edges. Its place y (−1 to 1 of its travel)
+follows the command u, which first passes a play as wide as `valve_hysteresis`, as a second order:
+
+```text
+y'' = ω² (u − y) − 2 ζ ω y',   ω = 2π f / sqrt(1 − 2ζ² + sqrt(1 + (1 − 2ζ²)²)),   f the −3 dB frequency
+o(y) = (y − l) / (1 − l), held to 0 … 1,   l = valve_overlap
+```
+
+Supply to cap side and rod side to exhaust open by o(y), the two other edges by o(−y); an edge's conductance is o C, in
+series with the tube and, on the way out, the throttle or the cushion's bleed. With an underlap (l below 0) all four edges
+are open by |l| / (1 + |l|) at the centre and air runs straight through. By hand at 95 Hz and ζ = 0.7: ω = 590.96 1/s; an
+edge half open, C 1.65 in series with a tube of 3.0: 0.8194 l/(s bar)
+(`a_proportional_valve_meters_by_its_spool_s_place`).
+
+**The loop** samples the piston's place and both chambers' pressures every `control_cycle_s`; what it works out acts a
+cycle later. On its air springs the piston has the frequency
+
+```text
+ω0² = κ (p1 A1² / V1 + p2 A2² / V2) / m
+```
+
+31.4 Hz for 0.5 kg in mid-stroke of a DSBC-32-100, 14 Hz for 2.5 kg, with next to no damping. The loop asks for the jerk
+
+```text
+j = j_set + k2 (a_set − a) + k1 (v_set − v) + k0 (x_set − x)
+k0 = ωc ω0²,  k1 = ω0² + 2 ζc ω0 ωc,  k2 = 2 ζc ω0 + ωc,   ωc = 2π loop_frequency_hz,  ζc = loop_damping
+```
+
+which puts the poles at (s + ωc)(s² + 2 ζc ω0 s + ω0²): it leaves the piston its frequency and gives it damping. It then
+opens the valve by what gives that jerk at the pressures and the place measured, so the gains follow the stroke. a is
+the pressure force over the mass (the pressure-difference feedback), less its mean over 5/ωc, as a steady friction force
+is no acceleration. Within `standstill_window_m` of a setpoint at rest the valve stays at its centre, so that friction
+does not make it hunt.
+
+**Checks.** `cylinder-following` (the largest distance from the setpoint), `cylinder-accuracy` (the largest once the setpoint has
+rested for `settle_time_s`), `cylinder-valve` (the largest opening the loop asked for) and `cylinder-stability`: the peak of
+|1 / (1 + L)| over frequency and stroke, L the open loop cut at the valve's command, with the valve's lag, the filters, the
+cycle's delay and hold (1.5 cycles) in it. A peak of 2 leaves at least 6 dB of gain margin and 29° of phase margin; a
+loop whose Nyquist curve encircles −1 is unstable and reported as 1000. The signals `gain_margin` and
+`phase_margin` are the worst over the stroke. On `machines/servo-pneumatic-axis.toml`: 3.1 mm of 10, 0.35 mm of 0.5, 0.16 of 0.9
+and 1.75 of 2. Asked for a damping of 1.5 the valve is too slow, the check says 1000 and the simulated piston follows
+5.5 mm behind and rests 0.78 mm off, outside the 0.5 mm (`a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot`).
+
+Not modelled: flow forces on the spool, a drift of the valve's zero, the pressure sensors' noise and the tubes' delay
+(at 0.5 m about 1.5 ms).
 
 ## Known shortcuts
 
@@ -3522,7 +3621,7 @@ Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut
 
 | Where | Shortcut | When to upgrade |
 | --- | --- | --- |
-| [`sim-components/src/pneumatic.rs`](../crates/sim-components/src/pneumatic.rs), module | The ISO 6358 flow law's last 0.5 % of pressure ratio before 1 is a straight line through zero (`LINEAR`), not the root. The same comment: the cylinder rides on the machine without acting back on it, exact only at right angles to the linear axes that carry it and on no rotary one, which `attach` checks (`along_carrying_axis`) | ISO 6358-3's laminar region, if a test against measured data needs the last 0.5 % of a pressure |
+| [`sim-components/src/pneumatic.rs`](../crates/sim-components/src/pneumatic.rs), module | The ISO 6358 flow law's last 0.5 % of pressure ratio before 1 is a straight line through zero (`LINEAR`), not the root. | ISO 6358-3's laminar region, if a test against measured data needs the last 0.5 % of a pressure |
 | [`sim-components/src/mech.rs`](../crates/sim-components/src/mech.rs), `Lugre::eval` | Bristles that would settle faster than `BRISTLE_RATE_MAX` settle at that rate, their force scaled so that sliding still takes the level | Step the friction state implicitly, if what bristles do within 10 µs ever matters |
 | [`sim-components/src/path.rs`](../crates/sim-components/src/path.rs), `smoothed` | The speed curve's sweeps stop at a change of 1e-7 of its highest or after `CURVE_SWEEPS`; a sharp dip converges by about 1 % a sweep | Solve the bends directly (a parabola around each dip) if a machine's dips need more |
 | [`sim-components/src/analysis.rs`](../crates/sim-components/src/analysis.rs), `repeating_peak` | Where the drive's overload image tripped in the pass, the drive lowered its current and the image is no longer linear in its start; the peak is that of the pass as it ran, corrected as if it were (it is at or above the trip anyway) | — (the verdict fails either way) |
@@ -3644,6 +3743,58 @@ swing faster than that is not in the spectrum. Each check is a share of what the
 - **It is a layout check and no certificate**: the formulas are those of the standards named, checked against the published examples listed in
   [validation](validation.md); the standards themselves have more conditions than are asked here. EN 1993-1-9 is meant in its edition of 2005; the edition of 2025 was
   not available.
+
+## The gripper as a moving body
+
+Source: [`grasp.rs`](../crates/sim-components/src/grasp.rs). With `effects.gripper_dynamics` (and `effects.gripper_time`)
+the gripper of `[gripper]` moves and builds up its force, the part swings on the give of the fingers or cups, slips where
+friction does not hold it, and pushes the machine back. Shipped on `machines/gripper-portal.toml`.
+
+**The force of the grip** N(t).
+
+- Vacuum cups of area A on a volume V: an ejector whose flow falls in a straight line from Q to nothing at its end vacuum
+  p_v, against a leak past the lips that is Q_l at p_v: V dp/dt = Q (p_v − p) − Q_l p; vented, V dp/dt = −Q_vent p; N = A p. The
+  vacuum ends at p_v Q / (Q + Q_l) with the time constant V / (Q + Q_l).
+- Jaws, each a mass, run from their open end stop onto the part. The finger's and the part's give makes the force,
+  N = k s + c s', never a pull. `jaw_drive = "pneumatic"`: a piston between two chambers that fill and vent through the valve's
+  C and b (ISO 6358) at the ambient temperature. `"electric"`: a drive that runs the jaws at a speed and pushes with a
+  highest force. Dry friction acts against both.
+
+The grip is made at `holding_pressure_pa` or `grip_force_n`, and the move starts; the force goes on rising. It is let go at
+`release_pressure_pa`, or when the jaws are `jaw_clearance_m` off the part. A run of this same model at the start gives the
+cycle's gripping times; `close_s` and `open_s` are not read.
+
+**The part** (mass m, inertia I, centre c below the grip) hangs on a spring with a damper in every direction: sideways
+along x and y, along z, tilting about x and y, turning about z. With u the shift of the grip along x, φ the tilt, f the
+force per kg that the part asks for (acceleration, turning, weight) and α the tool's turn:
+
+```text
+m (u'' − c φ'') = −m f_x − S,   I φ'' = −I α − k_t φ − c_t φ' − c S − m f_z c φ,   S = k (u − u0) + c_u (u − u0)'
+```
+
+u0 is where the grip sticks. It slips (Coulomb) where the force across the grip passes
+
+| | sideways | along z | about z |
+| --- | --- | --- | --- |
+| Cups | μ (N − pull along z) | comes off where the pull passes N | 2/3 μ (N − pull) r |
+| Jaws, closing along the tool's x | y with z: 2 μ N; x: N, where the fingers give way | with y | 4/3 μ N r |
+
+r = `lever_m`. A part that comes off or has slipped `lose_slip_m` is lost: the machine goes on without it until it grips
+the next. While the grip is made or let go, what the part stands on carries the rest of it and holds it.
+
+**The machine** has the payload as a mass that is fixed to it. To that the grip adds S + m f_x along x, and likewise in the
+other directions, as a force and a moment on the tool. The force is worked out for the middle of the coming step, from the
+acceleration as it changes, and held over it; its work is in the budget's row of the payload. By hand: a carriage of 6.385 kg and a part of
+2 kg on 1e5 N/m swing against each other in 24.52 ms (`a_free_carriage_and_its_part_swing_against_each_other`).
+
+**Checks.** `part-slip`: the most the part slipped in the grip, against `ratings.part_slip_tolerance_m` (1000: lost).
+`part-placed`: how far its centre stood off its place in the grip as it was let go, from slipping and swinging, against
+`ratings.part_place_tolerance_m`. Signals `gripper.force`, `gripper.vacuum`, `gripper.jaw`, `gripper.part_shift`,
+`gripper.part_sag`, `gripper.part_slip`. On a belt (`[conveyor]`) the gripper closes for `grip_s`: too short a time shows as a
+lost part.
+
+Left out: the part's own give, the shift of its weight across the grip in the tool's moment (m g u), jaws that close
+unevenly, jaws that run on into the gap a lost part leaves, and the energy that moves the gripper (compressed air, its drive).
 
 ## A product that tips or slips
 

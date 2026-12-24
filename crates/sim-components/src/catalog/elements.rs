@@ -36,6 +36,11 @@ pub const ELEMENTS: [Element; 9] = [
 pub(super) const RACK_KEYS: [&str; 3] = ["module_m", "teeth", "helix_angle_deg"];
 pub(super) const VALVE_KEYS: [&str; 3] = ["valve_c_dm3_s_bar", "valve_b", "valve_switch_time_s"];
 
+/// What a proportional valve's sheet has no number for, as `pneumatic::servo` reads it: a damping ratio [estimate], and the
+/// overlap as a share of the spool's travel, read from the curve of flow over set value that Festo prints for the series
+/// MPYE (catalogue 2021/08, p. 6: next to no flow until 0.35 to 0.55 V off the 5 V of the centre, of 5 V of travel).
+const SPOOL_ESTIMATES: [(&str, f64); 2] = [("valve_damping_ratio", 0.7), ("valve_overlap", 0.1)];
+
 /// Ambient pressure an ejector's vacuum, printed as a share of it, is taken of, Pa.
 const AMBIENT_PA: f64 = 101_325.0;
 
@@ -93,7 +98,7 @@ pub fn estimated_element_data(kind: &str, name: &str) -> Vec<&'static str> {
         "brake" if lacks("engage_delay_s") => out.push("brake-engage-delay"),
         // No maker prints a pinion's inertia: that of a solid disc, and the config's own where the weight is missing.
         "pinion" => out.push("pinion-inertia"),
-        "valve" if lacks("switch_off_time_s") && lacks("switchover_time_s") => out.push("valve-switch-time"),
+        "valve" if lacks("switch_off_time_s") && lacks("switchover_time_s") => out.push("valve-spool"),
         "ejector" if lacks("max_vacuum") => out.push("ejector-vacuum"),
         "bearing" if lacks("fatigue_load_limit_n") => out.push("bearing-fatigue-limit"),
         "chain" => out.extend(["chain-stiffness", "chain-tension"]),
@@ -235,7 +240,8 @@ fn rack(cfg: &Config, need: Need, refuse: Refuse) -> Result<(), ConfigError> {
 }
 
 /// A valve on every pneumatic cylinder of the machine: C and b, its function, and the longer of its switching times. A
-/// proportional valve prints a bandwidth f for them: 1 / (2 pi f), the lag of the first order with that corner [estimate].
+/// proportional one (`pneumatic::servo`) brings its bandwidth and hysteresis in their place; its spool's damping and overlap,
+/// which no sheet gives as a number, stay the file's, or where it has none `SPOOL_ESTIMATES`.
 fn valve(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), ConfigError> {
     let cylinders = tables_with(cfg, &VALVE_KEYS);
     if cylinders.is_empty() {
@@ -248,15 +254,29 @@ fn valve(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), 
     }
     let times = ["switch_on_time_s", "switch_off_time_s", "switchover_time_s"].map(|c| number(row, c));
     let slowest = times.into_iter().flatten().reduce(f64::max);
-    let time = match slowest {
-        Some(time) => time,
-        None => 1.0 / (2.0 * PI * need("bandwidth_hz")?),
-    };
+    let proportional = row.get("actuation").copied() == Some("proportional");
     for cylinder in cylinders {
-        cfg.set_text(&format!("{cylinder}.valve = \"{function}\""))?;
+        let kind = if proportional { "proportional" } else { function };
+        cfg.set_text(&format!("{cylinder}.valve = \"{kind}\""))?;
         set(cfg, &format!("{cylinder}.valve_c_dm3_s_bar"), in_unit(need("sonic_conductance_m3_s_pa")?, 1e8))?;
         set(cfg, &format!("{cylinder}.valve_b"), need("critical_pressure_ratio")?)?;
-        set(cfg, &format!("{cylinder}.valve_switch_time_s"), time)?;
+        if !proportional {
+            set(
+                cfg,
+                &format!("{cylinder}.valve_switch_time_s"),
+                slowest.map_or_else(|| need("switch_off_time_s"), Ok)?,
+            )?;
+            continue;
+        }
+        let of = |key: &str| format!("{cylinder}.{key}");
+        for (key, value) in SPOOL_ESTIMATES {
+            if cfg.get(&of(key)).is_err() {
+                set_or_add(cfg, &of(key), value)?;
+            }
+        }
+        for (key, column) in [("valve_bandwidth_hz", "bandwidth_hz"), ("valve_hysteresis", "hysteresis")] {
+            set_or_add(cfg, &of(key), need(column)?)?;
+        }
     }
     Ok(())
 }

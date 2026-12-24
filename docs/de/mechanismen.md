@@ -389,6 +389,7 @@ gemeinsamen Prüfungen sind dieselben wie oben.
 | `flying-saw` | Wagen 40 kg mit Säge 25 kg, Material mit 1 m/s, in Längen von 1,5 m in einem Fenster von 0,2 m geschnitten | Schrägverzahntes Ritzel auf Zahnstange hinter Planetengetriebe 5 | x (m) | `rack-feed-force` |
 | `disc-cam` | Kurvenscheibe: Grundkreis 60 mm, ein Rollenstößel von 2 kg (und ein Werkzeug von 1 kg), gegen seine Rückholfeder um 30 mm gehoben, 60 Umdrehungen je Minute | Planetengetriebe 10 | Scheibenwinkel (rad) | `disc-contact-force`, `disc-pressure-angle` |
 | `toggle-press` | Kniehebelpresse: Hebel von 150 mm in Linie zwischen Kopfstück und Stößel, eine Kurbel von 50 mm drückt das Knie über ein Pleuel von 250 mm, Stößel 20 kg und Werkzeug 8 kg, Hub 57,7 mm, Nennkraft 20 kN, Presskraft bis 12 kN | Planetengetriebe 10 | Kurbelwinkel (rad), 0 im Totpunkt der Hebel | `press-capacity`, `upper-link-force`, `lower-link-force`, `rod-force`, `frame-deflection` |
+| `toggle-press-screw` | dieselben Hebel, Stößel, Gestell und Prozess; das Knie auf der Mutter eines Kugelgewindetriebs 25 x 10, dessen Gehäuse mit Motor und Kupplung auf einem Schwenklager 320 mm neben dem gestreckten Knie schwenkt, Weg der Mutter im Zyklus 85 mm | Kupplung und Kugelgewindetrieb (Motor 5 N m, kein Getriebe) | Weg der Mutter auf der Spindel (m), 0 am Anschlag | `press-capacity`, `upper-link-force`, `lower-link-force`, `frame-deflection`; die der Spindel: `screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life` |
 | `geneva-drive` | Rundschalttisch mit 6 Stationen über ein Malteserkreuz mit 6 Schlitzen, Kurbel 60 mm, Achsabstand 120 mm; Tisch 0,4 kg m² mit sechs Teilen zu 0,5 kg auf 200 mm; ein Schritt je Sekunde | Planetengetriebe 20 | Kurbelwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 | `cam-indexer` | derselbe Tisch über ein Kurvenschrittgetriebe (Rollenkurve, modifizierter Sinus über 120° der Kurvendrehung, Rollen auf 80 mm) | Planetengetriebe 20 | Kurvenwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 
@@ -446,9 +447,8 @@ Scheibe liegt auf der ersten Hälfte des Hubs, wo s'' > 0 ist und Feder und Gewi
 sie gehalten wird; hinter der Mitte des Hubs drehen sie sie weg.
 
 **Kniehebelpresse.** Zwei Hebel in Linie zwischen dem Drehpunkt O im Kopfstück und dem Stößel, der obere a, der untere
-b, ihr Gelenk das Knie; eine Kurbel vom Radius r drückt das Knie über ein Pleuel der Länge c zur Seite. Eine Kurbel und
-kein Kugelgewindetrieb: der kurbelgetriebene Kniehebel ist die klassische Form und behält den drehenden Antrieb und die
-Kurvenscheibe der Kiste; der spindelgetriebene Kniehebel (das Knie an der Mutter) ist nicht gebaut. Mit dem oberen Hebel
+b, ihr Gelenk das Knie; eine Kurbel vom Radius r drückt das Knie über ein Pleuel der Länge c zur Seite (die
+klassische Form; bei der spindelgetriebenen weiter unten sitzt das Knie auf der Mutter eines Kugelgewindetriebs). Mit dem oberen Hebel
 um φ aus der Senkrechten steht der Stößel x = a cos φ + √(b² − a² sin² φ) unter O (die Formel der Schubkurbel, der obere
 Hebel ihre Kurbel), x = a + b, wo die Hebel gestreckt stehen (φ = 0, der Totpunkt). Das Gelenk ist der Kurbelwinkel q von
 diesem Totpunkt; der Mittelpunkt der Kurbel liegt so, dass das Pleuel dort waagerecht liegt, die Kurbel um
@@ -457,7 +457,7 @@ eine lange flache Rast). Das Knie schließt das Viergelenk O–Knie–Kurbelzapf
 geschlossener Form, φ' = D·P_q / D·K_φ und φ'' = −(E·E + D·(K_φφ φ'² − P_qq)) / D·K_φ aus der festen Länge des Pleuels
 (D = K − P, E = K_φ φ' − P_q), also x' = x_φ φ' und x'' = x_φφ φ'² + x_φ φ''. Die Übersetzung x' (m/rad) ist im
 Totpunkt null: ein Kurbelmoment τ hält am Stößel die Kraft τ / x', die in den Totpunkt hinein ohne Grenze wächst. Die
-Umkehrung von der Stößelhöhe hat zwei Äste, vor und nach dem Totpunkt (`TogglePress::crank_angle`); die Anschläge
+Umkehrung von der Stößelhöhe hat zwei Äste, vor und nach dem Totpunkt (`TogglePress::joint_at`); die Anschläge
 (`joint.max_angle_deg`) sagen, ob die Kurbel durch ihn hindurch darf. Die Massen: Kurbel und Pleuelende am Zapfen, der
 obere Hebel ein gleichförmiger Stab (m a² / 3 um O), das Knie mit dem anderen Pleuelende und einem Anteil des unteren
 Hebels, der Stößel mit Werkzeug und dem Rest: J(q) = J_Kurbel + m_Zapfen r² + (m_oben / 3 + m_Knie) a² φ'² + m_x x'²,
@@ -478,6 +478,25 @@ Abstand vom Totpunkt fallend, so dass eine Umformkraft früh im Hub sie verfehlt
 Kurbel in Linie mit dem Pleuel, wo sie das Gewicht des Stößels ohne Moment hält) in einer Bewegung in den Totpunkt,
 wobei die Übersetzung den Stößel über die letzten Millimeter verlangsamt, rastet dort unter 11,5 kN, während der Motor fast nichts gibt, und fährt zurück;
 `config/toggle-press-cam.toml` tut dasselbe mit einer Kurvenscheibe bei 30 Hüben je Minute.
+
+**Kniehebelpresse mit Spindel.** `toggle-press-screw` hat dieselben Hebel, denselben Stößel, dasselbe Gestell, denselben
+Prozess und dieselben Prüfungen; das Knie sitzt auf der Mutter eines Kugelgewindetriebs. Motor, Kupplung und Spindel
+stecken in einem Gehäuse, das auf einem Schwenklager T am Gestell schwenkt, auf der Höhe des gestreckten Knies und
+e = `toggle.trunnion_distance_m` von ihm entfernt. Das Gelenk ist der Weg q der Mutter auf der Spindel (m), die Hebel
+stehen bei q_d = `toggle.travel_at_dead_centre_m` gestreckt, die Mutter ist also l = e − q_d + q vom Schwenklager weg, und
+das Knie schließt das Dreieck O-K-T: die Formeln oben mit ruhendem P = T und c = l, das mit q wächst,
+φ' = l / D·K_φ, φ'' = −(φ'² K_φ·K_φ + D·K_φφ φ'² − 1) / D·K_φ. Im Totpunkt ist φ' = −1/a, x' = 0 und
+x'' = −(1/a + 1/b): im Abstand s davor ist die Übersetzung etwa (1/a + 1/b) s, und die Stößelkraft ist der Schub der
+Spindel geteilt durch sie, bei 2 mm das 37fache. Das Gehäuse dreht mit dem Winkel α von D: seine Masse, sein Schwerpunkt
+und sein Trägheitsmoment um das Schwenklager (`toggle.screw_swing_*`) gehen mit α'² in M(q) ein, sein Gewicht und sein
+Schwenken drücken das Knie quer zur Spindel (J_s α̈ + m_s g l_s cos α = S l), die Masse der Mutter
+(`toggle.nut_mass_kg`) geht mit dem Knie. Die Spindel ist die der anderen Spindelmaschinen (`transmission::BallScrew`,
+`[screw]`): sie dreht mit dem Rotor, ihre Welle (mit `effects.screw_stiffness_with_position` das Stück zwischen Lager und
+Mutter), Mutter und Lager sind eine Feder im Antriebsstrang, die Vorspannung der Mutter bremst, und sie wird auf
+kritische Drehzahl, d·n, Knicken, statische Last und Lebensdauer geprüft; der Schub in `press-capacity` ist der kleinste,
+den Motor, statische Last und Knicken erlauben. Der mitgelieferte Zyklus fährt von 10 mm Weg der Mutter (der Stößel 55 mm
+oben) in einer Bewegung in den Totpunkt, rastet dort unter 11,5 kN und fährt zurück;
+`config/toggle-press-screw-cam.toml` tut dasselbe mit einer Kurvenscheibe bei 30 Hüben je Minute.
 
 **Elektronische Kurvenscheibe.** `sim_components::cam` hält eine Kurvenscheibe als Folgewert über einem Leitwert,
 periodisch, der Folgewert steigt je Leitwertperiode um seinen Vorschub (Kurbel oder Messer eine Umdrehung, die Säge 0).
@@ -922,7 +941,8 @@ Die meisten Bestückautomaten haben neben ihren Servoachsen einen pneumatischen 
 Greiferschlitten, einen Stopper. Eine Maschinendatei fügt ihn mit einem Knoten `[[machine.cylinder]]` hinzu, dessen
 Tabelle `values` Zylinder, Ventil, Schlauch, Drosseln und Dämpfung enthält (`sim_components::pneumatic`, Schlüssel in
 [config-reference.md](../config-reference.md), Modell in [model-reference.md](modellreferenz.md)). Er ist keine
-Werkzeugachse: kein Antrieb bewegt ihn, und die Steuerung plant für ihn nichts. Der Zyklus schaltet sein Ventil, sobald
+Werkzeugachse: kein Antrieb bewegt ihn, und die Steuerung plant für ihn nichts (mit Proportionalventil und Lageregler
+kann er eine sein, siehe unten). Der Zyklus schaltet sein Ventil, sobald
 ein Segment angekommen ist (`valves = { z = "extend" }`), und wartet auf seine Endlagensensoren
 (`wait = ["z.extended"]`), bevor die Verweilzeit zählt und das nächste Segment beginnt.
 
@@ -945,6 +965,17 @@ Was der Zylinder für die Auslegung liefert: Hubzeiten hin und zurück, den Gesc
 Bewegungsenergie beim Eintritt in die Dämpfung gegen ihren Nennwert, die Geschwindigkeit am Endanschlag, Rückprall und
 Einschwingen, das Lastverhältnis, die Luft je Doppelhub und ihre Energie am Kompressor, die Druck- und
 Temperaturverläufe beider Kammern.
+
+`machines/servo-pneumatic-axis.toml` ist dieselbe Maschine mit einem servopneumatischen Z: der DSBC-32-100 an einem
+Proportionalventil (Festo MPYE-5-1/8-LF-010-B) mit Lageregler, `tool_axis = true` in seinem Knoten. Der Zyklus hat Punkte
+in x und z und hebt ein Teil über eine 40 mm hohe Stufe, ohne Anschlag. Z folgt seinem Sollwert auf 3,1 mm und ruht
+auf 0,35 mm genau, das Ventil öffnet höchstens 16 %, und die Empfindlichkeit des Regelkreises hat ihre Spitze bei 1,75
+(`cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`). Die Grenze setzt die Luft: Der
+Kolben schwingt auf ihr mit 12 bis 26 Hz, und nur ein um ein Mehrfaches schnelleres Ventil kann das dämpfen. Je
+leichter die Last, desto höher diese Frequenz: Mit 0,5 kg bewegter Masse ist dasselbe Ventil zu langsam.
+
+Ein Zylinder, der längs einer Achse liegt, die ihn trägt, drückt diese Achse zurück, und jeder ein Gestell, das nachgibt
+(`effects.base_compliance`); `effects.cylinder_reaction` schaltet beides.
 
 ## Auf- und Abwickler mit Tänzer (`machine-winder`)
 
@@ -1285,9 +1316,7 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
   Moment auf die Wagen), die Kreiselmomente der Motorläufer des Arms fehlen in der Führungslast, und die Wagen sind
   starre Lager (keine Steifigkeit der Führung: der Schlitten kippt nicht auf ihnen); die Führungslast wird dem
   zeitoptimalen Plan nicht mitgeteilt (`rigid_guide_loads`), der nur die Grenzen der Motoren und Getriebe einhält.
-- Ein Pneumatikzylinder ist keine Werkzeugachse und wirkt nicht auf die Achse zurück, die ihn trägt; sein Ventil
-  schaltet auf und zu (kein Proportionalventil, kein servopneumatischer Lageregelkreis); ein Schlauch ist ein
-  Durchflusselement, dessen Volumen in die Totvolumen geht; Festo druckt für die VUVG-Ventile kein C und b nach ISO 6358,
+- Ein Pneumatikzylinder kann nicht auf einer Drehachse mitfahren; ein Schlauch ist ein Durchflusselement, dessen Volumen in die Totvolumen geht; Festo druckt für die VUVG-Ventile kein C und b nach ISO 6358,
   daher sind die des ausgelieferten Ventils Schätzungen.
 - Ein vom Abtrieb zurückgetriebenes Schneckengetriebe verliert wie jedes Getriebe (1 / Wirkungsgrad) und hemmt nie selbst.
 - Keine Unwucht am Rundtisch, keine Lebensdauerformel der Zahnstange (keine veröffentlicht), keine Prüfung des

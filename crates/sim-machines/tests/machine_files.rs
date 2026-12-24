@@ -541,8 +541,10 @@ fn every_machine_file_passes_the_standard_suite() {
         "corexy.toml",
         "xyz-portal.toml",
         "stepper-axis.toml",
+        "stepper-servo-axis.toml",
         "induction-lift.toml",
         "pneumatic-axis.toml",
+        "servo-pneumatic-axis.toml",
     ];
     for name in files {
         let shipped = file(name);

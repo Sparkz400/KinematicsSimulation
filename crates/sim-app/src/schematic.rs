@@ -1206,7 +1206,7 @@ mod tests {
     #[test]
     fn every_file_opens_and_stays_byte_for_byte() {
         let all = files();
-        assert_eq!(all.len(), 18);
+        assert_eq!(all.len(), 21);
         for (name, text) in all {
             assert_eq!(tidy(&text).unwrap(), text, "{name}");
             let nodes = nodes(&text).unwrap();

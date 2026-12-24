@@ -293,6 +293,23 @@ fn the_energy_budget_closes_with_a_loose_drive_train() {
     closes("screw-axis", "screw", "nut_loose", 1.0);
 }
 
+/// The toggle press with a loose coupling and nothing to press: the crank overruns and falls onto its end stop. The stop's
+/// damper (100 N m s/rad) takes hold in the middle of a step, so its power taken at the step's end missed up to a step of
+/// it: with half a step of 62.5 us at 15 rad/s, 0.5 * 62.5e-6 s * 100 * 15^2 W = 0.7 J a hit at most. 0.24, 0.04 and 0.20 J
+/// of 32 J were open at these severities, 0.7 % and more by where in a step the hit fell; the losses summed over the
+/// sub-steps the step is cut into there (64 to a step) leave less than a hundredth.
+#[test]
+fn the_energy_budget_closes_where_a_press_falls_onto_its_end_stop() {
+    for severity in [0.9, 0.95, 1.0] {
+        let mut sim = sim("toggle-press", &["effects.process_force = false", &fault("coupling", "slip", severity)]);
+        let budget = sim_components::analysis::analyse_cycle(&mut sim).unwrap().budget.unwrap();
+        let stops = budget.rows.iter().find(|r| r.id == "power.hard_stops").unwrap().energy;
+        println!("{severity}: {} J open, {stops} J in the stops, of {} J", budget.unaccounted(), budget.supply);
+        assert!(stops > 0.5, "{stops} J: the crank met no stop");
+        assert!(budget.unaccounted().abs() < 3e-4 * budget.supply, "{} J", budget.unaccounted());
+    }
+}
+
 #[test]
 fn the_energy_budget_closes_with_stripped_teeth_and_worn_pins() {
     closes("rotary-table", "gearbox", "teeth_stripped", 1.0);
@@ -302,7 +319,7 @@ fn the_energy_budget_closes_with_stripped_teeth_and_worn_pins() {
     closes("delta-d3", "gearbox", "teeth_stripped", 1.0);
     // Its platform falls 0.24 m onto the cranks' stops, whose dampers take 71 J in a few milliseconds: their power jumps
     // where a crank meets its stop, and summed at the steps' ends the budget missed 0.5 J of the 276 J it falls by
-    // (`StopLoss`: 6 mJ, one sub-step's of the first contact).
+    // (`Sim::step_losses`: 6 mJ, one sub-step's of the first contact).
     closes("hexapod-rotary", "coupling", "slip", 1.0);
     closes("hexapod-rotary", "gearbox", "teeth_stripped", 1.0);
 }

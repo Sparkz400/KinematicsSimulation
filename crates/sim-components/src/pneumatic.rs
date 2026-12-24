@@ -26,15 +26,18 @@
 //! shortcut: the flow law's last 0.5 % before the pressures meet is a straight line through zero (`LINEAR`), not
 //! the root: the root's slope is infinite there, which no fixed step integrates. ISO 6358-3 has a laminar region of
 //! its own there; take it in if a test against measured data ever needs the last 0.5 % of a pressure.
-//! The cylinder rides on the machine without acting back on it: its weight and its reaction are in the masses of the
-//! machine's body that carries it. That is exact only for a cylinder at right angles to the linear axes that carry it
-//! and on no rotary one, so `attach` checks it (`along_carrying_axis`): a cylinder extends in the x-z plane at
-//! `incline_deg` above x, direction (cos, 0, sin), and a file whose cylinder has a component along the direction of a
-//! linear axis that carries it, or rides on a rotary axis, is refused.
+//! The cylinder extends in the x-z plane at `incline_deg` above x, direction (cos, 0, sin), its moved mass in the masses of
+//! the machine's body that carries it. At right angles to the linear axes that carry it that is all of it; along one, or on a
+//! compliant base, the piston's momentum acts back on them and their acceleration on the piston (`servo::Ride`). On a
+//! rotary axis it is refused (`along_carrying_axis`): it would turn the cylinder, whose incline is fixed.
+//! `servo` has the proportional valve and the position loop that makes a cylinder a tool axis.
 
 use crate::mech::HardStop;
 use sim_core::{AxisInfo, BeltSection, FrictionContact, MotorInfo, ThermalPart};
 use sim_core::{Config, ConfigError, Machine, RatingCheck, Scene, SignalInfo};
+
+pub mod servo;
+use servo::{KEPT, Kept, RIDDEN, Ride, Servo, Spool};
 
 /// Gas constant of air, J/(kg K), and its ratio of specific heats.
 pub const R: f64 = 287.058;
@@ -54,8 +57,8 @@ const STABLE: f64 = 2.0;
 const G: f64 = 9.80665;
 /// States per cylinder: position, speed, mass and internal energy of the cap and the rod chamber, then running totals
 /// for the balances: air drawn from the supply (kg), enthalpy from the supply and to the exhaust (J), heat from the
-/// wall (J), work lost to seal friction and the stops' dampers (J).
-pub const STATES: usize = 11;
+/// wall (J), work lost to seal friction and the stops' dampers (J); at last a proportional valve's spool and its speed.
+pub const STATES: usize = 13;
 const X: usize = 0;
 const V: usize = 1;
 const M1: usize = 2;
@@ -67,6 +70,8 @@ pub const H_IN: usize = 7;
 pub const H_OUT: usize = 8;
 pub const HEAT: usize = 9;
 pub const LOSS: usize = 10;
+const SPOOL: usize = 11;
+const SPOOL_SPEED: usize = 12;
 
 /// The keys of a cylinder's table (`values` of a `[[machine.cylinder]]`), with placeholder values: what a machine
 /// file's schema adds for each cylinder. docs/config-reference.md tells them.
@@ -114,7 +119,7 @@ compressor_energy_kwh_m3 = 0.12
 "#;
 
 /// The effect switches a file with cylinders has beside the shared ones.
-pub const EFFECTS: [&str; 2] = ["cylinder_friction", "cylinder_cushion"];
+pub const EFFECTS: [&str; 3] = ["cylinder_friction", "cylinder_cushion", "cylinder_reaction"];
 
 /// One ISO 6358 flow element: sonic conductance C, m^3/(s Pa) (ANR), and critical pressure ratio b.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -185,6 +190,8 @@ impl Seal {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Flows {
     pub into: [f64; 2],
+    /// What they carry into each chamber, W.
+    enthalpy: [f64; 2],
     pub supply: f64,
     pub supply_enthalpy: f64,
     pub exhaust: f64,
@@ -309,6 +316,10 @@ pub struct Cylinder {
     /// Its config table (for the keys behind its checks' limits).
     path: String,
     compressor_j_per_kg: f64,
+    /// A proportional valve in place of the one that switches, and the position loop on it.
+    spool: Option<Spool>,
+    servo: Option<Servo>,
+    ride: Ride,
     track: Track,
 }
 
@@ -367,7 +378,7 @@ impl Cylinder {
         let payload = if cfg.bool("effects.payload")? { nonneg("payload_kg")? } else { 0.0 };
         let closed_centre = match text(cfg, &at("valve"))? {
             "5/2" => false,
-            "5/3" => true,
+            "5/3" | "proportional" => true,
             _ => return Err(ConfigError::Invalid(at("valve"))),
         };
         let start_extended = match text(cfg, &at("start"))? {
@@ -401,6 +412,8 @@ impl Cylinder {
         };
         let seal = cfg.bool("effects.cylinder_friction")?.then_some(seal);
         let temperature = pos("ambient_temperature_k")?;
+        let proportional = text(cfg, &at("valve"))? == "proportional";
+        let spool = proportional.then(|| Spool::from_config(cfg, path, [valve, tube, bleed], throttles)).transpose()?;
         let cylinder = Self {
             id: id.to_string(),
             key: key.to_string(),
@@ -419,7 +432,8 @@ impl Cylinder {
             heat_transfer: nonneg("heat_transfer_w_k")?,
             leak: nonneg("seal_leak_c_dm3_s_bar")? * DM3_S_BAR * RHO0,
             closed_centre,
-            switch_time: nonneg("valve_switch_time_s")?,
+            // The spool of a proportional valve takes its own time.
+            switch_time: if proportional { 0.0 } else { nonneg("valve_switch_time_s")? },
             inflow: Flow::series(&[valve, tube]),
             outflow: throttles.map(|t| Flow::series(&[valve, tube, t])),
             // The cushion's bleed screw sits behind the port's meter-out throttle, so that is in series too.
@@ -435,6 +449,9 @@ impl Cylinder {
             load_factor_limit: pos("load_factor_limit")?,
             path: path.to_string(),
             compressor_j_per_kg: nonneg("compressor_energy_kwh_m3")? * 3.6e6 / RHO0,
+            spool,
+            servo: None,
+            ride: Ride::default(),
             track: Track::default(),
         };
         if let Some((what, rate)) = cylinder.stiffest().into_iter().find(|(_, rate)| rate * h > STABLE) {
@@ -462,6 +479,11 @@ impl Cylinder {
         if self.start_extended { 1.0 } else { -1.0 }
     }
 
+    /// The stroke's direction in the frame of the tool, a unit vector in the x-z plane.
+    fn direction(&self) -> [f64; 3] {
+        [self.incline.cos(), 0.0, self.incline.sin()]
+    }
+
     fn moved(&self) -> f64 {
         self.mass + self.payload_share * self.payload
     }
@@ -485,6 +507,9 @@ impl Cylinder {
             ("heat transfer", self.heat_transfer * (KAPPA - 1.0) * self.temperature / (self.ambient * small)),
             ("seal leak", KAPPA * R * self.temperature * self.leak / small),
         ];
+        if let Some(s) = &self.spool {
+            out.push(("valve spool", s.omega()));
+        }
         if let Some(s) = self.seal {
             let level = (s.coulomb + s.per_pa * (self.supply - self.ambient)) * s.stiction_ratio;
             out.push(("seal friction", (level / s.smoothing + s.viscous) / m));
@@ -512,60 +537,83 @@ impl Cylinder {
         self.seal.map_or(0.0, |s| s.force(v, 0.5 * (p[0] + p[1]) - self.ambient))
     }
 
-    /// The flows at state `s` with the spool at `spool` (+1, -1, 0).
+    /// The flows at state `s` with the valve at `spool`: +1, -1, 0; a proportional valve's place between.
     pub fn flows(&self, s: &[f64], spool: f64) -> Flows {
         let [p, t] = self.gas(s);
-        let x = s[X];
         let mut f = Flows::default();
         for i in 0..2 {
             // Chamber 1 is on the supply while extending, chamber 2 while retracting.
-            let on_supply = if i == 0 { spool > 0.5 } else { spool < -0.5 };
-            if spool.abs() < 0.5 {
-                continue;
-            }
-            let (port, port_t) =
-                if on_supply { (self.supply, self.temperature) } else { (self.ambient, self.temperature) };
-            let mdot = if port > p[i] {
-                self.inflow.mass_flow(port, port_t, p[i])
-            } else {
-                // Within the cushion length of this chamber's end the spear closes the main bore: the bleed alone, blended
-                // in over the first millimetre so that the rates stay continuous.
-                let to_end = if i == 0 { x } else { self.stroke - x };
-                let ramp = (0.001f64).min(self.cushion);
-                let w = if self.cushion > 0.0 { ((self.cushion - to_end) / ramp).clamp(0.0, 1.0) } else { 0.0 };
-                let out = (1.0 - w) * self.outflow[i].mass_flow(p[i], t[i], port)
-                    + w * self.bleed[i].mass_flow(p[i], t[i], port);
-                -out
+            let toward = if i == 0 { spool } else { -spool };
+            let open = match &self.spool {
+                Some(valve) => [valve.opening(toward), valve.opening(-toward)],
+                None => [toward > 0.5, toward < -0.5].map(|on| on as u8 as f64),
             };
-            let enthalpy = CP * mdot * if mdot > 0.0 { port_t } else { t[i] };
-            f.into[i] = mdot;
-            if on_supply {
-                f.supply += mdot;
-                f.supply_enthalpy += enthalpy;
-            } else {
-                f.exhaust -= mdot;
-                f.exhaust_enthalpy -= enthalpy;
+            for (on_supply, open) in [(true, open[0]), (false, open[1])] {
+                if open > 0.0 {
+                    self.pass(&mut f, i, [p[i], t[i]], s[X], on_supply, open);
+                }
             }
         }
         f
     }
 
-    /// The rates of this cylinder's states at `s` (`STATES` of each).
-    pub fn derivatives(&self, s: &[f64], out: &mut [f64]) {
-        self.derivatives_with(s, self.track.spool, out)
+    /// Adds the flow between chamber `i` (at the pressure and temperature `gas`) and the supply or the exhaust, the valve's edge
+    /// between them open by the share `open`.
+    fn pass(&self, f: &mut Flows, i: usize, gas: [f64; 2], x: f64, on_supply: bool, open: f64) {
+        let [p, t] = gas;
+        let (port, port_t) = if on_supply { (self.supply, self.temperature) } else { (self.ambient, self.temperature) };
+        let mdot = if port > p {
+            let path = self.spool.and_then(|v| v.inflow(open)).unwrap_or(self.inflow);
+            path.mass_flow(port, port_t, p)
+        } else {
+            // Within the cushion length of this chamber's end the spear closes the main bore: the bleed alone, blended
+            // in over the first millimetre so that the rates stay continuous.
+            let to_end = if i == 0 { x } else { self.stroke - x };
+            let ramp = (0.001f64).min(self.cushion);
+            let w = if self.cushion > 0.0 { ((self.cushion - to_end) / ramp).clamp(0.0, 1.0) } else { 0.0 };
+            let [main, bleed] = self.spool.and_then(|v| v.outflow(open, i)).unwrap_or([self.outflow[i], self.bleed[i]]);
+            let out = (1.0 - w) * main.mass_flow(p, t, port) + w * bleed.mass_flow(p, t, port);
+            -out
+        };
+        let enthalpy = CP * mdot * if mdot > 0.0 { port_t } else { t };
+        f.into[i] += mdot;
+        f.enthalpy[i] += enthalpy;
+        if on_supply {
+            f.supply += mdot;
+            f.supply_enthalpy += enthalpy;
+        } else {
+            f.exhaust -= mdot;
+            f.exhaust_enthalpy -= enthalpy;
+        }
     }
 
-    pub fn derivatives_with(&self, s: &[f64], spool: f64, out: &mut [f64]) {
+    /// The rates of this cylinder's states at `s` (`STATES` of each).
+    pub fn derivatives(&self, s: &[f64], out: &mut [f64]) {
+        self.derivatives_with(s, self.command_now(), out)
+    }
+
+    /// What the valve is told: the position loop's command, or the cycle's.
+    fn command_now(&self) -> f64 {
+        self.servo.as_ref().map_or(self.track.spool, |s| s.kept.command)
+    }
+
+    /// Where the valve's spool stands at the state `s`.
+    fn valve_at(&self, s: &[f64]) -> f64 {
+        if self.spool.is_some() { s[SPOOL] } else { self.track.spool }
+    }
+
+    /// The same with the valve told `command`: one that switches stands there, a proportional one's spool goes there.
+    pub fn derivatives_with(&self, s: &[f64], command: f64, out: &mut [f64]) {
         let [p, t] = self.gas(s);
         let (x, v) = (s[X], s[V]);
-        let f = self.flows(s, spool);
+        let f = self.flows(s, if self.spool.is_some() { s[SPOOL] } else { command });
         let dv = [self.a1 * v, -self.a2 * v];
         let heat = [0, 1].map(|i| self.heat_transfer * (self.temperature - t[i]));
-        let enthalpy = [0, 1].map(|i| CP * f.into[i] * if f.into[i] > 0.0 { self.temperature } else { t[i] });
+        let enthalpy = f.enthalpy;
         let seal = self.seal_force(v, p);
         let stop = self.stops.force(x, v, self.stroke);
         out[X] = v;
-        out[V] = (self.pressure_force(p) - seal + stop) / self.moved();
+        out[V] = (self.pressure_force(p) - seal + stop) / self.moved() - self.ride.felt();
         // Past the piston seal: air from the chamber of higher pressure to the other, at the temperature it leaves with.
         let past = self.leak * (p[0] - p[1]);
         let carried = CP * past * if past > 0.0 { t[0] } else { t[1] };
@@ -578,6 +626,7 @@ impl Cylinder {
         out[H_OUT] = f.exhaust_enthalpy;
         out[HEAT] = heat[0] + heat[1];
         out[LOSS] = seal * v + self.stops.loss_power(x, v, self.stroke);
+        [out[SPOOL], out[SPOOL_SPEED]] = self.spool.map_or([0.0; 2], |v| v.rates(s[SPOOL], s[SPOOL_SPEED], command));
     }
 
     /// At rest in the end the valve holds it at: the driven chamber at the supply pressure, the other at ambient, the
@@ -592,6 +641,14 @@ impl Cylinder {
         } else {
             force.min(0.0) / self.stops.stiffness
         };
+        self.still(x, p, state);
+        let at = state.len() - STATES;
+        state[at + SPOOL] = if self.spool.is_some() { spool } else { 0.0 };
+    }
+
+    /// At rest at `x` with the chambers at the pressures `p` and at ambient temperature, the valve at its centre. Appended to
+    /// `state`.
+    fn still(&self, x: f64, p: [f64; 2], state: &mut Vec<f64>) {
         let v = self.volumes(x);
         let mut s = [0.0; STATES];
         s[X] = x;
@@ -636,6 +693,11 @@ impl Cylinder {
 
     /// The step of `dt` done: the valve's delay, the sensors' delay, and what the stroke measured.
     fn stepped(&mut self, s: &[f64], dt: f64) {
+        if self.servo.is_some() {
+            self.servo_stepped(s, dt);
+            self.sense(s, dt);
+            return;
+        }
         let t = &mut self.track;
         t.since_switch += dt;
         if t.pending_left >= 0.0 {
@@ -651,10 +713,8 @@ impl Cylinder {
                 }
             }
         }
-        let (x, v) = (s[X], s[V]);
-        for (k, at_end) in [x <= self.sensor_band, x >= self.stroke - self.sensor_band].into_iter().enumerate() {
-            t.sensor_time[k] = if at_end { t.sensor_time[k] + dt } else { 0.0 };
-        }
+        self.sense(s, dt);
+        let (x, v, t) = (s[X], s[V], &mut self.track);
         // Measured on the stroke under way: toward the end the spool drives to.
         let extending = t.spool > 0.5;
         if t.spool.abs() < 0.5 {
@@ -687,13 +747,20 @@ impl Cylinder {
         }
     }
 
+    fn sense(&mut self, s: &[f64], dt: f64) {
+        let ends = [s[X] <= self.sensor_band, s[X] >= self.stroke - self.sensor_band];
+        for (time, at_end) in self.track.sensor_time.iter_mut().zip(ends) {
+            *time = if at_end { *time + dt } else { 0.0 };
+        }
+    }
+
     fn sensors(&self) -> [bool; 2] {
         self.track.sensor_time.map(|time| time > 0.0 && time >= self.sensor_delay - 1e-12)
     }
 
     fn signals(&self, s: &[f64], out: &mut Vec<f64>) {
         let [p, t] = self.gas(s);
-        let f = self.flows(s, self.track.spool);
+        let f = self.flows(s, self.valve_at(s));
         let tr = &self.track;
         let sensors = self.sensors();
         let air = s[AIR] / RHO0 * 1e3;
@@ -704,7 +771,7 @@ impl Cylinder {
             p[1],
             t[0],
             t[1],
-            tr.spool,
+            self.valve_at(s),
             sensors[0] as u8 as f64,
             sensors[1] as u8 as f64,
             f.supply / RHO0 * 6e4,
@@ -720,6 +787,33 @@ impl Cylinder {
             tr.settling,
             self.load_factor(),
         ]);
+        self.servo_signals(s, out);
+        if !self.ride.along.is_empty() {
+            out.push(self.ride.force());
+        }
+    }
+
+    /// Its signals' names and units.
+    fn signal_names(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let servo = if self.servo.is_some() { &servo::SERVO_SIGNALS[..] } else { &[] };
+        let reaction = (!self.ride.along.is_empty()).then_some(("reaction", "N"));
+        SIGNALS.into_iter().chain(servo.iter().copied()).chain(reaction)
+    }
+
+    /// Its checks: name, signal, the key of its limit and the limit.
+    fn checks(&self) -> Vec<(&'static str, &'static str, &'static str, f64)> {
+        let mut out = vec![("load-factor", "load_factor", "load_factor_limit", self.load_factor_limit)];
+        match &self.servo {
+            // The position loop slows it before its ends.
+            Some(s) => {
+                let own = Self::SERVO_CHECKS.iter().zip(s.limits);
+                out.extend(own.map(|(&(check, signal, key), limit)| (check, signal, key, limit)));
+            }
+            None => {
+                out.insert(0, ("cushion-energy", "impact_energy", "rated_cushion_energy_j", self.rated_cushion_energy))
+            }
+        }
+        out
     }
 }
 
@@ -728,57 +822,142 @@ pub struct Pneumatic {
     inner: Box<dyn Machine>,
     pub cylinders: Vec<Cylinder>,
     inner_base_signals: usize,
+    /// The machine's tool axes, then a cylinder's each that is one (`driven`, by its place in `cylinders`).
+    axes: Vec<AxisInfo>,
+    driven: Vec<usize>,
+    /// An obstacle's push on the machine's contact coordinates (`Machine::set_tool_force`), beside the cylinders' own.
+    push: Vec<f64>,
 }
+
+/// The signal of the power the cylinders' pistons take out of what carries them.
+const CARRIED: &str = "power.cylinder_reaction";
 
 /// The cylinder nodes of a machine file: id, translation key and the path of its table.
 pub struct CylinderNode {
     pub id: String,
     pub key: String,
     pub values: String,
+    /// The tool axis it is, on a proportional valve under a position loop; its range is the stroke.
+    pub axis: Option<AxisInfo>,
 }
 
 /// The machine with the cylinders `nodes` attached, as it is without any. `carrying`: the axes that carry the tool,
-/// where the cylinders sit, each with its direction (a unit vector) or None for a rotary axis.
+/// where the cylinders sit, each with its direction (a unit vector) or None for a rotary axis, in the order of the machine's axes.
 pub fn attach(
     cfg: &Config,
     nodes: &[CylinderNode],
     carrying: &[(String, Option<[f64; 3]>)],
-    machine: Box<dyn Machine>,
+    mut machine: Box<dyn Machine>,
 ) -> Result<Box<dyn Machine>, ConfigError> {
     if nodes.is_empty() {
         return Ok(machine);
     }
     let h = cfg.positive("sim.dt_s")? / cfg.positive("sim.substeps")?;
-    let cylinders =
+    let mut cylinders =
         nodes.iter().map(|n| Cylinder::from_config(cfg, &n.id, &n.key, &n.values, h)).collect::<Result<Vec<_>, _>>()?;
-    for (c, n) in cylinders.iter().zip(nodes) {
-        if let Some(axis) = along_carrying_axis(c.incline, carrying) {
-            return Err(ConfigError::Invalid(format!(
-                "{}.incline_deg (the cylinder {} pushes on the machine's axis {axis}, which carries it; the model \
-                 lets the cylinder ride without acting back and holds only at right angles to the linear axes that \
-                 carry it and on none that turns it)",
-                n.values, n.id
-            )));
+    let own = machine.axes().len();
+    let push = vec![0.0; machine.contact_axes()];
+    let takes = machine.set_tool_force(&push);
+    // More contact coordinates than tool axes: a base's, which every cylinder pushes on.
+    let on_a_base = push.len() > own;
+    // A file written before the switch was there rides as it always has at right angles; along an axis it was refused.
+    let reacts = cfg.get("effects.cylinder_reaction").is_err() || cfg.bool("effects.cylinder_reaction")?;
+    let (mut axes, mut driven) = (machine.axes().to_vec(), Vec::new());
+    for (k, (c, n)) in cylinders.iter_mut().zip(nodes).enumerate() {
+        let along = along_carrying_axis(c.incline, carrying);
+        if along.is_some_and(|id| !takes || carrying.iter().any(|(a, d)| a == id && d.is_none())) {
+            let axis = along.unwrap_or_default();
+            return Err(ConfigError::Part("error-cylinder-turned", format!("{}.incline_deg: {axis}", n.values)));
+        }
+        if reacts && (along.is_some() || (on_a_base && takes)) {
+            let [x, _, z] = c.direction();
+            c.ride.along = carrying.iter().map(|(_, d)| d.map_or(0.0, |d| x * d[0] + z * d[2])).collect();
+        }
+        if let Some(axis) = &n.axis {
+            if c.spool.is_none() {
+                return Err(ConfigError::Part("error-cylinder-valve", format!("{}.valve", n.values)));
+            }
+            if c.supply <= c.ambient {
+                return Err(ConfigError::Invalid(format!("{}.supply_pressure_bar", n.values)));
+            }
+            let axis = AxisInfo { min: 0.0, max: c.stroke, ..axis.clone() };
+            c.servo = Some(Servo::from_config(cfg, &n.values)?);
+            c.servo_ready();
+            axes.push(axis);
+            driven.push(k);
         }
     }
-    let pose = crate::sim::start_pose(cfg, machine.as_ref())?;
+    let pose = cfg.f64s("start.pose")?;
+    if pose.len() != axes.len() {
+        return Err(ConfigError::Invalid("start.pose".into()));
+    }
     let (mut state, mut torque, mut signals) = (Vec::new(), vec![0.0; machine.motors().len()], Vec::new());
-    machine.equilibrium(&pose, &mut state, &mut torque);
+    machine.equilibrium(&pose[..own], &mut state, &mut torque);
     machine.base_signals(&state, &torque, &mut signals);
-    Ok(Box::new(Pneumatic { inner_base_signals: signals.len(), inner: machine, cylinders }))
+    for (&k, x) in driven.iter().zip(&pose[own..]) {
+        cylinders[k].servo_at(*x);
+    }
+    Ok(Box::new(Pneumatic { inner_base_signals: signals.len(), inner: machine, cylinders, axes, driven, push }))
 }
 
-/// The id of a carrying axis that a cylinder extending at `incline` (rad, above x in the x-z plane) pushes on: a
-/// linear one whose direction has more than rounding (1e-9) of the cylinder's, or a rotary one (it would turn the
-/// cylinder, whose incline is fixed, and the push has a moment about it). None where it pushes on none.
+/// The id of a carrying axis that a cylinder extending at `incline` (rad, above x in the x-z plane) pushes on: a rotary one
+/// first (it would turn the cylinder, whose incline is fixed, and the push has a moment about it), or a linear one whose
+/// direction has more than rounding (1e-9) of the cylinder's. None where it pushes on none.
 fn along_carrying_axis(incline: f64, carrying: &[(String, Option<[f64; 3]>)]) -> Option<&str> {
     let (sin, cos) = incline.sin_cos();
-    carrying.iter().find(|(_, d)| d.is_none_or(|d| (cos * d[0] + sin * d[2]).abs() > 1e-9)).map(|(id, _)| id.as_str())
+    let along = |d: &Option<[f64; 3]>| d.is_some_and(|d| (cos * d[0] + sin * d[2]).abs() > 1e-9);
+    let turning = carrying.iter().find(|(_, d)| d.is_none());
+    turning.or_else(|| carrying.iter().find(|(_, d)| along(d))).map(|(id, _)| id.as_str())
 }
 
 impl Pneumatic {
     fn n(&self) -> usize {
         self.inner.state_len()
+    }
+    /// The machine's own part of a list over the tool axes.
+    fn own<'a>(&self, tool: &'a [f64]) -> &'a [f64] {
+        &tool[..self.inner.axes().len()]
+    }
+    fn own_mut<'a>(&self, tool: &'a mut [f64]) -> &'a mut [f64] {
+        &mut tool[..self.inner.axes().len()]
+    }
+    /// The tool's place and speed as the machine alone has them.
+    fn carrier(&self, state: &[f64]) -> [Vec<f64>; 2] {
+        let mut out = [vec![0.0; self.inner.axes().len()], vec![0.0; self.inner.axes().len()]];
+        let [pos, vel] = &mut out;
+        self.inner.tool_state(&state[..self.n()], pos, vel);
+        out
+    }
+    /// The cylinders' forces on what carries them, on the machine's contact coordinates, and the push from outside.
+    fn load(&mut self, state: &[f64]) {
+        let mut force = vec![0.0; self.inner.axes().len()];
+        let riding = || self.cylinders.iter().filter(|c| !c.ride.along.is_empty());
+        for c in riding() {
+            force.iter_mut().zip(&c.ride.along).for_each(|(f, a)| *f += a * c.ride.force());
+        }
+        if self.push.len() > force.len() {
+            let state = &state[..self.inner.state_len()];
+            force = crate::sim::on_contacts(self.inner.as_ref(), state, &force);
+            // On a base it acts along the whole stroke, whichever of that the tool's axes show.
+            for (nth, c) in riding().enumerate() {
+                let Some((by, _)) = self.inner.base_ride(state, &c.ride.along, c.direction()) else { break };
+                let base = force.len() - by.len();
+                for (f, by) in force[base..].iter_mut().zip(by) {
+                    *f = if nth == 0 { 0.0 } else { *f } + by * c.ride.force();
+                }
+            }
+        }
+        force.iter_mut().zip(&self.push).for_each(|(f, p)| *f += p);
+        self.inner.set_tool_force(&force);
+    }
+    /// What the cylinders' forces took out of the machine over the last step, W: a row of its energy budget (`CARRIED`).
+    fn carried_power(&self, out: &mut Vec<f64>) {
+        if self.rides() {
+            out.push(-self.cylinders.iter().map(|c| c.ride.power()).sum::<f64>());
+        }
+    }
+    fn rides(&self) -> bool {
+        self.cylinders.iter().any(|c| !c.ride.along.is_empty())
     }
     fn of<'a>(&self, state: &'a [f64], k: usize) -> &'a [f64] {
         let at = self.n() + STATES * k;
@@ -794,10 +973,24 @@ impl Machine for Pneumatic {
         self.inner.leg_lines(tool_pose)
     }
     fn frame_momentum(&self, state: &[f64]) -> Option<sim_core::FrameMomentum> {
-        self.inner.frame_momentum(&state[..self.n()])
+        let mut f = self.inner.frame_momentum(&state[..self.n()])?;
+        let tool = self.inner.scene_point(&self.carrier(state)[0]).unwrap_or_default();
+        // The moved masses are in the machine's; what they do beyond riding with it is their stroke.
+        for (k, c) in self.cylinders.iter().enumerate() {
+            let (dir, s) = (c.direction(), self.of(state, k));
+            let mut own = sim_core::FrameMomentum::default();
+            crate::base::add_point(&mut own, c.moved(), tool, dir.map(|d| d * s[V]));
+            for i in 0..3 {
+                f.linear[i] += own.linear[i];
+                f.angular[i] += own.angular[i];
+                f.first_moment[i] += c.moved() * dir[i] * s[X];
+            }
+        }
+        Some(f)
     }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
-        self.inner.base_shift(tool_pose, pivot, shift, out)
+        out.fill(0.0);
+        self.inner.base_shift(self.own(tool_pose), pivot, shift, self.own_mut(out))
     }
     fn twist(&self, torque: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.twist(torque, acc, out)
@@ -821,7 +1014,8 @@ impl Machine for Pneumatic {
         self.inner.cam()
     }
     fn cam_at(&self, master: f64, out: &mut [[f64; 4]]) {
-        self.inner.cam_at(master, out)
+        out.fill([0.0; 4]);
+        self.inner.cam_at(master, &mut out[..self.inner.axes().len()])
     }
     fn cam_curve(&self) -> Option<sim_core::CamCurve> {
         self.inner.cam_curve()
@@ -841,7 +1035,7 @@ impl Machine for Pneumatic {
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut checks = self.inner.rating_checks();
         for c in &self.cylinders {
-            let check = |check, signal: &str, limit, key: &str| RatingCheck {
+            checks.extend(c.checks().into_iter().map(|(check, signal, key, limit)| RatingCheck {
                 check,
                 signal: format!("cylinder.{}.{signal}", c.id),
                 motor: None,
@@ -849,31 +1043,38 @@ impl Machine for Pneumatic {
                 life: false,
                 pair: None,
                 limit_keys: vec![format!("{}.{key}", c.path)],
-            };
-            checks.push(check("cushion-energy", "impact_energy", c.rated_cushion_energy, "rated_cushion_energy_j"));
-            checks.push(check("load-factor", "load_factor", c.load_factor_limit, "load_factor_limit"));
+            }));
         }
         checks
     }
     fn axes(&self) -> &[AxisInfo] {
-        self.inner.axes()
+        &self.axes
     }
     fn motors(&self) -> &[MotorInfo] {
         self.inner.motors()
     }
     fn inverse(&self, tool: &[f64], motors: &mut [f64]) {
-        self.inner.inverse(tool, motors)
+        self.inner.inverse(self.own(tool), motors)
     }
     fn forward(&self, motors: &[f64], tool: &mut [f64]) {
-        self.inner.forward(motors, tool)
+        self.inner.forward(motors, self.own_mut(tool));
+        // No motor says where a cylinder is: where it was measured last.
+        let own = self.inner.axes().len();
+        for (x, &k) in tool[own..].iter_mut().zip(&self.driven) {
+            *x = self.cylinders[k].servo.as_ref().map_or(0.0, |s| s.kept.place());
+        }
     }
     fn state_len(&self) -> usize {
         self.n() + STATES * self.cylinders.len()
     }
     fn equilibrium(&self, tool: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
-        self.inner.equilibrium(tool, state, torque);
-        for c in &self.cylinders {
-            c.rest(c.track.spool, state);
+        self.inner.equilibrium(self.own(tool), state, torque);
+        let own = self.inner.axes().len();
+        for (k, c) in self.cylinders.iter().enumerate() {
+            match self.driven.iter().position(|&d| d == k) {
+                Some(j) => c.still(tool[own + j], c.level(), state),
+                None => c.rest(c.track.spool, state),
+            }
         }
     }
     fn derivatives(&self, state: &[f64], torque: &[f64], out: &mut [f64]) {
@@ -885,38 +1086,46 @@ impl Machine for Pneumatic {
         }
     }
     fn tool_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        self.inner.tool_state(&state[..self.n()], pos, vel)
+        self.inner.tool_state(&state[..self.n()], self.own_mut(pos), self.own_mut(vel));
+        let own = self.inner.axes().len();
+        for (j, &k) in self.driven.iter().enumerate() {
+            let s = self.of(state, k);
+            (pos[own + j], vel[own + j]) = (s[X], s[V]);
+        }
     }
     fn set_tool_velocity(&self, state: &mut [f64], vel: &[f64]) {
         let n = self.n();
-        self.inner.set_tool_velocity(&mut state[..n], vel)
+        self.inner.set_tool_velocity(&mut state[..n], self.own(vel));
+        for (j, &k) in self.driven.iter().enumerate() {
+            state[n + STATES * k + V] = vel[self.inner.axes().len() + j];
+        }
     }
     fn motor_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         self.inner.motor_state(&state[..self.n()], pos, vel)
     }
     fn feedforward_torque(&self, tool_pos: &[f64], tool_acc: &[f64], out: &mut [f64]) {
-        self.inner.feedforward_torque(tool_pos, tool_acc, out)
+        self.inner.feedforward_torque(self.own(tool_pos), self.own(tool_acc), out)
     }
     fn feedforward_torque_moving(&self, tool_pos: &[f64], tool_vel: &[f64], tool_acc: &[f64], out: &mut [f64]) {
-        self.inner.feedforward_torque_moving(tool_pos, tool_vel, tool_acc, out)
+        self.inner.feedforward_torque_moving(self.own(tool_pos), self.own(tool_vel), self.own(tool_acc), out)
     }
     fn rigid_motor_torque(&self, angle: &[f64], speed: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.rigid_motor_torque(angle, speed, acc, out)
     }
     fn rigid_tensions(&self, tool_pos: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
-        self.inner.rigid_tensions(tool_pos, tool_acc, out)
+        self.inner.rigid_tensions(self.own(tool_pos), self.own(tool_acc), out)
     }
     fn rigid_tensions_moving(&self, tool_pos: &[f64], tool_vel: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
-        self.inner.rigid_tensions_moving(tool_pos, tool_vel, tool_acc, out)
+        self.inner.rigid_tensions_moving(self.own(tool_pos), self.own(tool_vel), self.own(tool_acc), out)
     }
     fn tension_band(&self) -> Option<[f64; 2]> {
         self.inner.tension_band()
     }
     fn rigid_guide_loads(&self, tool_pos: &[f64], tool_acc: &[f64], out: &mut Vec<[f64; 2]>) {
-        self.inner.rigid_guide_loads(tool_pos, tool_acc, out)
+        self.inner.rigid_guide_loads(self.own(tool_pos), self.own(tool_acc), out)
     }
     fn steady_friction(&self, tool_pos: &[f64], tool_vel: &[f64], out: &mut [f64]) {
-        self.inner.steady_friction(tool_pos, tool_vel, out)
+        self.inner.steady_friction(self.own(tool_pos), self.own(tool_vel), out)
     }
     fn planned_friction(
         &self,
@@ -927,13 +1136,13 @@ impl Machine for Pneumatic {
         bristles: &mut Vec<f64>,
         out: &mut [f64],
     ) {
-        self.inner.planned_friction(pos, vel, acc, dt, bristles, out)
+        self.inner.planned_friction(self.own(pos), self.own(vel), self.own(acc), dt, bristles, out)
     }
     fn rigid_friction(&self, tool_pos: &[f64], tool_dir: &[f64], out: &mut Vec<[f64; 2]>) {
-        self.inner.rigid_friction(tool_pos, tool_dir, out)
+        self.inner.rigid_friction(self.own(tool_pos), self.own(tool_dir), out)
     }
     fn rigid_friction_rise(&self, tool_pos: &[f64], tool_dir: &[f64], out: &mut Vec<Vec<[f64; 2]>>) {
-        self.inner.rigid_friction_rise(tool_pos, tool_dir, out)
+        self.inner.rigid_friction_rise(self.own(tool_pos), self.own(tool_dir), out)
     }
     /// The machine's alone: a cylinder is an open system, fed by the supply, and keeps its own balance (the signals
     /// `cylinder.<id>.*` and `Cylinder::mechanical_energy`, `gas_energy`).
@@ -971,6 +1180,23 @@ impl Machine for Pneumatic {
             c.command(command);
         }
     }
+    fn set_tool_setpoint(&mut self, setpoint: Option<[&[f64]; 3]>) {
+        self.inner.set_tool_setpoint(setpoint.map(|s| s.map(|of| self.own(of))));
+        let own = self.inner.axes().len();
+        for (j, &k) in self.driven.iter().enumerate() {
+            self.cylinders[k].servo_set(setpoint.map(|s| s.map(|of| of[own + j])));
+        }
+    }
+    fn own_errors(&self, out: &mut [f64]) {
+        let own = self.inner.axes().len();
+        self.inner.own_errors(&mut out[..own]);
+        for (e, &k) in out[own..].iter_mut().zip(&self.driven) {
+            *e = self.cylinders[k].servo.as_ref().map_or(0.0, |s| s.kept.error());
+        }
+    }
+    fn base_ride(&self, state: &[f64], along: &[f64], dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        self.inner.base_ride(&state[..self.n()], self.own(along), dir)
+    }
     fn end_sensors(&self, valve: usize) -> [bool; 2] {
         self.cylinders.get(valve).map_or([false; 2], Cylinder::sensors)
     }
@@ -981,18 +1207,38 @@ impl Machine for Pneumatic {
             let at = n + STATES * k;
             c.stepped(&state[at..at + STATES], dt);
         }
+        if self.rides() {
+            let [pos, vel] = self.carrier(state);
+            for (k, c) in self.cylinders.iter_mut().enumerate().filter(|(_, c)| !c.ride.along.is_empty()) {
+                let on = |of: &[f64]| of.iter().zip(&c.ride.along).map(|(v, a)| v * a).sum::<f64>();
+                let (place, speed) = (on(&pos), on(&vel));
+                let base = self.inner.base_ride(&state[..n], &c.ride.along, c.direction());
+                let [_, faster, booked] = base.map_or([0.0; 3], |(_, beyond)| beyond);
+                c.ride.stepped(c.moved(), state[n + STATES * k + V], speed + faster, place + booked, dt);
+            }
+            self.load(state);
+        }
     }
     fn memory(&self) -> Vec<f64> {
         let mut m = self.inner.memory();
-        self.cylinders.iter().for_each(|c| m.extend(c.track.to_vec()));
+        for c in &self.cylinders {
+            m.extend(c.track.to_vec());
+            m.extend(c.servo.as_ref().map_or([0.0; KEPT], |s| s.kept.to_vec()));
+            m.extend(c.ride.kept);
+        }
         m
     }
     fn set_memory(&mut self, memory: &[f64]) {
-        let own = TRACK * self.cylinders.len();
+        const EACH: usize = TRACK + KEPT + RIDDEN;
+        let own = EACH * self.cylinders.len();
         let (inner, own) = memory.split_at(memory.len() - own);
         self.inner.set_memory(inner);
-        for (c, m) in self.cylinders.iter_mut().zip(own.chunks(TRACK)) {
+        for (c, m) in self.cylinders.iter_mut().zip(own.chunks(EACH)) {
             c.track = Track::from_slice(m);
+            if let Some(s) = &mut c.servo {
+                s.kept = Kept::from_slice(&m[TRACK..]);
+            }
+            c.ride.kept.copy_from_slice(&m[TRACK + KEPT..]);
         }
     }
     fn set_part_temperatures(&mut self, rises: &[f64]) {
@@ -1023,35 +1269,35 @@ impl Machine for Pneumatic {
         self.inner.loose_mut()
     }
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
-        self.inner.resonance_hz(tool_pose)
+        self.inner.resonance_hz(self.own(tool_pose))
     }
     fn mode_shape(&self, tool_pose: &[f64]) -> Option<(f64, Vec<f64>)> {
         let len = self.state_len();
-        self.inner.mode_shape(tool_pose).map(|(hz, mut shape)| {
+        self.inner.mode_shape(self.own(tool_pose)).map(|(hz, mut shape)| {
             shape.resize(len, 0.0);
             (hz, shape)
         })
     }
     fn modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
-        self.inner.modes(tool_pose)
+        self.inner.modes(self.own(tool_pose))
     }
     fn sway_modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
-        self.inner.sway_modes(tool_pose)
+        self.inner.sway_modes(self.own(tool_pose))
     }
     fn trains(&self, tool_pose: &[f64]) -> Vec<Option<sim_core::Train>> {
-        self.inner.trains(tool_pose)
+        self.inner.trains(self.own(tool_pose))
     }
     fn belt_wraps(&self, tool_pose: &[f64]) -> Vec<f64> {
-        self.inner.belt_wraps(tool_pose)
+        self.inner.belt_wraps(self.own(tool_pose))
     }
     fn unreachable(&self, tool_pose: &[f64], slack: f64) -> Option<&'static str> {
-        self.inner.unreachable(tool_pose, slack)
+        self.inner.unreachable(self.own(tool_pose), slack)
     }
     fn refuses_pick(&self, tool_pose: &[f64]) -> Option<&'static str> {
-        self.inner.refuses_pick(tool_pose)
+        self.inner.refuses_pick(self.own(tool_pose))
     }
     fn condition(&self, tool_pose: &[f64]) -> Option<f64> {
-        self.inner.condition(tool_pose)
+        self.inner.condition(self.own(tool_pose))
     }
     fn setpoint_slack(&self) -> f64 {
         self.inner.setpoint_slack()
@@ -1059,7 +1305,7 @@ impl Machine for Pneumatic {
     fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut infos = self.inner.signal_infos();
         let own = self.cylinders.iter().flat_map(|c| {
-            SIGNALS.iter().map(move |(name, unit)| {
+            c.signal_names().map(move |(name, unit)| {
                 SignalInfo::new(
                     format!("cylinder.{}.{name}", c.id),
                     &c.key,
@@ -1069,6 +1315,9 @@ impl Machine for Pneumatic {
             })
         });
         infos.splice(self.inner_base_signals..self.inner_base_signals, own.collect::<Vec<_>>());
+        if self.rides() {
+            infos.push(SignalInfo::new(CARRIED, "cylinder", "quantity-loss-power", "W"));
+        }
         infos
     }
     fn base_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
@@ -1078,22 +1327,22 @@ impl Machine for Pneumatic {
         }
     }
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
-        self.inner.effect_signals(&state[..self.n()], torque, out)
+        self.inner.effect_signals(&state[..self.n()], torque, out);
+        self.carried_power(out);
     }
     fn loss_powers(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
-        self.inner.loss_powers(&state[..self.n()], torque, out)
+        self.inner.loss_powers(&state[..self.n()], torque, out);
+        self.carried_power(out);
     }
     /// The machine's scene, and each cylinder at the tool: its body and its rod along its stroke (along x tilted by its
     /// incline, in the x-z plane), the rod out by the piston's position.
     fn scene(&self, state: &[f64], out: &mut Scene) {
         let n = self.n();
         self.inner.scene(&state[..n], out);
-        let axes = self.inner.axes().len();
-        let (mut pose, mut vel) = (vec![0.0; axes], vec![0.0; axes]);
-        self.inner.tool_state(&state[..n], &mut pose, &mut vel);
+        let [pose, _] = self.carrier(state);
         let Some(tool) = self.inner.scene_point(&pose) else { return };
         for (k, c) in self.cylinders.iter().enumerate() {
-            let (dir, x) = ([c.incline.cos(), 0.0, c.incline.sin()], self.of(state, k)[X]);
+            let (dir, x) = (c.direction(), self.of(state, k)[X]);
             let at = |along: f64| std::array::from_fn(|i| tool[i] + along * dir[i]);
             let size = |length: f64, thick: f64| {
                 let s: [f64; 3] = std::array::from_fn(|i| (length * dir[i]).abs().max(thick));
@@ -1115,7 +1364,7 @@ impl Machine for Pneumatic {
         }
     }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
-        self.inner.scene_point(tool_pose)
+        self.inner.scene_point(self.own(tool_pose))
     }
     fn collision_bodies(&self, state: &[f64]) -> Vec<sim_core::Aabb> {
         self.inner.collision_bodies(&state[..self.n()])
@@ -1152,23 +1401,40 @@ impl Machine for Pneumatic {
     }
     fn rigid_checks(&self, tool_pos: &[f64], tool_vel: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
         let at = out.len();
-        self.inner.rigid_checks(tool_pos, tool_vel, tool_acc, out);
-        // The cylinders' two checks each (`rating_checks`): not the plan's.
+        self.inner.rigid_checks(self.own(tool_pos), self.own(tool_vel), self.own(tool_acc), out);
+        // The cylinders' checks (`rating_checks`): not the plan's.
         if out.len() > at {
-            out.extend(vec![f64::NAN; 2 * self.cylinders.len()]);
+            out.extend(self.cylinders.iter().flat_map(|c| c.checks()).map(|_| f64::NAN));
         }
     }
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
-        self.inner.set_tool_force(force)
+        if !self.rides() {
+            return self.inner.set_tool_force(force);
+        }
+        // Beside the cylinders' own (`load`), held as the last step left them. On more coordinates than the tool's axes
+        // those take the state to place, so there the push waits for the step's end, 62.5 us.
+        self.push = force.to_vec();
+        if force.len() == self.inner.axes().len() {
+            self.load(&[]);
+        }
+        true
     }
     fn set_axis_force(&mut self, force: &[f64]) -> bool {
-        self.inner.set_axis_force(force)
+        self.inner.set_axis_force(&force[..self.inner.axes().len()])
     }
     fn axis_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        self.inner.axis_state(&state[..self.n()], pos, vel)
+        self.tool_state(state, pos, vel);
+        self.inner.axis_state(&state[..self.n()], self.own_mut(pos), self.own_mut(vel))
     }
     fn axis_drive(&self, tool_pose: &[f64]) -> Option<sim_core::AxisDrive> {
-        self.inner.axis_drive(tool_pose)
+        let mut drive = self.inner.axis_drive(self.own(tool_pose))?;
+        // No motor moves a cylinder's axis; its give is its loop's, not a transmission's.
+        for _ in &self.driven {
+            drive.moves.push(vec![0.0; self.motors().len()]);
+            drive.compliance.iter_mut().for_each(|row| row.push(0.0));
+            drive.compliance.push(vec![0.0; drive.compliance.len() + 1]);
+        }
+        Some(drive)
     }
     fn contact_axes(&self) -> usize {
         self.inner.contact_axes()
@@ -1189,7 +1455,7 @@ impl Machine for Pneumatic {
         self.inner.fault_event(&mut state[..n], part, kind, severity)
     }
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
-        self.inner.modes_small_amplitude(tool_pose)
+        self.inner.modes_small_amplitude(self.own(tool_pose))
     }
 }
 
@@ -1200,7 +1466,7 @@ mod tests {
 
     /// A cylinder hanging down (-90 degrees) from a carriage on a horizontal x pushes at right angles to it (cos =
     /// 6e-17), and to a horizontal y: carried. At 0 degrees it pushes along x, at 45 degrees partly along it; -90 pushes
-    /// along a vertical z, and along an x inclined by 30 degrees (sin 30 of it); any rotary axis is refused.
+    /// along a vertical z, and along an x inclined by 30 degrees (sin 30 of it); a rotary axis is named first.
     #[test]
     fn a_cylinder_along_a_carrying_axis_is_found() {
         let axis = |id: &str, d: Option<[f64; 3]>| (id.to_string(), d);
@@ -1213,7 +1479,7 @@ mod tests {
         assert_eq!(along_carrying_axis(down, &[x, y.clone(), z]), Some("z"));
         let tilted = axis("x", Some([30f64.to_radians().cos(), 0.0, 30f64.to_radians().sin()]));
         assert_eq!(along_carrying_axis(down, &[tilted]), Some("x"));
-        assert_eq!(along_carrying_axis(down, &[y, axis("c", None)]), Some("c"));
+        assert_eq!(along_carrying_axis(0.0, &[axis("x", Some([1.0, 0.0, 0.0])), axis("c", None)]), Some("c"));
     }
 
     /// A DSBC-32-like cylinder from `TABLE` (32 mm bore, 12 mm rod: A1 = 8.0425e-4 m2, A2 = 6.9115e-4 m2, 100 mm
@@ -1225,7 +1491,9 @@ mod tests {
     /// The config of `cylinder`, with seal friction and cushions on or off.
     fn config(on: bool, changes: &[&str]) -> Config {
         let mut cfg = Config::parse(&format!(
-            "format_version = 1\n[effects]\ngravity = true\npayload = true\ncylinder_friction = {on}\ncylinder_cushion = {on}\n[c]\n{TABLE}"
+            "format_version = 1\n[effects]\ngravity = true\npayload = true\ncylinder_friction = {on}\ncylinder_cushion = {on}\ncylinder_reaction = {on}\n[c]\n{TABLE}{}{}",
+            servo::VALVE_TABLE,
+            servo::LOOP_TABLE
         ))
         .unwrap();
         for change in changes {
@@ -1252,6 +1520,83 @@ mod tests {
 
     fn near(a: f64, b: f64, tol: f64, what: &str) {
         assert!((a - b).abs() <= tol * b.abs(), "{what}: {a} against {b} (tolerance {tol})");
+    }
+
+    /// The MPYE-5-1/8-LF of the servo axis (C 1.65, b 0.12, 95 Hz, damping 0.7) on a tube of C 3.0 by hand. 1 - 2 * 0.49 =
+    /// 0.02, so w = 2 pi 95 / sqrt(0.02 + sqrt(1.0004)) = 596.903 / 1.010050 = 590.96 1/s, and a step of 1 % is 70.7 % (-3 dB)
+    /// of its height at 95 Hz. At 0.55 of the travel, 0.1 overlapped, an edge is half open: C 0.825 behind it the tube's 3,
+    /// (0.825^-3 + 3^-3)^(-1/3) = 0.819359, b = 1 - 0.88 C^2 (1 / 0.825^2 + 1 / 3^2) = 0.0663502. Into a chamber at the atmosphere
+    /// (r = 101325 / 701325 = 0.144477, psi 0.996493) it lets 0.819359e-8 * 701325 * 1.185 * 0.996493 = 6.78556e-3 kg/s, as
+    /// much as the like edge of the other side lets out of a chamber at the supply's level. Within the overlap nothing flows; with an underlap of 0.05 all four edges are open by 0.05 / 1.05 at
+    /// the centre and air runs straight through.
+    #[test]
+    fn a_proportional_valve_meters_by_its_spool_s_place() {
+        let valve = [
+            "c.valve = \"proportional\"",
+            "c.valve_c_dm3_s_bar = 1.65",
+            "c.valve_b = 0.12",
+            "c.valve_bandwidth_hz = 95.0",
+            "c.valve_overlap = 0.1",
+            "c.tube_c_dm3_s_bar = 3.0",
+            "c.tube_b = 0.12",
+            "c.throttle_extend_c_dm3_s_bar = 1e4",
+            "c.throttle_retract_c_dm3_s_bar = 1e4",
+        ];
+        let c = cylinder(&valve, 1e-5);
+        let spool = c.spool.unwrap();
+        near(spool.omega(), 590.96, 1e-5, "the spool's frequency");
+        // Chamber 1 at the atmosphere, chamber 2 at the supply, at rest: what a full stroke back has left.
+        let s = rest(&c, -1.0);
+        let f = c.flows(&s, 0.55);
+        near(f.into[0], 6.78556e-3, 1e-5, "into chamber 1");
+        near(-f.into[1], 6.78556e-3, 1e-5, "out of chamber 2");
+        assert!(c.flows(&s, 0.1).into == [0.0; 2] && c.flows(&s, -0.09).into == [0.0; 2]);
+        for (overlap, o) in [(0.1, 0.5), (0.1, -0.02), (-0.05, 0.03), (-0.05, -0.6), (0.0, 0.2)] {
+            let mut one = spool;
+            one.overlap = overlap;
+            let y = one.place(o);
+            assert!((one.opening(y) - one.opening(-y) - o).abs() < 1e-12, "{overlap}: {o} at {y}");
+        }
+        let mut under = spool;
+        under.overlap = -0.05;
+        assert!((under.opening(0.0) - 0.05 / 1.05).abs() < 1e-12);
+
+        // Its spool driven at 95 Hz by 1 %: the height it settles at. The piston, of 1e9 kg, stays.
+        let c = cylinder(&[&valve[..], &["c.moved_mass_kg = 1e9"]].concat(), 1e-5);
+        let (mut s, mut rk, mut highest) = (rest(&c, 0.0), Rk4::new(STATES), 0f64);
+        for k in 0..20_000 {
+            let t = (k as f64 + 0.5) * 1e-5;
+            rk.step(|y, dy| c.derivatives_with(y, 0.01 * (std::f64::consts::TAU * 95.0 * t).sin(), dy), &mut s, 1e-5);
+            highest = highest.max(if t > 0.1 { s[SPOOL] } else { 0.0 });
+        }
+        near(highest, 0.01 / 2f64.sqrt(), 2e-3, "the height at the limit frequency");
+    }
+
+    /// The level of the chambers behind a closed centre and the piston's frequency on it, by hand: with b = 0.3 the
+    /// edges let as much in as out where sqrt(1 - ((r - 0.3) / 0.7)^2) = r (the exhaust choked), r = p / ps: r^2 (1 + 0.49)
+    /// = 0.6 r + 0.4, r = 0.757216, 531054 Pa. At right angles to its weight the forces balance at p1 = (2 p A2 + pa Ar) /
+    /// (A1 + A2) with the rod's Ar = 1.13097e-4 m^2: 498554 Pa, p2 = 563555 Pa. In mid-stroke V1 = 45.212e-6 and V2 = 39.558e-6 m^3:
+    /// w0^2 = 1.4 (p1 A1^2 / V1 + p2 A2^2 / V2) / 0.5 kg = 39025.7 1/s^2, 31.44 Hz. Left to ring there on closed ports without
+    /// friction and without heat to the walls, the piston keeps that time.
+    #[test]
+    fn the_piston_rings_at_the_frequency_the_loop_reckons_with() {
+        let c = cylinder(&["c.valve = \"proportional\"", "c.valve_b = 0.3", "c.heat_transfer_w_k = 0.0"], 1e-5);
+        let p = c.level();
+        near(0.5 * (p[0] + p[1]), 531054.0, 1e-5, "mean level");
+        near(p[0], 498554.0, 1e-5, "cap side");
+        near(c.spring(0.05, p), 39025.7, 1e-4, "w0^2");
+        let mut s = Vec::new();
+        c.still(0.05, p, &mut s);
+        s[V] = 1e-3;
+        let (mut crossings, mut last) = (Vec::new(), 0.0);
+        run(&c, &mut s, 0.0, 1e-5, 0.4, |t, s| {
+            if last < 0.05 && s[X] >= 0.05 {
+                crossings.push(t);
+            }
+            last = s[X];
+        });
+        let turns = (crossings.len() - 1) as f64;
+        near(turns / (crossings.last().unwrap() - crossings[0]), 31.44, 2e-3, "the ringing");
     }
 
     /// A leak past the piston seal, by hand: with chamber 1 at the supply (7.01325 bar) and chamber 2 at the atmosphere (1.01325
