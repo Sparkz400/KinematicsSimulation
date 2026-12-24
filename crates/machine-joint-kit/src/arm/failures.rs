@@ -10,8 +10,18 @@
 //!   the rest, with all it carries, leaves the dynamics with its energy and falls (`Fallen`). The joints beyond turn what they
 //!   turned at zero joints (`idle`), without weight, as in the free fall they are in, and nothing of it reaches the arm. The
 //!   flange's pose is then the stub's end.
+//! - `link.<n>` / `tube_filled`: water or oil in the hollow link, or a load tied to it: its mass and inertia are 1 + severity x
+//!   (`link_filled_mass_at_full` - 1) times those built. `dented` (effects.link_bending): a dent takes the section's height, and it
+//!   keeps 1 + severity (`dent_stiffness_left_at_full` - 1) of its E I.
+//! - `link.<n>` / `bearing_play`: the joint's bearings let the link tip by severity x `bearing_tilt_at_full_rad` either way across the
+//!   joint's axis. The weights beyond press it to one side, about the moment they have there, and it falls over to the other where that
+//!   turns round (within `BEARING_LOAD`). The flange moves with it; one-way, as the tip of some 1e-3 rad moves no weight that counts.
+//! - `link.<n>` / `yields`: the link holds a moment of `link_yield_moment_at_full_nm` / severity about its joint and bends for good
+//!   under more, by what is beyond it over `link_yield_damping_nm_s_rad` (a kink as `bent` has, which stays): a crash bends it.
 //! - `bar.<n>` / `bar_break` (effects.bar_rocking), from severity 0.5: the rod that turns the forearm is gone, the forearm
 //!   swings on its joint (no stop there), its motor turns the crank alone.
+//! - `bar.<n>` / `joint_loose` (effects.bar_rocking): that rod's two pins have severity x `pin_clearance_at_full_m` each, and the forearm
+//!   turns by that over the rod's lever either way before the rod holds it (`Rocking::play`).
 
 use super::*;
 use sim_components::fallen::Fallen;
@@ -44,7 +54,16 @@ struct LinkState {
     broken: bool,
     /// The crack has run through.
     through: bool,
+    dented: f64,
+    filled: f64,
+    /// Severities of the bearings' play and of a link too weak for its load, and the kink that has bent into it, rad.
+    tipping: f64,
+    weak: f64,
+    kink: f64,
 }
+
+/// The weights' moment across a joint within which its worn bearings let the link fall from one side to the other, N m.
+const BEARING_LOAD: f64 = 0.1;
 
 #[derive(Clone)]
 pub(super) struct Failures {
@@ -52,6 +71,13 @@ pub(super) struct Failures {
     crack_left: f64,
     fracture_stress: f64,
     break_at: f64,
+    dent_left: f64,
+    filled_mass: f64,
+    tilt: f64,
+    yield_moment: f64,
+    yield_damping: f64,
+    /// The links a motor of their own bends about their joint.
+    driven: Vec<usize>,
     /// The links with a length on a revolute joint; per link E D / 2 / L^2 where it is a tube that bends (else 0).
     links: Vec<usize>,
     fibre: Vec<f64>,
@@ -65,6 +91,7 @@ pub(super) struct Failures {
     mode_mass: Vec<f64>,
     state: Vec<LinkState>,
     rod_gone: bool,
+    rod_loose: f64,
     /// The broken link nearest the base, and per joint of the mechanism the inertia it then turns by itself.
     pub(super) cut: Option<usize>,
     pub(super) phantom: Vec<f64>,
@@ -91,7 +118,7 @@ fn kink_axis(chain: &Chain, k: usize) -> V3 {
     across.map(|v| v / size)
 }
 
-/// `payload` with the share `share` of its mass carried.
+/// `payload` with `share` times its mass.
 fn shared(payload: Inertial, share: f64) -> Inertial {
     Inertial { mass: share * payload.mass, com: payload.com, inertia: payload.inertia.map(|r| r.map(|v| share * v)) }
 }
@@ -121,6 +148,13 @@ impl Failures {
             }
             _ => None,
         };
+        let across = |k: usize| {
+            let (to, axis) = (end(&arm.chain, k), arm.chain.bodies[k].axis);
+            let along = cross(axis, to);
+            dot(along, along).sqrt() > 0.1 * length(k)
+        };
+        let driven =
+            links.iter().copied().filter(|&k| arm.coupling.is_none() && k < arm.ratios.len() && across(k)).collect();
         let all = arm.ratios.len() + arm.passive_joints().len();
         let (mut mass, mut bias) = (vec![0.0; all * all], vec![0.0; all]);
         arm.dynamics(&vec![0.0; all], &vec![0.0; all], &mut mass, &mut bias);
@@ -131,6 +165,12 @@ impl Failures {
             crack_left: law("crack_stiffness_left_at_full")?,
             fracture_stress: law("crack_fracture_stress_at_full_pa")?,
             break_at: law("link_break_at")?.min(1.0),
+            dent_left: law("dent_stiffness_left_at_full")?,
+            filled_mass: law("link_filled_mass_at_full")?,
+            tilt: law("bearing_tilt_at_full_rad")?,
+            yield_moment: law("link_yield_moment_at_full_nm")?,
+            yield_damping: law("link_yield_damping_nm_s_rad")?,
+            driven,
             links,
             fibre,
             rod,
@@ -152,6 +192,7 @@ impl Failures {
             },
             state: vec![LinkState::default(); u],
             rod_gone: false,
+            rod_loose: 0.0,
             cut: None,
             phantom: Vec::new(),
             fallen: Vec::new(),
@@ -159,7 +200,7 @@ impl Failures {
     }
 
     fn any(&self) -> bool {
-        self.rod_gone || self.state.iter().any(|s| *s != LinkState::default())
+        self.rod_gone || self.rod_loose > 0.0 || self.state.iter().any(|s| *s != LinkState::default())
     }
 
     /// Whether what came off at link `k` (the count of links: the rod) is off as the failures are now.
@@ -167,9 +208,15 @@ impl Failures {
         self.state.get(k).map_or(k == self.state.len() && self.rod_gone, |s| s.broken || s.through)
     }
 
-    /// The share of its E I a cracked link keeps.
+    /// A link yields under too much load.
+    pub(super) fn weak(&self) -> bool {
+        self.state.iter().any(|s| s.weak > 0.0)
+    }
+
+    /// The share of its E I a cracked or dented link keeps.
     fn left(&self, k: usize) -> f64 {
-        1.0 + self.state[k].crack * (self.crack_left - 1.0)
+        let s = &self.state[k];
+        (1.0 + s.crack * (self.crack_left - 1.0)) * (1.0 + s.dented * (self.dent_left - 1.0))
     }
 }
 
@@ -232,7 +279,7 @@ impl Arm {
         (self.bending, self.statics) = (h.bending.clone(), h.statics.clone());
         (self.bars, self.rocking) = (h.bars.clone(), h.rocking.clone());
         for (k, s) in f.state.iter().enumerate() {
-            if s.crack > 0.0 {
+            if s.crack > 0.0 || s.dented > 0.0 {
                 let left = f.left(k);
                 for link in self.bending.iter_mut().filter(|link| link.body == k) {
                     (link.stiffness, link.bend) = (left * link.stiffness, left * link.bend);
@@ -241,8 +288,15 @@ impl Arm {
                     (st.poly.bend, st.k22) = (left * st.poly.bend, left * st.k22);
                 }
             }
-            if s.bent > 0.0 {
-                self.bend(k, &about(kink_axis(&h.chain, k), s.bent * f.bend_angle), h);
+            if s.filled > 0.0 {
+                let more = 1.0 + s.filled * (f.filled_mass - 1.0);
+                for chain in [&mut self.chain, &mut self.moving] {
+                    chain.bodies[k].inertial = shared(chain.bodies[k].inertial, more);
+                }
+            }
+            let kink = s.bent * f.bend_angle + s.kink;
+            if kink != 0.0 {
+                self.bend(k, &about(kink_axis(&h.chain, k), kink), h);
             }
         }
         let whole = || Whole { chain: self.chain.clone(), moving: self.moving.clone(), payload: self.payload };
@@ -253,6 +307,9 @@ impl Arm {
             if let Some(r) = &mut self.rocking {
                 (r.stiffness, r.damping) = (0.0, 0.0);
             }
+        }
+        if let Some(r) = &mut self.rocking {
+            r.play = f.rod_loose * r.play_at_full;
         }
         f.phantom.clear();
         if let Some(b) = f.cut {
@@ -316,12 +373,14 @@ impl Arm {
     pub(super) fn failure_parts(&self) -> Vec<FaultPart> {
         let f = self.failed();
         let part = |k: &usize, kinds, needs| FaultPart { id: format!("link.{}", k + 1), kinds, needs };
-        let mut parts: Vec<FaultPart> = f.links.iter().map(|k| part(k, vec!["bent", "link_break"], None)).collect();
+        let mut parts: Vec<FaultPart> =
+            f.links.iter().map(|k| part(k, vec!["bent", "link_break", "tube_filled", "bearing_play"], None)).collect();
+        parts.extend(f.driven.iter().map(|k| part(k, vec!["yields"], Some("joint_elasticity"))));
         let tubes = f.links.iter().filter(|k| f.fibre[**k] > 0.0);
-        parts.extend(tubes.map(|k| part(k, vec!["crack"], Some("link_bending"))));
+        parts.extend(tubes.map(|k| part(k, vec!["crack", "dented"], Some("link_bending"))));
         parts.extend(f.rod.map(|(_, n)| FaultPart {
             id: format!("bar.{n}"),
-            kinds: vec!["bar_break"],
+            kinds: vec!["bar_break", "joint_loose"],
             needs: Some("bar_rocking"),
         }));
         parts
@@ -329,14 +388,27 @@ impl Arm {
 
     pub(super) fn fail(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         let Some(f) = &mut self.failures else { return false };
-        if f.rod.is_some_and(|(_, n)| part == format!("bar.{n}")) && kind == "bar_break" {
-            f.rod_gone = severity >= 0.5 && f.healthy.rocking.is_some();
+        if f.rod.is_some_and(|(_, n)| part == format!("bar.{n}")) {
+            match kind {
+                "bar_break" => f.rod_gone = severity >= 0.5 && f.healthy.rocking.is_some(),
+                "joint_loose" => f.rod_loose = severity,
+                _ => return false,
+            }
         } else {
             let link = part.strip_prefix("link.").and_then(|n| n.parse::<usize>().ok()?.checked_sub(1));
             let Some(k) = link.filter(|k| f.links.contains(k)) else { return false };
             let state = &mut f.state[k];
             match kind {
                 "bent" => state.bent = severity,
+                "dented" => state.dented = severity,
+                "tube_filled" => state.filled = severity,
+                "bearing_play" => state.tipping = severity,
+                "yields" => {
+                    state.weak = severity;
+                    if severity == 0.0 {
+                        state.kink = 0.0;
+                    }
+                }
                 "link_break" => state.broken = severity >= 0.5,
                 "crack" => {
                     state.crack = severity;
@@ -350,6 +422,51 @@ impl Arm {
         f.fallen = fallen;
         self.refault();
         true
+    }
+
+    /// Links lie tipped in worn bearings.
+    pub(super) fn tips(&self) -> bool {
+        self.failures.as_ref().is_some_and(|f| f.state.iter().any(|s| s.tipping > 0.0))
+    }
+
+    /// The flange `(rot, at)` at the mechanism's joints `q` with the links tipped in their bearings, each about the moment that the
+    /// weights beyond it have across its joint.
+    pub(super) fn tipped(&self, q: &[f64], (mut rot, mut at): (M3, V3)) -> (M3, V3) {
+        let Some(f) = self.failures.as_ref().filter(|_| self.tips()) else { return (rot, at) };
+        let states = self.states(q, &vec![0.0; q.len()]);
+        let reach = f.cut.map_or(f.state.len(), |b| b + 1);
+        for (k, s) in f.state[..reach].iter().enumerate().filter(|(_, s)| s.tipping > 0.0) {
+            let (joint, axis) = (states[k].origin, states[k].axis);
+            let moment = states[k..]
+                .iter()
+                .fold([0.0; 3], |m, b| add(m, cross(sub(b.com, joint), [0.0, 0.0, -b.inertial.mass * self.g])));
+            let over = sub(moment, axis.map(|a| a * dot(axis, moment)));
+            let size = dot(over, over).sqrt();
+            if size > 0.0 {
+                let by = s.tipping * f.tilt * (size / BEARING_LOAD).tanh();
+                let turn = about(over.map(|v| v / size), by);
+                (rot, at) = (matmul(&turn, &rot), add(joint, mul(&turn, sub(at, joint))));
+            }
+        }
+        (rot, at)
+    }
+
+    /// The links whose joints pass on more than they hold bend on for `dt`, `load` the drives' torque at each joint.
+    pub(super) fn give(&mut self, load: &[f64], dt: f64) -> bool {
+        let Some(f) = self.failures.as_mut().filter(|f| f.weak()) else { return false };
+        let mut bent = false;
+        for (k, s) in f.state.iter_mut().enumerate().filter(|(_, s)| s.weak > 0.0 && !s.broken && !s.through) {
+            let over = load[k].abs() - f.yield_moment / s.weak;
+            if over > 0.0 {
+                // The outer half stays behind what the drive turns it with.
+                s.kink -= load[k].signum() * over / f.yield_damping * dt;
+                bent = true;
+            }
+        }
+        if bent {
+            self.refault();
+        }
+        bent
     }
 
     /// What has just come off at link `k` (the count of links: the rod), from the joints `q` and speeds `qd`: its outline, its
@@ -447,13 +564,15 @@ impl Arm {
         self.drop_pieces(q, qd);
     }
 
-    /// 1 per link whose crack has run through (0 else), then per piece that came off its link and itself.
+    /// 1 per link whose crack has run through (0 else), the kink that has bent into each, then per piece that came off its link and
+    /// itself.
     pub(super) fn failures_kept(&self) -> Vec<f64> {
         let f = self.failed();
-        if f.fallen.is_empty() {
+        if f.fallen.is_empty() && f.state.iter().all(|s| s.kink == 0.0) {
             return Vec::new();
         }
         let mut out: Vec<f64> = f.state.iter().map(|s| f64::from(u8::from(s.through))).collect();
+        out.extend(f.state.iter().map(|s| s.kink));
         for (k, piece) in &f.fallen {
             out.push(*k as f64);
             piece.write(&mut out);
@@ -463,12 +582,15 @@ impl Arm {
 
     pub(super) fn keep_failures(&mut self, kept: &[f64]) {
         let Some(f) = &mut self.failures else { return };
-        if kept.is_empty() && f.fallen.is_empty() {
+        if kept.is_empty() && f.fallen.is_empty() && f.state.iter().all(|s| s.kink == 0.0) {
             return;
         }
-        let (through, mut rest) = kept.split_at(kept.len().min(f.state.len()));
+        let links = f.state.len();
+        let (through, rest) = kept.split_at(kept.len().min(links));
+        let (kinks, mut rest) = rest.split_at(rest.len().min(links));
         for (k, s) in f.state.iter_mut().enumerate() {
             s.through = s.crack > 0.0 && through.get(k) == Some(&1.0);
+            s.kink = kinks.get(k).copied().filter(|_| s.weak > 0.0).unwrap_or(0.0);
         }
         f.fallen.clear();
         while let Some((k, after)) = rest.split_first() {

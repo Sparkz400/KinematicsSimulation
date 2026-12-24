@@ -109,12 +109,16 @@ pub enum LooseEnd {
     Pulley,
     /// The pinion of a rack.
     Pinion,
+    /// A wheel on its rail.
+    Wheel,
     /// A ball screw, its nut in the carriage and its fixed bearing.
     Screw,
     /// A belt's end in its clamp on the carriage.
     Clamp,
     /// The web on a roller it turns.
     Web,
+    /// A telescopic shaft between two cardan joints.
+    Telescope,
 }
 
 /// A connection that can slip at a limit and rattle in a play: a drive train (`mech::Gearbox::loose`), a belt's end in its
@@ -504,6 +508,11 @@ pub trait Machine: Send {
     fn axis_drive(&self, _tool_pose: &[f64]) -> Option<AxisDrive> {
         None
     }
+    /// The floor a compliant base stands on moves by `place` (m) at `speed` (m/s) along x, y and z alike, held until changed.
+    /// Returns the power (W) that gives the machine at the state `state`; `None`, the default, where nothing gives way under it.
+    fn shake_floor(&mut self, _state: &[f64], _place: f64, _speed: f64) -> Option<f64> {
+        None
+    }
     /// How many contact coordinates an obstacle's push acts on (`set_tool_force`): by default the tool's axes. A machine
     /// whose parts that can touch do not move with its tool alone (a load swinging under it, a dancer the web holds)
     /// gives coordinates of their own.
@@ -806,8 +815,8 @@ pub trait Machine: Send {
         None
     }
 
-    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), on a machine whose
-    /// config asks for such a break; zero until it comes. `None`: it has none.
+    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), and after them its rods', on
+    /// a machine whose config asks for such a fault; the last of its states, zero until it comes. `None`: it has none.
     fn loose_states(&self) -> Option<usize> {
         None
     }
@@ -853,9 +862,15 @@ pub fn adopt_as_it_is<M: Machine + ?Sized>(new: &M, old: &dyn Machine, old_state
         return None;
     }
     let mut state = old_state.to_vec();
-    match (old.loose_states(), new.loose_states()) {
-        (None, Some(at)) if at <= state.len() => drop(state.splice(at..at, [0.0; LOOSE])),
-        (Some(at), None) => drop(state.drain(at..at + LOOSE)),
+    // (Of two platforms with other rods' states the rods' come or go.)
+    let at = match (old.loose_states(), new.loose_states()) {
+        (Some(at), Some(_)) => Some(at + LOOSE),
+        (there, here) => there.or(here),
+    };
+    let (had, has) = (state.len(), new.state_len());
+    match at {
+        Some(at) if has > had && at <= had => drop(state.splice(at..at, vec![0.0; has - had])),
+        Some(at) if has < had && at + had - has <= had => drop(state.drain(at..at + had - has)),
         _ => {}
     }
     (state.len() == new.state_len()).then_some(state)

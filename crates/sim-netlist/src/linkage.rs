@@ -27,6 +27,8 @@ use crate::machine::intern;
 use crate::netlist::{AxisNode, Kind, MotorNode, NODES, Netlist, Node, Transmission, number};
 use sim_components::catalog::motor_config;
 use sim_components::joint::RotaryJoint;
+use sim_components::lengths::Lengths;
+use sim_components::loose::Loose;
 use sim_components::mech::ThermalFeedback;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MotorInfo, Part, Scene, Shape,
@@ -420,17 +422,19 @@ pub struct Legs {
     pub e: f64,
     pub la: f64,
     pub lb: f64,
+    /// What each upper arm and each forearm pair is too long by (`sim_components::lengths`), m.
+    longer: [V2; 2],
 }
 
 impl Legs {
     pub fn new(e: f64, la: f64, lb: f64) -> Self {
-        Self { e, la, lb }
+        Self { e, la, lb, longer: [[0.0; 2]; 2] }
     }
 
     /// The elbow of leg i at arm angle t, and its first and second derivative by t, as (x, z).
     pub fn elbow(&self, i: usize, t: f64) -> [V2; 3] {
         let (s, c) = t.sin_cos();
-        let (la, side) = (self.la, SIDE[i]);
+        let (la, side) = (self.la + self.longer[0][i], SIDE[i]);
         [[side * (self.e + la * c), -la * s], [-side * la * s, -la * c], [-side * la * c, la * s]]
     }
 
@@ -439,11 +443,8 @@ impl Legs {
         let mut out = [0.0; 2];
         for (i, t) in out.iter_mut().enumerate() {
             let (x, z) = (SIDE[i] * p[0], p[1]);
-            let (a, b, c) = (
-                -2.0 * self.la * (x - self.e),
-                2.0 * self.la * z,
-                (x - self.e).powi(2) + z * z + self.la * self.la - self.lb * self.lb,
-            );
+            let (la, lb) = (self.la + self.longer[0][i], self.lb + self.longer[1][i]);
+            let (a, b, c) = (-2.0 * la * (x - self.e), 2.0 * la * z, (x - self.e).powi(2) + z * z + la * la - lb * lb);
             let d = a * a + b * b - c * c;
             if !(d >= 0.0) {
                 return None;
@@ -463,13 +464,17 @@ impl Legs {
         let (c0, c1) = (self.elbow(0, t[0])[0], self.elbow(1, t[1])[0]);
         let along = sub(c1, c0);
         let d = norm(along);
-        let h2 = self.lb * self.lb - d * d / 4.0;
+        // With forearms of two lengths the normal's foot is off the middle by (L_1^2 - L_2^2) / 2 d.
+        let lb = self.longer[1].map(|by| self.lb + by);
+        let off = (lb[0] * lb[0] - lb[1] * lb[1]) / (2.0 * d);
+        let h2 = lb[0] * lb[0] - (0.5 * d + off).powi(2);
         if !(d > 1e-12 && h2 >= 0.0) {
             return None;
         }
         // Midway between the elbows, then h along the normal to the line joining them.
         let (mid, h) = ([0.5 * (c0[0] + c1[0]), 0.5 * (c0[1] + c1[1])], h2.sqrt());
         let normal = [-along[1] / d, along[0] / d];
+        let mid: V2 = std::array::from_fn(|k| mid[k] + off * along[k] / d);
         let (one, other) =
             ([mid[0] + h * normal[0], mid[1] + h * normal[1]], [mid[0] - h * normal[0], mid[1] - h * normal[1]]);
         Some(if one[1] < other[1] { one } else { other })
@@ -504,6 +509,7 @@ impl Legs {
 
 pub struct LinkageMachine {
     legs: Legs,
+    lengths: Lengths<2>,
     /// The geometry as configured, for the scene: base and platform radius, the rods' spacing.
     base_radius: f64,
     platform_radius: f64,
@@ -621,6 +627,7 @@ impl LinkageMachine {
         };
         let mut machine = Self {
             legs: Legs::new(base_radius - platform_radius, la, lb),
+            lengths: Lengths::new(cfg, lb)?,
             base_radius,
             platform_radius,
             rod_spacing: n.non_negative("geometry.forearm_spacing_m")?,
@@ -1220,6 +1227,25 @@ impl Machine for LinkageMachine {
     }
     fn set_memory(&mut self, memory: &[f64]) {
         sim_components::mech::Gearbox::set_anchors(self.joints.iter_mut().map(|j| &mut j.gearbox), memory)
+    }
+
+    /// The legs' lengths (`sim_components::lengths`).
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let rods = Loose::rod_parts(4).map(|p| sim_core::FaultPart { kinds: Lengths::<2>::ROD_KINDS.to_vec(), ..p });
+        Lengths::<2>::arm_parts(self.motors.iter().map(|m| m.id)).chain(rods).collect()
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let arm = self.motors.iter().position(|m| part.strip_prefix("arm.") == Some(m.id));
+        let known = match (arm, Loose::rod_of(4, part)) {
+            (Some(k), _) if kind == "length_error" => {
+                self.lengths.set_arm(k, severity);
+                true
+            }
+            (_, Some(rod)) => self.lengths.set_rod(rod, kind, severity),
+            _ => false,
+        };
+        self.legs.longer = [self.lengths.arms(), self.lengths.forearms()];
+        known
     }
 
     fn set_part_temperatures(&mut self, rises: &[f64]) {

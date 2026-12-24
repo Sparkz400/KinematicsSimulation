@@ -25,6 +25,7 @@ mod crank;
 mod disc;
 mod indexer;
 mod knife;
+mod pin;
 mod saw;
 mod toggle;
 

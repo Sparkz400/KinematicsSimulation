@@ -1,5 +1,5 @@
 //! The linear delta with a rod broken (`Machine::set_fault`: `rod.1` to `rod.6`, `rod_break`, from severity 0.5; 2 n - 1 and 2 n
-//! hang on carriage n). From then on the plate is a rigid body on the rods left (`sim_components::loose`), its 13 states after all
+//! hang on carriage n) or with a rod not as it was built (`Loose::flawed_rod_parts`). From then on the plate is a rigid body on the rods left (`sim_components::loose`), its 13 states after all
 //! others. The coordinates are the carriages' travels, the plate's velocity and its spin; what the lumped model puts of the rods at
 //! carriage and plate is taken off there. The guides carry what the rods left pull with; that a single rod pulls beside the
 //! carriage's middle is left out.
@@ -106,15 +106,17 @@ impl LinearDelta {
         let (mass, f) = self.loose_system(s, &pose);
         let first = if self.elastic { 9 } else { 3 };
         let q = followed(mass, f, [out[first], out[first + 1], out[first + 2]]);
-        pose.rates(&s[at..], &q[3..], &mut out[at..]);
+        let ((h, v), (platform, rods)) = (self.heights(s), out[at..].split_at_mut(STATES));
+        pose.rates(&s[at..], &q[3..], platform);
+        self.broken().rod_rates(&pose, &self.tops(h), &self.speeds(v, &pose), self.g, rods);
     }
 
     /// `guide_loads_at` with the plate loose: under what the rods left pull with.
     pub(super) fn loose_guide_loads(&self, s: &[f64], pose: &Pose) -> [(f64, V3); 3] {
         let (h, v) = self.heights(s);
         let (tops, speeds, mut force) = (self.tops(h), self.speeds(v, pose), [[0.0; 3]; 3]);
-        for (r, rod) in self.broken().left() {
-            let (dir, pull, _) = self.broken().pull(rod, pose, &tops[r], &speeds);
+        for (r, _) in self.broken().left() {
+            let (dir, pull, _) = self.broken().pull(r, pose, &tops[r], &speeds);
             (0..3).for_each(|i| force[r / 2][i] += pull * dir[i]);
         }
         std::array::from_fn(|k| {
@@ -167,7 +169,7 @@ impl LinearDelta {
 
     /// The plate comes loose where it is, level, and the broken rod falls.
     pub(super) fn come_loose(&mut self, s: &mut [f64]) {
-        if !self.loose.as_ref().is_some_and(Loose::any_gone) {
+        if !self.loose.as_ref().is_some_and(Loose::any_wrong) {
             return;
         }
         if self.loose_pose(s).is_none() {
@@ -176,8 +178,8 @@ impl LinearDelta {
             s[at..at + STATES].copy_from_slice(&Pose::level(p, v));
         }
         let Some(pose) = self.loose_pose(s) else { return };
-        let (h, v) = self.heights(s);
+        let ((h, v), at) = (self.heights(s), self.whole_len());
         let (tops, speeds) = (self.tops(h), self.speeds(v, &pose));
-        self.loose.iter_mut().for_each(|l| l.drop_rods(&pose, &tops, &speeds));
+        self.loose.iter_mut().for_each(|l| l.drop_rods(&pose, &tops, &speeds, &mut s[at + STATES..]));
     }
 }

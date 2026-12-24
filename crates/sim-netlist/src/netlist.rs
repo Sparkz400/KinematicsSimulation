@@ -870,6 +870,16 @@ pub struct LeanNode {
     /// With effects.belt_run_offset: how far the belt's runs that reach the body from above meet it to either side of
     /// its line, m (`belt_offset_m`); 0 otherwise.
     pub belt_offset: f64,
+    /// How far the body goes to either side before its spring holds it (`tool/loose_on_flange`), m: now and at severity 1.
+    pub play: f64,
+    pub play_at_full: f64,
+}
+
+impl LeanNode {
+    /// The part of the lean `w` that lies in the play, which strains nothing.
+    pub fn idle(&self, w: f64) -> f64 {
+        w.clamp(-self.play, self.play)
+    }
 }
 
 pub struct SectionNode {
@@ -1821,6 +1831,8 @@ fn lean_node(
         tilt: value("tilt_stiffness_nm_rad", refs)?,
         damping: value("damping_n_s_m", refs)?,
         belt_offset: 0.0,
+        play: 0.0,
+        play_at_full: sim_components::inject::law(cfg, "tool_play_at_full_m")?,
     };
     // The offset counts with its switch (a file written before it may leave the switch out: off).
     let offset = match node.get("belt_offset_m") {

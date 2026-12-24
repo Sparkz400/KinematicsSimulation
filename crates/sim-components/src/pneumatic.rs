@@ -310,6 +310,8 @@ pub struct Cylinder {
     path: String,
     compressor_j_per_kg: f64,
     track: Track,
+    /// The valve's spool sticks (`valve.<id>/stuck`).
+    stuck: bool,
 }
 
 /// The cylinder's signals, after `cylinder.<id>.`, with their quantity keys (`quantity-cylinder-<name>`) and units.
@@ -436,6 +438,7 @@ impl Cylinder {
             path: path.to_string(),
             compressor_j_per_kg: nonneg("compressor_energy_kwh_m3")? * 3.6e6 / RHO0,
             track: Track::default(),
+            stuck: false,
         };
         if let Some((what, rate)) = cylinder.stiffest().into_iter().find(|(_, rate)| rate * h > STABLE) {
             return Err(ConfigError::Part(
@@ -638,7 +641,7 @@ impl Cylinder {
     fn stepped(&mut self, s: &[f64], dt: f64) {
         let t = &mut self.track;
         t.since_switch += dt;
-        if t.pending_left >= 0.0 {
+        if t.pending_left >= 0.0 && !self.stuck {
             t.pending_left -= dt;
             if t.pending_left <= 1e-12 {
                 t.spool = t.pending;
@@ -1007,11 +1010,19 @@ impl Machine for Pneumatic {
     fn set_breakage(&mut self, breakage: &[f64]) {
         self.inner.set_breakage(breakage)
     }
+    /// The machine's, and each cylinder's valve (`valve.<id>`), whose spool sticks where it stands from severity 0.5 up.
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        self.inner.fault_parts()
+        let valve =
+            |c: &Cylinder| sim_core::FaultPart { id: format!("valve.{}", c.id), kinds: vec!["stuck"], needs: None };
+        self.inner.fault_parts().into_iter().chain(self.cylinders.iter().map(valve)).collect()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        self.inner.set_fault(part, kind, severity)
+        let of = part.strip_prefix("valve.").filter(|_| kind == "stuck");
+        match self.cylinders.iter_mut().find(|c| of == Some(c.id.as_str())) {
+            Some(c) => c.stuck = severity >= 0.5,
+            None => return self.inner.set_fault(part, kind, severity),
+        }
+        true
     }
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
         self.inner.loose()

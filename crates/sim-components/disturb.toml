@@ -22,6 +22,11 @@
 #   shape = "bow"     E sin(pi u) ahead over the whole travel
 #   shape = "reading" the load-side scale loses E (in the axis's unit) over the spot and has it back on the way back
 #   shape = "play"    the drive train's deflection d itself within +- E, and E beyond: a clearance
+#   shape = "stop"    the end stop at the upper end of the travel stands E further in (on a turning axis by `stop_moved_at_full_rad`)
+#   shape = "hose"    a spring of E N m/rad pulls a turning axis to the fault's place, by default where it starts
+#   shape = "snag"    a spring of E N m/rad holds a turning axis back beyond the fault's place, by default the middle
+# Under the machine:
+#   shape = "shake"   the floor swings at up to the law's speed (m/s), `width` times a second (Hz), along x, y and z alike
 # `turn_of` is a radius whose circumference is the `width`. `across = true`: the place is the axis's own, and what stands off is every
 # other linear axis (a guide that is not straight, or has clearance, shows across its travel).
 
@@ -338,3 +343,30 @@ kind = "dirt"
 law = "scale_dirt_lost_at_full"
 shape = "reading"
 width = "scale_dirt_width"
+
+# The floor under a machine on a compliant base (effects.base_compliance): a press or a fork lift next to it.
+[[disturbance]]
+part = "floor"
+kind = "vibrates"
+law = "floor_speed_at_full_m_s"
+shape = "shake"
+width = "floor_vibration_hz"
+
+[[disturbance]]
+part = "stop"
+kind = "moved"
+law = "stop_moved_at_full_m"
+shape = "stop"
+
+# The hose package of an arm: too stiff for the turn it has to make, or caught.
+[[disturbance]]
+part = "hose"
+kind = "stiff"
+law = "hose_stiffness_at_full_nm_rad"
+shape = "hose"
+
+[[disturbance]]
+part = "hose"
+kind = "snagged"
+law = "hose_snag_stiffness_at_full_nm_rad"
+shape = "snag"

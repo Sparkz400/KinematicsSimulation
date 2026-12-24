@@ -350,9 +350,12 @@ pub fn diagnose(entry: &MachineEntry, cfg: &Config) -> Result<Diagnosis, ConfigE
         // (A shaft that whirls, and a belt that slips over one place, push by the speed and by the load.)
         Element::Turn { shape: Shape::Whirl, .. } => None,
         Element::Turn { motor, order, .. } => Some(Expected::Turning { motor, order, hz: order * top_hz(motor) }),
-        Element::Gate { .. } => None,
+        Element::Gate { .. } | Element::Shake { .. } => None,
         // (Along the whole travel, or by the load: no place.)
         Element::Spot { shape: Shape::Reading | Shape::Bow | Shape::Play | Shape::Climb | Shape::Runout, .. } => None,
+        // (A hose that pulls is a load all along.)
+        Element::Stay { side: 0.0, .. } => None,
+        Element::Stay { axis, at, moves, .. } => Some(Expected::Along { axis, at: at + moves }),
         Element::Spot { axis, at, .. } => Some(Expected::Along { axis, at }),
     });
     let windings = sim.injection.faults.iter().filter_map(|f| {

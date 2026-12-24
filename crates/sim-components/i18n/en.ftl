@@ -995,6 +995,7 @@ group-fault = Faults
 quantity-fault-count = Faults in force
 quantity-fault-severity = Greatest fault severity
 quantity-fault-tripped = Drives tripped
+quantity-part-slid = Slid on the tool
 quantity-fault-energy = Energy a fault took out of the machine
 group-contact = Contact
 quantity-contact-force = Contact force

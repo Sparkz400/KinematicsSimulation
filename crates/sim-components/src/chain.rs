@@ -695,6 +695,14 @@ pub trait Mechanism: Send {
         false
     }
     fn break_through(&mut self, _q: &[f64], _qd: &[f64], _d: &[f64]) {}
+    /// A part bends for good under too much load (`yields`).
+    fn weak(&self) -> bool {
+        false
+    }
+    /// Whether a part has bent for good within `dt` under the torque `load` each joint's transmission passes on.
+    fn yields(&mut self, _load: &[f64], _dt: f64) -> bool {
+        false
+    }
     /// The bending modes of links that have broken off: their states are held at 0.
     fn dead_modes(&self) -> Vec<usize> {
         Vec::new()
@@ -728,6 +736,11 @@ pub trait Mechanism: Send {
     /// turning a joint up. Not conservative and not in `dynamics`: the torque breakdown counts it among the rest, and
     /// the feedforward leaves it out, as a drive does not know it.
     fn process_torque(&self, _q: &[f64], _qd: &[f64], _out: &mut [f64]) {}
+    /// The process's power into the machine, W, at all joints' q and qd, where it acts on a passive joint too (`dynamics` then has
+    /// it); `None`: that of `process_torque`.
+    fn process_power(&self, _q: &[f64], _qd: &[f64]) -> Option<f64> {
+        None
+    }
 
     /// As `Machine::cam` and `Machine::cam_at`: an electronic cam the mechanism runs as its cycle, its slaves the tool
     /// axes. None by default.
@@ -1568,7 +1581,9 @@ impl<M: Mechanism> JointMachine<M> {
             powers[3 * n + 1] += (torque[k] - j.ripple.apply(torque[k], rotor[k])) * rotor_speed[k];
         }
         if self.mechanism.has_process() {
-            powers.push(-self.process(q, qd).iter().zip(qd).map(|(t, v)| t * v).sum::<f64>());
+            let (qa, qda) = self.all_joints(s);
+            let power = self.mechanism.process_power(&qa, &qda);
+            powers.push(-power.unwrap_or_else(|| self.process(q, qd).iter().zip(qd).map(|(t, v)| t * v).sum::<f64>()));
         }
         if self.two_way {
             let rate = self.flex_state(s).1;
@@ -2316,6 +2331,17 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             for k in 0..n {
                 let u = self.arm(s, k);
                 self.joints[k].drive.gearbox.commit_with(s[2 * n + k], s[k], u);
+            }
+            if self.mechanism.weak() {
+                let passed = |k: usize| {
+                    let gear = &self.joints[k].drive.gearbox;
+                    gear.torque_with(s[2 * n + k], s[3 * n + k], s[k], s[n + k], self.arm(s, k)).output
+                };
+                let (load, before) = ((0..n).map(passed).collect::<Vec<f64>>(), self.energy(s));
+                if self.mechanism.yields(&load, dt) {
+                    self.mechanism_changed();
+                    self.fault_energy += self.energy(s) - before;
+                }
             }
         }
         // The joints' positions and speeds lead the state in both models (`arms`).
