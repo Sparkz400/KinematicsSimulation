@@ -3295,7 +3295,7 @@ const HIDDEN_LABEL_RADIUS: f32 = 10.0;
 /// and "tube" for the deviation tube; "triad", "grid", "travel" and "ortho" for the view's aids, "frames" for the frame times) switches on what the 3D
 /// view draws besides the parts, "turntable" the presentation; SIM_APP_QUALITY (low, medium or high) is its quality, and
 /// SIM_APP_FRAMES (a number, at most `frames::KEPT`) prints how long that many frames took and what for, in a table (`frames::text`), not held to
-/// the screen's rate.
+/// the screen's rate; with a second number ("600,60") again so many simulated seconds later.
 /// SIM_APP_VIEW_ONLY (anything) runs the cycle and no analysis; with SIM_APP_SOON (anything) the picture is taken after 60
 /// frames, not 540. SIM_APP_EXAGGERATION (a factor) draws
 /// the deflections larger, and SIM_APP_VIEW ("yaw,pitch" in degrees) turns the camera and frames the machine.
@@ -3320,6 +3320,7 @@ fn developer_hooks(
     mut window: Single<&mut Window, With<PrimaryWindow>>,
     mut times: ResMut<frames::FrameTimes>,
     mut measured: Local<usize>,
+    mut told: Local<Option<f64>>,
 ) {
     let Ok(path) = std::env::var("SIM_APP_SCREENSHOT") else { return };
     state.frame += 1;
@@ -3593,8 +3594,10 @@ fn developer_hooks(
             state.frame -= 1;
         }
         499 => {
-            let wanted = std::env::var("SIM_APP_FRAMES").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
-            let wanted = wanted.min(frames::KEPT);
+            let asked = std::env::var("SIM_APP_FRAMES").unwrap_or_default();
+            let (wanted, later) = asked.split_once(',').unwrap_or((&asked, "0"));
+            let wanted = wanted.parse::<usize>().unwrap_or(0).min(frames::KEPT);
+            let (now, later) = (state.model.scene.time, later.parse::<f64>().unwrap_or(0.0));
             if *measured == 0 {
                 // Not held to the screen's rate.
                 window.present_mode = if wanted > 0 { PresentMode::AutoNoVsync } else { window.present_mode };
@@ -3604,12 +3607,19 @@ fn developer_hooks(
             if *measured == 30 {
                 times.clear();
             }
-            if wanted > 0 && (*measured <= 30 || times.len() < wanted) {
+            if told.is_some_and(|at| now < at + later) {
+                times.clear();
+                state.frame -= 1;
+            } else if wanted > 0 && (*measured <= 30 || times.len() < wanted) {
                 state.frame -= 1;
             } else if wanted > 0 {
                 let tr = |key: &str| state.model.tr.tr(key).to_string();
                 let quality = tr(&format!("ui-view-quality-{}", state.overlays.quality.id()));
                 println!("{}", frames::text(&times, &format!("{}: {quality}", tr("ui-view-frames")), &tr));
+                if later > 0.0 && told.is_none() {
+                    *told = Some(now);
+                    state.frame -= 1;
+                }
             }
         }
         500 => {

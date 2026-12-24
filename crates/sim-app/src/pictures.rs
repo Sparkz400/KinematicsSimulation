@@ -27,6 +27,64 @@ use sim_app::film::Timing;
 /// Yaw and pitch of the two sides, in the pictures' names.
 const SIDES: [(&str, f32, f32); 2] = [("front", START_YAW, START_PITCH), ("back", START_YAW + 2.6, 0.45)];
 
+/// How long each of Bevy's systems and passes took, where the app is built with `--features bevy/trace`.
+mod spans {
+    use bevy::log::tracing::{Subscriber, field, span};
+    use bevy::log::tracing_subscriber::{Layer, Registry, layer::Context, registry::LookupSpan};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    static TOOK: Mutex<Option<HashMap<String, (f64, usize)>>> = Mutex::new(None);
+
+    /// Since the last call: name, ms in all, calls; the longest first.
+    pub fn take() -> Vec<(String, f64, usize)> {
+        let took = TOOK.lock().unwrap().replace(HashMap::new()).unwrap_or_default();
+        let mut took: Vec<_> = took.into_iter().map(|(name, (ms, calls))| (name, ms, calls)).collect();
+        took.sort_by(|a, b| b.1.total_cmp(&a.1));
+        took
+    }
+
+    struct Name(String);
+    struct Begun(Instant);
+
+    impl field::Visit for Name {
+        fn record_debug(&mut self, field: &field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "name" {
+                self.0 = format!("{} {value:?}", self.0);
+            }
+        }
+    }
+
+    pub struct Clock;
+
+    impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Clock {
+        fn on_new_span(&self, of: &span::Attributes<'_>, id: &span::Id, ctx: Context<'_, S>) {
+            let mut name = Name(of.metadata().name().to_string());
+            of.record(&mut name);
+            ctx.span(id).unwrap().extensions_mut().insert(name);
+        }
+
+        fn on_enter(&self, id: &span::Id, ctx: Context<'_, S>) {
+            ctx.span(id).unwrap().extensions_mut().replace(Begun(Instant::now()));
+        }
+
+        fn on_exit(&self, id: &span::Id, ctx: Context<'_, S>) {
+            let span = ctx.span(id).unwrap();
+            let of = span.extensions();
+            let (Some(Begun(at)), Some(Name(name))) = (of.get(), of.get()) else { return };
+            if let Some(took) = TOOK.lock().unwrap().as_mut() {
+                let sum = took.entry(name.clone()).or_default();
+                *sum = (sum.0 + at.elapsed().as_secs_f64() * 1e3, sum.1 + 1);
+            }
+        }
+    }
+
+    pub fn layer(_: &mut bevy::app::App) -> Option<Box<dyn Layer<Registry> + Send + Sync>> {
+        Some(Box::new(Clock))
+    }
+}
+
 struct Studio(App);
 
 impl Studio {
@@ -39,6 +97,7 @@ impl Studio {
                 .build()
                 .disable::<WinitPlugin>()
                 .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .set(bevy::log::LogPlugin { custom_layer: spans::layer, ..default() })
                 .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() }),
         );
         add_app(&mut app, model);
@@ -102,10 +161,23 @@ impl Studio {
         };
         (0..60).for_each(|_| _ = frame());
         let started = std::time::Instant::now();
+        spans::take();
         let mut took: Vec<f64> = (0..count).map(|_| frame()).collect();
+        let median = |of: &[f64]| {
+            let mut of = of.to_vec();
+            of.sort_by(f64::total_cmp);
+            of[of.len() / 2]
+        };
+        // Whether it gets slower as it runs.
+        let quarters: Vec<String> = took.chunks(count.div_ceil(4)).map(|q| format!("{:.2}", median(q))).collect();
         took.sort_by(f64::total_cmp);
-        self.state().model.set_paused(true);
         println!("frames: median {:.2} ms, 95 % within {:.2} ms", took[count / 2], took[count * 95 / 100]);
+        println!("by quarters of the run: {} ms", quarters.join(", "));
+        println!("{}", frames::text(self.0.world().resource(), "newest frames, ms", &|key| key.to_string()));
+        for (what, ms, calls) in spans::take().into_iter().take(45) {
+            println!("{:9.3} ms {:6.1} x {what}", ms / count as f64, calls as f64 / count as f64);
+        }
+        self.state().model.set_paused(true);
         let passes = self.0.world().resource::<DiagnosticsStore>().iter();
         let mut passes: Vec<(f64, &str)> = passes // Not those of a pass that no longer runs.
             .filter(|d| d.measurement().is_some_and(|m| m.time > started))
