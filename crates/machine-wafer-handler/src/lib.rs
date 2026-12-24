@@ -1138,6 +1138,27 @@ impl Machine for WaferHandler {
         out[2] = d[2];
     }
 
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, (q, qd)) = (self.nq(), self.coordinates(s));
+        let mass = self.arm.dynamics(&q, &qd, self.payload_share).0;
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        all.add(&[n, n + 1, n + 2, n + 3][..n], |r, c| mass[r][c]);
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(2 * n + 2 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(n + k, joint.reflected_inertia());
+            }
+        }
+        let (at, lift) = (self.planar_len(), &self.lift);
+        all.add_own(at + 1, lift.mass(self.payload_share));
+        if self.elastic {
+            all.add_own(at + 4, lift.joint.rotor_inertia);
+        } else {
+            all.add_own(at + 1, lift.joint.reflected_inertia());
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

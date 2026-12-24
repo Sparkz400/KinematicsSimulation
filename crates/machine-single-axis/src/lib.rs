@@ -667,6 +667,18 @@ impl Machine for SingleAxis {
         let plumb = sim_core::FrameMomentum { gravity: [-self.incline.sin(), 0.0, -self.incline.cos()], ..f };
         self.balance.with_weights(plumb, &[x], &[v]).map(|f| sim_core::FrameMomentum { gravity: level, ..f })
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let chain = self.chain.mass(s[0]).0 + self.balance.inertia(0);
+        let mut mass = sim_components::base::SpeedMass::new(speeds, out);
+        if self.elastic {
+            mass.add_own(3, self.m() + chain);
+            mass.add_own(4, self.j_pulley);
+            mass.add_own(5, self.j_rotor);
+        } else {
+            mass.add_own(1, self.m_total() + chain);
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

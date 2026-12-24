@@ -975,6 +975,29 @@ impl Machine for ParallelScara {
         }
         Some(f)
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (t, w) = self.arms(s);
+        let mass = self.load(t, w).0;
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        all.add(&[2, 3], |r, c| mass[r][c]);
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(6 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(2 + k, joint.reflected_inertia());
+            }
+        }
+        for (e, x) in self.extras.iter().enumerate() {
+            let at = self.planar_len() + self.extra_len() * e;
+            all.add_own(at + 1, x.mass(self.payload_share));
+            if self.elastic {
+                all.add_own(at + 4, x.joint.rotor_inertia);
+            } else {
+                all.add_own(at + 1, x.joint.reflected_inertia());
+            }
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

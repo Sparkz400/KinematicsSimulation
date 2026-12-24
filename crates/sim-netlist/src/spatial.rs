@@ -1528,6 +1528,41 @@ impl Machine for Delta {
         f.external_at = p;
         Some(f)
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (A broken rod's platform moves on its own: the base asks the energy.)
+        if self.loose_pose(s).is_some() {
+            return false;
+        }
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let ((elbows, w), (y, _)) = (self.elbows(s), self.lateral(s));
+        if self.bending.is_some() {
+            // The elbows go at the arms' speeds and their bends' (`held_energy`): the arms' three, the bends', the moves'.
+            let (mass, ..) = self.load_n::<6>(elbows, y, [0.0; 3], [0.0; 3], self.m_nt(), false);
+            let at = self.bend_at();
+            let rates: [usize; 9] = std::array::from_fn(|i| if i < 6 { [3, at][i / 3] + i } else { at + 3 + i });
+            let of = |i: usize| if i < 3 { i } else { i - 3 };
+            all.add(&rates, |r, c| {
+                let own = match (r < 3, c < 3) {
+                    _ if of(r) != of(c) || r > 5 || c > 5 => 0.0,
+                    (true, true) => self.root_inertia + 2.0 * self.tube_coupling,
+                    (false, false) => 0.0,
+                    _ => self.tube_coupling,
+                };
+                mass[of(r)][of(c)] + own
+            });
+        } else {
+            let mass = self.load_at(elbows, w, self.m_nt(), true).0;
+            all.add(&[3, 4, 5], |r, c| mass[r][c]);
+        }
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(9 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(3 + k, joint.reflected_inertia());
+            }
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

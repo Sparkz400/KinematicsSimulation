@@ -1959,6 +1959,33 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let spin: Vec<f64> = self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.spin() * w).collect();
         self.mechanism.frame_momentum(&q, &qd, &spin).and_then(|f| self.balance.with_weights(f, &q, &qd))
     }
+    /// The load's mass matrix (`Mechanism::dynamics`), with two-way modes theirs beside it, and the rotors.
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, (q, qd)) = (self.n(), self.all_joints(s));
+        let (all, passive) = (q.len(), self.passive_at() + self.passive.len());
+        let mass = self.load_all(&q, &Joints::zeros(all)).0;
+        let mut whole = crate::base::SpeedMass::new(speeds, out);
+        let joint = |i: usize| if i < n { n + i } else { passive + i - n };
+        match self.two_way.then(|| self.mechanism.flex_coupling(&q, &qd, self.flex_state(s).0, self.flex_state(s).1)) {
+            Some(Some(c)) => {
+                let (size, joined, bent) = (all + self.flex, c.joined(&mass, all), self.flex_at() + self.flex);
+                let at: Vec<usize> = (0..size).map(|i| if i < all { joint(i) } else { bent + i - all }).collect();
+                whole.add(&at, |r, c| joined[r * size + c]);
+            }
+            _ => {
+                let at: Short<usize, 64> = (0..all).map(joint).collect();
+                whole.add(&at, |r, c| mass[r * all + c]);
+            }
+        }
+        for (k, j) in self.joints.iter().enumerate() {
+            if self.elastic {
+                whole.add_own(3 * n + k, j.drive.rotor_inertia);
+            } else {
+                whole.add_own(n + k, j.drive.reflected_inertia());
+            }
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

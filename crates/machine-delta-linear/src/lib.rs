@@ -1287,6 +1287,27 @@ impl Machine for LinearDelta {
         }
         Some(f)
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (A broken rod's plate moves on its own: the base asks the energy.)
+        if self.loose_pose(s).is_some() {
+            return false;
+        }
+        let (h, v) = self.heights(s);
+        let mass = self.load(h, v).0;
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let at = if self.elastic { 9 } else { 3 };
+        all.add(&[at, at + 1, at + 2], |r, c| mass[r][c]);
+        for k in 0..3 {
+            if self.elastic {
+                all.add_own(12 + k, self.j_pulley);
+                all.add_own(15 + k, self.j_rotor);
+            } else {
+                let ratio = self.gearbox.ratio;
+                all.add_own(3 + k, (self.j_pulley + ratio * ratio * self.j_rotor) / (self.r * self.r));
+            }
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

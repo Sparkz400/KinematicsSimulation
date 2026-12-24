@@ -3875,6 +3875,26 @@ impl Machine for ConfigMachine {
         }
         sim_core::shift_on_axes(&self.axes, self.tool_place(tool_pose), pivot, shift, out);
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, m, v) = (self.n(), self.m(), self.vel());
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let mut rates: Vec<usize> = (v..v + n).collect();
+        if !self.elastic {
+            let mass = self.rigid_mass(&s[..n]);
+            all.add(&rates, |r, c| mass[r][c]);
+            return true;
+        }
+        rates.extend(self.frame.as_ref().map(|_| v + self.frame_at()));
+        rates.extend(self.lean.as_ref().map(|_| v + self.lean_at()));
+        rates.extend(self.beam.as_ref().map(|_| v + self.beam_at()));
+        let mass = self.elastic_mass(&s[..n]);
+        all.add(&rates, |r, c| mass[r][c]);
+        for kk in 0..m {
+            all.add_own(v + n + kk, self.j_pulley[kk]);
+            all.add_own(v + n + m + kk, self.j_rotor[kk]);
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

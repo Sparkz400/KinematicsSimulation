@@ -322,3 +322,83 @@ fn a_cylinder_rides_on_the_base_at_the_tool() {
     m.base_shift(&[0.38, 0.04], [0.0, 0.0, 0.5], &[0.0, 0.0, 0.0, 0.0, 1e-3, 0.0], &mut out);
     assert!((out[0] + 0.54e-3).abs() < 1e-12 && (out[1] - 0.38e-3).abs() < 1e-12, "{out:?}");
 }
+
+/// What a machine says at once of its speeds, its mass matrix and the momentum of each (`Machine::speed_mass`,
+/// `Machine::speed_momenta`), is what its energy and its momentum have: for every machine and file, with each of its
+/// effects switched the other way, off the middle of its range and in motion. By polarisation, exact for a kinetic
+/// energy quadratic in the speeds: M_kl = E(k and l) - E(k) - E(l) + E(none), to what the energies are rounded to.
+#[test]
+fn a_machine_says_the_mass_matrix_its_energy_has() {
+    let mut silent = Vec::new();
+    for (id, entry) in subjects() {
+        let cfg = entry.config();
+        let effects = cfg.get("effects").ok().and_then(|e| e.as_table()).into_iter().flat_map(|t| t.iter());
+        let switched = effects.filter_map(|(k, on)| on.as_bool().map(|on| format!("effects.{k} = {}", !on)));
+        for edit in std::iter::once(String::new()).chain(switched) {
+            let mut cfg = entry.config();
+            if edit.contains("base_") || (!edit.is_empty() && cfg.set_text(&edit).is_err()) {
+                continue;
+            }
+            let Ok(m) = (entry.build)(&cfg) else { continue };
+            let m = m.as_ref();
+            let (mut state, mut torque) = (Vec::new(), vec![0.0; m.motors().len()]);
+            m.equilibrium(&mid_pose(m), &mut state, &mut torque);
+            if m.frame_momentum(&state).is_none() {
+                continue;
+            }
+            let (speeds, _) = sim_components::base::speeds_of(m, &state, &torque);
+            for (i, x) in state.iter_mut().enumerate() {
+                *x += 1e-3 * (1.0 + i as f64).sin();
+            }
+            let n = speeds.len();
+            assert!(n > 0, "{id} {edit}");
+            let still: Vec<f64> =
+                state.iter().enumerate().map(|(i, x)| if speeds.contains(&i) { 0.0 } else { *x }).collect();
+            let at = |on: &[usize], v: f64| {
+                let mut s = still.clone();
+                on.iter().for_each(|&k| s[speeds[k]] = v);
+                s
+            };
+            let mut mass = vec![0.0; n * n];
+            if m.speed_mass(&state, &speeds, &mut mass) {
+                let none = m.energy(&still);
+                let own: Vec<f64> = (0..n).map(|k| m.energy(&at(&[k], 1.0)) - none).collect();
+                for (k, l) in (0..n).flat_map(|k| (0..=k).map(move |l| (k, l))) {
+                    // (A belt off its teeth has a term in its pulley's speed itself, which cancels.)
+                    let want = if k == l {
+                        own[k] + m.energy(&at(&[k], -1.0)) - none
+                    } else {
+                        m.energy(&at(&[k, l], 1.0)) - none - own[k] - own[l]
+                    };
+                    let rounding = 1e-9 * (own[k] * own[l]).sqrt() + 1e-14 * none.abs();
+                    let got = [mass[k * n + l], mass[l * n + k]];
+                    assert!(
+                        got.iter().all(|got| (got - want).abs() <= rounding),
+                        "{id} {edit}: states {} and {}: {got:?}, by the energy {want}",
+                        speeds[k],
+                        speeds[l]
+                    );
+                }
+            } else if edit.is_empty() {
+                silent.push(id.clone());
+            }
+            let mut momenta = vec![[0.0; 6]; n];
+            if m.speed_momenta(&state, &speeds, &mut momenta) {
+                for (k, got) in momenta.iter().enumerate() {
+                    let f = m.frame_momentum(&at(&[k], 1.0)).unwrap();
+                    let want: Vec<f64> = f.linear.into_iter().chain(f.angular).collect();
+                    let size = want.iter().fold(0.0f64, |a, w| a.max(w.abs()));
+                    assert!(
+                        got.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-9 * size),
+                        "{id} {edit}: state {}: {got:?}, by the momentum {want:?}",
+                        speeds[k]
+                    );
+                }
+            }
+        }
+    }
+    // Few speeds or an energy that costs next to nothing: the base asks that. (A cylinder's machine stands on its base
+    // without the cylinder, which has no base under itself.)
+    let others = ["winder", "overhead-crane", "pneumatic-axis.toml", "scissor-lift.toml", "servo-pneumatic-axis.toml"];
+    assert_eq!(silent, others);
+}

@@ -1757,6 +1757,22 @@ impl Machine for CableRobot {
         }
         Some(f)
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (Rigid, the winches turn with the platform: the base asks the energy.)
+        if !self.elastic {
+            return false;
+        }
+        let (n, m) = (self.n(), self.m());
+        let platform = self.platform_mass(self.platform(s).0);
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let rates: [usize; 6] = std::array::from_fn(|i| n + i);
+        all.add(&rates[..n], |r, c| platform[r * n + c]);
+        for k in 0..m {
+            all.add_own(2 * n + m + k, self.drum_mass[k]);
+            all.add_own(2 * n + 3 * m + k, self.winches[k].rotor_inertia);
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

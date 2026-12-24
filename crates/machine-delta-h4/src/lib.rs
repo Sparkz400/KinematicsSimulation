@@ -2084,6 +2084,51 @@ impl Machine for H4 {
         add_spin(&mut f, [0.0, 0.0, 1.0], self.tool_inertia(), turn);
         Some(f)
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let (t, w) = self.arms(s);
+        let pose = self.pose_at(s);
+        let spin = if self.amplifier.is_some() { 0.0 } else { self.tool_inertia() };
+        if self.bending.is_some() {
+            // The elbows go at the arms' speeds and their bends' (`energy_parts`): the arms' four, the bends', the moves'.
+            let ((e, _), (y, _)) = (self.elbows(s), self.lateral(s));
+            let (mass, ..) = self.load_n::<8>(e, y, pose, [0.0; 4], [0.0; 4], self.carried(), spin, false);
+            let at = self.bend_at();
+            let rates: [usize; 12] = std::array::from_fn(|i| {
+                if i < 4 {
+                    4 + i
+                } else if i < 8 {
+                    at + i
+                } else {
+                    at + 4 + i
+                }
+            });
+            let of = |i: usize| if i < 4 { i } else { i - 4 };
+            all.add(&rates, |r, c| {
+                let own = match (r < 4, c < 4) {
+                    _ if of(r) != of(c) || r > 7 || c > 7 => 0.0,
+                    (true, true) => self.root_inertia + 2.0 * self.tube_coupling,
+                    (false, false) => 0.0,
+                    _ => self.tube_coupling,
+                };
+                mass[of(r)][of(c)] + own
+            });
+        } else {
+            let (mass, ..) = self.load_with(t, pose.0, pose.1, w, self.carried(), spin);
+            all.add(&[4, 5, 6, 7], |r, c| mass[r][c]);
+        }
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(12 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(4 + k, joint.reflected_inertia());
+            }
+        }
+        if self.amplifier.is_some() {
+            all.add_own(self.turn_at() + 1, self.tool_inertia());
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

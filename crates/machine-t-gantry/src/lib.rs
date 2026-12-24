@@ -1958,6 +1958,26 @@ impl Machine for TGantry {
         };
         Some(f.moved([0.0, 0.0, self.z_tool_drop]))
     }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let mut mass = sim_components::base::SpeedMass::new(speeds, out);
+        if !self.elastic {
+            let (xx, xz) = self.belt_mass(s[0], s[1]);
+            let own = [
+                self.m_x() + self.m_motors() + self.m_idlers[0] + self.chain.mass(s[0]).0 + xx,
+                self.m_z() + self.m_motors() + self.idle_z(),
+            ];
+            mass.add(&[2, 3], |r, c| if r == c { own[r] } else { xz });
+            return true;
+        }
+        let (at, whole) = (self.coordinates(), self.elastic_mass(s[X], s[Z]));
+        let rates: Short<usize, MAX_COORDINATES> = at.iter().map(|c| V + c).collect();
+        mass.add(&rates, |r, c| whole[r * rates.len() + c]);
+        for k in 0..2 {
+            mass.add_own(V + A + k, self.j_pulley);
+            mass.add_own(V + PA + k, self.j_rotor);
+        }
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }

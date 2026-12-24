@@ -354,6 +354,18 @@ pub trait Machine: Send {
     fn frame_momentum(&self, _state: &[f64]) -> Option<FrameMomentum> {
         None
     }
+    /// For a base that acts back (effects.base_reaction), and a machine that is not level: the mass matrix over the
+    /// entries `speeds` of the state, the machine's speeds, row by row into `out`, as `energy` has them (T = 1/2 v^T M v).
+    /// `false`, the default, where the machine does not say: the base then finds it from `energy` at unit speeds, in
+    /// n (n + 1) / 2 evaluations.
+    fn speed_mass(&self, _state: &[f64], _speeds: &[usize], _out: &mut [f64]) -> bool {
+        false
+    }
+    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`.
+    /// `false`, the default: the base then asks `frame_momentum` once per speed.
+    fn speed_momenta(&self, _state: &[f64], _speeds: &[usize], _out: &mut [[f64; 6]]) -> bool {
+        false
+    }
     /// Where the tool is at `tool_pose` in the frame of `FrameMomentum`, m: by default the pose's own x, y and z, 0 for an
     /// axis the machine lacks. A machine whose axes say it otherwise (a radius and an angle) names it.
     fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
