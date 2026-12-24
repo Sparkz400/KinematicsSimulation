@@ -188,7 +188,7 @@
           "type": "array"
         },
         "cylinder": {
-          "description": "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+          "description": "A double-acting cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor): pneumatic, or hydraulic where its table has medium = \"oil\" (pneumatic::oil; checks cylinder-pressure, -speed, -supply, -suction, -buckling). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -198,7 +198,7 @@
                 "type": "string"
               },
               "key": {
-                "description": "Translation key of its name; default cylinder.",
+                "description": "Translation key of its name; default cylinder, with oil hydraulic-cylinder.",
                 "type": "string"
               },
               "pos": {
@@ -215,7 +215,7 @@
                 "type": "boolean"
               },
               "values": {
-                "description": "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",
+                "description": "The table of its values (bore, stroke, valve, seals, and throttles and cushions or the oil and its supply; see docs/config-reference.md).",
                 "type": "string"
               }
             },

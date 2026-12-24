@@ -57,6 +57,7 @@ Die Testdateien, in den Tabellen so abgekürzt (die Kurznamen sind die der Modul
 - [Handrechnungen: Kniehebelpresse](#handrechnungen-kniehebelpresse)
 - [Handrechnungen: Rundschalttisch](#handrechnungen-rundschalttisch)
 - [Handrechnungen: Brückenkran](#handrechnungen-brückenkran)
+- [Handrechnungen: Regalbediengerät, Gurtförderer, Planarmotor, Doppel-SCARA](#handrechnungen-regalbediengerät-gurtförderer-planarmotor-doppel-scara)
 - [Handrechnungen: eingespeiste Fehler](#handrechnungen-fehlereinspeisung)
 - [Reibungsvorsteuerung in den mitgelieferten Konfigurationen](#reibungsvorsteuerung-in-den-mitgelieferten-konfigurationen)
 - [Herstellerformeln und Herstellerdokumente](#herstellerformeln-und-herstellerunterlagen)
@@ -125,6 +126,18 @@ Der Arm auf seiner Schiene (`arm-on-track.csv`, am 15. November 2026 am Ende der
 Das Parallelogramm des Palettierers ist `arm.joint_coupling` der Konfiguration (die fünf Gelenke der URDF als Summen der Gelenke der vier Motoren, q_urdf = C q). MuJoCo rechnet an der seriellen URDF-Kette bei C q, C q̇, C q̈; das Skript überträgt dessen Zahlen auf die Gelenke der Motoren, M = Cᵀ M_urdf C und τ = Cᵀ τ_urdf, wie es ein Mimic-Gelenk täte. Diese Abbildung ist zweimal geschrieben (dort und in `arm.rs`), also so geprüft wie die Gleichungen des T-Portals: auf einen Flüchtigkeitsfehler, nicht auf eine falsche Idee.
 
 Was es nicht abdeckt: die Rotoren der Motoren, Trägheit, Wirkungsgrad, Zahneingriffsreibung und Elastizität der Getriebe, Reibung, die Antriebe, die Nutzlast (und ihr Pendeln), biegende Glieder und das nachgiebige Gestell; die Stangen des Parallelogramms als eigene Körper (Stange und Kurbel des Palettierers fehlen im Vergleich, wie in der URDF und der Referenz); die Kinematik im Werkzeugraum (`tool::Pose`, `tool::Scara`) über die Pose des Flanschs hinaus.
+
+### Die Parallelmaschinen und die Seilroboter gegen MuJoCo
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Hexapod, Tripod, Parallel-SCARA, ebener und räumlicher Seilroboter, entlang des mitgelieferten Zyklus mit Nutzlast (40 Zustände je Teilstrecke, an den Grenzen der Achsen): die Winkel der Motoren und die Motormomente der inversen Dynamik, Rotoren, Getriebe und Spindelwellen eingeschlossen (bei den Seilrobotern, deren Seilkräfte nicht eindeutig sind: die Kraft, die die Momente der Plattform geben, Gᵀτ) | [MuJoCo](https://mujoco.org) 4.0.1, Modelle aus Geometrie und Massen der Konfigurationen, gebaut von [`mujoco_reference.py`](../../crates/sim-machines/reference/mujoco_reference.py): die Schleifen der Beine und Unterarme durch dessen Gleichheitsbedingungen geschlossen, die Seile dessen Sehnen um die Umlenkrollen; je Maschine eine eingecheckte CSV | 1e-6 des größten Werts der Größe (die größte gesehene Abweichung ist 8e-8, die eigene zweite Differenz des Simulators über die Vorwärtskinematik) | `the_parallel_machines_and_cable_robots_match_mujoco` in [`sim-machines/tests/mujoco.rs`](../../crates/sim-machines/tests/mujoco.rs) |
+| Dieselben Maschinen, unter konstanten Motormomenten 0,1 bis 0,2 s losgelassen: Koordinaten und Geschwindigkeiten des Werkzeugs | Die eigene Zeitintegration von MuJoCo (RK4, 0,05 ms) | 1e-6 des größten Wegs und der größten Geschwindigkeit (die größte gesehene Abweichung ist 3e-7: Die Bedingungen von MuJoCo sind steife Federn, und die halbe Schrittweite bringt die Abweichung auf ein Viertel) | derselbe |
+| Eine Masse, eine Trägheit oder ein Versatz um 1 % oder eine Länge um 0,1 mm falsch in der Konfiguration | Dieselben Dateien | mindestens das Zehnfache der Toleranz daneben | `a_wrong_mass_or_length_is_caught` |
+
+Auf der Seite des Simulators steht das starre, verlustfreie Modell jeder Maschine; die Seile haben hier keine Masse und dehnen sich nicht. Was der Vergleich fand: Die Unterarme des Parallel-SCARA waren an Ellbogen und Platte verteilt, 0,153 N m neben Stäben bei höchstens 6,50 N m an den Armen; sie sind jetzt Stäbe (`effects.forearm_inertia`, im Auslieferungszustand ein). Nicht abgedeckt: Reibung, Getriebeverluste, Elastizität, Eigenmasse und Dehnung der Seile.
+
+### Der Delta-Picker D3 gegen eine Lagrange-Rechnung
 
 **Delta-Picker D3** ([`crates/machine-delta-d3/reference/`](../../crates/machine-delta-d3/reference), Tests in [`tests/reference.rs`](../../crates/machine-delta-d3/tests/reference.rs)). Das starre, verlustfreie Modell der [Modellreferenz](modellreferenz.md#delta-picker-d3), nach dem Dokument (nicht nach dem Rust-Quelltext) auf einem anderen Weg noch einmal geschrieben: Die Armwinkel und der Ort der Plattform sind die Koordinaten, die Energie jedes Körpers ist ausgeschrieben, SymPy leitet die Lagrange-Funktion ab, und die Zwangsbedingungen der Beine gehen mit Lagrange-Multiplikatoren ein; die Crate eliminiert die Plattform stattdessen über ihre Jacobi-Matrix. Die inverse Kinematik ist eine Nullstellensuche an der Zwangsbedingung jedes Beins, die Vorwärtskinematik eine Newton-Iteration. Der Eigendrall der Stangen wird aus dem Koordinatensystem der Ebene des Stangenpaars berechnet (n′ · (e × n)), nicht nach der geschlossenen Form des Dokuments.
 
@@ -761,6 +774,13 @@ Der Zylinder aus `sim_components::pneumatic` (die Unit-Tests dort, ein Zylinder 
 | Eine Stange von 0,5 kg, die an einem freien Schlitten 100 mm ausfährt, zusammen 7,856 kg mit Riemen und Rotor | der Schlitten geht 100 · 0,5 / 7,856 = 6,365 mm zurück | 0,2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
 | Eine Stange mit 2,5 kg in der Mitte ihres Hubs bei 0,3 m/s, auf einem Gestell von 100 kg an 2,5e7 N/m längs von ihr | die Feder des Gestells hat 2,5 · 0,3 = 0,75 N s aufgenommen und am Ende keinen; auf einem, das auch kippt, schließt die Energiebilanz auf 1e-6 | 5 % | `a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`, `the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way` |
 | Das servopneumatische Z, nach x 0,3 m, z 40 mm geschickt | dort auf 0,1 mm und 0,5 mm; jede Prüfung besteht; mit `loop_damping = 1.5` meldet die Stabilitätsprüfung 1000, es folgt 1,8-mal schlechter und ruht 0,78 mm daneben | wie angegeben | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
+| Öl von 1,6 GPa mit 0,5 % Luft bei 50 bar absolut | Blasen 0,005 (1,01325/50)^(1/1,4) = 3,0868e-4; v = 0,99226; E = 1,48995 GPa | 1e-6 | `air_in_the_oil_softens_it_by_the_hand_calculated_amount` |
+| Volumenstrom einer Kante von 24 l/min bei 35 bar, bei 70 bar | 24 √2 = 33,941 l/min | 1e-4 | `an_edge_lets_through_by_the_square_root_of_its_drop` |
+| Hydraulische Eigenfrequenz, A = 1,256637e-3 m², V = 3,513e-4 m³, E = 1,595 GPa, 50 kg | sqrt(4 E A²/(V m)) = 757,3 1/s, 120,5 Hz | 1e-3; Schwingen 0,2 % | `the_piston_rings_at_the_hydraulic_natural_frequency` |
+| Gleichmäßige Geschwindigkeit bei 100 bar, Ventil ganz offen, 40/28 mm | k sqrt((p A1 − F)/(A1³ + A2³/s²)): 0,5056 m/s frei, 0,3923 gegen 5 kN, 0,4349 mit 2:1-Schieber | 0,5 % | `a_loaded_piston_runs_at_the_hand_calculated_speed` |
+| Speicher von 1 l, 80 bar Vorfülldruck, 0,1 l aus 100 bar entnommen | 81,01/0,953252^1,4 = 86,63 bar absolut | 3e-4 | `the_accumulator_gives_its_oil_by_the_gas_s_law` |
+| Bilanz eines hydraulischen Hubs hin und zurück | Arbeit der Pumpe = gespeichert + Drosselwärme + Dichtungen und Anschläge | 1e-6 | `the_pump_s_work_is_stored_throttled_or_rubbed_away` |
+| Das hydraulische Z an gleichen Kanten oder mit einem Zehntel der Pumpe ohne Speicher | die hängende Last bräuchte −9,6 bar auf der Kolbenseite: `cylinder-suction` fällt durch; `cylinder-supply` fällt durch; ausgeliefert besteht jede Prüfung | wie angegeben | `a_hydraulic_axis_passes_and_its_checks_tell_a_wrong_valve_and_a_small_supply` |
 | Ein Zylinder, der für den Schritt zu steif ist | mit `error-cylinder-unstable` abgelehnt (1e-9 m³ Totvolumen) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Handrechnungen: Wickler mit Tänzer
@@ -850,6 +870,26 @@ Der Kran von `machine-overhead-crane` (Tests in seinem `src/tests.rs`): Seilroll
 | Signale in Ruhe, die Pose 2 m unter der Seilrolle | `rope.tension` 2598,76 N, `rope.length` 2,0034047 m, `hoist.brake_load` und das Moment des Hubwerks aus der Schwerkraft 5,2 N m, `energy.elastic` 4,6895 J | 0,5 N, 1e-6 m, 0,01 | `the_signals_at_rest_are_the_hand_calculated_ones` |
 | Input Shaping gegen das Pendeln | Eine Fahrt an 2 m Seil: Der ZVD lässt weniger als ein Zehntel des ungeformten Pendelns übrig (0,072 m ungeformt, 3e-5 m geformt). Heben von 4 auf 2 m während einer Fahrt von 7 m: der Seillänge folgend 0,012 m, unter einem Drittel eines auf die Länge eines der beiden Enden eingestellten ZVD (0,047, 0,041 m), unter einem Zehntel des ungeformten (0,43 m) | wie angegeben | `the_shaper_cancels_the_sway_and_following_the_rope_length_beats_a_fixed_period` |
 | Der Standardzyklus | Geformt besteht jedes Prüfurteil, die Seilkraft bleibt auf 7 % am Gewicht der Last, das Seil wird nie schlaff; ungeformt fällt `residual-sway` durch | wie angegeben | `the_default_cycle_passes_with_the_shaper_and_leaves_the_load_swinging_without` |
+
+## Handrechnungen: Regalbediengerät, Gurtförderer, Planarmotor, Doppel-SCARA
+
+Tests in [`crane_tests.rs`](../../crates/machine-joint-kit/src/crane_tests.rs), [`conveyor_tests.rs`](../../crates/machine-joint-kit/src/conveyor_tests.rs),
+[`planar_tests.rs`](../../crates/machine-joint-kit/src/planar_tests.rs) und [`dual_tests.rs`](../../crates/machine-joint-kit/src/dual_tests.rs); jeder hat seine Rechnung im Kommentar. Keine solche Maschine wurde gemessen.
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Regalbediengerät, Hubwagen bei 4 m: modale Masse, Steifigkeit und Frequenz des Masts, Auslenkung der Spitze bei 1 m/s² | 33/140 · 418,5 + 30 + 0,337865² · 182 = 149,4222 kg; 65462,96 − 265,24 = 65197,72 N/m; 3,32452 Hz; 3,81039 mm | 1e-5 | `the_mast_has_the_hand_calculated_frequency_and_deflection` |
+| Kraftschluss des Rads bei 1 m/s², Spannung und Schwanken bei 5 mm Auslenkung der Spitze | 910,5 / 4800,94 = 0,189651; 5,83333 N/mm²; 1,68932 mm | 1e-5 | `adhesion_stress_and_sway_are_the_hand_calculated_ones` |
+| Die Geschwindigkeitsglieder von Regalbediengerät und geneigtem Gurt | Lagranges Gleichung aus ihren Energien, durch Differenzen; der Hangabtrieb 102,1742 N bei 10° | 1e-5 | `the_velocity_terms_follow_from_the_energies`, `the_inclined_belts_terms_follow_from_the_energies` |
+| Das Nachschwingen des Masts nach einer Fahrt oben | mit Shaper unter einem Drittel des ungeformten und unter 0,5 mm | wie angegeben | `the_shaped_travel_leaves_the_mast_at_rest` |
+| Gurt bei stetigen 1 m/s: Zug, Trume, Reibschluss, Durchhang, Kriechen | 154,2664 + 117,6798 = 271,9462 N; 1635,97 und 1364,03 N; 0,181207; 0,778105 %; 0,687472 mm/s | 1e-3 bis 5e-3 | `a_steady_belt_takes_the_hand_calculated_pull_tensions_and_creep` |
+| Ein Gurt mit nur 300 N Vorspannung | rutscht bei 600 · (e^(0,35π) − 1)/(e^(0,35π) + 1) = 300,150 N | 2e-3 | `a_slack_belt_slips_at_eulers_and_eytelweins_limit` |
+| Ware auf einem mit 6 m/s² angefahrenen Gurt | beschleunigt mit 0,4 g = 3,92266 m/s² | 5e-3 | `goods_slip_where_the_belt_starts_faster_than_their_friction` |
+| Der schwebende Mover mit Nutzlast: Spulenverlust bei 1 und 2,5 mm, Spalt geneigt | 1,8 Ω · 3,693838² = 24,5600 W; · e^(4π 1,5/30) = 46,0367 W; 2,5 − 59 sin 0,02 = 1,320079 mm | 2e-3 | `the_floating_mover_takes_the_hand_calculated_power` |
+| Die sechs Antriebe gegen die vier Magnetfelder | A Aᵀ der acht Kräfte ist diagonal mit den Quadraten der Antriebskonstanten | 1e-12 | `six_drives_lose_what_the_four_arrays_coils_lose` |
+| Das Moment, das einen beschleunigenden Mover aufrecht hält | (0,6 · 0,03985 + 0,23 · 0,004925) · 10 = 0,2504275 N m | 1e-9 | `speeding_up_asks_for_the_hand_calculated_torque` |
+| Jeder der beiden Arme | Massenmatrix und Geschwindigkeitsglieder des SCARA in denselben Gelenklagen mit derselben Nutzlast | 1e-9 | `each_arm_feels_the_scaras_own_mass_matrix` |
+| Der Zyklus der Arme und einer, der beide in die Mitte bringt | der erste hält über 0,1 m, der zweite fällt bei `self-collision` durch | wie angegeben | `arms_that_take_turns_keep_clear_and_arms_that_do_not_are_told` |
 
 ## Handrechnungen: Fehlereinspeisung
 
@@ -1363,6 +1403,9 @@ Tests in [`mimo.rs`](../../crates/sim-components/src/mimo.rs) und [`full_physics
 - **Festigkeit und Reserven einer realen Maschine.** Kein Teil wurde bis zum Versagen geprüft und keine Scheibenreserve eines Regelkreises an einem Antrieb gemessen.
 
 - **Geometrie, Massen und Steifigkeiten des Delta-Pickers D3.** Autonox hält sie hinter einer Registrierung; die Armlängen sind aus Williams' Schätzung eines ABB IRB 360 skaliert, die Massen geschätzt. Seine Zykluszeit wird mit den gedruckten Zahlen von ABB und Omron verglichen, nicht geprüft (sie verschleifen die Ecken und fahren schneller). Seine Unterarme sind starre Stangen (ihre Eigendrehung mit einer geschätzten Trägheit), die Biegesteifigkeiten seiner Oberarme (in und aus ihren Ebenen) Schätzungen für ein Kohlefaserrohr; keines von beidem ist mit einem gemessenen Delta verglichen.
+- **Regalbediengerät, Gurtförderer, Planarmotor, Doppel-SCARA und Hydraulikachse gegen reale.** Keine wurde gemessen. Massen,
+  Reibungen und Steifigkeiten sind geschätzt; die Spulen des Planarmotors (Kraftkonstante, Widerstand, das Feld über dem Spalt)
+  veröffentlicht kein Hersteller: Seine Leistungen und Ströme sind Größenordnungen, nicht die eines Herstellers.
 - **Der Brückenkran gegen einen realen Kran.** Kein Kran wurde gemessen: Seine Massen, EA und Dämpfung des Seils, der Rollwiderstandsbeiwert, das Moment der Bremse und die Einstellung der Antriebe sind Schätzungen. Im Auslieferungszustand ist die Last eine Punktmasse an einem masselosen Seil, die Brücke ein Antrieb, die Antriebe starr, und Aufnehmen und Absetzen sind quasistatisch. Die Schalter `effects.rope_mass`, `hook_block` (Haken und Last als Doppelpendel), `joint_elasticity` (elastische Antriebe), `bridge_skew` und `floor_contact` (die auf dem Boden stehende Last, ein ruckartiges Anheben, ein schlaffes Seil beim Absetzen) fügen diese Effekte hinzu; jeder ist durch eigene Tests geprüft, nicht an einem Kran (das Anschlagmittel der Hakenflasche ist ein Seil, das am Boden schlaff wird). In keinem Fall modelliert: die Biegung des Seils an der Seilrolle und seine Verdrehung. Das Restpendeln ist die Amplitude eines freien Pendels während der Verweilzeit, nicht das, was ein Pendelsensor eines realen Krans anzeigt; der Input Shaper ist nur am eigenen Pendel des Modells geprüft. Die SciPy-Referenz prüft die Integration, nicht die Gleichungen.
 
 **Gegen eine reale Maschine: eine öffentliche Messung.**

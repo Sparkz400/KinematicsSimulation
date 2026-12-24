@@ -102,13 +102,17 @@ fn wrap(a: f64) -> f64 {
 
 impl Scara {
     /// The closed form for `chain`, checked against the chain at a few joint poses; `None` where the chain is no SCARA
-    /// (axes not vertical, flange off joint 4's axis).
+    /// (axes not vertical, flange off joint 4's axis). Without a joint 4 its quill does not turn, and `forward` and
+    /// `inverse` take three coordinates.
     pub fn new(chain: &Chain, elbow: f64) -> Option<Self> {
-        if chain.len() != 4 || chain.bodies.iter().map(|b| b.prismatic).ne([false, false, true, false]) {
+        let n = chain.len();
+        if !(3..=4).contains(&n)
+            || chain.bodies.iter().map(|b| b.prismatic).ne([false, false, true, false][..n].to_vec())
+        {
             return None;
         }
-        let frames = chain.frames(&[0.0; 4]);
-        let (rot, tip) = chain.tip(&[0.0; 4]);
+        let frames = chain.frames(&[0.0; 4][..n]);
+        let (rot, tip) = chain.tip(&[0.0; 4][..n]);
         let (a, b) = (frames[0].1, frames[1].1);
         let (a1, a2) = ([b[0] - a[0], b[1] - a[1]], [tip[0] - b[0], tip[1] - b[1]]);
         let scara = Self {
@@ -118,18 +122,18 @@ impl Scara {
             phi1: a1[1].atan2(a1[0]),
             phi2: a2[1].atan2(a2[0]),
             z0: tip[2],
-            dz: chain.tip(&[0.0, 0.0, 1.0, 0.0]).1[2] - tip[2],
+            dz: chain.tip(&[0.0, 0.0, 1.0, 0.0][..n]).1[2] - tip[2],
             c0: rot[1][0].atan2(rot[0][0]),
             elbow,
         };
         let samples = [[0.3, 0.7, 0.05, -1.0], [-1.1, -0.4, 0.12, 2.0], [2.0, 1.5, 0.0, 0.5]];
         let fits = samples.iter().all(|q| {
-            let (rot, tip) = chain.tip(q);
+            let (rot, tip) = chain.tip(&q[..n]);
             let mut tool = [0.0; 4];
-            scara.forward(q, &mut tool);
+            scara.forward(&q[..n], &mut tool[..n]);
             (0..3).all(|k| (tool[k] - tip[k]).abs() < 1e-12)
                 && (rot[2][2] - 1.0).abs() < 1e-12
-                && wrap(tool[3] - rot[1][0].atan2(rot[0][0])).abs() < 1e-12
+                && (n == 3 || wrap(tool[3] - rot[1][0].atan2(rot[0][0])).abs() < 1e-12)
         });
         (scara.l1 > 0.0 && scara.l2 > 0.0 && scara.dz.abs() > 0.0 && fits).then_some(scara)
     }
@@ -139,7 +143,9 @@ impl Scara {
         tool[0] = self.base[0] + self.l1 * t1.cos() + self.l2 * t12.cos();
         tool[1] = self.base[1] + self.l1 * t1.sin() + self.l2 * t12.sin();
         tool[2] = self.z0 + self.dz * q[2];
-        tool[3] = self.c0 + q[0] + q[1] + q[3];
+        if let (Some(turn), Some(own)) = (tool.get_mut(3), q.get(3)) {
+            *turn = self.c0 + q[0] + q[1] + own;
+        }
     }
 
     /// Joint 1 by the angle to the tool less the angle the elbow takes, joint 2 by the cosine law; `false` out of reach.
@@ -154,7 +160,9 @@ impl Scara {
         q[0] = wrap(t1 - self.phi1);
         q[1] = wrap(beta - self.phi2 + self.phi1);
         q[2] = (tool[2] - self.z0) / self.dz;
-        q[3] = tool[3] - self.c0 - q[0] - q[1];
+        if let Some(turn) = tool.get(3) {
+            q[3] = turn - self.c0 - q[0] - q[1];
+        }
         true
     }
 

@@ -407,6 +407,9 @@ fn section(check: &str) -> &'static str {
         "stepper-synchronism" => "stepper-motor",
         "stepper-torque-reserve" => "closed-loop-stepper",
         "cylinder-following" | "cylinder-accuracy" | "cylinder-valve" | "cylinder-stability" => "servo-pneumatics",
+        "cylinder-pressure" | "cylinder-speed" | "cylinder-supply" | "cylinder-suction" | "cylinder-buckling" => {
+            "hydraulic-cylinder"
+        }
         "dc-link-energy" | "dc-link-overvoltage" | "braking-resistor-continuous" | "braking-resistor-peak" => {
             "dc-link-and-braking-chopper"
         }

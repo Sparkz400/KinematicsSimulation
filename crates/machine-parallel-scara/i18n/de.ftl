@@ -8,6 +8,7 @@ quantity-condition-number = Konditionszahl der Jacobi-Matrix
 group-kinematics = Kinematik
 group-workspace = Arbeitsraum
 effect-joint_elasticity = Getriebeelastizität (aus: starres Modell)
+effect-forearm_inertia = Unterarme als starre Stäbe mit ihrer Trägheit (aus: an Ellbogen und Plattform verteilt)
 param-base_radius_m = Basisradius (Mitte bis Schulterachse)
 param-platform_radius_m = Halbe Plattenbreite (Mitte bis Unterarmpaar)
 param-upper_arm_m = Oberarmlänge

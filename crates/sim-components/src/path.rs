@@ -3463,7 +3463,9 @@ fn piece_places(
         // The machine's own parts (`Machine::rigid_checks`), each within its check's limit: a value read at rest, at the
         // acceleration 1 and at the speeds 1 and 2 along the path gives c a + b v + d v^2 + e. One that grows with the
         // acceleration keeps `reserve` of its limit, as the torques do; a speed alone, the margin's share less
-        // `speed_kept`; a limit of the plan itself, the margin's share.
+        // `speed_kept`; a limit of the plan itself, the margin's share. One that bends upwards over the acceleration (a loss
+        // goes with the force squared) has a row for speeding up and one for braking, each by its chord to where it meets
+        // its room, and so over v^2 on a bend: between the chords it lies under them.
         speed.resize(rows.len(), 0.0);
         if !checks.is_empty() {
             let values = |vel: &[f64], acc: &[f64]| {
@@ -3513,6 +3515,32 @@ fn piece_places(
                 let room = (1.0 - KEPT_BACK) * share * check.limit - cubics;
                 if !(e.abs() < room) {
                     return Err(CommandError { key: "error-path-rating" });
+                }
+                let bent = |f: &dyn Fn(f64) -> f64| (f(2.0) - 2.0 * f(1.0) + e).abs() > 1e-6 * check.limit;
+                let at = |a: f64| values(&zero, &d1.iter().map(|x| a * x).collect::<Vec<_>>())[k];
+                if !plan && bent(&at) {
+                    // The slope of the chord: from its value at rest to its room, or flat where it never gets there.
+                    let chord = |f: &dyn Fn(f64) -> f64| {
+                        let (mut under, mut over) = (0.0, 1.0);
+                        while f(over).abs() < room {
+                            (under, over) = (over, 2.0 * over);
+                            if over > 1e9 {
+                                return 0.0;
+                            }
+                        }
+                        for _ in 0..30 {
+                            let middle = 0.5 * (under + over);
+                            *(if f(middle).abs() < room { &mut under } else { &mut over }) = middle;
+                        }
+                        (room - e.abs()) / over
+                    };
+                    let bend = |x: f64| values(&zero, &d2.iter().map(|d| x * d).collect::<Vec<_>>())[k];
+                    let d = if d2.iter().any(|x| *x != 0.0) { chord(&bend).max(d) } else { d };
+                    for c in [chord(&at), -chord(&|a| at(-a))] {
+                        rows.push([c, d, e.abs(), -f64::INFINITY, room]);
+                        speed.push(once[k] - e - 0.5 * (fast[k] - 2.0 * once[k] + e));
+                    }
+                    continue;
                 }
                 rows.push([c, d, e, -room, room]);
                 speed.push(once[k] - e - d);

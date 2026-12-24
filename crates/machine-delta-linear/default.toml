@@ -218,6 +218,7 @@ stiffness_ea_n = 6.0e5
 pretension_n = 300.0
 damping_n_s_m = 100.0
 mass_kg_m = 0.07
+tooth_pitch_m = 0.003 # [catalogue] Festo's EGC-80: 3 mm pitch and 90 mm a turn, 30 teeth (page 13)
 tooth_mesh_stiffness_n_m = 5.0e6
 damping_time_s = 2.5e-4
 # With effects.part_heating each belt warms with its damping loss (power.belt_*). [estimate] polyurethane with steel cords:

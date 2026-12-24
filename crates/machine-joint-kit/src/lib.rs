@@ -7,13 +7,21 @@
 //! - `rotary-table`: an indexing table behind a strain wave or worm gear (`table`).
 //! - `urdf-arm`: a serial six-axis arm whose bodies come from a URDF file (`arm`).
 //! - `scara`: a SCARA arm from a URDF file, its vertical joint on a ball screw (`arm`).
+//! - `dual-scara`: two SCARA arms on one base that keep clear of each other (`dual`).
 //! - `palletiser`: a four-axis palletiser from a URDF file, a parallelogram keeping its flange level (`arm`).
 //! - `arm-on-track`: the six-axis arm on a carriage that runs on a floor track, a seventh joint driven by a rack and
 //!   pinion, its guide blocks loaded by the arm's reaction (`arm`).
+//! - `stacker-crane`: a storage and retrieval machine with a mast that sways (`crane`).
+//! - `belt-conveyor`: a belt conveyor with its drive drum, whose belt and goods can slip (`conveyor`).
+//! - `planar-motor`: a mover that floats over a floor of coils, six direct drives (`planar`).
 //!
-//! Each has its own default config in `config/`: `config/common.toml` with what all share, then the machine's file.
+//! Each has its own default config in `config/`, whole or in two parts: `config/common.toml` with what all share, then the machine's file.
 
 mod arm;
+mod conveyor;
+mod crane;
+mod dual;
+mod planar;
 mod slide;
 mod table;
 mod tool;
@@ -29,14 +37,17 @@ const I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", i
 
 macro_rules! entry {
     ($name:ident, $id:literal, $file:literal, $build:expr) => {
+        entry!($name, $id, whole concat!(
+            include_str!("../config/common.toml"),
+            "\n",
+            include_str!(concat!("../config/", $file))
+        ), $build);
+    };
+    ($name:ident, $id:literal, whole $config:expr, $build:expr) => {
         pub static $name: MachineEntry = MachineEntry {
             id: $id,
             key: concat!("machine-", $id),
-            default_config: concat!(
-                include_str!("../config/common.toml"),
-                "\n",
-                include_str!(concat!("../config/", $file))
-            ),
+            default_config: $config,
             i18n: I18N,
             simple: include_str!(concat!("../simple/", $id, ".toml")),
             design: "",
@@ -52,6 +63,15 @@ entry!(LINEAR_MOTOR, "linear-motor-axis", "linear-motor.toml", |cfg| slide::buil
 entry!(ROTARY_TABLE, "rotary-table", "table.toml", table::build);
 entry!(URDF_ARM, "urdf-arm", "arm.toml", arm::build);
 entry!(SCARA, "scara", "scara.toml", arm::build);
+entry!(DUAL_SCARA, "dual-scara", "dual-scara.toml", dual::build);
+entry!(STACKER_CRANE, "stacker-crane", whole include_str!("../config/stacker-crane.toml"), crane::build);
+entry!(
+    BELT_CONVEYOR,
+    "belt-conveyor",
+    whole include_str!("../config/belt-conveyor.toml"),
+    conveyor::build
+);
+entry!(PLANAR_MOTOR, "planar-motor", whole include_str!("../config/planar-motor.toml"), planar::build);
 entry!(PALLETISER, "palletiser", "palletiser.toml", arm::build);
 entry!(ARM_ON_TRACK, "arm-on-track", "arm-on-track.toml", arm::build);
 
@@ -74,7 +94,7 @@ pub const ARM_ON_TRACK_TOOL_CONFIG: &str = include_str!("../config/arm-on-track-
 const G: f64 = 9.80665;
 
 /// Effects that take energy out or put it in; the standard suite runs with them off.
-pub const LOSSY_EFFECTS: [&str; 8] = [
+pub const LOSSY_EFFECTS: [&str; 10] = [
     "joint_friction",
     "motor_friction",
     "gearbox_drag",
@@ -83,6 +103,9 @@ pub const LOSSY_EFFECTS: [&str; 8] = [
     "gearbox_efficiency",
     "torque_ripple",
     "holding_brake",
+    // Of the belt conveyor alone.
+    "belt_slip",
+    "load_slip",
 ];
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
@@ -135,8 +158,10 @@ pub fn hand_config(entry: &MachineEntry) -> Config {
 /// The default config with every loss switched off.
 pub fn lossless_config(entry: &MachineEntry) -> Config {
     let mut cfg = hand_config(entry);
-    for effect in LOSSY_EFFECTS {
-        cfg.set_text(&format!("effects.{effect} = false")).unwrap();
+    for effect in LOSSY_EFFECTS.map(|effect| format!("effects.{effect}")) {
+        if cfg.get(&effect).is_ok() {
+            cfg.set_text(&format!("{effect} = false")).unwrap();
+        }
     }
     cfg.set_text("gearbox.damping_nm_s_rad = 0.0").unwrap();
     // And a joint's own gearbox's (`[gearbox.<k>]`, catalog::motor_config).
@@ -150,7 +175,20 @@ pub fn lossless_config(entry: &MachineEntry) -> Config {
         cfg.set_text(&format!("gearbox.{id}.damping_nm_s_rad = 0.0")).unwrap();
     }
     // Both where a machine has both (the SCARA's joints and its slide).
-    for stops in ["slide.stop_damping_n_s_m", "joint.stop_damping_nm_s_rad"] {
+    for stops in [
+        "slide.stop_damping_n_s_m",
+        "joint.stop_damping_nm_s_rad",
+        "travel.stop_damping_n_s_m",
+        "hoist.stop_damping_n_s_m",
+        "fork.stop_damping_n_s_m",
+        "mast.damping_ratio",
+        // The converters' own dampers.
+        "travel.damping_ratio",
+        "hoist.damping_ratio",
+        "fork.damping_ratio",
+        "drum.coupling_damping_ratio",
+        "mover.stop_damping_n_s_m",
+    ] {
         if cfg.get(stops).is_ok() {
             cfg.set_text(&format!("{stops} = 0.0")).unwrap();
         }

@@ -2403,6 +2403,7 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "fault_law",
     "fault_law.guide_friction_at_full",
     "fault_law.seal_leak_added",
+    "fault_law.oil_seal_leak_added",
     "fault_law.brake_torque_left_at_full",
     "fault_law.tooth_jump_factor_left_at_full",
     "fault_law.tooth_mesh_stiffness_left_at_full",

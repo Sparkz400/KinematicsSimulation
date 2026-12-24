@@ -576,13 +576,13 @@ velocity_kp_nm_s_rad = 0.05 # [chosen]
 [drive.5]
 velocity_kp_nm_s_rad = 0.05 # [chosen]
 
-# With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's CSF-20, ratio 80 and up (catalog/harmonicdrive/
-# gearbox_csf.csv): T1 7 and T2 25 N m, K2 2.5e4 and K3 2.9e4 N m/rad. Its K1 is 1.6e4; stiffness_nm_rad (2.5e4, its K2)
-# stays the estimate it was, so the wrist's gears are straight up to T2 (their torques stay below it).
+# [catalogue] Harmonic Drive's CSF-20, ratio 80 (catalog/harmonicdrive/gearbox_csf.csv), one gear in all its values: with
+# effects.gearbox_stiffness_curve T1 7 and T2 25 N m, K1 1.6e4, K2 2.5e4 and K3 2.9e4 N m/rad; without it K1 alone. Until
+# 24 December 2026 K2 stood for K1 and the inertia was an estimate, 4.1e-5 kg m2.
 [gearbox.4] # [catalogue] CSF-20
 ratio = 80.0 # [chosen]
-stiffness_nm_rad = 25000.0 # [estimate] the gear's K2 for its K1, 1.6e4
-inertia_at_input_kgm2 = 4.1e-5 # [estimate] a hollow shaft gear of this size
+stiffness_nm_rad = 16000.0
+inertia_at_input_kgm2 = 1.93e-5
 stiffness_t1_nm = 7.0
 stiffness_t2_nm = 25.0
 stiffness_k2_nm_rad = 25000.0
@@ -590,26 +590,28 @@ stiffness_k3_nm_rad = 29000.0
 
 [gearbox.5] # [catalogue] CSF-20
 ratio = 80.0 # [chosen]
-stiffness_nm_rad = 25000.0 # [estimate] the gear's K2 for its K1, 1.6e4
-inertia_at_input_kgm2 = 4.1e-5 # [estimate] a hollow shaft gear of this size
+stiffness_nm_rad = 16000.0
+inertia_at_input_kgm2 = 1.93e-5
 stiffness_t1_nm = 7.0
 stiffness_t2_nm = 25.0
 stiffness_k2_nm_rad = 25000.0
 stiffness_k3_nm_rad = 29000.0
 
-[strain_wave.4]
-rated_torque_nm = 40.0 # [estimate] a strain wave gear of this size, 10000 h at 2000 r/min
+[strain_wave.4] # [catalogue] CSF-20-80
+rated_torque_nm = 34.0
+rated_life_h = 7000.0
 
-[strain_wave.5]
-rated_torque_nm = 40.0 # [estimate] a strain wave gear of this size, 10000 h at 2000 r/min
+[strain_wave.5] # [catalogue] CSF-20-80
+rated_torque_nm = 34.0
+rated_life_h = 7000.0
 
-[ratings.4] # [estimate] a strain wave gear of this size
-gearbox_rated_torque_nm = 49.0
-gearbox_max_torque_nm = 76.0
+[ratings.4] # [catalogue] CSF-20-80: average and repeated peak torque (Harmonic Drive Gears 1053522, page 71)
+gearbox_rated_torque_nm = 47.0
+gearbox_max_torque_nm = 74.0
 
-[ratings.5] # [estimate] a strain wave gear of this size
-gearbox_rated_torque_nm = 49.0
-gearbox_max_torque_nm = 76.0
+[ratings.5] # [catalogue] CSF-20-80: average and repeated peak torque (Harmonic Drive Gears 1053522, page 71)
+gearbox_rated_torque_nm = 47.0
+gearbox_max_torque_nm = 74.0
 
 [ratings]
 # In tool space, m. The gears' twist under the arm's weight, which the motors' encoders do not see, is part of it: 2.6

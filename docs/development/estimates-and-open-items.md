@@ -30,6 +30,8 @@ These need data that no vendor publishes, or a measurement on hardware.
 | Motor-specific adapter plates and shaft lengths for a named axis | `catalog/mechanics.rs` | Needs the makers' configurators. |
 | Bearing life factor below κ = 0.1 | `analysis.rs` | ISO 281 gives no factor there; 0.1 is taken. |
 | The Beckhoff XTS mover's centre of mass | `machine-mover-track` (`mass.centre_offset_m` = 0) | Not published; needs the vendor's CAD or load diagrams. Mass 651 g is sourced. |
+| A planar motor's coils: force constant 3 N/A, 1.8 Ω, field over the gap e^(−2πz/30 mm) | `planar-motor.toml` (`[coils]`, `[motor]`) | No maker publishes them. Scaled from one figure, the 54 W Beckhoff names for a standing XPlanar mover of 155 mm. |
+| FEM 9.851's reference points of the double command (P1 and P2) | `stacker-crane.toml` (`[[cycle.segment]]`) | Written from memory: the rule was not at hand. |
 | What a drive does with its setpoint on a late fieldbus frame | `control.rs` | No primary text found (SINAMICS documents only the tolerated number of missed sign-of-life counts). The model extrapolates the old frame. |
 | Fanuc's feed rule for a block with rotary axes; a stepper's current convention | `program.rs`, `stepper.rs` | No primary source found; the catalogue has no stepper vendor. |
 | The 1FT7085-7WF7's data sheet (the measured dataset's motor) | `datasets/isw-ball-screw-axis` | Siemens' service did not answer on 17 November; the values rest on the repository's earlier fetch and an independent data sheet copy of the same motor size. |
@@ -46,6 +48,8 @@ matter most, and the ones added in November 2026:
 | Placeholder motor in the single axis, the T-gantry default and conveyor configs and 12 machine files | 0.45 N m/A | No maker's motor; marked in the config comment. |
 | Spatial cable robot's settling tolerance for turns | 2 mrad (0.28 mm at the platform's corners) | A requirement, not physics. The backlash floor is about 0.25 to 0.6 mrad; the default rule's 0.2 mrad cannot be held with this gearbox. |
 | Cable mass per metre | 3 g/m (planar), 10 g/m (spatial) | Rope diameters 2 mm and 4 mm. |
+| Stacker crane: masses, mast section, hoist belts, wheel adhesion 0.3 | `stacker-crane.toml` | Sized to the speeds of makers' miniload cranes; no maker's article. |
+| Belt conveyor: DIN 22101's f 0.02 and C 4.5 at 8 m, lagging friction 0.35, belt 400 kN | `belt-conveyor.toml` | Typical values; C is far below the length DIN 22101 tabulates it for. |
 | Hexapod and tripod leg parts (mass, centre, inertia) | rod 0.35 m bar, body 0.5 m bar, m l²/12 | Bar model of the actuator and tube sizes in the config. |
 | H4 upper-arm tube | carbon 60 × 2.5 mm, 100 GPa; bending damping 2 % of critical; elbow twist inertia 2.9e-4 kg m² | The D3's tube scaled; the H4 config had no tube. |
 | D4 tool gearbox output inertia | 1e-4 kg m² | Steel disc 50 × 15 mm (7.2e-5) plus the carrier's share. |

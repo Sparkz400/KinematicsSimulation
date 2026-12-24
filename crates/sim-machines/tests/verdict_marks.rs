@@ -183,7 +183,7 @@ fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their
             assert_eq!(source("motor.stall_current_a"), Source::Estimate, "{}", file.display());
         }
     }
-    assert_eq!(seen, 75, "configs with a required life");
+    assert_eq!(seen, 80, "configs with a required life");
 }
 
 /// The vertical induction lift's guide carries no load in the model: its axis runs along the weight and there is no

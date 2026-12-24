@@ -76,6 +76,7 @@ These files ship in `machines/`:
 | `machines/induction-lift.toml` | the single axis's netlist as a vertical lift with an induction motor, field-oriented (`motor.kind = "induction"`) |
 | `machines/pneumatic-axis.toml` | the single axis carrying a pneumatic Z on a switching valve ([below](#the-nodes)) |
 | `machines/servo-pneumatic-axis.toml` | the same with a proportional valve and a position loop: Z is a tool axis that stops anywhere |
+| `machines/hydraulic-axis.toml` | a servo X on a rack with a hydraulic Z: a valve-controlled cylinder with pump, accumulator and relief valve, a tool axis (`medium = "oil"`) |
 | `machines/dual-gantry.toml` | a dual-drive gantry: a yawing bridge on two racks, its drives in plain, master/slave or cross-coupled synchronisation ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)) |
 | `machines/portal-c.toml` | the screw portal with a C axis turning a gripper, its tip the tool centre point |
 | `machines/gripper-portal.toml` | the XYZ portal with a gripper simulated as a moving body, the part on its give (`effects.gripper_dynamics`) |
@@ -342,7 +343,7 @@ A cylinder sits at the tool (its weight belongs in the body of the axis that car
 valve: a `[[cycle.segment]]` with `valves = { <id> = "extend" }` (or `"retract"`, `"centre"`) switches it once the
 segment has arrived, and `wait = ["<id>.extended"]` holds the segment's dwell until the end-position sensor reports.
 It works beside any mechanism of a file whose carrying axes are linear. `machines/pneumatic-axis.toml` is a servo X with a
-pneumatic Z, `machines/servo-pneumatic-axis.toml` one whose Z is a tool axis; the model is "Pneumatic cylinder" and "Servo pneumatics" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
+pneumatic Z, `machines/servo-pneumatic-axis.toml` one whose Z is a tool axis, `machines/hydraulic-axis.toml` one with oil in it (`medium = "oil"` in its table); the model is "Pneumatic cylinder", "Servo pneumatics" and "Hydraulic cylinder" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
 
 ## Motors that differ
 

@@ -134,5 +134,5 @@ fn every_machine_answers() {
         }
     }
     // Not those that only turn or stand at a dead centre; no force of the cables, no stiffness without a train told.
-    assert_eq!(seen, [25, 23, 23, 20]);
+    assert_eq!(seen, [28, 26, 26, 23]);
 }

@@ -1783,6 +1783,10 @@ M(θ) θ̈ = τ_gear − m_nt Jᵀ J_x⁻¹ w + τ_joint,   M = I_b 1 + m_nt J�
 m_nt = Platte + Nutzlast + 2 (1 − s) m_fb + was die Platte trägt (Z- und C-Einheit, Schlitten)
 ```
 
+Mit `effects.forearm_inertia` (im Auslieferungszustand ein) ist jedes Paar der schlanke Stab, der es ist, T = m_fb (v_e² + v_e·v_p + v_p²) / 6
+mit den Geschwindigkeiten seines Endes am Ellbogen und an der Platte: s und 1 − s sind beide 1/3, und mit den c_i′ der Ellbogen als Spalten von E
+bringt die Kopplung der Enden m_fb/6 (EᵀJ + JᵀE) zu M und m_fb/6 (EᵀJ̇θ̇ + Jᵀ Σ c_i″θ̇_i²) zum Glied der Geschwindigkeit.
+
 Die Schwerkraft wirkt längs −z auf die Lager der Gelenke und gibt den Armen kein Moment; der Hub hebt seinen Schlitten, m_z q̈ = F −
 m_z g, die Drehung dreht das Werkzeug, J_c c̈ = T, beide spüren die Motoren der Ebene nur über ihre Massen in m_nt. Mit
 `effects.joint_elasticity` sind Hub und Drehung elastisch wie die Gelenke der Arme: der Rotor ein eigener Körper und die
@@ -1792,7 +1796,7 @@ Werkzeug. Das erste Moment des Arms ist m c aus `mass.upper_arm_kg` und `upper_a
 **Eigenformen** (mit elastischen Getrieben): die zwei der Ebene, die Arme auf K = diag(k_1, k_2) gegen die Massenmatrix der
 Last in der Lage, det M λ² − (k_1 M_22 + k_2 M_11) λ + k_1 k_2 = 0, Dämpfung vᵀCv / (2 ω vᵀMv); der Schlitten des Hubs und das
 Werkzeug an ihren Getrieben bei gehaltenen Rotoren, √(K / m) / 2π, Dämpfung c / (2 √(K m)); die niedrigste zuerst. `resonance_hz`
-ist die niedrigste der Ebene (wofür ein Shaper auf der Bahn da ist). Im Auslieferungszustand bei x = −0,04 m auf der Linie der Startlage: 45,60 und 47,27 Hz in der Ebene, 142,24 Hz
+ist die niedrigste der Ebene (wofür ein Shaper auf der Bahn da ist). Im Auslieferungszustand bei x = −0,04 m auf der Linie der Startlage: 45,71 und 47,75 Hz in der Ebene, 142,24 Hz
 und 501,11 Hz (die Spindel des Hubs in der Höhe der Startlage, `effects.screw_stiffness_with_position`) (`sim-cli modes parallel-scara`).
 
 ## Hexapod (sechs Elektrozylinder)
@@ -2093,6 +2097,51 @@ die Übertragungen unter [Mechanismen](mechanismen.md#kugelgewindetrieb). Je ein
   Getriebes); eine Schnecke mit nicht positivem Rückwirkungsgrad hemmt sich selbst, und der Tisch lehnt sie ab (`worm.lead_angle_deg`).
   Der Motor der Schnecke dreht um die eigene Achse der Schnecke (`worm.motor_axis`, quer zu z), der Rotor eines Planetengetriebes um z mit
   dem Tisch, der eines Wellgetriebes dagegen.
+
+## Regalbediengerät, Gurtförderer, Planarmotor, zwei SCARA-Arme (Gelenkbaukasten)
+
+Je eine `chain::JointMachine`; was die Maschinen sind: [Mechanismen](mechanismen.md#zwei-scara-arme-auf-einem-gestell-dual-scara).
+
+**Regalbediengerät** ([`crane.rs`](../../crates/machine-joint-kit/src/crane.rs)). Gelenke x, z, y und die passive Auslenkung u der
+Mastspitze. Ein Körper in der Höhe h geht mit x + φ(h/H) u, φ(s) = (3 s² − s³)/2, der Form des Kragträgers unter einer Kraft an
+der Spitze; m_c das Fahrgestell, μ die Masse des Masts je Meter, m_t seine Spitze, m_l der Hubwagen mit allem darauf bei s_l:
+
+```text
+T = m_c ẋ²/2 + μ/2 ∫(ẋ + φ u̇)² dh + m_t (ẋ + u̇)²/2 + m_l (ẋ + d/dt(φ u))²/2 + m_l ż²/2 + (m_1/4 + m_2) ẏ²/2
+V = m_l g z + k u²/2 − u² g/(2H) (m_t 6/5 + μ H 3/8 + m_l G(s_l)),   k = 3 E I/H³,   G(s) = ∫φ'² ds
+```
+
+Das letzte Glied von V ist das Absinken der Gewichte, wenn der Mast sich neigt; ein Mast, den es umwürfe, wird abgelehnt. Modale
+Masse 33/140 μH + m_t + φ² m_l. Ohne `effects.mast_flex` ist der Mast starr. Signale: `mast.deflection`, `mast.sway` (φ u, solange
+die Gabel draußen ist, sonst 0), `mast.stress` = 3 E u e/H² (e die halbe Tiefe des Masts), `travel.adhesion` = F durch die Last des
+Antriebsrads, sein Anteil am Gewicht weniger dem Moment der Trägheitskräfte über den Radstand. Nicht abgebildet: Biegung quer zur
+Gasse, die zweite Form des Masts, der Zug der Riemen an der Mastspitze, das Spiel der oberen Führung.
+
+**Gurtförderer** ([`conveyor.rs`](../../crates/machine-joint-kit/src/conveyor.rs)). Gelenk s, der Weg des Trommelumfangs, und zwei
+passive Schlupfwege: b des Gurts auf der Trommel, l der Ware auf dem Gurt. Der Gurt läuft mit ṡ + ḃ, die Ware mit ṡ + ḃ + l̇.
+
+```text
+W = C f g (m_R + (m_Gurt + m_l) cos δ) + μ_h m_h g cos δ         gegen die Bewegung des Gurts (DIN 22101; m_h am Anschlag gehalten)
+T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
+F = F_max tanh(EA Δv/(v F_max))                                  Kriechen F/EA der Trommelgeschwindigkeit, Schlupf bei F_max
+Ware:  μ m_l g cos δ tanh(l̇/v_s),   Durchhang zwischen zwei Rollen  q g a/(8 T2)
+```
+
+v ist mindestens `drum.creep_speed_m_s`: Eine stehende Trommel hält den Gurt wie ein Dämpfer, nicht wie eine Sperre; eine beladene
+Steigung kriecht im Stillstand. Nicht abgebildet: Wellen längs des (kurzen) Gurts, sein Geradlauf, seine Biegung über C hinaus.
+
+**Planarmotor** ([`planar.rs`](../../crates/machine-joint-kit/src/planar.rs)). Gelenke x, y, z, rx, ry, rz in der Mitte p der
+Magnetunterseite, je ein Direktantrieb. Vier Magnetfelder im Windrad bei (±d, ±d), d = a/4, je mit einer Kraft nach oben und einer längs
+des Bodens; der kleinste Kupferverlust für Kraft und Moment ist Σ F_i² = F_z²/4 + (F_x² + F_y²)/2 + (M_x² + M_y² + M_z²)/(4 d²), ohne
+gemischte Glieder: Sechs Antriebe mit k_x = k_y = k_z/√2 und k_z d für die Momente verlieren, was die Spulen verlieren (die
+ausgelieferten Konstanten tun das). `coils.power` = Σ R I² e^(4π(z − z_ref)/λ). Der Schwerpunkt der Last liegt h über p: T mit der
+Geschwindigkeit ṗ + h (ṙy, −ṙx, 0), V = g (m z − m h (rx² + ry²)/2), für kleine Neigungen; geneigt, bis seine Kante auf den Kacheln
+landet, trifft der Mover einen Anschlag. Nicht abgebildet: die Kraftwelligkeit über den Fugen der Kacheln, die mit der Höhe fallende
+Spannung der Antriebe, die Ströme einzelner Spulen, mehrere Mover.
+
+**Zwei SCARA-Arme** ([`dual.rs`](../../crates/machine-joint-kit/src/dual.rs)). Zwei `arm::Arm` in der geschlossenen Form des
+[SCARA](#arme-im-werkzeugraum-scara-sechsachsiger-arm), M blockdiagonal. Die Teile der beiden Arme hält `Mechanism::collision_arms`
+gegeneinander. Abgelehnt: `link_bending`, `link_bending_reaction`.
 
 ## Palettierer
 
@@ -2517,7 +2566,7 @@ Die Reserve ist die des Motors: Das starre Modell lässt auch dort die Reibung d
 - **Die Antriebsdrehzahl des Getriebes**, `ratings.gearbox_max_input_speed_rpm` („gearbox-input-speed“): Die Höchstdrehzahl des Motors ist die niedrigere von seiner eigenen und dieser.
 - **Von den Drehzahlbemessungen bleibt ein Anteil zurück** für das Nachlaufen der Drehzahlregler (`PlanLimits::speed_kept`): Ein Plan mit den 420 rad/s der Motoren fuhr die des T-Portals bis auf 420,66 rad/s, und „motor-speed“ fiel um 0,16 % durch. Der Anteil ist der größte über die Motoren aus `path::speed_kept_of`: Ein PI-Drehzahlregler läuft auf einer Rampe der Beschleunigung a, mit dem Anteil f des Moments J a aus der Vorsteuerung, um höchstens (1 − f) a / ω_n nach, ω_n = sqrt(k_i / J), und das durch die Höchstdrehzahl des Motors wird zurückgehalten, mindestens 1 % (`SPEED_KEPT`) und höchstens 50 %; J ist die Trägheit des starren Modells an der Stelle, an der der Plan ist (seit dem 25. November 2026 hält jede Stelle eines Stücks den Anteil ihrer eigenen Lage zurück, mit ihren eigenen Strängen, Trägheiten und Rucken: `PlanLimits::kept_at`, `the_share_kept_back_is_taken_at_the_place_not_the_start`; `PlanLimits::speed_kept` ist der der Startlage, den die Vorplanung der Stücke behält), und a, was die Momentenreserve gibt, R T_peak / J (`the_speed_kept_back_follows_the_velocity_loop`: k_i = 100 N m/rad, J = 0,01 kg m², 1000 rad/s² mit halb vorgesteuertem Moment laufen um 5 rad/s nach, 0,025 von 200 rad/s). Mit der mitgelieferten vollen Vorsteuerung sind es die 1 %: Die Höchstgeschwindigkeit der Einzelachse ist 0,99 · 314 · 0,02 / 5 = 1,2434 m/s, wo sie 1,256 m/s war. Dazu kommt, wo der Antriebsstrang eines Motors elastisch ist (`Machine::trains`: die Feder K1 des Getriebes in Reihe mit den Riemenabschnitten; hinter einer Spindel oder Zahnstange enthält K1 schon die Feder des Wandlers, und der Strang ist die Zweimassenform des elastischen Modells, `the_screw_axis_train_is_its_two_mass_mode`; auf der einen Seite der Rotor, auf der anderen der Rest der starren Trägheit J des Motors in der Startlage), die Drehzahl, die seine Verdrehung hinzufügt (`path::train_speed`): Zwei Massen an einer Feder k, der Anteil s der Last an J und ihre Frequenz w = sqrt(k / J_load) bei gehaltenem Motor, der Motor mit dem starren J a(t) getrieben, laufen der gemeinsamen Drehzahl um s j / w² voraus, solange sich die Beschleunigung mit dem Ruck j ändert (dem größten, den die Ruckgrenzen der Achsen dem Motor geben, `control::motor_jerks`), und um höchstens s a W / w² nach einem Sprung der Beschleunigung a (das eigene W = w / sqrt(1 − s) der Schwingung), das kleinere der beiden (`an_elastic_train_puts_the_motor_ahead_by_the_hand_calculated_speed`: J_m = 1e-4, J_L = 3e-4 kg m², k = 30 N m/rad, 1e6 rad/s³ bringen ihn über die Rampe im Mittel 7,5 rad/s voraus; `an_elastic_train_after_a_step_of_acceleration_leads_by_the_swing`: ein Sprung von 1e3 rad/s² 4,743 rad/s). Die mit einem Achsruck von 2000 m/s³ geplante Ecke des T-Portals fuhr seine Motoren mit dem 1 % allein auf 420,7 und 423,5 rad/s, über die 420 des Antriebs (mit starren Riemen 416,5); mit den 2,6 % der Stränge auf 414,3 und 416,8 rad/s (21. November 2026; 414,4 und 416,7, bevor sich die Läufe genau an ihrer Kreuzung trafen) (`a_jerky_corner_on_the_belt_gantry_keeps_its_motors_within_their_speed`). Die mitgelieferten Rucke halten die Anteile zwischen 1,0 und 2,1 %. Ein Arm, dessen Gelenke über die Last koppeln (`JointMachine::trains`: das M_kk jedes Gelenks bei gehaltenen anderen), schwingt bei gehaltenen Motoren tiefer als die Stränge: Die niedrigste gehaltene Eigenform des Hexapods liegt bei 183,2 Hz, seine Stränge bei 289,6 Hz. Das Ruckglied nimmt die Frequenz der Stränge zu Recht: Mit getriebenem Motor k und gehaltenen anderen gehorchen die Verdrehungen y der Gleichung M y″ + K y = M e_k a, unter einem Ruck ist also y_k′ = [K⁻¹ M]_kk j = M_kk j / K_k (K diagonal), und das ist die modale Summe der Spalte k der gehaltenen Eigenformen, Σ φ_ki (M φ_i)_k / ω_i² (K⁻¹ = Φ Ω⁻² Φᵀ); die niedrigeren Eigenformen kommen nur über das Schwingen nach dem Sprung herein, Σ |φ_ki (M φ_i)_k| / ω_i, was das s a W / w² der Obergrenze nicht enthält. In den Standardzyklen ist die Obergrenze nicht die genommene: In der Startlage beträgt der Ruck 2,8e-4 bis 7,6e-3 von a W an Tripod, Hexapod, Waferroboter und dem SCARA des Gelenkbaukastens (21. November 2026), und die Stränge halten an Tripod und Hexapod 0,0044 bis 0,015 rad/s zurück (von 620 und 615 rad/s), am Waferroboter 0,0015 bis 0,078 rad/s (von 838).
 - **Die Bremsleistung**, `ratings.braking_resistor_peak_w`, wo die Konfiguration den Zwischenkreis bemisst (`dc_link_capacitance_uf`; „braking-resistor-peak“): Bremst ein Motor bei der Drehzahl ω, wird sein Moment auch auf P / |ω| gehalten, die mechanische Leistung, die beim Bremsen um die Verluste über der elektrischen liegt, die Grenze liegt also auf der sicheren Seite; ein Antriebsverband, der über ein Braking Module bremst (`drive.braking_module`), teilt P gleichmäßig auf seine Motoren auf. Bis zur Geschwindigkeit P / (m a_max) bindet das Moment des Motors, darüber die Leistung: Die auf 50 W gehaltene Einzelachse bremst mit höchstens 50 / (6,125 kg · v), 6,565 m/s² ab 1,2434 m/s (`the_braking_resistor_bounds_the_time_optimal_deceleration`; die Geschwindigkeitsstufen der Läufe machen es bis zu 4 % weicher). Ein Bremsen, das der Zwischenkreis nicht aufnehmen kann, steht nicht zur Verfügung. Die mittlere Leistung des Widerstands („braking-resistor-continuous“, über den ganzen Zyklus mit seinen Verweilzeiten) ist keine Grenze an einem Punkt der Bahn: Sie gehört zu den Grenzen über den ganzen Zyklus (unten).
-- **Die eigenen Teile der Maschine** (`Machine::rigid_checks`): Für jede Prüfung aus `Machine::rating_checks` gibt die Maschine den Wert ihres Signals im starren Modell bei Werkzeuglage, -geschwindigkeit und -beschleunigung an (NaN für eine Lebensdauer oder ein Signal, das das starre Modell nicht gibt). Die Gelenkmaschinen geben die Signale ihres Mechanismus und die Kraft M q″ + h jedes Gelenks: Drehzahl und d n einer Spindel („screw-speed“, „screw-dn“), ihre Axialkraft („screw-buckling“, „screw-static“), die Vorschubkraft einer Zahnstange („rack-feed-force“). Der Plan liest jede in Ruhe, bei der Beschleunigung 1 und bei den Geschwindigkeiten 1 und 2 längs der Bahn, was c a + b v + d v² + e gibt, und hält | c a + b v + d v² + e | innerhalb der Grenze: dem Anteil der Reserve davon, wo die Größe mit der Beschleunigung wächst (wie bei den Momenten), abzüglich der zurückgehaltenen Geschwindigkeit, wo sie allein eine Geschwindigkeit ist, und ganz (mal die Marge) bei einer Grenze des Plans selbst (einem Signal `plan.`: Winkelgeschwindigkeit und -beschleunigung des Flanschs, an der geplanten Bewegung beurteilt, die das starre Modell genau gibt), abzüglich, wo sie mit der Beschleunigung wächst, dessen, was die kubischen Stücke der Steuerung zwischen den Punkten des Plans hinzufügen: Wo eine Rampe mit dem Ruck J in ein Plateau endet, schwingt der C2-Spline um bis zu 0,0851 J h über das Plateau, der kubische Hermite-Spline um 0,138 J h mit den Steigungen aus fünf Punkten und um 2/3 J h mit denen aus den Nachbarn (die er neben den Enden der Trajektorie nimmt), der Plan hält also 0,0851 (mit `profile.trajectory_spline = "hermite"` 2/3) der Änderung der Größe je Beschleunigung mal dem Ruck der Rampen (und je Achse, die das Stück biegt, dem Ruck, der ihr neben dem der Rampen bleibt) mal dem Takt zurück; die Drehung des Palettierers nutzt 9,93 ihrer 10 rad/s² (2/3 · 100 rad/s³ · 1 ms = 0,067 zurück; vor dem 17. November die 8 der Reserve, und ohne etwas für die kubischen Stücke zurückzuhalten erreichte sein zeitoptimal geplanter Zyklus 10,003). Der Teil b v nimmt seinen Raum auf seiner Seite mit seinem größten Wert über die Geschwindigkeiten bis zu der der Stelle weg, wie es die Reibung der Führungen tut. Ein Ruhewert über der Grenze wird abgelehnt (`error-path-rating`). Die 1,6 m lange Spindel hat ihre biegekritische Drehzahl bei 1250 1/min: Der Plan fährt sie mit 0,99 · 1250 / 60 · 0,02 m = 0,4125 m/s (`the_time_optimal_plan_keeps_the_screws_speed_rating`); eine auf 500 N bemessene Zahnstange schiebt mit dem Betriebsfaktor 1,25 80 kg mit 0,8 · 400 / 80 = 4 m/s² (`the_time_optimal_plan_keeps_the_racks_feed_force`). Die Vorschubkraft einer Zahnstange ist die Kraft durch den Wirkungsgrad, solange das Ritzel treibt, und mal ihn, solange die Last es zurücktreibt (`RackPinion::feed_force`), wo die Ruhelast gegen die Bewegung zieht, hat die Kraft also nicht die Form c a + b v + d v² + e, und die Anpassung aus den vier Ablesungen ist dort nicht exakt.
+- **Die eigenen Teile der Maschine** (`Machine::rigid_checks`): Für jede Prüfung aus `Machine::rating_checks` gibt die Maschine den Wert ihres Signals im starren Modell bei Werkzeuglage, -geschwindigkeit und -beschleunigung an (NaN für eine Lebensdauer oder ein Signal, das das starre Modell nicht gibt). Die Gelenkmaschinen geben die Signale ihres Mechanismus und die Kraft M q″ + h jedes Gelenks: Drehzahl und d n einer Spindel („screw-speed“, „screw-dn“), ihre Axialkraft („screw-buckling“, „screw-static“), die Vorschubkraft einer Zahnstange („rack-feed-force“). Der Plan liest jede in Ruhe, bei der Beschleunigung 1 und bei den Geschwindigkeiten 1 und 2 längs der Bahn, was c a + b v + d v² + e gibt, und hält | c a + b v + d v² + e | innerhalb der Grenze: dem Anteil der Reserve davon, wo die Größe mit der Beschleunigung wächst (wie bei den Momenten), abzüglich der zurückgehaltenen Geschwindigkeit, wo sie allein eine Geschwindigkeit ist, und ganz (mal die Marge) bei einer Grenze des Plans selbst (einem Signal `plan.`: Winkelgeschwindigkeit und -beschleunigung des Flanschs, an der geplanten Bewegung beurteilt, die das starre Modell genau gibt), abzüglich, wo sie mit der Beschleunigung wächst, dessen, was die kubischen Stücke der Steuerung zwischen den Punkten des Plans hinzufügen: Wo eine Rampe mit dem Ruck J in ein Plateau endet, schwingt der C2-Spline um bis zu 0,0851 J h über das Plateau, der kubische Hermite-Spline um 0,138 J h mit den Steigungen aus fünf Punkten und um 2/3 J h mit denen aus den Nachbarn (die er neben den Enden der Trajektorie nimmt), der Plan hält also 0,0851 (mit `profile.trajectory_spline = "hermite"` 2/3) der Änderung der Größe je Beschleunigung mal dem Ruck der Rampen (und je Achse, die das Stück biegt, dem Ruck, der ihr neben dem der Rampen bleibt) mal dem Takt zurück; die Drehung des Palettierers nutzt 9,93 ihrer 10 rad/s² (2/3 · 100 rad/s³ · 1 ms = 0,067 zurück; vor dem 17. November die 8 der Reserve, und ohne etwas für die kubischen Stücke zurückzuhalten erreichte sein zeitoptimal geplanter Zyklus 10,003). Ein Wert, der sich über der Beschleunigung nach oben krümmt (der Spulenverlust des Planarmotors geht mit dem Quadrat der Kraft), wird stattdessen durch seine Sehnen gehalten: vom Ruhewert gerade zu der Beschleunigung und zu der Verzögerung, bei der er seinen Raum erreicht, in einer Kurve auch zu diesem v²; dazwischen liegt er darunter. Der Teil b v nimmt seinen Raum auf seiner Seite mit seinem größten Wert über die Geschwindigkeiten bis zu der der Stelle weg, wie es die Reibung der Führungen tut. Ein Ruhewert über der Grenze wird abgelehnt (`error-path-rating`). Die 1,6 m lange Spindel hat ihre biegekritische Drehzahl bei 1250 1/min: Der Plan fährt sie mit 0,99 · 1250 / 60 · 0,02 m = 0,4125 m/s (`the_time_optimal_plan_keeps_the_screws_speed_rating`); eine auf 500 N bemessene Zahnstange schiebt mit dem Betriebsfaktor 1,25 80 kg mit 0,8 · 400 / 80 = 4 m/s² (`the_time_optimal_plan_keeps_the_racks_feed_force`). Die Vorschubkraft einer Zahnstange ist die Kraft durch den Wirkungsgrad, solange das Ritzel treibt, und mal ihn, solange die Last es zurücktreibt (`RackPinion::feed_force`), wo die Ruhelast gegen die Bewegung zieht, hat die Kraft also nicht die Form c a + b v + d v² + e, und die Anpassung aus den vier Ablesungen ist dort nicht exakt.
 - **Die Reibung der Gelenke** (`Machine::rigid_friction` der Gelenkmaschinen: der Coulomb-Wert und der viskose Teil jedes Gelenks durch seine Übersetzung und das, was eine Spindel oder Zahnstange weitergibt), vom Raum des Motors abgezogen wie die Reibung der Führungen. Vorher ließ der Plan der Gelenkmaschinen sie weg: Die Reibung der Linearmotorachse nahm bei 6 m/s etwa 210 N ihrer 900 N, und der Lauf verlangte vom Motor 944 N („motor-peak“ 1,05).
 - **Eine Marge** `profile.time_optimal_margin` (in den mitgelieferten Konfigurationen 1; höchstens 1): der Anteil jeder Grenze, den der Plan nutzen darf, zusätzlich zu den Reserven. Sie multipliziert die Momentenreserve, den Anteil des Riemens, die Drehzahlbemessungen und die Bremsleistung, 0,9 plant also bei 90 % der Grenzen (`the_time_optimal_margin_plans_at_its_share_of_the_limits`).
 
@@ -3714,6 +3763,56 @@ und 1,75 von 2. Bei einer verlangten Dämpfung von 1,5 ist das Ventil zu langsam
 
 Nicht modelliert: Strömungskräfte am Schieber, eine Drift des Nullpunkts des Ventils, das Rauschen der Drucksensoren und die Laufzeit der Schläuche
 (bei 0,5 m etwa 1,5 ms).
+
+## Hydraulikzylinder
+
+Quelle: [`pneumatic/oil.rs`](../../crates/sim-components/src/pneumatic/oil.rs). Ein `[[machine.cylinder]]`, in dessen Tabelle
+`medium = "oil"` steht: Kolben, Dichtungen, Anschläge, Rückwirkung, Schieber des Proportionalventils und Lageregler sind die der
+beiden Abschnitte darüber; in den Kammern ist Öl mit einem Anteil a mitgeführter Luft, und die Versorgung ist ein eigenes Aggregat.
+
+```text
+v(p) = (1 − a)(1 − (p − pa)/E0) + a (pa/p)^(1/n)
+E(p) = v / ((1 − a)/E0 + a (pa/p)^(1/n) / (n p))
+dp/dt = E/V (q v(p) − dV/dt)
+ω0² = (E1 A1²/V1 + E2 A2²/V2) / m
+q = o Q_N Δp / (sqrt(Δp_N) (Δp² + p_l²)^(1/4))
+(V_g/(n p_s) + V_o/E) dp_s/dt = v (q_Pumpe − q_DBV − q_Ventil),   V_g = V_a (p_0/p_s)^(1/n)
+```
+
+**Das Öl.** v ist, was ein Volumen von 1 beim Umgebungsdruck pa bei p einnimmt, E sein Kompressionsmodul aus der Nachgiebigkeit der
+Flüssigkeit (`bulk_modulus_pa` = E0) und der Blasen (`entrained_air_share`, `gas_exponent`; `effects.cylinder_entrained_air`). Keine
+Luft löst sich, das ist die weiche Seite. Von Hand bei 50 bar mit 0,5 % Luft: 1,490 GPa von 1,6
+(`air_in_the_oil_softens_it_by_the_hand_calculated_amount`). Unter 0,05 bar bleibt E, wie es dort ist: Die Blasen füllen, was
+der Kolben leer lässt (Kavitation).
+
+**Der Kolben auf seinem Öl** schwingt mit ω0; bei gleichen Flächen in Hubmitte ist das sqrt(4 E A²/(V m)), V beide Kammern zusammen:
+120,5 Hz bei 50 kg an 40 mm Kolben mit 0,35 l (`the_piston_rings_at_the_hydraulic_natural_frequency`). Der Lageregler ist der der
+„Servopneumatik“, mit diesem ω0 und, je Anteil der Ventilöffnung, der Verstärkung des Öls.
+
+**Das Ventil.** Jede Kante folgt der Wurzel ihres Druckabfalls vom Nennvolumenstrom des Datenblatts aus (`valve_flow_l_min` bei
+`valve_flow_drop_bar` je Kante), laminar unter `valve_laminar_bar`. Die Kanten der Stangenseite haben davon den Anteil
+`valve_rod_share`: Bei gleichen Kanten saugt eine hängende Last die Kolbenseite eines 2:1-Zylinders leer. Ein ganz offenes
+Ventil bewegt den Kolben mit k sqrt((p_s A1 − F)/(A1³ + A2³/s²)) (`a_loaded_piston_runs_at_the_hand_calculated_speed`). Etwas
+Unterdeckung ist die Leckage des Schiebers, `seal_leak_l_min_bar` eine laminare Leckage am Kolben vorbei.
+
+**Die Versorgung** (`effects.cylinder_supply_dynamics`; aus steht sie auf ihrem Sollwert): Eine druckgeregelte Pumpe fördert voll bis
+`supply_pressure_bar` und nichts mehr `pump_band_bar` darüber, um `pump_lag_s` verzögert; das Gas des Speichers ist polytrop; das
+Druckbegrenzungsventil öffnet im Verhältnis zum Druck über `relief_pressure_bar`.
+
+**Energie.** Öl vom Strom q trägt q (w + p v), w seine elastische Energie; jede Drosselung macht aus dem Unterschied Wärme. Die Arbeit
+der Pumpe ist die Änderung dessen, was Kammern, Speicher und Kolben gespeichert haben, die Wärme und die Arbeit der Dichtungen und
+Anschläge, auf 1e-6 über einen Hub hin und zurück mit offenem Druckbegrenzungsventil
+(`the_pump_s_work_is_stored_throttled_or_rubbed_away`).
+
+**Prüfungen** neben den vieren des Lagereglers und `load-factor`: `cylinder-pressure` (der höhere Kammerdruck gegen
+`rated_pressure_bar`), `cylinder-speed` (gegen `rated_speed_m_s` der Dichtungen), `cylinder-supply` (wie weit die Versorgung unter
+ihren Sollwert einbricht), `cylinder-suction` (wie weit eine Kammer unter den Umgebungsdruck fällt, wo das Öl Luft abgibt) und
+`cylinder-buckling` (die Kraft auf die Stange zu Eulers Last π² E I/l², l `buckling_length_m`). An `machines/hydraulic-axis.toml`:
+91,8 von 161 bar, 0,33 von 1 m/s, kein Einbruch, kein Unterdruck; ω0 27 bis 36 Hz, Empfindlichkeitsspitze 1,34, 0,28 mm dahinter,
+0,14 mm in Ruhe.
+
+Nicht modelliert: Temperatur und Zähigkeit des Öls, Druckwellen in den Leitungen (ihr Volumen gehört in die Totvolumen),
+Strömungskräfte am Schieber, ein Tank unter Druck.
 
 ## Bekannte Vereinfachungen
 

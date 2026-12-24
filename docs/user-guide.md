@@ -1787,6 +1787,19 @@ Four checks judge it: how far it is behind its setpoint (`cylinder-following`), 
 `loop_frequency_hz`, while `cylinder-stability` stays below 2. Where that is not enough, take a faster valve
 (`valve_bandwidth_hz`), a wider bore, or more mass. Expect some tenths of a millimetre at rest, not a servo screw's hundredths.
 
+**A hydraulic axis.** The same with oil: `medium = "oil"` in the cylinder's table, as in `machines/hydraulic-axis.toml` (in the app:
+New machine, "Rack axis with a hydraulic lift that stops anywhere").
+
+```text
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml --set cylinder_z.valve_rod_share=1 --set cylinder_z.valve_flow_l_min=12
+```
+
+Five more checks judge the hydraulics: the pressure in the chambers (`cylinder-pressure`), the piston's speed (`cylinder-speed`), the
+supply (`cylinder-supply`), suction by a pulling load (`cylinder-suction`, which the second line fails: a valve with equal edges on a
+cylinder of unequal areas) and the rod's buckling (`cylinder-buckling`). To tune, keep `loop_frequency_hz` below about a fifth of
+the trace `cylinder.z.natural_frequency`, and choose a valve whose `valve_bandwidth_hz` is at least three times that frequency.
+
 ## Press with a force, or drive to a stop
 
 A workpiece on an axis is a `[contact]`; how the force is controlled is `[force_control]`. A segment then presses after it has

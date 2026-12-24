@@ -1837,6 +1837,20 @@ erhöhen, dann `loop_frequency_hz`, solange `cylinder-stability` unter 2 bleibt.
 Ventil (`valve_bandwidth_hz`), ein größerer Kolben oder mehr Masse. In Ruhe sind einige Zehntelmillimeter zu erwarten,
 nicht die Hundertstel einer Servospindel.
 
+**Eine hydraulische Achse.** Dasselbe mit Öl: `medium = "oil"` in der Tabelle des Zylinders, wie in `machines/hydraulic-axis.toml` (in der
+App: Neue Maschine, „Zahnstangenachse mit hydraulischem Hub, der überall anhält“).
+
+```text
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml --set cylinder_z.valve_rod_share=1 --set cylinder_z.valve_flow_l_min=12
+```
+
+Fünf weitere Prüfurteile bewerten die Hydraulik: den Druck in den Kammern (`cylinder-pressure`), die Kolbengeschwindigkeit
+(`cylinder-speed`), die Versorgung (`cylinder-supply`), Unterdruck durch eine ziehende Last (`cylinder-suction`, das die zweite Zeile
+nicht besteht: ein Ventil mit gleichen Kanten an einem Zylinder mit ungleichen Flächen) und das Knicken der Stange
+(`cylinder-buckling`). Zum Einstellen `loop_frequency_hz` unter etwa einem Fünftel der Spur `cylinder.z.natural_frequency` halten und
+ein Ventil wählen, dessen `valve_bandwidth_hz` mindestens das Dreifache dieser Frequenz ist.
+
 ## Mit einer Kraft pressen oder auf einen Anschlag fahren
 
 Ein Werkstück auf einer Achse ist ein `[contact]`, die Regelung der Kraft `[force_control]`. Ein Abschnitt presst dann nach seiner

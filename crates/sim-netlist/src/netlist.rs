@@ -710,15 +710,20 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
     ),
     (
         "cylinder",
-        "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+        "A double-acting cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor): pneumatic, or hydraulic where its table has medium = \"oil\" (pneumatic::oil; checks cylinder-pressure, -speed, -supply, -suction, -buckling). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
         &[
             ID,
-            field("key", Kind::Key, false, "Translation key of its name; default cylinder."),
+            field(
+                "key",
+                Kind::Key,
+                false,
+                "Translation key of its name; default cylinder, with oil hydraulic-cylinder.",
+            ),
             field(
                 "values",
                 Kind::Table,
                 true,
-                "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",
+                "The table of its values (bore, stroke, valve, seals, and throttles and cushions or the oil and its supply; see docs/config-reference.md).",
             ),
             field(
                 "tool_axis",
@@ -823,7 +828,8 @@ pub fn cylinders(cfg: &Config) -> Result<Vec<sim_components::pneumatic::Cylinder
             if !cfg.get(values).is_ok_and(Value::is_table) {
                 return Err(ConfigError::Missing(format!("machine.cylinder[{id}].values = \"{values}\"")));
             }
-            let key = field("key").unwrap_or("cylinder");
+            let oil = cfg.get(&format!("{values}.medium")).is_ok_and(|m| m.as_str() == Some("oil"));
+            let key = field("key").unwrap_or(if oil { "hydraulic-cylinder" } else { "cylinder" });
             let limit = |what: &str| cfg.positive(&format!("axis.{id}.max_{what}"));
             let axis = match node.get("tool_axis").and_then(Value::as_bool) {
                 Some(true) => Some(sim_core::AxisInfo {
