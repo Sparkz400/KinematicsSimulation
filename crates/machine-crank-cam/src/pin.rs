@@ -52,7 +52,17 @@ impl Pin {
         let push = (spring + 2.0 * self.zeta * (self.stiffness * m).sqrt() * inward).max(0.0);
         [-side * push, 0.5 * spring * depth, (push - spring) * inward]
     }
+
+    /// The parts a step of `dt` is cut into: where the slider knocks its damper takes hold at once.
+    pub fn cuts(&self, g: f64, rate: f64, dt: f64) -> u32 {
+        let near = g.abs() + 2.0 * rate.abs() * dt > 0.5 * self.now;
+        if near && rate.abs() > STILL_M_S { KNOCK_CUTS } else { 1 }
+    }
 }
+
+/// Below this the slider rests on its pin, m/s.
+const STILL_M_S: f64 = 1e-4;
+const KNOCK_CUTS: u32 = 8;
 
 /// The gap, its rate and its acceleration from the joints' q, q' and q''; 0 where they hold the crank's angle only.
 pub fn gap(q: &[f64], qd: &[f64], qdd: &[f64]) -> [f64; 3] {
@@ -80,6 +90,10 @@ macro_rules! pin_joint {
         fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
             let [g, gd, _] = crate::pin::gap(q, qd, &[]);
             self.worn().map_or(0.0, |p| p.hold(self.m_x(), g, gd)[2])
+        }
+        fn substeps_wanted(&self, q: &[f64], qd: &[f64], dt: f64) -> u32 {
+            let [g, gd, _] = crate::pin::gap(q, qd, &[]);
+            self.worn().map_or(1, |p| p.cuts(g, gd, dt))
         }
         fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
             vec![sim_core::FaultPart { id: $part.into(), kinds: vec![$kind], needs: None }]

@@ -17,6 +17,7 @@ choice = [
   "regenerative_supply",
   "shaper_follows_pose",
   "shared_dc_link",
+  "standstill_current_reduction",
   "temperature",
   "tension_taper",
   "thermal_warm_start",
@@ -52,6 +53,7 @@ slide_presliding = ["slide.friction_breakaway_n", "slide.friction_stribeck_m_s",
 telescope_friction = []
 cylinder_friction = []
 cylinder_cushion = []
+cylinder_reaction = []
 dancer_friction = []
 winch_friction = []
 motor_friction = []
@@ -106,6 +108,7 @@ floor_contact = []
 web_stretch = []
 web_damping = []
 gripper_time = ["gripper."]
+gripper_dynamics = ["gripper."]
 hard_stops = []
 holding_brake = []
 brake_delay = ["brake."]

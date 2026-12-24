@@ -147,6 +147,7 @@ fn a_worn_pin_lets_the_slider_hang_lower() {
     for (id, part, kind, masses) in [
         ("slider-crank", "rod", "bearing_worn", &["slider.mass_kg", "mass.payload_kg"][..]),
         ("toggle-press", "toggle", "pin_worn", &["ram.mass_kg", "mass.payload_kg"]),
+        ("toggle-press-screw", "toggle", "pin_worn", &["ram.mass_kg", "mass.payload_kg"]),
     ] {
         let cfg = find(id).unwrap().config();
         let mass: f64 = masses.iter().map(|key| cfg.f64(key).unwrap()).sum();
@@ -276,7 +277,10 @@ fn a_loose_rod_lets_the_forearm_rock() {
 fn a_stuck_valve_keeps_the_cylinder_where_it_is() {
     let farthest = |axis: &mut Sim| {
         let mut most = 0.0f64;
-        axis.run(3.0, |s| most = most.max(signal(s, "cylinder.z.position")));
+        for _ in 0..300 {
+            axis.run(0.01, |_| {});
+            most = most.max(signal(axis, "cylinder.z.position"));
+        }
         most
     };
     let entry = find("pneumatic-axis").unwrap();
@@ -287,6 +291,43 @@ fn a_stuck_valve_keeps_the_cylinder_where_it_is() {
     let freed = farthest(&mut axis);
     println!("stuck {stuck} m, freed {freed} m");
     assert!(stuck < 1e-3 && freed > 0.099, "stuck {stuck} m, freed {freed} m");
+}
+
+/// A proportional valve's spool that sticks in the middle of a move stays at that opening.
+#[test]
+fn a_stuck_spool_of_a_servo_valve_stays_at_its_opening() {
+    let mut axis = sim("servo-pneumatic-axis", &[], &at("valve.z", "stuck", 1.0, 0.15));
+    axis.command(Command::StartCycle).unwrap();
+    axis.run(0.15, |_| {});
+    let opening = signal(&axis, "cylinder.z.spool");
+    let mut farthest = 0.0f64;
+    for _ in 0..60 {
+        axis.run(0.01, |_| {});
+        farthest = farthest.max((signal(&axis, "cylinder.z.spool") - opening).abs());
+    }
+    println!("{opening}, moved by {farthest}, told {}", signal(&axis, "cylinder.z.valve_command"));
+    assert!(opening.abs() > 0.01 && farthest < 1e-3 * opening.abs(), "{opening}, moved by {farthest}");
+    assert!((signal(&axis, "cylinder.z.valve_command") - opening).abs() > 0.01, "nothing asked of it");
+}
+
+/// The same faults in the gripper that is a moving body. By hand: the piston's 1e-4 m^2 at 6 bar gives a jaw 60 N, of which the guide's
+/// friction takes 3; half a spring's fault leaves 0.65 of the 60: 36 N. Cups of 1.943e-3 m^2 at 89 kPa pull with 172.93 N; a leak half
+/// the law's, 1.5 times the generator's flow, leaves 1 / 2.5 of that, a generator at half its fault 0.65.
+#[test]
+fn a_moving_gripper_holds_less_too() {
+    let cups =
+        ["gripper.kind = \"vacuum\"", "gripper.stiffness_lateral_n_m = 1e4", "gripper.stiffness_axial_n_m = 1e4"];
+    for (edits, kind, by_hand) in [
+        (&[][..], "spring_weak", 0.65 * 60.0 - 3.0),
+        (&cups, "cup_leaks", 172.927 / 2.5),
+        (&cups, "supply_low", 0.65 * 172.927),
+    ] {
+        let mut portal = sim("gripper-portal", edits, &at("gripper", kind, 0.5, 0.0));
+        portal.run(0.5, |_| {});
+        let force = signal(&portal, "gripper.force");
+        println!("{kind}: {force} N, by hand {by_hand}");
+        assert!(signal(&portal, "payload") == 1.0 && (force / by_hand - 1.0).abs() < 0.02, "{kind}: {force} N");
+    }
 }
 
 const CUP: [&str; 9] = [
@@ -392,6 +433,7 @@ fn the_budget_closes_with_faults_of_the_winder_and_the_crane() {
 fn the_budget_closes_with_worn_pins_and_cams() {
     closes("slider-crank", &[], "rod", "bearing_worn");
     closes("toggle-press", &[], "toggle", "pin_worn");
+    closes("toggle-press-screw", &[], "toggle", "pin_worn");
     closes("disc-cam", &[], "cam", "worn");
 }
 
@@ -408,4 +450,5 @@ fn the_budget_closes_with_parts_that_fall_slide_or_stay() {
     closes("t-gantry", &TRAY, "payload", "slips");
     closes("wafer-handler", &[], "payload", "slips");
     closes("t-gantry", &[], "payload", "stuck");
+    closes("gripper-portal", &[], "gripper", "jaws_worn");
 }

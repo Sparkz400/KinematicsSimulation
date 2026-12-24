@@ -632,6 +632,10 @@ pub trait Mechanism: Send {
     fn loss_power(&self, _q: &[f64], _qd: &[f64]) -> f64 {
         0.0
     }
+    /// As `Machine::substeps_wanted`, for a contact on a passive joint, at all joints' q and qd: 1 by default.
+    fn substeps_wanted(&self, _q: &[f64], _qd: &[f64], _dt: f64) -> u32 {
+        1
+    }
     fn set_payload_attached(&mut self, attached: bool);
     /// As `Machine::set_payload_share`: the share of the payload carried, told after every `set_payload_attached`.
     /// Ignored by default: the payload comes and goes as a step.
@@ -2256,7 +2260,11 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     fn substeps_wanted(&self, s: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         let (n, h) = (self.n(), dt / f64::from(substeps));
         let (q, qd) = self.arms(s);
-        let stop_cuts = (0..n).map(|k| self.joints[k].drive.stop_substeps(q[k], qd[k], dt)).max().unwrap_or(1);
+        let mut stop_cuts = (0..n).map(|k| self.joints[k].drive.stop_substeps(q[k], qd[k], dt)).max().unwrap_or(1);
+        if !self.passive.is_empty() {
+            let (all, rates) = self.all_joints(s);
+            stop_cuts = stop_cuts.max(self.mechanism.substeps_wanted(&all, &rates, dt));
+        }
         let rigid = (!self.elastic).then(|| self.rigid_solve(s, torque).2);
         let damping: Joints = (0..n)
             .map(|k| {

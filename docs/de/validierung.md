@@ -319,6 +319,18 @@ Schrittmotor (`motor.kind = "stepper"`), in stepper: N = 50, k_t = k_E = 0,5 N m
 | Eine Last von 1,3 T_halt für 30 ms, Rastmoment 0,05 N m | Der Rotor kommt eine ganze Zahl elektrischer Umdrehungen zurück zur Ruhe: Schrittverluste in Vielfachen von vier Vollschritten, mindestens vier | 1 % von vier Schritten | `a_load_above_the_holding_torque_slips_by_whole_multiples_of_four_full_steps` |
 | Ruckbegrenzte Rampen an 0,01 kg m² auf 20 rad/s und auf 55 rad/s | 80 % des Kippmoments bleiben im Schritt, 110 % fallen heraus (Lastwinkel über π); bei 55 rad/s das Kippmoment von Hand 0,793 N m (Mittelpunkt der Spannungsscheibe (−0,570; 3,917) A, Radius 3,454 A auf dem Kreis von 2 A: Re I = 1,586 A) | 1e-3 N m | `a_ramp_beyond_the_pull_out_torque_stalls_and_one_at_80_percent_does_not` |
 | Die Riemenachse mit Schrittmotor (`machines/stepper-axis.toml`), ihr Zyklus; mit 25 kg Nutzlast | Jede Prüfung besteht, Lastwinkel 0,42 rad, 44 % der Kippmomentkennlinie, kein `motor-s1`; 26 kg · 5 m/s² · 0,016 m = 2,08 N m über dem Haltemoment von 1,11 N m: `stepper-synchronism` fällt über π durch; die Energiebilanz geht auf | 1e-6 (elektrisch), 1e-3 | `the_stepper_axis_runs_its_cycle_in_step_and_a_heavy_payload_makes_it_lose_steps`, motor_kinds |
+| Stromabsenkung im Stillstand | Haltemoment und Steifigkeit eines Schrittmotors fallen mit dem Anteil, darüber rutscht er; an der Riemenachse R I² = 0,9 · 3,5² = 11,025 W im Stehen vor der Verzögerung, 0,9 · 1,75² = 2,756 W danach | 1e-3 | `the_reduced_current_at_standstill_holds_its_share_of_the_torque`; `a_standing_stepper_with_reduced_current_heats_a_quarter_as_much_and_still_runs_its_cycle`, motor_kinds |
+
+Geregelter Schrittmotor (`drive.stepper_control = "closed_loop"`), in stepper_foc: derselbe Motor aus runden Zahlen an 24 V mit einem Geber, Stromregler T = 0,25 ms.
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Ein Momentensprung in Ruhe und bei 20 rad/s | 1 − 0,7531⁴ = 0,6783 des Sollwerts nach T (vier Schritte des abgetasteten Kreises); die elektrische Energie ist Kupferverlust, Arbeit und magnetische Energie | 5e-3; 2e-7 J von 0,2 J | `the_torque_follows_its_setpoint_with_the_current_loops_time_constant` |
+| Moment über der Drehzahl | 40 rad/s: 26 i² + 40 i − 176 = 0, 1,9439 A, 0,9719 N m; 60 rad/s: keines ohne Feldschwächung (Gegen-EMK 30 V über 24 V), mit ihr i_q = 1,4113 A bei i_d = −1,4171 A, 0,7057 N m; der laufende Antrieb gibt dort 0,70 N m ab | 1e-4; 1 % | `field_weakening_gives_the_hand_calculated_torque_above_the_voltage_limit` |
+| 1,3 N m gegen 1 N m für 10 ms | Mehr als 0,195 rad weggedrückt, das 1,5-Fache der 0,1257 rad, um die der gesteuerte rutscht, und danach zurück auf seinem Sollwert | 1e-4 rad | `an_overloaded_closed_loop_stepper_comes_back_to_its_setpoint` |
+| Ein falscher Rotorwinkel | cos 60° = das halbe Moment bei einer um 60° falschen Kommutierung; keines mit einem um 1,8° gerutschten Geber | 1e-3 N m | `a_wrong_rotor_angle_costs_the_cosine_of_its_electrical_angle` |
+| Der EMMT-ST-57-M mit Namen | Die von Festo gedruckten Kurven bei 48 V: 0,47 N m bei 1915 1/min und nichts über 2600 ohne, 0,6 N m bei 1999 und 0,242 N m bei 3782 1/min mit Feldschwächung | 2e-3 N m | `a_closed_loop_stepper_of_the_catalogue_has_the_makers_two_curves`, catalog_elements |
+| Die geregelte Riemenachse (`machines/stepper-servo-axis.toml`), ihr Zyklus; mit 12 kg Nutzlast | Jede Prüfung besteht; 4,24e-4 kg m² · 937,5 rad/s² + Reibung = 0,52 N m von 1,1 N m, Reserve höchstens 0,52 (0,42 mit der Schwingung des Riemens); 12 kg lassen keine, und die Achse kommt trotzdem an | 0,1 elektrische Umdrehung | `a_stepper_under_control_is_judged_by_its_torque_reserve_and_does_not_lose_its_position`, motor_kinds |
 
 Asynchronmotor (`motor.kind = "induction"`), in induction: vier Pole, 400 V, 50 Hz, 1440 1/min, R_s = 4,5 Ω, R_r = 3,5 Ω, L_m = 0,45 H, beide Streuungen 0,02 H, 600 V Zwischenkreis.
 
@@ -732,6 +744,12 @@ Der Zylinder aus `sim_components::pneumatic` (die Unit-Tests dort, ein Zylinder 
 | Bilanz des offenen Zylinders über einen Aus- und einen Einfahrhub mit Dichtungen, Endlagendämpfung und Wärmeübergang | Δ(Energie) = Enthalpie aus der Versorgung − in die Abluft + Wärme aus der Wand − Arbeit der Dichtungen und Dämpfer, jede als Zustand integriert | 1e-6 der entnommenen Enthalpie | `the_enthalpy_flows_balance_the_energy_of_an_open_cylinder` |
 | Konvergenz mit der Schrittweite: Hubzeit beim Teilschritt 15,6 µs und bei seiner Hälfte; die Hubzeiten der Maschinendatei mit 4 und 8 Teilschritten | dieselbe | 1 % | `the_stroke_time_converges_with_the_step`, `halving_the_step_leaves_the_stroke_time` |
 | Prüfungen des mitgelieferten Zyklus | Aufprallenergie ½ · 1,0 kg · 0,2156² = 0,023 J (auf 30 %: Der Kolben schwingt noch um seine gleichförmige Geschwindigkeit) gegen 0,4 J; Lastfaktor 9,807 N / 414,7 N = 0,0236 gegen 0,7; ein Grenzwert von 0,01 J fällt durch | wie angegeben | `the_cylinder_s_checks_are_judged` |
+| Die Frequenz des Schiebers für 95 Hz bei −3 dB und ζ 0,7; eine Kante halb offen in Reihe mit dem Schlauch; der Massenstrom hindurch | ω = 596,90 / 1,01005 = 590,96 1/s; (0,825⁻³ + 3⁻³)^(−1/3) = 0,81936 l/(s bar); mit b = 0,0663 bei einem Verhältnis von 0,1445 6,78556e-3 kg/s | 1e-5 | `a_proportional_valve_meters_by_its_spool_s_place` |
+| Der Schieber, bei seiner Grenzfrequenz mit 1 % angeregt | Amplitude 1 % / √2 | 0,2 % | derselbe |
+| Druck hinter einer geschlossenen Mitte und die Frequenz des Kolbens darauf, 0,5 kg in Hubmitte | 531 054 Pa; ω0² = κ (p1 A1²/V1 + p2 A2²/V2) / m = 39 025,7 1/s², 31,44 Hz | 1e-5; 1e-4; Schwingung 0,2 % | `the_piston_rings_at_the_frequency_the_loop_reckons_with` |
+| Eine Stange von 0,5 kg, die an einem freien Schlitten 100 mm ausfährt, zusammen 7,885 kg mit Riemen und Rotor | der Schlitten geht 100 · 0,5 / 7,885 = 6,341 mm zurück | 0,2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
+| Eine Stange mit 2,5 kg in der Mitte ihres Hubs bei 0,3 m/s, auf einem Gestell von 100 kg an 2,5e7 N/m längs von ihr | die Feder des Gestells hat 2,5 · 0,3 = 0,75 N s aufgenommen und am Ende keinen; auf einem, das auch kippt, schließt die Energiebilanz auf 1e-6 | 5 % | `a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`, `the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way` |
+| Das servopneumatische Z, nach x 0,3 m, z 40 mm geschickt | dort auf 0,1 mm und 0,5 mm; jede Prüfung besteht; mit `loop_damping = 1.5` meldet die Stabilitätsprüfung 1000, es folgt 1,8-mal schlechter und ruht 0,78 mm daneben | wie angegeben | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
 | Ein Zylinder, der für den Schritt zu steif ist | mit `error-cylinder-unstable` abgelehnt (1e-9 m³ Totvolumen) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Handrechnungen: Wickler mit Tänzer
@@ -775,6 +793,20 @@ Die Kniehebelpresse `toggle-press` von `machine-crank-cam` (Tests in ihrem `src/
 | Energie eines Umformhubs | In das Teil 22 J (die Fläche der Tabelle) abzüglich 12000 u − 1e6 u² über die letzten u = 0,2308 mm, 19,284 J; in das Gestell F² / 2k = 1,331 J; 20,615 J; Σ τ Δφ des Motors aus der Ruhe 5,5 mm darüber bis zur Ruhe am Totpunkt, starr und verlustfrei | 1 % | `a_forming_stroke_takes_the_hand_worked_energy_from_the_motor` |
 | Reibungsvorsteuerung aus dem Modell | (1 N m + 0,2 · 2 rad/s) / (10 · 0,97) + 0,05 + 2e-4 · 20 = 0,1983299 N m und der Verlust auf die −0,071793 N m der Glieder und des Stößels bei gleichmäßig drehender Kurbel: 0,1981079 vorwärts, −0,1985519 rückwärts | 1e-6 | `the_steady_friction_is_the_hand_calculated_one` |
 | Standardprüfungen, Prüfurteile | Die Standardprüfungen (mit Schwerkraft: Die Mitte des Kurbelbereichs liegt dort, wo das Gewicht des Stößels zum Totpunkt zieht, stabil); der mitgelieferte Zyklus und `toggle-press-cam.toml` bestehen jedes Prüfurteil | die der Standardprüfungen | `toggle_press_passes_the_standard_suite`, `every_default_cycle_and_every_cam_passes_its_verdicts` |
+
+### Form mit Spindel
+
+`toggle-press-screw` (Tests in `src/toggle_screw_tests.rs`): dieselben Glieder, das Schwenklager bei (0,32; −0,15) m, die Glieder
+gestreckt bei 95 mm Weg der Mutter. Die unabhängigen Zahlen kommen aus dem Dreieck O-Knie-Schwenklager, aus zentralen
+Differenzen und aus dem doppelt ausgerechneten Schub (Kräfte an den Körpern, Arbeit des Ganzen).
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Stößel und Übersetzung | 21 mm vor dem Totpunkt φ = 0,1404860, der Stößel 2,955582 mm oben, x' = 0,2830365; 85 mm: 0,6156138, 55,07426 mm, 1,554132; an ihm φ' = −1/a = −6,666667, x' = 0, x'' = −(1/a + 1/b) = −13,333333 1/m, α'' = −1/(a e) = −20,833333 1/m²; jede Änderungsrate die Differenz ihrer Lage; die Inverse | 1e-6 | `the_nut_moves_the_ram_as_the_hand_worked_triangle` |
+| Bezogene Masse, Schub | 2/3 + 1,5 + 1 = 3,166667 kg am Totpunkt; der Schub aus den Kräften an Stößel, Gliedern, Knie und Gehäuse = M q̈ + h + F x' in fünf Zuständen | 1e-6 | `the_screw_s_thrust_by_the_forces_is_the_one_by_the_work` |
+| Halten der Presskraft | 12,2 mm vor dem Totpunkt F = (10000 + 4e6 · (1 − 0,993979) · 1e-3) / 1,08 = 9281,56 N hinter 185,6 µm Dehnung des Gestells, x' = 0,1632345: Schub 1515,07 N, Motor 1515,07 · 0,01 / 2π = 2,41131 N m, in der laufenden Maschine, wo das Nachgeben der Spindel am Stößel 8 N kostet | 1 N; 3e-3 N m | `the_motor_holds_the_press_force_through_the_screw_and_the_knee` |
+| Kraftvermögen, Knicken, Drehzahl | 15 · 2π / 0,01 · 0,9 = 8482,30 N Schub, 5457,9 N am Stößel 55 mm oben; Knicken 0,25 π² E I / l² = 38,89 kN durch 2; die erste kritische Drehzahl der freien Welle 7034 1/min, 0,8 davon erlaubt; C0a / 2 = 13 kN | 0,1 N; 5 N; 1 1/min | `the_screw_is_checked_for_speed_and_buckling_and_bounds_the_press_force` |
+| Standardprüfungen, Prüfurteile | Die Standardprüfungen; der mitgelieferte Zyklus und `toggle-press-screw-cam.toml` bestehen jedes Prüfurteil | die der Standardprüfungen | `screw_toggle_press_passes_the_standard_suite`, `every_default_cycle_and_every_cam_passes_its_verdicts` |
 
 ## Handrechnungen: Rundschalttisch
 
@@ -903,12 +935,13 @@ Die Fehler aus `[[fault]]` ([Modellreferenz](modellreferenz.md#fehlereinspeisung
 | Ein hängen gebliebener Kranhaken mit 5e5 N/m | das Seil trägt das mal den Weg des Hakens mehr | 2 % | `a_caught_hook_loads_the_rope_by_what_holds_it` |
 | Ein Tänzer mit einem Zehntel seiner Luft, 100 N Bahnzugkraft | m g + 0,1 (2 T − m g), je zur Hälfte in jedem Bahnstück: 27,65 N | 3 % | `a_dancer_without_air_lets_the_web_go_slack` |
 | Eine Hülse, die das halbe Moment der Bahn hält; ein Abwickler, dessen Bremse offen bleibt, Antriebe aus | (T r − 7,5 N m) / J = 16,72 rad/s²; T r / (J + i² J_r) = 30,8 rad/s² | 3 % | `a_slipping_core_lets_the_web_turn_the_roll`, `an_unwinder_without_its_brake_coasts` |
-| Der Bolzen einer Schubkurbel und der einer Kniehebelpresse mit 0,2 mm Spiel | Schieber und Stößel hängen 0,1 mm + m g / 1e8 tiefer | 1 % | `a_worn_pin_lets_the_slider_hang_lower` |
+| Der Bolzen einer Schubkurbel und der beider Kniehebelpressen mit 0,2 mm Spiel | Schieber und Stößel hängen 0,1 mm + m g / 1e8 tiefer | 1 % | `a_worn_pin_lets_the_slider_hang_lower` |
 | Eine um 0,3 mm verschlissene Kurvenscheibe | 0,3 mm weniger beim höchsten Hub | 1 µm | `a_worn_cam_lifts_its_follower_less` |
 | Die Z-Achse des T-Portals mit 0,2 mm Spiel, 100 N an ihrem Werkzeug (das Crate und seine Maschinendatei) | 0,2 mm (1 / k_l + h h_t / k_t) / (1 / k_l + h² / k_t) = 0,517 mm | 2 % | `a_loose_tool_goes_to_the_end_of_its_play` |
 | Ein Sauger von 7 cm² mit 2 kg, mit Leck oder schwachem Erzeuger; Backen mit 30 N und μ 0,5 | lassen bei Schwere 0,619 und 0,928 los; bei 0,495 | darunter hält er, darüber fällt das Teil | `a_gripper_that_holds_less_lets_the_part_fall` |
+| Dieselben Fehler bei halber Schwere mit `effects.gripper_dynamics`, und Backen, die nur noch ein Zehntel ihrer Reibung haben | die Backen drücken mit 0,65 · 60 - 3 = 36 N, die Sauger ziehen mit 69,2 N (Leck) und 112,4 N (schwacher Erzeuger) statt 172,9 N; das Teil fällt mit g - 6 m/s² durch die Backen | 2 %; 3 % | `a_moving_gripper_holds_less_too`, `a_part_falls_through_worn_jaws` |
 | Ein Teil auf verschlissenen Auflagen, 0,09 g Reibung bei einem Anfahren mit 4 m/s² auf 0,1 m/s | bleibt um (a − b) T² / 2 + (a − b)² T² / 2 b = 4,42 mm zurück | 3 % | `a_part_on_worn_pads_slides` |
-| Ein Teil von 2 kg, das im Greifer hängen bleibt; ein Ventil, das klemmt | m g r / i mehr Moment; der Zylinder bleibt in seiner Endlage und fährt, sobald das Ventil frei ist | 1 %; 1 mm | `a_part_that_sticks_stays_on_the_axis`, `a_stuck_valve_keeps_the_cylinder_where_it_is` |
+| Ein Teil von 2 kg, das im Greifer hängen bleibt; ein Ventil, das klemmt | m g r / i mehr Moment; der Zylinder bleibt in seiner Endlage und fährt, sobald das Ventil frei ist, ein Proportionalventil bleibt bei seiner Öffnung | 1 %; 1 mm; 0,1 % | `a_part_that_sticks_stays_on_the_axis`, `a_stuck_valve_keeps_the_cylinder_where_it_is`, `a_stuck_spool_of_a_servo_valve_stays_at_its_opening` |
 | Jeder dieser Fehler, der während eines Zyklus oder einer Bewegung kommt | die Energiebilanz geht auf | 1e-3 der Zufuhr | `the_budget_closes_with_*`, `the_budget_closes_on_*` in `faults_own.rs`, `faults_parallel.rs`, `faults_stand.rs`, `faults_structure.rs` |
 | Jede Verschleißregel, Schwere 1, an jeder Maschine und Maschinendatei, für die sie gilt | die Maschine der Konfiguration mit von Hand skalierten Werten | 0 (Bit für Bit); und irgendwo nicht die gesunde | `every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled` |
 | Verschmutzte Kühlung bei 0,5, Gesetz 1,5 | Wärmewiderstand das 1,25-Fache (1,5 → 1,875 K/W), die Zeitkonstante mit ihm; der Anstieg im ersten Schritt (1 − exp(−dt/τ)) R P | 1e-12 (Zeitkonstante 1e-9) | `fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_same_factor` |
@@ -1207,6 +1240,23 @@ Tests in [`liquid.rs`](../../crates/sim-components/src/liquid.rs) und [`sim-mach
 | Ein Wagen von 2 kg ohne Antrieb unter dem Becher, losgelassen mit dem Wasser bei 0,05 rad | 3,02 Hz × √(1 + m₁/M) = 3,167 Hz, 0,24 mm von Ende zu Ende | 3,167 Hz, auf 2 % |
 | Die Riemenachse mit 1,70 kg Wasser, eine halbe Periode nach dem Start | m₁ a r / i = 2,22e-3 N m mehr als dieselbe Masse fest eingespannt | 2,33e-3 N m; die Energiebilanz geht auf |
 
+## Handrechnungen: der Greifer als bewegter Körper
+
+Tests in [`grasp.rs`](../../crates/sim-components/src/grasp.rs) und [`sim-machines/tests/grasp.rs`](../../crates/sim-machines/tests/grasp.rs).
+
+| Größe | Von Hand | Simuliert |
+| --- | --- | --- |
+| Sauger von 10 cm² an 20 cm³, 1,6e-4 m³/s bis 80 kPa, Leck 0,4e-4 m³/s | 64 kPa am Ende, 0,1 s: 40,456 N nach 0,1 s; 60 kPa nach 0,27726 s; bei 10 kPa losgelassen nach 0,046408 s | auf 1e-5 |
+| Elektrische Backen, 5 mm mit 0,05 m/s, 60 N, Finger 1e5 N/m | 40 N nach 108,28 ms, 60 N am Ende | auf 0,4 % |
+| Pneumatische Backen, 1 cm² bei 6 bar, mit 3 N Reibung | 60 N, 57 N | auf 0,1 %, 0,5 % |
+| Ihre Kammer von 3 cm³, die sich durch 0,3 l/(s bar) füllt, solange die Strömung überkritisch ist | 6,9935e7 Pa/s: 1,5596 ms | auf 0,2 % |
+| 1 kg an 1e4 N/m bei 5 m/s², ungedämpft | am weitesten zurück 1 mm nach 31,42 ms; +5 cos(100 t) N auf die Maschine | auf 0,1 %, 0,02 N |
+| Schwerpunkt 50 mm unter dem Griff, 20 N m/rad, 5 m/s² | 0,25 / 20,4903 = 0,0122009 rad, 1,110 mm daneben | auf 1e-4 |
+| Sauger, die mit dem doppelten Gewicht ziehen, μ 0,5, bei 4 und 6 m/s² | bleibt; rutscht 5,48 mm in 0,1 s | 0; auf 2 % |
+| Backen mit 60 N, μ 0,05, unter 1 kg | fällt mit 3,807 m/s²: 4,76 mm in 50 ms | auf 3 % |
+| Ein freier Schlitten von 6,385 kg mit 2 kg an 1e5 N/m | 24,520 ms (28,10 ms, wäre der Schlitten festgehalten), nach 0,4 s ebenso weit | auf 0,5 %, 2 % |
+| Das Portal mit Backen und mit Saugern | jede Prüfung besteht, die Energiebilanz geht auf | |
+
 ## Handrechnungen: Pressen, Festanschläge
 
 Tests in [`sim-machines/tests/press.rs`](../../crates/sim-machines/tests/press.rs), an der Riemenachse ohne Reibung und Nachgiebigkeit.
@@ -1312,7 +1362,7 @@ Tests in [`mimo.rs`](../../crates/sim-components/src/mimo.rs) und [`full_physics
 - Was sich löst (`pulley/slip`, `clamp/slip`, `web/slip`, die Spiele), ist gegen Handrechnungen und die Energiebilanz geprüft (`faults_loose.rs`), nicht gegen eine lose Nabe an einer Maschine. Die Reibung ist die von Coulomb mit einem Niveau: kein Unterschied zwischen Haften und Gleiten, kein Verschleiß beim Gleiten. Eine lose Riemenklemme lässt Riemen heraus und nimmt ihn nie zurück. Das Spiel eines Bolzens ist Spiel am Antrieb, nicht das Klappern der Stange quer zu sich selbst.
 - Kein Fehler wurde mit einem echten Ausfall verglichen. Die Zeit bis zum Erkennen durch die Antriebsüberwachung ist die der Überwachungen des Modells, nicht die eines Herstellers.
 - Ein erzwungener Zahnsprung ist eine Teilung des Riemens in dem Schritt, in dem der Fehler beginnt (von Hand: 1/2 EA p^2 (1/L1 + 1/L2), 27,7 J an der mitgelieferten Einzelachse, auf -7 % / +1 % getestet), und der steife Riemen springt danach von selbst weiter (im gemessenen Lauf insgesamt 4 Sprünge); die Bilanz geht auf 0,12 % dieser Energie auf. Ein gerissenes Seil wird aus den Kräften der Plattform, denen der Trommel und der Energie zugleich herausgenommen; die Zeile des Fehlers am ebenen Roboter ist auf 2 % gegen 1/2 T^2 l / EA geprüft. Der Riss eines Seils am starren Modell wird absichtlich abgelehnt (`error-fault-needs-effect`: `cable_stretch`): Das starre Modell hat keinen Zustand für eine Winde, die kein Seil mehr hält, und deren Motorarbeit hätte keinen Ort. Eine Bremse, die an einer senkrechten Achse versagt, ist `brake/stuck_open` (fällt), `motor/brake_wear` (rutscht mit dem verbleibenden Moment) und `brake/stuck_closed`; eine weitere Art gibt es nicht. Der Zahnsprung des Getriebes (`gearbox/tooth_skip`) ist ein Sprung seines Eingangs um `tooth_skip_rad`, nicht das Ratschen eines Wellgetriebes unter Überlast; die Last einmal je Umdrehung ist ein Moment auf der Welle (`motor.<id>/eccentric_load`), dessen Arbeit in der Zeile `fault` verbucht wird. Die kritische Drehzahl einer verbogenen Spindel ist nicht gebaut.
-- Die Energiebilanz des T-Portals mit gerissenem Riemen und eingeschalteten Endanschlägen liegt um bis zu 1,5 % der Zufuhr daneben (0,9 % im mitgelieferten Lauf): Der Dämpfer des Anschlags schaltet sich bei der Berührung ein, ein Sprung der Verlustleistung um 34 kW, und die Bilanz nimmt die Verluste am Ende jedes Basisschritts, der Sprung kostet also bis zu seine Größe mal den Schritt, mit beiderlei Vorzeichen, je nachdem, wo die Berührung in einem Schritt liegt (-0,43 J bei 62,5 µs, +0,17 J bei 31 µs, 0,0008 J bei 15,6 µs; 0,013 J, wenn der Fall allein mit dem Verlust alle 2 µs integriert wird, und nichts mit ausgeschaltetem Dämpfer). Es ist die Abtastung der Bilanz, nicht das Modell; die Bilanz verfeinert an Berührungen nicht. Ohne die Anschläge lässt ein gerissener Riemen den Schlitten über seinen Hub hinaus fallen, wo die Geometrie des Riemens nichts bedeutet, und die Lücke wächst mit der Dauer dieses Falls.
+- Die Energiebilanz des T-Portals mit gerissenem Riemen schließt mit eingeschalteten Endanschlägen auf 0,01 % der Zufuhr (−0,006 von 49,3 J): Die Verluste eines Dämpfers, der auf einmal zupackt, werden über die Teilschritte des Grundschritts summiert (bis zum 23. Dezember 2026 wurden sie an seinem Ende genommen, bis zu 1,5 % daneben). Ohne die Anschläge lässt ein gerissener Riemen den Schlitten über seinen Hub hinaus fallen, wo die Geometrie des Riemens nichts bedeutet, und die Lücke wächst mit der Dauer dieses Falls.
 - Die Plattform eines gebrochenen Deltas schwingt länger als eine echte: Reibung der Kugelgelenke, Gelenke, die an ihrem Endwinkel herausspringen, und das Aufeinandertreffen von Stangen, Armen und Plattform sind nicht modelliert, und Steifigkeit und Dämpfung der Stangen sind Schätzungen. Was abgefallen ist, drückt auf nichts. Für eine gebrochene Stange des D2, des Tripods und der Hexapoden gibt es kein Modell.
 
 **Parameter.** Diese sind in jeder Konfiguration Schätzungen, und nichts prüft sie:

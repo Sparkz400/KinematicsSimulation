@@ -9,6 +9,8 @@
 //! - `payload/slips`: a part that stands on the tool (`payload.product`, or a wafer on its pads, `[wafer]`) has less friction under it.
 //! - `payload/stuck`: what was gripped is not let go.
 //!
+//! With effects.gripper_dynamics the first four act in that model (`grasp::Grasp::weaken`), which says what slips and what is lost.
+//!
 //! A part that asks more than the cup or the jaws hold (`gripper::Handling`) is lost until the next grip. One that stands slides: it
 //! follows the tool with the friction's acceleration a_f = mu (g + a_z + its vacuum's) at the most. While it slides the machine's own model
 //! carries no part; the tool feels its weight and its friction, F = -m (a_f, g + a_z), instead. The work of F is the payload's row of the
@@ -39,6 +41,8 @@ pub fn lacks(cfg: &Config, kind: &str) -> Option<String> {
             Some("gripper.kind = \"mechanical\"".into())
         }
         "jaws_worn" | "spring_weak" => missing(&JAWS),
+        // (A part in a gripper that is simulated hangs in its grip.)
+        "slips" if crate::grasp::on(cfg).unwrap_or(false) => Some("effects.gripper_dynamics = false".into()),
         "slips" if Support::from_config(cfg).is_none() => {
             Some("payload.product.support = \"stands\", payload.product.friction_coefficient".into())
         }
@@ -138,6 +142,28 @@ fn slopes(machine: &dyn Machine, tool: &[f64]) -> Vec<V3> {
     (0..tool.len()).map(along).collect()
 }
 
+/// The severity of a fault under way and its law's value.
+fn at(faults: &Injection, part: &str, kind: &str) -> Option<(f64, f64)> {
+    let of = |(f, s): (&crate::inject::Fault, &f64)| (f.part == part && f.kind == kind).then_some((*s, f.full));
+    faults.faults.iter().zip(&faults.applied).filter_map(of).find(|(s, _)| *s > 0.0)
+}
+
+/// The share of a sound value left at a fault's severity, its law giving that at 1.
+fn left(faults: &Injection, part: &str, kind: &str) -> f64 {
+    at(faults, part, kind).map_or(1.0, |(s, full)| 1.0 + s * (full - 1.0))
+}
+
+/// The gripper's faults for `grasp::Grasp::weaken`.
+pub fn weakened(faults: &Injection) -> [f64; 4] {
+    let leak = at(faults, "gripper", "cup_leaks").map_or(0.0, |(s, full)| s * full);
+    [
+        leak,
+        left(faults, "gripper", "supply_low"),
+        left(faults, "gripper", "jaws_worn"),
+        left(faults, "gripper", "spring_weak"),
+    ]
+}
+
 fn length(v: V3) -> f64 {
     dot(v, v).sqrt()
 }
@@ -152,17 +178,18 @@ impl LettingGo {
             return Ok(None);
         }
         let get = |key: &str| cfg.positive(key);
+        let grasped = crate::grasp::on(cfg)?;
         let cup = match lacks(cfg, "cup_leaks") {
-            None => Some([
+            None if !grasped => Some([
                 get("gripper.vacuum_pa")?,
                 get("gripper.cup_volume_m3")? / get("gripper.generator_flow_m3_s")?,
                 get("gripper.cup_area_m2")?,
             ]),
-            Some(_) => None,
+            _ => None,
         };
         let jaws = match lacks(cfg, "jaws_worn") {
-            None => Some([get(JAWS[0])?, get(JAWS[1])?]),
-            Some(_) => None,
+            None if !grasped => Some([get(JAWS[0])?, get(JAWS[1])?]),
+            _ => None,
         };
         let state =
             State { vacuum: cup.map_or(0.0, |c| c[0]), motion: HeldMotion::new(machine.axes()), ..State::default() };
@@ -180,12 +207,8 @@ impl LettingGo {
 
     /// The part over the step that has just ended, `dt` long, the machine at `state`, the control holding the share `share` of it.
     pub fn step(&mut self, machine: &dyn Machine, state: &[f64], faults: &Injection, share: f64, dt: f64) {
-        let at = |part: &str, kind: &str| -> Option<(f64, f64)> {
-            let of = |(f, s): (&crate::inject::Fault, &f64)| (f.part == part && f.kind == kind).then_some((*s, f.full));
-            faults.faults.iter().zip(&faults.applied).filter_map(of).find(|(s, _)| *s > 0.0)
-        };
-        // Share of a sound value left at severity s, the law giving that at 1.
-        let left = |part: &str, kind: &str| at(part, kind).map_or(1.0, |(s, full)| 1.0 + s * (full - 1.0));
+        let (at, left) =
+            (|part: &str, kind: &str| at(faults, part, kind), |part: &str, kind: &str| left(faults, part, kind));
         let n = machine.axes().len();
         let (mut tool, mut rate) = (vec![0.0; n], vec![0.0; n]);
         machine.tool_state(state, &mut tool, &mut rate);

@@ -898,6 +898,35 @@ impl Machine for Based {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
     }
+    fn set_tool_setpoint(&mut self, setpoint: Option<[&[f64]; 3]>) {
+        self.inner.set_tool_setpoint(setpoint)
+    }
+    fn own_errors(&self, out: &mut [f64]) {
+        self.inner.own_errors(out)
+    }
+    fn base_ride(&self, state: &[f64], along: &[f64], dir: [f64; 3]) -> Option<(Vec<f64>, [f64; 3])> {
+        let (n, m) = (self.n(), self.springs.len());
+        let (mut pose, mut vel) = (vec![0.0; along.len()], vec![0.0; along.len()]);
+        self.inner.tool_state(&state[..n], &mut pose, &mut vel);
+        let at = self.inner.scene_point(&pose).unwrap_or_default();
+        let arm = std::array::from_fn(|k| at[k] - self.pivot[k]);
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let mut beyond = [0.0; 3];
+        let slope = |(j, &dof): (usize, &usize)| {
+            let mut unit = [0.0; 6];
+            unit[dof] = 1.0;
+            let turned = cross([unit[3], unit[4], unit[5]], arm);
+            let whole = dot(&unit[..3], &dir) + dot(&turned, &dir);
+            // The tool axes show some of it already (`tool_state`).
+            let shown = dot(&self.tool_shift(&pose, &unit), along);
+            beyond[0] += (whole - shown) * state[n + j];
+            beyond[1] += (whole - shown) * state[n + m + j];
+            beyond[2] += (if self.reaction.is_some() { whole } else { 0.0 } - shown) * state[n + j];
+            whole
+        };
+        let slopes = self.springs.dofs.iter().enumerate().map(slope).collect();
+        Some((slopes, beyond))
+    }
     fn substeps_wanted(&self, state: &[f64], torque: &[f64], dt: f64, substeps: u32) -> u32 {
         self.inner.substeps_wanted(&state[..self.n()], torque, dt, substeps)
     }

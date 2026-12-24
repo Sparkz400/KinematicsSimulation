@@ -3,7 +3,7 @@
 use crate::control::{Command, CommandError, Controller, LimitViolation, check_limits, in_range};
 use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Relaxing, Rk4, Scene, SignalInfo,
-    TEMPERATURE_PREFIX, ThermalPart, advance_refined,
+    TEMPERATURE_PREFIX, ThermalPart,
 };
 
 /// A part of the machine that warms with its loss power (`Machine::thermal_parts`, effects.part_heating): one thermal
@@ -149,6 +149,27 @@ fn tool_push_forces(
     (force, pos, total)
 }
 
+/// A force on each of the tool's axes as what it is on the machine's contact coordinates at `state` (`Machine::contact_state`), by
+/// its virtual work.
+pub(crate) fn on_contacts(machine: &dyn Machine, state: &[f64], force: &[f64]) -> Vec<f64> {
+    let n = machine.contact_axes();
+    let (mut at, mut rate) = (vec![0.0; n], vec![0.0; n]);
+    machine.contact_state(state, &mut at, &mut rate);
+    let tool_at = |at: &[f64]| {
+        let (mut tool, mut state_at, mut rate) = (vec![0.0; force.len()], Vec::new(), vec![0.0; force.len()]);
+        machine.contact_placed(state, at, &mut state_at);
+        machine.tool_state(&state_at, &mut tool, &mut rate);
+        tool
+    };
+    let along = |m: usize| {
+        let (mut up, mut down) = (at.clone(), at.clone());
+        (up[m], down[m]) = (at[m] + SLOPE_STEP, at[m] - SLOPE_STEP);
+        let moved = tool_at(&up).into_iter().zip(tool_at(&down)).map(|(u, d)| (u - d) / (2.0 * SLOPE_STEP));
+        moved.zip(force).map(|(by, f)| f * by).sum()
+    };
+    (0..n).map(along).collect()
+}
+
 /// At one stage of the integration: the pushes' force on the tool at the mechanical state `mech`, given to the machine
 /// (`Machine::set_tool_force`), as the motors' pushes are worked out at every stage; returns the power they take out of
 /// the machine, -F . v, and the power moving obstacles push with, W. `pos`, `vel` and `force` are buffers as long as the contact coordinates.
@@ -289,6 +310,10 @@ pub struct Sim {
     slosh: Option<crate::liquid::Slosh>,
     /// A part the gripper loses, lets slip or does not let go, where a fault asks for it (`letting_go`).
     letting_go: Option<crate::letting_go::LettingGo>,
+    /// The gripper as a moving body with the part on its give (effects.gripper_dynamics), and whether the config has that
+    /// switch, on or off: the signals are there with it.
+    pub grasp: Option<crate::grasp::Grasp>,
+    grips: bool,
     /// Per obstacle the clearance after the last step (`check_obstacles`).
     gaps: Vec<f64>,
     /// The obstacles' pushes over the step under way, and the motor angles they are linear about.
@@ -305,6 +330,18 @@ pub struct Sim {
     cuts: u32,
     /// How many base steps were cut finer for the machine (`cuts` above 1) since the start.
     pub refined_steps: u64,
+    /// The mean of each loss power (`Machine::loss_powers`) over the last step, W, summed over its sub-steps, where the step
+    /// was cut finer; else empty. A stop's damper takes hold at once: the power at the step's end missed it by up to a
+    /// base step of its height, 0.6 % of the supply of a toggle press falling onto its stop.
+    pub(crate) step_losses: Vec<f64>,
+}
+
+/// Adds the machine's loss powers at `state` times `share` (a sub-step's of the step) to `sums` (`Sim::step_losses`).
+fn add_losses(machine: &dyn Machine, state: &[f64], torque: &[f64], share: f64, sums: &mut Vec<f64>) {
+    let mut now = Vec::new();
+    machine.loss_powers(state, torque, &mut now);
+    sums.resize(now.len(), 0.0);
+    sums.iter_mut().zip(now).for_each(|(sum, power)| *sum += share * power);
 }
 
 /// The first contact of a run with an obstacle: when (the end of the base step that found it, s), at which tool pose,
@@ -373,6 +410,8 @@ pub struct Snapshot {
     slosh: Option<crate::liquid::Slosh>,
     #[serde(default)]
     letting_go: Option<crate::letting_go::State>,
+    #[serde(default)]
+    grasp: Option<crate::grasp::Grasp>,
 }
 
 /// A path in place of the cycle (`[path]` of a config, see `with_path`): the text of a path file or a program
@@ -849,10 +888,14 @@ impl Sim {
         let strength = strength_of(cfg, machine.as_ref(), &state)?;
         let slosh = control.sloshes(cfg, machine.as_ref())?;
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
+        let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
+        let grips = cfg.get("effects.gripper_dynamics").is_ok();
         let mut sim = Self {
             strength,
             slosh,
             letting_go,
+            grasp,
+            grips,
             rk: Rk4::new(state.len()),
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES),
             joint: Vec::new(),
@@ -908,6 +951,7 @@ impl Sim {
             absorbed: 0.0,
             cuts: 1,
             refined_steps: 0,
+            step_losses: Vec::new(),
         };
         sim.control.switches = switches_of(entry, cfg)?;
         // Homed on a bad switch from the start on, before the first command is planned from where the drives believe they stand.
@@ -1120,6 +1164,12 @@ impl Sim {
         if let (Some(new), Some(old)) = (&mut self.slosh, old) {
             new.carry_on(old);
         }
+        let closed = self.control.gripper_closed();
+        let old = std::mem::replace(&mut self.grasp, crate::grasp::Grasp::from_config(cfg, machine.axes(), closed)?);
+        if let (Some(new), Some(old)) = (&mut self.grasp, old) {
+            new.carry_on(old);
+        }
+        self.grips = cfg.get("effects.gripper_dynamics").is_ok();
         let now = self.time();
         self.obstacles.iter_mut().for_each(|o| o.move_to(now));
         let limits: Vec<f64> = self.machine.loose().iter().map(|(_, l)| l.limit).collect();
@@ -1215,6 +1265,7 @@ impl Sim {
             absorbed: self.absorbed,
             slosh: self.slosh.clone(),
             letting_go: self.letting_go.as_ref().map(|l| l.now.clone()),
+            grasp: self.grasp.clone(),
         }
     }
 
@@ -1274,6 +1325,7 @@ impl Sim {
         if let (Some(l), Some(now)) = (&mut self.letting_go, &s.letting_go) {
             l.now = now.clone();
         }
+        self.grasp = s.grasp.clone().or(self.grasp.take());
         // The pushes are those of the next step, which works them out afresh; until then the restored state has none.
         self.pushes.clear();
         // What the machine keeps between steps, as `step` sets it.
@@ -1465,11 +1517,16 @@ impl Sim {
             }
         }
         self.unmirror_model();
+        // (A setpoint is part of the machine's memory: after what the model gives back.)
+        let c = &self.control;
+        self.machine.set_tool_setpoint(c.enabled().then_some([&c.set_pos, &c.set_vel, &c.set_acc]));
         // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
         // refused as the cycle's segment is at load (`Machine::refuses_pick`), as the grip starts: the step the machine
         // would take its first share of the payload (all of it at once, or the first of the gripper's close time with
         // effects.gripper_time). The payload stays off and the gripper stops.
-        let mut share = self.control.payload_share();
+        // A part that has come out of the gripper (`grasp`) is gone until the next is gripped.
+        let lost = self.grasp.as_ref().is_some_and(|g| g.lost());
+        let mut share = if lost { 0.0 } else { self.control.payload_share() };
         if self.payload_share == 0.0 && share > 0.0 {
             let motors = self.machine.motors().len();
             let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
@@ -1483,8 +1540,9 @@ impl Sim {
             }
         }
         // With effects.gripper_time the share changes every step while the gripper acts, and with it the energy.
-        if self.control.payload_attached != self.payload_attached || share != self.payload_share {
-            (self.payload_attached, self.payload_share) = (self.control.payload_attached, share);
+        let attached = self.control.payload_attached && !lost;
+        if attached != self.payload_attached || share != self.payload_share {
+            (self.payload_attached, self.payload_share) = (attached, share);
             let before = self.machine.energy(&self.state);
             self.hand_plant_payload();
             self.payload_energy += self.machine.energy(&self.state) - before;
@@ -1517,13 +1575,10 @@ impl Sim {
             vel.iter().map(|v| v * v).sum::<f64>().sqrt()
         });
         self.pushes();
-        // The plain advance of a disabled machine cuts its own steps (`advance_refined`); the others need the cuts first.
         let disturbed = !self.loads.is_empty();
-        let plain = !self.control.enabled() && self.pushes.is_empty() && !disturbed;
-        if !plain {
-            self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
-                .clamp(1, sim_core::MOST_CUTS);
-        }
+        self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
+            .clamp(1, sim_core::MOST_CUTS);
+        self.step_losses.clear();
         if self.control.enabled() {
             self.advance_with_windings();
         } else {
@@ -1534,8 +1589,8 @@ impl Sim {
                 self.machine.motor_state(&self.state, angle, speed);
                 angle.clone()
             });
-            if plain {
-                self.cuts = advance_refined(
+            if self.pushes.is_empty() && !disturbed && self.cuts == 1 {
+                sim_core::advance(
                     self.machine.as_ref(),
                     &mut self.rk,
                     &mut self.state,
@@ -1669,7 +1724,7 @@ impl Sim {
         };
         // The probe also clears the force of the last step.
         let slides = self.letting_go.as_ref().is_some_and(|l| l.slides());
-        let pushed = self.crash || self.workpiece.is_some() || self.slosh.is_some() || slides;
+        let pushed = self.crash || self.workpiece.is_some() || self.slosh.is_some() || slides || self.grasp.is_some();
         let tool_route = pushed && self.machine.set_tool_force(&vec![0.0; contact]);
         self.tool_push = false;
         let near: Vec<usize> = (0..self.obstacles.len())
@@ -1690,7 +1745,7 @@ impl Sim {
             machine.motor_state(&self.state, &mut angle, &mut speed);
         }
         angle.truncate(dim);
-        // The liquid's force on the tool's axes by its virtual work on these coordinates.
+        // The liquid's and the grip's force on the tool's axes by its virtual work on these coordinates.
         if let Some(force) = swung {
             let place = |at: &[f64]| -> Vec<f64> {
                 let (mut tool, mut state, mut rate) = (vec![0.0; axes], Vec::new(), vec![0.0; axes]);
@@ -1785,15 +1840,30 @@ impl Sim {
         }
     }
 
-    /// What the liquid in the payload adds to the payload's own force on the tool's axes over the coming step, from how the
-    /// tool moved in the last (`liquid::Slosh`); `None` without one, or while the tool does not hold it.
+    /// What the liquid in the payload (`liquid::Slosh`) and the part on the grip's give (`grasp::Grasp`) add to the payload's
+    /// own force on the tool's axes over the coming step, from how the tool moved in the last; `None` without either, or
+    /// while the tool holds nothing.
     fn swung(&mut self) -> Option<Vec<f64>> {
-        let (slosh, n) = (self.slosh.as_mut()?, self.machine.axes().len());
+        if self.slosh.is_none() && self.grasp.is_none() {
+            return None;
+        }
+        let n = self.machine.axes().len();
         let (mut tool, mut rate) = (vec![0.0; n], vec![0.0; n]);
         self.machine.tool_state(&self.state, &mut tool, &mut rate);
-        let mut force = slosh.push(&tool, &rate, self.payload_share > 0.0, self.dt)?;
-        force.iter_mut().for_each(|f| *f *= self.payload_share);
-        Some(force)
+        let (share, dt) = (self.payload_there(), self.dt);
+        let mut liquid = self.slosh.as_mut().and_then(|s| s.push(&tool, &rate, share > 0.0, dt));
+        liquid.iter_mut().flatten().for_each(|f| *f *= share);
+        // (What sticks in the gripper stays on its give; a fault's parts act in the gripper's own model.)
+        let stuck = self.letting_go.as_ref().is_some_and(|l| l.now.stuck > 0.0);
+        let closed = self.control.gripper_closed() || stuck;
+        if let (Some(g), Some(_)) = (&mut self.grasp, &self.letting_go) {
+            g.weaken(crate::letting_go::weakened(&self.injection));
+        }
+        let part = self.grasp.as_mut().and_then(|g| g.push(&tool, &rate, closed, share, dt));
+        match (liquid, part) {
+            (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(a, b)| a + b).collect()),
+            (a, b) => a.or(b),
+        }
     }
 
     /// The same of a part that slides on the tool (`letting_go`).
@@ -1842,7 +1912,7 @@ impl Sim {
         self.contact_force = all - self.workpiece_force - held.map_or(0.0, |_| 1.0);
         let n = self.joint.len();
         let (given, taken) = if n < STEP_ENTRIES { (0.0, 0.0) } else { (self.joint[n - 3], self.joint[n - 1]) };
-        // What the liquid gave is the payload's: its force, held over the step, times the way.
+        // What the liquid and the grip gave is the payload's: its force, held over the step, times the way.
         let taken = taken
             + held.map_or(0.0, |push| {
                 let (mut at, mut speed) = (self.push_from.clone(), self.push_from.clone());
@@ -1937,6 +2007,7 @@ impl Sim {
             push_from,
             tool_push,
             cuts,
+            step_losses,
             tool_buffers,
             motor_buffers: [angle, speed, stage, push],
             loads,
@@ -1985,6 +2056,9 @@ impl Sim {
                 joint,
                 h,
             );
+            if *cuts > 1 {
+                add_losses(machine.as_ref(), &joint[..n], stage, h / *dt, step_losses);
+            }
         }
         state.copy_from_slice(&joint[..n]);
     }
@@ -2245,6 +2319,7 @@ impl Sim {
             push_from,
             tool_push,
             cuts,
+            step_losses,
             tool_buffers: [pos, vel, force],
             loads,
             ..
@@ -2327,6 +2402,9 @@ impl Sim {
                 h,
                 relaxing,
             );
+            if *cuts > 1 {
+                add_losses(machine.as_ref(), &joint[..n], stage_torque, h / *dt, step_losses);
+            }
         }
         state.copy_from_slice(&joint[..n]);
         // The rotors where the step leaves them, for a stepper's torque at its end.
@@ -2430,6 +2508,10 @@ impl Sim {
             // The obstacles' force on the machine (effects.crash) and the workpiece's (`[contact]`), 0 without.
             SignalInfo::new("contact.force", "group-contact", "quantity-contact-force", "N"),
         ]);
+        if self.grips {
+            let of = |(id, quantity, unit)| SignalInfo::new(id, "group-gripper", quantity, unit);
+            out.extend(crate::grasp::SIGNALS.map(of));
+        }
         out
     }
 
@@ -2448,6 +2530,9 @@ impl Sim {
             slid,
         ]);
         out.push(self.contact_force + self.workpiece_force);
+        if self.grips {
+            out.extend(self.grasp.as_ref().map_or([0.0; crate::grasp::SIGNALS.len()], |g| g.signals()));
+        }
     }
 
     /// The signals of `sample` up to the end of the machine's `base_signals`, in the same places: without those of the

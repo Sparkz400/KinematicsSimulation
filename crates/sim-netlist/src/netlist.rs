@@ -1,6 +1,7 @@
 //! The `[machine]` part of a machine file: the node lists, what each node may hold, and how they are read and
 //! checked. `NODES` is the schema: the parser refuses a field it does not list, and `json_schema` is written from it.
 
+use crate::machine::intern;
 use sim_core::{Config, ConfigError};
 use toml::{Table, Value};
 
@@ -681,7 +682,7 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
     ),
     (
         "cylinder",
-        "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). It is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+        "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
         &[
             ID,
             field("key", Kind::Key, false, "Translation key of its name; default cylinder."),
@@ -690,6 +691,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 Kind::Table,
                 true,
                 "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",
+            ),
+            field(
+                "tool_axis",
+                Kind::Bool,
+                false,
+                "Whether it is a tool axis that follows the setpoint by a position loop on its valve (valve = \"proportional\"): the axis <id>, its limits in [axis.<id>], its range the stroke, its places in start.pose and the cycle's points behind the other axes'. Default false.",
             ),
             POS,
         ],
@@ -788,11 +795,22 @@ pub fn cylinders(cfg: &Config) -> Result<Vec<sim_components::pneumatic::Cylinder
             if !cfg.get(values).is_ok_and(Value::is_table) {
                 return Err(ConfigError::Missing(format!("machine.cylinder[{id}].values = \"{values}\"")));
             }
-            Ok(sim_components::pneumatic::CylinderNode {
-                id: id.into(),
-                key: field("key").unwrap_or("cylinder").into(),
-                values: values.into(),
-            })
+            let key = field("key").unwrap_or("cylinder");
+            let limit = |what: &str| cfg.positive(&format!("axis.{id}.max_{what}"));
+            let axis = match node.get("tool_axis").and_then(Value::as_bool) {
+                Some(true) => Some(sim_core::AxisInfo {
+                    id: intern(id),
+                    key: intern(key),
+                    unit: "m",
+                    min: 0.0,
+                    max: 0.0,
+                    max_vel: limit("velocity_m_s")?,
+                    max_acc: limit("acceleration_m_s2")?,
+                    max_jerk: limit("jerk_m_s3")?,
+                }),
+                _ => None,
+            };
+            Ok(sim_components::pneumatic::CylinderNode { id: id.into(), key: key.into(), values: values.into(), axis })
         })
         .collect()
 }
