@@ -36,7 +36,7 @@ joint_elasticity = true
 joint_friction = true
 # Each leg's rotor spins along its leg and turns with it: the leg passes the moment J i q' u' to the platform as a
 # couple across its joints (gyroscopic, it does no work). Off, it is in the frame's reaction only. Off as shipped: on,
-# the default cycle's peak torques move by up to 0.078 %.
+# the default cycle's peak torques move by up to 0.034 %.
 rotor_gyroscopic = false
 motor_friction = true
 gearbox_backlash = true
