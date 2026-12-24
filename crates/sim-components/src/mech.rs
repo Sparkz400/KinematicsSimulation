@@ -2325,7 +2325,7 @@ mod tests {
         assert!((damping - 4799.8).abs() < 0.1, "{damping}");
         let absorber = Buffer { stroke: 0.0232, stiffness: 0.0, damping };
         let stop = HardStop { stiffness: 1e6, damping: 200.0, buffer: Some(absorber) };
-        for (mass, way) in [(40.0, 0.0232), (10.0, 0.0116)] {
+        for (mass, way) in [(40.0_f64, 0.0232), (10.0, 0.0116)] {
             let (mut x, mut v, dt, mut taken) = (1.0, (2.0 * 155.0 / mass).sqrt(), 1e-6, 0.0);
             for _ in 0..200_000 {
                 taken += stop.loss_power(x, v, 1.0) * dt;

@@ -191,10 +191,10 @@ mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
 It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavier"}`:
 
 ```json
-{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6296, "rms_torque_nm": 0.1885,
-             "peak_speed_rad_s": 200.6, "utilisation": 0.1662, "thermal_utilisation": 0.1484,
-             "winding_rise_k": 1.60, "rms_current_a": 0.4191, "energy_in_j": 96.0, "energy_regenerated_j": 12.9},
-            {"motor": "b", "peak_torque_nm": 0.4666, "thermal_utilisation": 0.1327, "...": "..."}],
+{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6213, "rms_torque_nm": 0.1871,
+             "peak_speed_rad_s": 201.6, "utilisation": 0.1640, "thermal_utilisation": 0.1473,
+             "winding_rise_k": 1.57, "rms_current_a": 0.4161, "energy_in_j": 95.9, "energy_regenerated_j": 12.5},
+            {"motor": "b", "peak_torque_nm": 0.4592, "thermal_utilisation": 0.1319, "...": "..."}],
  "notes": "utilisation and thermal_utilisation above 1 fail. ... Only one machine (a ball screw bench) was measured; ..."}
 ```
 
@@ -207,7 +207,7 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
            "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
            "unit": "J", "source": "placeholder", "note": "link-full", "margin_share": 0.0},
           {"check": "dc-link-overvoltage", "motor": "a", "meaning": "Highest DC link voltage [V]",
-           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "not-stated",
+           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "estimate",
            "margin_share": 0.1277, "...": "..."}],
  "row_count": 40, "rows_left_out": 37,
  "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
