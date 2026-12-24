@@ -93,6 +93,9 @@ fast tests where the change touches what is compiled or tested (job `plan`), and
 label `macos` adds macOS to a pull request, the label `windows` the clippy, doctests and Python tests on Windows; set
 that one for a change to what differs there (`sim-app`, `sim-fmi`, `sim-opcua`, the file writer
 `crates/sim-core/src/files.rs`). On Mondays the job `deny` runs alone, for new advisories. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
+GitHub drops a job that no runner took within 15 minutes (macOS at busy times). It was not tested, so `ci-ok` stays red and
+says so by the job's name, apart from what failed; `rerun.yml` starts such jobs again every hour, up to 12 attempts, and only where
+nothing else in the run failed (`tools/rerun_without_runner.py`).
 The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see above).
 
 - `lint`: `cargo fmt --check` and clippy, without waiting for any test; red in the first minutes.

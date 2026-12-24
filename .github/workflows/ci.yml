@@ -18,11 +18,12 @@ on:
     - cron: "0 1 * * 1"
   workflow_dispatch:
 
-# A newer push to a pull request stops the run of the older one; runs on main all finish. The full and the fast run
+# A newer push to a pull request stops the run of the older one; pushes to main all finish (a group each: in one group a
+# third push cancels the second's waiting run, whatever cancel-in-progress says). The full and the fast run
 # are groups of their own: `gh pr create --label full-tests` sends "opened" without the label and "labeled" at once,
 # and in one group the fast run cancelled the full one (pull request 10, 28 November 2026).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 'full' || 'fast' }}${{ github.event_name == 'push' && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The jobs read the repository and nothing else (artifacts and the cache use the runner's own token).
@@ -534,6 +535,9 @@ jobs:
         run: python tools/catalog.py validate
       - name: Tool tests
         run: python -m unittest discover -s tools/tests -v
+      - name: The rule by which jobs without a runner start again
+        if: ${{ !cancelled() }}
+        run: python ../tools/rerun_without_runner.py test
       # The German documents against the English ones: the same chapters, tables, code and numbers, and links that lead
       # somewhere.
       - name: German documents
@@ -547,7 +551,19 @@ jobs:
     if: ${{ always() }}
     needs: [plan, lint, build, test, plc, sweeps, doctests, work, deny, wasm, python, catalogue]
     runs-on: ubuntu-latest
+    permissions:
+      # To say of a job that is not green whether it failed or never ran.
+      actions: read
     steps:
+      - name: Jobs no runner took
+        if: ${{ !cancelled() && (contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'failure')) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            .jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)
+            | "::error::NOT TESTED, neither passed nor failed: no runner took \(.name). rerun.yml starts it again within the hour"' ||
+            echo "::warning::the jobs of this run could not be read"
       - name: Every job passed or was left out
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
