@@ -1394,19 +1394,19 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 
 ```text
 $ sim-cli verdicts parallel-scara
-motor-peak,1,0.4959,1.000,ok
-gearbox-peak,1,137.4,347.0,ok
-motor-peak,3,0.4585,1.000,ok
+motor-peak,1,0.5009,1.000,ok
+gearbox-peak,1,138.4,347.0,ok
+motor-peak,3,0.4534,1.000,ok
 ...
-settling,,0.0003347,0.0005000,ok
-screw-speed,3,1513,5160,ok
+settling,,0.0001943,0.0005000,ok
+screw-speed,3,1527,5160,ok
 singularity,,1.135,5.000,ok
 ```
 
 Alle Prüfungen bestehen, auch mit `--bands`. Die Platte trägt 12,8 kg (beide Einheiten, Schlitten und Nutzlast) statt
 6,4 kg beim D2, deshalb beschleunigen die Achsen mit 30 m/s² statt 50. Ihre Getriebe sind inzwischen die SP100 des D2,
 und bei 50 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) besteht weiter jede Prüfung:
-die Armgetriebe bei 225 N m ihres T2B von 347 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; geben Sie dann den
+die Armgetriebe bei 223 N m ihres T2B von 347 N m, Motor 1 bei 0,82 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; geben Sie dann den
 Zielen des Zyklus und `start.pose` ebenso viele Werte, z. B.
 
 ```text
@@ -1835,6 +1835,20 @@ Vier Prüfurteile bewerten sie: wie weit sie hinter ihrem Sollwert liegt (`cylin
 erhöhen, dann `loop_frequency_hz`, solange `cylinder-stability` unter 2 bleibt. Reicht das nicht, hilft ein schnelleres
 Ventil (`valve_bandwidth_hz`), ein größerer Kolben oder mehr Masse. In Ruhe sind einige Zehntelmillimeter zu erwarten,
 nicht die Hundertstel einer Servospindel.
+
+**Eine hydraulische Achse.** Dasselbe mit Öl: `medium = "oil"` in der Tabelle des Zylinders, wie in `machines/hydraulic-axis.toml` (in der
+App: Neue Maschine, „Zahnstangenachse mit hydraulischem Hub, der überall anhält“).
+
+```text
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml --set cylinder_z.valve_rod_share=1 --set cylinder_z.valve_flow_l_min=12
+```
+
+Fünf weitere Prüfurteile bewerten die Hydraulik: den Druck in den Kammern (`cylinder-pressure`), die Kolbengeschwindigkeit
+(`cylinder-speed`), die Versorgung (`cylinder-supply`), Unterdruck durch eine ziehende Last (`cylinder-suction`, das die zweite Zeile
+nicht besteht: ein Ventil mit gleichen Kanten an einem Zylinder mit ungleichen Flächen) und das Knicken der Stange
+(`cylinder-buckling`). Zum Einstellen `loop_frequency_hz` unter etwa einem Fünftel der Spur `cylinder.z.natural_frequency` halten und
+ein Ventil wählen, dessen `valve_bandwidth_hz` mindestens das Dreifache dieser Frequenz ist.
 
 ## Mit einer Kraft pressen oder auf einen Anschlag fahren
 

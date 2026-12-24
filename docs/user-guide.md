@@ -1373,19 +1373,19 @@ so every axis moves on each traverse: 0.906 s.
 
 ```text
 $ sim-cli verdicts parallel-scara
-motor-peak,1,0.4959,1.000,ok
-gearbox-peak,1,137.4,347.0,ok
-motor-peak,3,0.4585,1.000,ok
+motor-peak,1,0.5009,1.000,ok
+gearbox-peak,1,138.4,347.0,ok
+motor-peak,3,0.4534,1.000,ok
 ...
-settling,,0.0003347,0.0005000,ok
-screw-speed,3,1513,5160,ok
+settling,,0.0001943,0.0005000,ok
+screw-speed,3,1527,5160,ok
 singularity,,1.135,5.000,ok
 ```
 
 Every check passes, with `--bands` too. The plate carries 12.8 kg (the two units, the carriage and the payload) against
 the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearboxes are the D2's SP100 now, and at 50
 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) every check still passes: the arms'
-gearboxes at 225 N m of their T2B of 347 N m, motor 1 at 0.83 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
+gearboxes at 223 N m of their T2B of 347 N m, motor 1 at 0.82 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
 targets and `start.pose` with as many values, e.g.
 
 ```text
@@ -1786,6 +1786,19 @@ Four checks judge it: how far it is behind its setpoint (`cylinder-following`), 
 (`cylinder-stability`: at most 2; 1000 means unstable, as in the second line). To tune: raise `loop_damping` first, then
 `loop_frequency_hz`, while `cylinder-stability` stays below 2. Where that is not enough, take a faster valve
 (`valve_bandwidth_hz`), a wider bore, or more mass. Expect some tenths of a millimetre at rest, not a servo screw's hundredths.
+
+**A hydraulic axis.** The same with oil: `medium = "oil"` in the cylinder's table, as in `machines/hydraulic-axis.toml` (in the app:
+New machine, "Rack axis with a hydraulic lift that stops anywhere").
+
+```text
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml
+$ sim-cli verdicts --machine-file machines/hydraulic-axis.toml --set cylinder_z.valve_rod_share=1 --set cylinder_z.valve_flow_l_min=12
+```
+
+Five more checks judge the hydraulics: the pressure in the chambers (`cylinder-pressure`), the piston's speed (`cylinder-speed`), the
+supply (`cylinder-supply`), suction by a pulling load (`cylinder-suction`, which the second line fails: a valve with equal edges on a
+cylinder of unequal areas) and the rod's buckling (`cylinder-buckling`). To tune, keep `loop_frequency_hz` below about a fifth of
+the trace `cylinder.z.natural_frequency`, and choose a valve whose `valve_bandwidth_hz` is at least three times that frequency.
 
 ## Press with a force, or drive to a stop
 

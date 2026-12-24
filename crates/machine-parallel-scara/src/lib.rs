@@ -28,6 +28,9 @@
 //! I_b = I_arm + L_a^2 (m_elbow + r m_fb)
 //! ```
 //!
+//! With effects.forearm_inertia (on as shipped) each pair is the slender rod it is, of the kinetic energy
+//! m_fb (v_e^2 + v_e . v_p + v_p^2) / 6: a third of its mass at each end and the ends' coupling (`load`).
+//!
 //! Gravity acts along -z, out of the plane, on the joints' bearings: it gives the arms no torque. Each arm's joint is a
 //! `RotaryJoint`, elastic or rigid (effects.joint_elasticity). The Z stroke and the tool's turn are rigid
 //! `RotaryJoint`s from their motors' own config (`[motor.<id>]`, `[gearbox.<id>]`): the stroke's nut lifts the
@@ -275,10 +278,11 @@ pub struct ParallelScara {
     arm_moment: f64,
     g: f64,
     m_platform: f64,
-    /// Each forearm pair's mass and the share of it the inertia puts at the elbow, for the frame momentum (the rods'
-    /// own, `frame_momentum`).
+    /// Each forearm pair's mass, the shares of it the inertia puts at the elbow and at the plate, and the mass that
+    /// couples the two (effects.forearm_inertia: a sixth of the pair's; 0 lumped).
     m_forearms: f64,
-    forearm_share: f64,
+    forearm_shares: [f64; 2],
+    m_coupled: f64,
     m_payload: f64,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
@@ -468,7 +472,10 @@ impl ParallelScara {
         }
         let i_arm = cfg.positive("mass.upper_arm_inertia_kgm2")?;
         let (m_elbow, m_fb) = (cfg.non_negative("mass.elbow_kg")?, cfg.non_negative("mass.forearm_pair_kg")?);
-        let elbow = m_elbow + share * m_fb;
+        // A slender rod's kinetic energy m (v_e^2 + v_e . v_p + v_p^2) / 6: a third of it at each end and a coupling.
+        let rods = cfg.bool("effects.forearm_inertia")?;
+        let (shares, m_coupled) = if rods { ([1.0 / 3.0; 2], m_fb / 6.0) } else { ([share, 1.0 - share], 0.0) };
+        let elbow = m_elbow + shares[0] * m_fb;
         let (half_width, top) = (cfg.positive("workspace.half_width_m")?, cfg.f64("workspace.near_y_m")?);
         let (edge, centre) = (cfg.positive("workspace.depth_edge_m")?, cfg.positive("workspace.depth_centre_m")?);
         if centre < edge {
@@ -518,9 +525,10 @@ impl ParallelScara {
             // frame's momentum takes it.
             arm_moment: cfg.positive("mass.upper_arm_kg")? * cfg.non_negative("mass.upper_arm_cg_m")? + la * elbow,
             g,
-            m_platform: cfg.positive("mass.platform_kg")? + 2.0 * (1.0 - share) * m_fb + carried,
+            m_platform: cfg.positive("mass.platform_kg")? + 2.0 * shares[1] * m_fb + carried,
             m_forearms: m_fb,
-            forearm_share: share,
+            forearm_shares: shares,
+            m_coupled,
             m_payload,
             payload_share: 1.0,
             brake_engaged: false,
@@ -668,16 +676,26 @@ impl ParallelScara {
             .unwrap_or(([f64::NAN; 2], [[f64::NAN; 2]; 2]))
     }
 
-    /// The load's mass matrix M and the velocity term m_nt J^T J' theta' at arm angles t and speeds w.
+    /// The load's mass matrix M and the velocity term m_nt J^T J' theta' at arm angles t and speeds w; the rods' coupling
+    /// m_c v_e . v_p adds m_c (E^T J + J^T E) and m_c (E^T J' theta' + J^T sum c_i'' theta_i'^2), E's columns c_i'.
     fn load(&self, t: V2, w: V2) -> (M2, V2) {
         let (p, j) = self.pose(t);
         let jt = transpose(&j);
-        let m = self.m_nt();
+        let (m, mc) = (self.m_nt(), self.m_coupled);
+        let [e0, e1] = [0, 1].map(|i| self.legs.elbow(i, t[i]));
+        let e = [e0[1], e1[1]];
         let mass: M2 = std::array::from_fn(|r| {
-            std::array::from_fn(|c| m * dot(jt[r], jt[c]) + if r == c { self.arm_inertia } else { 0.0 })
+            std::array::from_fn(|c| {
+                m * dot(jt[r], jt[c])
+                    + mc * (dot(e[r], jt[c]) + dot(jt[r], e[c]))
+                    + if r == c { self.arm_inertia } else { 0.0 }
+            })
         });
         let pv = mul(&j, w);
-        let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| mul(&jt, a.map(|v| m * v)));
+        let turned: V2 = std::array::from_fn(|i| e0[2][i] * w[0] * w[0] + e1[2][i] * w[1] * w[1]);
+        let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| {
+            std::array::from_fn(|r| m * dot(jt[r], a) + mc * (dot(e[r], a) + dot(jt[r], turned)))
+        });
         (mass, velocity)
     }
 
@@ -959,7 +977,8 @@ impl Machine for ParallelScara {
         // sixth at each end and two thirds at the middle give a rod's momentum, first moment and angular momentum. What
         // the split puts at the elbow and at the plate beyond those sixths:
         let (la, m_fb) = (self.legs.la, self.m_forearms);
-        let (at_elbow, at_plate) = ((self.forearm_share - 1.0 / 6.0) * m_fb, (5.0 / 6.0 - self.forearm_share) * m_fb);
+        let (at_elbow, at_plate) =
+            ((self.forearm_shares[0] - 1.0 / 6.0) * m_fb, (self.forearm_shares[1] - 1.0 / 6.0) * m_fb);
         add_point(&mut f, plate - 2.0 * at_plate, [p[0], p[1], plane], [pv[0], pv[1], 0.0]);
         for k in 0..2 {
             let (side, (sin, cos)) = (SIDE[k], t[k].sin_cos());
@@ -1196,7 +1215,7 @@ impl Machine for ParallelScara {
         }
     }
 
-    /// With the speed: θ̇ = J⁻¹ ṗ, θ̈ = J⁻¹ (p̈ − J_x⁻¹ w), and at the arm I_b θ̈ + m_nt Jᵀ p̈, over the ratio,
+    /// With the speed: θ̇ = J⁻¹ ṗ, θ̈ = J⁻¹ (p̈ − J_x⁻¹ w), and at the arm M θ̈ and the velocity term (`load`), over the ratio,
     /// plus the rotor's own J_rotor i θ̈.
     fn feedforward_torque_moving(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut [f64]) {
         let p = [pos[0], pos[1]];
@@ -1207,11 +1226,11 @@ impl Machine for ParallelScara {
         let w = mul(&inv, pv);
         let bend = self.legs.velocity_term(t, p, w, pv).unwrap_or([f64::NAN; 2]);
         let arm_acc = mul(&inv, [pa[0] - bend[0], pa[1] - bend[1]]);
-        let force = transpose(&j).map(|column| self.m_nt() * dot(column, pa));
+        let (mass, velocity) = self.load(t, w);
+        let at_arm = mul(&mass, arm_acc);
         for k in 0..2 {
             let joint = &self.joints[k];
-            out[k] = (self.arm_inertia * arm_acc[k] + force[k]) / joint.ratio()
-                + joint.rotor_inertia * joint.ratio() * arm_acc[k];
+            out[k] = (at_arm[k] + velocity[k]) / joint.ratio() + joint.rotor_inertia * joint.ratio() * arm_acc[k];
         }
         // The stroke and the turn are linear: nothing for the speed.
         for (e, x) in self.extras.iter().enumerate() {

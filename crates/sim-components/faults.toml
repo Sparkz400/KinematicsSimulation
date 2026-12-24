@@ -203,6 +203,10 @@ cogging_up_at_full = 3.0
 # 0.12 l/s at 6 bar across, about 7 NL/min, a few percent of a small cylinder's air use. [estimate], bounds 0.005 to 0.1.
 seal_leak_added = 0.02
 
+# The same of a hydraulic cylinder's piston seal (added to `seal_leak_l_min_bar`), l/(min bar): 0.01, 0.5 l/min at 50 bar across,
+# a few percent of a small valve's flow. [estimate], bounds 0.002 to 0.05.
+oil_seal_leak_added = 0.01
+
 # The factor on a holding brake's torque at severity 1 when its lining is worn or oiled: 0.4. Maker's service intervals call a brake
 # worn out at the loss of its rated torque by some tenth, an oiled one holds far less. [estimate], bounds 0.2 to 0.8.
 brake_torque_left_at_full = 0.4

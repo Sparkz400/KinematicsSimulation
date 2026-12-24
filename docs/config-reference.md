@@ -191,9 +191,11 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `sensor_noise` | T E S | off | Gaussian noise on the measured position and current, repeatable from a seed |
 | `crash` | T E S D | off | The obstacles of `obstacles` push back on a part that goes into them, with their contact stiffness and damping, with the drives on or off: the axes in contact are blocked, the others go on until the drives' monitoring (`drive_monitoring`) trips them (see the [model reference](model-reference.md#obstacles-and-crash)). Contacts are found and reported whether it is on or not; off, the machine moves through the obstacle. Changes nothing without obstacles. Off by default, so that earlier results stay as they were |
 | `drive_monitoring` | T E S D | off | Each drive watches its following error, its following error at standstill, whether it is held at its torque limit at low speed, and optionally its torque against the model's (the `[drive]` keys from `fault_reaction` on); the first that trips stops all drives, each by its fault reaction. Changes nothing until a drive trips, which no shipped cycle does. Optional in a config file (off: a config written before 14 November 2026). Off by default, so that earlier results stay as they were |
-| `cylinder_friction` | files with cylinders | on | The pneumatic cylinders' seal friction, a Stribeck curve rising with the chambers' pressure (`friction_*` of the cylinder's table, see "A machine file's pneumatic cylinders") |
+| `cylinder_friction` | files with cylinders | on | The cylinders' seal friction, a Stribeck curve rising with the chambers' pressure (`friction_*` of the cylinder's table, see "A machine file's pneumatic cylinders") |
 | `cylinder_cushion` | files with cylinders | on | The cylinders' end-position cushions: within `cushion_length_m` of an end the chamber exhausts through the bleed screw alone. Off, the piston runs into its elastic end stops at the throttled speed |
 | `cylinder_reaction` | files with cylinders | on; absent: on | What a cylinder's stroke does to the machine: a cylinder that pushes along a linear axis that carries it, and every one on a compliant base (`base_compliance`), pushes its carrier back and feels the carrier's acceleration. Off, it rides without acting back |
+| `cylinder_entrained_air` | files with a hydraulic cylinder | on | The air entrained in the oil (`entrained_air_share`), which softens it. Off: the liquid's own bulk modulus |
+| `cylinder_supply_dynamics` | files with a hydraulic cylinder | on | The hydraulic supply's pressure as pump, accumulator, relief valve and line make it. Off: it stands at its set value |
 
 **Motion planning**
 
@@ -591,8 +593,8 @@ no bounds.
 Each `[[machine.cylinder]]` node names the table of its values by `values` (`[cylinder_z]` in
 `machines/pneumatic-axis.toml`); every key is required, and a file with cylinders has the effect switches
 `effects.cylinder_friction` (the seals' friction), `effects.cylinder_cushion` (the end-position cushions) and
-`effects.cylinder_reaction` (its push on what carries it). The model
-is "Pneumatic cylinder" in [model-reference.md](model-reference.md). Shipped values: a Festo DSBC-32-100 PPV
+`effects.cylinder_reaction` (its push on what carries it). A cylinder with
+oil is at the end of this section. The model is "Pneumatic cylinder" in [model-reference.md](model-reference.md). Shipped values: a Festo DSBC-32-100 PPV
 ([catalogue] from `catalog/festo/cylinders_dsbc.csv`), a VUVG-L10 valve whose C and b Festo does not print ([estimate]
 from its nominal flow), the rest [estimate] with `[bounds]`.
 
@@ -646,6 +648,29 @@ catalogue and the last two as estimates.
 | `position_tolerance_m`, `following_tolerance_m` | m | Limits of `cylinder-accuracy` and `cylinder-following` | 5e-4, 0.01 |
 | `valve_use_limit` | – | Limit of `cylinder-valve`: the largest opening the loop asks for, 1 the valve fully open | 0.9 |
 | `sensitivity_limit` | – | Limit of `cylinder-stability`, the peak of the loop's sensitivity over the stroke | 2 |
+
+With `medium = "oil"` (absent: `"air"`) the cylinder is hydraulic. It has the keys of both tables but the flows, cushions, heat
+transfer and compressor of the air (`valve_c_dm3_s_bar`, `valve_b`, `valve_switch_time_s`, `tube_*`, `throttle_*`, `cushion_*`,
+`rated_cushion_energy_j`, `heat_transfer_w_k`, `seal_leak_c_dm3_s_bar`, `compressor_energy_kwh_m3`), needs
+`valve = "proportional"`, and has these. The model is "Hydraulic cylinder" in [model-reference.md](model-reference.md); shipped
+in `machines/hydraulic-axis.toml` with a Rexroth CDT3 cylinder, 4WRPEH valve and A10VSO pump and a HYDAC accumulator.
+
+| Key | Unit | Meaning | hydraulic-axis |
+| --- | --- | --- | --- |
+| `bulk_modulus_pa`, `entrained_air_share` | Pa, – | The liquid's bulk modulus and the share of its volume that is air at ambient pressure (below 0.2) | 1.6e9, 0.005, estimates |
+| `gas_exponent` | – | Polytropic exponent of the bubbles and the accumulator's gas, above 1 | 1.4 |
+| `valve_flow_l_min`, `valve_flow_drop_bar` | l/min, bar | The valve's nominal flow and its pressure drop per edge | 40, 35, catalogue |
+| `valve_rod_share` | – | The rod side's edges against the cap side's: 1, or 0.5 for a 2:1 spool | 0.5, catalogue |
+| `valve_laminar_bar` | bar | Below this drop an edge's flow is laminar | 1, estimate |
+| `seal_leak_l_min_bar` | l/(min bar) | Laminar leak past the piston seal, 0 a tight one | 0 |
+| `supply_pressure_bar` | bar | The pump controller's set pressure, gauge | 100 |
+| `pump_flow_l_min`, `pump_band_bar`, `pump_lag_s`, `pump_efficiency` | l/min, bar, s, – | Full flow, the rise over which the controller takes it back, its lag, the overall efficiency | 27, 4, catalogue; 0.05, 0.85, estimates |
+| `relief_pressure_bar`, `relief_flow_l_min_bar` | bar, l/(min bar) | Where the relief valve opens (at least the set pressure and the band) and its flow per bar above | 120, 5 |
+| `accumulator_volume_m3`, `accumulator_precharge_bar` | m³, bar | The accumulator's gas volume and its precharge, gauge; 0 m³: none | 1e-3, 80 |
+| `line_volume_m3` | m³ | Oil in the pressure line | 3.4e-4, estimate |
+| `rated_pressure_bar`, `rated_speed_m_s` | bar, m/s | Limits of `cylinder-pressure` and `cylinder-speed` | 160, 1, catalogue |
+| `supply_dip_limit`, `suction_limit` | – | Limits of `cylinder-supply` (share of the set pressure) and `cylinder-suction` (share of the ambient pressure) | 0.1, 0.5 |
+| `buckling_length_m`, `buckling_limit` | m, – | The rod's free length for Euler's load, and the share of it `cylinder-buckling` allows | 0.5, 0.286 |
 
 A cylinder that is a tool axis has its travel from its stroke and its speed, acceleration and jerk from
 `[axis.<id>]`, as every other axis.
@@ -1194,6 +1219,7 @@ with none: switching an axis off needs the cycle's targets and `start.pose` chan
 
 | Key | Unit | Meaning | Value, source |
 | --- | --- | --- | --- |
+| `effects.forearm_inertia` | | Each forearm pair a rigid rod with its rotational inertia, exact for a slender rod in the plane; off, the D2's lumped model (`mass.forearm_elbow_share`) | true |
 | `geometry.forearm_spacing_m` | m | The rods of a pair apart along z (the joints' axis); for the 3D view only | 0.1 |
 | `workspace.near_y_m` | m | The range's near edge, y in front of the shoulder axes; the upper end of the y axis range. In place of the D2's `top_z_m` | −0.4, estimate |
 | `workspace.depth_edge_m`, `depth_centre_m` | m | The range's depth at the edges and at the centre; the far edge is an arc through both. In place of the D2's `height_edge_m`, `height_centre_m` | 0.25 estimate, 0.477 catalogue (the D2's) |
@@ -1891,6 +1917,96 @@ is the same config with `track.cycle = "flying"`, `cam.run = true` and its start
 
 The movers' ratings are optional: one left out is not judged.
 
+## Stacker crane, belt conveyor, planar motor, two SCARA arms
+
+These four machines of the joint kit have its common tables (`[parts]`, `[effects]`, `[thermal]`, `[thermal_feedback]`,
+`[profile]`, `[sim]`, `[motor]`, `[gearbox]`, `[drive]`, `[ratings]`, `[brake]`, `[base]`, `[bounds]`, `[start]`, `[[cycle.segment]]`)
+with the same meanings; a motor's own values stand in `[motor.<k>]` and the like. Where a value is from, and why an estimate is what
+it is, stands beside it in the file. The machines in [mechanisms](mechanisms.md#storage-and-retrieval-machine-stacker-crane),
+the models in the [model reference](model-reference.md#stacker-crane-belt-conveyor-planar-motor-two-scara-arms-joint-kit).
+
+### `stacker-crane`
+
+[`machine-joint-kit/config/stacker-crane.toml`](../crates/machine-joint-kit/config/stacker-crane.toml): motor 1 travels, 2 hoists, 3 moves the fork. All keys below are estimates or design choices.
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `effects.mast_flex` | true/false | The mast bends; off, it is rigid | true |
+| `mass.chassis_kg`, `mast_top_kg`, `lift_carriage_kg`, `fork_middle_kg`, `fork_top_kg`, `payload_kg` | kg | Chassis with drives and cabinet, the mast's top, the lift carriage, the fork's two moving tables, the tote | 280 (bounds 220 to 340), 30 (bounds 20 to 45), 110 (bounds 90 to 130), 12 (bounds 9 to 16), 10 (bounds 7 to 14), 50 |
+| `mast.height_m`, `lift_foot_m` | m | The mast's height and the lift carriage's lowest place on it | 9, 0.7 |
+| `mast.mass_per_m_kg_m`, `second_moment_m4`, `depth_m`, `youngs_modulus_pa` | kg/m, m⁴, m, Pa | Its section, its depth along the aisle and its steel | 46.5, 7.575e-05, 0.3, 2.1e+11 |
+| `mast.damping_ratio` | – | Of the mast's sway | 0.01 (bounds 0.005 to 0.02) |
+| `mast.permissible_stress_pa` | Pa | `mast-stress` | 7.8e+07 (bounds 6e+07 to 1.2e+08) |
+| `travel.stroke_m` | m | The travel's way | 20 |
+| `travel.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | The travel's friction (`effects.joint_friction`) | 105 (bounds 60 to 180), 15 (bounds 5 to 40), 0.005 |
+| `travel.stiffness_n_m`, `damping_ratio`, `efficiency` | N/m, –, – | The travel's converter: its spring (with `effects.joint_elasticity`) and what it settles by, its damping ratio, its efficiency | 1.5e+07 (bounds 8e+06 to 3e+07), 0.05 (bounds 0.02 to 0.1), 0.98 (bounds 0.96 to 0.99) |
+| `travel.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | Its stops (`effects.hard_stops`) | 200000, 10000 |
+| `travel.wheel_radius_m`, `wheelbase_m`, `driven_wheel_share` | m, m, – | The driven wheel, the distance between the wheels and the share of the weight on the driven one | 0.08, 3, 0.65 |
+| `travel.adhesion_coefficient` | – | `wheel-adhesion`: the highest force over load of the driven wheel | 0.3 (bounds 0.25 to 0.45) |
+| `hoist.stroke_m` | m | The hoist's way | 8 |
+| `hoist.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | The hoist's friction (`effects.joint_friction`) | 60 (bounds 30 to 100), 40 (bounds 10 to 80), 0.005 |
+| `hoist.stiffness_n_m`, `damping_ratio`, `efficiency` | N/m, –, – | The hoist's converter: its spring (with `effects.joint_elasticity`) and what it settles by, its damping ratio, its efficiency | 1.6e+06 (bounds 1.2e+06 to 2.4e+06), 0.03 (bounds 0.01 to 0.06), 0.96 (bounds 0.93 to 0.98) |
+| `hoist.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | Its stops (`effects.hard_stops`) | 200000, 4000 |
+| `hoist.drum_radius_m` | m | The belts' drum | 0.038 |
+| `fork.stroke_m` | m | The fork's way | 0.75 |
+| `fork.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | The fork's friction (`effects.joint_friction`) | 40 (bounds 20 to 80), 30 (bounds 10 to 60), 0.005 |
+| `fork.stiffness_n_m`, `damping_ratio`, `efficiency` | N/m, –, – | The fork's converter: its spring (with `effects.joint_elasticity`) and what it settles by, its damping ratio, its efficiency | 1e+06 (bounds 500000 to 2e+06), 0.05 (bounds 0.02 to 0.1), 0.92 (bounds 0.88 to 0.96) |
+| `fork.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | Its stops (`effects.hard_stops`) | 100000, 1000 |
+| `fork.pinion_radius_m` | m | The pinion under the middle table; the top one goes twice as far | 0.02 |
+| `fork.max_sway_m` | m | `fork-sway`: how far the lift carriage may be off its bay while the fork is out | 0.005 |
+
+### `belt-conveyor`
+
+[`machine-joint-kit/config/belt-conveyor.toml`](../crates/machine-joint-kit/config/belt-conveyor.toml). All keys below are estimates or design choices; `belt.max_sag` is DIN 22101's 1 %.
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `effects.belt_slip`, `load_slip`, `accumulation` | true/false | The belt creeps and slips on the drum; the goods slip on the belt; goods held at a stop drag on it | true, true, true |
+| `mass.payload_kg` | kg | The goods on the belt (`effects.payload`) | 60 |
+| `belt.length_m`, `width_m`, `mass_per_m2_kg_m2` | m, m, kg/m² | Between the drums' axes; the belt's width and weight | 8, 0.5, 2.6 (bounds 1.8 to 3.5) |
+| `belt.stiffness_n`, `pretension_n` | N | E A, and the tension of each strand at rest | 400000 (bounds 250000 to 600000), 1500 (bounds 1400 to 2000) |
+| `belt.permissible_tension_n_m`, `max_sag` | N/m, – | `conveyor-tension` (per metre of width) and `belt-sag` (sag over the rollers' distance) | 8000 (bounds 6000 to 12000), 0.01 |
+| `belt.incline_deg`, `run_m` | deg, m | The slope, up along s, and how far the goods run | 0, 5.6 |
+| `drum.radius_m`, `inertia_kgm2`, `tail_inertia_kgm2` | m, kg m² | The drums, alike in radius | 0.08, 0.087 (bounds 0.06 to 0.12), 0.087 (bounds 0.06 to 0.12) |
+| `drum.wrap_deg`, `friction_coefficient` | deg, – | The arc of contact α and the friction μ of the belt on the drum | 180, 0.35 (bounds 0.3 to 0.45) |
+| `drum.creep_speed_m_s` | m/s | The least drum speed the creep is reckoned with | 0.2 |
+| `drum.max_grip_share` | – | `drum-grip` | 0.77 |
+| `drum.coupling_stiffness_nm_rad`, `coupling_damping_ratio` | N m/rad, – | The coupling between gearbox and drum | 20000 (bounds 10000 to 40000), 0.05 (bounds 0.02 to 0.1) |
+| `rollers.mass_kg`, `pitch_m`, `return_pitch_m` | kg, m, m | A roller's turning part; the rollers' distance on the carrying side and under the returning strand | 2.5 (bounds 1.8 to 3.2), 0.25, 1.5 |
+| `rollers.friction_coefficient`, `secondary_factor`, `friction_smoothing_m_s` | –, –, m/s | DIN 22101's f and C | 0.02 (bounds 0.016 to 0.027), 4.5 (bounds 3.5 to 5.5), 0.005 |
+| `load.length_m`, `friction_coefficient`, `friction_smoothing_m_s` | m, –, m/s | How much of the belt the goods lie on, and their friction on it | 1.8, 0.4 (bounds 0.3 to 0.6), 0.002 |
+| `load.max_grip_share` | – | `load-grip` | 0.8 |
+| `accumulation.held_kg`, `friction_coefficient` | kg, – | The goods at the stop and their sliding friction | 40, 0.3 (bounds 0.2 to 0.4) |
+| `cam.run`, `ramp_s`, `pitch_m`, `period_s`, `motion_share`, `law` | –, s, m, s, –, – | With `run` the belt goes one way, a pitch per period, instead of `[[cycle.segment]]` | false, 0.5, 1.8, 5.6, 0.75, 4-5-6-7 |
+
+### `planar-motor`
+
+[`machine-joint-kit/config/planar-motor.toml`](../crates/machine-joint-kit/config/planar-motor.toml): motors 1 to 3 read N and m, 4 to 6 N m and rad. Size, masses, payload, gaps and angles are [catalogue], the coils
+[estimate].
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `mass.body_kg`, `payload_kg` | kg | The mover without its magnets, whose mass is `motor.rotor_inertia_kgm2`, and what it carries | 0.23 (bounds 0.2 to 0.26), 0.6 |
+| `mover.side_m`, `thickness_m` | m | The mover | 0.118, 0.00985 |
+| `mover.min_gap_m`, `max_gap_m` | m | `mover-gap`: the least air under a corner; the highest it floats at | 0.0005, 0.004 |
+| `mover.max_tilt_rad`, `max_turn_rad` | rad | The ranges of rx, ry and rz | 0.04, 0.1396 |
+| `mover.drag_n_s_m` | N s/m | Eddy currents in the floor (`effects.joint_friction`) | 0.1 (bounds 0.02 to 0.5) |
+| `mover.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | The floor's rim, the floor and, tilted, the mover's edge on it | 100000 (bounds 30000 to 300000), 100 (bounds 30 to 300) |
+| `load.size_m` | m | The payload, a box in the middle of the mover | [0.1, 0.1, 0.06] |
+| `motor.torque_constant_nm_a`, `motor.<k>.torque_constant_nm_a` | N/A, N m/A | Of the drives along x and y, k = 3 upwards, 4 to 6 about the axes, at the reference gap: one upwards of kz goes with kz/√2 along the floor and kz times a quarter of the side about the axes, so that the six drives lose what the coils lose | 2.12132; 3, 0.0885 |
+| `coils.reference_gap_m`, `wavelength_m` | m | Where the constants hold, and the magnets' period λ | 0.001, 0.03 (bounds 0.025 to 0.04) |
+| `coils.max_power_w` | W | `coil-power` | 250 (bounds 150 to 400) |
+| `floor.tile_m`, `x_m`, `y_m` | m | The coil tiles and the floor | 0.24, 0.96, 0.48 |
+
+### `dual-scara`
+
+[`machine-joint-kit/config/dual-scara.toml`](../crates/machine-joint-kit/config/dual-scara.toml) has the keys of the [arms](#arms-six-axis-arm-scara-palletiser-arm-on-a-track), `[arm]` for each of the two alike.
+`workspace.tool_min` and `tool_max` have six values, the first arm's x, y, z and the second's.
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `arms.spacing_m` | m | The distance of the two arms' feet | 0.5 |
+
 ## `[[cycle.segment]]`
 
 The cycle is a list of segments, run in order and repeated. All three configs have one. It cannot be edited in the parameter panel; `--set "cycle.segment = [{...}, ...]"` replaces it whole (TOML inline tables), and so does "Apply" of the app's optimiser where it changed the cycle's lifts.
@@ -2087,6 +2203,7 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `motor` | `brake_wear` | `motor.brake_torque_nm` times the law (a worn or oiled lining holds less: the disabled vertical axis slides) | `brake_torque_left_at_full` (0.4) | `holding_brake` |
 | `motor` | `cogging_up` | `motor.cogging_nm` (damaged magnets, an eccentric rotor) | `cogging_up_at_full` (3) | `torque_ripple` |
 | `cylinder` | `seal_leak` | adds to `cylinder_?.seal_leak_c_dm3_s_bar` (a new key, 0 for a tight seal): air passes from the chamber of higher pressure to the other, ṁ = ρ0 C Δp | `seal_leak_added` (0.02 l/(s bar)) | – |
+| `cylinder` | `oil_seal_leak` | the same of a hydraulic cylinder: adds to `cylinder_?.seal_leak_l_min_bar` | `oil_seal_leak_added` (0.01 l/(min bar)) | – |
 | `worm` | `self_locking_lost` | `worm.friction_coefficient` times the law (a worm that back-drives) | `worm_friction_left_at_full` (0.2) | – |
 | `structure` | `loosening` | the base's, frame's, gantry's, arm's and tool flex's stiffness | `structure_stiffness_left_at_full` (0.7) | `base_compliance`, `frame_compliance`, `tool_flex`, `link_bending`, `arm_bending`, `joint_elasticity` |
 | `cable_chain` | `stiffening` | `cable_chain.drag_n` | `cable_chain_drag_at_full` (3) | `cable_chain` |

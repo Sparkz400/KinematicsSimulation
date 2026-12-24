@@ -76,6 +76,7 @@ In `machines/` liegen diese Dateien:
 | `machines/stepper-servo-axis.toml` | dieselbe Achse mit einem Schrittmotor, der über seinen Geber geregelt wird (`drive.stepper_control = "closed_loop"`), ein EMMT-ST von Festo aus dem Katalog |
 | `machines/pneumatic-axis.toml` | die Einzelachse mit einem pneumatischen Z an einem Schaltventil |
 | `machines/servo-pneumatic-axis.toml` | dieselbe mit Proportionalventil und Lageregler: Z ist eine Werkzeugachse, die überall anhält |
+| `machines/hydraulic-axis.toml` | eine Servo-X auf einer Zahnstange mit einem hydraulischen Z: ein ventilgesteuerter Zylinder mit Pumpe, Speicher und Druckbegrenzungsventil als Werkzeugachse (`medium = "oil"`) |
 | `machines/induction-lift.toml` | die Netzliste der Einzelachse als senkrechtes Hubwerk mit Asynchronmotor, feldorientiert (`motor.kind = "induction"`) |
 | `machines/dual-gantry.toml` | ein Portal mit zwei Antrieben: eine gierende Brücke auf zwei Zahnstangen, ihre Antriebe einfach, als Master/Slave oder kreuzgekoppelt im Gleichlauf |
 | `machines/portal-c.toml` | das Spindelportal mit einer C-Achse, die einen Greifer dreht, dessen Spitze der Werkzeugmittelpunkt ist |
@@ -347,8 +348,9 @@ Ein Zylinder sitzt am Werkzeug (sein Gewicht gehört in den Körper der Achse, d
 sein Ventil: ein `[[cycle.segment]]` mit `valves = { <id> = "extend" }` (oder `"retract"`, `"centre"`) schaltet es, sobald
 das Segment angekommen ist, und `wait = ["<id>.extended"]` hält die Verweilzeit des Segments an, bis der Endlagensensor
 meldet. Er geht neben jedem Mechanismus einer Datei, dessen tragende Achsen linear sind. `machines/pneumatic-axis.toml` ist
-eine Servo-X mit einem pneumatischen Z, in `machines/servo-pneumatic-axis.toml` ist dieses Z eine Werkzeugachse; das
-Modell steht unter „Pneumatic cylinder“ und „Servo pneumatics“ in [model-reference.md](modellreferenz.md), das
+eine Servo-X mit einem pneumatischen Z, in `machines/servo-pneumatic-axis.toml` ist dieses Z eine Werkzeugachse, in
+`machines/hydraulic-axis.toml` ist Öl darin (`medium = "oil"` in seiner Tabelle); das Modell steht unter „Pneumatikzylinder“,
+„Servopneumatik“ und „Hydraulikzylinder“ in [model-reference.md](modellreferenz.md), das
 Beispiel in [mechanismen.md](mechanismen.md).
 
 ## Motoren, die sich unterscheiden

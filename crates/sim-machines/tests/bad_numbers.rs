@@ -264,6 +264,10 @@ default_config! {
     default_geneva_drive: "geneva-drive";
     default_cam_indexer: "cam-indexer";
     default_mover_track: "mover-track";
+    default_dual_scara: "dual-scara";
+    default_stacker_crane: "stacker-crane";
+    default_belt_conveyor: "belt-conveyor";
+    default_planar_motor: "planar-motor";
 }
 
 shipped_config! {
@@ -298,6 +302,7 @@ machine_file! {
     file_five_axis: "five-axis.toml";
     file_gripper_portal: "gripper-portal.toml";
     file_h_bot: "h-bot.toml";
+    file_hydraulic_axis: "hydraulic-axis.toml";
     file_induction_lift: "induction-lift.toml";
     file_planar_delta: "planar-delta.toml";
     file_portal_c: "portal-c.toml";
