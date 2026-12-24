@@ -419,7 +419,11 @@ pub fn fit_picture(
     let most = 8192.0;
     let size = Vec2::new(right - left, bottom - top);
     // A picture's edges are smooth already.
-    let oversize = if state.posed.is_some() || state.overlays.steady || live::on(&state) { 1.0 } else { state.overlays.quality.oversize() };
+    let oversize = if state.posed.is_some() || state.overlays.steady || live::on(&state) {
+        1.0
+    } else {
+        state.overlays.quality.oversize()
+    };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
@@ -448,7 +452,8 @@ pub fn follow_mirror(
     let (from, lens) = view.into_inner();
     let (mut transform, mut projection, mut camera) = mirror.into_inner();
     let floor = state.floor.map(|(_, middle, _)| middle.y);
-    let on = state.overlays.quality == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
+    let on =
+        state.overlays.quality == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
     if camera.is_active != on {
         camera.is_active = on;
     }
@@ -608,12 +613,9 @@ pub fn light_stage(
 
     // What is worked out from the picture is made for perspective and goes without it.
     let mut world = commands.entity(*camera);
-    world.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows, TemporalAntiAliasing, MotionBlur)>();
-    world.insert(Skybox {
-        image: Some(stage.skies[usize::from(light)].clone()),
-        brightness: SKY,
-        ..default()
-    });
+    world
+        .remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows, TemporalAntiAliasing, MotionBlur)>();
+    world.insert(Skybox { image: Some(stage.skies[usize::from(light)].clone()), brightness: SKY, ..default() });
     match quality {
         Quality::Low => world.insert(Fxaa::default()),
         Quality::Medium => {
@@ -630,7 +632,8 @@ pub fn light_stage(
         world.remove::<(Smaa, Fxaa)>().insert(TemporalAntiAliasing::default());
     }
     if now.live {
-        let floor = live::Room { pool: now.pool.into(), backdrop: backdrop(light).to_linear().to_vec4(), floor: middle.y };
+        let floor =
+            live::Room { pool: now.pool.into(), backdrop: backdrop(light).to_linear().to_vec4(), floor: middle.y };
         world.insert((live::eye(quality), floor));
     } else {
         world.remove::<(live::Eye, live::Room)>();

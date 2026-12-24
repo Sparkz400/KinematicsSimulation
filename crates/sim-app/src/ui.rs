@@ -1166,7 +1166,8 @@ pub fn view_controls(
             steady.on_hover_text(tr("ui-view-steady-hint")).on_disabled_hover_text(tr("ui-view-steady-ortho"));
             let against = crate::live::why_not(view.can_trace, &shown);
             let rays = ui.add_enabled(against.is_none(), Checkbox::new(&mut shown.rays, tr("ui-view-rays")));
-            rays.on_hover_text(tr("ui-view-rays-hint")).on_disabled_hover_text(tr(against.unwrap_or("ui-view-rays-hint")));
+            rays.on_hover_text(tr("ui-view-rays-hint"))
+                .on_disabled_hover_text(tr(against.unwrap_or("ui-view-rays-hint")));
             ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
             ui.checkbox(&mut shown.frames, tr("ui-view-frames")).on_hover_text(tr("ui-view-frames-hint"));
             if shown != overlays {

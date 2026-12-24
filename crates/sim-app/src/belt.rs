@@ -267,7 +267,9 @@ pub fn sync_belts(
                     belt.set_if_neq(Belt(run));
                 }
                 // Only what moved or changed colour is sent to the graphics card again.
-                let fast = state.overlays.blur && state.posed.is_none() && crate::motion::belt(old.fast, went(&old.points, &points));
+                let fast = state.overlays.blur
+                    && state.posed.is_none()
+                    && crate::motion::belt(old.fast, went(&old.points, &points));
                 if (&old.points, &old.colours, old.fast) != (&points, &colours, fast) {
                     let _ = meshes.insert(&old.mesh, band(&points, width, &colours, gap, fast));
                     // Its box moved with it, by which the camera decides what it sees.

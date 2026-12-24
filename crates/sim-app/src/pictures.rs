@@ -338,7 +338,9 @@ fn ray_tracing_comes_and_goes() {
         (0..20).for_each(|_| studio.0.update());
         let state = studio.state();
         println!("{what}: traced {}", live::on(&state));
-        assert_eq!(live::on(&state), state.can_trace && state.overlays.rays && !state.overlays.ortho
-            && state.overlays.section.is_none());
+        assert_eq!(
+            live::on(&state),
+            state.can_trace && state.overlays.rays && !state.overlays.ortho && state.overlays.section.is_none()
+        );
     }
 }

@@ -72,10 +72,9 @@ mod tests {
     /// reaches as far as the teeth and its solid part no further than their ground.
     #[test]
     fn the_mean_is_round_and_as_large_as_the_part() {
-        for (pieces, outer, inner) in [
-            (spun_pulley(0.02, 0.03), 0.0194, 0.0176),
-            (spun_screw(0.01, 0.5, 0.01), 0.01, 0.0088),
-        ] {
+        for (pieces, outer, inner) in
+            [(spun_pulley(0.02, 0.03), 0.0194, 0.0176), (spun_screw(0.01, 0.5, 0.01), 0.01, 0.0088)]
+        {
             let haze = pieces.iter().find(|(skin, _)| *skin == Skin::Haze).unwrap();
             assert!(haze.1.points().all(|(p, _)| (p.xz().length() - outer).abs() < 1e-6));
             // Of the body, the radii of the piece between the flanges.

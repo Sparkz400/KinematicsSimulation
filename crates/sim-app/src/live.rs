@@ -79,10 +79,7 @@ impl Plugin for Rays {
             .add_systems(Render, make_room.in_set(RenderSystems::PrepareResources))
             .add_systems(
                 Core3d,
-                smooth
-                    .after(main_opaque_pass_3d)
-                    .before(main_transparent_pass_3d)
-                    .in_set(Core3dSystems::MainPass),
+                smooth.after(main_opaque_pass_3d).before(main_transparent_pass_3d).in_set(Core3dSystems::MainPass),
             );
     }
 }

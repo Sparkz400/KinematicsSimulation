@@ -164,13 +164,20 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
             cursor_row(ui, model, cursors, &shown, actions);
         }
         for chunk in shown.chunks(per_row) {
-            // A row out of sight is left out, as high as it was last: its plots took as long as those seen.
+            // Of a row out of sight only the titles are there (for a screen reader), as high as it was last: its plots took
+            // as long as those seen.
             let known = ui.id().with(("row", chunk[0].id, per_row));
             let top = ui.cursor().top();
             if let Some(height) = ui.data(|d| d.get_temp::<f32>(known)) {
                 let row = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + height);
                 if !ui.is_rect_visible(row) {
-                    ui.allocate_space(egui::vec2(row.width(), height));
+                    ui.columns(per_row, |columns| {
+                        for (scope, ui) in chunk.iter().zip(columns.iter_mut()) {
+                            title(ui, scope);
+                        }
+                    });
+                    let left = row.bottom() - ui.cursor().top();
+                    ui.allocate_space(egui::vec2(row.width(), left.max(0.0)));
                     continue;
                 }
             }
@@ -196,9 +203,13 @@ pub fn scopes_apart(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mu
     });
 }
 
+fn title(ui: &mut Ui, scope: &Shown) {
+    ui.label(RichText::new(&scope.title).strong());
+}
+
 fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
-    ui.label(RichText::new(&scope.title).strong());
+    title(ui, scope);
     let points =
         |line: &Drawn| -> Vec<[f64; 2]> { line.trace.points.iter().map(|[t, v]| [*t, v * scope.scale]).collect() };
     let cursors = model.math.cursors;

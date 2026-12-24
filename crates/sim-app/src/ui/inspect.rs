@@ -260,7 +260,10 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
                 scale_bar(ui, "0", &top, sim_core::scene::heat_color);
                 ui.weak(tr("ui-legend-unknown"));
             } else {
-                ui.colored_label(ink(planned()), format!("{} {}", sign(planned()), tr(&format!("ui-legend-{id}-none"))));
+                ui.colored_label(
+                    ink(planned()),
+                    format!("{} {}", sign(planned()), tr(&format!("ui-legend-{id}-none"))),
+                );
             }
             return;
         }

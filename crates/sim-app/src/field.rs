@@ -46,7 +46,8 @@ impl Field {
             Self::Off => None,
             Self::Stress => {
                 let stress = part.stress.as_deref()?;
-                let at = |xi: f64| rim(stress.round).into_iter().map(move |(p, _)| stress.at(xi, p.x as f64, p.y as f64));
+                let at =
+                    |xi: f64| rim(stress.round).into_iter().map(move |(p, _)| stress.at(xi, p.x as f64, p.y as f64));
                 Some(at(0.0).chain(at(1.0)).fold(0.0, f64::max) as f32)
             }
             Self::Temperature => part.warmth.map(|[inside, outside]| inside.max(outside)),
@@ -67,7 +68,9 @@ impl Field {
         match self {
             Self::Off => false,
             Self::Stress => part.stress.is_some(),
-            Self::Temperature => part.warmth.is_some_and(|[inside, outside]| inside != outside) && motor_size(part).is_some(),
+            Self::Temperature => {
+                part.warmth.is_some_and(|[inside, outside]| inside != outside) && motor_size(part).is_some()
+            }
         }
     }
 
@@ -222,7 +225,9 @@ fn motor(size: Vec3, round: bool, [inside, outside]: [f32; 2], open: usize) -> B
     };
     let from = open as f32 * FRAC_PI_2;
     // 32 steps are a turn, the first 8 of them the quarter taken out.
-    let steps = |first: usize, count: usize| (first..first + count).map(move |k| [k, k + 1].map(|k| from + k as f32 * FRAC_PI_4 / 4.0));
+    let steps = |first: usize, count: usize| {
+        (first..first + count).map(move |k| [k, k + 1].map(|k| from + k as f32 * FRAC_PI_4 / 4.0))
+    };
     for [a, b] in steps(8, 24) {
         let normal = |angle: f32| {
             if round {
@@ -295,7 +300,13 @@ fn body(field: Field, part: &Part, top: f32, eye: Vec3) -> Option<(Body, Transfo
 }
 
 /// Draws a part that varies: its place, and its mesh made new, or only its values where the mesh has the same corners.
-pub fn draw(field: Field, part: &Part, top: f32, eye: Vec3, mesh: Option<&mut Mesh>) -> Option<(Transform, Option<Mesh>)> {
+pub fn draw(
+    field: Field,
+    part: &Part,
+    top: f32,
+    eye: Vec3,
+    mesh: Option<&mut Mesh>,
+) -> Option<(Transform, Option<Mesh>)> {
     let (body, place) = body(field, part, top, eye)?;
     let at: Vec<[f32; 3]> = body.at.iter().map(|p| p.to_array()).collect();
     let uv: Vec<[f32; 2]> = body.share.iter().map(|s| spot(*s)).collect();

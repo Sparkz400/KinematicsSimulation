@@ -1493,7 +1493,8 @@ fn sync_scene(
     let mut fades: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
     let mut spins: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
     let turning = |p: &Part| matches!(p.shape, Shape::Cylinder { .. } | Shape::Screw { .. });
-    let turning = scene.parts.iter().enumerate().filter(|(_, p)| p.id != "belt-tooth" && turning(p) || look::is_mark(p));
+    let turning =
+        scene.parts.iter().enumerate().filter(|(_, p)| p.id != "belt-tooth" && turning(p) || look::is_mark(p));
     for (index, part) in turning.filter(|(_, p)| p.id != "belt-tooth") {
         let key = occurrence(&mut seen, part.id);
         let went = state.turned.get(&key).map_or(0.0, |last| (part.angle - last) / std::f64::consts::TAU);
