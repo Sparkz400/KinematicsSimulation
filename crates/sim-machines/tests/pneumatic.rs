@@ -330,6 +330,18 @@ fn the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way() {
     }
 }
 
+/// What is added to an axis's setpoint (`Controller::setpoint_offset`: a step response, a learned correction) reaches the
+/// cylinder's loop as it does a motor's: a step of 5 mm ends within the axis's 0.5 mm of it. It stood still, so its step
+/// had no rise time and its frequency response no gain.
+#[test]
+fn a_step_reaches_the_cylinder_that_is_an_axis() {
+    let entry = file("servo-pneumatic-axis.toml");
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let step = sim_components::analysis::step_response(entry, &cfg, 1, 5e-3, 1.0).unwrap();
+    let end = step.trace.last().unwrap().1;
+    assert!((end - 5e-3).abs() < 5e-4, "{end}");
+}
+
 /// A scale reads the cylinder that is a tool axis where its rod is, as the tool has it on a stiff machine. A position loop
 /// on that scale (effects.load_encoder) and the error budget, which reads it, take such a machine (both panicked).
 #[test]

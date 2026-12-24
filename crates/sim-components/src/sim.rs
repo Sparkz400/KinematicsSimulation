@@ -1519,7 +1519,12 @@ impl Sim {
         self.unmirror_model();
         // (A setpoint is part of the machine's memory: after what the model gives back.)
         let c = &self.control;
-        self.machine.set_tool_setpoint(c.enabled().then_some([&c.set_pos, &c.set_vel, &c.set_acc]));
+        // With what is added to it (a step response, a learned correction), as the motors' loops have it.
+        let offset = c.setpoint_offset.iter().any(|o| *o != 0.0);
+        let moved: Option<Vec<f64>> =
+            offset.then(|| c.set_pos.iter().zip(&c.setpoint_offset).map(|(p, o)| p + o).collect());
+        let set_pos = moved.as_ref().unwrap_or(&c.set_pos);
+        self.machine.set_tool_setpoint(c.enabled().then_some([set_pos, &c.set_vel, &c.set_acc]));
         // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
         // refused as the cycle's segment is at load (`Machine::refuses_pick`), as the grip starts: the step the machine
         // would take its first share of the payload (all of it at once, or the first of the gripper's close time with
