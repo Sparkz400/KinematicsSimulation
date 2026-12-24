@@ -697,6 +697,7 @@ fn add_app(app: &mut App, model: Model) {
         .init_resource::<cad_view::Dressed>()
         .add_plugins((stage::add, section::add))
         .add_systems(Startup, (setup, stage::suit_card))
+        .add_systems(First, look::keep_grain.run_if(resource_exists::<Assets<Shader>>))
         .add_systems(
             Update,
             (
