@@ -1763,6 +1763,10 @@ M(θ) θ̈ = τ_gear − m_nt Jᵀ J_x⁻¹ w + τ_joint,   M = I_b 1 + m_nt J�
 m_nt = Platte + Nutzlast + 2 (1 − s) m_fb + was die Platte trägt (Z- und C-Einheit, Schlitten)
 ```
 
+Mit `effects.forearm_inertia` (im Auslieferungszustand ein) ist jedes Paar der schlanke Stab, der es ist, T = m_fb (v_e² + v_e·v_p + v_p²) / 6
+mit den Geschwindigkeiten seines Endes am Ellbogen und an der Platte: s und 1 − s sind beide 1/3, und mit den c_i′ der Ellbogen als Spalten von E
+bringt die Kopplung der Enden m_fb/6 (EᵀJ + JᵀE) zu M und m_fb/6 (EᵀJ̇θ̇ + Jᵀ Σ c_i″θ̇_i²) zum Glied der Geschwindigkeit.
+
 Die Schwerkraft wirkt längs −z auf die Lager der Gelenke und gibt den Armen kein Moment; der Hub hebt seinen Schlitten, m_z q̈ = F −
 m_z g, die Drehung dreht das Werkzeug, J_c c̈ = T, beide spüren die Motoren der Ebene nur über ihre Massen in m_nt. Mit
 `effects.joint_elasticity` sind Hub und Drehung elastisch wie die Gelenke der Arme: der Rotor ein eigener Körper und die
@@ -1772,7 +1776,7 @@ Werkzeug. Das erste Moment des Arms ist m c aus `mass.upper_arm_kg` und `upper_a
 **Eigenformen** (mit elastischen Getrieben): die zwei der Ebene, die Arme auf K = diag(k_1, k_2) gegen die Massenmatrix der
 Last in der Lage, det M λ² − (k_1 M_22 + k_2 M_11) λ + k_1 k_2 = 0, Dämpfung vᵀCv / (2 ω vᵀMv); der Schlitten des Hubs und das
 Werkzeug an ihren Getrieben bei gehaltenen Rotoren, √(K / m) / 2π, Dämpfung c / (2 √(K m)); die niedrigste zuerst. `resonance_hz`
-ist die niedrigste der Ebene (wofür ein Shaper auf der Bahn da ist). Im Auslieferungszustand bei x = −0,04 m auf der Linie der Startlage: 45,60 und 47,27 Hz in der Ebene, 142,24 Hz
+ist die niedrigste der Ebene (wofür ein Shaper auf der Bahn da ist). Im Auslieferungszustand bei x = −0,04 m auf der Linie der Startlage: 45,71 und 47,75 Hz in der Ebene, 142,24 Hz
 und 501,11 Hz (die Spindel des Hubs in der Höhe der Startlage, `effects.screw_stiffness_with_position`) (`sim-cli modes parallel-scara`).
 
 ## Hexapod (sechs Elektrozylinder)

@@ -133,6 +133,18 @@ The palletiser's parallelogram is the config's `arm.joint_coupling` (the URDF's 
 
 What it does not cover: the motors' rotors, the gearboxes' inertia, efficiency, mesh friction and elasticity, friction, the drives, the payload (and its swing), bending links and the compliant base; the parallelogram's bars as bodies of their own (the palletiser's rod and crank, compared with them left out, as the URDF and the reference have them); the tool-space kinematics (`tool::Pose`, `tool::Scara`) beyond the flange's pose.
 
+### The parallel machines and the cable robots against MuJoCo
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Hexapod, tripod, parallel SCARA, planar and spatial cable robot, along the shipped cycle with the payload (40 states a leg, the axes' limits): the motors' angles and the motor torques of inverse dynamics, rotors, gearboxes and screw shafts included (the cable robots, whose tensions are not unique: the force the torques give the platform, Gᵀτ) | [MuJoCo](https://mujoco.org) 4.0.1, models built from the configs' geometry and masses by [`mujoco_reference.py`](../crates/sim-machines/reference/mujoco_reference.py): the legs' and forearms' loops closed by its equality constraints, the cables its tendons round the pulleys; one committed CSV per machine | 1e-6 of the quantity's largest value (the worst seen is 8e-8, the simulator's own second difference of the forward kinematics) | `the_parallel_machines_and_cable_robots_match_mujoco` in [`sim-machines/tests/mujoco.rs`](../crates/sim-machines/tests/mujoco.rs) |
+| The same machines let go under constant motor torques for 0.1 to 0.2 s: the tool's coordinates and speeds | MuJoCo's own time integration (RK4, 0.05 ms) | 1e-6 of the largest move and speed (the worst seen is 3e-7: MuJoCo's constraints are stiff springs, and halving its step takes the difference to a quarter) | the same |
+| A mass, an inertia or an offset 1 % off or a length 0.1 mm off in the config | The same files | off by ten times the tolerance and more | `a_wrong_mass_or_length_is_caught` |
+
+The simulator's side is each machine's rigid, loss-free model; the cables have no mass and do not stretch here. What the comparison found: the parallel SCARA's forearms were lumped at elbow and plate, 0.153 N m of the arms' largest 6.50 N m off from rods; they are rods now (`effects.forearm_inertia`, on as shipped). Not covered: friction, gearbox losses, elasticity, the cables' own mass and stretch.
+
+### The delta picker D3 against a Lagrangian
+
 **Delta picker D3** ([`crates/machine-delta-d3/reference/`](../crates/machine-delta-d3/reference), tests in [`tests/reference.rs`](../crates/machine-delta-d3/tests/reference.rs)). The rigid, loss-free model of the [model reference](model-reference.md#delta-picker-d3), written again from the document (not from the Rust source) by another route: the arm angles and the platform's position are the coordinates, every body's energy is written out, SymPy differentiates the Lagrangian, and the legs' constraints enter with Lagrange multipliers; the crate instead eliminates the platform through its Jacobian. The inverse kinematics is a root search on each leg's constraint, the forward kinematics a Newton iteration. The rods' spin is worked out from the frame of the pair's plane (n′ · (e × n)), not from the document's closed form.
 
 | What is compared | Against | Tolerance | Test |

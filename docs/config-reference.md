@@ -1189,6 +1189,7 @@ with none: switching an axis off needs the cycle's targets and `start.pose` chan
 
 | Key | Unit | Meaning | Value, source |
 | --- | --- | --- | --- |
+| `effects.forearm_inertia` | | Each forearm pair a rigid rod with its rotational inertia, exact for a slender rod in the plane; off, the D2's lumped model (`mass.forearm_elbow_share`) | true |
 | `geometry.forearm_spacing_m` | m | The rods of a pair apart along z (the joints' axis); for the 3D view only | 0.1 |
 | `workspace.near_y_m` | m | The range's near edge, y in front of the shoulder axes; the upper end of the y axis range. In place of the D2's `top_z_m` | −0.4, estimate |
 | `workspace.depth_edge_m`, `depth_centre_m` | m | The range's depth at the edges and at the centre; the far edge is an arc through both. In place of the D2's `height_edge_m`, `height_centre_m` | 0.25 estimate, 0.477 catalogue (the D2's) |

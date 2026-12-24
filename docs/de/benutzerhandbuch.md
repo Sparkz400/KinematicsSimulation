@@ -1388,19 +1388,19 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 
 ```text
 $ sim-cli verdicts parallel-scara
-motor-peak,1,0.4959,1.000,ok
-gearbox-peak,1,137.4,347.0,ok
-motor-peak,3,0.4585,1.000,ok
+motor-peak,1,0.5009,1.000,ok
+gearbox-peak,1,138.4,347.0,ok
+motor-peak,3,0.4534,1.000,ok
 ...
-settling,,0.0003347,0.0005000,ok
-screw-speed,3,1513,5160,ok
+settling,,0.0001943,0.0005000,ok
+screw-speed,3,1527,5160,ok
 singularity,,1.135,5.000,ok
 ```
 
 Alle Prüfungen bestehen, auch mit `--bands`. Die Platte trägt 12,8 kg (beide Einheiten, Schlitten und Nutzlast) statt
 6,4 kg beim D2, deshalb beschleunigen die Achsen mit 30 m/s² statt 50. Ihre Getriebe sind inzwischen die SP100 des D2,
 und bei 50 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) besteht weiter jede Prüfung:
-die Armgetriebe bei 225 N m ihres T2B von 347 N m, Motor 1 bei 0,83 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; geben Sie dann den
+die Armgetriebe bei 223 N m ihres T2B von 347 N m, Motor 1 bei 0,82 seiner Spitze. Eine Achse schaltet `--set z_axis.enabled=false` oder `--set tool_turn.enabled=false` ab; geben Sie dann den
 Zielen des Zyklus und `start.pose` ebenso viele Werte, z. B.
 
 ```text

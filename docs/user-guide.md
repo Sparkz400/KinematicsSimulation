@@ -1367,19 +1367,19 @@ so every axis moves on each traverse: 0.906 s.
 
 ```text
 $ sim-cli verdicts parallel-scara
-motor-peak,1,0.4959,1.000,ok
-gearbox-peak,1,137.4,347.0,ok
-motor-peak,3,0.4585,1.000,ok
+motor-peak,1,0.5009,1.000,ok
+gearbox-peak,1,138.4,347.0,ok
+motor-peak,3,0.4534,1.000,ok
 ...
-settling,,0.0003347,0.0005000,ok
-screw-speed,3,1513,5160,ok
+settling,,0.0001943,0.0005000,ok
+screw-speed,3,1527,5160,ok
 singularity,,1.135,5.000,ok
 ```
 
 Every check passes, with `--bands` too. The plate carries 12.8 kg (the two units, the carriage and the payload) against
 the D2's 6.4 kg, so the axes accelerate at 30 m/s² instead of 50. Their gearboxes are the D2's SP100 now, and at 50
 (`--set axis.x.max_acceleration_m_s2=50 --set axis.y.max_acceleration_m_s2=50`) every check still passes: the arms'
-gearboxes at 225 N m of their T2B of 347 N m, motor 1 at 0.83 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
+gearboxes at 223 N m of their T2B of 347 N m, motor 1 at 0.82 of its peak. Switch an axis off with `--set z_axis.enabled=false` or `--set tool_turn.enabled=false`, and give the cycle
 targets and `start.pose` with as many values, e.g.
 
 ```text

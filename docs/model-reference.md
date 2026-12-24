@@ -1757,6 +1757,10 @@ M(θ) θ̈ = τ_gear − m_nt Jᵀ J_x⁻¹ w + τ_joint,   M = I_b 1 + m_nt J�
 m_nt = plate + payload + 2 (1 − s) m_fb + what the plate carries (Z and C units, carriage)
 ```
 
+With `effects.forearm_inertia` (on as shipped) each pair is the slender rod it is, T = m_fb (v_e² + v_e·v_p + v_p²) / 6 with
+the speeds of its elbow and its plate end: s and 1 − s are both 1/3, and with E's columns the elbows' c_i′ the ends'
+coupling adds m_fb/6 (EᵀJ + JᵀE) to M and m_fb/6 (EᵀJ̇θ̇ + Jᵀ Σ c_i″θ̇_i²) to the speed's term.
+
 Gravity acts along −z on the joints' bearings and gives the arms no torque; the stroke lifts its carriage, m_z q̈ = F −
 m_z g, the turn spins the tool, J_c c̈ = T, both felt by the plane's motors only through their masses in m_nt. With
 `effects.joint_elasticity` the stroke and the turn are elastic like the arms' joints: the rotor a body of its own and the
@@ -1766,7 +1770,7 @@ tool. The arm's first moment is m c from `mass.upper_arm_kg` and `upper_arm_cg_m
 **Modes** (with elastic gearboxes): the plane's two, the arms on K = diag(k_1, k_2) against the load's mass matrix at the
 pose, det M λ² − (k_1 M_22 + k_2 M_11) λ + k_1 k_2 = 0, damping vᵀCv / (2 ω vᵀMv); the stroke's carriage and the tool on
 their gearboxes with their rotors held, √(K / m) / 2π, damping c / (2 √(K m)); lowest first. `resonance_hz` is the
-plane's lowest (what a shaper on the path is for). Shipped, at x = −0.04 m on the start pose's line: 45.60 and 47.27 Hz in the plane, 142.24 Hz
+plane's lowest (what a shaper on the path is for). Shipped, at x = −0.04 m on the start pose's line: 45.71 and 47.75 Hz in the plane, 142.24 Hz
 and 501.11 Hz (the stroke's screw at the start pose's height, `effects.screw_stiffness_with_position`) (`sim-cli modes parallel-scara`).
 
 ## Hexapod (six electric cylinders)
