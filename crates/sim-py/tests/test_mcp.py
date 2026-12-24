@@ -59,7 +59,7 @@ def test_the_tools_are_listed_with_descriptions():
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "find_part", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
         "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
-        "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
+        "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "supply_networks", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
         "run_with_faults", "diagnose_faults", "signals_of_run", "effect_on_and_off", "parts_list", "workspace_map",
         "gear_ratio", "compare_machines", "tune_loops", "loop_response", "resonances", "drive_parameters",
@@ -641,6 +641,7 @@ def test_safety_cabinet_and_calibration_answer():
         ("error_budget", {"session": "p"}),
         ("set_config_values", {"session": "p", "values": {"tolerances.class": "f"}}),
         ("error_budget", {"session": "p"}),
+        ("supply_networks", {"session": "p"}),
     ) if not error or pytest.fail(text)]
     values = {row["quantity"]: row["value"] for row in said[1]["rows"] + said[2]["rows"]}
     assert values["safety_distance"] > 0.1 and values["fuse"] >= 2 and values["cabinet_temperature"] > 30
@@ -655,6 +656,8 @@ def test_safety_cabinet_and_calibration_answer():
     built = {(row["quantity"], row["of"]): row["value"] for row in said[6]["rows"]}
     assert 0 < built["tolerance_mean", "workspace"] < built["tolerance_95", "workspace"]
     assert not any("geometry_um" in m for m in said[7]["moments"]) and all(m["geometry_um"] > 0 for m in said[9]["moments"])
+    link = {row["of"]: row["value"] for row in said[10]["rows"] if row["quantity"] == "link_lowest"}
+    assert 0 < link["dip"] < link["cycle"] and "Not given in the configuration" in said[10]["notes"]
 
 
 def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):

@@ -2399,6 +2399,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(practice::safety, m)?)?;
     m.add_function(wrap_pyfunction!(practice::stopping, m)?)?;
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::supply_networks, m)?)?;
     m.add_function(wrap_pyfunction!(practice::performance_level, m)?)?;
     m.add_function(wrap_pyfunction!(practice::coupled_margins, m)?)?;
     m.add_function(wrap_pyfunction!(practice::strength, m)?)?;

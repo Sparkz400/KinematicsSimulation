@@ -1847,7 +1847,7 @@ ui-cursor-difference = B − A
 
 # Looking into the machine in the 3D view (ui::inspect).
 ui-view-follow = Werkzeug folgen
-ui-view-follow-hint = Die Kamera geht mit dem Werkzeug mit; es bleibt im Bild stehen, während sich die Maschine bewegt. Drehen, Zoomen und Verschieben geht weiter. Nach dem Ausschalten bleibt die Kamera, wo sie ist; ein Doppelklick ins Leere zeigt wieder die ganze Maschine. Taste: F.
+ui-view-follow-hint = Die Kamera kommt bis auf 2,5 m an das Werkzeug heran und geht mit ihm mit; es bleibt im Bild stehen, während sich die Maschine bewegt. Drehen, Zoomen und Verschieben geht weiter. Nach dem Ausschalten bleibt die Kamera, wo sie ist; ein Doppelklick ins Leere zeigt wieder die ganze Maschine. Taste: F.
 ui-view-reach = Reichweite
 ui-view-reach-hint = Alle Orte, an die die Maschine ihr Werkzeug bringen kann, als durchscheinender Körper: innerhalb der Verfahrwege, des Arbeitsraums und der Gelenkanschläge. Gefärbt wie die Arbeitsraumkarte im Bahn-Reiter, wenn die Maschine angibt, wie gut sie ihr Werkzeug bewegt.
 ui-view-reach-working = Reichweite wird berechnet …
@@ -1922,3 +1922,7 @@ key-hide = Das angeklickte Teil ausblenden
 key-isolate = Nur das angeklickte Teil zeigen
 key-show-all = Alle Teile wieder zeigen
 key-follow = Kamera folgt dem Werkzeug oder bleibt stehen
+ui-practice-mains = Netz: Einbruch und Ausfall
+ui-practice-supply_24v = 24-V-Netz
+ui-practice-networks-hint = Netzeinbruch, Netzausfall und alle Achsen zugleich; ob 24-V-Netzteil, Sicherungen und Leitungen reichen und die Haltebremsen rechtzeitig öffnen.
+ui-practice-networks-run = Versorgungsnetze berechnen

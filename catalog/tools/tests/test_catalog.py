@@ -134,7 +134,7 @@ class Catalogue(unittest.TestCase):
 
     def test_the_checks_of_the_part_kinds_find_a_wrong_value(self):
         # Each check of checks_parts.py passes on the tables as they are and names the value broken here.
-        tables = {t: read_rows(ROOT / t) for t in legacy.TABLES if (ROOT / t).is_file()}
+        tables = {t: read_rows(ROOT / t) for t in [*legacy.TABLES, "siemens/power_supplies_24v.csv"] if (ROOT / t).is_file()}
 
         def broken(check, table, part, column, value, expected, **where):
             self.assertEqual(check(tables), [])
@@ -182,6 +182,9 @@ class Catalogue(unittest.TestCase):
         broken(c.schaeffler_bearings_are_plausible, "schaeffler/deep_groove_bearings.csv", "6206-C", "static_load_rating_n", "1130", "C0")
         broken(c.iwis_chains_are_plausible, "iwis/roller_chains.csv", "08B-2", "pitch_m", "0.015875", "by its name")
         broken(c.iwis_chains_are_plausible, "iwis/roller_chains.csv", "08B-2", "mass_kg_m", "0.69", "per strand")
+        supplies = "siemens/power_supplies_24v.csv"
+        broken(c.siemens_24v_supplies_are_plausible, supplies, "6EP1437-3BA10", "short_time_current_a", "60", "3 times")
+        broken(c.siemens_24v_supplies_are_plausible, supplies, "6EP1437-3BA10", "overload_current_a", "4.4", "out of order")
 
     def test_a_column_without_a_map_is_refused(self):
         with self.assertRaises(SystemExit):

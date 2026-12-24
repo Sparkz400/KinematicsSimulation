@@ -3441,6 +3441,9 @@ fn the_commissioning_commands_do_their_work() {
     let electrics = cli(&["electrics", first]);
     assert_judged(&electrics);
     assert!(text(&electrics.stdout).lines().any(|l| l.starts_with("fuse,")), "{}", text(&electrics.stdout));
+    let networks = cli(&["networks", first]);
+    assert_judged(&networks);
+    assert!(text(&networks.stdout).lines().any(|l| l.starts_with("link_lowest,dip,")), "{}", text(&networks.stdout));
     // The bands: the last two columns, around the value.
     let few = ["--bands", "--samples", "2"];
     for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "1"]] {

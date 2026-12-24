@@ -31,13 +31,22 @@ SWEEPS = (
 NAMED = re.compile(r"\(binary_id\(=([^)]+)\) & test\(=([^)]+)\)\)")
 
 
-def slow_tests(junits: list[Path], threshold: float) -> set[tuple[str, str]]:
-    out = set()
+def slow_tests(junits: list[Path], threshold: float, before: str) -> set[tuple[str, str]]:
+    """Those over the threshold, and those `before` names of a binary that no report has: CI's PLC tests run in a job without one."""
+    out, reported = set(), set()
     for junit in junits:
         for case in ET.parse(junit).getroot().iter("testcase"):
+            reported.add(case.get("classname", ""))
             if float(case.get("time", "0")) > threshold:
                 out.add((case.get("classname", ""), case.get("name", "")))
-    return out
+    return out | {(binary, name) for binary, name in NAMED.findall(before) if binary not in reported}
+
+
+def between(text: str, begin: str, end: str) -> str:
+    found = re.search(re.escape(begin) + r"(.*?)" + re.escape(end), text, flags=re.S)
+    if not found:
+        sys.exit(f"{CONFIG}: no block between the markers {begin!r} and {end!r}")
+    return found.group(1)
 
 
 def filterset(tests: list[tuple[str, str]]) -> str:
@@ -58,16 +67,13 @@ def main() -> None:
     junits = [Path(m) for a in args for m in glob.glob(a) or [a]] or [Path("target/nextest/full/junit.xml")]
     text = CONFIG.read_text(encoding="utf-8")
     if ci:
-        found = re.search(re.escape(BEGIN) + r"(.*?)" + re.escape(END), text, flags=re.S)
-        if not found:
-            sys.exit(f"{CONFIG}: no block between the markers {BEGIN!r} and {END!r}")
-        default = found.group(1)
-        tests = sorted(slow_tests(junits, CI_THRESHOLD) | set(NAMED.findall(default)))
+        slow = slow_tests(junits, CI_THRESHOLD, between(text, CI_BEGIN, CI_END))
+        tests = sorted(slow | set(NAMED.findall(between(text, BEGIN, END))))
         block = f'{CI_BEGIN}\ndefault-filter = """\nnot ({SWEEPS})\n& not (\n{filterset(tests)}\n)\n"""\n{CI_END}'
         text = write(text, CI_BEGIN, CI_END, block)
         print(f"{len(tests)} tests left out of a pull request's run (over {CI_THRESHOLD} s on a runner, or the default's)")
     else:
-        tests = sorted(slow_tests(junits, THRESHOLD))
+        tests = sorted(slow_tests(junits, THRESHOLD, between(text, BEGIN, END)))
         block = f'{BEGIN}\ndefault-filter = """\nnot ({SWEEPS})\n& not (\n{filterset(tests)}\n)\n"""\n{END}'
         text = write(text, BEGIN, END, block)
         print(f"{len(tests)} slow tests (over {THRESHOLD} s)")

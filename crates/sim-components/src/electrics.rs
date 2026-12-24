@@ -57,7 +57,7 @@ const BUNDLED: [(f64, f64); 10] = [
 /// The rated currents of circuit breakers, A.
 const BREAKERS: [f64; 14] = [6.0, 10.0, 13.0, 16.0, 20.0, 25.0, 32.0, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, f64::NAN];
 /// A breaker of characteristic C may trip at once from this multiple of its rated current (IEC 60898-1: 5 to 10).
-const TRIPS_AT_ONCE: f64 = 5.0;
+pub(crate) const TRIPS_AT_ONCE: f64 = 5.0;
 /// And it does so within 0.1 s from this one on.
 const SURE_TO_TRIP: f64 = 10.0;
 /// The same standard's Table 7: 1.13 times the rated current is held for an hour, 2.55 times for at least 1 s from cold
@@ -333,19 +333,9 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         losses.map(|(d, m)| d.as_ref().map_or(idle + per_amp * m.rms_current, |printed| printed.1)).sum();
     let other = number(cfg, "wiring.other_power_w", 0.0)?;
     let volts = positive(cfg, "wiring.line_voltage_v")?;
-    let phases = match value(cfg, "wiring.phases")?.as_integer() {
-        Some(1) => 1.0,
-        Some(3) => 3.0_f64,
-        _ => return Err(ConfigError::Invalid("wiring.phases".into())),
-    };
-    let factors = ["wiring.power_factor", "wiring.power_factor_with_choke"].map(|key| {
-        positive(cfg, key).and_then(|v| if v > 1.0 { Err(ConfigError::Invalid(key.into())) } else { Ok(v) })
-    });
-    let [bare_factor, choked_factor] = factors;
-    let (bare_factor, choked_factor) = (bare_factor?, choked_factor?);
-    let choke = switch(cfg, "wiring.line_choke")?;
-    let power_factor = if choke { choked_factor } else { bare_factor };
-    let to_amps = 1.0 / (phases.sqrt() * volts * power_factor);
+    let phases = phases(cfg)? as f64;
+    let [bare_factor, choked_factor] = power_factors(cfg)?;
+    let to_amps = to_amps(cfg)?;
     let amps: Vec<f64> = supply.powers.iter().map(|p| to_amps * (p.abs() + drive_loss + other)).collect();
     let rms = (amps.iter().map(|a| a * a).sum::<f64>() / amps.len().max(1) as f64).sqrt();
     let peak = amps.iter().copied().fold(0.0, f64::max);
@@ -458,6 +448,26 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     assumed(&mut found, cfg, used);
     found.note("electrics-limits", "");
     Ok(found)
+}
+
+/// `wiring.phases`: 1 or 3.
+pub(crate) fn phases(cfg: &Config) -> Result<i64, ConfigError> {
+    let phases = value(cfg, "wiring.phases")?.as_integer().filter(|n| [1, 3].contains(n));
+    phases.ok_or_else(|| ConfigError::Invalid("wiring.phases".into()))
+}
+
+/// The supply's power factor without and with a choke.
+fn power_factors(cfg: &Config) -> Result<[f64; 2], ConfigError> {
+    let of = |key: &str| {
+        positive(cfg, key).and_then(|v| if v > 1.0 { Err(ConfigError::Invalid(key.into())) } else { Ok(v) })
+    };
+    Ok([of("wiring.power_factor")?, of("wiring.power_factor_with_choke")?])
+}
+
+/// The current in a line per watt from the mains, A.
+pub(crate) fn to_amps(cfg: &Config) -> Result<f64, ConfigError> {
+    let factor = power_factors(cfg)?[usize::from(switch(cfg, "wiring.line_choke")?)];
+    Ok(1.0 / ((phases(cfg)? as f64).sqrt() * positive(cfg, "wiring.line_voltage_v")? * factor))
 }
 
 /// What the drives take from the line over a pass.

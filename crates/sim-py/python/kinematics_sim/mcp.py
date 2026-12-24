@@ -1164,6 +1164,21 @@ async def cables_and_cabinet(session: str, bands: int = 0, ctx: Context | None =
 
 
 @_tool
+async def supply_networks(session: str, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
+    """The mains and the 24 V network over time, on the cycle. Mains: the DC links' lowest voltage in the cycle, with all axes
+    accelerating at once and through a dip; how long the drives run on without mains; how far the axes travel in an outage and
+    how fast they are as the holding brakes close. 24 V: the smallest supply that suffices, per branch the fuse, the cable's
+    cross-section and the voltage at its end, how long a short circuit there lasts and what it leaves the controller, and per
+    brake its voltage and when it opens. Settings: [mains] (dip_share, dip_s, interruption_s, outage_detection_s, outage_stop,
+    undervoltage_share), [supply_24v] (rated_current_a, buffer_s, protection, controller_a, brake_opening_a, ...), [wiring]
+    (motor_cable_length_m, line_voltage_v, phases, supply_cable_length_m, supply_short_circuit_ka) and
+    ratings.dc_link_undervoltage_v. With `bands` runs each row gets low and high. The notes name every setting that was not
+    given."""
+    _at_most("bands", bands, MAX_BANDS)
+    return _findings(await _call(ctx, "supply_networks", ks.supply_networks, _config(session), bands=bands))
+
+
+@_tool
 async def stability_of_all_loops(session: str, ctx: Context | None = None) -> dict[str, Any]:
     """Whether the machine is stable with all control loops closed, and by how much every loop's gain and phase may change at
     once (disk margin), at each pose of the cycle. One loop at a time can look good where the motors are coupled and the

@@ -72,7 +72,9 @@ impl Studied {
             ViewJob::Safety | ViewJob::Stop => {
                 PracticeForm { stops: f.stops, worst: f.worst, samples: f.samples, ..PracticeForm::default() }
             }
-            ViewJob::Electrics | ViewJob::Accuracy => PracticeForm { samples: f.samples, ..PracticeForm::default() },
+            ViewJob::Electrics | ViewJob::Networks | ViewJob::Accuracy => {
+                PracticeForm { samples: f.samples, ..PracticeForm::default() }
+            }
             ViewJob::Performance
             | ViewJob::Tolerances
             | ViewJob::CoupledMargins
@@ -125,6 +127,7 @@ pub fn study(
         ViewJob::Safety => Some(Study::Safety),
         ViewJob::Stop => Some(Study::Stop(None)),
         ViewJob::Electrics => Some(Study::Electrics),
+        ViewJob::Networks => Some(Study::Networks),
         ViewJob::Accuracy => Some(Study::Accuracy(accuracy::Settings::default())),
         ViewJob::Performance => Some(Study::Performance),
         _ => None,

@@ -111,7 +111,11 @@ function Test-AsUser {
                 -WorkingDirectory $work -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt" -Wait -PassThru
             Get-Content "$work\err.txt"
             Confirm-That "a normal user runs sim-cli $($words[0])" ($run.ExitCode -eq 0)
-            if ($words[0] -eq '--version') { Confirm-That "it is $version" ((Get-Content "$work\out.txt") -eq "sim-cli $version") }
+            if ($words[0] -eq '--version') {
+                # The commit comes after the version.
+                $said = Get-Content "$work\out.txt" -Raw
+                Confirm-That "it is $version ($($said.Trim()))" ("$said " -match "^sim-cli $([regex]::Escape($version))\s")
+            }
         }
         Confirm-That 'the run wrote its trace' ((Get-Content "$work\run.csv").Count -gt 100)
     } finally {
@@ -127,15 +131,22 @@ function Test-App {
     $env:SIM_APP_SCREENSHOT = $picture
     $env:SIM_APP_VIEW_ONLY = '1'
     $env:SIM_APP_QUALITY = 'low'
+    # The software renderer draws a frame a second and takes more memory with each: 600 were too many for the runner.
+    $env:SIM_APP_SOON = '1'
+    $env:SIM_APP_SIZE = '960x600'
     $env:WGPU_BACKEND = 'dx12'
     $env:WGPU_FORCE_FALLBACK_ADAPTER = '1'
     $run = Start-Process (Join-Path $bin 'sim-app.exe') -PassThru -RedirectStandardError "$env:RUNNER_TEMP\app.txt"
     # Without it the exit code is gone with the process.
     $null = $run.Handle
     if (-not $run.WaitForExit(600000)) { $run.Kill(); Get-Content "$env:RUNNER_TEMP\app.txt" -Tail 40; throw 'sim-app did not end within 10 minutes' }
-    if ($run.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\app.txt" -Tail 40 }
+    $drawn = (Test-Path $picture) -and (Get-Item $picture).Length -gt 10000
+    if ($run.ExitCode -ne 0 -or -not $drawn) {
+        # The first message is the cause; the many of the last kind are from its own end.
+        Get-Content "$env:RUNNER_TEMP\app.txt" | Where-Object { $_ -notmatch "command_queue" } | Select-Object -First 40
+    }
     Confirm-That "sim-app starts and ends ($($run.ExitCode))" ($run.ExitCode -eq 0)
-    Confirm-That 'it drew its window' ((Test-Path $picture) -and (Get-Item $picture).Length -gt 10000)
+    Confirm-That 'it drew its window' $drawn
 }
 
 if ($Previous) {

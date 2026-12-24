@@ -93,6 +93,7 @@ environment) and no `args` does the same.
 | `stopping_time` | Time and way of a stop, as configured and at the worst within the bounds |
 | `performance_level` | The performance level the stop function needs and reaches (ISO 13849-1:2015); no safety proof |
 | `cables_and_cabinet` | Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth from the cycle's currents |
+| `supply_networks` | The mains and the 24 V network over time: dip, outage, all axes at once, supply, fuses, cables, short circuits and whether the brakes open |
 | `strength_of_parts` | Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of what it bears; the parts are the config's `[strength]` |
 | `full_physics` | The cycle with every physical effect on, against the config as it is: which checks change, what each effect does alone, and what could not be switched on |
 | `calibrate_geometry` | The table of tool poses to measure, and from the filled one the real dimensions and motor zeros |

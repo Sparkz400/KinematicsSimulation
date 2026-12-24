@@ -1,4 +1,4 @@
-//! What is needed to build and commission the machine: `tolerances`, `safety`, `stop`, `electrics`, `accuracy`, `performance`,
+//! What is needed to build and commission the machine: `tolerances`, `safety`, `stop`, `electrics`, `networks`, `accuracy`, `performance`,
 //! `calibrate`, `measure` and `from-cad`; and what the machine bears: `coupled-margins`, `strength` and `full-physics`.
 
 use super::{
@@ -84,7 +84,7 @@ pub(super) fn with_full_physics(
     Ok(sim_components::full_physics::study(entry, cfg, &assumed)?)
 }
 
-/// `safety`, `stop --worst`, `electrics`, `accuracy --bands` and `performance <machine>`: one study of the machine as it is
+/// `safety`, `stop --worst`, `electrics`, `networks`, `accuracy --bands` and `performance <machine>`: one study of the machine as it is
 /// configured (`sim_components::practice::study`). `--points N` moments to stop at, `--nominal` without the worst case,
 /// `--bands` with the lowest and highest value of each row over `--samples N` (20) runs, from `--seed N`.
 pub(super) fn study(args: &Args, what: Study, tr: &Translations) -> Result<(), Failure> {

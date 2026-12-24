@@ -980,6 +980,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `braking_resistor_time_constant_s` | T E S D | s | With `effects.braking_resistor_heating`: the resistor's thermal time constant. 60 s; Siemens gives duty cycles (`braking_s120.csv`), not this | none (signal) | estimate, bounds 20 to 300 |
 | `braking_resistor_rated_rise_k` | T E S D | K | With `effects.braking_resistor_heating`: the resistor's rise at its continuous power. 200 K | none (signal) | estimate, bounds 100 to 300 |
 | `dc_link_overvoltage_v` | T E S | V | DC link voltage at which the drive trips. T S: 257.6 V. A motor by name scales it with the DC link voltage; an S210 converter by name sets its trip level (410 V on 1 AC, 820 V on 3 AC), an S120 Motor Module the Active Line Modules' 820 V (`dc_link_trip_s120.csv`, booksize equipment manual) | `dc-link-overvoltage` (only with `effects.dc_link`) | placeholder (T S); catalogue (E, 820 V) |
+| `dc_link_undervoltage_v` | – | V | With `effects.dc_link`: DC link voltage below which the drive takes its pulses off (`monitor-undervoltage`), the others stop by `drive.fault_reaction`. In no file: without it the drives run on whatever is left. Siemens S210 330 V on 400 V, S120 Motor Modules 380 V | none (trip) | – |
 | `dc_link_discharge_time_constant_s` | T E S | s | With `effects.dc_link`: time constant R C with which a disabled drive's DC link discharges through its bleeder and the drive's own consumption, down to the bus level the rectifier holds. 130 s in all three: Siemens asks to wait 5 minutes after switching off for the DC link to discharge, taken as 600 V falling to 60 V, 300 s / ln 10. Required with `effects.dc_link`. No cycle uses it, so its bounds get no runs | none | estimate, bounds 30 to 300 s |
 | `line_module_rated_power_w` | T E S | W | With `effects.regenerative_supply`: rated power of the line module. 16 kW, the smallest S120 Active Line Module 6SL3130-7TE21-6AA4 in [`line_modules_s120.csv`](../catalog/siemens/line_modules_s120.csv) | `line-module-continuous`: the mean power through it, drawn and fed back | catalogue |
 | `line_module_max_power_w` | T E S | W | With `effects.regenerative_supply`: the most it feeds back; the simulated line module never feeds back more. 35 kW, the same module's maximum power. Required with the effect | `line-module-peak`: the highest power through it either way | catalogue |
@@ -2338,7 +2339,7 @@ value below (`crates/sim-components/src/practice.toml`), an estimate that the re
 
 ## Safety, wiring and cabinet
 
-`[safety]`, `[wiring]` and `[cabinet]` are optional: `sim-cli safety`, `stop` and `electrics`, the app's tab Commissioning, Python and MCP read them, the
+`[safety]`, `[wiring]`, `[mains]`, `[supply_24v]` and `[cabinet]` are optional: `sim-cli safety`, `stop`, `electrics` and `networks`, the app's tab Commissioning, Python and MCP read them, the
 simulation does not. A key left out has the value below (`crates/sim-components/src/practice.toml`), an estimate unless the row says otherwise, and the result
 names it with its value. `--bands` draws the estimates between the bounds of the same file, or those of the config's `[bounds]`.
 
@@ -2374,6 +2375,23 @@ names it with its value. `--bands` draws the estimates between the bounds of the
 | `wiring.breaker_let_through_a2s` | 55000.0 | The heat the breaker lets through at a short circuit, A²s |
 | `wiring.motor_ambient_c`, `wiring.altitude_m` | 40.0, 1000.0 | The air around the motors (at most 55 °C) and the height above sea level (at most 4000 m) |
 | `wiring.other_power_w` | 200.0 | What else hangs on the supply |
+| `mains.dip_share`, `mains.dip_s` | 0.8, 0.02 | `sim-cli networks`: a voltage dip the machine has to run on through, the share left and how long, at most 10 s (IEC 60204-1) |
+| `mains.interruption_s` | 0.003 | How long the drives have to run on without mains (IEC 60204-1) |
+| `mains.outage_detection_s`, `mains.outage_stop` | 0.02, true | How long the control takes to notice an outage, and whether it then stops every axis on its ramp (a category 1 stop) |
+| `mains.undervoltage_share` | 0.61 | The DC link voltage the drives switch off below, of that without load, where the config has no `ratings.dc_link_undervoltage_v` (Siemens S210: 330 V of 540 V) |
+| `supply_24v.rated_current_a` | 0.0 | The 24 V supply; 0: the smallest of [`power_supplies_24v.csv`](../catalog/siemens/power_supplies_24v.csv) that suffices, with its data |
+| `supply_24v.overload`, `supply_24v.boost`, `supply_24v.short_time` | 1.15, 1.5, 3.0 | Of a supply given by its rated current: what it limits a lasting overload to, what it gives for 5 s and for 25 ms, times the rated current |
+| `supply_24v.hold_up_s`, `supply_24v.least_input_share` | 0.015, 0.8 | Of such a supply: how long it holds up at the rated current without mains, and the least share of the mains voltage it runs on |
+| `supply_24v.buffer_s` | 0.0 | What a buffer module or a DC UPS adds to that time |
+| `supply_24v.voltage_v`, `supply_24v.tolerance` | 24.0, 0.03 | The voltage set, and by which share it may be lower |
+| `supply_24v.protection` | `"electronic"` | What switches each branch off: `"electronic"`, `"breaker-b"` or `"breaker-c"` |
+| `supply_24v.controller_a`, `supply_24v.drive_a`, `supply_24v.valve_a`, `supply_24v.other_a` | 2.0, 1.2, 0.1, 1.0 | Currents at 24 V: the controller, each drive's electronics, each valve (one per cylinder and one for the gripper), contactors and sensors |
+| `supply_24v.controller_cable_m`, `drives_cable_m`, `valves_cable_m`, `other_cable_m` | 2.0, 2.0, 10.0, 10.0 | The branches' longest cables; `_mm2` in place of `_m`: the cross-section, 0 chosen |
+| `supply_24v.controller_least_v`, `drive_least_v`, `valve_least_v`, `other_least_v` | 19.2, 20.4, 21.6, 20.4 | The least voltage each works on |
+| `supply_24v.controller_bridges_s` | 0.005 | How long the controller runs on without 24 V |
+| `supply_24v.brake_opening_a`, `supply_24v.brake_holding_a` | 1.2, 0.35 | A holding brake's current as it opens and as it is held open, one value or one per motor |
+| `supply_24v.brake_least_v`, `supply_24v.brake_pull_in_v` | 21.6, 16.0 | The least voltage at the brake its data hold for, and the one it does not open at any more |
+| `supply_24v.brake_core_mm2` | 1.5 | The brake's cores in the motor cable (`wiring.motor_cable_length_m`) |
 | `cabinet.width_m`, `cabinet.height_m`, `cabinet.depth_m` | 0.8, 1.0, 0.3 | The cabinet's size |
 | `cabinet.placement` | `"wall"` | `"free"` or `"wall"` |
 | `cabinet.heat_transfer_w_m2k` | 5.5 | Heat through painted sheet steel, as the cabinet makers calculate |

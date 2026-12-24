@@ -1,4 +1,4 @@
-//! The commissioning tab: stopping, safety distance, performance level, cables and cabinet, accuracy, measuring runs with
+//! The commissioning tab: stopping, safety distance, performance level, cables and cabinet, supply networks, accuracy, measuring runs with
 //! how exact the model is, the geometry from measured poses, the tolerances and the velocity loops tuned (`sim_app::practice`).
 
 use super::*;
@@ -45,6 +45,13 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     settings(ui, model, "cabinet", actions);
     run(ui, model, ViewJob::Electrics, "ui-practice-electrics-run", actions);
     result(ui, model, ViewJob::Electrics, form, actions);
+
+    ui.separator();
+    head(ui, model, "networks-title", "ui-practice-networks-hint");
+    settings(ui, model, "mains", actions);
+    settings(ui, model, "supply_24v", actions);
+    run(ui, model, ViewJob::Networks, "ui-practice-networks-run", actions);
+    result(ui, model, ViewJob::Networks, form, actions);
 
     ui.separator();
     head(ui, model, "accuracy-title", "ui-practice-accuracy-hint");

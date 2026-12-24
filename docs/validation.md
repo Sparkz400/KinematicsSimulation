@@ -1497,6 +1497,8 @@ Tests in [`sim-machines/tests/tolerances.rs`](../crates/sim-machines/tests/toler
   copied from a maker's reprint and its column for categories B and 1 checked against 1 / (MTTFd · 8760 h).
 - Supply: two drives with a rectifier each take the sum of their positive powers, not the positive part of the sum (`a_rectifier_of_its_own_takes_nothing_back`); inrush, bimetal, short
   circuit, disconnecting time and distortion by hand in `electrics.rs`.
+- Supply networks: a DC link charged through a resistance against 1 - 1/e, the link under a lasting power, a brake's voltage after 30 m and its opening time, a
+  short circuit behind 1 Ω with each kind of fuse, all by hand (`networks.rs`, `drive.rs`); hold-up time, a deep dip and a thin brake cable on machines (`networks_*` in `practice.rs`).
 - Cable: 15.2 A at 1.5 mm² (way C, 40 °C), 8.72 A at 50 °C with three bundled; breaker with and without peaks; both cabinet surfaces; 50 m
   of 1.5 mm² on the single axis with its loss and what it leaves of the torque (`the_cable_and_the_cabinet_follow_from_the_cycle`).
 - Calibration: a linear delta with one rod 0.8 mm longer and one zero 3 mrad off, whose real poses come from formulas in the test and not from the simulator's kinematics

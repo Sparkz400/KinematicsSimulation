@@ -52,6 +52,7 @@ const TABLES: &[(&str, &str)] = &tables![
     "siemens/converters_s210.csv",
     "siemens/motor_modules_s120.csv",
     "siemens/braking_s210.csv",
+    "siemens/power_supplies_24v.csv",
     "siemens/braking_s120.csv",
     "siemens/dc_link_measured.csv",
     "siemens/parameters_s120.csv",
@@ -369,7 +370,7 @@ pub(crate) fn rows(text: &'static str) -> Vec<Row> {
     table.iter().collect()
 }
 
-fn number(row: &Row, column: &str) -> Option<f64> {
+pub(crate) fn number(row: &Row, column: &str) -> Option<f64> {
     // "nan" and "inf" parse as numbers, and a catalogue cell of either is no value: the part has none there.
     row.get(column)?.parse().ok().filter(|v: &f64| v.is_finite())
 }

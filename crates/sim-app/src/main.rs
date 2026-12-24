@@ -282,7 +282,7 @@ struct WorldCamera;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct PathGizmos;
 
-fn main() {
+fn main() -> AppExit {
     // First of all: everything below may have something to say.
     terminal::attach();
     sim_components::provenance::built_from(sim_build::COMMIT, sim_build::MODIFIED);
@@ -300,10 +300,12 @@ fn main() {
     sim_app::threads::share();
     let texts = sim_app::model::texts(lang, MACHINES[0]);
     if std::env::args().skip(1).any(|arg| matches!(arg.as_str(), "--help" | "-h")) {
-        return println!("{}", terminal::help(&texts));
+        println!("{}", terminal::help(&texts));
+        return AppExit::Success;
     }
     if std::env::args().skip(1).any(|arg| arg == "--version") {
-        return println!("{}", desk::version());
+        println!("{}", desk::version());
+        return AppExit::Success;
     }
     // Beside the settings, so that a test or the screenshot hook, which have none, leaves the user's alone.
     let own = settings_file.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
@@ -343,7 +345,7 @@ fn main() {
                 std::process::exit(2);
             }
         }
-        return;
+        return AppExit::Success;
     }
     // The names given above are from where the app was started; those typed in the window are from the user's folder.
     let file = file.map(|file| std::path::absolute(&file).map_or(file, |path| path.display().to_string()));
@@ -431,7 +433,8 @@ fn main() {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
-    app.run();
+    // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
+    app.run()
 }
 
 /// `sim-app --export-picture FILE` and `--export-video FILE`: makes them of the machine named, without a window, and ends;
@@ -1597,6 +1600,9 @@ fn occurrence(seen: &mut std::collections::HashMap<&'static str, usize>, id: &'s
     (id, *count - 1)
 }
 
+/// How far from the tool the camera stands at most when it begins to go with it, m.
+const BY_THE_TOOL: f32 = 2.5;
+
 /// Orbit with the left mouse button, pan with the right or middle one, zoom with the wheel, while the pointer is over
 /// the 3D view. A click there without dragging picks the part under the pointer, or on empty space lets go of the one
 /// picked; a double click brings the camera to the part, or on empty space back to the whole machine. A resize frames the
@@ -1830,7 +1836,13 @@ fn orbit_camera(
                 state.orbit.target += tool - last;
                 state.seen.iter_mut().for_each(|seen| seen.target += tool - last);
             }
-            None => state.orbit.target = tool,
+            None => {
+                state.orbit.target = tool;
+                // In a hall framed whole a crane's hook is a few pixels. A picture's camera is given with its look.
+                if state.posed.is_none() {
+                    state.orbit.distance = state.orbit.distance.min(BY_THE_TOOL);
+                }
+            }
         }
         state.moved = true;
     } else {
@@ -3284,7 +3296,8 @@ const HIDDEN_LABEL_RADIUS: f32 = 10.0;
 /// view draws besides the parts, "turntable" the presentation; SIM_APP_QUALITY (low, medium or high) is its quality, and
 /// SIM_APP_FRAMES (a number, at most `frames::KEPT`) prints how long that many frames took and what for, in a table (`frames::text`), not held to
 /// the screen's rate.
-/// SIM_APP_VIEW_ONLY (anything) runs the cycle and no analysis. SIM_APP_EXAGGERATION (a factor) draws
+/// SIM_APP_VIEW_ONLY (anything) runs the cycle and no analysis; with SIM_APP_SOON (anything) the picture is taken after 60
+/// frames, not 540. SIM_APP_EXAGGERATION (a factor) draws
 /// the deflections larger, and SIM_APP_VIEW ("yaw,pitch" in degrees) turns the camera and frames the machine.
 /// SIM_APP_ZOOM (a factor) goes that much nearer, to the part of SIM_APP_PART where one is given.
 /// SIM_APP_CHECK (a check's name, e.g. "motor-peak") opens that check in the tools panel; SIM_APP_TAB (cycle, effects,
@@ -3556,6 +3569,8 @@ fn developer_hooks(
                 ghost.session.send(Request::Command(Command::StartCycle));
             }
         }
+        // Soon, where a frame takes a second and nothing is being worked out.
+        60 if std::env::var_os("SIM_APP_SOON").is_some() => state.frame = 539,
         // Nearer, to the picked part where there is one, in time for the camera to have come to rest.
         440 => {
             if let Some(factor) = std::env::var("SIM_APP_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()) {

@@ -653,7 +653,7 @@ drawn  = ½ · C · U_bus² − (E − fed − burned)            what the recti
 line   = drawn / η_line                                 what it takes from the line; η_line = ratings.line_module_efficiency
 mains  = η_line · fed                                   what a regenerative supply gives the mains
 loss   = (1 / η_line − 1) · drawn + (1 − η_line) · fed  the line module's (or the S210's rectifier's) loss, budget row line_module
-trip   : U > dc_link_overvoltage_v
+trip   : U > dc_link_overvoltage_v, and U < dc_link_undervoltage_v where it is given
 ```
 
 `ratings.line_module_efficiency` (at most 1) is read with `effects.dc_link`; the shipped configs have 0.98. Without the DC link simulated the supply gives what the motors draw, without loss.
@@ -2888,6 +2888,32 @@ power factor. A motor keeps 0.67 to 1 of its torque by air and altitude (Siemens
 The cabinet settles at its air's temperature plus heat over k A, with A after IEC 60890:
 free 1.8 h (w + d) + 1.4 w d, on a wall 1.4 w (h + d) + 1.8 d h. Where that is too warm: 3.1 P / ΔT m³/h of air, or a cooler for what the
 walls do not carry.
+
+## Supply networks
+
+Source: [`networks.rs`](../crates/sim-components/src/networks.rs)
+
+**Mains.** The DC links hang on one voltage U₀ behind R = 2 R_cable + (3/π) X (one phase: 2/π), X the reactance of the short-circuit current; 3/π X is what the current's change from one
+diode to the next takes. Each step the links below the node charge from it: Σ (U₀ - U)/R = Σ C_k dU/dt, solved implicitly. Links above the node take nothing, a rectifier gives nothing back.
+A steady power P leaves U = (U₀ + √(U₀² - 4 R P))/2. "All axes at once" is that with the sum of each drive's highest power (mean of a millisecond).
+
+A dip leaves a share of U₀ for its length, an outage nothing. Each is run from the cycle's worst moments: every axis at its fastest, the largest energy, the highest power. Way: the farthest the tool
+got from where it was when the mains failed; how far a dip throws it off: against the same moment without the dip. Guided stop: a category 1 stop after `mains.outage_detection_s`.
+A drive whose link falls below `ratings.dc_link_undervoltage_v` takes its pulses off.
+
+**24 V.** The supply holds up for t_N I_N / I (t_N at its rated current I_N), then, 3 ms on, the drives lose their electronics and the brakes fall in. Voltage at the end of a loop R:
+a coil U / (1 + R I/24 V), electronics (constant power) (U + √(U² - 4 R · 24 V · I))/2. A brake's coil: i ~ 1 - e^(-t/τ), open once i is what `brake_pull_in_v` settles at, τ such that
+`brake.release_delay_s` is met at `brake_least_v`:
+
+```text
+t_open = release_delay * ln(1 - U_in / U) / ln(1 - U_in / U_least)     never at U <= U_in
+```
+
+Late brakes: the machine is switched on and started with them, and the motors' highest torque before they open is given. Fuses: the smallest that holds the lasting current and, for less than a second,
+the peak. An electronic module holds a short circuit to 1.5 times its set value and switches off after 0.1 s; a breaker trips at once from 1.5 × 5 (B) or 1.5 × 10 (C) times its rated current,
+if the supply gives it for 15 ms, else by its bimetal after a minute or an hour. What the supply does not give takes its voltage down for all branches.
+
+Means over milliseconds: no switching spikes, no EMC, no contactor's bounce. A supply's own regulation is taken as ideal up to its limits.
 
 ## Geometric calibration
 

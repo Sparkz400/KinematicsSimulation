@@ -177,6 +177,20 @@ pub(super) fn electrics(
     studied(py, config, Study::Electrics, How { samples: bands, seed, ..How::default() }, report, lang)
 }
 
+/// The mains and the 24 V network over time: a dip, an outage, short circuits, and whether the brakes open.
+#[pyfunction]
+#[pyo3(signature = (config, *, bands=0, seed=1, report=None, lang="en"))]
+pub(super) fn supply_networks(
+    py: Python<'_>,
+    config: &PyConfig,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    studied(py, config, Study::Networks, How { samples: bands, seed, ..How::default() }, report, lang)
+}
+
 /// The performance level of the stop function: what the risk asks for and what its parts reach.
 #[pyfunction]
 #[pyo3(signature = (config, *, report=None, lang="en"))]

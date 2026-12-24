@@ -9,6 +9,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- `sim-cli networks`, also in the app, the report, Python and MCP (`supply_networks`): the mains and the 24 V network over the cycle. Voltage dip, all axes at once, outage with a guided stop; 24 V supply, fuses, cables, short circuits, holding brakes that open late or close while moving.
+- `ratings.dc_link_undervoltage_v`: a drive whose DC link gets lower switches off, also in a normal run (`mains_sag`).
+- Catalogue: `siemens/power_supplies_24v.csv`, five SITOP PSU8200.
 - `sim-cli stop --worst`, also in the app, Python (`stopping`) and MCP (`stopping_time`): the longest and the farthest stop within the bounds of payload, friction and brakes, and which values gave them. `sim-cli safety` takes this longest stop.
 - `--bands` for `stop`, `safety`, `electrics` and `accuracy`, also in the app, the report, Python and MCP: the lowest and highest value of each row with everything uncertain between its bounds.
 - `sim-cli performance`, also in the app, Python and MCP: the performance level the stop function needs and reaches (ISO 13849-1:2015). An estimate, no proof.
@@ -71,7 +74,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Machine files stand on their own stand as the shipped machines do; feet fill the gap of a few millimetres to a few centimetres under a base; an arm on a track has a cable chain beside the bed.
 - `SIM_PICTURES`: pictures of every machine and machine file from two sides without a window (CONTRIBUTING.md).
 - What breaks off meets the table, the obstacles and the machine's standing parts, slides with friction, comes to rest and stands on the floor the view draws.
-- Section plane (X) with closed, hatched cut faces; measuring tool (M) for distances, angles and the clearance between two parts; hide, show alone and show all (H, I, Shift+H); the camera follows the tool (F); the reach of the tool as a coloured see-through body; colour legends beside the view.
+- Section plane (X) with closed, hatched cut faces; measuring tool (M) for distances, angles and the clearance between two parts; hide, show alone and show all (H, I, Shift+H); the camera follows the tool (F) from within 2.5 m; the reach of the tool as a coloured see-through body; colour legends beside the view.
 - "Picture or video" (Ctrl+E) and `sim-app --export-picture`, `--export-video`: pictures up to 8192 pixels a side, also without background, ray-traced pictures worked out on the processor, and videos (MP4 and WebM with ffmpeg, numbered PNG files without) whose fast parts blur as in a camera.
 - CAD files for the parts of every machine: `.glb`, STEP or STL, chosen in the app for a part or all of its kind or named in the config (`scene.meshes`), with size, turn and place; they move with their part and are in the exports.
 - A gate in the PR CI (`tools/work.sh`, job `work`): the work of a simulated second per machine, counted and not timed, against

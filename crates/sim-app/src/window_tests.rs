@@ -503,8 +503,9 @@ const CTRL: (KeyCode, Key) =
 /// How long a wait for the app may take: generous, for a loaded CI runner.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long an analysis's result may take: the cycle's, while the sensitivity, the optimiser, the sweep, the tuning
-/// and the search run beside it, took over 60 s with the machine loaded.
-const RESULT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(600);
+/// and the search run beside it, took over 60 s with the machine loaded. The app's workers give way to everything else
+/// (`threads`): beside three other tests on a runner's four processors "why" took 531 s and then over 600 s, 93 s before.
+const RESULT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(1800);
 
 const SETUP: usize = 1;
 const TOOLS: usize = 2;

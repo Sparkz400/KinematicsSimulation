@@ -224,3 +224,24 @@ fn an_arm_with_its_brakes_stuck_open_falls_and_the_working_brake_holds_it() {
     let fell = fall(&fault("brake", "stuck_open", 1.0, 0.0));
     assert!(fell > 0.01 && fell < 0.5 * 9.80665 * 0.3 * 0.3, "fell {fell} m");
 }
+
+/// A mains that sags to 0.7 leaves the DC link 0.7 of its 155.13 V, 108.6 V. A drive that switches off below 110 V does so on the
+/// way there and says why; without the rating it runs on.
+#[test]
+fn a_drive_switches_off_on_a_dc_link_too_low() {
+    use sim_components::fault::Monitor;
+    let sag = fault("supply", "mains_sag", 1.0, 0.05);
+    let ran = |edits: &[&str]| {
+        let mut sim = sim(edits, &[&sag]);
+        sim.command(Command::StartCycle).unwrap();
+        while sim.time() < 0.6 {
+            sim.step();
+        }
+        sim
+    };
+    let rated = ran(&["effects.dc_link = true", "ratings.dc_link_undervoltage_v = 110.0"]);
+    let trip = rated.control.fault.as_ref().expect("a trip");
+    assert!(trip.monitor == Monitor::Undervoltage && trip.time > 0.05 && !rated.control.enabled(), "{trip:?}");
+    let runs = ran(&["effects.dc_link = true"]);
+    assert!(runs.control.fault.is_none() && runs.control.enabled());
+}

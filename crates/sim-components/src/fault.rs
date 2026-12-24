@@ -61,6 +61,8 @@ pub enum Monitor {
     MotorTemperature,
     /// An axis on a limit switch of `[limit_switch]`.
     LimitSwitch,
+    /// The DC link's voltage below `ratings.dc_link_undervoltage_v`: the power stage takes its pulses off.
+    Undervoltage,
 }
 
 impl Monitor {
@@ -74,6 +76,7 @@ impl Monitor {
             Self::GroundFault => "monitor-ground-fault",
             Self::MotorTemperature => "monitor-motor-temperature",
             Self::LimitSwitch => "monitor-limit-switch",
+            Self::Undervoltage => "monitor-undervoltage",
         }
     }
 }
@@ -107,6 +110,10 @@ pub struct Settings {
     /// sensor to go by.
     #[serde(default)]
     pub temperature_trip: Option<f64>,
+    /// The DC link voltage the drive takes its pulses off below, V (`ratings.dc_link_undervoltage_v`), with
+    /// effects.dc_link; without the rating it runs on whatever is left.
+    #[serde(default)]
+    pub undervoltage: Option<f64>,
 }
 
 impl Settings {
@@ -144,6 +151,10 @@ impl Settings {
             torque_band: value("torque_band", 0.0)?,
             temperature_trip: match cfg.get("drive.motor_temperature_trip_rise_k") {
                 Ok(_) => Some(cfg.positive("drive.motor_temperature_trip_rise_k")?),
+                Err(_) => None,
+            },
+            undervoltage: match cfg.get("ratings.dc_link_undervoltage_v") {
+                Ok(_) => p.dc_link.then_some(cfg.positive("ratings.dc_link_undervoltage_v")?),
                 Err(_) => None,
             },
         })
@@ -241,6 +252,7 @@ mod tests {
             blocked_time: 3.0,
             torque_band: 0.0,
             temperature_trip: None,
+            undervoltage: None,
         }
     }
 

@@ -84,6 +84,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `tolerances(config, poses=20, samples=2000, seed=1, report=None, lang="en")` | how far the tool stands off by manufacturing and assembly tolerances (`[tolerances]`): mean, 95 % and 99.7 % per pose and over the workspace, and each tolerance's share, as `safety` gives its findings | `sim-cli tolerances` |
 | `stopping(config, category=None, stops=20, worst=True, bands=0, seed=1, report=None, lang="en")` | time and way of a stop, as `safety` gives its findings | `sim-cli stop --worst` |
 | `electrics(config, bands=0, seed=1, report=None, lang="en")` | motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth, as `safety` gives its findings | `sim-cli electrics` |
+| `supply_networks(config, bands=0, seed=1, report=None, lang="en")` | the mains and the 24 V network over time: dip, outage, short circuits, supply, fuses, brakes, as `safety` gives its findings | `sim-cli networks` |
 | `performance_level(config, report=None, lang="en")` | performance level of the stop function (ISO 13849-1), required and reached, as `safety` gives its findings | `sim-cli performance` |
 | `strength(config, report=None, lang="en")` | struts, welds, bolts and the stand's members on the cycle's forces, as `safety` gives its findings | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | the stability of all loops together, as `safety` gives its findings | `sim-cli coupled-margins` |

@@ -2172,6 +2172,27 @@ gedruckten Verlustleistung, andere mit 25 W und 10 W je Ampere, einer Schätzung
 nennt dazu den kleinsten und größten Wert jeder Zeile. Nicht abgedeckt: EMV, Steuerleitungen und die eigenen Tabellen der Schalter- und Leitungshersteller. In
 der App im Reiter Inbetriebnahme, in Python `electrics`, über MCP `cables_and_cabinet`.
 
+### Netzeinbruch, Netzausfall und das 24-V-Netz
+
+`sim-cli networks delta-d3 --lang de` verfolgt beide Versorgungen über den Zyklus, Millisekunde für Millisekunde, und sagt mit Wert und Grenze, was besteht.
+
+- **Netz.** Wie tief die Zwischenkreise sinken: im Zyklus, wenn alle Achsen zugleich beschleunigen, und bei einem Einbruch (`mains.dip_share`, `dip_s`;
+  ohne Angabe 20 % für eine Periode). Ob die Antriebe weiterlaufen und wie weit das Werkzeug dabei von der Bahn abkommt. Unter
+  `ratings.dc_link_undervoltage_v` schaltet ein Antrieb ab, auch in einem normalen Lauf.
+- **Ausfall.** Das Netz fällt in den schlimmsten Augenblicken aus: jede Achse am schnellsten, die größte Energie, die höchste Leistung. Nach
+  `mains.outage_detection_s` hält die Steuerung alle Achsen auf ihrer Rampe an, aus dem Vorrat der Zwischenkreise und dem, was die bremsenden Achsen
+  zurückgeben. Sie sehen den längsten Weg und die längste Zeit bis zum Stillstand, ob die Energie gereicht hat und wie schnell die Motoren noch waren, als die Haltebremsen einfielen.
+- **24 V.** Das kleinste Netzteil des Katalogs, das alles trägt, auch wenn alle Bremsen zugleich öffnen; für jeden Zweig Sicherung, Leitung und die
+  Spannung am Ende; für jede Haltebremse die Spannung am Ende ihrer Motorleitung und wann sie offen ist. Öffnet eine Bremse spät oder nie, fährt die
+  Achse dagegen: Dann steht das Motormoment dabei.
+- **Kurzschluss.** Am Ende jedes Zweigs: wie lange er dauert und welche Spannung den anderen bleibt. Die Steuerung muss anbleiben.
+- **Beides zusammen.** Ohne Netz hält das 24-V-Netzteil bei Nennstrom etwa 15 bis 35 ms, bei weniger Strom länger. Dann fallen die Bremsen ein, ob sich
+  etwas bewegt oder nicht. `supply_24v.buffer_s` ist die Zeit, die ein Puffermodul oder eine DC-USV dazugibt.
+
+Die Kurven von Strömen, Zwischenkreisspannung und Bewegung stehen in der App (Reiter Inbetriebnahme) und im Bericht (`--report netze.pdf`). Die
+Einstellungen stehen in [`[mains]` und `[supply_24v]`](../config-reference.md#safety-wiring-and-cabinet); das Ergebnis nennt jede, die Sie weglassen. Nicht
+abgedeckt: Schaltspitzen, EMV und die Elektronik im Einzelnen. In Python und über MCP `supply_networks`.
+
 ## Wie genau und wiederholbar ist eine Achse?
 
 Die Maschine fährt je Achse eine Reihe von Zielen an, wie bei einer Messung mit dem Laserinterferometer, und man sieht, wo das Werkzeug an jedem wirklich steht:
@@ -3210,7 +3231,7 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 - **Schnitt** (X) schneidet die Maschine auf: Was auf einer Seite einer Ebene quer zu x, y oder z liegt, wird nicht gezeichnet, und die Schnittflächen sind geschlossen und schraffiert. Ein Schieber bewegt die Ebene; „Andere Seite“ nimmt die andere Hälfte weg. Auch Schatten und Exporte sind geschnitten.
 - **Messen** (M) liest zwischen zwei angeklickten Stellen den Abstand, seinen Anteil entlang x, y und z und den Winkel zwischen den Flächen oder Achsen dort ab (ein Klick nahe einer Ecke nimmt die Ecke, auf der Rundung eines Zylinders zählt seine Achse) oder mit „Teile“ den kleinsten Abstand zwischen den gezeichneten Oberflächen zweier Teile. Der Wert geht mit den Teilen mit, während die Maschine fährt. Der Abstand zu Hindernissen in der Rechnung benutzt die einfacheren Quader der Kollisionsprüfung und kann etwas kleiner sein. Esc legt das Werkzeug weg.
 - **Ausblenden und allein zeigen.** Ein Teil anklicken, dann blendet H es aus, I zeigt es allein, Umschalt+H zeigt wieder alles. Ein ausgeblendetes Teil wird simuliert und geprüft wie zuvor.
-- **Werkzeug folgen** (F): Die Kamera geht mit dem Werkzeug mit; drehen, zoomen und verschieben geht weiterhin.
+- **Werkzeug folgen** (F): Die Kamera kommt bis auf 2,5 m an das Werkzeug heran und geht mit ihm mit, so ist auch der Haken eines Hallenkrans gut zu sehen; drehen, zoomen und verschieben geht weiterhin.
 - **Reichweite** zeigt alle Orte, an die die Maschine ihr Werkzeug bringen kann, als durchscheinenden Körper: innerhalb der Verfahrwege, des Arbeitsbereichs und der Anschläge ihrer Gelenke, gefärbt wie die Karte des Arbeitsraums. Die Oberfläche stimmt etwa auf den Abstand, der daneben steht. Gerechnet wird im Hintergrund.
 - **Legenden** neben der Ansicht sagen, was die Farben für Temperatur, Riemenkraft, Last und Reichweite bedeuten.
 
