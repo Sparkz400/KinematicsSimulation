@@ -1015,6 +1015,9 @@ impl Machine for MoverTrack {
     fn speed_momenta(&self, state: &[f64], speeds: &[usize], out: &mut [[f64; 6]]) -> bool {
         self.inner.speed_momenta(state, speeds, out)
     }
+    fn turning_forces(&self, state: &[f64], speeds: &[usize], nu: &[f64; 6], out: &mut [f64]) -> bool {
+        self.inner.turning_forces(state, speeds, nu, out)
+    }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
     }

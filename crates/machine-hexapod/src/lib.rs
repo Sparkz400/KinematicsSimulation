@@ -44,12 +44,14 @@
 //! spin about the leg's axis is free between the two joints and nothing excites it.
 
 use sim_components::chain::{
-    JOINT_KEYS, JointMachine, JointSpec, Last, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, condition_number, solve,
+    JOINT_KEYS, JointMachine, JointSpec, Last, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, OnBase, condition_number, solve,
 };
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
 use sim_components::platform::{Anchors, LegAt, LegPart, M6, settle, solve_mass, times};
-use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
+use sim_components::rigid::{
+    Carried, M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose,
+};
 use sim_components::transmission::BallScrew;
 use sim_core::draw::{self, Motor};
 use sim_core::{
@@ -647,6 +649,56 @@ impl Mechanism for Hexapod {
             sim_components::base::add_spin(&mut f, *u, 1.0, *spin);
         }
         Some(f)
+    }
+    /// Of a base that shifts: the momentum of the platform's twist, a column per component, each leg's parts through the
+    /// velocity of its platform joint, v + w x b, and over J^-1 of the legs' speeds.
+    fn on_base(
+        &self,
+        q: &[f64],
+        _qd: &[f64],
+        _rotor_spin: &[f64],
+        nu: Option<&[f64; 6]>,
+        joints: &mut [OnBase],
+        rotors: &mut [OnBase],
+    ) -> bool {
+        if nu.is_some() {
+            return false;
+        }
+        let Some((Place { p, r, legs, .. }, inverse)) = self.place(q).and_then(|at| Some((at, at.lu.inverse()?)))
+        else {
+            joints.fill(OnBase { momentum: [f64::NAN; 6], force: 0.0 });
+            return true;
+        };
+        let iw = matmul(&matmul(&r, &self.platform_inertia()), &transpose(&r));
+        let unit = |k: usize| -> V3 { std::array::from_fn(|i| if i == k { 1.0 } else { 0.0 }) };
+        let platform = Carried { mass: self.moving(), inertia: iw, com: p, velocity: [0.0; 3], spin: [0.0; 3] };
+        let mut twist: [[f64; 6]; 6] = std::array::from_fn(|k| {
+            platform.momentum(if k < 3 { (unit(k), [0.0; 3]) } else { ([0.0; 3], unit(k - 3)) })
+        });
+        for i in 0..6 {
+            let mut leg = [[0.0; 6]; 3];
+            for part in &self.parts {
+                let com = self.part_position(i, &legs, p, part);
+                let own: M3 = std::array::from_fn(|a| unit(a).map(|x| x * part.inertia));
+                let body = Carried { mass: part.mass, inertia: own, com, velocity: [0.0; 3], spin: [0.0; 3] };
+                for (k, leg) in leg.iter_mut().enumerate() {
+                    let moves = legs.leg(i).motion(part, (unit(k), [0.0; 3]));
+                    let of = body.momentum((moves.velocity, cross(legs.u[i], moves.turn)));
+                    leg.iter_mut().zip(of).for_each(|(a, b)| *a += b);
+                }
+            }
+            for (k, twist) in twist.iter_mut().enumerate() {
+                let joint = if k < 3 { unit(k) } else { cross(unit(k - 3), legs.b[i]) };
+                (0..6).for_each(|a| twist[a] += (0..3).map(|c| leg[c][a] * joint[c]).sum::<f64>());
+            }
+        }
+        for (i, joint) in joints.iter_mut().enumerate() {
+            joint.momentum = std::array::from_fn(|a| (0..6).map(|k| twist[k][a] * inverse[k][i]).sum());
+        }
+        for (rotor, u) in rotors.iter_mut().zip(&legs.u) {
+            rotor.momentum = [0.0, 0.0, 0.0, u[0], u[1], u[2]];
+        }
+        true
     }
     fn potential(&self, q: &[f64]) -> f64 {
         self.place(q).map_or(f64::NAN, |Place { p, legs, .. }| {

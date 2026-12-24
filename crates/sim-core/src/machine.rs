@@ -366,6 +366,13 @@ pub trait Machine: Send {
     fn speed_momenta(&self, _state: &[f64], _speeds: &[usize], _out: &mut [[f64; 6]]) -> bool {
         false
     }
+    /// Beside them, on a base that turns: what the machine's own inertia puts on each of `speeds`, against its motion, as
+    /// the base moves at `nu` (the velocity of the frame's origin and the turn, both constant along the frame's own axes),
+    /// beyond what it puts there on a base that stands. `false`, the default: the base then finds it from
+    /// `frame_momentum` a little to both sides of the state.
+    fn turning_forces(&self, _state: &[f64], _speeds: &[usize], _nu: &[f64; 6], _out: &mut [f64]) -> bool {
+        false
+    }
     /// Where the tool is at `tool_pose` in the frame of `FrameMomentum`, m: by default the pose's own x, y and z, 0 for an
     /// axis the machine lacks. A machine whose axes say it otherwise (a radius and an angle) names it.
     fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {

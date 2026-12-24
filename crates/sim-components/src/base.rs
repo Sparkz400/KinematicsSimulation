@@ -212,6 +212,9 @@ struct Reaction {
     speeds: Vec<usize>,
     /// Per speed the states a unit of it moves, and how fast, of those the momentum depends on (a rotor's angle is none).
     ways: Vec<Vec<(usize, f64)>>,
+    /// Per speed whether it only turns wheels about their own centres: no linear momentum, nothing a base that does not
+    /// turn feels.
+    wheels: Vec<bool>,
     /// Gravity in the machine's frame, and its mass matrix about the pivot at the start pose (`frame_mass`) as far as the
     /// configured whole has it: without its products of inertia, which come on top (`base.inertia_*` are the whole's about
     /// the axes, and what the machine stands on has none of its own).
@@ -253,6 +256,16 @@ impl Reaction {
                 (0..state.len()).filter(|&i| places[i]).map(way).filter(|(_, r)| *r != 0.0).collect()
             })
             .collect();
+        speeds.iter().for_each(|&j| somewhere[j] = 0.0);
+        let wheels = speeds
+            .iter()
+            .map(|&j| {
+                somewhere[j] = 1.0;
+                let f = m.frame_momentum(&somewhere);
+                somewhere[j] = 0.0;
+                f.is_some_and(|f| f.linear == [0.0; 3])
+            })
+            .collect();
         let infos = m.signal_infos();
         let mut own = Vec::new();
         m.base_signals(state, torque, &mut own);
@@ -263,6 +276,7 @@ impl Reaction {
         Self {
             speeds,
             ways,
+            wheels,
             gravity: at_rest.gravity,
             at_rest: own_mass,
             parts: parts.iter().all(Option::is_some).then(|| parts.map(Option::unwrap)),
@@ -786,7 +800,13 @@ impl Based {
         load
     }
 
-    /// A^T (see the module) at the machine's state `s` (its own): its momentum about the pivot per unit of each speed.
+    /// Whether the machine moves the base two-way in a turn, which takes its angular momentum.
+    fn turns(&self) -> bool {
+        self.reaction.is_some() && self.springs.dofs.iter().any(|&d| d > 2)
+    }
+
+    /// A^T (see the module) at the machine's state `s` (its own): its momentum about the pivot per unit of each speed,
+    /// the linear one alone where nothing turns the base.
     fn momenta(&self, r: &Reaction, s: &[f64], out: &mut [V6]) {
         if self.inner.speed_momenta(s, &r.speeds, out) {
             for a in out {
@@ -798,7 +818,12 @@ impl Based {
         room::<f64, STATES, _>(s.len(), |at| {
             at.copy_from_slice(s);
             r.speeds.iter().for_each(|&i| at[i] = 0.0);
-            for (&i, a) in r.speeds.iter().zip(out) {
+            let turns = self.turns();
+            for ((&i, a), wheel) in r.speeds.iter().zip(out).zip(&r.wheels) {
+                if *wheel && !turns {
+                    *a = [0.0; 6];
+                    continue;
+                }
                 at[i] = 1.0;
                 *a = self.inner.frame_momentum(at).map_or([f64::NAN; 6], |f| momentum(&f, self.pivot));
                 at[i] = 0.0;
@@ -848,6 +873,11 @@ impl Based {
     /// The turning base's force on each of the machine's speeds, c (see the module), at the machine's state `s`, whose
     /// change is `rate`, the base's rates in its own axes `nu`, into `out`.
     fn turning_forces(&self, r: &Reaction, s: &[f64], rate: &[f64], nu: &V6, out: &mut [f64]) {
+        let about = cross([nu[3], nu[4], nu[5]], self.pivot);
+        let at_origin = std::array::from_fn(|k| if k < 3 { nu[k] - about[k] } else { nu[k] });
+        if self.inner.turning_forces(s, &r.speeds, &at_origin, out) {
+            return;
+        }
         // nu . dA/dt.
         room::<f64, STATES, _>(s.len(), |at| {
             room::<V6, SPEEDS, _>(out.len(), |momenta| {
@@ -879,7 +909,7 @@ impl Based {
         let (n, s, m) = (self.n(), &self.springs, self.springs.len());
         let (own, (deflection, rate)) = (&state[..n], state[n..n + 2 * m].split_at(m));
         // A base that only shifts takes no more of the six directions than the first three.
-        let turns = s.dofs.iter().any(|&d| d > 2);
+        let turns = self.turns();
         let d = self.full(state, false);
         let turned = Turned::new(&d, &self.full(state, true));
         let nu = turned.rate;

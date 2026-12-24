@@ -323,6 +323,85 @@ fn a_cylinder_rides_on_the_base_at_the_tool() {
     assert!((out[0] + 0.54e-3).abs() < 1e-12 && (out[1] - 0.38e-3).abs() < 1e-12, "{out:?}");
 }
 
+/// What a base that turns puts on a machine's speeds where the machine says it itself (`Machine::turning_forces`) is what
+/// its momentum has, by Lagrange's equations of T(v, nu) = 1/2 v M v + nu . A v + 1/2 nu . M_L nu with nu held:
+/// nu . dA_j/dt - d/dq_j (nu . A v + 1/2 nu . M_L nu), by central differences of +-1 us, to 1e-6 of the largest (their
+/// rounding, 1e-16 / 1e-6 of a momentum in motion, and their h^2).
+#[test]
+fn a_machine_says_what_a_turning_base_puts_on_its_speeds() {
+    let mut said = Vec::new();
+    for (id, entry) in subjects() {
+        let m = (entry.build)(&entry.config()).unwrap();
+        let m = m.as_ref();
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; m.motors().len()]);
+        m.equilibrium(&mid_pose(m), &mut state, &mut torque);
+        if m.frame_momentum(&state).is_none() {
+            continue;
+        }
+        let (speeds, _) = sim_components::base::speeds_of(m, &state, &torque);
+        let rates_at = |s: &[f64]| {
+            let mut out = vec![0.0; s.len()];
+            m.derivatives(s, &torque, &mut out);
+            out
+        };
+        // The places each speed moves, per unit of it.
+        let rest = rates_at(&state);
+        let ways: Vec<Vec<f64>> = speeds
+            .iter()
+            .map(|&j| {
+                let mut s = state.clone();
+                s[j] += 1e-3;
+                let out = rates_at(&s);
+                (0..s.len()).map(|i| if speeds.contains(&i) { 0.0 } else { (out[i] - rest[i]) / 1e-3 }).collect()
+            })
+            .collect();
+        for (i, x) in state.iter_mut().enumerate() {
+            *x += if speeds.contains(&i) { 0.5 * (1.0 + i as f64).cos() } else { 1e-3 * (1.0 + i as f64).sin() };
+        }
+        let nu = [0.3, -0.2, 0.1, 0.5, 0.4, -0.7];
+        let mut got = vec![0.0; speeds.len()];
+        if !m.turning_forces(&state, &speeds, &nu, &mut got) {
+            continue;
+        }
+        said.push(id.clone());
+        let dot = |a: &[f64; 3], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        // nu . A v + 1/2 nu . M_L nu: 1/2 (m V^2 + 2 V . (W x S) + W . J W) with the first moment S and the inertia J.
+        let carried = |s: &[f64], whole: f64| {
+            let f = m.frame_momentum(s).unwrap();
+            let (v, w) = ([nu[0], nu[1], nu[2]], [nu[3], nu[4], nu[5]]);
+            let ws = cross(w, f.first_moment);
+            let jw: f64 = (0..3).map(|i| w[i] * dot(&f.inertia[i], &w)).sum();
+            dot(&f.linear, &v) + dot(&f.angular, &w) + whole * (0.5 * f.mass * dot(&v, &v) + dot(&ws, &v) + 0.5 * jw)
+        };
+        let moved = |by: &[f64], h: f64| state.iter().zip(by).map(|(s, r)| s + h * r).collect::<Vec<f64>>();
+        let h = 1e-6;
+        let along: Vec<f64> =
+            (0..state.len()).map(|i| speeds.iter().zip(&ways).map(|(&j, w)| state[j] * w[i]).sum()).collect();
+        let want: Vec<f64> = (0..speeds.len())
+            .map(|k| {
+                let momentum = |h: f64| {
+                    let mut s = moved(&along, h);
+                    speeds.iter().for_each(|&j| s[j] = 0.0);
+                    s[speeds[k]] = 1.0;
+                    carried(&s, 0.0)
+                };
+                let place = |h: f64| carried(&moved(&ways[k], h), 1.0);
+                (momentum(h) - momentum(-h) - place(h) + place(-h)) / (2.0 * h)
+            })
+            .collect();
+        let size = want.iter().fold(0.0f64, |a, w| a.max(w.abs()));
+        assert!(size > 0.0, "{id}");
+        assert!(
+            got.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-6 * size),
+            "{id}: {got:?}, by the momentum {want:?}"
+        );
+    }
+    assert!(
+        ["scara", "urdf-arm", "palletiser", "arm-on-track"].iter().all(|id| said.iter().any(|s| s == id)),
+        "{said:?}"
+    );
+}
+
 /// What a machine says at once of its speeds, its mass matrix and the momentum of each (`Machine::speed_mass`,
 /// `Machine::speed_momenta`), is what its energy and its momentum have: for every machine and file, with each of its
 /// effects switched the other way, off the middle of its range and in motion. By polarisation, exact for a kinetic

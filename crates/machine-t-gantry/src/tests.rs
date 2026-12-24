@@ -2481,7 +2481,7 @@ fn the_idlers_ride_on_the_speed_along_the_beam_alone() {
 fn the_belt_hangs_as_deep_as_its_runs_are_long() {
     let m = machine(lossless_config(), &[]);
     assert!(m.belt.mass_per_m == 0.1 && m.span_min == 0.15 && m.axes[0].max == 1.0 && m.axes[1].max == 0.5);
-    let l = m.belt_angular(0.5, 0.0, 0.0, [2.0, 0.0, 0.0]);
+    let l = TGantry::belt_angular(&m.belt_pieces(0.5, 0.0, 0.0), [2.0, 0.0, 0.0]);
     assert!((l + 0.0620).abs() < 6e-4, "{l} N m s");
 }
 
@@ -2543,7 +2543,7 @@ fn the_belt_angular_momentum_is_the_sum_over_its_runs() {
             mu * lengths[k] * (mz * (speeds[k][0] + vq) - mx * speeds[k][1])
         })
         .sum();
-    let got = m.belt_angular(xc, sway, z, [vx, vz, vq]);
+    let got = TGantry::belt_angular(&m.belt_pieces(xc, sway, z), [vx, vz, vq]);
     assert!((got - by_hand).abs() < 1e-15 * by_hand.abs().max(1.0), "{got} against {by_hand}");
 }
 

@@ -159,6 +159,8 @@ pub struct TGantry {
     wrap_idler: Option<f64>,
     /// The idlers' radius (`idler.radius_m`), where the belt's runs lie (`belt_angular`).
     idler_radius: f64,
+    /// The first moment of the belt's runs with both axes at 0 (`belt_pieces`).
+    belt_at_zero: [f64; 2],
     frame: Option<Frame>,
     flex: Option<ToolFlex>,
     /// With effects.beam_sag: the X beam sagging under the carriage.
@@ -487,6 +489,7 @@ impl TGantry {
             },
             wrap_idler: if cfg.bool("effects.belt_wrap")? { Some(idler_radius) } else { None },
             idler_radius,
+            belt_at_zero: [0.0; 2],
             frame,
             flex,
             beam,
@@ -513,6 +516,8 @@ impl TGantry {
         // Belt mass: the belt's horizontal runs move at pulley surface speed, so half of the free belt is lumped on each
         // pulley; what the vertical runs have more is `belt_mass`.
         m.j_lump = 0.5 * m.belt.mass_per_m * (geo.iter().sum::<f64>() - 4.0 * m.belt.tooth_length) * r * r;
+        let runs = m.belt_pieces(0.0, 0.0, 0.0);
+        m.belt_at_zero = std::array::from_fn(|k| runs.iter().map(|(m, at)| m * at[k]).sum());
         m.j_pulley += m.j_lump;
         Ok(m)
     }
@@ -1113,13 +1118,13 @@ impl TGantry {
     /// (xc, z), with the carriage's speed along the beam vx, the Z axis's vz and the frame's sway speed vq. Each run's
     /// mass, mu times its length of `belt_mass` (the clamp to an upper idler s + z, an upper idler to its motor pulley
     /// s + x and s + sx - x, a motor pulley to a lower idler alike, a lower idler to the bottom idler s + sz - z), at the
-    /// middle of its straight piece between the wheels (`runs`), moves at its speed of `belt_mass` with the sway's vq
+    /// middle of its straight piece between the wheels (`belt_pieces`), moves at its speed of `belt_mass` with the sway's vq
     /// along the beam: m (Z Vx - X Vz) each. The wheels stand as `belt_wraps` has them (and the 3D view and the machine
     /// file draw them): the motor pulleys at the posts, level with the carriage's idlers' middle, the four carriage idlers
     /// 0.03 m + r_i beside the carriage and r + r_i above and below that level, so the runs from them to the pulleys leave
     /// level at +-r; the clamp of the belt's ends s above the Z axis's point and the bottom idler s + sz under it, where
     /// the lengths of the runs to them have them. Heights and moments count from that level, the carriage's.
-    fn belt_angular(&self, xc: f64, sway: f64, z: f64, v: [f64; 3]) -> f64 {
+    fn belt_angular(pieces: &[(f64, [f64; 2]); 8], v: [f64; 3]) -> f64 {
         let [vx, vz, vq] = v;
         let velocity = [
             [vx, vz],
@@ -1131,11 +1136,7 @@ impl TGantry {
             [vx - vz, 0.0],
             [vx, vz],
         ];
-        self.belt_pieces(xc, sway, z)
-            .iter()
-            .zip(velocity)
-            .map(|((m, middle), [ux, uz])| m * (middle[1] * (ux + vq) - middle[0] * uz))
-            .sum()
+        pieces.iter().zip(velocity).map(|((m, middle), [ux, uz])| m * (middle[1] * (ux + vq) - middle[0] * uz)).sum()
     }
 
     /// The mass of each of the belt's runs and the middle of its straight piece (`runs`, `belt_angular`).
@@ -1181,7 +1182,7 @@ impl TGantry {
         std::array::from_fn(|k| {
             let ((ca, ra), (cb, rb)) = (path[k], path[k + 1]);
             let d = [cb[0] - ca[0], cb[1] - ca[1]];
-            let length = d[0].hypot(d[1]);
+            let length = (d[0] * d[0] + d[1] * d[1]).sqrt();
             let e = [d[0] / length, d[1] / length];
             let sin = (-(rb - ra) / length).clamp(-1.0, 1.0);
             let cos = (1.0 - sin * sin).sqrt();
@@ -1880,13 +1881,14 @@ impl Machine for TGantry {
         let hung = self.balance.coupling(1, 0);
         let process = self.process_force();
         let mut tool = [0.0; 2];
-        self.tool_state(s, &mut tool, &mut [0.0; 2]);
+        if process != [0.0; 2] {
+            self.tool_state(s, &mut tool, &mut [0.0; 2]);
+        }
         // The belt (`belt_mass`'s runs): its horizontal runs' momenta cancel, its vertical ones, (4 s + 2 sz) long, move at
         // (vx, vz) with the carriage and the Z axis, and all of it sways with the frame (`belt_sway`); its first moment
         // moves with x and z alike, mu (4 s + 2 sz) (x, z), and with the frame, from where its runs are at x = z = 0.
         let (belt_cross, belt) = self.belt_sway();
-        let belt_at_zero: [f64; 2] =
-            std::array::from_fn(|k| self.belt_pieces(0.0, 0.0, 0.0).iter().map(|(m, at)| m * at[k]).sum());
+        let (belt_at_zero, pieces) = (self.belt_at_zero, self.belt_pieces(x + q, q, z));
         // With the beam's mode the belt rides on w (`belt_on_beam`): the vertical runs at the carriage's x, down by w,
         // their momentum -cross w'; the horizontal ones tilt, a point at the share xi of the way from its post's pulley
         // (motor A at q - s, motor B at q + s + sx) to the carriage's idler (at xc -/+ d, `idler_side`) going down by xi w:
@@ -1906,7 +1908,7 @@ impl Machine for TGantry {
         };
         // The carriage with the chain, the Z axis and each of the belt's runs at its middle, on the beam's mode the vertical
         // ones down by w and the tilting ones by half of it; what the counterweight changes of it is small and left out.
-        let belt_runs = self.belt_pieces(x + q, q, z).into_iter().enumerate().map(|(k, (m, [along, up]))| {
+        let belt_runs = pieces.into_iter().enumerate().map(|(k, (m, [along, up]))| {
             let share = if matches!(k, 0 | 3 | 4 | 7) { 1.0 } else { 0.5 };
             (m, [along, 0.0, up - share * w])
         });
@@ -1929,7 +1931,7 @@ impl Machine for TGantry {
                     + lz[1]
                     + spin
                     + self.idler_angular(vx)
-                    + self.belt_angular(x + q, q, z, [vx, vz, vq])
+                    + Self::belt_angular(&pieces, [vx, vz, vq])
                     + beam_angular
                     + belt_beam_angular
                     + hung * ((x + q) * vz - z * (vx + vq)),
