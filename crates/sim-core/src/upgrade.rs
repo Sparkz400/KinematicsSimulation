@@ -49,7 +49,8 @@ impl Kind {
             Kind::Project
         } else if has("pick") || has("job") {
             Kind::Task
-        } else if table.get("machine").is_some_and(Value::is_array) || has("belt") {
+        } else if ["machine", "belt"].iter().any(|key| table.get(*key).is_some_and(Value::is_array)) {
+            // A config has one machine and one drive belt, as tables.
             Kind::Line
         } else if has("version") && !has("format_version") {
             Kind::Settings
@@ -361,6 +362,16 @@ mod tests {
         let (new, changes) = upgrade(Kind::Config, "format_version = 1\n[winch]\ndrop_m = 0.3\n").unwrap().unwrap();
         assert_eq!(new.trim(), "format_version = 1");
         assert_eq!(changes[0].message(), ("upgrade-dropped", "winch.drop_m = 0.3 (frame.run_lengths_m)".into()));
+    }
+
+    /// A machine on belts has a table `[belt]`, a line the list `[[belt]]`: what `upgrade` takes a file for.
+    #[test]
+    fn a_config_with_a_drive_belt_is_no_line() {
+        let kind = |text: &str| Kind::of(&text.parse().unwrap());
+        assert_eq!(kind("format_version = 0\n[belt]\nstiffness_ea_n = 1.0\n"), Kind::Config);
+        assert_eq!(kind("[machine]\nname = \"a\"\n"), Kind::Config);
+        assert_eq!(kind("[[belt]]\nname = \"in\"\n"), Kind::Line);
+        assert_eq!(kind("[[machine]]\nname = \"a\"\n"), Kind::Line);
     }
 
     /// A leg of point masses says so since its parts can swing; one that has the values keeps them, and one that has only

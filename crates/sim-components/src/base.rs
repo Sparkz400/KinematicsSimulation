@@ -1693,6 +1693,12 @@ impl Machine for Based {
     fn scene(&self, state: &[f64], out: &mut Scene) {
         self.inner.scene(&state[..self.n()], out);
         let Some(mover) = self.scene_mover(state, out.exaggeration) else { return };
+        let own = || {
+            let (mut pose, mut vel) = (vec![0.0; self.inner.axes().len()], vec![0.0; self.inner.axes().len()]);
+            self.inner.tool_state(&state[..self.n()], &mut pose, &mut vel);
+            self.inner.scene_point(&pose)
+        };
+        out.tool = out.tool.or_else(own).map(&mover);
         // The tilt of what stands on it, right-handed in the scene: how the mover turns the directions x, y and z.
         let still = mover([0.0; 3]);
         let turned = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|e| {

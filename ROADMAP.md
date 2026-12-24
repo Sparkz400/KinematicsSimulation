@@ -28,9 +28,7 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 - The motors' own bearings: Siemens gives their allowable radial forces only as diagrams; one frame size
   (1FK2205) is read into the catalogue, the others are not.
 - The planar, linear and four-axis deltas: their makers publish no geometry or masses; those are estimates.
-- Catalogue data for steppers, induction motors, vacuum cups and valve flow values (ISO 6358 C and b): none is in
-  `catalog/`; the shipped stepper, induction motor, gripper and valve values are estimates. Festo prints no C and b
-  for its VUVG valves.
+- Catalogue data: Festo prints no C and b (ISO 6358) for its VUVG valves; the shipped valve values stay estimates.
 
 ## Physics and planning
 
@@ -40,12 +38,8 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   handler's wafer slip (an acceleration's length, no linear row), the arm on a track's guide load. A short piece
   whose speed curve rises into its end faster than the jerk allows is planned, but only at about the speed of its
   slowest place (0.263 s where the jerk alone allows 0.068 s).
-- Compliant base, two-way (`effects.base_reaction`): the gyroscopic and centrifugal terms of the base's tilt rates and
-  the change of the base's inertia with the pose are left out; refused for the six-axis arm and the palletiser, whose
-  pedestal's estimated inertia (60 kg m²) is below what the arm moves on it; the cable robots' winches' spin is left
-  out of their momentum.
 - Coupled link bending (`effects.link_bending_reaction`): Lagrange's terms of second order in the small bending
-  (centrifugal stiffening, gyroscopic terms) are left out; one mode per direction and link.
+  (centrifugal stiffening, gyroscopic terms) are left out.
 - Stops: category 2 brakes along the direction of motion, not along a curved path, and without a jerk limit; one
   engage and one release delay serve all brakes of a machine; the verdicts `stopping-distance` and `stop-dc-link`
   appear only in `sim-cli stop`, not in `verdicts`, the search or the optimiser.
@@ -57,11 +51,12 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 - Friction feedforward from the machine's model: off on the four-arm delta, whose turn follows worse with it (its legs'
   gearboxes wind up, which no rigid feedforward sees). It holds the plan's friction at the stop, so an axis with a soft
   loop that runs past the stop settles worse with it (the EXCT-30 on the 1FK2104: docs/validation.md).
-- Steppers: open loop only, no closed-loop stepper; sinusoidal phases, no standstill current reduction.
-- Pneumatics: no proportional valve and no servo-pneumatic position loop; the cylinder is no tool axis and does not act
-  back on the axis carrying it.
-- Gripper: the payload's mass switches as a step; no gripper dynamics or compliance; the vacuum cup's hold is judged
-  with its axis vertical.
+- Steppers: sinusoidal phases.
+- Pneumatics: flow forces on a proportional valve's spool, a drift of its zero, noise of the pressure sensors and the
+  tubes' delay are left out; a cylinder that a rotary axis turns is refused.
+- Gripper: without `effects.gripper_dynamics` (off in every shipped config but the gripper portal) the payload's mass
+  switches as a step. With it, the planner still sees the part fixed to the flange; the part's own give, jaws that close
+  unevenly and the energy that moves the gripper are left out.
 - The palletiser ships without input shaping, although its turret rings at about 5.3 Hz after a long move.
 - Winder: the drive does not adapt its speed controller to the roll's inertia (45-fold from core to full), so the
   shipped gains fit the stretch the cycle runs, 3 m at the roll's start; the other end of the roll is judged through
@@ -74,19 +69,17 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   settling tolerance of 1 mm. The rods' spin and the ball joints' friction are left out; one crank branch for all legs.
 - The rotary knife was retuned for its margins across the bounds with friction off at a cost in following error (its
   cycle 8.86 -> 12.1 mrad); the flying saw and the toggle press were retuned for the same margins.
-- The toggle press is crank-driven only; the screw-driven toggle (the knee on a nut) is not built.
 - The measured ball screw's remaining differences (above): the screw shaft's inertia and the gearbox loss on the
   inertial force are model code left to a later piece of work.
-- Speed: the hexapod, the platform on cranks and the spatial cable robot run faster than real time on one core since
-  16 November 2026: processor time for the 2 s of `sim-cli run <machine> --cycle`, before and after, 1.33 -> 0.94 s,
-  1.84 -> 1.39 s and 2.39 -> 1.48 s (the least of seven runs on a 16-thread Ryzen 7 9800X3D busy with other builds; the
-  earlier "a quarter and a third of real time" was the wall clock on that busy host, which still runs two to five times
-  the processor time). The dynamics starts its forward kinematics from the last pose, the cable robot's elastic
-  `forward` from its last pose and Jacobian. The margin is thin: the drive models of six to eight motors at 62.5 us
-  take the rest, and a slower or busier host may not keep up.
+- Speed: the hexapods and the spatial cable robot are the slowest machines. Between 17 and 21 November 2026 changes to the
+  model had made them, the palletiser and the linear delta up to five times slower, unnoticed; on 23 December that was
+  taken back and the core made faster: processor time of `sim-cli run <machine> --cycle` (2 s simulated), old and new
+  in turn on a busy Ryzen 7 9800X3D, seven pairs: hexapod 1.86 times faster, hexapod on cranks 1.48, spatial cable robot
+  2.20. Three times faster than real time is not reached; the next lever would be fewer evaluations a second (62.5 us base
+  step, 4 sub-steps, four stages: 256 000). The CI job `work` counts the work of a simulated second and fails when it
+  grows by a tenth.
 - Life estimates: no belt life (no maker publishes a method); the gearbox's gearing by Palmgren-Miner on Siemens'
   two torque figures, not Siemens' own damage method.
-- Linear delta: the guides' moments (Mx, My, Mz), and warming belts and pulleys.
 - Machine files: a self-locking worm's stick in the elastic model and once moving (it fades in over 0.5 W there); a
   scissor lift with its arms' turning in its mass, or driven by a cylinder between the arms; a linkage or scissor lift
   beside other mechanisms in one file.
@@ -106,7 +99,8 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 
 - The Python package `kinematics-sim` is on PyPI since 1.0.0 (16 November 2026); a version tag publishes it. 1.1.0
   is the first release with the MCP server (`kinematics-sim[mcp]`).
-- The Linux .deb and the MSI were built and inspected but never installed; signing them; packages for Linux
-  distributions other than Debian and Ubuntu.
+- Signing the installers: everything is prepared, the certificates are the owner's to get
+  ([signing](docs/development/signing.md)). Each release's MSI, .deb and tarballs are installed, upgraded, run and
+  removed on clean GitHub runners (`packages.yml`). Packages for Linux distributions other than Debian and Ubuntu.
 - The GitHub workflows restructured since the 1.0.0 cut have run on GitHub (CI as partitions, fuzzing, docs site);
   the release and the Python publishing workflows ran for v1.0.0 and v1.1.0.

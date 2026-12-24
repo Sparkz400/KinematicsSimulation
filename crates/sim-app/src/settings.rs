@@ -26,6 +26,8 @@ pub struct Settings {
     pub distinct: Option<bool>,
     /// Where recordings, exports and reports go, in place of the system's own folders for them (`places`).
     pub folder: Option<String>,
+    /// The ffmpeg that makes the films, where the user has chosen one (`film::find_ffmpeg`).
+    pub ffmpeg: Option<String>,
     /// The user's formulas over the scopes' signals.
     pub formulas: Option<Vec<Formula>>,
     /// The config or machine file last opened or saved, and the id of the machine that was shown.
@@ -72,6 +74,7 @@ impl Settings {
             text_size: number("text_size"),
             distinct: flag("distinct_colours"),
             folder: text("folder").filter(|f| !f.trim().is_empty()),
+            ffmpeg: text("ffmpeg").filter(|f| !f.trim().is_empty()),
             speed: table.get("speed").and_then(toml::Value::as_float).filter(|s| s.is_finite() && *s > 0.0),
             config_file: text("config_file").filter(|f| !f.is_empty()),
             machine: text("machine"),
@@ -98,6 +101,7 @@ impl Settings {
             ("config_file", &self.config_file),
             ("machine", &self.machine),
             ("folder", &self.folder),
+            ("ffmpeg", &self.ffmpeg),
         ];
         for (key, value) in strings {
             if let Some(value) = value {
@@ -243,6 +247,7 @@ mod tests {
             text_size: Some(1.25),
             distinct: Some(true),
             folder: Some("my exports".into()),
+            ffmpeg: Some("C:\\tools\\ffmpeg.exe".into()),
             formulas: Some(vec![Formula { name: "Power".into(), text: "1,5*motor.a.torque".into(), comma: true }]),
             config_file: Some("my machine.toml".into()),
             machine: Some("some-machine".into()),

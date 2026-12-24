@@ -3793,6 +3793,17 @@ impl Machine for ConfigMachine {
                 (Some(Direct { kind: DirectKind::Rotary(_), axis, .. }), _) => {
                     ax(rotary_axis(*axis), rotor_speed[kk], self.j_rotor[kk]);
                 }
+                // The forcer goes along its axis at the rotor's speed, its mass the rotor's inertia; the axes that carry
+                // that one have it in their bodies' masses.
+                (Some(Direct { kind: DirectKind::Linear { forcer, .. }, axis, .. }), _) => {
+                    let e = self.dirs[*axis];
+                    sim_components::base::add_point(
+                        &mut f,
+                        *forcer,
+                        e.map(|e| q[*axis] * e),
+                        e.map(|e| rotor_speed[kk] * e),
+                    );
+                }
                 _ => {}
             }
         }
@@ -3943,6 +3954,12 @@ impl Machine for ConfigMachine {
                     add(at, -p0(x), up);
                     add(vel + mode.axis, -(p0(x + 1e-6) - p0(x - 1e-6)) / 2e-6 * self.deflection(s).0, up);
                 }
+            }
+        }
+        for (kk, d) in self.direct.iter().enumerate() {
+            if let Some(Direct { kind: DirectKind::Linear { forcer, .. }, axis, .. }) = d {
+                let at = if self.elastic { self.n() + self.m() + kk } else { *axis };
+                add(vel + at, *forcer, self.dirs[*axis]);
             }
         }
         for span in self.spans.iter().filter(|_| self.run_mass > 0.0) {

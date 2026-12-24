@@ -377,6 +377,33 @@ fn a_linear_motor_axis_draws_the_hand_calculated_current_for_its_force() {
     assert!(machine.motor_linear(0));
 }
 
+/// What a base feels of a linear motor axis as a file, by hand at 0.2 m and 0.5 m/s: carriage, payload and forcer, 13 kg,
+/// have 6.5 N s, 2.6 kg m and 0.52 kg m^2 about z, as the joint kit's axis has them; the forcer's 3 kg were missing. And the
+/// momentum it says per unit of its speeds is that momentum's.
+#[test]
+fn a_base_feels_the_forcer_of_a_linear_motor() {
+    let kit = sim_machines::find("linear-motor-axis").unwrap();
+    for elastic in ["effects.belt_stretch = false", "effects.belt_stretch = true"] {
+        let mut cfg = kit_as_file("linear-motor-axis", LINEAR_NETLIST);
+        cfg.set_text(elastic).unwrap();
+        for m in [(kit.build)(&kit.config()).unwrap(), sim_netlist::build(&cfg).unwrap()] {
+            let (mut state, mut torque) = (Vec::new(), [0.0]);
+            m.equilibrium(&[0.2], &mut state, &mut torque);
+            m.set_tool_velocity(&mut state, &[0.5]);
+            let f = m.frame_momentum(&state).unwrap();
+            let got = [f.linear[0], f.mass, f.first_moment[0], f.inertia[1][1], f.inertia[2][2]];
+            let hand = [6.5, 13.0, 2.6, 0.52, 0.52];
+            assert!(got.iter().zip(hand).all(|(g, h)| close(*g, h, 1e-9)), "{elastic}: {got:?}, by hand {hand:?}");
+            let (speeds, _) = sim_components::base::speeds_of(m.as_ref(), &state, &torque);
+            let mut momenta = vec![[0.0; 6]; speeds.len()];
+            if m.speed_momenta(&state, &speeds, None, &mut momenta, &mut vec![0.0; speeds.len()]) {
+                let whole: f64 = speeds.iter().zip(&momenta).map(|(&i, a)| state[i] * a[0]).sum();
+                assert!(close(whole, 6.5, 1e-9), "{elastic}: {whole} N s of its speeds");
+            }
+        }
+    }
+}
+
 /// Every registered machine's motor signals are in its motors' units: m, m/s and N for the linear motors (the joint kit's
 /// linear motor axis, the mover track), rad, rad/s and N m for every other.
 #[test]

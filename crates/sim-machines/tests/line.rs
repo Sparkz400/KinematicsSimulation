@@ -78,6 +78,27 @@ fn even_parts_are_taken_as_long_as_there_is_time_for_them() {
     }
 }
 
+/// A run that ends within a pass counts what is done by then: on its way to the part the machine is busy and has picked
+/// none, with the part in the gripper it has picked one and made none, then one of each.
+#[test]
+fn a_pass_beyond_the_end_counts_as_far_as_it_came() {
+    let line = line(&deltas(1, "first", "even", 20.0, ""));
+    let (mut seen, mut worked) = (Vec::new(), Vec::new());
+    for k in 1..90 {
+        let o = line.quick(1, 0.05 * f64::from(k)).unwrap();
+        worked.push(o.machines[0].busy * o.time);
+        let now = (o.machines[0].busy > 0.0, o.machines[0].picked, o.made);
+        if !seen.contains(&now) {
+            seen.push(now);
+        }
+    }
+    assert_eq!(seen[..5], [(false, 0, 0), (true, 0, 0), (true, 1, 0), (true, 1, 1), (true, 2, 1)], "{seen:?}");
+    // While it waits for the next part it has worked for a pass, no less.
+    let pass = line.quick(1, 60.0).unwrap().machines[0].pass;
+    assert!(worked.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{worked:?}");
+    assert!(worked.iter().any(|w| (w - pass).abs() < 1e-9), "{pass}: {worked:?}");
+}
+
 /// The same seed gives the same run, another another; and the quick way is the full simulation's: the same parts taken by
 /// the same machines, the passes as long within 2 % (the controllers start theirs at their next profile cycle).
 #[test]
@@ -271,7 +292,11 @@ fn a_buffer_between_two_machines_carries_them_over_breakdowns_as_the_markov_chai
     assert!((of(0, &|m| m.down) - 0.25 * by_hand).abs() < 0.01 && (level - 0.5).abs() < 0.05, "{level}");
     // What is made is what the second placed.
     assert!(
-        found.runs.iter().all(|r| r.made == r.machines[1].picked && r.machines[0].blocked + r.machines[0].busy < 1.0)
+        // (The last part may still be in its gripper at the end.)
+        found
+            .runs
+            .iter()
+            .all(|r| r.machines[1].picked - r.made <= 1 && r.machines[0].blocked + r.machines[0].busy < 1.0)
     );
 }
 

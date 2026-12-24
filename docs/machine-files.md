@@ -860,19 +860,51 @@ each at the size the machine gives it. A part can be drawn from a CAD model inst
 meshes_dir = "meshes"       # a directory, relative to this file (or absolute)
 ```
 
-In that directory the app looks for `<part id>.glb` for every part of the scene, as the 3D view's part ids are named
-(`motor`, `belt`, ...; picking a part in the view shows its id). A part with a file is drawn from it; a part without one
-stays as it was, and so does the whole view where the key is absent or the directory is not there. Nothing is reported,
-since most parts have no model. Only glTF binary files (`.glb`) are read, and each must hold all it needs (embedded
-textures). A model keeps the size it was made at, with its origin at the part's place in the scene and glTF's axes as
-the 3D view has them (x to the right, y up, z towards the viewer); it moves and turns with the part and is not
-stretched to it. Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
-repository you publish. Where the key is absent, the meshes in the app's own `assets/meshes/<config file name>/`
-folder are still found.
+In that directory the app looks for `<part id>-<number>` (the second motor is `motor-2`), then `<part id>`, each as
+`.glb`, `.step`, `.stp` or `.stl`, for every part of the scene, as the 3D view's part ids are named (`motor`, `belt`,
+...; picking a part in the view shows its id). A part with a file is drawn from it; a part without one stays as it was,
+and so does the whole view where the key is absent or the directory is not there. Nothing is reported, since most parts
+have no model. Such a model lies with its origin at the part's place in the scene: a glTF file in metres with its axes as
+the 3D view has them (x to the right, y up, z towards the viewer), a STEP file in the unit it names and an STL file in mm,
+both with z up. It moves and turns with the part and is not stretched to it.
 
-`scene.meshes_dir` is a key that every machine's config takes. The app reads it again when the config changes (the
-parameter field takes `scene.meshes_dir = "meshes"`) and draws the parts anew; the command line and the other front
-ends ignore it.
+A file for one part, with its place, is an entry of `scene.meshes`; it comes before a file in the directory. "Choose a
+file …" at a picked part writes one:
+
+```toml
+[[scene.meshes]]
+part = "motor"              # the part's id
+number = 2                  # which of the parts with this id, from 1; without it all of them
+file = "cad/servo.step"     # relative to this file, or a full path
+scale = 1.0                 # metres per unit of the file; without it 0.001 for STL, else 1
+turn_deg = [0, 90, 0]       # about the view's x, then y (up), then z
+shift_m = [0, 0, 0.012]     # from the part's middle to the file's origin
+```
+
+The colours are those of the file; what has none is drawn in the part's own material. Of a `.glb` the bodies are drawn with
+their colour, metallic share and roughness; its pictures (textures) are not, which a message says, nor its cameras, lamps
+and animations, and a body with a skeleton or changing shapes is drawn at rest. The normals of a STEP file are those of its
+surfaces; those of an STL file, and of a `.glb` without any, are smoothed over edges flatter than 34 degrees.
+
+**What is not opened.** A config or a CAD file may come from someone else, so the app reads all of them itself, follows
+nothing they name, and says in a message what it leaves out; the part then keeps its simple shape.
+
+- A name that leads to another computer or a device (`\\computer\share\...`, `//computer/...`, `\\?\...`, `\\.\...`),
+  and one through a link: only asking whether such a file is there makes Windows sign in to that computer. A config that
+  you opened from a share still finds the files beside it.
+- A `.glb` that keeps its numbers in other files or as text: export it as one binary file. One that needs an extension for
+  its numbers (such as Draco compression) is not read either.
+- A file above 100 MB, and a `.glb` that would draw more than 4 million triangles, counted for each place a body is drawn
+  at, or that has more than 100 000 nodes, nodes more than 64 deep in one another or more than 10 MB of text. A small file
+  can name the same body many times over, so this is counted before anything is made ready.
+
+Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
+repository you publish. Where the keys are absent, the meshes in the app's own `assets/meshes/<config file name>/`
+folder are still found (`.glb`, read in the same way).
+
+`scene.meshes_dir` and `scene.meshes` are keys that every machine's config takes. The app reads them again when the config
+changes (the parameter field takes `scene.meshes_dir = "meshes"`) and draws the parts anew; the command line and the other
+front ends ignore them. Only the picture changes: the calculation and the collision checks keep the config's sizes.
 
 ## What is checked, and how errors read
 

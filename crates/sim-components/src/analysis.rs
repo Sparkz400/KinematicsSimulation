@@ -2103,6 +2103,13 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "ratings.max_stopping_angle_rad",
     // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
     "ratings.gearbox_rated_input_speed_rpm",
+    // The other ratings a part of the catalogue brings where the config has none: a coupling's or gearbox's, and those of
+    // the bearing on a pulley's shaft.
+    "ratings.gearbox_rated_torque_nm",
+    "ratings.gearbox_max_torque_nm",
+    "ratings.gearbox_max_input_speed_rpm",
+    "ratings.gearbox_reference_speed_rpm",
+    "ratings.pulley_bearing_load_rating_n",
     // The torque the planet bearings' n2B is stated at (`gearbox_life_h`), which a catalogue gearbox with n2B brings.
     "ratings.gearbox_life_reference_torque_nm",
     // The guides' bristle damping fading with the speed (`mech::Lugre::damping`), off where a config has no switch.
@@ -2193,9 +2200,10 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "ratings.tracking_tolerance_rad",
     "ratings.pulley_max_torque_nm",
     "ratings.motor_bearing_load_rating_n",
-    // Where the 3D view finds CAD meshes of the parts (`<id>.glb`), a directory relative to the config file (sim-app).
+    // Where the 3D view finds CAD files of the parts: a directory relative to the config file, or a list (sim-app).
     "scene",
     "scene.meshes_dir",
+    "scene.meshes",
     "conveyor",
     "conveyor.enabled",
     "conveyor.direction",

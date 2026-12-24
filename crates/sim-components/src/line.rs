@@ -698,19 +698,21 @@ impl Line {
         let blocked = |r: &Robot| within(&r.blocked) + r.holding.map_or(0.0, |since| within(&[[since, time]]));
         let shortest = |r: &Robot| r.passes.iter().copied().fold(f64::INFINITY, f64::min);
         let buffers = board.buffers.iter().map(|b| b.mean(time)).collect();
-        let made = board.robots.iter().filter(|r| r.into.is_none()).map(|r| r.picked).sum();
+        // The last pass may run on beyond the end, and its part be gripped or placed only then.
+        let by_the_end = |r: &Robot, which: usize| r.picked - u64::from(r.picked > 0 && r.last[which] > time);
+        let made = board.robots.iter().filter(|r| r.into.is_none()).map(|r| by_the_end(r, 1)).sum();
         let machines = board.robots.iter().zip(&self.machines);
         let machines = machines
             .map(|(r, m)| StationResult {
                 name: m.name.clone(),
-                picked: r.picked,
-                // The last pass may run on beyond the end.
-                busy: (r.busy - (r.ends - time).max(0.0)).max(0.0) / time,
+                picked: by_the_end(r, 0),
+                // (Of a pass that starts only after the end all of it, not the wait before it.)
+                busy: (r.busy - (r.ends - time).clamp(0.0, r.passes.last().copied().unwrap_or(0.0))) / time,
                 pass: if r.passes.is_empty() { 0.0 } else { r.passes.iter().sum::<f64>() / r.passes.len() as f64 },
                 down: within(&r.down),
                 blocked: blocked(r),
                 breakdowns: r.down.iter().filter(|[from, _]| *from < time).count() as u64,
-                oee: if r.passes.is_empty() { 0.0 } else { (shortest(r) * r.picked as f64 / time).min(1.0) },
+                oee: if r.passes.is_empty() { 0.0 } else { (shortest(r) * by_the_end(r, 0) as f64 / time).min(1.0) },
             })
             .collect();
         Outcome { time, belts, machines, buffers, made }

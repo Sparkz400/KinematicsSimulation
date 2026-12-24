@@ -291,6 +291,65 @@ fn the_picture_tilts_about_the_pivot() {
     }
 }
 
+/// The tool in the picture goes with the parts of a base that gives way, as much larger as they are drawn: a base that
+/// shifts by 1 mm and turns by 1 mrad moves it by e (1 mm + theta x (p - P)), as the parts beside it, on a machine that
+/// fills in its tool itself (it stayed) and on one that leaves it to its tool pose (it moved, but not as much larger).
+#[test]
+fn the_drawn_tool_rides_on_the_base() {
+    for id in ["palletiser", "arm-on-track", "linear-motor-axis", "delta-h4", "t-gantry", "single-axis", "delta-d3"] {
+        let entry = sim_machines::find(id).unwrap();
+        let mut cfg = entry.config();
+        let edits =
+            ["effects.base_compliance = true", "base.stiffness_x_n_m = 5e5", "base.tilt_stiffness_y_nm_rad = 2e5"];
+        edits.iter().for_each(|e| cfg.set_text(e).unwrap());
+        let m = (entry.build)(&cfg).unwrap();
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; m.motors().len()]);
+        m.equilibrium(&mid_pose(m.as_ref()), &mut state, &mut torque);
+        let own = (entry.build)(&entry.config()).unwrap().state_len();
+        let draw = |state: &[f64]| {
+            let mut scene = Scene { exaggeration: 20.0, ..Default::default() };
+            m.scene(state, &mut scene);
+            scene
+        };
+        let still = draw(&state);
+        // Every place of the base by 1e-3, its speeds not.
+        let springs = (state.len() - own) / 2;
+        state[own..own + springs].iter_mut().for_each(|x| *x += 1e-3);
+        let moved = draw(&state);
+        let (from, to) = (still.tool.unwrap(), moved.tool.unwrap());
+        // The move of any point is a shift and a turn, linear in the place: fitted on the parts, read at the tool.
+        let shift = |p: V3, k: usize| -> f64 {
+            let rows: Vec<([f64; 4], f64)> = still
+                .parts
+                .iter()
+                .zip(&moved.parts)
+                .map(|(a, b)| ([1.0, a.pos[0], a.pos[1], a.pos[2]], b.pos[k] - a.pos[k]))
+                .collect();
+            let mut normal = [[0.0; 5]; 4];
+            for (row, value) in &rows {
+                for i in 0..4 {
+                    (0..4).for_each(|j| normal[i][j] += row[i] * row[j]);
+                    normal[i][4] += row[i] * value;
+                }
+            }
+            for i in 0..4 {
+                normal[i][i] += 1e-12;
+                for j in (0..4).filter(|&j| j != i) {
+                    let by = normal[j][i] / normal[i][i];
+                    (0..5).for_each(|c| normal[j][c] -= by * normal[i][c]);
+                }
+            }
+            let fit = |i: usize| normal[i][4] / normal[i][i];
+            fit(0) + (0..3).map(|c| fit(c + 1) * p[c]).sum::<f64>()
+        };
+        let want: V3 = std::array::from_fn(|k| shift(from, k));
+        let size = want.iter().fold(0.0f64, |a, w| a.max(w.abs()));
+        assert!(size > 0.01, "{id}: the parts moved by {want:?}");
+        let near = (0..3).all(|k| (to[k] - from[k] - want[k]).abs() < 1e-6);
+        assert!(near, "{id}: the tool {from:?} to {to:?}, the parts there by {want:?}");
+    }
+}
+
 /// A cylinder on a machine on a base, by hand. The pneumatic axis at x = 0.38 m tilting about y through the pose's
 /// origin: per radian the tool goes down by 0.38 m, along the cylinder's stroke down that much, and along x by its
 /// height 0 (0.06, with the scene's place of the tool taken for the frame's). The servo cylinder's stroke is a tool

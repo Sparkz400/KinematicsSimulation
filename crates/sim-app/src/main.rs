@@ -6,6 +6,7 @@
 
 mod access;
 mod belt;
+mod cad_files;
 mod cad_view;
 mod desk;
 mod frames;
@@ -14,13 +15,19 @@ mod labels;
 mod look;
 mod loop_view;
 mod marks;
+mod measure;
 mod orbit;
 #[cfg(test)]
 mod pictures;
 mod plots_window;
+mod reach_view;
+mod section;
+mod shoot;
+mod shown;
 mod solid;
 mod stage;
 mod stand;
+mod traced;
 mod trail;
 mod ui;
 mod views;
@@ -28,11 +35,9 @@ mod views;
 mod window_tests;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::asset::UnapprovedPathMode;
 use bevy::asset::io::file::FileAssetReader;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, OrthographicProjection, Projection, RenderTarget, ScalingMode};
-use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::PrimitiveTopology;
@@ -51,6 +56,7 @@ use bevy_egui::{
     EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, EguiTextureHandle,
     EguiUserTextures, PrimaryEguiContext, egui,
 };
+use cad_files::MeshSource;
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
 use sim_app::cad::CadAction;
@@ -95,6 +101,10 @@ struct State {
     /// The user has moved the camera since it last framed the machine: a resized view leaves it where it is.
     moved: bool,
     overlays: ui::Overlays,
+    /// Which parts are drawn, and the measuring tool while it is taken with what it reads.
+    shown: shown::Shown,
+    measure: Option<measure::Measure>,
+    reading: Option<measure::Reading>,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
     quality_picked: bool,
     /// The end of an axis being pulled in the view (`Model::stroke_handles`) and the stroke it has there, m.
@@ -105,6 +115,7 @@ struct State {
     themed: bool,
     /// Where the drawn parts were told to find their CAD meshes (`MeshSource`): another, and they are drawn anew.
     meshes: MeshSource,
+    cad_files: cad_files::Files,
     /// The 3D view's rectangle in logical pixels: (left, top, right, bottom).
     view_rect: [f32; 4],
     frame: u32,
@@ -143,16 +154,28 @@ struct State {
     /// The view's recording, while the Record button is on, and the videos still being made from stopped ones.
     recording: Option<video::Recording>,
     encodings: Vec<video::Encoding>,
+    /// The dialog for a picture or film of the view, and the one being made.
+    shooting: shoot::Shooting,
     /// What the plot pictures saved say, from the screenshot's observer, for the messages.
     notes: std::sync::Arc<std::sync::Mutex<Vec<Message>>>,
     /// What floats over the 3D view this frame: its controls, the timeline and the tool view.
     covered: Vec<egui::Rect>,
+    /// A picture is being made of the view, which shows it meanwhile (`shoot`).
+    posed: Option<shoot::Posed>,
     /// What waits for the answer to the question about unsaved edits.
     ask: Option<Ask>,
     /// The folders the app writes to, and the drafts and logs of runs that crashed.
     desk: desk::Desk,
     /// The plots' own window and what was asked for there.
     plots: plots_window::Plots,
+}
+
+impl State {
+    /// The scene whose values are written over the view: the one drawn, or in a film's picture, which is of many moments,
+    /// the one of its middle.
+    fn said(&self) -> &Scene {
+        self.posed.as_ref().and_then(|p| p.said.as_ref()).unwrap_or(&self.drawn)
+    }
 }
 
 /// What would drop the config's edits and so asks first.
@@ -312,6 +335,16 @@ fn main() {
     let file = args.windows(2).find(|w| w[0] == "--machine-file").map(|w| w[1].clone());
     // `sim-app --set path=value`, repeatable: any config value by its dotted path, as `sim-cli --set` takes it.
     let sets: Vec<String> = args.windows(2).filter(|w| w[0] == "--set").map(|w| w[1].clone()).collect();
+    if let Some(done) = shoot_as_told(&args, file.as_deref(), &sets, &stored, lang) {
+        match done {
+            Ok(said) => said.iter().for_each(|(key, detail)| println!("{}", texts.tr_arg(key, detail))),
+            Err((key, detail)) => {
+                eprintln!("{}", texts.tr_arg(key, &detail));
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     // The names given above are from where the app was started; those typed in the window are from the user's folder.
     let file = file.map(|file| std::path::absolute(&file).map_or(file, |path| path.display().to_string()));
     if own.is_some() {
@@ -351,12 +384,11 @@ fn main() {
     };
     let mut app = App::new();
     // The close request is answered by `on_close_request`, which asks first where edits would be lost.
-    // Paths outside the assets folder are denied unless asked for by name (`load_mesh`): a config's own meshes.
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() })
-            .set(AssetPlugin { unapproved_path_mode: UnapprovedPathMode::Deny, ..default() }),
-    );
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(window),
+        close_when_requested: false,
+        ..default()
+    }));
     // From here on nothing long is done on this thread, the window's.
     set_window(Mark::Yes);
     let model = match first.wait(patience) {
@@ -391,6 +423,7 @@ fn main() {
         ..default()
     };
     state.desk.set_folder(stored.folder);
+    state.shooting.chosen = stored.ffmpeg;
     if let Some(own) = own {
         let said = state.desk.start(&own);
         state.model.messages.extend(said);
@@ -399,6 +432,94 @@ fn main() {
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
     app.run();
+}
+
+/// `sim-app --export-picture FILE` and `--export-video FILE`: makes them of the machine named, without a window, and ends;
+/// `None` without either.
+fn shoot_as_told(
+    args: &[String],
+    file: Option<&str>,
+    sets: &[String],
+    stored: &Settings,
+    lang: &'static str,
+) -> Option<Result<Vec<Message>, Message>> {
+    let told = |option: &str| args.windows(2).find(|w| w[0] == option).map(|w| w[1].as_str());
+    let given = |option: &str| args.iter().any(|arg| arg == option);
+    let (picture, film) = (told("--export-picture"), told("--export-video"));
+    if !given("--export-picture") && !given("--export-video") {
+        return None;
+    }
+    let make = || {
+        let path = std::path::PathBuf::from(picture.or(film).ok_or(("ui-shoot-no-file", String::new()))?);
+        let number = |option: &'static str, usual: f64| match told(option) {
+            Some(text) => {
+                let number = text.parse::<f64>().ok().filter(|n| n.is_finite());
+                number.ok_or(("ui-shoot-unread", format!("{option} {text}")))
+            }
+            None if given(option) => Err(("ui-shoot-unread", option.to_string())),
+            None => Ok(usual),
+        };
+        let pair = |option: &'static str, by: char, usual: [f64; 2]| match told(option) {
+            Some(text) => {
+                let two = text.split_once(by).and_then(|(a, b)| Some([a.trim().parse().ok()?, b.trim().parse().ok()?]));
+                two.filter(|two: &[f64; 2]| two.iter().all(|n| n.is_finite()))
+                    .ok_or(("ui-shoot-unread", format!("{option} {text}")))
+            }
+            None => Ok(usual),
+        };
+        let mut model = match (file, told("--machine")) {
+            (Some(file), _) => Model::of_start_file(file, lang),
+            (None, Some(id)) => {
+                Model::new(sim_machines::find(id).ok_or(("ui-shoot-no-machine", id.to_string()))?, lang)
+            }
+            (None, None) => return Err(("ui-shoot-which", String::new())),
+        };
+        // A file that cannot be read leaves the first machine there, which nobody asked for.
+        if file.is_some() && model.file.is_empty() {
+            return Err(model.messages.pop().unwrap_or(("ui-shoot-which", String::new())));
+        }
+        model.set_at_start(sets)?;
+        let mut form = shoot::Form::default();
+        let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        form.kind = match (picture, given("--traced")) {
+            (Some(_), true) => shoot::Kind::Traced,
+            (Some(_), false) => shoot::Kind::Picture,
+            (None, _) => shoot::Kind::Film,
+        };
+        if form.kind == shoot::Kind::Film {
+            let endings = [shoot::Ending::Mp4, shoot::Ending::Webm, shoot::Ending::Png];
+            let known = endings.into_iter().find(|e| e.id() == ending);
+            form.ending = known.ok_or(("ui-film-ending", path.display().to_string()))?;
+        }
+        let at = number("--at", 0.0)?;
+        form.size = pair("--size", 'x', form.size.map(f64::from))?.map(|s| s as u32);
+        (form.marks, form.clear) = (!given("--no-marks"), given("--transparent"));
+        form.timing.start = at;
+        form.timing.length = number("--seconds", model.performance_s().unwrap_or(form.timing.length))?;
+        form.timing.speed = number("--speed", 1.0)?;
+        form.timing.fps = number("--fps", 60.0)? as u32;
+        let samples = number("--samples", 0.0)? as usize;
+        if samples > 0 {
+            (form.timing.samples, form.paths) = (samples, samples as u32);
+        }
+        let [yaw, pitch] = pair("--view", ',', [START_YAW, START_PITCH].map(|v| f64::from(v.to_degrees())))?;
+        let turned = ((yaw as f32).to_radians(), (pitch as f32).to_radians());
+        let look = shoot::Look::plain(&model, turned, Quality::High);
+        let ffmpeg = sim_app::film::find_ffmpeg(stored.ffmpeg.as_deref());
+        let order = form.order(look, at, path, ffmpeg);
+        // Made on a thread of its own, as from the window; how far it is goes to the terminal.
+        let mut shooting = shoot::Shooting::default();
+        shooting.start(order);
+        let mut said = Vec::new();
+        while said.is_empty() {
+            said = shooting.poll(std::time::Duration::from_secs(1));
+            if let Some((done, total)) = shooting.progress().filter(|(_, total)| *total > 0) {
+                eprintln!("{} %", 100 * done / total);
+            }
+        }
+        if said[0].0 == "ui-shoot-saved" { Ok(said) } else { Err(said.remove(0)) }
+    };
+    Some(make())
 }
 
 /// How long the window waits, before it opens, for the machine of the last run.
@@ -456,6 +577,7 @@ fn settings_of(state: &State) -> Settings {
         text_size: state.panels.text.map(|size| (size as f64 * 100.0).round() / 100.0),
         distinct: Some(state.panels.distinct),
         folder: state.desk.folder.clone(),
+        ffmpeg: state.shooting.chosen.clone(),
         formulas: Some(model.math.formulas.clone()).filter(|list| !list.is_empty()),
         speed: Some(model.speed),
         // The file opened or saved to, not the field: a JSON machine file is reopened too, and a path typed but not
@@ -523,11 +645,15 @@ fn add_app(app: &mut App, model: Model) {
             fit: false,
             moved: false,
             overlays: ui::Overlays::default(),
+            shown: Default::default(),
+            measure: None,
+            reading: None,
             quality_picked: false,
             pull: None,
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
+            cad_files: Default::default(),
             part_ids: Vec::new(),
             view_rect: [0.0; 4],
             frame: 0,
@@ -552,8 +678,10 @@ fn add_app(app: &mut App, model: Model) {
             ghost_parts: Vec::new(),
             recording: None,
             encodings: Vec::new(),
+            shooting: Default::default(),
             notes: Default::default(),
             covered: Vec::new(),
+            posed: None,
             ask: None,
             desk: desk::Desk::default(),
             plots: plots_window::Plots::default(),
@@ -561,15 +689,17 @@ fn add_app(app: &mut App, model: Model) {
         .add_plugins(EguiPlugin::default())
         .init_gizmo_group::<PathGizmos>()
         .init_gizmo_group::<PlanLine>()
+        .init_gizmo_group::<measure::OnTop>()
         .init_resource::<Solids>()
         .init_resource::<cad_view::Dressed>()
-        .add_plugins(stage::add)
+        .add_plugins((stage::add, section::add))
         .add_systems(Startup, (setup, stage::suit_card))
         .add_systems(
             Update,
             (
                 (
                     follow_opened,
+                    cad_files::watch,
                     sync_scene,
                     belt::sync_belts,
                     fill_obstacles,
@@ -579,11 +709,13 @@ fn add_app(app: &mut App, model: Model) {
                 )
                     .chain(),
                 marks::draw_ability,
-                (cad_view::draw_links, cad_view::draw_solids).chain(),
+                (cad_view::draw_links, cad_view::draw_solids, reach_view::draw).chain(),
+                (shown::hide_parts, section::cut_parts, measure::read, measure::draw).chain(),
                 (draw_paths, trail::draw, trail::draw_run, trail::look).chain(),
                 orbit_camera,
                 camera_projection,
-                (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::follow_mirror).chain(),
+                (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::sort_glass, stage::follow_mirror)
+                    .chain(),
                 follow_tool,
                 developer_hooks.run_if(|| std::env::var_os("SIM_APP_SCREENSHOT").is_some()),
                 record,
@@ -596,7 +728,7 @@ fn add_app(app: &mut App, model: Model) {
         // After the window is closed and the exit asked for, in the same frame: the runner exits right after it.
         .add_systems(Last, (finish_videos, save_settings, desk::keep).after(bevy::window::ExitSystems))
         .add_systems(PreUpdate, desk::paste.after(EguiPreUpdateSet::ProcessInput).before(EguiPreUpdateSet::BeginPass))
-        .add_systems(EguiPrimaryContextPass, panels);
+        .add_systems(EguiPrimaryContextPass, panels.run_if(|state: Res<State>| state.posed.is_none()));
     // All of it on the window's thread, whose mark (`set_window`) says that nothing long may be done there; on others'
     // the systems, each waiting for the one before, would gain nothing.
     app.edit_schedule(Update, single_threaded).edit_schedule(EguiPrimaryContextPass, single_threaded);
@@ -627,6 +759,7 @@ fn setup(
     // The panels get a camera of their own: the 3D view is a picture among them (`ViewPicture`).
     egui_settings.auto_create_primary_context = false;
     gizmo_configs.config_mut::<PlanLine>().0.depth_bias = PLAN_BEHIND;
+    gizmo_configs.config_mut::<measure::OnTop>().0.depth_bias = -1.0;
     commands.insert_resource(Shapes {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
@@ -734,72 +867,17 @@ fn corners(part: &Part) -> [Vec3; 8] {
     std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
 
-/// A part drawn from a vendor CAD mesh instead of a box: the index of its part in the scene.
+/// A part drawn from a CAD file instead of its simple shape: the index of its part in the scene, and how the file lies in
+/// it.
 #[derive(Component)]
-struct CadPart(usize);
-
-/// The CAD mesh for a part, if there is one: `assets/meshes/<config file name>/<part id>.glb`, made by
-/// `catalog/tools/step_to_glb.py`. Without a config file, or without that file, the part stays a box.
-/// shortcut: the mesh has the size of the config as it was converted (stroke, Z length); edit those in the
-/// app and the mesh no longer matches. Upgrade to checking the stroke when someone edits them often.
-fn cad_mesh(config_file: &str, part_id: &str) -> Option<String> {
-    let name = std::path::Path::new(config_file).file_stem()?.to_str()?;
-    let file = ["meshes", name, &format!("{part_id}.glb")].join("/");
-    FileAssetReader::get_base_path().join("assets").join(&file).is_file().then_some(file)
-}
-
-/// Where the parts of the machine on screen look for their CAD meshes: the file the config was opened from or saved to
-/// (`cad_mesh` by its name; not the field's, which a typed name changes at every key) and the directory the config's
-/// `scene.meshes_dir` names. Drawn parts are made anew when either changes.
-#[derive(Clone, Default, PartialEq, Debug)]
-struct MeshSource {
-    file: String,
-    dir: Option<String>,
-}
-
-impl MeshSource {
-    fn of(model: &Model) -> Self {
-        let dir = model.config.get("scene.meshes_dir").ok().and_then(|v| v.as_str()).map(str::to_string);
-        Self { file: model.file.clone(), dir }
-    }
-
-    /// The CAD mesh of the part with this id, if one is to be had: `<id>.glb` in `scene.meshes_dir`, which is
-    /// relative to the config or machine file (as is, if there is no file or the directory is absolute), else the
-    /// one `cad_mesh` finds. A part without a mesh file stays a box or a cylinder.
-    fn mesh(&self, part_id: &str) -> Option<CadFile> {
-        let own = self.dir.as_deref().map(|dir| {
-            let from = std::path::Path::new(&self.file).parent().unwrap_or(std::path::Path::new(""));
-            from.join(dir).join(format!("{part_id}.glb"))
-        });
-        match own.filter(|path| path.is_file()) {
-            Some(path) => Some(CadFile::File(path)),
-            None => cad_mesh(&self.file, part_id).map(CadFile::Assets),
-        }
-    }
-}
-
-/// A CAD mesh's file: in the app's assets folder (a path inside it), or anywhere (named by a config).
-#[derive(Debug, PartialEq)]
-enum CadFile {
-    Assets(String),
-    File(std::path::PathBuf),
-}
-
-/// Starts loading the first scene of a CAD mesh's glTF file. A file outside the assets folder is loaded by name,
-/// which the asset server otherwise denies (`main`); a .glb holds all it needs, so its own loads stay inside it.
-fn load_mesh(asset_server: &AssetServer, mesh: CadFile) -> Handle<WorldAsset> {
-    match mesh {
-        CadFile::Assets(file) => asset_server.load(GltfAssetLabel::Scene(0).from_asset(file)),
-        CadFile::File(path) => asset_server
-            .load_builder()
-            .override_unapproved()
-            .load(GltfAssetLabel::Scene(0).from_asset(path.to_string_lossy().replace('\\', "/"))),
-    }
-}
+struct CadPart(usize, Transform);
 
 /// The scene the 3D view draws this frame, once `sync_scene` has run: what stands in the machine's place, the timeline's
 /// moment of what was recorded, or live the moment `Pace` has come to; a mode swings as it comes, at no simulated time.
 fn picture(state: &State) -> Scene {
+    if let Some(posed) = &state.posed {
+        return posed.scene.clone();
+    }
     if let Some(line) = state.model.views.line_scene() {
         return line;
     }
@@ -825,20 +903,17 @@ fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
 #[derive(Component)]
 struct VendorMaterial(Handle<StandardMaterial>);
 
-/// Keeps the vendor's colours on a CAD part, except where it has none (a STEP file through FreeCAD without
-/// its window: the glTF's default material), while the heat, belt or load view colours it, or in x-ray: then the
-/// part's own material paints it (see-through in x-ray, `sync_scene`). Runs every frame, since a glTF's meshes arrive some frames after the part is spawned.
+/// Keeps the vendor's colours on a CAD part, except where it has none (`cad_files::watch`: the default material), while the heat, belt or load view colours it, or in x-ray: then the
+/// part's own material paints it (see-through in x-ray, `sync_scene`). Runs every frame, since its meshes arrive some frames after the part is spawned.
 fn paint_cad_parts(
     state: Res<State>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     cad_parts: Query<(Entity, &CadPart)>,
     children: Query<&Children>,
-    mut meshes: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&VendorMaterial>)>,
+    mut meshes: Query<(AnyOf<(&mut MeshMaterial3d<StandardMaterial>, &mut section::Halved)>, Option<&VendorMaterial>)>,
 ) {
-    let colourless = GltfAssetLabel::DefaultMaterial.to_string();
     let scene = &state.drawn;
-    for (root, CadPart(index)) in &cad_parts {
+    for (root, CadPart(index, _)) in &cad_parts {
         let (Some(part), Some((_, ours))) = (scene.parts.get(*index), state.parts.get(*index)) else { continue };
         let coloured = part.heat.is_some()
             || part.highlight != 0.0
@@ -846,16 +921,22 @@ fn paint_cad_parts(
             || state.model.lit(part.id)
             || load_color(&state, scene, *index).is_some();
         for entity in children.iter_descendants(root) {
-            let Ok((mut material, vendor)) = meshes.get_mut(entity) else { continue };
-            let own = vendor.map_or(&material.0, |v| &v.0);
-            let plain = asset_server.get_path(own).is_some_and(|p| p.label() == Some(colourless.as_str()));
+            // Cut by the section, its own material is kept aside.
+            let Ok((of, vendor)) = meshes.get_mut(entity) else { continue };
+            let mut material = match of {
+                (Some(whole), _) => whole.map_unchanged(|m| &mut m.0),
+                (_, Some(cut)) => cut.map_unchanged(|m| &mut m.0),
+                _ => continue,
+            };
+            let own = vendor.map_or(&*material, |v| &v.0);
+            let plain = *own == Handle::default();
             match (coloured || plain, vendor) {
                 (true, None) => {
-                    commands.entity(entity).insert(VendorMaterial(std::mem::replace(&mut material.0, ours.clone())));
+                    commands.entity(entity).insert(VendorMaterial(std::mem::replace(&mut *material, ours.clone())));
                 }
-                (true, Some(_)) if material.0 != *ours => material.0 = ours.clone(),
+                (true, Some(_)) if *material != *ours => *material = ours.clone(),
                 (false, Some(VendorMaterial(own))) => {
-                    material.0 = own.clone();
+                    *material = own.clone();
                     commands.entity(entity).remove::<VendorMaterial>();
                 }
                 _ => {}
@@ -1162,7 +1243,8 @@ fn sync_ghost(
             })
         })
         .clone();
-    let parts = &shown_ghost(ghost, state.timeline, state.now).parts;
+    let posed = state.posed.as_ref().and_then(|p| p.ghost.clone());
+    let parts = &posed.unwrap_or_else(|| shown_ghost(ghost, state.timeline, state.now)).parts;
     for (entity, _) in state.ghost_parts.drain(parts.len().min(state.ghost_parts.len())..) {
         commands.entity(entity).despawn();
     }
@@ -1215,8 +1297,7 @@ fn sync_scene(
     mut commands: Commands,
     stage: Res<Stage>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    asset_server: Res<AssetServer>,
-    mut transforms: Query<(&mut Transform, Has<CadPart>, Option<&Drawn>), Without<WorldCamera>>,
+    mut transforms: Query<(&mut Transform, Option<&CadPart>, Option<&Drawn>), Without<WorldCamera>>,
     clock: Res<Time>,
     (mut solids, mut meshes, textures, dressed): (
         ResMut<Solids>,
@@ -1285,6 +1366,7 @@ fn sync_scene(
     // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
     let line = state.model.views.machine_hidden();
     let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
+    let source = MeshSource { read: state.cad_files.read, ..source };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
         // The drawn parts stay, matched again by id and by how many of that id came before (the second
@@ -1304,18 +1386,22 @@ fn sync_scene(
         state.meshes = source;
         seen.clear();
         for (index, part) in scene.parts.iter().enumerate() {
-            if let Some((entity, material)) = kept.remove(&occurrence(&mut seen, part.id)) {
-                if transforms.get(entity).is_ok_and(|(_, cad, _)| cad) {
-                    commands.entity(entity).insert(CadPart(index));
+            let (id, nth) = occurrence(&mut seen, part.id);
+            if let Some((entity, material)) = kept.remove(&(id, nth)) {
+                if let Ok((_, Some(cad), _)) = transforms.get(entity) {
+                    commands.entity(entity).insert(CadPart(index, cad.1));
                 }
                 state.parts.push((entity, material));
                 continue;
             }
             // The colour and finish are set by the move below, as the part is drawn.
             let material = materials.add(StandardMaterial::default());
-            if let Some(file) = state.meshes.mesh(part.id) {
-                let at = part_transform(part).with_scale(Vec3::ONE);
-                let entity = commands.spawn((WorldAssetRoot(load_mesh(&asset_server, file)), at, CadPart(index))).id();
+            // Its simple shape until the file is read, and where it cannot be.
+            if let Some(found) = state.meshes.mesh(part.id, nth)
+                && let Some(world) = state.cad_files.take(&found.file)
+            {
+                let at = part_transform(part).with_scale(Vec3::ONE) * found.place;
+                let entity = commands.spawn((WorldAssetRoot(world), at, CadPart(index, found.place))).id();
                 state.parts.push((entity, material));
                 continue;
             }
@@ -1354,6 +1440,8 @@ fn sync_scene(
                 state.stand = Some(commands.spawn((bundle, marks::Annotation)).id());
             }
             (state.fit, state.seen) = (true, None);
+            let section = &mut state.overlays.section;
+            *section = section.map(|s| section::Section::through(state.bounds, s.axis));
             if let Some((old, ..)) = state.floor.take() {
                 commands.entity(old).despawn();
             }
@@ -1380,9 +1468,12 @@ fn sync_scene(
     let belt_cut = marks::belt_cut(state);
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         let (mut cad, mut design) = (false, None);
-        if let Ok((mut transform, is_cad, drawn)) = transforms.get_mut(*entity) {
+        if let Ok((mut transform, file, drawn)) = transforms.get_mut(*entity) {
             // A CAD mesh is drawn at its true size, and so is a part's own, stretched only until it is made anew.
-            *transform = if is_cad { part_transform(part).with_scale(Vec3::ONE) } else { look::place(part) };
+            *transform = match file {
+                Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
+                None => look::place(part),
+            };
             if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
                 let size = look::size_of(part);
                 let mut made = drawn.made;
@@ -1400,7 +1491,7 @@ fn sync_scene(
             if hidden || (belt_cut && part.id == "belt-tooth") {
                 transform.scale = Vec3::ZERO;
             }
-            (cad, design) = (is_cad, drawn.map(|d| d.design));
+            (cad, design) = (file.is_some(), drawn.map(|d| d.design));
         }
         // The load view's colour in place of the part's own; x-ray: CAD parts see-through, to show the belt and pulleys they hide.
         let load = load_color(state, scene, index);
@@ -1443,7 +1534,7 @@ fn sync_scene(
 
 /// The faces of an obstacle of the config, as `fill_obstacles` draws them.
 #[derive(Component)]
-struct ObstacleFace;
+struct ObstacleFace(usize);
 
 /// The obstacles of the config as translucent boxes, the colour of their edges (`draw_paths`): grey, red while a part
 /// touches one. Solid enough to see where they stand, thin enough to see the machine behind them. One box per obstacle
@@ -1461,7 +1552,7 @@ fn fill_obstacles(
         for (entity, _) in faces.drain(..) {
             commands.entity(entity).despawn();
         }
-        for obstacle in &scene.obstacles {
+        for (i, obstacle) in scene.obstacles.iter().enumerate() {
             // Rough and unlit by reflections, so that the faces read as a tint and not as glass.
             let material = materials.add(StandardMaterial {
                 alpha_mode: AlphaMode::Blend,
@@ -1476,7 +1567,7 @@ fn fill_obstacles(
                     Mesh3d(shapes.cube.clone()),
                     MeshMaterial3d(material.clone()),
                     place,
-                    ObstacleFace,
+                    ObstacleFace(i),
                     NotShadowCaster,
                 ))
                 .id();
@@ -1524,14 +1615,18 @@ fn orbit_camera(
     mut contexts: EguiContexts,
     mut ray_cast: MeshRayCast,
     (parents, cad, belts): (Query<&ChildOf>, Query<(), With<CadPart>>, Query<&belt::Belt>),
-    ghosts: Query<(), Or<(With<GhostPart>, With<ObstacleFace>, With<marks::Annotation>)>>,
+    (links, faces): (Query<&cad_view::LinkMesh>, Query<&ObstacleFace>),
+    ghosts: Query<
+        (Has<ObstacleFace>, Has<marks::Annotation>),
+        Or<(With<GhostPart>, With<ObstacleFace>, With<marks::Annotation>)>,
+    >,
     mut pressed_at: Local<Option<Vec2>>,
     mut panning: Local<bool>,
     // The target dragged and where the pointer last looked at it.
     mut grabbed: Local<Option<(usize, Option<Ray3d>)>>,
     mut last_view: Local<(Vec2, bool)>,
-    // When and where the last click was, for a double click.
-    mut last_click: Local<Option<(f64, Vec2)>>,
+    // When and where the last click was, for a double click; and where the tool was when the camera last went with it.
+    (mut last_click, mut led): (Local<Option<(f64, Vec2)>>, Local<Option<Vec3>>),
 ) {
     let (mut camera, lens, seen_from) = camera.into_inner();
     let [left, top, right, bottom] = state.view_rect;
@@ -1608,6 +1703,7 @@ fn orbit_camera(
         // A CAD file shown in place of the machine has its faces picked, the machine's parts not.
         if state.model.views.cad_shown {
             let ray = ray_at(lens, seen_from, &state, at);
+            let ray = ray.and_then(|ray| state.overlays.section.map_or(Some(ray), |s| s.ray(ray)));
             if let (Some(ray), Some(work)) = (ray, &mut state.model.views.cad) {
                 let scene = |v: Vec3| [v.x as f64, -v.z as f64, v.y as f64];
                 work.pick(scene(ray.origin), scene(*ray.direction));
@@ -1624,8 +1720,9 @@ fn orbit_camera(
             }
             return;
         }
+        let measuring = state.measure.is_some();
         // On the coloured path (within 8 pixels of one of its points): that point is read out, nothing is picked.
-        let on_path = state.model.path_colours().and_then(|colours| {
+        let on_path = state.model.path_colours().filter(|_| !measuring).and_then(|colours| {
             let seen = |p: &[f64; 3]| on_screen(lens, seen_from, &state, to_bevy(*p)).map(|s| s.distance(at));
             let nearest = colours.points.iter().enumerate().filter_map(|(i, p)| Some((i, seen(p)?)));
             nearest.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, d)| *d < 8.0).map(|(i, _)| i)
@@ -1637,16 +1734,21 @@ fn orbit_camera(
         // In x-ray the CAD parts are see-through: a click goes through them to the belt and pulleys they hide.
         let xray = state.overlays.xray;
         // The compared run's ghost is never picked, nor an obstacle's faces: they are not the machine's parts.
+        // To be measured, obstacles and the stand are as good.
         let through = |e: Entity| {
-            !ghosts.contains(e)
-                && !(xray && std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| cad.contains(a)))
+            let aside =
+                ghosts.get(e).is_ok_and(|(face, mark)| !(measuring && (face || (mark && state.stand == Some(e)))));
+            !aside && !(xray && std::iter::once(e).chain(parents.iter_ancestors(e)).any(|a| cad.contains(a)))
         };
         let settings = MeshRayCastSettings::default().with_filter(&through);
-        let hit = ray_at(lens, seen_from, &state, at)
-            .and_then(|ray| ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.point)));
+        let look = ray_at(lens, seen_from, &state, at);
+        // What the section takes away is looked through.
+        let cut = look.and_then(|ray| state.overlays.section.map_or(Some(ray), |s| s.ray(ray)));
+        let hit = cut.and_then(|ray| ray_cast.cast_ray(ray, &settings).first().cloned());
         // A CAD mesh's pieces are children of its part's entity, some levels down.
         let scene = &state.drawn;
-        let index = hit.and_then(|(hit, point)| {
+        let index = hit.as_ref().and_then(|(hit, met)| {
+            let (hit, point) = (*hit, met.point);
             // A belt is one mesh for all its strips.
             if let Ok(belt) = belts.get(hit) {
                 return belt::nearest_strip(belt, &scene.parts, point);
@@ -1655,6 +1757,47 @@ fn orbit_camera(
                 .chain(parents.iter_ancestors(hit))
                 .find_map(|e| state.parts.iter().position(|(part, _)| *part == e))
         });
+        if measuring {
+            let pick = cut.zip(hit).and_then(|(ray, (hit, mut met))| {
+                // A cut face is no face of the mesh: looked at from behind, the look came in through the plane.
+                let mut corners = met.triangle;
+                if met.normal.dot(*ray.direction) > 0.0 && look != Some(ray) {
+                    let plane = state.overlays.section.map_or(Vec4::Y, |s| s.plane()).truncate();
+                    (met.point, met.normal, corners) = (ray.origin, plane, None);
+                }
+                let seen = |p: Vec3| on_screen(lens, seen_from, &state, p).map(|s| s.distance(at));
+                let point = measure::snapped(met.point, corners, seen);
+                let points = state.measure.as_ref().is_some_and(|m| m.between == measure::Between::Points);
+                let on = if let Some(i) = index {
+                    let id = scene.parts[i].id;
+                    match look::design(&scene.parts[i], &[]) {
+                        Design::Belt if points => measure::Anchor::Place,
+                        _ => measure::Anchor::Part(id, scene.parts[..i].iter().filter(|p| p.id == id).count()),
+                    }
+                } else if let Some(link) =
+                    std::iter::once(hit).chain(parents.iter_ancestors(hit)).find_map(|e| links.get(e).ok())
+                {
+                    measure::Anchor::Link(link.0)
+                } else if let Ok(face) = faces.get(hit) {
+                    measure::Anchor::Obstacle(face.0)
+                } else if state.stand == Some(hit) {
+                    measure::Anchor::Stand
+                } else {
+                    measure::Anchor::Floor
+                };
+                measure::Pick::new(on, scene, point, met.normal)
+            });
+            if let (Some(pick), Some(measure)) = (pick, &mut state.measure) {
+                // A third pick starts anew; the same part twice has no distance.
+                if measure.picks.len() > 1 {
+                    measure.picks.clear();
+                }
+                if measure.between == measure::Between::Points || measure.picks.iter().all(|p| p.on != pick.on) {
+                    measure.picks.push(pick);
+                }
+            }
+            return;
+        }
         let now = clock.elapsed_secs_f64();
         let twice = last_click.is_some_and(|(t, p)| now - t < orbit::DOUBLE_CLICK_S && p.distance(at) < 6.0);
         *last_click = (!twice).then_some((now, at));
@@ -1679,6 +1822,20 @@ fn orbit_camera(
         }
     }
     let state = &mut *state;
+    // The camera goes with the tool: the first time to it, then every way it goes, at once.
+    let tool = state.drawn.tool.filter(|_| state.overlays.follow).map(to_bevy);
+    if let Some(tool) = tool {
+        match led.replace(tool) {
+            Some(last) => {
+                state.orbit.target += tool - last;
+                state.seen.iter_mut().for_each(|seen| seen.target += tool - last);
+            }
+            None => state.orbit.target = tool,
+        }
+        state.moved = true;
+    } else {
+        *led = None;
+    }
     let before = state.orbit;
     let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
     let orbit = &mut state.orbit;
@@ -1720,10 +1877,12 @@ fn orbit_camera(
     if right > left && bottom > top {
         let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
         if state.fit || (!state.moved && *last_view != (size, ortho)) {
-            let free = OVERLAY_ROOM.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
+            let room = if state.posed.is_some() { [24.0; 2] } else { OVERLAY_ROOM };
+            let free = room.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
             if let Some(framed) = orbit::frame(&state.outline, rotation, size.x / size.y, free, ortho) {
-                (orbit.target, orbit.distance) = framed;
-                (state.fit, state.moved) = (false, false);
+                // Going with the tool, the tool stays in the middle.
+                (orbit.target, orbit.distance) = (tool.unwrap_or(framed.0), framed.1);
+                (state.fit, state.moved) = (false, tool.is_some());
             }
         }
         *last_view = (size, ortho);
@@ -1731,7 +1890,9 @@ fn orbit_camera(
     // Without perspective the distance only sets the scale (`camera_projection`): the camera stands back far enough
     // to have the whole machine in front of it, so that zooming in does not cut it off.
     let back = if state.overlays.ortho { ortho_back(state.bounds) } else { 0.0 };
-    let seen = state.seen.map_or(*orbit, |seen| seen.towards(orbit, clock.delta_secs()));
+    // A picture is taken where the camera is to be: there is no gliding between the moments of a film.
+    let glides = state.seen.filter(|_| state.posed.is_none());
+    let seen = glides.map_or(*orbit, |seen| seen.towards(orbit, clock.delta_secs()));
     // Nothing to glide from before the machine is framed.
     state.seen = state.bounds.map(|_| seen);
     camera.rotation = seen.rotation();
@@ -1769,6 +1930,8 @@ fn moving(state: &State) -> bool {
         || state.seen.is_some_and(|seen| seen != state.orbit)
         || state.recording.is_some()
         || !state.encodings.is_empty()
+        || state.shooting.progress().is_some()
+        || state.cad_files.reading()
         || state.model.working()
         || (state.model.views.line_shown && state.model.views.recorded.as_ref().is_some_and(|r| r.playing))
 }
@@ -1864,8 +2027,7 @@ fn panels(
     (view_picture, tool_view, times): (Res<ViewPicture>, Res<ToolView>, Res<frames::FrameTimes>),
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
-    mut label_places: Local<std::collections::HashMap<labels::Key, labels::Place>>,
-    mut last_cover: Local<Option<Covered>>,
+    mut lettering: Local<Lettering>,
 ) -> Result {
     let (camera, camera_transform) = camera.into_inner();
     let ctx = contexts.ctx_mut()?;
@@ -2014,7 +2176,16 @@ fn panels(
                     compare: (state.ghost.is_some() || state.ghost_job.is_some(), &state.compare_effect),
                     starting: state.ghost_job.is_some(),
                     recording: state.recording.is_some(),
+                    shooting: &state.shooting,
+                    panels: state.panels,
                     time: state.timeline.time,
+                    looked: ui::inspect::Looked {
+                        scene,
+                        bounds: state.bounds,
+                        shown: &state.shown,
+                        measure: state.measure.as_ref(),
+                        reading: state.reading,
+                    },
                 };
                 // Within the view: in German in a narrow window its rows ran over the tools panel; now they wrap.
                 let room = egui::vec2((right.left() - left.right() - 36.0).max(100.0), ui.available_height());
@@ -2071,174 +2242,14 @@ fn panels(
         }
     }
 
-    // Live values next to the parts they belong to, e.g. each motor's speed.
-    let painter = ctx.layer_painter(egui::LayerId::background());
-    // Which labels keep their place when they crowd: a motor's first (`HIDDEN_LABEL_RADIUS` reaches the rest), then
-    // the machine's other values, then the forces and the travel limits.
-    let motor = |key: &str| state.model.session.motors.iter().any(|m| m.key == key);
-    let values = scene
-        .labels
-        .iter()
-        .map(|label| (u8::from(!motor(label.owner_key)), to_bevy(label.pos), ui::label_text(&state.model, label)));
-    // What the compared run has switched, under its tool.
-    let ghost = state.ghost.as_ref().and_then(|g| {
-        let effect = state
-            .model
-            .tr
-            .tr(&format!("effect-{}", g.effect.strip_prefix("effects.").unwrap_or(&g.effect)))
-            .to_string();
-        let text = state.model.tr.tr_arg(if g.on { "ui-compare-ghost-on" } else { "ui-compare-ghost-off" }, &effect);
-        Some((0, to_bevy(g.scene.tool?) - Vec3::Y * 0.12, text))
-    });
-    let aid = marks::scale(state.bounds);
-    // Each force's value just past the tip of its arrow.
-    let forces = scene.arrows.iter().filter(|_| state.overlays.forces).filter_map(|arrow| {
-        let force = to_bevy(arrow.force);
-        let size = force.length();
-        let text = format!("{}  {:.0} {}", state.model.tr.tr(arrow.owner_key), size, "N");
-        (size > 0.5).then(|| (2, to_bevy(arrow.pos) + force / size * (arrow_length(size) * aid + 0.03), text))
-    });
-    // Each motor's torque beside its arrow, and what a fault does to the part it acts on.
-    let torques = if state.overlays.forces { marks::torques(state, scene) } else { Vec::new() };
-    let torques = torques.into_iter().map(|(part, torque)| {
-        let (place, reach) = marks::torque_place(&scene.parts[part]);
-        (2, place * (Vec3::X * reach), format!("{torque:.2} {}", marks::TORQUE_UNIT))
-    });
-    let faults = marks::faults(state, scene).into_iter().map(|(part, fault)| {
-        let place = part_transform(&scene.parts[part]);
-        (0, place.translation, state.model.tr.tr_arg("ui-view-faulty", &fault))
-    });
-    let signs = marks::signs(state, scene).into_iter().map(|(place, text)| (0, place, text));
-    // The clearance to the nearest obstacle in mm, at the middle of its line (`draw_paths`).
-    let clearance = scene.clearance.map(|(from, to, gap)| {
-        let middle = (to_bevy(from) + to_bevy(to)) / 2.0;
-        (0, middle, state.model.tr.tr_arg("ui-clearance", &format!("{:.1}", gap * 1e3)))
-    });
-    // Each axis's limits at the ends of its travel (`draw_paths`), with the axis's name and unit.
-    let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel && !line).flat_map(|(i, line)| {
-        let axis = &state.model.session.axes[*i];
-        let name = state.model.tr.tr(axis.key);
-        [(line[0], axis.min), (line[line.len() - 1], axis.max)]
-            .map(|(end, limit)| (2, to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
-    });
-    // Each stroke that can be pulled, the one pulled as it would be.
-    let strokes = state.model.stroke_handles().into_iter().filter(|_| !line).map(|h| {
-        let stroke = state.pull.as_ref().filter(|(p, _)| p.axis == h.axis).map_or(h.stroke, |p| p.1);
-        (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} {}", h.axis, "m"))
-    });
-    // Each label where its point is seen, if that is in the view.
-    let view = egui::Rect::from_min_max(egui::pos2(view_left, view_top), egui::pos2(view_right, view_bottom));
-    let mut labels: Vec<_> = values
-        .chain(forces)
-        .chain(torques)
-        .chain(faults)
-        .chain(signs)
-        .chain(ghost)
-        .chain(clearance)
-        .chain(travel)
-        .chain(strokes)
-        // The values are the expert's: no layperson's figures.
-        .filter(|_| !simple)
-        .enumerate()
-        .filter_map(|(i, (rank, pos, text))| {
-            let at = on_screen(camera, camera_transform, state, pos)?;
-            let at = egui::pos2(at.x, at.y);
-            view.contains(at).then(|| {
-                (
-                    (rank, i),
-                    at,
-                    painter.layout_no_wrap(
-                        numbers::shown(&text),
-                        egui::FontId::proportional(ui::sized(14.0)),
-                        egui::Color32::WHITE,
-                    ),
-                )
-            })
-        })
-        .collect();
-    // By rank, each label where it is free of those placed before, of the view's controls and of the timeline.
-    labels.sort_by_key(|l| l.0);
     state.covered = [controls, timeline, tool_picture, hint].into_iter().flatten().collect();
-    let mut taken: Vec<egui::Rect> = state.covered.iter().map(|r| r.expand(4.0)).collect();
-    // The view's aids in its bottom left corner, over the timeline: the axes' triad, and by it the grid's cell size.
-    let mut corner = egui::pos2(left.right() + 10.0, timeline.map_or(view_bottom, |t| t.top()) - 10.0);
-    if state.overlays.triad {
-        let (right, up) = (*camera_transform.right(), *camera_transform.up());
-        let size = 36.0;
-        let middle = corner + egui::vec2(size + 12.0, -size - 12.0);
-        let frame = egui::Rect::from_center_size(middle, egui::Vec2::splat(2.0 * size + 24.0));
-        painter.rect_filled(frame, 6.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 140));
-        // The farthest axis first, so that the nearer ones are drawn over it.
-        let forward = *camera_transform.forward();
-        let mut axes = [
-            ([1.0, 0.0, 0.0], egui::Color32::from_rgb(235, 85, 85), "ui-view-axis-x"),
-            ([0.0, 1.0, 0.0], egui::Color32::from_rgb(95, 205, 105), "ui-view-axis-y"),
-            ([0.0, 0.0, 1.0], egui::Color32::from_rgb(95, 150, 245), "ui-view-axis-z"),
-        ]
-        .map(|(axis, color, key)| (to_bevy(axis), color, key));
-        axes.sort_by(|a, b| b.0.dot(forward).total_cmp(&a.0.dot(forward)));
-        for (axis, color, key) in axes {
-            let along = egui::vec2(axis.dot(right), -axis.dot(up));
-            let tip = middle + along * size;
-            painter.line_segment([middle, tip], egui::Stroke::new(2.5, color));
-            // The letter just past the tip, in the axis's direction (or above it, where the axis points at the eye).
-            let away = if along.length() > 0.2 { along.normalized() } else { egui::vec2(0.0, -1.0) };
-            let font = egui::FontId::proportional(ui::sized(13.0));
-            painter.text(tip + away * 9.0, egui::Align2::CENTER_CENTER, state.model.tr.tr(key), font, color);
-        }
-        taken.push(frame.expand(4.0));
-        corner.x = frame.right() + 8.0;
-    }
-    // The size of one cell of the floor's grid (`draw_paths`), in mm.
-    if let (true, Some((_, _, width))) = (state.overlays.grid, state.floor) {
-        let text = state.model.tr.tr_arg("ui-view-grid-spacing", &format!("{:.0}", ui::nice_spacing(width) * 1e3));
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(ui::sized(13.0)), egui::Color32::WHITE);
-        let frame = egui::Rect::from_min_size(
-            corner - egui::vec2(0.0, galley.size().y + 6.0),
-            galley.size() + egui::vec2(10.0, 6.0),
-        );
-        painter.rect_filled(frame, 3.0, LABEL);
-        painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
-        taken.push(frame.expand(4.0));
-    }
-    let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
-    let mut hidden = None;
-    let written = labels::written(&labels.iter().map(|l| l.0.0).collect::<Vec<_>>());
-    let (shown, dots): (Vec<_>, Vec<_>) =
-        labels.into_iter().partition(|l| l.0.0 <= written || l.0.0 >= labels::ASKED_FOR);
-    let room_for = |galley: &std::sync::Arc<egui::Galley>| galley.size() + egui::vec2(10.0, 6.0);
-    let wishes: Vec<_> =
-        shown.iter().map(|(key, at, galley)| labels::Wish { key: *key, at: *at, size: room_for(galley) }).collect();
-    if !wishes.is_empty() {
-        covered(scene, view, camera, camera_transform, state, &mut last_cover);
-    }
-    let cover = &last_cover.get_or_insert_with(|| Covered::nothing(view)).cover;
-    let frames = labels::place(&wishes, view.shrink(4.0), &mut taken, cover, &mut label_places);
-    for ((_, at, galley), frame) in shown.into_iter().zip(frames).chain(dots.into_iter().map(|l| (l, None))) {
-        let Some(frame) = frame else {
-            // Not written: a dot where it belongs, and the label over everything while the pointer is on the dot.
-            painter.circle(at, 3.5, LABEL, egui::Stroke::new(1.5, egui::Color32::WHITE));
-            if pointer.is_some_and(|p| p.distance(at) < HIDDEN_LABEL_RADIUS) {
-                let size = room_for(&galley);
-                hidden = Some((at, galley, size));
-            }
-            continue;
-        };
-        // A thin line ties a label to its point.
-        painter.line_segment([at, frame.clamp(at)], egui::Stroke::new(1.0, ui::dim()));
-        painter.circle(at, 2.5, egui::Color32::WHITE, egui::Stroke::new(1.0, LABEL));
-        painter.rect_filled(frame, 3.0, LABEL);
-        painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
-    }
-    if let Some((at, galley, size)) = hidden {
-        let front = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("hidden-label")));
-        let frame = egui::Rect::from_min_size(at + egui::vec2(8.0, -size.y - 4.0), size);
-        front.rect_filled(frame, 3.0, LABEL);
-        front.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
-    }
+    let [x0, y0, x1, y1] = state.view_rect;
+    let floating = Floating { view: egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)), above: timeline };
+    annotate(ctx, state, (camera, camera_transform), floating, &mut lettering);
 
     if state.ask.is_none() && state.desk.left.is_empty() {
-        keys::pressed(ctx, &state.model, state.panels, state.timeline, span, &mut actions);
+        let view = (state.overlays, state.measure.is_some());
+        keys::pressed(ctx, &state.model, state.panels, state.timeline, view, span, &mut actions);
     }
     if let Some(draft) = state.desk.left.first() {
         ui::options::draft(ctx, &state.model, draft, state.desk.left.len() - 1, &mut actions);
@@ -2248,6 +2259,11 @@ fn panels(
                 ui::options::settings(ctx, &state.model, state.panels, state.desk.folder.as_deref(), &mut actions)
             }
             ui::Over::Help => ui::options::help(ctx, &state.model, state.panels, &mut actions),
+            ui::Over::Export => {
+                let [left, top, right, bottom] = state.view_rect;
+                let of = ((right - left).max(1.0) / (bottom - top).max(1.0), state.model.performance_s());
+                ui::export::window(ctx, &state.model, state.panels, &state.shooting, of, &mut actions)
+            }
         }
     } else if let Some(ask) = &state.ask {
         let key = match ask {
@@ -2374,7 +2390,29 @@ fn panels(
                 state.fit = true;
             }
             Action::Overlays(overlays) => state.overlays = overlays,
+            Action::Section => {
+                let on = state.overlays.section.is_none();
+                state.overlays.section = on.then(|| section::Section::through(state.bounds, 1));
+            }
+            Action::Measure(measure) => state.measure = measure,
+            Action::Shown(shown) => state.shown = shown,
+            what @ (Action::HidePicked | Action::IsolatePicked) => {
+                let parts = &state.drawn.parts;
+                let picked = state.panels.part.and_then(|(id, nth)| {
+                    parts.iter().enumerate().filter(|(_, p)| p.id == id).nth(nth).map(|(i, _)| shown::keys(parts)[i])
+                });
+                match (picked, what) {
+                    (Some(part), Action::HidePicked) => {
+                        state.shown.show(part, false);
+                        state.panels.part = None;
+                    }
+                    (Some(part), _) => state.shown = shown::Shown::alone(part),
+                    (None, _) => state.model.say(("ui-parts-none-picked", String::new())),
+                }
+            }
             Action::Record(on) => set_recording(state, on),
+            Action::CadPart(pick) => state.cad_files.pick = Some(pick),
+            Action::Shoot(what) => export(state, what),
             Action::Timeline(timeline) => set_timeline(state, timeline),
             Action::Step(on) => {
                 let Some((last, _)) = state.recorded.back() else { continue };
@@ -2404,6 +2442,9 @@ fn panels(
                         state.overlays.mode = false;
                         end_ghost(state);
                     }
+                }
+                if panels.over == Some(ui::Over::Export) && state.panels.over != panels.over {
+                    state.shooting.open(state.model.performance_s());
                 }
                 state.panels = panels;
             }
@@ -2600,6 +2641,203 @@ fn panels(
     Ok(())
 }
 
+/// What is written over the 3D view, from one frame to the next: where each label stood, and what of the picture is covered.
+#[derive(Default)]
+struct Lettering {
+    places: std::collections::HashMap<labels::Key, labels::Place>,
+    cover: Option<Covered>,
+}
+
+/// Where that is written: over the view, and over the timeline in it.
+struct Floating {
+    view: egui::Rect,
+    above: Option<egui::Rect>,
+}
+
+/// Writes the values, limits and forces next to the parts they belong to, and draws the axes and the grid's scale in the
+/// corner: over the window's view, and into a picture made of it (`shoot`).
+fn annotate(
+    ctx: &egui::Context,
+    state: &State,
+    (camera, camera_transform): (&Camera, &GlobalTransform),
+    Floating { view, above }: Floating,
+    lettering: &mut Lettering,
+) {
+    let Lettering { places: label_places, cover: last_cover } = lettering;
+    let (scene, simple, line) = (state.said(), state.panels.simple, state.model.views.machine_hidden());
+    // Live values next to the parts they belong to, e.g. each motor's speed.
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    // Which labels keep their place when they crowd: a motor's first (`HIDDEN_LABEL_RADIUS` reaches the rest), then
+    // the machine's other values, then the forces and the travel limits.
+    let motor = |key: &str| state.model.session.motors.iter().any(|m| m.key == key);
+    let values = scene
+        .labels
+        .iter()
+        .map(|label| (u8::from(!motor(label.owner_key)), to_bevy(label.pos), ui::label_text(&state.model, label)))
+        // What the section has taken away says nothing.
+        .filter(|(_, at, _)| state.overlays.section.is_none_or(|section| !section.takes(*at)));
+    // What the compared run has switched, under its tool.
+    let ghost = state.ghost.as_ref().and_then(|g| {
+        let effect = state
+            .model
+            .tr
+            .tr(&format!("effect-{}", g.effect.strip_prefix("effects.").unwrap_or(&g.effect)))
+            .to_string();
+        let text = state.model.tr.tr_arg(if g.on { "ui-compare-ghost-on" } else { "ui-compare-ghost-off" }, &effect);
+        Some((0, to_bevy(g.scene.tool?) - Vec3::Y * 0.12, text))
+    });
+    let aid = marks::scale(state.bounds);
+    // Each force's value just past the tip of its arrow.
+    let forces = scene.arrows.iter().filter(|_| state.overlays.forces).filter_map(|arrow| {
+        let force = to_bevy(arrow.force);
+        let size = force.length();
+        let text = format!("{}  {:.0} {}", state.model.tr.tr(arrow.owner_key), size, "N");
+        (size > 0.5).then(|| (2, to_bevy(arrow.pos) + force / size * (arrow_length(size) * aid + 0.03), text))
+    });
+    // Each motor's torque beside its arrow, and what a fault does to the part it acts on.
+    let torques = if state.overlays.forces { marks::torques(state, scene) } else { Vec::new() };
+    let torques = torques.into_iter().map(|(part, torque)| {
+        let (place, reach) = marks::torque_place(&scene.parts[part]);
+        (2, place * (Vec3::X * reach), format!("{torque:.2} {}", marks::TORQUE_UNIT))
+    });
+    let faults = marks::faults(state, scene).into_iter().map(|(part, fault)| {
+        let place = part_transform(&scene.parts[part]);
+        (0, place.translation, state.model.tr.tr_arg("ui-view-faulty", &fault))
+    });
+    let signs = marks::signs(state, scene).into_iter().map(|(place, text)| (0, place, text));
+    // The clearance to the nearest obstacle in mm, at the middle of its line (`draw_paths`).
+    let clearance = scene.clearance.map(|(from, to, gap)| {
+        let middle = (to_bevy(from) + to_bevy(to)) / 2.0;
+        (0, middle, state.model.tr.tr_arg("ui-clearance", &format!("{:.1}", gap * 1e3)))
+    });
+    // Each axis's limits at the ends of its travel (`draw_paths`), with the axis's name and unit.
+    let travel = state.model.session.travel.iter().filter(|_| state.overlays.travel && !line).flat_map(|(i, line)| {
+        let axis = &state.model.session.axes[*i];
+        let name = state.model.tr.tr(axis.key);
+        [(line[0], axis.min), (line[line.len() - 1], axis.max)]
+            .map(|(end, limit)| (2, to_bevy(end), format!("{name} {limit:.3} {}", axis.unit)))
+    });
+    // What the measuring tool reads, at the middle of the way measured.
+    let reading = state.reading.zip(state.measure.as_ref()).map(|(reading, measure)| {
+        let text = ui::inspect::said(&state.model, measure.between, &reading).swap_remove(0);
+        (labels::ASKED_FOR, (reading.from + reading.to) / 2.0, text)
+    });
+    // Each stroke that can be pulled, the one pulled as it would be.
+    let strokes = state.model.stroke_handles().into_iter().filter(|_| !line).map(|h| {
+        let stroke = state.pull.as_ref().filter(|(p, _)| p.axis == h.axis).map_or(h.stroke, |p| p.1);
+        (0, to_bevy(h.end(stroke)), format!("{} {stroke:.3} {}", h.axis, "m"))
+    });
+    // Each label where its point is seen, if that is in the view.
+    let mut labels: Vec<_> = values
+        .chain(forces)
+        .chain(torques)
+        .chain(faults)
+        .chain(signs)
+        .chain(ghost)
+        .chain(clearance)
+        .chain(travel)
+        .chain(strokes)
+        .chain(reading)
+        // The values are the expert's: no layperson's figures.
+        .filter(|_| !simple)
+        .enumerate()
+        .filter_map(|(i, (rank, pos, text))| {
+            let at = camera.world_to_viewport(camera_transform, pos).ok()?;
+            let at = view.min + egui::vec2(at.x, at.y);
+            view.contains(at).then(|| {
+                (
+                    (rank, i),
+                    at,
+                    painter.layout_no_wrap(
+                        numbers::shown(&text),
+                        egui::FontId::proportional(ui::sized(14.0)),
+                        egui::Color32::WHITE,
+                    ),
+                )
+            })
+        })
+        .collect();
+    // By rank, each label where it is free of those placed before, of the view's controls and of the timeline.
+    labels.sort_by_key(|l| l.0);
+    let mut taken: Vec<egui::Rect> = state.covered.iter().map(|r| r.expand(4.0)).collect();
+    // The view's aids in its bottom left corner, over the timeline: the axes' triad, and by it the grid's cell size.
+    let mut corner = egui::pos2(view.left() + 10.0, above.map_or(view.bottom(), |t| t.top()) - 10.0);
+    if state.overlays.triad {
+        let (right, up) = (*camera_transform.right(), *camera_transform.up());
+        let size = 36.0;
+        let middle = corner + egui::vec2(size + 12.0, -size - 12.0);
+        let frame = egui::Rect::from_center_size(middle, egui::Vec2::splat(2.0 * size + 24.0));
+        painter.rect_filled(frame, 6.0, egui::Color32::from_rgba_unmultiplied(36, 40, 45, 140));
+        // The farthest axis first, so that the nearer ones are drawn over it.
+        let forward = *camera_transform.forward();
+        let mut axes = [
+            ([1.0, 0.0, 0.0], egui::Color32::from_rgb(235, 85, 85), "ui-view-axis-x"),
+            ([0.0, 1.0, 0.0], egui::Color32::from_rgb(95, 205, 105), "ui-view-axis-y"),
+            ([0.0, 0.0, 1.0], egui::Color32::from_rgb(95, 150, 245), "ui-view-axis-z"),
+        ]
+        .map(|(axis, color, key)| (to_bevy(axis), color, key));
+        axes.sort_by(|a, b| b.0.dot(forward).total_cmp(&a.0.dot(forward)));
+        for (axis, color, key) in axes {
+            let along = egui::vec2(axis.dot(right), -axis.dot(up));
+            let tip = middle + along * size;
+            painter.line_segment([middle, tip], egui::Stroke::new(2.5, color));
+            // The letter just past the tip, in the axis's direction (or above it, where the axis points at the eye).
+            let away = if along.length() > 0.2 { along.normalized() } else { egui::vec2(0.0, -1.0) };
+            let font = egui::FontId::proportional(ui::sized(13.0));
+            painter.text(tip + away * 9.0, egui::Align2::CENTER_CENTER, state.model.tr.tr(key), font, color);
+        }
+        taken.push(frame.expand(4.0));
+        corner.x = frame.right() + 8.0;
+    }
+    // The size of one cell of the floor's grid (`draw_paths`), in mm.
+    if let (true, Some((_, _, width))) = (state.overlays.grid, state.floor) {
+        let text = state.model.tr.tr_arg("ui-view-grid-spacing", &format!("{:.0}", ui::nice_spacing(width) * 1e3));
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(ui::sized(13.0)), egui::Color32::WHITE);
+        let frame = egui::Rect::from_min_size(
+            corner - egui::vec2(0.0, galley.size().y + 6.0),
+            galley.size() + egui::vec2(10.0, 6.0),
+        );
+        painter.rect_filled(frame, 3.0, LABEL);
+        painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
+        taken.push(frame.expand(4.0));
+    }
+    let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
+    let mut hidden = None;
+    let written = labels::written(&labels.iter().map(|l| l.0.0).collect::<Vec<_>>());
+    let (shown, dots): (Vec<_>, Vec<_>) =
+        labels.into_iter().partition(|l| l.0.0 <= written || l.0.0 >= labels::ASKED_FOR);
+    let room_for = |galley: &std::sync::Arc<egui::Galley>| galley.size() + egui::vec2(10.0, 6.0);
+    let wishes: Vec<_> =
+        shown.iter().map(|(key, at, galley)| labels::Wish { key: *key, at: *at, size: room_for(galley) }).collect();
+    if !wishes.is_empty() {
+        covered(scene, view, camera, camera_transform, state, last_cover);
+    }
+    let cover = &last_cover.get_or_insert_with(|| Covered::nothing(view)).cover;
+    let frames = labels::place(&wishes, view.shrink(4.0), &mut taken, cover, label_places);
+    for ((_, at, galley), frame) in shown.into_iter().zip(frames).chain(dots.into_iter().map(|l| (l, None))) {
+        let Some(frame) = frame else {
+            // Not written: a dot where it belongs, and the label over everything while the pointer is on the dot.
+            painter.circle(at, 3.5, LABEL, egui::Stroke::new(1.5, egui::Color32::WHITE));
+            if pointer.is_some_and(|p| p.distance(at) < HIDDEN_LABEL_RADIUS) {
+                let size = room_for(&galley);
+                hidden = Some((at, galley, size));
+            }
+            continue;
+        };
+        // A thin line ties a label to its point.
+        painter.line_segment([at, frame.clamp(at)], egui::Stroke::new(1.0, ui::dim()));
+        painter.circle(at, 2.5, egui::Color32::WHITE, egui::Stroke::new(1.0, LABEL));
+        painter.rect_filled(frame, 3.0, LABEL);
+        painter.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
+    }
+    if let Some((at, galley, size)) = hidden {
+        let front = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("hidden-label")));
+        let frame = egui::Rect::from_min_size(at + egui::vec2(8.0, -size.y - 4.0), size);
+        front.rect_filled(frame, 3.0, LABEL);
+        front.galley(frame.min + egui::vec2(5.0, 3.0), galley, egui::Color32::WHITE);
+    }
+}
+
 /// The machine `entry` in place of the one shown, with its default config.
 fn switch_machine(state: &mut State, entry: &'static sim_core::MachineEntry) {
     state.model.set_machine(entry);
@@ -2631,6 +2869,7 @@ fn show_anew(state: &mut State) {
     state.part_ids.clear();
     forget_run(state);
     state.panels.part = None;
+    (state.shown, state.measure) = Default::default();
     go_live(state);
     // Paused, no sample arrives to show that time started again: drop the old run's scenes here.
     state.recorded.clear();
@@ -2810,6 +3049,42 @@ fn forget_run(state: &mut State) {
     state.trail_points.clear();
 }
 
+/// What the "Picture or video" dialog asks for.
+fn export(state: &mut State, what: ui::export::Export) {
+    use ui::export::Export;
+    match what {
+        Export::Form(form) => state.shooting.form = form,
+        Export::Start => {
+            let file = state.shooting.form.file();
+            let named = format!("{}.{file}", state.model.entry.id);
+            let folder = places::folder(state.desk.folder.as_deref(), places::Kind::Videos);
+            let dialog = desk::dialog().add_filter(file, &[file]).set_file_name(named);
+            // Where the recordings are, once there is such a folder.
+            let dialog = match folder.filter(|folder| folder.is_dir()) {
+                Some(folder) => dialog.set_directory(folder),
+                None => dialog,
+            };
+            if let Some(path) = desk::picked(dialog.save_file()) {
+                shoot_to(state, path);
+            }
+        }
+        Export::Cancel => state.shooting.stop(),
+        Export::Ffmpeg => {
+            if let Some(path) = desk::dialog().pick_file() {
+                state.shooting.chosen = Some(path.display().to_string());
+                state.shooting.look();
+            }
+        }
+    }
+}
+
+/// Has the view's picture or film made into `path`, and the dialog closed: the view says how far it is.
+fn shoot_to(state: &mut State, path: std::path::PathBuf) {
+    let order = state.shooting.form.order(shoot::Look::of(state), 0.0, path, state.shooting.ffmpeg.clone());
+    state.shooting.start(order);
+    state.panels.over = None;
+}
+
 /// Starts recording the view, or stops and has the video made.
 fn set_recording(state: &mut State, on: bool) {
     match (on, state.recording.take()) {
@@ -2852,6 +3127,7 @@ fn record(
         done.append(&mut notes);
     }
     state.encodings.retain_mut(|encoding| encoding.poll().map(|messages| done.extend(messages)).is_none());
+    done.extend(state.shooting.poll(std::time::Duration::ZERO));
     state.model.messages.extend(done);
 }
 
@@ -2863,6 +3139,9 @@ fn finish_videos(mut exits: MessageReader<AppExit>, mut state: ResMut<State>) {
         return;
     }
     set_recording(&mut state, false);
+    // What there is of a picture or film is of no use, and is taken away by its own thread.
+    state.shooting.stop();
+    state.shooting.poll(std::time::Duration::from_secs(5));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     for encoding in std::mem::take(&mut state.encodings) {
         for (key, arg) in encoding.finish(deadline) {

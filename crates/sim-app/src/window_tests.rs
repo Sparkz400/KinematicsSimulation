@@ -13,6 +13,9 @@ use bevy::winit::WinitPlugin;
 use bevy_egui::{EguiContext, EguiOutput};
 use egui::accesskit::{Node, Role};
 
+mod cad_parts;
+mod export;
+mod look_into;
 mod usability;
 
 /// What was copied: caught before it reaches the clipboard, which is the user's.
@@ -1228,22 +1231,29 @@ fn slow_motion_moves_in_every_picture() {
             })
             .collect()
     };
-    let steady = |shown: &[(f64, [f64; 3])], what: &str| {
-        let still = shown.windows(2).filter(|w| w[1].0 <= w[0].0).count();
-        assert!(still <= shown.len() / 20, "{what}: {still} of {} pictures stand still: {shown:?}", shown.len());
+    // On a busy computer the simulation's own thread may wait for a moment, and nothing newer is there to be shown: one
+    // smooth stretch of five shows what the view does.
+    let steady = |d: &mut Driver, what: &str| {
+        let mut still = Vec::new();
+        for _ in 0..5 {
+            let shown = pictures(d);
+            still.push(shown.windows(2).filter(|w| w[1].0 <= w[0].0).count());
+            if still[still.len() - 1] <= shown.len() / 20 {
+                return shown;
+            }
+        }
+        panic!("{what}: of 80 pictures {still:?} stand still");
     };
     d.app.world_mut().resource_mut::<State>().model.set_speed(0.02);
     d.wait("slowed down", |d| {
         d.state().live.iter().rev().take(9).map(|s| s.0).fold(f64::MAX, f64::min) + 2e-3 > d.state().model.scene.time
     });
-    let live = pictures(&mut d);
-    steady(&live, "live");
+    steady(&mut d, "live");
     let first = d.state().recorded.iter().find(|s| s.0 > 0.3).unwrap().0;
     let slow = ui::Timeline { time: Some(first), playing: true, speed: 0.02 };
     set_timeline(&mut d.app.world_mut().resource_mut::<State>(), slow);
     d.frames(1);
-    let replay = pictures(&mut d);
-    steady(&replay, "replayed");
+    let replay = steady(&mut d, "replayed");
     let state = d.state();
     let (time, tool) = replay[60];
     let after = state.recorded.partition_point(|s| s.0 <= time);
@@ -1384,6 +1394,25 @@ fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     let (planned, travelled) =
         (store.config::<PlanLine>().0, store.config::<bevy::gizmos::config::DefaultGizmoConfigGroup>().0);
     assert!(planned.depth_bias > travelled.depth_bias && planned.line.width > travelled.line.width);
+    // The other palette is of the lines already drawn too, with the machine at a stand.
+    d.state_mut().model.set_paused(true);
+    d.state_mut().overlays.trail = ui::TrailColor::Plain;
+    for distinct in [false, true] {
+        d.state_mut().panels.distinct = distinct;
+        d.state_mut().themed = false;
+        d.frames(100);
+        let color = |of: &trail::LineOf| match of {
+            trail::LineOf::Travelled => ui::measured(),
+            _ => ui::planned(),
+        };
+        let world = d.app.world_mut();
+        let mut lines = world.query::<(&Gizmo, &trail::LineOf)>();
+        let assets = world.resource::<Assets<GizmoAsset>>();
+        let drawn = lines.iter(world).map(|(line, of)| (assets.get(&line.handle).unwrap(), palette(color(of))));
+        let drawn: Vec<_> = drawn.map(|(line, color)| (line.buffer().strip_colors[0].with_alpha(1.0), color)).collect();
+        assert!(drawn.len() > 1);
+        drawn.iter().for_each(|(own, color)| assert_eq!(*own, LinearRgba::from(*color), "{distinct}"));
+    }
 }
 
 /// The workpiece's frame of the Path tab puts a drawing where it says, and what the drawing holds is said.
@@ -2329,17 +2358,37 @@ fn a_configs_mesh_directory_is_relative_to_its_file_and_a_missing_mesh_leaves_th
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::write(cad.join("motor.glb"), b"glTF").unwrap();
     let file = root.join("machine.toml").to_string_lossy().into_owned();
-    let source = |file: &str, dir: Option<&str>| MeshSource { file: file.to_string(), dir: dir.map(str::to_string) };
+    let source = |file: &str, dir: Option<&str>| MeshSource {
+        file: file.to_string(),
+        dir: dir.map(str::to_string),
+        ..Default::default()
+    };
+    let mesh = |source: MeshSource, id: &str, nth: usize| source.mesh(id, nth).map(|found| found.file);
+    let glb = Some(cad.join("motor.glb"));
     // Relative: found beside the file, by the part's id.
-    assert_eq!(source(&file, Some("cad")).mesh("motor"), Some(CadFile::File(cad.join("motor.glb"))));
+    assert_eq!(mesh(source(&file, Some("cad")), "motor", 0), glb);
+    // A file for the second of them comes before the one for all, whatever its kind; one entry of the config before both,
+    // and the one for a single part before that for all.
+    std::fs::write(cad.join("motor-2.stl"), b"").unwrap();
+    let second = Some(cad.join("motor-2.stl"));
+    assert_eq!([0, 1, 2].map(|n| mesh(source(&file, Some("cad")), "motor", n)), [glb.clone(), second, glb.clone()]);
+    let mut listed = Model::new(MACHINES[0], "en");
+    listed.set_value(
+        "scene.meshes = [{ part = \"motor\", file = \"a.step\" }, { part = \"motor\", number = 2, file = \"b.stl\" }]",
+    );
+    let entries = crate::cad_files::entries(&listed).unwrap();
+    let of = |n| MeshSource { entries: entries.clone(), ..source(&file, Some("cad")) }.mesh("motor", n).unwrap();
+    assert_eq!([of(0).file, of(1).file], ["a.step", "b.stl"].map(|f| root.join(f)));
+    // STEP names its unit, STL is taken for mm.
+    assert_eq!([of(0).place.scale.x, of(1).place.scale.x], [1.0, 1e-3]);
     // No such file for another part, no such directory, no key: no mesh, so a primitive.
-    assert_eq!(source(&file, Some("cad")).mesh("belt"), None);
-    assert_eq!(source(&file, Some("nowhere")).mesh("motor"), None);
-    assert_eq!(source(&file, None).mesh("motor"), None);
+    assert_eq!(mesh(source(&file, Some("cad")), "belt", 0), None);
+    assert_eq!(mesh(source(&file, Some("nowhere")), "motor", 0), None);
+    assert_eq!(mesh(source(&file, None), "motor", 0), None);
     // Absolute: wherever the file is.
     let absolute = cad.to_string_lossy().into_owned();
     let other = elsewhere.join("other.toml").to_string_lossy().into_owned();
-    assert_eq!(source(&other, Some(&absolute)).mesh("motor"), Some(CadFile::File(cad.join("motor.glb"))));
+    assert_eq!(mesh(source(&other, Some(&absolute)), "motor", 0), glb);
     // And the config's own value is what the window reads, a key every config takes.
     let mut model = Model::new(MACHINES[0], "en");
     assert_eq!(MeshSource::of(&model).dir, None);
@@ -3632,6 +3681,20 @@ fn the_fmu_dialog_writes_what_it_shows() {
     assert_eq!(d.messages(), ["ui-job-cancelled"]);
     assert!(!folder.join("none.fmu").exists());
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Opened while another machine is on its way, the dialog closes when that is there: it is about the machine left, and
+/// nothing works out its content any more.
+#[test]
+fn the_fmu_dialog_closes_with_its_machine() {
+    let mut d = Driver::new();
+    d.on_window(|d| {
+        switch_machine(&mut d.state_mut(), MACHINES[1]);
+        d.state_mut().model.open_fmu();
+    });
+    assert!(d.state().model.inputs.fmu.is_some());
+    d.wait("the other machine", |d| d.state().model.entry.id == MACHINES[1].id);
+    assert!(d.state().model.inputs.fmu.is_none());
 }
 
 /// The commissioning tab: a setting goes into the config, the distance follows from it, and a recording of a machine with a

@@ -281,6 +281,19 @@ fn valve(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), 
     Ok(())
 }
 
+/// A schema with the keys a proportional valve brings to each pneumatic cylinder (`valve`).
+pub(crate) fn with_valve_keys(mut schema: Config) -> Result<Config, ConfigError> {
+    for cylinder in tables_with(&schema, &VALVE_KEYS) {
+        for key in ["valve_bandwidth_hz", "valve_hysteresis"].into_iter().chain(SPOOL_ESTIMATES.map(|(key, _)| key)) {
+            let path = format!("{cylinder}.{key}");
+            if schema.get(&path).is_err() {
+                set_or_add(&mut schema, &path, 0.0)?;
+            }
+        }
+    }
+    Ok(schema)
+}
+
 fn vacuum_gripper(cfg: &Config, refuse: Refuse) -> Result<(), ConfigError> {
     let kind = cfg.get("gripper.kind").ok().and_then(|v| v.as_str());
     if kind == Some("vacuum") { Ok(()) } else { Err(refuse("gripper.kind = \"vacuum\"".into())) }

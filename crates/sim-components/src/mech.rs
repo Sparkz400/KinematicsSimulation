@@ -432,7 +432,7 @@ const STOP_REACH: f64 = 2.0;
 /// into its joint's stop with a bending link and parallelogram bars, kept its energy to 1.3e-5 J of 2.8 mJ over 10 s
 /// at the 15.6 us sub-steps, 3.2e-7 J cut by 4 and 5.3e-9 J by 16 (1.8e-8 J with the stops off); three carriages
 /// pulsed into their stops, on springs alone, 7.7e-9 J, 2.6e-11 J cut by 16. An axis resting in a stop is cut all the
-/// while.
+/// while, a cylinder only at the face (`HardStop::substeps_at_the_face`).
 pub const STOP_SUBSTEPS: u32 = 16;
 
 /// End stops of an axis whose stroke runs from 0 to `stroke`: a spring and a damper at both ends that act
@@ -480,6 +480,15 @@ impl HardStop {
     /// The parts a sub-step is cut into for these stops (`met_within`): `STOP_SUBSTEPS`, else 1.
     pub fn substeps(&self, pos: f64, vel: f64, stroke: f64, dt: f64) -> u32 {
         if self.met_within(pos, vel, stroke, dt) { STOP_SUBSTEPS } else { 1 }
+    }
+
+    /// `substeps` of an axis whose stops the plain step holds stable (`Cylinder::stiffest` sees to that), and which
+    /// rests in them most of the time: only where a stop takes hold or lets go within the step. It lets go where its
+    /// damper takes all of the spring's force; from half of it on the step is cut.
+    pub fn substeps_at_the_face(&self, pos: f64, vel: f64, stroke: f64, dt: f64) -> u32 {
+        let beyond = Self::beyond(pos, stroke).abs();
+        let rests = beyond > STOP_REACH * vel.abs() * dt && self.stiffness * beyond > 2.0 * self.damping * vel.abs();
+        if rests { 1 } else { self.substeps(pos, vel, stroke, dt) }
     }
 
     /// Power the stops take, W: what the axis loses to them less what their springs store.
@@ -3421,5 +3430,10 @@ preload_n = 200.0
         assert_eq!(cut(1.001, 0.0), STOP_SUBSTEPS);
         assert_eq!(cut(1.05, 0.0), STOP_SUBSTEPS);
         assert_eq!(HardStop { stiffness: 0.0, damping: 0.0 }.substeps(0.999, 1.0, stroke, dt), 1);
+        // A cylinder's at the face alone: 1 mm inside at 0.4 m/s it could be out in two steps and a half; at 0.6 m/s in
+        // less than two; at 2.6 m/s the damper takes 520 of the spring's 1000 N 1 mm inside, whatever the step.
+        let face = |pos: f64, vel: f64, dt: f64| stop.substeps_at_the_face(pos, vel, stroke, dt);
+        assert_eq!([face(1.001, 0.0, dt), face(1.001, -0.4, dt), face(0.5, 1.0, dt)], [1; 3]);
+        assert_eq!([face(0.999, 1.0, dt), face(1.001, -0.6, dt), face(1.001, 2.6, 1e-5)], [STOP_SUBSTEPS; 3]);
     }
 }

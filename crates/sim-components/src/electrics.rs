@@ -5,6 +5,7 @@
 //! EMC, control cables and the choice between makers' breakers.
 
 use crate::analysis::analyse_cycle_with;
+use crate::drive::{Motor, WINDING_PER_DC_LINK};
 use crate::finding::{Finding, Findings};
 use crate::practice::{assumed, choice, keys_of, number, per_motor, positive, switch, value};
 use crate::{Command, Sim, catalog};
@@ -218,9 +219,13 @@ pub fn protective(mm2: f64) -> f64 {
     if mm2 <= 16.0 { mm2 } else { (0.5 * mm2).max(16.0) }
 }
 
-/// The longest a fault may last, s (IEC 60364-4-41, TN, 230 V to earth): 0.4 up to 32 A, 5 for a fixed connection beyond.
-pub fn off_within(rated: f64) -> f64 {
-    if rated <= 32.0 { 0.4 } else { 5.0 }
+/// The longest a fault may last, s (IEC 60364-4-41, Table 41.1, TN, alternating voltage to earth): up to 32 A by that
+/// voltage, 5 for a fixed connection beyond.
+pub fn off_within(rated: f64, to_earth_v: f64) -> f64 {
+    let small = [(120.0, 0.8), (230.0, 0.4), (400.0, 0.2)];
+    // 400 V between the lines of three phases are 230.9 V to earth, the table's 230 V.
+    let of = |(volts, _): &&(f64, f64)| to_earth_v <= 1.01 * volts;
+    if rated <= 32.0 { small.iter().find(of).map_or(0.1, |(_, s)| *s) } else { 5.0 }
 }
 
 /// The surface a cabinet gives heat off through, m^2 (IEC 60890, as the cabinet makers calculate it): width, height, depth.
@@ -258,11 +263,18 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         // The drive holds the motor to its rated current for long, whatever this cycle takes.
         let amps = bare.motors[k].rms_current.max(own.f64("motor.rated_current_a").unwrap_or(0.0));
         let mm2 = if given[k] > 0.0 { given[k] } else { laid.choose(amps, |_| true) };
-        // The model's one winding has three times a phase's resistance (`catalog`: its loss is R i^2 with the phase's RMS).
-        let added = if mm2.is_finite() { 3.0 * conductor(lengths[k], mm2) } else { 0.0 };
+        let core = if mm2.is_finite() { conductor(lengths[k], mm2) } else { 0.0 };
+        // What the cable adds to `motor.resistance_ohm`, and the R of its loss R i^2. The servo's one winding has three
+        // times a phase's resistance (`catalog`: i is the phase's RMS); an induction motor's is a phase's; so is a
+        // stepper's, whose two phases have a conductor out and one back each and share i, the vector's length.
+        let (added, warms) = match &sim.control.drive_params_of(k).motor {
+            Motor::Servo => (3.0 * core, 3.0 * core),
+            Motor::Induction(_) => (core, 3.0 * core),
+            Motor::Stepper(_) => (2.0 * core, 2.0 * core),
+        };
         let ohm = own.positive("motor.resistance_ohm")? + added;
         crate::practice::set_motor_value(&mut with_cables, n, id, "resistance_ohm", ohm)?;
-        cables.push((amps, mm2, added));
+        cables.push((amps, mm2, warms));
     }
     let mut sim = Sim::new(entry, &with_cables)?;
     let load = analyse_cycle_with(&mut sim, false).map_err(refused)?;
@@ -274,16 +286,19 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     })?;
     let mut unprinted: Vec<&str> = Vec::new();
     for (k, id) in motors.iter().enumerate() {
-        let (amps, mm2, added) = cables[k];
+        let (amps, mm2, warms) = cables[k];
         let m = &load.motors[k];
         let mut row = |quantity, value, unit| found.rows.push(Finding::new(quantity, *id, value, unit));
         row("motor_cable_section", mm2, "mm²");
-        let loss = added * m.rms_current * m.rms_current;
+        let loss = warms * m.rms_current * m.rms_current;
         cable_loss += loss;
         row("motor_cable_loss", loss, "W");
-        let most = sim.control.drive_params_of(k).max_voltage;
+        let p = sim.control.drive_params_of(k);
+        // A stepper's phase has the whole DC link's voltage.
+        let of_link = if matches!(p.motor, Motor::Stepper(_)) { WINDING_PER_DC_LINK } else { 1.0 };
+        let most = p.max_voltage / of_link;
         if most.is_finite() {
-            row("motor_cable_drop", 100.0 * added * m.peak_current / most, "%");
+            row("motor_cable_drop", 100.0 * warms * m.peak_current / most, "%");
         }
         row("torque_use_without_cable", 100.0 * bare.motors[k].utilisation, "%");
         found.rows.push(Finding::new("torque_use_with_cable", *id, 100.0 * m.utilisation, "%").at_most(100.0));
@@ -350,7 +365,8 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         length_m: length,
         let_through_a2s: positive(cfg, "wiring.breaker_let_through_a2s")?,
     };
-    let safe = |mm2: f64| feed.off_after(mm2, fuse) <= off_within(fuse) && feed.least_section(mm2) <= mm2;
+    let safe =
+        |mm2: f64| feed.off_after(mm2, fuse) <= off_within(fuse, feed.to_earth_v) && feed.least_section(mm2) <= mm2;
     let least_mm2 = laid.choose(fuse, |mm2| drop(mm2) <= most_drop && safe(mm2));
     let supply_mm2 = match number(cfg, "wiring.supply_cable_mm2", 0.0)? {
         0.0 => least_mm2,
@@ -373,7 +389,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let loop_row = Finding::new("loop_impedance", "", loop_ohm, "Ω");
     found.rows.push(loop_row.at_most(feed.to_earth_v / (SURE_TO_TRIP * fuse)));
     let off = Finding::new("disconnecting_time", "", feed.off_after(supply_mm2, fuse), "s");
-    found.rows.push(off.at_most(off_within(fuse)));
+    found.rows.push(off.at_most(off_within(fuse, feed.to_earth_v)));
     let least = Finding::new("short_circuit_section", "", feed.least_section(supply_mm2), "mm²");
     found.rows.push(least.at_most(supply_mm2));
     if supply.regenerative {
@@ -549,7 +565,10 @@ mod tests {
         assert_eq!([16.0, 50.0, 80.0].map(|rated| feed.off_after(2.5, rated)), [0.1, 0.1, 120.0]);
         assert!((feed.least_section(2.5) - 2.039).abs() < 1e-3);
         assert_eq!([10.0, 25.0, 50.0].map(protective), [10.0, 16.0, 25.0]);
-        assert_eq!((off_within(32.0), off_within(40.0)), (0.4, 5.0));
+        assert_eq!((off_within(32.0, 230.0), off_within(40.0, 230.0)), (0.4, 5.0));
+        // 400, 480 and 690 V between three lines, 100 V on one.
+        let of = |line: f64| off_within(16.0, line / 3f64.sqrt());
+        assert_eq!([of(400.0), of(480.0), of(690.0), off_within(16.0, 100.0)], [0.4, 0.2, 0.2, 0.8]);
     }
 
     /// A power factor of 0.65 is a distortion of sqrt((0.98 / 0.65)^2 - 1) = sqrt(1.27314) = 1.1283, of 0.90

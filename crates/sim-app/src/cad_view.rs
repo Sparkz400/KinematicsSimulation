@@ -120,17 +120,18 @@ pub struct LinkMeshes {
 #[derive(Resource, Default)]
 pub struct Dressed(pub bool);
 
+/// A link's mesh, by its place among the scene's frames, and how it lies in the link.
 #[derive(Component)]
-pub struct LinkMesh;
+pub struct LinkMesh(pub usize, Transform);
 
 pub fn draw_links(
-    state: Res<State>,
+    mut state: ResMut<State>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     mut links: Local<LinkMeshes>,
     mut dressed: ResMut<Dressed>,
-    mut transforms: Query<&mut Transform, With<LinkMesh>>,
+    mut transforms: Query<(&mut Transform, &LinkMesh)>,
 ) {
+    let state = &mut *state;
     let scene = &state.drawn;
     let hidden = state.model.views.machine_hidden();
     let same = links.source.as_ref().is_some_and(|(source, ids)| {
@@ -141,9 +142,10 @@ pub fn draw_links(
         links.source = None;
         if !hidden && !scene.frames.is_empty() {
             for (i, frame) in scene.frames.iter().enumerate() {
-                let Some(file) = state.meshes.mesh(&frame.id) else { continue };
-                let at = placed_link(&(frame.rot, frame.pos));
-                let entity = commands.spawn((WorldAssetRoot(load_mesh(&asset_server, file)), at, LinkMesh)).id();
+                let Some(found) = state.meshes.mesh(&frame.id, 0) else { continue };
+                let Some(world) = state.cad_files.take(&found.file) else { continue };
+                let at = placed_link(&(frame.rot, frame.pos)) * found.place;
+                let entity = commands.spawn((WorldAssetRoot(world), at, LinkMesh(i, found.place))).id();
                 links.drawn.push((i, entity));
             }
             links.source = Some((state.meshes.clone(), scene.frames.iter().map(|f| f.id.clone()).collect()));
@@ -151,14 +153,14 @@ pub fn draw_links(
     }
     dressed.0 = !links.drawn.is_empty();
     for (i, entity) in &links.drawn {
-        if let (Ok(mut at), Some(frame)) = (transforms.get_mut(*entity), scene.frames.get(*i)) {
-            *at = placed_link(&(frame.rot, frame.pos));
+        if let (Ok((mut at, link)), Some(frame)) = (transforms.get_mut(*entity), scene.frames.get(*i)) {
+            *at = placed_link(&(frame.rot, frame.pos)) * link.1;
         }
     }
 }
 
 /// `placed` for a glTF mesh, whose own axes are Bevy's: y up.
-fn placed_link(frame: &(M3, V3)) -> Transform {
+pub fn placed_link(frame: &(M3, V3)) -> Transform {
     let to_scene = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let placed = placed(frame);
     placed.with_rotation(placed.rotation * to_scene)
