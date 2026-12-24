@@ -75,3 +75,41 @@ fn the_planned_poses_are_haltons() {
     let poses = parse(entry, &entry.config(), filled).unwrap();
     assert_eq!(poses, [Pose { motors: vec![130.0], measured: vec![Some(0.52)] }]);
 }
+
+/// The single axis: x = r / 5 (q + z), a straight line through its poses. Four fitted at q = 100, 120, 140 and 160 rad are read
+/// 10 um too far, near, near and far, which no line follows: z = 0 and r = 0.02 m stay, and what is left is 10 um at each.
+/// With 4 values less 2 unknowns the variance is 4 (10 um)^2 / 2, s = 14.142 um. Over q the squares about the middle, 130, are 2000: the slope
+/// is known to s / sqrt(2000) = 0.31623 um/rad, r to five times that, 1.5811 um; the line's value at q = 0 to
+/// s sqrt(1 / 4 + 130^2 / 2000) = 41.71 um, z to that over 0.004 m/rad: 0.010428 rad. The fifth pose is the check.
+#[test]
+fn a_straight_line_is_known_as_well_as_its_readings_say() {
+    let entry = find("single-axis").unwrap();
+    let readings = [(100.0, 1.0), (120.0, -1.0), (140.0, -1.0), (160.0, 1.0), (130.0, 0.0)];
+    let poses = readings.map(|(q, off)| Pose { motors: vec![q], measured: vec![Some(0.004 * q + 1e-5 * off)] });
+    let found = fit(entry, &entry.config(), &poses, true).unwrap().findings;
+    let row = |quantity: &str, value: f64, error: f64| {
+        let row = found.rows.iter().find(|r| r.quantity == quantity).unwrap_or_else(|| panic!("{}", found.csv()));
+        assert!((row.value - value).abs() < 1e-3 * error, "{row:?}");
+        assert!((row.error.unwrap() / error - 1.0).abs() < 1e-3, "{row:?}");
+    };
+    row("zero_offset", 0.0, 0.010428);
+    row("dimension", 0.02, 1.5811e-6);
+}
+
+/// Every pose is read 10 um off, to one side and the other, and one 1 mm: a hundred times the middle one, named by its line in the file.
+/// Without it none is.
+#[test]
+fn a_pose_far_off_the_others_is_named() {
+    let entry = find("delta-linear").unwrap();
+    let cfg = entry.config();
+    let named = |wrong: usize| {
+        let real = |k: usize, p: &[f64]| {
+            let off = if k == wrong { 1e-3 } else { [1e-5, -1e-5][k / 2 % 2] };
+            vec![p[0], p[1] + off, p[2]]
+        };
+        let found = fit(entry, &cfg, &measured(entry, &cfg, 40, real), true).unwrap().findings;
+        found.notes.iter().find(|n| n.0 == "calibrate-outlier").map(|n| n.1.to_string())
+    };
+    // The tenth pose is one of the checks, which no fit follows.
+    assert_eq!((named(9).as_deref(), named(40)), (Some("10"), None));
+}

@@ -107,6 +107,9 @@ fn a_named_drive_is_judged_by_its_maker_s_figures() {
         [Some(true), Some(true), Some(false)]
     );
     assert_eq!((row(&short, "drive_loss").value, row(&short, "drive_current_in_cabinet").limit), (38.5, Some(2.4)));
+    // Neither its cable's limit nor its loss is estimated.
+    assert!(short.notes.iter().all(|n| n.0 != "electrics-cable-limit-estimated" && n.0 != "electrics-loss-estimated"));
+    assert_eq!(row(&short, "motor_cable_loss_total").value, row(&short, "motor_cable_loss").value);
     let air = row(&short, "motor_torque_in_air").value;
     assert!(near(air, row(&short, "torque_use_with_cable").value / 0.92, 1e-9), "{}", short.csv());
 }
@@ -123,4 +126,14 @@ fn cables_beyond_the_tables_are_refused_by_their_key() {
         assert_eq!(study(&[text], "").unwrap_err().detail(), key);
     }
     assert!(study(&["wiring.ambient_c = 60.0", "wiring.cables_together = 14"], "").is_ok());
+}
+
+/// A breaker holds 1.13 times its rated current for ever: 14.69 A with 13 A, so a bimetal as warm as 14.4 A make it. The 651.4 A of
+/// a fault to earth behind 20 m of 2.5 mm^2 (0.33008 ohm and 0.023 of the supply at 230 V) are 2.17 times 300 A, which
+/// the bimetal switches off within an hour, and 1.30 times 500 A: never.
+#[test]
+fn a_breaker_s_bimetal_at_its_limits() {
+    assert_eq!(electrics::breaker(11.0, 20.0, 14.4 * 14.4), 13.0);
+    let feed = electrics::Feed { to_earth_v: 230.0, short_circuit_a: 1e4, length_m: 20.0, let_through_a2s: 55e3 };
+    assert_eq!([300.0, 500.0].map(|rated| feed.off_after(2.5, rated)), [3600.0, f64::INFINITY]);
 }
