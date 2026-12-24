@@ -221,8 +221,9 @@ fn motor(size: Vec3, round: bool, [inside, outside]: [f32; 2], open: usize) -> B
         Vec3::new(half.x * x, way.x, way.y)
     };
     let from = open as f32 * FRAC_PI_2;
+    // 32 steps are a turn, the first 8 of them the quarter taken out.
     let steps = |first: usize, count: usize| (first..first + count).map(move |k| [k, k + 1].map(|k| from + k as f32 * FRAC_PI_4 / 4.0));
-    for [a, b] in steps(16, 48) {
+    for [a, b] in steps(8, 24) {
         let normal = |angle: f32| {
             if round {
                 return across(Vec2::from_angle(angle));
@@ -235,7 +236,7 @@ fn motor(size: Vec3, round: bool, [inside, outside]: [f32; 2], open: usize) -> B
         body.quad([core(1.0, a), at(1.0, a, 1.0), at(1.0, b, 1.0), core(1.0, b)], [Vec3::X; 4], [outside; 4]);
         body.quad([core(-1.0, b), at(-1.0, b, 1.0), at(-1.0, a, 1.0), core(-1.0, a)], [Vec3::NEG_X; 4], [outside; 4]);
     }
-    for [a, b] in steps(0, 16) {
+    for [a, b] in steps(0, 8) {
         let normal = [a, b, b, a].map(|angle| across(Vec2::from_angle(angle)));
         body.quad([core(-1.0, a), core(-1.0, b), core(1.0, b), core(1.0, a)], normal, [GREY; 4]);
         for (x, way) in [(1.0, Vec3::X), (-1.0, Vec3::NEG_X)] {

@@ -355,14 +355,14 @@ mod tests {
         assert!(motor.sounds(0.0, 0.0, false, 1.0).0.iter().all(|t| t.level == 0.0));
     }
 
-    /// By hand, a linear motor of 24 mm pole pitch (mover track) at 1.2 m/s: its current swings every 48 mm, 25 Hz, and it cogs every
-    /// 24 mm, 50 Hz. It has no gearbox, belt or turning bearing.
+    /// By hand, a linear motor of 12 mm pole pitch (mover track) at 1.2 m/s: its current swings every 24 mm, 50 Hz, and it cogs every
+    /// 12 mm, 100 Hz. It has no gearbox, belt or turning bearing.
     #[test]
     fn a_linear_motor_sounds_by_its_pole_pitch() {
         let motor = motor("mover-track");
         let (tones, noise) = motor.sounds(1.2, 1.0, true, 1.0);
-        // The pulses' side lines are the current's 25 Hz off on either side.
-        assert!((tones[1].hz - 50.0).abs() < 1e-3 && (tones[7].hz - tones[6].hz - 50.0).abs() < 1e-2, "{tones:?}");
+        // The pulses' side lines are the current's 50 Hz off on either side.
+        assert!((tones[1].hz - 100.0).abs() < 1e-3 && (tones[7].hz - tones[6].hz - 100.0).abs() < 1e-2, "{tones:?}");
         assert!(tones[2..6].iter().chain([&noise]).all(|t| t.level == 0.0));
     }
 
