@@ -3086,7 +3086,7 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   61 s statt 7,6 s).
 - **Regelarten, Ausfälle ohne Hälfte und Auswahl** (`wear.toml`): Das Gesetz einer Regel ist ein Faktor (`scale`, die Vorgabe) oder ein Betrag, der
   hinzukommt (`mode = "add"`: Ein Spiel, das bei 0 beginnt, lässt sich nicht skalieren); Gruppen `also` geben einem Fehler mehr als ein Gesetz (ein Riemen, der
-  verhärtet, wird steifer und weniger gedämpft); `discrete` gibt ab Schwere 0,5 die ganze Änderung; `slider = false` hält eine Regel aus
+  verhärtet, wird steifer und weniger gedämpft); `discrete` gibt ab Schwere 0,5 die ganze Änderung (tausendfache Reibung hält ein Teil in Mikrosekunden an: solange der Fehler wirkt, wird der Schritt dafür feiner geteilt, bis 256-fach, und der Lauf dauert so viel länger); `slider = false` hält eine Regel aus
   dem Wartungsregler heraus, wo sie einen Wert doppelt zählte oder einer anderen widerspräche. Ein Fehlerteil `guide.x` nennt die Regel `guide` und
   die Auswahl `x`, die die Werte nimmt, deren erstes durch Punkte getrenntes Segment auf `_x` endet oder die ein Segment `x` haben; ein Teil, das die Maschine selbst
   aufführt (ein Riemenabschnitt `belt.1`), geht vor. Ein Fehler, dessen Regel keinen Wert hat, den der Faktor ändern könnte (alle null), wird abgelehnt wie einer

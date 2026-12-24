@@ -134,7 +134,8 @@ mod tests {
                 if turned { [a, c, b] } else { [a, b, c] }
             };
             let of = |i: usize| (i as f32 / count as f32, 0.4 / count as f32);
-            let body = (0..count).flat_map(move |i| [wall(of(i).0, of(i).0, false), wall(of(i).0 + of(i).1, of(i).0, true)]);
+            let body =
+                (0..count).flat_map(move |i| [wall(of(i).0, of(i).0, false), wall(of(i).0 + of(i).1, of(i).0, true)]);
             area(&slice(body, Vec3::Z, 0.0), Vec3::Z).abs()
         };
         // Each slat is 2 m high where it is cut and all of them together 0.4 m wide.

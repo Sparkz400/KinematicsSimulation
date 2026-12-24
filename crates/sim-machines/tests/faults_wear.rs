@@ -762,3 +762,19 @@ fn a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row() {
     let away = sim.state.iter().zip(&healthy).take(2).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
     assert!(away > 0.01, "the platform moved {away} m from where the whole machine holds it");
 }
+
+/// A shaft, a joint and a guide that seize while the machine runs come to rest, and what the drives go on supplying is all
+/// accounted for. By hand for the crank's joint: 1000 N m over 0.01 rad/s on 0.024 kg m^2 is a rate of 4.2e6 1/s at rest, 66
+/// in a sub-step of 15.6 us, where the integrator (RK4) holds 2.78: before the step was cut finer for it, the joint
+/// trembled and booked 0.4 of the supply as losses nobody had supplied.
+#[test]
+fn a_seized_part_comes_to_rest_and_loses_only_what_it_is_given() {
+    for (id, part) in [("single-axis", "gearbox"), ("slider-crank", "joint"), ("screw-axis", "guide")] {
+        let entry = find(id).unwrap();
+        let from = format!(r#"fault = [{{ part = "{part}", kind = "seized", severity = 1.0, start_s = 0.2 }}]"#);
+        let mut sim = Sim::new(entry, &with(entry, &entry.config(), &[from])).unwrap();
+        let budget = sim_components::analysis::analyse_cycle(&mut sim).unwrap().budget.unwrap();
+        let off = budget.unaccounted() / budget.supply;
+        assert!(off.abs() < sim_components::analysis::BUDGET_TOLERANCE, "{id}: {off:e} of {} J", budget.supply);
+    }
+}

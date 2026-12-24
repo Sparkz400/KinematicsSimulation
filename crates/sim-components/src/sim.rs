@@ -329,6 +329,9 @@ pub struct Sim {
     absorbed: f64,
     /// How many parts each sub-step of the step under way is cut into (`Machine::substeps_wanted`, at most `MOST_CUTS`).
     cuts: u32,
+    /// The parts every sub-step is cut into at least, for a plant that a fault has made stiffer than a sub-step resolves
+    /// (`cuts_it_needs`). 1 without one.
+    least_cuts: u32,
     /// How many base steps were cut finer for the machine (`cuts` above 1) since the start.
     pub refined_steps: u64,
     /// The mean of each loss power (`Machine::loss_powers`) over the last step, W, summed over its sub-steps, where the step
@@ -951,6 +954,7 @@ impl Sim {
             tool_push: false,
             absorbed: 0.0,
             cuts: 1,
+            least_cuts: 1,
             refined_steps: 0,
             step_losses: Vec::new(),
         };
@@ -1587,6 +1591,7 @@ impl Sim {
         self.pushes();
         let disturbed = !self.loads.is_empty();
         self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
+            .max(self.least_cuts)
             .clamp(1, sim_core::MOST_CUTS);
         self.step_losses.clear();
         if self.control.enabled() {
@@ -2128,6 +2133,36 @@ impl Sim {
         if book {
             self.fault_energy += self.machine.energy(&self.state) - before;
         }
+        let healthy = self.rebuild.as_ref().is_none_or(|r| r.last.is_empty());
+        self.least_cuts = if healthy { 1 } else { self.cuts_it_needs() };
+    }
+
+    /// The parts a sub-step has to be cut into for the integrator to follow the plant's fastest rate at rest, where friction
+    /// is steepest: a seized part's, a thousand times the healthy one, takes a few microseconds to stop it. Past 2.78 a
+    /// sub-step (RK4 on a decay) the part would never come to rest and books losses that nobody supplied. The rate is how
+    /// fast a small change of the state grows in its own rate of change (power iteration), over an even number of rounds:
+    /// in a vibration places and speeds take turns.
+    fn cuts_it_needs(&self) -> u32 {
+        const SMALL: f64 = 1e-7;
+        let mut rest = self.state.clone();
+        self.machine.set_tool_velocity(&mut rest, &vec![0.0; self.machine.axes().len()]);
+        let (mut still, mut moved) = (vec![0.0; rest.len()], vec![0.0; rest.len()]);
+        self.machine.derivatives(&rest, &self.torque, &mut still);
+        let mut way = vec![1.0; rest.len()];
+        let mut grown = 0.0;
+        for round in 0..40 {
+            let near: Vec<f64> = rest.iter().zip(&way).map(|(s, w)| s + SMALL * w).collect();
+            self.machine.derivatives(&near, &self.torque, &mut moved);
+            way.iter_mut().zip(moved.iter().zip(&still)).for_each(|(w, (m, s))| *w = (m - s) / SMALL);
+            let long = way.iter().map(|w| w * w).sum::<f64>().sqrt();
+            if !(long > 0.0 && long.is_finite()) {
+                return 1;
+            }
+            way.iter_mut().for_each(|w| *w /= long);
+            grown += if round < 20 { 0.0 } else { long.ln() / 20.0 };
+        }
+        let per_step = grown.exp() * self.dt / f64::from(self.substeps);
+        if per_step > 2.5 { (per_step / 1.5).ceil() as u32 } else { 1 }
     }
 
     fn motor_angles(&self) -> Vec<f64> {
