@@ -1,0 +1,126 @@
+//! The study from the motor back to the cabinet (`sim_components::electrics`): the supply's breaker, cable and short circuit,
+//! and the cabinet's cooling, against hand values. Written for what the mutation run of 24 December 2026 found that no test
+//! noticed; the motors' cables are in `practice.rs`, the tables beside the code.
+
+use sim_components::finding::{Finding, Findings};
+use sim_components::{electrics, set_config_text};
+use sim_core::{Config, ConfigError};
+use sim_machines::find;
+
+/// The single axis' study with these settings, without the runs that settle its warmth; `drive` names its drive.
+fn study(settings: &[&str], drive: &str) -> Result<Findings, ConfigError> {
+    let entry = find("single-axis").unwrap();
+    let mut cfg: Config = entry.config();
+    cfg.set("effects.thermal_warm_start", false.into()).unwrap();
+    settings.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
+    let mut named = cfg.clone();
+    named.set("parts.drive", drive.into()).unwrap();
+    electrics::study(entry, &named, &cfg)
+}
+
+fn row<'a>(found: &'a Findings, quantity: &str) -> &'a Finding {
+    found.rows.iter().find(|r| r.quantity == quantity).unwrap_or_else(|| panic!("{quantity}:\n{}", found.csv()))
+}
+
+fn near(a: f64, b: f64, share: f64) -> bool {
+    (a / b - 1.0).abs() < share
+}
+
+/// 20 kW of other loads on 400 V at a power factor of 0.65: 20 000 / (sqrt(3) 400 0.65) = 44.4 A, beside which the axis is
+/// small, so the RMS value is that of the mean power within 1 %. Charging 1 ohm draws sqrt(2) 400 = 565.7 A at the peak, 400 A
+/// as an RMS value: above 5 * 63, not above 5 * 80 A, a breaker of 80 A, which way C carries from 25 mm^2 (84 A) on.
+/// 200 m of it drop sqrt(3) 0.02063 200 / 25 = 0.2859 ohm times the current, 3.2 % of 400 V, within 5 %, but a fault to
+/// earth meets 0.02063 200 (1 / 25 + 1 / 16) = 0.4229 ohm and the supply's 230.9 / 10 000 = 0.0231: 518 A, less than
+/// the 800 A that open an 80 A breaker at once. 35 mm^2 (with 17.5) 613 A, 50 mm^2 (with 25) 0.2475 ohm, 853 A: 50 mm^2.
+/// 100 m: 25 mm^2 let 984 A through, and drop 1.6 %; where no more than 1 % may drop, 35 mm^2 (1.15 %) are too thin too.
+#[test]
+fn the_supply_cable_is_the_first_that_holds_the_voltage_and_opens_the_breaker() {
+    let of = |length: &str, drop: &str| {
+        let load = ["wiring.other_power_w = 20000.0", "wiring.precharge_ohm = 1.0"];
+        study(&[load[0], load[1], length, drop], "").unwrap()
+    };
+    let long = of("wiring.supply_cable_length_m = 200.0", "wiring.max_voltage_drop = 0.05");
+    let value = |q: &str| row(&long, q).value;
+    let amps = value("supply_power") / (3f64.sqrt() * 400.0 * 0.65);
+    assert!(amps > 44.4 && near(value("supply_current"), amps, 0.01), "{amps}\n{}", long.csv());
+    assert!(near(value("inrush_current"), 565.7, 1e-4) && value("fuse") == 80.0, "{}", long.csv());
+    assert!(near(row(&long, "inrush_current").limit.unwrap(), 2f64.sqrt() * 400.0, 1e-9));
+    assert_eq!(value("supply_cable_section"), 50.0);
+    let drop = row(&long, "supply_voltage_drop");
+    assert!(near(drop.value, 100.0 * 3f64.sqrt() * 0.02063 * 200.0 / 50.0 * value("supply_current") / 400.0, 1e-3));
+    assert_eq!(drop.limit, Some(5.0));
+    // To earth: 0.2475 + 0.0231 ohm; the breaker needs 230.9 / 800 = 0.2887.
+    let earth = row(&long, "loop_impedance");
+    assert!(near(earth.value, 0.2706, 1e-3) && near(earth.limit.unwrap(), 0.2887, 1e-3), "{earth:?}");
+    assert_eq!((value("disconnecting_time"), row(&long, "disconnecting_time").limit), (0.1, Some(5.0)));
+
+    let short = of("wiring.supply_cable_length_m = 100.0", "wiring.max_voltage_drop = 0.01");
+    assert_eq!(row(&short, "supply_cable_section").value, 50.0);
+    let short = of("wiring.supply_cable_length_m = 100.0", "wiring.max_voltage_drop = 0.05");
+    assert_eq!(row(&short, "supply_cable_section").value, 25.0);
+}
+
+/// One phase of 230 V with 3 kW beside the axis: P / (230 * 0.65). The current goes out and back, on a given 6 mm^2
+/// 2 * 0.02063 * 20 / 6 = 0.13753 ohm, and so does a fault to earth, with 230 / 10 000 = 0.023 ohm of the supply before it: 0.1605.
+/// Charging 50 ohm draws sqrt(2) 230 / 50 = 6.505 A.
+#[test]
+fn one_phase_has_its_return_and_the_whole_voltage_to_earth() {
+    let phase = ["wiring.phases = 1", "wiring.line_voltage_v = 230.0", "wiring.other_power_w = 3000.0"];
+    let found = study(&[phase[0], phase[1], phase[2], "wiring.supply_cable_mm2 = 6.0"], "").unwrap();
+    let value = |q: &str| row(&found, q).value;
+    let amps = value("supply_current");
+    assert!(near(amps, value("supply_power") / (230.0 * 0.65), 0.03), "{}", found.csv());
+    assert!(near(value("supply_voltage_drop"), 100.0 * 0.13753 * amps / 230.0, 1e-3), "{}", found.csv());
+    assert!(near(value("loop_impedance"), 0.1605, 1e-3) && near(value("inrush_current"), 6.505, 1e-3));
+}
+
+/// A cabinet with 500 W of other heat gives off 5.5 * 1.996 = 10.978 W/K: over 60 degC in air of 30. Held at 40, its
+/// walls take 109.8 W and a cooler the rest; a fan moves 3.1 / 10 m^3/h per watt of all the heat. In air of 45 degC no fan
+/// brings it to 40, and the walls let 54.9 W in.
+#[test]
+fn a_cabinet_too_warm_needs_a_fan_or_a_cooler() {
+    let found = study(&["cabinet.other_heat_w = 500.0"], "").unwrap();
+    let heat = row(&found, "cabinet_heat").value;
+    assert!(heat > 500.0 && near(row(&found, "cabinet_temperature").value, 30.0 + heat / 10.978, 1e-9));
+    assert!(near(row(&found, "fan_airflow").value, 0.31 * heat, 1e-9), "{}", found.csv());
+    assert!((row(&found, "cooling_power").value - (heat - 109.78)).abs() < 1e-6, "{}", found.csv());
+    let hot = study(&["cabinet.other_heat_w = 500.0", "cabinet.ambient_c = 45.0"], "").unwrap();
+    assert!((row(&hot, "cooling_power").value - (heat + 54.89)).abs() < 1e-6, "{}", hot.csv());
+    assert!(hot.rows.iter().all(|r| r.quantity != "fan_airflow"));
+    // A cool one needs neither.
+    let cool = study(&["cabinet.other_heat_w = 0.0"], "").unwrap();
+    assert!(cool.rows.iter().all(|r| r.quantity != "cooling_power"), "{}", cool.csv());
+}
+
+/// Siemens' S210 converter of 2.4 A: 38.5 W of printed loss instead of the estimate, 50 m of cable, 25 of them without a
+/// further line filter. At 40 degC in the cabinet it has its rated current. The motor in air of 50 degC keeps 0.92 of its
+/// torque.
+#[test]
+fn a_named_drive_is_judged_by_its_maker_s_figures() {
+    let of = |metres: &str| study(&[metres, "wiring.motor_ambient_c = 50.0"], "6SL3210-5HB10-4UF0").unwrap();
+    let filter = |f: &Findings| f.notes.iter().any(|n| n.0 == "electrics-line-filter");
+    let (short, exact) = (of("wiring.motor_cable_length_m = 20.0"), of("wiring.motor_cable_length_m = 25.0"));
+    let (long, beyond) = (of("wiring.motor_cable_length_m = 50.0"), of("wiring.motor_cable_length_m = 51.0"));
+    assert_eq!([&short, &exact, &long, &beyond].map(filter), [false, false, true, false]);
+    assert_eq!(
+        [&short, &long, &beyond].map(|f| row(f, "motor_cable_length").ok),
+        [Some(true), Some(true), Some(false)]
+    );
+    assert_eq!((row(&short, "drive_loss").value, row(&short, "drive_current_in_cabinet").limit), (38.5, Some(2.4)));
+    let air = row(&short, "motor_torque_in_air").value;
+    assert!(near(air, row(&short, "torque_use_with_cable").value / 0.92, 1e-9), "{}", short.csv());
+}
+
+/// Air above 60 degC and more than 14 cables together are beyond the tables: refused by the key at fault.
+#[test]
+fn cables_beyond_the_tables_are_refused_by_their_key() {
+    for (text, key) in [
+        ("wiring.ambient_c = 61.0", "wiring.ambient_c"),
+        ("wiring.cables_together = 15", "wiring.cables_together"),
+        ("wiring.motor_ambient_c = 56.0", "wiring.motor_ambient_c"),
+        ("wiring.altitude_m = 4001.0", "wiring.altitude_m"),
+    ] {
+        assert_eq!(study(&[text], "").unwrap_err().detail(), key);
+    }
+    assert!(study(&["wiring.ambient_c = 60.0", "wiring.cables_together = 14"], "").is_ok());
+}
