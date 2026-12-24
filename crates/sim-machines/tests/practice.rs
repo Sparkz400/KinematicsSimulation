@@ -704,3 +704,16 @@ fn every_machine_builds_at_the_bounds_of_its_worst_stop() {
         }
     }
 }
+
+/// A switch that is no yes or no is refused on a closed-loop stepper as on every other motor; it was read as off.
+#[test]
+fn a_closed_steppers_switch_must_be_one() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/stepper-servo-axis.toml");
+    let entry = sim_machines::load_file(&path).unwrap();
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    assert!(sim_components::Sim::new(entry, &cfg).is_ok());
+    let text = cfg.to_text().unwrap();
+    let wrong = text.replace("field_weakening = false", "field_weakening = \"yes\"");
+    assert_ne!(text, wrong);
+    assert!(sim_components::Sim::new(entry, &Config::parse(&wrong).unwrap()).is_err());
+}

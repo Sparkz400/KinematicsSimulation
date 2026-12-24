@@ -512,15 +512,15 @@ impl DriveParams {
             Motor::Stepper(s) if s.closed => Some(s.weakening(cfg.positive("motor.inductance_h")?)),
             _ => None,
         };
-        let field_weakening = if closed_stepper.is_some() {
-            closed_stepper.filter(|_| switched("field_weakening").unwrap_or(false))
-        } else if switched("field_weakening")? {
+        let field_weakening = if !switched("field_weakening")? {
+            None
+        } else if closed_stepper.is_some() {
+            closed_stepper
+        } else {
             Some(FieldWeakening {
                 pole_pairs: cfg.positive("motor.pole_pairs")?,
                 d_inductance: cfg.positive("motor.d_inductance_h")?,
             })
-        } else {
-            None
         };
         let thermal_time_constant = cfg.positive("motor.thermal_time_constant_s")?;
         let thermal_nodes = if switched("motor_thermal_nodes")? {
