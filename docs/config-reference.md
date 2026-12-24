@@ -66,7 +66,7 @@ For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `
 | --- | --- | --- | --- | --- |
 | `dt_s` | T E S | s | Base time step. Also the current-loop cycle. 62.5 µs in all configs | choice |
 | `substeps` | T E S | – | RK4 sub-steps per base step. A whole number, at most 1000. 2 to 4 in the shipped configs | choice |
-| `step_tolerance` | T E S | – | The error up to which a base step is taken whole instead of in `substeps`, as a share of the largest size each state has had ([model reference](model-reference.md#whole-steps-where-the-error-allows-them)). 0, or a config without the key (one from before 24 December 2026): always in `substeps`. 3e-3 in the shipped configs, 1e-2 for the palletiser, 1e-4 for the stepper machine files | choice |
+| `step_tolerance` | T E S | – | The error up to which a base step is taken whole instead of in `substeps`, as a share of the largest size each state has had ([model reference](model-reference.md#whole-steps-where-the-error-allows-them)). 0, or a config without the key (one from before 24 December 2026): always in `substeps`. 3e-3 in the shipped configs, 1e-2 for the palletiser, 1e-3 for the T-gantry, 1e-4 for the stepper machine files | choice |
 
 ## `[parts]`
 

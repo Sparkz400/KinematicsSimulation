@@ -8,6 +8,7 @@ group-pulley = Riemenscheibe
 group-axis = Achsgrenzwerte
 param-dt_s = Basis-Zeitschritt [s]
 param-substeps = Teilschritte des Integrators
+param-step_tolerance = Fehler, bis zu dem ein Basisschritt im Ganzen gerechnet wird
 param-pulley_radius_m = Scheibenradius [m]
 param-carriage_kg = Schlittenmasse [kg]
 param-payload_kg = Nutzlast [kg]

@@ -453,10 +453,10 @@ mod tests {
         let Outcome::Done(last) = model.outcome() else { unreachable!() };
         assert_eq!(last.light, Light::Green, "{:?}", last.sentences);
         // As it stood a moment before: the run without its answer.
-        assert!(model.simple.rough.lock().unwrap().is_some(), "the run told its first pass");
+        assert!(model.simple.rough.lock().unwrap().is_some());
         let (_running, answer) = std::sync::mpsc::channel();
         model.analysis_jobs.push((Analysis::Cycle, model.config.clone(), Job::of(answer)));
-        let Outcome::Rough(rough) = model.outcome() else { panic!("no rough result") };
+        let Outcome::Rough(rough) = model.outcome() else { unreachable!() };
         assert_eq!(rough.light, Light::Amber);
         let (rough, last) = (rough.figures.unwrap(), last.figures.unwrap());
         assert!((rough.cycle_s - last.cycle_s).abs() < 0.02 * last.cycle_s, "{rough:?} {last:?}");

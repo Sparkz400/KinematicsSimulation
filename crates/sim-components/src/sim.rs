@@ -1170,7 +1170,12 @@ impl Sim {
             self.control.motors_shifted(&after);
         }
         self.rk = Rk4::new(self.state.len());
-        self.rk_joint = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES);
+        // The sizes the states have had stay (`Rk4::error`): a reload that changes nothing is to change no step.
+        let fresh = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES);
+        let old = std::mem::replace(&mut self.rk_joint, fresh);
+        if old.most.len() == self.rk_joint.most.len() {
+            self.rk_joint.most = old.most;
+        }
         self.motor_buffers = std::array::from_fn(|_| vec![0.0; motors]);
         self.loads = loads;
         self.limit_violations = check_limits(machine.as_ref(), &self.control.motor_drives(machine.as_ref()));

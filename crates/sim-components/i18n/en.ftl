@@ -8,6 +8,7 @@ group-pulley = Pulley
 group-axis = Axis limits
 param-dt_s = Base time step [s]
 param-substeps = Integrator sub-steps
+param-step_tolerance = Error up to which a base step is taken whole
 param-pulley_radius_m = Pulley radius [m]
 param-carriage_kg = Carriage mass [kg]
 param-payload_kg = Payload [kg]
