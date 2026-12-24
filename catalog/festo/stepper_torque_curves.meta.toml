@@ -6,10 +6,12 @@ default_source = "emmt_2026"
 notes = '''
 Read by: parts.motor of a stepper axis, as motor.pull_out_speed_rad_s and motor.pull_out_torque_nm (sim-components catalog/other_motors.rs);
 the check stepper_motors_agree_with_their_own_physics.
-The curve "[2] Peak torque at 48V DC" of each EMMT-ST: ten points, the corners of the line in the PDF's vector drawing, so
-the reading error is that of the drawing (the ends lie on the printed peak torque within 1 % and on the printed largest speed within 1 r/min).
-Festo calls it "typical motor characteristic curve with nominal voltage and optimal motor controller", without field
-weakening. The other curves of the graphs (24 V, field weakened, nominal torque) are not here. The EMMS-ST has curves on a
+The curves "[2] Peak torque at 48V DC" (peak_torque_48v) and "[4] Field weakened peak torque at 48V DC"
+(field_weakened_peak_torque_48v, read with effects.field_weakening on a closed-loop stepper) of each EMMT-ST: the corners
+of the lines in the PDF's vector drawing, so the reading error is that of the drawing (the ends lie on the printed peak torque within 1 % and on the printed largest speed within 1 r/min).
+Festo calls them "typical motor characteristic curve with nominal voltage and optimal motor controller". The field
+weakened line falls straight down at its highest speed: its last two points are the torque there and none 1 r/min on. The
+other curves of the graphs (24 V, nominal torque) are not here. The EMMS-ST has curves on a
 logarithmic speed axis; they are not here either.
 '''
 
@@ -17,7 +19,7 @@ logarithmic speed axis; they are not here either.
 id = "emmt_2026"
 document = 'Festo, catalogue "Stepper motors EMMT-ST", English'
 date = "2026-09"
-locator = 'pages 11 to 13: torque M as a function of rotational speed n, curve [2]'
+locator = 'pages 11 to 13: torque M as a function of rotational speed n, curves [2] and [4]'
 method = "script:tools/extract_festo_steppers.py"
 url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2026/EN/EMMT-ST_EN.PDF"
 retrieved = "2026-12-23"

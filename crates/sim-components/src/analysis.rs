@@ -40,7 +40,7 @@ pub struct MotorLoad {
     /// RMS of the current that heats the winding (Drive::thermal_current): the phase current's, an induction motor's
     /// with its rotor's copper loss.
     pub thermal_current: f64,
-    /// A stepper's highest |load angle| over the pass, electrical rad (drive::Phases::load_angle): beyond pi / 2 it
+    /// An open-loop stepper's highest |load angle| over the pass, electrical rad (drive::Phases::load_angle): beyond pi / 2 it
     /// is past its pull-out angle, beyond pi it has lost steps. None for the other motors.
     pub load_angle: Option<f64>,
     /// With effects.iron_loss: the stator's mean iron loss over the pass, W (`DriveParams::iron_loss_at`; with two
@@ -167,8 +167,14 @@ impl EnergyBudget {
 
 /// How far an energy budget may be off, as a share of the supply. The electrical side closes to
 /// `ELECTRICAL_TOLERANCE`, so what is left is the machine's own balance: its losses are taken at the end of each
-/// step and summed times the step, the trapezoid rule but for the ends (see `testkit::loss_budget`).
+/// step and summed times the step, the trapezoid rule but for the ends (see `testkit::loss_budget`); those that take hold at
+/// once (`TAKES_HOLD`) at the end of each sub-step where the step was cut finer (`Sim::step_losses`).
 pub const BUDGET_TOLERANCE: f64 = 1e-3;
+
+/// The loss powers of a damper that takes hold at once, at a stop or where a lifted roller lands: at the step's end they are
+/// missed by up to a step of their height. The others are smooth, or are settled at the step's end alone, as the wind-up of
+/// a slipping coupling is, and are taken there.
+const TAKES_HOLD: [&str; 2] = ["power.hard_stops", "power.follower_contact"];
 
 /// How far the electrical side of an energy budget may be off (`EnergyBudget::electrical_unaccounted`), as a share
 /// of the supply: the error of the fourth-order integration of the winding's energy over a base step.
@@ -303,6 +309,9 @@ pub struct CycleLoad {
     /// With `[payload.liquid]`: the highest wave at the vessel's rim while the tool held it, m ("liquid-spill",
     /// `liquid::Watch`). `None` where it never did.
     pub liquid_wave: Option<f64>,
+    /// With effects.gripper_dynamics: how far the part slipped in the grip and how far off its place it was put down, at
+    /// most, m ("part-slip", "part-placed"; `gripper::LIFTED` where it was lost). `None` where the gripper never held it.
+    pub grip: Option<[f64; 2]>,
 }
 
 impl CycleLoad {
@@ -679,6 +688,8 @@ pub struct Tally {
     /// the drives' electrical energy, copper loss per motor, the energies of resistor, rectifier, mains and line module
     /// since. The first `budget_skip` steps are not counted.
     losses: Vec<usize>,
+    /// Which of them take hold at once (`TAKES_HOLD`), taken over the sub-steps.
+    sudden: Vec<bool>,
     lost: Vec<f64>,
     energies: Vec<usize>,
     start: (Vec<f64>, f64, f64, f64),
@@ -734,6 +745,7 @@ pub struct Tally {
     held_motion: crate::gripper::HeldMotion,
     held: Vec<crate::gripper::Held>,
     liquid: Option<crate::liquid::Watch>,
+    grip: Option<[f64; 2]>,
     /// With `limit_plots`: what the held part is judged by, and per check the sample that has asked most so far; `held`
     /// then gets those alone.
     worst_hold: Option<(crate::gripper::Handling, [Option<(f64, crate::gripper::Held)>; 3])>,
@@ -871,6 +883,7 @@ impl Tally {
             gear: sim.machine.motors().iter().map(gear).collect(),
             parts: sim.machine.motors().iter().map(|m| if views { parts(m) } else { None }).collect(),
             part_sums: vec![[(0.0, 0.0); 4]; motors],
+            sudden: losses.iter().map(|&i| TAKES_HOLD.contains(&&*own[i].id)).collect(),
             lost: vec![0.0; losses.len()],
             start: (energies.iter().map(|&i| machine_signals[i]).collect(), windings, capacitors, sim.payload_energy),
             end: (windings, capacitors, sim.payload_energy),
@@ -970,6 +983,7 @@ impl Tally {
             missed_before: sim.control.conveyor().map_or(0, |(c, _)| c.missed),
             held_motion: crate::gripper::HeldMotion::new(sim.machine.axes()),
             held: Vec::new(),
+            grip: None,
             liquid: sim.control.liquid.map(|l| crate::liquid::Watch::new(l, sim.machine.axes())),
             worst_hold: None,
             plot_limit: usize::MAX,
@@ -1089,6 +1103,10 @@ impl Tally {
             if let Some(liquid) = &mut self.liquid {
                 liquid.sample(&tool, &rate, held, self.every as f64 * sim.dt);
             }
+            if let Some(grasp) = sim.grasp.as_ref().filter(|_| held) {
+                let [slip, placed] = self.grip.unwrap_or_default();
+                self.grip = Some([slip.max(grasp.slipped()), placed.max(grasp.placed())]);
+            }
             if let Some(sample) = self.held_motion.sample(&tool, &rate, held, self.every as f64 * sim.dt) {
                 match &mut self.worst_hold {
                     None => self.held.push(sample),
@@ -1163,8 +1181,9 @@ impl Tally {
             }
         }
         if self.steps >= self.budget_skip {
-            for (&i, lost) in self.losses.iter().zip(&mut self.lost) {
-                *lost += self.machine_signals[i] * sim.dt;
+            for (k, (&i, lost)) in self.losses.iter().zip(&mut self.lost).enumerate() {
+                let finer = sim.step_losses.get(k).filter(|_| self.sudden[k]);
+                *lost += finer.unwrap_or(&self.machine_signals[i]) * sim.dt;
             }
             // `Sim::step` has worked out the parts' losses of this step already.
             for (part, heat) in sim.heated.iter().zip(&mut self.heat) {
@@ -1208,7 +1227,9 @@ impl Tally {
             load.rms_current += current * current;
             let heating = sim.control.drives[k].thermal_current(sim.control.drive_params_of(k));
             load.thermal_current += heating * heating;
-            if let crate::drive::Motor::Stepper(_) = sim.control.drive_params_of(k).motor {
+            if let crate::drive::Motor::Stepper(s) = &sim.control.drive_params_of(k).motor
+                && !s.closed
+            {
                 let angle = sim.control.drives[k].phases.load_angle.abs();
                 load.load_angle = Some(load.load_angle.unwrap_or(0.0).max(angle));
             }
@@ -1256,7 +1277,7 @@ impl Tally {
             // delivers the curve and no more, so the delivered torque would never show a cycle beyond it.
             let (low, high) = sim.control.motor_torque_curve(k, self.speed[k]);
             let demand = drive.torque_demand;
-            let available = if demand >= 0.0 { high } else { -low };
+            let available = drive.standstill_share(own) * if demand >= 0.0 { high } else { -low };
             let used = demand.abs() / available.max(1e-9);
             if used > load.utilisation {
                 (load.utilisation, load.hardest) = (used, [demand.abs(), available.max(1e-9)]);
@@ -1408,6 +1429,7 @@ impl Tally {
                 }
             }),
             liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * sim.dt)),
+            grip: self.grip,
             held_accelerations: match self.worst_hold {
                 Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
                 None => self.held,
@@ -1997,6 +2019,34 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "gripper.cup_area_m2",
     "gripper.friction_coefficient",
     "gripper.lever_m",
+    // The gripper as a moving body (`grasp::Grasp`).
+    "effects.gripper_dynamics",
+    "gripper.jaw_drive",
+    "gripper.jaw_mass_kg",
+    "gripper.jaw_travel_m",
+    "gripper.jaw_friction_n",
+    "gripper.jaw_clearance_m",
+    "gripper.finger_stiffness_n_m",
+    "gripper.finger_damping_ratio",
+    "gripper.grip_force_n",
+    "gripper.piston_area_m2",
+    "gripper.chamber_dead_volume_m3",
+    "gripper.supply_pressure_bar",
+    "gripper.valve_c_dm3_s_bar",
+    "gripper.valve_b",
+    "gripper.drive_speed_m_s",
+    "gripper.drive_force_n",
+    "gripper.leak_flow_m3_s",
+    "gripper.part_inertia_kgm2",
+    "gripper.part_centre_m",
+    "gripper.stiffness_lateral_n_m",
+    "gripper.stiffness_axial_n_m",
+    "gripper.stiffness_tilt_nm_rad",
+    "gripper.stiffness_twist_nm_rad",
+    "gripper.compliance_damping_ratio",
+    "gripper.lose_slip_m",
+    "ratings.part_slip_tolerance_m",
+    "ratings.part_place_tolerance_m",
     // What the payload is (`gripper::Product`).
     "payload",
     "payload.product",
@@ -2084,6 +2134,11 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "effects.detent_torque",
     "drive.microsteps",
     "drive.stepper_current_a",
+    "drive.stepper_control",
+    "effects.standstill_current_reduction",
+    "drive.standstill_current_share",
+    "drive.standstill_delay_s",
+    "ratings.stepper_torque_reserve",
     "motor.rotor_resistance_ohm",
     "motor.magnetizing_inductance_h",
     "motor.stator_leakage_inductance_h",
@@ -2304,6 +2359,11 @@ fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) ->
     Verdict { check, motor, value, limit, ok: value <= limit }
 }
 
+/// Whether the config's motor is a stepper on a closed-loop drive (`drive.stepper_control`).
+pub(crate) fn closed_loop_stepper(cfg: &Config) -> bool {
+    crate::catalog::motor_kind(cfg) == "stepper" && crate::stepper::closed_loop(cfg) == Ok(true)
+}
+
 fn at_least(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {
     Verdict { check, motor, value, limit, ok: value >= limit }
 }
@@ -2327,7 +2387,7 @@ pub(crate) fn brake_limit(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigE
 
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
-pub const AT_LEAST: [&str; 14] = [
+pub const AT_LEAST: [&str; 15] = [
     "belt-least-tension",
     "pulley-bearing-life",
     "gearbox-life",
@@ -2342,6 +2402,7 @@ pub const AT_LEAST: [&str; 14] = [
     "fits-space",
     "stand-first-mode",
     "press-margin",
+    "stepper-torque-reserve",
 ];
 
 /// Above 1 it fails (but "belt-least-tension" at exactly 1). A check of `AT_LEAST` at or below zero (a contact, "collision" at no
@@ -2443,9 +2504,14 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         // Peak torque against the torque-speed curve, and the settled winding temperature against the rated rise.
         out.push(at_most("motor-peak", Some(k), m.utilisation, 1.0));
         out.push(at_most("motor-thermal", Some(k), m.winding_rise, rated_rise));
-        // A stepper's load angle against its pull-out angle, pi / 2 electrical: beyond it the rotor falls out of step.
+        // An open-loop stepper's load angle against its pull-out angle, pi / 2 electrical: beyond it the rotor falls out of
+        // step. A closed-loop one keeps its field on the rotor and cannot: it is judged by what its torque-speed curve has
+        // left where the cycle asks most of it.
         if let Some(angle) = m.load_angle {
             out.push(at_most("stepper-synchronism", Some(k), angle, std::f64::consts::FRAC_PI_2));
+        }
+        if let (true, Some(limit)) = (closed_loop_stepper(cfg), rating("stepper_torque_reserve")) {
+            out.push(at_least("stepper-torque-reserve", Some(k), 1.0 - m.utilisation, limit));
         }
         // Siemens' S1 check: the RMS torque at the mean speed against the S1 curve (`s1_torque`), for a servo motor; a
         // stepper's and an induction motor's heat is judged by "motor-thermal" alone.
@@ -2629,6 +2695,15 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     }
     if let (Some(wave), Some(liquid)) = (load.liquid_wave, crate::liquid::Liquid::from_config(cfg)?) {
         out.push(at_most("liquid-spill", None, wave, liquid.limit()));
+    }
+    if let Some([slip, placed]) = load.grip {
+        for (check, value, key) in
+            [("part-slip", slip, "part_slip_tolerance_m"), ("part-placed", placed, "part_place_tolerance_m")]
+        {
+            if let Some(limit) = rating(key) {
+                out.push(at_most(check, None, value, limit));
+            }
+        }
     }
     // Each motor's brake against what it holds when a balancer fails; one without a brake holds nothing.
     for (k, &torque) in load.held_alone.iter().enumerate().filter(|(_, t)| **t > 1e-9) {
@@ -3348,7 +3423,14 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
 /// of them are off. None: a value no cycle uses, the discharge of a disabled drive's DC link. The parts warm with
 /// effects.thermal_feedback too (`sim::heats`).
-const PATH_EFFECTS: [(&str, &[&str]); 37] = [
+const PATH_EFFECTS: [(&str, &[&str]); 44] = [
+    ("gripper.jaw_", &["gripper_dynamics"]),
+    ("gripper.finger_", &["gripper_dynamics"]),
+    ("gripper.valve_", &["gripper_dynamics"]),
+    ("gripper.part_", &["gripper_dynamics"]),
+    ("gripper.stiffness_", &["gripper_dynamics"]),
+    ("gripper.compliance_damping_ratio", &["gripper_dynamics"]),
+    ("drive.standstill_", &["standstill_current_reduction"]),
     ("follower.roller_width_m", &["follower_lift_off"]),
     ("follower.contact_", &["follower_lift_off"]),
     ("follower.guide_friction_n", &["follower_lift_off"]),
@@ -7193,6 +7275,7 @@ line_module_efficiency = 0.9
             conveyor: None,
             held_accelerations: Vec::new(),
             liquid_wave: None,
+            grip: None,
         };
         close(guide_life_km(&cfg, &load).unwrap(), 6250.0, "guide km");
         close(guide_life_h(&cfg, &load).unwrap(), 6944.444, "guide h");

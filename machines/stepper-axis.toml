@@ -170,6 +170,9 @@ crash = false
 drive_monitoring = false
 # The stepper's detent torque, the magnets' pull on the teeth without current: 4 N periods a turn (motor.detent_torque_nm).
 detent_torque = true
+# The drive lowers its current once the motor has stood still (drive.standstill_current_share, standstill_delay_s): the
+# winding stays cooler and holds less. Off by default, so that earlier results stay as they were.
+standstill_current_reduction = false
 
 [geometry]
 pulley_radius_m = 0.016
@@ -366,12 +369,19 @@ max_jerk_m_s3 = 100.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
+# "open_loop", a step and direction drive, or "closed_loop", field-oriented on an encoder (machines/stepper-servo-axis.toml).
+stepper_control = "open_loop"
 # The stepper's drive counts the setpoint in microsteps of a full step (2 pi / 200 rad) each.
 microsteps = 16.0
 # The current vector's amplitude the drive sets, phase peak (a datasheet RMS value must be multiplied by sqrt 2)
 # [estimate]: 3.5 A, 88 % of the motor's rated 3.96 A, as stepper drives are set below the rating to keep the motor
 # cooler; holding torque 0.318 * 3.5 = 1.11 N m.
 stepper_current_a = 3.5
+# With effects.standstill_current_reduction [estimate]: the share of that current left once the step generator has stood
+# still for the time below, as stepper drives offer it (a hold current beside the run current); half of it holds half
+# the torque at a quarter of the heat.
+standstill_current_share = 0.5
+standstill_delay_s = 0.1
 current_cycle_s = 62.5e-6
 velocity_cycle_s = 125.0e-6
 position_cycle_s = 1.0e-3
@@ -685,6 +695,8 @@ base.mass_kg = [60.0, 160.0]
 base.stiffness_x_n_m = [1.0e6, 6.25e6]
 base.damping_ratio_x = [0.01, 0.05]
 motor.detent_torque_nm = [0.02, 0.06]
+drive.standstill_current_share = [0.3, 0.8]
+drive.standstill_delay_s = [0.05, 1.0]
 motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
 ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]

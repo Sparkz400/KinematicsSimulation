@@ -399,8 +399,7 @@ fn a_broken_gantry_or_tool_is_refused() {
         let broken = text.replacen(from, to, 1);
         assert_ne!(broken, text, "the change applies");
         match sim_netlist::from_text(&broken, true, "broken", &known, sim_machines::build_arm)
-            .err()
-            .expect("a broken file loaded")
+            .expect_err("a broken file loaded")
             .0
         {
             ConfigError::Invalid(detail) => detail,

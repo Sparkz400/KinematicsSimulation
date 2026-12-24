@@ -291,6 +291,8 @@ placeholder or a value no tag names, which a run with `--bands` tests at their b
 | `settling-angle` | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (no shipped config sets it) | m |
 | `tracking-angle` | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (no shipped config sets it) | rad |
+| `part-slip` | how far the part slipped in the grip at most (with `effects.gripper_dynamics`; 1000: lost) | `ratings.part_slip_tolerance_m` | m |
+| `part-placed` | how far the part stood off its place in the grip as it was put down (with `effects.gripper_dynamics`) | `ratings.part_place_tolerance_m` | m |
 | `gripper-hold` | the most the held part asks of a vacuum cup, m (a_z + g) + m \|a_xy\| / μ (with a vacuum `[gripper]`) | its hold A p_hold over `ratings.gripper_safety_factor` | N |
 | `brake-reserve` | torque at rest a holding brake holds against gravity, at the worst pose with payload (with `effects.holding_brake`) | the low end of the brake's torque over `safety.brake_reserve` | N m |
 | `belt-tension` | highest belt tension | `ratings.belt_max_tension_n` | N |
@@ -325,6 +327,22 @@ Limits for this task:
 - The motor, friction and drive values of the default configs are placeholders. See the README on what the absolute numbers rest on.
 
 **The gripper's time, and whether a vacuum cup holds.** By default the gripper grips and lets go at once on arrival. With `effects.gripper_time` and a `[gripper]` table (see the [config reference](config-reference.md#gripper)) jaws take `close_s` and `open_s`, and a vacuum cup the time its generator needs to evacuate it to the switch level and its vent to let go (a first-order build-up from cup volume and flow). The dwell at pick and place lasts at least that long, and the machine takes the payload's mass over linearly over that time (from none to all while it grips, back to none while it lets go) instead of in one step; a short dwell makes the cycle longer: on the single axis jaws of 0.3 s and 0.25 s against dwells of 0.1 s add 0.35 s. With a vacuum gripper and `ratings.gripper_safety_factor` the verdict `gripper-hold` judges the most the held part asks of the cup, m (a_z + g) + m |a_xy| / μ from the tool's acceleration, against the cup's hold A p_hold over the factor: on the rigid single axis (10 m/s², 2 kg, μ 0.5) 61.86 N, which a 70 N cup holds and a 55 N one does not. A faster cycle raises it, and `optimise` stops where the cup still holds. Of the shipped configs the scissor lift has it on: its 200 kg are set down on the platform and lifted off over 0.3 s each (an estimate), and its gearbox peak no longer depends on the base step (33.28 N m at 62.5 µs, 33.29 N m at 31.25 µs; 35.94 and 36.96 N m when the load came in one step).
+
+**A gripper that moves, and a part that swings in it.** `effects.gripper_dynamics` simulates the gripper itself: jaws on
+compressed air or an electric drive, or cups on an ejector, whose force builds up while they close; and the part on the give of
+the fingers or cups, which swings with the moves, slips where friction does not hold it, and pushes the machine back.
+
+```text
+$ sim-cli verdicts --machine-file machines/gripper-portal.toml
+$ sim-cli verdicts --machine-file machines/gripper-portal.toml --set gripper.friction_coefficient=0.05
+$ sim-cli run --machine-file machines/gripper-portal.toml --cycle --time 4 --out grip.csv
+```
+
+`part-slip` tells how far the part slipped, `part-placed` how far it was off its place as it was put down. In the second line the pads are too
+slippery: the part falls out, and `part-slip` says 1000. The traces `gripper.*` show the force, the vacuum or the jaw's way, and
+the part's swing. If `part-placed` is too large, let the part swing out (a longer dwell, less jerk) or stiffen the
+fingers; if it slips, press harder or take pads with more grip. To use it on another machine, copy the
+[`[gripper]`](config-reference.md#gripper) table and switch on `gripper_time` and `gripper_dynamics`.
 
 **One DC link for all drives.** `effects.shared_dc_link` (off by default, needs `effects.dc_link`) gives the drives of a machine one DC link, as with one Line Module on a SINAMICS S120. What a braking motor feeds back, a motoring one draws; only the net power charges the capacitors. The link has the capacitance of all drives together (each brings `ratings.dc_link_capacitance_uf`), one chopper with one braking resistor of the `[ratings]` powers, and one trip. Every motor then shows the same DC link voltage and resistor power, and the braking checks appear once per motor with the same shared values. On a machine with one drive the switch changes nothing.
 
@@ -1531,6 +1549,10 @@ gearing's life, and `settling-angle`: far from the dead centre the mechanism giv
 0.23 mm above the bottom dead centre (`ram.height`, the frame's stretch, `effects.frame_stretch`), and in the dwell at
 the dead centre the press force stays while the motor's torque falls to almost nothing.
 
+`toggle-press-screw` is the same press with the knee on the nut of a ball screw: no gearbox, and the screw's own checks
+(`screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life`) beside the press's. The force grows the same way
+towards the dead centre: the motor's 15 N m give 5458 N at the ram 55 mm up and the rated 20 kN from 6.5 mm on.
+
 ## Size a hexapod or a cable robot
 
 Two parallel kinematics, generic proportions with Siemens 1FK2105-4AF motors on S210 drives (every other value an
@@ -1647,11 +1669,12 @@ stroke or a joint its range, or near a singularity (`workspace.max_condition_num
 ## Size a stepper or an induction motor
 
 `motor.kind` puts another motor behind the drive (see [model reference](model-reference.md#stepper-motor) and
-[config reference](config-reference.md#motor-kinds)); without it every machine keeps its servo motor. Two machine files
-show them, both with [estimate] values:
+[config reference](config-reference.md#motor-kinds)); without it every machine keeps its servo motor. Three
+machine files show them, with [estimate] values where the catalogue has none:
 
 ```text
 $ sim-cli verdicts --machine-file machines/stepper-axis.toml
+$ sim-cli verdicts --machine-file machines/stepper-servo-axis.toml
 $ sim-cli verdicts --machine-file machines/induction-lift.toml
 $ sim-cli verdicts --machine-file machines/induction-lift.toml --set geometry.incline_deg=0 --set 'drive.induction_control="vf"'
 ```
@@ -1667,11 +1690,21 @@ and the rotor follows on the "magnetic spring" of the holding torque. Three chec
 - `motor-peak`: the torque against the pull-out curve, the holding torque up to the corner speed, here 85 rad/s
   ((R I + k_E ω)² + (N ω L I)² = U²), falling above: 44 % on the shipped cycle. The torque-speed chart shows the curve.
 - `motor-thermal`: a stepper carries its current at standstill too; the winding settles at 59 K of its 80 K. At the full
-  3.96 A it would sit at its rated rise.
+  3.96 A it would sit at its rated rise. `effects.standstill_current_reduction` turns the current down once the motor has
+  stood for `drive.standstill_delay_s`: a quarter of the heat at half the current, and half the holding torque.
 
 Siemens' S1 check (`motor-s1`) is a servo motor's and is not made. In the scope the motor speed shows the rotor ringing
 on its spring after each move (about 60 Hz here, sqrt(N T_hold / J) / 2π with the load's inertia), and the following
 error the load angle at the motor: the true position against the counted one.
+
+**The same axis under control.** `machines/stepper-servo-axis.toml` gives the axis a stepper with an encoder and a
+field-oriented drive (`drive.stepper_control = "closed_loop"`), a Festo EMMT-ST-57-M by name. The drive sets only the
+current the torque needs and closes speed and position loops as a servo drive does, so the motor cannot fall out of step:
+the axis runs at three times the speed and acceleration, stays at 4 K instead of 59 K and rests 0.05 mm off its
+target at most. The load angle is not judged; in its place `stepper-torque-reserve` asks for a share of the torque-speed curve left
+free (`ratings.stepper_torque_reserve`, 20 %), 42 % here. With 12 kg nothing is left and the check fails, but the axis only lags
+and arrives. `effects.field_weakening` lets the motor turn beyond 2600 rpm on the maker's second, field-weakened curve.
+The velocity loop is tuned with `sim-cli margins --machine-file machines/stepper-servo-axis.toml`.
 
 **An induction motor lift.** A four-pole 1.5 kW, 400 V, 50 Hz motor (1440 rpm, 10 N m) through a gearbox 10 onto a
 vertical belt lift with 50 kg, field-oriented (`drive.induction_control = "foc"`) under the drive's speed and position
@@ -1730,8 +1763,23 @@ speed the same way (0.05 l/(s bar): 0.072 m/s). A cylinder whose dead volume is 
 `error-cylinder-unstable`, which names the rate and the sub-step it needs (`sim.substeps`).
 
 Festo prints C and b for no VUVG valve; the shipped valve's are estimated from its nominal flow. A VUVS-L or MPYE by name
-(`--valve VUVS-L20-M52-MD-G18-F7`) brings printed ones. The cylinder does not
-act back on the axis carrying it (its mass belongs in the carriage's), and there is no proportional valve yet.
+(`--valve VUVS-L20-M52-MD-G18-F7`) brings printed ones, and the MPYE makes the valve a proportional one. The moved mass
+belongs in the carriage's; a cylinder that lies along the axis carrying it pushes it back.
+
+**A pneumatic axis that stops anywhere.** With a proportional valve and a position loop the cylinder is an axis of the
+tool. `machines/servo-pneumatic-axis.toml` has one: `tool_axis = true` in its `[[machine.cylinder]]` node, targets with
+two numbers (`target = [0.1, 0.04]`), and the loop's values in `[cylinder_z]`.
+
+```text
+$ sim-cli verdicts --machine-file machines/servo-pneumatic-axis.toml
+$ sim-cli verdicts --machine-file machines/servo-pneumatic-axis.toml --set cylinder_z.loop_damping=1.5
+```
+
+Four checks judge it: how far it is behind its setpoint (`cylinder-following`), how close it rests to it
+(`cylinder-accuracy`), how much of the valve it uses (`cylinder-valve`) and whether the loop is stable with room to spare
+(`cylinder-stability`: at most 2; 1000 means unstable, as in the second line). To tune: raise `loop_damping` first, then
+`loop_frequency_hz`, while `cylinder-stability` stays below 2. Where that is not enough, take a faster valve
+(`valve_bandwidth_hz`), a wider bore, or more mass. Expect some tenths of a millimetre at rest, not a servo screw's hundredths.
 
 ## Press with a force, or drive to a stop
 
@@ -3119,7 +3167,7 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 | Scopes (heading) | Which quantities are plotted |
 | Config file: File, Open, Save | A file name, typed in. "Open" loads it as a config of the machine shown, as `--config FILE` does: it replaces the running config and restarts the simulation, as switching machine does. A config of another machine (one the machine shown refuses and another reads) switches to that machine and opens it there. A file that cannot be read or that no machine takes (a misspelt key, a value out of range) is answered under Messages, and the running config stays. "Save" writes the config as it is now, every change of the Effects and Parameters panels and of the part names included. Where only values were changed, the file keeps the comments and the layout of the file the config was read from (the opened file, or the machine's default config); where an array was changed it is written plainly, without comments. Switching machine empties the file field, and "Save" does not write over a file that holds another machine's config: it says so under Messages and leaves the file as it is; nor over a machine file (one with a `[machine]` table) unless the config was opened from that file. Every file the app writes (a config, the settings, a report, a CSV, a plot) is written to a temporary file beside it and renamed over it, so a failed write leaves the old file whole |
 | Config file: Open…, Save as… | The same with the system's file dialog, which starts where the field points. The window waits while the dialog is open |
-| Config file: New machine… | A guided start for a machine of your own from one of the 18 machine files in `machines/`: belt axes and portals, screws, racks, linear motors, deltas, a SCARA, a scissor lift. The dialog asks the template's dimensions (those of its `[design]`, on which masses and belts hang), masses and payload and the axes' highest speed and acceleration, each with its unit and the range it accepts; a value out of its range is marked red and Create stays off. Motor, supply, gearbox, drive, belt and axis are picked from the catalogue lists (empty: the template's own). "Create and open" opens the machine as a machine file is opened, not yet in a file: "Save as…" writes it. Every other value stays the template's, an [estimate] unless its comment says [catalogue] |
+| Config file: New machine… | A guided start for a machine of your own from one of the 21 machine files in `machines/`: belt axes and portals, screws, racks, linear motors, deltas, a SCARA, a scissor lift. The dialog asks the template's dimensions (those of its `[design]`, on which masses and belts hang), masses and payload and the axes' highest speed and acceleration, each with its unit and the range it accepts; a value out of its range is marked red and Create stays off. Motor, supply, gearbox, drive, belt and axis are picked from the catalogue lists (empty: the template's own). "Create and open" opens the machine as a machine file is opened, not yet in a file: "Save as…" writes it. Every other value stays the template's, an [estimate] unless its comment says [catalogue] |
 | Config file: Schematic… | The machine file as boxes (motor, gearbox, pulley, belt section, axis, body, guide, ...) and lines between them; the values of the box picked stand beside it. See [Build a machine without text](#build-a-machine-without-text). A machine that comes with the program has no schematic: start with New machine… |
 | Config file: Build on in 3D | The same machine file built on in the 3D view: pull the ends of its axes, click a carriage and put an axis on it |
 | Config file: Motor article, Supply, Gearbox, Drive article, Belt, Axis, Use parts | The parts `[parts]` of the config names, shown as the config has them. Beside each field a "Catalogue" list of the articles that fit what is named before it (the supply's motors and drives, the motor's gearboxes, the standard belts as profile and width, the axes), narrowed by typing in it; picking one puts it in the field, which can still be typed in. "Use parts" names what is typed there in the running config, as `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` and `--axis` do and as "Use" of the motor search does: a motor by its article number (`1FK2104-5AK`), the supply `230v`, `400v` or `s120`, a gearbox as size-frame-ratio (`NRK070-04-5`), a drive by its article number (`6SL3210-5HE11-5UF0`), a belt as profile-width (`AT5-25`), an axis by name (`EXCT-30`, `ELZI-40`); an empty field names none. A name the catalogue does not have is refused under Messages; a config without `[parts]` gets the table |

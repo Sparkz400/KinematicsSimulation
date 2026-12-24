@@ -707,7 +707,7 @@ danach Chopper, Gleichrichter und Abschaltung wie oben, einmal, mit einem Widers
 
 ### Schrittmotor
 
-`motor.kind = "stepper"`. Quelle: [`stepper.rs`](../../crates/sim-components/src/stepper.rs). Ein zweiphasiger Hybridschrittmotor in seiner üblichen sinusförmigen Form hinter einem gesteuerten Takt-Richtungs-Antrieb. Mit N Rotorzähnen (`motor.rotor_teeth`, 50 für 1,8°) und dem elektrischen Winkel des Rotors e = N (θ − θ₀), gezählt von dort, wo der Antrieb eingeschaltet wurde:
+`motor.kind = "stepper"`. Quelle: [`stepper.rs`](../../crates/sim-components/src/stepper.rs). Ein zweiphasiger Hybridschrittmotor in seiner üblichen sinusförmigen Form hinter einem gesteuerten Takt-Richtungs-Antrieb (`drive.stepper_control = "open_loop"` oder ohne diesen Schlüssel; mit Geber: [geregelter Schrittmotor](#geregelter-schrittmotor)). Mit N Rotorzähnen (`motor.rotor_teeth`, 50 für 1,8°) und dem elektrischen Winkel des Rotors e = N (θ − θ₀), gezählt von dort, wo der Antrieb eingeschaltet wurde:
 
 ```text
 τ         = k_t (i_b cos e − i_a sin e) − T_d sin 4e        T_d: effects.detent_torque, motor.detent_torque_nm (4 N Perioden je Umdrehung)
@@ -723,9 +723,29 @@ Der Chopper stellt in jedem Grundschritt die Spannungen, die beide Ströme bis z
 
 **Kippmomentkurve.** Im stationären Zustand bei der elektrischen Frequenz N ω, mit Zeigern (die Gegen-EMK E = k_e ω als reelle Achse, Z = R + j N ω L): τ = k_t Re(I) und V = Z I + E. Das Kippmoment ist k_t mal dem größten Re(I) innerhalb von |I| ≤ I und |Z I + E| ≤ U, dem am weitesten rechts liegenden Punkt der Schnittmenge zweier Kreisscheiben (bremsend: E mit dem anderen Vorzeichen). Es ist das Haltemoment bis (R I + k_e ω)² + (N ω L I)² = U² und fällt darüber. Es ist die Drehmoment-Drehzahl-Kennlinie des Schrittmotors: „motor-peak“ beurteilt das abgegebene Moment dagegen (gesteuert fordert nichts ein Moment), und das Diagramm zeigt sie.
 
-**Enable und Rastmoment.** Das elektrische Raster (die elektrische Null und die des Rastmoments) gehört dem Rotor: Das erste Enable legt es dorthin, wo der Rotor steht, spätere behalten es, und die Zählung des Antriebs beginnt auf dem Vollschritt des Rasters, der dem Rotor am nächsten liegt, wohin ihn die magnetische Feder dann durch die Dynamik des Modells zieht (kein Sprung des Zustands); die Zählung bleibt um so viel neben dem Sollwert der Steuerung, wie die eines gesteuerten Antriebs (`Stepper::re_enabled`, `Phases::offset`; Test `an_enable_keeps_the_grid_and_pulls_the_rotor_to_the_nearest_full_step`). Das Rastmoment ist das der Magnete und wirkt bei ein- wie bei ausgeschaltetem Antrieb (seit dem 22. November; vorher gab ein abgeschalteter Antrieb keines): Abgeschaltet addiert die Steuerung −T_d sin 4e beim Winkel am Schrittanfang zum Schleppmoment des Eisens und hält es über den Schritt, wie sie es mit dem Schleppmoment tut (`Controller::update`). Es ist konservativ, sein Potential U = −T_d cos(4e) / (4N) (`Stepper::detent_potential`). Seine Arbeit ist Teil der Wellenarbeit, und was die Magnete dafür geben, die Änderung von U im Schritt vom Winkel des Rotors am Anfang bis zu dem am Ende, wird als `emf_loss` des Antriebs gebucht (die Bilanzzeile „emf“, `Drive::detent_moved`; abgeschaltet die Arbeit des gehaltenen Moments wie beim Schleppmoment): U wird nie gespeichert, bei Enable oder Disable entsteht und verschwindet also nichts, und die Bilanz schließt innerhalb eines Schritts (`the_budget_closes_inside_one_step_with_the_detents_potential`, 1e-9 J, und das U des Schritts von Hand auf 1e-15 J). Vor dem 22. November war U nur bei eingeschaltetem Antrieb gespeichert, bei jedem Schalten kamen also bis zu T_d / (4N) ungebucht in die Bücher oder verließen sie: an der Schrittmotorachse ohne ihre Verluste, verfahren, 50 ms abgeschaltet und wieder eingeschaltet, 9,8e-5 J offen, jetzt 2,3e-6 J, dieselben Bewegungen mit ausgeschaltetem Rastmoment 2,1e-6 J (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`, sim-machines). Ausgelassen: Ein Antrieb, dessen Impulse eine Abschaltung weggenommen hat, läuft allein mit dem Schleppmoment des Eisens aus, ohne das Rastmoment (`Sim::advance_with_windings`; die Bücher bleiben geschlossen, das Moment der Rastung fehlt dort).
+**Enable und Rastmoment.** Das elektrische Raster (die elektrische Null und die des Rastmoments) gehört dem Rotor: Das erste Enable legt es dorthin, wo der Rotor steht, spätere behalten es, und die Zählung des Antriebs beginnt auf dem Vollschritt des Rasters, der dem Rotor am nächsten liegt, wohin ihn die magnetische Feder dann durch die Dynamik des Modells zieht (kein Sprung des Zustands); die Zählung bleibt um so viel neben dem Sollwert der Steuerung, wie die eines gesteuerten Antriebs (`Stepper::re_enabled`, `Phases::offset`; Test `an_enable_keeps_the_grid_and_pulls_the_rotor_to_the_nearest_full_step`). Das Rastmoment ist das der Magnete und wirkt bei ein- wie bei ausgeschaltetem Antrieb (seit dem 22. November; vorher gab ein abgeschalteter Antrieb keines): Abgeschaltet addiert die Steuerung −T_d sin 4e beim Winkel am Schrittanfang zum Schleppmoment des Eisens und hält es über den Schritt, wie sie es mit dem Schleppmoment tut (`Controller::update`). Es ist konservativ, sein Potential U = −T_d cos(4e) / (4N) (`Stepper::detent_potential`). Seine Arbeit ist Teil der Wellenarbeit, und was die Magnete dafür geben, die Änderung von U im Schritt vom Winkel des Rotors am Anfang bis zu dem am Ende, wird als `emf_loss` des Antriebs gebucht (die Bilanzzeile „emf“, `Drive::detent_moved`; abgeschaltet die Arbeit des gehaltenen Moments wie beim Schleppmoment): U wird nie gespeichert, bei Enable oder Disable entsteht und verschwindet also nichts, und die Bilanz schließt innerhalb eines Schritts (`the_budget_closes_inside_one_step_with_the_detents_potential`, 1e-9 J, und das U des Schritts von Hand auf 1e-15 J). Vor dem 22. November war U nur bei eingeschaltetem Antrieb gespeichert, bei jedem Schalten kamen also bis zu T_d / (4N) ungebucht in die Bücher oder verließen sie: an der Schrittmotorachse ohne ihre Verluste, verfahren, 50 ms abgeschaltet und wieder eingeschaltet, 9,8e-5 J offen, jetzt 2,3e-6 J, dieselben Bewegungen mit ausgeschaltetem Rastmoment 2,1e-6 J (`the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable`, sim-machines). Ein Antrieb, dessen Impulse eine Abschaltung weggenommen hat, läuft ebenso mit dem Schleppmoment des Eisens und dem Rastmoment aus (`Sim::advance_with_windings`).
 
-Annahmen: sinusförmige Phasen (keine Stromformen für Voll- oder Halbschritt); `drive.overmodulation` hebt die Grenze der H-Brücken auf die Grundschwingung des Rechtecks, 4/π der sinusförmigen, ohne die Oberschwingungen; keine Stromabsenkung im Stillstand; nach der Impulssperre einer Abschaltung ist das Rastmoment ausgelassen (oben); keine Eisenverluste; die Form des Rastmoments ist seine erste Harmonische. Tests (`stepper::tests`): Haltemoment k_t I und der Lastwinkel asin(0,99) unter dem 0,99-Fachen davon; die Resonanz 112,5 Hz bei N = 50, T_hold = 1 N m, J = 1e-4 kg m² auf 1 %; die Eckdrehzahlen 31,89 rad/s (Strom, unbelastet) und 39,70 rad/s (Moment); eine Last von 1,3 T_hold rutscht um ganze Vielfache von vier Vollschritten; ruckbegrenzte Rampen mit 80 % des Kippmoments bleiben im Tritt und fallen mit 110 % heraus, unter der Eckdrehzahl und bei 55 rad/s (0,793 N m von Hand).
+Annahmen: sinusförmige Phasen (keine Stromformen für Voll- oder Halbschritt); `drive.overmodulation` hebt die Grenze der H-Brücken auf die Grundschwingung des Rechtecks, 4/π der sinusförmigen, ohne die Oberschwingungen; keine Eisenverluste; die Form des Rastmoments ist seine erste Harmonische. Tests (`stepper::tests`): Haltemoment k_t I und der Lastwinkel asin(0,99) unter dem 0,99-Fachen davon; die Resonanz 112,5 Hz bei N = 50, T_hold = 1 N m, J = 1e-4 kg m² auf 1 %; die Eckdrehzahlen 31,89 rad/s (Strom, unbelastet) und 39,70 rad/s (Moment); eine Last von 1,3 T_hold rutscht um ganze Vielfache von vier Vollschritten; ruckbegrenzte Rampen mit 80 % des Kippmoments bleiben im Tritt und fallen mit 110 % heraus, unter der Eckdrehzahl und bei 55 rad/s (0,793 N m von Hand).
+
+**Stromabsenkung im Stillstand** (`effects.standstill_current_reduction`, im Auslieferungszustand aus). Hat der Schrittgeber `drive.standstill_delay_s` lang keinen Schritt gegeben, senkt der Antrieb die Amplitude des Stromzeigers auf `drive.standstill_current_share` von `drive.stepper_current_a` und hebt sie mit dem nächsten Schritt wieder (Schrittmotorantriebe bieten das als Haltestrom neben dem Fahrstrom mit einer Verzögerung dazwischen, etwa IHOLD, IRUN und TPOWERDOWN der TMC-Treiber von Trinamic). Das Haltemoment fällt mit dem Strom, die Kupferverluste mit seinem Quadrat; der Lastwinkel unter einer stehenden Last steigt auf asin(T / (Anteil · T_hold)), und eine Last über dem Anteil zieht den Motor aus dem Tritt. `motor-peak` beurteilt einen Stillstand gegen das Moment des Anteils, sobald der Strom abgesenkt ist. Anteil und Verzögerung sind `[estimate]`: Es sind Einstellungen.
+
+### Geregelter Schrittmotor
+
+`motor.kind = "stepper"` mit `drive.stepper_control = "closed_loop"`. Quelle: [`stepper_foc.rs`](../../crates/sim-components/src/stepper_foc.rs). Derselbe Motor, dieselben zwei Phasen und dasselbe Rastmoment, mit einem Geber an seiner Welle und einem feldorientierten Antrieb: Lage- und Drehzahlregler, Vorsteuerungen, Filter und Überwachung sind die des Servomotors. Im Koordinatensystem des Rotors beim elektrischen Winkel e = N (θ_Geber − θ₀):
+
+```text
+i_d = i_a cos e + i_b sin e        L di_d/dt = u_d − R i_d + N ω L i_q
+i_q = i_b cos e − i_a sin e        L di_q/dt = u_q − R i_q − N ω L i_d − k_e ω
+τ   = k_t i_q − T_d sin 4e         |i| ≤ min(motor.max_current_a, ratings.drive_max_current_a),  |u| ≤ U
+```
+
+(Bodson, Chiasson, Novotnak, Rekowski, „High-performance nonlinear feedback control of a permanent magnet stepper motor“, IEEE Transactions on Control Systems Technology 1, 1993.) Der Momentensollwert verlangt i_q = τ / k_t; i_d ist 0. Ein PI-Regler je Achse (`drive.current_kp_v_a` = L / T, `current_tn_s` = L / R) gibt den Strom an, den jede Achse am Ende des Stromreglertakts haben soll, und die Spannungen, die die Phasen dorthin bringen, während sich der Rotor weiterdreht, werden exakt ausgerechnet wie die des gesteuerten Choppers: Fünfzig elektrische Umdrehungen je Umdrehung sind 0,3 rad in einem Takt von 62,5 µs bei 1000 min⁻¹, zu viel für eine Entkopplung, die einen Takt zu spät kommt. `drive.current_delay_cycles` hält die Spannungen zurück wie beim Servomotor. Der Spannungszeiger wird innerhalb der Versorgung gehalten, die d-Achse zuerst; eine Achse, die gekürzt wird, hält ihren Integrator an. Das Rastmoment kennt der Antrieb nicht: Der Drehzahlregler arbeitet dagegen.
+
+**Feldschwächung** (`effects.field_weakening`): Über der Drehzahl, bei der die Spannung aufgebraucht ist, nimmt ein negatives i_d die Gegen-EMK zurück, das kleinste, das die Spannung für das verlangte i_q übrig lässt, innerhalb des Stromkreises. Die Rotorzähne sind die Polpaare, und beide Achsen haben die Induktivität der Wicklung (`motor.pole_pairs` und `d_inductance_h` gehören dem Servomotor und werden nicht gelesen). Festo druckt das Spitzenmoment des EMMT-ST bei 48 V ohne und mit ihr, ein Motor mit Namen bringt also die Kurve mit, die zum Schalter passt: Der EMMT-ST-57-M gibt ohne sie über 2600 min⁻¹ nichts und mit ihr 0,24 N m bei 3782 min⁻¹.
+
+**Kennlinie und Prüfurteile.** Die Kennlinie ist k_t mal dem höchsten i_q, das die beiden Kreise im stationären Zustand lassen, bis zu `drive.peak_torque_nm` und der gedruckten Kurve des Herstellers. Ein geregelter Rotor fällt unter einer Last, die er nicht tragen kann, nicht aus dem Tritt, er eilt nach; es gibt also keinen Lastwinkel zu beurteilen (`stepper-synchronism` wird nicht gemacht). `stepper-torque-reserve` verlangt, dass der Anteil der Kennlinie, der an der ungünstigsten Stelle des Zyklus frei bleibt, 1 − max(|τ| / τ_max(ω)), mindestens `ratings.stepper_torque_reserve` ist. Ein Schleppfehler, ein Überstrom, ein Halt oder ein Fehler wirkt wie an einem Servomotor ([Überwachungen des Antriebs](#hindernisse-und-kollision)). Ein Geber, der gerutscht ist oder stillsteht, oder ein falscher Kommutierungswinkel dreht den Stromzeiger gegen das Feld um N mal den Winkel an der Welle: 1,8° an der Welle sind 90° und kein Moment.
+
+Annahmen: eine Induktivität für beide Achsen (kein Reluktanzmoment), keine Sättigung, keine Eisenverluste, der Antrieb kennt R, L und k_e genau. Tests (`stepper_foc::tests`, `motor_kinds.rs`, `catalog_elements.rs`): [Validierung](validierung.md).
 
 ### Asynchronmotor
 
@@ -747,7 +767,7 @@ R_s ist `motor.resistance_ohm` (mit `effects.winding_heating` erwärmt), R_r, L_
 
 Annahmen: keine Sättigung von L_m, keine Eisenverluste, keine Stromverdrängung in den Läuferstäben (R_r konstant); U/f ohne Stromgrenzregler; der feldorientierte Antrieb kennt die Parameter des Motors genau (keine Verstimmung, außer die Werte der Konfiguration unterscheiden sich von denen des Motors, was sie hier nicht können). Tests (`induction::tests`, ein vierpoliger Motor von 1,5 kW mit runden Zahlen): synchrone Drehzahl 1500 1/min und Bemessungsschlupf 4 % vom Typenschild; Kloss mit R_s = 0 bei drei Schlüpfen auf 0,2 % (τ_b = 37,96 N m bei s_b = 0,2846) und das Kippmoment mit R_s, 27,10 N m, gegen den Scheitel der Kurve; der Anlaufstrom 22,385 A Amplitude (15,83 A effektiv); ein Lastsprung von 5 N m kostet unter U/f von Hand 2,947 rad/s Schlupf (auf 6 %) und kompensiert weniger als 0,4 rad/s; der Fluss baut sich mit L_r / R_r = 134 ms auf (63,2 % nach einer, 95 % nach drei); ein Momentensprung antwortet mit den 0,5 ms des Stromregelkreises.
 
-**Maschinendateien und Prüfurteile.** [`machines/stepper-axis.toml`](../../machines/stepper-axis.toml) (ein NEMA-23-Schrittmotor an einer kleinen Riemenachse, 48 V, 16 Mikroschritte) und [`machines/induction-lift.toml`](../../machines/induction-lift.toml) (ein vierpoliger Motor von 1,5 kW, Getriebe 10, senkrechtes Riemenhubwerk, feldorientiert), beide mit `[estimate]`-Werten. Die S1-Prüfung von Siemens („motor-s1“) gilt einem Servomotor und wird für die anderen Arten nicht gemacht; „stepper-synchronism“ beurteilt den höchsten Lastwinkel eines Schrittmotors über den Durchlauf gegen den Kippwinkel π/2 (über π hat er Schritte verloren). Tests: `crates/sim-machines/tests/motor_kinds.rs`.
+**Maschinendateien und Prüfurteile.** [`machines/stepper-axis.toml`](../../machines/stepper-axis.toml) (ein NEMA-23-Schrittmotor an einer kleinen Riemenachse, 48 V, 16 Mikroschritte), [`machines/stepper-servo-axis.toml`](../../machines/stepper-servo-axis.toml) (dieselbe Achse mit einem geregelten EMMT-ST-57-M von Festo, dreimal so schnell) und [`machines/induction-lift.toml`](../../machines/induction-lift.toml) (ein vierpoliger Motor von 1,5 kW, Getriebe 10, senkrechtes Riemenhubwerk, feldorientiert), mit `[estimate]`-Werten. Die S1-Prüfung von Siemens („motor-s1“) gilt einem Servomotor und wird für die anderen Arten nicht gemacht; „stepper-synchronism“ beurteilt den höchsten Lastwinkel eines Schrittmotors über den Durchlauf gegen den Kippwinkel π/2 (über π hat er Schritte verloren). Tests: `crates/sim-machines/tests/motor_kinds.rs`.
 ### Start, Disable, Enable
 
 Ein Antrieb beginnt in Ruhe und gibt schon das Moment, das die Last hält, eine hängende Achse sackt also nicht ab: Der Integrator des Drehzahlreglers, das Momentenfilter und die Verzögerung halten dieses Moment, Integrator, Ausgang und Verzögerung des Stromreglers die Spannung R(ϑ) · i, die seinen Strom hält, mit dem Widerstand der Wicklung bei ihrer Starttemperatur (vor dem 14. November 2026 dem kalten: Eine warm gestartete oder eingeschaltete Wicklung begann mit einem Sprung von (R(ϑ) − R) i). Beim Start ist das Haltemoment das Gleichgewicht der Maschine in der Lage, in der das Werkzeug steht (seit dem 15. November 2026; vorher in der Lage, die die Motorgeber lesen, der Vorwärtstransformation der Motorwinkel, die durch die Verdrehung des Getriebes oder die Dehnung eines Riemens einige Mikrometer daneben liegt: an der Einzelachse mit ihrem Spiel 8,7 µm, 5,3e-4 N m gegen 0,8e-4 N m Rastmoment und Zahneingriff). Ein Enable hat keinen Maschinenzustand und hält in der Lage, die die Geber lesen. Beim Start hat der Zwischenkreis die Nennspannung: Die ½ L i² des Haltestroms wird ihm nur bei einem Enable entnommen (unten). Abgeschaltete Antriebe haben kein Moment, keinen Strom und keine Spannung; ihre Wicklungen kühlen ab (mit `effects.winding_heating`), und ihre Zwischenkreise entladen sich (mit `effects.dc_link`). Der Strom in einer Wicklung läuft, wenn die Impulse aufhören, binnen Mikrosekunden über die Dioden des Umrichters in den Zwischenkreis frei, im ersten abgeschalteten Schritt wird also seine Energie ½ L i² zurückgespeist (die Leistung des Antriebs ist in diesem Schritt −½ L i² / dt; ohne simulierten Zwischenkreis geht sie in die Versorgung zurück). Enable startet die Regler neu, haltend, wo die Motoren stehen; eine Wicklung behält ihre Temperatur und ein Zwischenkreis seine Ladung, abzüglich der ½ L i² des Stroms, der die Last hält (unter der Nennspannung gleicht der Gleichrichter das im nächsten Schritt aus). Ein Antrieb, der abgeschaltet hat und wieder eingeschaltet wird, während sein Kreis noch über der Abschaltschwelle liegt, schaltet wieder ab, wenn ihn der Chopper nicht innerhalb des Schritts darunter bringt. Test: `disable_and_enable_conserve_the_electrical_energy` (Wicklungen plus Kondensatoren über Disable und Enable, auf 1e-9 relativ).
@@ -1486,9 +1506,24 @@ m_knee g, u_a = K / a, n_a = K_φ / a, u_b = (R − K) / b, u_rod = (K − P) / 
 und die Stange sind Pendelstützen, ihre Bolzen tragen also dasselbe. Presskraft bei q: min(F_rated, τ_max / |x'|),
 τ_max = Spitzenmoment · Übersetzung · Wirkungsgrad, höchstens das Maximalmoment des Getriebes.
 
-**Grenzen.** Nur die kurbelgetriebene Form (der spindelgetriebene Kniehebel sind dieselben Glieder mit einem linearen
-Gelenk am Knie, nicht gebaut); Glieder, Bolzen und Kurbel sind starr (nur Getriebe und Gestell geben nach); die Dehnung des
-Gestells ist quasistatisch (keine Eigenform des Gestells); das Rückfedern des Teils ist ein Ausblenden über eine Geschwindigkeit, keine Steifigkeit.
+**Form mit Spindel** (`toggle-press-screw`, `Knee::Screw`). Das Gelenk ist der Weg q der Mutter (m); das Schwenklager T = (e, −a)
+steht still, und die Mutter ist l = e − q_d + q von ihm weg, aus |K − T| = l(q) folgt also mit D = K − T
+φ' = l / D·K_φ und φ'' = −(φ'² K_φ·K_φ + D·K_φφ φ'² − 1) / D·K_φ (am Totpunkt
+φ' = −1/a, x'' = −(1/a + 1/b)). Das Gehäuse mit Motor und Spindel schwenkt um α = atan2(D_z, D_x):
+α' = (D × K') / l², α'' = (D × K'') / l² − 2 α' / l. M(q) = J_s α'² + (m_up / 3 + m_knee) a² φ'² + m_x x'²,
+h = (J_s α' α'' + (m_up / 3 + m_knee) a² φ' φ'' + m_x x' x'') q'² + g (m_s l_s cos α α' + (m_knee + m_up / 2) a sin φ φ'
+− m_x x'), J_s, m_s, l_s = `toggle.screw_swing_inertia_kgm2`, `_mass_kg`, `_centre_m`, m_knee mit der Mutter
+(`toggle.nut_mass_kg`). Das Gleichgewicht am Knie bekommt −S n dazu, S = (J_s α̈ + m_s g l_s cos α) / l die Querkraft, die das
+Gehäuse trägt, n quer zur Spindel; ihr Schub `screw.1.thrust` wird aus den Kräften aufgelöst und ist gleich der Gelenkkraft aus
+der Arbeit, M q̈ + h + F x'. Die Spindel ist die der [Spindelachse](#achsen-des-gelenkbaukastens-spindel-zahnstange-linearmotor-rundtisch) hinter der Kupplung: i = 2π / Steigung rad/m, Trägheit auf der
+Rotorseite, Längsfeder mit `effects.screw_stiffness_with_position`, der Vorspannungswiderstand in der Coulomb-Reibung des Gelenks, Prüfungen
+`screw-*`. Kraftvermögen: τ_max i η_s, höchstens C0a / f_s und die Knicklast durch ihre Sicherheit, an der Stelle von τ_max der Kurbel. Der
+Drall des Rotors wirkt längs der Spindel auf das Gestell.
+
+**Grenzen.** Glieder, Bolzen und Kurbel sind starr (nur Getriebe oder Spindel und Gestell geben nach); die Dehnung des
+Gestells ist quasistatisch (keine Eigenform des Gestells); das Rückfedern des Teils ist ein Ausblenden über eine Geschwindigkeit, keine
+Steifigkeit; die Querkraft S auf die Mutter (rund 20 N im Auslieferungszustand) ist in den Kräften, aber nicht in der Lebensdauer der Mutter, und Knicken und
+kritische Drehzahl werden mit dem freien Ende beurteilt, das die Lagerung nennt, nicht mit der Mutter als Stütze (die sichere Seite).
 
 ## Arm auf einer Fahrachse
 
@@ -1939,7 +1974,7 @@ Quelle: [`machine-crank-cam`](../../crates/machine-crank-cam/src/lib.rs); die Me
 [Mechanismen](mechanismen.md#kurbel--und-kurvenmechanismen-machine-crank-cam). Jede ist ein motorgetriebenes Gelenk
 (`chain::JointMachine`), Motor, Getriebe, Antrieb, Reibungsvorsteuerung, `rigid_checks` und die Zweimassenform sind also die
 der Gelenkmaschine; jede kann ihre elektronische Kurvenscheibe fahren (`cam.run`, im Auslieferungszustand aus: Dann laufen die Zyklusabschnitte der Konfiguration).
-Die [Kniehebelpresse](#kniehebelpresse) ist die sechste.
+Die [Kniehebelpressen](#kniehebelpresse), mit Kurbel und mit Spindel, sind zwei weitere.
 
 **Schubkurbel** (`slider-crank`, [`crank.rs`](../../crates/machine-crank-cam/src/crank.rs)): x(θ) = r cos θ + √(l² − r²
 sin² θ) ab der Mitte der Kurbel, θ = 0 am äußeren Totpunkt. Die Masse der Pleuelstange wird bei `rod.crank_end_share` geteilt:
@@ -2264,7 +2299,7 @@ Der Lagefehler des Werkzeugs ist der Plan im Augenblick der Abtastung abzüglich
 
 **Greifer** (`effects.gripper_time`, `[gripper]`, `crates/sim-components/src/gripper.rs`). Backen (`kind = "mechanical"`) schließen in `close_s` und öffnen in `open_s`. Ein Vakuumgreifer (`kind = "vacuum"`): Der Erzeuger mit dem Saugstrom Q evakuiert den Sauger vom Volumen V als Verzögerung erster Ordnung auf sein Vakuum p_v zu, Δp(t) = p_v (1 − e^(−tQ/V)), und das Teil ist gegriffen, wenn der Vakuumschalter p_hold sieht: t_grip = V/Q · ln(p_v / (p_v − p_hold)). Mit Q_vent belüftet lässt er bei p_release los: t_release = V/Q_vent · ln(p_v / p_release). Der Sauger der Fläche A hält längs seiner Achse A · p_hold. Solange der Zyklus für diese Zeit beim Aufnehmen oder Ablegen steht, beurteilt das Prüfurteil zum Einschwingen ihn wie zuvor (die zweite Hälfte der Verweilzeit, die nun mindestens die Zeit des Greifers dauert).
 
-Die Übernahme (`Controller::payload_share`, `Machine::set_payload_share`): Über die Zeit T des Greifers (seine Schließ- oder Öffnungszeit, in ganzen Profiltakten) trägt die Maschine beim Greifen den Anteil s(t) = t / T der Nutzlastmasse und beim Loslassen 1 − t / T, t ab der Ankunft, in jedem Grundschritt ausgewertet; ihr Gewicht, ihre Trägheit und das starre Modell der Vorsteuerung mit ihm. Das Signal `payload` ist dieser Anteil. Eine Aufnahme, die die Maschine dort, wo ihr Werkzeug steht, ablehnt (`Machine::refuses_pick`: die Unterflasche des Krans innerhalb der Nutzlast), wird abgelehnt, wenn der Greifer zu schließen beginnt, bevor sie etwas davon trägt, und der Greifer hält an (`a_pick_with_the_gripper_time_is_refused_as_the_gripper_starts_to_close`). Wo die Maschine die Last mit einem Hub ablegt oder aufnimmt (die Plattform des Scherenhubtischs, die sich auf die Auflage ihrer Last setzt und von ihr abhebt), geht die Last von der Auflage auf die Maschine über, wie die Steifigkeiten von Auflage und Maschine sie sich teilen, über eine Zeit und nicht in einem Grundschritt, und die Rampe steht dafür. Wo Backen oder ein Sauger ein Teil von einer festen Auflage nehmen, trägt die Auflage das Gewicht des Teils, bis die Maschine es abhebt: Das Greifen selbst nimmt kein Gewicht, und die Rampe über die Schließzeit ist dort eine Wahl zur Glättung, nicht die Physik, die das Gewicht mit dem Beginn des Hebens übergäbe. In beiden Fällen: Als Sprung ließen die 200 kg auf dem Scherenhubtisch das Getriebe innerhalb eines Schritts von 15,6 µs von 31,2 auf 37,1 N m schwingen, und die Spitze, die das Prüfurteil sah, hing davon ab, ob die Abtastung eines Grundschritts diese Zacke traf (35,94 / 36,96 N m bei 62,5 / 31,25 µs). Die Gerade ist die einfachste stetige Form; die Steifigkeit der Backen oder der Auflage, die die wirkliche Kurve gibt, ist nicht modelliert. Die Energie, die der Anteil bringt oder nimmt, wird bei jedem Schritt in der Zeile der Nutzlast der Bilanz gebucht. Maschinen, deren Nutzlast keine einfache Masse ist (das Anschlagseil des Brückenkrans, das Schwingen am Gelenkarm), nehmen sie als Sprung, wenn der Greifer fertig ist. Tests: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`, `the_scissor_lifts_budget_closes_while_the_load_is_taken_over` (machine_file_linkage), `every_machine_with_a_payload_mass_carries_the_share_taken_over` (effects).
+Die Übernahme (`Controller::payload_share`, `Machine::set_payload_share`): Über die Zeit T des Greifers (seine Schließ- oder Öffnungszeit, in ganzen Profiltakten) trägt die Maschine beim Greifen den Anteil s(t) = t / T der Nutzlastmasse und beim Loslassen 1 − t / T, t ab der Ankunft, in jedem Grundschritt ausgewertet; ihr Gewicht, ihre Trägheit und das starre Modell der Vorsteuerung mit ihm. Das Signal `payload` ist dieser Anteil. Eine Aufnahme, die die Maschine dort, wo ihr Werkzeug steht, ablehnt (`Machine::refuses_pick`: die Unterflasche des Krans innerhalb der Nutzlast), wird abgelehnt, wenn der Greifer zu schließen beginnt, bevor sie etwas davon trägt, und der Greifer hält an (`a_pick_with_the_gripper_time_is_refused_as_the_gripper_starts_to_close`). Wo die Maschine die Last mit einem Hub ablegt oder aufnimmt (die Plattform des Scherenhubtischs, die sich auf die Auflage ihrer Last setzt und von ihr abhebt), geht die Last von der Auflage auf die Maschine über, wie die Steifigkeiten von Auflage und Maschine sie sich teilen, über eine Zeit und nicht in einem Grundschritt, und die Rampe steht dafür. Wo Backen oder ein Sauger ein Teil von einer festen Auflage nehmen, trägt die Auflage das Gewicht des Teils, bis die Maschine es abhebt: Das Greifen selbst nimmt kein Gewicht, und die Rampe über die Schließzeit ist dort eine Wahl zur Glättung, nicht die Physik, die das Gewicht mit dem Beginn des Hebens übergäbe. In beiden Fällen: Als Sprung ließen die 200 kg auf dem Scherenhubtisch das Getriebe innerhalb eines Schritts von 15,6 µs von 31,2 auf 37,1 N m schwingen, und die Spitze, die das Prüfurteil sah, hing davon ab, ob die Abtastung eines Grundschritts diese Zacke traf (35,94 / 36,96 N m bei 62,5 / 31,25 µs). Die Gerade ist die einfachste stetige Form; die Steifigkeit der Auflage, die die wirkliche Kurve gibt, ist nicht modelliert (die des Griffs ist es mit `effects.gripper_dynamics`: [Der Greifer als bewegter Körper](#der-greifer-als-bewegter-körper)). Die Energie, die der Anteil bringt oder nimmt, wird bei jedem Schritt in der Zeile der Nutzlast der Bilanz gebucht. Maschinen, deren Nutzlast keine einfache Masse ist (das Anschlagseil des Brückenkrans, das Schwingen am Gelenkarm), nehmen sie als Sprung, wenn der Greifer fertig ist. Tests: `the_scissor_lift_takes_its_load_over_linearly_over_the_gripper_time`, `the_scissor_lifts_budget_closes_while_the_load_is_taken_over` (machine_file_linkage), `every_machine_with_a_payload_mass_carries_the_share_taken_over` (effects).
 
 Das Prüfurteil `gripper-hold` (Vakuumgreifer, mit `ratings.gripper_safety_factor` S): Der Sauger sitzt oben auf dem Teil, seine Achse senkrecht. Das gehaltene Teil der Masse m (die Nutzlast) zieht bei der Beschleunigung a des Werkzeugs mit m (a_z + g) vom Sauger ab und schiebt mit m |a_xy| zur Seite, was der Sauger durch Reibung μ (`gripper.friction_coefficient`) auf dem hält, was der Zug von seiner Kraft übrig lässt; es rutscht, wenn m |a_xy| > μ (A p_hold − m (a_z + g)). Das Prüfurteil beurteilt das Höchste, was das Teil über den gemessenen Durchlauf verlangt, m (a_z + g) + m |a_xy| / μ, gegen A p_hold / S. Die Beschleunigung ist die des Werkzeugs längs seiner Achsen x, y, z (in m), aus seiner im Abstand einer Millisekunde abgetasteten Geschwindigkeit, solange der Greifer hält und nicht arbeitet; eine Maschine ohne solche Achsen wird nicht beurteilt. Der Optimierer beurteilt es wie jedes andere Prüfurteil. Tests: `the_vacuum_gripper_takes_the_hand_calculated_times_and_holds_area_times_pressure`, `the_part_asks_the_hold_exactly_at_the_hand_calculated_slip_acceleration` (gripper.rs); `the_gripper_time_lengthens_the_dwells_and_moves_the_payload_switch_by_hand`, `the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps_to_it` (Einzelachse).
 
@@ -2614,7 +2649,8 @@ Je Motor:
 | `motor-peak` | Auslastung | 1 |
 | `motor-thermal` | eingeschwungene Übertemperatur der Wicklung | `motor.rated_temperature_rise_k` |
 | `motor-s1` | effektives Moment, nur Servomotoren, wo die Konfiguration `motor.stall_current_a` hat (siehe [S1-Prüfung](#drehmoment-drehzahl-kennlinie)) | das S1-Moment bei der mittleren Drehzahl (`s1_torque`) |
-| `stepper-synchronism` | der höchste Lastwinkel eines Schrittmotors über den Durchlauf, elektrisch in rad (über π hat er Schritte verloren); nur bei `motor.kind = "stepper"` (siehe [Schrittmotor](#schrittmotor)) | π/2, der Kippwinkel |
+| `stepper-synchronism` | der höchste Lastwinkel eines Schrittmotors über den Durchlauf, elektrisch in rad (über π hat er Schritte verloren); nur bei `motor.kind = "stepper"` an einem gesteuerten Antrieb (siehe [Schrittmotor](#schrittmotor)) | π/2, der Kippwinkel |
+| `stepper-torque-reserve` | der kleinste Anteil seiner Drehmoment-Drehzahl-Kennlinie, der einem geregelten Schrittmotor über den Durchlauf bleibt, 1 − der Wert von `motor-peak`; nur mit `drive.stepper_control = "closed_loop"` (siehe [geregelter Schrittmotor](#geregelter-schrittmotor)) | mindestens `ratings.stepper_torque_reserve` |
 | `motor-speed` | Spitzendrehzahl des Motors in rad/s, wo die Konfiguration eine Höchstdrehzahl angibt (ein Katalogmotor tut es) | `drive.max_speed_rad_s` |
 | `drive-current` | effektiver Strom | `ratings.drive_rated_current_a`: der Bemessungsausgangsstrom des Antriebs (ein mit Namen gewählter Antrieb setzt ihn). Der Effektivwert des Zyklus gegen den Bemessungsstrom: Das Leistungsteil erwärmt sich in Sekunden bis Minuten, etwa so lange, wie ein Zyklus dauert |
 | `drive-peak-current` | Spitzenstrom; mit `effects.drive_current_limit` der vom Drehzahlregler verlangte Strom, wo er höher ist (siehe [Stromgrenze des Antriebs](#stromgrenze-des-antriebs)) | `ratings.drive_max_current_a`: der maximale Ausgangsstrom des Antriebs. Mit dem Effekt bleibt der simulierte Strom darin, und ein Zyklus, der mehr braucht, läuft nach und fällt hier durch; ohne ihn bleibt der Maximalstrom des Motors die Grenze des Laufs |
@@ -3396,8 +3432,8 @@ Die Beschleunigung ist die zweite Differenz des Achswegs (die Lage eines Gebers 
 ## Pneumatikzylinder
 
 Quelle: [`pneumatic.rs`](../../crates/sim-components/src/pneumatic.rs). Eine Maschinendatei hängt einen mit einem Knoten
-`[[machine.cylinder]]` an ([Maschinendateien](maschinendateien.md)); der Zylinder ist keine Werkzeugachse und hat keinen
-Antrieb: Der Zyklus steuert sein Ventil und wartet auf seine Endlagensensoren (`valves` und `wait` in
+`[[machine.cylinder]]` an ([Maschinendateien](maschinendateien.md)). An einem Schaltventil ist der Zylinder keine
+Werkzeugachse: Der Zyklus steuert sein Ventil und wartet auf seine Endlagensensoren (`valves` und `wait` in
 `[[cycle.segment]]`, siehe [config-reference.md](../config-reference.md)). Seine Zustände folgen auf die der Maschine: Kolbenposition x (0 eingefahren, s
 ausgefahren) und Geschwindigkeit v und je Kammer die Masse m und die innere Energie U der Luft, dann laufende Summen für die Bilanzen.
 
@@ -3459,6 +3495,18 @@ den Lastfaktor. Prüfungen: `cushion-energy` (die höchste Bewegungsenergie beim
 `rated_cushion_energy_j`) und `load-factor` (die Kraft, gegen die der Zylinder arbeitet, Last und Gewicht, durch p_g A1
 beim Ausfahren oder p_g A2 beim Einfahren, das Ungünstigere, gegen `load_factor_limit`, nach der üblichen Regel 0,7).
 
+**Das Mitfahren** (`effects.cylinder_reaction`, `Ride` in [`pneumatic/servo.rs`](../../crates/sim-components/src/pneumatic/servo.rs)).
+Die bewegte Masse m gehört zu den Massen des Körpers, der den Zylinder trägt. Ein Zylinder längs einer linearen Achse, die ihn
+trägt (schräg zu ihr: mit dem Kosinus), oder auf einem nachgiebigen Grund spürt die Beschleunigung seines Trägers längs seines
+Hubs, −m A, und drückt den Träger mit der Geschwindigkeitsänderung seines Kolbens gegen ihn zurück, −m dv/dt. Beide werden genommen, wie der
+letzte Grundschritt sie hinterließ, 62,5 µs zu spät, über einen Lauf ist also jeder Impuls genau m mal der Geschwindigkeitsänderung. Die Arbeit geht
+durch die Bilanzzeile `power.cylinder_reaction`. Von Hand: Eine Stange von 0,5 kg, die an einem freien Schlitten von zusammen 7,885 kg 100 mm
+ausfährt, schiebt ihn 6,341 mm zurück (`a_cylinder_along_its_carriage_pushes_it_back`). Ein nachgiebiger Grund nimmt den Druck längs des
+ganzen Hubs auf, auch beim Kippen und auch dort, wo keine Werkzeugachse längs liegt (`Machine::base_ride`): 2,5 kg bei 0,3 m/s geben dem Gestell unter einem
+Z-Zylinder 0,75 N s (`a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`); die Zeile enthält diese Arbeit nur, wo der Grund
+in der Bilanz steht (`effects.base_reaction`). Auf einer Drehachse oder auf einer Maschine, die am Werkzeug keine Kraft annimmt,
+wird ein Zylinder abgelehnt.
+
 **Energie.** Der Zylinder ist ein offenes System: `Machine::energy` und die Energieansicht lassen ihn weg. Seine eigene Bilanz: Die
 Änderung von U1 + U2 + ½ m v² + (m g sin + F_load + p_atm (A1 − A2)) x + den Federn der Anschläge ist gleich der Enthalpie aus der
 Versorgung abzüglich der an die Abluft, plus die Wärme aus der Wand, abzüglich der Arbeit der Dichtungen und der Dämpfer der Anschläge, jede
@@ -3467,9 +3515,60 @@ als Zustand integriert.
 **Schritt.** Das Modell ist steif, wo eine Kammer klein ist: Das gerade Ende des Strömungsgesetzes, die Luftfeder des Totvolumens,
 die Anschläge, die Glättung der Dichtung und der Wärmeübergang geben je eine Rate; ein Zylinder, dessen größte Rate mal dem
 Teilschritt des Integrators (`sim.dt_s / sim.substeps`) 2 übersteigt, wird mit `error-cylinder-unstable` abgelehnt, das die Rate
-und den größten Teilschritt nennt, der reichte (RK4 ist bis 2,8 stabil). Nicht modelliert: ein Proportionalventil mit Lageregelkreis
-(Servopneumatik), der Weg des Ventilschiebers (er schaltet nach seiner Verzögerung sofort), die Dynamik der Schläuche (ein Schlauch ist ein
-Strömungselement; sein Volumen gehört in die Totvolumen), die Rückwirkung des Zylinders auf die Achse, die ihn trägt.
+und den größten Teilschritt nennt, der reichte (RK4 ist bis 2,8 stabil). Nicht modelliert: der Schieberweg eines Schaltventils (es schaltet nach seiner Verzögerung sofort), die Dynamik der Schläuche (ein Schlauch ist ein
+Strömungselement; sein Volumen gehört in die Totvolumen), ein Zylinder auf einer Drehachse.
+
+## Servopneumatik
+
+Quelle: [`pneumatic/servo.rs`](../../crates/sim-components/src/pneumatic/servo.rs). Ein Proportionalventil an der Stelle des
+schaltenden und, mit `tool_axis = true` im Knoten, ein Lageregler darauf, der den Zylinder zu einer Achse des
+Werkzeugs macht: Er folgt zusammen mit den Servoachsen dem Sollwert des Zyklus, einer Bahn oder eines Programms, an jeder Stelle seines Hubs.
+
+**Das Ventil** (`valve = "proportional"`), ein 5/3-Schieber mit vier Steuerkanten. Seine Lage y (−1 bis 1 seines Wegs)
+folgt dem Befehl u, der zuerst ein Spiel von der Breite `valve_hysteresis` durchläuft, als Glied zweiter Ordnung:
+
+```text
+y'' = ω² (u − y) − 2 ζ ω y',   ω = 2π f / sqrt(1 − 2ζ² + sqrt(1 + (1 − 2ζ²)²)),   f die Frequenz bei −3 dB
+o(y) = (y − l) / (1 − l), begrenzt auf 0 … 1,   l = valve_overlap
+```
+
+Die Versorgung zur Kolbenseite und die Stangenseite zur Abluft öffnen mit o(y), die beiden anderen Kanten mit o(−y); der Leitwert einer Kante ist o C, in
+Reihe mit dem Schlauch und auf dem Weg hinaus mit der Drossel oder der Bohrung der Dämpfung. Mit einer Unterdeckung (l unter 0) sind alle vier Kanten
+in der Mitte um |l| / (1 + |l|) offen, und Luft läuft geradewegs durch. Von Hand bei 95 Hz und ζ = 0,7: ω = 590,96 1/s; eine
+Kante halb offen, C 1,65 in Reihe mit einem Schlauch von 3,0: 0,8194 l/(s bar)
+(`a_proportional_valve_meters_by_its_spool_s_place`).
+
+**Der Regler** tastet die Lage des Kolbens und die Drücke beider Kammern alle `control_cycle_s` ab; was er ausrechnet, wirkt einen
+Takt später. Auf seinen Luftfedern hat der Kolben die Frequenz
+
+```text
+ω0² = κ (p1 A1² / V1 + p2 A2² / V2) / m
+```
+
+31,4 Hz bei 0,5 kg in Hubmitte eines DSBC-32-100, 14 Hz bei 2,5 kg, fast ohne Dämpfung. Der Regler verlangt den Ruck
+
+```text
+j = j_soll + k2 (a_soll − a) + k1 (v_soll − v) + k0 (x_soll − x)
+k0 = ωc ω0²,  k1 = ω0² + 2 ζc ω0 ωc,  k2 = 2 ζc ω0 + ωc,   ωc = 2π loop_frequency_hz,  ζc = loop_damping
+```
+
+der die Pole auf (s + ωc)(s² + 2 ζc ω0 s + ω0²) legt: Er lässt dem Kolben seine Frequenz und gibt ihm Dämpfung. Dann
+öffnet er das Ventil um das, was diesen Ruck bei den gemessenen Drücken und der gemessenen Lage gibt, die Verstärkungen folgen also dem Hub. a ist
+die Druckkraft durch die Masse (die Rückführung des Differenzdrucks), abzüglich ihres Mittels über 5/ωc, da eine gleichmäßige Reibkraft
+keine Beschleunigung ist. Innerhalb von `standstill_window_m` um einen ruhenden Sollwert bleibt das Ventil in seiner Mitte, damit die Reibung
+es nicht hin und her pendeln lässt.
+
+**Prüfungen.** `cylinder-following` (der größte Abstand vom Sollwert), `cylinder-accuracy` (der größte, sobald der Sollwert
+`settle_time_s` lang geruht hat), `cylinder-valve` (die größte Öffnung, die der Regler verlangte) und `cylinder-stability`: die Spitze von
+|1 / (1 + L)| über Frequenz und Hub, L der am Befehl des Ventils aufgeschnittene Kreis, mit dem Nacheilen des Ventils, den Filtern, der
+Verzögerung und dem Halten des Takts (1,5 Takte) darin. Eine Spitze von 2 lässt mindestens 6 dB Amplitudenreserve und 29° Phasenreserve; ein
+Kreis, dessen Nyquist-Kurve −1 umschließt, ist instabil und wird als 1000 gemeldet. Die Signale `gain_margin` und
+`phase_margin` sind die ungünstigsten über den Hub. An `machines/servo-pneumatic-axis.toml`: 3,1 mm von 10, 0,35 mm von 0,5, 0,16 von 0,9
+und 1,75 von 2. Bei einer verlangten Dämpfung von 1,5 ist das Ventil zu langsam, die Prüfung meldet 1000, und der simulierte Kolben folgt
+5,5 mm dahinter und ruht 0,78 mm daneben, außerhalb der 0,5 mm (`a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot`).
+
+Nicht modelliert: Strömungskräfte am Schieber, eine Drift des Nullpunkts des Ventils, das Rauschen der Drucksensoren und die Laufzeit der Schläuche
+(bei 0,5 m etwa 1,5 ms).
 
 ## Bekannte Vereinfachungen
 
@@ -3477,7 +3576,7 @@ Jede Stelle, an der der Code einen Kommentar `shortcut:` trägt (`git grep -n "s
 
 | Wo | Vereinfachung | Wann ausbauen |
 | --- | --- | --- |
-| [`sim-components/src/pneumatic.rs`](../../crates/sim-components/src/pneumatic.rs), Modul | Die letzten 0,5 % des Druckverhältnisses vor 1 im Strömungsgesetz der ISO 6358 sind eine Gerade durch null (`LINEAR`), nicht die Wurzel. Derselbe Kommentar: Der Zylinder fährt auf der Maschine mit, ohne auf sie zurückzuwirken, exakt nur rechtwinklig zu den linearen Achsen, die ihn tragen, und auf keiner rotatorischen, was `attach` prüft (`along_carrying_axis`) | der laminare Bereich der ISO 6358-3, wenn ein Test gegen Messdaten die letzten 0,5 % eines Drucks braucht |
+| [`sim-components/src/pneumatic.rs`](../../crates/sim-components/src/pneumatic.rs), Modul | Die letzten 0,5 % des Druckverhältnisses vor 1 im Strömungsgesetz der ISO 6358 sind eine Gerade durch null (`LINEAR`), nicht die Wurzel. | der laminare Bereich der ISO 6358-3, wenn ein Test gegen Messdaten die letzten 0,5 % eines Drucks braucht |
 | [`sim-components/src/mech.rs`](../../crates/sim-components/src/mech.rs), `Lugre::eval` | Borsten, die sich schneller als `BRISTLE_RATE_MAX` einschwängen, schwingen sich mit dieser Rate ein, ihre Kraft so skaliert, dass das Gleiten weiterhin das Niveau nimmt | den Reibungszustand implizit rechnen, wenn je zählt, was Borsten innerhalb von 10 µs tun |
 | [`sim-components/src/path.rs`](../../crates/sim-components/src/path.rs), `smoothed` | Die Durchläufe der Geschwindigkeitskurve enden bei einer Änderung von 1e-7 ihres Höchstwerts oder nach `CURVE_SWEEPS`; eine scharfe Senke konvergiert um etwa 1 % je Durchlauf | die Biegungen direkt lösen (eine Parabel um jede Senke), wenn die Senken einer Maschine mehr brauchen |
 | [`sim-components/src/analysis.rs`](../../crates/sim-components/src/analysis.rs), `repeating_peak` | Wo das Überlastabbild des Antriebs im Durchlauf abschaltete, senkte der Antrieb seinen Strom, und das Abbild ist in seinem Anfang nicht mehr linear; die Spitze ist die des Durchlaufs, wie er lief, korrigiert, als wäre es das (sie liegt ohnehin auf oder über der Abschaltung) | — (das Prüfurteil fällt in beiden Fällen durch) |
@@ -3599,6 +3698,58 @@ schnelleres Schwingen ist nicht im Kollektiv. Jede Prüfung ist ein Anteil desse
 - **Es ist eine Auslegungsprüfung und kein Nachweis**: Die Formeln sind die der genannten Normen, geprüft an den veröffentlichten Beispielen, die in der
   [Validierung](validierung.md) stehen; die Normen selbst haben mehr Bedingungen, als hier abgefragt werden. EN 1993-1-9 ist in ihrer Ausgabe von 2005 gemeint; die Ausgabe von 2025 war
   nicht verfügbar.
+
+## Der Greifer als bewegter Körper
+
+Quelle: [`grasp.rs`](../../crates/sim-components/src/grasp.rs). Mit `effects.gripper_dynamics` (und `effects.gripper_time`)
+bewegt sich der Greifer aus `[gripper]` und baut seine Kraft auf, das Teil schwingt auf der Nachgiebigkeit der Finger oder Sauger, rutscht, wo
+die Reibung es nicht hält, und drückt die Maschine zurück. Mitgeliefert an `machines/gripper-portal.toml`.
+
+**Die Kraft des Griffs** N(t).
+
+- Sauger der Fläche A an einem Volumen V: ein Ejektor, dessen Durchfluss geradlinig von Q auf null bei seinem Endvakuum
+  p_v fällt, gegen ein Leck an den Lippen, das bei p_v Q_l beträgt: V dp/dt = Q (p_v − p) − Q_l p; belüftet V dp/dt = −Q_vent p; N = A p. Das
+  Vakuum endet bei p_v Q / (Q + Q_l) mit der Zeitkonstante V / (Q + Q_l).
+- Backen, jede eine Masse, laufen von ihrem Anschlag in offener Stellung auf das Teil. Die Nachgiebigkeit von Finger und Teil gibt die Kraft,
+  N = k s + c s', nie einen Zug. `jaw_drive = "pneumatic"`: ein Kolben zwischen zwei Kammern, die sich durch C und b des Ventils
+  (ISO 6358) bei Umgebungstemperatur füllen und leeren. `"electric"`: ein Antrieb, der die Backen mit einer Geschwindigkeit fährt und mit einer
+  höchsten Kraft drückt. Trockene Reibung wirkt gegen beide.
+
+Der Griff ist bei `holding_pressure_pa` oder `grip_force_n` gemacht, und die Bewegung beginnt; die Kraft steigt weiter. Losgelassen ist bei
+`release_pressure_pa` oder wenn die Backen `jaw_clearance_m` vom Teil weg sind. Ein Lauf desselben Modells am Anfang gibt die
+Greifzeiten des Zyklus; `close_s` und `open_s` werden nicht gelesen.
+
+**Das Teil** (Masse m, Trägheit I, Schwerpunkt c unter dem Griff) hängt in jeder Richtung an einer Feder mit Dämpfer: seitlich
+längs x und y, längs z, Kippen um x und y, Drehen um z. Mit u der Verschiebung des Griffs längs x, φ dem Kippen, f der
+Kraft je kg, die das Teil verlangt (Beschleunigung, Drehen, Gewicht), und α der Drehbeschleunigung des Werkzeugs:
+
+```text
+m (u'' − c φ'') = −m f_x − S,   I φ'' = −I α − k_t φ − c_t φ' − c S − m f_z c φ,   S = k (u − u0) + c_u (u − u0)'
+```
+
+u0 ist, wo der Griff haftet. Er rutscht (Coulomb), wo die Kraft quer zum Griff mehr ist als
+
+| | seitlich | längs z | um z |
+| --- | --- | --- | --- |
+| Sauger | μ (N − Zug längs z) | löst sich, wo der Zug N übersteigt | 2/3 μ (N − Zug) r |
+| Backen, die längs x des Werkzeugs schließen | y mit z: 2 μ N; x: N, wo die Finger nachgeben | mit y | 4/3 μ N r |
+
+r = `lever_m`. Ein Teil, das sich löst oder um `lose_slip_m` gerutscht ist, ist verloren: Die Maschine fährt ohne es weiter, bis sie das
+nächste greift. Während der Griff gemacht oder gelöst wird, trägt und hält das, worauf das Teil steht, den Rest von ihm.
+
+**Die Maschine** hat die Nutzlast als eine Masse, die fest an ihr sitzt. Dazu gibt der Griff S + m f_x längs x und ebenso in den
+anderen Richtungen, als Kraft und Moment am Werkzeug. Die Kraft wird für die Mitte des kommenden Schritts ausgerechnet, aus der
+Beschleunigung, wie sie sich ändert, und über ihn gehalten; ihre Arbeit steht in der Bilanzzeile der Nutzlast. Von Hand: Ein Schlitten von 6,385 kg und ein Teil von
+2 kg an 1e5 N/m schwingen in 24,52 ms gegeneinander (`a_free_carriage_and_its_part_swing_against_each_other`).
+
+**Prüfungen.** `part-slip`: der größte Rutschweg des Teils im Griff, gegen `ratings.part_slip_tolerance_m` (1000: verloren).
+`part-placed`: wie weit sein Schwerpunkt beim Loslassen neben seinem Platz im Griff stand, durch Rutschen und Schwingen, gegen
+`ratings.part_place_tolerance_m`. Signale `gripper.force`, `gripper.vacuum`, `gripper.jaw`, `gripper.part_shift`,
+`gripper.part_sag`, `gripper.part_slip`. Am Förderband (`[conveyor]`) schließt der Greifer `grip_s` lang: Eine zu kurze Zeit zeigt sich als
+verlorenes Teil.
+
+Weggelassen: die Nachgiebigkeit des Teils selbst, die Verschiebung seines Gewichts quer zum Griff im Moment am Werkzeug (m g u), Backen, die
+ungleichmäßig schließen, Backen, die in die Lücke eines verlorenen Teils weiterlaufen, und die Energie, die den Greifer bewegt (Druckluft, sein Antrieb).
 
 ## Ein Produkt, das kippt oder rutscht
 

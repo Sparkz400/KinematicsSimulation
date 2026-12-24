@@ -185,7 +185,7 @@
         },
         "quantity": {
           "type": "string",
-          "description": "What the curve is: peak_torque_48v, the peak torque at 48 V DC without field weakening."
+          "description": "What the curve is: peak_torque_48v, the peak torque at 48 V DC without field weakening; field_weakened_peak_torque_48v, the same with it."
         },
         "speed_rad_s": {
           "type": "number",

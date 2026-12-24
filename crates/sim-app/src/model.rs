@@ -965,7 +965,7 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 87] = [
+pub const CHECKS: [&str; 94] = [
     "balancer-stroke",
     "balancer-rope",
     "brake-holds-alone",
@@ -988,6 +988,7 @@ pub const CHECKS: [&str; 87] = [
     "motor-peak",
     "motor-thermal",
     "stepper-synchronism",
+    "stepper-torque-reserve",
     "motor-s1",
     "motor-speed",
     "pulley-torque",
@@ -1040,6 +1041,8 @@ pub const CHECKS: [&str; 87] = [
     "fits-space",
     "supply-power",
     "gripper-hold",
+    "part-slip",
+    "part-placed",
     "product-tip",
     "product-slip",
     "liquid-spill",
@@ -1053,6 +1056,10 @@ pub const CHECKS: [&str; 87] = [
     "parts-missed",
     "cushion-energy",
     "load-factor",
+    "cylinder-following",
+    "cylinder-accuracy",
+    "cylinder-valve",
+    "cylinder-stability",
 ];
 /// The parts of a motor's torque in the effect view, in the order of `TORQUE_PARTS`, and the torque itself.
 const BREAKDOWN_KEYS: [&str; 5] = [

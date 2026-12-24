@@ -8,7 +8,7 @@
 //!   mechanical cam, its lift law, contact force and pressure angle.
 //! - `toggle-press`: a crank pushing the knee of two links in line between the frame and the ram, a knuckle-joint press:
 //!   the force amplification towards the links' dead centre, the frame's stretch, the force capacity over the stroke
-//!   (`toggle`).
+//!   (`toggle`). `toggle-press-screw`: the same links, the knee on the nut of a ball screw.
 //! - `geneva-drive` and `cam-indexer`: a rotary indexing table stepped on a station per turn of its driver, by a Geneva
 //!   wheel (its infinite jerk at the pin's entry) or by a cam index drive with the modified sine (`indexer`): the
 //!   contact force, the index accuracy in the dwell and the table's settling after each index.
@@ -39,7 +39,7 @@ pub use disc::DiscCam;
 pub use indexer::{Drive, Indexer, modified_sine};
 pub use knife::RotaryKnife;
 pub use saw::FlyingSaw;
-pub use toggle::TogglePress;
+pub use toggle::{Knee, TogglePress};
 
 const I18N: &[(&str, &str)] = &[("en", include_str!("../i18n/en.ftl")), ("de", include_str!("../i18n/de.ftl"))];
 
@@ -75,6 +75,13 @@ entry!(ROTARY_KNIFE, "rotary-knife", "rotary-knife.toml", knife::build, NO_TWIST
 entry!(FLYING_SAW, "flying-saw", "flying-saw.toml", saw::build, NO_TWIST_LIFT_OFF_OR_LINKS);
 entry!(DISC_CAM, "disc-cam", "disc-cam.toml", disc::build, &["table_twist", "link_bending", "link_bending_reaction"]);
 entry!(TOGGLE_PRESS, "toggle-press", "toggle-press.toml", toggle::build, NO_TWIST_LIFT_OFF_OR_LINKS);
+entry!(
+    TOGGLE_PRESS_SCREW,
+    "toggle-press-screw",
+    "toggle-press-screw.toml",
+    toggle::build_screw,
+    NO_TWIST_LIFT_OFF_OR_LINKS
+);
 const INDEXER: &[&str] = &["follower_lift_off", "link_bending", "link_bending_reaction"];
 entry!(GENEVA_DRIVE, "geneva-drive", "geneva-drive.toml", indexer::build_geneva, INDEXER);
 entry!(CAM_INDEXER, "cam-indexer", "cam-indexer.toml", indexer::build_cam, INDEXER);
@@ -246,5 +253,7 @@ mod disc_tests;
 mod indexer_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod toggle_screw_tests;
 #[cfg(test)]
 mod toggle_tests;

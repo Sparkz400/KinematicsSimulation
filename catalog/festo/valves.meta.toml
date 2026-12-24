@@ -3,7 +3,7 @@ class = "pneumatic_valve"
 key = ["part_number"]
 default_source = "datasheets_2026"
 notes = '''
-Read by: parts.valve (sim-components catalog/elements.rs); the check festo_valves_agree_with_iso_6358.
+Read by: parts.valve and the servo valve of a [cylinder] (sim-components catalog/elements.rs); the check festo_valves_agree_with_iso_6358.
 Solenoid valves VUVS-L20 (G1/8) and VUVS-L25 (G1/4) without plug, and the proportional directional control valves MPYE
 with a 0 to 10 V set value (those with 4 to 20 mA have the same flow). One data sheet per part number; the printed "C value" [l/sbar] is
 the sonic conductance dm3/(s bar) and "b value" the critical pressure ratio of ISO 6358.

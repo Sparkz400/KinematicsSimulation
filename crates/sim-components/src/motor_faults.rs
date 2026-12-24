@@ -48,7 +48,7 @@ fn hall_share(e: f64, stuck: bool) -> f64 {
     }
 }
 
-/// How often per revolution of the shaft a servo's torque swings with a fault `kind` of its winding, inverter or sensors, for the
+/// How often per revolution of the shaft the torque of a servo or a stepper under control swings with a fault `kind` of its winding, inverter or sensors, for the
 /// diagnosis; `None` for one that has no pattern of the shaft's.
 pub fn order(kind: &str, p: &DriveParams) -> Option<f64> {
     let per_electrical_turn = match kind {
@@ -57,7 +57,13 @@ pub fn order(kind: &str, p: &DriveParams) -> Option<f64> {
         "hall_steps" => 6.0,
         _ => return None,
     };
-    (matches!(p.motor, Motor::Servo) && p.pole_pairs > 0.0).then_some(per_electrical_turn * p.pole_pairs)
+    // (A stepper under control is the same with its teeth for pole pairs.)
+    let on_the_rotor = match &p.motor {
+        Motor::Servo => true,
+        Motor::Stepper(s) => s.closed,
+        Motor::Induction(_) => false,
+    };
+    (on_the_rotor && p.pole_pairs > 0.0).then_some(per_electrical_turn * p.pole_pairs)
 }
 
 impl Drive {
@@ -176,7 +182,7 @@ impl Drive {
     /// After the step's torque is known (`winding_stepped`): the torque the shaft had of it.
     pub(crate) fn torque_with_faults(&mut self, p: &DriveParams) {
         if self.faults.turns_shorted != 0.0 && !matches!(p.motor, Motor::Induction(_)) {
-            let (angle, speed) = (self.phases.angle, self.phases.speed);
+            let (angle, speed) = self.seen(p, self.phases.angle, self.phases.speed);
             self.torque -= self.shorted_drag(p, &self.phases.x, angle, speed) * speed;
         }
         self.torque = self.turned_back(p, self.torque);
@@ -245,10 +251,10 @@ impl Drive {
         self.faults.sink = target + (self.faults.sink - target) * kept;
     }
 
-    /// The motor's rated current as `phase_current` counts it: a stepper drive's is the vector it holds.
+    /// The motor's rated current as `phase_current` counts it: an open-loop stepper drive's is the vector it holds.
     fn phase_current_of(&self, p: &DriveParams) -> f64 {
         match &p.motor {
-            Motor::Stepper(s) => s.current,
+            Motor::Stepper(s) if !s.closed => s.current,
             _ => p.rated_current,
         }
     }

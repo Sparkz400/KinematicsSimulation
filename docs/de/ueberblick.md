@@ -23,7 +23,7 @@ Für eine Maschine, die in einer Konfigurationsdatei beschrieben ist, liefert es
 - aus einer Antriebsaufzeichnung: die Masse der Nutzlast, je Motor zusätzliche Trägheit, Reibung und konstantes Moment (je Glied bei den Robotern) und die Steifigkeit des Riemens aus seinen Bewegungen
 - was ein eigener Regler mit der Maschine macht: Momenten- oder Drehzahlregelung je Motor aus der FMU oder aus Pythons `ks.Sim`, beurteilt mit derselben Analyse und denselben Prüfungen wie der eingebaute Antrieb
 
-Die Motoren sind permanenterregte Servomotoren, zweiphasige Hybrid-Schrittmotoren an einem gesteuerten Antrieb ohne Rückführung oder Asynchronmotoren an einem Frequenzumrichter (U/f oder feldorientiert); eine Maschinendatei kann Pneumatikzylinder mit ihren Ventilen neben die Servoachsen setzen.
+Die Motoren sind permanenterregte Servomotoren, zweiphasige Hybrid-Schrittmotoren, an einem gesteuerten Antrieb ohne Rückführung oder geregelt an einem Geber, oder Asynchronmotoren an einem Frequenzumrichter (U/f oder feldorientiert); eine Maschinendatei kann Pneumatikzylinder mit ihren Ventilen neben die Servoachsen setzen.
 
 Was hinter den Zahlen steht ([docs/de/validierung.md](validierung.md)):
 
@@ -95,6 +95,7 @@ geneva-drive	Indexing table with Geneva drive
 cam-indexer	Indexing table with cam index drive
 mover-track	Mover track (independent movers on a closed loop)
 overhead-crane	Overhead crane (bridge, trolley, hoist)
+toggle-press-screw	Toggle press driven by a ball screw
 ```
 
 Eine Maschinendatei läuft wie eine eingebaute Maschine: `sim-cli verdicts --machine-file machines/h-bot.toml` oder `sim-app --machine-file machines/h-bot.toml`.

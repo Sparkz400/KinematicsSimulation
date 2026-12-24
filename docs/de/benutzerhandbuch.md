@@ -303,6 +303,8 @@ Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wi
 | `settling-angle` | Verdrehung gegen das Ziel beim Verweilen | `dwell_angle_error_peak_rad` | `ratings.settling_tolerance_rad` | rad |
 | `tracking` | Abstand vom Sollwert in der Bewegung | `tracking_error_peak_m` | `ratings.tracking_tolerance_m` (keine mitgelieferte Konfiguration setzt ihn) | m |
 | `tracking-angle` | Verdrehung gegen den Sollwert in der Bewegung | `tracking_angle_error_peak_rad` | `ratings.tracking_tolerance_rad` (keine mitgelieferte Konfiguration setzt ihn) | rad |
+| `part-slip` | Rutschweg des Teils im Griff | größter Rutschweg des Teils im Griff (mit `effects.gripper_dynamics`; 1000: verloren) | `ratings.part_slip_tolerance_m` | m |
+| `part-placed` | Abstand des Teils von seinem Platz beim Ablegen | wie weit das Teil beim Ablegen neben seinem Platz im Griff stand (mit `effects.gripper_dynamics`) | `ratings.part_place_tolerance_m` | m |
 | `brake-reserve` | Moment, das die Haltebremse gegen die Schwerkraft hält | Moment in Ruhe in der ungünstigsten Pose mit Nutzlast (mit `effects.holding_brake`) | das untere Ende des Bremsmoments durch `safety.brake_reserve` | N m |
 | `gripper-hold` | Kraft, die das gehaltene Teil vom Sauggreifer verlangt | das Meiste von m (a_z + g) + m \|a_xy\| / μ (mit einem Sauggreifer in `[gripper]`) | seine Haltekraft A p_hold durch `ratings.gripper_safety_factor` | N |
 | `belt-tension` | Größte Riemenkraft | größte Riemenkraft | `ratings.belt_max_tension_n` | N |
@@ -337,6 +339,24 @@ Grenzen bei dieser Aufgabe:
 - Die Motor-, Reibungs- und Antriebswerte der Standardkonfigurationen sind Platzhalter. Worauf die absoluten Zahlen beruhen, steht im README.
 
 **Die Zeit des Greifers, und ob ein Sauggreifer hält.** Ohne Weiteres greift der Greifer bei Ankunft sofort und lässt sofort los. Mit `effects.gripper_time` und einer Tabelle `[gripper]` (siehe die [Konfigurationsreferenz](../config-reference.md#gripper)) brauchen Backen `close_s` und `open_s`, ein Sauggreifer die Zeit, in der sein Vakuumerzeuger den Sauger bis zur Schaltschwelle evakuiert, und die Zeit des Belüftens (ein Aufbau erster Ordnung aus Saugervolumen und Saugleistung). Das Verweilen an Aufnahme und Ablage dauert mindestens so lange, und die Maschine übernimmt die Masse der Last über diese Zeit linear (beim Greifen von keiner bis zur ganzen, beim Loslassen zurück zu keiner) statt in einem Schritt; ein kurzes Verweilen verlängert den Zyklus: an der Linearachse verlängern Backen von 0,3 s und 0,25 s gegen Verweilzeiten von 0,1 s ihn um 0,35 s. Mit einem Sauggreifer und `ratings.gripper_safety_factor` beurteilt das Urteil `gripper-hold` das Meiste, was das gehaltene Teil vom Sauger verlangt, m (a_z + g) + m |a_xy| / μ aus der Beschleunigung des Werkzeugs, gegen die Haltekraft A p_hold durch den Faktor: an der starren Linearachse (10 m/s², 2 kg, μ 0,5) 61,86 N, die ein Sauger von 70 N hält und einer von 55 N nicht. Ein schnellerer Zyklus erhöht den Wert, und `optimise` hört auf, wo der Sauger noch hält. Von den mitgelieferten Konfigurationen hat der Scherenhubtisch sie eingeschaltet: seine 200 kg werden über je 0,3 s (eine Schätzung) auf die Plattform abgesetzt und von ihr abgehoben, und die Spitze seines Getriebes hängt nicht mehr vom Basisschritt ab (33,28 N m bei 62,5 µs, 33,29 N m bei 31,25 µs; 35,94 und 36,96 N m, als die Last in einem Schritt kam).
+
+**Ein Greifer, der sich bewegt, und ein Teil, das in ihm schwingt.** `effects.gripper_dynamics` simuliert den Greifer
+selbst: Backen mit Druckluft oder elektrischem Antrieb oder Sauger an einem Ejektor, deren Kraft sich beim Schließen
+aufbaut; und das Teil auf der Nachgiebigkeit der Finger oder Sauger. Es schwingt mit den Bewegungen, rutscht, wo die
+Reibung nicht reicht, und drückt die Maschine zurück.
+
+```text
+$ sim-cli verdicts --machine-file machines/gripper-portal.toml
+$ sim-cli verdicts --machine-file machines/gripper-portal.toml --set gripper.friction_coefficient=0.05
+$ sim-cli run --machine-file machines/gripper-portal.toml --cycle --time 4 --out grip.csv
+```
+
+`part-slip` sagt, wie weit das Teil gerutscht ist, `part-placed`, wie weit es beim Ablegen neben seinem Platz war. In der
+zweiten Zeile sind die Backen zu glatt: Das Teil fällt heraus, und `part-slip` meldet 1000. Die Signale `gripper.*` zeigen die
+Kraft, das Vakuum oder den Weg der Backe und das Schwingen des Teils. Ist `part-placed` zu groß, das Teil ausschwingen
+lassen (längeres Verweilen, weniger Ruck) oder steifere Finger nehmen; rutscht es, fester greifen oder griffigere
+Beläge nehmen. Für eine andere Maschine die Tabelle [`[gripper]`](../config-reference.md#gripper) übernehmen und
+`gripper_time` und `gripper_dynamics` einschalten.
 
 **Ein Zwischenkreis für alle Antriebe.** `effects.shared_dc_link` (Gemeinsamer Zwischenkreis aller Antriebe; abgeschaltet, braucht `effects.dc_link`) gibt den Antrieben einer Maschine einen gemeinsamen Zwischenkreis, wie an einem Line Module eines SINAMICS S120. Was ein bremsender Motor zurückspeist, nimmt ein treibender auf; nur die Summe der Leistungen lädt die Kondensatoren. Der Zwischenkreis hat die Kapazität aller Antriebe zusammen (jeder bringt `ratings.dc_link_capacitance_uf` mit), einen Bremschopper mit einem Bremswiderstand der Leistungen aus `[ratings]` und eine Abschaltung. Jeder Motor zeigt dann dieselbe Zwischenkreisspannung und dieselbe Leistung am Bremswiderstand, und die Prüfungen zum Bremsen erscheinen einmal je Motor mit denselben gemeinsamen Werten. An einer Maschine mit einem Antrieb ändert der Schalter nichts.
 
@@ -1561,6 +1581,11 @@ ihrem Ziel stehen. Im Oszilloskop bleibt der Stößel 0,23 mm über dem unteren 
 (`ram.height`, die Auffederung des Gestells, `effects.frame_stretch`), und in der Rast im Totpunkt bleibt die Presskraft,
 während das Moment des Motors fast auf nichts fällt.
 
+`toggle-press-screw` ist dieselbe Presse mit dem Knie auf der Mutter eines Kugelgewindetriebs: kein Getriebe, und neben
+den Prüfungen der Presse die der Spindel (`screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life`). Die
+Kraft wächst ebenso zum Totpunkt hin: die 15 N m des Motors geben 5458 N am Stößel, wenn er 55 mm oben steht, und die
+Nennkraft von 20 kN ab 6,5 mm.
+
 ## Einen Hexapod oder einen Seilroboter auslegen
 
 Zwei Parallelkinematiken mit allgemein gehaltenen Maßen und Siemens-Motoren 1FK2105-4AF an S210-Antrieben (jeder andere
@@ -1683,10 +1708,11 @@ nahe einer Singularität (`workspace.max_condition_number`; waagrecht ist die Ko
 
 `motor.kind` setzt einen anderen Motor hinter den Antrieb (siehe [Modellreferenz](modellreferenz.md#schrittmotor) und
 [Konfigurationsreferenz](../config-reference.md#motor-kinds)); ohne den Schlüssel behält jede Maschine ihren Servomotor.
-Zwei Maschinendateien zeigen sie, beide mit [estimate]-Werten:
+Drei Maschinendateien zeigen sie, mit [estimate]-Werten, wo der Katalog keine hat:
 
 ```text
 $ sim-cli verdicts --machine-file machines/stepper-axis.toml
+$ sim-cli verdicts --machine-file machines/stepper-servo-axis.toml
 $ sim-cli verdicts --machine-file machines/induction-lift.toml
 $ sim-cli verdicts --machine-file machines/induction-lift.toml --set geometry.incline_deg=0 --set 'drive.induction_control="vf"'
 ```
@@ -1705,11 +1731,22 @@ Haltemoments. Drei Prüfungen legen ihn aus:
   ((R I + k_E ω)² + (N ω L I)² = U²), darüber fallend: 44 % im mitgelieferten Zyklus. Das Drehmoment-Drehzahl-Diagramm
   zeigt die Kennlinie.
 - `motor-thermal`: Ein Schrittmotor führt seinen Strom auch im Stillstand; die Wicklung erreicht 59 K von ihren 80 K. Mit
-  den vollen 3,96 A läge sie bei ihrer Bemessungserwärmung.
+  den vollen 3,96 A läge sie bei ihrer Bemessungserwärmung. `effects.standstill_current_reduction` senkt den Strom, sobald
+  der Motor `drive.standstill_delay_s` lang steht: beim halben Strom ein Viertel der Wärme und das halbe Haltemoment.
 
 Die S1-Prüfung von Siemens (`motor-s1`) gilt für Servomotoren und entfällt. Im Oszilloskop zeigt die Motordrehzahl das
 Nachschwingen des Läufers an seiner Feder nach jeder Bewegung (hier etwa 60 Hz, sqrt(N T_halt / J) / 2π mit der
 Trägheit der Last) und der Schleppfehler den Lastwinkel am Motor: die wahre Lage gegen die gezählte.
+
+**Dieselbe Achse geregelt.** `machines/stepper-servo-axis.toml` gibt der Achse einen Schrittmotor mit Geber und einen
+feldorientierten Antrieb (`drive.stepper_control = "closed_loop"`), den EMMT-ST-57-M von Festo aus dem Katalog. Der
+Antrieb stellt nur den Strom ein, den das Moment braucht, und regelt Drehzahl und Lage wie ein Servoantrieb. Der Motor
+kann deshalb nicht außer Tritt fallen: Die Achse fährt dreimal so schnell und beschleunigt dreimal so stark, wird 4 K
+statt 59 K warm und steht höchstens 0,05 mm neben ihrem Ziel. Der Lastwinkel wird nicht geprüft; an seiner Stelle verlangt
+`stepper-torque-reserve`, dass ein Anteil der Drehmoment-Drehzahl-Kennlinie frei bleibt (`ratings.stepper_torque_reserve`,
+20 %), hier 42 %. Mit 12 kg bleibt nichts übrig und die Prüfung schlägt fehl, die Achse eilt aber nur nach und kommt an.
+Mit `effects.field_weakening` dreht der Motor über 2600 min⁻¹ hinaus, nach der zweiten Kurve des Herstellers mit
+Feldschwächung. Der Drehzahlregler ist mit `sim-cli margins --machine-file machines/stepper-servo-axis.toml` eingestellt.
 
 **Ein Hubwerk mit Asynchronmotor.** Ein vierpoliger Motor mit 1,5 kW, 400 V, 50 Hz (1440 min⁻¹, 10 N m) über ein Getriebe
 10 an einem senkrechten Riemenhubwerk mit 50 kg, feldorientiert (`drive.induction_control = "foc"`) unter dem Drehzahl-
@@ -1773,9 +1810,25 @@ Schritt zu klein ist, wird mit `error-cylinder-unstable` abgelehnt; die Meldung 
 er braucht (`sim.substeps`).
 
 Festo druckt für kein VUVG-Ventil C und b; die des ausgelieferten Ventils sind aus seinem Normalnenndurchfluss
-geschätzt. Ein VUVS-L oder MPYE mit Namen (`--valve VUVS-L20-M52-MD-G18-F7`) bringt gedruckte Werte mit. Der Zylinder
-wirkt nicht auf die Achse zurück, die ihn trägt (seine Masse gehört in die des Schlittens), und
-ein Proportionalventil gibt es noch nicht.
+geschätzt. Ein VUVS-L oder MPYE mit Namen (`--valve VUVS-L20-M52-MD-G18-F7`) bringt gedruckte Werte mit; mit dem MPYE
+wird das Ventil ein Proportionalventil. Die bewegte Masse gehört in die des Schlittens; ein Zylinder, der längs der
+Achse liegt, die ihn trägt, drückt diese zurück.
+
+**Eine pneumatische Achse, die überall anhält.** Mit Proportionalventil und Lageregler ist der Zylinder eine Achse des
+Werkzeugs. `machines/servo-pneumatic-axis.toml` hat eine: `tool_axis = true` im Knoten `[[machine.cylinder]]`, Ziele mit
+zwei Zahlen (`target = [0.1, 0.04]`) und die Werte des Reglers in `[cylinder_z]`.
+
+```text
+$ sim-cli verdicts --machine-file machines/servo-pneumatic-axis.toml
+$ sim-cli verdicts --machine-file machines/servo-pneumatic-axis.toml --set cylinder_z.loop_damping=1.5
+```
+
+Vier Prüfurteile bewerten sie: wie weit sie hinter ihrem Sollwert liegt (`cylinder-following`), wie genau sie auf ihm ruht
+(`cylinder-accuracy`), wie viel vom Ventil sie braucht (`cylinder-valve`) und ob der Regelkreis mit Reserve stabil ist
+(`cylinder-stability`: höchstens 2; 1000 heißt instabil, wie in der zweiten Zeile). Zum Einstellen zuerst `loop_damping`
+erhöhen, dann `loop_frequency_hz`, solange `cylinder-stability` unter 2 bleibt. Reicht das nicht, hilft ein schnelleres
+Ventil (`valve_bandwidth_hz`), ein größerer Kolben oder mehr Masse. In Ruhe sind einige Zehntelmillimeter zu erwarten,
+nicht die Hundertstel einer Servospindel.
 
 ## Mit einer Kraft pressen oder auf einen Anschlag fahren
 
@@ -3184,7 +3237,7 @@ Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbsche
 | Oszilloskope (Überschrift) | Welche Größen gezeichnet werden |
 | Konfigurationsdatei: Datei, Öffnen, Speichern | Ein Dateiname, eingetippt. „Öffnen“ lädt sie als Konfiguration der gezeigten Maschine, wie `--config FILE`: Sie ersetzt die laufende Konfiguration und startet die Simulation neu, wie ein Wechsel der Maschine. Eine Konfiguration einer anderen Maschine (die die gezeigte Maschine ablehnt und eine andere liest) wechselt zu dieser Maschine und wird dort geöffnet. Eine Datei, die nicht lesbar ist oder die keine Maschine annimmt (ein falsch geschriebener Schlüssel, ein Wert außerhalb seines Bereichs), wird unter „Meldungen“ beantwortet, und die laufende Konfiguration bleibt. „Speichern“ schreibt die Konfiguration, wie sie jetzt ist, mit jeder Änderung aus den Feldern „Effekte“ und „Parameter“ und an den Bauteilnamen. Wo nur Werte geändert wurden, behält die Datei die Kommentare und den Aufbau der Datei, aus der die Konfiguration gelesen wurde (der geöffneten Datei oder der Standardkonfiguration der Maschine); wo eine Liste geändert wurde, wird sie schlicht geschrieben, ohne Kommentare. Ein Wechsel der Maschine leert das Dateifeld, und „Speichern“ schreibt nicht über eine Datei, die die Konfiguration einer anderen Maschine enthält: Es meldet das unter Meldungen und lässt die Datei, wie sie ist; ebenso nicht über eine Maschinendatei (mit einer `[machine]`-Tabelle), außer die Konfiguration wurde aus dieser Datei geöffnet. Jede Datei, die die App schreibt (Konfiguration, Einstellungen, Bericht, CSV, Diagramm), wird zuerst neben das Ziel in eine temporäre Datei geschrieben und dann darüber umbenannt; ein fehlgeschlagenes Schreiben lässt die alte Datei unversehrt |
 | Konfigurationsdatei: Öffnen…, Speichern unter… | Dasselbe mit dem Dateidialog des Systems, der dort beginnt, wohin das Feld zeigt. Das Fenster wartet, solange der Dialog offen ist |
-| Konfigurationsdatei: Neue Maschine… | Ein geführter Anfang für eine eigene Maschine aus einer der 18 Maschinendateien in `machines/`: Riemenachsen und Portale, Spindeln, Zahnstangen, Linearmotoren, Deltas, ein SCARA, ein Scherenhubtisch. Der Dialog fragt die Maße der Vorlage (die ihres `[design]`, an denen Massen und Riemen hängen), Massen und Nutzlast und die höchste Geschwindigkeit und Beschleunigung der Achsen, jeweils mit Einheit und erlaubtem Bereich; ein Wert außerhalb wird rot, und Erstellen bleibt aus. Motor, Versorgung, Getriebe, Antrieb, Riemen und Achse kommen aus den Kataloglisten (leer: die der Vorlage). „Erstellen und öffnen“ öffnet die Maschine wie eine Maschinendatei, noch ohne Datei: „Speichern unter…“ schreibt sie. Jeder andere Wert bleibt der der Vorlage, eine Schätzung ([estimate]), wenn sein Kommentar nicht [catalogue] sagt |
+| Konfigurationsdatei: Neue Maschine… | Ein geführter Anfang für eine eigene Maschine aus einer der 21 Maschinendateien in `machines/`: Riemenachsen und Portale, Spindeln, Zahnstangen, Linearmotoren, Deltas, ein SCARA, ein Scherenhubtisch. Der Dialog fragt die Maße der Vorlage (die ihres `[design]`, an denen Massen und Riemen hängen), Massen und Nutzlast und die höchste Geschwindigkeit und Beschleunigung der Achsen, jeweils mit Einheit und erlaubtem Bereich; ein Wert außerhalb wird rot, und Erstellen bleibt aus. Motor, Versorgung, Getriebe, Antrieb, Riemen und Achse kommen aus den Kataloglisten (leer: die der Vorlage). „Erstellen und öffnen“ öffnet die Maschine wie eine Maschinendatei, noch ohne Datei: „Speichern unter…“ schreibt sie. Jeder andere Wert bleibt der der Vorlage, eine Schätzung ([estimate]), wenn sein Kommentar nicht [catalogue] sagt |
 | Konfigurationsdatei: Schaltplan… | Die Maschinendatei als Kästen (Motor, Getriebe, Scheibe, Riemenabschnitt, Achse, Körper, Führung, ...) und Linien dazwischen; die Werte des gewählten Kastens stehen daneben. Siehe [Eine Maschine ohne Text bauen](#eine-maschine-ohne-text-bauen). Eine Maschine, die zum Programm gehört, hat keinen Schaltplan: mit Neue Maschine… beginnen |
 | Konfigurationsdatei: In 3D weiterbauen | Dieselbe Maschinendatei in der 3D-Ansicht weitergebaut: die Enden der Achsen ziehen, einen Wagen anklicken und eine Achse daraufsetzen |
 | Konfigurationsdatei: Motor-Artikelnummer, Netzspannung, Getriebe, Artikelnummer des Antriebs, Riemen, Achse, Bauteile einsetzen | Die Bauteile, die `[parts]` der Konfiguration benennt, so gezeigt, wie die Konfiguration sie hat. Neben jedem Feld steht eine Liste „Katalog“ der Artikel, die zu dem passen, was davor benannt ist (die Motoren und Antriebe der Netzspannung, die Getriebe des Motors, die Standardriemen als Profil und Breite, die Achsen), durch Tippen darin eingegrenzt; ein Klick setzt den Artikel ins Feld, in das man weiter tippen kann. „Bauteile einsetzen“ benennt das Eingetippte in der laufenden Konfiguration, wie `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` und `--axis` und wie „Einsetzen“ der Motorsuche: einen Motor mit seiner Artikelnummer (`1FK2104-5AK`), die Netzspannung `230v`, `400v` oder `s120`, ein Getriebe als Baugröße-Flansch-Übersetzung (`NRK070-04-5`), einen Antrieb mit seiner Artikelnummer (`6SL3210-5HE11-5UF0`), einen Riemen als Profil-Breite (`AT5-25`), eine Achse mit Namen (`EXCT-30`, `ELZI-40`); ein leeres Feld benennt keines. Ein Name, den der Katalog nicht hat, wird unter „Meldungen“ abgelehnt; eine Konfiguration ohne `[parts]` bekommt die Tabelle |

@@ -151,7 +151,11 @@ class Catalogue(unittest.TestCase):
         broken(c.stepper_motors_agree_with_their_own_physics, steppers, "EMMT-ST-42-L", "holding_torque_nm", "6.3", "holding torque")
         broken(c.stepper_motors_agree_with_their_own_physics, steppers, "EMMT-ST-42-L", "phase_voltage_constant_v_s_rad", "0.0716", "sqrt(2) Ke")
         broken(c.stepper_motors_agree_with_their_own_physics, steppers, "EMMT-ST-42-L", "phase_inductance_h", "0.00145", "is not Lq")
-        broken(c.stepper_motors_agree_with_their_own_physics, curves, "EMMT-ST-42-L", "torque_nm", "0.54", "starts at", speed_rad_s="0.0")
+        broken(c.stepper_motors_agree_with_their_own_physics, curves, "EMMT-ST-42-L", "torque_nm", "0.54", "starts at", speed_rad_s="0.0",
+               quantity="peak_torque_48v")
+        # At 215.4 rad/s 0.3 N m without field weakening, 0.38 with it.
+        broken(c.stepper_motors_agree_with_their_own_physics, curves, "EMMT-ST-42-L", "torque_nm", "0.2", "with field weakening",
+               speed_rad_s="206.19319783061007")
         motors = "siemens/induction_motors_1le1003.csv"
         # 1.1 kW at 2885 r/min is 3.64 N m; sqrt(3) x 400 V x 2.25 A x 0.85 x 0.827 = 1096 W.
         broken(c.induction_motors_agree_with_their_own_physics, motors, "1LE1003-0DA3", "rated_torque_nm", "4.9", "P / omega")

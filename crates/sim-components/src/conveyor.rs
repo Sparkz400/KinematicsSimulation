@@ -162,6 +162,11 @@ impl Pass {
     pub fn holds(&self, t: f64) -> bool {
         t >= self.grip.1 && t < self.release_end
     }
+
+    /// Whether the gripper is told to close then: from the start of the grip.
+    pub fn closed(&self, t: f64) -> bool {
+        t >= self.grip.0 && t < self.release_end
+    }
 }
 
 /// What `Conveyor::plan` found.

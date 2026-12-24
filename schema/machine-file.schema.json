@@ -170,7 +170,7 @@
           "type": "array"
         },
         "cylinder": {
-          "description": "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). It is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+          "description": "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -191,6 +191,10 @@
                 "maxItems": 2,
                 "minItems": 2,
                 "type": "array"
+              },
+              "tool_axis": {
+                "description": "Whether it is a tool axis that follows the setpoint by a position loop on its valve (valve = \"proportional\"): the axis <id>, its limits in [axis.<id>], its range the stroke, its places in start.pose and the cycle's points behind the other axes'. Default false.",
+                "type": "boolean"
               },
               "values": {
                 "description": "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",

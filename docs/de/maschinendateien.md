@@ -72,9 +72,13 @@ In `machines/` liegen vierzehn Dateien:
 | `machines/delta-d3.toml` | der räumliche Delta aus `crates/machine-delta-d3` als Koppelgetriebe mit drei Armen |
 | `machines/scissor-lift.toml` | ein zweistufiger Scherenhubtisch an einem Kugelgewindetrieb ([unten](#ein-scherenhubtisch)) |
 | `machines/stepper-axis.toml` | die Netzliste der Einzelachse mit einem Schrittmotor an einem Antrieb ohne Rückführung (`motor.kind = "stepper"`, [Benutzerhandbuch](benutzerhandbuch.md#einen-schrittmotor-oder-einen-asynchronmotor-auslegen)) |
+| `machines/stepper-servo-axis.toml` | dieselbe Achse mit einem Schrittmotor, der über seinen Geber geregelt wird (`drive.stepper_control = "closed_loop"`), ein EMMT-ST von Festo aus dem Katalog |
+| `machines/pneumatic-axis.toml` | die Einzelachse mit einem pneumatischen Z an einem Schaltventil |
+| `machines/servo-pneumatic-axis.toml` | dieselbe mit Proportionalventil und Lageregler: Z ist eine Werkzeugachse, die überall anhält |
 | `machines/induction-lift.toml` | die Netzliste der Einzelachse als senkrechtes Hubwerk mit Asynchronmotor, feldorientiert (`motor.kind = "induction"`) |
 | `machines/dual-gantry.toml` | ein Portal mit zwei Antrieben: eine gierende Brücke auf zwei Zahnstangen, ihre Antriebe einfach, als Master/Slave oder kreuzgekoppelt im Gleichlauf |
 | `machines/portal-c.toml` | das Spindelportal mit einer C-Achse, die einen Greifer dreht, dessen Spitze der Werkzeugmittelpunkt ist |
+| `machines/gripper-portal.toml` | das XYZ-Portal mit einem Greifer als bewegtem Körper, das Teil auf seiner Nachgiebigkeit (`effects.gripper_dynamics`) |
 | `machines/five-axis.toml` | das Spindelportal mit einem Gabelkopf (C und A), die Werkzeugspitze der Werkzeugmittelpunkt |
 | `machines/five-axis-table.toml` | das Spindelportal über einem Schwenkrundtisch (A und C tragen das Werkstück, Tisch/Tisch), die Spitze auf dem Werkstück der Werkzeugmittelpunkt |
 
@@ -335,12 +339,14 @@ Eine Datei kann auch Pneumatikzylinder haben, die weder Achsen noch Motoren sind
 | ----- | ---- | - | --------- |
 | `cylinder` | `values` | Pflicht | die Tabelle seiner Werte: Kolben, Stange, Hub, Massen, Totvolumen, Versorgung, Ventil, Schlauch, Drosseln, Dämpfung, Dichtungen, Sensoren und Nennwerte ([config-reference.md](../config-reference.md#a-machine-files-pneumatic-cylinders)); Signale `cylinder.<id>.*`, Prüfurteile `cushion-energy` und `load-factor` |
 | | `key` | | Übersetzungsschlüssel seines Namens; Vorgabe `cylinder` |
+| | `tool_axis` | | `true`: Der Zylinder ist eine Achse des Werkzeugs, heißt wie seine ID und steht in jedem Ziel hinter den anderen; braucht `valve = "proportional"`, die Werte des Lagereglers und `[axis.<id>]`; Prüfurteile `cylinder-following`, `cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`; Vorgabe `false` |
 
 Ein Zylinder sitzt am Werkzeug (sein Gewicht gehört in den Körper der Achse, die ihn trägt), und der Zyklus schaltet
 sein Ventil: ein `[[cycle.segment]]` mit `valves = { <id> = "extend" }` (oder `"retract"`, `"centre"`) schaltet es, sobald
 das Segment angekommen ist, und `wait = ["<id>.extended"]` hält die Verweilzeit des Segments an, bis der Endlagensensor
-meldet. Er geht neben jedem Mechanismus einer Datei. `machines/pneumatic-axis.toml` ist eine Servo-X mit einem
-pneumatischen Z; das Modell steht unter „Pneumatic cylinder“ in [model-reference.md](modellreferenz.md), das
+meldet. Er geht neben jedem Mechanismus einer Datei, dessen tragende Achsen linear sind. `machines/pneumatic-axis.toml` ist
+eine Servo-X mit einem pneumatischen Z, in `machines/servo-pneumatic-axis.toml` ist dieses Z eine Werkzeugachse; das
+Modell steht unter „Pneumatic cylinder“ und „Servo pneumatics“ in [model-reference.md](modellreferenz.md), das
 Beispiel in [mechanismen.md](mechanismen.md).
 
 ## Motoren, die sich unterscheiden
