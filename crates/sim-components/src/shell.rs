@@ -237,6 +237,19 @@ fn nameplate(shell: &Shell, asset: &str, lang: &str) -> Value {
 /// The meaning of a value the template leaves open.
 const OPEN: &str = "https://admin-shell.io/SMT/General/Arbitrary";
 
+/// Texts as a `displayName`, which the metamodel ends at 128 characters: a longer one is cut at a word.
+fn display(mut texts: Value) -> Value {
+    for text in texts.as_array_mut().into_iter().flatten() {
+        let full = text["text"].as_str().unwrap_or_default();
+        if full.chars().count() > 128 {
+            let cut: String = full.chars().take(127).collect();
+            let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
+            text["text"] = json!(format!("{}…", cut.trim_end_matches([',', ';', ':'])));
+        }
+    }
+    texts
+}
+
 /// A number with its name in every language and its unit.
 fn figure(short: &str, name: Value, value: f64, unit: &str) -> Value {
     // XML Schema writes an endless value so (a life under no load).
@@ -331,7 +344,8 @@ fn technical(
                 property("Passed", OPEN, "xs:boolean", if v.ok { "true" } else { "false" }),
             ],
         );
-        section["displayName"] = name;
+        section["displayName"] = display(name.clone());
+        section["description"] = name;
         checks.push(section);
     }
     let section = |short: &str, key: &str, value: Vec<Value>| {
@@ -552,6 +566,15 @@ mod tests {
             wrong("# date_of_manufacture = \"2026-12-31\"", "date_of_manufacture = \"31.12.2026\"").contains("a day")
         );
         assert!(!wrong("manufacturer = ", "manufacturer = Secret").contains("Secret"));
+    }
+
+    #[test]
+    fn a_display_name_ends_at_128_characters() {
+        let of =
+            |text: &str| display(json!([{"language": "de", "text": text}]))[0]["text"].as_str().unwrap().to_string();
+        assert_eq!(of(&"ä".repeat(128)), "ä".repeat(128));
+        assert_eq!(of(&"word, ".repeat(30)), format!("{}word…", "word, ".repeat(20)));
+        assert_eq!(of(&"ä".repeat(200)), format!("{}…", "ä".repeat(127)));
     }
 
     /// The metamodel allows a letter first, then letters, digits and `_`, no `_` last.
