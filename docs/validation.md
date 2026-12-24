@@ -1577,7 +1577,7 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 - belt damping, pretension, tooth-mesh stiffness, tooth force
 - frame mass, stiffness and damping; lateral and tilt stiffness of the Z guide
 - motor shaft friction, ripple, cogging
-- winding resistance and inductance of the 1FK2 (Siemens does not publish them)
+- winding resistance and inductance of the 1FK2 (Siemens does not publish them; worked out of its braking table)
 - DC link capacitance, braking threshold, resistor powers and trip level of the S210
 - idler, cable chain, hard stop and brake values; sensor noise levels
 - guide and pulley shaft ratings and the belt tension rating of the EXCT (Festo publishes none; the belt figure is from another maker's belts of the same build)

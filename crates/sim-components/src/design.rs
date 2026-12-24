@@ -151,13 +151,17 @@ pub fn resize(entry: &MachineEntry, cfg: &Config, values: &[(String, f64)]) -> R
 fn scaled(entry: &MachineEntry, cfg: &Config, values: &[(String, f64)]) -> Result<Config, ConfigError> {
     let known = dimensions(entry);
     let mut out = cfg.clone();
-    for (key, value) in values {
+    for (i, (key, value)) in values.iter().enumerate() {
         let Some(d) = known.iter().find(|d| d.key == *key) else {
             let names: Vec<&str> = known.iter().map(|d| d.key.as_str()).collect();
             return Err(ConfigError::Part("error-design-dimension", format!("{key} ({})", names.join(", "))));
         };
         if !(d.min..=d.max).contains(value) {
             return Err(ConfigError::Part("error-design-range", format!("{key} = {value} ({} … {})", d.min, d.max)));
+        }
+        // Of two values for one dimension the last counts: a law with a share does not undo itself step by step.
+        if values[i + 1..].iter().any(|(later, _)| later == key) {
+            continue;
         }
         let ratio = value / out.positive(key)?;
         set(&mut out, key, *value)?;

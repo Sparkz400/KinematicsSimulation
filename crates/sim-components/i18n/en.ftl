@@ -1762,6 +1762,7 @@ finding-full-rms-torque = RMS torque
 finding-full-winding-rise = Temperature rise of the winding
 finding-full-effect-share = Effect alone: change of the verdict it moves most [share of the limit]
 estimate-motor-winding = winding resistance and inductance
+estimate-motor-winding-derived = winding resistance and inductance (derived from the maker's braking table, not printed)
 estimate-motor-thermal-time = motor thermal time constant
 estimate-motor-pole-pairs = pole pairs
 estimate-motor-standstill = motor standstill values

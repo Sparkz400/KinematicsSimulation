@@ -107,6 +107,21 @@ class Catalogue(unittest.TestCase):
         self.assertTrue(any("needs 3.5 A" in e for e in found(rated_current_a="3.5", stall_current_a="", torque_constant_nm_a="")))
         self.assertTrue(any("L / R" in e for e in found(line_inductance_h="2")))
 
+    def test_a_winding_the_braking_table_does_not_give_is_named(self):
+        names = ["siemens/dynamic_braking_1fk7.csv", "siemens/dynamic_braking_1fk2.csv", "siemens/winding_derived.csv",
+                 "siemens/motors_1fk2_s120.csv", "siemens/motors_1ft2_s120.csv"]
+        tables = {t: read_rows(ROOT / t) for t in names}
+        check = checks.the_braking_table_gives_the_printed_resistances
+        self.assertEqual(check(tables), [])
+        # The 2.0 ohm (0.667 a phase) the simulator took for the 1FK2105-4AF until 24 December 2026.
+        rows = [dict(r) for r in tables["siemens/winding_derived.csv"]]
+        next(r for r in rows if r["part_number"] == "1FK2105-4AF")["phase_resistance_20c_ohm"] = "0.667"
+        self.assertTrue(any("1FK2105-4AF: phase_resistance" in e for e in check({**tables, "siemens/winding_derived.csv": rows})))
+        # A printed resistance between two terminals, twice a phase's, is no phase's.
+        printed = [dict(r) for r in tables["siemens/dynamic_braking_1fk7.csv"]]
+        printed[0]["phase_resistance_20c_ohm"] = str(2 * float(printed[0]["phase_resistance_20c_ohm"]))
+        self.assertTrue(any(printed[0]["part_number"] in e for e in check({**tables, "siemens/dynamic_braking_1fk7.csv": printed})))
+
     def test_bad_data_is_reported_not_a_traceback(self):
         # run_checks=True: a table that names no table of its class schema, and a CSV row with fewer fields than the
         # header (csv.DictReader fills the missing ones with None) are errors in the list, not exceptions.

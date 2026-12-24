@@ -1382,7 +1382,7 @@ Tests in [`mimo.rs`](../../crates/sim-components/src/mimo.rs) und [`full_physics
 - Dämpfung, Vorspannung, Steifigkeit des Zahneingriffs und Zahnkraft des Riemens
 - Masse, Steifigkeit und Dämpfung des Gestells; Quer- und Kippsteifigkeit der Z-Führung
 - Reibung der Motorwelle, Welligkeit, Rastmoment
-- Wicklungswiderstand und Induktivität der 1FK2 (Siemens veröffentlicht sie nicht)
+- Wicklungswiderstand und Induktivität der 1FK2 (Siemens veröffentlicht sie nicht; aus seiner Bremstabelle errechnet)
 - Kapazität des Zwischenkreises, Bremsschwelle, Widerstandsleistungen und Abschaltschwelle des S210
 - Werte von Umlenkrollen, Energiekette, Endanschlägen und Bremse; Rauschpegel der Sensoren
 - Grenzwerte der Führung und der Scheibenwelle und der Grenzwert der Riemenkraft der EXCT (Festo veröffentlicht keine; die Zahl des Riemens stammt von Riemen gleicher Bauart eines anderen Herstellers)

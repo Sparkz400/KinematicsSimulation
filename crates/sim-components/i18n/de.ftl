@@ -1762,6 +1762,7 @@ finding-full-rms-torque = Effektives Moment
 finding-full-winding-rise = Übertemperatur der Wicklung
 finding-full-effect-share = Effekt allein: Änderung der am stärksten betroffenen Beurteilung [Anteil der Grenze]
 estimate-motor-winding = Wicklungswiderstand und -induktivität
+estimate-motor-winding-derived = Wicklungswiderstand und -induktivität (aus der Bremstabelle des Herstellers abgeleitet, nicht gedruckt)
 estimate-motor-thermal-time = thermische Zeitkonstante des Motors
 estimate-motor-pole-pairs = Polpaarzahl
 estimate-motor-standstill = Stillstandswerte des Motors
