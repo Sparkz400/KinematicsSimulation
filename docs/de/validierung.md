@@ -1334,7 +1334,9 @@ Tests in [`strength.rs`](../../crates/sim-components/src/strength.rs) und [`stan
 | Rainflow-Zählung eines sich wiederholenden Verlaufs | ASTM E1049-85, 5.4.5: Schwingbreiten 3, 4, 7, 9 | dasselbe |
 | Ertragene Schwingspiele, Kerbfall 90, γ 1,15, 60 und 50 MPa; Schub 100, 60 und 40 MPa | Das veröffentlichte Beispiel von IDEA StatiCa zu EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | auf 0,1 % |
 | Schädigung seiner drei Blöcke, Normal- und Schubspannung | 0,632, 0,148 | dasselbe |
-| Johnson und Euler, Aluminium 2024 | treffen sich bei einem Schlankheitsgrad von 66,7 und der halben Streckgrenze (veröffentlicht); 5666,4 N, 97,2 kN von Hand | auf 0,1 % |
+| Abminderungsbeiwert χ beim Knicken | Linie c bei λ = 1: 0,540, Klasse B bei 1: 0,5721 von Hand; Klasse A bei 0,580: 0,880 (Rechenbeispiel der European Aluminium Association) | dasselbe bis zur letzten genannten Stelle |
+| Ertragene Schwingspiele, Aluminium-Kerbfall 63-4,3, 60 und 40 MPa; keine Schädigung unter 31,643 MPa | 2,4669·10⁶, 2,2846·10⁷ | auf 0,1 % |
+| Ermüdung eines Aluminiumrohrs im Gestell, eine Million Mal um 1 mm bewegt | 4,356 MPa, Anteil 0,07491 | auf 0,1 % |
 | Vorspannkraft einer M12 8.8, Gewindereibung 0,14 | 41,9 kN (Tabelle der VDI 2230, wie Bossard sie druckt) | 41,98 kN |
 | Eine Strebe, eine Schweißnaht und ein Flansch über zwei Werte einer Last | jeder Anteil im Test ausgerechnet | auf 0,2 % |
 | Eine Stütze in einem Rahmen | Eulerlast | siehe `a_post_buckles_at_eulers_load` |

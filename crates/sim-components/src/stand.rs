@@ -75,6 +75,8 @@ struct Member {
 pub struct Section {
     /// The profile's name, or the tube's sizes.
     pub name: String,
+    /// Else aluminium.
+    pub steel: bool,
     pub e: f64,
     pub g: f64,
     pub area: f64,
@@ -93,6 +95,7 @@ impl Section {
         let up = usize::from(p.second_moment[1] > p.second_moment[0]);
         Some(Self {
             name: p.name.into(),
+            steel: false,
             e: ALUMINIUM_E,
             g: ALUMINIUM_G,
             area: p.area,
@@ -118,6 +121,7 @@ impl Section {
         let (hm, bm) = (h - t, b - t);
         Some(Self {
             name: format!("{}x{}x{} {}", mm[0], mm[1], mm[2], if steel { "steel" } else { "aluminium" }),
+            steel,
             e,
             g,
             area,
@@ -140,6 +144,7 @@ impl Section {
         let second_moment = std::f64::consts::PI / 64.0 * (d.powi(4) - i.powi(4));
         Some(Self {
             name: format!("{}/{} {}", mm[0], mm[1], if steel { "steel" } else { "aluminium" }),
+            steel,
             e,
             g,
             area,

@@ -13,6 +13,7 @@
 use crate::analysis::Verdict;
 use crate::control::Command;
 use crate::sim::Sim;
+use crate::strength::worse;
 use sim_core::{Config, ConfigError, MachineEntry};
 
 /// Linear expansion of steel (a ball screw), per K: 11.5e-6 for a hardened bearing steel (EN 1.3505 / 100Cr6, DIN EN
@@ -28,7 +29,7 @@ pub const BELT_EXPANSION_PER_K: f64 = 11.5e-6;
 pub struct Settings {
     /// Targets per axis, evenly over the middle 80 % of its stroke.
     pub points: usize,
-    /// Approaches of each target from each side (ISO 230-2 asks for 5).
+    /// Approaches of each target from each side (ISO 230-2 asks for 5), at least 2: one has no spread.
     pub repeats: usize,
     /// How long the axis rests at a target before it is measured, s; the pose is averaged over the last tenth.
     pub dwell_s: f64,
@@ -160,6 +161,8 @@ pub struct AxisResult {
     pub reversal: f64,
     /// R, the bidirectional repeatability: the largest of max(2s↑ + 2s↓ + |B_j|, 4s↑, 4s↓).
     pub repeatability: f64,
+    /// What R lies between with 95 % confidence for this number of approaches (`std_interval` on every s in it).
+    pub repeatability_interval: [f64; 2],
     /// E, the bidirectional systematic positional deviation: the range of all x̄↑ and x̄↓.
     pub systematic: f64,
     /// M, the range of the mean bidirectional positional deviation (x̄↑ + x̄↓) / 2.
@@ -168,6 +171,41 @@ pub struct AxisResult {
     pub accuracy: f64,
     /// The largest |x̄↑| or |x̄↓|.
     pub mean_deviation: f64,
+}
+
+/// The share P of a chi-squared variable with `k` degrees of freedom that lies up to `x`: the series of the lower
+/// incomplete gamma function, x/2 to the power k/2 times e^(-x/2) times the sum of (x/2)^n / Gamma(k/2 + n + 1).
+fn chi_squared(k: usize, x: f64) -> f64 {
+    let (a, z) = (0.5 * k as f64, 0.5 * x);
+    // Gamma(k/2 + 1) as a logarithm: k/2 (k/2 - 1) ... down to 1, or to 1/2 and Gamma(1/2) = sqrt(pi).
+    let last = if k.is_multiple_of(2) { 0.0 } else { 0.5 * std::f64::consts::PI.ln() };
+    let gamma = last + (0..k.div_ceil(2)).map(|i| (a - i as f64).ln()).sum::<f64>();
+    let mut term = (a * z.ln() - z - gamma).exp();
+    let (mut sum, mut n) = (term, 0.0);
+    while term > 1e-16 * sum {
+        n += 1.0;
+        term *= z / (a + n);
+        sum += term;
+    }
+    sum
+}
+
+/// What a standard deviation found from `n` values has to be multiplied with for the lowest and the highest one it may be of
+/// with 95 % confidence, the values being normal: sqrt((n - 1) / q) with q the chi-squared variable's 97.5 % and 2.5 %
+/// points for n - 1 degrees of freedom.
+pub fn std_interval(n: usize) -> [f64; 2] {
+    let k = n.saturating_sub(1);
+    if k == 0 {
+        return [0.0, f64::INFINITY];
+    }
+    [0.975, 0.025].map(|share| {
+        let (mut low, mut high) = (0.0, 2.0 * k as f64 + 40.0);
+        for _ in 0..100 {
+            let mid = 0.5 * (low + high);
+            if chi_squared(k, mid) < share { low = mid } else { high = mid }
+        }
+        (k as f64 / high).sqrt()
+    })
 }
 
 /// The ISO 230-2 figures from the deviations `up[j][i]`, `down[j][i]` (target j, approach i).
@@ -179,15 +217,20 @@ pub fn iso_230_2(axis: usize, targets: Vec<f64>, up: &[Vec<f64>], down: &[Vec<f6
     };
     let (mean_up, mean_down): (Vec<f64>, Vec<f64>) = (up.iter().map(mean).collect(), down.iter().map(mean).collect());
     let (std_up, std_down): (Vec<f64>, Vec<f64>) = (up.iter().map(std).collect(), down.iter().map(std).collect());
-    let max = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::NEG_INFINITY, f64::max);
-    let min = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::INFINITY, f64::min);
+    // A deviation that is no number makes no figure.
+    let max = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::NEG_INFINITY, worse);
+    let min = |it: &mut dyn Iterator<Item = f64>| -it.fold(f64::NEG_INFINITY, |low, x| worse(low, -x));
     let n = targets.len();
     let both = || mean_up.iter().chain(&mean_down).copied();
     let reversal = max(&mut (0..n).map(|j| (mean_up[j] - mean_down[j]).abs()));
-    let repeatability = max(&mut (0..n).map(|j| {
-        let r = 2.0 * std_up[j] + 2.0 * std_down[j] + (mean_up[j] - mean_down[j]).abs();
-        r.max(4.0 * std_up[j]).max(4.0 * std_down[j])
-    }));
+    let repeats = |times: f64| {
+        max(&mut (0..n).map(|j| {
+            let (up, down) = (times * std_up[j], times * std_down[j]);
+            worse(2.0 * up + 2.0 * down + (mean_up[j] - mean_down[j]).abs(), 4.0 * worse(up, down))
+        }))
+    };
+    let repeatability = repeats(1.0);
+    let repeatability_interval = std_interval(up.iter().map(Vec::len).min().unwrap_or(0)).map(repeats);
     let bidirectional: Vec<f64> = (0..n).map(|j| 0.5 * (mean_up[j] + mean_down[j])).collect();
     let high = (0..n).flat_map(|j| [mean_up[j] + 2.0 * std_up[j], mean_down[j] + 2.0 * std_down[j]]);
     let low = (0..n).flat_map(|j| [mean_up[j] - 2.0 * std_up[j], mean_down[j] - 2.0 * std_down[j]]);
@@ -195,6 +238,7 @@ pub fn iso_230_2(axis: usize, targets: Vec<f64>, up: &[Vec<f64>], down: &[Vec<f6
         axis,
         reversal,
         repeatability,
+        repeatability_interval,
         systematic: max(&mut both()) - min(&mut both()),
         mean_range: max(&mut bidirectional.iter().copied()) - min(&mut bidirectional.iter().copied()),
         accuracy: max(&mut high.into_iter()) - min(&mut low.into_iter()),
@@ -215,6 +259,8 @@ pub fn iso_230_2(axis: usize, targets: Vec<f64>, up: &[Vec<f64>], down: &[Vec<f6
 pub struct ToolResult {
     pub accuracy: f64,
     pub repeatability: f64,
+    /// As `AxisResult::repeatability_interval`, on S_l.
+    pub repeatability_interval: [f64; 2],
     pub direction_variation: f64,
 }
 
@@ -226,7 +272,7 @@ fn iso_9283(up: &[Vec<f64>], down: &[Vec<f64>], into: &mut ToolResult) {
     let distance = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt();
     let (bu, bd) = (barycentre(up), barycentre(down));
     for (poses, b) in [(up, &bu), (down, &bd)] {
-        into.accuracy = into.accuracy.max(b.iter().map(|x| x * x).sum::<f64>().sqrt());
+        into.accuracy = worse(into.accuracy, b.iter().map(|x| x * x).sum::<f64>().sqrt());
         let l: Vec<f64> = poses.iter().map(|p| distance(p, b)).collect();
         let mean = l.iter().sum::<f64>() / l.len() as f64;
         let s = if l.len() < 2 {
@@ -234,25 +280,30 @@ fn iso_9283(up: &[Vec<f64>], down: &[Vec<f64>], into: &mut ToolResult) {
         } else {
             (l.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (l.len() - 1) as f64).sqrt()
         };
-        into.repeatability = into.repeatability.max(mean + 3.0 * s);
+        into.repeatability = worse(into.repeatability, mean + 3.0 * s);
+        for (most, times) in into.repeatability_interval.iter_mut().zip(std_interval(l.len())) {
+            *most = worse(*most, mean + if s == 0.0 { 0.0 } else { 3.0 * times * s });
+        }
     }
-    into.direction_variation = into.direction_variation.max(distance(&bu, &bd));
+    into.direction_variation = worse(into.direction_variation, distance(&bu, &bd));
 }
 
 /// What `study` found, and the verdicts: `positioning-accuracy`, the largest A of the axes in metres against
 /// `ratings.max_positioning_error_m`, and `positioning-repeatability`, their largest R against `ratings.max_repeatability_m`,
 /// each where the config has the rating. On a machine without an axis in m the axes are in rad and the ratings are the
 /// `_rad` ones (`ratings.max_positioning_error_rad`, `ratings.max_repeatability_rad`); a rad value is never held against a
-/// metre limit.
+/// metre limit. Where nothing was measured, or something that is no number, they fail.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Study {
     pub axes: Vec<AxisResult>,
+    /// The axes with a stroke of whose targets the machine reaches fewer than two: not measured.
+    pub unmeasured: Vec<usize>,
     pub tool: ToolResult,
     pub verdicts: Vec<Verdict>,
 }
 
-/// The longest a move may take before the test gives up on it, s.
-const LONGEST_MOVE_S: f64 = 20.0;
+/// The longest a move may take before the test is given up with an error, s.
+const LONGEST_MOVE_S: f64 = 600.0;
 
 /// Moves the tool to `pose`, lets it rest `dwell_s` and returns its real pose, averaged over the last tenth of the
 /// rest, with the encoder-to-real map of `errors` applied.
@@ -260,7 +311,10 @@ fn attain(sim: &mut Sim, pose: &[f64], dwell_s: f64, errors: &[AxisErrors]) -> R
     crate::analysis::check_cancelled();
     sim.command(Command::MoveTo(pose.to_vec())).map_err(|e| ConfigError::Invalid(e.key.into()))?;
     let start = sim.time();
-    while sim.control.busy() && sim.time() - start < LONGEST_MOVE_S {
+    while sim.control.busy() {
+        if sim.time() - start > LONGEST_MOVE_S {
+            return Err(ConfigError::Part("error-accuracy-not-reached", format!("{pose:?}")));
+        }
         sim.step();
     }
     let steps = (dwell_s / sim.dt).round().max(1.0) as u64;
@@ -278,6 +332,10 @@ fn attain(sim: &mut Sim, pose: &[f64], dwell_s: f64, errors: &[AxisErrors]) -> R
             sum.iter_mut().zip(&at).for_each(|(s, x)| *s += x);
         }
     }
+    // Drives that switched off on the way have reached nothing.
+    if !sim.control.enabled() || sim.control.fault.is_some() {
+        return Err(ConfigError::Part("error-accuracy-not-reached", format!("{pose:?}")));
+    }
     Ok(sum.into_iter().map(|s| s / averaged as f64).collect())
 }
 
@@ -286,7 +344,10 @@ fn attain(sim: &mut Sim, pose: &[f64], dwell_s: f64, errors: &[AxisErrors]) -> R
 /// linear cycle (each target approached from below on the way up, from above on the way down, with an overrun of 5 %
 /// of the stroke beyond the end targets), in one simulation from the start pose, so that the parts warm as they run.
 pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<Study, ConfigError> {
-    if settings.points < 2 || settings.repeats < 1 || !(settings.dwell_s > 0.0 && settings.dwell_s.is_finite()) {
+    if settings.repeats < 2 {
+        return Err(ConfigError::Part("error-accuracy-repeats", settings.repeats.to_string()));
+    }
+    if settings.points < 2 || !(settings.dwell_s > 0.0 && settings.dwell_s.is_finite()) {
         return Err(ConfigError::Invalid("accuracy settings".into()));
     }
     let mut sim = Sim::new(entry, cfg)?;
@@ -299,7 +360,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<S
         vec![true; axes.len()]
     };
     let on_metres = |dev: &[f64]| dev.iter().zip(&metres).filter(|(_, m)| **m).map(|(d, _)| *d).collect::<Vec<_>>();
-    let (mut results, mut tool) = (Vec::new(), ToolResult::default());
+    let (mut results, mut unmeasured, mut tool) = (Vec::new(), Vec::new(), ToolResult::default());
     for (k, a) in axes.iter().enumerate() {
         let stroke = a.max - a.min;
         if stroke <= 0.0 {
@@ -317,6 +378,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<S
             .filter(|&x| reach(x) && reach(x - overrun) && reach(x + overrun))
             .collect();
         if targets.len() < 2 {
+            unmeasured.push(k);
             continue;
         }
         let m = targets.len();
@@ -345,19 +407,22 @@ pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<S
         // Back to the start pose, so that the next axis's line runs through it as the config sets it up.
         attain(&mut sim, &start, settings.dwell_s, &errors)?;
     }
-    let judged: Vec<&AxisResult> = results.iter().filter(|r| metres[r.axis]).collect();
+    // Of nothing measured there is no figure, and no number is within no limit.
+    let judged = |of: fn(&AxisResult) -> f64| {
+        results.iter().filter(|r| metres[r.axis]).map(of).reduce(worse).unwrap_or(f64::NAN)
+    };
     let mut verdicts = Vec::new();
     let rad = !axes.iter().any(|a| a.unit == "m");
     for (check, key, value) in [
         (
             "positioning-accuracy",
             if rad { "ratings.max_positioning_error_rad" } else { "ratings.max_positioning_error_m" },
-            judged.iter().map(|r| r.accuracy).fold(0.0, f64::max),
+            judged(|r| r.accuracy),
         ),
         (
             "positioning-repeatability",
             if rad { "ratings.max_repeatability_rad" } else { "ratings.max_repeatability_m" },
-            judged.iter().map(|r| r.repeatability).fold(0.0, f64::max),
+            judged(|r| r.repeatability),
         ),
     ] {
         // 0 or absent: not judged.
@@ -366,7 +431,15 @@ pub fn study(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<S
             verdicts.push(Verdict { check, motor: None, value, limit, ok: value <= limit });
         }
     }
-    Ok(Study { axes: results, tool, verdicts })
+    if results.is_empty() {
+        tool = ToolResult {
+            accuracy: f64::NAN,
+            repeatability: f64::NAN,
+            repeatability_interval: [f64::NAN; 2],
+            direction_variation: f64::NAN,
+        };
+    }
+    Ok(Study { axes: results, unmeasured, tool, verdicts })
 }
 
 /// The test as rows: ISO 230-2 per axis, ISO 9283 at the tool, and the ratings the config has.
@@ -389,17 +462,25 @@ pub fn findings(
             ("axis_mean_range", r.mean_range),
             ("axis_reversal", r.reversal),
         ] {
-            found.rows.push(Finding::new(quantity, a.id, value, a.unit));
+            let band = (quantity == "axis_repeatability").then_some(r.repeatability_interval);
+            found.rows.push(Finding { band, ..Finding::new(quantity, a.id, value, a.unit) });
         }
     }
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     let tool = &study.tool;
     found.rows.push(Finding::new("tool_accuracy", "", tool.accuracy, unit));
-    found.rows.push(Finding::new("tool_repeatability", "", tool.repeatability, unit));
+    let band = Some(tool.repeatability_interval);
+    found.rows.push(Finding { band, ..Finding::new("tool_repeatability", "", tool.repeatability, unit) });
     found.rows.push(Finding::new("tool_direction_variation", "", tool.direction_variation, unit));
     for v in &study.verdicts {
         let rating = if v.check == "positioning-accuracy" { "accuracy_rating" } else { "repeatability_rating" };
         found.rows.push(Finding { limit: Some(v.limit), ok: Some(v.ok), ..Finding::new(rating, "", v.value, unit) });
+    }
+    let [low, high] = std_interval(settings.repeats);
+    found.note("accuracy-interval", format!("{} ({low:.2} … {high:.2})", settings.repeats));
+    if !study.unmeasured.is_empty() {
+        let ids: Vec<&str> = study.unmeasured.iter().map(|k| axes[*k].id).collect();
+        found.note("accuracy-unmeasured", ids.join(", "));
     }
     Ok(found)
 }
@@ -452,6 +533,29 @@ mod tests {
         assert!(r.mean_range.abs() < 1e-15);
         assert!((r.accuracy - (8e-6 + 4.0 * s)).abs() < 1e-15);
         assert!((r.mean_deviation - 4e-6).abs() < 1e-15);
+        // Of two approaches (one degree of freedom) chi-squared's 2.5 % and 97.5 % points are 0.00098207 and 5.0239:
+        // R lies between 8 + 0.44615 * 4 sqrt(2) = 10.524 and 8 + 31.910 * 4 sqrt(2) = 188.51 um.
+        let [low, high] = r.repeatability_interval;
+        assert!((low - 10.524e-6).abs() < 1e-9 && (high - 188.51e-6).abs() < 2e-8, "{low} {high}");
+        // A deviation that is no number is no 0.
+        let nan = iso_230_2(0, vec![0.1, 0.2], &[vec![f64::NAN; 2], vec![1e-6; 2]], &[vec![0.0; 2], vec![0.0; 2]]);
+        assert!([nan.accuracy, nan.repeatability, nan.systematic, nan.reversal].iter().all(|v| v.is_nan()));
+    }
+
+    /// Against the printed table of the chi-squared distribution's 2.5 % and 97.5 % points: 0.00098207 and 5.0239 for 1 degree
+    /// of freedom, 0.48442 and 11.1433 for 4, 2.7004 and 19.0228 for 9, 16.7908 and 46.9792 for 30. Five approaches so leave a
+    /// standard deviation between sqrt(4 / 11.1433) = 0.599 and sqrt(4 / 0.48442) = 2.874 times the one found.
+    #[test]
+    fn a_standard_deviation_of_five_values_is_known_to_a_factor_of_three() {
+        for (n, low, high) in
+            [(2, 5.0239, 0.00098207), (5, 11.1433, 0.48442), (10, 19.0228, 2.7004), (31, 46.9792, 16.7908)]
+        {
+            let [found_low, found_high] = std_interval(n);
+            let by_hand = |q: f64| ((n - 1) as f64 / q).sqrt();
+            assert!((found_low / by_hand(low) - 1.0).abs() < 2e-5, "{n}: {found_low}");
+            assert!((found_high / by_hand(high) - 1.0).abs() < 2e-5, "{n}: {found_high}");
+        }
+        assert!((std_interval(5)[1] - 2.874).abs() < 1e-3 && std_interval(1000)[1] < 1.05);
     }
 
     /// ISO 9283 by hand: from below the poses (1, 0) and (3, 0) um about the target, barycentre (2, 0): AP = 2 um, l =

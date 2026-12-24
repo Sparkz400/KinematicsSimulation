@@ -833,9 +833,10 @@ reports can be put on any part. Every value is the design's own: mark estimates 
 | `length_m`, `effective_length_factor` | m, – | Its length and how its ends are held: 1 hinged at both (left out), 0.7 one clamped, 0.5 both clamped, 2 one end free. |
 | `round_mm`, `tube_mm`, `profile` | mm | One of them: `[outer, inner]` diameter, `[height, width, wall]`, or a catalogue profile's name; `material` `"steel"` or `"aluminium"` with the first two, or `young_modulus_pa`. A screw: its core diameter. |
 | `yield_strength_pa`, `safety_factor` | Pa, – | Of the material; asked for against buckling and yielding. |
+| `buckling_curve` | | Steel: `"a0"`, `"a"` (hollow, finished hot), `"b"`, `"c"` (left out: solid, or hollow formed cold), `"d"`; aluminium: `"class-a"` (6000 alloys aged artificially, T5 or T6; left out for a catalogue profile) or `"class-b"` (T4 and 5000 alloys; left out otherwise). |
 | `[[strength.weld]]` | | A weld, a hole or a notch judged by its nominal stress: `force` / `area_m2` + `moment` / `modulus_m3` + `stress` (a signal that is a stress), the moment also with the other sign for the other side, and `shear` / `shear_area_m2`. |
 | `detail_category_pa`, `shear_category_pa` | Pa | The stress range it bears 2 million times: the detail category of EN 1993-1-9 (tables 8.1 to 8.10) or the FAT class of the IIW. |
-| `curve` | | `"en"` (left out) or `"iiw"`. |
+| `curve` | | `"en"` (left out), `"iiw"`, or for aluminium `{ aluminium = [m1, m2] }`, the slopes that stand with the detail category in EN 1999-1-3 (63-4,3: m1 = 4.3; a weld's m2 = m1 + 2); not with `shear`. |
 | `reversing` | | `true` where the signal is a size whose direction may turn round (a resultant force): every peak then swings to both sides. |
 | `max_stress_pa` | Pa | Optional: the highest √(σ² + 3 τ²) allowed at any moment. |
 | `[[strength.bolt]]` | | The bolts of a joint, all alike; the highest loaded one is judged. |
@@ -847,7 +848,8 @@ reports can be put on any part. Every value is the design's own: mark estimates 
 | `load_factor`, `settling_loss_n` | –, N | The share of the working load the bolt takes, and the preload lost as the faces bed in. |
 | `max_preload_n` | N | Optional: tightened to less than 90 % of the proof stress. |
 | `strength.fatigue_safety_factor` | – | γ_Mf of EN 1993-1-9:2005, table 3.1 (recommended 1.0 to 1.35; national annexes set their own); needed where a detail category is given. |
-| `strength.stand_detail_category_pa` | Pa | Optional: the detail category of the stand's member ends. |
+| `strength.stand_detail_category_pa` | Pa | Optional: the detail category (EN 1993-1-9) of the ends of the stand's steel members. |
+| `strength.stand_aluminium_category_pa`, `strength.stand_aluminium_slopes` | Pa, – | The same for its aluminium members, every catalogue profile among them: the category of EN 1999-1-3 and its slopes `[m1, m2]`. Once one is given, every material in the stand needs its own. |
 
 Fatigue is judged over `ratings.required_life_h`. With a `[stand]`, `ratings.stand_min_buckling_factor` is the least factor on the loads
 before the stand buckles or a member gives way sideways (left out: 1, the limit itself).
@@ -984,6 +986,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `dc_link_discharge_time_constant_s` | T E S | s | With `effects.dc_link`: time constant R C with which a disabled drive's DC link discharges through its bleeder and the drive's own consumption, down to the bus level the rectifier holds. 130 s in all three: Siemens asks to wait 5 minutes after switching off for the DC link to discharge, taken as 600 V falling to 60 V, 300 s / ln 10. Required with `effects.dc_link`. No cycle uses it, so its bounds get no runs | none | estimate, bounds 30 to 300 s |
 | `line_module_rated_power_w` | T E S | W | With `effects.regenerative_supply`: rated power of the line module. 16 kW, the smallest S120 Active Line Module 6SL3130-7TE21-6AA4 in [`line_modules_s120.csv`](../catalog/siemens/line_modules_s120.csv) | `line-module-continuous`: the mean power through it, drawn and fed back | catalogue |
 | `line_module_max_power_w` | T E S | W | With `effects.regenerative_supply`: the most it feeds back; the simulated line module never feeds back more. 35 kW, the same module's maximum power. Required with the effect | `line-module-peak`: the highest power through it either way | catalogue |
+| `drive_power_loss_w` | any | W | What the drive's electronics turn to heat at its rated current, as its maker prints it; set by a catalogue drive. In the energy from the supply and the cabinet's heat, whatever the current. Left out or 0: `cabinet.drive_loss_idle_w` + `cabinet.drive_loss_w_per_a` · I_RMS | `supply-power` | Siemens' tables |
 | `max_mean_power_w` | any | W | Optional. The most mean power the machine may draw from the supply over the cycle | `supply-power` | the task (`max_power_w` of a task file) |
 | `press_max_overshoot` | any | share | Optional. How far the pressing force may go over its setpoint | `press-overshoot` | – |
 | `press_min_phase_margin_deg` | any | deg | Optional. The least phase margin of the force control on the stiffest workpiece its `[bounds]` allow; 45 is usual | `press-margin` | – |
@@ -2398,7 +2401,7 @@ names it with its value. `--bands` draws the estimates between the bounds of the
 | `cabinet.ambient_c`, `cabinet.max_inside_c` | 30.0, 40.0 | The air around the cabinet, and the warmest its inside may get |
 | `cabinet.other_heat_w` | 50.0 | The heat of what is not a drive |
 | `cabinet.resistor_inside` | false | Whether the braking resistors are in the cabinet |
-| `cabinet.drive_loss_idle_w`, `cabinet.drive_loss_w_per_a` | 25.0, 10.0 | The heat of a drive without a printed loss: at rest, and per ampere of its RMS current |
+| `cabinet.drive_loss_idle_w`, `cabinet.drive_loss_w_per_a` | 25.0, 10.0 | The heat of a drive without a printed loss (`ratings.drive_power_loss_w`): at rest, and per ampere of its RMS current; in `supply-power` too |
 
 ## Stop function
 

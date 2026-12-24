@@ -1577,8 +1577,9 @@ fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict
 /// The static positioning accuracy and repeatability (`sim_components::accuracy::study`), as `sim-cli accuracy` gives
 /// it: `points` targets per axis, each approached `repeats` times from each side, resting `dwell` seconds. Per axis and
 /// target the columns "axis", "target", "mean_up", "mean_down", "std_up", "std_down"; per axis "summary", a dict of
-/// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A); at the
-/// tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
+/// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A) and
+/// "repeatability_low" and "repeatability_high", between which R lies with 95 % confidence for this many repeats (as
+/// "tool_repeatability_interval" at the tool); at the tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
 /// dict of columns "check", "value", "limit", "ok" for the ratings the config has. With `bands` runs over what is
 /// uncertain, or with `report`, also "findings": the same figures as rows, as `safety` gives them.
 #[pyfunction]
@@ -1594,8 +1595,8 @@ fn accuracy(
     report: Option<&str>,
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
-    if points < 2 || repeats < 1 || !(dwell > 0.0 && dwell.is_finite()) {
-        return Err(PyValueError::new_err("points must be at least 2, repeats at least 1 and dwell above 0"));
+    if points < 2 || repeats < 2 || !(dwell > 0.0 && dwell.is_finite()) {
+        return Err(PyValueError::new_err("points and repeats must be at least 2 and dwell above 0"));
     }
     let (entry, cfg) = (config.entry, config.cfg.clone());
     let axes: Vec<&'static str> = built(config)?.axes().iter().map(|a| a.id).collect();
@@ -1615,12 +1616,16 @@ fn accuracy(
     summary.set_item("axis", study.axes.iter().map(|r| axes[r.axis]).collect::<Vec<_>>())?;
     summary.set_item("reversal", column(py, study.axes.iter().map(|r| r.reversal)))?;
     summary.set_item("repeatability", column(py, study.axes.iter().map(|r| r.repeatability)))?;
+    for (k, name) in ["repeatability_low", "repeatability_high"].into_iter().enumerate() {
+        summary.set_item(name, column(py, study.axes.iter().map(|r| r.repeatability_interval[k])))?;
+    }
     summary.set_item("systematic", column(py, study.axes.iter().map(|r| r.systematic)))?;
     summary.set_item("mean_range", column(py, study.axes.iter().map(|r| r.mean_range)))?;
     summary.set_item("accuracy", column(py, study.axes.iter().map(|r| r.accuracy)))?;
     out.set_item("summary", summary)?;
     out.set_item("tool_accuracy", study.tool.accuracy)?;
     out.set_item("tool_repeatability", study.tool.repeatability)?;
+    out.set_item("tool_repeatability_interval", study.tool.repeatability_interval.to_vec())?;
     out.set_item("tool_direction_variation", study.tool.direction_variation)?;
     let verdicts = PyDict::new(py);
     verdicts.set_item("check", study.verdicts.iter().map(|v| v.check).collect::<Vec<_>>())?;

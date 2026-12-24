@@ -11,7 +11,7 @@ use crate::finding::{Finding, Findings};
 use crate::practice::{assumed, choice, keys_of, number, per_motor, positive, value};
 use crate::report::Plot;
 use crate::sim::{Sim, Snapshot};
-use crate::stop::{STANDING_S, Standstill, standstill, started};
+use crate::stop::{STANDING_S, Standstill, passed, passing, standstill, started};
 use crate::{catalog, fault};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::f64::consts::PI;
@@ -41,8 +41,6 @@ const DRIVE_BRIDGES_S: f64 = 0.003;
 const AFTER_DIP_S: f64 = 0.5;
 const LONGEST_RIDE_S: f64 = 2.0;
 const LONGEST_STOP_S: f64 = 10.0;
-/// The longest pass of a cycle, s.
-const LONGEST_PASS_S: f64 = 60.0;
 
 /// A 24 V supply, currents in A: rated, what it limits a lasting overload to, what it gives for 5 s and for 25 ms; how long
 /// it holds up at the rated current without mains, and the least share of the mains voltage it runs on.
@@ -375,7 +373,6 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let mut plant = Plant::new(entry, &with, ohm, &braked)?;
     let axes = plant.sim.machine.axes().to_vec();
     let every = (1e-3 / plant.sim.dt).round().max(1.0) as u64;
-    let path = plant.sim.path.is_some();
     let shared = plant.sim.control.drive_params().shared_dc_link;
     let mut pass = Course { lowest: f64::INFINITY, ..Default::default() };
     let (mut line, mut drawn) = (Vec::new(), 0.0);
@@ -383,9 +380,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let mut powers = vec![(0.0, 0.0f64); n];
     // The value that chose a moment, and the step: each axis at its fastest, the largest energy, the highest power.
     let mut moments = vec![(f64::NEG_INFINITY, 0u64); axes.len() + 2];
-    while plant.sim.time() < LONGEST_PASS_S
-        && if path { plant.sim.control.busy() } else { plant.sim.control.cycle_passes() < 2 }
-    {
+    while passing(&plant.sim)? {
         drawn += plant.step(1.0);
         for (power, d) in powers.iter_mut().zip(&plant.sim.control.drives) {
             power.0 += d.power;
@@ -417,10 +412,8 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         gripped |= grips;
         let valves = plant.sim.machine.valves().iter().filter(|(_, command)| *command != 0.0).count();
         switched.push(valves + usize::from(grips));
-        if plant.sim.control.fault.is_some() || !plant.sim.control.enabled() {
-            break;
-        }
     }
+    let whole = passed(&plant.sim);
 
     // The 24 V network: its loads.
     let at = |key: &str| number(&cfg, &format!("supply_24v.{key}"), 0.0);
@@ -564,7 +557,9 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     // The mains' rows.
     let metre = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     let mut row = |finding: Finding| found.rows.push(finding);
-    row(Finding::new("link_lowest", "cycle", pass.lowest, "V").at_least(least_link));
+    let cycle = Finding::new("link_lowest", "cycle", pass.lowest, "V").at_least(least_link);
+    // What comes after the drives switched off was not looked at.
+    row(Finding { ok: cycle.ok.map(|ok| ok && whole), ..cycle });
     let together: f64 = powers.iter().map(|p| p.1).sum();
     let efficiency = plant.sim.control.drive_params().line_efficiency;
     let fuse = of_feed("fuse");
@@ -691,6 +686,9 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         found.plots.push(plot(title, "[%]", series));
     }
 
+    if !whole {
+        found.note("stop-pass-cut", "");
+    }
     if chosen.rated < steady || chosen.boost < peak {
         found.note("networks-no-supply", "");
     }

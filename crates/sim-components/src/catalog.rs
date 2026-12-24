@@ -1274,6 +1274,11 @@ pub fn apply_drive(cfg: &mut Config, article: &str, supply: &str) -> Result<(), 
     // The maximum current stays as printed: Siemens does not say whether its derating reaches it (`drive_derating`).
     let factor = drive_derating(cfg, article)?;
     let (rated, base) = (rated * factor, base * factor);
+    // 0 where the maker prints none: the loss is then the estimate for all drives (`electrics::drive_losses`).
+    match printed_loss(article) {
+        Some((loss, _)) if cfg.get("ratings").is_ok() => set_or_add(cfg, "ratings.drive_power_loss_w", loss)?,
+        _ => set_if_present(cfg, "ratings.drive_power_loss_w", 0.0)?,
+    }
     set_if_present(cfg, "ratings.drive_rated_current_a", rated)?;
     set_if_present(cfg, "ratings.drive_base_load_current_a", base)?;
     set_if_present(cfg, "ratings.drive_max_current_a", max)
@@ -2326,17 +2331,22 @@ pub fn motor_config(cfg: &Config, id: &str) -> Result<Config, ConfigError> {
     Ok(out)
 }
 
-/// The Siemens drive motor `id` of an unresolved config has (`part_of`), its printed power loss at its rated current, W (of
-/// a double motor module half of it), and that current, A. `None` for a drive without a printed loss.
-pub fn drive_loss(cfg: &Config, id: &str) -> Result<Option<(String, f64, f64)>, ConfigError> {
-    let article = part_of(cfg, id, "drive", Parts::of(cfg)?.drive);
+/// The power loss a Siemens drive's maker prints at its rated current, W (of a double motor module half of it), and that
+/// current, A. `None` for a drive without a printed loss.
+fn printed_loss(article: &str) -> Option<(f64, f64)> {
     let tables =
         [("siemens/converters_s210.csv", "power_loss_w"), ("siemens/motor_modules_s120.csv", "power_loss_max_w")];
-    Ok(tables.into_iter().find_map(|(file, column)| {
+    tables.into_iter().find_map(|(file, column)| {
         let row = rows(table(file)).into_iter().find(|r| r["part_number"] == article)?;
         let axes = if row.get("axes") == Some(&"2") { 2.0 } else { 1.0 };
-        Some((article.clone(), number(&row, column)? / axes, number(&row, "rated_output_current_a")?))
-    }))
+        Some((number(&row, column)? / axes, number(&row, "rated_output_current_a")?))
+    })
+}
+
+/// The drive motor `id` of an unresolved config has (`part_of`) and its rated current, A, where its maker prints a loss.
+pub fn printed_drive(cfg: &Config, id: &str) -> Result<Option<(String, f64)>, ConfigError> {
+    let article = part_of(cfg, id, "drive", Parts::of(cfg)?.drive);
+    Ok(printed_loss(&article).map(|(_, rated)| (article, rated)))
 }
 
 /// The longest shielded motor cable the maker prints for the drive of motor `id`, m (`motor_cable_lengths.csv`), and the

@@ -233,7 +233,26 @@ pub fn surface([w, h, d]: [f64; 3], on_wall: bool) -> f64 {
     if on_wall { 1.4 * w * (h + d) + 1.8 * d * h } else { 1.8 * h * (w + d) + 1.4 * w * d }
 }
 
-/// `named`: the config whose `[parts]` still name the drives, for their printed losses; `cfg` the same with its parts
+/// What the motors' drives turn to heat over a cycle, W: each what its maker prints at its rated current
+/// (`ratings.drive_power_loss_w`, which a catalogue drive brings; less at a smaller current, so on the safe side), else the
+/// estimate `cabinet.drive_loss_idle_w` plus `cabinet.drive_loss_w_per_a` by its RMS current: by the current, not the power,
+/// as an axis that holds a weight takes next to none and yet warms its drive. The mains give it on top of what goes
+/// through the DC links (`analysis::supply_energy`) and the cabinet has to get rid of it (`study`).
+pub fn drive_losses(cfg: &Config, motors: &[crate::analysis::MotorLoad]) -> Result<f64, ConfigError> {
+    let cfg = catalog::parts_applied(cfg)?;
+    let (idle, per_amp) =
+        (number(&cfg, "cabinet.drive_loss_idle_w", 0.0)?, number(&cfg, "cabinet.drive_loss_w_per_a", 0.0)?);
+    let of = |m: &crate::analysis::MotorLoad| Ok(printed_loss(&cfg, &m.id)?.unwrap_or(idle + per_amp * m.rms_current));
+    motors.iter().map(of).sum()
+}
+
+/// `ratings.drive_power_loss_w` of motor `id`; `None` where it is left out or 0.
+fn printed_loss(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigError> {
+    let (own, key) = (catalog::motor_config(cfg, id)?, "ratings.drive_power_loss_w");
+    if own.get(key).is_err() { Ok(None) } else { Ok(Some(own.non_negative(key)?).filter(|loss| *loss > 0.0)) }
+}
+
+/// `named`: the config whose `[parts]` still name the drives, for what their makers print; `cfg` the same with its parts
 /// put in (`catalog::resolve`).
 pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findings, ConfigError> {
     let mut found = Findings::new("electrics-title");
@@ -321,16 +340,11 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     found.note("electrics-motor-derating", format!("{keeps:.2}"));
 
     // What the supply gives over a pass: the drives' power each millisecond, what they and the rest of the cabinet lose on top.
-    let drives: Vec<Option<(String, f64, f64)>> =
-        motors.iter().map(|id| catalog::drive_loss(named, id)).collect::<Result<_, _>>()?;
+    let drives: Vec<Option<(String, f64)>> =
+        motors.iter().map(|id| catalog::printed_drive(named, id)).collect::<Result<_, _>>()?;
     let supply = supply_powers(entry, &with_cables)?;
     let mean = supply.powers.iter().sum::<f64>() / supply.powers.len().max(1) as f64;
-    // By its current, not its power: an axis that holds a weight takes next to none and yet warms its drive.
-    let (idle, per_amp) =
-        (number(cfg, "cabinet.drive_loss_idle_w", 0.0)?, number(cfg, "cabinet.drive_loss_w_per_a", 0.0)?);
-    let losses = drives.iter().zip(&load.motors);
-    let drive_loss: f64 =
-        losses.map(|(d, m)| d.as_ref().map_or(idle + per_amp * m.rms_current, |printed| printed.1)).sum();
+    let drive_loss = drive_losses(&with_cables, &load.motors)?;
     let other = number(cfg, "wiring.other_power_w", 0.0)?;
     let volts = positive(cfg, "wiring.line_voltage_v")?;
     let phases = phases(cfg)? as f64;
@@ -396,11 +410,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         load.motors.iter().take(if shared { 1 } else { n }).map(|m| m.resistor_energy).sum::<f64>() / load.duration
     };
     let inside = if switch(cfg, "cabinet.resistor_inside")? { resistor } else { 0.0 };
-    let module = if with_cables.bool("effects.dc_link").unwrap_or(false) {
-        (1.0 - with_cables.positive("ratings.line_module_efficiency").unwrap_or(1.0)) * mean.abs()
-    } else {
-        0.0
-    };
+    let module = crate::analysis::line_loss(&with_cables, &load) / load.duration;
     let heat = drive_loss + module + inside + number(cfg, "cabinet.other_heat_w", 0.0)?;
     let size =
         [positive(cfg, "cabinet.width_m")?, positive(cfg, "cabinet.height_m")?, positive(cfg, "cabinet.depth_m")?];
@@ -428,7 +438,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     crate::set_config(entry, &mut warm, "ratings.drive_ambient_c", toml::Value::Float(air))?;
     for (k, drive) in drives.iter().enumerate() {
         // Only Siemens' rows say how their current falls with the temperature: the others are judged as printed.
-        let Some((article, _, rated)) = drive else { continue };
+        let Some((article, rated)) = drive else { continue };
         if let Ok(factor) = catalog::drive_derating(&warm, article) {
             let row = Finding::new("drive_current_in_cabinet", motors[k], load.motors[k].rms_current, "A");
             found.rows.push(row.at_most(factor * rated));
@@ -437,7 +447,10 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         }
     }
     found.rows.push(Finding::new("motor_cable_loss_total", "", cable_loss, "W"));
-    if drives.iter().any(Option::is_none) {
+    let printed = motors.iter().map(|id| printed_loss(&with_cables, id)).collect::<Result<Vec<_>, _>>()?;
+    if printed.contains(&None) {
+        let of = |key: &str| number(cfg, key, 0.0);
+        let (idle, per_amp) = (of("cabinet.drive_loss_idle_w")?, of("cabinet.drive_loss_w_per_a")?);
         found.note("electrics-loss-estimated", format!("{idle:.0} W + {per_amp:.1} W/A"));
     }
     if cables.iter().any(|c| c.1.is_nan()) || supply_mm2.is_nan() || fuse.is_nan() {
@@ -501,8 +514,11 @@ fn supply_powers(entry: &MachineEntry, cfg: &Config) -> Result<Supply, ConfigErr
     let (mut powers, mut sum, mut steps) = (Vec::new(), 0.0, 0);
     let p = sim.control.drive_params();
     let (link, shared, regenerative) = (p.dc_link, p.dc_link && p.shared_dc_link, p.regenerative);
-    // As `analysis::record_cycle`: the pass after the first, at most 600 s.
-    while sim.time() < 600.0 && sim.control.enabled() {
+    // As `analysis::record_cycle`: the pass after the first.
+    while sim.control.enabled() {
+        if sim.time() > crate::analysis::LONGEST_RUN_S {
+            return Err(refused(crate::CommandError { key: "error-cycle-timeout" }));
+        }
         let passes = sim.control.cycle_passes() - first;
         if if path { !sim.control.busy() } else { passes >= 3 } {
             break;

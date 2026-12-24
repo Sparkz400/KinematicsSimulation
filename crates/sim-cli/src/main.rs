@@ -3113,6 +3113,9 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
         writeln!(out, "{}", row(worst, "worst".into())).map_err(io)?;
         eprintln!("{}", tr.tr_arg("cli-stop-worst", &format!("{:.4} s ({})", worst.at, moment(worst.moment))));
     }
+    if !study.whole {
+        eprintln!("{}", tr.tr("stop-pass-cut"));
+    }
     for v in &study.verdicts {
         let result = judged(v.ok);
         let detail = format!("{}: {} / {} {result}", v.check, significant(v.value), significant(v.limit));
@@ -3138,7 +3141,7 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     let settings = sim_components::accuracy::Settings {
         points: count("--points", defaults.points, 2)?,
-        repeats: count("--repeats", defaults.repeats, 1)?,
+        repeats: count("--repeats", defaults.repeats, 2)?,
         dwell_s,
     };
     if args.flag("--bands") || args.option("--report").is_some() {
@@ -3165,15 +3168,23 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
             )
             .map_err(io)?;
         }
+        let [low, high] = r.repeatability_interval;
         let detail = format!(
-            "{} [{}]: B {:.3e}, R {:.3e}, E {:.3e}, M {:.3e}, A {:.3e}",
+            "{} [{}]: B {:.3e}, R {:.3e} (95 %: {low:.3e} … {high:.3e}), E {:.3e}, M {:.3e}, A {:.3e}",
             a.id, a.unit, r.reversal, r.repeatability, r.systematic, r.mean_range, r.accuracy
         );
         eprintln!("{}", tr.tr_arg("cli-accuracy-axis", &detail));
     }
     let t = &study.tool;
-    let detail = format!("AP {:.3e}, RP {:.3e}, vAP {:.3e}", t.accuracy, t.repeatability, t.direction_variation);
+    let [low, high] = t.repeatability_interval;
+    let detail = format!(
+        "AP {:.3e}, RP {:.3e} (95 %: {low:.3e} … {high:.3e}), vAP {:.3e}",
+        t.accuracy, t.repeatability, t.direction_variation
+    );
     eprintln!("{}", tr.tr_arg("cli-accuracy-tool", &detail));
+    for k in &study.unmeasured {
+        eprintln!("{}", tr.tr_arg("accuracy-unmeasured", axes[*k].id));
+    }
     for v in &study.verdicts {
         let result = judged(v.ok);
         let detail = format!("{}: {} / {} {result}", v.check, significant(v.value), significant(v.limit));

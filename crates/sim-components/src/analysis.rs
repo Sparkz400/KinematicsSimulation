@@ -1728,6 +1728,9 @@ pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, Comma
     cycle_load(sim, views).map(|load| CycleLoad { held_alone, held, ..load })
 }
 
+/// How long a run waits for the cycle to repeat, simulated s: a cycle that takes longer is refused, never cut.
+pub(crate) const LONGEST_RUN_S: f64 = 3600.0;
+
 fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
     if let Some(points) = sim.plan_configured_path() {
         let points = points?;
@@ -1795,7 +1798,7 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
             }
         }
         last = now;
-        if sim.time() > 600.0 {
+        if sim.time() > LONGEST_RUN_S {
             return Err(CommandError { key: "error-cycle-timeout" });
         }
         // A conveyor cycle ends where no part can be picked any more; a drive's trip (the fault reaction) also drops the motion.
@@ -1928,6 +1931,8 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "strength.bolt",
     "strength.fatigue_safety_factor",
     "strength.stand_detail_category_pa",
+    "strength.stand_aluminium_category_pa",
+    "strength.stand_aluminium_slopes",
     "ratings.stand_min_buckling_factor",
     // The disk margin all loops together are to keep (`mimo`).
     "ratings.min_disk_margin",
@@ -2114,6 +2119,8 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "space.centre_m",
     "space.size_m",
     "ratings.max_mean_power_w",
+    // What a drive turns to heat (`electrics::drive_losses`), which a catalogue drive brings.
+    "ratings.drive_power_loss_w",
     // A guide's moment ratings (Mx, My, Mz), which its equivalent load takes where a machine gives the moments.
     "ratings.guide_moment_x_nm",
     "ratings.guide_moment_y_nm",
@@ -2890,11 +2897,14 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
             }
         }
         let stands = handling.product.is_some_and(|p| p.stands.is_some());
-        if let (Some((hold, ..)), Some(factor), false) = (handling.cup, rating("gripper_safety_factor"), stands) {
+        // Not where the run never held the part: a row would pass on one nobody moved (`marks::not_judged` names it).
+        let held = !load.held_accelerations.is_empty();
+        if let (Some((hold, ..)), Some(factor), false, true) =
+            (handling.cup, rating("gripper_safety_factor"), stands, held)
+        {
             out.push(at_most("gripper-hold", None, most[0], hold / factor));
         }
-        // Not where the run never held it: a row would pass on a product nobody moved.
-        if stands && !load.held_accelerations.is_empty() {
+        if stands && held {
             let limit = 1.0 / rating("product_safety_factor").unwrap_or(1.0);
             out.push(at_most("product-tip", None, most[1], limit));
             out.push(at_most("product-slip", None, most[2], limit));
@@ -4412,28 +4422,48 @@ pub struct FrontPoint {
     pub shaping: bool,
 }
 
-/// The energy a cycle takes from the supply, J: what the drives drew less what they fed back, plus what the braking
-/// resistor burned of what they fed back (with the DC link simulated; a shared one counted once). What the capacitors
-/// hold more at the end than at the start counts as fed back. With the DC link simulated also what the bleeders took
-/// out of it and the line module's (or an S210's rectifier's) own loss, `effects.dc_link`'s
-/// `ratings.line_module_efficiency` eta both ways: it draws `drawn / eta` from the line for the `drawn` it puts into the
-/// DC link and gives the mains `eta * fed` of the `fed` it takes out (`effects.regenerative_supply`), so it loses
-/// `(1/eta - 1) drawn + (1 - eta) fed`; with the load's `line_module_energy = drawn + fed` and `mains_energy = eta * fed`,
-/// `fed = mains_energy / eta`. The DC link's balance, drawn - fed = net + burned + bleeders (+ what the capacitors gain),
-/// makes this the energy drawn from the line less what the mains got back. A shared link is counted once, with the
-/// shared config's efficiency; a link of its own with its motor's (`catalog::motor_config`).
+/// The energy a cycle takes from the supply, J: what goes through the DC links (`link_energy`) and what the drives' own
+/// electronics turn to heat meanwhile (`electrics::drive_losses`, the same as the cabinet's). What else hangs on the
+/// supply (`wiring.other_power_w`) is not in it.
 pub fn supply_energy(cfg: &Config, load: &CycleLoad) -> f64 {
+    // A config whose losses cannot be read has no energy that would pass.
+    let drives = crate::electrics::drive_losses(cfg, &load.motors).unwrap_or(f64::NAN);
+    link_energy(cfg, load) + drives * load.duration
+}
+
+/// The energy the DC links take from the supply over a cycle, J: what the drives drew less what they fed back, plus what the
+/// braking resistor burned of what they fed back (with the DC link simulated; a shared one counted once). What the capacitors
+/// hold more at the end than at the start counts as fed back. With the DC link simulated also what the bleeders took
+/// out of it and the line module's own loss (`line_loss`). The DC link's balance, drawn - fed = net + burned + bleeders
+/// (+ what the capacitors gain), makes this the energy drawn from the line less what the mains got back.
+pub fn link_energy(cfg: &Config, load: &CycleLoad) -> f64 {
     let net: f64 = load.motors.iter().map(|m| m.energy_in - m.energy_regenerated).sum();
-    let shared = cfg.bool("effects.shared_dc_link").unwrap_or(false);
-    // Every drive of a shared link reports the link's resistor and line module as its own.
-    let links: Vec<&MotorLoad> =
-        if shared { load.motors.iter().take(1).collect() } else { load.motors.iter().collect() };
-    let burned: f64 = links.iter().map(|m| m.resistor_energy).sum();
+    let burned: f64 = links(cfg, load).iter().map(|m| m.resistor_energy).sum();
     if !cfg.bool("effects.dc_link").unwrap_or(false) {
         return net + burned;
     }
     let bled: f64 = load.motors.iter().map(|m| m.discharge_energy).sum();
-    let line: f64 = links
+    net + burned + bled + line_loss(cfg, load)
+}
+
+/// Every drive of a shared link reports the link's resistor and line module as its own.
+fn links<'a>(cfg: &Config, load: &'a CycleLoad) -> &'a [MotorLoad] {
+    let shared = cfg.bool("effects.shared_dc_link").unwrap_or(false);
+    if shared { &load.motors[..load.motors.len().min(1)] } else { &load.motors }
+}
+
+/// What the line module (or an S210's rectifier) loses over a cycle, J, with the DC link simulated (else 0), by `effects.dc_link`'s
+/// `ratings.line_module_efficiency` eta, of what it draws and of what it feeds back, each by itself: it draws `drawn / eta` from the line for the `drawn` it puts into the
+/// DC link and gives the mains `eta * fed` of the `fed` it takes out (`effects.regenerative_supply`), so it loses
+/// `(1/eta - 1) drawn + (1 - eta) fed`; with the load's `line_module_energy = drawn + fed` and `mains_energy = eta * fed`,
+/// `fed = mains_energy / eta`. A shared link is counted once, with the shared config's efficiency; a link of its own with
+/// its motor's (`catalog::motor_config`).
+pub fn line_loss(cfg: &Config, load: &CycleLoad) -> f64 {
+    if !cfg.bool("effects.dc_link").unwrap_or(false) {
+        return 0.0;
+    }
+    let shared = cfg.bool("effects.shared_dc_link").unwrap_or(false);
+    links(cfg, load)
         .iter()
         .map(|m| {
             let own = if shared { None } else { crate::catalog::motor_config(cfg, &m.id).ok() };
@@ -4441,8 +4471,7 @@ pub fn supply_energy(cfg: &Config, load: &CycleLoad) -> f64 {
             let fed = m.mains_energy / eta;
             (1.0 / eta - 1.0) * (m.line_module_energy - fed) + (1.0 - eta) * fed
         })
-        .sum();
-    net + burned + bled + line
+        .sum()
 }
 
 /// A motor's DC link room above the bus, J: 1/2 C (U_threshold^2 - U_bus^2) from its own `ratings.dc_link_capacitance_uf`
@@ -6843,7 +6872,7 @@ pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>,
             }
         }
         last = now;
-        if sim.time() > 600.0 {
+        if sim.time() > LONGEST_RUN_S {
             return Err(refused(CommandError { key: "error-cycle-timeout" }));
         }
         if let Some(first) = start.filter(|first| (sim.step - first) % every == 0) {
@@ -7307,7 +7336,9 @@ mod tests {
     /// 40 J into it, the bleeder took 2 J, so the module put 102 J in and took the 40 J out (mains 36 J arrive, through the
     /// module 142 J). The line gives 102 / 0.9 = 113.33 J and gets 36 J back, 77.33 J from the supply: the DC side's net
     /// 60 J, the bleeder's 2 J and the loss (1 / 0.9 - 1) 102 + (1 - 0.9) 40 = 15.33 J. Without the DC link simulated the
-    /// net 60 J alone.
+    /// net 60 J alone. The drives' electronics on top, over a cycle of 2 s: one prints 50 W, the other is estimated by 25 W and
+    /// 10 W/A at 3 A, 55 W: 105 W * 2 s = 210 J. And by itself the module: 1000 J drawn from the line and 800 J taken out of the
+    /// link to feed back at 0.98 lose 20 + 16 = 36 J (980 J arrive in the link, 784 J in the mains), not 0.02 of the 200 J left.
     #[test]
     fn the_supply_energy_has_the_line_modules_loss() {
         let cfg = Config::parse(
@@ -7329,9 +7360,19 @@ line_module_efficiency = 0.9
             ..MotorLoad::default()
         };
         let load = CycleLoad { motors: vec![motor], ..CycleLoad::default() };
-        assert!((supply_energy(&cfg, &load) - (102.0 / 0.9 - 36.0)).abs() < 1e-9, "{}", supply_energy(&cfg, &load));
+        assert!((link_energy(&cfg, &load) - (102.0 / 0.9 - 36.0)).abs() < 1e-9, "{}", link_energy(&cfg, &load));
         let off = Config::parse("format_version = 1\n[effects]\ndc_link = false\n").unwrap();
-        assert!((supply_energy(&off, &load) - 60.0).abs() < 1e-12);
+        assert!((link_energy(&off, &load) - 60.0).abs() < 1e-12);
+        let drives = "format_version = 1\n[effects]\ndc_link = false\n[ratings]\ndrive_power_loss_w = 0.0\nmax_mean_power_w = 130.0\n\
+                      [ratings.a]\ndrive_power_loss_w = 50.0\n[cabinet]\ndrive_loss_idle_w = 25.0\ndrive_loss_w_per_a = 10.0\n";
+        let drives = Config::parse(drives).unwrap();
+        let motor = |id: &str| MotorLoad { id: id.into(), energy_in: 30.0, rms_current: 3.0, ..MotorLoad::default() };
+        let two = CycleLoad { motors: vec![motor("a"), motor("b")], duration: 2.0, ..CycleLoad::default() };
+        assert!((supply_energy(&drives, &two) - (60.0 + 210.0)).abs() < 1e-9, "{}", supply_energy(&drives, &two));
+        let shares = cfg.to_text().unwrap().replace("0.9", "0.98");
+        let motor = MotorLoad { mains_energy: 784.0, line_module_energy: 980.0 + 800.0, ..MotorLoad::default() };
+        let load = CycleLoad { motors: vec![motor], ..CycleLoad::default() };
+        assert!((line_loss(&Config::parse(&shares).unwrap(), &load) - 36.0).abs() < 1e-9);
     }
 
     /// The tool's error while it moves is judged only where the config asks a limit for it, in m and in rad each on

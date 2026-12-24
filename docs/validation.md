@@ -1520,7 +1520,9 @@ Tests in [`strength.rs`](../crates/sim-components/src/strength.rs) and [`stand.r
 | Rainflow of a repeating history | ASTM E1049-85, 5.4.5: ranges 3, 4, 7, 9 | the same |
 | Cycles endured, category 90, γ 1.15, 60 and 50 MPa; shear 100, 60 and 40 MPa | IDEA StatiCa's published example of EN 1993-1-9: 4 438 235, 10 200 230; 12 787 467, 97 104 831 | within 0.1 % |
 | Damage of its three blocks, normal and shear | 0.632, 0.148 | the same |
-| Johnson and Euler, aluminium 2024 | meet at a slenderness of 66.7 and half the yield stress (published); 5666.4 N, 97.2 kN by hand | within 0.1 % |
+| Buckling reduction χ | curve c at λ = 1: 0.540, class B at 1: 0.5721 by hand; class A at 0.580: 0.880 (European Aluminium Association's worked example) | the same to the last digit given |
+| Cycles endured, aluminium detail 63-4,3, 60 and 40 MPa; none below 31.643 MPa | 2.4669·10⁶, 2.2846·10⁷ | within 0.1 % |
+| Fatigue of a stand's aluminium tube moved by 1 mm a million times | 4.356 MPa, share 0.07491 | within 0.1 % |
 | Preload of an M12 8.8, thread friction 0.14 | 41.9 kN (table of VDI 2230 as Bossard prints it) | 41.98 kN |
 | A strut, a seam and a flange over two samples of a load | each share worked out in the test | within 0.2 % |
 | A post in a frame | Euler's load | see `a_post_buckles_at_eulers_load` |

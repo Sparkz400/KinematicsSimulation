@@ -3446,7 +3446,7 @@ fn the_commissioning_commands_do_their_work() {
     assert!(text(&networks.stdout).lines().any(|l| l.starts_with("link_lowest,dip,")), "{}", text(&networks.stdout));
     // The bands: the last two columns, around the value.
     let few = ["--bands", "--samples", "2"];
-    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "1"]] {
+    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "2"]] {
         let banded = cli(&[command, &few].concat());
         assert_judged(&banded);
         let out = text(&banded.stdout);
