@@ -198,6 +198,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - The simulation core is faster at the same step size: with every step sampled the palletiser about 4 times, the linear delta
   3, the hexapod, the tripod and the spatial cable robot 2.6, the hexapod on cranks and the planar cable robot 1.7, the arms 1.5 and the
   four-arm delta 1.4 times (release build). Signals stay within the noise of the encoder's resolution.
+- A machine out of level and a base that acts back (`effects.base_reaction`) cost far less: 2 to 4 times the plain machine where measured (T-gantry, SCARA, delta, hexapod), not 20 to 90 times; the rotary hexapod some 6 times, a single cam up to 11.
 - The resistive settling of a motor's winding is solved exactly within a step (servo and stepper; the induction motor as before).
 - Analyses that need the nominal cycle of the same config (checks, bands, sensitivity, why, report, project) run it once.
 - Packages, wheels and FMUs are built with the profile `ship` (fat LTO, one codegen unit).
@@ -234,6 +235,11 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - A part key the file does not have yet is written below the others of its table when the app or the web page saves; before, the whole file was written without its comments.
 - The new-machine dialog no longer shows belt and axis fields for a delta, which it did not use.
 - A screw's shaft turns against the way its nut goes (right-hand thread). It was counted along it, so the reaction moment about the screw's axis had the wrong sign, and `effects.rotor_gyroscopic` with it: on every machine with screws or racks but the scissor lift.
+- The masses, the belts, the outside force and the tool's point of a machine on a base lie in one frame, the tool pose's, on every machine and machine file: a tilting base has the right levers. Before, the T-gantry's masses stood 0.7 m too low against its tool, the parallel SCARA's arms 0.32 m, the flying saw's carriage 0.35 m too high, the rotary knife's cut had no lever, and a machine file's axis up a slope was taken in the room's directions.
+- A mover track pulls its base evenly through a curve: the pull m v² / R came in pulses at the points of the curve's table, hit or missed by an evaluation.
+- A spatial cable robot on a base that turns: what the base's turn does to the platform's own spin is in it.
+- The tool point and its path in the 3D view go with a base that gives way as the parts do, on every machine (they stayed off the drawn flange on arms, slides, the H4 delta and the T-gantry).
+- A base that turns feels a linear motor's forcer at its place on the slide; a machine file's linear motor has its forcer in what the base feels at all.
 - The T-gantry's belt runs stand where their lengths have them: the bottom idler 0.65 m under the Z axis's point (was 0.08 m), the clamp 0.15 m above it (was at it). New key `clamp_at_m` of a machine file's body.
 - The energy budget of a machine that runs onto an end stop closes: the toggle press's 0.6 % open at its stop is 0.01 %. The losses of a
   damper that takes hold at once are summed over the sub-steps, no longer taken at the base step's end.

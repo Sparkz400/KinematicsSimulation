@@ -137,7 +137,12 @@ fn cruising(entry: &MachineEntry, mut cfg: Config, cruise: f64) -> Config {
 /// across 0.68 m; the whole lag is within 0.13 % of it.
 fn cruise_following_error(entry: &MachineEntry, edit: &[&str]) -> (f64, f64) {
     // 0.15 s to settle and 1600 base steps to measure on.
-    let cfg = cruising(entry, config(entry, edit), 0.25);
+    let mut cfg = cruising(entry, config(entry, edit), 0.25);
+    // A free cruise: the screw press reaches its forming within it (11 kN, the lag 1.5 % off v / Kv for as long as the
+    // torque rises; 0.09 % without, 24 December 2026).
+    if cfg.get("effects.process_force").is_ok() {
+        cfg.set_text("effects.process_force = false").unwrap();
+    }
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let v_max = sim.machine.axes()[0].max_vel;
     let kv = cfg.f64("drive.kv_1_s").unwrap();

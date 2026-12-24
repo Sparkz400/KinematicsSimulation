@@ -2724,7 +2724,7 @@ fn help_prints_the_commands_one_to_a_line_and_the_options_of_one() {
 #[test]
 fn tune_exits_1_where_its_targets_are_not_met() {
     let id = one_belt_axis().id;
-    let out = cli(&["tune", id, "--set", "cycle.segment=[]", "--phase-margin", "179", "--gain-margin", "80"]);
+    let out = cli(&["tune", id, "--set", "cycle.segment=[]", "--phase-margin", "89", "--gain-margin", "80"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     let rows = text(&out.stdout);
     assert!(rows.starts_with("motor,key,before,after,") && rows.contains("drive.velocity_kp_nm_s_rad"), "{rows}");

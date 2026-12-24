@@ -6329,6 +6329,71 @@ arm 60/60/10 -> 100/100/12, palletiser 60/60/10 -> 260/260/80 kg m2 and others, 
 - Hexapod with effects.rotor_gyroscopic (off as shipped): joint 5 peak 0.881527 -> 0.881611 N m, joint 6 1.105146 -> 1.105259; its largest effect on a peak torque is now 0.034 % (motor 5; the docs had 0.078 %, motor 2).
 - Not compared: the files screw-portal, five-axis, five-axis-table, portal-c, rack-gantry (runs stopped; their bases do not tilt).
 
+### One frame on a base that gives, and its speed
+
+**One frame (sim-core machine.rs, sim-components base.rs, the machine crates, sim-netlist)**
+- `Machine::tool_place` says where the tool is in the frame of `FrameMomentum`; the base's shift of the tool, the picture's ride and the pneumatic cylinders use it. `FrameMomentum::moved` moves a whole momentum to another origin.
+- T-gantry: carriage, Z axis, belt and process force from the tip (`geometry.z_tool_drop_m`); by hand 10.5 N m s, 7 kg m, 7.23 kg m² (before 1.7 N m s, 2.6 kg m).
+- Machine files: `machine.lean`'s drops hold with `tool_flex` off too; axes up a slope or along other axes are turned into the pose's (`in_pose_axes`); belts' rest moment; a table under the workpiece takes no outside force and no shift.
+- parallel SCARA 0.48 -> 2.8416 kg m by hand; rotary knife 0 -> 30 N m at the cut; saw's carriage at the pose's height, 11.375 N m s; wafer handler's tool in polar axes.
+- Tests over the whole registry and every file: sim-machines/tests/base_frame.rs (a tilt moves the tool where force and masses have it; the first moment moves with each axis as its mass; the centre of mass is among the drawn parts; the picture tilts about the pivot; a cylinder rides on the base). Each seen failing with the crates' old sources.
+
+**Speed (Machine::speed_mass, Machine::speed_momenta)**
+- M, A and the turning base's c from the machine's own dynamics in one evaluation; the numeric way (energy and momentum at unit speeds) stays the default and is what the tests hold them against (every machine and file, every effect switched, 1e-9; c 1e-6 of central differences).
+- M numeric still: overhead crane, pneumatic and servo-pneumatic axis, scissor lift. A numeric still: linear delta, H4, tripod, rotary hexapod, wafer handler, winder, parallel SCARA, single axis, crank-cam machines (their momentum is cheap), rigid cable robots; and hexapod and gantries on a base that turns.
+- `derivatives` is a function of the state alone, nothing is kept between calls.
+- 768 states of all machines and files (one-way, two-way, not level, all six directions): derivatives as before to 1e-9 of the largest, palletiser two-way 1.1e-9.
+- work gate: `scara-on-a-base` in tests/work.txt (5 times the arm's regions).
+
+**Mover track (machine-mover-track)**
+- The curve's points by Simpson's rule, a cubic between them along the true heading; the plates' inertia in `FrameMomentum::inertia`. By hand 38.4037 N at 1000 places of the arc (before 0 or pulses).
+
+**Two defects of the last review**
+- `Based::scene` puts the machine's own tool point (or the scene's place of its own pose) through the parts' move, exaggeration included. Test `the_drawn_tool_rides_on_the_base`, seven machines, seen failing.
+- `Slide::frame_momentum`: 13 kg x (0.2 m)^2 = 0.52 kg m2 by hand (the forcer's 0.12 were missing). Same in sim-netlist, where the forcer was missing whole (`a_base_feels_the_forcer_of_a_linear_motor`), and the mover track's plates. T-gantry and linear delta have no forcer.
+
+**Times: sim-cli analyze, quick profile, busy PC, processor seconds (times the plain machine)**
+The "now" rows were taken once, before the last merge, from a build folder that could mix two source trees; not repeated.
+
+| | plain | one-way | two-way | not_level |
+| --- | --- | --- | --- | --- |
+| T-gantry, 1.2.0 | 6.0 | 10.1 (1.7) | 70.6 (11.8) | - |
+| before (ed44cdc6) | 3.75 | 9.5 (2.5) | 118.8 (31.7) | 63.9 (17.0) |
+| now | 4.1 | 6.9 (1.7) | 11.8 (2.9) | 7.3 (1.8) |
+| SCARA, 1.2.0 | 1.9 | 3.6 (1.9) | 57.4 (29.9) | - |
+| before | 1.5 | 3.7 (2.5) | 67.1 (44.3) | 38.5 (25.4) |
+| now | 1.4 | 2.6 (1.9) | 5.0 (3.6) | 3.3 (2.3) |
+| delta D3, 1.2.0 | 0.94 | 2.6 (2.8) | 16.2 (17.2) | - |
+| before | 0.80 | 2.8 (3.5) | 31.0 (38.9) | 15.8 (19.9) |
+| now | 0.88 | 1.6 (1.8) | 2.6 (3.0) | 1.6 (1.8) |
+| hexapod, 1.2.0 (the PC very busy) | 15.7 | 31.1 (2.0) | 1170 (74) | - |
+| before | 3.2 | 8.5 (2.6) | 287 (88.7) | 216 (66.8) |
+| now | 3.0 | 5.7 (1.9) | 10.0 (3.3) | 7.8 (2.6) |
+
+What stops the rest: one-way needs the momentum twice (the rate of what moves), a forward kinematics each, 0.4 to 1.3 us beside a derivative of 0.8 to 2.4 us; not_level needs M and A, which the arms and the hexapod work out beside their dynamics once more. To get below, `derivatives` would have to hand out its own M and kinematics.
+Slower than 4 times two-way still (per simulated second, probe): six-axis arm and arm on track 4.4, wafer handler 5.1, rotary hexapod 6.1, single cams 5 to 11 (0.1 s and less).
+
+**Moved figures (before -> after)**
+
+Before = ed44cdc6, after = the change on the round's branch , sim-cli analyze, after = clean build. An earlier comparison ("all identical") used a mixed build and does not count.
+
+- Shipped configs (bases off): analyze and verdicts of all registered machines and all machine files identical, but pneumatic-axis.toml: peak torque 0.492357 -> 0.492378 N m, peak speed 250.5403 -> 250.5401 rad/s. That is alle-59's: a build of alle-59 alone (db69f0ce) gives the same new figures.
+- One-way base as configured: all registered machines identical; all files up to stepper-servo-axis.toml identical, but
+  - five-axis-table.toml: path error peak 8.216e-5 -> 7.235e-5 m, tracking 8.216e-5 -> 7.649e-5, dwell 3.427e-5 -> 3.137e-5 (expected from the table that carries the workpiece and takes no shift; not separated from alle-59 by a run)
+  - induction-lift.toml: tracking 2.843e-4 -> 4.218e-4 m, dwell 2.187e-4 -> 3.555e-4, path rms 7.295e-5 -> 5.610e-5 (not separated from alle-59 by a run)
+  - pneumatic-axis.toml as above.
+- One-way, tilt stiffness 6.3e5 N m/rad about y:
+  - T-gantry: tracking 3.080e-4 -> 4.034e-4 m, dwell 1.654e-4 -> 1.744e-4; the base's turn 2.045e-4 -> 3.091e-4 rad
+  - t-gantry.toml: tracking 2.341e-4 -> 3.159e-4 m
+  - parallel SCARA: tracking 1.429e-3 -> 1.444e-3 m
+  - flying saw: turn 8.453e-4 -> 4.053e-4 rad; rotary knife: 5.457e-5 -> 9.203e-5 rad (their analyze figures do not show it)
+  - identical: wafer handler, mover track, linear motor axis, delta D3
+- Two-way, same tilt: flying saw peak torque 6.2113 -> 6.1773 N m, tracking 3.848e-4 -> 3.694e-4 m; parallel SCARA 7.6179 -> 7.6311 N m, 1.393e-3 -> 1.412e-3 m.
+- Two-way as configured: mover track peak torque 43.120 -> 43.071 N m; spatial cable robot in the 6th digit.
+- Linear motor axis two-way, 1e3 N m/rad about z, 5e5 N/m along y, pivot at y 0.3 m: turn 0.1104 -> 0.1210 rad. With 1e5 N m/rad analyze is identical. The reviewer's 0.04825 -> 0.04801 rad was not repeated.
+
+Not measured: the two-way base of every machine and file with the final build but mover track, spatial cable robot, linear motor axis, flying saw and parallel SCARA; one-way t-gantry.toml and xyz-portal.toml; a machine out of level.
+
 ### The missing drives
 
 **Stepper (stepper.rs, stepper_foc.rs, drive.rs, catalog/other_motors.rs, catalog/festo/stepper_torque_curves.csv)**

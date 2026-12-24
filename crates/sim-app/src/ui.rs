@@ -1103,7 +1103,10 @@ pub fn view_controls(
                 actions.push(Action::Overlays(shown));
             }
         });
-        inspect::legends(ui, model, overlays, view.looked.scene);
+        // In a narrow view the colour scales come with the other controls: they would cover it.
+        if overlays.controls || ui.available_width() > 600.0 {
+            inspect::legends(ui, model, overlays, view.looked.scene);
+        }
         if !simple {
             inspect::rows(ui, model, overlays, &view.looked, overlays.controls, actions);
         }
