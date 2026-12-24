@@ -518,16 +518,29 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
             sim.machine.scene(&sim.state, &mut scene);
             let bodies = sim.machine.collision_bodies(&sim.state);
             assert!(!bodies.is_empty(), "{}", entry.id);
-            // A capsule is a drawn segment with half its width as radius.
+            // A capsule is a drawn segment with half its width as radius, or lies in a drawn cylinder of its radius (the
+            // winder's rolls), its round ends within the length.
             for capsule in sim.machine.collision_capsules(&sim.state) {
                 let drawn = scene.parts.iter().any(|p| match p.shape {
                     sim_core::Shape::Segment { to, width } => {
                         let ends = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-12);
                         ends(p.pos, capsule.from) && ends(to, capsule.to) && capsule.radius == width / 2.0
                     }
+                    sim_core::Shape::Cylinder { radius, length } => {
+                        // How far an end is from the cylinder's middle, along its axis (the part's own y) and off it.
+                        let within = |end: [f64; 3]| {
+                            let d: [f64; 3] = std::array::from_fn(|i| end[i] - p.pos[i]);
+                            let along = (0..3).map(|i| d[i] * p.rot[i][1]).sum::<f64>();
+                            let off = (d.iter().map(|x| x * x).sum::<f64>() - along * along).max(0.0).sqrt();
+                            off < 1e-7 && along.abs() + radius <= (0.5 * length).max(radius) + 1e-9
+                        };
+                        within(capsule.from) && within(capsule.to) && (capsule.radius - radius).abs() < 1e-9
+                    }
                     _ => false,
                 });
-                assert!(drawn, "{}: {capsule:?} is not drawn", entry.id);
+                if !drawn {
+                    wrong.push(format!("{} at {k}: {capsule:?} is not drawn", entry.id));
+                }
             }
             for body in bodies {
                 // A box drawn as such (turned: the least box round it), a drawn round one's side or a piece of its length (the
@@ -952,9 +965,10 @@ fn the_hexapod_stops_at_the_face() {
     assert_stops_at_the_face("hexapod", &[0.0, 0.0, 0.445, 0.0, 0.0, 0.0], 2.5);
 }
 
-/// Its plate comes down flat on a slab, all its corners at once, and stays level: the push is shared among them. At the
-/// nearest corner alone it jumped from one to the other step by step, the plate tilted by up to 1.2e-4 rad 25 ms after the touch,
-/// and 2.4e-3 of the supply was missing in the budget of `the_hexapod_stops_at_the_face` (24 December 2026).
+/// Its plate comes down flat on a slab, all its corners at once, and stays level, within 4e-6 rad (0.1 um at the tool's edge,
+/// 5 mm deep in the slab): the push is shared among them. By the deepest corner alone it jumped from one to the other step
+/// by step, the plate tilted by 1.2e-4 rad within 25 ms of the touch, and 2.4e-3 of the supply was missing in the budget of
+/// `the_hexapod_stops_at_the_face` (24 December 2026).
 #[test]
 fn a_plate_pushed_flat_onto_a_slab_stays_level() {
     let target = [0.0, 0.0, 0.445, 0.0, 0.0, 0.0];
@@ -962,15 +976,18 @@ fn a_plate_pushed_flat_onto_a_slab_stays_level() {
     let mut sim =
         Sim::new(find("hexapod").unwrap(), &with(find("hexapod").unwrap(), &[&slab, "effects.crash = true"])).unwrap();
     sim.command(Command::MoveTo(target.to_vec())).unwrap();
-    let mut most = 0.0f64;
-    while sim.time() < 0.4 {
+    let (mut most, mut tilts) = (0.0f64, Vec::new());
+    while sim.time() < 1.0 {
         sim.step();
         let (mut pose, mut speed) = ([0.0; 6], [0.0; 6]);
         sim.machine.tool_state(&sim.state, &mut pose, &mut speed);
         most = most.max(pose[3].abs()).max(pose[4].abs());
+        if sim.time() > 0.1 * (tilts.len() + 1) as f64 {
+            tilts.push(most);
+        }
     }
-    println!("tilted by {most} rad at most, {} N", sim.contact_force);
-    assert!(sim.contact_force > 1e4 && most < 1e-6, "{most} rad, {} N", sim.contact_force);
+    println!("tilted by {most} rad at most ({tilts:?} by tenths of a second), {} N", sim.contact_force);
+    assert!(sim.contact_force > 1e4 && most < 4e-6, "{most} rad, {} N", sim.contact_force);
 }
 #[test]
 fn the_parallel_scara_stops_at_the_face() {
