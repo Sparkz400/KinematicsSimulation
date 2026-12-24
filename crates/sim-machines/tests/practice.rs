@@ -158,6 +158,35 @@ fn the_zeros_used_as_the_note_says_leave_no_error() {
     }
 }
 
+/// The other way round: a SCARA's tool angle measured to 0.1 urad beside places to 50 um. The angle shows only the sum of
+/// the joints' zeros, the places each of them, however little they weigh beside it: joint 1 stands 0.2 degrees further than
+/// its motor says (ratio 100: 0.34907 rad at the motor), joint 2 0.3 degrees back (ratio 80: -0.41888 rad). 50 um over some
+/// 0.3 m and 48 poses are some 2e-5 rad at a joint, 2 mrad at its motor.
+#[test]
+fn a_good_angle_does_not_hide_what_the_places_show() {
+    let entry = find("scara").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("kinematics.tool_space", true.into()).unwrap();
+    let machine = (entry.build)(&cfg).unwrap();
+    let axes = machine.axes().to_vec();
+    let noise = std::cell::RefCell::new(sim_core::testkit::Noise(7));
+    let real = |given: &[f64]| {
+        let mut q = given[axes.len()..].to_vec();
+        (q[0], q[1]) = (q[0] + 0.34907, q[1] - 0.41888);
+        let mut tool = vec![0.0; axes.len()];
+        machine.forward(&q, &mut tool);
+        let mut noise = noise.borrow_mut();
+        let of = tool.iter().zip(&axes);
+        of.map(|(v, a)| v + (2.0 * noise.uniform() - 1.0) * if a.unit == "rad" { 1e-7 } else { 5e-5 }).collect()
+    };
+    let poses = measured(entry, &cfg, 60, real);
+    let found = fit(entry, &cfg, &poses, true).unwrap().findings;
+    for (motor, zero) in [(0, 0.34907), (1, -0.41888)] {
+        let row = found.get("zero_offset", machine.motors()[motor].id).unwrap_or_else(|| panic!("{}", found.csv()));
+        assert!((row.value - zero).abs() < 0.01, "{row:?}");
+    }
+}
+
 /// A delta with a turning tool, measured to 10 um and, by a poor instrument, to 5 mrad: the tool's turn says nothing about the
 /// arms, so the angles beside the places leave the arms' zeros as certain as the places alone do (to a tenth for the
 /// estimated scatter). Counted alike, 5 mrad would weigh as 5 mm and make each some hundred times less certain.
