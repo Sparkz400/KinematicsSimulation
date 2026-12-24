@@ -123,6 +123,59 @@ fn a_stepper_under_control_is_judged_by_its_torque_reserve_and_does_not_lose_its
     assert!(left.abs() < 0.1 * std::f64::consts::TAU / 50.0, "{left} rad");
 }
 
+/// A stepper under control has a rotor angle to read, a velocity loop and a current loop, so it takes the faults of all three, and
+/// is refused those of a servo's magnets, transistors and Hall sensors and of an induction motor's bars. An open-loop one with two phases
+/// crossed runs backwards, but in step: its load angle is that of the sound one
+/// sent the other way.
+#[test]
+fn a_stepper_under_control_takes_the_faults_of_its_loops() {
+    let entry = file("stepper-servo-axis.toml");
+    let mut base = entry.config();
+    let trip = "drive.motor_temperature_trip_rise_k = 100.0";
+    for on in ["effects.drive_overload = true", "effects.drive_monitoring = true", trip] {
+        sim_components::set_config_text(entry, &mut base, on).unwrap();
+    }
+    let probe = Sim::new(entry, &base).unwrap();
+    let mut refused = Vec::new();
+    for part in sim_components::inject::drive_parts(probe.machine.as_ref()) {
+        for kind in part.kinds.iter().filter(|_| part.id.starts_with("motor.")) {
+            let mut cfg = base.clone();
+            let fault = format!(r#"fault = [{{ part = "{}", kind = "{kind}" }}]"#, part.id);
+            sim_components::set_config_text(entry, &mut cfg, &fault).unwrap();
+            match Sim::new(entry, &cfg) {
+                Ok(mut sim) => {
+                    sim.run(0.02, |_| {});
+                    assert!(sim.state.iter().all(|x| x.is_finite()), "{kind}");
+                }
+                Err(sim_core::ConfigError::Part("error-fault-not-this-motor", _)) => refused.push(*kind),
+                Err(e) => panic!("{kind}: {e:?}"),
+            }
+        }
+    }
+    let servos = ["magnet_loss", "phase_lost", "rotor_bar_broken", "transistor_open", "hall_steps", "hall_stuck"];
+    refused.sort_unstable();
+    let mut expected = servos.to_vec();
+    expected.sort_unstable();
+    assert_eq!(refused, expected);
+
+    let entry = file("stepper-axis.toml");
+    let furthest = |crossed: bool| {
+        let mut cfg = entry.config();
+        if crossed {
+            let fault = r#"fault = [{ part = "motor.m", kind = "phases_swapped" }]"#;
+            sim_components::set_config_text(entry, &mut cfg, fault).unwrap();
+        }
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let to = cfg.f64s("start.pose").unwrap()[0] + if crossed { 0.05 } else { -0.05 };
+        sim.command(sim_components::Command::MoveTo(vec![to])).unwrap();
+        let mut most: f64 = 0.0;
+        sim.run(0.5, |sim| most = most.max(sim.control.drives[0].phases.load_angle.abs()));
+        most
+    };
+    let (sound, crossed) = (furthest(false), furthest(true));
+    assert!(sound > 0.05 && (crossed / sound - 1.0).abs() < 1e-3, "{sound} rad, crossed {crossed} rad");
+}
+
 /// The induction motor lift (machines/induction-lift.toml), field-oriented under the drive's speed and position loops,
 /// runs its cycle and passes every check; Siemens' S1 check is not made. Holding the 50 kg at rest asks for
 /// 50 kg * 9.81 m/s^2 * 0.05 m / 10 = 2.45 N m at the motor (the gearbox's loss on top), a quarter of the rated torque.

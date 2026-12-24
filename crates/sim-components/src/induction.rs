@@ -150,7 +150,7 @@ impl Induction {
         0.75 * (x[0] * is[0] + x[1] * is[1] + x[2] * ir[0] + x[3] * ir[1])
     }
 
-    fn sigma_ls(&self) -> f64 {
+    pub(crate) fn sigma_ls(&self) -> f64 {
         self.stator - self.magnetizing * self.magnetizing / self.rotor
     }
 
@@ -439,7 +439,17 @@ impl Induction {
 
     /// The rates of the fluxes (`DriveParams::motor_rates`), [psi_sd, psi_sq, psi_rd, psi_rq] in slots 0, 4, 5, 6, with
     /// the stator's resistance `rs`.
-    pub(crate) fn rates(&self, d: &Drive, rs: f64, w: &[f64], speed: f64, out: &mut [f64]) -> f64 {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rates(
+        &self,
+        p: &DriveParams,
+        d: &Drive,
+        rs: f64,
+        w: &[f64],
+        angle: f64,
+        speed: f64,
+        out: &mut [f64],
+    ) -> f64 {
         let x = [w[0], w[4], w[5], w[6]];
         let (is, ir) = self.currents(&x);
         let open = d.faults.phase_open;
@@ -455,9 +465,22 @@ impl Induction {
             // i_s,alpha = 0 holds: psi_s,alpha follows psi_r,alpha (u_alpha is what it takes).
             out[0] = self.magnetizing / self.rotor * out[5];
         }
+        let mut bar = 0.0;
+        if d.faults.rotor_bar != 0.0 {
+            // A broken bar: the rotor's resistance is higher along one axis `a` that turns with it, so that the slip's currents pulsate as
+            // they go round. (The frame's angle at the middle of the step.)
+            let frame = if open { 0.0 } else { d.phases.frame_angle - 0.5 * w_k * p.current_cycle };
+            let (s, c) = (self.pole_pairs * angle - frame).sin_cos();
+            let along = c * ir[0] + s * ir[1];
+            let added = d.faults.rotor_bar * rr;
+            out[5] -= added * along * c;
+            out[6] -= added * along * s;
+            bar = 1.5 * added * along * along;
+        }
         let torque = 1.5 * self.pole_pairs * (x[0] * is[1] - x[1] * is[0]);
         out[1] = 1.5 * (u[0] * is[0] + u[1] * is[1]);
         out[2] = 1.5 * (rs * (is[0] * is[0] + is[1] * is[1]) + rr * (ir[0] * ir[0] + ir[1] * ir[1]));
+        out[2] += bar;
         out[3] = torque * speed;
         torque
     }
@@ -471,6 +494,15 @@ impl Induction {
         let (is, _) = self.currents(&d.phases.x);
         // The converter works in its own frame; with a phase open the fluxes are in the stator's.
         let is = if d.faults.phase_open { rotate(is, -d.phases.frame_angle) } else { is };
+        let is = if d.faults.current_offset != 0.0 || d.faults.current_gain != 0.0 {
+            // Phase a's sensor reads wrong: an error along alpha, turned into the converter's frame.
+            let a = rotate(is, d.phases.frame_angle)[0];
+            let error = rotate([d.sensor_error(a, SQRT_2), 0.0], -d.phases.frame_angle);
+            [is[0] + error[0], is[1] + error[1]]
+        } else {
+            is
+        };
+        let gain = d.current_gain();
         d.iron_loss = 0.0;
         if !self.field_oriented {
             // Slip compensation from the torque the converter estimates from its own power: the air gap's, (3/2 u . i
@@ -509,14 +541,14 @@ impl Induction {
         let iq_set = (d.torque_command / (1.5 * self.pole_pairs * k * flux)).clamp(-iq_low, iq_high);
         let ff = self.feedforward(ph.frame_speed, w_r, is, flux);
         let error = [id_set - is[0], iq_set - is[1]];
-        let wanted = [0, 1].map(|n| p.current_kp * error[n] + ph.integral[n] + ff[n]);
+        let wanted = [0, 1].map(|n| gain * p.current_kp * error[n] + ph.integral[n] + ff[n]);
         // Within the voltage circle, the d axis first.
         let ud = wanted[0].clamp(-supply, supply);
         let room = (supply * supply - ud * ud).max(0.0).sqrt();
         let uq = wanted[1].clamp(-room, room);
         for (n, u) in [ud, uq].into_iter().enumerate() {
             if u == wanted[n] {
-                ph.integral[n] += p.current_ki * error[n] * dt;
+                ph.integral[n] += gain * p.current_ki * error[n] * dt;
             }
         }
         d.voltage = ud.hypot(uq);
@@ -776,6 +808,33 @@ mod tests {
         let trace = run(&p, &mut d, f64::INFINITY, speed, |_| 0.0, command, 2.0);
         let late: Vec<_> = trace.iter().filter(|r| r[0] > 1.8).collect();
         (late.iter().map(|r| r[2]).sum::<f64>() / late.len() as f64, peak.get())
+    }
+
+    /// A broken rotor bar, by hand: at a slip of 2 rad/s the rotor's reactances (0.08 Ohm) are small beside its resistance, so its current is
+    /// the slip's EMF over that. The rotor has 1.3 of its resistance along one axis: the current's part there, sin^2 of the turning
+    /// slip angle, is 1 / 1.3 of what it was. The torque is 1 - 0.3 / 1.3 sin^2 of the sound one's: 0.8846 on average, swinging by 0.1154 to
+    /// either side, twice per turn of the slip (every pi / 2 s).
+    #[test]
+    fn a_broken_rotor_bar_makes_the_torque_swing_at_twice_the_slip() {
+        let p = params(false, 0.0);
+        let m = motor(&p);
+        let speed = (m.rated_frequency - 2.0) / m.pole_pairs;
+        let torque = |bar: f64| {
+            let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+            d.phases.x = m.steady(0.0, [0.0, m.rated_voltage], m.rated_frequency, m.pole_pairs * speed);
+            d.phases.frame_speed = m.rated_frequency;
+            d.faults.rotor_bar = bar;
+            let trace = run(&p, &mut d, f64::INFINITY, speed, |_| 0.0, |_, d| d.speed_command = 50.0 * TAU / 2.0, 1.7);
+            let late: Vec<f64> = trace.iter().filter(|r| r[0] > 1.7 - TAU / 4.0).map(|r| r[2]).collect();
+            let (low, high) = late.iter().fold((f64::INFINITY, 0.0f64), |(l, h), t| (l.min(*t), h.max(*t)));
+            (late.iter().sum::<f64>() / late.len() as f64, 0.5 * (high - low))
+        };
+        let ((sound, flat), (mean, swing)) = (torque(0.0), torque(0.3));
+        assert!(flat < 1e-3 * sound, "{flat} N m of {sound}");
+        assert!(
+            (mean / sound - 0.8846).abs() < 2e-3 && (swing / sound - 0.1154).abs() < 2e-3,
+            "{mean}, {swing} of {sound}"
+        );
     }
 
     /// A motor with a phase open has no starting torque, and by hand: the converter keeps its voltage across b and c, 326.60 V

@@ -177,7 +177,7 @@ fn window_code_holds_no_text_for_the_user() {
         let env_like = rest.chars().all(|c| c.is_ascii_uppercase() || c == '_');
         let no_letters = !rest.chars().any(char::is_alphabetic);
         // Units read the same in every language, as do an axis's letter and a line break's.
-        let units = ["m", "s", "mm", "kg", "m³", "µm", "µrad", "Hz", "MPa", "RMS", "x", "y", "z", "n", "u"];
+        let units = ["m", "s", "mm", "kg", "m³", "µm", "µrad", "Hz", "dB", "MPa", "RMS", "x", "y", "z", "n", "u"];
         let units = rest.split(|c: char| !c.is_alphanumeric()).all(|word| word.is_empty() || units.contains(&word));
         assert!(key_like || env_like || no_letters || units, "text in window code: {literal:?}");
     }
@@ -1660,6 +1660,7 @@ fn a_refused_config_value_is_rolled_back_and_reported_once() {
     // the refused value in it, and the config is again the one the simulation runs.
     model.set_param("drive.velocity_cycle_s", toml::Value::Float(1.0e-4));
     model.set_param("mass.payload_kg", toml::Value::Float(4.5));
+    until(&mut model, &|model| model.config.f64("mass.payload_kg").unwrap() == 3.5);
     wait(&mut model);
     assert_eq!(
         (model.config.f64("mass.payload_kg").unwrap(), model.config.f64("drive.velocity_cycle_s").unwrap()),
@@ -1675,10 +1676,12 @@ fn a_refused_config_value_is_rolled_back_and_reported_once() {
         (3.5, 2.0 * good)
     );
     // A refused command twice over is one message as well.
+    let refused = |model: &Model| model.messages.iter().filter(|m| m.0 == "error-target-out-of-range").count();
     model.command(Command::MoveTo(Vec::new()));
     model.command(Command::MoveTo(Vec::new()));
+    until(&mut model, &|model| refused(model) > 0);
     wait(&mut model);
-    assert_eq!(model.messages.iter().filter(|m| m.0 == "error-target-out-of-range").count(), 1, "{:?}", model.messages);
+    assert_eq!(refused(&model), 1, "{:?}", model.messages);
 }
 
 /// The worst corner of the bounds, as `sim-cli verdicts --bands --worst` gives it: with both options on, the cycle

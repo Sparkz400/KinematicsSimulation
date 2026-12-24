@@ -30,6 +30,7 @@ use toml::Value;
 mod cad;
 pub mod cycle;
 mod design;
+pub mod fmu;
 pub mod lesson;
 pub mod options;
 mod practice;
@@ -623,6 +624,9 @@ pub enum Action {
     /// The sizing report goes to a file the system's dialog asks for.
     ExportReport,
     ExportCad,
+    /// The "Export FMU" dialog opens; what it describes goes to a file the system's dialog asks for.
+    OpenFmu,
+    ExportFmu(sim_app::model::Package),
     /// The mechanics as a linear model at the start pose, with or without friction.
     ExportLinear(Friction),
     TuningAxis(usize),
@@ -1293,7 +1297,8 @@ fn messages(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
 }
 
 /// The messages that end with a file or folder the app has written.
-const WRITTEN: [&str; 14] = [
+const WRITTEN: [&str; 15] = [
+    "ui-fmu-written",
     "ui-exported",
     "ui-overlay-exported",
     "ui-project-written",
@@ -3011,6 +3016,10 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         if ui.button(tr("ui-cad-export")).on_hover_text(tr("ui-cad-export-hint")).clicked() {
             actions.push(Action::ExportCad);
         }
+        if ui.button(tr("ui-fmu-export")).on_hover_text(tr("ui-fmu-export-hint")).clicked() {
+            actions.push(Action::OpenFmu);
+        }
+        job_bar(ui, model, JobRef::Fmu, 110.0, actions);
         ui.menu_button(tr("ui-linear-export"), |ui| {
             for (key, friction) in [("ui-linear-none", Friction::None), ("ui-linear-stuck", Friction::Stuck)] {
                 if ui.button(tr(key)).clicked() {
@@ -3039,6 +3048,29 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
             None,
         );
     }
+    drive_parameters(ui, model, inputs);
+}
+
+/// The drive settings with the SINAMICS parameter each goes into, worked out while the list is open.
+fn drive_parameters(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
+    use sim_components::parameters::{Family, table_text};
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    egui::CollapsingHeader::new(tr("parameters-title")).id_salt("parameters").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tr("ui-parameters-family"));
+            ui.radio_value(&mut inputs.family, None, tr("ui-parameters-own"));
+            ui.radio_value(&mut inputs.family, Some(Family::S120), tr("ui-parameters-s120"));
+            ui.radio_value(&mut inputs.family, Some(Family::S210), tr("ui-parameters-s210"));
+        });
+        match model.drive_parameters() {
+            None => drop(ui.spinner()),
+            Some(Err((key, detail))) => drop(ui.label(model.tr.tr_arg(key, &detail))),
+            Some(Ok(rows)) => {
+                table(ui, model, "parameters-list", &table_text(&rows, &model.tr), None);
+                ui.add(Label::new(RichText::new(tr("parameters-note")).color(dim())).wrap());
+            }
+        }
+    });
 }
 
 /// The parts by name, as `[parts]` has them (the first of `PARTS`, as many as `parts` has), each also picked from the

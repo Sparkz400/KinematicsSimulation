@@ -94,12 +94,16 @@ impl Stepper {
         let dt = p.current_cycle;
         // The current loop reads the encoder itself, each cycle. A wrong home shifts the axis's zero, not the commutation's.
         d.read_encoder(p, d.phases.angle);
-        let seen = self.teeth * (d.encoder() - d.faults.homed - d.phases.origin) + d.faults.commutation;
+        let seen =
+            self.teeth * (d.encoder() - d.faults.homed - d.faults.reference - d.phases.origin) + d.faults.commutation;
         let (r, supply) = (d.winding_resistance(p), d.max_voltage(p) / WINDING_PER_DC_LINK);
         let mut measured = [d.phases.x[0], d.phases.x[1]];
         if p.current_noise > 0.0 {
             measured = measured.map(|i| i + p.current_noise * d.noise());
         }
+        // Each phase has its own sensor; a fault's is phase a's.
+        measured[0] += d.faults.current_offset + d.faults.current_gain * d.phases.x[0];
+        let gain = d.current_gain();
         let i = rotate(measured, -seen);
 
         let wanted = d.torque_command / p.kt;
@@ -111,7 +115,7 @@ impl Stepper {
         let decay = (-r * dt / p.inductance).exp();
         let error = [set[0] - i[0], set[1] - i[1]];
         let next: [f64; 2] = std::array::from_fn(|k| {
-            let v = p.current_kp * error[k] + d.phases.integral[k];
+            let v = gain * p.current_kp * error[k] + d.phases.integral[k];
             i[k] * decay + v * (1.0 - decay) / r
         });
         // The rotor's angle when these voltages come (after the computation delay), in the middle of their step and at its end.
@@ -132,7 +136,7 @@ impl Stepper {
         // the d current is what gives that one room.)
         for (k, limited) in [u_d != free_d, u_q != free_q].into_iter().enumerate() {
             if !limited {
-                d.phases.integral[k] += p.current_ki * error[k] * dt;
+                d.phases.integral[k] += gain * p.current_ki * error[k] * dt;
             }
         }
         d.phases.electrical = seen;
@@ -307,5 +311,32 @@ mod tests {
         // A wrong home moves the axis's zero alone.
         let homed = settled(DriveFaults { homed: TAU / 200.0, ..Default::default() });
         assert!((homed - 0.8).abs() < 1e-3, "{homed}");
+        let reference = settled(DriveFaults { reference: TAU / 200.0, ..Default::default() });
+        assert!((reference - 0.8).abs() < 1e-3, "{reference}");
+    }
+
+    /// Phase a's sensor reads 1.1 of its current, or 0.1 A too much, and the drive makes the reading its setpoint of 1.6 A on the q axis.
+    /// Phase a, -sin e of that, is then 1 / 1.1 of it: the torque is 0.8 N m (cos^2 e + sin^2 e / 1.1), down to 0.7273 twice per
+    /// electrical turn. With the offset it is 0.8 N m + 0.5 N m/A 0.1 A sin e, 0.05 N m to either side. Two phases crossed turn the
+    /// current vector the other way round: -cos 2e of the torque.
+    #[test]
+    fn a_wrong_current_sensor_or_crossed_phases_swing_the_torque_with_the_electrical_angle() {
+        let p = params(false);
+        // 0.4 rad/s: an electrical turn takes 0.314 s, the loop's 0.25 ms are nothing to it.
+        let turn = TAU / 50.0 / 0.4;
+        let swing = |faults| {
+            let torque = at_speed(&p, 0.4, 0.8, 0.03 + turn, faults).0;
+            let settled = &torque[(0.03 / p.current_cycle) as usize..];
+            settled.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(*t), h.max(*t)))
+        };
+        let close = |(low, high): (f64, f64), by_hand: [f64; 2]| {
+            assert!(
+                (low - by_hand[0]).abs() < 2e-3 && (high - by_hand[1]).abs() < 2e-3,
+                "{low} to {high}, {by_hand:?}"
+            );
+        };
+        close(swing(DriveFaults { current_gain: 0.1, ..Default::default() }), [0.8 / 1.1, 0.8]);
+        close(swing(DriveFaults { current_offset: 0.1, ..Default::default() }), [0.75, 0.85]);
+        close(swing(DriveFaults { swapped: true, ..Default::default() }), [-0.8, 0.8]);
     }
 }

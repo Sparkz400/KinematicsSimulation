@@ -1035,7 +1035,17 @@ fn every_label_changes_with_the_language() {
         ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
     let alike = [
         &alike[..],
-        &["Motor A", "Motor A [N m]", "Motor B", "Motor B [N m]", "Pause", "Plan", "Filter", "examples/line.toml"],
+        &[
+            "Motor A",
+            "Motor A [N m]",
+            "Motor B",
+            "Motor B [N m]",
+            "Pause",
+            "Plan",
+            "Filter",
+            "FMU…",
+            "examples/line.toml",
+        ],
     ]
     .concat();
     // The cycle's bars, "Segment 1" and on, and a coordinate, "x -150".
@@ -2751,17 +2761,18 @@ fn simple_mode(lang: &'static str) -> Driver {
     d
 }
 
-/// Scrolls the simple mode's panel until the widget labelled by `key` stands in sight; where it is then.
+/// Scrolls the side panel the widget labelled by `key` is in until it stands in sight; where it is then.
 fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
     let label = d.tr(key);
     let mut before = egui::Rect::NOTHING;
     d.eventually(&format!("{label} in sight"), |d| {
-        let panel = d.regions()[TOOLS];
-        let middle = panel.center();
         // The topmost, where a list has several.
         let named = d.widgets().into_iter().filter(|w| w.role == role && w.label == label);
         let found = named.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
         let Some(found) = found else { return Err("no such widget".into()) };
+        let regions = d.regions();
+        let panel = regions[if found.rect.left() < regions[SETUP].right() { SETUP } else { TOOLS }];
+        let middle = panel.center();
         // Still, and not on its way there: a wheel's scroll runs on for some frames.
         let still = std::mem::replace(&mut before, found.rect) == found.rect;
         // The panel's own margin: the last widget of a tab scrolled to its end stands right above it.
@@ -2776,7 +2787,7 @@ fn in_sight(d: &mut Driver, role: Role, key: &str) -> egui::Rect {
     })
 }
 
-/// Clicks the button labelled by `key` in the simple mode's panel, wherever it has to be scrolled to.
+/// Clicks the button labelled by `key` in a side panel, wherever it has to be scrolled to.
 fn press(d: &mut Driver, key: &str) {
     let at = in_sight(d, Role::Button, key).center();
     d.click_at(Vec2::new(at.x, at.y));
@@ -3466,6 +3477,120 @@ fn the_commissioning_tab_judges_loops_strength_and_full_physics() {
         assert!(study.findings.rows.iter().any(|r| r.quantity == quantity), "{button}");
     }
     assert!(d.messages().is_empty(), "{:?}", d.messages());
+}
+
+/// The loops tuned at their button on a gain divided by four: the raised gain is shown and taken into the config. One motor,
+/// one pose and no notch, which is the least work.
+#[test]
+fn the_commissioning_tab_tunes_the_loops() {
+    const KP: &str = "drive.velocity_kp_nm_s_rad";
+    let mut d = Driver::new();
+    let one_motor = |m: &&&sim_core::MachineEntry| {
+        let cfg = m.config();
+        cfg.f64(KP).is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
+    };
+    switch_machine(&mut d.state_mut(), MACHINES.iter().find(one_motor).unwrap());
+    d.settle();
+    d.tab("ui-practice");
+    d.state_mut().model.set_param("cycle.segment", toml::Value::Array(Vec::new()));
+    d.state_mut().model.inputs.practice.tune.notch = false;
+    let start = d.state().model.config.f64(KP).unwrap() / 4.0;
+    d.state_mut().model.set_param(KP, start.into());
+    d.settle();
+    press(&mut d, "ui-practice-tune-run");
+    d.wait_result("the tuning", |d| d.state().model.views.studied(ViewJob::Tune).is_some() || !d.messages().is_empty());
+    assert!(d.messages().is_empty(), "{:?}", d.messages());
+    press(&mut d, "ui-practice-take");
+    d.settle();
+    let taken = d.state().model.config.f64(KP).unwrap();
+    assert!(taken > 1.5 * start, "{taken} from {start}");
+    let state = d.state();
+    let found = &state.model.views.studied(ViewJob::Tune).unwrap().findings;
+    assert!(found.rows.iter().any(|r| r.quantity == "tune_kp" && r.before == Some(start)), "{:?}", found.rows);
+}
+
+/// The drive settings with the drive's own parameters, under the parts list once it is opened and a family is chosen.
+#[test]
+fn the_drive_parameters_are_listed_for_the_family_chosen() {
+    let mut d = Driver::new();
+    d.tab("ui-config");
+    d.settle();
+    press(&mut d, "parameters-title");
+    d.settle();
+    d.state_mut().model.inputs.family = Some(sim_components::parameters::Family::S210);
+    let rows = |d: &Driver| match d.state().model.drive_parameters() {
+        Some(Ok(rows)) => rows.len(),
+        Some(Err(e)) => panic!("{e:?}"),
+        None => 0,
+    };
+    d.wait("the parameters", |d| rows(d) > 0);
+    d.settle();
+    let model = &d.state().model;
+    let listed = sim_components::parameters::list(model.entry, &model.config, model.inputs.family).unwrap();
+    let Some(Ok(shown)) = model.drive_parameters() else { panic!() };
+    assert_eq!(shown.len(), listed.len());
+    assert!(shown.iter().any(|r| r.parameter == "p1460"), "the velocity gain's parameter");
+}
+
+/// The FMU dialog from its button: what the FMU will hold is listed, FMI 3.0 chosen, and the files written hold the config as
+/// it is, as an FMU and in a shell; a cancelled export leaves no file. In a build without the FMI library the dialog says so
+/// and offers nothing.
+#[test]
+fn the_fmu_dialog_writes_what_it_shows() {
+    use sim_app::model::Package;
+    let mut d = Driver::new();
+    d.tab("ui-config");
+    d.settle();
+    press(&mut d, "ui-fmu-export");
+    d.wait("what the FMU will hold", |d| d.state().model.fmu_content().is_some());
+    d.settle();
+    if let Err(place) = sim_fmi::own_library() {
+        assert_eq!(d.state().model.fmu_content(), Some(&Err(("ui-fmu-library", place))));
+        return;
+    }
+    let inputs = match d.state().model.fmu_content() {
+        Some(Ok(variables)) => variables.iter().filter(|v| v.causality() == "input").count(),
+        other => panic!("{:?}", other.map(|c| c.is_ok())),
+    };
+    let head = d.state().model.tr.tr_arg("ui-fmu-inputs", &inputs.to_string());
+    assert!(inputs > 0 && d.has(Role::Button, &head), "{head}");
+    let fmi3 = d.tr("ui-fmu-fmi3");
+    d.click(Role::RadioButton, &fmi3);
+    d.settle();
+    let form = d.state().model.inputs.fmu.clone().unwrap();
+    assert!(form.fmi3);
+    let folder = std::env::temp_dir().join(format!("sim-app-fmu-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str| folder.join(name).display().to_string();
+    // Stored without compression, so the descriptions read as they are.
+    let holds = |name: &str, text: &str| {
+        let bytes = std::fs::read(file(name)).unwrap();
+        bytes.windows(text.len()).any(|at| at == text.as_bytes())
+    };
+    let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/shell.toml").to_string();
+    for (name, package) in [("axis.fmu", Package::Fmu), ("axis.aasx", Package::Shell)] {
+        let form = sim_app::model::FmuForm { author: "An Author".into(), shell: shell.clone(), ..form.clone() };
+        d.state_mut().model.inputs.fmu = Some(form);
+        d.state_mut().model.export_fmu(&file(name), package);
+        assert!(d.state().model.inputs.fmu.is_none(), "the dialog closes");
+        d.wait_result(name, |d| !d.state().model.fmu_running());
+        assert_eq!(d.messages(), ["ui-fmu-written"], "{:?}", d.state().model.messages);
+        d.state_mut().model.messages.clear();
+    }
+    assert!(holds("axis.fmu", "fmiVersion=\"3.0\"") && holds("axis.fmu", "An Author"));
+    assert!(holds("axis.fmu", &d.state().model.config.to_text().unwrap()), "the config as it is");
+    assert!(holds("axis.aasx", ".fmu"));
+    // Cancelled before it writes.
+    d.state_mut().model.inputs.fmu = Some(form);
+    d.on_window(|d| {
+        let model = &mut d.state_mut().model;
+        model.export_fmu(&folder.join("none.fmu").display().to_string(), Package::Fmu);
+        model.cancel_job(JobRef::Fmu);
+    });
+    d.wait_result("the end of the export", |d| !d.state().model.fmu_running());
+    assert_eq!(d.messages(), ["ui-job-cancelled"]);
+    assert!(!folder.join("none.fmu").exists());
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// The commissioning tab: a setting goes into the config, the distance follows from it, and a recording of a machine with a

@@ -2941,7 +2941,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **The machine works from what it was built with.** `set_fault(part, kind, severity)` is a setting, not an increment: a
   machine keeps its built values and gives the faulted ones as a function of the severity, so the same severity is the same
   machine whatever came before. After `Sim::restore` and `Sim::reconfigure` the simulation sets every fault again (a rebuilt
-  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 10 (it carries the faults themselves, so a state set on another instance has the injected ones).
+  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 11 (it carries the faults themselves, so a state set on another instance has the injected ones).
 - **The controller does not know.** With faults in the config and `fault_options.controller_knows` off, the simulation keeps
   a second machine built without them (`model`) and the controller reads that one (`Controller::update`: feedforward, the
   friction it expects, the torque the monitor compares). It is never stepped; before each step it is given what the machine
@@ -3023,6 +3023,28 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   transmitted force on the error's slope, the pulley's and roll's changing radius (only its torque), and the resonance of a cracked race
   (its ripple is a sine at the pass frequency, not an impact). The elements are evaluated in every stage of the integration, their work
   is integrated with the state and booked in the budget's row `fault`; at severity 0 there is none and the step is the healthy one.
+- **Belts that run off, slip at one place or hang on a loose plate** (`disturb.toml`, `inject::LOOSE_KINDS`). The flange's friction is
+  0.03 P r / i at the motor (P the pretension, r the pulley's radius, i the ratio). A belt that steers aside by its travel s from where it runs true drags with
+  2 P clamp(severity × s / 0.2 m − 1, 0, 1). An idler thrown by e lengthens the belt by 2 e sin(s / r_idler); the two springs EA / L give the carriage the share
+  L_side / L of it, L the loop and L_side the part between carriage and motor pulley without the idler. A bald stretch is the slip above, its limit in
+  force only while the motor's angle has the stretch on the pulley (`disturb::Element::Gate`, looked at every step). A loose clamping plate is a play of the belt's
+  way on the carriage, over r an angle at the pulley. A side load F_a on a pulley's bearing counts by ISO 281 for a deep groove ball bearing: P = 0.56 F_r + 1.99 F_a where
+  F_a / F_r is above 0.22, F_r below (the row of light axial loads, as in New Hampshire Ball Bearings' engineering reference).
+- **A strain wave gear that ratchets** (`gearbox`/`ratcheting`, `mech::Gearbox::slide`): the flexspline has two teeth less than the circular spline, 2 i of them, so one
+  tooth is π / i of the output. Over the limit M the teeth part, pass 0.2 M while they ride and catch at the next multiple of π / i; the energy that takes,
+  (M² − (0.2 M)²) / (2 K₁) of the spring and 0.2 M over the rest of the way, is the row `fault`. The motor's encoder does not see it. A joint that comes to
+  rest while the teeth ride stays between two meshes until it is moved on.
+- **A bent screw** (`screw`/`bent`): m y'' + c y' + k (y − e exp(iωt)) = 0 of the shaft's first bending mode, its mass half the shaft's and its critical speed the
+  one its rating check has, (λ / l)² √(E / ρ) d / 4: y = e / √((1 − ρ²)² + (2 ζ ρ)²). The damper takes c ω² y² of the drive, a torque c ω y² at the shaft. The drag is the steady one of the
+  speed of the moment (the time to swing up, 1 / (ζ ω_c), is left out); the shaft's side force on nut and bearings is not modelled.
+- **Guides** (`guide`/`play`, `rail_bowed`, `rail_sag`): what a guide does across its travel shows on the machine's other linear axes, as an error of their
+  transmission: e = 0.2 mm sin(π u) over the rail's length, or for a play e = the drive train's own deflection within ± 50 µm, so that nothing holds the
+  carriage there. A rail that spans twice the length has an eighth of its bending stiffness (F L³ / 48 E I). The rocking about the guide's own axes is not in it: no
+  machine but the ones with `carriage_modes` turns there.
+- **The linear motor's air gap**: the attraction goes with B², the force constant with B, so a gap that changes the attraction by a changes the force constant and the back-EMF
+  by √a (`DriveFaults::gap`).
+- **A roll off its axis and a wrinkled web** (winder): web speed and lever are both r + e cos φ, so the power is the same on both sides; in wrinkles half the width
+  carries, E at half.
 - **Diagnosis** (`diagnose.rs`, `pattern.rs`): the cycle with and without the faults, from the start over two passes, in means over 0.25 ms.
   Signals are ranked by RMS(faulty - healthy) / (max - min of healthy). The place is looked for in what loads each motor and not in the
   signal, which rings: Δload = Δtorque - J Δω̇, J the rigid inertia, for as long as the two machines' axes stay within 2 % of their
@@ -3110,6 +3132,21 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   added to the position the encoder reads: the axis rests 0.2 rad / 5 x 0.02 m = 0.8 mm short (to 2 %, test
   `an_encoder_with_an_offset_leaves_the_carriage_short_by_the_offset_over_the_ratio`). The energy budget closes with a
   motor that lost flux.
+- **Inside the motor and its inverter** (`motor_faults.rs`; e the electrical angle p θ, zero where phase a's EMF is). A share m of a phase's turns shorted is a winding of its
+  own: EMF m E, resistance m R, inductance m² L. It takes m E² / (R (1 + (ω m L / R)²)) of the rotor and burns it in the winding; the phase makes 1 − 2/3 m sin² e
+  of the torque. A transistor that does not switch on takes 1 − sin² e of the torque's half waves of one sign. Two phases crossed turn the current vector the other way
+  round: a servo keeps −cos 2 e, an open-loop motor is itself in a mirror. Three Hall sensors give the middle of each sixth of a turn, 3 / π = 0.955 of the torque on average; with one
+  stuck, 2 / π = 0.637. An error of phase a's current sensor is 2/3 of it along phase a, on the q axis −sin e times that. A rotor with a broken bar has a higher
+  resistance along one axis that turns with it: at small slip the torque is 1 − x / (1 + x) sin² of the slip's angle, x the resistance added. Not modelled: the heat's own spot
+  in the shorted turns, the bar's third-harmonic field, the magnetic pull of an unbalanced rotor.
+- **A heat sink without its fan**: x' = (s (1 + a) (i / i_rated)² − x) / (τ (1 + a)), x its rise over the one the drive derates from, a the resistance added; the current
+  limit is 1 − (x − 1) / band. It is calculated only with the fault, from a cold sink at its start.
+- **The mains with one phase lost** (`SupplyFaults::phase_lost`): the rectifier holds the link up to abs(sin 2π f t) of its peak, so between the half waves the capacitors alone feed
+  the drives and the voltage falls as C U dU = −P dt. The mains' own impedance is not modelled, as in the sound rectifier.
+- **Homing and switches** (`switches.rs`): the machine homes at the start and at every enable. A switch out of place shifts what the encoder reads, for as long as the drives are on;
+  a fault that comes later shows at the next homing, as it does on a machine. A limit switch is looked at in every step, at the axis itself and not at its reading, and only while the axis
+  moves outwards.
+- **Clocks that run apart** (`sync_lost`, `clock_drift`): the drive's setpoint is x v T old, x the share of a cycle T the clocks have run apart, from 0 to 1 and round again.
 - **A torn belt** (T-gantry `belt.1` to `belt.3`, `cut`): from severity 0.5 the section's tension and the force on its
   material are 0 and its strain energy and damping loss are left out (never `ea = 0`, which divides by it); the belt's mass
   still moves as before. With a stretch of T^2 L / (2 EA) the energy it held is the row `fault` (a section at 300 N, 1.9 m,

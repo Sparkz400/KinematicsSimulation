@@ -168,6 +168,86 @@ Contents:
 The PDF is written by the simulator itself (`sim_components::report`), with the standard Helvetica fonts and no
 outside library; text outside Latin-1 shows as "?".
 
+## Which front end has what
+
+The command line, the app, the Python module and the MCP server work on one core, so a figure is the same in each. This table
+has every command of `sim-cli` and where the others have it: in the app the label it stands under, in Python the function, in
+MCP the tool. A dash comes with the reason why there is no counterpart. A test holds the table to the code (`parity` in
+`crates/sim-cli/src/help.rs` and `crates/sim-app/src/search_views.rs`): a new command, function, tool or study fails it until it
+is in here.
+
+| `sim-cli` | App | Python | MCP |
+|---|---|---|---|
+| `list` | "Machine" | `machines` | `list_machines`, `describe_machine` |
+| `run` | "Motion", "Record cycle" | `run`, `signals`, `fault_run` | `signals_of_run`, `run_with_faults` |
+| `analyze` | "Check the cycle" | `analyze`, `path_notes` | `analyze_cycle`, `run_path` |
+| `sweep` | "Measure every motor" | `sweep` | `loop_response` |
+| `optimise` | "Optimise the cycle" | `optimise` | `optimise_cycle` |
+| `search` | "Search", "Other parts" | `sizing`, `search_parts` | `find_motor`, `find_part` |
+| `transmission` | "Ratio sweep" | `transmission` | `gear_ratio` |
+| `compare-kinematics` | "Kinematics comparison" | `compare_kinematics` | `compare_machines` |
+| `design` | "Find a machine" | `design` | `design_machine` |
+| `why` | "Why does the cycle take this long?" | `why` | `why_this_cycle_time` |
+| `order` | "Best order of the jobs" | `best_order` | `best_order_and_place` |
+| `place` | "Best place of the task" | `best_place` | `best_order_and_place` |
+| `stand` | "Stand and beam" | `stand`, `profile_choices` | `stand_and_profiles` |
+| `capability` | "Tool can" | `capability` | `tool_capability` |
+| `cad` | "CAD file…" | `cad` | `export_cad` |
+| `line` | "A line of several machines" | `line` | `line_of_machines` |
+| `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `explain` | `check_sizing`, `explain_checks` |
+| `sensitivity` | "Sensitivity" | `sensitivity`, `global_sensitivity` | `sensitivity` |
+| `step` | "Measure step and frequency response" | `step` | `loop_response` |
+| `bode` | "Measure step and frequency response" | `bode` | `loop_response` |
+| `tuning` | "Measure step and frequency response" | `tuning` | `loop_response` |
+| `margins` | "Measure the velocity loops" | `margins` | `loop_margins` |
+| `coupled-margins` | "Measure all loops together" | `coupled_margins` | `stability_of_all_loops` |
+| `strength` | "Work out the strength" | `strength` | `strength_of_parts` |
+| `full-physics` | "Run with full physics" | `full_physics` | `full_physics` |
+| `tune` | "Tune the loops" | `tune` | `tune_loops` |
+| `modes` | "Structural modes over the stroke", "Modes at the pose" | `modes` | `resonances` |
+| `linearise` | "Linear model…" | `linearise` | `linear_model` |
+| `workspace` | "Workspace map" | `workspace` | `workspace_map` |
+| `faults` | "Faults" | `faults` | `list_faults`, `inject_fault`, `clear_faults` |
+| `diagnose` | "Diagnose" | `diagnose` | `diagnose_faults` |
+| `replay` | "Replay and fit" | `replay` | `replay_recording` |
+| `fit` | "Replay and fit", "Fit the belt stiffness" | `fit` | `fit_recording` |
+| `identify` | "What the trace says by itself, per motor" | `identify` | `identify_drive_train` |
+| `check-dataset` | — checks a folder of recordings before it is published, a step of a script | `check_dataset` | — as for the app; a server reads single files its operator allows, no folders |
+| `compare` | "Effect on and off" | `compare` | `effect_on_and_off` |
+| `stop` | "Work out the stopping times" | `stopping` | `stopping_time` |
+| `accuracy` | "Work out the accuracy" | `accuracy` | `positioning_accuracy` |
+| `error-budget` | "Where the error comes from" | `error_budget` | `error_budget` |
+| `learn` | "Learn the cycle" | `learn` | `learn_cycle` |
+| `report` | "Sizing report…" | `report` | `write_report` |
+| `parts` | "Parts list" | `parts` | `parts_list` |
+| `project` | "Check every variant" | `project_check` | `check_project` |
+| `fmu` | "FMU…" | `fmu` | `export_fmu` |
+| `aas` | "Write Asset Administration Shell…" | `aas` | `export_shell` |
+| `parameters` | "Drive parameters for commissioning" | `parameters` | `drive_parameters` |
+| `urdf` | "Open…" | `urdf_as_machine_file` | — makes a machine file, and a session holds one of the machines of `list_machines` |
+| `from-cad` | "Machine from a CAD file" | `from_cad`, `cad_solids` | — as for `urdf`; which face is a joint is chosen by eye |
+| `tolerances` | "Work out the pose error" | `tolerances` | `tolerances` |
+| `safety` | "Work out the distance" | `safety` | `safety_distance` |
+| `electrics` | "Work out cables and cabinet" | `electrics` | `cables_and_cabinet` |
+| `performance` | "Work out the performance level" | `performance_level` | `performance_level` |
+| `calibrate` | "Find the geometry" | `calibrate`, `calibration_poses` | `calibrate_geometry` |
+| `measure` | "Match and check" | `measure`, `measuring_runs` | `measure_machine` |
+| `upgrade` | "Open…" | `upgrade_text` | `create_session` |
+| `bundle` | — records a command line with its files, and a window has none | — a script is its own record; it can call sim-cli | — a conversation has no command line; `made_with` says what a result rests on |
+| `rerun` | — as for `bundle` | — as for `bundle` | — as for `bundle` |
+
+What is no command of its own:
+
+| What | App | Python | MCP | `sim-cli` |
+|---|---|---|---|---|
+| Configs in the memory of the program | "Config file" | `Config`, `label`, `named_files`, `use_catalog` | `get_config`, `set_config_values`, `config_diff`, `list_sessions` | — reads a config file and takes `--set` |
+| What a result was made with | "Sizing report…" | `build` | `made_with` | — stands in the head of every report |
+| A simulation step by step, with a controller of one's own | — its drives have the built-in controller; the FMU takes one from outside | `Sim` | — a step is some microseconds, a call some milliseconds | — the FMU of `fmu` takes one |
+| A long computation counted and cancelled | "Cancel" | `Job` | — the client cancels a call, and progress comes by itself | — Ctrl+C |
+| Maps of torque and following error over short moves | "Torque and following error maps" | — a picture to look at; each node is one `run` with `move_to` | — as for Python, with `signals_of_run` | — as for Python, with `run --move-to` |
+| A way round the obstacles, on its own | "Find a way round" | — `optimise` finds one first where a move needs it | — as for Python, with `optimise_cycle` | — as for Python |
+| New machine by dialog, machines drawn, lessons, the simple mode, films and pictures | "New machine…", "Schematic…" | — only makes sense in a window; a machine file is text | — as for Python | — as for Python |
+
 ## Tests
 
 ```bash

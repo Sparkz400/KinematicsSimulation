@@ -207,22 +207,30 @@ impl Stepper {
         };
         let (r, supply) = (d.winding_resistance(p), d.max_voltage(p) / WINDING_PER_DC_LINK);
         // The drive's amplitude less what an injected fault leaves of its current; an open phase takes none.
-        let (limit_scale, open) = (d.faults.limit_scale, d.faults.phase_open);
+        let (amplitude, open) = (self.current * d.limit_scale(p), d.faults.phase_open);
         let ph = &mut d.phases;
         let before =
             std::mem::replace(&mut ph.electrical, self.teeth * quantise(ph.command - ph.origin, self.microstep));
         ph.stood = if ph.electrical == before { ph.stood + dt } else { 0.0 };
-        let amplitude = self.current * limit_scale * self.standstill_share(&d.phases);
+        let amplitude = amplitude * self.standstill_share(&d.phases);
+        let (angle, speed) = d.seen(p, d.phases.angle, d.phases.speed);
         let ph = &mut d.phases;
-        let set = [if open { 0.0 } else { amplitude * ph.electrical.cos() }, amplitude * ph.electrical.sin()];
+        let mut set = [if open { 0.0 } else { amplitude * ph.electrical.cos() }, amplitude * ph.electrical.sin()];
+        if !open {
+            // The chopper brings what phase a's sensor reads to its setpoint.
+            set[0] = (set[0] - d.faults.current_offset) / (1.0 + d.faults.current_gain);
+        }
+        let gain = (1.0 - d.faults.current_gain_loss) * (1.0 + d.faults.current_gain_up);
         // The voltage that takes i to its setpoint over the step, i(dt) = i_inf + (i - i_inf) a, a = exp(-R dt / L),
         // with i_inf = (u - emf) / R and the back-EMF of the step's start.
-        let e = self.teeth * (ph.angle - ph.origin);
-        let emf = [-p.ke * ph.speed * e.sin(), p.ke * ph.speed * e.cos()];
+        let e = self.teeth * (angle - ph.origin);
+        let emf = [-p.ke * speed * e.sin(), p.ke * speed * e.cos()];
         let a = (-r * dt / p.inductance).exp();
         let mut u = [0.0; 2];
         for k in 0..2 {
-            u[k] = emf[k] + r * (set[k] - a * ph.x[k]) / (1.0 - a);
+            // (With a gain that is off, that share of the way there.)
+            let set = if gain == 1.0 { set[k] } else { ph.x[k] + gain * (set[k] - ph.x[k]) };
+            u[k] = emf[k] + r * (set - a * ph.x[k]) / (1.0 - a);
         }
         // The vector is held within the supply: `drive.overmodulation` (`DriveParams::fundamental_gain`) lets a bridge driven
         // into square waves give 4 / pi more, the fundamental only.
@@ -242,8 +250,9 @@ impl Stepper {
 
     /// The step done: the current vector's amplitude, the torque at the rotor's angle and the load angle.
     pub(crate) fn stepped(&self, d: &mut Drive, p: &DriveParams) {
+        let (angle, _) = d.seen(p, d.phases.angle, d.phases.speed);
         let ph = &mut d.phases;
-        let e = self.teeth * (ph.angle - ph.origin);
+        let e = self.teeth * (angle - ph.origin);
         let i = [ph.x[0], ph.x[1]];
         d.current = i[0].hypot(i[1]);
         d.torque = self.torque(p, i, e);

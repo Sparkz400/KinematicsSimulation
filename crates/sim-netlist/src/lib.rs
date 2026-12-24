@@ -130,7 +130,7 @@ pub fn from_text(
     let mut cfg = Config::parse(toml_text).map_err(|e| (e, None))?;
     let net = Netlist::parse(&cfg).map_err(located)?;
     let schema = schema(&cfg, &net, known);
-    cfg.check_keys(&schema, &sim_components::analysis::RATINGS_BEYOND_DEFAULT).map_err(located)?;
+    cfg.check_keys(&schema, sim_components::analysis::RATINGS_BEYOND_DEFAULT).map_err(located)?;
     // A key the registered machines have as a float is one in the file, however its number is written (a JSON file's 4
     // for 4.0); the entry's config is then the file with those numbers as floats, so that a later `--set` takes 4.5.
     let parsed = cfg.clone();

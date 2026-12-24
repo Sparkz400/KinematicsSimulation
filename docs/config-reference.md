@@ -760,7 +760,17 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `blocked_speed_rad_s` | T E S D | rad/s | A motor slower than this while its velocity loop asks for more than the torque limit counts as blocked (F07900, p2175). 12.57 (120 r/min); 0.05 m/s on a linear motor | estimate | `drive_monitoring` |
 | `blocked_time_s` | T E S D | s | A blocked motor trips after this long (p2177). 3.0 | estimate | `drive_monitoring` |
 | `torque_band` | T E S D | – | The drive trips when its torque is further from the torque the model expects (its torque feedforward, before its weight) than this share of its peak torque, as a robot controller detects a collision; 0 off. 0 in all files. With `drive.torque_feedforward_model = "inertia"` the feedforward has no gravity, so the expected torque also holds what the rigid model needs to hold the planned pose (its torque at rest there, worked out with the setpoints): a held load is expected and does not trip the band, a lasting extra load does. The expected torque also has the friction: what the machine's own friction model takes of the motor's torque at the machine's state (`motor.<id>.torque_friction`), so the guides' breakaway and presliding, the shaft's Stribeck curve and the gearbox's mesh friction count as they act through a start or a reversal; on a machine that does not report that signal, the friction at the planned speed (the friction feedforward's characteristic where the drive has one, else the machine's steady model) | choice | `drive_monitoring` |
+| `motor_temperature_trip_rise_k` | – | K | The rise of the winding's temperature over the surroundings, by its sensor, at which the drive switches off, with `effects.winding_heating`. In no file: without it the drive has no temperature sensor to go by | – | `winding_heating` |
 | `braking_module` | T E S D | on/off | The axes brake through one braking resistor for all, as an S120 line-up through its Braking Module: `verdicts` judges the sum of their braking power against `ratings.braking_resistor_continuous_w` (the mean of the sum) and `_peak_w` (the peak of the summed power, step by step), once for the machine. Off in all four files: each axis has a resistor of its own, as an S210, and is judged alone. A drive by name sets it: on for an S120 Motor Module, off for an S210. Optional in a config file (off) | choice | `verdicts` |
+
+## `[limit_switch]`
+
+The limit switches beyond both ends of every axis's travel. The section is optional and in no shipped file. An axis that passes one while it moves outwards trips the drives, whatever `effects.drive_monitoring` is; it can be driven back in. On a machine whose axes do not go linearly with its motors (a delta, a cable robot) the switches sit on the motors' travel.
+
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `overtravel_m` | m | How far beyond the travel's ends the switches of the linear axes sit |
+| `overtravel_rad` | rad | The same of the rotary ones, and of the motors' travel at the gearbox's output |
 
 ## `[[balancer]]`
 
@@ -1949,6 +1959,9 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 | `pinion` | `slip` | a rack's pinion likewise | `clamp_torque_share_at_full` |
 | `coupling` | `slip` | a coupling's hub likewise, on any drive with a shaft | `clamp_torque_share_at_full` |
 | `gearbox` | `teeth_stripped` | a gearbox (ratio not 1) rides over its stripped teeth likewise | `teeth_torque_share_at_full` (0.02) |
+| `gearbox` | `ratcheting` | a drive with a `[strain_wave]` gear of ratio 30 and more: above the law's share / severity of the motor's peak torque the teeth part, pass `ratcheting_torque_riding` (0.2) of that on their way and catch again at the next mesh, π / ratio of the output on | `ratcheting_torque_share_at_full` (0.5) |
+| `belt` | `bald_spot` | the belt slips on the motor pulley as above, but only while the stretch without teeth at `position_m`, `bald_spot_width_m` (30 mm) long, lies on it | `bald_spot_torque_share_at_full` (0.05) |
+| `clamp` | `plate_loose` | severity × law of play between the belt's clamping plate and the carriage; it needs `geometry.pulley_radius_m` | `clamp_plate_play_at_full_m` (0.5 mm) |
 | `clamp` | `slip` | the belt's end on the carriage pays belt out above the law's share / severity of the pretension; needs `belt.pretension_n` above 0 | `belt_clamp_share_at_full` (0.5) |
 | `web` | `slip` | the web slides on the winder's dancer roller where its spans' pulls differ by more than exp(π μ), μ the law's friction / severity | `web_friction_at_full` (0.005) |
 | `pulley` | `bore_wear` | severity × law of play between shaft and pulley | `pulley_play_at_full_rad` (0.01 rad) |
@@ -1960,7 +1973,7 @@ The signals `fault.active_count`, `fault.severity_max`, `fault.tripped` and `fau
 What setting a fault takes out of the machine's stored energy (a part that is softer or gone) and the friction heat of a loose connection that slips are the budget's row `fault`.
 On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`. `sim-cli faults MACHINE` (with the `--set` or `--config` of the run) lists every part and kind the machine takes, each with `ok` where this config takes it, else the refusal key (`error-fault-needs-effect` with the switch to turn on, `error-fault-needs-value` with the config keys it lacks), tab-separated.
 
-The **fault report** says, per fault (configured, or injected at run time: `fault[].injected`), what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault; the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
+The **fault report** says, per fault (configured, or injected at run time: `fault[].injected`), what it did: on the error stream of `run`, `analyze` and `verdicts` (for `verdicts` from one extra run of the config as it is, not of the bands), one line for the fault (part, kind, severity now, start) and one for what the drives made of it: caught by which monitor on which motor and how long after the fault began (the time to detection) with the stopping distance per axis and when the machine stood, or "no drive monitor tripped on it", or "the run ended before it began". Only a drive's monitoring (`effects.drive_monitoring`, off in the shipped configs) can catch a fault, and the protections that are always on (a ground fault, the motor's temperature with `drive.motor_temperature_trip_rise_k`, the switches of `[limit_switch]`); the trip is shown against every fault already begun, as the monitor cannot say which it saw. A fault the drives cannot feel (a sheared drive train, a torn belt: each drive still tracks its own motor) stays uncaught, which is what the report is for.
 
 Built so far. **Every machine's drives** take faults on the part `motor.<id>` (the motor ids of the machine's signals), which belong to the controller's drive and motor, not to the machine: they need no effect switch, and the controller keeps its own parameters, so it does not know of them (it still counts on the catalogue's torque constant and limits).
 
@@ -1981,14 +1994,39 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `motor.<id>` | `winding_resistance_up` | the winding's resistance rises to `winding_resistance_up_at_full` (2) times: more copper loss and voltage for the same current |
 | `motor.<id>` | `resolver_mismatch` | the reading is off by severity × `resolver_mismatch_at_full_rad` (0.0015) × sin(2 p θ), twice per electrical revolution (sine and cosine of unequal amplitude on a resolver with the motor's pole pairs) |
 | `motor.<id>` | `encoder_resolution_loss` | the reading comes in steps of severity × `encoder_step_at_full_rad` (0.003068, 2048 a turn) |
+| `motor.<id>` | `turn_short` | severity × `turns_shorted_at_full` (0.05) of one phase's turns are shorted: their EMF drives a current through them that brakes the rotor and heats the winding, and the phase makes that much less of the torque; on a servo it needs `motor.pole_pairs` |
+| `motor.<id>` | `ground_short` | from severity 0.5 the winding touches the frame: the drive trips in that step (monitor "ground fault"), whatever `effects.drive_monitoring` is, and again at every enable |
+| `motor.<id>` | `rotor_bar_broken` | an induction motor's rotor has 1 + severity × `rotor_bar_resistance_at_full` (0.3) of its resistance along one axis: the torque swings at twice the slip. Refused on the others, which have no bars |
+| `motor.<id>` | `phases_swapped` | from severity 0.5 two phases of the cable are crossed: an open-loop stepper and an induction motor turn the other way round; a servo and a closed-loop stepper get -cos(2 p θ) of the torque and shake |
+| `motor.<id>` | `transistor_open` | a servo's phase misses severity × `transistor_open_at_full` (1) of the half waves of one sign. Refused on a stepper and an induction motor, which have `phase_open` |
+| `motor.<id>` | `hall_steps`, `hall_stuck` | from severity 0.5 a servo commutates by three Hall sensors in place of its encoder: steps of 60 degrees electrical, cos of up to 30 degrees of the torque; with one sensor stuck a sixth of a turn has no torque and two sixths a half |
+| `motor.<id>` | `loop_gain_high` | the velocity loop's gains rise to `loop_gain_up_at_full` (3) times: the loop may ring. Not for open-loop drives |
+| `motor.<id>` | `current_gain_low`, `current_gain_high` | the current loop's gains fall to `current_gain_left_at_full` (0.3) or rise to `current_gain_up_at_full` (4) times. Not for an induction motor under V/f |
+| `motor.<id>` | `current_offset`, `current_gain` | phase a's current sensor is off by severity × `current_offset_at_full` (0.05) of the rated current, or reads severity × `current_sensor_gain_at_full` (0.1) too much: the drive makes a torque that swings once, or twice, per electrical turn. Not under V/f |
+| `motor.<id>` | `gate_glitch` | once, when it starts: the inverter puts the whole DC link on the winding for severity × `gate_glitch_at_full_s` (50 µs); with `pattern = "intermittent"` again in each period |
+| `motor.<id>` | `drive_fan_stopped` | the drive's heat sink has 1 + severity × `drive_sink_resistance_added` (2) of its thermal resistance: it warms with the square of the current (`drive_sink_share` 0.6 of the derating temperature at the rated current with the fan, `drive_sink_time_constant_s` 300) and takes the current limit to nothing within `drive_sink_derating_band` (0.2) above that temperature |
+| `motor.<id>` | `overload_early` | the drive's overload image trips at `overload_room_left_at_full` (0.5) of the room it has above the rated load; it needs `effects.drive_overload` |
+| `motor.<id>` | `temperature_sensor_high`, `temperature_sensor_low` | the winding's sensor reads severity × `temperature_sensor_off_at_full_k` (40 K) too much or too little, so the drive trips too soon or lets the winding cook; it needs `effects.winding_heating` and `drive.motor_temperature_trip_rise_k` |
+| `motor.<id>` | `sync_lost` | this drive's clock runs apart from the controller's by severity × `clock_drift_at_full` (1e-4) of a cycle in each: its setpoint comes later and later by up to a cycle, and then right again |
 
 **The load-side scale and the fieldbus** (every machine):
 
 | Part | Kind | Model | Needs |
 | --- | --- | --- | --- |
+| `load_encoder` | `dirt` | the scale loses lines at one place, severity × `scale_dirt_lost_at_full` (0.2 mm, or rad) over `scale_dirt_width` (0.02) at `position_m` (without it the middle of the travel) of `axis`: beyond it the axis reads that much too little | `load_encoder` |
 | `load_encoder` | `offset` | the scale reads severity × `load_encoder_offset_at_full` (in the tool axes' units, m or rad) too much on every axis, so the position loop holds the tool that far short of the setpoint | `load_encoder` |
 | `fieldbus` | `frame_loss` | each frame of setpoints is lost with the probability severity × `frame_loss_at_full`: the drives keep the frame before, and the clock since the last fresh setpoint runs on (they extrapolate from it) | – |
 | `fieldbus` | `latency` | every frame takes round(severity × `latency_cycles_at_full`) profile cycles more, on top of `fieldbus_delay_cycles` and the jitter | – |
+| `fieldbus` | `plc_slow` | the controller has a new setpoint only every n-th cycle, n = round(1 + severity × (`plc_slow_cycles_at_full` (4) - 1)): the drives keep the one before | – |
+| `fieldbus` | `clock_drift` | `sync_lost` above, of every drive alike | – |
+| `reference_switch.<axis>` | `moved` | the switch the axis is homed on sits severity × `reference_switch_moved_at_full_m` (1 mm; `_rad` 0.005) further on: from the next homing (the start, or an enable) every position reads that much too little, and the axis goes that much too far | – |
+| `reference_switch.<axis>` | `stuck` | from severity 0.5 it is pressed all the time: the axis takes the place it stands at for the lower end of its travel | – |
+| `reference_switch.<axis>` | `lost` | from severity 0.5 it never comes: the drives stay off after the next homing | – |
+| `limit_switch.<axis>` | `moved` | both ends' switches sit severity × `limit_switch_moved_at_full_m` (50 mm; `_rad` 0.2) further in | `limit_switch.overtravel_m`, `_rad` |
+| `limit_switch.<axis>` | `stuck` | from severity 0.5 it is pressed all the time: any movement of the axis trips the drives | as above |
+| `limit_switch.<axis>` | `lost` | from severity 0.5 it never comes: the axis runs on | as above |
+
+`<axis>` is an axis's id where the axes go linearly with the motors, else a motor's (a delta's arms).
 
 **The payload, the process and the air** (every machine; they rebuild the machine's config values, see the model reference):
 
@@ -2056,8 +2094,11 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `gearbox` | `wave_generator_worn`, `spline_ripple` | 2, the strain wave's ellipse | drag up to 0.04; a torque of `misalignment_at_full` (0.1) |
 | `coupling` | `misaligned` | 2 | a torque of 0.1 |
 | `pulley` | `eccentric`, `misaligned`, `foreign_body` | 1/i | a torque of 0.1; drag up to `flange_rub_at_full` (0.08); a bump of 0.2 |
+| `belt` | `flange_rub` | the same at every angle | drag of `flange_side_friction_at_full` (0.03) of the pretension at the pulley's radius |
+| `belt` | `contaminated` | the teeth of the pulley, 2π r / pitch / i | a torque of `tooth_mesh_ripple_at_full` (0.03) |
 | `idler` | `eccentric`, `bearing` | 1/i × pulley over idler radius, and that times 3.585 | a torque of 0.1; drag up to 0.04 |
 | `screw` | `pitting`, `ball_return`, `support_bearing` | a spot on the shaft passing the balls, the balls entering the return, the outer race, each / i | drag up to 0.05, 0.05, 0.04 |
+| `screw` | `bent` | the same at every angle, by the speed | a shaft with a bow of severity × `screw_bow_at_full_m` (0.3 mm) swings out by e / √((1 − ρ²)² + (2 ζ ρ)²), ρ its speed over the critical one, ζ `screw_whirl_damping` (0.03), and takes the drag its damping makes of that; it needs `screw.root_diameter_m`, `length_m` and `mounting` |
 | `roll` | `out_of_round`, `splice` | 1/i | a torque of 0.1; a bump of 0.2 |
 | `brake` | `dragging` | the same at every angle | drag of `brake_drag_at_full` (0.15) of the brake's holding torque |
 
@@ -2069,6 +2110,11 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `guide` | `rail_step` | a jolt, against and then with the motion, no net work | 10 times the Coulomb friction over 10 mm |
 | `cable_chain` | `snag` | friction F sin² | 20 times `cable_chain.drag_n` over 50 mm |
 | `belt` | `cord_break`, `foreign_body` | the carriage stands E sin² ahead of its drive | 0.2 mm over 30 mm; 0.5 mm over 20 mm |
+| `belt` | `tracking_off` | from `position_m`, where it runs true, the belt steers aside: it meets the flange after `tracking_touch_travel_m` (0.2 m) / severity of travel and has climbed it after as much again; the drag grows between the two | `tracking_jam_at_full` (2) times the pretension |
+| `idler` | `runout` | the belt is longer and shorter by twice the throw, once per turn of the idler: the carriage gives way by the share of the loop on the side without it | a throw of `idler_runout_at_full_m` (0.2 mm) |
+| `guide` | `play` | the other linear axes, which the guide's carriage bears, move within the clearance before the rail holds them | `guide_play_at_full_m` (50 µm) either way |
+| `guide` | `rail_bowed` | the other linear axes stand E sin(π u) off over the travel | `rail_bow_at_full_m` (0.2 mm) |
+| `linear_motor` | `chips` | friction F sin² | `chips_drag_at_full` (0.02) of the magnets' attraction over 30 mm |
 | `rack` | `broken_tooth`, `segment_joint`, `pitch_error` | E sin² at the tooth; E more beyond the joint; E sin(2π x / P) all along | 0.3 mm and 0.1 mm over 6.7 mm; 0.05 mm with P = 0.5 m |
 | `screw` | `lead_error` | E x, from `position_m` | 0.1 mm per metre |
 
@@ -2087,7 +2133,11 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `cable`, `rope` | `frayed` | EA | `strand_stiffness_left_at_full` (0.7) | `cable_stretch`; `rope_stretch` |
 | `winch` | `friction` | the winch's Coulomb and viscous friction | `friction_at_full` (3) | `winch_friction` |
 | `telescope` | `jammed` | the telescope's slide friction from severity 0.5 | `seized_friction_at_full` (1000) | `telescope_friction` |
-| `linear_motor` | `gap_closed` | the attraction on the guide | `attraction_up_at_full` (1.3) | – |
+| `linear_motor` | `gap_closed`, `gap_opened` | the attraction on the guide; the motor's force constant and back-EMF with the root of it | `attraction_up_at_full` (1.3), `attraction_left_at_full` (0.7) | – |
+| `web` | `wrinkled` | `web.modulus_pa` (the tension runs in the strips that are tight; the web's mass is all there) | `web_width_carrying_at_full` (0.5) | `web_stretch` |
+| `guide` | `rail_sag` | `beam.bending_stiffness_nm2` (a rail that lost a support spans twice the length: 1 / 2³) | `rail_stiffness_left_at_full` (0.125) | `beam_sag`, `beam_vertical_mode` |
+
+`pulley/misaligned` and `belt/flange_rub` push the pulley's bearing sideways by severity × `belt_side_load_at_full` (0.5) of its radial load, which counts in its equivalent load (`radial_load_equivalent`, and with it the bearing's life). The winder's `roll.unwind` and `roll.rewind` take `eccentric`: the roll's core sits severity × `roll_eccentricity_at_full_m` (1 mm) off its shaft, so the web winds up more and less once per revolution (needs `web_stretch`). `guide/play` and `guide/rail_bowed` are refused on a machine with one linear axis alone (`error-fault-needs-cross-axis`): nothing stands across it that could show them. The winder's `dancer` takes `sensor_drift`: its position sensor reads severity × `dancer_sensor_offset_at_full_m` (5 mm) too much, and the position loop trims the dancer that far to the other side (needs `dancer.position_loop`).
 
 **The maintenance slider**: `maintenance.level` (0 well kept, 1 neglected), `maintenance.start_s` and `maintenance.ramp_s` (as a fault's) put every kind of wear above that has values and its effect on in the machine at that one severity, each through its own law. It is a list of faults like any other, in the fault report. Instead of `level`, `maintenance.hours` gives the age of the machine: the level is `(hours / life)^shape` (at most 1), with the life `service_life_h` (shipped 20 000 h: ball screw makers' design lives are 10 000 h for industrial machinery to 20 000 h for machine tools at L10, [MISUMI's selection](https://th.c.misumi-ec.com/book/THA_EconomySeries_e-catalog2025/files/basic-html/page1678.html), [THK](https://www.thk.com/eu/en/products/ball_screw/selection/0010/); planetary gearbox catalogues rate their service life at more than 20 000 h, e.g. [GAM](https://www.slideshare.net/slideshow/gam-inline-gearreducerscatalog/39777410), under stated load and speed, the bearings' L10 designed above 5 000 h at a service factor of 1 ([Design News](https://www.designnews.com/automation-motion-control/bearing-life-prediction-gearboxes-applied-overhung-loads)); belt makers give service factors and no life in hours; and the real life falls with the cube of the load) and the shape `wear_exponent` (1, linear; above 1 the machine stays good and then wears out fast), both [estimate]s that `maintenance.life_hours` and `maintenance.wear_exponent` replace for one config. `hours` together with `level` is refused. The cooling's fouling is part of the slider where `effects.part_heating` is on. No maker publishes the wear of a whole machine, so the laws are an assumption to replace with a measured service life.
 
@@ -2096,9 +2146,15 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | Part | Kind | Model | Needs |
 | --- | --- | --- | --- |
 | `supply` | `mains_sag` | the mains, and with it the bus voltage the rectifier holds and the winding's voltage limit, at `1 - severity (1 - mains_sag_at_full)` (the controller sees its own bus voltage too: it is the drive's measurement) | – |
+| `supply` | `mains_high` | the same upwards, to `mains_high_at_full` (1.15) times: the link stands nearer to the chopper's threshold and the overvoltage trip | – |
+| `supply` | `phase_loss` | from severity 0.5 the rectifier has one line voltage left: it gives abs(sin 2π f t) of its peak, f `mains_frequency_hz` (50), and the capacitors feed the drives in between | `dc_link` |
+| `supply` | `regen_failed` | from severity 0.5 the line module feeds nothing back: the braking energy goes to the capacitors and the braking resistor | `regenerative_supply` |
 | `supply` | `outage` | from severity 0.5 the drives are disabled and every enable is undone while it lasts; the brake, where there is one, engages | – |
 | `dc_link` | `capacitor_ageing` | the capacitance is `1 - severity (1 - capacitance_left_at_full)` of the rating: the same braking energy lifts the link higher, to the chopper's threshold sooner | `dc_link` |
 | `dc_link` | `resistor_open` | from severity 0.5 the braking resistor takes nothing (its peak power is 0): past the threshold the voltage rises on to the overvoltage trip | `dc_link` |
+| `dc_link` | `resistor_undersized` | the braking resistor has `1 - severity (1 - resistor_size_left_at_full)` (0.4) of its powers, peak and continuous | `dc_link` |
+| `dc_link` | `resistor_fouled` | dust on it leaves it as much of its cooling, by `resistor_cooling_left_at_full` (0.4): it gets hotter and stays so for longer | `braking_resistor_heating` |
+| `brake` | `engages_late`, `releases_late` | the holding brake takes severity × `brake_late_at_full_s` (0.1 s) longer to hold, or to let go: a disabled vertical axis falls before it holds, a drive already on pushes against it | `holding_brake` |
 | `belt` | `tooth_skip` | single axis with `effects.belt_tooth_jump`: from severity 0.5 the belt slips one tooth pitch over the pulley, once (a restored run does not skip again); the strain it puts into the belt is booked as the `fault` row of the energy budget, and the belt may jump on by itself afterwards | `belt_tooth_jump` |
 | `gearbox` | `tooth_skip` | a config with `gearbox.tooth_skip_rad` and `effects.belt_stretch` (the single axis): from severity 0.5 the input of the gear jumps once by that angle ahead of the flanks, the way the torque drives it; the springs see the twist they had, so no energy is booked, the carriage ends off by the angle over the ratio and the drive sees a step in the following error; the offset is in the run's memory (a restored run does not skip again) | `belt_stretch` |
 | `segment.<n>` | `force_loss` | mover track: the severity itself is the share of the force constant the coils of segment n have lost (1 is dead); a mover gets `1 - loss` of the force for its current, the loss weighted by the share of its magnet plate over each segment, and the closed loop takes more current for it | – |
