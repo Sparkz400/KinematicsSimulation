@@ -5,11 +5,10 @@ use sim_components::frame::Frame;
 use sim_components::path::Piece;
 use sim_components::program::Run;
 use sim_components::rigid::rpy;
-use sim_core::AxisInfo;
+use sim_core::{AxisInfo, Config};
 use std::f64::consts::FRAC_PI_2;
 
-/// `piece` from `start` on the axes `ids`, with a cap of 0.2 m/s, placed by a frame at `origin` turned by `turn`.
-fn placed(ids: &[&'static str], origin: [f64; 3], turn: [f64; 3], start: &[f64], piece: Piece) -> (Piece, f64) {
+fn axes(ids: &[&'static str]) -> Vec<AxisInfo> {
     let unit = |id: &str| if ["x", "y", "z"].contains(&id) { "m" } else { "rad" };
     let one = |id: &&'static str| AxisInfo {
         id,
@@ -21,14 +20,33 @@ fn placed(ids: &[&'static str], origin: [f64; 3], turn: [f64; 3], start: &[f64],
         max_acc: 1.0,
         max_jerk: 1.0,
     };
-    let axes: Vec<AxisInfo> = ids.iter().map(one).collect();
+    ids.iter().map(one).collect()
+}
+
+/// `piece` from `start` on the axes `ids`, with a cap of 0.2 m/s, placed by a frame at `origin` turned by `turn`.
+fn placed(ids: &[&'static str], origin: [f64; 3], turn: [f64; 3], start: &[f64], piece: Piece) -> (Piece, f64) {
     let mut runs = [Run { feed: Some(0.2), caps: vec![0.2], pieces: vec![piece], corner: None, dwell_s: 0.0 }];
-    Frame { origin, turn: rpy(turn) }.place(&axes, start, &mut runs);
+    Frame { origin, turn: rpy(turn) }.place(&axes(ids), start, &mut runs);
     (runs[0].pieces[0].clone(), runs[0].caps[0])
 }
 
 fn near(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9)
+}
+
+/// A config gives a place, a turn, or both; what it leaves out is nothing. A quarter about z takes x to y.
+#[test]
+fn a_frame_is_what_the_config_gives_of_it() {
+    let of = |text: &str| Frame::of(&Config::parse(&format!("format_version = 1\n[program]\n{text}")).unwrap());
+    assert_eq!(of("").unwrap(), None);
+    let moved = of("frame_origin_m = [0.1, 0.2, 0.3]").unwrap().unwrap();
+    assert_eq!((moved.origin, moved.turn), ([0.1, 0.2, 0.3], rpy([0.0; 3])));
+    let turned = of(&format!("frame_turn_rad = [0.0, 0.0, {FRAC_PI_2}]")).unwrap().unwrap();
+    assert!(turned.origin == [0.0; 3] && near(&turned.turn[1], &[1.0, 0.0, 0.0]), "{turned:?}");
+    // Whose second axis is none of x, y and z has no plane to turn a path in.
+    let refused = Frame { origin: [0.1, 0.0, 0.0], ..moved }.start(&axes(&["x", "a"]), &[0.0, 0.0]).unwrap_err();
+    assert_eq!((refused.key, &refused.detail[..]), ("program-error-frame", "x, a"));
+    assert_eq!(of("frame_origin_m = [0.1, 0.2]").unwrap_err().detail(), "program.frame_origin_m");
 }
 
 /// Around c = (0.5, 0.2, 0.3), from c + (0.1, 0, 0). A quarter counterclockwise to c + (0, 0.1, 0) turns about +z. The frame
