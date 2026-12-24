@@ -39,10 +39,11 @@
 //! movers instead, as on every machine; `flying.toml` runs its cam, and `--set cam.run=true` the index cam.
 
 use sim_components::cam::{Cam, Law, Segment};
-use sim_components::chain::{JointMachine, JointSpec, MOTOR_IDS, Mechanism};
+use sim_components::chain::{JointMachine, JointSpec, MOTOR_IDS, Mechanism, OnBase};
 use sim_components::drive::DriveParams;
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::ThermalFeedback;
+use sim_components::rigid::{Carried, V3, add, cross, dot};
 use sim_components::transmission::LinearMotor;
 use sim_core::{
     AxisInfo, BeltSection, CamMaster, Config, ConfigError, FrameMomentum, FrictionContact, Label, Machine,
@@ -73,7 +74,7 @@ const GUIDE: &str = "ratings.mover_guide_max_load_n";
 const LIFTOFF: &str = "ratings.mover_max_liftoff_ratio";
 const GAP: &str = "ratings.min_gap_m";
 const STATION: &str = "ratings.station_tolerance_m";
-/// Steps of the curve's table of points (drawing only).
+/// Steps of the curve's table of points.
 const CURVE_POINTS: usize = 2000;
 /// Strips a curve segment is drawn with.
 const CURVE_STRIPS: usize = 12;
@@ -183,13 +184,15 @@ impl Track {
             segments: Vec::new(),
             points: Vec::with_capacity(CURVE_POINTS + 1),
         };
-        // The curve's points by the midpoint rule along its heading.
+        // The curve's points by Simpson's rule along its heading.
         let h = curve / CURVE_POINTS as f64;
         let mut p = [0.0, 0.0];
         t.points.push(p);
         for i in 0..CURVE_POINTS {
-            let theta = t.curve_heading((i as f64 + 0.5) * h);
-            p = [p[0] + h * theta.cos(), p[1] + h * theta.sin()];
+            for (at, weight) in [(0.0, 1.0), (0.5, 4.0), (1.0, 1.0)] {
+                let (sin, cos) = t.curve_heading((i as f64 + at) * h).sin_cos();
+                p = [p[0] + weight / 6.0 * h * cos, p[1] + weight / 6.0 * h * sin];
+            }
             t.points.push(p);
         }
         t.width = p[1];
@@ -311,20 +314,26 @@ impl Track {
         }
     }
 
-    /// The centre line's point at `s` (m, in the track's plane).
+    /// The centre line's point at `s` (m, in the track's plane): in a curve the cubic between two of its table's points that
+    /// leaves each along the heading there, so that it runs along `tangent` and turns without corners.
     pub fn point(&self, s: f64) -> [f64; 2] {
         let (r, _) = self.wrap(s);
         let (a, c, d) = (self.straight, self.curve, self.width);
         let local = |u: f64| {
-            let x = (u / c * CURVE_POINTS as f64).clamp(0.0, CURVE_POINTS as f64);
+            let h = c / CURVE_POINTS as f64;
+            let x = (u / h).clamp(0.0, CURVE_POINTS as f64);
             let i = (x.floor() as usize).min(CURVE_POINTS - 1);
             let (p, q, f) = (self.points[i], self.points[i + 1], x - i as f64);
-            [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]
+            let [from, to] = [i, i + 1].map(|i| <[f64; 2]>::from(self.curve_heading(i as f64 * h).sin_cos()));
+            std::array::from_fn(|k| {
+                let (from, to) = (h * from[1 - k], h * to[1 - k]);
+                p[k] + f * f * (3.0 - 2.0 * f) * (q[k] - p[k]) + f * (1.0 - f) * ((1.0 - f) * from - f * to)
+            })
         };
         if r < a {
             [r, 0.0]
         } else if r < a + c {
-            let p = local(r - a);
+            let p: [f64; 2] = local(r - a);
             [a + p[0], p[1]]
         } else if r < 2.0 * a + c {
             [a - (r - a - c), d]
@@ -334,27 +343,10 @@ impl Track {
         }
     }
 
-    /// The centre line's direction at `s`, d `point` / ds: a unit vector, along the curve's chord between two of its
-    /// table's points, where `point` runs.
+    /// The centre line's direction at `s`, d `point` / ds: a unit vector.
     pub fn tangent(&self, s: f64) -> [f64; 2] {
-        let (r, _) = self.wrap(s);
-        let (a, c) = (self.straight, self.curve);
-        let local = |u: f64| {
-            let x = (u / c * CURVE_POINTS as f64).clamp(0.0, CURVE_POINTS as f64);
-            let i = (x.floor() as usize).min(CURVE_POINTS - 1);
-            let (p, q, h) = (self.points[i], self.points[i + 1], c / CURVE_POINTS as f64);
-            [(q[0] - p[0]) / h, (q[1] - p[1]) / h]
-        };
-        if r < a {
-            [1.0, 0.0]
-        } else if r < a + c {
-            local(r - a)
-        } else if r < 2.0 * a + c {
-            [-1.0, 0.0]
-        } else {
-            let t = local(r - 2.0 * a - c);
-            [-t[0], -t[1]]
-        }
+        let (sin, cos) = self.heading(s).sin_cos();
+        [cos, sin]
     }
 
     /// Segment `j`'s start and end along the loop.
@@ -614,11 +606,43 @@ impl Mechanism for Movers {
             f.linear[0] += plate[0];
             f.linear[1] += plate[1];
             f.angular[2] += px * plate[1] - py * plate[0];
-            f.first_moment[0] += self.plate_mass * px;
-            f.first_moment[1] += self.plate_mass * py;
-            f.mass += self.plate_mass;
+            // (Its own speed is the rotor's, above.)
+            sim_components::base::add_point(&mut f, self.plate_mass, [px, py, 0.0], [0.0; 3]);
         }
         Some(f)
+    }
+    /// Each mover's own body along its path, and its magnet plate at the rotor's speed: on a base that turns at W and moves
+    /// at V a body at p goes at V + W x p, which its path's direction and the plate's turn with (d tangent / ds = curvature x
+    /// normal).
+    fn on_base(
+        &self,
+        q: &[f64],
+        qd: &[f64],
+        rotor_spin: &[f64],
+        nu: Option<&[f64; 6]>,
+        joints: &mut [OnBase],
+        rotors: &mut [OnBase],
+    ) -> bool {
+        let (track, e, w) = (&self.track, self.centre_offset, self.wheelbase);
+        let body =
+            |mass: f64, com: V3| Carried { mass, inertia: [[0.0; 3]; 3], com, velocity: [0.0; 3], spin: [0.0; 3] };
+        for k in 0..self.n() {
+            let ([px, py], [tx, ty]) = (track.point(q[k]), track.tangent(q[k]));
+            let ((sin, cos), turn) = (track.mean_heading(q[k], w).sin_cos(), track.mean_curvature(q[k], w).0);
+            let way = [tx + e * turn * cos, ty + e * turn * sin, 0.0];
+            let mover = body(self.moving(), [px + e * sin, py - e * cos, 0.0]);
+            let (plate, along) = (body(1.0, [px, py, 0.0]), [tx, ty, 0.0]);
+            joints[k].momentum = mover.momentum((way, [0.0; 3]));
+            rotors[k].momentum = plate.momentum((along, [0.0; 3]));
+            if let Some(nu) = nu {
+                let carried = add([nu[0], nu[1], nu[2]], cross([nu[3], nu[4], nu[5]], plate.com));
+                let bend = track.curvature(q[k]) * (tx * carried[1] - ty * carried[0]);
+                rotors[k].force = qd[k] * bend;
+                joints[k].force = dot(way, mover.turning(nu).0) + self.plate_mass * dot(along, plate.turning(nu).0)
+                    - rotor_spin[k] * bend;
+            }
+        }
+        true
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.payload_share = if attached { 1.0 } else { 0.0 };
