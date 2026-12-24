@@ -513,6 +513,9 @@ pub struct ConfigMachine {
     lump: f64,
     /// First moment of those runs with every axis at 0, about the origin of the bodies' places (`frame_momentum`), kg m.
     run_rest: [f64; 3],
+    /// Each section's `route_waypoints` and `plane`, found once.
+    routes: Vec<Vec<Waypoint>>,
+    planes: Vec<[usize; 3]>,
     /// How the tool pose's x, y and z lie in the bodies' frame, where they are square to each other (`base::whole_frame`).
     pose_axes: Option<[[f64; 3]; 3]>,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
@@ -1252,6 +1255,8 @@ impl ConfigMachine {
         let mut machine = Self {
             pose_axes: square.then_some(whole),
             run_rest: [0.0; 3],
+            routes: Vec::new(),
+            planes: Vec::new(),
             elastic,
             g: gravity,
             g_along: (0..d).map(|i| straight(i, gravity * incline[i.min(n - 1)].sin())).collect(),
@@ -1340,6 +1345,8 @@ impl ConfigMachine {
             balance: Balance::default(),
             weights: Vec::new(),
         };
+        machine.planes = (0..machine.sections.len()).map(|s| machine.section_plane(s)).collect();
+        machine.routes = (0..machine.sections.len()).map(|s| machine.section_route(s)).collect();
         if machine.run_mass > 0.0 {
             for (span, ends) in machine.spans.iter().zip(machine.run_ends(&vec![0.0; machine.n()])) {
                 if let (Some(_), Some([(_, a), (_, b)])) = (&span.velocity, ends) {
@@ -3339,8 +3346,11 @@ impl ConfigMachine {
         let cs: Vec<&[f64]> = self.sections.iter().map(|s| &s.c[..]).collect();
         crate::netlist::default_plane(&cs, &self.dirs)
     }
-    /// The plane section `s`'s belt runs in: its `plane`, else the default (`belt_plane`).
     fn plane(&self, s: usize) -> [usize; 3] {
+        self.planes[s]
+    }
+    /// The plane section `s`'s belt runs in: its `plane`, else the default (`belt_plane`).
+    fn section_plane(&self, s: usize) -> [usize; 3] {
         self.sections[s].plane.unwrap_or_else(|| self.belt_plane())
     }
     /// The plane a wheel turns in: that of the first section its pulley feeds or whose route runs past it (the
@@ -3390,7 +3400,7 @@ impl ConfigMachine {
     /// waypoints; `None` for a section whose span count is not the route's pairs, and for a pair with no straight piece.
     fn run_ends(&self, q: &[f64]) -> Vec<Option<[(Waypoint, [f64; 3]); 2]>> {
         let mut next = vec![0usize; self.sections.len()];
-        let routes: Vec<Vec<Waypoint>> = (0..self.sections.len()).map(|s| self.route_waypoints(s)).collect();
+        let routes = &self.routes;
         let mut count = vec![0usize; self.sections.len()];
         self.spans.iter().for_each(|span| count[span.section] += 1);
         self.spans
@@ -3526,7 +3536,7 @@ impl ConfigMachine {
     /// (`wrap_neighbours`' rule), as polylines with the section that ends there; none where a pulley does not end one
     /// route and start another.
     fn pulley_wraps(&self, q: &[f64]) -> Vec<(usize, Vec<[f64; 3]>)> {
-        let routes: Vec<Vec<Waypoint>> = (0..self.sections.len()).map(|s| self.route_waypoints(s)).collect();
+        let routes = &self.routes;
         (0..self.m())
             .filter(|&kk| self.direct[kk].is_none())
             .filter_map(|kk| {
@@ -3562,9 +3572,13 @@ impl ConfigMachine {
         if self.route_waypoints(sec).last() == Some(&Waypoint::Pulley(kk)) { -f } else { f }
     }
 
+    fn route_waypoints(&self, s: usize) -> &[Waypoint] {
+        &self.routes[s]
+    }
+
     /// The waypoints a section's belt runs through: its `route`, else its pulleys and the body it is clamped to (the
     /// one that moves with most of the axes its length changes with, and the fewest others).
-    fn route_waypoints(&self, s: usize) -> Vec<Waypoint> {
+    fn section_route(&self, s: usize) -> Vec<Waypoint> {
         let sec = &self.sections[s];
         let mut route = sec.route.clone();
         if route.is_empty() {
@@ -3874,6 +3888,66 @@ impl Machine for ConfigMachine {
             return out.fill(0.0);
         }
         sim_core::shift_on_axes(&self.axes, self.tool_place(tool_pose), pivot, shift, out);
+    }
+    /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum, term by term as it has them.
+    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
+        let Some(axes) = self.pose_axes.filter(|_| !turns) else { return false };
+        out.fill([0.0; 6]);
+        let (q, vel) = (self.positions(s).0, self.vel());
+        let sway = self.frame.as_ref().map(|fr| (fr, self.dirs[fr.axis], vel + self.frame_at()));
+        let beam = self.beam.as_ref().map(|b| (b, self.dirs[b.vertical], vel + self.beam_at()));
+        let mut add = |at: usize, m: f64, e: [f64; 3]| {
+            sim_components::base::add_momentum(speeds, out, at, axes.map(|axis| m * dot(&axis, &e)));
+        };
+        let mut place = q.to_vec();
+        if let Some((fr, e, at)) = sway {
+            place[fr.axis] += self.sway(s).0;
+            add(at, fr.mass, e);
+        }
+        for i in (0..self.n()).filter(|&i| self.chain_axes[i]) {
+            let m = self.chain.mass(q[i]).0;
+            add(vel + i, m, self.dirs[i]);
+            if let Some((_, e, at)) = sway.filter(|(fr, ..)| fr.axis == i) {
+                add(at, m, e);
+            }
+        }
+        let mut beam_done = false;
+        for (b, body) in self.bodies.iter().enumerate() {
+            let m = self.body_mass(body);
+            for (i, column) in self.body_jacobian(body, &place).into_iter().enumerate() {
+                add(vel + i, m, column);
+                if let Some((_, _, at)) = sway.filter(|(fr, ..)| fr.axis == i && body.axes[i]) {
+                    add(at, m, column);
+                }
+            }
+            if let Some((_, e, at)) = sway.filter(|(fr, ..)| !body.axes[fr.axis]) {
+                add(at, m, e);
+            }
+            if let Some(lean) = self.lean.as_ref().filter(|l| l.body == b) {
+                add(vel + self.lean_at(), m, self.dirs[lean.axis]);
+            }
+            if let Some(&(_, axis, ratio)) = self.weights.iter().find(|w| w.0 == b) {
+                add(vel + axis, -ratio * m, [0.0, 0.0, 1.0]);
+            }
+            if let Some((mode, up, at)) = beam.filter(|(mode, ..)| body.axes[mode.axis]) {
+                add(at, -m, up);
+                if !body.axes[mode.vertical] && !std::mem::replace(&mut beam_done, true) {
+                    let (x, p0) = (q[mode.axis], |x: f64| mode.shape_moments(x)[0]);
+                    add(at, -p0(x), up);
+                    add(vel + mode.axis, -(p0(x + 1e-6) - p0(x - 1e-6)) / 2e-6 * self.deflection(s).0, up);
+                }
+            }
+        }
+        for span in self.spans.iter().filter(|_| self.run_mass > 0.0) {
+            let Some(rows) = &span.velocity else { continue };
+            let weight = self.run_mass * (span.length + dot(&span.c, q));
+            (0..self.n()).for_each(|i| add(vel + i, weight, rows.each_ref().map(|row| row[i])));
+            sway.iter().for_each(|&(_, e, at)| add(at, weight, e));
+            if let Some((mode, up, at)) = beam {
+                add(at, -weight * riding_share(span, up, mode).unwrap_or(0.0), up);
+            }
+        }
+        true
     }
     fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
         let (n, m, v) = (self.n(), self.m(), self.vel());

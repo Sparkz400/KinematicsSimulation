@@ -1003,8 +1003,13 @@ impl Delta {
     pub fn rod_spin(&self, i: usize, t: V3, y: V3, w: V3, yv: V3) -> f64 {
         let (p, j, jy) = self.pose_moved(t, y);
         let (a, b) = (mul(&j, w), mul(&jy, yv));
+        self.rod_spin_at(i, (t, y, w, yv), p, std::array::from_fn(|k| a[k] + b[k]))
+    }
+
+    /// `rod_spin` with the platform at `p` moving at `pv`.
+    fn rod_spin_at(&self, i: usize, (t, y, w, yv): (V3, V3, V3, V3), p: V3, pv: V3) -> f64 {
         let ([_, d1, _], axis) = (self.legs.elbow(i, t[i]), self.legs.tangent(i));
-        let du: V3 = std::array::from_fn(|k| a[k] + b[k] - d1[k] * w[i] - axis[k] * yv[i]);
+        let du: V3 = std::array::from_fn(|k| pv[k] - d1[k] * w[i] - axis[k] * yv[i]);
         let u = sub(p, self.legs.elbows_moved(t, y)[i]);
         let (l, sigma) = (self.legs.lb, dot(axis, u));
         -sigma * dot(axis, cross(du, u)) / (l * (l * l - sigma * sigma))
@@ -1520,13 +1525,53 @@ impl Machine for Delta {
             if self.rod_spin > 0.0 {
                 let u = sub(p, self.legs.elbows_moved(e, y)[i]);
                 let rod = u.map(|v| v / self.legs.lb);
-                add_spin(&mut f, rod, self.rod_spin, self.rod_spin(i, e, y, ew, yv));
+                add_spin(&mut f, rod, self.rod_spin, self.rod_spin_at(i, (e, y, ew, yv), p, pv));
             }
         }
         // An obstacle's push on the platform is not in the outside force: a compliant base takes it through the tool's
         // shift (`base::Based`), and here it pushed the base a second time.
         f.external_at = p;
         Some(f)
+    }
+    /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum: the arm's by its speed, the elbow's by its
+    /// own (the arm's and the bend's) and by its move out of the plane, the platform with the rods' share through the
+    /// Jacobians.
+    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
+        if turns || self.loose_pose(s).is_some() {
+            return false;
+        }
+        out.fill([0.0; 6]);
+        let ((t, _), (e, _), (y, _)) = (self.arms(s), self.elbows(s), self.lateral(s));
+        let (_, j, jy) = self.pose_moved(e, y);
+        // The rods whole: a sixth of each at its elbow (`tip_moment`, `m_elbow` have the split's), the middle's two thirds
+        // half with either end.
+        let beyond = self.m_nt() - 3.0 * ((5.0 / 6.0 - self.forearm_share) * self.m_forearms - self.m_rod_middle);
+        let (carried, middle) = (beyond + self.m_forearms, self.m_forearms / 3.0);
+        let at_elbow = (self.forearm_share - 1.0 / 6.0) * self.m_forearms;
+        let sideways = self.m_elbow - at_elbow
+            + middle
+            + if self.tube_mass > 0.0 {
+                sim_components::beam::STATIC_SHAPE_PARTICIPATION * self.tube_mass
+            } else {
+                0.0
+            };
+        for i in 0..3 {
+            let turn = |angle: f64| {
+                let (sin, cos) = angle.sin_cos();
+                self.legs.to_base(i, [-sin, 0.0, -cos])
+            };
+            let (root, tip, tangent) = (turn(t[i]), turn(e[i]), self.legs.tangent(i));
+            let of_tip = self.tip_moment + self.legs.la * (middle - at_elbow);
+            let elbow: V3 = std::array::from_fn(|k| of_tip * tip[k] + carried * j[k][i]);
+            let add = sim_components::base::add_momentum;
+            add(speeds, out, 3 + i, std::array::from_fn(|k| self.root_moment * root[k] + elbow[k]));
+            if self.bending.is_some() {
+                let at = self.bend_at();
+                add(speeds, out, at + 3 + i, elbow);
+                add(speeds, out, at + 9 + i, std::array::from_fn(|k| sideways * tangent[k] + carried * jy[k][i]));
+            }
+        }
+        true
     }
     fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
         // (A broken rod's platform moves on its own: the base asks the energy.)

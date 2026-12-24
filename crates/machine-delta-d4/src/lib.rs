@@ -638,6 +638,10 @@ impl Machine for Delta4 {
         sim_components::base::add_spin(&mut f, [0.0, 0.0, 1.0], self.out_inertia, self.gear_out(s).1);
         Some(f)
     }
+    /// The arms' (the D3's): the tool turns about the platform's centre.
+    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
+        self.arms.speed_momenta(&s[..self.n3], speeds, turns, out)
+    }
     /// The arms' (the D3's), the turn, its rotor and its gearbox's output.
     fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
         if !self.arms.speed_mass(&s[..self.n3], speeds, out) {

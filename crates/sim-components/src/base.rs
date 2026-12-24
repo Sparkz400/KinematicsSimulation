@@ -313,6 +313,14 @@ impl<'a> SpeedMass<'a> {
     }
 }
 
+/// Adds `linear` to the momentum per unit of the entry `at` of the state, where it is one of `speeds`
+/// (`Machine::speed_momenta`).
+pub fn add_momentum(speeds: &[usize], out: &mut [[f64; 6]], at: usize, linear: [f64; 3]) {
+    if let Some(k) = speeds.iter().position(|s| *s == at) {
+        (0..3).for_each(|i| out[k][i] += linear[i]);
+    }
+}
+
 /// The entries of the machine's state `state`, at rest under `torque`, that are its speeds (`Reaction::speeds`), and all
 /// that its momentum moves with there.
 pub fn speeds_of(m: &dyn Machine, state: &[f64], torque: &[f64]) -> (Vec<usize>, Vec<usize>) {
@@ -808,7 +816,8 @@ impl Based {
     /// A^T (see the module) at the machine's state `s` (its own): its momentum about the pivot per unit of each speed,
     /// the linear one alone where nothing turns the base.
     fn momenta(&self, r: &Reaction, s: &[f64], out: &mut [V6]) {
-        if self.inner.speed_momenta(s, &r.speeds, out) {
+        let turns = self.turns();
+        if self.inner.speed_momenta(s, &r.speeds, turns, out) {
             for a in out {
                 let about = cross(self.pivot, [a[0], a[1], a[2]]);
                 (0..3).for_each(|k| a[3 + k] -= about[k]);
@@ -818,7 +827,6 @@ impl Based {
         room::<f64, STATES, _>(s.len(), |at| {
             at.copy_from_slice(s);
             r.speeds.iter().for_each(|&i| at[i] = 0.0);
-            let turns = self.turns();
             for ((&i, a), wheel) in r.speeds.iter().zip(out).zip(&r.wheels) {
                 if *wheel && !turns {
                     *a = [0.0; 6];
@@ -1029,9 +1037,11 @@ impl Based {
         if self.floor == [0.0; 2] {
             return out;
         }
-        let along = |v: f64| s.dofs.iter().map(|&d| if d < 3 { v } else { 0.0 }).collect::<Vec<f64>>();
-        let (at, rate) = (along(place), along(speed));
-        (0..s.len()).for_each(|k| out[k] = s.row(&s.stiffness, k, &at) + s.row(&s.damping, k, &rate));
+        let along = |v: f64| -> [f64; 6] {
+            std::array::from_fn(|k| if s.dofs.get(k).is_some_and(|d| *d < 3) { v } else { 0.0 })
+        };
+        let (at, rate) = (&along(place)[..s.len()], &along(speed)[..s.len()]);
+        (0..s.len()).for_each(|k| out[k] = s.row(&s.stiffness, k, at) + s.row(&s.damping, k, rate));
         out
     }
 
@@ -1277,10 +1287,13 @@ impl Machine for Based {
     }
     fn tool_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         self.inner.tool_state(&state[..self.n()], pos, vel);
-        let shift = self.tool_shift(pos, &self.moved_by(state));
-        let rate = self.tool_shift(pos, &self.full(state, true));
-        pos.iter_mut().zip(shift).for_each(|(p, d)| *p += d);
-        vel.iter_mut().zip(rate).for_each(|(v, d)| *v += d);
+        room::<f64, 12, _>(2 * pos.len(), |by| {
+            let (shift, rate) = by.split_at_mut(pos.len());
+            self.inner.base_shift(pos, self.pivot, &self.moved_by(state), shift);
+            self.inner.base_shift(pos, self.pivot, &self.full(state, true), rate);
+            pos.iter_mut().zip(shift).for_each(|(p, d)| *p += *d);
+            vel.iter_mut().zip(rate).for_each(|(v, d)| *v += *d);
+        });
     }
     /// The scale stands on the machine, so the base's deflection is not in it either.
     fn scale_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {

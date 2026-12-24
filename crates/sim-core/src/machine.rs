@@ -361,9 +361,10 @@ pub trait Machine: Send {
     fn speed_mass(&self, _state: &[f64], _speeds: &[usize], _out: &mut [f64]) -> bool {
         false
     }
-    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`.
-    /// `false`, the default: the base then asks `frame_momentum` once per speed.
-    fn speed_momenta(&self, _state: &[f64], _speeds: &[usize], _out: &mut [[f64; 6]]) -> bool {
+    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`; the
+    /// angular one may be anything where the base does not turn (`turns`). `false`, the default: the base then asks
+    /// `frame_momentum` once per speed.
+    fn speed_momenta(&self, _state: &[f64], _speeds: &[usize], _turns: bool, _out: &mut [[f64; 6]]) -> bool {
         false
     }
     /// Beside them, on a base that turns: what the machine's own inertia puts on each of `speeds`, against its motion, as

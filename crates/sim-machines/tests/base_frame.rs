@@ -391,10 +391,11 @@ fn a_machine_says_what_a_turning_base_puts_on_its_speeds() {
             .collect();
         let size = want.iter().fold(0.0f64, |a, w| a.max(w.abs()));
         assert!(size > 0.0, "{id}");
-        assert!(
-            got.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-6 * size),
-            "{id}: {got:?}, by the momentum {want:?}"
-        );
+        // A platform's turn in space is no coordinate's rate, which Lagrange's equations take: its three speeds are left
+        // to the test of the body itself (`rigid::Carried`).
+        let turn = if id == "cable-spatial" { 3..6 } else { 0..0 };
+        let near = |k: usize| turn.contains(&k) || (got[k] - want[k]).abs() <= 1e-6 * size;
+        assert!((0..want.len()).all(near), "{id}: {got:?}, by the momentum {want:?}");
     }
     assert!(
         ["scara", "urdf-arm", "palletiser", "arm-on-track"].iter().all(|id| said.iter().any(|s| s == id)),
@@ -461,15 +462,23 @@ fn a_machine_says_the_mass_matrix_its_energy_has() {
             } else if edit.is_empty() {
                 silent.push(id.clone());
             }
-            let mut momenta = vec![[0.0; 6]; n];
-            if m.speed_momenta(&state, &speeds, &mut momenta) {
+            for turns in [false, true] {
+                let mut momenta = vec![[0.0; 6]; n];
+                if !m.speed_momenta(&state, &speeds, turns, &mut momenta) {
+                    continue;
+                }
+                let told = if turns { 6 } else { 3 };
                 for (k, got) in momenta.iter().enumerate() {
-                    let f = m.frame_momentum(&at(&[k], 1.0)).unwrap();
-                    let want: Vec<f64> = f.linear.into_iter().chain(f.angular).collect();
+                    // (Less what a mode that is switched off has of its perturbed rate.)
+                    let [f, none] = [at(&[k], 1.0), still.clone()].map(|s| {
+                        let f = m.frame_momentum(&s).unwrap();
+                        f.linear.into_iter().chain(f.angular).collect::<Vec<f64>>()
+                    });
+                    let want: Vec<f64> = f.iter().zip(&none).map(|(a, b)| a - b).take(told).collect();
                     let size = want.iter().fold(0.0f64, |a, w| a.max(w.abs()));
                     assert!(
                         got.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 1e-9 * size),
-                        "{id} {edit}: state {}: {got:?}, by the momentum {want:?}",
+                        "{id} {edit}, turning {turns}: state {}: {got:?}, by the momentum {want:?}",
                         speeds[k]
                     );
                 }
@@ -478,6 +487,6 @@ fn a_machine_says_the_mass_matrix_its_energy_has() {
     }
     // Few speeds or an energy that costs next to nothing: the base asks that. (A cylinder's machine stands on its base
     // without the cylinder, which has no base under itself.)
-    let others = ["winder", "overhead-crane", "pneumatic-axis.toml", "scissor-lift.toml", "servo-pneumatic-axis.toml"];
+    let others = ["overhead-crane", "pneumatic-axis.toml", "scissor-lift.toml", "servo-pneumatic-axis.toml"];
     assert_eq!(silent, others);
 }

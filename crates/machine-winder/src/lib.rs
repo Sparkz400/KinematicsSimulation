@@ -676,9 +676,8 @@ impl Winder {
         self.web.heat += (carried(t[1]) - carried(t[0])) * slid;
     }
 
-    /// Everything of a state (see `Eval`).
-    pub fn eval(&self, s: &[f64], torque: &[f64]) -> Eval {
-        let (h, i, rd) = (self.roll.thickness, self.ratio, self.roller_radius);
+    /// Of `Eval` the bodies' places, speeds and inertias, with the web's levers on the rolls.
+    fn motion(&self, s: &[f64]) -> (Eval, [f64; 2]) {
         let mut e = Eval::default();
         let (phi, w) = if self.elastic { ([s[0], s[1]], [s[3], s[4]]) } else { ([s[0], s[1]], [s[2], s[3]]) };
         e.r = [self.unwind_radius(phi[0]), self.rewind_radius(phi[1])];
@@ -692,8 +691,16 @@ impl Winder {
         } else {
             e.y = 0.5 * (self.paid_out(phi[0]) - self.wound_up(phi[1]));
             e.vy = 0.5 * (e.v[0] - e.v[1]);
-            e.wd = 0.5 * (e.v[0] + e.v[1]) / rd;
+            e.wd = 0.5 * (e.v[0] + e.v[1]) / self.roller_radius;
         }
+        (e, lever)
+    }
+
+    /// Everything of a state (see `Eval`).
+    pub fn eval(&self, s: &[f64], torque: &[f64]) -> Eval {
+        let (h, i, rd) = (self.roll.thickness, self.ratio, self.roller_radius);
+        let (mut e, lever) = self.motion(s);
+        let w = e.w;
         // The shaft's friction and, while the drives are off, its holding brake on its deflection.
         let first_brake = if self.elastic { N_ELASTIC - 2 } else { N_RIGID - 2 };
         for k in 0..2 {
@@ -1041,6 +1048,19 @@ impl Winder {
 }
 
 impl Machine for Winder {
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (Rigid, the web ties the bodies to each other, and on soft cores the rotors turn apart: the base asks the energy.)
+        if !self.elastic || self.cores.is_some() {
+            return false;
+        }
+        let j = self.motion(s).0.j;
+        let mut mass = sim_components::base::SpeedMass::new(speeds, out);
+        mass.add_own(3, j[0]);
+        mass.add_own(4, j[1]);
+        mass.add_own(5, self.dancer_total_mass());
+        mass.add_own(6, self.roller_inertia);
+        true
+    }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
     }
@@ -1418,7 +1438,7 @@ impl Machine for Winder {
     /// to the other over the run is left out (minutes, not a vibration).
     fn frame_momentum(&self, s: &[f64]) -> Option<FrameMomentum> {
         use sim_components::base::{add_point, add_spin};
-        let e = self.eval(s, &[0.0, 0.0]);
+        let e = self.motion(s).0;
         let mut f = FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         let depth = 0.5 * (self.spans[0] + self.spans[1]);
         add_point(&mut f, self.dancer_total_mass(), [0.0, 0.0, -depth - e.y], [0.0, 0.0, -e.vy]);

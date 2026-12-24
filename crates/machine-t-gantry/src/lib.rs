@@ -1960,6 +1960,31 @@ impl Machine for TGantry {
         };
         Some(f.moved([0.0, 0.0, self.z_tool_drop]))
     }
+    /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum.
+    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
+        if turns {
+            return false;
+        }
+        out.fill([0.0; 6]);
+        let mut add = |at: usize, x: f64, z: f64| {
+            sim_components::base::add_momentum(speeds, out, at, [x, 0.0, z]);
+        };
+        let (x, m_z, (belt_cross, belt)) = (s[0], self.m_z(), self.belt_sway());
+        let along = self.carriage() + self.chain.mass(x).0 + m_z;
+        let (vx, vz) = if self.elastic { (V + X, V + Z) } else { (2, 3) };
+        add(vx, along + belt_cross, 0.0);
+        add(vz, 0.0, m_z + belt_cross - self.balance.coupling(1, 0));
+        if self.elastic {
+            add(V + Q, along + self.frame.as_ref().map_or(0.0, |f| f.mass) + belt, 0.0);
+            add(V + U, m_z, 0.0);
+        }
+        if let Some((beam, mode)) = self.vertical() {
+            let p0 = |x: f64| beam.shape_moments(mode.mass_per_m, x)[0];
+            add(vx, 0.0, -slope(p0, x) * s[W]);
+            add(V + W, 0.0, -(self.carriage() + m_z + p0(x) + self.belt_on_beam().1));
+        }
+        true
+    }
     fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
         let mut mass = sim_components::base::SpeedMass::new(speeds, out);
         if !self.elastic {

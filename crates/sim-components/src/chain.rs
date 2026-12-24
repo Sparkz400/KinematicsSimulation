@@ -2016,7 +2016,7 @@ impl<M: Mechanism> JointMachine<M> {
 }
 
 impl<M: Mechanism> Machine for JointMachine<M> {
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], out: &mut [[f64; 6]]) -> bool {
+    fn speed_momenta(&self, s: &[f64], speeds: &[usize], _turns: bool, out: &mut [[f64; 6]]) -> bool {
         out.fill([0.0; 6]);
         self.on_base(s, speeds, None, |at, share| (0..6).for_each(|k| out[at][k] += share.momentum[k]))
     }

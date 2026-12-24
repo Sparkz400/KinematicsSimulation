@@ -989,6 +989,42 @@ mod tests {
         }
     }
 
+    /// What a base that turns takes of a body moving on it. By hand, a 2 kg point 0.5 m out along x that runs outwards at
+    /// 1 m/s on a base turning at 3 rad/s about z and shifting at 4 m/s along x: m W^2 r = 2 * 9 * 0.5 = 9 N inwards,
+    /// Coriolis' 2 m W v = 12 N along y, and the base's own shift held along its turning axes m W V = 24 N along y. And
+    /// any body: the change of its momentum in the room less the same on a base that stands, both by central differences of
+    /// +-1e-5 s of the motion c + v t, R(w t) (their h^2 1e-10 of it): F = m d/dt u + W x m u with u = V + W x c + v, and
+    /// M = d/dt L + W x L with L = R I R^T (W + w).
+    #[test]
+    fn a_turning_base_takes_the_change_of_a_bodys_momentum() {
+        let still = [[0.0; 3]; 3];
+        let point =
+            Carried { mass: 2.0, inertia: still, com: [0.5, 0.0, 0.0], velocity: [1.0, 0.0, 0.0], spin: [0.0; 3] };
+        let (force, moment) = point.turning(&[4.0, 0.0, 0.0, 0.0, 0.0, 3.0]);
+        assert_eq!((force, moment), ([-9.0, 36.0, 0.0], [0.0; 3]));
+
+        let inertia = [[0.4, 0.05, -0.02], [0.05, 0.7, 0.1], [-0.02, 0.1, 0.9]];
+        let (com, velocity, spin) = ([0.3, -0.2, 0.5], [0.4, 0.1, -0.6], [1.5, -2.0, 0.7]);
+        let body = Carried { mass: 3.0, inertia, com, velocity, spin };
+        let nu = [0.3, -0.2, 0.1, 0.5, 0.4, -0.7];
+        let wrench = |v: V3, w: V3| -> [V3; 2] {
+            let at = |t: f64| {
+                let (c, r) = (add(com, scale(velocity, t)), exp(scale(spin, t)));
+                let turned = matmul(&matmul(&r, &inertia), &transpose(&r));
+                [scale(add(add(v, cross(w, c)), velocity), body.mass), mul(&turned, add(w, spin))]
+            };
+            let (h, now) = (1e-5, at(0.0));
+            let (after, before) = (at(h), at(-h));
+            std::array::from_fn(|k| add(scale(sub(after[k], before[k]), 0.5 / h), cross(w, now[k])))
+        };
+        let (moving, standing) = (wrench([nu[0], nu[1], nu[2]], [nu[3], nu[4], nu[5]]), wrench([0.0; 3], [0.0; 3]));
+        let (force, moment) = body.turning(&nu);
+        for (got, k) in [(force, 0), (moment, 1)] {
+            let want = sub(moving[k], standing[k]);
+            assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-8), "{got:?} {want:?}");
+        }
+    }
+
     /// A double pendulum in the x-z plane: two revolute joints about y, links 1 m and 0.5 m, point masses 2 kg and 1 kg at
     /// their ends, and a fixed tool 0.6 m from the elbow with 0.5 kg that merges into the second body.
     const PENDULUM: &str = r#"<?xml version="1.0"?>
