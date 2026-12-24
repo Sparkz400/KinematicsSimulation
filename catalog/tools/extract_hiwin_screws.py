@@ -30,10 +30,12 @@ from pathlib import Path
 KGF = Decimal("9.80665")
 MM = Decimal("0.001")
 COLUMNS = ["part_number", "series", "nominal_diameter_m", "lead_m", "root_diameter_m", "ball_diameter_m",
-           "dynamic_load_rating_n", "static_load_rating_n", "axial_stiffness_n_m", "nut_length_m", "nut_type",
-           "max_dn"]
+           "dynamic_load_rating_n", "static_load_rating_n", "axial_stiffness_n_m", "preload_n", "nut_length_m",
+           "nut_type", "max_dn"]
 MOUNT_COLUMNS = ["mounting", "critical_speed_factor", "buckling_factor"]
 MOUNTINGS = ["fixed-fixed", "fixed-supported", "supported-supported", "fixed-free"]
+# The preload each table's note prints its stiffness at, as a share of C.
+PRELOAD = {"FDW": Decimal("0.1"), "FDC": Decimal("0.1"), "FSH": Decimal("0.05")}
 # nut type -> (fewest and most values of a row, index of the nut length, nut_type, max_dn)
 TYPES = {
     "FDW": (19, 19, 11, "FDW: flange end; double nut; return tube within the nut diameter; preloaded",
@@ -75,7 +77,8 @@ def screws(lines):
         rows.append({"part_number": f"{model}-{section}", "series": section, "nominal_diameter_m": si(dia, MM),
                      "lead_m": si(lead, MM), "root_diameter_m": si(rd, MM), "ball_diameter_m": si(ball, MM),
                      "dynamic_load_rating_n": si(c, KGF), "static_load_rating_n": si(c0, KGF),
-                     "axial_stiffness_n_m": si(k, KGF * Decimal("1e6")), "nut_length_m": si(length, MM),
+                     "axial_stiffness_n_m": si(k, KGF * Decimal("1e6")),
+                     "preload_n": si(c, KGF * PRELOAD[section]), "nut_length_m": si(length, MM),
                      "nut_type": nut_type, "max_dn": max_dn, "_ball": ball, "_d": d})
     for series in TYPES:
         if not any(r["series"] == series for r in rows):
