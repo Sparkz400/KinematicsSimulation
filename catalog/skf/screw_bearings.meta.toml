@@ -1,0 +1,19 @@
+schema_version = 1
+class = "bearing"
+table = "screw"
+key = ["part_number"]
+default_source = "bup2_06570_2012"
+notes = '''
+Read by: parts.screw_bearing (sim-components catalog/elements.rs); the check skf_screw_bearings_are_plausible.
+Double direction angular contact thrust ball bearings for screw drives: BEAS, bolted through the housing cover, and BEAM, bolted to the machine. -2RS has contact seals, -2Z shields, /PE an enlarged diameter tolerance and axial runout to P5.
+axial_stiffness_n_m and preload_n are of the unmounted bearing with its factory preload; the unit of the stiffness is N/um in print. friction_torque_nm is that with seals (guideline), half of it with shields as the footnote says.
+'''
+
+[[sources]]
+id = "bup2_06570_2012"
+document = 'SKF, Super-precision angular contact thrust ball bearings for screw drives, BU/P2 06570/2 EN'
+date = "2012-04"
+locator = 'table 3 (stiffness), table 8 (preload, frictional moment), product tables pages 40 to 43'
+method = "script:tools/extract_skf_screw_bearings.py"
+url = "https://cdn.skfmediahub.skf.com/api/public/0901d196801a7e75/pdf_preview_medium/0901d196801a7e75_pdf_preview_medium.pdf"
+retrieved = "2026-12-24"

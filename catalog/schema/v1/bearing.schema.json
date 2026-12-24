@@ -76,5 +76,88 @@
     "source": {
       "type": "string"
     }
+  },
+  "$defs": {
+    "screw": {
+      "type": "object",
+      "description": "A bearing that takes a ball screw's thrust in both directions.",
+      "required": [
+        "part_number"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "part_number": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "bore_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m"
+        },
+        "outside_diameter_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m"
+        },
+        "width_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "m"
+        },
+        "dynamic_load_rating_n": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N",
+          "description": "C, for a rating life of a million turns."
+        },
+        "static_load_rating_n": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N",
+          "description": "C0."
+        },
+        "fatigue_load_limit_n": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N",
+          "description": "Cu."
+        },
+        "limiting_speed_rad_s": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "rad/s"
+        },
+        "axial_stiffness_n_m": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N/m",
+          "description": "Preloaded, at no load."
+        },
+        "preload_n": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N"
+        },
+        "friction_torque_nm": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "N m"
+        },
+        "mass_kg": {
+          "type": "number",
+          "minimum": 0,
+          "unit": "kg"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    }
   }
 }

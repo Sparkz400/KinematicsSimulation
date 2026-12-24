@@ -2,6 +2,7 @@
 # tables: every table, a <path>.csv with its <path>.meta.toml. See README.md.
 schema_version = 1
 tables = [
+    "ace/shock_absorbers.csv",
     "apex/gearbox_af.csv",
     "apex/gearbox_peii.csv",
     "bahr/belt_axes.csv",
@@ -12,6 +13,7 @@ tables = [
     "beckhoff/motors_am8000.csv",
     "br/drives_acopos_p3.csv",
     "br/motors_8ls.csv",
+    "certex/wire_ropes.csv",
     "festo/belt_axes.csv",
     "festo/belt_axes_egc.csv",
     "festo/belt_axes_elga.csv",
@@ -27,9 +29,11 @@ tables = [
     "harmonicdrive/gearbox_csf.csv",
     "harmonicdrive/gearbox_csg.csv",
     "harmonicdrive/gearbox_shg.csv",
+    "heidenhain/linear_encoders.csv",
     "hiwin/ball_screw_mountings.csv",
     "hiwin/ball_screws.csv",
     "hiwin/linear_guides.csv",
+    "igus/cable_chains.csv",
     "item/profiles.csv",
     "iwis/roller_chains.csv",
     "kollmorgen/drives_akd.csv",
@@ -49,6 +53,7 @@ tables = [
     "neugart/gearbox_pln.csv",
     "neugart/pinions_pk1.csv",
     "neugart/racks.csv",
+    "renishaw/linear_encoders.csv",
     "rexroth/belt_axes_ckr.csv",
     "rexroth/drives_ctrlx.csv",
     "rexroth/linear_guides.csv",
@@ -91,6 +96,7 @@ tables = [
     "siemens/power_supplies_24v.csv",
     "siemens/s1_curves_s210.csv",
     "siemens/winding_derived.csv",
+    "skf/screw_bearings.csv",
     "thk/linear_guides.csv",
     "wittenstein/gearbox_sp.csv",
     "wittenstein/gearbox_tp.csv",

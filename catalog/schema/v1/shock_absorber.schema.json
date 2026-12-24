@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:shock_absorber",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "shock_absorber",
+  "description": "A hydraulic shock absorber for the end of an axis.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "stroke_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "energy_per_stroke_j": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "J",
+      "description": "The most it takes in one stroke (W3)."
+    },
+    "energy_per_hour_j": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "J",
+      "description": "The most it takes in an hour, cooled by the air (W4)."
+    },
+    "min_effective_mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "max_effective_mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg",
+      "description": "me = 2 W3 / v^2 of the stroke has to lie between the two."
+    },
+    "return_force_min_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "Its return spring at the start of the stroke."
+    },
+    "return_force_max_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "At its end."
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

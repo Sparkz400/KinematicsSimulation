@@ -1,0 +1,16 @@
+part_number,vendor,kind,accuracy_m,accuracy_length_m,interpolation_error_m,measuring_step_m,max_measuring_length_m,max_speed_m_s
+LIC-4113-1UM,heidenhain,absolute,0.000001,1,0.00000002,0.000000001,1.64,10
+LIC-4113-3UM,heidenhain,absolute,0.000003,1,0.00000002,0.000000001,3.04,10
+LIC-4113-5UM,heidenhain,absolute,0.000005,1,0.00000002,0.000000001,3.04,10
+LIC-4115-5UM,heidenhain,absolute,0.000005,1,0.00000002,0.000000001,28.44,10
+LIC-4117-3UM,heidenhain,absolute,0.000003,1,0.00000002,0.000000001,1.04,10
+LIC-4117-5UM,heidenhain,absolute,0.000005,1,0.00000002,0.000000001,6.04,10
+LIC-4117-15UM,heidenhain,absolute,0.000015,1,0.00000002,0.000000001,6.04,10
+LIC-4119-3UM,heidenhain,absolute,0.000003,1,0.00000002,0.000000001,1.02,10
+LIC-4119-15UM,heidenhain,absolute,0.000015,1,0.00000002,0.000000001,1.82,10
+LIC-3117-15UM,heidenhain,absolute,0.000015,1,0.0000001,0.00000001,10,10
+LIC-3119-15UM,heidenhain,absolute,0.000015,1,0.0000001,0.00000001,10,10
+LIC-2117-15UM,heidenhain,absolute,0.000015,1,0.000002,0.00000005,3.02,10
+LIC-2119-15UM,heidenhain,absolute,0.000015,1,0.000002,0.00000005,3.02,10
+LIP-211-1UM,heidenhain,incremental,0.000001,1,0.0000000004,0.00000000003125,1.02,2
+LIP-211-3UM,heidenhain,incremental,0.000003,1,0.0000000004,0.00000000003125,3.04,2
