@@ -369,9 +369,10 @@ fn the_forearms_first_moment_is_at_their_middles() {
             let s = scara(&[share, m]);
             let (mut state, mut torque) = (Vec::new(), vec![0.0; s.motors().len()]);
             s.equilibrium(&[x, y, 0.0, 0.0][..s.axes().len()], &mut state, &mut torque);
-            s.frame_momentum(&state).unwrap().first_moment
+            let f = s.frame_momentum(&state).unwrap();
+            (f.first_moment, f.mass)
         };
-        let (a, b) = (moment("mass.forearm_pair_kg = 0.6"), moment("mass.forearm_pair_kg = 0.7"));
+        let ((a, ma), (b, mb)) = (moment("mass.forearm_pair_kg = 0.6"), moment("mass.forearm_pair_kg = 0.7"));
         let s = scara(&[]);
         let t = s.legs.inverse([x, y]).unwrap();
         let (base, la) = (s.base_radius, s.legs.la);
@@ -380,7 +381,8 @@ fn the_forearms_first_moment_is_at_their_middles() {
             let by_hand = 0.1 * (0.5 * (elbows[0][i] + elbows[1][i]) + [x, y][i]);
             close(b[i] - a[i], by_hand, 1e-9, "the first moment per 0.1 kg of forearm");
         }
-        assert!((b[2] - a[2]).abs() < 1e-12);
+        // In the arms' plane, 0.32 m over the tool pose's 0 (`the_arms_turn_in_their_plane_over_the_tool`).
+        close(b[2] - a[2], 0.32 * (mb - ma), 1e-9, "the height of what is added");
     }
 }
 
@@ -638,4 +640,18 @@ fn the_mode_shape_is_the_linearised_machines_eigenvector() {
 fn the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vanishes() {
     let t = Legs::new(0.25, 0.5, 1.25).inverse([0.5, -1.0]).unwrap();
     assert!((t[0] - 2.0 * (-0.25f64).atan()).abs() < 1e-15, "{t:?}");
+}
+
+/// The arms' plane over the tool, by hand: at the stroke's top (0.2 m) the tool's place, the flange's underside, is 0.1 +
+/// 0.02 m under the plate, so in the tool pose's frame the plane is at 0.32 m whatever the pose. At z = 0.08 m the first
+/// moment along z is 6 kg (the stroke's carriage and the payload) x 0.08 m + the other 7.38 kg x 0.32 m = 2.8416 kg m; with
+/// the plane at the pose's 0 it was 0.48.
+#[test]
+fn the_arms_turn_in_their_plane_over_the_tool() {
+    let s = scara(&[]);
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; s.motors().len()]);
+    s.equilibrium(&[0.1, -0.6, 0.08, 0.0], &mut state, &mut torque);
+    let f = s.frame_momentum(&state).unwrap();
+    close(f.mass, 13.38, 1e-3, "the mass that moves");
+    close(f.first_moment[2], 6.0 * 0.08 + (f.mass - 6.0) * 0.32, 1e-9, "the first moment along z");
 }

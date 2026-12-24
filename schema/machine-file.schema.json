@@ -1003,7 +1003,7 @@
                 "type": "string"
               },
               "com_drop_m": {
-                "description": "Its centre of mass below the guide with lever_axis at 0, m.",
+                "description": "Its centre of mass below the guide (its axes' place) with lever_axis at 0, m; a compliant base has it there with tool_flex off too.",
                 "oneOf": [
                   {
                     "type": "number"
@@ -1073,7 +1073,7 @@
                 ]
               },
               "tool_drop_m": {
-                "description": "The tool tip below the guide with lever_axis at 0, m.",
+                "description": "The tool tip below the guide with lever_axis at 0, m: the tool pose's height is the tip's, for a compliant base and the 3D view's path, with tool_flex off too.",
                 "oneOf": [
                   {
                     "type": "number"

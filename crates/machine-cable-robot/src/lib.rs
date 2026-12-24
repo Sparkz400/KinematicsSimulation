@@ -70,7 +70,9 @@
 use sim_components::chain::{Last, Short, eigenvalues, generalized_eigen, solve, solve_in_place};
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
-use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
+use sim_components::rigid::{
+    Carried, M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose,
+};
 use sim_components::transmission::Converter;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, FRICTION_SIGNALS, FrictionContact, LOSS_PREFIX, Label, Machine,
@@ -792,6 +794,20 @@ impl CableRobot {
             f[*d] = xi[k];
         }
         ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
+    }
+
+    /// The platform's twist at a unit of its speed `i`.
+    fn unit_twist(&self, i: usize) -> (V3, V3) {
+        let mut xi = [0.0; 6];
+        xi[i] = 1.0;
+        self.full(&xi[..self.n()])
+    }
+
+    /// The platform with its payload as a base carries it.
+    fn carried(&self, s: &[f64]) -> Carried {
+        let (pose, xi) = self.platform(s);
+        let ((com, r), (velocity, spin)) = (self.place(pose), self.full(xi));
+        Carried { mass: self.moving(), inertia: self.inertia_at(&r), com, velocity, spin }
     }
 
     /// The cables at a pose; `None` where one cannot be drawn (the anchor at its pulley).
@@ -1736,8 +1752,10 @@ impl Machine for CableRobot {
         let (v, w) = self.full(xi);
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         sim_components::base::add_point(&mut f, self.moving(), p, v);
-        let turning = mul(&matmul(&matmul(&r, &self.inertia), &transpose(&r)), w);
+        let own = self.inertia_at(&r);
+        let turning = mul(&own, w);
         (0..3).for_each(|k| f.angular[k] += turning[k]);
+        sim_components::base::add_inertia(&mut f, &own);
         if let Some(spans) = self.spans(pose) {
             let (drums, rates, _, speed) = self.winch_state(s, &spans);
             let (free, paid_rates) = self.paid(&drums, &rates);
@@ -1756,6 +1774,56 @@ impl Machine for CableRobot {
             }
         }
         Some(f)
+    }
+    /// The platform's twist and the winches' spins, each about an axis fixed on the frame.
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
+        // (Rigid, the winches turn with the platform, and a cable with mass moves with both: the base asks the momentum.)
+        if !self.elastic || self.cable_moving > 0.0 {
+            return false;
+        }
+        let (n, m, body) = (self.n(), self.m(), self.carried(s));
+        let (force, moment) = nu.map_or(([0.0; 3], [0.0; 3]), |nu| body.turning(nu));
+        let (drums, rotors) = (2 * n + m, 2 * n + 3 * m);
+        for ((out, turning), &at) in out.iter_mut().zip(turning).zip(speeds) {
+            let winch = |k: usize, spin: f64| {
+                let axis = self.spin[k].map(|a| a * spin);
+                [0.0, 0.0, 0.0, axis[0], axis[1], axis[2]]
+            };
+            (*out, *turning) = if (n..2 * n).contains(&at) {
+                let (v, w) = self.unit_twist(at - n);
+                (body.momentum((v, w)), dot(v, force) + dot(w, moment))
+            } else if (drums..drums + m).contains(&at) {
+                (winch(at - drums, self.drum_mass[at - drums] * self.drum_radius), 0.0)
+            } else if (rotors..rotors + m).contains(&at) {
+                (winch(at - rotors, self.winches[at - rotors].rotor_inertia), 0.0)
+            } else {
+                ([0.0; 6], 0.0)
+            };
+        }
+        true
+    }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        // (Rigid, the winches turn with the platform: the base asks the energy.)
+        if !self.elastic {
+            return false;
+        }
+        let (n, m) = (self.n(), self.m());
+        let platform = self.platform_mass(self.platform(s).0);
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let rates: [usize; 6] = std::array::from_fn(|i| n + i);
+        all.add(&rates[..n], |r, c| platform[r * n + c]);
+        for k in 0..m {
+            all.add_own(2 * n + m + k, self.drum_mass[k]);
+            all.add_own(2 * n + 3 * m + k, self.winches[k].rotor_inertia);
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes

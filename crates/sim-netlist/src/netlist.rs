@@ -570,8 +570,18 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
             ID,
             field("body", Kind::Ref("body"), true, "The body that leans; it moves with axis."),
             field("axis", Kind::Ref("axis"), true, "The horizontal axis it leans along."),
-            field("com_drop_m", Kind::Number, true, "Its centre of mass below the guide with lever_axis at 0, m."),
-            field("tool_drop_m", Kind::Number, true, "The tool tip below the guide with lever_axis at 0, m."),
+            field(
+                "com_drop_m",
+                Kind::Number,
+                true,
+                "Its centre of mass below the guide (its axes' place) with lever_axis at 0, m; a compliant base has it there with tool_flex off too.",
+            ),
+            field(
+                "tool_drop_m",
+                Kind::Number,
+                true,
+                "The tool tip below the guide with lever_axis at 0, m: the tool pose's height is the tip's, for a compliant base and the 3D view's path, with tool_flex off too.",
+            ),
             field(
                 "lever_axis",
                 Kind::Ref("axis"),

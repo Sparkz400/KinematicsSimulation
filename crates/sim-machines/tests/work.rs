@@ -65,8 +65,10 @@ const SPAN_S: f64 = 0.05;
 const ALLOWED: f64 = 1.1;
 
 /// Per simulated second: thousands of allocations, and millions of regions where the build counts them.
-fn work(entry: &sim_core::MachineEntry) -> [Option<f64>; 2] {
-    let mut sim = Sim::new(entry, &entry.config()).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
+fn work(entry: &sim_core::MachineEntry, edits: &[&str]) -> [Option<f64>; 2] {
+    let mut cfg = entry.config();
+    edits.iter().for_each(|edit| cfg.set_text(edit).unwrap());
+    let mut sim = Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
     sim.command(Command::StartCycle).unwrap();
     let mut signals = Vec::new();
     let mut run = |sim: &mut Sim| {
@@ -95,21 +97,26 @@ fn no_machine_takes_more_work_a_simulated_second_than_it_did() {
         std::array::from_fn(|_| fields.next().and_then(|f| f.parse().ok()))
     };
     let (mut lines, mut worse) = (Vec::new(), Vec::new());
-    for entry in sim_machines::MACHINES {
-        let (now, before) = (work(entry), kept(entry.id));
-        println!("{:18} {now:?}, stored {before:?}", entry.id);
+    // And one arm on a base that acts back in shifts and tilts, whose matrices cost more than the arm if worked out by
+    // unit speeds: 54 times the arm alone until they came from its own dynamics.
+    let arm = sim_machines::MACHINES.iter().find(|m| m.id == "scara").unwrap();
+    let base = ["effects.base_compliance = true", "effects.base_reaction = true"];
+    let plain = sim_machines::MACHINES.iter().map(|entry| (entry.id, *entry, &[][..]));
+    for (id, entry, edits) in plain.chain([("scara-on-a-base", *arm, &base[..])]) {
+        let (now, before) = (work(entry, edits), kept(id));
+        println!("{id:18} {now:?}, stored {before:?}");
         for (k, what) in ["thousand allocations", "million regions"].iter().enumerate() {
             match (now[k], before[k]) {
                 // A tenth of a unit, so that a count near 0 has room too.
                 (Some(n), Some(b)) if n > ALLOWED * b + 0.1 => {
-                    worse.push(format!("{}: {n:.2} {what} a simulated second, {b:.2} before", entry.id));
+                    worse.push(format!("{id}: {n:.2} {what} a simulated second, {b:.2} before"));
                 }
-                (Some(_), None) => worse.push(format!("{}: no {what} stored", entry.id)),
+                (Some(_), None) => worse.push(format!("{id}: no {what} stored")),
                 _ => {}
             }
         }
         let field = |k: usize| now[k].or(before[k]).map_or("-".into(), |v| format!("{v:.2}"));
-        lines.push(format!("{} {} {}", entry.id, field(0), field(1)));
+        lines.push(format!("{id} {} {}", field(0), field(1)));
     }
     if update {
         let head = "# Per machine, a simulated second of the default cycle with every signal sampled at every base step:\n\
