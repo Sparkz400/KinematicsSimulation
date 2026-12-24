@@ -470,21 +470,21 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
 Search time on 16: 29.1 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4446,21.86
-,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5947,3.4440,25.70
-,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,settling,0.5033,3.4133,12.36
-,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5009,3.5244,14.29
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4443,21.86
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5946,3.4443,25.70
+,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,settling,0.5026,3.4132,12.36
+,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5009,3.5243,14.30
 ...
-,1FK2208-3AC,,6SL3210-5HE13-5UF0,siemens,400v,12.60,25.20,ok,motor-peak,0.5414,6.6874,8.95
+,1FK2208-3AC,,6SL3210-5HE13-5UF0,siemens,400v,12.60,25.20,ok,motor-peak,0.5413,6.6864,8.95
 ...
-,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1674,3.3008,11.46
-,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1533,3.1877,20.72
-,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2693,3.5525,104.01
+,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1678,3.3010,11.46
+,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1502,3.1879,20.72
+,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2604,3.5469,103.91
 ...
-,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,2.32,FAIL,motor-thermal,inf,1.8516,inf
+,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,2.32,FAIL,motor-thermal,inf,1.8513,inf
 ,1FK2103-2AH,,6SL3210-5HE10-4UF0,siemens,400v,1.18,2.36,FAIL,motor-thermal,inf,1.9506,inf
-,1FK2210-4AB,,6SL3210-5HE15-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.0328,19.56
-,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.1525,21.17
+,1FK2210-4AB,,6SL3210-5HE15-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.6395,19.83
+,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3505,21.22
 ```
 
 An der EXCT-30 ist der leichteste Motor, der besteht, der 1FK2204-5AF (2,90 kg): Seine knappste Prüfung ist das Verweilen (0,59 der Toleranz), und seine Wicklung wird eingeschwungen 21,9 K warm. Beim 1FK2204-6AF ist es ebenfalls das Verweilen (0,50), bei den übrigen der Zug des Riemens an einer Scheibenwelle (1000 N von 2000 N), der kaum vom Motor abhängt: Vergleichen Sie die Motoren nach `winding_rise_k` und `peak_torque_nm`. Die Lager der Scheibenwellen halten etwa 325000 h, bei 20000 h gefordert. Die 1FK2104 fallen durch: Der 6AF verfehlt `settling` (0,12 mm gegen 0,1 mm: Seine kleine Verstärkung lässt den Schlitten über den Halt hinauslaufen, wo die Reibung der Führung umkehrt und die Reibungsvorsteuerung nicht), der 5AF ebenso (0,22 mm, siehe die angepasste Verstärkung [oben](#eine-reale-katalogmaschine-prüfen)), der 4AF auch (0,73 mm), und seine Wicklung schwingt bei 104 K ein, wo 100 K erlaubt sind. Vor dem 14. November schlossen die gemeinsame Bemessungsdrehzahl und das gemeinsame Maximalmoment den 1FK2208-3AC ohne Simulation aus (13 der 28; siehe unten), obwohl er jede Prüfung besteht.
@@ -578,10 +578,10 @@ Not simulated (a part the config cannot take, or a cycle that does not run; the 
 No gearbox of the series fits, so tried with the config's own gearbox (gearbox empty in the table): 0 candidates
 Search time on 16: 2.9 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK2104-4AF,NRK070-04-10,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,motor-speed,0.6633,0.4611,1.31
-,1FK2104-4AF,NRK070-04-3,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,gearbox-radial-load,0.4190,0.7650,3.85
-,1FK2104-4AF,NRK070-04-4,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.4568,0.6019,2.50
-,1FK2104-4AF,NRK070-04-5,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.4635,0.5300,1.91
+,1FK2104-4AF,NRK070-04-10,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,gearbox-input-speed,0.7387,0.4600,1.30
+,1FK2104-4AF,NRK070-04-3,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.5242,0.7487,3.79
+,1FK2104-4AF,NRK070-04-4,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.5246,0.5989,2.45
+,1FK2104-4AF,NRK070-04-5,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.4783,0.5297,1.88
 ...
 ```
 
@@ -592,11 +592,11 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --supply
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 61 candidates
 Search time on 16: 41.4 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK7040-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.20,6.40,ok,motor-s1,0.8352,3.3814,60.08
-,1FK7034-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.50,7.00,ok,motor-s1,0.8135,3.3326,56.19
-,1FK7042-2AC7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5015,3.5109,17.27
-,1FK7042-2AF7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5015,3.5114,18.05
-,1FK7042-2AK7,,6SL3120-1TE15-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5015,3.5109,18.93
+,1FK7040-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.20,6.40,ok,motor-s1,0.8338,3.4157,59.86
+,1FK7034-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.50,7.00,ok,settling,0.8958,3.4947,57.81
+,1FK7042-2AC7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4929,17.21
+,1FK7042-2AF7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4930,17.99
+,1FK7042-2AK7,,6SL3120-1TE15-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4928,18.87
 ...
 ```
 
@@ -607,15 +607,15 @@ $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --axes
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 2 / 338 candidates
 Search time on 16: 268.0 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-ELZI-40,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,26.05,ok,dc-link-energy,0.7454,3.9838,14.62
-ELZI-40,1FT2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,26.05,ok,dc-link-energy,0.7455,3.9814,14.62
-ELZI-40,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,26.55,ok,dc-link-energy,0.8028,4.0718,14.46
+ELZI-40,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,26.55,ok,dc-link-energy,0.7848,4.0670,14.52
+ELZI-40,1FT2205-2AC,,6SL3210-5HE10-8UF0,siemens,400v,3.80,26.65,ok,dc-link-energy,0.7409,4.0571,14.12
+ELZI-40,1FT2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.80,26.65,ok,dc-link-energy,0.7848,4.0670,14.52
 ...
-EXCT-30,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,46.90,ok,motor-s1,0.5305,3.2708,21.65
+EXCT-30,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,46.90,ok,settling,0.6072,3.4055,21.49
 ...
-EXCT-100,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,57.02,ok,motor-s1,0.7884,5.0837,54.06
+EXCT-100,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,58.23,ok,settling,0.8987,5.0609,28.61
 ...
-ELZI-40,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,24.85,FAIL,settling,1.1441,4.1198,28.57
+ELZI-40,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,26.05,FAIL,settling,1.2255,4.1011,15.03
 ...
 ELZI-30,,,,,,NaN,NaN,FAIL,axis-speed,NaN,NaN,NaN
 EXCT-15,,,,,,NaN,NaN,FAIL,axis-stroke,NaN,NaN,NaN
@@ -955,15 +955,15 @@ Ein Bauteil, das `[parts]` oder `--motor`, `--supply`, `--drive`, ... benennt, b
 ```text
 $ sim-cli sensitivity t-gantry --config crates/machine-t-gantry/exct-30.toml --group mass --group friction_x --group belt
 parameter,value,low,high,peak_torque_low,peak_torque_high,rms_torque_low,rms_torque_high,cycle_time_low,cycle_time_high,belt_tension_min_low_n,belt_tension_min_high_n
-friction_x.viscous_n_s_m,20.0,10.0,40.0,-0.0428,+0.0861,-0.0168,+0.0457,+0.0000,+0.0000,263.27,240.08
-mass.z_axis_kg,4.7,3.7600000000000002,5.64,-0.0625,+0.0623,-0.0668,+0.0683,+0.0000,+0.0000,267.20,244.23
-mass.carriage_kg,7.16,5.728000000000001,8.592,-0.0555,+0.0552,-0.0466,+0.0481,+0.0000,+0.0000,270.13,241.08
-mass.payload_kg,3.0,2.4000000000000004,3.5999999999999996,-0.0338,+0.0341,-0.0272,+0.0277,+0.0000,+0.0000,263.24,248.02
-friction_x.coulomb_n,20.0,12.0,26.0,-0.0202,+0.0155,-0.0093,+0.0078,+0.0000,+0.0000,261.40,251.72
+friction_x.viscous_n_s_m,20.0,10.0,40.0,-0.0428,+0.0859,-0.0168,+0.0459,+0.0000,+0.0000,264.34,240.58
+mass.z_axis_kg,4.7,3.7600000000000002,5.64,-0.0641,+0.0646,-0.0669,+0.0683,+0.0000,+0.0000,267.37,245.37
+mass.carriage_kg,7.16,5.728000000000001,8.592,-0.0574,+0.0580,-0.0468,+0.0484,+0.0000,+0.0000,270.13,242.34
+mass.payload_kg,3.0,2.4000000000000004,3.5999999999999996,-0.0347,+0.0346,-0.0275,+0.0279,+0.0000,+0.0000,263.51,248.98
+friction_x.coulomb_n,20.0,12.0,26.0,-0.0209,+0.0158,-0.0092,+0.0078,+0.0000,+0.0000,261.87,252.42
 ...
-belt.pretension_n,450.0,350.0,550.0,+0.0000,-0.0000,+0.0000,-0.0000,+0.0000,+0.0000,155.84,355.83
+belt.pretension_n,450.0,350.0,550.0,+0.0000,+0.0001,+0.0000,-0.0000,+0.0000,+0.0000,156.46,356.45
 ...
-belt.tooth_mesh_stiffness_n_m,5000000.0,2500000.0,10000000.0,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,255.84,255.84
+belt.tooth_mesh_stiffness_n_m,5000000.0,2500000.0,10000000.0,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,256.45,256.45
 ```
 
 | Spalte | Bedeutung |
@@ -1032,27 +1032,27 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
 (Zeilen unten ohne ihre letzten fünf Spalten)
-motor-peak,a,0.2976,1.000,ok,0.2837,0.3455,ok,1.000,1.000,1.000,1,catalogue,
-motor-thermal,a,9.042,100.0,ok,8.770,9.923,ok,1.000,100.0,100.0,K,catalogue,
-motor-s1,a,1.480,5.836,ok,1.438,1.615,ok,1.000,5.836,5.836,N m,catalogue,
+motor-peak,a,0.2992,1.000,ok,0.2840,0.3485,ok,1.000,1.000,1.000,1,derived,
+motor-thermal,a,9.020,100.0,ok,8.749,9.893,ok,1.000,100.0,100.0,K,catalogue,
+motor-s1,a,1.476,5.836,ok,1.435,1.611,ok,1.000,5.836,5.836,N m,catalogue,
 motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,1.000,628.3,628.3,rad/s,catalogue,
-drive-current,a,1.167,5.000,ok,1.132,1.272,ok,1.000,5.000,5.000,A,catalogue,
-drive-peak-current,a,2.921,19.00,ok,2.784,3.394,ok,1.000,19.00,19.00,A,catalogue,
-pulley-torque,a,3.151,12.50,ok,2.973,3.726,ok,1.000,12.50,12.50,N m,catalogue,
-gearbox-radial-load,a,983.8,2000,ok,780.2,1192,ok,1.000,1500,3000,N,estimate,
-pulley-bearing-life,a,325714,20000,ok,55657,5821420,ok,1.000,20000,20000,h,estimate,
-belt-tooth-load,a,0.3560,1.000,ok,0.2910,0.5594,ok,1.000,1.000,1.000,1,catalogue,
-dc-link-energy,a,9.943,9.943,ok,4.968,31.72,ok,1.000,4.968,34.85,J,estimate,link-full
-braking-resistor-continuous,a,8.264,100.0,ok,0.1323,14.76,ok,1.000,100.0,100.0,W,catalogue,
-braking-resistor-peak,a,204.5,5700,ok,16.58,233.9,ok,1.000,5700,5700,W,catalogue,
-dc-link-overvoltage,a,770.0,820.0,ok,680.9,789.7,ok,1.000,820.0,820.0,V,catalogue,
+drive-current,a,1.164,5.000,ok,1.130,1.268,ok,1.000,5.000,5.000,A,catalogue,
+drive-peak-current,a,2.937,19.00,ok,2.787,3.424,ok,1.000,19.00,19.00,A,catalogue,
+pulley-torque,a,3.172,12.50,ok,2.979,3.762,ok,1.000,12.50,12.50,N m,catalogue,
+gearbox-radial-load,a,984.0,2000,ok,780.0,1193,ok,1.000,1500,3000,N,estimate,
+pulley-bearing-life,a,325952,20000,ok,55691,5824462,ok,1.000,20000,20000,h,estimate,
+belt-tooth-load,a,0.3580,1.000,ok,0.2922,0.5604,ok,1.000,1.000,1.000,1,chosen,
+dc-link-energy,a,9.943,9.943,ok,4.968,33.18,ok,1.000,4.968,34.85,J,estimate,link-full
+braking-resistor-continuous,a,9.063,100.0,ok,0.01611,15.59,ok,1.000,100.0,100.0,W,catalogue,
+braking-resistor-peak,a,216.0,5700,ok,4.062,251.0,ok,1.000,5700,5700,W,catalogue,
+dc-link-overvoltage,a,770.0,820.0,ok,685.0,789.7,ok,1.000,820.0,820.0,V,catalogue,
 ...
-settling,,0.00003532,0.0001000,ok,0.00002321,0.00004284,ok,1.000,0.0001000,0.0001000,m,not-stated,
-belt-tension,,555.9,2140,ok,447.9,665.9,ok,1.000,2140,2140,N,estimate,
-belt-least-tension,,255.7,0,ok,138.8,356.7,ok,1.000,0,0,N,not-stated,
-guide-load,,184.7,2000,ok,172.2,328.4,ok,1.000,1004,3985,N,estimate,
-guide-life,,3767778,20000,ok,186157,29592906,ok,1.000,20000,20000,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00003900,0.1000,ok,0.000009778,0.001027,ok,1.000,0.1000,0.1000,K,fixed,
+settling,,0.00003681,0.0001000,ok,0.00002644,0.00004254,ok,1.000,0.0001000,0.0001000,m,fixed,
+belt-tension,,555.1,2140,ok,447.7,665.5,ok,1.000,2140,2140,N,estimate,
+belt-least-tension,,256.5,0,ok,139.8,357.6,ok,1.000,0,0,N,chosen,
+guide-load,,184.6,2000,ok,172.2,327.0,ok,1.000,1004,3985,N,estimate,
+guide-life,,3768647,20000,ok,186213,29595312,ok,1.000,20000,20000,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008032,0.1000,ok,0.00003759,0.0003915,ok,1.000,0.1000,0.1000,K,fixed,
 ```
 
 Die Werte werden als lateinischer Hyperwürfel gezogen: Der Bereich jedes Werts wird in N gleiche Teile geschnitten, jeder Teil kommt in genau einem Lauf vor, und die Reihenfolge der Teile ist je Wert zufällig. Die Zufallszahlen stammen aus `--seed S` (Standard 1); derselbe Aufruf ergibt also dieselbe Tabelle. `low`, `high` und `worst_case` sind die Hüllkurve dieser Läufe und der Konfiguration, wie sie ist. `pass_share` ist der Anteil der Läufe, die Konfiguration, wie sie ist, eingeschlossen, in denen die Prüfung bestanden wurde. Hier sind die Bänder breiter als mit einem Wert allein (140 N statt 156 N im schlaffsten Trum, 0,043 mm statt 0,041 mm neben dem Ziel beim Verweilen, 1211 N an einer Scheibenwelle), und jede Prüfung besteht in allen 201 Läufen. Die Lager der Scheibenwellen halten mindestens 55400 h.
@@ -1093,9 +1093,9 @@ Cycles simulated for the global sensitivity: 320
 Measure these first: motor-peak:a: gearbox.efficiency, motor.friction_coulomb_nm, friction_x.coulomb_n
 ...
 result,rank,parameter,mu_star,mu,sigma
-motor-thermal:a,1,motor.friction_coulomb_nm,0.2520,-0.2520,0.04314
-motor-thermal:a,2,friction_x.viscous_n_s_m,0.2260,-0.2260,0.02800
-motor-thermal:a,3,motor.friction_viscous_nm_s_rad,0.1665,-0.1665,0.02207
+motor-thermal:a,1,motor.friction_coulomb_nm,0.2494,-0.2494,0.04283
+motor-thermal:a,2,friction_x.viscous_n_s_m,0.2253,-0.2253,0.02664
+motor-thermal:a,3,motor.friction_viscous_nm_s_rad,0.1682,-0.1682,0.02195
 ...
 ```
 
@@ -1141,8 +1141,8 @@ $ sim-cli sensitivity delta-d3 --method sobol --samples 32 --group mass --result
 Cycles simulated for the global sensitivity: 288
 Measure these first: rms-torque:1: mass.platform_kg, mass.forearm_pair_kg, mass.elbow_kg
 result,rank,parameter,first,first_low,first_high,total,total_low,total_high
-rms-torque:1,1,mass.platform_kg,0.806,0.670,0.905,0.880,0.617,1.178
-rms-torque:1,2,mass.forearm_pair_kg,-0.040,-0.388,0.311,0.123,0.082,0.184
+rms-torque:1,1,mass.platform_kg,0.824,0.701,0.906,0.917,0.661,1.186
+rms-torque:1,2,mass.forearm_pair_kg,-0.041,-0.364,0.276,0.126,0.085,0.187
 ...
 ```
 
@@ -1179,7 +1179,7 @@ den Bericht auf. In der App: Reiter Inbetriebnahme; in Python und über MCP `ful
 $ sim-cli optimise t-gantry --config crates/machine-t-gantry/exct-30.toml
 setting,before,after
 cycle_s,2.0480,1.7560
-dwell_error_peak_m,3.544e-5,5.006e-5
+dwell_error_peak_m,3.681e-5,5.546e-5
 dwell_angle_error_peak_rad,0.000e0,0.000e0
 bands_fastest_cycle_s,,1.3900
 bands_fastest_fails,,belt-least-tension settling
@@ -1197,7 +1197,7 @@ Der Optimierer probiert das Überschleifen und höhere Grenzwerte für Geschwind
 
 **In den Fehlerbändern.** Das Ergebnis muss jede Prüfung auch in den Fehlerbändern der `[bounds]` der Konfiguration bestehen (ein Wert nach dem anderen, wie `verdicts --bands`), nicht nur mit der Konfiguration, wie sie dasteht. Die Suche selbst bewertet die Konfiguration, wie sie dasteht; danach wird ihre schnellste Einstellung in den Bändern bewertet, und wo sie dort scheitert, werden die Schritte der Suche zurückgegangen, die schnellsten zuerst, bis einer besteht (2n + 1 Zyklen je bewertetem Schritt, n die Zahl der begrenzten Werte). Eine Prüfung, an der schon der Zyklus wie konfiguriert in seinen Bändern scheitert, lässt sich nicht halten und wird deshalb nicht bewertet: Sie steht in `bands_excused`. Die Zeilen `bands_*` nennen, wie schnell die Suche mit der Konfiguration, wie sie dasteht, wurde (`bands_fastest_cycle_s`), woran das in den Bändern scheitert und wie viele Schritte das Ergebnis zurückliegt; die Fehlerausgabe nennt, wie viele Zyklen Suche und Bänder gekostet haben.
 
-In der Konfiguration der EXCT-30 sind das Überschleifen und der Shaper schon eingeschaltet. Der Optimierer erhöht hier deshalb die Grenzwerte und schaltet den Shaper ab (beide Shaper). Mit der Konfiguration, wie sie dasteht, ergibt das 1,39 s, aber mit den Werten an ihren Grenzen wird der Riemen schlaff und das Werkzeug scheitert beim Verweilen an `settling`. Vier Schritte zurück, mit dem Ruck wie konfiguriert, besteht es: 2,05 s auf 1,76 s, das Werkzeug beim Verweilen 0,050 mm neben dem Ziel statt 0,035 mm. Die mitgelieferte Konfiguration besteht in ihren Bändern jede Prüfung, also wird nichts ausgenommen (`bands_excused` ist leer). Die Bänder haben 834 Zyklen gekostet (sechs Einstellungen zu je 139, 69 begrenzte Werte), die Suche 40. Das Standard-T-Portal geht von 6,08 s auf 3,25 s (3,24 s nach der Konfiguration, wie sie dasteht, was in den Bändern an `settling` scheitert), mit 189 Zyklen für die Bänder.
+In der Konfiguration der EXCT-30 sind das Überschleifen und der Shaper schon eingeschaltet. Der Optimierer erhöht hier deshalb die Grenzwerte und schaltet den Shaper ab (beide Shaper). Mit der Konfiguration, wie sie dasteht, ergibt das 1,39 s, aber mit den Werten an ihren Grenzen wird der Riemen schlaff und das Werkzeug scheitert beim Verweilen an `settling`. Vier Schritte zurück, mit dem Ruck wie konfiguriert, besteht es: 2,05 s auf 1,76 s, das Werkzeug beim Verweilen 0,055 mm neben dem Ziel statt 0,037 mm. Die mitgelieferte Konfiguration besteht in ihren Bändern jede Prüfung, also wird nichts ausgenommen (`bands_excused` ist leer). Die Bänder haben 834 Zyklen gekostet (sechs Einstellungen zu je 139, 69 begrenzte Werte), die Suche 40. Das Standard-T-Portal geht von 6,08 s auf 3,25 s (3,24 s nach der Konfiguration, wie sie dasteht, was in den Bändern an `settling` scheitert), mit 189 Zyklen für die Bänder.
 
 `--nominal` bewertet nur die Konfiguration, wie sie dasteht, wie bisher: an der EXCT-30 1,39 s. `--runs N` begrenzt die Zahl der Zyklen der Suche (Standard 40); die Bänder kommen hinzu.
 
@@ -1216,7 +1216,7 @@ cycle.segment[1-2-3].lift_m,0.3500,0.1500
 cycle.segment[4-5-0].lift_m,0.3500,0.1500
 ```
 
-Mit den übrigen Schritten (höhere Grenzwerte, Überschleifen, Input Shaping) dauert der Zyklus 2,34 s (2,23 s mit `--nominal`, was in den Fehlerbändern an `settling` scheitert; die Bänder kosteten 252 Zyklen, die Suche 40). Das Absenken allein spart 2,000 s: vier Z-Bewegungen um 0,2 m kürzer bei 0,4 m/s (`the_optimiser_lowers_the_lifts_to_the_clearance_and_saves_the_hand_calculated_time`). Die Abschnitte zählen ab 0. Zuletzt, wenn sonst nichts mehr hilft, probiert der Optimierer auch, die beiden Ecken eines Hubs zu runden: ein Abschnitt, der gerade nach oben, auf einem Spline durch einen Zwischenpunkt und gerade nach unten fährt (`via` in [`[[cycle.segment]]`](../config-reference.md#cyclesegment)), getaktet von der Bahnplanung, solange die Bahn den Abstand hält; eine solche Zeile lautet `cycle.segment[1-2-3].via_m,,0.5000 0.3000`. Am Standard-T-Portal hat das nie gewonnen: Ein Bogen ist langsamer als zwei Halte mit Überschleifen. In der App schreibt „Diese Einstellungen in die laufende Maschine übernehmen“ den neuen Zyklus in die Konfiguration (beim Speichern wird die Datei dann ohne ihre Kommentare geschrieben).
+Mit den übrigen Schritten (höhere Grenzwerte, Überschleifen, Input Shaping) dauert der Zyklus 2,34 s (2,26 s mit `--nominal`, was in den Fehlerbändern an `settling` scheitert; die Bänder kosteten 189 Zyklen, die Suche 40). Das Absenken allein spart 2,000 s: vier Z-Bewegungen um 0,2 m kürzer bei 0,4 m/s (`the_optimiser_lowers_the_lifts_to_the_clearance_and_saves_the_hand_calculated_time`). Die Abschnitte zählen ab 0. Zuletzt, wenn sonst nichts mehr hilft, probiert der Optimierer auch, die beiden Ecken eines Hubs zu runden: ein Abschnitt, der gerade nach oben, auf einem Spline durch einen Zwischenpunkt und gerade nach unten fährt (`via` in [`[[cycle.segment]]`](../config-reference.md#cyclesegment)), getaktet von der Bahnplanung, solange die Bahn den Abstand hält; eine solche Zeile lautet `cycle.segment[1-2-3].via_m,,0.5000 0.3000`. Am Standard-T-Portal hat das nie gewonnen: Ein Bogen ist langsamer als zwei Halte mit Überschleifen. In der App schreibt „Diese Einstellungen in die laufende Maschine übernehmen“ den neuen Zyklus in die Konfiguration (beim Speichern wird die Datei dann ohne ihre Kommentare geschrieben).
 
 **Über Hindernisse.** Hat die Konfiguration `obstacles`, wird jeder Hub nur so weit abgesenkt, wie seine Querfahrt mit den Kollisionskörpern der Maschine (beim T-Portal Z-Achse, Flansch und Nutzlast) den Abstand `profile.min_clearance_m` zu ihnen hält, geprüft in jedem Millimeter im Stillstand. Ein Quader quer über der Querfahrt setzt den Hub auf seine Oberkante plus den Abstand plus das, was der unterste Körper unter den Werkzeugpunkt reicht. Mit einem Quader von 0,1 m unter der Mitte der Querfahrt des Standard-T-Portals:
 
@@ -1961,10 +1961,10 @@ Ein Spline kann über seine Stützpunkte hinausschwingen: Zwischen ihnen baucht 
 $ sim-cli analyze t-gantry --path corner.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,...
-a,2.128000,0.542380,...,1.299e-4,4.397e-5,1.771e-4,0.000e0,...
+a,2.128000,0.539364,...,1.386e-4,4.689e-5,1.861e-4,0.000e0,...
 
 $ sim-cli analyze t-gantry --path corner.path --time-optimal
-a,1.658000,0.714051,...,1.744e-4,5.099e-5,2.475e-4,0.000e0,...
+a,1.658000,0.705184,...,1.847e-4,5.436e-5,2.596e-4,0.000e0,...
 ```
 
 Bei einer Bahn ist `cycle_s` die geplante Dauer plus 0,3 s Ruhe am Ende, damit das Einschwingen des Werkzeugs mitzählt.
@@ -1981,7 +1981,7 @@ Zwei Planer legen den Zeitverlauf der Bahn fest:
 | Wo ein Spline auf eine Gerade oder einen Kreisbogen trifft | Die Krümmung springt; er bremst ab wie von einer Geraden in einen Kreisbogen. Mit `profile.path_tolerance_m` wird das Ende des Splines auf die Krümmung seines Nachbarn ausgeglichen, und der Übergang wird zügig durchfahren (unten) | Ebenso |
 | Modell für die Planung | Keines, nur die Achsgrenzwerte | Das Starrkörpermodell: keine Reibung, keine Riemendehnung |
 
-Der zeitoptimale Plan hält an jeder geplanten Pose jeden Motor innerhalb der Momentenreserve und der Bemessungsdrehzahl und jede Achse innerhalb ihres Ruckgrenzwerts. Beim voreingestellten Ruckgrenzwert von 100 m/s³ entscheidet fast überall der Ruck: Die Motoren des Beispiels drehen mit höchstens 394 rad/s, unter ihrer Grenze von 420 rad/s abzüglich 1 %, und fordern höchstens 0,19 des Moments, das bei ihrer Drehzahl verfügbar ist (`utilisation`). Ein höherer Ruckgrenzwert macht es schneller (0,69 s plus Ruhe bei 2000 m/s³).
+Der zeitoptimale Plan hält an jeder geplanten Pose jeden Motor innerhalb der Momentenreserve und der Bemessungsdrehzahl und jede Achse innerhalb ihres Ruckgrenzwerts. Beim voreingestellten Ruckgrenzwert von 100 m/s³ entscheidet fast überall der Ruck: Die Motoren des Beispiels drehen mit höchstens 397 rad/s, unter ihrer Grenze von 420 rad/s abzüglich 1 %, und fordern höchstens 0,19 des Moments, das bei ihrer Drehzahl verfügbar ist (`utilisation`). Ein höherer Ruckgrenzwert macht es schneller (0,69 s plus Ruhe bei 2000 m/s³).
 
 So lesen Sie das Ergebnis:
 
@@ -1997,7 +1997,7 @@ $ sim-cli analyze t-gantry --path corner.path --set profile.path_tolerance_m=0.0
 Die geplante Bahn liegt bis zu 0.1000 mm neben den vorgegebenen Geraden und Kreisbögen (Übergangsbögen und Kreisbögen, die neben ihrem angegebenen Ende enden).
 Thermischer Start: warm, bei den Übertemperaturen, auf die der Zyklus einschwingt; größte Änderung einer Übertemperatur im gemessenen Durchlauf 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,...
-a,1.890000,0.542306,...,7.953e-5,...
+a,1.890000,0.539299,...,8.534e-5,...
 ```
 
 1,89 s statt 2,13 s, und jede Achse bleibt innerhalb ihrer Grenzwerte für Geschwindigkeit, Beschleunigung und Ruck. Die Regeln:
@@ -2025,10 +2025,10 @@ line,0.55,0.05
 $ sim-cli analyze t-gantry --path curve.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,...
-a,2.101000,0.541474,...,1.373e-4,4.482e-5,1.771e-4,0.000e0,...
+a,2.101000,0.538214,...,1.494e-4,4.837e-5,1.862e-4,0.000e0,...
 
 $ sim-cli analyze t-gantry --path curve.path --time-optimal
-a,1.640000,0.589072,...,1.856e-4,6.424e-5,1.856e-4,0.000e0,...
+a,1.640000,0.590070,...,1.861e-4,6.735e-5,1.942e-4,0.000e0,...
 ```
 
 2,101 s innerhalb der Achsgrenzwerte und 1,640 s so schnell, wie die Motoren es erlauben, beide mit 0,3 s Ruhe. Die Kurve verlässt die erste Gerade waagerecht und kommt auf der letzten senkrecht nach unten an. Dabei hat sie die Krümmung, die ihre Stützpunkte verlangen, und bremst an beiden Übergängen ab wie in einen Kreisbogen. Mit `--set profile.path_tolerance_m=0.0001` werden die Enden des Splines ausgeglichen: Nahe jedem Übergang wird der Spline so gebogen, dass seine Krümmung dort die der Geraden ist (0), über eine Länge l = sqrt(Abweichung / (0,01728 dk)) für einen Krümmungssprung dk, höchstens den halben Abschnitt und nur so lang, wie die Geschwindigkeit es braucht. Die Stützpunkte bleiben, wo sie sind; der Spline weicht um höchstens die zulässige Abweichung ab. Hier: 1,985 s innerhalb der Achsgrenzwerte und 1,521 s so schnell, wie die Motoren es erlauben. Der ausgeglichene Teil ändert seine Krümmung etwa neunmal so schnell wie eine Klothoide gleicher Länge und wird deshalb langsamer durchfahren als ein Übergangsbogen zwischen Gerade und Kreisbogen (siehe die [Modellreferenz](modellreferenz.md#übergangskurven-profilepath_tolerance_m)).
@@ -2044,7 +2044,7 @@ Grenzen bei dieser Aufgabe:
 - Splines: Ohne zulässige Abweichung springt die Krümmung, wo einer an eine Gerade oder einen Kreisbogen anschließt; die Bahn durchfährt diesen Übergang deshalb langsam, wie von einer Geraden in einen Kreisbogen. Mit einer zulässigen Abweichung wird der ausgeglichene Übergang zügig durchfahren, aber langsamer, als eine Klothoide bei gleicher Abweichung erlaubte. Ein Abschnitt hat einen Grenzwert, nach seiner engsten Stelle; ein Abschnitt mit einer engen Biegung ist also auf ganzer Länge langsam.
 - Übergangsbögen zwischen Geraden und Kreisbögen: keiner, wo zwei Kreisbögen in verschiedenen Ebenen in ihrer Richtung aufeinandertreffen (drei Achsen); dort fährt die Bahn langsam. Ein Stück, das zu kurz für seine Übergangsbögen ist, halbiert die Übergangsbögen der ganzen Bahn, nicht nur seine eigenen. Ihre Länge folgt den Geschwindigkeiten, die der Plan erlaubt: den Achsgrenzwerten oder bei `--time-optimal` den Motoren (das Beispiel braucht mit 0,1 mm zulässiger Abweichung 1,370 s, ohne 1,658 s).
 - Der zeitoptimale Plan kennt die Zuggrenzen des Riemens (`ratings.belt_max_tension_n`, `belt_min_tension_n`): Er zieht von beiden `profile.tension_margin_n` ab (31 N am voreingestellten T-Portal, die Führungsreibung, die der Riemen zieht) und hält die Zugkraft jedes Abschnitts im starren Modell innerhalb von `profile.tension_reserve` (0,5) des verbleibenden Spielraums, weil die Riemenschwingung noch einmal so viel aufschlagen kann wie die Zugänderung des starren Modells (siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)). Er hält außerdem jede andere Grenze ein, deren Urteil von der Bewegung an einer Stelle der Bahn abhängt: den Maximalstrom des Antriebs (`ratings.drive_max_current_a`, mit `effects.drive_current_limit` oder ohne, wie "drive-peak-current" ihn in beiden Fällen beurteilt), `profile.torque_reserve` der Momentgrenzen von Getriebe und Riemenscheibe am Abtrieb (`ratings.gearbox_max_torque_nm`, `pulley_max_torque_nm`, wo die Maschine das Abtriebsmoment des Getriebes meldet), die höchste Eintriebsdrehzahl des Getriebes (`ratings.gearbox_max_input_speed_rpm`), die Tragzahl der Führungen (`ratings.guide_max_load_n`), die Spitzenleistung des Bremswiderstands (`ratings.braking_resistor_peak_w`: ein Bremsen, das mehr zurückspeisen würde, steht nicht zur Verfügung) und die eigenen Teile der Maschine: Drehzahl, d n und Axialkraft einer Spindel, Vorschubkraft einer Zahnstange. Von Drehzahlgrenzen hält er 1 % für das Nachlaufen der Regelkreise zurück. Er kennt die Verluste des Getriebes (`gearbox.efficiency` mit `effects.gearbox_efficiency`: der Motor bringt sie zusätzlich auf), die Reibung von Motoren, Führungen und Gelenken und hält von der Tragzahl der Führungen `profile.torque_reserve` ein, wie von den Momenten der Motoren. `profile.time_optimal_margin` (1 in den mitgelieferten Konfigurationen) plant mit diesem Anteil jeder Grenze: 0,9 für 90 %. Ein zeitoptimaler Zyklus besteht im Lauf die eigenen Prüfungen des Plans an jeder mitgelieferten Maschine (ein Test je Maschine, `crates/sim-machines/tests/time_optimal.rs`). Das Einschwingen, das Rutschen des Wafers, das Restpendeln des Krans und die Lebensdauern von Lagern, Führungen und Spindeln kennt der Plan nicht: Lassen Sie `analyze` oder `verdicts` darüber laufen. Am Delta begrenzt das M2max der Getriebe, wo es unter dem liegt, was die Motoren durch die Übersetzung geben: Mit den 192 N m des NRB080, das er bis zum 14. November hatte, dauert eine Gerade quer durch seinen Bereich 0,434 s, mit den 278 N m des mitgelieferten SP+ 100 0,412 s, beide mit `profile.time_optimal_cycle_limits` auf false (sonst 0,449 s und 0,435 s, siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)).
-- Er hält auch Grenzen ein, die über den ganzen Zyklus beurteilt werden (`profile.time_optimal_cycle_limits`, an): die Temperatur der Wicklung, S1, den Effektivstrom, das mittlere Moment und die Lebensdauern des Getriebes und die mittlere Leistung des Bremswiderstands. Wo ein Motor zu warm würde, fährt er langsamer, mit den geringsten Verlusten für seine Zeit. Das kostet die Linearmotorachse 0,663 → 0,749 s, die fliegende Säge 0,834 → 0,976 s, die Zahnstangenachse 1,279 → 1,372 s, den Drehtisch 1,274 → 1,362 s, den URDF-Arm 1,827 → 1,872 s, den Vierarm-Delta 0,676 → 0,695 s und den Parallel-SCARA 0,782 → 0,786 s; die anderen behalten ihre Zykluszeit. `search` zeigt beide Zeiten (`cycle_s`, `unslowed_cycle_s`). Ein Zyklus mit Kurvenscheibe oder Förderband wird so nicht beurteilt, weil die Kurve oder das Band seine Bewegung vorgibt: Lassen Sie `verdicts` darüber laufen. Ist keine Geschwindigkeit langsam genug, weil schon das Halten der Last zu viel ist, wird der Zyklus oder die Bahn abgelehnt (`error-cycle-limits`). Auf false gestellt ergibt sich die schnellste Bewegung ohne diese Grenzen, etwa für eine einzelne Fahrt, die sich nicht wiederholt: Eine Bahn wird beurteilt, als führe sie immer wieder, mit 0,3 s Pause. Ein Programm mit einem Vorschub an jeder Bewegung bleibt, wie es ist.
+- Er hält auch Grenzen ein, die über den ganzen Zyklus beurteilt werden (`profile.time_optimal_cycle_limits`, an): die Temperatur der Wicklung, S1, den Effektivstrom, das mittlere Moment und die Lebensdauern des Getriebes und die mittlere Leistung des Bremswiderstands. Wo ein Motor zu warm würde, fährt er langsamer, mit den geringsten Verlusten für seine Zeit. Das kostet die Linearmotorachse 0,663 → 0,749 s, die fliegende Säge 0,834 → 0,976 s, die Zahnstangenachse 1,279 → 1,372 s, den Drehtisch 1,274 → 1,362 s, den URDF-Arm 1,827 → 1,872 s, den Vierarm-Delta 0,676 → 0,695 s, den Parallel-SCARA 0,782 → 0,786 s und den räumlichen Seilroboter 1,215 → 1,317 s; die anderen behalten ihre Zykluszeit. `search` zeigt beide Zeiten (`cycle_s`, `unslowed_cycle_s`). Ein Zyklus mit Kurvenscheibe oder Förderband wird so nicht beurteilt, weil die Kurve oder das Band seine Bewegung vorgibt: Lassen Sie `verdicts` darüber laufen. Ist keine Geschwindigkeit langsam genug, weil schon das Halten der Last zu viel ist, wird der Zyklus oder die Bahn abgelehnt (`error-cycle-limits`). Auf false gestellt ergibt sich die schnellste Bewegung ohne diese Grenzen, etwa für eine einzelne Fahrt, die sich nicht wiederholt: Eine Bahn wird beurteilt, als führe sie immer wieder, mit 0,3 s Pause. Ein Programm mit einem Vorschub an jeder Bewegung bleibt, wie es ist.
 - Der zeitoptimale Plan liest die Grenzen der Motoren Punkt für Punkt (alle 2 mm) und folgt innerhalb eines Bahnstücks der höchsten Geschwindigkeit, die sie erlauben, auf und ab, ist aber nicht nachweislich der schnellste mögliche: Die Läufe von beiden Enden eines Bahnstücks treffen sich auf einer kurzen Konstantfahrt oder auf der Geschwindigkeitskurve, je nachdem, was schneller ist, und auf einer Kurve bekommen die Rampen 0,4 des Ruckgrenzwerts (siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)). Die Auslegung dauert einige Millisekunden (2 bis 21 ms an den mitgelieferten Maschinen). Im vollständigen Modell können die Motoren die Drehzahl, die der Plan einhält, um das überschreiten, was die Regelkreise und die Verdrehung der Riemen hinzufügen; der Plan hält die Drehzahl dieser Verdrehung ebenfalls zurück, so erreichen die Motoren des Beispiels bei einem Ruckgrenzwert von 2000 m/s³ 414,6 und 417,8 rad/s, innerhalb der 420 des Antriebs (bevor der Plan die Verdrehung zurückhielt, 420,7 und 423,5 rad/s).
 - Eine Maschine, die am Ende eines Hubs steht, hat ihren Sollwert einige hundertstel Millimeter dahinter: Der Sollwert liegt dort, wo die Motoren stehen, unter Riemendehnung und Getriebeverdrehung. Eine Bahn von dort beginnt so weit außerhalb des Verfahrbereichs und wird gefahren. Nur nahe ihrem Anfang darf eine Bahn den Bereich verlassen: Eine Pose, die innerhalb des Spielraums der Maschine vom Anfang liegt (0,1 mm bei den Portalen, 2,3 mm beim Delta), darf so weit außerhalb liegen; jede andere Pose muss im Bereich liegen (auf einer Achse, deren Anfang jenseits eines Endes liegt, nicht weiter jenseits als der Anfang; Rundung um 1e-9 m ausgenommen). Andere Posen werden abgelehnt (`Die Bahn verlässt den Verfahrbereich. ...` bei einer Bahn aus Stücken, `Die zeitlich vorgegebene Bahn braucht mindestens zwei Punkte im Verfahrbereich, mit steigenden Zeiten ab 0.` bei Posen mit Zeiten).
 - Die Nutzlast ist so, wie die Maschine sie beim Planen hat (angehängt, am Start).

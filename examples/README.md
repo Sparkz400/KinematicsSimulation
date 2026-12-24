@@ -10,7 +10,7 @@ Where a task needs a whole config, the example takes a shipped one and changes i
 complete (some 700 lines, [config reference](../docs/config-reference.md#rules)), and a copy here would fall behind the
 shipped one.
 
-The first part is a gallery: one recipe per question users ask, with the output it printed on 16 November 2026 (wide
+The first part is a gallery: one recipe per question users ask, with the output it printed on 24 December 2026 (wide
 CSV cut to its first columns, marked `...`). The second part, from [A path on two axes](#a-path-on-two-axes), shows
 each input format.
 
@@ -35,29 +35,29 @@ sim-cli verdicts t-gantry --motor 1FK2104-5AK
 ```text
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result
-motor-peak,a,0.07979,1.000,ok
-motor-thermal,a,4.528,100.0,ok
-motor-s1,a,0.1720,2.272,ok
-motor-speed,a,200.3,837.8,ok
-drive-current,a,0.3153,3.000,ok
+motor-peak,a,0.1089,1.000,ok
+motor-thermal,a,4.568,100.0,ok
+motor-s1,a,0.1736,2.399,ok
+motor-speed,a,201.4,837.8,ok
+drive-current,a,0.3183,3.000,ok
 ...
-settling,,0.00004352,0.0001000,ok
-belt-tension,,333.2,1500,ok
-belt-least-tension,,205.6,0,ok
-guide-load,,173.0,2000,ok
-guide-life,,5168670,20000,ok
-thermal-warm-start,,0.000005704,0.1000,ok
+settling,,0.00004948,0.0001000,ok
+belt-tension,,333.0,1805,ok
+belt-least-tension,,205.0,0,ok
+guide-load,,173.9,23470,ok
+guide-life,,837199569,20000,ok
+thermal-warm-start,,0.000004999,0.1000,ok
 ```
 
 One row per check (and per motor where it has one): `value` against `limit`, `result` ok or FAIL. Every row is ok,
-so the motor does it on the nominal parameters. `motor-peak` is the share of the peak torque used (0.08), `motor-thermal`
+so the motor does it on the nominal parameters. `motor-peak` is the share of the peak torque used (0.11), `motor-thermal`
 the winding's rise in K against its rated rise, `settling` the tool's error in the dwell in metres against the
 tolerance. The nominal parameters are not the whole answer: `--bands --worst` searches the worst corner of every
 `[estimate]`'s error band (minutes, thousands of cycles; [user guide](../docs/user-guide.md#see-which-unknown-parameters-matter-and-judge-with-error-bands)).
 
 ## Which is the cheapest motor that passes?
 
-Every Siemens 1FK2 motor on the EXCT-30's cycle, each with its converter (9 s on 16 threads):
+Every Siemens 1FK2 motor on the EXCT-30's cycle, each with its converter (half a minute on 16 threads):
 
 ```bash
 sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2
@@ -65,19 +65,19 @@ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1
 
 ```text
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
-Search time on 16: 7.8 s
+Search time on 16: ... s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k,...
-,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,ok,drive-current,0.9843,3.2653,97.95,...
-,1FK2104-4AK,,6SL3210-5HE11-0UF0,siemens,400v,2.05,4.10,ok,motor-thermal,0.9956,3.2633,99.56,...
-,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,ok,motor-s1,0.5087,3.3377,20.42,...
-,1FK2104-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.85,5.70,ok,motor-s1,0.5249,3.3374,22.60,...
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4443,21.86,...
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5946,3.4443,25.70,...
+,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,settling,0.5026,3.4132,12.36,...
+,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5009,3.5243,14.30,...
 ...
 ```
 
 Passing candidates first, cheapest first. No catalogue has prices, so `cost_kg` (the installed mass of motors and
-gearboxes, both motors here) stands in. The first row is the answer on paper, but its `tightest_utilisation` is 0.98
-(the drive's RMS current): 2 % from failing, with nothing for an estimate that is off. The 1FK2104-5AF, 0.8 kg more,
-leaves half of its tightest rating free. Leave out `--series` for the whole catalogue, add
+gearboxes, both motors here) stands in. The first row is the answer: its `tightest_utilisation` is 0.59 (the tool's
+error in the dwell), which leaves 41 % for an estimate that is off. The lighter 1FK2104 fail `settling` and stand further
+down. Leave out `--series` for the whole catalogue, add
 `--robust N` to judge each candidate on N samples of the error bands, `--rank-by margin` to sort by reserve.
 
 ## How fast can this path go?
@@ -92,47 +92,46 @@ sim-cli analyze t-gantry --path examples/corner.path --time-optimal
 
 ```text
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...,path_error_peak_m,...
-a,2.128000,0.552014,0.189860,200.4058,0.1459,0.1495,...,1.268e-4,...
-b,2.128000,0.298401,0.090958,200.4554,0.0787,0.0716,...,1.268e-4,...
+a,2.128000,0.539364,0.187148,201.5396,0.1424,0.1474,...,1.386e-4,...
+b,2.128000,0.300413,0.090240,201.5603,0.0792,0.0711,...,1.386e-4,...
 
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...,path_error_peak_m,...
-a,1.658000,0.719198,0.239475,394.3955,0.1896,0.1886,...,1.702e-4,...
-b,1.658000,0.391303,0.153789,394.6258,0.1032,0.1211,...,1.702e-4,...
+a,1.658000,0.705184,0.235732,396.4160,0.1858,0.1856,...,1.847e-4,...
+b,1.658000,0.395395,0.154408,396.5898,0.1043,0.1216,...,1.847e-4,...
 ```
 
 `cycle_s` is the path plus 0.3 s of rest: 1.83 s of motion become 1.36 s. The motors use only 0.19 of their peak
 torque in the faster plan, because the axes' jerk limit (100 m/s³ by default) decides nearly everywhere; with
 `--set axis.x.max_jerk_m_s3=...` (and `axis.z`) raised the path gets faster still, until a motor or belt rating binds. The
-path error grows from 0.13 to 0.17 mm: check it against your tolerance. A time-optimal plan keeps every rating that
+path error grows from 0.14 to 0.18 mm: check it against your tolerance. A time-optimal plan keeps every rating that
 holds at a point of the path and, by a prediction, the motors', drives' and gearboxes' limits over the cycle; it does
 not know the settling, so run `verdicts` on it as well.
 
 ## What happens in an E-stop?
 
 A category 0 stop (the torque off at once) of the T-gantry's cycle at three moments of a grid and where
-it is worst for the energy, the X speed and the Z speed (10 s):
+it is worst for the X speed and the Z speed (10 s):
 
 ```bash
 sim-cli stop t-gantry --points 3
 ```
 
 ```text
-moment,trigger[s],tool_distance[m],stop_time[s],peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
-grid,0.0000,0.000001,0.0000,0.218,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.009207,0.9760,166.304,false,155.24,0.0000,false,0.009091,0.001556
-energy,2.0800,0.009321,0.9762,164.064,false,159.78,0.0000,false,0.009208,0.001565
-grid,4.0527,0.000119,0.0148,34.901,false,224.06,0.0000,false,0.000070,0.000118
-fastest_z,4.3240,0.001384,0.1861,102.106,false,175.70,0.0000,false,0.000412,0.001384
-fastest_x,5.0750,0.008226,0.9896,154.088,false,155.15,0.0000,false,0.008181,0.000934
-worst,2.0800,0.009321,0.9762,164.064,false,159.78,0.0000,false,0.009208,0.001565
-Worst stop: triggered at 2.0800 s (energy)
-Stop verdict: stop-dc-link: 224.1 / 257.6 ok
+moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
+grid,0.0000,0.000001,0.0000,true,0.194,false,155.14,0.0000,false,0.000000,0.000001
+grid,2.0263,0.009300,0.3133,true,147.255,false,155.27,0.0000,false,0.009136,0.001829
+fastest_x,2.0800,0.009400,0.3139,true,147.079,false,160.49,0.0000,false,0.009243,0.001814
+grid,4.0527,0.000120,0.0026,true,32.937,false,224.01,0.0000,false,0.000115,0.000117
+fastest_z,4.4120,0.001385,0.0058,true,129.311,false,155.14,0.0000,false,0.000450,0.001385
+worst,2.0800,0.009400,0.3139,true,147.079,false,160.49,0.0000,false,0.009243,0.001814
+Worst stop: triggered at 2.0800 s (fastest_x)
+Stop verdict: stop-dc-link: 224.0 / 257.6 ok
 ```
 
-`tool_distance` is how far the tool travels after the trigger: 9.3 mm at worst, in 0.98 s, with no end stop hit
+`tool_distance` is how far the tool travels after the trigger: 9.4 mm at worst, in 0.31 s, with no end stop hit
 (`hard_stop` false) and the DC link at most 224 V against its 258 V trip level. `z_distance` is the hanging axis's
 fall. `--category 1` brakes on the drives' quick-stop ramp first, `--category 2` brakes and holds; `--set
-effects.brake_delay=true` adds the brakes' engage time (the worst stop then takes 30.7 mm, [user
+effects.brake_delay=true` adds the brakes' engage time (the worst stop then takes 30.9 mm, [user
 guide](../docs/user-guide.md)).
 
 ## Where does the energy go?
@@ -148,27 +147,27 @@ sim-cli analyze t-gantry --budget target/budget.csv
 
 ```text
 item,energy_j,share
-supply,1.425558e2,1.000000
-copper.a,3.333986e0,0.023387
-copper.b,2.858302e0,0.020050
-resistor,5.482817e0,0.038461
+supply,1.442705e2,1.000000
+copper.a,3.404412e0,0.023597
+copper.b,2.922690e0,0.020258
+resistor,6.475395e0,0.044884
 discharge,0.000000e0,0.000000
-line_module,2.851117e0,0.020000
-power.guide_x,5.101350e1,0.357849
-power.guide_z,1.915052e1,0.134337
+line_module,2.885410e0,0.020000
+power.guide_x,5.101343e1,0.353596
+power.guide_z,1.912719e1,0.132579
 ...
-power.shaft_a,2.454118e1,0.172151
-power.shaft_b,2.454122e1,0.172152
-power.gearbox_a,4.436623e0,0.031122
-power.gearbox_b,4.347728e0,0.030498
-power.belt,2.745834e-3,0.000019
+power.shaft_a,2.472769e1,0.171398
+power.shaft_b,2.472768e1,0.171398
+power.gearbox_a,4.532235e0,0.031415
+power.gearbox_b,4.454825e0,0.030878
+power.belt,2.937515e-3,0.000020
 ...
-unaccounted,-4.268458e-4,-0.000003
+unaccounted,2.032634e-6,0.000000
 ```
 
-143 J a cycle from the supply: half goes into guide friction (36 % X, 13 % Z), a third into the motor shafts' friction,
+144 J a cycle from the supply: half goes into guide friction (35 % X, 13 % Z), a third into the motor shafts' friction,
 6 % into the gearboxes, 4 % into the windings' copper, 4 % into the braking resistor and 2 % into the line module. The
-rows add up to the supply; `unaccounted` (0.0003 %) is the integration's error. The [user
+rows add up to the supply; `unaccounted` (2 µJ) is the integration's error. The [user
 guide](../docs/user-guide.md) names every row. `--breakdown FILE` splits the motor torque instead (inertia, gravity,
 friction, rest).
 
@@ -184,19 +183,19 @@ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml --set eff
 
 ```text
 motor,cycle_s,peak_torque_nm,...,utilisation,...,path_error_peak_m,...,tracking_error_peak_m,dwell_error_peak_m,...
-a,2.048000,3.655658,...,0.2927,...,4.393e-4,...,5.120e-4,3.477e-5,...
-b,2.048000,3.030811,...,0.2427,...,4.393e-4,...,5.120e-4,3.477e-5,...
+a,2.048000,3.705208,...,0.2992,...,4.411e-4,...,5.066e-4,3.681e-5,...
+b,2.048000,3.067663,...,0.2481,...,4.411e-4,...,5.066e-4,3.681e-5,...
 
 motor,cycle_s,peak_torque_nm,...,utilisation,...,path_error_peak_m,...,tracking_error_peak_m,dwell_error_peak_m,...
-a,1.852000,4.287499,...,0.3435,...,5.273e-4,...,5.870e-4,5.866e-5,...
-b,1.852000,3.534336,...,0.2830,...,5.273e-4,...,5.870e-4,5.866e-5,...
+a,1.852000,4.333621,...,0.3494,...,5.340e-4,...,5.876e-4,6.322e-5,...
+b,1.852000,3.560725,...,0.2873,...,5.340e-4,...,5.876e-4,6.322e-5,...
 ```
 
-`dwell_error_peak_m`, the tool's swing while it should stand still, falls from 0.059 to 0.035 mm with the shaper, and
+`dwell_error_peak_m`, the tool's swing while it should stand still, falls from 0.063 to 0.037 mm with the shaper, and
 the peak torque by 15 %; the price is 0.196 s of cycle, since every stop waits for the shaper. On nominal parameters
 both pass the 0.1 mm tolerance, so the shaper is not needed there: it was switched on, with a higher belt pretension and a
-lower jerk limit, so that `settling` passes at the worst corner of the error bands. On the default T-gantry the same switch helps nothing (0.0434 against
-0.0429 mm) and costs 0.076 s. To tune one: `sim-cli modes MACHINE` lists the resonances over the stroke, and
+lower jerk limit, so that `settling` passes at the worst corner of the error bands. On the default T-gantry the same switch helps nothing (0.0514 against
+0.0497 mm) and costs 0.082 s. To tune one: `sim-cli modes MACHINE` lists the resonances over the stroke, and
 `profile.shaper_frequency_hz` goes to the one that rings ([user
 guide](../docs/user-guide.md#tune-gains-and-use-input-shaping)).
 
@@ -210,16 +209,16 @@ sim-cli fit single-axis --trace datasets/example-synthetic-belt-axis/trace.csv -
 ```
 
 ```text
-quantity,of,config,fitted,standard_error
-moved_mass_kg,x,6.548784e0,6.548736e0,8.629e-3
-viscous_friction_n_s_m,x,2.674104e1,2.678076e1,1.161e-1
-coulomb_friction_n,x,2.138412e1,2.134337e1,1.042e-1
-constant_force_n,x,5.175676e-5,3.359007e-3,3.232e-2
-presliding_stiffness_n_m,x,4.693015e5,4.880754e5,8.456e4
-Moved mass, axis x: -0.000 kg ± 0.009. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
-Viscous friction, axis x: × 1.001 ± 0.004. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Coulomb friction, axis x: × 0.998 ± 0.005. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Constant force, axis x: +0.003 N ± 0.032. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
+quantity,of,config,fitted,standard_error,units
+moved_mass_kg,x,6.520328e0,6.521278e0,3.118e-3,kg
+viscous_friction_n_s_m,x,2.675874e1,2.679119e1,4.207e-2,N s/m
+coulomb_friction_n,x,2.145360e1,2.141946e1,3.774e-2,N
+constant_force_n,x,-1.005943e-4,2.987453e-3,1.134e-2,N
+presliding_stiffness_n_m,x,3.294991e5,3.288194e5,9.613e4,
+Moved mass, axis x: +0.001 kg ± 0.003. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
+Viscous friction, axis x: × 1.001 ± 0.002. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Coulomb friction, axis x: × 0.998 ± 0.002. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Constant force, axis x: +0.003 N ± 0.011. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
 ```
 
 The trace was made by the simulator, so the fit finds the config again: each value within about one standard error of
