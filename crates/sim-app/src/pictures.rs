@@ -89,6 +89,22 @@ impl Studio {
         (0..3).for_each(|_| self.0.update());
     }
 
+    /// What the view is made of: how many meshes are drawn, how many different ones (equal ones are drawn in one go), and
+    /// their triangles.
+    fn counted(&mut self) -> String {
+        let world = self.0.world_mut();
+        let mut drawn = world.query::<(&Mesh3d, &InheritedVisibility)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let (mut count, mut triangles, mut known) = (0, 0, std::collections::HashSet::new());
+        for (mesh, _) in drawn.iter(world).filter(|(_, seen)| seen.get()) {
+            count += 1;
+            known.insert(mesh.id());
+            let of = |m: &Mesh| m.try_indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+            triangles += meshes.get(&mesh.0).map_or(0, of);
+        }
+        format!("{count} meshes, {} different, {triangles} triangles", known.len())
+    }
+
     /// Prints how long `count` frames of the running machine take until the graphics card is done with each, and the card's
     /// own time for them, pass by pass, which other work on the processor does not change.
     fn pace(&mut self, count: usize) {
@@ -206,7 +222,7 @@ fn every_machine_from_two_sides() {
             let path = out.join(format!("{}-{side}.png", stem(&name)));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
-            println!("{}", path.display());
+            println!("{}: {}", path.display(), studio.counted());
             if let Some(count) = frames {
                 studio.pace(count);
             }

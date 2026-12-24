@@ -33,6 +33,8 @@ pub struct Solid {
     normal: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     tangent: Vec<[f32; 4]>,
+    /// Of a line swept (`sweep`), whose strips each have their own colour; else none.
+    color: Vec<[f32; 4]>,
     index: Vec<u32>,
     /// The direction the surface is brushed in: along a bar.
     grain: Vec3,
@@ -40,7 +42,8 @@ pub struct Solid {
 
 impl Solid {
     pub fn new(grain: Vec3) -> Self {
-        Self { position: Vec::new(), normal: Vec::new(), uv: Vec::new(), tangent: Vec::new(), index: Vec::new(), grain }
+        let (position, normal, uv, tangent) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        Self { position, normal, uv, tangent, color: Vec::new(), index: Vec::new(), grain }
     }
 
     fn vertex(&mut self, p: Vec3, n: Vec3, uv: [f32; 2], t: Vec3) -> u32 {
@@ -68,6 +71,25 @@ impl Solid {
         self.index.extend(corners);
     }
 
+    /// A vertex with a colour of its own, of a body whose every vertex has one; and triangles between such.
+    pub fn coloured(&mut self, p: Vec3, n: Vec3, [r, g, b]: [f32; 3]) -> u32 {
+        self.color.push([r, g, b, 1.0]);
+        self.brushed(p, n)
+    }
+
+    pub fn join(&mut self, corners: [u32; 6]) {
+        self.index.extend(corners);
+    }
+
+    /// A flat pane from corner to corner, `size` wide and high, its picture in metres from its low left one.
+    pub fn pane(&mut self, p: [Vec3; 4], size: Vec2) {
+        let along = (p[1] - p[0]).normalize_or(Vec3::X);
+        let n = along.cross(p[3] - p[0]).normalize_or(Vec3::Y);
+        let uv = [[0.0, 0.0], [size.x, 0.0], [size.x, size.y], [0.0, size.y]];
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| self.vertex(p[i], n, uv[i], along));
+        self.join([a, b, c, a, c, d]);
+    }
+
     /// A flat face with its corners in order, seen from either side.
     pub fn face(&mut self, corners: &[Vec3]) {
         let Some((first, rest)) = corners.split_first() else { return };
@@ -83,6 +105,7 @@ impl Solid {
         self.position.extend(other.position.iter().map(|p| <[f32; 3]>::from(place.transform_point(Vec3::from(*p)))));
         self.normal.extend(other.normal.iter().map(|n| <[f32; 3]>::from(place.rotation * Vec3::from(*n))));
         self.uv.extend(&other.uv);
+        self.color.extend(&other.color);
         self.tangent.extend(other.tangent.iter().map(|t| {
             let turned = place.rotation * Vec3::new(t[0], t[1], t[2]);
             [turned.x, turned.y, turned.z, t[3]]
@@ -115,13 +138,64 @@ impl Solid {
     }
 
     pub fn mesh(self) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.position)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normal)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangent)
-            .with_inserted_indices(Indices::U32(self.index))
+            .with_inserted_indices(Indices::U32(self.index));
+        if self.color.is_empty() { mesh } else { mesh.with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.color) }
     }
+
+    /// A round line, `radius` thick (half), through the rings of `way`, each strip between two of them in its colour. Its
+    /// ends are closed.
+    pub fn sweep(&mut self, way: &[Ring], radius: f32, sides: usize) {
+        let Some(first) = way.first() else { return };
+        let mut across = first.along.any_orthonormal_vector();
+        let (mut before, mut long) = (first, 0.0);
+        let mut last = 0;
+        for (i, ring) in way.iter().enumerate() {
+            // Carried on without a twist.
+            across = (Quat::from_rotation_arc(before.along, ring.along) * across).reject_from(ring.along).normalize();
+            long += ring.at.distance(before.at);
+            before = ring;
+            let (up, start) = (ring.along.cross(across), self.position.len() as u32);
+            for k in 0..=sides {
+                let a = TAU * k as f32 / sides as f32;
+                let out = across * a.cos() + up * a.sin();
+                self.vertex(ring.at + out * radius, out, [long, a * radius], ring.along);
+                self.color.push(ring.color);
+            }
+            if i > 0 {
+                for k in 0..sides as u32 {
+                    let (a, b) = (last + k, start + k);
+                    self.index.extend([a, a + 1, b, b, a + 1, b + 1]);
+                }
+            }
+            last = start;
+        }
+        for (ring, way) in [(first, -1.0), (before, 1.0)] {
+            let n = ring.along * way;
+            let u = n.any_orthonormal_vector();
+            let v = n.cross(u);
+            let middle = self.vertex(ring.at, n, [0.0; 2], u);
+            self.color.push(ring.color);
+            for k in 0..=sides {
+                let a = TAU * k as f32 / sides as f32;
+                self.vertex(ring.at + (u * a.cos() + v * a.sin()) * radius, n, [a * radius, 0.0], u);
+                self.color.push(ring.color);
+            }
+            (0..sides as u32).for_each(|k| self.index.extend([middle, middle + 1 + k, middle + 2 + k]));
+        }
+    }
+}
+
+/// A place a line is swept through: where, which way it goes there, and the colour of the strip from there on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ring {
+    pub at: Vec3,
+    pub along: Vec3,
+    pub color: [f32; 4],
 }
 
 /// The longest edge of a box: 0 x, 1 y, 2 z.
@@ -178,21 +252,24 @@ pub fn bevelled(size: Vec3, bevel: f32) -> Solid {
     solid
 }
 
-/// How many sides a turned part of this radius gets: enough that its outline reads as round.
-fn sides(radius: f32) -> usize {
-    match radius {
-        r if r < 0.006 => 12,
-        r if r < 0.02 => 20,
-        r if r < 0.06 => 36,
-        _ => 56,
-    }
+/// How far the straight side of a turned part's outline may lie inside its circle, m: less than a pixel from 10 cm away.
+const CHORD: f32 = 4e-5;
+
+/// How many sides a turned part of this radius gets: a chord of n sides lies r (1 - cos(pi / n)) inside its circle.
+pub fn sides(radius: f32) -> usize {
+    let n = PI / (1.0 - (CHORD / radius.max(1e-6)).min(0.5)).acos();
+    (n.ceil() as usize).next_multiple_of(4).clamp(12, 192)
 }
 
 /// A turned part about y: `outline` from the bottom's middle to the top's as (radius, height), each piece of it a cone,
 /// a cylinder or a flat ring. Its grain runs round it, as the tool leaves it.
 pub fn turned(outline: &[[f32; 2]]) -> Solid {
     let widest = outline.iter().map(|p| p[0]).fold(0.0, f32::max);
-    let n = sides(widest);
+    turned_by(outline, widest, sides(widest))
+}
+
+/// `turned` with `n` sides, its widest radius given.
+fn turned_by(outline: &[[f32; 2]], widest: f32, n: usize) -> Solid {
     let mut solid = Solid::new(Vec3::Y);
     let round = |a: f32| Vec3::new(a.cos(), 0.0, -a.sin());
     for pair in outline.windows(2) {
@@ -315,30 +392,25 @@ pub fn upright(axis: Vec3) -> Quat {
 }
 
 /// One side of an extruded aluminium profile's section, `width` long from its left corner (at the origin, to the right,
-/// the profile above it): a T-slot in the middle of each `module` of it.
+/// the profile above it): a T-slot in the middle of each `module` of it, its corners rounded. The proportions are those of
+/// slot 8 on the module 40: 8.2 mm open, 20 mm wide inside behind lips of 4.5 mm, 12.25 mm deep.
 fn slotted_side(width: f32, module: f32, corner: f32) -> Vec<Vec2> {
     let count = (width / module).round().max(1.0) as usize;
     let step = width / count as f32;
-    let mut side = vec![Vec2::new(corner, 0.0)];
+    // A quarter of the circle at either corner belongs to each side: the half of it next to this one.
+    let round = |a: f32| Vec2::new(corner * (1.0 - a.sin()), corner * (1.0 - a.cos()));
+    let mut side = vec![round(PI / 4.0), round(PI / 8.0), Vec2::new(corner, 0.0)];
     for i in 0..count {
         let middle = (i as f32 + 0.5) * step;
-        // Opening, lip and depth of a 40 mm profile's 8 mm slot, in proportion.
-        let (opening, inner, lip, depth) = (0.1 * module, 0.24 * module, 0.09 * module, 0.27 * module);
-        side.extend(
-            [
-                [-opening, 0.0],
-                [-opening, lip],
-                [-inner, lip],
-                [-opening, depth],
-                [opening, depth],
-                [inner, lip],
-                [opening, lip],
-                [opening, 0.0],
-            ]
-            .map(|[x, y]| Vec2::new(middle + x, y)),
-        );
+        let [open, inner, floor] = [0.1025, 0.25, 0.115].map(|f| f * module);
+        let [lip, wall, depth] = [0.1125, 0.17, 0.306].map(|f| f * module);
+        let half = [[open, 0.0], [open, lip], [inner, lip], [inner, wall], [floor, depth]];
+        side.extend(half.map(|[x, y]| Vec2::new(middle - x, y)));
+        side.extend(half.into_iter().rev().map(|[x, y]| Vec2::new(middle + x, y)));
     }
     side.push(Vec2::new(width - corner, 0.0));
+    let last = round(PI / 8.0);
+    side.push(Vec2::new(width - last.x, last.y));
     side
 }
 
@@ -359,16 +431,106 @@ fn section(w: f32, d: f32, side: impl Fn(f32) -> Vec<Vec2>) -> Vec<Vec2> {
         .collect()
 }
 
-/// An aluminium profile along y with T-slots on every side, closed by its own section.
-pub fn profile(w: f32, length: f32, d: f32) -> Solid {
+/// An aluminium profile along y with T-slots on every side, a black cap in either end.
+pub fn profile(w: f32, length: f32, d: f32) -> Pieces {
     let module = w.min(d);
-    extruded(&section(w, d, |width| slotted_side(width, module, 0.04 * module)), length)
+    let cap = (0.06 * module).min(0.1 * length);
+    let slots = section(w, d, |width| slotted_side(width, module, 0.075 * module));
+    let mut caps = Solid::new(Vec3::Y);
+    for s in [0.5, -0.5] {
+        let plate = extruded(&section(w, d, |width| plain_side(width, 0.075 * module)), cap);
+        caps.add(&plate, Transform::from_translation(Vec3::Y * s * (length - cap)));
+    }
+    vec![(Skin::Body, extruded(&slots, length - 2.0 * cap)), (Skin::Black, caps)]
 }
 
-/// A bolt's head with its hexagon socket, standing on the origin along y: 1.6 times the thread's diameter wide.
+/// One side of a plain section with rounded corners, as `slotted_side` has its own.
+fn plain_side(width: f32, corner: f32) -> Vec<Vec2> {
+    let round = |a: f32| Vec2::new(corner * (1.0 - a.sin()), corner * (1.0 - a.cos()));
+    let [a, b, last] = [PI / 4.0, PI / 8.0, PI / 8.0].map(round);
+    vec![a, b, Vec2::new(corner, 0.0), Vec2::new(width - corner, 0.0), Vec2::new(width - last.x, last.y)]
+}
+
+/// A hollow section of steel along y, its corners rounded as they are rolled: a tenth of its narrow side.
+pub fn hollow(w: f32, length: f32, d: f32) -> Solid {
+    extruded(&section(w, d, |width| plain_side(width, 0.1 * w.min(d))), length)
+}
+
+/// `solid` along y with its ends cut to a mitre: at the upper (1) or the lower end (-1), towards where the bar it meets
+/// there goes, across which it is `wide`.
+pub fn mitred(mut solid: Solid, length: f32, cuts: &[(f32, Vec3)], wide: f32) -> Solid {
+    for p in &mut solid.position {
+        let own = Vec3::from(*p);
+        for (end, towards) in cuts {
+            if own.y * end > length / 4.0 {
+                p[1] -= end * (own.dot(*towards) + wide / 2.0);
+            }
+        }
+    }
+    solid
+}
+
+/// The bead of a weld along y, `thick` (half), rippled as the welder lays it.
+pub fn bead(length: f32, thick: f32) -> Solid {
+    let n = 2 * (length / (1.6 * thick)).ceil().max(1.0) as usize;
+    let outline: Vec<[f32; 2]> =
+        (0..=n).map(|i| [thick * [0.82, 1.0][i % 2], length * (i as f32 / n as f32 - 0.5)]).collect();
+    turned_by(&outline, thick, 10)
+}
+
+/// A rib in a corner: `out` along x and `up` along -z, `thick` along y, its sharp ends cut and the corner itself left open
+/// for the weld.
+pub fn gusset(out: f32, up: f32, thick: f32) -> Solid {
+    let (a, b, c) = (0.14 * out, 0.14 * up, 0.12 * out.min(up));
+    let outline = [[c, 0.0], [out, 0.0], [out, b], [a, up], [0.0, up], [0.0, c]];
+    extruded(&outline.map(Vec2::from), thick)
+}
+
+/// The angle that holds two profiles, in the corner as `gusset`: two legs with a cap screw each between two ribs.
+pub fn angle(leg: f32, wide: f32) -> Pieces {
+    let (t, rib) = (0.13 * leg, 0.09 * wide);
+    let mut body = extruded(&[[0.0, 0.0], [leg, 0.0], [leg, t], [t, t], [t, leg], [0.0, leg]].map(Vec2::from), wide);
+    for s in [0.5, -0.5] {
+        let side = extruded(&[[t, t], [0.96 * leg, t], [t, 0.96 * leg]].map(Vec2::from), rib);
+        body.add(&side, Transform::from_translation(Vec3::Y * s * (wide - rib)));
+    }
+    let thread = (0.2 * leg).min(0.3 * wide);
+    let mut heads = bolts(thread, Vec3::NEG_Z, [Vec3::new(0.62 * leg, 0.0, -t)]);
+    heads.add(&bolts(thread, Vec3::X, [Vec3::new(t, 0.0, -0.62 * leg)]), Transform::IDENTITY);
+    vec![(Skin::Steel, body), (Skin::Bolt, heads)]
+}
+
+/// An anchor bolt out of the floor through a base plate, standing on the plate along y: washer, nut and the stud's end, in
+/// the proportions of ISO 7089 and ISO 4032 (twice and 1.5 times the thread wide, 0.15 and 0.8 of it high).
+pub fn anchor(thread: f32) -> Solid {
+    let up = |y: f32| Transform::from_translation(Vec3::Y * y * thread);
+    let mut all = round_bar(thread, 0.15 * thread, 0.02 * thread).moved(up(0.075));
+    all.add(&extruded(&nut(1.5 * thread, 6), 0.8 * thread), up(0.55));
+    all.add(&round_bar(0.5 * thread, 0.5 * thread, 0.08 * thread), up(1.2));
+    all
+}
+
+/// A cap screw's head with its hexagon socket, standing on the origin along y, in the proportions of DIN 7984: 1.5 times the
+/// thread's diameter wide, 0.6 of it high.
 fn bolt(thread: f32) -> Solid {
-    let (r, h) = (0.8 * thread, 0.55 * thread);
-    turned(&[[r, 0.0], [r, h * 0.8], [r * 0.85, h], [r * 0.5, h], [r * 0.5, h * 0.3], [0.0, h * 0.3]])
+    const N: usize = 18;
+    let (r, h, key) = (0.75 * thread, 0.6 * thread, 0.35 * thread);
+    let mut head = turned_by(&[[r, 0.0], [r, h * 0.85], [r * 0.9, h]], r, N);
+    let at = |k: usize, r: f32, y: f32| Quat::from_rotation_y(TAU * k as f32 / N as f32) * (Vec3::X * r) + Vec3::Y * y;
+    // The hexagon as wide across its flats as twice `key`.
+    let flat = |k: usize| key / ((k % 3) as f32 * TAU / N as f32 - PI / 6.0).cos();
+    for k in 0..N {
+        let j = k + 1;
+        let [a, b] = [k, j].map(|k| at(k, r * 0.9, h));
+        let [c, d] = [at(k, flat(k), h), at(j, flat(j), h)];
+        head.quad([a, b, d, c], [Vec3::Y; 4]);
+        let [e, f] = [c, d].map(|p| p - Vec3::Y * 0.6 * h);
+        let inwards = (d - c).cross(Vec3::Y).normalize();
+        let inwards = if inwards.dot(c) > 0.0 { -inwards } else { inwards };
+        head.quad([c, d, f, e], [inwards; 4]);
+        head.triangle([e, f, Vec3::Y * 0.4 * h], [Vec3::Y; 3]);
+    }
+    head
 }
 
 /// Bolts of `thread` at `places` on the face that looks along `normal`.
@@ -412,14 +574,15 @@ pub fn bevel_of(size: Vec3) -> f32 {
 }
 
 /// A servo motor in the box of `size`, its flange at the end `towards` (along its longest edge): finned body, flange
-/// with bolts, black encoder cap and two connectors.
+/// with bolts, black encoder cap and, where the scene's cable begins (`sim_core::draw::Motor::plug`), its connector: one
+/// cable for power and encoder.
 pub fn square_motor(size: Vec3, towards: Vec3) -> Pieces {
     let axis = longest(towards.abs());
     let turn = upright(towards);
     // The box's edges as the upright motor has them.
     let own = (turn.inverse() * size.abs()).abs();
     let (w, length, d) = (own.x, size[axis].abs(), own.z);
-    let (flange, cap) = (0.09 * length.min(2.0 * w), 0.17 * length);
+    let (flange, cap) = (0.09 * length.min(2.0 * w), 0.1 * length);
     let (bw, bd) = (0.86 * w, 0.86 * d);
     let fin = |width: f32| {
         // Seven ribs a side with grooves between them, a twentieth of the body deep.
@@ -447,14 +610,12 @@ pub fn square_motor(size: Vec3, towards: Vec3) -> Pieces {
     let edge = 0.075;
     // The pilot of the flange, just proud of it as the shaft leaves it.
     steel.add(&round_bar(0.3 * w.min(d), 0.02 * length, 0.001), up(top));
-    let mut black = bevelled(Vec3::new(0.8 * w, cap, 0.8 * d), 0.1 * cap).moved(up(-top + cap / 2.0));
-    // The connectors: a socket on top each, a plug leaning back out of it.
-    for (along, r) in [(-0.17, 0.085), (0.02, 0.07)] {
-        let base = Vec3::new(0.0, along * length - 0.06 * length, 0.43 * d);
-        let r = r * w;
-        let socket = round_bar(r, 0.13 * d, 0.1 * r);
-        black.add(&socket, Transform::from_translation(base).with_rotation(Quat::from_rotation_x(PI / 2.0)));
-    }
+    let black = bevelled(Vec3::new(0.8 * w, cap, 0.8 * d), 0.1 * cap).moved(up(-top + cap / 2.0));
+    let socket = 0.09 * d;
+    let r = (0.1 * w).min(0.13 * length);
+    let turned_up = Quat::from_rotation_x(PI / 2.0);
+    let on_top = Transform::from_xyz(0.0, -0.36 * length, 0.5 * (d - socket)).with_rotation(turned_up);
+    steel.add(&round_bar(r, socket, 0.1 * r), on_top);
     let bolt_at = corners(Vec3::X * (0.5 - edge) * w, Vec3::Z * (0.5 - edge) * d).map(|p| p + Vec3::Y * (top - flange));
     let pieces = [
         (Skin::Body, extruded(&section(bw, bd, fin), body).moved(up(-top + cap + body / 2.0))),
@@ -543,21 +704,18 @@ pub fn pulley(radius: f32, length: f32, pitch: f32) -> Pieces {
         .collect();
     let (rim, h) = (radius + 0.0035_f32.min(0.15 * radius), length / 2.0);
     let wall = 0.08 * length;
-    // A dish in either face, down to the hub.
+    // Pressed discs with a turned-out rim; the outer face is flat, the turn's mark is painted on it.
     let flange = turned(&[
         [0.0, -0.5 * wall],
-        [rim - 0.3 * wall, -0.5 * wall],
+        [radius, -0.5 * wall],
         [rim, 0.0],
-        [rim - 0.3 * wall, 0.5 * wall],
-        [0.8 * radius, 0.5 * wall],
-        [0.76 * radius, 0.0],
-        [0.42 * radius, 0.0],
-        [0.4 * radius, 0.6 * wall],
-        [0.0, 0.6 * wall],
+        [rim, 0.3 * wall],
+        [rim - 0.2 * wall, 0.5 * wall],
+        [0.0, 0.5 * wall],
     ]);
-    let mut body = extruded(&gear, length - 2.0 * wall);
-    body.add(&flange, Transform::from_translation(Vec3::Y * (h - 0.6 * wall)));
-    let below = Transform::from_translation(Vec3::NEG_Y * (h - 0.6 * wall)).with_rotation(Quat::from_rotation_x(PI));
+    let mut body = extruded(&gear, length - 1.5 * wall);
+    body.add(&flange, Transform::from_translation(Vec3::Y * (h - 0.5 * wall)));
+    let below = Transform::from_translation(Vec3::NEG_Y * (h - 0.5 * wall)).with_rotation(Quat::from_rotation_x(PI));
     body.add(&flange, below);
     vec![(Skin::Body, body)]
 }
@@ -612,6 +770,92 @@ pub fn jointed_rod(radius: f32, length: f32) -> Pieces {
     vec![(Skin::Body, round_bar(radius, length, 0.1 * radius)), (Skin::Steel, steel)]
 }
 
+/// `count` corners round y as an outline, `flats` across from one flat to the other: a nut.
+fn nut(flats: f32, count: usize) -> Vec<Vec2> {
+    let r = 0.5 * flats / (PI / count as f32).cos();
+    (0..count).map(|i| Vec2::from_angle(TAU * i as f32 / count as f32) * r).collect()
+}
+
+/// What holds a cable where it goes into a housing: a gland of nickelled brass, y along the cable from its end, for a cable
+/// 1 m thick (half). [estimate] an M16's proportions on a cable of 9 mm: 20 mm across the flats, 24 mm long.
+pub fn gland() -> Pieces {
+    let up = |y: f32| Transform::from_translation(Vec3::Y * y);
+    let mut brass = turned(&[[0.0, -0.4], [2.35, -0.4], [2.35, 0.3], [0.0, 0.3]]);
+    brass.add(&extruded(&nut(4.4, 6), 1.5), up(1.05));
+    brass.add(&turned(&[[2.0, 1.8], [2.0, 2.2], [0.0, 2.2]]), Transform::IDENTITY);
+    brass.add(&extruded(&nut(4.4, 6), 1.8), up(3.1));
+    brass.add(&turned(&[[2.15, 4.0], [1.95, 4.6], [1.5, 5.0], [1.25, 5.05], [1.25, 4.8]]), Transform::IDENTITY);
+    vec![(Skin::Steel, brass), (Skin::Black, turned(&[[1.25, 4.8], [1.2, 5.3], [1.0, 5.35]]))]
+}
+
+/// The push-in fitting at a hose's end, y along the hose from it, for a hose 1 m thick (half). [estimate] the proportions of
+/// a G1/8 fitting on a hose of 8 mm: 14 mm across the flats, 21 mm long, with its black release ring.
+pub fn push_in() -> Pieces {
+    let mut brass = turned(&[[0.0, -0.6], [1.6, -0.6], [1.6, 0.2], [0.0, 0.2]]);
+    brass.add(&extruded(&nut(3.5, 6), 1.3), Transform::from_xyz(0.0, 0.85, 0.0));
+    brass.add(&turned(&[[1.7, 1.5], [1.7, 3.9], [1.55, 4.1], [1.0, 4.1]]), Transform::IDENTITY);
+    let ring = turned(&[[1.3, 4.1], [1.3, 4.35], [1.5, 4.4], [1.5, 4.75], [1.35, 4.9], [1.02, 4.9]]);
+    vec![(Skin::Steel, brass), (Skin::Black, ring)]
+}
+
+/// The round connector at a cable's end, `radius` thick (half) and `length` long along z (the cable comes from its +z): an
+/// M23's coupling with its knurled ring.
+pub fn plug(radius: f32, length: f32) -> Pieces {
+    let (r, h) = (radius, length / 2.0);
+    let ribs = 40;
+    let knurl: Vec<Vec2> = (0..ribs)
+        .flat_map(|i| {
+            [(0.0, 1.0), (0.5, 1.0), (0.6, 0.955), (0.9, 0.955)]
+                .map(|(f, k)| Vec2::from_angle(TAU * (i as f32 + f) / ribs as f32) * r * k)
+        })
+        .collect();
+    let mut body = turned(&[
+        [0.0, -h],
+        [0.8 * r, -h],
+        [0.88 * r, -0.92 * h],
+        [0.88 * r, 0.3 * h],
+        [0.8 * r, 0.4 * h],
+        [0.8 * r, 0.62 * h],
+        [0.62 * r, 0.8 * h],
+        [0.0, 0.8 * h],
+    ]);
+    body.add(&extruded(&knurl, 0.62 * h), Transform::from_translation(Vec3::NEG_Y * 0.4 * h));
+    let seal = turned(&[[0.5 * r, 0.8 * h], [0.46 * r, h], [0.0, h]]);
+    let along = Transform::from_rotation(Quat::from_rotation_x(PI / 2.0));
+    vec![(Skin::Body, body.moved(along)), (Skin::Black, seal.moved(along))]
+}
+
+/// A link of a cable chain in the box of `size`, along x, its pins along z and its height along y: two cranked side plates,
+/// round at their ends about the pins, which the next link's go over, and a crossbar above and below. The links' boxes leave
+/// a twelfth of the pitch between them, and the plates reach over it to the next pin.
+pub fn chain_link(size: Vec3) -> Solid {
+    let (half, h, w) = (0.5 * size.x / 0.92, size.y / 2.0, size.z / 2.0);
+    let t = (0.055 * size.z).clamp(0.0012, 0.004);
+    let mut link = Solid::new(Vec3::X);
+    // From (u, v, y) of `extruded` to x, y and across.
+    let lying = |z: f32| Transform::from_xyz(0.0, 0.0, z).with_rotation(Quat::from_rotation_x(PI / 2.0));
+    // Half a plate: from beside the middle to round the pin at `end`.
+    let lobe = |end: f32, r: f32, from: f32| -> Vec<Vec2> {
+        let round = (0..=10).map(|i| Vec2::from_angle(PI * (i as f32 / 10.0 - 0.5)) * r + Vec2::X * end);
+        [Vec2::new(from, -r)].into_iter().chain(round).chain([Vec2::new(from, r)]).collect()
+    };
+    let back = |outline: Vec<Vec2>| -> Vec<Vec2> { outline.into_iter().map(|p| -p).collect() };
+    for s in [1.0, -1.0] {
+        link.add(&extruded(&lobe(half, h, -0.25 * half), t), lying(s * (w - 0.5 * t)));
+        link.add(&extruded(&back(lobe(half, 0.96 * h, -0.45 * half)), t), lying(s * (w - 1.6 * t)));
+        // The pin's head, and the ring round it.
+        let pin =
+            turned(&[[0.62 * h, 0.0], [0.6 * h, 0.12 * t], [0.4 * h, 0.12 * t], [0.38 * h, -0.2 * t], [0.0, -0.2 * t]]);
+        let out = Quat::from_rotation_arc(Vec3::Y, Vec3::Z * s);
+        link.add(&pin, Transform::from_xyz(half, 0.0, s * w).with_rotation(out));
+    }
+    for s in [1.0, -1.0] {
+        let bar = bevelled(Vec3::new(0.8 * half, 0.16 * h, 2.0 * (w - t)), 0.05 * h);
+        link.add(&bar, Transform::from_xyz(-0.1 * half, s * 0.9 * h, 0.0));
+    }
+    link
+}
+
 /// An arrow from the origin along y, its shaft `r` thick (half).
 pub fn straight_arrow(length: f32, r: f32) -> Solid {
     let head = (6.0 * r).min(0.6 * length);
@@ -649,6 +893,15 @@ pub fn bent_arrow(radius: f32, r: f32, sweep: f32) -> Solid {
 mod tests {
     use super::*;
 
+    /// A line of 10 mm that goes 0.11 m along x and turns up.
+    fn swept() -> Solid {
+        let mut line = Solid::new(Vec3::Y);
+        let ring = |x: f32, y: f32, along: Vec3| Ring { at: Vec3::new(x, y, 0.0), along, color: [1.0; 4] };
+        let turn = Vec3::new(1.0, 1.0, 0.0).normalize();
+        line.sweep(&[ring(0.0, 0.0, Vec3::X), ring(0.1, 0.0, turn), ring(0.11, 0.1, Vec3::Y)], 0.01, 12);
+        line
+    }
+
     /// Every triangle of every kind of part faces the way its vertices' normals point, which is outwards (made by hand, a
     /// face would otherwise be drawn inside out), and no part reaches further out of the size the scene gives it than the
     /// little that stands on its faces (a bolt's head, a pulley's rim, a rod's ball).
@@ -659,7 +912,12 @@ mod tests {
         let parts: Vec<(&str, Pieces, Vec3, f32)> = vec![
             ("box", vec![(Skin::Body, bevelled(size, 0.003))], size, 0.0),
             ("bolted", bolted(size), size, 0.007),
-            ("profile", vec![(Skin::Body, profile(0.08, 1.0, 0.04))], Vec3::new(0.08, 1.0, 0.04), 0.0),
+            ("profile", profile(0.08, 1.0, 0.04), Vec3::new(0.08, 1.0, 0.04), 0.0),
+            ("hollow", vec![(Skin::Body, hollow(0.08, 1.0, 0.04))], Vec3::new(0.08, 1.0, 0.04), 0.0),
+            ("weld", vec![(Skin::Body, bead(0.1, 0.004))], Vec3::new(0.008, 0.1, 0.008), 0.0),
+            ("gusset", vec![(Skin::Body, gusset(0.1, 0.2, 0.01))], Vec3::new(0.2, 0.01, 0.4), 0.0),
+            ("angle", angle(0.04, 0.03), Vec3::new(0.08, 0.03, 0.08), 0.0),
+            ("anchor", vec![(Skin::Steel, anchor(0.01))], Vec3::new(0.02, 0.03, 0.02), 0.0),
             ("motor", square_motor(size, Vec3::Z), size, 0.005),
             ("motor the other way", square_motor(size, Vec3::NEG_Z), size, 0.005),
             ("round motor", round_motor(0.05, 0.1, -1.0), Vec3::splat(0.1), 0.003),
@@ -668,6 +926,16 @@ mod tests {
             ("rail", rail(Vec3::new(0.02, 0.8, 0.015)), Vec3::new(0.02, 0.8, 0.015), 0.001),
             ("rod", jointed_rod(0.006, 0.4), Vec3::new(0.012, 0.4, 0.012), 0.011),
             ("bar", vec![(Skin::Body, round_bar(0.02, 0.1, 0.002))], Vec3::new(0.04, 0.1, 0.04), 0.0),
+            (
+                "link",
+                vec![(Skin::Body, chain_link(Vec3::new(0.0276, 0.025, 0.04)))],
+                Vec3::new(0.055, 0.025, 0.04),
+                0.001,
+            ),
+            ("plug", plug(0.013, 0.05), Vec3::new(0.026, 0.026, 0.05), 0.0),
+            ("gland", gland(), Vec3::new(5.2, 11.0, 5.2), 0.0),
+            ("fitting", push_in(), Vec3::new(4.2, 10.0, 4.2), 0.0),
+            ("line", vec![(Skin::Body, swept())], Vec3::new(0.24, 0.24, 0.02), 1e-3),
             ("ball", vec![(Skin::Body, ball(0.05))], up, 0.06),
             ("arrow", vec![(Skin::Body, straight_arrow(0.1, 0.004))], up * 2.0, 0.02),
             ("bent", vec![(Skin::Body, bent_arrow(0.05, 0.004, 4.0))], Vec3::splat(0.1), 0.02),
@@ -704,12 +972,30 @@ mod tests {
         };
         let got = volume(&bevelled(Vec3::new(0.08, 0.05, 0.14), 0.001));
         assert!((got - (5.6e-4 - 5.4e-7)).abs() < 1e-8, "{got}");
-        let outline = section(0.04, 0.04, |w| slotted_side(w, 0.04, 0.0016));
+        let outline = section(0.04, 0.04, |w| slotted_side(w, 0.04, 0.003));
         let area: f32 = (0..outline.len()).map(|i| outline[i].perp_dot(outline[(i + 1) % outline.len()]) / 2.0).sum();
-        // The square is 1.6e-3 m^2, the slots take under a third of it.
-        assert!(area > 1.6e-3 * 2.0 / 3.0 && area < 1.6e-3, "{area}");
-        let got = volume(&profile(0.04, 0.5, 0.04));
-        assert!((got - area * 0.5).abs() < 1e-7, "{got} against {}", area * 0.5);
+        // The square is 1600 mm^2. A slot, by its proportions: 8.2 x 4.5 mm between the lips, 20 x 2.3 behind them and a
+        // trapezium of 5.44 mm from 20 to 9.2 mm, 37 + 46 + 79 = 162 mm^2, and four of them 649: 951 mm^2 are left, less
+        // (4 - 8 sin 22.5 deg) x 3^2 = 8.4 at the corners, rounded in four pieces each.
+        assert!((area - 0.9423e-3).abs() < 1e-7, "{area}");
+        // Its caps are 0.06 x 40 mm thick each.
+        let long = 0.5 - 2.0 * 0.0024;
+        let got = volume(&profile(0.04, 0.5, 0.04)[0].1);
+        assert!((got - area * long).abs() < 1e-7, "{got} against {}", area * long);
+    }
+
+    /// By hand: a bar 1 m long of 0.1 x 0.1 m, each end cut at 45 degrees towards +x, is 1 m long on its outer side and
+    /// 0.8 m on its inner one: its volume is that of the mean, 0.9 m, and two such at right angles share their cut's plane.
+    /// Corners of 10 mm, rounded in four pieces, leave 0.01 - 0.9385e-4 m^2 of its section: 8.9155e-3 m^3.
+    #[test]
+    fn a_mitre_takes_half_the_corner() {
+        let square = extruded(&section(0.1, 0.1, |w| plain_side(w, 0.01)), 1.0);
+        let cut = mitred(square, 1.0, &[(1.0, Vec3::X), (-1.0, Vec3::X)], 0.1);
+        let p: Vec<Vec3> = cut.points().map(|(p, _)| p).collect();
+        let volume: f32 = cut.triangles().map(|[a, b, c]| p[a].dot(p[b].cross(p[c])) / 6.0).sum();
+        assert!((volume - 8.9155e-3).abs() < 1e-7, "{volume}");
+        let long = |x: f32| p.iter().filter(|p| (p.x - x).abs() < 1e-6).map(|p| p.y).fold(0.0, f32::max);
+        assert!((long(-0.05) - 0.5).abs() < 1e-6 && (long(0.05) - 0.4).abs() < 1e-6);
     }
 
     /// The two edges a turned part's skin is closed at lie apart by rounding. A section right through them, as the one the

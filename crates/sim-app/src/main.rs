@@ -12,6 +12,7 @@ mod desk;
 mod frames;
 mod keys;
 mod labels;
+mod lines;
 mod look;
 mod loop_view;
 mod marks;
@@ -706,6 +707,7 @@ fn add_app(app: &mut App, model: Model) {
                     cad_files::watch,
                     sync_scene,
                     belt::sync_belts,
+                    lines::sync_lines,
                     fill_obstacles,
                     sync_ghost,
                     paint_cad_parts.run_if(any_with_component::<CadPart>),
@@ -1478,7 +1480,7 @@ fn sync_scene(
                 Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
                 None => look::place(part),
             };
-            if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
+            if let Some(drawn) = drawn.filter(|d| !matches!(d.design, Design::Belt | Design::Line)) {
                 let size = look::size_of(part);
                 let mut made = drawn.made;
                 // A plate cut otherwise than it was is another solid.
@@ -1756,8 +1758,9 @@ fn orbit_camera(
         let scene = &state.drawn;
         let index = hit.as_ref().and_then(|(hit, met)| {
             let (hit, point) = (*hit, met.point);
-            // A belt is one mesh for all its strips.
-            if let Ok(belt) = belts.get(hit) {
+            // A belt or a cable is one mesh for all its strips, a cable's fittings its children.
+            if let Some(belt) = std::iter::once(hit).chain(parents.iter_ancestors(hit)).find_map(|e| belts.get(e).ok())
+            {
                 return belt::nearest_strip(belt, &scene.parts, point);
             }
             std::iter::once(hit)
@@ -1778,7 +1781,7 @@ fn orbit_camera(
                 let on = if let Some(i) = index {
                     let id = scene.parts[i].id;
                     match look::design(&scene.parts[i], &[]) {
-                        Design::Belt if points => measure::Anchor::Place,
+                        Design::Belt | Design::Line if points => measure::Anchor::Place,
                         _ => measure::Anchor::Part(id, scene.parts[..i].iter().filter(|p| p.id == id).count()),
                     }
                 } else if let Some(link) =

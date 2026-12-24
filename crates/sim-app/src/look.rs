@@ -22,8 +22,8 @@ pub enum Design {
     /// A motor in a cylinder, its shaft the same way.
     RoundMotor,
     Gearbox,
-    /// A toothed pulley with flanges, the teeth so many millimetres apart as those of the belt on it are drawn.
-    Pulley(u8),
+    /// A toothed pulley with flanges, the teeth so many metres apart as those of the belt on it.
+    Pulley(f32),
     /// A cylinder with bevelled rims: a roller, a drum, a table.
     Round,
     /// A screw whose thread climbs so many metres a turn.
@@ -34,6 +34,8 @@ pub enum Design {
     Rod,
     /// An aluminium profile with T-slots along this axis of the box (0 x, 1 y, 2 z of Bevy's).
     Profile(usize),
+    /// A hollow section of steel along this axis of the box.
+    Hollow(usize),
     /// A guide rail along the longest edge.
     Rail,
     /// A plate or block bolted at its corners.
@@ -44,8 +46,12 @@ pub enum Design {
     Tube,
     Beam,
     ProfileBeam,
-    /// A rope or cable: round, and laid of strands.
-    Cable,
+    /// A strip of a rope, a cable or a hose, drawn with the whole line (`lines`).
+    Line,
+    /// The connector at a cable's end, along the part's own y.
+    Plug,
+    /// A link of a cable chain, along its x.
+    Link,
     /// A web of film or paper: a thin sheet.
     Sheet,
     /// A strip of a toothed belt: drawn with the strips before and after it as one belt (`belt`).
@@ -127,6 +133,13 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
             if is_mark(part) {
                 return Design::Block;
             }
+            if part.id.ends_with("cable-chain") {
+                return Design::Link;
+            }
+            // A cable's connector (`sim_core::draw::PLUG`); a box a cable comes out of is one.
+            if is(part, &["plug"]) && size.x < 0.05 && size.z > 1.5 * size.x {
+                return Design::Plug;
+            }
             // A flat motor (a linear motor's coil, a torque motor drawn as a plate) is a plate, and so is one that runs
             // on the track's segments itself.
             if is(part, &["motor"])
@@ -148,6 +161,9 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
                 ["payload", "box", "workpiece", "quill", "follower", "blade", "window", "crank", "fixture", "rod"];
             if bar && !is(part, &solid) {
                 Design::Profile(long)
+            } else if thick <= 2.5 * thin && size[long] >= 4.0 * thick && is(part, &["frame", "post", "column", "beam"])
+            {
+                Design::Hollow(long)
             } else if is(part, &["motor", "gearbox", "carriage", "slider", "trolley", "plate", "platform"])
                 || is(part, &["table", "flange", "bracket", "base", "bed", "fixture", "slide", "effector"])
             {
@@ -164,9 +180,10 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
     let size = size_of(part);
     match part.id {
         "belt" => Design::Belt,
+        // Before the motor: a "motor-cable" was drawn as a row of round motors, caps and all.
+        _ if is(part, &["cable", "rope", "sling", "hose", "wire"]) => Design::Line,
         _ if is(part, &["motor"]) => Design::RoundMotor,
         _ if is(part, &["web", "film", "sheet"]) => Design::Sheet,
-        _ if is(part, &["cable", "rope", "sling", "hose", "wire"]) => Design::Cable,
         // A cylinder's rod slides into it: a plain round bar however far it is out.
         _ if is(part, &["rod", "forearm"])
             && size.y > 8.0 * size.x
@@ -183,7 +200,8 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
     }
 }
 
-/// The pieces a part of this design and size is put together from. `None`: nothing of its own (`Design::Belt`).
+/// The pieces a part of this design and size is put together from. `None`: nothing of its own (`Design::Belt`,
+/// `Design::Line`).
 pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
     let body = |solid: Solid| Some(vec![(Skin::Body, solid)]);
     let bevel = solid::bevel_of(size);
@@ -204,22 +222,28 @@ pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
             Some(solid::bolted_disc(size.x / 2.0, size.y, bevel))
         }
         Design::Gearbox => Some(solid::gearbox(size.x / 2.0, size.y)),
-        Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch as f32 * 1e-3)),
+        Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch)),
         Design::Round | Design::Tube => body(solid::round_bar(size.x / 2.0, size.y, bevel)),
         Design::Rod => Some(solid::jointed_rod(size.x / 2.0, size.y)),
-        Design::Profile(axis) => {
-            // The profile is made along y: turned to the box's long axis, its width and depth are the other two.
+        Design::Profile(axis) | Design::Hollow(axis) => {
+            // Made along y: turned to the box's long axis, its width and depth are the other two.
             let turn = solid::upright(Vec3::AXES[axis]);
             let own = (turn.inverse() * size).abs();
-            body(solid::profile(own.x, own.y, own.z).moved(Transform::from_rotation(turn)))
+            let made = match design {
+                Design::Hollow(_) => vec![(Skin::Body, solid::hollow(own.x, own.y, own.z))],
+                _ => solid::profile(own.x, own.y, own.z),
+            };
+            let turned = |(skin, solid): (Skin, Solid)| (skin, solid.moved(Transform::from_rotation(turn)));
+            Some(made.into_iter().map(turned).collect())
         }
         Design::Rail => Some(solid::rail(size)),
         Design::Bolted => Some(solid::bolted(size)),
         Design::Block | Design::Beam => body(solid::bevelled(size, bevel)),
-        Design::ProfileBeam => body(solid::profile(size.x, size.y, size.z)),
-        Design::Cable => body(solid::round_bar(size.x / 2.0, size.y, 0.0)),
+        Design::ProfileBeam => Some(solid::profile(size.x, size.y, size.z)),
+        Design::Plug => Some(solid::plug(size.x / 2.0, size.z)),
+        Design::Link => body(solid::chain_link(size)),
         Design::Sheet => body(solid::bevelled(Vec3::new(0.0012, size.y, size.z), 0.0002)),
-        Design::Belt => None,
+        Design::Belt | Design::Line => None,
     }
 }
 
@@ -375,7 +399,10 @@ pub fn finish(part: &Part, design: Design) -> Finish {
     let dark = r.max(g).max(b) < 0.35;
     match design {
         Design::Belt => RUBBER,
-        Design::Cable => ROPE,
+        Design::Line if is(part, &["hose"]) => TUBING,
+        Design::Line if is(part, &["cable"]) => SHEATH,
+        Design::Line => ROPE,
+        Design::Plug => STEEL,
         Design::Sheet => Finish { roughness: 0.3, ..PLASTIC },
         Design::Motor | Design::RoundMotor => PAINT,
         _ if part.id == "belt-tooth" || is(part, &["conveyor"]) => RUBBER,
@@ -601,7 +628,8 @@ pub const TEETH_TOP: f32 = 0.875;
 /// One tooth of a belt along u: white where there is rubber, clear where there is none. From the side, the belt's back
 /// is solid from `TEETH_SIDE`'s start and the tooth narrows towards its end.
 fn teeth() -> Image {
-    tiled(64, 8, true, |u, v| {
+    // Down to one pixel: from afar the gaps between the teeth close, where a coarser pitch would lie about it.
+    tiled(256, 1, true, |u, v| {
         let from_middle = (u - 0.5).abs();
         let rubber = if v < 0.25 {
             true
@@ -637,12 +665,13 @@ mod tests {
         assert_eq!(bar([0.1, 0.1, 0.1]), Design::Block);
         assert_eq!(of("thing", Shape::Cylinder { radius: 0.04, length: 0.1 }), Design::Round);
         assert_eq!(of("gearbox", Shape::Cylinder { radius: 0.04, length: 0.07 }), Design::Gearbox);
-        assert_eq!(of("pulley", Shape::Cylinder { radius: 0.04, length: 0.03 }), Design::Pulley(5));
+        assert_eq!(of("pulley", Shape::Cylinder { radius: 0.04, length: 0.03 }), Design::Pulley(0.005));
         assert_eq!(of("rail", Shape::Box { size: [1.0, 0.02, 0.02] }), Design::Rail);
         assert_eq!(of("carriage", Shape::Box { size: [0.1, 0.1, 0.02] }), Design::Bolted);
         let strip = |width: f64| Shape::Segment { to: [1.0, 0.0, 0.0], width };
         assert_eq!(of("belt", strip(0.02)), Design::Belt);
-        assert_eq!(of("rope", strip(0.02)), Design::Cable);
+        assert_eq!(of("rope", strip(0.02)), Design::Line);
+        assert_eq!(of("motor-cable", strip(0.009)), Design::Line);
         assert_eq!(of("web", strip(0.3)), Design::Sheet);
         assert_eq!(of("rod", strip(0.02)), Design::Rod);
         assert_eq!(of("frame", strip(0.05)), Design::ProfileBeam);
@@ -663,7 +692,7 @@ mod tests {
             assert!(!matches!(bar(id), Design::Profile(_)), "{id}");
         }
         assert_eq!(bar("beam"), Design::Profile(1));
-        assert_eq!(design(&part("column", Shape::Box { size: [0.2, 0.2, 4.0] }), &[]), Design::Block);
+        assert_eq!(design(&part("column", Shape::Box { size: [0.2, 0.2, 4.0] }), &[]), Design::Hollow(1));
         let strip = |id, length| part(id, Shape::Segment { to: [length, 0.0, 0.0], width: 0.03 });
         for (id, expected) in [
             ("rack", Design::Beam),
@@ -725,7 +754,7 @@ mod tests {
     #[test]
     fn a_texture_brings_its_smaller_sizes() {
         let image = teeth();
-        assert_eq!(image.texture_descriptor.mip_level_count, 4);
-        assert_eq!(image.data.unwrap().len(), 4 * (4096 + 1024 + 256 + 64));
+        assert_eq!(image.texture_descriptor.mip_level_count, 9);
+        assert_eq!(image.data.unwrap().len(), 4 * 87381);
     }
 }
