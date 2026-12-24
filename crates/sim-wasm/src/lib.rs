@@ -32,7 +32,13 @@
 //! that follows the config after a line `---` instead of the cycle, timed within the axis limits or with
 //! `time-optimal` as fast as the motors allow (kinds 2 and 3); `motor=K`, `from=HZ`, `to=HZ`, `count=N` and
 //! `amplitude=NM` set the sweep of kind 5 as `sim-cli sweep` takes them; `series=PREFIX` and `supply=NAME` (or `all`)
-//! those of kind 13 as `sim-cli search` does; `bands` adds the error bands to the report (kind 14). A line `---` is never part of a TOML config.
+//! those of kind 13 as `sim-cli search` does; `bands` adds the error bands to the report (kind 14); `numerics` checks how
+//! far the numerics may have the figures wrong (kinds 2 and 14). A line `---` is never part of a TOML config.
+//!
+//! Two kinds have something to tell before their answer, which the page gets by its import `env.early`, JSON as well:
+//! kind 2 `{"rough"}`, the simple mode's result of the first pass alone, and with `numerics` `{"run_s"}`, the seconds its
+//! own run simulated, each of the five runs that follow about as many; kind 16 its answer for the first setting that works,
+//! while a better one is looked for.
 //!
 //! Machines: the registered ones by their id, the machine files of `machines/` built into the module as
 //! `file:<name>.toml`, and a file the page hands in (kind 4) as `upload:<name>`.
@@ -46,9 +52,11 @@
 //! finite time from 0 to `MAX_FRAME_S` is refused: `frame` returns null and the error is the answer at `out_ptr`.
 
 use sim_components::analysis::{
-    Cancelled, Progress, SWEEP_POINTS, analyse_cycle_with, analyse_trajectory_with, default_sweep_amplitude,
+    Cancelled, Progress, SWEEP_POINTS, analyse_cycle_telling, analyse_trajectory_with, default_sweep_amplitude,
     frequency_sweep, log_spaced, verdicts, with_progress,
 };
+use sim_components::numerics::Numerical;
+use sim_components::sim::with_path;
 use sim_components::simple::{self, Offer, Told};
 use sim_components::{Command, Sim, load_config};
 use sim_core::scene::{Obstacle, Part, Scene, Shape, part_color};
@@ -170,6 +178,26 @@ unsafe extern "C" {
     fn progress(simulated_s: f64, runs: f64, of: f64);
     /// The page's clock, s since 1970: the module has none of its own.
     fn now() -> f64;
+    /// What a request has to tell before its answer, UTF-8 text read before this returns.
+    fn early(ptr: *const u8, len: usize);
+}
+
+thread_local! {
+    static EARLY: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What requests told before their answers since this was last asked, for tests: in the browser the page has heard it.
+pub fn told_early() -> Vec<String> {
+    EARLY.take()
+}
+
+fn tell_early(json: String) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        early(json.as_ptr(), json.len())
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    EARLY.with_borrow_mut(|told| told.push(json));
 }
 
 /// After every base step of a request: tells the page every `PROGRESS_EVERY_S` simulated.
@@ -693,6 +721,17 @@ fn size(r: &Request) -> Result<String, String> {
         .collect();
     let path = planned_path(r, &cfg, &sim, &tr)?;
     let on_path = path.is_some();
+    let named =
+        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
+    let offer = Offer::of(entry);
+    let dials = offer.dials(entry, &named);
+    // Without its marks nothing says what was not judged: the first pass is never green.
+    let mut first = |load| {
+        if let Ok(judged) = verdicts(&cfg, &load) {
+            let told = Told::of(&tr, (&offer, &dials), &named, (&load, &judged), None, 0);
+            tell_early(format!("{{\"rough\":{}}}", plain_words(&tr, &told, offer.parts > 0.0, false)));
+        }
+    };
     let load = match path {
         Some((points, deviation)) => {
             // As `sim-cli`: not below what the figure can show.
@@ -702,10 +741,17 @@ fn size(r: &Request) -> Result<String, String> {
             }
             analyse_trajectory_with(&mut sim, points, false)
         }
-        None => analyse_cycle_with(&mut sim, false),
+        None => analyse_cycle_telling(&mut sim, false, &mut first),
     }
     .map_err(|e| tr.tr(e.key).to_string())?;
     let judged = verdicts(&cfg, &load).map_err(refused)?;
+    let numerics = if r.flag("numerics") {
+        tell_early(format!("{{\"run_s\":{}}}", number(SIMULATED.get().0)));
+        let of = if on_path { with_path(&cfg, "", r.extra, r.flag("time-optimal")) } else { Ok(cfg.clone()) };
+        Some(of.and_then(|cfg| sim_components::numerics::study(entry, &cfg)).map_err(refused)?)
+    } else {
+        None
+    };
     let or_null = |v: Option<f64>| v.map_or("null".to_string(), number);
     let belt = load.belt_tension;
     // The tool's place (axes in m) and turn (axes in rad) each by itself: a group without an axis has no error, not 0.
@@ -733,9 +779,6 @@ fn size(r: &Request) -> Result<String, String> {
     ];
     let machine_wide: Vec<String> = machine_wide.iter().map(|(k, v)| format!("{}:{}", quote(k), or_null(*v))).collect();
     let warnings: Vec<String> = warnings.iter().map(|w| quote(w)).collect();
-    let refused = |e: sim_core::ConfigError| tr.tr_arg(e.key(), e.detail());
-    let named =
-        if r.config.trim().is_empty() { entry.config() } else { load_config(entry, r.config).map_err(refused)? };
     let text = if r.config.trim().is_empty() { entry.default_config } else { r.config };
     let made = sim_components::provenance::Provenance::of(entry, text, &named, &cfg).map_err(refused)?;
     let made = sim_components::provenance::table(Some(&made), &[]).to_string();
@@ -809,7 +852,10 @@ fn size(r: &Request) -> Result<String, String> {
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
     let unjudged =
         sim_components::marks::not_judged(entry, &cfg, judged.iter().map(|v| (v.check, v.motor))).map_err(refused)?;
-    let bands: Vec<_> = judged.iter().cloned().map(sim_components::analysis::Band::of).collect();
+    let mut bands: Vec<_> = judged.iter().cloned().map(sim_components::analysis::Band::of).collect();
+    if let Some(study) = &numerics {
+        study.mark(&mut bands);
+    }
     let counts = sim_components::marks::Counts::of(&bands, false, unjudged.len());
     let label = |check: &str, motor: Option<usize>| {
         tr.tr(&sim_components::report::check_key(check, motor.is_some_and(|k| sim.machine.motor_linear(k)))).to_string()
@@ -840,16 +886,20 @@ fn size(r: &Request) -> Result<String, String> {
         not_judged.join(","),
         left_out.join(",")
     );
+    let _ = write!(
+        json,
+        ",\"numerics\":{}",
+        numerics.map_or("null".into(), |study| numerics_rows(&study, &tr, &*sim.machine, label))
+    );
     if !on_path {
-        let offer = Offer::of(entry);
         let gaps = unjudged.iter().filter(|n| n.is_gap()).count();
-        let dials = offer.dials(entry, &named);
-        let told = Told::of(&tr, (&offer, &dials), &named, (&load, &judged), Some(gaps), counts.fail_within_bounds);
+        let at_bounds = counts.fail_within_bounds + counts.undecided;
+        let told = Told::of(&tr, (&offer, &dials), &named, (&load, &judged), Some(gaps), at_bounds);
         use sim_components::marks::Source;
         let estimates = judged
             .iter()
             .any(|v| matches!(origins.verdict(v, &ids), Source::NotStated | Source::Estimate | Source::Placeholder));
-        plain_words(&mut json, &tr, &told, offer.parts > 0.0, estimates);
+        let _ = write!(json, ",\"simple\":{}", plain_words(&tr, &told, offer.parts > 0.0, estimates));
     }
     json.push_str(",\"verdicts\":[");
     for (i, v) in judged.iter().enumerate() {
@@ -859,14 +909,15 @@ fn size(r: &Request) -> Result<String, String> {
         let notes: Vec<String> = notes.iter().map(|n| quote(&n.text(&tr))).collect();
         let _ = write!(
             json,
-            "{}{{\"unit\":{},\"source\":{},\"source_label\":{},\"notes\":[{}],\"note_ids\":{},\"capped\":{},",
+            "{}{{\"unit\":{},\"source\":{},\"source_label\":{},\"notes\":[{}],\"note_ids\":{},\"capped\":{},\"undecided\":{},",
             if i == 0 { "" } else { "," },
             quote(&sim_components::marks::unit(&*sim.machine, v)),
             quote(source.id()),
             quote(tr.tr(&source.key())),
             notes.join(","),
             quote(&note_ids),
-            sim_components::marks::life_above_cap(v)
+            sim_components::marks::life_above_cap(v),
+            v.ok && bands[i].numerical.is_some_and(|n| n.undecided)
         );
         let _ =
             write!(
@@ -890,9 +941,41 @@ fn size(r: &Request) -> Result<String, String> {
     Ok(json)
 }
 
-/// A cycle's result as the simple mode says it, into the sizing check's answer: the light, the sentences, whether a limit
-/// is an estimate, and the big figures as they are written, with what a kWh at a price of 1 costs in a year of one hour.
-fn plain_words(json: &mut String, tr: &Translations, told: &Told, parts: bool, estimates: bool) {
+/// How far the numerics may have each figure and check wrong, the rows of `sim-cli numerics`: `error` null where a run
+/// lacked the figure, `order` null where it did not close in evenly.
+fn numerics_rows(
+    study: &sim_components::numerics::Study,
+    tr: &Translations,
+    machine: &dyn sim_core::Machine,
+    label: impl Fn(&str, Option<usize>) -> String,
+) -> String {
+    let row = |id: &str, label: &str, motor: Option<usize>, unit: &str, value: f64, n: &Numerical| {
+        format!(
+            "{{\"id\":{},\"label\":{},\"motor\":{},\"unit\":{},\"value\":{},\"error\":{},\"sampling_error\":{},\"order\":{},\"undecided\":{}}}",
+            quote(id),
+            quote(label),
+            motor.map_or("null".into(), |k| quote(machine.motors()[k].id)),
+            quote(unit),
+            number(value),
+            number(n.error),
+            number(n.sampling),
+            n.order.map_or("null".into(), number),
+            n.undecided
+        )
+    };
+    let figures = study.figures.iter().map(|f| {
+        let unit = f.unit(f.motor.is_some_and(|k| machine.motor_linear(k)));
+        row(f.id, &format!("{} [{unit}]", tr.tr(&f.key())), f.motor, unit, f.value, &f.numerical)
+    });
+    let checks = study.checks.iter().map(|(v, n)| {
+        row(v.check, &label(v.check, v.motor), v.motor, &sim_components::marks::unit(machine, v), v.value, n)
+    });
+    format!("[{}]", figures.chain(checks).collect::<Vec<_>>().join(","))
+}
+
+/// A cycle's result as the simple mode says it, JSON: the light, the sentences, whether a limit is an estimate, and the big
+/// figures as they are written, with what a kWh at a price of 1 costs in a year of one hour.
+fn plain_words(tr: &Translations, told: &Told, parts: bool, estimates: bool) -> String {
     let light = match told.light {
         simple::Light::Red => "red",
         simple::Light::Amber => "amber",
@@ -909,12 +992,11 @@ fn plain_words(json: &mut String, tr: &Translations, told: &Told, parts: bool, e
         let shown: Vec<String> = shown.iter().map(|(id, text)| format!("[{},{}]", quote(id), quote(text))).collect();
         format!("{{\"shown\":[{}],\"cost_h\":{}}}", shown.join(","), number(f.cost_per_year(1.0, 1.0)))
     });
-    let _ = write!(
-        json,
-        ",\"simple\":{{\"light\":{},\"sentences\":[{}],\"estimates\":{estimates},\"figures\":{figures}}}",
+    format!(
+        "{{\"light\":{},\"sentences\":[{}],\"estimates\":{estimates},\"figures\":{figures}}}",
         quote(light),
         sentences.join(",")
-    );
+    )
 }
 
 /// The verdicts of the config's cycle with each value of `[bounds]` at its low and at its high bound (kind 12), as
@@ -1013,15 +1095,15 @@ fn search(r: &Request) -> Result<String, String> {
 }
 
 /// The sizing report of the config's cycle as `sim-cli report` writes it (kind 14), a PDF in base64; `bands` for the
-/// error bands in it.
+/// error bands in it, `numerics` for the numerical error of every figure and check.
 fn report(r: &Request) -> Result<String, String> {
     let (entry, tr, named) = named(r)?;
     let refused = |e: sim_core::ConfigError| tr.tr_arg(e.key(), e.detail());
     let cfg = sim_components::catalog::resolve(entry, &named).map_err(refused)?;
     let text = r.config_text(entry);
     let source = tr.tr(if text == entry.default_config { "report-default-config" } else { "web-report-source" });
-    let made = sim_components::report::make(entry, text, source, &named, &cfg, [r.flag("bands"), false], &tr)
-        .map_err(refused)?;
+    let more = ["bands", "numerics"].map(|name| r.flag(name));
+    let made = sim_components::report::make(entry, text, source, &named, &cfg, more, &tr).map_err(refused)?;
     Ok(format!("{{\"pdf\":\"{}\"}}", sim_components::report::base64(&made.pdf())))
 }
 
@@ -1105,23 +1187,32 @@ fn label(tr: &Translations, path: &str) -> String {
 }
 
 /// "Make it work" (kind 16, `simple::make_it_work`): the config of a setting that passes every check and what was changed
-/// for it, a sentence each; `config` null where none was found, with what to change instead.
+/// for it, a sentence each; `config` null where none was found, with what to change instead. The first setting that works is
+/// told early, in the same form.
 fn make_it_work(r: &Request) -> Result<String, String> {
     let (entry, tr, cfg) = named(r)?;
     let offer = Offer::of(entry);
-    let (config, lines) = match simple::make_it_work(entry, &cfg, &offer, &clock, &|_| {}) {
-        Ok(fix) => {
-            let text = edited(r.config_text(entry), &fix.config).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
-            (quote(&text), simple::fix_steps(&tr, &fix))
+    let answer = |config: &str, lines: &[String]| {
+        let lines: Vec<String> = lines.iter().map(|line| quote(line)).collect();
+        format!("{{\"config\":{config},\"lines\":[{}]}}", lines.join(","))
+    };
+    let found = |fix: &simple::Fix| -> Result<String, String> {
+        let text = edited(r.config_text(entry), &fix.config).map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
+        Ok(answer(&quote(&text), &simple::fix_steps(&tr, fix)))
+    };
+    let first = |fix| {
+        if let Ok(json) = found(&fix) {
+            tell_early(json);
         }
+    };
+    match simple::make_it_work(entry, &cfg, &offer, &clock, &first) {
+        Ok(fix) => found(&fix),
         Err((key, detail)) => {
             let message =
                 if key == "simple-fix-none" { (key, detail) } else { ("simple-fix-not-possible", String::new()) };
-            ("null".into(), simple::no_fix(&tr, &message, &offer.dials(entry, &cfg)))
+            Ok(answer("null", &simple::no_fix(&tr, &message, &offer.dials(entry, &cfg))))
         }
-    };
-    let lines: Vec<String> = lines.iter().map(|line| quote(line)).collect();
-    Ok(format!("{{\"config\":{config},\"lines\":[{}]}}", lines.join(",")))
+    }
 }
 
 /// The torque-speed curve of a motor's drive (`DriveParams::torque_curve`) as an outline of (speed rad/s, torque N m):
