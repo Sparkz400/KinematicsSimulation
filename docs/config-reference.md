@@ -1912,6 +1912,96 @@ is the same config with `track.cycle = "flying"`, `cam.run = true` and its start
 
 The movers' ratings are optional: one left out is not judged.
 
+## Stacker crane, belt conveyor, planar motor, two SCARA arms
+
+These four machines of the joint kit have its common tables (`[parts]`, `[effects]`, `[thermal]`, `[thermal_feedback]`,
+`[profile]`, `[sim]`, `[motor]`, `[gearbox]`, `[drive]`, `[ratings]`, `[brake]`, `[base]`, `[bounds]`, `[start]`, `[[cycle.segment]]`)
+with the same meanings; a motor's own values stand in `[motor.<k>]` and the like. Where a value is from, and why an estimate is what
+it is, stands beside it in the file. The machines in [mechanisms](mechanisms.md#storage-and-retrieval-machine-stacker-crane),
+the models in the [model reference](model-reference.md#stacker-crane-belt-conveyor-planar-motor-two-scara-arms-joint-kit).
+
+### `stacker-crane`
+
+[`machine-joint-kit/config/stacker-crane.toml`](../crates/machine-joint-kit/config/stacker-crane.toml): motor 1 travels, 2 hoists, 3 moves the fork. All keys below are estimates or design choices.
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `effects.mast_flex` | true/false | The mast bends; off, it is rigid | true |
+| `mass.chassis_kg`, `mast_top_kg`, `lift_carriage_kg`, `fork_middle_kg`, `fork_top_kg`, `payload_kg` | kg | Chassis with drives and cabinet, the mast's top, the lift carriage, the fork's two moving tables, the tote | 280 (bounds 220 to 340), 30 (bounds 20 to 45), 110 (bounds 90 to 130), 12 (bounds 9 to 16), 10 (bounds 7 to 14), 50 |
+| `mast.height_m`, `lift_foot_m` | m | The mast's height and the lift carriage's lowest place on it | 9, 0.7 |
+| `mast.mass_per_m_kg_m`, `second_moment_m4`, `depth_m`, `youngs_modulus_pa` | kg/m, m⁴, m, Pa | Its section, its depth along the aisle and its steel | 46.5, 7.575e-05, 0.3, 2.1e+11 |
+| `mast.damping_ratio` | – | Of the mast's sway | 0.01 (bounds 0.005 to 0.02) |
+| `mast.permissible_stress_pa` | Pa | `mast-stress` | 7.8e+07 (bounds 6e+07 to 1.2e+08) |
+| `travel.stroke_m` | m | The travel's way | 20 |
+| `travel.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | The travel's friction (`effects.joint_friction`) | 105 (bounds 60 to 180), 15 (bounds 5 to 40), 0.005 |
+| `travel.stiffness_n_m`, `damping_ratio`, `efficiency` | N/m, –, – | The travel's converter: its spring (with `effects.joint_elasticity`) and what it settles by, its damping ratio, its efficiency | 1.5e+07 (bounds 8e+06 to 3e+07), 0.05 (bounds 0.02 to 0.1), 0.98 (bounds 0.96 to 0.99) |
+| `travel.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | Its stops (`effects.hard_stops`) | 200000, 10000 |
+| `travel.wheel_radius_m`, `wheelbase_m`, `driven_wheel_share` | m, m, – | The driven wheel, the distance between the wheels and the share of the weight on the driven one | 0.08, 3, 0.65 |
+| `travel.adhesion_coefficient` | – | `wheel-adhesion`: the highest force over load of the driven wheel | 0.3 (bounds 0.25 to 0.45) |
+| `hoist.stroke_m` | m | The hoist's way | 8 |
+| `hoist.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | The hoist's friction (`effects.joint_friction`) | 60 (bounds 30 to 100), 40 (bounds 10 to 80), 0.005 |
+| `hoist.stiffness_n_m`, `damping_ratio`, `efficiency` | N/m, –, – | The hoist's converter: its spring (with `effects.joint_elasticity`) and what it settles by, its damping ratio, its efficiency | 1.6e+06 (bounds 1.2e+06 to 2.4e+06), 0.03 (bounds 0.01 to 0.06), 0.96 (bounds 0.93 to 0.98) |
+| `hoist.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | Its stops (`effects.hard_stops`) | 200000, 4000 |
+| `hoist.drum_radius_m` | m | The belts' drum | 0.038 |
+| `fork.stroke_m` | m | The fork's way | 0.75 |
+| `fork.friction_coulomb_n`, `friction_viscous_n_s_m`, `friction_smoothing_m_s` | N, N s/m, m/s | The fork's friction (`effects.joint_friction`) | 40 (bounds 20 to 80), 30 (bounds 10 to 60), 0.005 |
+| `fork.stiffness_n_m`, `damping_ratio`, `efficiency` | N/m, –, – | The fork's converter: its spring (with `effects.joint_elasticity`) and what it settles by, its damping ratio, its efficiency | 1e+06 (bounds 500000 to 2e+06), 0.05 (bounds 0.02 to 0.1), 0.92 (bounds 0.88 to 0.96) |
+| `fork.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | Its stops (`effects.hard_stops`) | 100000, 1000 |
+| `fork.pinion_radius_m` | m | The pinion under the middle table; the top one goes twice as far | 0.02 |
+| `fork.max_sway_m` | m | `fork-sway`: how far the lift carriage may be off its bay while the fork is out | 0.005 |
+
+### `belt-conveyor`
+
+[`machine-joint-kit/config/belt-conveyor.toml`](../crates/machine-joint-kit/config/belt-conveyor.toml). All keys below are estimates or design choices; `belt.max_sag` is DIN 22101's 1 %.
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `effects.belt_slip`, `load_slip`, `accumulation` | true/false | The belt creeps and slips on the drum; the goods slip on the belt; goods held at a stop drag on it | true, true, true |
+| `mass.payload_kg` | kg | The goods on the belt (`effects.payload`) | 60 |
+| `belt.length_m`, `width_m`, `mass_per_m2_kg_m2` | m, m, kg/m² | Between the drums' axes; the belt's width and weight | 8, 0.5, 2.6 (bounds 1.8 to 3.5) |
+| `belt.stiffness_n`, `pretension_n` | N | E A, and the tension of each strand at rest | 400000 (bounds 250000 to 600000), 1500 (bounds 1400 to 2000) |
+| `belt.permissible_tension_n_m`, `max_sag` | N/m, – | `conveyor-tension` (per metre of width) and `belt-sag` (sag over the rollers' distance) | 8000 (bounds 6000 to 12000), 0.01 |
+| `belt.incline_deg`, `run_m` | deg, m | The slope, up along s, and how far the goods run | 0, 5.6 |
+| `drum.radius_m`, `inertia_kgm2`, `tail_inertia_kgm2` | m, kg m² | The drums, alike in radius | 0.08, 0.087 (bounds 0.06 to 0.12), 0.087 (bounds 0.06 to 0.12) |
+| `drum.wrap_deg`, `friction_coefficient` | deg, – | The arc of contact α and the friction μ of the belt on the drum | 180, 0.35 (bounds 0.3 to 0.45) |
+| `drum.creep_speed_m_s` | m/s | The least drum speed the creep is reckoned with | 0.2 |
+| `drum.max_grip_share` | – | `drum-grip` | 0.77 |
+| `drum.coupling_stiffness_nm_rad`, `coupling_damping_ratio` | N m/rad, – | The coupling between gearbox and drum | 20000 (bounds 10000 to 40000), 0.05 (bounds 0.02 to 0.1) |
+| `rollers.mass_kg`, `pitch_m`, `return_pitch_m` | kg, m, m | A roller's turning part; the rollers' distance on the carrying side and under the returning strand | 2.5 (bounds 1.8 to 3.2), 0.25, 1.5 |
+| `rollers.friction_coefficient`, `secondary_factor`, `friction_smoothing_m_s` | –, –, m/s | DIN 22101's f and C | 0.02 (bounds 0.016 to 0.027), 4.5 (bounds 3.5 to 5.5), 0.005 |
+| `load.length_m`, `friction_coefficient`, `friction_smoothing_m_s` | m, –, m/s | How much of the belt the goods lie on, and their friction on it | 1.8, 0.4 (bounds 0.3 to 0.6), 0.002 |
+| `load.max_grip_share` | – | `load-grip` | 0.8 |
+| `accumulation.held_kg`, `friction_coefficient` | kg, – | The goods at the stop and their sliding friction | 40, 0.3 (bounds 0.2 to 0.4) |
+| `cam.run`, `ramp_s`, `pitch_m`, `period_s`, `motion_share`, `law` | –, s, m, s, –, – | With `run` the belt goes one way, a pitch per period, instead of `[[cycle.segment]]` | false, 0.5, 1.8, 5.6, 0.75, 4-5-6-7 |
+
+### `planar-motor`
+
+[`machine-joint-kit/config/planar-motor.toml`](../crates/machine-joint-kit/config/planar-motor.toml): motors 1 to 3 read N and m, 4 to 6 N m and rad. Size, masses, payload, gaps and angles are [catalogue], the coils
+[estimate].
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `mass.body_kg`, `payload_kg` | kg | The mover without its magnets, whose mass is `motor.rotor_inertia_kgm2`, and what it carries | 0.23 (bounds 0.2 to 0.26), 0.6 |
+| `mover.side_m`, `thickness_m` | m | The mover | 0.118, 0.00985 |
+| `mover.min_gap_m`, `max_gap_m` | m | `mover-gap`: the least air under a corner; the highest it floats at | 0.0005, 0.004 |
+| `mover.max_tilt_rad`, `max_turn_rad` | rad | The ranges of rx, ry and rz | 0.04, 0.1396 |
+| `mover.drag_n_s_m` | N s/m | Eddy currents in the floor (`effects.joint_friction`) | 0.1 (bounds 0.02 to 0.5) |
+| `mover.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | The floor's rim, the floor and, tilted, the mover's edge on it | 100000 (bounds 30000 to 300000), 100 (bounds 30 to 300) |
+| `load.size_m` | m | The payload, a box in the middle of the mover | [0.1, 0.1, 0.06] |
+| `coils.force_constant_n_a` | N/A | Upwards, at the reference gap. The `motor.<k>.torque_constant_nm_a` have to be this over √2 (1, 2), this (3) and this times a quarter of the side (4 to 6) | 3 |
+| `coils.reference_gap_m`, `wavelength_m` | m | Where the constants hold, and the magnets' period λ | 0.001, 0.03 (bounds 0.025 to 0.04) |
+| `coils.max_power_w` | W | `coil-power` | 250 (bounds 150 to 400) |
+| `floor.tile_m`, `x_m`, `y_m` | m | The coil tiles and the floor | 0.24, 0.96, 0.48 |
+
+### `dual-scara`
+
+[`machine-joint-kit/config/dual-scara.toml`](../crates/machine-joint-kit/config/dual-scara.toml) has the keys of the [arms](#arms-six-axis-arm-scara-palletiser-arm-on-a-track), `[arm]` for each of the two alike.
+`workspace.tool_min` and `tool_max` have six values, the first arm's x, y, z and the second's.
+
+| Key | Unit | Meaning | Shipped |
+| --- | --- | --- | --- |
+| `arms.spacing_m` | m | The distance of the two arms' feet | 0.5 |
+
 ## `[[cycle.segment]]`
 
 The cycle is a list of segments, run in order and repeated. All three configs have one. It cannot be edited in the parameter panel; `--set "cycle.segment = [{...}, ...]"` replaces it whole (TOML inline tables), and so does "Apply" of the app's optimiser where it changed the cycle's lifts.

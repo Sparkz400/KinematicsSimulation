@@ -57,6 +57,7 @@ Test files, abbreviated in the tables:
 - [Hand calculations: toggle press](#hand-calculations-toggle-press)
 - [Hand calculations: indexing table](#hand-calculations-indexing-table)
 - [Hand calculations: overhead crane](#hand-calculations-overhead-crane)
+- [Hand calculations: stacker crane, belt conveyor, planar motor, dual SCARA](#hand-calculations-stacker-crane-belt-conveyor-planar-motor-dual-scara)
 - [Hand calculations: fault injection](#hand-calculations-fault-injection)
 - [Friction feedforward in the shipped configs](#friction-feedforward-in-the-shipped-configs)
 - [Vendor formulas and vendor documents](#vendor-formulas-and-vendor-documents)
@@ -906,6 +907,26 @@ hoist 40:1 on an 80 mm drum (500 rad/m).
 | Input shaping against the sway | A travel on 2 m of rope: the ZVD leaves under a tenth of the unshaped sway (0.072 m unshaped, 3e-5 m shaped). Hoisting from 4 to 2 m while travelling 7 m: following the rope's length 0.012 m, under a third of a ZVD set for either end's length (0.047, 0.041 m), under a tenth of unshaped (0.43 m) | as stated | `the_shaper_cancels_the_sway_and_following_the_rope_length_beats_a_fixed_period` |
 | The default cycle | Shaped, every verdict passes, the rope within 7 % of the load's weight and never slack; unshaped, `residual-sway` fails | as stated | `the_default_cycle_passes_with_the_shaper_and_leaves_the_load_swinging_without` |
 
+## Hand calculations: stacker crane, belt conveyor, planar motor, dual SCARA
+
+Tests in [`crane_tests.rs`](../crates/machine-joint-kit/src/crane_tests.rs), [`conveyor_tests.rs`](../crates/machine-joint-kit/src/conveyor_tests.rs),
+[`planar_tests.rs`](../crates/machine-joint-kit/src/planar_tests.rs) and [`dual_tests.rs`](../crates/machine-joint-kit/src/dual_tests.rs); each has its calculation in its comment. No such machine has been measured.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Crane, lift carriage at 4 m: the mast's modal mass, stiffness, frequency, its top's deflection at 1 m/s² | 33/140 · 418.5 + 30 + 0.337865² · 182 = 149.4222 kg; 65462.96 − 265.24 = 65197.72 N/m; 3.32452 Hz; 3.81039 mm | 1e-5 | `the_mast_has_the_hand_calculated_frequency_and_deflection` |
+| The wheel's adhesion at 1 m/s², the stress and the sway with the top 5 mm off | 910.5 / 4800.94 = 0.189651; 5.83333 N/mm²; 1.68932 mm | 1e-5 | `adhesion_stress_and_sway_are_the_hand_calculated_ones` |
+| The velocity terms of crane and inclined belt | Lagrange's equation of their energies, by differences; the slope's pull 102.1742 N at 10° | 1e-5 | `the_velocity_terms_follow_from_the_energies`, `the_inclined_belts_terms_follow_from_the_energies` |
+| The mast's ringing after a travel at the top | shaped, under a third of the unshaped and under 0.5 mm | as stated | `the_shaped_travel_leaves_the_mast_at_rest` |
+| Belt at a steady 1 m/s: pull, strands, grip, sag, creep | 154.2664 + 117.6798 = 271.9462 N; 1635.97 and 1364.03 N; 0.181207; 0.778105 %; 0.687472 mm/s | 1e-3 to 5e-3 | `a_steady_belt_takes_the_hand_calculated_pull_tensions_and_creep` |
+| A belt pretensioned with 300 N only | slips at 600 · (e^(0.35π) − 1)/(e^(0.35π) + 1) = 300.150 N | 2e-3 | `a_slack_belt_slips_at_eulers_and_eytelweins_limit` |
+| Goods on a belt started at 6 m/s² | speed up at 0.4 g = 3.92266 m/s² | 5e-3 | `goods_slip_where_the_belt_starts_faster_than_their_friction` |
+| The floating mover with its payload: coil loss at 1 and 2.5 mm, gap tilted | 1.8 Ω · 3.693838² = 24.5600 W; · e^(4π 1.5/30) = 46.0367 W; 2.5 − 59 sin 0.02 = 1.320079 mm | 2e-3 | `the_floating_mover_takes_the_hand_calculated_power` |
+| The six drives against the four arrays | A Aᵀ of the eight forces is diagonal with the drives' constants squared | 1e-12 | `six_drives_lose_what_the_four_arrays_coils_lose` |
+| The moment that holds a speeding mover upright | (0.6 · 0.03985 + 0.23 · 0.004925) · 10 = 0.2504275 N m | 1e-9 | `speeding_up_asks_for_the_hand_calculated_torque` |
+| Each of the two arms | the mass matrix and velocity terms of the SCARA at the same joints and payload | 1e-9 | `each_arm_feels_the_scaras_own_mass_matrix` |
+| The arms' cycle and one that brings both into the middle | the first keeps over 0.1 m, the second fails `self-collision` | as stated | `arms_that_take_turns_keep_clear_and_arms_that_do_not_are_told` |
+
 ## Hand calculations: fault injection
 
 The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)): tests in `sim-machines/tests/faults*.rs` (single axis unless said), the leak in `sim_components::pneumatic`. Each test is seen to fail with its change taken out (CONTRIBUTING rule 2). What the shipped laws say is an estimate (see [what is not validated](#what-is-not-validated)); these tests check that a law is applied as written.
@@ -1560,6 +1581,9 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 - **Strength and margins of a real machine.** No part has been tested to failure and no loop's disk margin measured on a drive.
 
 - **The delta picker D3's geometry, masses and stiffnesses.** Autonox keeps them behind a registration; the arm lengths are scaled from Williams' estimate of an ABB IRB 360, the masses estimated. Its cycle time is compared with ABB's and Omron's printed figures, not asserted (they round the corners and run faster). Its forearms are rigid rods (their spin about their own axis with an estimated inertia), its upper arms' bending stiffnesses (in and out of their planes) estimates for a carbon tube; neither is compared with a measured delta.
+- **Stacker crane, belt conveyor, planar motor, dual-arm SCARA and hydraulic axis against real ones.** None has been measured.
+  Masses, frictions and stiffnesses are estimates; the planar motor's coils (force constant, resistance, the field over the gap) are
+  not published by any maker, so its powers and currents are orders of magnitude, not a maker's.
 - **The overhead crane against a real crane.** No crane has been measured: its masses, the rope's EA and damping, the
   rolling coefficient, the brake's torque and the drives' tuning are estimates. As shipped the load is one point mass on a
   massless rope, the bridge one drive, the drives rigid, and pick and set-down are quasi-static. The switches

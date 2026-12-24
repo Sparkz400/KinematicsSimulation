@@ -96,6 +96,10 @@ cam-indexer	Indexing table with cam index drive
 mover-track	Mover track (independent movers on a closed loop)
 overhead-crane	Overhead crane (bridge, trolley, hoist)
 toggle-press-screw	Toggle press driven by a ball screw
+dual-scara	Dual-arm SCARA (URDF)
+stacker-crane	Storage and retrieval machine (miniload crane)
+belt-conveyor	Belt conveyor
+planar-motor	Planar motor with a floating mover
 ```
 
 A machine file is run like a registered machine: `sim-cli verdicts --machine-file machines/h-bot.toml`, or `sim-app --machine-file machines/h-bot.toml`.

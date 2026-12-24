@@ -2072,6 +2072,50 @@ the transmissions in [mechanisms](mechanisms.md#ball-screw). One `chain::JointMa
   The worm's motor spins about the worm's own axis (`worm.motor_axis`, across z), a planetary gear's rotor about z with
   the table, a strain wave gear's against it.
 
+## Stacker crane, belt conveyor, planar motor, two SCARA arms (joint kit)
+
+One `chain::JointMachine` each; what the machines are: [mechanisms](mechanisms.md#two-scara-arms-on-one-base-dual-scara).
+
+**Stacker crane** ([`crane.rs`](../crates/machine-joint-kit/src/crane.rs)). Joints x, z, y and the passive deflection u of
+the mast's top. A body at the height h goes with x + φ(h/H) u, φ(s) = (3 s² − s³)/2, the cantilever's shape under a force at
+its top; m_c the chassis, μ the mast's mass per metre, m_t its top, m_l the lift carriage and all on it at s_l:
+
+```text
+T = m_c ẋ²/2 + μ/2 ∫(ẋ + φ u̇)² dh + m_t (ẋ + u̇)²/2 + m_l (ẋ + d/dt(φ u))²/2 + m_l ż²/2 + (m_1/4 + m_2) ẏ²/2
+V = m_l g z + k u²/2 − u² g/(2H) (m_t 6/5 + μ H 3/8 + m_l G(s_l)),   k = 3 E I/H³,   G(s) = ∫φ'² ds
+```
+
+The last term of V is the weights' sinking as the mast leans; a mast that it would topple is refused. Modal mass
+33/140 μH + m_t + φ² m_l. With `effects.mast_flex` off the mast is rigid. Signals: `mast.deflection`, `mast.sway` (φ u while the
+fork is out, else 0), `mast.stress` = 3 E u e/H² (e half the mast's depth), `travel.adhesion` = F over the driven wheel's
+load, its share of the weight less the moment of the inertia forces over the wheelbase. Not modelled: bending across the
+aisle, the mast's second shape, the belts' pull on the mast's top, the top guide's play, the shuttle of the wheels.
+
+**Belt conveyor** ([`conveyor.rs`](../crates/machine-joint-kit/src/conveyor.rs)). Joint s, the drum's surface travel, and two
+passive slips: b of the belt on the drum, l of the goods on the belt. The belt runs at ṡ + ḃ, the goods at ṡ + ḃ + l̇.
+
+```text
+W = C f g (m_R + (m_belt + m_l) cos δ) + μ_h m_h g cos δ         against the belt's motion (DIN 22101; m_h held at the stop)
+T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
+F = F_max tanh(EA Δv/(v F_max))                                  creep F/EA of the drum's speed, slip at F_max
+goods:  μ m_l g cos δ tanh(l̇/v_s),   sag between two rollers  q g a/(8 T2)
+```
+
+v is at least `drum.creep_speed_m_s`, so a standing drum holds the belt like a damper, not like a lock: a loaded incline creeps
+at standstill. Not modelled: waves along the belt (a short one), its tracking, its flexing beyond C.
+
+**Planar motor** ([`planar.rs`](../crates/machine-joint-kit/src/planar.rs)). Joints x, y, z, rx, ry, rz at the middle p of the
+magnets' underside, each a direct drive. Four arrays in a pinwheel at (±d, ±d), d = a/4, each with a force upwards and one along the
+floor; the least copper loss for a wrench is Σ F_i² = F_z²/4 + (F_x² + F_y²)/2 + (M_x² + M_y² + M_z²)/(4 d²), without
+cross terms, so six drives with k_x = k_y = k_z/√2 and k_z d for the moments lose what the coils lose; other constants are
+refused. `coils.power` = Σ R I² e^(4π(z − z_ref)/λ). The load's mass centre h above p: T with the speed ṗ + h (ṙy, −ṙx, 0),
+V = g (m z − m h (rx² + ry²)/2), for small tilts; tilted until its edge lands on the tiles, it meets a stop. Not modelled: the
+force ripple over the tiles' seams, the drives' voltage falling with the height, single coils' currents, several movers.
+
+**Two SCARA arms** ([`dual.rs`](../crates/machine-joint-kit/src/dual.rs)). Two `arm::Arm` of the [SCARA](#arms-in-tool-space-scara-six-axis-arm)'s
+closed form, M block diagonal. The parts of the two arms are held against each other by `Mechanism::collision_arms`. Refused:
+`link_bending`, `link_bending_reaction`.
+
 ## Palletiser
 
 Source: [`arm.rs`](../crates/machine-joint-kit/src/arm.rs), [`config/palletiser.toml`](../crates/machine-joint-kit/config/palletiser.toml)

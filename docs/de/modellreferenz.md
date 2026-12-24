@@ -2078,6 +2078,51 @@ die Übertragungen unter [Mechanismen](mechanismen.md#kugelgewindetrieb). Je ein
   Der Motor der Schnecke dreht um die eigene Achse der Schnecke (`worm.motor_axis`, quer zu z), der Rotor eines Planetengetriebes um z mit
   dem Tisch, der eines Wellgetriebes dagegen.
 
+## Regalbediengerät, Gurtförderer, Planarmotor, zwei SCARA-Arme (Gelenkbaukasten)
+
+Je eine `chain::JointMachine`; was die Maschinen sind: [Mechanismen](mechanismen.md#zwei-scara-arme-auf-einem-gestell-dual-scara).
+
+**Regalbediengerät** ([`crane.rs`](../../crates/machine-joint-kit/src/crane.rs)). Gelenke x, z, y und die passive Auslenkung u der
+Mastspitze. Ein Körper in der Höhe h geht mit x + φ(h/H) u, φ(s) = (3 s² − s³)/2, der Form des Kragträgers unter einer Kraft an
+der Spitze; m_c das Fahrgestell, μ die Masse des Masts je Meter, m_t seine Spitze, m_l der Hubwagen mit allem darauf bei s_l:
+
+```text
+T = m_c ẋ²/2 + μ/2 ∫(ẋ + φ u̇)² dh + m_t (ẋ + u̇)²/2 + m_l (ẋ + d/dt(φ u))²/2 + m_l ż²/2 + (m_1/4 + m_2) ẏ²/2
+V = m_l g z + k u²/2 − u² g/(2H) (m_t 6/5 + μ H 3/8 + m_l G(s_l)),   k = 3 E I/H³,   G(s) = ∫φ'² ds
+```
+
+Das letzte Glied von V ist das Absinken der Gewichte, wenn der Mast sich neigt; ein Mast, den es umwürfe, wird abgelehnt. Modale
+Masse 33/140 μH + m_t + φ² m_l. Ohne `effects.mast_flex` ist der Mast starr. Signale: `mast.deflection`, `mast.sway` (φ u, solange
+die Gabel draußen ist, sonst 0), `mast.stress` = 3 E u e/H² (e die halbe Tiefe des Masts), `travel.adhesion` = F durch die Last des
+Antriebsrads, sein Anteil am Gewicht weniger dem Moment der Trägheitskräfte über den Radstand. Nicht abgebildet: Biegung quer zur
+Gasse, die zweite Form des Masts, der Zug der Riemen an der Mastspitze, das Spiel der oberen Führung.
+
+**Gurtförderer** ([`conveyor.rs`](../../crates/machine-joint-kit/src/conveyor.rs)). Gelenk s, der Weg des Trommelumfangs, und zwei
+passive Schlupfwege: b des Gurts auf der Trommel, l der Ware auf dem Gurt. Der Gurt läuft mit ṡ + ḃ, die Ware mit ṡ + ḃ + l̇.
+
+```text
+W = C f g (m_R + (m_Gurt + m_l) cos δ) + μ_h m_h g cos δ         gegen die Bewegung des Gurts (DIN 22101; m_h am Anschlag gehalten)
+T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
+F = F_max tanh(EA Δv/(v F_max))                                  Kriechen F/EA der Trommelgeschwindigkeit, Schlupf bei F_max
+Ware:  μ m_l g cos δ tanh(l̇/v_s),   Durchhang zwischen zwei Rollen  q g a/(8 T2)
+```
+
+v ist mindestens `drum.creep_speed_m_s`: Eine stehende Trommel hält den Gurt wie ein Dämpfer, nicht wie eine Sperre; eine beladene
+Steigung kriecht im Stillstand. Nicht abgebildet: Wellen längs des (kurzen) Gurts, sein Geradlauf, seine Biegung über C hinaus.
+
+**Planarmotor** ([`planar.rs`](../../crates/machine-joint-kit/src/planar.rs)). Gelenke x, y, z, rx, ry, rz in der Mitte p der
+Magnetunterseite, je ein Direktantrieb. Vier Magnetfelder im Windrad bei (±d, ±d), d = a/4, je mit einer Kraft nach oben und einer längs
+des Bodens; der kleinste Kupferverlust für Kraft und Moment ist Σ F_i² = F_z²/4 + (F_x² + F_y²)/2 + (M_x² + M_y² + M_z²)/(4 d²), ohne
+gemischte Glieder: Sechs Antriebe mit k_x = k_y = k_z/√2 und k_z d für die Momente verlieren, was die Spulen verlieren; andere
+Konstanten werden abgelehnt. `coils.power` = Σ R I² e^(4π(z − z_ref)/λ). Der Schwerpunkt der Last liegt h über p: T mit der
+Geschwindigkeit ṗ + h (ṙy, −ṙx, 0), V = g (m z − m h (rx² + ry²)/2), für kleine Neigungen; geneigt, bis seine Kante auf den Kacheln
+landet, trifft der Mover einen Anschlag. Nicht abgebildet: die Kraftwelligkeit über den Fugen der Kacheln, die mit der Höhe fallende
+Spannung der Antriebe, die Ströme einzelner Spulen, mehrere Mover.
+
+**Zwei SCARA-Arme** ([`dual.rs`](../../crates/machine-joint-kit/src/dual.rs)). Zwei `arm::Arm` in der geschlossenen Form des
+[SCARA](#arme-im-werkzeugraum-scara-sechsachsiger-arm), M blockdiagonal. Die Teile der beiden Arme hält `Mechanism::collision_arms`
+gegeneinander. Abgelehnt: `link_bending`, `link_bending_reaction`.
+
 ## Palettierer
 
 Quelle: [`arm.rs`](../../crates/machine-joint-kit/src/arm.rs), [`config/palletiser.toml`](../../crates/machine-joint-kit/config/palletiser.toml)

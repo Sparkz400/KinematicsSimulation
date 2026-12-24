@@ -55,6 +55,7 @@ Die Testdateien, in den Tabellen so abgekürzt (die Kurznamen sind die der Modul
 - [Handrechnungen: Kniehebelpresse](#handrechnungen-kniehebelpresse)
 - [Handrechnungen: Rundschalttisch](#handrechnungen-rundschalttisch)
 - [Handrechnungen: Brückenkran](#handrechnungen-brückenkran)
+- [Handrechnungen: Regalbediengerät, Gurtförderer, Planarmotor, Doppel-SCARA](#handrechnungen-regalbediengerät-gurtförderer-planarmotor-doppel-scara)
 - [Handrechnungen: eingespeiste Fehler](#handrechnungen-fehlereinspeisung)
 - [Reibungsvorsteuerung in den mitgelieferten Konfigurationen](#reibungsvorsteuerung-in-den-mitgelieferten-konfigurationen)
 - [Herstellerformeln und Herstellerdokumente](#herstellerformeln-und-herstellerunterlagen)
@@ -865,6 +866,26 @@ Der Kran von `machine-overhead-crane` (Tests in seinem `src/tests.rs`): Seilroll
 | Input Shaping gegen das Pendeln | Eine Fahrt an 2 m Seil: Der ZVD lässt weniger als ein Zehntel des ungeformten Pendelns übrig (0,072 m ungeformt, 3e-5 m geformt). Heben von 4 auf 2 m während einer Fahrt von 7 m: der Seillänge folgend 0,012 m, unter einem Drittel eines auf die Länge eines der beiden Enden eingestellten ZVD (0,047, 0,041 m), unter einem Zehntel des ungeformten (0,43 m) | wie angegeben | `the_shaper_cancels_the_sway_and_following_the_rope_length_beats_a_fixed_period` |
 | Der Standardzyklus | Geformt besteht jedes Prüfurteil, die Seilkraft bleibt auf 7 % am Gewicht der Last, das Seil wird nie schlaff; ungeformt fällt `residual-sway` durch | wie angegeben | `the_default_cycle_passes_with_the_shaper_and_leaves_the_load_swinging_without` |
 
+## Handrechnungen: Regalbediengerät, Gurtförderer, Planarmotor, Doppel-SCARA
+
+Tests in [`crane_tests.rs`](../../crates/machine-joint-kit/src/crane_tests.rs), [`conveyor_tests.rs`](../../crates/machine-joint-kit/src/conveyor_tests.rs),
+[`planar_tests.rs`](../../crates/machine-joint-kit/src/planar_tests.rs) und [`dual_tests.rs`](../../crates/machine-joint-kit/src/dual_tests.rs); jeder hat seine Rechnung im Kommentar. Keine solche Maschine wurde gemessen.
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Regalbediengerät, Hubwagen bei 4 m: modale Masse, Steifigkeit und Frequenz des Masts, Auslenkung der Spitze bei 1 m/s² | 33/140 · 418,5 + 30 + 0,337865² · 182 = 149,4222 kg; 65462,96 − 265,24 = 65197,72 N/m; 3,32452 Hz; 3,81039 mm | 1e-5 | `the_mast_has_the_hand_calculated_frequency_and_deflection` |
+| Kraftschluss des Rads bei 1 m/s², Spannung und Schwanken bei 5 mm Auslenkung der Spitze | 910,5 / 4800,94 = 0,189651; 5,83333 N/mm²; 1,68932 mm | 1e-5 | `adhesion_stress_and_sway_are_the_hand_calculated_ones` |
+| Die Geschwindigkeitsglieder von Regalbediengerät und geneigtem Gurt | Lagranges Gleichung aus ihren Energien, durch Differenzen; der Hangabtrieb 102,1742 N bei 10° | 1e-5 | `the_velocity_terms_follow_from_the_energies`, `the_inclined_belts_terms_follow_from_the_energies` |
+| Das Nachschwingen des Masts nach einer Fahrt oben | mit Shaper unter einem Drittel des ungeformten und unter 0,5 mm | wie angegeben | `the_shaped_travel_leaves_the_mast_at_rest` |
+| Gurt bei stetigen 1 m/s: Zug, Trume, Reibschluss, Durchhang, Kriechen | 154,2664 + 117,6798 = 271,9462 N; 1635,97 und 1364,03 N; 0,181207; 0,778105 %; 0,687472 mm/s | 1e-3 bis 5e-3 | `a_steady_belt_takes_the_hand_calculated_pull_tensions_and_creep` |
+| Ein Gurt mit nur 300 N Vorspannung | rutscht bei 600 · (e^(0,35π) − 1)/(e^(0,35π) + 1) = 300,150 N | 2e-3 | `a_slack_belt_slips_at_eulers_and_eytelweins_limit` |
+| Ware auf einem mit 6 m/s² angefahrenen Gurt | beschleunigt mit 0,4 g = 3,92266 m/s² | 5e-3 | `goods_slip_where_the_belt_starts_faster_than_their_friction` |
+| Der schwebende Mover mit Nutzlast: Spulenverlust bei 1 und 2,5 mm, Spalt geneigt | 1,8 Ω · 3,693838² = 24,5600 W; · e^(4π 1,5/30) = 46,0367 W; 2,5 − 59 sin 0,02 = 1,320079 mm | 2e-3 | `the_floating_mover_takes_the_hand_calculated_power` |
+| Die sechs Antriebe gegen die vier Magnetfelder | A Aᵀ der acht Kräfte ist diagonal mit den Quadraten der Antriebskonstanten | 1e-12 | `six_drives_lose_what_the_four_arrays_coils_lose` |
+| Das Moment, das einen beschleunigenden Mover aufrecht hält | (0,6 · 0,03985 + 0,23 · 0,004925) · 10 = 0,2504275 N m | 1e-9 | `speeding_up_asks_for_the_hand_calculated_torque` |
+| Jeder der beiden Arme | Massenmatrix und Geschwindigkeitsglieder des SCARA in denselben Gelenklagen mit derselben Nutzlast | 1e-9 | `each_arm_feels_the_scaras_own_mass_matrix` |
+| Der Zyklus der Arme und einer, der beide in die Mitte bringt | der erste hält über 0,1 m, der zweite fällt bei `self-collision` durch | wie angegeben | `arms_that_take_turns_keep_clear_and_arms_that_do_not_are_told` |
+
 ## Handrechnungen: Fehlereinspeisung
 
 Die Fehler aus `[[fault]]` ([Modellreferenz](modellreferenz.md#fehlereinspeisung)): Tests in `sim-machines/tests/faults*.rs` (Einzelachse, wo nichts anderes steht), die Leckage in `sim_components::pneumatic`. Von jedem Test wurde gesehen, dass er ohne seine Änderung durchfällt (Regel 2 in CONTRIBUTING). Was die mitgelieferten Gesetze sagen, ist eine Schätzung (siehe [was nicht validiert ist](#was-nicht-validiert-ist)); diese Tests prüfen, dass ein Gesetz so angewendet wird, wie es geschrieben steht.
@@ -1374,6 +1395,9 @@ Tests in [`mimo.rs`](../../crates/sim-components/src/mimo.rs) und [`full_physics
 - **Festigkeit und Reserven einer realen Maschine.** Kein Teil wurde bis zum Versagen geprüft und keine Scheibenreserve eines Regelkreises an einem Antrieb gemessen.
 
 - **Geometrie, Massen und Steifigkeiten des Delta-Pickers D3.** Autonox hält sie hinter einer Registrierung; die Armlängen sind aus Williams' Schätzung eines ABB IRB 360 skaliert, die Massen geschätzt. Seine Zykluszeit wird mit den gedruckten Zahlen von ABB und Omron verglichen, nicht geprüft (sie verschleifen die Ecken und fahren schneller). Seine Unterarme sind starre Stangen (ihre Eigendrehung mit einer geschätzten Trägheit), die Biegesteifigkeiten seiner Oberarme (in und aus ihren Ebenen) Schätzungen für ein Kohlefaserrohr; keines von beidem ist mit einem gemessenen Delta verglichen.
+- **Regalbediengerät, Gurtförderer, Planarmotor, Doppel-SCARA und Hydraulikachse gegen reale.** Keine wurde gemessen. Massen,
+  Reibungen und Steifigkeiten sind geschätzt; die Spulen des Planarmotors (Kraftkonstante, Widerstand, das Feld über dem Spalt)
+  veröffentlicht kein Hersteller: Seine Leistungen und Ströme sind Größenordnungen, nicht die eines Herstellers.
 - **Der Brückenkran gegen einen realen Kran.** Kein Kran wurde gemessen: Seine Massen, EA und Dämpfung des Seils, der Rollwiderstandsbeiwert, das Moment der Bremse und die Einstellung der Antriebe sind Schätzungen. Im Auslieferungszustand ist die Last eine Punktmasse an einem masselosen Seil, die Brücke ein Antrieb, die Antriebe starr, und Aufnehmen und Absetzen sind quasistatisch. Die Schalter `effects.rope_mass`, `hook_block` (Haken und Last als Doppelpendel), `joint_elasticity` (elastische Antriebe), `bridge_skew` und `floor_contact` (die auf dem Boden stehende Last, ein ruckartiges Anheben, ein schlaffes Seil beim Absetzen) fügen diese Effekte hinzu; jeder ist durch eigene Tests geprüft, nicht an einem Kran (das Anschlagmittel der Hakenflasche ist ein Seil, das am Boden schlaff wird). In keinem Fall modelliert: die Biegung des Seils an der Seilrolle und seine Verdrehung. Das Restpendeln ist die Amplitude eines freien Pendels während der Verweilzeit, nicht das, was ein Pendelsensor eines realen Krans anzeigt; der Input Shaper ist nur am eigenen Pendel des Modells geprüft. Die SciPy-Referenz prüft die Integration, nicht die Gleichungen.
 
 **Gegen eine reale Maschine: eine öffentliche Messung.**

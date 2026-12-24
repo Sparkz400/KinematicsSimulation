@@ -21,6 +21,10 @@ Konfigurationsschlüssel sind englische Bezeichner und in beiden Sprachen gleich
 - [Pneumatikzylinder neben Servoachsen](#pneumatikzylinder-neben-servoachsen-machinecylinder)
 - [Auf- und Abwickler mit Tänzer](#auf--und-abwickler-mit-tänzer-machine-winder)
 - [Brückenkran](#brückenkran-machine-overhead-crane)
+- [Zwei SCARA-Arme auf einem Gestell](#zwei-scara-arme-auf-einem-gestell-dual-scara)
+- [Regalbediengerät](#regalbediengerät-stacker-crane)
+- [Gurtförderer mit Antrieb](#gurtförderer-mit-antrieb-belt-conveyor)
+- [Planarmotor](#planarmotor-planar-motor)
 - [Was von Hand nachgerechnet ist](#was-von-hand-nachgerechnet-ist)
 - [Grenzen](#grenzen)
 
@@ -36,6 +40,10 @@ Konfigurationsschlüssel sind englische Bezeichner und in beiden Sprachen gleich
 | `scara` | SCARA-Roboter, `urdf/scara.urdf` | Wellgetriebe; die Pinole auf einem Kugelgewindetrieb | Gelenke (rad, m, rad), oder x, y, z, c im Werkzeugraum | `strain-wave-life`, die Prüfungen der Spindel an Gelenk 3 |
 | `palletiser` | Vierachs-Palettierer, `urdf/palletiser.urdf`, ein Parallelogramm hält den Flansch waagerecht | Getriebe i = 160, das Wellgetriebe des Flanschs 50 | x, y, z, rz (ausgeliefert im Werkzeugraum), oder die vier Motorgelenke | `strain-wave-life` je Gelenk |
 | `arm-on-track` | der Sechsachsroboter auf einem Schlitten von 80 kg auf einer Bodenschiene von 4 m, `urdf/arm-on-track.urdf` | die Schiene: ein Ritzel auf einer Zahnstange hinter einem Planetengetriebe i = 10; der Arm wie `urdf-arm` | die Schiene (m) und die sechs Gelenke (rad), oder im Werkzeugraum die Schiene neben x, y, z, rx, ry, rz | `rack-feed-force`, `gearbox-radial-load` an der Schiene; `guide-load`, `guide-life` ihrer Führungswagen; `strain-wave-life` je Armgelenk |
+| `dual-scara` | zwei SCARA-Arme mit je drei Gelenken auf einem Gestell, ihre Füße 0,5 m auseinander, zweimal `urdf/dual-scara.urdf` | Wellgetriebe i = 100 und 80; die Pinolen auf Kugelgewindetrieben | beide Flansche, x, y, z, x2, y2, z2 (m) | `strain-wave-life`, die Prüfungen der Spindel an den Gelenken 3 und 6; `self-collision` zwischen den Armen |
+| `stacker-crane` | Regalbediengerät: ein Fahrgestell in einer 20 m langen Gasse, ein biegsamer Mast von 9 m, ein Hubwagen, eine Teleskopgabel nach beiden Seiten | ein Antriebsrad, eine Riementrommel und ein Gabelritzel, je hinter einem Planetengetriebe i = 10 | x längs der Gasse, z nach oben, y der Gabel (m) | `fork-sway`, `mast-stress`, `wheel-adhesion` |
+| `belt-conveyor` | Gurt von 8 m x 0,5 m zwischen zwei Trommeln, mit Ware darauf und weiterer an einem Anschlag | eine Trommel von 160 mm hinter einem Planetengetriebe i = 20, durch Reibung | s des Gurts (m) | `drum-grip`, `conveyor-tension`, `belt-sag`, `load-grip` |
+| `planar-motor` | ein Mover von 118 x 118 mm, der über einem Boden aus Spulenkacheln schwebt | keine: Die Spulen schieben die Magnete | x, y, z (m), rx, ry, rz (rad) | `coil-power`, `mover-gap` |
 | `parallel-scara` | Fünfgelenk mit Parallelogramm-Unterarmen in der waagerechten Ebene (eigenes Crate, keine Gelenkmaschine); Z-Hub und Werkzeugdrehung an der Platte | Planetengetriebe i = 20 an den Armen; der Z-Hub über einen Kugelgewindetrieb 16 x 20 hinter einer Kupplung; die Drehung über ein Planetengetriebe i = 8 | x, y (m), z (m), c (rad) | `screw-speed`, `screw-dn`, `screw-buckling`, `screw-static`, `screw-life` am Z-Hub |
 | `wafer-handler` | R-Theta-Z-Arm aus zwei gleich langen Gliedern in der waagerechten Ebene, Unterarm und Effektor über Bänder 2:1 und 1:2 an die Schulter gekoppelt (eigenes Crate, keine Gelenkmaschine); eine Säule, die sich dreht und hebt | Wellgetriebe i = 50 an Säule und Oberarm; der Hub über einen Kugelgewindetrieb 16 x 10 hinter einer Kupplung | r (m), theta (rad), z (m) | `wafer-slip`, `effector-direction`, `elbow-band-slack`, `wrist-band-slack`; die Prüfungen der Spindel am Hub |
 
@@ -1172,6 +1180,76 @@ Eigene Schalter, in der mitgelieferten Konfiguration aus (das Modell oben): die 
 gegen 265 kg), eine Unterflasche und eine Last, die je für sich schwingen (`effects.hook_block`, ein Doppelpendel), eine Brücke auf zwei Antrieben, die
 schräg laufen kann (`effects.bridge_skew`), Spiel und Verdrehung der Getriebe (`effects.joint_elasticity`) und die beim Aufnehmen und Absetzen auf dem Boden stehende Last
 (`effects.floor_contact`). Weggelassen: die Biegung des Seils an der Seilrolle und das eigene Drehen der Last.
+
+## Zwei SCARA-Arme auf einem Gestell (`dual-scara`)
+
+Zwei Arme von der Art des SCARA nebeneinander, gespiegelt, die Ellbogen nach außen: Die Mitte, in der beide greifen und
+ablegen, gehört beiden. Jeder Arm hat Schulter, Ellbogen und Pinole; die Flansche drehen sich nicht, denn ein viertes
+Gelenk je Arm ergäbe acht Motoren, und eine Maschine hat höchstens sieben. Die Werkzeuglage sind beide Flansche. Auf einem
+starren Gestell spüren die Arme einander nicht; auf einem nachgiebigen (`effects.base_compliance`) treffen sie sich in seinem
+Impuls. `payload` eines Segments ist der Greifer des ersten Arms, der zweite trägt, solange der erste es nicht tut.
+
+Der ausgelieferte Zyklus ist abgestimmt: Je ein Arm arbeitet in der Mitte, während der andere zu seiner Seite ausfährt. Was
+sie auseinanderhält, ist der Plan: Jedes Teil des einen Arms wird über den ganzen Zyklus gegen jedes Teil des anderen gehalten,
+ausgeliefert mit mindestens 172 mm, und unter `profile.min_clearance_m` fällt `self-collision` durch (oder eine Fahrt wird
+abgelehnt).
+
+## Regalbediengerät (`stacker-crane`)
+
+Ein Fahrgestell fährt auf einer Bodenschiene, angetrieben durch den Kraftschluss eines Rads; darauf steht ein Mast, an ihm
+hängt ein Hubwagen an zwei Riemen von einer Trommel, und dessen Teleskopgabel greift 0,75 m weit in die Regale beiderseits
+(der obere Tisch fährt doppelt so weit, wie das Ritzel den mittleren treibt). Ein Behälter von 50 kg; Fahren 2,5 m/s und
+1 m/s², Heben 1,2 m/s, Gabel 1 m/s.
+
+Der Mast biegt sich längs der Gasse, eine Koordinate für die Auslenkung seiner Spitze in der Form, die eine Kraft an der Spitze
+ihm gibt (`effects.mast_flex`): 3,3 Hz mit dem Hubwagen in der Mitte, weniger mit der Last weiter oben. Die Sollwerte der Fahrt
+gehen durch einen ZVD-Shaper (`effects.input_shaping`), der dieser Frequenz mit der Höhe des Hubwagens folgt
+(`effects.shaper_follows_pose`); ohne ihn schwingt der Mast nach, während die Gabel wartet. `fork-sway` beurteilt, wie weit der
+Hubwagen neben seinem Fach steht, solange die Gabel draußen ist, `mast-stress` die Biegung am Mastfuß, `wheel-adhesion` den Anteil
+seiner Last, den das Antriebsrad überträgt.
+
+Der Zyklus ist ein Doppelspiel, wie FEM 9.851 es für die Spielzeit beschreibt: einen Behälter am Übergabeplatz aufnehmen, in P1
+einlagern (ein Fünftel der Gasse, zwei Drittel der Höhe), leer zu P2 fahren (zwei Drittel, ein Fünftel), dort einen aufnehmen und
+zurückbringen.
+
+```text
+sim-cli verdicts stacker-crane
+sim-cli verdicts stacker-crane --set effects.input_shaping=false
+sim-cli modes stacker-crane --axis-index 1
+```
+
+## Gurtförderer mit Antrieb (`belt-conveyor`)
+
+Der Förderer als Maschine: Trommel, Gurt, Tragrollen und Ware. (`[conveyor]` der greifenden Maschinen ist ein bewegtes Ziel ohne
+Antrieb.) Die Antriebstrommel zieht den Gurt durch Reibung. Seine beiden Trume ziehen mit T1 + T2 = 2 T0 der Vorspannung, und
+die Trommel überträgt höchstens, was Euler und Eytelwein zulassen, T1 / T2 = e^(μα); darunter kriecht der Gurt um seine Dehnung auf
+der Trommel, darüber rutscht er durch (`effects.belt_slip`). Der Hauptwiderstand ist C f g m der DIN 22101; gestaute Ware an
+einem Anschlag bremst den Gurt, der unter ihr weiterläuft (`effects.accumulation`); Ware, die der Gurt schneller anfährt, als ihre
+Reibung erlaubt, bleibt zurück (`effects.load_slip`).
+
+Prüfungen: der genutzte Reibschluss der Trommel gegen 1 / 1,3 seiner Grenze (`drum-grip`), das Lasttrum gegen die zulässige
+Gurtzugkraft (`conveyor-tension`), der Durchhang zwischen zwei Rollen unter der Ware (`belt-sag`, 1 %) und der Halt der Ware auf dem
+Gurt (`load-grip`). Der ausgelieferte Zyklus fährt 5 m hin und zurück; mit `cam.run = true` läuft der Gurt nur vorwärts, je Periode
+eine Teilung.
+
+```text
+sim-cli verdicts belt-conveyor
+sim-cli verdicts belt-conveyor --set belt.pretension_n=500
+sim-cli verdicts belt-conveyor --set cam.run=true
+```
+
+## Planarmotor (`planar-motor`)
+
+Ein Mover mit Halbach-Magnetfeldern schwebt über 4 x 2 Spulenkacheln, wie bei XPlanar von Beckhoff, ACOPOS 6D von B&R oder
+Planar Motor Inc.: x und y über den ganzen Boden, z, rx, ry und rz ein wenig. Nichts berührt ihn, also gibt es keine Reibung und kein
+Getriebe, und ohne Strom fällt er. Sechs Direktantriebe stehen für die Spulen (Kräfte längs x, y, z und Momente darum), ihre
+Kraftkonstanten durch die Geometrie der vier Magnetfelder aneinander gebunden, sodass ihre Verluste zusammen die der Spulen sind. Das
+Feld der Magnete fällt mit der Höhe, e^(−2πz/λ): Der Verlust bei 2,5 mm ist 1,87-mal der bei 1 mm.
+
+Größe, Masse, Nutzlast, Geschwindigkeit, Spalt und Winkel des Movers sind die der Hersteller ([catalogue]); die Konstanten der Spulen
+sind nicht veröffentlicht und geschätzt. `coil-power` beurteilt den Verlust der Spulen in der Höhe, in der der Mover ist, `mover-gap`
+die Luft unter seiner tiefsten Ecke, z − a/2 (|sin rx| + |sin ry|); eine Lage, die zu wenig lässt, wird abgelehnt. Der Zyklus nimmt
+ein Teil auf, trägt es um 1,5° geneigt hinüber, dreht es um 8°, setzt es ab und kommt leer zurück.
 
 ## Was von Hand nachgerechnet ist
 
