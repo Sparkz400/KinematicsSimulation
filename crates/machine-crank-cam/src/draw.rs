@@ -17,11 +17,11 @@ pub fn motor_behind(out: &mut Vec<Part>, at: V3, rotor: f64, edge: &[V3]) {
     motor(out, &UPRIGHT, at, rotor, edge);
 }
 
-/// The cable of a motor that `motor` has drawn without one, from its plug (`rot` and `at` as the motor's) down to the floor
-/// under all of `out`, behind the machine.
-pub fn cable_to_floor(out: &mut Vec<Part>, rot: &M3, at: V3) {
+/// The cable of a motor that `motor` has drawn without one, from its plug (`rot` and `at` as the motor's) down to the `floor`,
+/// behind the machine.
+pub fn cable_to_floor(out: &mut Vec<Part>, rot: &M3, at: V3, floor: f64) {
     let [plug, over] = behind(0.0).plug(rot, at);
-    let floor = sim_core::scene::lowest(out) + 0.01;
+    let floor = floor + 0.01;
     let back = |y: f64, z: f64| [over[0], over[1].max(plug[1]) + y, z];
     draw::motor_cable(out, &[plug, over, back(0.06, over[2].min(plug[2]) - 0.02), back(0.1, floor), back(0.16, floor)]);
 }

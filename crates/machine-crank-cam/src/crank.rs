@@ -338,7 +338,10 @@ impl Mechanism for SliderCrank {
         let tilt = sim_core::draw::inclined(self.beta);
         let at = |a: f64, b: f64| sim_core::draw::apply(&tilt, [a, 0.0, b]);
         out.parts.extend(parts.into_iter().map(|p| p.carried(&tilt, [0.0; 3])));
-        cable_to_floor(&mut out.parts, &tilt, [0.0, 0.09, 0.0]);
+        // The floor is under all of the slider's way with its load, wherever it is now.
+        let far = block("slider", [end - 0.16, -0.05, -0.06], [end + 0.02, 0.05, 0.06], DARK).carried(&tilt, [0.0; 3]);
+        let floor = sim_core::scene::lowest(&out.parts).min(sim_core::scene::lowest(&[far]));
+        cable_to_floor(&mut out.parts, &tilt, [0.0, 0.09, 0.0], floor);
         out.labels.push(Label {
             pos: at(0.0, web + 0.08),
             owner_key: "motor-joint-1",

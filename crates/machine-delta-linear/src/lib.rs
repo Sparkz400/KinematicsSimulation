@@ -1835,7 +1835,13 @@ impl Machine for LinearDelta {
             let plug = motor.plug(&rot, add(apply(&rot, [axis, t + 0.015, top]), foot));
             let over = ceiling[2] + 0.07;
             let [x, y, _] = plug[1];
-            let way = [plug[0], plug[1], [0.9 * x, 0.9 * y, over], [0.5 * x, 0.5 * y, over], [0.0, 0.0, over + 0.05]];
+            let way = [
+                plug[0],
+                plug[1],
+                [0.9 * x, 0.9 * y, over],
+                [0.5 * x, 0.5 * y, over],
+                [0.15 * x, 0.15 * y, over - 0.02],
+            ];
             draw::motor_cable(&mut out.parts, &way);
             let pair = &rods[2 * k..2 * k + 2];
             for [from, to] in pair.iter().flatten().copied() {

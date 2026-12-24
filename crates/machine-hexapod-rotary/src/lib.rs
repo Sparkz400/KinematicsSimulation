@@ -1112,8 +1112,11 @@ impl Mechanism for RotaryPlatform {
         let r = Geometry::rotation(&tool);
         let p = [tool[0], tool[1], tool[2]];
         let legs = self.geo.legs_at(q, p, &r);
+        // Which way is out of the machine along each crank's axis: the axes of a pair point opposite ways.
+        let outwards = |i: usize| if dot(self.geo.axis[i], self.geo.base[i]) > 0.0 { 1.0 } else { -1.0 };
         // The frame lies under the gearboxes, clear of the cranks.
-        let under = |i: usize| add(self.geo.base[i], add(scale(self.geo.axis[i], -0.07), [0.0, 0.0, -0.065]));
+        let under =
+            |i: usize| add(self.geo.base[i], add(scale(self.geo.axis[i], 0.07 * outwards(i)), [0.0, 0.0, -0.065]));
         for i in 0..6 {
             let next = (i + 1) % 6;
             out.parts.push(Part::new(
@@ -1138,22 +1141,30 @@ impl Mechanism for RotaryPlatform {
                 let across = draw::facing(k, [0.0, 0.0, 1.0]);
                 out.parts.push(Part::new("ball-joint", ball, joint, [0.7, 0.7, 0.74]).facing(across).seen());
             }
-            // A positive crank angle lifts the crank from its zero direction: right-handed about its axis.
+            // The motors stand outside, those of a pair mirrored. A positive crank angle lifts the crank from its zero
+            // direction, right-handed about its axis k: clockwise for a motor whose shaft points along -k.
+            let side = outwards(i);
             let motor = Motor {
                 size: [0.09, 0.14, 0.09],
                 gearbox: Some([0.042, 0.09]),
                 rotor: rotors[i],
-                reversed: false,
+                reversed: side > 0.0,
                 color: [0.9, 0.45, 0.1],
             };
-            let plug = draw::swing_drive(&mut out.parts, b, k, [0.0, 0.0, 1.0], 0.05, 0.0, motor);
-            let foot = |f: f64, z: f64| [f * b[0] - 0.2 * k[0], f * b[1] - 0.2 * k[1], b[2] + z];
+            let plug = draw::swing_drive(&mut out.parts, b, scale(k, -side), [0.0, 0.0, 1.0], 0.05, 0.0, motor);
+            // To a box on the frame between the pair's motors, over their middle's way out.
+            let middle = scale(add(under(i), under(i ^ 1)), 0.5);
+            let out_by = |by: f64, z: f64| {
+                let radius = middle[0].hypot(middle[1]);
+                let beside = scale(sub(under(i), middle), 0.02 / norm(sub(under(i), middle)).max(1e-9));
+                add(add(scale([middle[0], middle[1], 0.0], 1.0 + by / radius), [0.0, 0.0, middle[2] + z]), beside)
+            };
             draw::motor_cable(
                 &mut out.parts,
-                &[plug[0], plug[1], foot(1.25, 0.05), foot(1.4, -0.07), foot(1.7, -0.07)],
+                &[plug[0], plug[1], out_by(0.16, 0.05), out_by(0.05, 0.03), out_by(0.0, 0.03)],
             );
             out.labels.push(Label {
-                pos: add(b, add(scale(k, -0.3), [0.0, 0.0, -0.05])),
+                pos: add(b, add(scale(k, 0.3 * side), [0.0, 0.0, -0.05])),
                 owner_key: MOTOR_KEYS[i],
                 value: rotor_speeds[i] * 60.0 / TAU,
                 unit_key: "unit-rpm",
