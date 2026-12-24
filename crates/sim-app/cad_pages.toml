@@ -1,0 +1,15 @@
+# Where a maker gives out the CAD data of its parts, by the maker's folder in catalog/. Opened in the user's own browser at
+# a click, never read by the app: most makers let nobody but their visitors load the files, and none lets us pass them on.
+# {number} is the part's order number. Each address answered, or was found through the maker's own pages, on 2026-12-24.
+# Makers without a page known to be theirs (Yaskawa, Mitsubishi, B&R, Apex, item and others) have none here.
+siemens = "https://sieportal.siemens.com/en-ww/products-services/detail/{number}"
+beckhoff = "https://download.beckhoff.com/download/technical_drawings/drive_technology/step/am80xx"
+kollmorgen = "https://www.kollmorgen.com/en-us/developer-network/akm-downloads"
+rexroth = "https://www.boschrexroth.com/en/gb/downloads/cad-files"
+lenze = "https://www.lenze.com/en-ca/services/software-downloads/engineering-data"
+sew = "https://download.sew-eurodrive.com/download/html/27806162/en-EN/41660133771.html"
+festo = "https://www.festo.com/cad"
+hiwin = "https://www.hiwin.de/en/cad"
+neugart = "https://www.neugart.com/en/knowledge-news/downloads"
+wittenstein = "https://cad-point.wittenstein-group.com/"
+harmonicdrive = "https://harmonicdrive.de/en/downloads"

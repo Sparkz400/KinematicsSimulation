@@ -9,14 +9,19 @@ mod belt;
 mod cad_files;
 mod cad_view;
 mod desk;
+mod frame;
 mod frames;
+mod hall;
 mod keys;
 mod labels;
+mod lines;
 mod look;
 mod loop_view;
+mod maker_cad;
 mod marks;
 mod measure;
 mod orbit;
+mod person;
 #[cfg(test)]
 mod pictures;
 mod plots_window;
@@ -74,6 +79,7 @@ use sim_components::Command;
 use sim_components::analysis::{Window as Mark, set_window};
 use sim_core::{Config, Part, Scene, Shape};
 use sim_machines::{LANGUAGES, MACHINES};
+use solid::Skin;
 use stage::{Quality, Stage};
 use ui::Action;
 
@@ -115,6 +121,8 @@ struct State {
     themed: bool,
     /// Where the drawn parts were told to find their CAD meshes (`MeshSource`): another, and they are drawn anew.
     meshes: MeshSource,
+    /// The user's folder of makers' CAD files, kept in the settings.
+    cad_folder: Option<String>,
     cad_files: cad_files::Files,
     /// The 3D view's rectangle in logical pixels: (left, top, right, bottom).
     view_rect: [f32; 4],
@@ -433,6 +441,9 @@ fn main() -> AppExit {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
+    state.overlays.around = hall::Surroundings::named(stored.surroundings.as_deref().unwrap_or_default());
+    state.cad_files.look_in(stored.cad_folder.as_deref());
+    state.cad_folder = stored.cad_folder;
     // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
     app.run()
 }
@@ -573,6 +584,8 @@ fn settings_of(state: &State) -> Settings {
         lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
+        surroundings: Some(state.overlays.around.names()),
+        cad_folder: state.cad_folder.clone(),
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
@@ -656,6 +669,7 @@ fn add_app(app: &mut App, model: Model) {
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
+            cad_folder: None,
             cad_files: Default::default(),
             part_ids: Vec::new(),
             view_rect: [0.0; 4],
@@ -697,6 +711,7 @@ fn add_app(app: &mut App, model: Model) {
         .init_resource::<cad_view::Dressed>()
         .add_plugins((stage::add, section::add))
         .add_systems(Startup, (setup, stage::suit_card))
+        .add_systems(First, look::keep_grain.run_if(resource_exists::<Assets<Shader>>))
         .add_systems(
             Update,
             (
@@ -705,6 +720,7 @@ fn add_app(app: &mut App, model: Model) {
                     cad_files::watch,
                     sync_scene,
                     belt::sync_belts,
+                    lines::sync_lines,
                     fill_obstacles,
                     sync_ghost,
                     paint_cad_parts.run_if(any_with_component::<CadPart>),
@@ -713,6 +729,7 @@ fn add_app(app: &mut App, model: Model) {
                     .chain(),
                 marks::draw_ability,
                 (cad_view::draw_links, cad_view::draw_solids, reach_view::draw).chain(),
+                (hall::build, hall::open_up).chain(),
                 (shown::hide_parts, section::cut_parts, measure::read, measure::draw).chain(),
                 (draw_paths, trail::draw, trail::draw_run, trail::look).chain(),
                 orbit_camera,
@@ -1368,7 +1385,8 @@ fn sync_scene(
     }
     // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
     let line = state.model.views.machine_hidden();
-    let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
+    let source =
+        if line { MeshSource::default() } else { MeshSource::with(&state.model, state.cad_files.library.as_ref()) };
     let source = MeshSource { read: state.cad_files.read, ..source };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
@@ -1377,6 +1395,7 @@ fn sync_scene(
         // load. Another config file may bring other CAD meshes, so then everything is drawn anew.
         // Drawn parts that were forgotten (`part_ids` cleared for a new machine or config) are drawn anew too.
         let same_config = source == state.meshes && state.part_ids.len() == state.parts.len();
+        let anew = !same_config || state.parts.is_empty();
         let mut kept = std::collections::HashMap::new();
         let mut seen = std::collections::HashMap::new();
         for (old_index, (entity, material)) in state.parts.drain(..).enumerate() {
@@ -1400,9 +1419,15 @@ fn sync_scene(
             // The colour and finish are set by the move below, as the part is drawn.
             let material = materials.add(StandardMaterial::default());
             // Its simple shape until the file is read, and where it cannot be.
-            if let Some(found) = state.meshes.mesh(part.id, nth)
+            let count = ids.iter().filter(|other| **other == part.id).count();
+            if let Some(mut found) = state.meshes.found(part.id, nth, count)
                 && let Some(world) = state.cad_files.take(&found.file)
+                && let Some(lies) = found
+                    .named
+                    .as_ref()
+                    .map_or(Some(found.place), |named| state.cad_files.lie(&found.file, named, part))
             {
+                found.place = lies;
                 let at = part_transform(part).with_scale(Vec3::ONE) * found.place;
                 let entity = commands.spawn((WorldAssetRoot(world), at, CadPart(index, found.place))).id();
                 state.parts.push((entity, material));
@@ -1439,8 +1464,11 @@ fn sync_scene(
             let beams = if line { Vec::new() } else { stand::beams(&scene.parts, reach, floor) };
             if !beams.is_empty() {
                 state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
-                let bundle = (Mesh3d(meshes.add(stand::mesh(&beams))), MeshMaterial3d(stage.stand.clone()));
-                state.stand = Some(commands.spawn((bundle, marks::Annotation)).id());
+                let (still, rooms) = stand::fixed(&scene.parts, reach).unwrap_or_default();
+                let held: Vec<Part> = still.iter().map(|&i| scene.parts[i].clone()).collect();
+                let whole = Mesh3d(meshes.add(stand::whole(&beams, &held, &rooms, floor).mesh()));
+                let bundle = (whole, MeshMaterial3d(stage.stand.clone()), marks::Annotation);
+                state.stand = Some(commands.spawn(bundle).id());
             }
             (state.fit, state.seen) = (true, None);
             let section = &mut state.overlays.section;
@@ -1452,6 +1480,22 @@ fn sync_scene(
             let width = (high - low).x.max((high - low).z) * 2.2 + 0.6;
             let middle = Vec3::new((low.x + high.x) / 2.0, near.y - 0.001, (low.z + high.z) / 2.0);
             state.floor = Some((commands.spawn(stage.floor(middle)).id(), middle, width));
+        }
+        if anew && !line {
+            // What joins the machine's own frame, as pieces of its bars.
+            let reach = &state.model.session.reach;
+            let (still, rooms) = stand::fixed(&scene.parts, reach).filter(|_| !line).unwrap_or_default();
+            for (i, pieces) in frame::joints(&scene.parts, &still, &rooms, state.floor.map_or(0.0, |f| f.1.y + 1e-3)) {
+                let (entity, material) = &state.parts[i];
+                if !transforms.get(*entity).is_ok_and(|(_, cad, _)| cad.is_some()) {
+                    let back = Transform::from_matrix(look::place(&scene.parts[i]).to_matrix().inverse());
+                    for (skin, solid) in pieces {
+                        let mesh = Mesh3d(meshes.add(solid.moved(back).mesh()));
+                        let own = if skin == Skin::Body { material.clone() } else { textures.skin(skin) };
+                        commands.entity(*entity).with_child((look::Trim, mesh, MeshMaterial3d(own)));
+                    }
+                }
+            }
         }
         state.part_ids = ids;
         // On to the move below: the parts kept were drawn where the last scene had them.
@@ -1477,7 +1521,7 @@ fn sync_scene(
                 Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
                 None => look::place(part),
             };
-            if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
+            if let Some(drawn) = drawn.filter(|d| !matches!(d.design, Design::Belt | Design::Line)) {
                 let size = look::size_of(part);
                 let mut made = drawn.made;
                 // A plate cut otherwise than it was is another solid.
@@ -1755,8 +1799,9 @@ fn orbit_camera(
         let scene = &state.drawn;
         let index = hit.as_ref().and_then(|(hit, met)| {
             let (hit, point) = (*hit, met.point);
-            // A belt is one mesh for all its strips.
-            if let Ok(belt) = belts.get(hit) {
+            // A belt or a cable is one mesh for all its strips, a cable's fittings its children.
+            if let Some(belt) = std::iter::once(hit).chain(parents.iter_ancestors(hit)).find_map(|e| belts.get(e).ok())
+            {
                 return belt::nearest_strip(belt, &scene.parts, point);
             }
             std::iter::once(hit)
@@ -1777,7 +1822,7 @@ fn orbit_camera(
                 let on = if let Some(i) = index {
                     let id = scene.parts[i].id;
                     match look::design(&scene.parts[i], &[]) {
-                        Design::Belt if points => measure::Anchor::Place,
+                        Design::Belt | Design::Line if points => measure::Anchor::Place,
                         _ => measure::Anchor::Part(id, scene.parts[..i].iter().filter(|p| p.id == id).count()),
                     }
                 } else if let Some(link) =
@@ -1850,6 +1895,7 @@ fn orbit_camera(
     }
     let before = state.orbit;
     let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
+    let beside = hall::framed(state);
     let orbit = &mut state.orbit;
     // A drag turns or pans only where it started over the view: one from a panel or a control passing over the view
     // turned the camera.
@@ -1891,7 +1937,9 @@ fn orbit_camera(
         if state.fit || (!state.moved && *last_view != (size, ortho)) {
             let room = if state.posed.is_some() { [24.0; 2] } else { OVERLAY_ROOM };
             let free = room.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
-            if let Some(framed) = orbit::frame(&state.outline, rotation, size.x / size.y, free, ortho) {
+            if let Some(framed) =
+                orbit::frame(&[&state.outline[..], &beside].concat(), rotation, size.x / size.y, free, ortho)
+            {
                 // Going with the tool, the tool stays in the middle.
                 (orbit.target, orbit.distance) = (tool.unwrap_or(framed.0), framed.1);
                 (state.fit, state.moved) = (false, tool.is_some());
@@ -2143,7 +2191,7 @@ fn panels(
                     ui::tools(
                         ui,
                         &state.model,
-                        scene,
+                        (scene, state.cad_files.library.as_deref()),
                         state.panels,
                         &mut actions,
                         state.scroll,
@@ -3372,6 +3420,7 @@ fn developer_hooks(
                 ortho: has("ortho"),
                 frames: has("frames"),
                 turntable: has("turntable"),
+                around: hall::Surroundings::named(&overlays),
                 quality: asked("SIM_APP_QUALITY")
                     .and_then(|id| Quality::from_id(&id))
                     .unwrap_or(state.overlays.quality),

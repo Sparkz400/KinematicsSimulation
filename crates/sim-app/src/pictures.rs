@@ -54,11 +54,11 @@ impl Studio {
         self.0.world_mut().resource_mut::<State>()
     }
 
-    /// Frames until `done`, for a minute at most.
+    /// Frames until `done`, for ten minutes at most: the safety study gives way to all else that runs.
     fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
         let start = std::time::Instant::now();
         while !done(self) {
-            assert!(start.elapsed().as_secs() < 60, "{what}: not within a minute");
+            assert!(start.elapsed().as_secs() < 600, "{what}: not within ten minutes");
             self.0.update();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -87,6 +87,22 @@ impl Studio {
         world.spawn(Screenshot(RenderTarget::Image(picture))).observe(save_to_disk(std::path::PathBuf::from(path)));
         self.until("the picture", |_| path.is_file());
         (0..3).for_each(|_| self.0.update());
+    }
+
+    /// What the view is made of: how many meshes are drawn, how many different ones (equal ones are drawn in one go), and
+    /// their triangles.
+    fn counted(&mut self) -> String {
+        let world = self.0.world_mut();
+        let mut drawn = world.query::<(&Mesh3d, &InheritedVisibility)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let (mut count, mut triangles, mut known) = (0, 0, std::collections::HashSet::new());
+        for (mesh, _) in drawn.iter(world).filter(|(_, seen)| seen.get()) {
+            count += 1;
+            known.insert(mesh.id());
+            let of = |m: &Mesh| m.try_indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+            triangles += meshes.get(&mesh.0).map_or(0, of);
+        }
+        format!("{count} meshes, {} different, {triangles} triangles", known.len())
     }
 
     /// Prints how long `count` frames of the running machine take until the graphics card is done with each, and the card's
@@ -119,7 +135,7 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `low`, `medium`, `high`.
+/// `ortho`, `light`, `low`, `medium`, `high`, `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -146,6 +162,9 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "reach" => overlays.reach = true,
             "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
             "ortho" => overlays.ortho = true,
+            // The caller's: it is the panels', not the view's.
+            "light" => (),
+            "around" => overlays.around = hall::Surroundings::named(value),
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
@@ -200,13 +219,19 @@ fn every_machine_from_two_sides() {
         if let Some(words) = &shows {
             let mut state = studio.state();
             let state = &mut *state;
+            state.panels.light = words.split(';').any(|w| w == "light");
             show(words, &mut state.overlays, &mut state.shown, &state.model.scene.parts);
+            if state.overlays.around.fence {
+                let model = &mut state.model;
+                model.views.start(sim_app::search_views::ViewJob::Safety, model.entry, &model.config, &model.inputs);
+                studio.until("the fence's distance", |s| hall::distance(&s.state().model).is_some());
+            }
         }
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{}-{side}.png", stem(&name)));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
-            println!("{}", path.display());
+            println!("{}: {}", path.display(), studio.counted());
             if let Some(count) = frames {
                 studio.pace(count);
             }

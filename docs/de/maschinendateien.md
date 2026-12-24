@@ -945,6 +945,25 @@ einfache Form.
   ein Körper steht, oder mehr als 100 000 Knoten, mehr als 64-mal ineinander liegende Knoten oder mehr als 10 MB Text hat.
   Eine kleine Datei kann denselben Körper vielfach nennen; deshalb wird gezählt, bevor etwas vorbereitet wird.
 
+**Die Dateien der Hersteller.** Ein Teil, das keine dieser Dateien hat und das die Konfiguration aus dem Katalog nennt
+(`parts.motor`, `parts.gearbox` oder das eigene eines Motors unter `parts.<Motor>`), wird im CAD-Ordner des Benutzers gesucht.
+Er wird an einem angeklickten Teil eingestellt und in den Einstellungen der App gemerkt, nicht in der Konfiguration. Gelesen
+werden `.glb`, `.step`, `.stp` und `.stl`, auch in Ordnern darunter, sechs tief und höchstens 20 000; eine `.zip` muss entpackt
+sein. Eine Datei passt durch ihren Namen:
+
+- Die Bestellnummer steht ganz darin; Großschreibung und was zwischen ihren Zeichen steht, zählen nicht
+  (`1fk2104_4af00_0sb0.stp` für `1FK2104-4AF00-0SB0`).
+- Ein `x` im Namen steht für einen beliebigen Buchstaben oder eine Ziffer (`AM8052-xx0A.stp`).
+- Der Name darf an einem der Striche der Nummer früher enden oder nach der Nummer weitergehen, ab fünf Buchstaben und
+  Ziffern (`AM8052.step` für `AM8052-0F20`). Von mehreren gilt die mit den meisten gemeinsamen Zeichen.
+
+Ein Getriebe wird nach seiner Baugröße gesucht (`PLN070`). Die Datei eines Motors wird nach der `motor_shafts.csv` seines
+Herstellers ausgerichtet: Wellenende, Wellendicke und Flanschkante werden in jeder Richtung gesucht (bei STL auch in mm, m und
+Zoll) und müssen auf 12 % mit dem Katalog übereinstimmen; dann liegt die Flanschfläche auf dem Ende des gezeichneten Motors, und
+die Stecker stehen oben. Ein Motor ohne Zeile dort und jedes Getriebe wird mittig gesetzt und so gedreht, wie es am besten zum
+gezeichneten Teil passt, und abgelehnt, wo es doppelt oder halb so groß ist; welches Ende eines Getriebes sein Abtrieb ist, lässt
+sich so nicht erkennen, „Datei wählen …“ setzt es von Hand.
+
 CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
 nicht in ein Repository, das veröffentlicht wird. Wo die Schlüssel fehlen, werden die Netze im eigenen Ordner
 `assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden (`.glb`, ebenso gelesen).

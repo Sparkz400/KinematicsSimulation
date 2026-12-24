@@ -899,6 +899,23 @@ nothing they name, and says in a message what it leaves out; the part then keeps
   at, or that has more than 100 000 nodes, nodes more than 64 deep in one another or more than 10 MB of text. A small file
   can name the same body many times over, so this is counted before anything is made ready.
 
+**The makers' own files.** A part that has none of these files, and that the config names from the catalogue (`parts.motor`,
+`parts.gearbox`, or a motor's own under `parts.<motor>`), is looked for in the user's CAD folder, which is set at a picked
+part and kept in the app's settings, not in the config. Read are `.glb`, `.step`, `.stp` and `.stl`, also in folders below,
+six deep and 20 000 at most; a `.zip` must be unpacked. A file fits by its name:
+
+- The order number stands in it whole; capitals and what stands between its letters do not count
+  (`1fk2104_4af00_0sb0.stp` for `1FK2104-4AF00-0SB0`).
+- An `x` in the name stands for any one letter or figure (`AM8052-xx0A.stp`).
+- The name may end earlier at one of the number's dashes, or go on after the number, from five letters and figures on
+  (`AM8052.step` for `AM8052-0F20`). Of several the one with the most letters in common is taken.
+
+A gearbox is looked for by its size (`PLN070`). A motor's file is laid by the `motor_shafts.csv` of its maker: the shaft's
+end, its thickness and the flange's edge are looked for in every direction (and, for STL, in mm, m and inches) and must be
+within 12 % of the catalogue; the flange's face then lies on the end of the drawn motor and the connectors stand up. A motor
+without a row there, and every gearbox, is centred and turned as it fits the drawn part best, and refused where it is twice
+as large or half as large; which end of a gearbox is its output cannot be told so, and "Choose a file …" sets it by hand.
+
 Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
 repository you publish. Where the keys are absent, the meshes in the app's own `assets/meshes/<config file name>/`
 folder are still found (`.glb`, read in the same way).

@@ -188,19 +188,21 @@ const FLOOR: f32 = 120.0;
 const SLAB: f32 = 1.0;
 
 /// The studio the parts mirror, as a cubemap: a dark room (a bright one in the light theme) with a floor that bounces a
-/// little light back, a large softbox overhead, a wide one low in front (faces turned to the viewer mirror what is
-/// behind the viewer, a little below the horizon) and two narrow strips behind the machine that its sides mirror. Soft
-/// edges, so that the reflections on flat faces do not cut off hard.
+/// little light back, a large softbox overhead, a wide dim one low in front (faces turned to the viewer mirror what is
+/// behind the viewer, a little below the horizon) and narrow bright strips at the sides and behind the machine. Most of it
+/// is dark: a metal has no colour of its own but what it mirrors, and in a room bright all round it looks like white
+/// plastic. Soft edges, so that the reflections on flat faces do not cut off hard, and each box brighter in its middle.
 pub fn studio(light: bool) -> Image {
     // (where it faces, its width and height as tangents of the half angle, how bright)
     let boxes = [
-        (Vec3::new(0.1, 1.0, 0.2), Vec2::new(0.8, 0.45), 6.0),
-        (Vec3::new(-0.35, 0.1, 1.0), Vec2::new(0.55, 0.35), 4.5),
-        (Vec3::new(0.45, 0.1, -1.0), Vec2::new(0.12, 0.7), 5.0),
-        (Vec3::new(-1.0, 0.15, -0.35), Vec2::new(0.1, 0.8), 5.0),
-        (Vec3::new(1.0, 0.25, 0.25), Vec2::new(0.16, 0.5), 3.0),
+        (Vec3::new(0.1, 1.0, 0.2), Vec2::new(0.75, 0.4), 8.0),
+        (Vec3::new(-0.35, 0.1, 1.0), Vec2::new(0.6, 0.3), 3.4),
+        (Vec3::new(0.45, 0.1, -1.0), Vec2::new(0.1, 0.7), 10.0),
+        (Vec3::new(-1.0, 0.15, -0.35), Vec2::new(0.09, 0.8), 12.0),
+        (Vec3::new(-1.0, 0.1, 0.5), Vec2::new(0.05, 0.6), 8.0),
+        (Vec3::new(1.0, 0.25, 0.25), Vec2::new(0.13, 0.5), 8.0),
     ];
-    let (room, bounce) = if light { (0.55, 0.35) } else { (0.16, 0.2) };
+    let (room, bounce) = if light { (0.42, 0.3) } else { (0.1, 0.16) };
     cubemap(128, |d| {
         let mut bright = room * (1.0 + 0.5 * d.y) + bounce * (-d.y).max(0.0).sqrt();
         for (towards, half, lamp) in boxes {
@@ -211,7 +213,9 @@ pub fn studio(light: bool) -> Image {
             if facing > 0.0 {
                 let p = d / facing;
                 let edge = |at: f32, half: f32| 1.0 - ((at.abs() - half) / (0.25 * half)).clamp(0.0, 1.0);
-                bright += lamp * edge(p.dot(across), half.x) * edge(p.dot(up), half.y);
+                let (x, y) = (p.dot(across), p.dot(up));
+                let middle = 1.0 - 0.45 * (y / (1.25 * half.y)).abs().min(1.0);
+                bright += lamp * middle * edge(x, half.x) * edge(y, half.y);
             }
         }
         // The softboxes a hair cool, the room neutral.
@@ -222,7 +226,7 @@ pub fn studio(light: bool) -> Image {
 /// How bright the room is, in cd/m² where its picture is 1, and how bright the background: so that it is on the screen as
 /// its picture has it.
 fn room_light(light: bool) -> f32 {
-    if light { 1000.0 } else { 1400.0 }
+    if light { 1000.0 } else { 1200.0 }
 }
 const SKY: f32 = 998.0;
 
@@ -498,7 +502,7 @@ const SUN: Vec3 = Vec3::new(2.2, 4.4, 4.2);
 /// The main light and the one from behind, which only rims the edges: where from, how wide (`LAMP`), how much light in lux,
 /// and its colour.
 pub fn lamps(light: bool) -> [(Vec3, f32, f32, Color); 2] {
-    let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
+    let (sun, rim) = if light { (8000.0, 1200.0) } else { (6500.0, 7000.0) };
     [
         (SUN, LAMP, sun, Color::srgb(1.0, 0.985, 0.96)),
         (Vec3::new(-3.0, 2.0, -4.0), LAMP, rim, Color::srgb(0.9, 0.95, 1.0)),
@@ -529,7 +533,12 @@ pub fn light_stage(
         light,
         ortho,
         reach: (shadows.max(0.1).ln() / 1.25f32.ln()).ceil() as i32,
-        pool: [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5],
+        // In the hall the floor goes on to its walls and beyond.
+        pool: if state.overlays.around.hall {
+            [middle.x, middle.z, 0.8 * FLOOR, FLOOR]
+        } else {
+            [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5]
+        },
     };
     if *last == Some(now) {
         return;
