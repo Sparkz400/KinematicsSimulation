@@ -142,10 +142,13 @@ drives_cable_mm2 = 0.0
 drive_least_v = 20.4
 # A holding brake as it opens and as it is held open, one value or one per motor (Siemens 1FK2: 0.6 to 1.5 A and 0.1 to 0.5 A), the
 # least voltage at it (24 V less 10 %), its cores in the motor cable and the [estimate] voltage it does not open at any more.
+# The current is the cold coil's (20 °C); the time it takes to open and the two voltages hold for a coil as warm as
+# `brake_coil_c` (Kendrion, permanent magnet brakes: opening times at 90 % of the voltage and 120 °C operating temperature).
 brake_opening_a = 1.2
 brake_holding_a = 0.35
 brake_least_v = 21.6
 brake_pull_in_v = 16.0
+brake_coil_c = 120.0
 brake_core_mm2 = 1.5
 # [estimate] A valve's coil, one for each cylinder and one for the gripper, and the cable to the farthest one.
 valve_a = 0.1
@@ -170,6 +173,9 @@ heat_transfer_w_m2k = 5.5
 # [estimate] The air around the cabinet, and the warmest its inside may get.
 ambient_c = 30.0
 max_inside_c = 40.0
+# What a breaker loses of its rated current per kelvin above 30 °C, which it is set at (ABB S 200 S, characteristics B and C:
+# about 6 % per 10 K).
+breaker_derating_1_k = 0.006
 # [estimate] The heat of what is not a drive (24 V supplies, controller, contactors), and whether the braking resistors are inside.
 other_heat_w = 50.0
 resistor_inside = false
@@ -178,7 +184,7 @@ resistor_inside = false
 drive_loss_idle_w = 25.0
 drive_loss_w_per_a = 10.0
 
-# The stop function's performance level (ISO 13849-1).
+# The stop function's performance level (ISO 13849-1:2023).
 [stop_function]
 # [estimate] The risk: severity of the injury S1/S2, exposure F1/F2, whether it can be avoided P1/P2.
 severity = "S2"
@@ -192,7 +198,9 @@ days_per_year = 250.0
 # Its three parts. `pfh_per_h` from the maker's data sheet; 0 calculates it from the architecture: the category, the mean time to a
 # dangerous failure of one channel in years (`mttfd_years`, one or a list, 0 for none), the cycles until a tenth of the parts
 # that wear failed dangerously (`b10d_cycles`, one or a list, 0 for none), the diagnostic coverage and the points
-# against failures of a common cause (Annex F).
+# against failures of a common cause (Annex F). Category 2 also needs the mean time to a dangerous failure of the channel that
+# tests (`test_channel_mttfd_years`, 0 for not known: no level then) and its tests per demand (100 also for a test on demand that
+# is done before the hazard). `fault_exclusion`: every dangerous fault of the part is ruled out, with reasons you document.
 [stop_input]
 # [estimate] A type 4 light curtain.
 pfh_per_h = 0.0
@@ -201,6 +209,9 @@ mttfd_years = 100.0
 b10d_cycles = 0.0
 dc_avg = 0.99
 ccf_points = 65
+test_channel_mttfd_years = 0.0
+tests_per_demand = 100.0
+fault_exclusion = false
 
 [stop_logic]
 # [estimate] A safety relay or controller.
@@ -210,6 +221,9 @@ mttfd_years = 100.0
 b10d_cycles = 0.0
 dc_avg = 0.99
 ccf_points = 65
+test_channel_mttfd_years = 0.0
+tests_per_demand = 100.0
+fault_exclusion = false
 
 [stop_output]
 # [estimate] The drive's STO in series with a contactor at nominal load (B10d 1.3 million, ISO 13849-1 Table C.1), read back.
@@ -219,6 +233,9 @@ mttfd_years = 100.0
 b10d_cycles = 1.3e6
 dc_avg = 0.9
 ccf_points = 65
+test_channel_mttfd_years = 0.0
+tests_per_demand = 100.0
+fault_exclusion = false
 
 [bounds]
 safety.device_response_s = [0.01, 0.03]

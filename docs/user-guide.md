@@ -270,6 +270,12 @@ place of "every check passes"; a check the machine or its cycle has nothing to j
 placeholder or a value no tag names, which a run with `--bands` tests at their bounds (a value without bounds in
 `[bounds]` at its own value only).
 
+Last come the effects of the real machine the result leaves out because the config has them off, with the size of each that
+can be worked out at rest: at the tool against the settling tolerance (the beam's sag, half the play, half the lost
+motion), at the motor against its rated torque (the gearbox's drag, the shaft's breaking away). The others are named
+without a size: `sim-cli full-physics` runs the cycle with them. `analyze` says the same; the report has it after the
+checks, the app in the cycle's table, Python as `left_out`, MCP in `check_sizing`.
+
 | Check | Value | Limit | Unit |
 | --- | --- | --- | --- |
 | `motor-peak` | `utilisation` (the torque asked for, not the torque delivered) | 1 | fraction |
@@ -2079,9 +2085,10 @@ FBHM-005 on vertical axes. `safety.brake_reserve` and `safety.brake_torque_low_s
 
 ### Which performance level does the stop need?
 
-`sim-cli performance delta-d3` works out the performance level the risk asks of the stop function (S, F and P of ISO 13849-1), and the one its
+`sim-cli performance delta-d3` works out the performance level the risk asks of the stop function (S, F and P of ISO 13849-1:2023), and the one its
 three parts reach in a row: the sensor, the logic, and what switches off. Each part has the maker's failures per hour (`pfh_per_h`), or
-its category, mean time to a dangerous failure or B10d cycles, diagnostic coverage and points against a common cause. The keys are in
+its category, mean time to a dangerous failure or B10d cycles, diagnostic coverage and points against a common cause; in category 2 also
+how often it is tested and by what. The keys are in
 [`[stop_function]` and its parts](config-reference.md#stop-function). It also says how soon parts that wear have to be replaced.
 **An estimate for the layout, no proof:** software, systematic failures and the validation are not looked at. In the app it is in the tab
 Commissioning, in Python `performance_level`, over MCP `performance_level`.

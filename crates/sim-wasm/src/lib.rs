@@ -759,6 +759,12 @@ fn size(r: &Request) -> Result<String, String> {
     let label = |check: &str, motor: Option<usize>| {
         tr.tr(&sim_components::report::check_key(check, motor.is_some_and(|k| sim.machine.motor_linear(k)))).to_string()
     };
+    // The effects of the real machine the config has off.
+    let left_out: Vec<String> = sim_components::full_physics::left_out(entry, &cfg)
+        .map_err(refused)?
+        .iter()
+        .map(|l| format!("{{\"effect\":{},\"text\":{}}}", quote(l.effect), quote(&l.text(&tr))))
+        .collect();
     let not_judged: Vec<String> = unjudged
         .iter()
         .map(|n| {
@@ -773,10 +779,11 @@ fn size(r: &Request) -> Result<String, String> {
         .collect();
     let _ = write!(
         json,
-        "],\"summary\":{},\"all_pass\":{},\"not_judged\":[{}]",
+        "],\"summary\":{},\"all_pass\":{},\"not_judged\":[{}],\"left_out\":[{}]",
         quote(&counts.text(&tr)),
         counts.clean(),
-        not_judged.join(",")
+        not_judged.join(","),
+        left_out.join(",")
     );
     json.push_str(",\"verdicts\":[");
     for (i, v) in judged.iter().enumerate() {

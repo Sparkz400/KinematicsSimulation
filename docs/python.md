@@ -85,9 +85,10 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `stopping(config, category=None, stops=20, worst=True, bands=0, seed=1, report=None, lang="en")` | time and way of a stop, as `safety` gives its findings | `sim-cli stop --worst` |
 | `electrics(config, bands=0, seed=1, report=None, lang="en")` | motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth, as `safety` gives its findings | `sim-cli electrics` |
 | `supply_networks(config, bands=0, seed=1, report=None, lang="en")` | the mains and the 24 V network over time: dip, outage, short circuits, supply, fuses, brakes, as `safety` gives its findings | `sim-cli networks` |
-| `performance_level(config, report=None, lang="en")` | performance level of the stop function (ISO 13849-1), required and reached, as `safety` gives its findings | `sim-cli performance` |
+| `performance_level(config, report=None, lang="en")` | performance level of the stop function (ISO 13849-1:2023), required and reached, as `safety` gives its findings | `sim-cli performance` |
 | `strength(config, report=None, lang="en")` | struts, welds, bolts and the stand's members on the cycle's forces, as `safety` gives its findings | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | the stability of all loops together, as `safety` gives its findings | `sim-cli coupled-margins` |
+| `left_out(config, lang="en")` | the effects of the real machine the config has off: `effect`, `size`, `unit`, `share` and `text`; NaN where no size can be worked out at rest | what `sim-cli verdicts` prints last |
 | `full_physics(config, report=None, lang="en")` | the cycle with every physical effect on: each row also has `before` and `note` | `sim-cli full-physics` |
 | `config.named_files()`, `named_files(text)` | the files a config names (keys ending in `_file`), as (key, name); of a TOML text without opening them | |
 | `config.made_with()`, `build()` | what a result rests on: the program's `version`, `commit` and `modified`, the hashes of config and catalogue, `assumed`; every result of a config carries it as `result.made_with` | `sim-cli --version`, the file `<out>.source.toml` |

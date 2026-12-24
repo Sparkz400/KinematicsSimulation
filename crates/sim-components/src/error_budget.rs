@@ -407,7 +407,7 @@ fn windows(set: &[Vec<f64>], errors: &[Vec<f64>]) -> Vec<Window> {
 
 /// How far the parts behind the motors give at `pose` with the motors accelerated by `acc`: the tool less where its motors
 /// would put it, under weight and inertia.
-fn deflection(entry: &MachineEntry, cfg: &Config, pose: &[f64], acc: &[f64]) -> Option<Vec<f64>> {
+pub(crate) fn deflection(entry: &MachineEntry, cfg: &Config, pose: &[f64], acc: &[f64]) -> Option<Vec<f64>> {
     // The play closed, as the linear model has it: without load the rotor would stand anywhere in it.
     let machine = (entry.build)(&in_motion(cfg).ok()?).ok()?;
     let (axes, motors) = (pose.len(), acc.len());

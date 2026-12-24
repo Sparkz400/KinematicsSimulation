@@ -796,6 +796,36 @@ fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lan
     Ok(out.unbind())
 }
 
+/// The physical effects the config has off (`full_physics::left_out`), so left out of every result with it: a dict of columns
+/// "effect", "size" and "unit" (how far it moves the tool at rest in m or rad, or its torque at the motor in N m or N; NaN and
+/// "" where only a run tells: `full_physics`), "share" (of the settling tolerance, or of the motor's rated torque; else NaN)
+/// and "text" (in `lang`). The largest share first.
+#[pyfunction]
+#[pyo3(signature = (config, *, lang="en"))]
+fn left_out(py: Python<'_>, config: &PyConfig, lang: &str) -> PyResult<Py<PyDict>> {
+    use sim_components::full_physics::Size;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found =
+        py.detach(|| sim_components::full_physics::left_out(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    let tr = translations(lang, entry);
+    let sizes: Vec<(f64, &str, f64)> = found
+        .iter()
+        .map(|l| match l.size {
+            None => (f64::NAN, "", f64::NAN),
+            Some(Size::Tool(size, share)) => (size, "m", share.unwrap_or(f64::NAN)),
+            Some(Size::Turn(size, share)) => (size, "rad", share.unwrap_or(f64::NAN)),
+            Some(Size::Torque(size, linear, share)) => (size, if linear { "N" } else { "N m" }, share),
+        })
+        .collect();
+    let out = PyDict::new(py);
+    out.set_item("effect", found.iter().map(|l| l.effect).collect::<Vec<_>>())?;
+    out.set_item("size", column(py, sizes.iter().map(|s| s.0)))?;
+    out.set_item("unit", sizes.iter().map(|s| s.1).collect::<Vec<_>>())?;
+    out.set_item("share", column(py, sizes.iter().map(|s| s.2)))?;
+    out.set_item("text", found.iter().map(|l| l.text(&tr)).collect::<Vec<_>>())?;
+    Ok(out.unbind())
+}
+
 /// Every motor of the catalogue on the cycle of the config, each with the drive the catalogue pairs with it, the
 /// passing ones first, cheapest first, as `sim-cli search` gives them: a dict of columns, one row per candidate.
 /// `series` keeps article numbers starting with it, `supply` is one of the catalogue's supplies ("230v", "400v", "s120",
@@ -2364,6 +2394,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(path_notes, m)?)?;
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
+    m.add_function(wrap_pyfunction!(left_out, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
     m.add_function(wrap_pyfunction!(search_parts, m)?)?;
     m.add_function(wrap_pyfunction!(sweep, m)?)?;

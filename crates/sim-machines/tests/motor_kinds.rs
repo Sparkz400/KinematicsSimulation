@@ -3,6 +3,7 @@
 
 use sim_components::Sim;
 use sim_components::analysis::{BUDGET_TOLERANCE, ELECTRICAL_TOLERANCE, Verdict, analyse_cycle, verdicts};
+use sim_components::drive::{DriveParams, Motor};
 use sim_core::{Config, MachineEntry};
 use sim_machines::load_file;
 use std::path::Path;
@@ -187,6 +188,50 @@ fn the_induction_lift_runs_its_cycle_field_oriented() {
     let failed: Vec<_> = v.iter().filter(|v| !v.ok).collect();
     assert!(failed.is_empty(), "{failed:?}");
     assert!(v.iter().all(|v| v.check != "motor-s1" && v.check != "stepper-synchronism"));
+}
+
+/// At the name plate's point the induction motor settles at its rated rise whatever heats it: its stator's and its rotor's
+/// copper and 60 W of iron. With one node all of it is the winding's; with two, s = 0.3 of the resistance in the winding, the
+/// winding sees 0.7 of what the rotor and the iron give the housing. Half the iron then takes 0.7 * 30 W R off its rise.
+#[test]
+fn an_induction_motor_s_iron_and_rotor_heat_it_to_its_rated_rise() {
+    let entry = file("induction-lift.toml");
+    for nodes in [false, true] {
+        let mut cfg = entry.config();
+        cfg.set_text("motor.rated_iron_loss_w = 60.0").unwrap();
+        cfg.set_text(&format!("effects.motor_thermal_nodes = {nodes}")).unwrap();
+        let p = DriveParams::from_config(&cfg, 1.0, 1.0).unwrap();
+        let Motor::Induction(m) = &p.motor else { unreachable!() };
+        let warm = p.resistance_at(p.rated_rise);
+        let [stator, rotor] = m.rated_copper_loss(warm);
+        assert!(stator > 0.0 && rotor > 0.0 && p.iron_loss_rated == 60.0);
+        let (winding, housing) = if nodes { (stator, rotor + 60.0) } else { (stator + rotor, 60.0) };
+        let current = (winding / warm).sqrt();
+        assert!((p.settled_rise(current, housing) - p.rated_rise).abs() < 1e-9, "{}", p.settled_rise(current, housing));
+        // K per W of the winding's own loss, and what the resistance's rise feeds back on top.
+        let seen = if nodes { stator + 0.7 * (rotor + 60.0) } else { stator + rotor + 60.0 };
+        let less = p.rated_rise * if nodes { 0.7 } else { 1.0 } * 30.0 / seen;
+        let q = p.rated_rise / (1.0 + 0.0039 * p.rated_rise) * winding / seen;
+        let wanted = p.rated_rise - less / (1.0 - 0.0039 * q);
+        assert!((p.settled_rise(current, housing - 30.0) - wanted).abs() < 1e-9, "{wanted}");
+    }
+}
+
+/// A catalogue motor brings its own iron loss, a fifth of its printed losses (51.70 W), and less stator resistance with it.
+#[test]
+fn a_named_induction_motor_brings_its_iron_loss() {
+    let entry = file("induction-lift.toml");
+    let named = |iron: bool| {
+        let mut cfg = entry.config();
+        cfg.set_text(&format!("effects.iron_loss = {iron}")).unwrap();
+        sim_components::set_config_text(entry, &mut cfg, "parts.motor = \"1LE1003-0EB4\"").unwrap();
+        sim_components::catalog::resolve(entry, &cfg).unwrap()
+    };
+    let (without, with) = (named(false), named(true));
+    let iron = with.f64("motor.rated_iron_loss_w").unwrap();
+    let stator = |cfg: &Config| cfg.f64("motor.resistance_ohm").unwrap();
+    assert!((iron - 51.70).abs() < 0.01, "{iron}");
+    assert!(stator(&with) < stator(&without));
 }
 
 /// The same lift laid flat as a conveyor and run open loop on V/f (drive.induction_control = "vf"): the cycle runs, the

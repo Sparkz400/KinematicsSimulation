@@ -2256,6 +2256,7 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         tell_not_finite(tr, worst.iter().map(|w| &w.verdict));
         let nominal = sim_components::analysis::verdict_bands(entry, &cfg, &[])?;
         tell_not_judged(tr, entry, &cfg, &nominal, &motors)?;
+        tell_left_out(tr, entry, &cfg)?;
         return out.flush().map_err(io);
     }
     // Whole numbers: at least one sample, and any seed from 0 on.
@@ -2324,6 +2325,7 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     tell_not_finite(tr, bands.iter().map(|b| &b.verdict));
     tell_not_judged(tr, entry, &cfg, &bands, &motors)?;
+    tell_left_out(tr, entry, &cfg)?;
     if !banded {
         let nominal: Vec<_> = bands.iter().map(|b| &b.verdict).collect();
         let resting = sim_components::marks::on_estimates(&origins, &ids, nominal);
@@ -2348,6 +2350,16 @@ fn tell_not_judged(
     for n in sim_components::marks::not_judged(entry, cfg, nominal)? {
         let motor = n.motor.map_or(String::new(), |k| format!(" ({})", motors[k].id));
         eprintln!("{}{motor}: {}", n.check, n.text(tr));
+    }
+    Ok(())
+}
+
+/// On the error stream: the effects of the real machine the config has off, with their size where it is known without a run.
+fn tell_left_out(tr: &Translations, entry: &MachineEntry, cfg: &Config) -> Result<(), Failure> {
+    use sim_components::full_physics::{left_out, left_out_lines};
+    let all = left_out(entry, cfg)?;
+    if !all.is_empty() {
+        eprintln!("{}:\n  {}", tr.tr("left-out-title"), left_out_lines(&all, tr).join("\n  "));
     }
     Ok(())
 }
@@ -2592,6 +2604,7 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
         .map_err(io)?;
     }
     out.flush().map_err(io)?;
+    tell_left_out(tr, entry, &cfg)?;
     if args.option("--points").is_some() {
         let mut out = output(args, "--points")?;
         writeln!(out, "motor,speed_rad_s,torque_nm,speed_unit,torque_unit").map_err(io)?;

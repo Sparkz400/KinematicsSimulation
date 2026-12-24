@@ -280,6 +280,12 @@ dafür 0, und wo sie hier bewertet werden könnte und es nicht wird (eine Kennza
 Schätzung, ein Platzhalter oder ein Wert ohne Kennzeichnung ist; ein Lauf mit `--bands` prüft sie an ihren Grenzen
 (ein Wert ohne Grenzen in `[bounds]` nur an seinem eigenen Wert).
 
+Zuletzt stehen die Effekte der wirklichen Maschine, die das Ergebnis weglässt, weil die Konfiguration sie abgeschaltet hat, mit
+der Größe derer, die sich in Ruhe ausrechnen lassen: am Werkzeug gegen die Toleranz des Einschwingens (die Durchbiegung des Balkens,
+das halbe Spiel, der halbe Leerweg), am Motor gegen sein Bemessungsmoment (das Schleppmoment des Getriebes, das Losbrechen der
+Welle). Die anderen werden ohne Größe genannt: `sim-cli full-physics` lässt den Zyklus mit ihnen laufen. `analyze` sagt dasselbe; im
+Bericht steht es nach den Prüfungen, in der App in der Tabelle des Zyklus, in Python als `left_out`, über MCP in `check_sizing`.
+
 Die Namen der Prüfungen sind Bezeichner. In der App heißt jede Prüfung so, wie in der zweiten Spalte angegeben.
 
 | Prüfung | Name in der App | Wert | Grenze | Einheit |
@@ -2133,9 +2139,9 @@ DGUV-Blatt FBHM-005 für vertikale Achsen. `safety.brake_reserve` und `safety.br
 ### Welchen Performance Level braucht der Stopp?
 
 `sim-cli performance delta-d3 --lang de` berechnet den Performance Level, den das Risiko von der Stoppfunktion verlangt (S, F und P der
-ISO 13849-1), und den, den ihre drei Teile hintereinander erreichen: Sensor, Logik und Abschalten. Jedes Teil hat die Ausfälle pro Stunde vom
+ISO 13849-1:2023), und den, den ihre drei Teile hintereinander erreichen: Sensor, Logik und Abschalten. Jedes Teil hat die Ausfälle pro Stunde vom
 Hersteller (`pfh_per_h`) oder seine Kategorie, die mittlere Zeit bis zum gefährlichen Ausfall oder B10d-Zyklen, den Diagnosedeckungsgrad und die
-Punkte gegen gemeinsame Ursachen. Die Schlüssel stehen in [`[stop_function]` und den Teilen](../config-reference.md#stop-function). Es sagt auch, wann Verschleißteile zu tauschen sind.
+Punkte gegen gemeinsame Ursachen; in Kategorie 2 auch, wie oft und wodurch es getestet wird. Die Schlüssel stehen in [`[stop_function]` und den Teilen](../config-reference.md#stop-function). Es sagt auch, wann Verschleißteile zu tauschen sind.
 **Eine Schätzung für die Auslegung, kein Nachweis:** Software, systematische Ausfälle und die Validierung sind nicht betrachtet. In der App im Reiter
 Inbetriebnahme, in Python `performance_level`, über MCP `performance_level`.
 

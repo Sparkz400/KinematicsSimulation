@@ -579,6 +579,12 @@ impl DriveParams {
         };
         // The switches below read as off where a config has none, as those above.
         let stall_current = if switched("iron_loss")? { cfg.positive("motor.stall_current_a")? } else { 0.0 };
+        // An induction motor's is its own value: its rated and static data do not tell it.
+        let induction_iron = match &motor {
+            Motor::Induction(_) if stall_current > 0.0 => Some(cfg.non_negative("motor.rated_iron_loss_w")?),
+            Motor::Induction(_) => Some(0.0),
+            _ => None,
+        };
         let rated_current = cfg.positive("motor.rated_current_a")?;
         let rated_rise = cfg.positive("motor.rated_temperature_rise_k")?;
         let magnet_coefficient =
@@ -627,17 +633,22 @@ impl DriveParams {
             // Copper at the rated rise; a rated current above the stall current (a misprint, see catalog) gives no iron loss.
             // With two nodes the iron heats the housing, whose rise the winding sees, (1 - s) R of the whole R: so it
             // takes 1 / (1 - s) the heat to bring the rated point to the rated rise (`settled_rise`).
-            iron_loss_rated: resistance
-                * (1.0 + COPPER * rated_rise)
-                * (stall_current * stall_current - rated_current * rated_current).max(0.0)
-                / thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share),
+            iron_loss_rated: induction_iron.unwrap_or(
+                resistance
+                    * (1.0 + COPPER * rated_rise)
+                    * (stall_current * stall_current - rated_current * rated_current).max(0.0)
+                    / thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share),
+            ),
             iron_drag_rated,
-            // An induction motor's rotor heats it too: at the rated point the copper loss of both brings it to its rated
-            // rise, as the stall current's alone would (Drive::thermal_current).
+            // An induction motor's rotor and iron heat it too: at the rated point the loss of all three brings it to its rated
+            // rise, as the stall current's alone would (Drive::thermal_current). With two nodes the winding sees (1 - s) of
+            // what heats the housing (`Drive::housing_loss`).
             stall_current: match &motor {
                 Motor::Induction(m) => {
                     let warm = resistance * (1.0 + COPPER * rated_rise);
-                    (m.rated_copper_loss(warm) / warm).sqrt()
+                    let [stator, rotor] = m.rated_copper_loss(warm);
+                    let seen = thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share);
+                    ((stator + seen * (rotor + induction_iron.unwrap_or(0.0))) / warm).sqrt()
                 }
                 _ if stall_current > 0.0 => stall_current,
                 _ => rated_current,
@@ -773,6 +784,11 @@ impl DriveParams {
     /// This is the heat the winding's thermal model takes (`Drive::iron_loss`, `iron_heating`); the power the shaft loses
     /// to the same losses follows the same law from the printed torque gap (`iron_drag`).
     pub fn iron_loss_at(&self, speed: f64) -> f64 {
+        if let Motor::Induction(m) = &self.motor {
+            // At the flux a plan runs it with: the rated one up to the rated frequency, then falling with 1 / speed.
+            let frequency = m.pole_pairs * speed.abs() / m.rated_frequency;
+            return self.iron_loss_rated * frequency.powf(1.5) / frequency.max(1.0).powi(2);
+        }
         if self.iron_loss_rated == 0.0 {
             0.0
         } else {
@@ -1556,6 +1572,8 @@ pub struct Drive {
     /// effects.motor_thermal_nodes 1 / (1 - s) of the one node's (`DriveParams::iron_loss_rated`): the heat that brings
     /// the winding to the rated rise through the housing, not a second measure of the motor's losses.
     pub iron_loss: f64,
+    /// An induction motor's part of `copper_loss` in the rotor's bars, W.
+    pub rotor_loss: f64,
     /// With a back-EMF constant other than the torque constant (`DriveParams::ke`): the electrical power the winding takes
     /// beyond the copper loss, the winding's stored energy and the shaft power over the last step, (kE - kt) i w, W. It
     /// is booked as a loss of its own in the energy budget (the magnets' and iron's, which the maker's two constants
@@ -1786,9 +1804,20 @@ impl Drive {
     /// current; for an induction motor, whose rotor is heated too, sqrt(copper loss / R_s).
     pub fn thermal_current(&self, p: &DriveParams) -> f64 {
         match p.motor {
-            Motor::Induction(_) => (self.copper_loss / self.winding_resistance(p)).sqrt(),
+            Motor::Induction(_) => ((self.copper_loss - self.rotor_part(p)) / self.winding_resistance(p)).sqrt(),
             _ => self.phase_current(),
         }
+    }
+
+    /// What heats the stator and housing from outside the winding, W: the iron loss, and with effects.motor_thermal_nodes
+    /// an induction motor's rotor, whose heat goes through the air gap and the bearings.
+    pub fn housing_loss(&self, p: &DriveParams) -> f64 {
+        self.iron_loss + self.rotor_part(p)
+    }
+
+    /// The rotor's share of the copper loss that does not heat the winding: none with one node, which takes it all.
+    fn rotor_part(&self, p: &DriveParams) -> f64 {
+        if p.thermal_nodes.is_some() { self.rotor_loss } else { 0.0 }
     }
 
     /// The speed the velocity loop measured at its last cycle, filtered.
@@ -2107,6 +2136,13 @@ impl Drive {
         // A drive just enabled without the DC link simulated draws its winding's first L i^2 / 2 from the supply here.
         (self.power, self.copper_loss, self.shaft_power, self.discharge_power) =
             ((electrical + std::mem::take(&mut self.enable_energy)) / dt, copper / dt, work / dt, 0.0);
+        if matches!(p.motor, Motor::Induction(_)) {
+            // The converter feeds the iron loss too: a resistance beside the magnetizing branch, whose current is left out.
+            self.emf_loss = self.iron_loss;
+            self.power += self.iron_loss;
+            let stator = 3.0 * self.winding_resistance(p) * self.current * self.current;
+            self.rotor_loss = (self.copper_loss - stator).max(0.0);
+        }
         // A DC link of its own. A shared one is stepped once all drives have had this step (`shared_dc_link`).
         if p.dc_link && !p.shared_dc_link {
             self.own_dc_link(p);
@@ -2153,7 +2189,7 @@ impl Drive {
             0.0,
             if matches!(p.motor, Motor::Servo) { p.iron_loss_at(speed) } else { 0.0 },
         );
-        (self.torque, self.emf_loss) = (-drag, drag * speed);
+        (self.torque, self.emf_loss, self.rotor_loss) = (-drag, drag * speed, 0.0);
         self.warm(p);
         self.load_power_unit(p);
         if p.dc_link {
@@ -2192,7 +2228,8 @@ impl Drive {
     /// + P_iron R. With one node the iron loss (effects.iron_loss) adds to the copper loss.
     fn warm(&mut self, p: &DriveParams) {
         if p.heating {
-            let (heating, iron) = (p.iron_heating(self.copper_loss), p.iron_heating(self.iron_loss));
+            let iron = p.iron_heating(self.housing_loss(p));
+            let heating = p.iron_heating(self.copper_loss - self.rotor_part(p));
             let dt = p.current_cycle;
             match &p.thermal_nodes {
                 None => {
