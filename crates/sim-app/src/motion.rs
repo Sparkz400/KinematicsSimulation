@@ -27,6 +27,11 @@ pub fn design(now: Design, size: Vec3, turns: f64) -> Design {
     }
 }
 
+/// Whether a belt that went on by `teeth` since the last picture is drawn with its teeth's mean, as `design` has it.
+pub fn belt(is: bool, teeth: f32) -> bool {
+    teeth > if is { 0.4 } else { 0.5 }
+}
+
 /// A pulley's mean over a turn. Its teeth fill half the ring they stand in.
 pub fn spun_pulley(radius: f32, length: f32) -> Pieces {
     let (outer, inner) = crate::solid::tooth(radius);
