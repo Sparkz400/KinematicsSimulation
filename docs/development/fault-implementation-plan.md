@@ -1,7 +1,7 @@
 # Fault simulation: implementation plan (all ten groups)
 
 Draft of 2026-12-12. Companion to [fault-catalogue.md](fault-catalogue.md) (the list of ~270 faults, groups 1 to 10).
-Nothing here is built. Sizes are relative (S/M/L), not time estimates.
+All of it is built since; the catalogue's status column says as what. Sizes are relative (S/M/L), not time estimates.
 
 ## Context
 

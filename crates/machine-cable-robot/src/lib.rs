@@ -416,7 +416,7 @@ fn span(c: &Cable, r: f64, p: V3) -> Option<Span> {
     let beta = if beta < 0.0 { beta + TAU } else { beta };
     let exit = add(c.exit, add(scale(out, r + r * cos), scale(c.axis, r * sin)));
     let u = scale(sub(exit, p), 1.0 / straight);
-    Some(Span { length: r * beta + straight, straight, u, exit, out, reach, ..Span::default() })
+    Some(Span { length: r * beta + straight, straight, u, exit, out, reach, ea: c.ea, ..Span::default() })
 }
 
 /// The platform's rotation at a pose and its cables.
@@ -811,7 +811,7 @@ impl CableRobot {
         for (c, o) in self.cables.iter().zip(out.iter_mut()) {
             let b = mul(r, c.anchor);
             let anchor = add(p, b);
-            let s = Span { ea: c.ea, ..span(c, c.radius, anchor)? };
+            let s = span(c, c.radius, anchor)?;
             *o = Span { b, dz: anchor[2] - c.exit[2], sag: self.sag(&s), ..s };
         }
         Some(out)

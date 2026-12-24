@@ -668,7 +668,7 @@ worn_socket_hold_at_full_n = 400.0
 rod_springs_hold_at_full_n = 40.0
 socket_depth_m = 0.005
 
-# A cable robot's cable at severity 1: how much too much its winch has paid out, m [estimate], bounds 1e-4 to 0.1; stretched for good, the
+# A winch's cable that carries a platform at severity 1: how much too much its winch has paid out, m [estimate], bounds 1e-4 to 0.1; stretched for good, the
 # share it is longer by [estimate], bounds 1e-5 to 0.02 (construction stretch of steel ropes: some 0.1 to 1 %), and what is left of its E A
 # [estimate], bounds 0.3 to 1; frayed, the share of its breaking load left [estimate], bounds 0.02 to 0.95; what
 # an obstacle it has caught on holds of a difference in pull, N [estimate], bounds 1 to 2000.
