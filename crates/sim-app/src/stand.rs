@@ -4,7 +4,7 @@
 
 use crate::extent;
 use crate::frame::{self, Bar, Body};
-use crate::look::is;
+use crate::look::{Design, design, is, place};
 use crate::solid::{Solid, anchor, bead, bevelled, hollow, mitred};
 use bevy::prelude::*;
 use sim_core::{Part, Shape};
@@ -15,15 +15,15 @@ pub type Beam = (Vec3, Vec3);
 /// The least and the greatest corner of a part.
 pub type Room = (Vec3, Vec3);
 
-/// Whether a machine can stand on a part: not on its drives, on what is soft or on what it handles.
+/// Whether a machine can stand on a part: not on its drives, on what is soft, on what it handles or on the power unit beside it.
 fn holds(part: &Part) -> bool {
-    let not = ["motor", "rotor", "gearbox", "belt", "rope", "web", "payload", "material"];
+    let not = ["motor", "rotor", "gearbox", "belt", "rope", "web", "payload", "material", "unit"];
     !is(part, &not) && !loose(part)
 }
 
 /// Cables, hoses and chains that are only to be seen: they hold nothing up and stand in nobody's way.
 fn loose(part: &Part) -> bool {
-    part.visual && is(part, &["cable", "plug", "hose"])
+    part.visual && is(part, &["cable", "plug", "hose", "pipe"])
 }
 
 /// The parts of `parts` no axis moves on which the machine can stand, and where all of them go, from `reach`: the same
@@ -268,6 +268,72 @@ pub fn whole(beams: &[Beam], held: &[Part], rooms: &[Room], floor: f32) -> Solid
                 put(&solid, Transform::IDENTITY);
             }
         }
+    }
+    all
+}
+
+/// How near a connector has to lie over what a junction box stands on, m: the floor, or a level face of the machine's own.
+const LIES: f32 = 0.06;
+/// A junction box's length and width for one cable, and its height, m.
+const BOX: [f32; 2] = [0.09, 0.07];
+
+/// The junction boxes the machine's cables end in, on the floor or on the fixed part their connectors lie on, where those
+/// stay and nothing else is or comes: one for those side by side. Each as the place of its middle and its size.
+pub fn junctions(parts: &[Part], reach: &[Part], floor: f32) -> Vec<(Transform, Vec3)> {
+    let Some((still, rooms)) = fixed(parts, reach) else { return Vec::new() };
+    let plugs =
+        |of: &[Part]| -> Vec<Transform> { of.iter().filter(|p| design(p, &[]) == Design::Plug).map(place).collect() };
+    let everywhere = plugs(reach);
+    let stays = |p: &Transform| everywhere.iter().filter(|e| e.translation.distance(p.translation) < 5e-3).count() > 1;
+    // What is under a connector: the highest of the floor and the fixed parts' tops.
+    let under = |p: Vec3| {
+        let tops = still.iter().map(|&i| extent(&parts[i]));
+        let below = tops.filter(|(l, h)| l.xz().cmplt(p.xz()).all() && h.xz().cmpgt(p.xz()).all() && h.y < p.y);
+        below.map(|(_, h)| h.y).fold(floor, f32::max)
+    };
+    // Those that end in one box: on what they lie, and where in it each does with its way there. One from above goes in
+    // through the lid.
+    let mut groups: Vec<(f32, Vec<(Vec3, Vec3)>)> = Vec::new();
+    for plug in plugs(parts).iter().filter(|p| stays(p)) {
+        let way = (plug.rotation * Vec3::NEG_Z).with_y(0.0);
+        let (on, at) = (under(plug.translation), plug.translation + (0.02 + BOX[0] / 2.0) * way);
+        if plug.translation.y - on > LIES {
+            continue;
+        }
+        let near = |g: &&mut (f32, Vec<(Vec3, Vec3)>)| g.0 == on && g.1.iter().any(|(a, _)| a.distance(at) < 0.2);
+        match groups.iter_mut().find(near) {
+            Some((_, all)) => all.push((at, way)),
+            None => groups.push((on, vec![(at, way)])),
+        }
+    }
+    let boxes = groups.into_iter().map(|(on, at)| {
+        let along = at.iter().map(|a| a.1).find(|w| w.length() > 0.5).unwrap_or(Vec3::Z).normalize();
+        let turn = Quat::from_mat3(&Mat3::from_cols(along.cross(Vec3::Y), Vec3::Y, -along));
+        let own = at.iter().map(|(p, _)| turn.inverse() * *p);
+        let (low, high) = own.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
+        let size = (high - low + BOX[0]).with_y(BOX[1]);
+        let middle = (turn * ((low + high) / 2.0)).with_y(on + BOX[1] / 2.0);
+        (Transform::from_translation(middle).with_rotation(turn), size)
+    });
+    let free = |(place, size): &(Transform, Vec3)| {
+        let turned = Mat3::from_quat(place.rotation);
+        let half = (turned.x_axis.abs() * size.x + turned.z_axis.abs() * size.z + Vec3::Y * size.y) / 2.0 - 2e-3;
+        let (least, most) = (place.translation - half, place.translation + half);
+        !rooms.iter().any(|(l, h)| least.cmplt(*h).all() && most.cmpgt(*l).all())
+    };
+    boxes.filter(free).collect()
+}
+
+/// The junction boxes as they are drawn: a housing under a lid that stands over it, on two feet.
+pub fn boxes(at: &[(Transform, Vec3)]) -> Solid {
+    let mut all = Solid::new(Vec3::Y);
+    for (place, size) in at {
+        let mut put = |size: Vec3, up: f32| {
+            all.add(&bevelled(size, 0.002), *place * Transform::from_translation(Vec3::Y * up));
+        };
+        put(Vec3::new(size.x, 0.78 * size.y, size.z), -0.05 * size.y);
+        put(Vec3::new(size.x + 0.008, 0.16 * size.y, size.z + 0.008), 0.42 * size.y);
+        put(Vec3::new(size.x + 0.04, 0.06 * size.y, 0.4 * size.z), -0.47 * size.y);
     }
     all
 }

@@ -262,7 +262,17 @@ impl Mechanism for FlyingSaw {
         let length = 0.5 * end + 0.35;
         let last = sim_core::draw::cable_chain(&mut out.parts, fixed, moving, way, [0.0, 0.0, 1.0], 0.06, length);
         sim_core::draw::motor_cable(&mut out.parts, &[plug[0], plug[1], last]);
-        sim_core::draw::motor_cable(&mut out.parts, &[fixed, [middle - 0.1, 0.42, 0.18], [middle - 0.12, 0.42, -0.1]]);
+        sim_core::draw::motor_cable(
+            &mut out.parts,
+            &[
+                fixed,
+                [middle - 0.1, 0.44, 0.19],
+                [middle - 0.12, 0.48, 0.1],
+                [middle - 0.12, 0.48, -0.05],
+                [middle - 0.12, 0.52, -0.09],
+                [middle - 0.12, 0.68, -0.09],
+            ],
+        );
         out.parts.push(block("chain-tray", [-0.2, 0.39, 0.17], [end, 0.45, 0.18], GREY).seen());
         for (at, way) in [(-0.14, 1.0), (end - 0.14, -1.0)] {
             let foot = [0.0, 0.0, 0.29 - CARRIAGE_Z];

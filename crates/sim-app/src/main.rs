@@ -1461,13 +1461,18 @@ fn sync_scene(
             if let Some(old) = state.stand.take() {
                 commands.entity(old).despawn();
             }
-            let beams = if line { Vec::new() } else { stand::beams(&scene.parts, reach, floor) };
-            if !beams.is_empty() {
+            let (beams, junctions) = if line {
+                (Vec::new(), Vec::new())
+            } else {
+                (stand::beams(&scene.parts, reach, floor), stand::junctions(&scene.parts, reach, floor))
+            };
+            if !beams.is_empty() || !junctions.is_empty() {
                 state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
                 let (still, rooms) = stand::fixed(&scene.parts, reach).unwrap_or_default();
                 let held: Vec<Part> = still.iter().map(|&i| scene.parts[i].clone()).collect();
-                let whole = Mesh3d(meshes.add(stand::whole(&beams, &held, &rooms, floor).mesh()));
-                let bundle = (whole, MeshMaterial3d(stage.stand.clone()), marks::Annotation);
+                let mut whole = stand::whole(&beams, &held, &rooms, floor);
+                whole.add(&stand::boxes(&junctions), Transform::IDENTITY);
+                let bundle = (Mesh3d(meshes.add(whole.mesh())), MeshMaterial3d(stage.stand.clone()), marks::Annotation);
                 state.stand = Some(commands.spawn(bundle).id());
             }
             (state.fit, state.seen) = (true, None);
