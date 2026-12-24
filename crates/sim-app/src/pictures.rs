@@ -191,7 +191,7 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `blur`, `steady`, `low`, `medium`, `high`.
+/// `ortho`, `stress`, `warmth`, `blur`, `steady`, `low`, `medium`, `high`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -218,6 +218,8 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "reach" => overlays.reach = true,
             "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
             "ortho" => overlays.ortho = true,
+            "stress" => overlays.field = Field::Stress,
+            "warmth" => overlays.field = Field::Temperature,
             "blur" => overlays.blur = true,
             "steady" => overlays.steady = true,
             "medium" => overlays.quality = Quality::Medium,

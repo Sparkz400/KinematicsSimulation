@@ -31,6 +31,8 @@ pub enum Design {
     /// The mean of a pulley and of a screw over their turn (`motion`).
     SpunPulley(u8),
     SpunScrew(f32),
+    /// Coloured by what is known of its inside (`field`), which has its mesh.
+    Field,
     /// A plate of any outline: which one, as a number of its corners.
     Plate(u64),
     /// A thin tube with a ball joint at each end.
@@ -208,6 +210,7 @@ pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
         }
         Design::Gearbox => Some(solid::gearbox(size.x / 2.0, size.y)),
         Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch as f32 * 1e-3)),
+        Design::Field => None,
         Design::SpunPulley(_) => Some(crate::motion::spun_pulley(size.x / 2.0, size.y)),
         Design::SpunScrew(lead) => Some(crate::motion::spun_screw(size.x / 2.0, size.y, lead)),
         Design::Round | Design::Tube => body(solid::round_bar(size.x / 2.0, size.y, bevel)),
@@ -404,6 +407,8 @@ pub struct Textures {
     laid: Handle<Image>,
     /// A toothed belt's teeth, cut out (`belt`).
     pub teeth: Handle<Image>,
+    /// What a part coloured from point to point is drawn in (`field`).
+    pub field: Handle<StandardMaterial>,
     skins: HashMap<Skin, Handle<StandardMaterial>>,
 }
 
@@ -429,6 +434,7 @@ impl Textures {
             cast: images.add(cast()),
             laid: images.add(laid()),
             teeth: images.add(teeth()),
+            field: materials.add(crate::field::material(images)),
             skins: HashMap::new(),
         };
         let skins = [

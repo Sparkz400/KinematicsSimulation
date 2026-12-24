@@ -3,6 +3,7 @@
 
 use super::*;
 use sim_core::draw::{self, Motor, apply, compose, mix, scale, unit};
+use sim_core::scene::Stress;
 
 const LINK: [f32; 3] = [0.2, 0.22, 0.26];
 const FRAME: [f32; 3] = [0.62, 0.64, 0.68];
@@ -199,7 +200,7 @@ impl Arm {
         let (tip_rot, tip) = self.chain.tip(&full);
         let shapes = if d.is_empty() { Vec::new() } else { self.amplitudes(&q, d) };
         let amounts: Vec<_> =
-            self.bending.iter().zip(shapes).map(|(l, x)| (*l, l.tip(), l.tip_turn(), k * x)).collect();
+            self.bending.iter().zip(&shapes).map(|(l, x)| (*l, l.tip(), l.tip_turn(), k * x)).collect();
         let bend = self.bent(&frames, tip, &amounts);
         let ends = self.link_ends(&full);
         self.ground(&frames, out);
@@ -227,9 +228,37 @@ impl Arm {
                 }
                 moved(&on, p)
             };
+            // Its own axes, along it and the way its joint bends it, and the stress its bending and twist make in it.
+            let axes = own.iter().find_map(|(l, ..)| {
+                let side = match l.kind {
+                    FlexKind::Bend => l.across,
+                    FlexKind::BendAcross => cross(l.across, l.dir),
+                    _ => return None,
+                };
+                let columns = [l.dir, side, cross(l.dir, side)].map(|v| mul(&on.0, mul(&frames[l.body].0, v)));
+                Some(std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r])))
+            });
+            let load = |xi: f64| {
+                let mut load = [0.0; 4];
+                for (l, x) in self.bending.iter().zip(&shapes).filter(|(l, _)| l.body + 1 == i) {
+                    match l.kind {
+                        FlexKind::Twist => load[3] += l.edge * x,
+                        FlexKind::Bend => load[1] += l.stress_at(xi) * x,
+                        _ => load[2] += l.stress_at(xi) * x,
+                    }
+                }
+                load
+            };
             for j in 0..pieces {
-                let [a, b] = [j, j + 1].map(|j| spot(j as f64 / pieces as f64));
-                out.parts.push(Part::new("link", Shape::Segment { to: b, width }, a, LINK));
+                let ends = [j, j + 1].map(|j| j as f64 / pieces as f64);
+                let [a, b] = ends.map(spot);
+                let mut part = Part::new("link", Shape::Segment { to: b, width }, a, LINK);
+                if let Some(axes) = axes {
+                    part = part.facing(axes);
+                }
+                let stress = Stress { size: [width; 2], round: true, ends: ends.map(load) };
+                part = part.stressed((!own.is_empty()).then_some(stress));
+                out.parts.push(part);
             }
         }
         self.failures.iter().flat_map(|f| &f.fallen).for_each(|(_, piece)| piece.draw(&mut out.parts));

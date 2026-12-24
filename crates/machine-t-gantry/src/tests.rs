@@ -2692,3 +2692,35 @@ fn the_base_feels_the_t_gantry_in_the_tool_poses_frame() {
     near(belt(0.0), 0.25235, 1e-4, "kg m of belt");
     near(belt(0.2) - belt(0.0), 0.16 * 0.2, 1e-9, "kg m more at z = 0.2 m");
 }
+
+/// The stress drawn over the X beam: at x = 0.35 m the carriage hangs 0.5 m from the left post of a span of 1.3 m. With F on it and q = 3.5 x 9.80665
+/// N/m of its own, M(x) = F x 0.8 / 1.3 + q x (1.3 - x) / 2 before it and F 0.5 (1.3 - x) / 1.3 + ... behind it: the
+/// highest under the carriage, what `beam.stress` says; nothing at the posts; the upper edge pressed, and so the lower pulled.
+#[test]
+fn the_beams_stress_is_drawn_along_it_as_its_moment_by_hand() {
+    let text = ENTRY.default_config.replace("\nspan_m = 1.3", "\nspan_m = 1.3\nsection_modulus_m3 = 3.0e-5");
+    let m = machine(Config::parse(&text).unwrap(), &["effects.beam_sag = true"]);
+    let (mut s, mut hold) = (Vec::new(), [0.0; 2]);
+    m.equilibrium(&[0.35, 0.1], &mut s, &mut hold);
+    let mut values = Vec::new();
+    Machine::signals(&m, &s, &hold, &mut values);
+    let told = values[m.signal_infos().iter().position(|i| i.id == "beam.stress").unwrap()];
+    let force = m.on_beam_weight();
+    let by_hand = |x: f64| {
+        let load = if x < 0.5 { x * 0.8 } else { 0.5 * (1.3 - x) } * force / 1.3;
+        (load + 0.5 * 3.5 * 9.80665 * x * (1.3 - x)) / 3.0e-5
+    };
+    let mut scene = Scene::default();
+    m.scene(&s, &mut scene);
+    let post = scene.parts.iter().find(|p| p.id == "post").unwrap().pos[0];
+    let beam: Vec<_> = scene.parts.iter().filter(|p| p.id == "beam").collect();
+    for part in &beam {
+        let sim_core::Shape::Box { size } = &part.shape else { panic!() };
+        for (end, side) in part.stress.as_ref().unwrap().ends.iter().zip([-0.5, 0.5]) {
+            let hand = by_hand((part.pos[0] + side * size[0] - post).clamp(0.0, 1.3));
+            assert!(end[2] <= 0.0 && (end[2] + hand).abs() < 1e-6 * told, "{end:?} for {hand}");
+        }
+    }
+    let highest = beam.iter().flat_map(|p| p.stress.as_ref().unwrap().ends).map(|e| -e[2]).fold(0.0, f64::max);
+    assert!((by_hand(0.5) / told - 1.0).abs() < 1e-9 && highest > 0.95 * told && highest <= told, "{highest} {told}");
+}

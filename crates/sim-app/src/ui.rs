@@ -4,6 +4,7 @@
 //! view's own controls over the view. Everything shown comes from the model and the translation files; no text for
 //! the user is written here.
 
+use crate::field::Field;
 use crate::stage::Quality;
 use bevy_egui::egui::{
     self, Align, Checkbox, Color32, ComboBox, CornerRadius, DragValue, FontData, FontDefinitions, FontFamily, FontId,
@@ -363,6 +364,9 @@ pub struct Overlays {
     pub blur: bool,
     /// The edges are smoothed over the last pictures (TAA) and not within one.
     pub steady: bool,
+    /// What of the parts' insides their colour shows, and how far its scale goes, Pa or K.
+    pub field: Field,
+    pub field_top: f32,
 }
 
 impl Overlays {
@@ -1130,6 +1134,17 @@ pub fn view_controls(
             ui.checkbox(&mut shown.forces, tr("ui-view-forces")).on_hover_text(tr("ui-view-forces-hint"));
             ui.checkbox(&mut shown.planned, tr("ui-view-planned")).on_hover_text(tr("ui-view-planned-hint"));
             ui.checkbox(&mut shown.load, tr("ui-view-load")).on_hover_text(tr("ui-view-load-hint"));
+            ui.label(tr("ui-view-field")).on_hover_text(tr("ui-view-field-hint"));
+            for field in Field::ALL {
+                let id = field.id();
+                let one = ui.radio_value(&mut shown.field, field, tr(&format!("ui-view-field-{id}")));
+                if field != Field::Off {
+                    one.on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
+                }
+            }
+            if shown.field != overlays.field {
+                shown.field_top = 0.0;
+            }
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }

@@ -17,6 +17,8 @@ pub struct Settings {
     /// Motion blur, and edges smoothed over time.
     pub motion_blur: Option<bool>,
     pub steady_edges: Option<bool>,
+    /// What the parts are coloured by (`field::Field::id`).
+    pub field: Option<String>,
     /// All rows of the 3D view's controls shown.
     pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
@@ -75,6 +77,7 @@ impl Settings {
             quality: text("quality"),
             motion_blur: flag("motion_blur"),
             steady_edges: flag("steady_edges"),
+            field: text("part_colours"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
@@ -108,6 +111,7 @@ impl Settings {
         let strings = [
             ("language", &self.lang),
             ("quality", &self.quality),
+            ("part_colours", &self.field),
             ("config_file", &self.config_file),
             ("machine", &self.machine),
             ("folder", &self.folder),
@@ -255,6 +259,7 @@ mod tests {
             quality: Some("high".into()),
             motion_blur: Some(true),
             steady_edges: Some(false),
+            field: Some("stress".into()),
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),

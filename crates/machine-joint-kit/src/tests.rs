@@ -847,6 +847,30 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does() {
     assert!((exact - 48.506e-6).abs() < 1e-9 && bend > 0.0);
 }
 
+/// The stress drawn over that tube: the pair's moment is the straight line nearest to the weight's parabola, E I (2 a + 6 b
+/// xi) / L^2 = q L^2 (5/12 - xi / 2), with q L^2 = 44.130 x 0.8 = 35.304 N m and W = I / 30 mm = 9.24215e-6 m^3: 1.59162
+/// MPa at the joint (the exact beam's 1/2 in place of 5/12 would be 1.91), -0.31832 MPa at the tip. Its lower side, towards
+/// which it bends, is pressed at the joint. Drawn ten times larger the deflection grows and the stress does not.
+#[test]
+fn a_level_links_stress_is_the_moment_over_its_section_modulus() {
+    let m = one_bending_link();
+    let (mut state, mut torque) = (Vec::new(), vec![0.0]);
+    m.equilibrium(&[0.0], &mut state, &mut torque);
+    for exaggeration in [1.0, 10.0] {
+        let mut scene = sim_core::Scene { exaggeration, ..Default::default() };
+        m.scene(&state, &mut scene);
+        let links: Vec<_> = scene.parts.iter().filter(|p| p.stress.is_some()).collect();
+        let [first, last] = [links[0], links[links.len() - 1]];
+        let edge = |part: &sim_core::Part, end: usize| part.stress.as_ref().unwrap().ends[end];
+        near(edge(first, 0)[1], -1.591_62e6, 1e-5, "at the joint");
+        near(edge(last, 1)[1], 0.318_32e6, 1e-4, "at the tip");
+        assert_eq!((edge(first, 0)[0], edge(first, 0)[3]), (0.0, 0.0));
+        let sim_core::Shape::Segment { to, .. } = first.shape else { panic!() };
+        let across = first.strip(to).0[1];
+        assert!(across[2] < -0.999, "{across:?}");
+    }
+}
+
 /// Two-way the tube's own weight bends its tip as the exact cantilever does, q L^4 / (8 E I) = 48.506 um: the pair's shapes
 /// span the static shapes under a tip force and a tip moment, in which a uniform load's tip deflection is exact.
 /// `link.1.bend` is the coordinate, the shape the lowest mode has; `link.1.bend_static` what the weight bends beside it,

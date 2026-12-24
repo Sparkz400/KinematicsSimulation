@@ -161,6 +161,9 @@ struct BentLink {
     second: bool,
     /// E I / L^3 int w''^2 (N/m) for a bend, G I_p / L (N m/rad) for a twist.
     stiffness: f64,
+    /// The surface's stress, Pa, for w'' = 1 in units of the tip's deflection over the length squared: E D / (2 L^2); a
+    /// twist's shear per radian of its tip, G D / (2 L).
+    edge: f64,
     damping_ratio: f64,
     kind: FlexKind,
 }
@@ -247,6 +250,11 @@ impl BentLink {
     /// A bend's w at xi along the link.
     fn shape_at(&self, xi: f64) -> f64 {
         xi * xi * (self.shape[0] + self.shape[1] * xi)
+    }
+    /// The stress at xi at the surface the link bends towards (`across`), Pa per unit of a bend's coordinate: that side is
+    /// pressed where the curvature w'' = 2 a + 6 b xi is positive.
+    fn stress_at(&self, xi: f64) -> f64 {
+        -self.edge * (2.0 * self.shape[0] + 6.0 * self.shape[1] * xi)
     }
     /// int w: what an evenly spread load drives a bend with.
     fn share(&self) -> f64 {
@@ -335,6 +343,10 @@ fn bent_links(cfg: &Config, chain: &Chain) -> Result<(Vec<BentLink>, bool), Conf
                 second: false,
                 // G I_p / L, I_p = 2 I of the tube.
                 stiffness: shear * 2.0 * second_moment / length,
+                edge: match kind {
+                    FlexKind::Twist => shear * outer[body] / (2.0 * length),
+                    _ => e * outer[body] / (2.0 * length * length),
+                },
                 damping_ratio,
                 kind: *kind,
             };

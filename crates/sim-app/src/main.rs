@@ -9,6 +9,7 @@ mod belt;
 mod cad_files;
 mod cad_view;
 mod desk;
+mod field;
 mod frames;
 mod keys;
 mod labels;
@@ -59,6 +60,7 @@ use bevy_egui::{
     EguiUserTextures, PrimaryEguiContext, egui,
 };
 use cad_files::MeshSource;
+use field::Field;
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
 use sim_app::cad::CadAction;
@@ -439,6 +441,7 @@ fn main() -> AppExit {
     state.overlays.controls = stored.view_controls.unwrap_or(false);
     state.overlays.blur = stored.motion_blur.unwrap_or(false);
     state.overlays.steady = stored.steady_edges.unwrap_or(false);
+    state.overlays.field = stored.field.as_deref().and_then(Field::from_id).unwrap_or_default();
     app.world_mut().insert_non_send(sound::Device::default());
     // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
     app.run()
@@ -582,6 +585,7 @@ fn settings_of(state: &State) -> Settings {
         quality: Some(state.overlays.quality.id().to_string()),
         motion_blur: Some(state.overlays.blur),
         steady_edges: Some(state.overlays.steady),
+        field: Some(state.overlays.field.id().to_string()),
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
@@ -906,7 +910,13 @@ fn picture(state: &State) -> Scene {
 
 /// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
 fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
-    if !state.overlays.load || state.model.views.machine_hidden() {
+    if state.model.views.machine_hidden() {
+        return None;
+    }
+    if let Some(colour) = state.overlays.field.flat(&scene.parts[index], state.overlays.field_top) {
+        return Some(colour);
+    }
+    if !state.overlays.load {
         return None;
     }
     let id = scene.parts[index].id;
@@ -1314,7 +1324,8 @@ fn sync_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<(&mut Transform, Option<&CadPart>, Option<&Drawn>), Without<WorldCamera>>,
     clock: Res<Time>,
-    (mut solids, mut meshes, textures, dressed): (
+    (bodies, mut solids, mut meshes, textures, dressed): (
+        Query<&Mesh3d>,
         ResMut<Solids>,
         ResMut<Assets<Mesh>>,
         Res<Textures>,
@@ -1488,6 +1499,11 @@ fn sync_scene(
     let faulty = marks::faults(state, scene);
     let blurred = state.overlays.blur && state.posed.is_none();
     let belt_cut = marks::belt_cut(state);
+    let field = if line { Field::Off } else { state.overlays.field };
+    if field != Field::Off {
+        state.overlays.field_top = field.top(&scene.parts, state.overlays.field_top);
+    }
+    let eye = state.orbit.target + state.orbit.rotation() * Vec3::Z * state.orbit.distance;
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         let (mut cad, mut design) = (false, None);
         if let Ok((mut transform, file, drawn)) = transforms.get_mut(*entity) {
@@ -1496,6 +1512,22 @@ fn sync_scene(
                 Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
                 None => look::place(part),
             };
+            // Drawn by what goes on inside it.
+            if let Some(drawn) = drawn.filter(|_| field.varies(part)) {
+                let mesh = if drawn.design == Design::Field { bodies.get(*entity).ok() } else { None };
+                let mut mesh = mesh.and_then(|Mesh3d(mesh)| meshes.get_mut(mesh));
+                let made = field::draw(field, part, state.overlays.field_top, eye, mesh.as_deref_mut());
+                drop(mesh);
+                if let Some((place, new)) = made {
+                    *transform = place;
+                    if let Some(new) = new {
+                        let looks = (Mesh3d(meshes.add(new)), MeshMaterial3d(textures.field.clone()));
+                        let drawn = Drawn { design: Design::Field, ..*drawn };
+                        commands.entity(*entity).despawn_related::<Children>().insert((drawn, looks));
+                    }
+                    continue;
+                }
+            }
             if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
                 let size = look::size_of(part);
                 let mut made = drawn.made;
@@ -1504,6 +1536,7 @@ fn sync_scene(
                 let spin = if blurred { spins.get(&index).copied().unwrap_or(0.0) } else { 0.0 };
                 let design = match drawn.design {
                     Design::Plate(_) => look::cut_of(part),
+                    Design::Field => look::design(part, &scene.parts),
                     design => motion::design(design, size, spin),
                 };
                 if matches!(design, Design::SpunPulley(_) | Design::SpunScrew(_)) {

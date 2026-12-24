@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::cad_files::CadPick;
+use crate::field::Field;
 use crate::measure::{Anchor, Angle, Between, Measure, Reading};
 use crate::section::Section;
 use crate::shown::{Key, Shown};
@@ -250,6 +251,19 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     // In one row, since most machines have both always: what stands here covers the view.
     ui.horizontal_wrapped(|ui| {
+        if overlays.field != Field::Off {
+            let (factor, unit) = if overlays.field == Field::Stress { (1e-6, "MPa") } else { (1.0, "K") };
+            let id = overlays.field.id();
+            ui.label(tr(&format!("ui-legend-{id}"))).on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
+            if scene.parts.iter().any(|p| overlays.field.known(p)) {
+                let top = format!("{:.0} {}", overlays.field_top * factor, unit);
+                scale_bar(ui, "0", &top, sim_core::scene::heat_color);
+                ui.weak(tr("ui-legend-unknown"));
+            } else {
+                ui.colored_label(ink(planned()), format!("{} {}", sign(planned()), tr(&format!("ui-legend-{id}-none"))));
+            }
+            return;
+        }
         if scene.parts.iter().any(|p| p.heat.is_some()) {
             ui.label(tr("ui-legend-heat")).on_hover_text(tr("ui-legend-heat-hint"));
             scale_bar(ui, "0 %", "100 %", sim_core::scene::heat_color);
