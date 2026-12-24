@@ -534,7 +534,7 @@ fn every_machine_file_passes_the_standard_suite() {
     }
     // The pneumatic axis's cylinder rests in its end stop through the suite (it has no motor; the suite's pulse is on the
     // servo X): its own energy and step checks are in tests/pneumatic.rs and sim_components::pneumatic. The
-    // servo-pneumatic axis is not here: no motor says where its cylinder is, so the suite's round trip has none to
+    // servo-pneumatic and the hydraulic axis are not here: no motor says where their cylinder is, so the suite's round trip has none to
     // make, and nothing without a loop holds it still; tests/pneumatic.rs has its budget, repeat.rs its determinism.
     let files = [
         "single-axis.toml",

@@ -191,9 +191,11 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `sensor_noise` | T E S | off | Gaussian noise on the measured position and current, repeatable from a seed |
 | `crash` | T E S D | off | The obstacles of `obstacles` push back on a part that goes into them, with their contact stiffness and damping, with the drives on or off: the axes in contact are blocked, the others go on until the drives' monitoring (`drive_monitoring`) trips them (see the [model reference](model-reference.md#obstacles-and-crash)). Contacts are found and reported whether it is on or not; off, the machine moves through the obstacle. Changes nothing without obstacles. Off by default, so that earlier results stay as they were |
 | `drive_monitoring` | T E S D | off | Each drive watches its following error, its following error at standstill, whether it is held at its torque limit at low speed, and optionally its torque against the model's (the `[drive]` keys from `fault_reaction` on); the first that trips stops all drives, each by its fault reaction. Changes nothing until a drive trips, which no shipped cycle does. Optional in a config file (off: a config written before 14 November 2026). Off by default, so that earlier results stay as they were |
-| `cylinder_friction` | files with cylinders | on | The pneumatic cylinders' seal friction, a Stribeck curve rising with the chambers' pressure (`friction_*` of the cylinder's table, see "A machine file's pneumatic cylinders") |
+| `cylinder_friction` | files with cylinders | on | The cylinders' seal friction, a Stribeck curve rising with the chambers' pressure (`friction_*` of the cylinder's table, see "A machine file's pneumatic cylinders") |
 | `cylinder_cushion` | files with cylinders | on | The cylinders' end-position cushions: within `cushion_length_m` of an end the chamber exhausts through the bleed screw alone. Off, the piston runs into its elastic end stops at the throttled speed |
 | `cylinder_reaction` | files with cylinders | on; absent: on | What a cylinder's stroke does to the machine: a cylinder that pushes along a linear axis that carries it, and every one on a compliant base (`base_compliance`), pushes its carrier back and feels the carrier's acceleration. Off, it rides without acting back |
+| `cylinder_entrained_air` | files with a hydraulic cylinder | on | The air entrained in the oil (`entrained_air_share`), which softens it. Off: the liquid's own bulk modulus |
+| `cylinder_supply_dynamics` | files with a hydraulic cylinder | on | The hydraulic supply's pressure as pump, accumulator, relief valve and line make it. Off: it stands at its set value |
 
 **Motion planning**
 
@@ -590,8 +592,8 @@ no bounds.
 Each `[[machine.cylinder]]` node names the table of its values by `values` (`[cylinder_z]` in
 `machines/pneumatic-axis.toml`); every key is required, and a file with cylinders has the effect switches
 `effects.cylinder_friction` (the seals' friction), `effects.cylinder_cushion` (the end-position cushions) and
-`effects.cylinder_reaction` (its push on what carries it). The model
-is "Pneumatic cylinder" in [model-reference.md](model-reference.md). Shipped values: a Festo DSBC-32-100 PPV
+`effects.cylinder_reaction` (its push on what carries it). A cylinder with
+oil is at the end of this section. The model is "Pneumatic cylinder" in [model-reference.md](model-reference.md). Shipped values: a Festo DSBC-32-100 PPV
 ([catalogue] from `catalog/festo/cylinders_dsbc.csv`), a VUVG-L10 valve whose C and b Festo does not print ([estimate]
 from its nominal flow), the rest [estimate] with `[bounds]`.
 
@@ -645,6 +647,29 @@ catalogue and the last two as estimates.
 | `position_tolerance_m`, `following_tolerance_m` | m | Limits of `cylinder-accuracy` and `cylinder-following` | 5e-4, 0.01 |
 | `valve_use_limit` | – | Limit of `cylinder-valve`: the largest opening the loop asks for, 1 the valve fully open | 0.9 |
 | `sensitivity_limit` | – | Limit of `cylinder-stability`, the peak of the loop's sensitivity over the stroke | 2 |
+
+With `medium = "oil"` (absent: `"air"`) the cylinder is hydraulic. It has the keys of both tables but the flows, cushions, heat
+transfer and compressor of the air (`valve_c_dm3_s_bar`, `valve_b`, `valve_switch_time_s`, `tube_*`, `throttle_*`, `cushion_*`,
+`rated_cushion_energy_j`, `heat_transfer_w_k`, `seal_leak_c_dm3_s_bar`, `compressor_energy_kwh_m3`), needs
+`valve = "proportional"`, and has these. The model is "Hydraulic cylinder" in [model-reference.md](model-reference.md); shipped
+in `machines/hydraulic-axis.toml` with a Rexroth CDT3 cylinder, 4WRPEH valve and A10VSO pump and a HYDAC accumulator.
+
+| Key | Unit | Meaning | hydraulic-axis |
+| --- | --- | --- | --- |
+| `bulk_modulus_pa`, `entrained_air_share` | Pa, – | The liquid's bulk modulus and the share of its volume that is air at ambient pressure (below 0.2) | 1.6e9, 0.005, estimates |
+| `gas_exponent` | – | Polytropic exponent of the bubbles and the accumulator's gas, above 1 | 1.4 |
+| `valve_flow_l_min`, `valve_flow_drop_bar` | l/min, bar | The valve's nominal flow and its pressure drop per edge | 40, 35, catalogue |
+| `valve_rod_share` | – | The rod side's edges against the cap side's: 1, or 0.5 for a 2:1 spool | 0.5, catalogue |
+| `valve_laminar_bar` | bar | Below this drop an edge's flow is laminar | 1, estimate |
+| `seal_leak_l_min_bar` | l/(min bar) | Laminar leak past the piston seal, 0 a tight one | 0 |
+| `supply_pressure_bar` | bar | The pump controller's set pressure, gauge | 100 |
+| `pump_flow_l_min`, `pump_band_bar`, `pump_lag_s`, `pump_efficiency` | l/min, bar, s, – | Full flow, the rise over which the controller takes it back, its lag, the overall efficiency | 27, 4, catalogue; 0.05, 0.85, estimates |
+| `relief_pressure_bar`, `relief_flow_l_min_bar` | bar, l/(min bar) | Where the relief valve opens (at least the set pressure and the band) and its flow per bar above | 120, 5 |
+| `accumulator_volume_m3`, `accumulator_precharge_bar` | m³, bar | The accumulator's gas volume and its precharge, gauge; 0 m³: none | 1e-3, 80 |
+| `line_volume_m3` | m³ | Oil in the pressure line | 3.4e-4, estimate |
+| `rated_pressure_bar`, `rated_speed_m_s` | bar, m/s | Limits of `cylinder-pressure` and `cylinder-speed` | 160, 1, catalogue |
+| `supply_dip_limit`, `suction_limit` | – | Limits of `cylinder-supply` (share of the set pressure) and `cylinder-suction` (share of the ambient pressure) | 0.1, 0.5 |
+| `buckling_length_m`, `buckling_limit` | m, – | The rod's free length for Euler's load, and the share of it `cylinder-buckling` allows | 0.5, 0.286 |
 
 A cylinder that is a tool axis has its travel from its stroke and its speed, acceleration and jerk from
 `[axis.<id>]`, as every other axis.
@@ -2083,6 +2108,7 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `motor` | `brake_wear` | `motor.brake_torque_nm` times the law (a worn or oiled lining holds less: the disabled vertical axis slides) | `brake_torque_left_at_full` (0.4) | `holding_brake` |
 | `motor` | `cogging_up` | `motor.cogging_nm` (damaged magnets, an eccentric rotor) | `cogging_up_at_full` (3) | `torque_ripple` |
 | `cylinder` | `seal_leak` | adds to `cylinder_?.seal_leak_c_dm3_s_bar` (a new key, 0 for a tight seal): air passes from the chamber of higher pressure to the other, ṁ = ρ0 C Δp | `seal_leak_added` (0.02 l/(s bar)) | – |
+| `cylinder` | `oil_seal_leak` | the same of a hydraulic cylinder: adds to `cylinder_?.seal_leak_l_min_bar` | `oil_seal_leak_added` (0.01 l/(min bar)) | – |
 | `worm` | `self_locking_lost` | `worm.friction_coefficient` times the law (a worm that back-drives) | `worm_friction_left_at_full` (0.2) | – |
 | `structure` | `loosening` | the base's, frame's, gantry's, arm's and tool flex's stiffness | `structure_stiffness_left_at_full` (0.7) | `base_compliance`, `frame_compliance`, `tool_flex`, `link_bending`, `arm_bending`, `joint_elasticity` |
 | `cable_chain` | `stiffening` | `cable_chain.drag_n` | `cable_chain_drag_at_full` (3) | `cable_chain` |

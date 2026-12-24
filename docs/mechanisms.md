@@ -908,6 +908,13 @@ within 0.35 mm of it, the valve opens at most 16 %, and the loop's sensitivity p
 it at 12 to 26 Hz, and only a valve several times faster can damp that. The lighter the load, the higher that frequency:
 with 0.5 kg moved the same valve is too slow.
 
+`machines/hydraulic-axis.toml` has oil in the cylinder (`medium = "oil"`): a tong of 100 kg on a Rexroth CDT3 25/18 x 200 behind a
+4WRPEH proportional valve, fed at 100 bar by a pressure-compensated pump, an accumulator of 1 l and a relief valve; X runs on a
+rack. Z lifts a blank of 10 kg by 140 mm and sets it down 60 mm higher. It follows its setpoint within 0.3 mm and rests within
+0.15 mm; the valve opens 36 % at most, the pump's shaft takes 2.0 kW at the peak and 0.35 kW in the mean, nearly all of it heat
+in the valve. The piston rings on its oil at 27 to 36 Hz. The valve has a 2:1 spool as the cylinder has 2:1 areas: with equal
+edges (`cylinder_z.valve_rod_share = 1`) the hanging load sucks the cap side empty (`cylinder-suction`).
+
 A cylinder that lies along an axis that carries it pushes that axis back, and every one a frame that gives way
 (`effects.base_compliance`); `effects.cylinder_reaction` switches both.
 

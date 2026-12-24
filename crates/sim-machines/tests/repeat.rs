@@ -61,7 +61,7 @@ fn a_run_goes_on_from_a_snapshot_as_from_the_moment() {
             entries.push(sim_machines::load_file(&path).unwrap());
         }
     }
-    let full = ["single-axis", "slider-crank", "delta-d2", "pneumatic-axis", "servo-pneumatic-axis"];
+    let full = ["single-axis", "slider-crank", "delta-d2", "pneumatic-axis", "servo-pneumatic-axis", "hydraulic-axis"];
     let of_full = entries.iter().filter(|e| full.contains(&e.id)).map(|e| (*e, true));
     let cases: Vec<(&'static MachineEntry, bool)> = entries.iter().map(|e| (*e, false)).chain(of_full).collect();
     assert_eq!(cases.len(), entries.len() + full.len());

@@ -110,7 +110,8 @@ fn a_tilt_moves_the_tool_where_the_forces_and_masses_have_it() {
                 for (i, id) in ids.iter().enumerate() {
                     let Some(at) = id else { continue };
                     // The servo cylinder's stroke, a tool axis, counts down.
-                    let sense = if name == "servo-pneumatic-axis.toml" && i == 2 { -1.0 } else { 1.0 };
+                    let servo = ["servo-pneumatic-axis.toml", "hydraulic-axis.toml"].contains(&name.as_str());
+                    let sense = if servo && i == 2 { -1.0 } else { 1.0 };
                     if (sense * got[*at] - want[i]).abs() >= 1e-6 * theta {
                         wrong.push(format!("{name}: {what} at {r:?}, about {k}: {got:?}"));
                     }
@@ -547,6 +548,12 @@ fn a_machine_says_the_mass_matrix_its_energy_has() {
     }
     // Few speeds or an energy that costs next to nothing: the base asks that. (A cylinder's machine stands on its base
     // without the cylinder, which has no base under itself.)
-    let others = ["overhead-crane", "pneumatic-axis.toml", "scissor-lift.toml", "servo-pneumatic-axis.toml"];
+    let others = [
+        "overhead-crane",
+        "hydraulic-axis.toml",
+        "pneumatic-axis.toml",
+        "scissor-lift.toml",
+        "servo-pneumatic-axis.toml",
+    ];
     assert_eq!(silent, others);
 }

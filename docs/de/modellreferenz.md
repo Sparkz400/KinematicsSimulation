@@ -3689,6 +3689,56 @@ und 1,75 von 2. Bei einer verlangten Dämpfung von 1,5 ist das Ventil zu langsam
 Nicht modelliert: Strömungskräfte am Schieber, eine Drift des Nullpunkts des Ventils, das Rauschen der Drucksensoren und die Laufzeit der Schläuche
 (bei 0,5 m etwa 1,5 ms).
 
+## Hydraulikzylinder
+
+Quelle: [`pneumatic/oil.rs`](../../crates/sim-components/src/pneumatic/oil.rs). Ein `[[machine.cylinder]]`, in dessen Tabelle
+`medium = "oil"` steht: Kolben, Dichtungen, Anschläge, Rückwirkung, Schieber des Proportionalventils und Lageregler sind die der
+beiden Abschnitte darüber; in den Kammern ist Öl mit einem Anteil a mitgeführter Luft, und die Versorgung ist ein eigenes Aggregat.
+
+```text
+v(p) = (1 − a)(1 − (p − pa)/E0) + a (pa/p)^(1/n)
+E(p) = v / ((1 − a)/E0 + a (pa/p)^(1/n) / (n p))
+dp/dt = E/V (q v(p) − dV/dt)
+ω0² = (E1 A1²/V1 + E2 A2²/V2) / m
+q = o Q_N Δp / (sqrt(Δp_N) (Δp² + p_l²)^(1/4))
+(V_g/(n p_s) + V_o/E) dp_s/dt = v (q_Pumpe − q_DBV − q_Ventil),   V_g = V_a (p_0/p_s)^(1/n)
+```
+
+**Das Öl.** v ist, was ein Volumen von 1 beim Umgebungsdruck pa bei p einnimmt, E sein Kompressionsmodul aus der Nachgiebigkeit der
+Flüssigkeit (`bulk_modulus_pa` = E0) und der Blasen (`entrained_air_share`, `gas_exponent`; `effects.cylinder_entrained_air`). Keine
+Luft löst sich, das ist die weiche Seite. Von Hand bei 50 bar mit 0,5 % Luft: 1,490 GPa von 1,6
+(`air_in_the_oil_softens_it_by_the_hand_calculated_amount`). Unter 0,05 bar bleibt E, wie es dort ist: Die Blasen füllen, was
+der Kolben leer lässt (Kavitation).
+
+**Der Kolben auf seinem Öl** schwingt mit ω0; bei gleichen Flächen in Hubmitte ist das sqrt(4 E A²/(V m)), V beide Kammern zusammen:
+120,5 Hz bei 50 kg an 40 mm Kolben mit 0,35 l (`the_piston_rings_at_the_hydraulic_natural_frequency`). Der Lageregler ist der der
+„Servopneumatik“, mit diesem ω0 und, je Anteil der Ventilöffnung, der Verstärkung des Öls.
+
+**Das Ventil.** Jede Kante folgt der Wurzel ihres Druckabfalls vom Nennvolumenstrom des Datenblatts aus (`valve_flow_l_min` bei
+`valve_flow_drop_bar` je Kante), laminar unter `valve_laminar_bar`. Die Kanten der Stangenseite haben davon den Anteil
+`valve_rod_share`: Bei gleichen Kanten saugt eine hängende Last die Kolbenseite eines 2:1-Zylinders leer. Ein ganz offenes
+Ventil bewegt den Kolben mit k sqrt((p_s A1 − F)/(A1³ + A2³/s²)) (`a_loaded_piston_runs_at_the_hand_calculated_speed`). Etwas
+Unterdeckung ist die Leckage des Schiebers, `seal_leak_l_min_bar` eine laminare Leckage am Kolben vorbei.
+
+**Die Versorgung** (`effects.cylinder_supply_dynamics`; aus steht sie auf ihrem Sollwert): Eine druckgeregelte Pumpe fördert voll bis
+`supply_pressure_bar` und nichts mehr `pump_band_bar` darüber, um `pump_lag_s` verzögert; das Gas des Speichers ist polytrop; das
+Druckbegrenzungsventil öffnet im Verhältnis zum Druck über `relief_pressure_bar`.
+
+**Energie.** Öl vom Strom q trägt q (w + p v), w seine elastische Energie; jede Drosselung macht aus dem Unterschied Wärme. Die Arbeit
+der Pumpe ist die Änderung dessen, was Kammern, Speicher und Kolben gespeichert haben, die Wärme und die Arbeit der Dichtungen und
+Anschläge, auf 1e-6 über einen Hub hin und zurück mit offenem Druckbegrenzungsventil
+(`the_pump_s_work_is_stored_throttled_or_rubbed_away`).
+
+**Prüfungen** neben den vieren des Lagereglers und `load-factor`: `cylinder-pressure` (der höhere Kammerdruck gegen
+`rated_pressure_bar`), `cylinder-speed` (gegen `rated_speed_m_s` der Dichtungen), `cylinder-supply` (wie weit die Versorgung unter
+ihren Sollwert einbricht), `cylinder-suction` (wie weit eine Kammer unter den Umgebungsdruck fällt, wo das Öl Luft abgibt) und
+`cylinder-buckling` (die Kraft auf die Stange zu Eulers Last π² E I/l², l `buckling_length_m`). An `machines/hydraulic-axis.toml`:
+91,8 von 161 bar, 0,33 von 1 m/s, kein Einbruch, kein Unterdruck; ω0 27 bis 36 Hz, Empfindlichkeitsspitze 1,34, 0,28 mm dahinter,
+0,14 mm in Ruhe.
+
+Nicht modelliert: Temperatur und Zähigkeit des Öls, Druckwellen in den Leitungen (ihr Volumen gehört in die Totvolumen),
+Strömungskräfte am Schieber, ein Tank unter Druck.
+
 ## Bekannte Vereinfachungen
 
 Jede Stelle, an der der Code einen Kommentar `shortcut:` trägt (`git grep -n "shortcut:" -- crates catalog/tools tools`, 35 am 23. Dezember 2026), in den Rust-Crates, dem Python-Paket und drei Python-Werkzeugen außerhalb des Simulators (mit *Werkzeug* gekennzeichnet).

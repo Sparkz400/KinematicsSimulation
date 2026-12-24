@@ -974,6 +974,14 @@ auf 0,35 mm genau, das Ventil öffnet höchstens 16 %, und die Empfindlichkeit d
 Kolben schwingt auf ihr mit 12 bis 26 Hz, und nur ein um ein Mehrfaches schnelleres Ventil kann das dämpfen. Je
 leichter die Last, desto höher diese Frequenz: Mit 0,5 kg bewegter Masse ist dasselbe Ventil zu langsam.
 
+In `machines/hydraulic-axis.toml` ist Öl im Zylinder (`medium = "oil"`): eine Zange von 100 kg an einem Rexroth CDT3 25/18 x 200 hinter
+einem Proportionalventil 4WRPEH, versorgt mit 100 bar von einer druckgeregelten Pumpe, einem Speicher von 1 l und einem
+Druckbegrenzungsventil; X läuft auf einer Zahnstange. Z hebt einen Rohling von 10 kg um 140 mm und setzt ihn 60 mm höher ab. Es
+folgt seinem Sollwert auf 0,3 mm und ruht auf 0,15 mm genau; das Ventil öffnet höchstens 36 %, die Pumpenwelle nimmt in der Spitze
+2,0 kW und im Mittel 0,35 kW auf, fast alles davon wird im Ventil zu Wärme. Der Kolben schwingt auf seinem Öl mit 27 bis 36 Hz.
+Das Ventil hat einen 2:1-Schieber, wie der Zylinder 2:1-Flächen hat: Bei gleichen Kanten (`cylinder_z.valve_rod_share = 1`) saugt
+die hängende Last die Kolbenseite leer (`cylinder-suction`).
+
 Ein Zylinder, der längs einer Achse liegt, die ihn trägt, drückt diese Achse zurück, und jeder ein Gestell, das nachgibt
 (`effects.base_compliance`); `effects.cylinder_reaction` schaltet beides.
 

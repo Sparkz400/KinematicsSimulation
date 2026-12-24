@@ -768,6 +768,13 @@ Der Zylinder aus `sim_components::pneumatic` (die Unit-Tests dort, ein Zylinder 
 | Eine Stange von 0,5 kg, die an einem freien Schlitten 100 mm ausfährt, zusammen 7,885 kg mit Riemen und Rotor | der Schlitten geht 100 · 0,5 / 7,885 = 6,341 mm zurück | 0,2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
 | Eine Stange mit 2,5 kg in der Mitte ihres Hubs bei 0,3 m/s, auf einem Gestell von 100 kg an 2,5e7 N/m längs von ihr | die Feder des Gestells hat 2,5 · 0,3 = 0,75 N s aufgenommen und am Ende keinen; auf einem, das auch kippt, schließt die Energiebilanz auf 1e-6 | 5 % | `a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`, `the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way` |
 | Das servopneumatische Z, nach x 0,3 m, z 40 mm geschickt | dort auf 0,1 mm und 0,5 mm; jede Prüfung besteht; mit `loop_damping = 1.5` meldet die Stabilitätsprüfung 1000, es folgt 1,8-mal schlechter und ruht 0,78 mm daneben | wie angegeben | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
+| Öl von 1,6 GPa mit 0,5 % Luft bei 50 bar absolut | Blasen 0,005 (1,01325/50)^(1/1,4) = 3,0868e-4; v = 0,99226; E = 1,48995 GPa | 1e-6 | `air_in_the_oil_softens_it_by_the_hand_calculated_amount` |
+| Volumenstrom einer Kante von 24 l/min bei 35 bar, bei 70 bar | 24 √2 = 33,941 l/min | 1e-4 | `an_edge_lets_through_by_the_square_root_of_its_drop` |
+| Hydraulische Eigenfrequenz, A = 1,256637e-3 m², V = 3,513e-4 m³, E = 1,595 GPa, 50 kg | sqrt(4 E A²/(V m)) = 757,3 1/s, 120,5 Hz | 1e-3; Schwingen 0,2 % | `the_piston_rings_at_the_hydraulic_natural_frequency` |
+| Gleichmäßige Geschwindigkeit bei 100 bar, Ventil ganz offen, 40/28 mm | k sqrt((p A1 − F)/(A1³ + A2³/s²)): 0,5056 m/s frei, 0,3923 gegen 5 kN, 0,4349 mit 2:1-Schieber | 0,5 % | `a_loaded_piston_runs_at_the_hand_calculated_speed` |
+| Speicher von 1 l, 80 bar Vorfülldruck, 0,1 l aus 100 bar entnommen | 81,01/0,953252^1,4 = 86,63 bar absolut | 3e-4 | `the_accumulator_gives_its_oil_by_the_gas_s_law` |
+| Bilanz eines hydraulischen Hubs hin und zurück | Arbeit der Pumpe = gespeichert + Drosselwärme + Dichtungen und Anschläge | 1e-6 | `the_pump_s_work_is_stored_throttled_or_rubbed_away` |
+| Das hydraulische Z an gleichen Kanten oder mit einem Zehntel der Pumpe ohne Speicher | die hängende Last bräuchte −9,6 bar auf der Kolbenseite: `cylinder-suction` fällt durch; `cylinder-supply` fällt durch; ausgeliefert besteht jede Prüfung | wie angegeben | `a_hydraulic_axis_passes_and_its_checks_tell_a_wrong_valve_and_a_small_supply` |
 | Ein Zylinder, der für den Schritt zu steif ist | mit `error-cylinder-unstable` abgelehnt (1e-9 m³ Totvolumen) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Handrechnungen: Wickler mit Tänzer

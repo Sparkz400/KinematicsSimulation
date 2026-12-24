@@ -334,15 +334,20 @@ fn schema(cfg: &Config, net: &Netlist, known: &[Config]) -> Config {
         ]);
         merge(&mut all, &Table::from_iter([("gantry".to_string(), Value::Table(sync))]));
     }
-    // A pneumatic cylinder's table at its `values` path, and the effect switches only cylinders have.
+    // A cylinder's table, of air or of oil, at its `values` path, and the effect switches only cylinders have.
     for node in cylinders {
-        use sim_components::pneumatic::{TABLE, servo};
-        let table: Table = [TABLE, servo::VALVE_TABLE, servo::LOOP_TABLE].concat().parse().unwrap_or_default();
+        use sim_components::pneumatic::{EFFECTS, TABLE, oil, servo};
+        let of_oil = cfg.get(&format!("{}.medium", node.values)).is_ok_and(|m| m.as_str() == Some("oil"));
+        let table: Table = [if of_oil { oil::TABLE } else { TABLE }, servo::VALVE_TABLE, servo::LOOP_TABLE]
+            .concat()
+            .parse()
+            .unwrap_or_default();
         let nested = node
             .values
             .rsplit('.')
             .fold(Value::Table(table), |inner, part| Value::Table(Table::from_iter([(part.to_string(), inner)])));
-        let effects = sim_components::pneumatic::EFFECTS.map(|e| (e.to_string(), Value::Boolean(true)));
+        let own = if of_oil { &oil::EFFECTS[..] } else { &[] };
+        let effects = EFFECTS.iter().chain(own).map(|e| (e.to_string(), Value::Boolean(true)));
         if let Value::Table(nested) = nested {
             merge(&mut all, &nested);
         }

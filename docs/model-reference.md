@@ -3683,6 +3683,54 @@ and 1.75 of 2. Asked for a damping of 1.5 the valve is too slow, the check says 
 Not modelled: flow forces on the spool, a drift of the valve's zero, the pressure sensors' noise and the tubes' delay
 (at 0.5 m about 1.5 ms).
 
+## Hydraulic cylinder
+
+Source: [`pneumatic/oil.rs`](../crates/sim-components/src/pneumatic/oil.rs). A `[[machine.cylinder]]` whose table has
+`medium = "oil"`: piston, seals, stops, ride, proportional valve spool and position loop are those of the two sections above;
+the chambers hold oil with a share a of entrained air, and the supply is a power unit of its own.
+
+```text
+v(p) = (1 − a)(1 − (p − pa)/E0) + a (pa/p)^(1/n)
+E(p) = v / ((1 − a)/E0 + a (pa/p)^(1/n) / (n p))
+dp/dt = E/V (q v(p) − dV/dt)
+ω0² = (E1 A1²/V1 + E2 A2²/V2) / m
+q = o Q_N Δp / (sqrt(Δp_N) (Δp² + p_l²)^(1/4))
+(V_g/(n p_s) + V_o/E) dp_s/dt = v (q_pump − q_relief − q_valve),   V_g = V_a (p_0/p_s)^(1/n)
+```
+
+**The oil.** v is what a volume of 1 at the ambient pressure pa takes at p, E its bulk modulus, a sum of the liquid's give
+(`bulk_modulus_pa` = E0) and the bubbles' (`entrained_air_share`, `gas_exponent`; `effects.cylinder_entrained_air`). None of
+the air dissolves, the soft side. By hand at 50 bar with 0.5 % of air: 1.490 GPa of 1.6
+(`air_in_the_oil_softens_it_by_the_hand_calculated_amount`). Below 0.05 bar E stays what it is there: the bubbles fill what
+the piston leaves empty (cavitation).
+
+**The piston on its oil** rings at ω0; with equal areas in mid-stroke that is sqrt(4 E A²/(V m)), V both chambers together:
+120.5 Hz for 50 kg on a 40 mm bore with 0.35 l (`the_piston_rings_at_the_hydraulic_natural_frequency`). The position loop is
+that of "Servo pneumatics", with this ω0 and, per share of the valve's opening, the oil's gain.
+
+**The valve.** Each edge follows the square root of its drop from the data sheet's nominal flow (`valve_flow_l_min` at
+`valve_flow_drop_bar` per edge), laminar below `valve_laminar_bar`. The rod side's edges have the share `valve_rod_share` of
+it: on equal edges a cylinder of 2:1 lets a hanging load suck its cap side empty. A fully open valve moves the piston at
+k sqrt((p_s A1 − F)/(A1³ + A2³/s²)) (`a_loaded_piston_runs_at_the_hand_calculated_speed`). A little underlap is the spool's
+leakage; `seal_leak_l_min_bar` a laminar leak past the piston.
+
+**The supply** (`effects.cylinder_supply_dynamics`; off, it stands at its set pressure): a pressure-compensated pump gives
+its full flow up to `supply_pressure_bar` and none `pump_band_bar` above it, `pump_lag_s` late; the accumulator's gas is
+polytropic; the relief valve opens in proportion to the pressure above `relief_pressure_bar`.
+
+**Energy.** Oil of the flow q carries q (w + p v), w its elastic energy; every throttling turns the difference into heat. The
+pump's work is the change of what chambers, accumulator and piston have stored, the heat and the seals' and stops' work, to
+1e-6 over a stroke out and back with the relief valve open (`the_pump_s_work_is_stored_throttled_or_rubbed_away`).
+
+**Checks** beside the position loop's four and `load-factor`: `cylinder-pressure` (the higher chamber pressure against
+`rated_pressure_bar`), `cylinder-speed` (against the seals' `rated_speed_m_s`), `cylinder-supply` (how far the supply dips
+below its set pressure), `cylinder-suction` (how far a chamber falls below ambient pressure, where air leaves the oil) and
+`cylinder-buckling` (the rod's force over Euler's load π² E I/l², l `buckling_length_m`). On `machines/hydraulic-axis.toml`:
+91.8 of 161 bar, 0.33 of 1 m/s, no dip, no suction; ω0 27 to 36 Hz, sensitivity peak 1.34, 0.28 mm behind, 0.14 mm at rest.
+
+Not modelled: the oil's temperature and viscosity, pressure waves in the lines (their volume belongs in the dead volumes),
+flow forces on the spool, a tank under pressure.
+
 ## Known shortcuts
 
 Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut:" -- crates catalog/tools tools`, 35 on 23 December 2026), in the Rust crates, the Python package, and three Python tools outside the simulator (marked *tool*).

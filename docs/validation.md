@@ -785,6 +785,13 @@ The cylinder of `sim_components::pneumatic` (unit tests there, a DSBC-32-like cy
 | A rod of 0.5 kg that goes 100 mm out along a free carriage, 7.885 kg in all with belt and rotor | the carriage goes 100 · 0.5 / 7.885 = 6.341 mm back | 0.2 % | `a_cylinder_along_its_carriage_pushes_it_back` |
 | A rod with 2.5 kg halfway through its stroke at 0.3 m/s, on a frame of 100 kg on 2.5e7 N/m along it | the frame's spring has taken 2.5 · 0.3 = 0.75 N s, and none at the end; on one that also tilts the energy budget closes to 1e-6 | 5 % | `a_servo_pneumatic_axis_pushes_the_frame_that_carries_it`, `the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way` |
 | The servo-pneumatic Z sent to x 0.3 m, z 40 mm | there within 0.1 mm and 0.5 mm; every check passes; with `loop_damping = 1.5` the stability check says 1000, it follows 1.8 times worse and rests 0.78 mm off | as said | `a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cannot` |
+| Oil of 1.6 GPa with 0.5 % air at 50 bar absolute | bubbles 0.005 (1.01325/50)^(1/1.4) = 3.0868e-4; v = 0.99226; E = 1.48995 GPa | 1e-6 | `air_in_the_oil_softens_it_by_the_hand_calculated_amount` |
+| Flow through an edge of 24 l/min at 35 bar, at 70 bar | 24 √2 = 33.941 l/min | 1e-4 | `an_edge_lets_through_by_the_square_root_of_its_drop` |
+| Hydraulic natural frequency, A = 1.256637e-3 m², V = 3.513e-4 m³, E = 1.595 GPa, 50 kg | sqrt(4 E A²/(V m)) = 757.3 1/s, 120.5 Hz | 1e-3; ringing 0.2 % | `the_piston_rings_at_the_hydraulic_natural_frequency` |
+| Steady speed at 100 bar, valve fully open, 40/28 mm | k sqrt((p A1 − F)/(A1³ + A2³/s²)): 0.5056 m/s free, 0.3923 against 5 kN, 0.4349 on a 2:1 spool | 0.5 % | `a_loaded_piston_runs_at_the_hand_calculated_speed` |
+| Accumulator of 1 l, 80 bar precharge, 0.1 l drawn from 100 bar | 81.01/0.953252^1.4 = 86.63 bar absolute | 3e-4 | `the_accumulator_gives_its_oil_by_the_gas_s_law` |
+| Balance of a hydraulic stroke out and back | pump's work = stored + throttling heat + seals and stops | 1e-6 | `the_pump_s_work_is_stored_throttled_or_rubbed_away` |
+| The hydraulic Z on equal edges, or with a tenth of the pump and no accumulator | the hanging load would need −9.6 bar on the cap side: `cylinder-suction` fails; `cylinder-supply` fails; shipped every check passes | as said | `a_hydraulic_axis_passes_and_its_checks_tell_a_wrong_valve_and_a_small_supply` |
 | A cylinder too stiff for the step | refused with `error-cylinder-unstable` (1e-9 m³ dead volume) | – | `a_cylinder_too_stiff_for_the_step_is_refused`, `..._in_a_file` |
 
 ## Hand calculations: winder with dancer
