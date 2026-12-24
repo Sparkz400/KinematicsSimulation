@@ -799,8 +799,9 @@ pub trait Mechanism: Send {
         None
     }
 
-    /// The mechanism's own signals, after the machine's: their infos, and their values from joint positions, speeds,
-    /// accelerations and the force (torque) each transmission passes to its joint.
+    /// The mechanism's own signals, after the machine's: their infos, and their values from all joints' positions, speeds and
+    /// accelerations (the passive ones after the driven ones; a plan's checks may leave them out) and the force (torque) each
+    /// transmission passes to its joint.
     fn signal_infos(&self) -> Vec<SignalInfo> {
         Vec::new()
     }
@@ -1783,7 +1784,8 @@ impl<M: Mechanism> JointMachine<M> {
         let at = self.passive_at();
         out.extend(&s[at..at + self.passive.len()]);
         let jerk = if self.mechanism.reads_jerk() { self.joint_jerk(s, torque) } else { vec![0.0; acc.len()] };
-        self.mechanism.signals_with_jerk(q, qd, acc, &jerk, force, out);
+        let (all, rates) = self.all_joints(s);
+        self.mechanism.signals_with_jerk(&all, &rates, acc, &jerk, force, out);
         out.extend_from_slice(self.flex_state(s).0);
         if !self.balance.is_empty() {
             self.balance.signals(q, qd, acc, out);
