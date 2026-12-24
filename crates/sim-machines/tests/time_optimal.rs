@@ -69,7 +69,8 @@ fn keeps_its_verdicts(entry: &'static MachineEntry) {
 /// slower and lasts them in the simulation: the plan's prediction of the lives, against the run it is made for. On the
 /// linear delta (belts and guides), the platform on screws, the screw axis and the arm on strain wave gears. The belt
 /// gantry's pulley bearings last the longer the faster it runs, 1.11e6 h at full speed and 0.47e6 h at the axes' limits,
-/// for their film grows with the speed (ISO 281's a_ISO): asked for more, no slower cycle has it and it is refused.
+/// for their film grows with the speed (ISO 281's a_ISO): asked for more, 1.3 times the 1.01e6 h of its guides at full
+/// speed, no slower cycle has it and it is refused.
 #[test]
 fn a_cycle_is_slowed_to_the_life_asked_for() {
     let mut left = Vec::new();
@@ -89,7 +90,7 @@ fn a_cycle_is_slowed_to_the_life_asked_for() {
         let asked = 1.3 * at_full.value;
         cfg.set_text(&format!("ratings.required_life_h = {asked:?}")).unwrap();
         if id == "t-gantry" {
-            assert!(at_full.check == "pulley-bearing-life" && Sim::new(entry, &cfg).is_err());
+            assert!(asked > 1.2e6 && Sim::new(entry, &cfg).is_err());
             continue;
         }
         let (slowed, life) = run(&cfg);

@@ -5,7 +5,8 @@ use sim_core::MachineEntry;
 use sim_machines::MACHINES;
 
 /// One second of the cycle: per motor the RMS torque and the peak current, per axis the RMS following error, each with the
-/// size it is judged by; and the share of the base steps taken whole.
+/// size it is judged by; and the share taken whole of the base steps for which the machine asks no finer ones (`cuts`), not
+/// a number where there are none.
 fn figures(entry: &MachineEntry, edits: &[String]) -> (Vec<(String, f64, f64)>, f64) {
     let mut cfg = entry.config();
     edits.iter().for_each(|e| cfg.set_text(e).unwrap());
@@ -29,13 +30,13 @@ fn figures(entry: &MachineEntry, edits: &[String]) -> (Vec<(String, f64, f64)>, 
         }
     });
     let of = |(at, &i): (usize, &usize)| (ids[i].clone(), f64::sqrt(sums[at] / steps), peaks[at]);
-    (judged.iter().enumerate().map(of).collect(), sim.whole_steps as f64 / steps)
+    (judged.iter().enumerate().map(of).collect(), sim.whole_steps as f64 / (steps - sim.refined_steps as f64))
 }
 
 /// The bound `sim.step_tolerance` is chosen for: on every shipped machine the RMS torques, currents and following errors
 /// over a second of the cycle are within 0.5 % of their peak of those at eight times the config's sub-steps, all fixed.
 /// (A signal that stays under 1e-6 is an axis that stands still.) And most steps are taken whole, or the speed is not
-/// what it is for.
+/// what it is for; but where the machine itself asks for finer ones (the belt conveyor, whose belt creeps on its drum).
 #[test]
 fn whole_steps_give_the_figures_of_fine_ones() {
     let left: Vec<String> = std::thread::scope(|scope| {
@@ -46,7 +47,7 @@ fn whole_steps_give_the_figures_of_fine_ones() {
                     let fine = 8.0 * entry.config().f64("sim.substeps").unwrap();
                     let fixed = [format!("sim.substeps = {fine}"), "sim.step_tolerance = 0.0".into()];
                     let ((shipped, whole), (exact, none)) = (figures(entry, &[]), figures(entry, &fixed));
-                    assert_eq!(none, 0.0, "{}: a tolerance of 0 takes none whole", entry.id);
+                    assert!(none == 0.0 || none.is_nan(), "{}: a tolerance of 0 takes none whole", entry.id);
                     let mut left = Vec::new();
                     if whole < 0.5 {
                         left.push(format!("{}: {whole:.3} whole", entry.id));

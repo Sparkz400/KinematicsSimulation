@@ -1424,7 +1424,7 @@ mod tests {
         std::fs::remove_dir_all(&pki).unwrap();
     }
 
-    /// The T-gantry's link on a free port, with its values as a client reads them (`read`).
+    /// The first machine's link on a free port, with its values as a client reads them (`read`).
     async fn link(name: &str) -> super::Link {
         let entry = sim_machines::MACHINES[0];
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
