@@ -181,7 +181,8 @@ pub(crate) fn read(
 }
 
 /// Effects that take energy out or put it in: the standard suite runs with them off.
-pub const LOSSY_EFFECTS: [&str; 4] = ["motor_friction", "gearbox_efficiency", "torque_ripple", "holding_brake"];
+pub const LOSSY_EFFECTS: [&str; 6] =
+    ["motor_friction", "gearbox_efficiency", "gearbox_drag", "gearbox_lost_motion", "torque_ripple", "holding_brake"];
 
 // Elastic state: [theta, omega, rotor angle, rotor speed, brake]; rigid: [theta, omega, brake].
 const N_ELASTIC: usize = 5;

@@ -207,6 +207,8 @@ pub struct Sim {
     pub state: Vec<f64>,
     pub torque: Vec<f64>,
     pub step: u64,
+    /// `analysis::guide_life_law`, for the mean load the tally takes.
+    pub guide_law: (f64, f64),
     pub dt: f64,
     substeps: u32,
     rk: Rk4,
@@ -895,6 +897,7 @@ impl Sim {
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
         let mut sim = Self {
+            guide_law: crate::analysis::guide_life_law(cfg),
             strength,
             slosh,
             letting_go,
@@ -2664,6 +2667,9 @@ impl Sim {
             for h in &self.heated {
                 colour(h.part.scene_part, h.part.scene_index, h.rise / h.max_rise);
             }
+        }
+        if let Ok(pitch) = self.sound.f64("belt.tooth_pitch_m") {
+            out.parts.iter_mut().filter(|p| p.id == "belt" && p.pitch == 0.0).for_each(|p| p.pitch = pitch as f32);
         }
         self.conveyor_scene(out);
     }

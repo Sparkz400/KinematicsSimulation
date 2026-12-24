@@ -299,6 +299,7 @@ def _output_file(name: str, extensions: tuple[str, ...]) -> Path:
 # default (the built-in names), or a file inside KINEMATICS_SIM_MCP_IN_DIR: else the error text would tell whether any
 # path exists, and a huge file or a device would be read without bound.
 MAX_INPUT_BYTES = 5_000_000
+MACHINE_FILES = (".toml", ".json", ".urdf")  # as `sim-cli --machine-file` tells them apart
 FILE_REFUSED = (
     "a file setting (a key ending in _file) may be empty, keep the machine's built-in value, or name a file of at most "
     f"{MAX_INPUT_BYTES // 1_000_000} MB inside the folder the operator set in KINEMATICS_SIM_MCP_IN_DIR; this value was "
@@ -306,8 +307,8 @@ FILE_REFUSED = (
 )
 
 
-def _file_allowed(value: str) -> bool:
-    folder = os.environ.get("KINEMATICS_SIM_MCP_IN_DIR")
+def _file_allowed(value: str, folder: str | Path | None = None) -> bool:
+    folder = folder or os.environ.get("KINEMATICS_SIM_MCP_IN_DIR")
     if not folder:
         return False
     try:
@@ -362,6 +363,20 @@ def _input_file(name: str) -> Path:
         raise ToolError(
             f"a recording has to be a file of at most {MAX_INPUT_BYTES // 1_000_000} MB inside the folder the operator set "
             f"in KINEMATICS_SIM_MCP_IN_DIR, named relative to it; {name!r} was refused"
+        )
+    return Path(path).resolve()
+
+
+def _machine_file(name: str) -> Path:
+    """A machine file `name` inside the input folder, or without one inside the server's working directory: the user's own
+    machines lie there, and nothing but a machine file (by its extension) is read from it. One message for every refusal."""
+    folder = Path(os.environ.get("KINEMATICS_SIM_MCP_IN_DIR") or Path.cwd())
+    path = str(folder / name)
+    if Path(name).suffix.lower() not in MACHINE_FILES or not _file_allowed(path, folder):
+        raise ToolError(
+            f"a machine file has to be a {', '.join(MACHINE_FILES)} file of at most {MAX_INPUT_BYTES // 1_000_000} MB inside "
+            f"the folder {folder} (the operator sets another in KINEMATICS_SIM_MCP_IN_DIR), named relative to it; {name!r} was "
+            "refused. Its text can be given in `machine_toml` instead"
         )
     return Path(path).resolve()
 
@@ -447,28 +462,49 @@ def describe_machine(session: str) -> dict[str, Any]:
 
 @_tool
 def create_session(
-    name: str, machine: str | None = None, toml: str | None = None, copy_of: str | None = None
+    name: str,
+    machine: str | None = None,
+    toml: str | None = None,
+    copy_of: str | None = None,
+    machine_file: str | None = None,
+    machine_toml: str | None = None,
 ) -> dict[str, Any]:
     """A named config kept in memory for this conversation: a machine's default (`machine`), TOML text of a config
-    for `machine`, or a copy of another session (`copy_of`). An existing session of that name is replaced. At most
-    32 sessions are kept: one more drops the least recently used."""
+    for `machine`, or a copy of another session (`copy_of`). The user's own machine: `machine_file`, a machine file (.toml,
+    .json or .urdf) in the input folder, or `machine_toml`, the text of one; it is checked as sim-cli --machine-file does.
+    An existing session of that name is replaced. At most 32 sessions are kept: one more drops the least recently used."""
     notes: list[str] = []
+    if sum(x is not None for x in (machine, copy_of, machine_file, machine_toml)) != 1:
+        raise ToolError("give one of `machine`, `machine_file`, `machine_toml` (each with optional `toml`) and `copy_of`")
     if copy_of is not None:
         cfg = _config(copy_of).copy()
-    elif machine is not None:
-        if machine not in _machine_ids():
+    else:
+        if machine is not None and machine not in _machine_ids():
             raise ToolError(f"unknown machine {machine!r}; call list_machines")
-        if toml:  # before the core reads the text, which opens the files it names
-            _check_files(_toml_file_settings(toml), machine)
+        own: dict[str, Any] = {}
+        # The texts are looked through before the core reads them, which opens the files they name (a URDF's names none).
+        texts = [t for t in (toml, machine_toml) if t]
+        if machine_file is not None:
+            path = own["machine_file"] = _machine_file(machine_file)
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if path.suffix.lower() == ".toml":
+                texts.append(text)
+            elif path.suffix.lower() == ".json":
+                try:
+                    _check_files(_value_file_settings(json.loads(text)), "")
+                except (ValueError, RecursionError) as e:
+                    raise ToolError(f"the machine file was refused: {path}: {e}") from None
+        elif machine_toml is not None:
+            own["machine_text"] = machine_toml
+        for text in texts:
+            _check_files(_toml_file_settings(text), machine or "")
         try:
             with warnings.catch_warnings(record=True) as upgraded:  # what an older file was changed in
                 warnings.simplefilter("always")
-                cfg = ks.Config(machine, text=toml) if toml else ks.Config(machine)
+                cfg = ks.Config(machine, text=toml or None, **own)
         except (ValueError, KeyError) as e:
-            raise ToolError(f"the TOML was refused: {e}") from None
+            raise ToolError(f"the {'TOML' if machine else 'machine file'} was refused: {e}") from None
         notes += [str(w.message) for w in upgraded]
-    else:
-        raise ToolError("give `machine` (with optional `toml`) or `copy_of`")
     dropped = _store(name, cfg)
     out: dict[str, Any] = {"session": name, "machine": cfg.machine, "sessions": list(_sessions)}
     if dropped:
@@ -670,7 +706,8 @@ async def check_sizing(
 ) -> dict[str, Any]:
     """Pass or fail of the configured cycle (or a `path`, text of a path file) against every rating: per check and
     motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
-    tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
+    tightest first. not_judged lists the checks asked for that were not judged, and why; left_out the effects of the real
+    machine the config has off, with their size where it is known without a run (full_physics runs them). `bands` adds each check's
     range with each estimate alone at its bounds and whether that worst case passes (slower). passed: no check failed,
     none that could be judged was left unjudged (gap), and with `bands` none failed in its worst case either."""
     cfg = _config(session)
@@ -695,6 +732,7 @@ async def check_sizing(
         "passed": not failed and not any(n["gap"] for n in not_judged) and not (bands and worst_case_failed),
         "failed": failed,
         "not_judged": not_judged,
+        "left_out": ks.left_out(cfg)["text"],
         # As `sim-cli verdicts` names them: a value no tag names is no better than an estimate.
         "on_estimates": sorted(
             {x["check"] for x in nominal if x["source"] in ("not-stated", "estimate", "placeholder")}
@@ -1143,10 +1181,11 @@ async def stopping_time(
 
 @_tool
 async def performance_level(session: str) -> dict[str, Any]:
-    """The performance level the risk asks of the stop function and the one its parts reach (ISO 13849-1:2015), levels as
+    """The performance level the risk asks of the stop function and the one its parts reach (ISO 13849-1:2023), levels as
     numbers 1 (a) to 5 (e). Settings: [stop_function] (severity "S1"/"S2", exposure "F1"/"F2", avoidance "P1"/"P2",
     operations_per_hour, hours_per_day, days_per_year) and per part [stop_input], [stop_logic], [stop_output] (category "B",
-    "1" to "4", mttfd_years or b10d_cycles, dc_avg, ccf_points, or the maker's pfh_per_h). No safety proof. The notes name
+    "1" to "4", mttfd_years or b10d_cycles, dc_avg, ccf_points, in category 2 test_channel_mttfd_years and tests_per_demand;
+    or fault_exclusion; or the maker's pfh_per_h). No safety proof. The notes name
     every setting that was not given: ask the user for those, do not invent them."""
     return _findings(ks.performance_level(_config(session)))
 

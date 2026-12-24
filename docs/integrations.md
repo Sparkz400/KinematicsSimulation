@@ -50,8 +50,7 @@ Only `[mass]` values are written. The full tensor and the centre of mass are in 
 use no more of them today (for example the T-gantry's `geometry.z_com_drop_m` is not set from CAD). Two things the
 tools leave to you: `[bounds]` of a value now from CAD stay as they were, so `--bands` still varies it over the old
 estimate's range (narrow or remove them); and the delta's `upper_arm_*` values are the arm without its elbow block,
-which is `mass.elbow_kg`: tag the elbow block as nothing, or it counts twice. `delta-d3` is offered as soon as the
-simulator registers that machine (`sim-cli list`).
+which is `mass.elbow_kg`: tag the elbow block as nothing, or it counts twice.
 
 ## (a) STEP files
 
@@ -200,7 +199,7 @@ is in here.
 | `capability` | "Tool can" | `capability` | `tool_capability` |
 | `cad` | "CAD file…" | `cad` | `export_cad` |
 | `line` | "A line of several machines" | `line` | `line_of_machines` |
-| `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `explain` | `check_sizing`, `explain_checks` |
+| `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `sensitivity` | "Sensitivity" | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | "Measure step and frequency response" | `step` | `loop_response` |
 | `bode` | "Measure step and frequency response" | `bode` | `loop_response` |
@@ -230,8 +229,8 @@ is in here.
 | `fmu` | "FMU…" | `fmu` | `export_fmu` |
 | `aas` | "Write Asset Administration Shell…" | `aas` | `export_shell` |
 | `parameters` | "Drive parameters for commissioning" | `parameters` | `drive_parameters` |
-| `urdf` | "Open…" | `urdf_as_machine_file` | — makes a machine file, and a session holds one of the machines of `list_machines` |
-| `from-cad` | "Machine from a CAD file" | `from_cad`, `cad_solids` | — as for `urdf`; which face is a joint is chosen by eye |
+| `urdf` | "Open…" | `urdf_as_machine_file` | `create_session` |
+| `from-cad` | "Machine from a CAD file" | `from_cad`, `cad_solids` | — which face is a joint is chosen by eye |
 | `tolerances` | "Work out the pose error" | `tolerances` | `tolerances` |
 | `safety` | "Work out the distance" | `safety` | `safety_distance` |
 | `electrics` | "Work out cables and cabinet" | `electrics` | `cables_and_cabinet` |

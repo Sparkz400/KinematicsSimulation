@@ -3,9 +3,7 @@
 //! the same undo.
 
 use super::*;
-use crate::simple::{
-    Dial, Figures, Fix, Light, Offer, Step, advice, decimal, has_room, light, make_it_work, sentences, undone,
-};
+use crate::simple::{Dial, Figures, Fix, Light, Offer, Told, make_it_work};
 
 /// What the simple mode shows of a config, worked out when the config changes (`Model::refresh_simple`).
 pub struct Shown {
@@ -242,7 +240,8 @@ impl Model {
         let (entry, config, offer) = (self.entry, self.config.clone(), Offer::of(self.entry));
         let started = config.clone();
         self.simple.no_fix = None;
-        let job = Job::spawn(move |progress| make_it_work(entry, &config, &offer, progress));
+        let clock = std::time::Instant::now();
+        let job = Job::spawn(move |_| make_it_work(entry, &config, &offer, &|| clock.elapsed().as_secs_f64()));
         self.simple.job = Some((started, job));
     }
 
@@ -276,21 +275,9 @@ impl Model {
 
     /// What "Make it work" said of the config as it is where it changed nothing, and what to change instead.
     pub fn no_fix(&self) -> Option<Vec<String>> {
-        let (_, (key, check)) = self.simple.no_fix.as_ref().filter(|(config, _)| *config == self.config)?;
-        let left = if check.is_empty() { String::new() } else { self.tr.tr(&format!("simple-check-{check}")).into() };
-        let mut lines = vec![self.tr.tr_arg(key, &left)];
-        // The time is no way out: the search went through it.
-        let free = |d: &&Dial| d.kind != "time" && has_room(d);
-        let kinds: Vec<&str> =
-            self.simple.shown.iter().flat_map(|s| &s.dials).filter(free).map(|d| d.kind.as_str()).collect();
-        if let Some(class) = advice(check, &kinds).filter(|_| !check.is_empty()) {
-            lines.push(self.tr.tr(&format!("simple-advice-{class}")).into());
-        } else if ["simple-fix-none", "simple-fix-not-possible"].contains(key) && !kinds.is_empty() {
-            let names: Vec<String> =
-                kinds.iter().map(|kind| self.tr.tr(&format!("simple-slider-{kind}")).into()).collect();
-            lines.push(self.tr.tr_arg("simple-advice-sliders", &names.join(", ")));
-        }
-        Some(lines)
+        let (_, message) = self.simple.no_fix.as_ref().filter(|(config, _)| *config == self.config)?;
+        let dials = self.simple.shown.as_ref().map_or(&[][..], |s| &s.dials);
+        Some(crate::simple::no_fix(&self.tr, message, dials))
     }
 
     /// The result to show: only ever that of the config as it is.
@@ -314,46 +301,34 @@ impl Model {
         let marks = self.cycle_marks.as_ref();
         let gaps = marks.map(|m| m.not_judged.iter().filter(|n| NotJudged::is_gap(n)).count());
         let shown = self.simple.shown.as_ref();
-        let faulty = self.config.array("fault").is_ok_and(|list| !list.is_empty());
-        let broken: Vec<(String, String)> = shown.map_or(Vec::new(), |s| {
-            s.offer.faults.iter().zip(&s.broken).filter(|(_, on)| **on).map(|(fault, _)| fault.clone()).collect()
-        });
+        let own;
+        let shown = match shown {
+            Some(shown) => (&shown.offer, &shown.dials[..]),
+            None => {
+                own = Offer::of(self.entry);
+                (&own, &[][..])
+            }
+        };
         let at_bounds = marks.map_or(0, |m| m.counts.fail_within_bounds);
-        let judged = light(verdicts, load.tripped, gaps, at_bounds, faulty);
-        let light = if broken.iter().any(undone) { Light::Red } else { judged };
-        let kinds: Vec<&str> =
-            shown.iter().flat_map(|s| &s.dials).filter(|d| has_room(d)).map(|d| d.kind.as_str()).collect();
+        let Told { light, sentences, figures } =
+            Told::of(&self.tr, shown, &self.config, (load, verdicts), gaps, at_bounds);
         let technical = verdicts.iter().filter(|v| !v.ok).map(|v| {
             let (value, limit) = short_pair(v.value, v.limit, v.ok);
             format!("{}: {value} / {limit}", self.tr.tr(&self.check_key(v.check, v.motor)))
         });
         Outcome::Done(Verdicts {
             light,
-            sentences: sentences(&self.tr, light, verdicts, gaps, &kinds, &broken, faulty),
+            sentences,
             technical: technical.collect(),
             estimates: marks.is_some_and(|m| {
                 m.sources.iter().any(|s| matches!(s, Source::NotStated | Source::Estimate | Source::Placeholder))
             }),
-            figures: (light != Light::Red && !faulty)
-                .then(|| Figures::of(&self.config, load, verdicts, shown.map_or(0.0, |s| s.offer.parts))),
+            figures,
         })
     }
 
     /// What "Make it work" changed, a sentence each.
     pub fn fix_steps(&self, fix: &Fix) -> Vec<String> {
-        let seconds = |s: f64| decimal(&self.tr, s, 2);
-        let step = |step: &Step| match step {
-            Step::Repaired(faults) => {
-                let names: Vec<String> =
-                    faults.iter().map(|f| self.tr.tr(&crate::simple::fault_key(f)).to_string()).collect();
-                self.tr.tr_arg("simple-fixed-repaired", &names.join(", "))
-            }
-            Step::Motor(article) => self.tr.tr_arg("simple-fixed-motor", article),
-            Step::Tuned => self.tr.tr("simple-fixed-tuned").to_string(),
-            Step::Time(from, to) => {
-                self.tr.tr_arg("simple-fixed-time", &format!("{} → {}", seconds(*from), seconds(*to)))
-            }
-        };
-        fix.steps.iter().map(step).collect()
+        crate::simple::fix_steps(&self.tr, fix)
     }
 }

@@ -57,7 +57,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | --- | --- | --- |
 | `machines(lang="en")` | the machines of the registry, with their names in English or German | `sim-cli list` |
 | `Config(machine, text=None, path=None)` | a machine's default config, a config in TOML text, or a config file | `--config FILE` |
-| `Config(machine_file=FILE, text=None, path=None)` | the same for a machine from a machine file ([machine files](machine-files.md)); an error in the file names the file and line | `--machine-file FILE` |
+| `Config(machine_file=FILE, text=None, path=None)` | the same for a machine from a machine file ([machine files](machine-files.md)), or with `machine_text=TOML` from the text of one; an error in the file names the file and line | `--machine-file FILE` |
 | `cfg[path] = value`, `cfg.set("path = value")` | a value set on top. A part named under `[parts]` (`cfg["parts.motor"] = "1FK2104-5AK"`) acts as `--motor` and the other part options: all named parts come in from the catalogue together, and every other value set stays on top of theirs, in whatever order the two were set | `--set`, `--motor` and the other part options |
 | `signals(cfg)` | `{"id": [...], "unit": [...]}`, the signals in the order `run` gives them | the header of `sim-cli run` |
 | `label(cfg, key, lang="en")` | the text of a message key for the machine, e.g. `"check-motor-thermal"` (what a verdict judges, with its unit); a key with no text comes back as it is | the texts of `sim-app` and the report |
@@ -85,9 +85,10 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `stopping(config, category=None, stops=20, worst=True, bands=0, seed=1, report=None, lang="en")` | time and way of a stop, as `safety` gives its findings | `sim-cli stop --worst` |
 | `electrics(config, bands=0, seed=1, report=None, lang="en")` | motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth, as `safety` gives its findings | `sim-cli electrics` |
 | `supply_networks(config, bands=0, seed=1, report=None, lang="en")` | the mains and the 24 V network over time: dip, outage, short circuits, supply, fuses, brakes, as `safety` gives its findings | `sim-cli networks` |
-| `performance_level(config, report=None, lang="en")` | performance level of the stop function (ISO 13849-1), required and reached, as `safety` gives its findings | `sim-cli performance` |
+| `performance_level(config, report=None, lang="en")` | performance level of the stop function (ISO 13849-1:2023), required and reached, as `safety` gives its findings | `sim-cli performance` |
 | `strength(config, report=None, lang="en")` | struts, welds, bolts and the stand's members on the cycle's forces, as `safety` gives its findings | `sim-cli strength` |
 | `coupled_margins(config, report=None, lang="en")` | the stability of all loops together, as `safety` gives its findings | `sim-cli coupled-margins` |
+| `left_out(config, lang="en")` | the effects of the real machine the config has off: `effect`, `size`, `unit`, `share` and `text`; NaN where no size can be worked out at rest | what `sim-cli verdicts` prints last |
 | `full_physics(config, report=None, lang="en")` | the cycle with every physical effect on: each row also has `before` and `note` | `sim-cli full-physics` |
 | `config.named_files()`, `named_files(text)` | the files a config names (keys ending in `_file`), as (key, name); of a TOML text without opening them | |
 | `config.made_with()`, `build()` | what a result rests on: the program's `version`, `commit` and `modified`, the hashes of config and catalogue, `assumed`; every result of a config carries it as `result.made_with` | `sim-cli --version`, the file `<out>.source.toml` |

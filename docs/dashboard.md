@@ -1,7 +1,7 @@
 # Validation dashboard and API docs
 
-Two pages beside this book on the project site, both made by the Pages workflow (`.github/workflows/pages.yml`) on every
-push to main:
+Two pages beside this book on the project site, both made by the Pages workflow (`.github/workflows/pages.yml`) when a
+release is published, and by hand:
 
 - **[Validation dashboard](https://sparkz400.github.io/KinematicsSimulation/validation/)**: every check of
   [Validation](validation.md) in one table, with the outcome of the test that makes it in that run, a link to the test's

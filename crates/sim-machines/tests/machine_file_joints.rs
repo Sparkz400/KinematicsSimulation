@@ -21,7 +21,9 @@ fn scara_text() -> String {
 fn the_scara_of_joints_is_the_one_from_its_urdf() {
     let from_urdf = find("scara").unwrap();
     let from_file = load_file(&root().join("machines/scara.toml")).unwrap();
-    let load = |entry: &sim_core::MachineEntry| analyse_cycle(&mut Sim::new(entry, &entry.config()).unwrap()).unwrap();
+    let load = |entry: &sim_core::MachineEntry| {
+        analyse_cycle(&mut Sim::new(entry, &sim_core::testkit::by_hand(entry.config())).unwrap()).unwrap()
+    };
     let (a, b) = (load(from_urdf), load(from_file));
     let close = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x.abs().max(1e-9);
     assert!(close(a.duration, b.duration));

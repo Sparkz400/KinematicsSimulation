@@ -125,9 +125,9 @@ pub fn hand_values(entry: &MachineEntry) -> &'static [&'static str] {
     }
 }
 
-/// The entry's shipped config with `hand_values`.
+/// The entry's shipped config with `hand_values`, without what `by_hand` leaves out.
 pub fn hand_config(entry: &MachineEntry) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     hand_values(entry).iter().for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }

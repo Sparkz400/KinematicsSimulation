@@ -305,7 +305,14 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("bolt-fatigue", &["strength.bolt"]),
     ("stand-buckling", &["ratings.stand_min_buckling_factor"]),
     ("stand-lateral-buckling", &["ratings.stand_min_buckling_factor"]),
-    ("stand-fatigue", &["strength.stand_detail_category_pa", "strength.fatigue_safety_factor"]),
+    (
+        "stand-fatigue",
+        &[
+            "strength.stand_detail_category_pa",
+            "strength.stand_aluminium_category_pa",
+            "strength.fatigue_safety_factor",
+        ],
+    ),
     ("product-tip", &["payload.product.base_m", "payload.product.centre_height_m"]),
     ("product-slip", &["payload.product.friction_coefficient"]),
     ("liquid-spill", &["payload.liquid.freeboard_m"]),
@@ -511,18 +518,18 @@ pub struct NotJudged {
     pub check: &'static str,
     pub motor: Option<usize>,
     /// Its label key, "not-judged-<reason>": "missing" (with the ratings missing in `detail`), "no-axis-m",
-    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts".
+    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts", "never-held".
     pub reason: &'static str,
     pub detail: String,
 }
 
 impl NotJudged {
-    /// Whether the check could be judged here and is not: a rating missing ("missing"), or a check `sim-cli stop` alone
-    /// judges ("stop-only"). Every other reason says the machine or its cycle has nothing the check could judge (no axis
-    /// of the kind, no dwell, no motion of the setpoint, no load across the guide, no two own parts): listed, but no gap
+    /// Whether the check could be judged here and is not: a rating missing ("missing"), a check `sim-cli stop` alone
+    /// judges ("stop-only"), or a pick that never held its part ("never-held"). Every other reason says the machine or
+    /// its cycle has nothing the check could judge (no axis of the kind, no dwell, no motion of the setpoint, no load across the guide, no two own parts): listed, but no gap
     /// in the sign-off (`report`'s count, the MCP `passed`).
     pub fn is_gap(&self) -> bool {
-        matches!(self.reason, "not-judged-missing" | "not-judged-stop-only")
+        matches!(self.reason, "not-judged-missing" | "not-judged-stop-only" | "not-judged-never-held")
     }
 
     pub fn text(&self, tr: &Translations) -> String {
@@ -567,6 +574,8 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 ///   not the gearbox life of a strain wave gear, which "strain-wave-life" judges);
 /// - "gripper-hold" where the config has a vacuum gripper or a product hanging under a cup, but not all the hold needs
 ///   (`gripper::hold_lacks`);
+/// - "gripper-hold", "product-tip" and "product-slip" where the cycle or the conveyor picks a part that the run never held
+///   (`gripper::asked_of_the_held`);
 /// - "part-slip" and "part-placed" where the gripper is simulated (effects.gripper_dynamics) without their tolerance;
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
@@ -617,6 +626,9 @@ pub fn not_judged<'a>(
     if !lacks.is_empty() && !has_row("gripper-hold", None) {
         let detail = lacks.join(", ");
         out.push(NotJudged { check: "gripper-hold", motor: None, reason: "not-judged-missing", detail });
+    }
+    for check in crate::gripper::asked_of_the_held(cfg)?.iter().copied().filter(|check| !has_row(check, None)) {
+        out.push(NotJudged { check, motor: None, reason: "not-judged-never-held", detail: String::new() });
     }
     for (check, key) in
         [("part-slip", "ratings.part_slip_tolerance_m"), ("part-placed", "ratings.part_place_tolerance_m")]

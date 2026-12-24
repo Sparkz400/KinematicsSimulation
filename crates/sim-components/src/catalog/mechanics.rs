@@ -3,7 +3,7 @@
 //! the motors' shafts, ball screws, profile rail guides and linear motors, and the axes a screw, rack or linear motor
 //! machine can be built from (`mech_axes`).
 
-use super::{Row, number, rows, set, set_if_present, table, table_names, unknown, vendor_supply};
+use super::{Parts, Row, number, rows, set, set_if_present, table, table_names, unknown, vendor_of, vendor_supply};
 use crate::transmission::BallScrew;
 use sim_core::{Config, ConfigError};
 use std::collections::HashMap;
@@ -56,15 +56,54 @@ pub(super) fn find_gearbox(name: &str) -> Option<(Gearbox, bool)> {
     all_gearboxes().into_iter().find(|g| gearbox_name(&g.row) == base).map(|g| (g, reduced))
 }
 
-/// The shaft diameter of a motor in m: the row of the `<maker>/motor_shafts.csv` tables with the longest
-/// `part_number_prefix` the article starts with; `None` where no table has it.
+/// The shaft diameter of a motor in m (`shaft_row`).
 pub fn motor_shaft_diameter(article: &str) -> Option<f64> {
+    number(&shaft_row(article)?, "shaft_diameter_m")
+}
+
+/// A motor's shaft and the flange it comes out of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotorShaft {
+    pub diameter_m: f64,
+    /// From the flange's face to the shaft's end.
+    pub length_m: f64,
+    /// The flange's edge, square.
+    pub flange_m: f64,
+}
+
+/// `None` where the catalogue does not have all three.
+pub fn motor_shaft(article: &str) -> Option<MotorShaft> {
+    let row = shaft_row(article)?;
+    let [diameter_m, length_m, flange_m] =
+        ["shaft_diameter_m", "shaft_length_m", "flange_square_m"].map(|column| number(&row, column));
+    Some(MotorShaft { diameter_m: diameter_m?, length_m: length_m?, flange_m: flange_m? })
+}
+
+/// The order number of the motor or the gearbox (`key`) that motor `id` of an unresolved config has from the catalogue, and
+/// its maker's folder there: a motor's article, a gearbox's size ("PLN070").
+pub fn part_and_maker(cfg: &Config, id: &str, key: &str) -> Option<(String, String)> {
+    let parts = Parts::of(cfg).ok()?;
+    let name = super::part_of(cfg, id, key, if key == "motor" { parts.motor } else { parts.gearbox });
+    if name.is_empty() {
+        return None;
+    }
+    if key == "motor" {
+        let own = cfg.get(&format!("parts.{id}.motor_supply")).ok().and_then(|v| v.as_str());
+        let maker = vendor_of(own.unwrap_or(parts.supply)).to_string();
+        return Some((name, maker));
+    }
+    let (gearbox, _) = find_gearbox(&name)?;
+    Some((gearbox.row["size"].to_string(), gearbox.maker.to_string()))
+}
+
+/// A motor's row of the `<maker>/motor_shafts.csv` tables: the one with the longest `part_number_prefix` the article starts
+/// with; `None` where no table has it.
+fn shaft_row(article: &str) -> Option<Row> {
     table_names()
         .filter(|name| name.ends_with("/motor_shafts.csv"))
         .flat_map(|name| rows(table(name)))
         .filter(|r| !r["part_number_prefix"].is_empty() && article.starts_with(r["part_number_prefix"]))
         .max_by_key(|r| r["part_number_prefix"].len())
-        .and_then(|r| number(&r, "shaft_diameter_m"))
 }
 
 /// Whether Siemens builds one of its gearboxes (`siemens/gearbox_*.csv`) onto a motor: the NRB, NRK and NLC onto the
@@ -333,6 +372,10 @@ fn apply_guides(cfg: &mut Config, r: &Row, count: f64) -> Result<(), ConfigError
     {
         let targets: Vec<String> = levels.iter().map(|l| format!("{table}.{l}")).collect();
         swap(cfg, &format!("{table}.seal_drag_n"), &targets, count * each)?;
+    }
+    // Every set of the catalogue runs on balls (their C is made one for 50 km above).
+    if cfg.get("ratings.guide_rollers").is_ok() {
+        cfg.set("ratings.guide_rollers", false.into())?;
     }
     set_if_present(cfg, "ratings.guide_dynamic_load_rating_n", count * dynamic)?;
     set_if_present(cfg, "ratings.guide_max_load_n", count * stat / GUIDE_STATIC_SAFETY)

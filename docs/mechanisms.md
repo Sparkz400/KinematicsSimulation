@@ -154,7 +154,8 @@ The table turns about a vertical axis: M = table plus work inertia, no gravity t
   `strain-wave-life`.
 - `"worm"`: `transmission::WormGear` gives the efficiency from lead angle gamma, flank friction mu and normal pressure
   angle alpha_n: tan gamma / tan(gamma + rho'), rho' = atan(mu / cos alpha_n). Its back efficiency, tan(gamma - rho') /
-  tan gamma, is computed (zero or below: the gear locks itself) but not yet used by the dynamics, see the limits.
+  tan gamma, is what the table driving the motor back gets through; at zero or below the gear locks itself, and this
+  machine refuses it (`worm.lead_angle_deg`).
   The worm's efficiency is kept apart from the configured gearbox's, as a converter's is. A machine file's `worm` node
   is this drive with a back efficiency of its own, which locks itself at 0 or less ([machine files](machine-files.md#worm-gears)).
 - `"planetary"`: the `[gearbox]` as it is.
@@ -1227,16 +1228,14 @@ just below its value. A category 2 stop and, in the middle of the roll, a catego
 
 - A screw's stiffness follows the nut only with `effects.screw_stiffness_with_position` (on in the shipped configs but
   the measured ball screw's); off, it is taken at its softest nut position for the whole stroke.
-- The arm on its track: the rack's push is taken through the carriage's origin (no moment of its own on the blocks),
-  the arm's motor rotors' gyroscopic moments are left out of the guide load, and the blocks are rigid supports (no
-  guide stiffness: the carriage does not tilt on them); the guide load is not told to the time-optimal plan
+- The arm on its track: the blocks are rigid supports (no guide stiffness: the carriage does not tilt on them); the guide load is not told to the time-optimal plan
   (`rigid_guide_loads`), which keeps the motors' and gears' limits only.
 - A pneumatic cylinder cannot ride on a rotary axis; a tube is a flow element whose volume goes into the dead
   volumes; Festo prints no ISO 6358 C and b for the VUVG valves, so the shipped valve's are estimates.
 - A link bends in two modes per direction one-way and in one two-way (in its joint's plane; across it and in torsion with
   `link_bending.directions`); with `effects.link_bending_reaction` the bending acts back on the joints, without
   Lagrange's terms of second order in the small bending.
-- A worm gear driven back from the load loses as any gearbox does (1 / efficiency) and never locks itself.
+- A worm gear that locks itself is a machine file's only ([worm gears](machine-files.md#worm-gears)); the rotary table refuses one.
 - No unbalance on the rotary table, no rack life formula (none published), no cross roller bearing check.
 - A cam's master cannot yet be the conveyor of `[conveyor]` (the cam's master is its own, with the conveyor's
   speed-and-ramp model); a new master speed starts its ramp from the master's speed without its acceleration (a step in
@@ -1245,9 +1244,9 @@ just below its value. A category 2 stop and, in the middle of the roll, a catego
 - The linear delta (`delta-linear`, three belt axes on columns that may lean, `geometry.column_incline_deg`) is a
   parallel machine, not one of these; see the [model reference](model-reference.md#linear-delta).
 
-- Hexapod: the legs' own turning about their base joints and the payload's inertia are left out; one stiffness per leg
+- Hexapod: the legs' spin about their own axes is left out; one stiffness per leg
   (the screw's at the nut, `effects.screw_stiffness_with_position`, on as shipped). Its modes are reported with the motors held, as the arms' (`sim-cli modes hexapod`).
-- Tripod: the legs' swing about their base joints is left out, as on the hexapod; no friction or play in the revolute
+- Tripod: the legs' spin about their own axes is left out, as on the hexapod; no friction or play in the revolute
   and spherical joints; one stiffness per leg (the screw's at the nut, as on the hexapod); the forward kinematics' convergence is
   shown for the shipped box (a config with another geometry or box should run that test's check again).
 
@@ -1261,9 +1260,9 @@ just below its value. A category 2 stop and, in the middle of the roll, a catego
   those of the stretch shipped (`[drive.unwind]` its own) and a run near the roll's end needs them swapped.
 
 - Hexapod with rotary actuators: the rods' spin about their own axes and the ball joints' friction are left out; of the
-  parts that could cross only the rods are checked against each other; one crank branch for all legs.
-- Cable robots: the cables' own inertia is left out (a third of each cable's mass moving with its anchor, 0.5 % of the
-  spatial platform's mass), and the sag's weight moving with the pose (5e-5 N); the wrench-feasible workspace of the
+  parts that could cross the rods are checked against each other and against the edges of platform and base, the cranks
+  are not; one crank branch for all legs.
+- Cable robots: the cables' own inertia only with `effects.cable_inertia`; the wrench-feasible workspace of the
   poses is the static one (a cycle's accelerations are held to the band by the time-optimal plan; within the axis limits
   they are judged by the tension verdicts); near the workspace's edge the motors'
   stretch compensation counts on the closed form's tensions where the distribution holds a cable at a bound.

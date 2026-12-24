@@ -90,8 +90,16 @@ entry!(CAM_INDEXER, "cam-indexer", "cam-indexer.toml", indexer::build_cam, INDEX
 const G: f64 = 9.80665;
 
 /// Effects that take energy out or put it in; the standard suite runs with them off.
-pub const LOSSY_EFFECTS: [&str; 6] =
-    ["joint_friction", "motor_friction", "gearbox_efficiency", "torque_ripple", "holding_brake", "process_force"];
+pub const LOSSY_EFFECTS: [&str; 8] = [
+    "joint_friction",
+    "motor_friction",
+    "gearbox_efficiency",
+    "gearbox_drag",
+    "gearbox_lost_motion",
+    "torque_ripple",
+    "holding_brake",
+    "process_force",
+];
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
@@ -124,9 +132,9 @@ pub fn hand_values(entry: &MachineEntry) -> &'static [&'static str] {
     }
 }
 
-/// The entry's shipped config with `hand_values`.
+/// The entry's shipped config with `hand_values`, without what `by_hand` leaves out.
 pub fn hand_config(entry: &MachineEntry) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     hand_values(entry).iter().for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }

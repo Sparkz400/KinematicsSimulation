@@ -32,7 +32,7 @@ fn signal(machine: &dyn Machine, state: &[f64], torque: &[f64], id: &str) -> f64
 /// the belt's teeth. The gearbox's (and screw's, rack's) efficiency stays.
 fn rigid(name: &str) -> Box<dyn Machine> {
     let entry = file(name);
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for off in ["belt_stretch", "guide_friction", "motor_friction", "torque_ripple", "tooth_meshing"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }
@@ -473,7 +473,7 @@ fn a_rotary_axis_has_the_hand_calculated_bearing_friction() {
         "strain_wave = \"strain_wave\", friction_coulomb_nm = 2.0, friction_viscous_nm_s_rad = 0.5",
     );
     let friction = |on: bool| {
-        let mut cfg = kit_as_file("rotary-table", &netlist);
+        let mut cfg = sim_core::testkit::by_hand(kit_as_file("rotary-table", &netlist));
         for off in ["belt_stretch", "motor_friction", "gearbox_efficiency", "torque_ripple"] {
             cfg.set_text(&format!("effects.{off} = false")).unwrap();
         }

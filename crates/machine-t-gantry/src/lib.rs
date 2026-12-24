@@ -88,9 +88,9 @@ pub const HAND_VALUES: [&str; 9] = [
     "ratings.guide_dynamic_load_rating_n = 5000.0",
 ];
 
-/// The shipped config with `HAND_VALUES`.
+/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
 pub fn hand_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
     HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }
@@ -101,6 +101,8 @@ pub fn lossless_config() -> Config {
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
+    // It loses nothing, but the references have a straight beam; a config that wants it switches it on.
+    cfg.set_text("effects.beam_sag = false").unwrap();
     cfg.set_text("gearbox.damping_nm_s_rad = 0.0").unwrap();
     cfg.set_text("frame.damping_n_s_m = 0.0").unwrap();
     cfg.set_text("tool_flex.damping_n_s_m = 0.0").unwrap();
@@ -912,6 +914,15 @@ impl TGantry {
     /// on it (`belt_on_beam`; since 21 November 2026, 0.29 kg of 11.29 on the default gantry).
     fn on_beam_weight(&self) -> f64 {
         (self.carriage() + self.m_z() + self.belt_on_beam().1) * self.g
+    }
+
+    /// How far the carriage stands low on the beam in state `s`, m.
+    fn beam_low(&self, s: &[f64]) -> f64 {
+        match self.vertical() {
+            _ if !self.elastic => 0.0,
+            Some(_) => s[W],
+            None => self.sag(s[X]).0,
+        }
     }
 
     /// With effects.beam_sag: how far the beam sags under the carriage at x, and its rate of change with x.
@@ -2687,12 +2698,7 @@ impl Machine for TGantry {
         out.arrows.clear();
         let post = Shape::Box { size: [0.06, 0.06, -beam_half - floor] };
         // The beam sags under the carriage, and what rides on it with it.
-        let w = match (&self.beam, self.vertical()) {
-            _ if !self.elastic => 0.0,
-            (_, Some(_)) => s[W],
-            _ => self.sag(x).0,
-        };
-        let drop = out.exaggeration * w;
+        let drop = out.exaggeration * self.beam_low(s);
         let low = |at: f64| -Self::beam_drop([span, end - span], cx, drop, at);
         let pieces = if self.beam.is_some() { BEAM_PIECES } else { 1 };
         let long = (end - 0.14) / pieces as f64;
@@ -2924,9 +2930,9 @@ impl Machine for TGantry {
     /// What hangs from the carriage and moves through the work area: the Z axis, the flange and the payload, where
     /// `scene` draws them (unexaggerated), without drawing the rest: the live check asks for them every base step.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let sway = if self.elastic { s[Q] } else { 0.0 };
+        let (sway, low) = (if self.elastic { s[Q] } else { 0.0 }, self.beam_low(s));
         let mut boxes = sim_core::scene::scene_boxes(&self.hanging(s, 1.0).0, &["z-axis", "flange", "payload"]);
-        boxes.iter_mut().for_each(|b| b.centre[0] += sway);
+        boxes.iter_mut().for_each(|b| (b.centre[0], b.centre[2]) = (b.centre[0] + sway, b.centre[2] - low));
         boxes
     }
 }
@@ -2974,7 +2980,7 @@ fn cable_chain(parts: &mut Vec<Part>, end: f64, x: f64, cx: f64, beam_half: f64,
             let round = (along - lower) / radius;
             ([turn - radius * round.sin(), (low + high) / 2.0 - radius * round.cos()], -round)
         } else {
-            ([turn + along - lower - PI * radius, high], 0.0)
+            ([turn + along - lower - PI * radius, high], -PI)
         };
         Part::new("cable-chain", Shape::Box { size: [0.9 * pitch, width, height] }, [pos[0], depth, pos[1]], colour)
             .turned(angle)

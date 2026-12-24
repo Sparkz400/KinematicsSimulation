@@ -62,9 +62,9 @@ pub const HAND_VALUES: [&str; 6] = [
     "ratings.guide_dynamic_load_rating_n = 5000.0",
 ];
 
-/// The shipped config with `HAND_VALUES`.
+/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
 pub fn hand_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
     HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }

@@ -267,6 +267,7 @@ fn a_crane_with_grease_on_one_rail_goes_askew() {
         "effects.bridge_skew = true",
         "effects.joint_elasticity = true",
         "effects.torque_ripple = false",
+        "effects.gearbox_drag = false",
         "effects.gearbox_efficiency = false",
         "effects.motor_friction = false",
         "start.pose = [1.0, 2.5, 3.0]",

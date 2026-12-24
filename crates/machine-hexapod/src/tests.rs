@@ -351,7 +351,7 @@ fn the_default_cycle_keeps_its_figures() {
 /// The default cycle's key figures: per motor its peak and RMS torque and the energy it drew and fed back, then the
 /// tool's path error (peak, RMS), tracking error, and the same of its turn.
 fn cycle_figures(entry: &MachineEntry) -> Vec<f64> {
-    let cfg = entry.config();
+    let cfg = sim_core::testkit::by_hand(entry.config());
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let mut out: Vec<f64> =

@@ -1024,7 +1024,7 @@ pub struct MachineEntry {
     /// (language code, translation file contents)
     pub i18n: &'static [(&'static str, &'static str)],
     /// What the app's simple mode offers for the machine, as TOML: the group of its card, the faults it lets the user
-    /// try and the sliders with the config values they set (`sim_app::simple::Offer`). Its card's texts are in `i18n`:
+    /// try and the sliders with the config values they set (`sim_components::simple::Offer`). Its card's texts are in `i18n`:
     /// `<key>-simple` the plain name, `<key>-simple-what` and `<key>-simple-for` a sentence each. "" where there is none
     /// (a machine file).
     pub simple: &'static str,

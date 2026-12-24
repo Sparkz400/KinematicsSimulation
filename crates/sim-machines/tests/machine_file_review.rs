@@ -110,7 +110,7 @@ fn lossless() -> Vec<Config> {
 fn suite(entry: &'static MachineEntry) {
     let mut configs = Vec::new();
     for elastic in [true, false] {
-        let mut cfg = entry.config();
+        let mut cfg = sim_core::testkit::by_hand(entry.config());
         for effect in [
             "belt_damping",
             "guide_friction",

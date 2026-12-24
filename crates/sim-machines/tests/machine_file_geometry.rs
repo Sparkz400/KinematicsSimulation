@@ -250,7 +250,7 @@ fn a_worm_gear_in_a_file_drives_as_the_joint_kits_table() {
 #[test]
 fn a_self_locking_worm_holds_its_load_and_one_that_turns_back_loses_by_its_back_efficiency() {
     let machine = |eta: f64, back: f64, elastic: bool| {
-        let cfg = kit_as_file("rotary-table", &worm_table("40", eta, back));
+        let cfg = sim_core::testkit::by_hand(kit_as_file("rotary-table", &worm_table("40", eta, back)));
         let cfg = with(
             &cfg,
             &[
@@ -302,7 +302,7 @@ fn a_self_locking_worm_holds_its_load_and_one_that_turns_back_loses_by_its_back_
     }
     // A worm on a gearbox that is not there, and a forward efficiency above 1, are refused by name.
     let refused = |netlist: String| {
-        let mut cfg = kit_as_file("rotary-table", &netlist);
+        let mut cfg = sim_core::testkit::by_hand(kit_as_file("rotary-table", &netlist));
         cfg.set_text("effects.belt_stretch = false").unwrap();
         sim_netlist::build(&cfg).err()
     };
@@ -341,7 +341,7 @@ fn a_self_locking_worm_holds_its_load_and_one_that_turns_back_loses_by_its_back_
 #[test]
 fn a_moving_self_locking_worm_has_one_answer_and_lowers_its_load_as_pushed() {
     let cfg = with(
-        &kit_as_file("rotary-table", &worm_table("40", 0.4, -0.5)),
+        &sim_core::testkit::by_hand(kit_as_file("rotary-table", &worm_table("40", 0.4, -0.5))),
         &[
             "effects.belt_stretch = false",
             "effects.gearbox_backlash = false",
@@ -438,7 +438,7 @@ fn a_moving_self_locking_worm_has_one_answer_and_lowers_its_load_as_pushed() {
 fn an_elastic_self_locking_worm_sticks_and_slides_as_the_rigid_one() {
     let table = |elastic: bool| {
         let cfg = with(
-            &kit_as_file("rotary-table", &worm_table("40", 0.4, -0.5)),
+            &sim_core::testkit::by_hand(kit_as_file("rotary-table", &worm_table("40", 0.4, -0.5))),
             &[
                 &format!("effects.belt_stretch = {elastic}"),
                 "effects.gearbox_backlash = false",

@@ -60,7 +60,7 @@ fn fault_row(budget: &EnergyBudget) -> f64 {
 /// less with the elbow bent. It stays so once the arm has moved.
 #[test]
 fn a_bent_link_puts_the_flange_off_by_its_kink_times_the_lever() {
-    let mut sim = sim("scara", &[], &fault("link.1", "bent", 1.0, 0.0));
+    let mut sim = sim("scara", &["effects.gearbox_lost_motion = false"], &fault("link.1", "bent", 1.0, 0.0));
     let start = sim.control.set_pos.clone();
     let target = vec![start[0], start[1] + 0.05, start[2], start[3]];
     let points = sim.plan_path(&[Piece::Line(target.clone())], false).unwrap();
@@ -564,7 +564,15 @@ fn a_frayed_cable_snaps_above_what_its_strands_hold() {
 /// from its pulley: the platform's side pulls that much harder than the drum's, which is what the winch's motor holds, T r / i.
 #[test]
 fn a_caught_cable_pulls_harder_beyond_the_place() {
-    let quiet = ["gearbox_efficiency", "gearbox_mesh_friction", "torque_ripple", "motor_friction", "winch_friction"];
+    let quiet = [
+        "gearbox_drag",
+        "gearbox_efficiency",
+        "gearbox_lost_motion",
+        "gearbox_mesh_friction",
+        "torque_ripple",
+        "motor_friction",
+        "winch_friction",
+    ];
     let mut law: String = quiet.map(|e| format!("effects.{e} = false\n")).concat();
     law += "fault_law.cable_snag_grip_at_full_n = 50.0\n";
     // (Slowly and evenly, so that the rotor takes no torque.)
@@ -745,7 +753,9 @@ fn a_tooth_skips_once_while_another_fault_rebuilds_the_plant() {
     let skip = fault("belt", "tooth_skip", 1.0, 0.0).replace(" }", ", ramp_s = 0.1 }");
     let ramp = fault("payload", "mass_error", 1.0, 0.03).replace(" }", ", ramp_s = 0.05 }");
     let booked = |faults: &str| {
-        let mut sim = sim("single-axis", &["effects.belt_tooth_jump = true"], faults);
+        // Without the gearbox's drag, which the heavier payload would book beside the skip.
+        let edits = ["effects.belt_tooth_jump = true", "effects.gearbox_drag = false"];
+        let mut sim = sim("single-axis", &edits, faults);
         sim.run(0.12, |_| {});
         sim.fault_energy
     };

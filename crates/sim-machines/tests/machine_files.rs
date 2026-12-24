@@ -21,7 +21,7 @@ fn pair(id: &str, file_name: &str, changes: &[&str]) -> [(&'static MachineEntry,
     let (krate, from_file) = (find(id).unwrap(), file(file_name));
     let mut a = krate.config();
     if id == "t-gantry" {
-        for off in ["frame_compliance", "tool_flex"] {
+        for off in ["frame_compliance", "tool_flex", "beam_sag"] {
             a.set_text(&format!("effects.{off} = false")).unwrap();
         }
     }
@@ -663,7 +663,7 @@ fn the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand() {
     for (name, pose, vel, by_hand) in cases {
         let entry = file(name);
         let lossless = |edits: &[&str]| {
-            let mut cfg = entry.config();
+            let mut cfg = sim_core::testkit::by_hand(entry.config());
             for effect in [
                 "belt_damping",
                 "guide_friction",

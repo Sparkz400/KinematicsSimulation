@@ -22,8 +22,8 @@ fn run(id: &str, cfg: &Config, points: usize, repeats: usize) -> Study {
 /// little with the gap (the bristles stop at another force), so 10 %.
 #[test]
 fn the_reversal_error_takes_the_gearbox_backlash() {
-    let with = run("single-axis", &config("single-axis", "", ""), 3, 1);
-    let without = run("single-axis", &config("single-axis", "", "").with("effects.gearbox_backlash", false), 3, 1);
+    let with = run("single-axis", &config("single-axis", "", ""), 3, 2);
+    let without = run("single-axis", &config("single-axis", "", "").with("effects.gearbox_backlash", false), 3, 2);
     let gap = 8.7e-4 * 0.02;
     let reversal = |s: &Study| (s.axes[0].mean_up[0] - s.axes[0].mean_down[0]).abs();
     let found = reversal(&with) - reversal(&without);
@@ -50,7 +50,7 @@ fn a_vertical_screw_sags_by_its_load_over_its_stiffness() {
         cfg = cfg.with(key, on);
     }
     cfg.set("slide.incline_deg", toml::Value::Float(90.0)).unwrap();
-    let s = run("screw-axis", &cfg, 3, 1);
+    let s = run("screw-axis", &cfg, 3, 2);
     let sag =
         25.0 * 9.81 * (1.0 / 7.6496e7 + 1.0 / 2.889e8 + 1.0 / 7.5e8 + (0.02 / std::f64::consts::TAU).powi(2) / 9000.0);
     for x in s.axes[0].mean_up.iter().chain(&s.axes[0].mean_down) {
@@ -67,9 +67,9 @@ fn a_vertical_screw_sags_by_its_load_over_its_stiffness() {
 fn a_warm_screw_and_its_lead_error_move_the_real_position() {
     let table = "[accuracy]\naxes = [{ axis = \"x\", drive = \"screw\", rise_k = 10.0, lead_error = [[0.0, 0.0], [0.8, \
                  16.0e-6]] }]\n";
-    let cold = run("screw-axis", &config("screw-axis", "", table), 3, 1);
-    let warm = run("screw-axis", &config("screw-axis", "thermal_growth = true", table), 3, 1);
-    let both = run("screw-axis", &config("screw-axis", "thermal_growth = true\nlead_error = true", table), 3, 1);
+    let cold = run("screw-axis", &config("screw-axis", "", table), 3, 2);
+    let warm = run("screw-axis", &config("screw-axis", "thermal_growth = true", table), 3, 2);
+    let both = run("screw-axis", &config("screw-axis", "thermal_growth = true\nlead_error = true", table), 3, 2);
     let (c, w, b) = (&cold.axes[0], &warm.axes[0], &both.axes[0]);
     for (j, x) in c.targets.iter().enumerate() {
         let growth = STEEL_EXPANSION_PER_K * 10.0 * x;
@@ -115,7 +115,7 @@ fn the_test_runs_on_the_axes_the_gantry_and_the_delta() {
                     "\n[ratings]\nmax_positioning_error_m = 1.0e-3\nmax_repeatability_m = 1.0e-9\n",
                     1,
                 );
-                let s = run(id, &load_config(entry, &text).unwrap(), 2, 1);
+                let s = run(id, &load_config(entry, &text).unwrap(), 2, 2);
                 assert!(!s.axes.is_empty(), "{id}");
                 for a in &s.axes {
                     let figures = [a.reversal, a.repeatability, a.systematic, a.mean_range, a.accuracy];
@@ -129,6 +129,29 @@ fn the_test_runs_on_the_axes_the_gantry_and_the_delta() {
             });
         }
     });
+}
+
+/// A delta whose working room is given as 3 m around reaches no target at 2.4 m (arms of 0.4 and 0.95 m): x and y are not
+/// measured, z over 5 m of height neither. With nothing measured no rating passes, and the axes are named. One approach has no
+/// spread and is refused.
+#[test]
+fn what_was_not_measured_does_not_pass() {
+    let entry = sim_machines::find("delta-d3").unwrap();
+    let ratings = "\n[ratings]\nmax_positioning_error_m = 1.0e-3\nmax_repeatability_m = 1.0e-3\n";
+    let mut cfg = load_config(entry, &entry.default_config.replacen("\n[ratings]", ratings, 1)).unwrap();
+    let room = ["radius_m = 3.0", "top_z_m = -0.05", "height_edge_m = 4.0", "height_centre_m = 5.0"];
+    for set in room.map(|value| format!("workspace.{value}")) {
+        cfg.set_text(&set).unwrap();
+    }
+    let s = run("delta-d3", &cfg, 2, 2);
+    assert!(s.axes.is_empty() && s.unmeasured == [0, 1, 2], "{s:?}");
+    assert_eq!(
+        s.verdicts.iter().map(|v| (v.check, v.ok)).collect::<Vec<_>>(),
+        [("positioning-accuracy", false), ("positioning-repeatability", false)]
+    );
+    let once = Settings { points: 2, repeats: 1, dwell_s: 0.3 };
+    let refused = study(entry, &entry.config(), once).unwrap_err();
+    assert_eq!(refused.key(), "error-accuracy-repeats");
 }
 
 /// A machine without an axis in m (the rotary table, in rad) is judged against the `_rad` ratings and never against a
@@ -154,7 +177,7 @@ max_repeatability_m = 1.0e-9
         ),
     )
     .unwrap();
-    let s = run("rotary-table", &cfg, 2, 1);
+    let s = run("rotary-table", &cfg, 2, 2);
     let accuracy = s.axes.iter().map(|a| a.accuracy).fold(0.0, f64::max);
     println!("rotary table: accuracy {accuracy:e} rad, {:?}", s.verdicts);
     assert!(accuracy > 0.0 && accuracy < 1e-4, "{accuracy} rad");

@@ -12,7 +12,7 @@ fail-fast = false
 retries = 0
 # Left out of a local run and of CI on a pull request: the slow tests, each over 20 s in a full run (150 of 917 on 14
 # November 2026, 96 % of the suite's processor time). `cargo nextest run` then takes a few minutes; `--profile full` runs
-# them too (some 25 minutes on 16 threads), and so does CI on a push to main (profile `ci-full`). After a full run,
+# them too (some 25 minutes on 16 threads), and so does CI's full run, by hand and once a week (profile `ci-full`). After a full run,
 # `python tools/slow_tests.py` rewrites the list from target/nextest/full/junit.xml.
 # Left out of every profile but CI's last step: the sweeps of the velocity loops' margins across the bounds, a test per
 # shipped config (sim-machines control, `across_the_bounds::*`: as configured, with and without friction), and the EXCT-30's worst
@@ -1973,7 +1973,7 @@ path = "junit.xml"
 filter = "package(sim-machines) & binary(control) & test(/^across_the_bounds::.*_friction$/)"
 slow-timeout = { period = "60s", terminate-after = 30 }
 
-# CI on a push to main: everything `full` runs. A test is stopped after 90 minutes, as the sweeps are: on a pull
+# CI's full run (by hand, weekly.yml, the label full-tests): everything `full` runs. A test is stopped after 90 minutes, as the sweeps are: on a pull
 # request's runner two ran past 30 (22 November 2026: the mover track's step, Bode and tuning tables and the crane's
 # parameter ranking). Alone on 16 threads they take 325 s and 177 s, the spatial cable robot's tables 310 s, the
 # platform on cranks' optimiser 216 s (24 November 2026); the T-gantry's tables take 30 s there against 257 to 315 s

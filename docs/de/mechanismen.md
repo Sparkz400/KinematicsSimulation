@@ -162,8 +162,8 @@ Getriebe:
   `strain_wave.1.damage_rate`, Prüfung `strain-wave-life`.
 - `"worm"`: `transmission::WormGear` gibt den Wirkungsgrad aus Steigungswinkel gamma, Flankenreibwert mu und
   Normaleingriffswinkel alpha_n: tan gamma / tan(gamma + rho'), rho' = atan(mu / cos alpha_n). Der Rückwirkungsgrad,
-  tan(gamma - rho') / tan gamma, wird berechnet (null oder kleiner: das Getriebe ist selbsthemmend), von der Dynamik aber
-  noch nicht verwendet, siehe die Grenzen. Der Wirkungsgrad der Schnecke wird wie der eines Wandlers getrennt vom
+  tan(gamma - rho') / tan gamma, ist, was der Tisch durchbringt, wenn er den Motor zurücktreibt; bei null oder kleiner
+  ist das Getriebe selbsthemmend, und diese Maschine lehnt es ab (`worm.lead_angle_deg`). Der Wirkungsgrad der Schnecke wird wie der eines Wandlers getrennt vom
   eingestellten Getriebe geführt. Der `worm`-Knoten einer Maschinendatei ist dieser Antrieb mit einem eigenen
   Rückwirkungsgrad, der bei 0 oder weniger selbst sperrt ([Maschinendateien](maschinendateien.md#schneckengetriebe)).
 - `"planetary"`: das `[gearbox]`, wie es ist.
@@ -1312,13 +1312,12 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
 - Die Steifigkeit einer Spindel folgt der Mutter nur mit `effects.screw_stiffness_with_position` (in den mitgelieferten
   Konfigurationen an, außer in der des gemessenen Kugelgewindetriebs); aus, wird sie für den ganzen Hub an der
   weichsten Stellung der Mutter genommen.
-- Der Roboter auf seiner Schiene: Der Schub der Zahnstange wird durch den Ursprung des Schlittens genommen (kein eigenes
-  Moment auf die Wagen), die Kreiselmomente der Motorläufer des Arms fehlen in der Führungslast, und die Wagen sind
-  starre Lager (keine Steifigkeit der Führung: der Schlitten kippt nicht auf ihnen); die Führungslast wird dem
+- Der Roboter auf seiner Schiene: Die Wagen sind starre Lager (keine Steifigkeit der Führung: der Schlitten kippt nicht auf ihnen); die Führungslast wird dem
   zeitoptimalen Plan nicht mitgeteilt (`rigid_guide_loads`), der nur die Grenzen der Motoren und Getriebe einhält.
 - Ein Pneumatikzylinder kann nicht auf einer Drehachse mitfahren; ein Schlauch ist ein Durchflusselement, dessen Volumen in die Totvolumen geht; Festo druckt für die VUVG-Ventile kein C und b nach ISO 6358,
   daher sind die des ausgelieferten Ventils Schätzungen.
-- Ein vom Abtrieb zurückgetriebenes Schneckengetriebe verliert wie jedes Getriebe (1 / Wirkungsgrad) und hemmt nie selbst.
+- Ein selbsthemmendes Schneckengetriebe gibt es nur in einer Maschinendatei
+  ([Schneckengetriebe](maschinendateien.md#schneckengetriebe)); der Rundtisch lehnt es ab.
 - Keine Unwucht am Rundtisch, keine Lebensdauerformel der Zahnstange (keine veröffentlicht), keine Prüfung des
   Kreuzrollenlagers.
 - Das Förderband aus `[conveyor]` kann noch nicht Leitwert einer Kurvenscheibe sein (der Leitwert ist ein eigener, mit
@@ -1331,9 +1330,9 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
   `geometry.column_incline_deg`) ist eine Parallelkinematik und keine dieser Maschinen; siehe die
   [Modellreferenz](modellreferenz.md#linear-delta).
 
-- Hexapod: Das Drehen der Beine um ihre Basisgelenke und die Trägheit der Nutzlast fehlen; eine Steifigkeit je Bein
+- Hexapod: Die Drehung der Beine um ihre eigene Achse fehlt; eine Steifigkeit je Bein
   (die der Spindel an der Mutter, `effects.screw_stiffness_with_position`, mitgeliefert an). Seine Eigenfrequenzen werden bei gehaltenen Motoren angegeben wie die der Roboter (`sim-cli modes hexapod`).
-- Tripod: Das Schwenken der Beine um ihre Basisgelenke fehlt wie am Hexapod; keine Reibung und kein Spiel in Dreh- und
+- Tripod: Die Drehung der Beine um ihre eigene Achse fehlt wie am Hexapod; keine Reibung und kein Spiel in Dreh- und
   Kugelgelenken; eine Steifigkeit je Bein (die der Spindel an der Mutter, wie am Hexapod); die Konvergenz der Vorwärtskinematik
   ist für den ausgelieferten Quader gezeigt (eine Konfiguration mit anderer Geometrie oder anderem Quader sollte die
   Prüfung jenes Tests wiederholen).
@@ -1348,8 +1347,10 @@ Bahn zwischen 30 und 250 N; ein Halt der Kategorie 1 nahe einem Ende des Wickels
   überschleifen; der Antrieb passt seinen Drehzahlregler nicht an die Trägheit des Wickels an (45-fach vom Kern bis
   voll), darum sind die ausgelieferten Verstärkungen die des ausgelieferten Abschnitts (`[drive.unwind]` eine eigene),
   und ein Lauf nahe dem Ende des Wickels braucht sie vertauscht.
-- Seilroboter: Die Trägheit der Seile fehlt (ein Drittel der Masse jedes Seils bewegt sich mit seinem Anlenkpunkt,
-  0,5 % der Masse der räumlichen Plattform), ebenso das mit der Lage wandernde Gewicht des Durchhangs (5e-5 N); der
+- Hexapod mit Drehantrieben: Die Drehung der Stangen um ihre eigene Achse und die Reibung der Kugelgelenke fehlen; von
+  den Teilen, die sich treffen könnten, werden die Stangen gegeneinander und gegen die Kanten von Plattform und Basis
+  geprüft, die Kurbeln nicht; ein Kurbelzweig für alle Beine.
+- Seilroboter: Die Trägheit der Seile nur mit `effects.cable_inertia`; der
   kraftfähige Arbeitsraum der Lagen ist der statische (die Beschleunigungen eines Zyklus hält die zeitoptimale Planung
   im Band, in den Achsgrenzen beurteilen sie die Seilkraftprüfungen); nahe am Rand des Arbeitsraums rechnet
   der Dehnungsausgleich der Motoren mit den Kräften der geschlossenen Form, wo die Verteilung ein Seil an einer Grenze

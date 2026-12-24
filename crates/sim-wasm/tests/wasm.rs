@@ -30,7 +30,15 @@ fn sizing_matches_the_command_line_verdicts() {
     // Labels come from the translations, not the check ids.
     assert!(json.contains("Winding rise"), "{json}");
     // Each row says its unit, its limit's source and its notes; the summary and the checks not judged come along.
-    for key in ["\"unit\":", "\"source\":", "\"note_ids\":", "\"capped\":", "\"summary\":", "\"not_judged\":["] {
+    for key in [
+        "\"unit\":",
+        "\"source\":",
+        "\"note_ids\":",
+        "\"capped\":",
+        "\"summary\":",
+        "\"not_judged\":[",
+        "\"left_out\":[{",
+    ] {
         assert!(json.contains(key), "{key} missing in {json}");
     }
 }
@@ -876,4 +884,161 @@ fn a_path_of_robot_moves_is_read_like_a_path_file() {
     let entry = sim_machines::MACHINES[1];
     let request = |path: &str| figures(&format!("{}\nen path\n\n---\n{path}", entry.id));
     assert_eq!(request("movel,0.5\nmovel,0.2\n"), request("line,0.5\nline,0.2\n"));
+}
+
+/// Of the machines `with` something the one with the shortest cycle: for the tests that run it many times.
+fn quickest(with: impl Fn(&sim_core::Config) -> bool) -> &'static sim_core::MachineEntry {
+    let time = |m: &'static sim_core::MachineEntry| {
+        let cfg = m.config();
+        with(&cfg).then(|| sim_components::simple::planned(m, &cfg)).flatten()
+    };
+    let timed = sim_machines::MACHINES.iter().filter_map(|m| Some((*m, time(m)?)));
+    timed.min_by(|a, b| a.1.total_cmp(&b.1)).expect("such a machine").0
+}
+
+/// The error bands of the page are those of `sim-cli verdicts --bands`, row for row; without `[bounds]` it says so.
+#[test]
+fn the_error_bands_are_the_command_lines() {
+    use sim_components::analysis::{bounds, verdict_bands};
+    let entry = quickest(|cfg| bounds(cfg).is_ok_and(|b| !b.is_empty()));
+    // Two bounds are enough to compare.
+    let kept: Vec<_> = bounds(&entry.config()).unwrap().into_iter().take(2).collect();
+    let with = |bounds: &[(String, f64, f64)]| {
+        let mut table: toml::Table = entry.default_config.parse().unwrap();
+        table.remove("bounds");
+        let lines: Vec<String> =
+            bounds.iter().map(|(path, low, high)| format!("{path} = [{low:?}, {high:?}]")).collect();
+        format!("{table}\n[bounds]\n{}", lines.join("\n"))
+    };
+    let cfg = sim_components::load_config(entry, &with(&kept)).unwrap();
+    let answer = json(&handle(12, &format!("{}\nen\n{}", entry.id, with(&kept))).unwrap());
+    let native = verdict_bands(entry, &cfg, &kept).unwrap();
+    let rows = answer["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), native.len());
+    for (row, band) in rows.iter().zip(&native) {
+        assert_eq!(row["check"], band.verdict.check);
+        assert_eq!((row["low"].as_f64(), row["high"].as_f64()), (Some(band.low), Some(band.high)));
+        assert_eq!(row["ok"], band.ok);
+    }
+    assert!(rows.iter().any(|r| r["low"] != r["high"]), "no value moved a check");
+    let none = handle(12, &format!("{}\nen\n{}", entry.id, with(&[]))).unwrap_err();
+    assert!(none.contains("[bounds]"), "{none}");
+}
+
+/// The motor search ranks as `sim-cli search`, and the lines of a row put its parts into the config, which then gives the
+/// row's result.
+#[test]
+fn the_motor_search_is_the_command_lines_and_its_parts_can_be_used() {
+    use sim_components::catalog::{Options, Parts, motor_articles_for, search};
+    let entry = quickest(|cfg| Parts::of(cfg).is_ok_and(|p| p.supply == "400v"));
+    let cfg = entry.config();
+    let supply = Parts::of(&cfg).unwrap().supply;
+    // All articles that begin as the first does but for its last characters: a handful.
+    let first = motor_articles_for(supply)[0];
+    let series = &first[..first.len() - 5];
+    let request = format!("{}\nen series={series}\n", entry.id);
+    let answer = json(&handle(13, &request).unwrap());
+    let native = search(entry, &cfg, &[supply], &|a| a.starts_with(series), &Options::default()).unwrap();
+    let rows = answer["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), native.len());
+    for (row, c) in rows.iter().zip(&native) {
+        assert_eq!((row["motor"].as_str(), row["ok"].as_bool()), (Some(c.article), Some(c.passes())));
+    }
+    let row = rows.iter().find(|r| !r["share"].is_null()).expect("one that ran");
+    let set: Vec<&str> = row["set"].as_array().unwrap().iter().filter_map(|l| l.as_str()).collect();
+    let used = json(&handle(9, &format!("{}\nen\n\n---\n{}", entry.id, set.join("\n"))).unwrap());
+    let again = json(&handle(2, &format!("{}\nen\n{}", entry.id, used["config"].as_str().unwrap())).unwrap());
+    let passes = again["verdicts"].as_array().unwrap().iter().all(|v| v["ok"] == true);
+    assert_eq!(row["ok"], passes, "{row}");
+    assert!(handle(13, &format!("{}\nen series=no-such\n", entry.id)).unwrap_err().contains("no-such"));
+    assert!(handle(13, &format!("{}\nen supply=12v\n", entry.id)).unwrap_err().contains("12v"));
+}
+
+/// The report is a whole PDF: its head and end as the format has them, and base64 worked out by hand (RFC 4648: "f", "fo",
+/// "foo" are "Zg==", "Zm8=", "Zm9v").
+#[test]
+fn the_report_is_a_pdf_in_base64() {
+    use sim_components::report::base64;
+    assert_eq!([b"f".as_slice(), b"fo", b"foo"].map(base64), ["Zg==", "Zm8=", "Zm9v"]);
+    let answer = json(&handle(14, &format!("{}\nde\n", quickest(|_| true).id)).unwrap());
+    let pdf = answer["pdf"].as_str().unwrap();
+    // "%PDF-1" is six bytes: whole groups of three.
+    assert!(pdf.starts_with(&base64(b"%PDF-1")), "{}", &pdf[..20]);
+    assert!(pdf.len() > 10_000);
+}
+
+/// The simple mode: a slider moved writes its value, a fault goes in and comes out again, the light follows, and "Make it
+/// work" gives a config that passes. A slider is kept within its range.
+#[test]
+fn the_simple_mode_sets_breaks_judges_and_repairs() {
+    let entry = sim_machines::MACHINES
+        .iter()
+        .filter(|m| (m.build)(&m.config()).is_ok_and(|built| built.motors().len() == 1))
+        .find(|m| !sim_components::simple::Offer::of(m).faults.is_empty())
+        .expect("a machine with a fault to try");
+    let ask =
+        |config: &str, change: &str| json(&handle(15, &format!("{}\nen\n{config}\n---\n{change}", entry.id)).unwrap());
+    let started = ask("", "start");
+    let config = started["config"].as_str().unwrap();
+    let dial = |view: &serde_json::Value, i: usize| view["dials"][i].clone();
+    for i in 0..started["dials"].as_array().unwrap().len() {
+        let d = dial(&started, i);
+        let max = d["max"].as_f64().unwrap();
+        let moved = ask(config, &format!("dial {} {}", d["slider"], 10.0 * max));
+        let now = dial(&moved, i)["value"].as_f64().unwrap();
+        assert!((now - max).abs() < 1e-6 * max, "{d}: {now}");
+        assert!(!d["label"].as_str().unwrap().starts_with("simple-"), "{d}");
+    }
+    let light = |config: &str| {
+        json(&handle(2, &format!("{}\nen\n{config}", entry.id)).unwrap())["simple"]["light"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_ne!(light(config), "red", "the machine as this mode starts it does its task");
+    let broken = ask(config, "fault 0 on");
+    assert_eq!(broken["faults"][0]["on"], true);
+    let broken = broken["config"].as_str().unwrap();
+    assert_ne!(light(broken), "green");
+    let whole = ask(broken, "fault 0 off");
+    assert_eq!(whole["faults"][0]["on"], false);
+    let fixed = json(&handle(16, &format!("{}\nen\n{broken}", entry.id)).unwrap());
+    let repaired = fixed["config"].as_str().unwrap();
+    assert_ne!(light(repaired), "red");
+    assert!(!fixed["lines"].as_array().unwrap().is_empty());
+    for bad in ["dial 99 1", "dial 0 much", "fault 99 on", "nonsense"] {
+        assert!(handle(15, &format!("{}\nen\n\n---\n{bad}", entry.id)).unwrap_err().contains(bad), "{bad}");
+    }
+}
+
+/// Every text the page asks the app for by key is there in both languages, and every key it uses is one the module hands
+/// out: a missing one would stand on the page as its key.
+#[test]
+fn every_text_the_page_uses_is_there() {
+    let page = include_str!("../web/index.html");
+    let app = page.split("const APP_TEXTS = [").nth(1).unwrap().split(']').next().unwrap();
+    let app: Vec<&str> = app.split('"').skip(1).step_by(2).collect();
+    let mut used: Vec<&str> = ["data-t=\"", "data-tp=\"", "data-ta=\"", "data-th=\"", "tr(\""]
+        .iter()
+        .flat_map(|before| page.split(before).skip(1).filter_map(|rest| rest.split_once('"')))
+        .filter(|(_, rest)| !rest.trim_start().starts_with('+')) // a key put together: "simple-use-" + use
+        .map(|(key, _)| key)
+        .collect();
+    used.extend(&app);
+    for lang in ["en", "de"] {
+        let texts = json(
+            &handle(
+                7,
+                &format!(
+                    "{lang}\n{}\nquantity-torque\nquantity-torque-command\nquantity-speed\nquantity-speed-command",
+                    app.join("\n")
+                ),
+            )
+            .unwrap(),
+        );
+        for key in &used {
+            let text = texts[key].as_str().unwrap_or_else(|| panic!("{key}: not handed out"));
+            assert_ne!(text, *key, "{lang}: no text");
+        }
+    }
 }

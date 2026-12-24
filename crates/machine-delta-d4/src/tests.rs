@@ -337,18 +337,21 @@ fn the_tools_place_error_is_the_same_with_and_without_its_turn() {
 /// tool's joint had the arms' 1FK2105-4AF and its gearbox checks the arms' NRB080.
 #[test]
 fn the_tool_motors_own_tables_are_read() {
-    let m = d4(&[]);
+    let m = d4(&["effects.gearbox_drag = false"]);
     close(m.tool_joint().rotor_inertia, 4.38e-5, 1e-12, "rotor and gearbox input");
     close(m.tool_joint().ratio(), 8.0, 1e-12, "ratio");
     close(m.tool_joint().gearbox.efficiency, 0.97, 1e-12, "efficiency");
     close(m.arms().axes().len() as f64, 3.0, 0.0, "arms");
-    let sim = Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    let sim = Sim::new(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config())).unwrap();
     close(sim.control.drive_params_of(3).peak_torque, 3.75, 1e-12, "tool drive's peak");
     close(sim.control.drive_params_of(0).peak_torque, 15.0, 1e-12, "arm drive's peak");
-    let own = motor_config(&ENTRY.config(), "4").unwrap();
+    let own = motor_config(&sim_core::testkit::by_hand(ENTRY.config()), "4").unwrap();
     close(own.f64("ratings.gearbox_max_torque_nm").unwrap(), 29.0, 0.0, "tool gearbox limit");
     close(
-        motor_config(&ENTRY.config(), "1").unwrap().f64("ratings.gearbox_max_torque_nm").unwrap(),
+        motor_config(&sim_core::testkit::by_hand(ENTRY.config()), "1")
+            .unwrap()
+            .f64("ratings.gearbox_max_torque_nm")
+            .unwrap(),
         192.0,
         0.0,
         "arms",

@@ -182,7 +182,8 @@ fn small_files_that_ask_for_much() {
         assert!(notes < 1100, "{what}: {notes} notes");
         let took = started.elapsed().as_secs_f64();
         println!("{what}: {took:.1} s, {notes} notes, all together so far up to {} MB", MOST.load(Relaxed) >> 20);
-        assert!(took < 40.0, "{what}: {took:.0} s");
+        // With cargo-llvm-cov's counters every line costs more (56 s on GitHub, 24 December 2026): there nextest's own limit.
+        assert!(took < 40.0 || cfg!(coverage), "{what}: {took:.0} s");
     };
     std::thread::scope(|scope| {
         for (what, data) in &files {

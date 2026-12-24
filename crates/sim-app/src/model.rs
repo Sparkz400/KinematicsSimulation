@@ -1307,6 +1307,8 @@ pub struct CycleMarks {
     pub explained: Vec<Option<(sim_components::explain::Explained, String)>>,
     pub not_judged: Vec<sim_components::marks::NotJudged>,
     pub counts: sim_components::marks::Counts,
+    /// The effects of the real machine the config has off, in words (`full_physics::left_out_lines`).
+    pub left_out: Vec<String>,
 }
 
 impl CycleMarks {
@@ -1335,7 +1337,9 @@ impl CycleMarks {
             Some(b) => b.to_vec(),
             None => verdicts.iter().cloned().map(Band::of).collect(),
         };
+        use sim_components::full_physics::{left_out, left_out_lines};
         Some(CycleMarks {
+            left_out: left_out_lines(&left_out(entry, resolved).ok()?, tr),
             sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
             notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), tr)).collect(),
             explained: verdicts.iter().map(|v| Some((explain(resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
@@ -3913,6 +3917,9 @@ impl Model {
                 [row.to_vec(), vec![String::new(), String::new(), n.text(&self.tr), String::new(), String::new()]]
                     .concat(),
             );
+        }
+        for (i, line) in marks.map_or(&[][..], |m| m.left_out.as_slice()).iter().enumerate() {
+            summary.push(vec![if i == 0 { tr("left-out-title") } else { String::new() }, line.clone()]);
         }
         let mut tables = vec![summary, motors, checks];
         if let Some(bands) = bands {

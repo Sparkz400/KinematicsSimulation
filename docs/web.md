@@ -6,7 +6,9 @@ the module: pick a machine (registered, one of the machine files of `machines/`,
 into the editor), edit its config, run its cycle or a path, and the page shows the machine in 3D with its obstacles and
 the tool's trail, time plots of torque, speed and following error per motor, and a sizing check with every verdict,
 every column of `sim-cli analyze` and the operating points over the motor's torque-speed curve. A frequency sweep and a
-fit of masses and friction to a measured trace are there too. Nothing leaves the browser; there is no server beyond one
+fit of masses and friction to a measured trace are there too, and so are the error bands, the catalogue's motor search and
+the sizing report as a PDF. A switch at the top changes to the simple mode: the app's, with a few sliders and one light.
+Nothing leaves the browser; there is no server beyond one
 that hands out two files. The page is in English and German (the switch at the top; the browser's language first).
 
 It is the workbench without an install: every machine of the registry and every machine file of `machines/` in the
@@ -18,7 +20,7 @@ winding temperature rise per motor over one pass of the cycle or the run of a pa
 link that carries the changed values in the URL's fragment.
 
 **Live page:** https://sparkz400.github.io/KinematicsSimulation/, built from `main` by the workflow
-[`pages.yml`](../.github/workflows/pages.yml) on every push.
+[`pages.yml`](../.github/workflows/pages.yml) when a release is published, and by hand.
 
 ## Build and open
 
@@ -37,15 +39,18 @@ GitHub Pages.
 The profile `wasm` (root `Cargo.toml`) is the release profile with link-time optimisation and one codegen unit: on the
 T-gantry some 5 % faster and 10 % smaller than `--release` (14 November 2026). No wasm-bindgen, no wasm-opt and no
 JavaScript toolchain: the page writes a request into the module's memory and reads JSON back, so `cargo` is the only
-build tool. The module is 2,887,035 bytes (14 November 2026, with the machine files built in).
+build tool. The module is 13,260,294 bytes (24 December 2026, with the machine files and
+the catalogue built in; the page compiles it once for its three workers).
 
 ## Speed
 
-The module runs in two Web Workers, so that the page stays responsive: one steps the 3D view, the other runs the sizing
-check, the sweep and the fit, which before blocked the page for seconds. Each worker has its own copy of the module and
-so its own machine files; the page hands an opened file to both. The module imports two
+The page compiles the module once and runs it in three Web Workers, so that it stays responsive: one steps the 3D view, one
+answers what the page asks as it is used (the texts, the form, the sliders), one runs the analyses, one at a time. Each
+worker has its own instance and so its own machine files; the page hands an opened file to all three. "Cancel" ends the
+analyses' worker, whatever it is at, and starts another with the same machine files. The module imports two
 functions: `env.now()`, the page's clock in seconds since 1970 for the date in a result's origin, and, while a request
-runs, `env.progress(seconds)`, called every 0.5 s of machine time simulated in it (`sim_components::analysis::on_step`
+runs, `env.progress(seconds, runs, of)`, called every 0.5 s of machine time simulated in it with how many of its runs are
+done, of how many (a search, error bands) (`sim_components::analysis::on_step`
 counts the base steps); the worker posts that to the page, which shows "Sizing check: 12.0 s of machine time simulated
 so far" and then the same for the scopes. It is time simulated, not a share: the warm start runs passes until the
 rises settle, so the total is not known beforehand. On the T-gantry the page's two requests took 11.8 s in Chrome (13
@@ -72,9 +77,9 @@ handed in (`upload:<file name>`).
 
 | kind | request | answer (JSON) |
 | --- | --- | --- |
-| 0 | language | every machine: `[{"id", "name", "file", "of"}]`, the registered ones, then the machine files by their own `[machine]` name (translated where the name is a translation key, else as the file writes it); `of` is the registered machine whose name a file takes (the page marks it "file form of the built-in machine"), null for the others |
+| 0 | language | every machine: `[{"id", "name", "file", "of"}]`, the registered ones (with `use`, `plain` and `what`: the group, the plain name and the sentence of its card in the simple mode), then the machine files by their own `[machine]` name (translated where the name is a translation key, else as the file writes it); `of` is the registered machine whose name a file takes (the page marks it "file form of the built-in machine"), null for the others |
 | 1 | machine | `{"config"}`: the default config (of a machine file: the file) |
-| 2 | machine, language and options, config | the sizing check: `machine`, `cycle_s`, `tripped`, `warnings`, the machine-wide columns of `sim-cli analyze`, `motors` (every per-motor column of `sim-cli analyze` under its name, `points` the operating points, `curve` the peak torque-speed outline, `s1` the continuous rating), `verdicts` (check, label, motor, value, limit, margin, ok) |
+| 2 | machine, language and options, config | the sizing check: `machine`, `cycle_s`, `tripped`, `warnings`, the machine-wide columns of `sim-cli analyze`, `motors` (every per-motor column of `sim-cli analyze` under its name, `points` the operating points, `curve` the peak torque-speed outline, `s1` the continuous rating), `verdicts` (check, label, motor, value, limit, margin, ok), and for a cycle `simple`: the result in the simple mode's words (`light`, `sentences`, `estimates`, `figures`) |
 | 3 | machine, language and options, config | starts the 3D view: `{"dt_s", "centre", "radius", "motors", "sample"}` |
 | 4 | file name, language, machine file (TOML, or JSON by the name's extension `.json`) | `{"id", "name", "config"}`: the file checked as `sim-cli --machine-file` checks it (an error names the file and the line; a JSON file is converted to TOML first, as `sim_machines::load_file` does) |
 | 5 | machine, language and options, config | `{"motor", "amplitude_nm", "points": [[frequency Hz, gain rad/s per N m, phase °]], "note"}` as `sim-cli sweep`; `note` names the frequencies left out (the machine drifted to where its model has no answer, or never settled), empty where none was |
@@ -83,21 +88,29 @@ handed in (`upload:<file name>`).
 | 8 | machine, language, config | the form: `params` (`path`, `group`, `label`, `value` as TOML text: every number but `[effects]` and `[bounds]`, labelled as the app's parameter panel) and `parts` (`key`, `value`, `options`: the supplies, the motors of the config's supply, the gearboxes that fit the named motor, the drives of the supply, the belt axes) |
 | 9 | machine, language, config, `---`, lines `path = value` | `{"config", "changed", "compact"}`: the values set over their own text in the config (comments and layout kept; an unknown key or another type refused, as `Config::set_text` refuses it), every value that differs from the machine's default as a line `path = value`, and whether those lines on the default give the config back |
 | 10 | machine, language, config | the scopes: `step_s`, `time`, `signals` (`id`, `label`, `unit`) and per motor `data`, one array per signal: `angle`, `speed`, `torque`, `current`, `following_error`, `winding_temperature` of one pass of the cycle as `record_cycle` (`sim-cli compare`) keeps it, or with the option `path` of the path's run from rest to 0.3 s after its end, once a millisecond, 6 significant digits |
+| 11 | file name, language, its text | `{"text", "notes"}`: a config or machine file of an earlier version as this one reads it (`sim_core::upgrade`), and a line on each thing changed for that |
+| 12 | machine, language, config | the error bands of the config's cycle, as `sim-cli verdicts --bands`: `summary`, `all_pass`, `rows` (`check`, `label`, `motor`, `low`, `high`, `limit` lowest and highest, `ok` of the worst case, `share` of the runs passed, %); refused without `[bounds]` |
+| 13 | machine, language and options, config | the catalogue's motors on the config's cycle, ranked as `sim-cli search`: `rows` (`motor`, `gearbox`, `drive`, `supply`, `mass`, `cost`, `ok`, `check` the tightest or why it was not run, `share` value over limit, `set` the lines that put the parts into the config with request 9) |
+| 14 | machine, language and options, config | `{"pdf"}`: the report of `sim-cli report` in base64 |
+| 15 | machine, language, config, `---`, a change or nothing | the simple mode's view of a config: `config` its text, `dials` (`slider`, `label`, `hint`, `unit`, `value`, `min`, `max`, `decimals`), `faults` (`label`, `on`), `hidden` the values neither shows. The change: `start` (a config still the machine's own becomes the one this mode starts with), `dial N VALUE`, `fault N on` or `off` |
+| 16 | machine, language, config | "Make it work": `{"config", "lines"}`, a setting that passes every check and what was changed for it; `config` null where none was found, with what to change instead |
 
 Options: `path` runs the path after `---` (format: `sim_components::path`, the file `sim-cli --path` reads) from the
 start pose instead of the cycle, timed within the axis limits or with `time-optimal` as fast as the motors allow
 (kinds 2 and 3); kind 2 warns, as `sim-cli` does, where the planned path is off the given lines and arcs. `motor=K`,
 `from=HZ`, `to=HZ`, `count=N`, `amplitude=NM` set the sweep as `sim-cli sweep` takes them (the page asks for 40 points
-instead of 120: each is a run of its own).
+instead of 120: each is a run of its own). `series=PREFIX` keeps kind 13 to the articles that start so, `supply=NAME` tries
+that supply in place of the config's, `supply=all` every one. `bands` puts the error bands into the report (kind 14).
 
 ## What it computes
 
 The same computation as `sim-cli verdicts` and `sim-cli analyze` for the cycle of the config or the path: one pass
 measured after the machine has settled into the cycle, or the path run through, judged against the motor and drive data
 and the `[ratings]` of the config, with every column `sim-cli analyze` writes (housing rise, drive overload, RMS and peak
-current, the energies, DC link, lives, belt tension, path and tracking errors, the warm start's change). What the page
+current, the energies, DC link, lives, belt tension, path and tracking errors, the warm start's change). The error bands, the motor search and the report are of the config's cycle, also where a path is chosen. What the page
 does not give: `analyze`'s `--breakdown` and `--budget` (the effect views; the page runs without them, as `verdicts`
-does), the error bands and samples of `verdicts --bands`, and the catalogue search.
+does), the sampled runs and the worst corner of `verdicts`, and the search's further options (gearbox series, axes,
+prices, duty mixes).
 
 A figure whose effect is off shows "–" (null in the answer), not the 0 the analysis leaves in it: the housing rise
 without `effects.motor_thermal_nodes`, the drive overload without `effects.drive_overload`, the braking resistor's energy
@@ -123,6 +136,23 @@ margin, and lists the checks that were not judged, with why; the summary counts 
 limit, 1 − value / limit, or 1 − limit / value for a check that must stay above its limit (`analysis::utilisation`);
 a check passes exactly where it is not below 0, and the page marks one below 10 % in red.
 
+## What a result belongs to
+
+An analysis reads the machine, the config and the path once, when it starts, and all its requests use those: the verdicts
+and the scopes of one run are always of the same config, whatever is typed meanwhile. A result whose machine, config or
+motion is no longer the page's is dimmed and says so, also one that comes in after a change; back at the earlier config
+the mark goes. The 3D view says the same of the run it shows, until Restart. Another machine cancels what runs and clears
+every result. (Before 1.2.1 a config typed into the editor left the earlier config's results standing without a word, and
+a change during a run gave the verdicts of one config with the scopes of the other.)
+
+## The simple mode
+
+The app's simple mode by the same rules (`sim_components::simple`): the machines by what they are for, the sliders and the
+faults each machine offers, and after "Start" the light, the result in plain words, and time, parts an hour, electricity
+and accuracy. "Make it work" repairs, tries stronger motors where only the drives fail and the search would take less than
+two minutes, else slows the cycle; the browser runs one cycle after another, so it comes to that sooner than the app.
+"Undo this change" goes back. The config behind it is the same as the expert view's.
+
 ## Scopes, the form and the share link
 
 "Run sizing check" runs the scopes after the verdicts: the config's cycle once more, recorded over its second pass as
@@ -134,14 +164,14 @@ With a path instead of the cycle they record the path's run from the start pose,
 
 The form is request 8 over the config in the editor. A field changed goes to request 9, which writes the value over its
 own text in the config (the app's way of saving a config over its file), and the 3D view restarts with it; the sizing
-check is run again by hand. A part's field takes any name and offers the catalogue's (a gearbox only for a named
+check is run again by hand, and until then its last result stands marked. A part's field takes any name and offers the catalogue's (a gearbox only for a named
 motor); empty keeps the config's own values. "Open config…" reads a TOML config into the editor, "Save config" writes
 the editor's text as `<machine>.toml`.
 
 The share link is the page's address with a fragment (after `#`, which browsers do not send to a server):
 `m=<machine>`, then `set=<path> = <value>` for every value that differs from the machine's default, or, where those
 lines do not give the config back (a changed array, such as a cycle segment), `toml=` the whole config deflated and in
-base64url; `path=` and `optimal=1` for a path. The page keeps its address up to date as the config changes, and
+base64url; `path=` and `optimal=1` for a path, `simple=1` for the simple mode. The page keeps its address up to date as the config changes, and
 "Copy share link" copies it; opening it sets machine, config and path. A machine file opened from disk has no link: its
 text is not in the module of the one who opens the link.
 
@@ -187,8 +217,9 @@ stays visible however long the window. The same plotter draws the operating poin
 WebAssembly starts no threads. The analyses that share the processors natively (error bands, sampled runs, the
 catalogue search, the stability margins, the comparison of an effect on and off, the optimiser's candidates) run one
 after another there; the code
-falls back to one thread whenever `std::thread::available_parallelism` says one or knows none. The page offers the
-sizing check, the sweep and the fit, each one run or a set of short runs. Machine files are TOML or JSON. The fit takes
+falls back to one thread whenever `std::thread::available_parallelism` says one or knows none. A search over every motor of a supply therefore takes minutes: a prefix of the article number shortens it, and "Cancel" ends it. The report
+runs some twenty cycles (its section on why the cycle takes as long as it does): 133 s on the T-gantry (Chrome, 24
+December 2026). Machine files are TOML or JSON. The fit takes
 a trace in the simulator's own columns or a vendor export through its mapping file (opened first; a UTF-16 file such as
 a CODESYS `.trace` is read by its byte order mark), and fits masses and friction, with the box ticked the stiffness from
 the trace's own moves, and from a measured sweep (`frequency_hz`, `gain_rad_s_per_nm`) the load's resonance on the motor
@@ -198,7 +229,7 @@ chosen for the sweep.
 
 `cargo test -p sim-wasm --release` runs the module's requests natively: every machine listed, the sizing check giving the
 same checks, values and cycle time as the analysis and verdict functions of the command line, a config from the page
-read as a config file (a misspelt key refused by name), and the C functions handing back JSON. Machine files: the eight
+read as a config file (a misspelt key refused by name), and the C functions handing back JSON. Machine files: those
 of `machines/` listed and run, one handed in giving the same sizing check as the built-in copy, a misspelt key refused
 with the file and its line. Paths: the sizing check of a path against `analyse_trajectory` of the same planned poses,
 time-optimal too, the view standing where a native run of the path stands, an unreadable and an empty path refused.
@@ -215,11 +246,21 @@ option as `fit_move_stiffness`), a measured sweep fitted as `fit_sweep` fits it,
 languages with every English key in German. The workbench: every verdict's margin (one by hand, and a check passing
 exactly where its margin is not below 0), the scopes against `record_cycle`'s rows, the form's values, labels and
 catalogue names, a change written with every comment of the default kept and refused for an unknown key or another
-type, the share link's lines giving the same config back and an array's change making it carry the whole text. And
+type, the share link's lines giving the same config back and an array's change making it carry the whole text. The error
+bands and the motor search row for row against `verdict_bands` and `catalog::search`, a found motor's lines giving its
+result in the sizing check, the report a PDF; the simple mode's sliders at their ends, a fault put in and out, the light,
+"Make it work" on a broken machine; every text the page uses in both languages. And
 the built `sim_wasm.wasm` run in Node against the native numbers (`the_wasm_build_agrees_with_the_native_numbers`):
 verdicts' values, limits and margins, cycle time and the scopes' peak and RMS per signal of the T-gantry and the CoreXY
 file to 1e-4 relative; it passes with a note where the module is not built or Node is missing (CI's `wasm` job builds
 the module before its tests).
+
+The page was driven through in Chrome 159 on 24 December 2026, on the T-gantry unless named: a config changed while the
+sizing check ran gave verdicts and scopes of the config it began with, to the last digit, and stood marked (on the page
+of 1.2.0 the scopes were of the changed config, and nothing was marked); Cancel ended the error bands at once and the
+next run started; the search over twelve motors, one put in; the report saved; a machine file from the editor, still
+known after Cancel; the simple mode in both languages with a torn belt, repaired by "Make it work". With the torn belt and
+12 kg that answered after two minutes that nothing holds even at the slowest pace. Not tried: another browser, a phone.
 
 The page itself was run in headless Chrome (puppeteer-core driving the installed Chrome, 14 November 2026): the
 T-gantry's cycle at real time with its plots, the sizing check passing every check with a cycle of 6.080 s; in German,

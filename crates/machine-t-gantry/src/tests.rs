@@ -153,7 +153,7 @@ fn stiff_belt_converges_to_the_rigid_reference() {
         let mut all =
             vec!["effects.gearbox_backlash = false", "effects.frame_compliance = false", "effects.tool_flex = false"];
         all.extend(edit);
-        let m = machine(ENTRY.config(), &all);
+        let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &all);
         let mut run = PulseRun::new(&m, DT, 1.0, 0.2);
         run.substeps = substeps;
         let start = run.tool_pos();
@@ -800,7 +800,7 @@ fn holding_brakes_hold_the_z_axis_when_they_are_strong_enough() {
 /// one standard error.
 #[test]
 fn the_fit_tells_the_two_axes_apart() {
-    let mut truth = ENTRY.config();
+    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
     for (path, value) in [
         ("mass.carriage_kg", 5.0),
         ("mass.payload_kg", 3.0),
@@ -830,7 +830,8 @@ fn the_fit_tells_the_two_axes_apart() {
             m.angle[row] += 1e-5 * noise.next();
         }
     }
-    let fits = sim_components::identify::fit_rigid(&ENTRY, &ENTRY.config(), &trace).unwrap();
+    let fits =
+        sim_components::identify::fit_rigid(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config()), &trace).unwrap();
     // Per axis: more mass in kg, the factor on the Coulomb friction, more constant force in N.
     for (fit, expected) in fits.iter().zip([[2.0, 1.3, 0.0], [1.0, 1.3, G]]) {
         let fit = fit.as_ref().unwrap();
@@ -1534,7 +1535,7 @@ fn the_tool_position_includes_the_frame_deflection() {
         "{pos:?}, {vel:?}"
     );
 
-    let mut sim = sim_components::Sim::new(&ENTRY, &ENTRY.config()).unwrap();
+    let mut sim = sim_components::Sim::new(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config())).unwrap();
     let [position, frame, lean] =
         ["axis.x.position", "frame.deflection", "axis.x.tool_deflection"].map(|id| sim.signal_index(id).unwrap());
     sim.command(sim_components::Command::StartCycle).unwrap();
