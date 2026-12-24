@@ -439,9 +439,9 @@ impl Driver {
     /// A click into the field at `rect`, all of its text selected (Ctrl+A) and `text` typed over it.
     fn type_into(&mut self, rect: egui::Rect, text: &str) {
         self.click_at(Vec2::new(rect.center().x, rect.center().y));
-        self.hold(KeyCode::ControlLeft, Key::Control, true);
+        self.hold(CTRL.0, CTRL.1, true);
         self.key(KeyCode::KeyA, Key::Character("a".into()));
-        self.hold(KeyCode::ControlLeft, Key::Control, false);
+        self.hold(CTRL.0, CTRL.1, false);
         self.type_text(text);
     }
 
@@ -495,6 +495,10 @@ impl Driver {
         self.state().model.messages.iter().map(|(key, _)| *key).collect()
     }
 }
+
+/// The key of the shortcuts: Ctrl, and Command on macOS, as egui has it (`Modifiers::COMMAND`).
+const CTRL: (KeyCode, Key) =
+    if cfg!(target_os = "macos") { (KeyCode::SuperLeft, Key::Super) } else { (KeyCode::ControlLeft, Key::Control) };
 
 /// How long a wait for the app may take: generous, for a loaded CI runner.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -1782,7 +1786,7 @@ fn undo_and_redo_by_the_buttons_and_the_keys() {
     });
     d.button_of("ui-redo");
     d.wait("redone by the button", |d| at(d) == Some(new));
-    let control = |d: &mut Driver, down| d.hold(KeyCode::ControlLeft, Key::Control, down);
+    let control = |d: &mut Driver, down| d.hold(CTRL.0, CTRL.1, down);
     control(&mut d, true);
     d.key(KeyCode::KeyZ, Key::Character("z".into()));
     control(&mut d, false);

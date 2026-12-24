@@ -205,7 +205,9 @@ fn the_life_verdicts_judge_the_lives_against_the_required_life() {
         &machine_t_gantry::ENTRY,
         sim_components::load_config(&machine_t_gantry::ENTRY, machine_t_gantry::EXCT_30_CONFIG).unwrap(),
     ));
-    for (entry, cfg) in configs {
+    let last = configs.len() - 1;
+    for (i, (entry, cfg)) in configs.into_iter().enumerate() {
+        let exct_30 = i == last;
         let load = sim_components::analysis::analyse_cycle_with(&mut Sim::new(entry, &cfg).unwrap(), false).unwrap();
         let judged = verdicts(&cfg, &load).unwrap();
         let find = |v: &[sim_components::analysis::Verdict], check: &str, motor: Option<usize>| {
@@ -236,12 +238,11 @@ fn the_life_verdicts_judge_the_lives_against_the_required_life() {
             let gearing = gearbox_gearing_life_h(&own, m);
             assert_eq!(find(&judged, "gearbox-gearing-life", Some(k)).map(|v| v.value), gearing, "{}", entry.id);
             assert!(gearing.is_none_or(|life| life.is_finite() && life > 0.0), "{}: gearing {gearing:?} h", entry.id);
-            // In no shipped config does a belt pull on a motor shaft: no motor bearing life.
-            assert!(
-                motor_bearing_life_h(&own, m).is_none() && find(&judged, "motor-bearing-life", Some(k)).is_none(),
-                "{}",
-                entry.id
-            );
+            // Of the shipped configs the EXCT-30's belt alone pulls on motor shafts, and its 1FK2205 bring their bearings' rating.
+            let named = sim_components::catalog::resolve(entry, &cfg).unwrap();
+            let shaft = motor_bearing_life_h(&sim_components::catalog::motor_config(&named, &m.id).unwrap(), m);
+            assert_eq!(find(&judged, "motor-bearing-life", Some(k)).map(|v| v.value), shaft, "{}", entry.id);
+            assert_eq!(shaft.is_some(), exct_30, "{}", entry.id);
             let Some(bearing) = pulley_bearing_life_h(&own, m) else {
                 assert!(
                     find(&judged, "pulley-bearing-life", Some(k)).is_none()

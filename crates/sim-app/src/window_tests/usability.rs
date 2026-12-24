@@ -5,7 +5,6 @@ use super::*;
 use sim_app::draft::Draft;
 use std::collections::BTreeMap;
 
-const CTRL: (KeyCode, Key) = (KeyCode::ControlLeft, Key::Control);
 const SHIFT: (KeyCode, Key) = (KeyCode::ShiftLeft, Key::Shift);
 
 impl Driver {
