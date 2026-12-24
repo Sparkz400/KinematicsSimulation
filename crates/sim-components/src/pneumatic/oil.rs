@@ -3,10 +3,10 @@
 //! unit of its own: a pressure-compensated pump, an accumulator and a relief valve, drawing from a tank at ambient pressure.
 //!
 //! - **The oil.** A volume of 1 at ambient pressure pa, of it the share a of air, takes at the absolute pressure p
-//!     v(p) = (1 - a) (1 - (p - pa) / E0) + a (pa / p)^(1/n),
+//!   v(p) = (1 - a) (1 - (p - pa) / E0) + a (pa / p)^(1/n),
 //!   E0 the oil's own bulk modulus, the air's bubbles compressed with the exponent n (none of it dissolves: the softest case).
 //!   Its bulk modulus is E(p) = -v / (dv/dp), and what it has stored in elastic energy
-//!     w(p) = (1 - a) (p^2 - pa^2) / (2 E0) + a / (n - 1) (p (pa / p)^(1/n) - pa);
+//!   w(p) = (1 - a) (p^2 - pa^2) / (2 E0) + a / (n - 1) (p (pa / p)^(1/n) - pa);
 //!   a flow q, counted in volume at ambient pressure, carries q h, h = w + p v (dh = v dp).
 //!   Below 0.05 bar, where E ends to fall, it stays what it is there: the bubbles take what the piston leaves empty (cavitation,
 //!   which `cylinder-suction` judges before it comes to that).
