@@ -197,6 +197,20 @@ fn the_xyz_portals_frame_momentum_with_its_z_belt_by_hand() {
     }
 }
 
+/// The screw portal's Z screw turns against its nut (a right-hand thread, the nut held from turning: theta = -2 pi z / lead):
+/// at 0.2 m/s and lead 0.01 m at -125.6637 rad/s about z, the rotor and coupling 0.15e-4 + 0.05e-4 and the steel shaft
+/// pi 7850 0.45 0.016^4 / 32 = 2.272804e-5 kg m^2: -5.369364e-3 N m s about z, about which nothing else turns.
+#[test]
+fn a_screw_turns_against_its_axis() {
+    let cfg = shipped("screw-portal.toml");
+    let machine = ConfigMachine::new(&cfg, &Netlist::parse(&cfg).unwrap()).unwrap();
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+    machine.equilibrium(&[0.5, 0.25, 0.1], &mut state, &mut torque);
+    machine.set_tool_velocity(&mut state, &[0.0, 0.0, 0.2]);
+    let l = machine.frame_momentum(&state).unwrap().angular[2];
+    assert!((l + 5.369364e-3).abs() < 1e-8, "{l} N m s");
+}
+
 /// The dual and rack gantries' Y belts by hand (machines/dual-gantry.toml, rack-gantry.toml): a loop from the clamp on
 /// the Y carriage to the motor's pulley (section y1, 0.1 + y), round it and back along the other strand to the far idler
 /// on the bridge, 0.1 + stroke + 0.1 from the pulley, and round that to the clamp (y2). A positive turn of the pulley

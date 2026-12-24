@@ -768,7 +768,8 @@ impl Mechanism for Tripod {
 
     /// The platform (and the payload with it) at its centre p with its twist (v, w): L = m v + w x s, about the origin
     /// s x v + I_p w + p x L, its first moment m p + s; each leg's two parts as points with their velocity A_p xi and
-    /// their turn I_t u x u'. Each leg's rotor spins along the leg's u_i.
+    /// their turn I_t u x u'. Each leg's rotor spins about the leg's u_i
+    /// (against it as the leg grows, `RotaryJoint::spin`).
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
         let (p, r, legs) = self.platform_at(q)?;
         let xi = Lu::new(&self.geo.constraint_matrix(&legs))?.solve([qd[0], qd[1], qd[2], 0.0, 0.0, 0.0])?;

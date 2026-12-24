@@ -942,7 +942,6 @@ impl Machine for ParallelScara {
         for (e, x) in self.extras.iter().enumerate() {
             let state = self.extra_state(s, e);
             let (q, v, spin) = (state[0], state[1], x.rotor(state).1);
-            let rotor = x.joint.rotor_inertia;
             if x.screw.is_some() {
                 let moved = x.mass(self.payload_share);
                 plate -= moved;
@@ -950,7 +949,7 @@ impl Machine for ParallelScara {
             } else {
                 add_spin(&mut f, [0.0, 0.0, 1.0], x.mass(self.payload_share), v);
             }
-            add_spin(&mut f, [0.0, 0.0, 1.0], rotor, spin);
+            add_spin(&mut f, [0.0, 0.0, 1.0], x.joint.spin(), spin);
         }
         // The forearms as the rods they are, whatever share of their inertia the lumped dynamics put at the elbow: a
         // sixth at each end and two thirds at the middle give a rod's momentum, first moment and angular momentum. What

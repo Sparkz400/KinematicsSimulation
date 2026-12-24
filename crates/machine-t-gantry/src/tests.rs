@@ -2465,6 +2465,25 @@ fn the_idlers_ride_on_the_speed_along_the_beam_alone() {
     }
 }
 
+/// The belt's angular momentum about y where the lengths of its runs have it: at Z = 0 the clamp span_min = 0.15 m over the
+/// beam and the bottom idler 0.15 + 0.5 = 0.65 m under it. X at 2 m/s, mu = 0.1 kg/m, each run m (Z Vx - X Vz):
+/// - to the motor pulleys at +-0.02 m, out along one side and back along the other: 0.1 x (2 x 0.15 + 1) x 0.02 x 2 x 2 =
+///   0.0104;
+/// - down to the bottom idler, 0.065 kg each, from the carriage idlers' flanks (0.030 m beside the middle, 0.032 m under the
+///   beam) to its own (0.012 m, 0.65 m): middle at 0.021 m and -0.341 m, going along at 2 and down and up at 4 m/s:
+///   2 x 0.065 x (-0.341 x 2 + 0.021 x 4) = -0.07774;
+/// - up to the clamp, 0.015 kg each, from the idlers' flanks (0.032 m up, 0.029 where the slanting run leaves) to
+///   0.15 m: 2 x 0.015 x 0.0895 x 2 = 0.00537.
+/// Together -0.0620 N m s, to 1 %. With the bottom idler 0.08 m under the Z axis's point and the clamp
+/// at it, as it was until 24 December 2026, it was +0.0074.
+#[test]
+fn the_belt_hangs_as_deep_as_its_runs_are_long() {
+    let m = machine(lossless_config(), &[]);
+    assert!(m.belt.mass_per_m == 0.1 && m.span_min == 0.15 && m.axes[0].max == 1.0 && m.axes[1].max == 0.5);
+    let l = m.belt_angular(0.5, 0.0, 0.0, [2.0, 0.0, 0.0]);
+    assert!((l + 0.0620).abs() < 6e-4, "{l} N m s");
+}
+
 /// The belt's runs where the wheels stand (`runs`): r = 0.02 m, r_i = 0.012 m, the carriage at 0.9 m (the frame swayed by
 /// 0.01 m), the Z axis's point at 0.35 m. The four runs to the motor pulleys are level at +-r = +-0.02 m, from the posts
 /// (-0.14 and 1.16 m with the sway) to the carriage idlers' sides 0.9 -+ 0.042 m; every run's end lies on its wheel and
@@ -2486,15 +2505,15 @@ fn the_belt_angular_momentum_is_the_sum_over_its_runs() {
     }
     // The wheels' centres and radii along the path, each run between two of them.
     let wheels = [
-        ([xc, z], 0.0),
+        ([xc, z + s], 0.0),
         ([xc - 0.042, 0.032], 0.012),
         ([sway - s, 0.0], 0.02),
         ([xc - 0.042, -0.032], 0.012),
-        ([xc, z - 0.08], 0.012),
+        ([xc, z - s - sz], 0.012),
         ([xc + 0.042, -0.032], 0.012),
         ([sway + s + sx, 0.0], 0.02),
         ([xc + 0.042, 0.032], 0.012),
-        ([xc, z], 0.0),
+        ([xc, z + s], 0.0),
     ];
     for (k, [a, b]) in runs.iter().enumerate() {
         let t = [b[0] - a[0], b[1] - a[1]];

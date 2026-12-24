@@ -185,8 +185,8 @@ Fixed since (22 November), each was a row of the table above:
   (`the_mode_shape_is_the_linearised_machines_eigenvector`, at two poses).
 - The T-gantry belt's angular momentum about y, crate against file (1.29e-3 N m s over the default cycle, held by
   a bound): the crate now takes each run between the wheels' tangent points as the file draws them (carriage idlers
-  0.032 m above and below and 0.042 m to the sides, the bottom idler 0.08 m under Z's point, the clamp at that point;
-  `TGantry::runs`), and neither counts the belt lumped on each motor pulley as spin (energy at pulley speed, no
+  0.032 m above and below and 0.042 m to the sides; since 24 December the bottom idler 0.65 m under Z's point and the
+  clamp 0.15 m over it, where the runs' lengths have them; `TGantry::runs`), and neither counts the belt lumped on each motor pulley as spin (energy at pulley speed, no
   momentum of its own). Crate and file now agree to 1.1e-16 N m s over the run, the test at 1e-12
   (`the_t_gantry_file_has_its_crates_angular_momentum`, `the_belt_angular_momentum_is_the_sum_over_its_runs`).
   On the beam's mode the tilting runs now meet the carriage at its idlers too (xc -/+ d): the (2/3) mu d (sx - 2 x) w'

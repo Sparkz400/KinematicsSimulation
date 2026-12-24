@@ -310,7 +310,7 @@ pub struct Hexapod {
     /// The grid point's pose Newton starts from, and the last place found (`place`).
     anchors: Anchors,
     last: Last<6, Place>,
-    /// Each leg's rotor's angular momentum per m/s of its leg, J i (the rotor's inertia times the screw's ratio), N m s
+    /// Each leg's rotor's angular momentum per m/s of its leg, J i (`RotaryJoint::spin`, negative, times the screw's ratio), N m s
     /// per m/s, for `rotor_gyroscopic` (0 with `effects.rotor_gyroscopic` off). The rotor's speed taken as i q', the
     /// elastic model's own rotor speed differing by the screw's stretch rate.
     rotor_spin: f64,
@@ -412,7 +412,7 @@ impl Hexapod {
             anchors: Anchors::default(),
             last: Last::default(),
             rotor_spin: if cfg.get("effects.rotor_gyroscopic").is_ok() && cfg.bool("effects.rotor_gyroscopic")? {
-                joint.rotor_inertia * joint.ratio()
+                joint.spin() * joint.ratio()
             } else {
                 0.0
             },
@@ -618,7 +618,7 @@ impl Mechanism for Hexapod {
     }
     /// The platform with the payload at its centre p with its twist (v, w): m v, p x m v + R I R^T w, its first moment
     /// m p; each leg's two parts as points with their velocity A xi and their turn I_t u x u'. Each leg's rotor spins
-    /// along the leg's u_i.
+    /// about the leg's u_i, against it as the leg grows (`RotaryJoint::spin`).
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
         let Place { p, r, legs, lu, .. } = self.place(q)?;
         let xi = lu.solve(std::array::from_fn(|i| qd[i]))?;

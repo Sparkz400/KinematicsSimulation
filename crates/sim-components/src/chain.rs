@@ -811,8 +811,8 @@ pub trait Mechanism: Send {
     }
 
     /// For effects.base_compliance (`Machine::frame_momentum`): the load's momentum at joints q and speeds qd (passive
-    /// ones included), in the frame of the tool pose's x, y, z, each driven joint's rotor adding `rotor_spin` (its
-    /// inertia times its speed: N m s, or N s for a linear motor's forcer) along its own axis. `None` by default.
+    /// ones included), in the frame of the tool pose's x, y, z, each driven joint's rotor adding `rotor_spin`
+    /// (`RotaryJoint::spin` times its speed: N m s, or N s for a linear motor's forcer) along its own axis. `None` by default.
     fn frame_momentum(&self, _q: &[f64], _qd: &[f64], _rotor_spin: &[f64]) -> Option<FrameMomentum> {
         None
     }
@@ -1933,8 +1933,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     /// The mechanism's (`Mechanism::frame_momentum`, passive joints included), each rotor's spin from the state.
     fn frame_momentum(&self, s: &[f64]) -> Option<FrameMomentum> {
         let (q, qd) = self.all_joints(s);
-        let spin: Vec<f64> =
-            self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.rotor_inertia * w).collect();
+        let spin: Vec<f64> = self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.spin() * w).collect();
         self.mechanism.frame_momentum(&q, &qd, &spin).and_then(|f| self.balance.with_weights(f, &q, &qd))
     }
     fn axes(&self) -> &[AxisInfo] {

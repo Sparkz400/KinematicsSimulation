@@ -1114,7 +1114,7 @@ impl Machine for WaferHandler {
         for k in 0..2 {
             add_spin(&mut f, [0.0, 0.0, 1.0], self.joints[k].rotor_inertia, rotor_speed[k]);
         }
-        add_spin(&mut f, [0.0, 0.0, 1.0], self.lift.joint.rotor_inertia, self.lift.rotor(self.lift_state(s)).1);
+        add_spin(&mut f, [0.0, 0.0, 1.0], self.lift.joint.spin(), self.lift.rotor(self.lift_state(s)).1);
         Some(f)
     }
 

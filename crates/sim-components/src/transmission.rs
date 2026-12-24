@@ -151,6 +151,7 @@ impl Converter {
             g.back_ratio *= back_efficiency / self.efficiency;
         }
         joint.rotor_inertia += self.inertia / (i * i);
+        joint.output_spin += self.inertia * (1.0 / i - 1.0 / (i * i));
         // The mesh friction's bristle is `gearbox.mesh_stiffness_factor` (MESH_STIFFNESS) times the converted series stiffness (N/m now, not N m/rad). No
         // shipped machine reaches the cap below: rack, screw and both machines hung in cables run the full 2.6e7 to 5.6e7 N/m, and
         // their gearbox loss per cycle is the same at a tenth and at ten times it to 4e-4 J (rack 16.741 J, screw
@@ -208,6 +209,7 @@ impl BackDriven {
         let gear = [joint.gearbox.stiffness / l2, joint.gearbox.damping / l2];
         self.converter.apply_back(cfg, joint, output, self.back_efficiency)?;
         joint.gearbox.loose.end = sim_core::LooseEnd::Screw;
+        joint.against = true;
         joint.gearbox.travel =
             self.travel.map(|t| TravelCompliance { gear, converter: [self.stiffness, self.own_damping(output)], ..t });
         Ok(())

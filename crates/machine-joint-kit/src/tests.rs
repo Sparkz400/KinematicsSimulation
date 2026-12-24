@@ -2641,6 +2641,26 @@ fn the_track_is_a_given_axis_beside_the_tool_pose() {
     sim_core::testkit::static_hold(m.as_ref());
 }
 
+/// The screw axis's shaft turns against the way its carriage goes. The pitch relation: a right-hand thread (all shipped
+/// screws) runs through the points (lead phi / 2 pi, r cos phi, r sin phi). The nut, held from turning, meets it at one angle
+/// phi_0; with the shaft turned by theta about +x that point of the thread is the one that was at phi_0 - theta, so the nut
+/// is at lead (phi_0 - theta) / 2 pi: theta = -2 pi x / lead. At 0.2 m/s with lead 0.02 m the shaft turns at -62.83185 rad/s.
+/// Rotor and coupling 1.7e-4 + 0.2e-4, the steel shaft pi 7850 L d^4 / 32 = 3.010437e-4 kg m^2 (1 m of 25 mm): together
+/// -4.910437e-4 x 62.83185 = -0.03085319 N m s about x. Behind a gear of 3 the motor turns three times as fast the same way
+/// and the shaft as before: -(3 x 1.9e-4 + 3.010437e-4) x 62.83185 = -0.05472929 N m s.
+#[test]
+fn a_right_hand_screw_turns_against_its_carriage() {
+    for (ratio, hand) in [(1.0, -0.03085319), (3.0, -0.05472929)] {
+        let mut cfg = rigid(&SCREW);
+        cfg.set_text(&format!("gearbox.ratio = {ratio:.1}")).unwrap();
+        let m = (SCREW.build)(&cfg).unwrap();
+        let (mut state, mut torque) = (Vec::new(), [0.0; 1]);
+        m.equilibrium(&[0.2], &mut state, &mut torque);
+        state[1] = 0.2;
+        near(m.frame_momentum(&state).unwrap().angular[0], hand, 1e-6, "the shaft's angular momentum");
+    }
+}
+
 /// The linear motor axis's frame momentum counts the forcer in the moving mass as it does in the first moment: every
 /// moving part sits on the x axis at the carriage's travel x, so by hand at 0.2 m the first moment is 0.2 times the
 /// mass, whatever the payload's share, and the mass holds at least the carriage's 5 kg and the forcer's 3 kg.

@@ -83,13 +83,9 @@ pub struct Arm {
     /// Per motor joint: motor radians per joint unit.
     ratios: Vec<f64>,
     /// Per motor joint: its rotors' angular momentum along `rotor_axis` per motor radian per second (kg m^2): the motor's
-    /// rotor and the gearbox's input at the motor's speed, a rack's pinion at 1 / i of it (J_p / i, where the joint's
-    /// inertia has it reflected, J_p / i^2), negative behind a strain wave gear, whose output turns against its input
-    /// (circular spline fixed, flexspline output). `guide_load`'s gyroscopic moment and `frame_momentum`.
+    /// rotor and what turns with it (`RotaryJoint::spin`), negative behind a strain wave gear, whose output turns against
+    /// its input (circular spline fixed, flexspline output). `guide_load`'s gyroscopic moment and `frame_momentum`.
     spinning: Vec<f64>,
-    /// Per motor joint: its rotor inertia as the joint has it (motor, gearbox input, a converter reflected), which
-    /// `frame_momentum`'s rotor spin is the motor's speed times.
-    rotor_inertia: Vec<f64>,
     /// Per motor joint: whether it is a prismatic one.
     prismatic: Vec<bool>,
     screw: Option<BallScrew>,
@@ -1070,14 +1066,8 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
         spinning: joints
             .iter()
             .enumerate()
-            .map(|(k, (j, ..))| {
-                let pinion = racks[k]
-                    .as_ref()
-                    .map_or(0.0, |(r, ..)| r.pinion_inertia * (1.0 / ratios[k] - 1.0 / ratios[k].powi(2)));
-                (j.rotor_inertia + pinion) * if strain_waves[k].is_some() { -1.0 } else { 1.0 }
-            })
+            .map(|(k, (j, ..))| if strain_waves[k].is_some() { -j.spin() } else { j.spin() })
             .collect(),
-        rotor_inertia: joints.iter().map(|(j, ..)| j.rotor_inertia).collect(),
         prismatic,
         screw,
         racks,
@@ -1875,7 +1865,7 @@ impl Mechanism for Arm {
         }
         for (k, spin) in rotor_spin.iter().enumerate() {
             let axis = self.rotor_axis(&bodies, k);
-            angular = add(angular, axis.map(|a| a * spin * self.spinning[k] / self.rotor_inertia[k]));
+            angular = add(angular, axis.map(|a| if self.strain_waves[k].is_some() { -a * spin } else { a * spin }));
         }
         Some(sim_core::FrameMomentum {
             linear,

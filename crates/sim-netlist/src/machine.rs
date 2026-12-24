@@ -133,6 +133,8 @@ struct Body {
     /// The rotary axes it rides on, outermost first, and its centre of mass from where their axes meet at angle 0.
     rotaries: Vec<usize>,
     offset: [f64; 3],
+    /// Where the belts' clamps on it are, from where its axes put it (`wheel`).
+    clamp_at: [f64; 3],
     /// Its place is not a sum of the axes' travels (it rides on a rotary, or across a yawing bridge): its share of the
     /// mass matrix, gravity and the forces of its speed come from its place's Jacobian (`body_point`).
     general: bool,
@@ -318,6 +320,8 @@ struct Direct {
     kind: DirectKind,
     /// Travel per radian of the gearbox's own output (screw, rack): the torque there is the force times it.
     lever: Option<f64>,
+    /// The angular momentum of its rotor and what turns with it per rad/s of the motor (`RotaryJoint::spin`).
+    spin: f64,
     /// `ratings.required_life_h` of its motor, where set.
     required_life: Option<f64>,
     /// `ratings.shaft_max_radial_load_n` of its motor, where set: what a rack's pinion may load the gearbox's output
@@ -810,6 +814,7 @@ impl ConfigMachine {
                 }
                 Transmission::Belt => return Err(ConfigError::Invalid(format!("machine.motor[{}]", d.id))),
             };
+            let spin = joint.spin();
             let RotaryJoint {
                 gearbox,
                 rotor_inertia,
@@ -827,6 +832,7 @@ impl ConfigMachine {
             direct.push(Some(Direct {
                 axis,
                 side,
+                spin,
                 kind,
                 lever,
                 required_life: own.f64("ratings.required_life_h").ok(),
@@ -1228,6 +1234,7 @@ impl ConfigMachine {
                     axes,
                     rotaries: b.rotaries.clone(),
                     offset: b.offset,
+                    clamp_at: b.clamp_at,
                 }
             })
             .collect();
@@ -3300,7 +3307,7 @@ impl ConfigMachine {
                 let idler = &self.idlers[d];
                 (self.seen_from(idler.body, idler.at.unwrap_or_default(), q), idler.radius * sense(self.clockwise.1[d]))
             }
-            Waypoint::Body(b) => (self.scene_at(q, &self.bodies[b].axes), 0.0),
+            Waypoint::Body(b) => (self.seen_from(Some(b), self.bodies[b].clamp_at, q), 0.0),
         };
         (Wheel { centre: [at[plane[0]], at[plane[1]]], radius }, at)
     }
@@ -3567,7 +3574,7 @@ impl Machine for ConfigMachine {
     /// Each body moving with its axes (an axis with the id x, y or z along that direction), over ground with the frame's
     /// sway and the lean; the frame's own mass in its sway; a rotary axis's inertia turning about its own axis; the process
     /// force on the tool, each along its axis's direction (`dirs`, whatever the axis's id). The belt drives' spin: a
-    /// pulley, its rotor and the idlers turn about the normal of the belt's plane (`belt_plane`), a screw's rotor about
+    /// pulley, its rotor and the idlers turn about the normal of the belt's plane (`belt_plane`), a screw's rotor against
     /// its axis, I w each. The sense of a wheel: the belt along its section's route turns it as its `clockwise` says (seen
     /// from the front, from above for a flat belt), and a positive pulley turn and an idler's positive `speed` move the
     /// belt as the first pulley of the section feeds it (`route_sense`). A rack's pinion turns about up x e (e the rack's
@@ -3690,18 +3697,18 @@ impl Machine for ConfigMachine {
                     ax(spin, sense * w_pulley, (self.j_pulley[kk] - self.lump * r * r).max(0.0));
                     ax(spin, sense * rotor_speed[kk], self.j_rotor[kk]);
                 }
-                (Some(Direct { kind: DirectKind::Screw(_), axis, .. }), _) => {
-                    ax(self.dirs[*axis], rotor_speed[kk], self.j_rotor[kk]);
+                (Some(Direct { kind: DirectKind::Screw(_), axis, spin, .. }), _) => {
+                    ax(self.dirs[*axis], rotor_speed[kk], *spin);
                 }
                 // A rack's pinion rides with the axis on the rack fixed to the frame, above it (a vertical rack's on its
                 // +y side): rolling forward along the rack's direction e it turns about up x e (y x e). A rotary's rotor
                 // turns about the rotary's own axis, as the rotaries outside it have turned it.
-                (Some(Direct { kind: DirectKind::Rack(_), axis, .. }), _) => {
+                (Some(Direct { kind: DirectKind::Rack(_), axis, spin, .. }), _) => {
                     let e = self.dirs[*axis];
                     let across = if e[2].abs() > 0.999 { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0] };
                     let a = cross(across, e);
                     let size = dot(&a, &a).sqrt();
-                    ax(a.map(|a| a / size), rotor_speed[kk], self.j_rotor[kk]);
+                    ax(a.map(|a| a / size), rotor_speed[kk], *spin);
                 }
                 (Some(Direct { kind: DirectKind::Rotary(_), axis, .. }), _) => {
                     ax(rotary_axis(*axis), rotor_speed[kk], self.j_rotor[kk]);
@@ -4475,7 +4482,7 @@ impl Machine for ConfigMachine {
             let across = self.gantry.as_ref().is_some_and(|g| axes[g.axis] && g.across.is_some_and(|a| axes[a]));
             self.weights.push((self.bodies.len(), axis, ratio));
             let (payload, rotaries, offset) = (0.0, Vec::new(), [0.0; 3]);
-            self.bodies.push(Body { mass, payload, axes, rotaries, offset, general: across });
+            self.bodies.push(Body { mass, payload, axes, rotaries, offset, clamp_at: offset, general: across });
         }
         Ok(())
     }

@@ -101,6 +101,24 @@
                 },
                 "type": "array"
               },
+              "clamp_at_m": {
+                "description": "Where it holds the ends of the belts clamped to it, [x, y, z], m from where its axes put it: the angular momentum of the belt's runs and the 3D view take the clamp there. Default [0, 0, 0].",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "description": "Dotted path of a number in the file.",
+                      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
               "id": {
                 "description": "Stable id of the node; signals and other nodes refer to it.",
                 "pattern": "^[A-Za-z0-9_-]+$",

@@ -965,6 +965,8 @@ id = "z_axis"
 mass_kg = "mass.z_axis_kg"
 payload_kg = "mass.payload_kg"
 axes = ["x", "z"]
+# The belt's clamp at the top of the Z axis, span_min_m above its place, where the belt's length has it.
+clamp_at_m = [0.0, 0.0, "geometry.span_min_m"]
 pos = [750, 300]
 
 # The X guide carries everything; the Z axis hanging below it tilts its carriages when X accelerates.
@@ -1050,8 +1052,7 @@ radius_m = "idler.radius_m"
 inertia_kgm2 = "idler.inertia_kgm2"
 friction_nm = "idler.friction_nm"
 body = "z_axis"
-at_m = [0.0, 0.0, -0.08]
-drawn_at_m = [0.0, 0.0, -0.65]  # the Z stroke and span_min_m under the clamp, where the belt's length has it
+at_m = [0.0, 0.0, -0.65]  # the Z stroke and span_min_m under the Z axis's place, where the belt's length has it
 pos = [1050, 300]
 
 # The frame sways along X (effects.frame_compliance).
