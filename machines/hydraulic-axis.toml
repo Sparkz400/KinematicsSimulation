@@ -9,8 +9,8 @@ format_version = 1
 obstacles = []
 
 [sim]
-dt_s = 62.5e-6
-substeps = 4
+dt_s = 62.5e-6 # [chosen]
+substeps = 4 # [chosen]
 
 # Parts by name from the catalogue in catalog/: a motor by its article number, with the supply its data
 # is for ("230v" or "400v" for the S210 data, "s120" for the motor on a SINAMICS S120), and a gearbox as
@@ -182,8 +182,8 @@ cylinder_supply_dynamics = true
 cylinder_reaction = true
 
 [geometry]
-stroke_m = 1.0
-incline_deg = 0.0
+stroke_m = 1.0 # [chosen]
+incline_deg = 0.0 # [chosen]
 
 [mass]
 # The X axis carries all of Z: [catalogue] the cylinder, 1.2 kg and 0.5 kg per 100 mm of stroke (RE 17049/07.17, p. 69): 2.2 kg, its
@@ -192,7 +192,7 @@ incline_deg = 0.0
 # [bounds] 115 ... 150 kg
 carriage_kg = 130.0
 # The part the gripper picks, carried by X and by the cylinder's rod alike ([cylinder_z] payload_kg).
-payload_kg = 10.0
+payload_kg = 10.0 # [estimate]
 
 # The hydraulic Z, extending downwards from the carriage. [catalogue] values of the cylinder: Bosch Rexroth, "Hydraulic cylinders,
 # tie rod design, series CDT3...Z, CGT3...Z, CST3...Z", RE 17049/07.17; of the valve: Bosch Rexroth, "4/3 servo solenoid directional
@@ -323,17 +323,17 @@ buckling_limit = 0.286
 
 # No belt here: the machine files' schema asks for the values, no part uses them.
 [belt]
-stiffness_ea_n = 5.0e5
-pretension_n = 300.0
-damping_n_s_m = 100.0
-mass_kg_m = 0.1
-tooth_pitch_m = 0.005
-tooth_force_n = 2.0
+stiffness_ea_n = 5.0e5 # [estimate]
+pretension_n = 300.0 # [chosen]
+damping_n_s_m = 100.0 # [chosen]
+mass_kg_m = 0.1 # [estimate]
+tooth_pitch_m = 0.005 # [catalogue]
+tooth_force_n = 2.0 # [estimate]
 # With effects.belt_tooth_stiffness: the teeth in mesh on a driven pulley give way, in series with the belt.
-tooth_mesh_stiffness_n_m = 5.0e6
+tooth_mesh_stiffness_n_m = 5.0e6 # [estimate]
 # With effects.belt_material_damping: a section damps with its stiffness times this time (so a short
 # section damps more), instead of with damping_n_s_m whatever its length.
-damping_time_s = 2.5e-4
+damping_time_s = 2.5e-4 # [estimate]
 # With effects.belt_tooth_jump: the teeth climb out of a driven pulley's grooves when the effective pull there exceeds
 # this times the teeth in mesh (ratings.belt_teeth_in_mesh) times pitch / pulley radius times the slack side's tension:
 # each tooth in mesh is held in its groove by the tension's radial pull over one pitch and pushed out by its share of
@@ -341,16 +341,16 @@ damping_time_s = 2.5e-4
 # give together). Estimate: 2.4 makes a pulley drive with 10 of 25 teeth in mesh (both sides at the pretension P
 # plus and minus half the pull) jump at an effective pull of 1.5 P, between the belt makers' rule of a pretension at
 # least the effective pull (which keeps the slack side at P / 2) and the slack side going slack at 2 P.
-tooth_jump_factor = 2.4
+tooth_jump_factor = 2.4 # [estimate]
 
 [friction_x]
-coulomb_n = 15.0
-stiction_n = 20.0
-viscous_n_s_m = 20.0
-stribeck_m_s = 0.01
-bristle_stiffness_n_m = 5.0e5
-bristle_damping_n_s_m = 1500.0
-preload_n = 200.0
+coulomb_n = 15.0 # [estimate]
+stiction_n = 20.0 # [estimate]
+viscous_n_s_m = 20.0 # [estimate]
+stribeck_m_s = 0.01 # [estimate]
+bristle_stiffness_n_m = 5.0e5 # [estimate]
+bristle_damping_n_s_m = 1500.0 # [estimate]
+preload_n = 200.0 # [estimate]
 
 [motor]
 # [catalogue] 1FK2205-4AF: rotor 5.1 kg cm2
@@ -400,8 +400,8 @@ rated_temperature_rise_k = 100.0
 start_temperature_rise_k = 0.0
 # With effects.torque_saturation: at high current the iron saturates and a motor gives less torque per
 # ampere. The torque constant falls with the square of the current to this value at the maximum current.
-max_current_a = 15.1
-torque_constant_at_max_current_nm_a = 1.192
+max_current_a = 15.1 # [catalogue]
+torque_constant_at_max_current_nm_a = 1.192 # [catalogue]
 # With effects.holding_brake: while the drives are disabled, a brake holds each motor shaft up to this
 # torque and slips with it beyond.
 # [estimate]
@@ -416,7 +416,7 @@ stiffness_nm_rad = 56379.047040873
 # [estimate] the teeth's and bearings' damping. [bounds] 2.5 ... 10 N m s/rad
 damping_nm_s_rad = 5.0
 # The gearbox's own inertia at its input, which turns with the rotor.
-inertia_at_input_kgm2 = 1.38e-4
+inertia_at_input_kgm2 = 1.38e-4 # [catalogue]
 # The torque at which `efficiency` holds: [catalogue] the rated torque, where the makers give "efficiency at full load".
 efficiency_torque_nm = 95.0
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC (thermal_feedback
@@ -430,10 +430,10 @@ lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
 # With effects.gearbox_stiffness_curve: knees T1, T2 and stiffnesses K2, K3 of a strain wave gear. A planetary gearbox
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
-stiffness_t1_nm = 95.0
-stiffness_t2_nm = 95.0
-stiffness_k2_nm_rad = 56379.047040873
-stiffness_k3_nm_rad = 56379.047040873
+stiffness_t1_nm = 95.0 # [catalogue]
+stiffness_t2_nm = 95.0 # [catalogue]
+stiffness_k2_nm_rad = 56379.047040873 # [catalogue]
+stiffness_k3_nm_rad = 56379.047040873 # [catalogue]
 
 # The X axis's rack and pinion (transmission::RackPinion, laid out as [rack] of the joint kit's rack axis): module 2,
 # 30 teeth, 19.5283 degrees helix, 200 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
@@ -457,29 +457,29 @@ rated_feed_force_n = 3000.0
 service_factor = 1.25
 
 [pulley]
-inertia_kgm2 = 1.0e-4
+inertia_kgm2 = 1.0e-4 # [estimate]
 
 # With effects.hard_stops: a spring and damper at both ends of the stroke that act only beyond it.
 [hard_stop]
-stiffness_n_m = 1.0e6
-damping_n_s_m = 5.0e3
+stiffness_n_m = 1.0e6 # [estimate]
+damping_n_s_m = 5.0e3 # [estimate]
 
 # With effects.cable_chain: the chain is fixed at the x = 0 end, so half of every metre the carriage
 # travels joins the run that moves with it. It drags with a constant force, and on an inclined axis its
 # moving run has to be lifted like the carriage.
 [cable_chain]
-mass_kg_m = 0.5
-length_at_zero_m = 0.3
-drag_n = 3.0
+mass_kg_m = 0.5 # [estimate]
+length_at_zero_m = 0.3 # [estimate]
+drag_n = 3.0 # [estimate]
 
 # With effects.process_force: a force on the carriage while the cycle dwells, e.g. the reaction to pressing a part in.
 [process]
-force_x_n = 20.0
+force_x_n = 20.0 # [chosen]
 
 # Applied only with effects.temperature on: a cold machine has more friction and a stiffer belt.
 [temperature]
-friction_scale = 1.5
-belt_stiffness_scale = 1.1
+friction_scale = 1.5 # [estimate]
+belt_stiffness_scale = 1.1 # [estimate]
 
 # With effects.part_heating: each gearbox and guide is one thermal mass that warms with its loss power (the signals
 # power.gearbox_*, power.guide_*) through a thermal resistance to the air: its rise settles at resistance times the
@@ -491,12 +491,12 @@ belt_stiffness_scale = 1.1
 # about 5 kg of aluminium and steel (5 kJ/K) gives 40 minutes. The carriage alone would give 2 K/W, which put the
 # guides of two of the three shipped configs above their rated rise (see docs/config-reference.md).
 [thermal]
-gearbox_resistance_k_w = 1.5
-gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
-guide_resistance_k_w = 0.5
-guide_time_constant_s = 2400.0
-guide_max_rise_k = 40.0
+gearbox_resistance_k_w = 1.5 # [estimate]
+gearbox_time_constant_s = 1200.0 # [estimate]
+gearbox_max_rise_k = 50.0 # [estimate]
+guide_resistance_k_w = 0.5 # [estimate]
+guide_time_constant_s = 2400.0 # [estimate]
+guide_max_rise_k = 40.0 # [estimate]
 
 # With effects.thermal_feedback (see mech::ThermalFeedback): the config's friction, efficiency and belt stiffness hold
 # at the reference temperature, 20 °C as gearbox makers quote their no-load torque; the machine stands at the ambient
@@ -507,42 +507,42 @@ guide_max_rise_k = 40.0
 # friction). The belt's EA falls by the coefficient per kelvin above the reference: the polyurethane softens, but the
 # steel cords carry the load (an estimate; steel's own modulus falls by about 2.5e-4 per K).
 [thermal_feedback]
-ambient_c = 20.0
-reference_c = 20.0
-viscosity_slope_k = 4000.0
-gearbox_viscous_loss_share = 0.5
+ambient_c = 20.0 # [estimate]
+reference_c = 20.0 # [estimate]
+viscosity_slope_k = 4000.0 # [estimate]
+gearbox_viscous_loss_share = 0.5 # [estimate]
 # With effects.thermal_feedback [estimate]: the motor shaft's seal friction (motor.friction_coulomb_nm and
 # friction_breakaway_nm) follows the gearbox's lubricant, (nu / nu_ref) to this power: a lip seal on its oil film.
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
 [axis.x]
-max_velocity_m_s = 0.5
-max_acceleration_m_s2 = 1.0
-max_jerk_m_s3 = 8.0
+max_velocity_m_s = 0.5 # [chosen]
+max_acceleration_m_s2 = 1.0 # [chosen]
+max_jerk_m_s3 = 8.0 # [chosen]
 
 # The cylinder as an axis (the node z): what the valve and the loop follow (checks cylinder-valve, cylinder-following).
 [axis.z]
-max_velocity_m_s = 0.3
-max_acceleration_m_s2 = 2.0
-max_jerk_m_s3 = 30.0
+max_velocity_m_s = 0.3 # [chosen]
+max_acceleration_m_s2 = 2.0 # [estimate]
+max_jerk_m_s3 = 30.0 # [chosen]
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
 # With effects.drive_delay: a drive computes during one cycle what acts in the next. Whole cycles of
 # the current loop for the voltage, of the velocity loop for the torque setpoint.
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # Velocity loop gain for the 1FK2205's rotor and the heavy carriage behind the backlash-free rack: 57.5 degrees of phase margin and
 # 12.9 dB of gain margin at the poses the cycle stops at (sim-cli margins --machine-file machines/hydraulic-axis.toml).
-velocity_kp_nm_s_rad = 0.4
-velocity_tn_s = 0.01
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 0.4 # [chosen]
+velocity_tn_s = 0.01 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
 # moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
 # speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
@@ -558,19 +558,19 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
+load_encoder_step = 1.0e-6 # [chosen]
 # Current controller: Kp = L / T and Tn = L / R give the current loop the time constant T = 0.25 ms.
 current_kp_v_a = 76.59 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 current_tn_s = 0.00442 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # The DC link voltage, here that of a 400 V line. The winding gets sqrt(3/2) times it at most, 661 V: the
 # model's one winding carries the RMS phase current, and its voltage times that current is the power of
 # all three phases.
-bus_voltage_v = 540.0
+bus_voltage_v = 540.0 # [catalogue]
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
 # constant. A catalogue motor by name sets its own.
 back_emf_constant_v_s_rad = 1.4094
@@ -588,17 +588,17 @@ max_speed_rad_s = 628.3185307179587
 # [catalogue] 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 
-velocity_filter_s = 0.2e-3
-torque_filter_s = 0.2e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+velocity_filter_s = 0.2e-3 # [estimate]
+torque_filter_s = 0.2e-3 # [estimate]
+notch_frequency_hz = 60.0 # [estimate]
+notch_bandwidth_hz = 20.0 # [estimate]
 # With effects.sensor_noise: standard deviation of the noise on the measured position, in encoder counts,
 # and on the measured current. Pseudo-random from the seed, so every run is the same; each motor has a stream of its
 # own.
-encoder_noise_counts = 4.0
-current_noise_a = 0.02
+encoder_noise_counts = 4.0 # [estimate]
+current_noise_a = 0.02 # [estimate]
 # The seed also draws the fieldbus jitter (effects.fieldbus_jitter), from a stream of its own.
-noise_seed = 1
+noise_seed = 1 # [estimate]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
@@ -627,9 +627,9 @@ braking_module = false
 # Placeholder for a belt of this size.
 belt_max_tension_n = 1500.0
 # Below this the teeth can jump.
-belt_min_tension_n = 0.0
+belt_min_tension_n = 0.0 # [chosen]
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts: what the cylinder keeps.
-settling_tolerance_m = 0.0005
+settling_tolerance_m = 0.0005 # [estimate]
 # [catalogue] the NRB120-05-10's rated torque M2N and its maximum torque M2max (catalog/siemens/gearbox_nrb.csv).
 gearbox_rated_torque_nm = 95.0
 gearbox_max_torque_nm = 152.0
@@ -660,9 +660,9 @@ dc_link_discharge_time_constant_s = 130.0
 # With effects.regenerative_supply: the line module that feeds back, the smallest SINAMICS S120 Active Line Module
 # 6SL3130-7TE21-6AA4 of catalog/siemens/line_modules_s120.csv (rated 16 kW, 35 kW maximum). Its efficiency is an
 # estimate from the catalogue's 0.28 kW loss at rated power; at the small powers of this machine it is a guess.
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue]
+line_module_max_power_w = 35000.0 # [catalogue]
+line_module_efficiency = 0.98 # [estimate]
 # [catalogue] The NRB120's maximum input speed n1max,G for motor frames 03 to 06, 6500 r/min (section 7.1 of
 # the configuration manual "Planetary gearboxes for S-1FK2 and S-1FT2 servomotors", 01/2023, A5E51318133B AC; its
 # largest average input speed n1av,G there is 3500 r/min), and the maximum permissible radial force FR,max on its output
@@ -725,7 +725,7 @@ belt_teeth_in_mesh = 10.0
 # With effects.belt_span_vibration: how close a span's first sideways mode may come to what the drive excites, as a
 # share of the mode, at steady speed. An estimate: belt makers ask to keep the two apart without a figure; 10 % is the
 # separation usually kept from a resonance.
-belt_span_resonance_band = 0.1
+belt_span_resonance_band = 0.1 # [estimate]
 # [catalogue] the converter 6SL3210-5HE11-5UF0 named in [parts]: rated output current 5 A, maximum 19 A
 # (catalog/siemens/converters_s210.csv). The cycle's RMS and peak motor current are judged against them.
 drive_rated_current_a = 5.0
@@ -743,33 +743,33 @@ drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
 [profile]
-cycle_s = 1.0e-3
+cycle_s = 1.0e-3 # [chosen]
 # With effects.fieldbus_delay: whole profile cycles between the controller computing the motor setpoints
 # (position, speed, torque feedforward) and the drives using them.
-fieldbus_delay_cycles = 1
+fieldbus_delay_cycles = 1 # [chosen]
 # With effects.fieldbus_jitter: the most whole profile cycles a frame can take beyond the delay, evenly from 0 to it.
-fieldbus_jitter_cycles = 1
+fieldbus_jitter_cycles = 1 # [chosen]
 # Setpoints from the PLC are interpolated over this interval.
-setpoint_interval_s = 10.0e-3
+setpoint_interval_s = 10.0e-3 # [chosen]
 # With effects.corner_blending on: how long before the end of a cycle segment the next one may
 # start. Applies where the machine need not stop: no dwell, no gripper action, no axis reversing.
-blend_time_s = 0.15
+blend_time_s = 0.15 # [chosen]
 # With effects.input_shaping: every setpoint is spread over three steps half a vibration period apart,
 # so that the swings they start cancel. Tuned to one resonance; each move takes one period longer.
-shaper_frequency_hz = 25.0
-shaper_damping = 0.03
+shaper_frequency_hz = 25.0 # [chosen]
+shaper_damping = 0.03 # [chosen]
 # With effects.input_shaping: a second ZVD shaper, convolved with the first, for a second resonance (nine copies of
 # the plan; each move takes the periods of both longer). 0: none.
-shaper2_frequency_hz = 0.0
-shaper2_damping = 0.03
+shaper2_frequency_hz = 0.0 # [chosen]
+shaper2_damping = 0.03 # [chosen]
 # The shape of moves (see docs/config-reference.md): "s-curve" (seven segments), "sin2" (Bestehorn), "poly345" or
 # "poly4567" (VDI 2143); a [[cycle.segment]] may name its own with shape = "...". Braking within deceleration_ratio of
 # the acceleration limits (1: as fast as speeding up). vertical_axis: the axis that lifts against gravity ("z", "-z"
 # where up is its minus direction, "" for none), which has up_acceleration_ratio of its acceleration limit upwards.
 shape = "s-curve"
-deceleration_ratio = 1.0
+deceleration_ratio = 1.0 # [chosen]
 vertical_axis = ""
-up_acceleration_ratio = 1.0
+up_acceleration_ratio = 1.0 # [chosen]
 # The curve a trajectory runs through its poses: "c2" (a cubic spline, the acceleration continuous) or "hermite" (the
 # slopes of the neighbours, as before 14 November 2026).
 trajectory_spline = "c2"
@@ -777,34 +777,34 @@ trajectory_spline = "c2"
 # shapers allow, the axes the first and the second shaper act on ([] for all), and further modes, each convolved:
 # { frequency_hz = 40.0, damping = 0.02, type = "ei", axes = ["z"] } (type and axes may be left out).
 shaper_type = "zvd"
-shaper_ei_tolerance = 0.05
+shaper_ei_tolerance = 0.05 # [chosen]
 shaper_axes = []
 shaper_modes = []
 # For a path timed as fast as the motors allow: the share of the torque-speed curve the plan may use (the
 # rest is for friction and elasticity, which the plan leaves out).
-torque_reserve = 0.8
+torque_reserve = 0.8 # [chosen]
 # For a path timed as fast as the motors allow: the share of the room between the tension that holds the tool and the
 # belt's tension ratings (less tension_margin_n) that the plan's rigid model may use. 0.5, because the belt's vibration
 # adds up to as much again: a change of acceleration that is quick against the belt's period (a ramp shorter than about
 # a third of it) makes a lightly damped belt overshoot by up to the change itself.
-tension_reserve = 0.5
+tension_reserve = 0.5 # [chosen]
 # For a path timed as fast as the motors allow: taken off both tension ratings before the share above, for what the
 # rigid model leaves out whatever the room: the guides' friction, which the loss-free rigid model does not carry:
 # the guide's 15 N coulomb plus 20 N s/m at the axis' 1.0 m/s.
-tension_margin_n = 35.0
+tension_margin_n = 35.0 # [chosen]
 # For a path of lines and arcs: how far the planned path may leave them, so that transition curves
 # (clothoids) can take it from a line into an arc at speed. 0: the path as given, and a crawl into every arc.
-path_tolerance_m = 0.0
+path_tolerance_m = 0.0 # [chosen]
 # How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's
 # G642 or a robot's zone): the corner curve starts and ends 16/3 of it from a right-angled corner. 0: stop.
-corner_tolerance_m = 0.0
+corner_tolerance_m = 0.0 # [chosen]
 # How the cycle's segments are timed: "axis_limits" (the S-curves within the axis limits above) or "time_optimal"
 # (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
 cycle_timing = "axis_limits"
 # For `sim-cli optimise`: how far the tool has to stay beyond the farther of pick and place while it traverses
 # between them (an obstacle there). The optimiser lowers each lift, traverse and lower of the cycle to this and
 # rounds its corners only where the path keeps it. One axis has no lift; read but not used.
-min_clearance_m = 0.0
+min_clearance_m = 0.0 # [chosen]
 
 # With effects.base_compliance [estimate]: the machine bed the axis is bolted to, about 100 kg, swaying along the
 # axis at 25 Hz (k = 100 (2 pi 25)^2 = 2.5e6 N/m); typical, not measured.
@@ -837,7 +837,7 @@ damping_ratio_rz = 0.02
 # are off by default, and the shape of the friction curve (Stribeck speed, bristles, preload). Bounded but
 # without runs while they change nothing: [thermal] and the line module's efficiency with their effects off, and
 # the DC link's discharge, which acts only while the drives are disabled.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 base.mass_kg = [60.0, 160.0]
 base.stiffness_x_n_m = [1.0e6, 6.25e6]
 base.damping_ratio_x = [0.01, 0.05]
@@ -904,10 +904,10 @@ cylinder_z.friction_viscous_n_s_m = [50.0, 500.0]
 cylinder_z.sensor_delay_s = [0.0, 0.01]
 
 [start]
-pose = [0.1, 0.03]
+pose = [0.1, 0.03] # [chosen]
 
 # Pick at x = 0.1 m with Z 170 mm out, lift to 30 mm, set down at 0.9 m on a die 60 mm higher.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen]
 target = [0.1, 0.17]
 dwell_s = 0.4
 payload = false
@@ -940,42 +940,42 @@ payload = false
 # The machine as a netlist: motor -> gearbox -> rack -> carriage, and the guide under it; the cylinder on the carriage.
 # Numbers may name a value of the tables above ("geometry.stroke_m"), which the parameter panel, the catalogue
 # and the sensitivity analysis then change.
-[machine]
+[machine] # [chosen]
 version = 1
 id = "hydraulic-axis"
 name = "Servo X with hydraulic Z (machine file)"
 
-[[machine.axis]]
+[[machine.axis]] # [chosen]
 id = "x"
 stroke_m = "geometry.stroke_m"
 incline_deg = "geometry.incline_deg"
 pos = [600, 0]
 
-[[machine.motor]]
+[[machine.motor]] # [chosen]
 id = "m"
 pos = [0, 0]
 
-[[machine.gearbox]]
+[[machine.gearbox]] # [chosen]
 id = "gearbox"
 motor = "m"
 pos = [150, 0]
 
 # X: the pinion on the gearbox drives the carriage along the rack.
-[[machine.rack]]
+[[machine.rack]] # [chosen]
 id = "rack_x"
 gearbox = "gearbox"
 axis = "x"
 values = "rack_x"
 pos = [300, 0]
 
-[[machine.body]]
+[[machine.body]] # [chosen]
 id = "carriage"
 mass_kg = "mass.carriage_kg"
 payload_kg = "mass.payload_kg"
 axes = ["x"]
 pos = [600, 100]
 
-[[machine.guide]]
+[[machine.guide]] # [chosen]
 id = "guide_x"
 axis = "x"
 friction = "friction_x"
@@ -984,7 +984,7 @@ pos = [600, 200]
 
 # The hydraulic Z on the carriage: with tool_axis the axis z behind x, its range the cylinder's stroke, moved by its
 # valve and no motor.
-[[machine.cylinder]]
+[[machine.cylinder]] # [chosen]
 id = "z"
 values = "cylinder_z"
 tool_axis = true
@@ -999,11 +999,11 @@ stays = [
 ]
 
 # The rack is laid as long as the stroke; the pinion does not feel it.
-[[design.dimension]]
+[[design.dimension]] # [chosen]
 key = "geometry.stroke_m"
 min = 0.5
 max = 10.0
 
-[[design.weight]]
+[[design.weight]] # [chosen]
 key = "mass.carriage_kg"
 count = 1.0
