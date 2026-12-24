@@ -58,7 +58,8 @@ impl Workplace {
         command.args(words).current_dir(self.0.join("files")).env(CONFINED, &self.0);
         let done = command.output().map_err(io)?;
         let code = done.status.code().unwrap_or(2);
-        if code > 1 {
+        // 1 is a check that fails; a run that crashed ends with a number of the system's, below zero on Windows.
+        if !(0..=1).contains(&code) {
             return Err(wrong(String::from_utf8_lossy(&done.stderr).trim().to_string()));
         }
         let results = self.0.join("results");
