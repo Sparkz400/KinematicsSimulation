@@ -34,7 +34,7 @@ use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction};
 use sim_components::rigid::V3;
 use sim_components::transmission::Converter;
-use sim_core::draw::{self, Motor};
+use sim_core::draw::{self, Motor, add};
 use sim_core::{Config, ConfigError, FrameMomentum, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::{PI, TAU};
 
@@ -83,6 +83,26 @@ pub struct Crane {
     levers: [f64; 3],
     ratios: [f64; 3],
     depth: f64,
+    /// Where the cycle sets the load down or takes it up: how far along the aisle, how high and on which side.
+    places: Vec<V3>,
+}
+
+/// The cycle's targets with the fork out, the lower of two at the same bay: there the load lies on its shelf.
+fn places(cfg: &Config) -> Vec<V3> {
+    let mut found: Vec<V3> = Vec::new();
+    for segment in cfg.array("cycle.segment").into_iter().flatten() {
+        let target = segment.get("target").and_then(|t| t.as_array()).into_iter().flatten();
+        let target: Vec<f64> = target.filter_map(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).collect();
+        let [x, z, y] = target[..] else { continue };
+        if y == 0.0 {
+            continue;
+        }
+        match found.iter_mut().find(|p| (p[0] - x).abs() < 0.01 && p[2] * y > 0.0 && (p[1] - z).abs() < 0.2) {
+            Some(p) => p[1] = p[1].min(z),
+            None => found.push([x, z, y.signum()]),
+        }
+    }
+    found
 }
 
 /// A share above 0 and at most 1.
@@ -186,6 +206,7 @@ fn assemble(cfg: &Config) -> Result<(Crane, Vec<RotaryJoint>), ConfigError> {
         levers,
         ratios: std::array::from_fn(|k| joints[k].ratio() * levers[k]),
         depth,
+        places: places(cfg),
     };
     if crane.stiffness <= crane.softening(foot + strokes[1])[0] {
         return Err(ConfigError::Invalid("mast.second_moment_m4 (the mast buckles under its load)".into()));
@@ -385,8 +406,9 @@ impl Mechanism for Crane {
         let phi = shape((q[1] + self.foot) / self.height)[0];
         self.carried(q, q[0] + phi * self.deflection(q) + 0.5 * self.depth, &mut out.parts);
     }
-    /// The rail with its buffers, the chassis with wheels and drives, the mast bent as it is (`out.exaggeration` times), its top
-    /// on the guide rail, the lift carriage, the fork's tables and what lies on them, and the racks on both sides.
+    /// The rail with its buffers, the chassis with wheels, drives and cabinet, the mast bent as it is (`out.exaggeration` times),
+    /// its top on the guide rail, the lift carriage on the mast's rails with its cable chain, the fork's tables and what lies on
+    /// them, and the racks on both sides.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         let (steel, dark, blue) = ([0.75, 0.75, 0.78], [0.3, 0.32, 0.36], [0.16, 0.3, 0.55]);
         let (x, y) = (q[0], q[2]);
@@ -403,6 +425,21 @@ impl Mechanism for Crane {
             draw::limit_stop(parts, at, [way, 0.0, 0.0], [0.0, 0.0, -0.2]);
         }
         self.racks(parts);
+        // The rail lies on the floor in clips; beside it the conductor bar the crane takes its power from.
+        let ground = floor - 0.22;
+        for i in 0..=long.floor() as usize {
+            let x = middle + (i as f64 - 0.5 * long.floor()) * 0.97;
+            parts.push(Part::new("clip", bar([0.1, 0.17, 0.014]), [x, 0.0, ground + 0.007], dark).seen());
+            if i % 3 == 0 {
+                let holder = bar([0.03, 0.03, 0.08]);
+                parts.push(Part::new("busbar-holder", holder, [x, -0.2, ground + 0.04], dark).seen());
+            }
+        }
+        parts.push(
+            Part::new("busbar", bar([long, 0.05, 0.06]), [middle, -0.2, ground + 0.11], [0.12, 0.13, 0.14]).seen(),
+        );
+        let collector = bar([0.16, 0.12, 0.05]);
+        parts.push(Part::new("collector", collector, [x + 0.4, -0.115, ground + 0.15], dark).seen());
         // The chassis between its two wheels on the rail, the driven one behind, and the cheeks that hold them.
         let radius = self.levers[0];
         let chassis = bar([self.wheelbase - 2.0 * radius - 0.04, 0.16, 0.24]);
@@ -416,17 +453,59 @@ impl Mechanism for Crane {
             let at = [x + side * self.wheelbase, 0.0, floor - 0.1 + radius];
             parts.push(Part::new("wheel", Shape::Cylinder { radius, length: 0.07 }, at, dark).turned(-turn));
         }
+        // The cabinet with the drives rides along, its door towards the front.
+        let box_at = |y: f64, z: f64| [x - 0.98, y, floor + 0.18 + z];
+        let (tall, door) = ([0.62, 0.3, 1.0], [0.82, 0.83, 0.82]);
+        parts.push(Part::new("cabinet", bar(tall), box_at(0.0, 0.5), door));
+        parts.push(Part::new("cabinet", bar([0.57, 0.012, 0.95]), box_at(-0.156, 0.5), door).seen());
+        parts.push(Part::new("handle", bar([0.02, 0.02, 0.14]), [x - 0.76, -0.17, floor + 0.7], [0.1; 3]).seen());
         const PIECES: usize = 10;
         let up = |i: usize| self.height * i as f64 / PIECES as f64;
         for i in 0..PIECES {
             let [a, b] = [up(i), up(i + 1)];
             let shape = Shape::Segment { to: [bent(b), 0.0, floor + b], width: self.depth };
             parts.push(Part::new("mast", shape, [bent(a), 0.0, floor + a], blue));
+            // The rails the lift carriage's rollers run on.
+            let front = 0.5 * self.depth + 0.01;
+            for y in [-0.1, 0.1] {
+                let shape = Shape::Segment { to: [bent(b) + front, y, floor + b], width: 0.02 };
+                parts.push(Part::new("mast-rail", shape, [bent(a) + front, y, floor + a], steel).seen());
+            }
         }
         let head = [bent(self.height), 0.0, floor + self.height + 0.03];
         parts.push(Part::new("mast-top", bar([self.depth + 0.08, 0.2, 0.09]), head, dark));
         let (at, z) = (bent(q[1] + self.foot) + 0.5 * self.depth, q[1]);
         self.carried(q, at, parts);
+        // The lift carriage's cables: along a chain beside the mast from its middle, bent as it is, and from there down to the
+        // cabinet.
+        let (beside, radius) = (0.5 * self.depth + 0.045, 0.06);
+        let fixed = [x - radius, beside, 0.5 * self.strokes[1] + 0.3];
+        let (from, reach) = (parts.len(), 0.5 * self.strokes[1] + PI * radius + 0.1);
+        let end =
+            draw::cable_chain(parts, fixed, [x, beside, z + 0.3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius, reach);
+        for part in &mut parts[from..] {
+            part.pos[0] += bent(part.pos[2] - floor) - x;
+        }
+        let lift = at + 0.05;
+        let arm = bar([lift - end[0] + 0.04, 0.012, 0.05]);
+        parts.push(Part::new("chain-arm", arm, [0.5 * (lift + end[0]), beside + 0.026, end[2]], dark).seen());
+        parts.push(
+            Part::new("chain-arm", bar([0.05, beside - 0.12, 0.05]), [lift, 0.5 * (beside + 0.15), end[2]], dark)
+                .seen(),
+        );
+        let seat = bent(fixed[2] - floor) - radius;
+        parts.push(Part::new("bracket", bar([0.05, 0.05, 0.06]), [seat, beside - 0.022, fixed[2] - 0.02], dark).seen());
+        let on_mast = |h: f64| [bent(h - floor) - radius, 0.5 * self.depth + 0.008, h];
+        let low = floor + 1.35;
+        let way = [
+            fixed,
+            on_mast(fixed[2] - 0.2),
+            on_mast(0.5 * (fixed[2] + low)),
+            on_mast(low),
+            [x - 0.5, 0.1, low - 0.05],
+            box_at(0.05, 1.0),
+        ];
+        draw::motor_cable(parts, &way);
         // The hoist's belts from the drum behind the mast up, over two sheaves on its top and down to the lift carriage.
         let (reel, sheave, out_of) = (self.levers[1], 0.05, 0.5 * self.depth);
         let drum = [x - out_of - 0.05 - reel, 0.0, floor + 0.32];
@@ -485,7 +564,21 @@ impl Mechanism for Crane {
                 reversed: k < 2,
                 color,
             };
-            draw::motor(parts, unit, &draw::facing(away, [1.0, 0.0, 0.0]), place);
+            let rot = draw::facing(away, [1.0, 0.0, 0.0]);
+            draw::motor(parts, unit, &rot, place);
+            let [plug, out_of] = unit.plug(&rot, place);
+            // The two drives below go to the cabinet's side, the fork's to the chain.
+            let way = match k {
+                0 => vec![plug, out_of, box_at(0.3, 0.3), box_at(0.15, 0.3)],
+                1 => vec![plug, out_of, box_at(0.32, 0.5), box_at(0.15, 0.5)],
+                _ => vec![
+                    plug,
+                    out_of,
+                    [lift + 0.1, beside + 0.03, z - 0.1],
+                    add([lift, 0.03, 0.0], [0.0, beside, end[2]]),
+                ],
+            };
+            draw::motor_cable(parts, &way);
             out.labels.push(Label {
                 pos: [place[0], place[1], place[2] + 0.25],
                 owner_key: crate::MOTOR_KEYS[k],
@@ -502,6 +595,9 @@ impl Mechanism for Crane {
     }
 }
 
+/// How high a tote stands over the racks' beams, m: the fork passes between with its tables, 6.5 cm thick.
+const UNDER: f64 = 0.085;
+
 impl Crane {
     /// The lift carriage beside the mast at `at` along the aisle, on the side the fork is, the fork's tables and what lies on them.
     fn carried(&self, q: &[f64], at: f64, parts: &mut Vec<Part>) {
@@ -510,7 +606,17 @@ impl Crane {
         let bar = |size: V3| Shape::Box { size };
         parts.push(Part::new("lift-frame", bar([0.06, 0.3, 0.9]), [at + 0.05, 0.0, z + 0.3], dark));
         parts.push(Part::new("lift-carriage", bar([0.66, 0.5, 0.08]), [at + 0.41, 0.0, z - 0.12], [0.85, 0.55, 0.1]));
-        let table = |thick: f64| bar([0.44, 0.48, thick]);
+        // Its rollers on the mast's rails, and the braces that carry the platform.
+        for (y, up) in [(-0.1, -0.1), (0.1, -0.1), (-0.1, 0.7), (0.1, 0.7)] {
+            let roller = Shape::Cylinder { radius: 0.03, length: 0.03 };
+            parts.push(Part::new("guide-roller", roller, [at + 0.05, 1.7 * y, z + up], steel).seen());
+        }
+        for y in [-0.2, 0.2] {
+            let brace = Shape::Segment { to: [at + 0.6, y, z - 0.09], width: 0.03 };
+            parts.push(Part::new("brace", brace, [at + 0.08, 0.7 * y, z + 0.6], dark).seen());
+        }
+        // Narrower than the load: it stands on an angle on either side of the fork in the rack.
+        let table = |thick: f64| bar([0.3, 0.48, thick]);
         parts.push(Part::new("fork-middle", table(0.045), [at + 0.41, 0.5 * y, z - 0.0575], dark).seen());
         parts.push(Part::new("fork", table(0.02), [at + 0.41, y, z - 0.025], steel));
         if self.payload_share > 0.0 && self.payload > 0.0 {
@@ -518,29 +624,97 @@ impl Crane {
         }
     }
 
-    /// The racks' frames on both sides of the aisle, clear of the machine: what the fork reaches into. Their fronts alone, so
-    /// that the machine between them is seen.
+    /// How high what stands in the racks has its underside: at each place of the cycle, and between and above those about 0.75 m apart.
+    fn shelves(&self) -> Vec<f64> {
+        const APART: f64 = 0.75;
+        // What lies there reaches 1.5 cm below the fork's table.
+        let mut at: Vec<f64> = self.places.iter().map(|p| p[1] - 0.015).collect();
+        at.sort_by(f64::total_cmp);
+        at.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+        let mut all = vec![at.first().copied().unwrap_or(0.085)];
+        for next in at.into_iter().skip(1) {
+            let from = all[all.len() - 1];
+            let n = ((next - from) / APART).round().max(1.0) as usize;
+            all.extend((1..=n).map(|i| from + (next - from) * i as f64 / n as f64));
+        }
+        let top = all[all.len() - 1];
+        all.extend((1..).map(|i| top + APART * i as f64).take_while(|z| *z <= self.strokes[1]));
+        all
+    }
+
+    /// The racks on both sides of the aisle, clear of the machine: uprights and beams front and back, tied to each other over
+    /// the aisle where they hold the guide rail, and totes on some of the places, fewer in front so that the machine is seen
+    /// between them, and none where the cycle takes one or sets it down.
     fn racks(&self, parts: &mut Vec<Part>) {
-        let (grey, shelves) = ([0.55, 0.57, 0.6], [0.5, 0.52, 0.55]);
-        let (long, high) = (self.strokes[0], self.strokes[1] + 1.0);
+        let (zinc, orange) = ([0.6, 0.62, 0.64], [0.8, 0.36, 0.1]);
+        let (long, top) = (self.strokes[0], self.strokes[1] + 1.0);
         let start = 0.5 * self.depth + 0.01;
-        let (bays, levels) = ((long / 2.7).ceil().max(1.0) as usize, self.strokes[1].floor() as usize);
-        // The floor they and the rail stand on.
-        let (ground, wide) = (-self.foot - 0.22, 2.0 * self.strokes[2]);
-        let slab = Shape::Box { size: [long + self.wheelbase + 1.2, wide, 0.04] };
-        parts.push(Part::new("base", slab, [0.5 * long, 0.0, ground - 0.02], [0.45, 0.46, 0.48]));
+        let bays = (long / 2.7).ceil().max(1.0) as usize;
+        let bay = long / bays as f64;
+        let ground = -self.foot - 0.22;
+        let shelves = self.shelves();
+        let put = |parts: &mut Vec<Part>, id, size: V3, at: V3, color| {
+            parts.push(Part::new(id, Shape::Box { size }, at, color).seen());
+        };
+        let front = self.strokes[2] - 0.3;
         for side in [-1.0, 1.0] {
-            let y = side * (self.strokes[2] - 0.3);
+            let deep = |d: f64| side * (front + d);
             for i in 0..=bays {
-                let post = Shape::Box { size: [0.05, 0.05, high - ground] };
-                let at = [start + long * i as f64 / bays as f64, y, 0.5 * (high + ground)];
-                parts.push(Part::new("rack-post", post, at, grey).seen());
+                let x = start + bay * i as f64;
+                for d in [0.035, 0.565] {
+                    put(parts, "rack-post", [0.07, 0.07, top - ground], [x, deep(d), 0.5 * (top + ground)], zinc);
+                    put(parts, "rack-foot", [0.14, 0.12, 0.012], [x, deep(d), ground + 0.006], zinc);
+                }
+                // The frame's lacing, front to back.
+                let pieces = ((top - ground - 0.4) / 1.5).round().max(1.0) as usize;
+                let height = |k: usize| ground + 0.2 + (top - ground - 0.4) * k as f64 / pieces as f64;
+                for k in 0..pieces {
+                    let (a, b) = if k % 2 == 0 { (0.035, 0.565) } else { (0.565, 0.035) };
+                    let lace = Shape::Segment { to: [x, deep(b), height(k + 1)], width: 0.03 };
+                    parts.push(Part::new("rack-lace", lace, [x, deep(a), height(k)], zinc).seen());
+                }
             }
-            for level in 0..=levels {
-                let shelf = Shape::Box { size: [long, 0.03, 0.05] };
-                let at = [start + 0.5 * long, y, level as f64 - 0.2];
-                parts.push(Part::new("rack-shelf", shelf, at, shelves).seen());
+            for (level, shelf) in shelves.iter().enumerate() {
+                for d in [0.05, 0.55] {
+                    put(
+                        parts,
+                        "rack-beam",
+                        [long, 0.045, 0.07],
+                        [start + 0.5 * long, deep(d), shelf - UNDER - 0.035],
+                        orange,
+                    );
+                }
+                let each = bay / (bay / 0.6).floor().max(1.0);
+                for i in 0..(long / each).round() as usize {
+                    let x = start + (i as f64 + 0.5) * each;
+                    let taken = self.places.iter().any(|p| {
+                        p[2] == side && (p[1] - shelf).abs() < 0.4 && (p[0] + 0.5 * self.depth + 0.41 - x).abs() < 0.45
+                    });
+                    // Which places are full: a pattern that looks like none.
+                    let mixed =
+                        (i * i * 31 + i * 17 + level * level * 13 + level * 29 + usize::from(side > 0.0) * 41) % 97;
+                    if !taken && mixed % 9 < if side < 0.0 { 2 } else { 4 } {
+                        // Drawn with the two angles it stands on.
+                        let color = if mixed % 4 == 0 { [0.15, 0.27, 0.48] } else { [0.47, 0.5, 0.54] };
+                        let at = [x, side * self.strokes[2], shelf + 0.16 - 0.5 * UNDER];
+                        put(parts, "tote", [0.4, 0.6, 0.32 + UNDER], at, color);
+                    }
+                }
             }
+        }
+        // The angles at the cycle's own places, on which the fork sets the load down between them.
+        for [x, z, side] in &self.places {
+            for by in [-0.18, 0.18] {
+                let at = [x + 0.5 * self.depth + 0.41 + by, side * self.strokes[2], z - 0.015 - 0.5 * UNDER];
+                put(parts, "rack-angle", [0.03, 0.6, UNDER], at, zinc);
+            }
+        }
+        // Over the aisle: the ties between the racks, and what the guide rail hangs on.
+        let rail = -self.foot + self.height + 0.125;
+        for i in 0..=bays {
+            let x = start + bay * i as f64;
+            put(parts, "rack-tie", [0.06, 2.0 * front + 0.14, 0.08], [x, 0.0, rail + 0.15], zinc);
+            put(parts, "rack-hanger", [0.06, 0.03, 0.12], [x, 0.0, rail + 0.055], zinc);
         }
     }
 }
