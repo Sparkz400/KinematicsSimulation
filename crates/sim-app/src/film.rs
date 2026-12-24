@@ -234,7 +234,8 @@ impl Reel {
             _ => return Err(("ui-film-ending", path.display().to_string())),
         };
         let ffmpeg = ffmpeg.ok_or(("ui-film-no-ffmpeg", String::new()))?;
-        let part = path.with_extension(format!("part.{ending}"));
+        // A new file beside the film, which nobody's file is lost to.
+        let (part, _) = sim_core::files::create_beside(path).map_err(failed)?;
         let mut command = Command::new(ffmpeg);
         command.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba"]);
         command.args(["-s", &format!("{}x{}", size[0], size[1]), "-r", &fps.to_string(), "-i", "-", "-an"]);
@@ -249,8 +250,10 @@ impl Reel {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000 | 0x0000_4000);
         }
-        let started = command.spawn().map_err(|e| ("ui-film-failed", format!("{}: {e}", ffmpeg.display())));
-        let mut child = started?;
+        let mut child = command.spawn().map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            ("ui-film-failed", format!("{}: {e}", ffmpeg.display()))
+        })?;
         // Read as it comes: a full pipe would hold ffmpeg up. Its first words tell what is wrong.
         let said = child.stderr.take().map(|mut from| {
             std::thread::spawn(move || {
@@ -306,7 +309,8 @@ impl Reel {
             }
         }
         if let To::Ffmpeg { part, .. } = &self.to {
-            std::fs::rename(part, &self.path).map_err(|e| failed(format!("{}: {e}", self.path.display())))?;
+            let named = sim_core::files::finish(part, &self.path, Ok(()));
+            named.map_err(|e| failed(format!("{}: {e}", self.path.display())))?;
         }
         self.done = true;
         Ok(self.path.clone())
@@ -485,6 +489,9 @@ mod tests {
         let folder = scratch("encoded");
         for name in ["a.mp4", "a.webm"] {
             let path = folder.join(name);
+            // Somebody's own file, whatever it is called.
+            let mine = path.with_extension(format!("part.{}", &name[2..]));
+            std::fs::write(&mine, "mine").unwrap();
             let mut reel = Reel::new(&path, [64, 48], 30, Some(&ffmpeg)).unwrap();
             for k in 0..20u8 {
                 reel.add([k * 12, 80, 200, 255].repeat(64 * 48)).unwrap();
@@ -497,12 +504,13 @@ mod tests {
             let mut reel = Reel::new(&path.with_file_name(format!("no-{name}")), [64, 48], 30, Some(&ffmpeg)).unwrap();
             let _ = reel.add([0, 0, 0, 255].repeat(64 * 48));
             drop(reel);
+            assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
+            // A program that does not start, and a folder that is not there.
+            assert!(Reel::new(&path.with_file_name("no.mp4"), [64, 48], 30, Some(&mine)).is_err());
+            assert!(Reel::new(&folder.join("none").join(name), [64, 48], 30, Some(&ffmpeg)).is_err());
         }
         let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().file_name()).collect();
-        assert!(
-            left.iter().all(|f| !f.to_string_lossy().contains("part") && !f.to_string_lossy().contains("no-")),
-            "{left:?}"
-        );
+        assert!(left.iter().all(|f| f.to_string_lossy().starts_with("a.")), "{left:?}");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }
