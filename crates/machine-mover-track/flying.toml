@@ -323,10 +323,12 @@ cogging_nm = 1.0
 cogging_order = 523.6
 # Force constant, N/A: 30 N continuous at 3 A.
 torque_constant_nm_a = 10.0
-# The coil set under one mover: 9 W at the continuous force (a motor constant of 10 N per square root of a watt).
+# [estimate] The coil set under one mover: R i^2 = 9 W for all its phases at the continuous force (a motor constant of
+# 10 N per square root of a watt), so three times a phase's resistance, as the model's one winding has it.
 resistance_ohm = 1.0
 inductance_h = 0.002
-pole_pairs = 4.0
+# [derived] electrical radians per metre: 2 pi over the electrical period, two poles of 12 mm
+pole_pairs = 261.8
 d_inductance_h = 0.002
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
@@ -548,7 +550,6 @@ motor.torque_constant_nm_a = [9.5, 14.0]
 motor.resistance_ohm = [0.6, 1.6]
 motor.inductance_h = [0.0015, 0.004]
 motor.d_inductance_h = [0.0015, 0.004]
-motor.pole_pairs = [3.0, 5.0]
 motor.rated_current_a = [2.5, 3.5]
 motor.thermal_time_constant_s = [300.0, 900.0]
 motor.winding_resistance_share = [0.2, 0.5]

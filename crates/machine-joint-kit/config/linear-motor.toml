@@ -1,8 +1,9 @@
-# Linear motor axis: an ironcore linear motor drives a carriage of 5 kg (8 kg with the forcer) and up to 5 kg on it over
+# Linear motor axis: an ironcore linear motor drives a carriage of 5 kg (7 kg with the forcer) and up to 5 kg on it over
 # 1 m, no transmission. The motor's values in [motor] and [drive] read in N for N m and m for rad: force constant in
 # N/A, the forcer's mass as the rotor's inertia, speeds in m/s.
-#   [estimate]   all: an ironcore motor of 300 N continuous and 900 N peak force as the makers' catalogues list
-#                them, not one maker's article; the drive as the S210 of the other machines.
+#   [catalogue]  the motor: Beckhoff AL8043-0G, 300 N continuous and 690 N peak (catalog/beckhoff/linear_motors_al8000.csv),
+#                as `[parts] motor = "AL8043-0G"` at "beckhoff-400v" brings it; the drive as the S210 of the other machines.
+#   [estimate]   what its data sheet does not print: cogging, ripple, the thermal time constant.
 
 [sim]
 dt_s = 62.5e-6
@@ -35,7 +36,8 @@ stop_damping_n_s_m = 2000.0
 # the guide ratings) and adds guide_friction_coefficient times itself to the guides' friction. The cogging repeats once
 # per pole pitch (motor.cogging_order is replaced by 2 pi / pole_pitch_m).
 [linear_motor]
-attraction_force_n = 2500.0
+# [catalogue] AL8043-0G: 1350 N, and 24 mm from north to north
+attraction_force_n = 1350.0
 pole_pitch_m = 0.024
 guide_friction_coefficient = 0.005
 
@@ -60,8 +62,8 @@ stiffness_k2_nm_rad = 200000000.0
 stiffness_k3_nm_rad = 200000000.0
 
 [motor]
-# The forcer's mass, kg.
-rotor_inertia_kgm2 = 3.0
+# [catalogue] AL8043-0G: the forcer's mass, kg
+rotor_inertia_kgm2 = 2.0
 friction_coulomb_nm = 0.0
 friction_viscous_nm_s_rad = 0.0
 friction_smoothing_rad_s = 0.002
@@ -70,36 +72,39 @@ friction_smoothing_rad_s = 0.002
 friction_breakaway_nm = 0.0
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
-# Six per electrical period of two pole pitches: 6 * 2 pi / 0.048 m.
-ripple_order = 785.4
+# [derived] six per electrical period, the pole pitch from north to north: 6 * 2 pi / 0.024 m
+ripple_order = 1570.8
+# [estimate]
 cogging_nm = 8.0
 cogging_order = 261.8
-# Force constant, N/A.
-torque_constant_nm_a = 65.0
-resistance_ohm = 2.5
-inductance_h = 0.025
-# With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
-# inductance, as the winding has it, here that of the q axis above (surface magnets).
-pole_pairs = 4.0
-d_inductance_h = 0.025
+# [catalogue] AL8043-0G: 74 N/A; 2.45 Ohm and 14.5 mH a phase (4.9 Ohm and 29 mH printed phase to phase), three times
+# that here, as the model's one winding carries the RMS phase current for all three: 7.35 * 4.1^2 = 124 W at 300 N,
+# 153 W with the winding 60 K warm, against the 169 W the maker prints at its own temperature.
+torque_constant_nm_a = 74.0
+resistance_ohm = 7.35
+inductance_h = 0.0435
+# [derived] With effects.field_weakening and the voltage limit: electrical radians per metre, 2 pi / 0.024 m, and the
+# d-axis inductance, that of the q axis above (surface magnets).
+pole_pairs = 261.8
+d_inductance_h = 0.0435
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
-# [estimate] the rated current: a motor named in [parts] brings its catalogue stall current (static torque over
-# torque constant) in its place. With effects.iron_loss the copper loss at it brings the winding to its rated
+# [catalogue] AL8043-0G: 4.1 A continuous, 12 A peak, 690 N at it, 60 K over the ambient. With effects.iron_loss the copper loss at it brings the winding to its rated
 # rise, and the iron loss at the rated speed is the rest of that loss at the rated current; the S1 check ("motor-s1")
 # starts at kt times it.
-stall_current_a = 4.6
+stall_current_a = 4.1
 # With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
 # [bounds] -0.0013 ... -0.0009
 magnet_temperature_coefficient_1_k = -0.0012
-rated_current_a = 4.6
+# [catalogue] as above; the thermal time constant [estimate]
+rated_current_a = 4.1
 thermal_time_constant_s = 600.0
-rated_temperature_rise_k = 100.0
+rated_temperature_rise_k = 60.0  # [catalogue]
 start_temperature_rise_k = 0.0
-max_current_a = 15.0
-torque_constant_at_max_current_nm_a = 60.0
+max_current_a = 12.0  # [catalogue]
+torque_constant_at_max_current_nm_a = 57.5  # [catalogue] 690 N at 12 A
 # A rail clamp, N.
 brake_torque_nm = 300.0
 
@@ -122,7 +127,9 @@ kv_1_s = 100.0
 # off); it settles to 25 um (4000, kv 50: 86 um). 6500 since 26 November 2026, when the margins took the cycle's
 # return pose [0.9] without the payload (8 kg moving for 13, the loop's gain 1.6 times): 8000 left it 32.8 degrees
 # with friction off, 6500 38.3 degrees and 10.47 dB (6000: 40.0); the settling 7.9 um against 6.6 um at 8000.
-velocity_kp_nm_s_rad = 6500.0
+# 5700 since 24 December 2026: the AL8043's coil unit is 1 kg lighter, 7 kg moving for 8, and 5700 / 7 is 6500 / 8. It
+# settles to 6.5 um.
+velocity_kp_nm_s_rad = 5700.0
 velocity_tn_s = 0.02
 velocity_feedforward_factor = 1.0
 torque_feedforward_factor = 1.0
@@ -145,21 +152,21 @@ precontrol_balance_s = 0.0
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
 load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+# [chosen] Kp = L / T and Tn = L / R: the current loop's time constant T = 0.25 ms.
+current_kp_v_a = 174.0
+current_tn_s = 0.005918
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
 # The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
 back_emf_constant_v_s_rad = 0.0
-# 900 N peak, 300 N continuous, 3 m/s rated; sqrt(3/2) * 540 V / 65 N/A no-load.
-peak_torque_nm = 900.0
+# [catalogue] AL8043-0G at 400 V: 690 N peak, 300 N continuous, 7 m/s at most; no-load sqrt(3/2) * 540 V / 74 N/A.
+peak_torque_nm = 690.0
 rated_torque_nm = 300.0
-rated_speed_rad_s = 3.0
-no_load_speed_rad_s = 10.175
-# [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
-# torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
-# judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 10.175
+rated_speed_rad_s = 7.0
+no_load_speed_rad_s = 8.937
+# [catalogue] The highest speed: the time-optimal plan runs the motor up to it along its curve; the verdict motor-speed
+# judges the cycle's peak speed against it.
+max_speed_rad_s = 7.0
 # [estimate] a linear scale of 1 um: counts per 2 pi m.
 encoder_counts_per_rev = 6283185.3
 velocity_filter_s = 0.1e-3
@@ -280,18 +287,18 @@ release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds]
+# The maker's tolerance of its motor data is +-10 % (Beckhoff, section 4.1).
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 base.mass_kg = [60.0, 160.0]
 base.stiffness_x_n_m = [1.0e6, 6.25e6]
 base.damping_ratio_x = [0.01, 0.05]
-motor.pole_pairs = [3.0, 5.0]
 motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
 ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]
 ratings.braking_resistor_time_constant_s = [20.0, 300.0]
 ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
-motor.d_inductance_h = [0.02, 0.03]
+motor.d_inductance_h = [0.03915, 0.04785]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
@@ -303,16 +310,16 @@ slide.friction_breakaway_n = [20.0, 40.0]
 slide.friction_stribeck_m_s = [0.0002, 0.005]
 slide.presliding_stiffness_n_m = [2.0e6, 5.0e7]
 slide.friction_viscous_n_s_m = [15.0, 60.0]
-linear_motor.attraction_force_n = [2000.0, 3000.0]
+linear_motor.attraction_force_n = [1215.0, 1485.0]
 linear_motor.guide_friction_coefficient = [0.003, 0.01]
-motor.rated_current_a = [4.0, 5.2]
+motor.rated_current_a = [3.69, 4.51]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [4.0, 16.0]
-motor.resistance_ohm = [2.0, 3.0]
-motor.inductance_h = [0.02, 0.03]
+motor.resistance_ohm = [6.615, 8.085]
+motor.inductance_h = [0.03915, 0.04785]
 motor.thermal_time_constant_s = [450.0, 750.0]
-motor.torque_constant_nm_a = [60.0, 70.0]
-motor.rotor_inertia_kgm2 = [2.5, 3.5]
+motor.torque_constant_nm_a = [66.6, 81.4]
+motor.rotor_inertia_kgm2 = [1.8, 2.2]
 gearbox.damping_nm_s_rad = [250.0, 1000.0]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
 ratings.line_module_efficiency = [0.95, 0.99]
