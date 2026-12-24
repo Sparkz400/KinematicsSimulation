@@ -714,8 +714,8 @@ mod tests {
     /// passes at (0.1, 0) / 6 + 4 (0, 0) / 6 + (0, -0.1) / 6 from the corner, 0.1 sqrt(2) / 6 = 23.6 mm off. There its first
     /// derivative is half of what lies between those two, 0.1 / sqrt(2), and its second 0.1 sqrt(2) square to it: a radius of
     /// (0.1 / sqrt(2))^2 / (0.1 sqrt(2)) = 35.36 mm. A little to either side, 0.055 of a span off, the same formula has its
-    /// tightest: 33.04 mm. Its bend changes evenly, from nothing where it begins: from one piece to the
-    /// next by no more than a tenth of the most (the corner of a line through the points would have it all at once).
+    /// tightest: 33.04 mm. Its bend begins from nothing and has no jump: cut 20 times finer, the greatest step from one piece to
+    /// the next is 20 times smaller, where a corner or an arc set to a straight would keep its step.
     #[test]
     fn a_cable_lies_in_even_bends() {
         let corner = [[0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
@@ -735,9 +735,10 @@ mod tests {
         let tightest = 1.0 / fine.iter().copied().fold(0.0, f64::max);
         assert!((1.0 / fine[1199] - 0.1 * 0.125f64.sqrt()).abs() < 1e-4, "{} m", 1.0 / fine[1199]);
         assert!((tightest - 0.03304).abs() < 1e-5, "{tightest} m");
-        let bent = bends(&way);
-        let most = bent.iter().copied().fold(0.0, f64::max);
-        assert!(bent.windows(2).all(|b| (b[1] - b[0]).abs() < 0.1 * most) && bent[0] < 1e-6, "{bent:?}");
+        let step = |bends: &[f64]| bends.windows(2).map(|b| (b[1] - b[0]).abs()).fold(0.0, f64::max);
+        let coarse = bends(&way);
+        let finer = step(&coarse) / step(&fine);
+        assert!(finer > 18.0 && finer < 25.0 && coarse[0] < 1e-6, "{finer}");
     }
 
     /// A cable that would run straight through a motor's housing, 0.1 m wide: it goes round it, never nearer than the 8 mm, and
