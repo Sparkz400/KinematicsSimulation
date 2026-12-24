@@ -1351,7 +1351,7 @@ impl ConfigMachine {
         Ok(machine)
     }
 
-    /// `f` from the bodies' frame into the tool pose's: its x, y and z may run along other directions there (a single axis
+    /// `f` from the bodies' frame into the tool pose's: its x, y and z may run along other directions there (one axis
     /// up an incline), and be a left hand (`x` along the second axis), whose turns and angular momenta count the other way.
     /// `None` where they are not square to each other: such a machine cannot stand on a compliant base.
     fn in_pose_axes(&self, f: sim_core::FrameMomentum) -> Option<sim_core::FrameMomentum> {

@@ -366,7 +366,7 @@ Every machine and machine file. With `effects.base_compliance` the frame or stan
 
 | Key | Unit | Meaning |
 | --- | --- | --- |
-| `pivot_m` | m | The point the base tilts about, (x, y, z) in the tool pose's frame |
+| `pivot_m` | m | The point the base tilts about, (x, y, z) in the tool pose's frame: where the tool would be at that pose, an axis the machine lacks at 0. On the T-gantry (0, 0, 0) is the tool's tip at x = z = 0, 0.7 m (`geometry.z_tool_drop_m`) under the carriage; on the flying saw it is at the carriage's height |
 | `mass_kg` | kg | Everything that sways with the base, the machine on it included: the frequency of a direction is sqrt(k / M) / 2π |
 | `inertia_x_kgm2`, `inertia_y_kgm2`, `inertia_z_kgm2` | kg m² | The same about the axes through the pivot, for the tilts. With `effects.base_reaction` (and where an obstacle can push) it must be more than the machine's own at its start pose, else the config is refused; the machine's products of inertia come on top |
 | `stiffness_x_n_m`, `stiffness_y_n_m`, `stiffness_z_n_m` | N/m | Translation stiffness; 0 rigid |

@@ -369,9 +369,10 @@ fn the_forearms_first_moment_is_at_their_middles() {
             let s = scara(&[share, m]);
             let (mut state, mut torque) = (Vec::new(), vec![0.0; s.motors().len()]);
             s.equilibrium(&[x, y, 0.0, 0.0][..s.axes().len()], &mut state, &mut torque);
-            s.frame_momentum(&state).unwrap().first_moment
+            let f = s.frame_momentum(&state).unwrap();
+            (f.first_moment, f.mass)
         };
-        let (a, b) = (moment("mass.forearm_pair_kg = 0.6"), moment("mass.forearm_pair_kg = 0.7"));
+        let ((a, ma), (b, mb)) = (moment("mass.forearm_pair_kg = 0.6"), moment("mass.forearm_pair_kg = 0.7"));
         let s = scara(&[]);
         let t = s.legs.inverse([x, y]).unwrap();
         let (base, la) = (s.base_radius, s.legs.la);
@@ -380,7 +381,8 @@ fn the_forearms_first_moment_is_at_their_middles() {
             let by_hand = 0.1 * (0.5 * (elbows[0][i] + elbows[1][i]) + [x, y][i]);
             close(b[i] - a[i], by_hand, 1e-9, "the first moment per 0.1 kg of forearm");
         }
-        assert!((b[2] - a[2]).abs() < 1e-12);
+        // In the arms' plane, 0.32 m over the tool pose's 0 (`the_arms_turn_in_their_plane_over_the_tool`).
+        close(b[2] - a[2], 0.32 * (mb - ma), 1e-9, "the height of what is added");
     }
 }
 

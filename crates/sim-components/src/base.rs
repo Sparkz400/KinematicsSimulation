@@ -945,15 +945,19 @@ impl Based {
         let (mut pose, mut vel) = (vec![0.0; n], vec![0.0; n]);
         self.inner.tool_state(&s[..self.n()], &mut pose, &mut vel);
         let from = self.inner.scene_point(&pose)?;
-        // A millimetre along each axis, read back per metre.
+        // A millimetre along each axis both ways, read back per metre (a polar axis' pose bends within it).
         const STEP: f64 = 1e-3;
         let mut columns = [[0.0; 3]; 3];
         for (k, column) in columns.iter_mut().enumerate() {
             let mut unit = [0.0; 6];
             unit[k] = STEP;
-            let moved: Vec<f64> = pose.iter().zip(self.tool_shift(&pose, &unit)).map(|(p, d)| p + d).collect();
-            let to = self.inner.scene_point(&moved)?;
-            *column = std::array::from_fn(|i| (to[i] - from[i]) / STEP);
+            let shift = self.tool_shift(&pose, &unit);
+            let at = |way: f64| {
+                let moved: Vec<f64> = pose.iter().zip(&shift).map(|(p, d)| p + way * d).collect();
+                self.inner.scene_point(&moved)
+            };
+            let (to, back) = (at(1.0)?, at(-1.0)?);
+            *column = std::array::from_fn(|i| (to[i] - back[i]) / (2.0 * STEP));
         }
         let columns = whole_frame(columns);
         let x = cross(columns[0], columns[1]);
