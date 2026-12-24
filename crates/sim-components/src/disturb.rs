@@ -38,6 +38,10 @@ pub enum Shape {
     Bow,
     Play,
     Reading,
+    Shake,
+    Stop,
+    Hose,
+    Snag,
 }
 
 impl Shape {
@@ -143,6 +147,12 @@ pub enum Element {
     /// The stretch of belt at a motor's pulley, as the motor's angles between which it is on it: the connection it loosens
     /// (`inject::LOOSE_KINDS`) is loose there alone.
     Gate { motor: usize, at: f64, half: f64 },
+    /// A spring (N/m, N m/rad) with a damper between axis `axis` and the frame, on the axis's own coordinate: beyond `at` on the side `side`
+    /// (+1 above it, -1 below), where it only pushes back; 0 pulls to `at` from both sides. The severity moves `at` by `moves` where
+    /// that is not 0, else it is the share of the spring there is.
+    Stay { axis: usize, at: f64, moves: f64, side: f64, stiffness: f64, damping: f64 },
+    /// The floor under a compliant base (`Machine::shake_floor`) swings to and fro, `hz` a second at up to `speed` m/s.
+    Shake { speed: f64, hz: f64 },
     Spot {
         axis: usize,
         /// The middle of the spot, m, as the axis reports it (the tool's), and how far the axis's own coordinate (`Machine::axis_state`)
@@ -369,6 +379,13 @@ pub fn elements(
         return Err(ConfigError::Part("error-fault-needs-effect", "effects.load_encoder".into()));
     }
     let law = crate::inject::law(cfg, &rule.law)?;
+    if rule.shape == Shape::Shake {
+        if cfg.bool("effects.base_compliance") != Ok(true) {
+            return Err(ConfigError::Part("error-fault-needs-effect", "effects.base_compliance".into()));
+        }
+        let hz = crate::inject::law(cfg, rule.width.as_deref().unwrap_or_default())?;
+        return Ok(Some(vec![Element::Shake { speed: law, hz }]));
+    }
     let (axes, motors) = (machine.axes(), machine.motors());
     // Which motor moves which axis, in the middle of the travels.
     let middle: Vec<f64> = axes.iter().map(|a| 0.5 * (a.min + a.max)).collect();
@@ -377,6 +394,9 @@ pub fn elements(
     let moves = jacobian(machine, &angle);
     let unknown = || ConfigError::Part("error-fault-unknown-part", part.to_string());
     let named = selector.map(|s| axes.iter().position(|a| a.id == s));
+    if matches!(rule.shape, Shape::Stop | Shape::Hose | Shape::Snag) {
+        return stays(cfg, machine, rule, named.map(|a| a.ok_or_else(unknown)).transpose()?, place, law).map(Some);
+    }
     let mut out = Vec::new();
     if rule.shape.on_travel() {
         let table = if rule.part == "guide" { "friction" } else { rule.part.as_str() };
@@ -538,12 +558,86 @@ pub fn elements(
     Ok(Some(out))
 }
 
+/// The springs of a stop in the wrong place and of a hose package, on the axes that have one: the hoses where an axis turns, the stops
+/// where the config has theirs. `law` is the way a stop has moved in, m (`stop_moved_at_full_rad` on a turning axis), or a stiffness.
+fn stays(
+    cfg: &Config,
+    machine: &dyn Machine,
+    rule: &Rule,
+    named: Option<usize>,
+    place: Option<f64>,
+    law: f64,
+) -> Result<Vec<Element>, ConfigError> {
+    let (axes, motors) = (machine.axes(), machine.motors());
+    let lacking = |keys: &str| ConfigError::Part("error-fault-needs-value", keys.into());
+    let there = crate::sim::start_pose(cfg, machine)?;
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; motors.len()]);
+    machine.equilibrium(&there, &mut state, &mut torque);
+    let (mut own, mut rate) = (vec![0.0; axes.len()], vec![0.0; axes.len()]);
+    machine.axis_state(&state, &mut own, &mut rate);
+    if rule.shape == Shape::Stop && cfg.bool("effects.hard_stops") != Ok(true) {
+        return Err(ConfigError::Part("error-fault-needs-effect", "effects.hard_stops".into()));
+    }
+    let mut out = Vec::new();
+    for (axis, a) in axes.iter().enumerate().filter(|(i, _)| named.is_none_or(|n| n == *i)) {
+        let turns = a.unit == "rad";
+        if place.is_some_and(|x| !(a.min..=a.max).contains(&x)) {
+            return Err(ConfigError::Invalid("fault.position_m".into()));
+        }
+        let ahead = own[axis] - there[axis];
+        let middle = 0.5 * (a.min + a.max);
+        match rule.shape {
+            Shape::Stop => {
+                let first = |keys: &[&str]| keys.iter().find_map(|k| cfg.f64(k).ok().filter(|v| *v > 0.0));
+                let (stiffness, damping) = if turns {
+                    (first(&["joint.stop_stiffness_nm_rad"]), first(&["joint.stop_damping_nm_s_rad"]))
+                } else {
+                    let of = |what: &str| {
+                        let own =
+                            [format!("hard_stop.{what}"), format!("slide.stop_{what}"), format!("leg.stop_{what}")];
+                        own.iter().find_map(|k| cfg.f64(k).ok().filter(|v| *v > 0.0))
+                    };
+                    (of("stiffness_n_m"), of("damping_n_s_m"))
+                };
+                let Some(stiffness) = stiffness else { continue };
+                let moves = if turns { crate::inject::law(cfg, "stop_moved_at_full_rad")? } else { law };
+                let (at, damping) = (a.max + ahead, damping.unwrap_or(0.0));
+                out.push(Element::Stay { axis, at, moves: -moves, side: 1.0, stiffness, damping });
+            }
+            Shape::Hose if turns => {
+                let at = place.unwrap_or(there[axis]) + ahead;
+                out.push(Element::Stay { axis, at, moves: 0.0, side: 0.0, stiffness: law, damping: 0.0 });
+            }
+            Shape::Snag if turns => {
+                let at = place.unwrap_or(middle) + ahead;
+                out.push(Element::Stay { axis, at, moves: 0.0, side: 1.0, stiffness: law, damping: 0.0 });
+            }
+            _ => {}
+        }
+    }
+    match rule.shape {
+        _ if !out.is_empty() => Ok(out),
+        Shape::Stop => Err(lacking("hard_stop.stiffness_n_m, slide.stop_stiffness_n_m, joint.stop_stiffness_nm_rad")),
+        _ => Err(ConfigError::Part("error-fault-not-modelled", format!("{}: {}", rule.part, rule.kind))),
+    }
+}
+
 /// Whether the machine can take the elements: a spot needs a force at the carriage, a transmission error a drive train that gives too.
 pub fn check(machine: &mut dyn Machine, state: &[f64], part: &str, elements: &[Element]) -> Result<(), ConfigError> {
     let motors = machine.motors().len();
     let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
     machine.motor_state(state, &mut angle, &mut speed);
     for element in elements {
+        if matches!(element, Element::Shake { .. }) && machine.shake_floor(state, 0.0, 0.0).is_none() {
+            return Err(ConfigError::Part("error-fault-needs-elastic", part.to_string()));
+        }
+        if let &Element::Stay { axis, .. } = element {
+            let mut unit = vec![0.0; machine.axes().len()];
+            unit[axis] = 1.0;
+            if !machine.set_axis_force(&unit) {
+                return Err(ConfigError::Part("error-fault-not-modelled", part.to_string()));
+            }
+        }
         if let &Element::Spot { axis, shape, .. } = element
             && !element.read_only()
         {
@@ -636,6 +730,11 @@ struct Spot {
 pub struct Loads {
     turns: Vec<Turn>,
     spots: Vec<Spot>,
+    /// Per `Element::Stay` its axis, place, side, stiffness and damping.
+    stays: Vec<(usize, [f64; 4])>,
+    /// The floor's swings (`Element::Shake`), each its highest speed, m/s, and its angular frequency, rad/s; and the time the step begins at, s.
+    shakes: Vec<[f64; 2]>,
+    since: f64,
     /// The speeds a drag turns round within, rad/s and m/s, and the share of its period a bump lasts.
     smoothing: [f64; 2],
     bump: f64,
@@ -660,15 +759,27 @@ impl Loads {
     pub fn clear(&mut self) {
         self.turns.clear();
         self.spots.clear();
+        self.stays.clear();
+        self.shakes.clear();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.turns.is_empty() && self.spots.is_empty()
+        self.turns.is_empty() && self.spots.is_empty() && self.stays.is_empty() && self.shakes.is_empty()
+    }
+
+    /// The floor swings `hz` times a second at up to `speed` m/s; the step begins at `time`.
+    pub fn shake(&mut self, speed: f64, hz: f64, time: f64) {
+        self.shakes.push([speed, TAU * hz]);
+        self.since = time;
+    }
+
+    pub fn shakes(&self) -> bool {
+        !self.shakes.is_empty()
     }
 
     /// Whether some of it acts on the axes' own coordinates (`Machine::set_axis_force`).
     pub fn on_axes(&self) -> bool {
-        !self.spots.is_empty()
+        !(self.spots.is_empty() && self.stays.is_empty())
     }
 
     /// A torque of `amplitude` (N m) at `motor`, `order` times per revolution.
@@ -692,6 +803,10 @@ impl Loads {
         machine.motor_state(state, &mut angle, &mut speed);
         let (moves, axes) = (jacobian(machine, &angle), machine.axes().len());
         for (severity, element) in elements {
+            if let &Element::Stay { axis, at, moves, side, stiffness, damping } = element {
+                let share = if moves == 0.0 { *severity } else { 1.0 };
+                self.stays.push((axis, [at + severity * moves, side, share * stiffness, share * damping]));
+            }
             let &Element::Spot { axis, at, ahead, width, shape, full, along, from, run } = element else { continue };
             let (mut on_axes, mut on_motors) = (vec![0.0; axes], vec![0.0; motors]);
             if shape.is_error() {
@@ -721,18 +836,29 @@ impl Loads {
     }
 
     /// The torques at the motors' angles and speeds and the machine's state `mech`, added to `out`, and the forces on the axes
-    /// given to the machine. Returns the power they take out of the machine at the motors and at the axes, W.
+    /// given to the machine, and the floor put where it is `after` the step's begin (s). Returns the power they take out of the
+    /// machine at the motors and at the axes (and the floor), W.
     pub fn stage(
         &mut self,
         machine: &mut dyn Machine,
         mech: &[f64],
+        after: f64,
         angle: &[f64],
         speed: &[f64],
         out: &mut [f64],
     ) -> [f64; 2] {
-        let taken = self.forces(machine, mech, angle, speed, out);
+        let mut taken = self.forces(machine, mech, angle, speed, out);
         if self.on_axes() {
             machine.set_axis_force(&self.force);
+        }
+        if self.shakes() {
+            let (mut place, mut rate) = (0.0, 0.0);
+            for [most, omega] in &self.shakes {
+                let (sin, cos) = (omega * (self.since + after)).sin_cos();
+                place += most / omega * sin;
+                rate += most * cos;
+            }
+            taken[1] -= machine.shake_floor(mech, place, rate).unwrap_or(0.0);
         }
         taken
     }
@@ -767,13 +893,22 @@ impl Loads {
             out[t.motor] += torque;
             taken[0] -= torque * w;
         }
-        if self.spots.is_empty() {
+        if !self.on_axes() {
             return taken;
         }
         self.force.fill(0.0);
         machine.axis_state(mech, &mut self.pos, &mut self.vel);
         if self.spots.iter().any(|s| s.shape == Shape::Play) {
             machine.forward(angle, &mut self.rigid);
+        }
+        for &(axis, [at, side, stiffness, damping]) in &self.stays {
+            let (beyond, v) = (self.pos[axis] - at, self.vel[axis]);
+            let push = -stiffness * beyond - damping * v;
+            // (One that stands on one side pushes back and never holds on, as the machine's own stops, `HardStop::force`.)
+            if side == 0.0 || (side * beyond > 0.0 && side * push < 0.0) {
+                self.force[axis] += push;
+                taken[1] -= push * v;
+            }
         }
         for s in &self.spots {
             let v = self.vel[s.axis];

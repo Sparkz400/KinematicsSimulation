@@ -58,6 +58,9 @@ use std::f64::consts::TAU;
 pub struct DiscCam {
     /// The lift law over one turn of the disc.
     pub lift: Cam,
+    /// The share of the lift the surface has lost, now and at severity 1 (`fault_law.cam_wear_at_full_m` at the highest lift).
+    worn: f64,
+    worn_at_full: f64,
     pub base_radius: f64,
     pub roller_radius: f64,
     pub offset: f64,
@@ -140,10 +143,14 @@ impl DiscCam {
         let cam = Cam::from_segments(&[Segment { master: TAU, slave: TAU, law: Law::Linear }])
             .expect("one turn at constant speed");
         let master = master(cfg, TAU * cfg.positive("disc.turns_per_min")? / 60.0, cam.period)?;
+        let highest = (0..3600).map(|k| lift.at(TAU * k as f64 / 3600.0)[0]).fold(0.0, f64::max);
+        let worn = sim_components::inject::law(cfg, "cam_wear_at_full_m")?;
         let mut disc = DiscCam {
             contour: Vec::new(),
             along: Vec::new(),
             lift,
+            worn: 0.0,
+            worn_at_full: if highest > 0.0 { (worn / highest).min(1.0) } else { 0.0 },
             base_radius,
             roller_radius,
             offset,
@@ -178,6 +185,13 @@ impl DiscCam {
         self.m_follower + self.payload_share * self.payload
     }
 
+    /// The lift the roller finds and its derivatives over the angle: the law's, less what the surface has lost (`cam/worn`), in
+    /// proportion to the lift.
+    fn surface(&self, theta: f64) -> [f64; 4] {
+        let lift = self.lift.at(theta);
+        if self.worn == 0.0 { lift } else { lift.map(|s| s * (1.0 - self.worn)) }
+    }
+
     /// The roller centre's height above the disc's centre on the base circle, s0 = sqrt((r_b + r_r)^2 - e^2).
     pub fn s0(&self) -> f64 {
         let pitch = self.base_radius + self.roller_radius;
@@ -193,7 +207,7 @@ impl DiscCam {
             let theta = TAU * i as f64 / CONTOUR as f64;
             let ((s, c), (sp, cp)) = (theta.sin_cos(), self.pressure_angle(theta).sin_cos());
             let (x, z) =
-                (self.offset + self.roller_radius * sp, self.s0() + self.lift.at(theta)[0] - self.roller_radius * cp);
+                (self.offset + self.roller_radius * sp, self.s0() + self.surface(theta)[0] - self.roller_radius * cp);
             [x * c + z * s, z * c - x * s]
         };
         // Clockwise as theta grows.
@@ -207,18 +221,18 @@ impl DiscCam {
         (points, along)
     }
 
-    /// How much of the contour has passed under the roller since angle 0, m.
-    fn rolled(&self, theta: f64) -> f64 {
+    /// How much of the contour, `along` its lengths (`trace`), has passed under the roller since angle 0, m.
+    fn rolled(along: &[f64], theta: f64) -> f64 {
         let turns = (theta / TAU).floor();
         let place = (theta / TAU - turns) * CONTOUR as f64;
         let i = (place as usize).min(CONTOUR - 1);
-        let (a, b) = (self.along[i], self.along[i + 1]);
-        turns * self.along[CONTOUR] + a + (place - i as f64) * (b - a)
+        let (a, b) = (along[i], along[i + 1]);
+        turns * along[CONTOUR] + a + (place - i as f64) * (b - a)
     }
 
     /// The pressure angle at the disc's angle, rad (the module's formula).
     pub fn pressure_angle(&self, theta: f64) -> f64 {
-        let [s, s1, ..] = self.lift.at(theta);
+        let [s, s1, ..] = self.surface(theta);
         ((s1 - self.offset) / (self.s0() + s)).atan()
     }
 
@@ -229,7 +243,7 @@ impl DiscCam {
 
     /// The contact force along the normal and the guide's load across, N, at the disc's angle, speed and acceleration.
     pub fn loads(&self, theta: f64, speed: f64, acc: f64) -> [f64; 2] {
-        let [s, s1, s2, _] = self.lift.at(theta);
+        let [s, s1, s2, _] = self.surface(theta);
         let phi = self.pressure_angle(theta);
         let along = self.m() * (s2 * speed * speed + s1 * acc) + self.held(s);
         let contact = along / phi.cos();
@@ -262,7 +276,7 @@ impl Mechanism for DiscCam {
     /// In the scene's frame: the follower (with the tool on it) lifting on its axis, the disc and the rotor turning
     /// about -y. Its spring pushes on the frame on the base: nothing from outside.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
-        let [s, s1, ..] = self.lift.at(q[0]);
+        let [s, s1, ..] = self.surface(q[0]);
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
         let [g, gd, _] = Self::gap(q, qd, &[]);
         let at = [self.offset, 0.0, self.s0() + s + g];
@@ -272,7 +286,7 @@ impl Mechanism for DiscCam {
         Some(f)
     }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        let [s, s1, s2, _] = self.lift.at(q[0]);
+        let [s, s1, s2, _] = self.surface(q[0]);
         let m = self.m();
         mass[0] = self.j_disc + m * s1 * s1;
         bias[0] = m * s1 * s2 * qd[0] * qd[0] + self.held(s) * s1;
@@ -287,9 +301,19 @@ impl Mechanism for DiscCam {
     }
     fn potential(&self, q: &[f64]) -> f64 {
         let g = q.get(1).copied().unwrap_or(0.0);
-        let s = self.lift.at(q[0])[0] + g;
+        let s = self.surface(q[0])[0] + g;
         let contact = self.lift_off.map_or(0.0, |lo| 9.0 / 19.0 * -g * lo.load(-g)[0]);
         (self.preload + self.m() * self.g) * s + 0.5 * self.spring * s * s + contact
+    }
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        vec![sim_core::FaultPart { id: "cam".into(), kinds: vec!["worn"], needs: None }]
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        let here = (part, kind) == ("cam", "worn");
+        if here {
+            self.worn = severity * self.worn_at_full;
+        }
+        here
     }
     fn passive_joints(&self) -> Vec<(f64, f64)> {
         self.lift_off.map(|_| (0.0, 0.0)).into_iter().collect()
@@ -306,7 +330,7 @@ impl Mechanism for DiscCam {
     /// of Q, so the second step is exact to 1e-10 of d).
     fn passive_rest(&self, q: &[f64]) -> Vec<f64> {
         let Some(lo) = self.lift_off else { return Vec::new() };
-        let s = self.lift.at(q[0])[0];
+        let s = self.surface(q[0])[0];
         let mut d = 0.0;
         for _ in 0..3 {
             d = lo.depth(self.held(s - d));
@@ -321,7 +345,7 @@ impl Mechanism for DiscCam {
     fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
         let [g, gd, _] = Self::gap(q, qd, &[]);
         let [force, spring] = self.contact_force(g, gd);
-        let v = self.lift.at(q[0])[1] * qd[0] + gd;
+        let v = self.surface(q[0])[1] * qd[0] + gd;
         -(force - spring) * gd + self.guide_friction(v) * v
     }
     fn forward(&self, q: &[f64], tool: &mut [f64]) {
@@ -364,7 +388,7 @@ impl Mechanism for DiscCam {
         .collect()
     }
     fn signals(&self, q: &[f64], qd: &[f64], qdd: &[f64], _force: &[f64], out: &mut Vec<f64>) {
-        let [s, s1, s2, _] = self.lift.at(q[0]);
+        let [s, s1, s2, _] = self.surface(q[0]);
         let [g, gd, gdd] = Self::gap(q, qd, qdd);
         let [mut contact, mut guide] = self.loads(q[0], qd[0], qdd[0]);
         if self.lift_off.is_some() {
@@ -432,18 +456,21 @@ impl Mechanism for DiscCam {
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         use crate::draw::*;
         let (r, e) = (self.base_radius, self.offset);
-        let s = self.lift.at(q[0])[0] + q.get(1).copied().unwrap_or(0.0);
+        let s = self.surface(q[0])[0] + q.get(1).copied().unwrap_or(0.0);
         let roller = [e, 0.0, self.s0() + s];
-        let most = self.contour.iter().map(|p| p[0].hypot(p[1])).fold(r, f64::max);
+        // A worn cam has another contour, which changes while it wears.
+        let worn = (self.worn > 0.0).then(|| self.trace());
+        let (contour, lengths) = worn.as_ref().map_or((&self.contour, &self.along), |(c, a)| (c, a));
+        let most = contour.iter().map(|p| p[0].hypot(p[1])).fold(r, f64::max);
         let width = self.lift_off.map_or(0.02, |lo| lo.width);
-        let cam = Shape::Prism { outline: self.contour.clone(), length: width };
+        let cam = Shape::Prism { outline: contour.clone(), length: width };
         out.parts.push(Part::new("disc", cam, [0.0; 3], DISC).turned(q[0]));
         out.parts.push(shaft("disc-hub", [0.0, 0.0], [-0.5 * width - 0.012, 0.09], 0.25 * r, q[0]));
         let along = [0.55 * r * q[0].cos(), -0.5 * width - 0.002, 0.55 * r * q[0].sin()];
         let mark = Shape::Box { size: [0.5 * r, 0.004, 0.1 * r] };
         out.parts.push(Part::new("disc-mark", mark, along, BLACK).turned(q[0]));
         // It rolls on the contour: past the contact goes as much of its rim as of the cam's.
-        let turn = self.pressure_angle(q[0]) - self.rolled(q[0]) / self.roller_radius;
+        let turn = self.pressure_angle(q[0]) - Self::rolled(lengths, q[0]) / self.roller_radius;
         let rolls = Shape::Cylinder { radius: self.roller_radius, length: width };
         out.parts.push(Part::new("roller", rolls, roller, DARK).turned(turn));
         let (front, half) = (-0.5 * width - 0.001, 0.5 * self.roller_radius);
@@ -496,6 +523,6 @@ impl Mechanism for DiscCam {
         out.labels.push(Label { pos: top, owner_key: "group-follower", value: s, unit_key: "unit-m", decimals: 4 });
     }
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
-        Some([self.offset, 0.0, self.s0() + self.lift.at(tool[0])[0] + 0.15])
+        Some([self.offset, 0.0, self.s0() + self.surface(tool[0])[0] + 0.15])
     }
 }

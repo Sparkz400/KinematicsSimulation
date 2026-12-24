@@ -668,6 +668,10 @@ pub trait Mechanism: Send {
     fn loss_power(&self, _q: &[f64], _qd: &[f64]) -> f64 {
         0.0
     }
+    /// As `Machine::substeps_wanted`, for a contact on a passive joint, at all joints' q and qd: 1 by default.
+    fn substeps_wanted(&self, _q: &[f64], _qd: &[f64], _dt: f64) -> u32 {
+        1
+    }
     fn set_payload_attached(&mut self, attached: bool);
     /// As `Machine::set_payload_share`: the share of the payload carried, told after every `set_payload_attached`.
     /// Ignored by default: the payload comes and goes as a step.
@@ -734,11 +738,23 @@ pub trait Mechanism: Send {
         false
     }
     fn break_through(&mut self, _q: &[f64], _qd: &[f64], _d: &[f64]) {}
+    /// A part bends for good under too much load (`yields`).
+    fn weak(&self) -> bool {
+        false
+    }
+    /// Whether a part has bent for good within `dt` under the torque `load` each joint's transmission passes on.
+    fn yields(&mut self, _load: &[f64], _dt: f64) -> bool {
+        false
+    }
     /// The bending modes of links that have broken off: their states are held at 0.
     fn dead_modes(&self) -> Vec<usize> {
         Vec::new()
     }
-    /// What has come off (`breakage`) falls on for `dt` seconds, among the machine's parts and the obstacles `around`.
+    /// Whether something has come off, for `fall`.
+    fn falling(&self) -> bool {
+        false
+    }
+    /// What has come off falls on for `dt` seconds, among the machine's parts and the obstacles `around`.
     fn fall(&mut self, _dt: f64, _around: &crate::collision::Bodies) {}
     /// As `Machine::breakage` and `Machine::set_breakage`.
     fn breakage(&self) -> Vec<f64> {
@@ -767,6 +783,11 @@ pub trait Mechanism: Send {
     /// turning a joint up. Not conservative and not in `dynamics`: the torque breakdown counts it among the rest, and
     /// the feedforward leaves it out, as a drive does not know it.
     fn process_torque(&self, _q: &[f64], _qd: &[f64], _out: &mut [f64]) {}
+    /// The process's power into the machine, W, at all joints' q and qd, where it acts on a passive joint too (`dynamics` then has
+    /// it); `None`: that of `process_torque`.
+    fn process_power(&self, _q: &[f64], _qd: &[f64]) -> Option<f64> {
+        None
+    }
 
     /// As `Machine::cam` and `Machine::cam_at`: an electronic cam the mechanism runs as its cycle, its slaves the tool
     /// axes. None by default.
@@ -1691,7 +1712,9 @@ impl<M: Mechanism> JointMachine<M> {
             powers[3 * n + 1] += (torque[k] - j.ripple.apply(torque[k], rotor[k])) * rotor_speed[k];
         }
         if self.mechanism.has_process() {
-            powers.push(-self.process(q, qd).iter().zip(qd).map(|(t, v)| t * v).sum::<f64>());
+            let (qa, qda) = self.all_joints(s);
+            let power = self.mechanism.process_power(&qa, &qda);
+            powers.push(-power.unwrap_or_else(|| self.process(q, qd).iter().zip(qd).map(|(t, v)| t * v).sum::<f64>()));
         }
         if self.two_way {
             let rate = self.flex_state(s).1;
@@ -2356,10 +2379,15 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.brake_engaged = engaged;
     }
-    /// A joint's stop met within the step (`HardStop::substeps`).
+    /// A joint's stop met within the step (`HardStop::substeps`), and what a passive joint meets.
     fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
         let (q, qd) = self.arms(s);
-        (0..self.n()).map(|k| self.joints[k].drive.stop_substeps(q[k], qd[k], dt)).max().unwrap_or(1)
+        let cuts = (0..self.n()).map(|k| self.joints[k].drive.stop_substeps(q[k], qd[k], dt)).max().unwrap_or(1);
+        if self.passive.is_empty() {
+            return cuts;
+        }
+        let (all, rates) = self.all_joints(s);
+        cuts.max(self.mechanism.substeps_wanted(&all, &rates, dt))
     }
     /// The joints, driven and passive, and the links' bending modes: whatever part of the machine touches moves with these
     /// alone, so the clearance's slopes along them are that part's own (a payload swinging under the flange or carried by
@@ -2405,7 +2433,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     }
 
     fn fall(&mut self, s: &[f64], dt: f64, around: &[sim_core::Aabb]) {
-        if !self.mechanism.breakage().is_empty() {
+        if self.mechanism.falling() {
             let around = crate::collision::Bodies::among(self, s, around);
             self.mechanism.fall(dt, &around);
         }
@@ -2415,7 +2443,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     /// presliding friction states (`ShaftFriction::commit`).
     /// A part whose load is more than it holds breaks (`Mechanism::overloaded`), the energy that goes with it
     /// `take_fault_energy`'s.
-    fn after_step(&mut self, s: &mut [f64], _dt: f64) {
+    fn after_step(&mut self, s: &mut [f64], dt: f64) {
         let n = self.n();
         let d = self.flex_state(s).0;
         if self.flex > 0 && self.mechanism.overloaded(&s[..n], d) {
@@ -2431,6 +2459,17 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             for k in 0..n {
                 let u = self.arm(s, k);
                 self.joints[k].drive.gearbox.commit_with(s[2 * n + k], s[k], u);
+            }
+            if self.mechanism.weak() {
+                let passed = |k: usize| {
+                    let gear = &self.joints[k].drive.gearbox;
+                    gear.torque_with(s[2 * n + k], s[3 * n + k], s[k], s[n + k], self.arm(s, k)).output
+                };
+                let (load, before) = ((0..n).map(passed).collect::<Vec<f64>>(), self.energy(s));
+                if self.mechanism.yields(&load, dt) {
+                    self.mechanism_changed();
+                    self.fault_energy += self.energy(s) - before;
+                }
             }
         }
         // The joints' positions and speeds lead the state in both models (`arms`).

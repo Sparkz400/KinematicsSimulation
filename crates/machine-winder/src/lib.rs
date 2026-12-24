@@ -191,6 +191,9 @@ pub struct Eval {
     /// unwind first.
     pub r: [f64; 2],
     pub w: [f64; 2],
+    /// The speeds of the rolls' shafts (`w`, but for a core that slips), and the energy in the cores.
+    pub shaft_w: [f64; 2],
+    pub core: f64,
     pub v: [f64; 2],
     pub j: [f64; 2],
     /// The dancer's travel down from the middle, its speed, and its roller's speed (rad/s).
@@ -213,6 +216,8 @@ pub struct Eval {
     pub slides: [f64; 2],
     /// The rolls' angular accelerations, the dancer's and its roller's.
     pub acc: [f64; 2],
+    /// A shaft's own where its core is loose.
+    pub shaft_acc: [Option<f64>; 2],
     pub ydd: f64,
     pub wdd: f64,
     /// Shaft friction, holding brake and the gearbox's drag at each motor (N m, opposing its speed), the drag alone, the
@@ -230,6 +235,64 @@ pub struct Eval {
     /// The cylinder's force setpoint and its force at the dancer's travel (less the air spring's k y).
     pub cylinder: f64,
     pub load: f64,
+}
+
+/// The cores on their shafts (`roll.<id>/core_slip`), where the config asks for it: each roll's shaft then has an angle and a speed of
+/// its own against the roll, behind the elastic state's others, held at 0 until it comes. Core and shaft are a torsion spring that
+/// lets go at a torque; what the friction takes as it slides is booked as the fault's.
+struct Cores {
+    /// Stiffness, N m/rad, and damping, N m s/rad.
+    spring: [f64; 2],
+    /// The torque it holds at severity 1, and a sound one's.
+    full: f64,
+    sound: f64,
+    /// Per roll once the fault has come: the torque it holds now, and the shaft's angle at which it hangs without torque (NaN until
+    /// `fault_event` has put it where the core carries what the web pulls).
+    loose: [Option<(f64, f64)>; 2],
+    heat: f64,
+}
+
+impl Cores {
+    fn from_config(cfg: &Config, elastic: bool, tension: f64, shaft: f64) -> Result<Option<Self>, ConfigError> {
+        use sim_components::inject::{asked_for, law};
+        if !(elastic && asked_for(cfg, "core_slip")) {
+            return Ok(None);
+        }
+        let k = law(cfg, "core_stiffness_nm_rad")?;
+        Ok(Some(Self {
+            // (A tenth of critical damping with the shaft.)
+            spring: [k, 0.2 * (k * shaft).sqrt()],
+            full: tension * law(cfg, "core_grip_share_at_full")?,
+            sound: tension * law(cfg, "core_grip_share_sound")?,
+            loose: [None; 2],
+            heat: 0.0,
+        }))
+    }
+
+    /// What core `k` gives the roll, N m, with its shaft ahead of it by `angle` and `rate`; the energy in it, J; the damper's power, W.
+    fn torque(&self, k: usize, angle: f64, rate: f64) -> [f64; 3] {
+        let Some((most, rest)) = self.loose[k].filter(|(_, rest)| !rest.is_nan()) else { return [0.0; 3] };
+        let [stiffness, damping] = self.spring;
+        let pull = stiffness * (angle - rest);
+        let held = pull.clamp(-most, most);
+        let damped = if held == pull { damping * rate } else { 0.0 };
+        [held + damped, 0.5 * held * held / stiffness, damped * rate]
+    }
+
+    /// Ends a step: what has slid stays slid.
+    fn slide(&mut self, shaft: &[f64], dt: f64) {
+        for k in 0..2 {
+            let (angle, rate) = (shaft[k], shaft[2 + k]);
+            self.heat += self.torque(k, angle, rate)[2] * dt;
+            if let Some((most, rest)) = &mut self.loose[k] {
+                let slid = (angle - *rest).abs() - *most / self.spring[0];
+                if slid > 0.0 {
+                    *rest += slid.copysign(angle - *rest);
+                    self.heat += *most * slid;
+                }
+            }
+        }
+    }
 }
 
 pub struct Winder {
@@ -292,6 +355,12 @@ pub struct Winder {
     /// What the dancer's sensor reads too much now, and at severity 1 (`fault_law.dancer_sensor_offset_at_full_m`), m.
     sensor_off: f64,
     sensor_off_at_full: f64,
+    cores: Option<Cores>,
+    /// The brakes that no longer hold (`brake.<id>/stuck_open`).
+    brake_open: [bool; 2],
+    /// The share of the dancer's air that is left, now and at severity 1 (`dancer/pressure_lost`).
+    air: f64,
+    air_at_full: f64,
     /// Limits of the own verdicts: web's highest and lowest tension, dancer travel, inertia ratio, the motor's peak
     /// torque, its rated torque and its highest speed.
     limits: [f64; 7],
@@ -415,6 +484,15 @@ impl Winder {
             off_centre_at_full: sim_components::inject::law(cfg, "roll_eccentricity_at_full_m")?,
             sensor_off: 0.0,
             sensor_off_at_full: sim_components::inject::law(cfg, "dancer_sensor_offset_at_full_m")?,
+            cores: Cores::from_config(
+                cfg,
+                on("web_stretch")?,
+                cfg.positive("web.tension_n")? * roll.full,
+                cfg.positive("gearbox.ratio")?.powi(2) * cfg.positive("motor.rotor_inertia_kgm2")?,
+            )?,
+            brake_open: [false; 2],
+            air: 1.0,
+            air_at_full: sim_components::inject::law(cfg, "dancer_pressure_left_at_full")?,
             limits: [
                 rating("ratings.web_max_tension_n"),
                 rating("ratings.web_min_tension_n"),
@@ -498,6 +576,14 @@ impl Winder {
     /// The cylinder's force setpoint for that tension: 2 T - m g, the dancer's weight taken off.
     pub fn cylinder_force(&self, r_rewind: f64) -> f64 {
         2.0 * self.tension_setpoint(r_rewind) - self.dancer_total_mass() * self.g
+    }
+
+    /// How fast each roll's shaft turns, in the roll's sense: with the roll, and on its own where the core slips.
+    fn shafts(&self, s: &[f64], w: [f64; 2]) -> [f64; 2] {
+        match &self.cores {
+            Some(_) => [w[0] + s[N_ELASTIC + 2], w[1] + s[N_ELASTIC + 3]],
+            None => w,
+        }
     }
 
     /// The stops' force on the dancer along y, their stored energy and their loss power.
@@ -597,6 +683,7 @@ impl Winder {
         let (phi, w) = if self.elastic { ([s[0], s[1]], [s[3], s[4]]) } else { ([s[0], s[1]], [s[2], s[3]]) };
         e.r = [self.unwind_radius(phi[0]), self.rewind_radius(phi[1])];
         e.w = w;
+        e.shaft_w = self.shafts(s, w);
         let lever = self.levers(e.r, phi);
         e.v = [lever[0] * w[0], lever[1] * w[1]];
         e.j = e.r.map(|r| self.roll_inertia(r));
@@ -610,16 +697,18 @@ impl Winder {
         // The shaft's friction and, while the drives are off, its holding brake on its deflection.
         let first_brake = if self.elastic { N_ELASTIC - 2 } else { N_RIGID - 2 };
         for k in 0..2 {
-            let (brake, rate) = self.brake.torque(self.drives_off, i * w[k], s[first_brake + k]);
-            e.drag[k] = self.drag.torque(i * w[k], self.oil[k]);
-            (e.shaft[k], e.brake_rate[k]) = (self.motor_friction.at(i * w[k]) + brake + e.drag[k], rate);
+            let (turns, holds) = (i * e.shaft_w[k], self.drives_off && !self.brake_open[k]);
+            let (brake, rate) = self.brake.torque(holds, turns, s[first_brake + k]);
+            e.drag[k] = self.drag.torque(turns, self.oil[k]);
+            (e.shaft[k], e.brake_rate[k]) = (self.motor_friction.at(turns) + brake + e.drag[k], rate);
         }
         let drive: [f64; 2] = std::array::from_fn(|k| i * (torque[k] - e.shaft[k]));
         e.slide = self.slide_friction.at(e.vy);
         e.roller = self.roller_friction.at(e.wd);
         e.stop = self.stop(e.y, e.vy);
-        e.cylinder = self.cylinder_force(e.r[1]);
-        e.load = e.cylinder - self.air_spring * e.y;
+        // (The air spring is the cylinder's air: with its pressure both go.)
+        e.cylinder = self.air * self.cylinder_force(e.r[1]);
+        e.load = e.cylinder - self.air * self.air_spring * e.y;
         let m = self.dancer_total_mass();
         // What pushes the dancer down but the web: an obstacle's push on it among the rest.
         let push = e.load + m * self.g - e.slide + e.stop[0] + self.obstacle;
@@ -663,6 +752,20 @@ impl Winder {
                 });
                 e.acc[k] = acc(e.factor[k]);
             }
+            if let Some(cores) = &self.cores {
+                for k in (0..2).filter(|&k| cores.loose[k].is_some()) {
+                    // The roll on its core, and its shaft with the gearbox and the rotor by itself.
+                    let [passed, energy, _] = cores.torque(k, s[N_ELASTIC + k], s[N_ELASTIC + 2 + k]);
+                    let rotor = i * i * self.j_rotor;
+                    let acc = |factor: f64| (drive[k] - passed / factor) / rotor;
+                    [e.factor[k]] = sim_components::mech::settled_loss([1.0], |&[factor]| {
+                        [self.loss_factor(k, torque[k] - e.shaft[k] - self.j_rotor * i * acc(factor), e.shaft_w[k])]
+                    });
+                    e.shaft_acc[k] = Some(acc(e.factor[k]));
+                    e.acc[k] = (passed + web[k]) / self.roll.inertia(e.r[k]);
+                    e.core += energy;
+                }
+            }
             e.ydd = (push - e.t[0] - e.t[1]) / m;
             e.wdd = (rd * self.grip(e.t) - e.roller) / self.roller_inertia;
         } else {
@@ -694,7 +797,8 @@ impl Winder {
             e.ydd = 0.5 * (surface[0] - surface[1]);
             e.wdd = 0.5 * (surface[0] + surface[1]) / rd;
         }
-        e.gear_input = std::array::from_fn(|k| torque[k] - e.shaft[k] - self.j_rotor * i * e.acc[k]);
+        e.gear_input =
+            std::array::from_fn(|k| torque[k] - e.shaft[k] - self.j_rotor * i * e.shaft_acc[k].unwrap_or(e.acc[k]));
         e
     }
 
@@ -726,12 +830,14 @@ impl Winder {
         let kinetic = 0.5 * (e.j[0] * e.w[0] * e.w[0] + e.j[1] * e.w[1] * e.w[1])
             + 0.5 * m * e.vy * e.vy
             + 0.5 * self.roller_inertia * e.wd * e.wd;
-        let potential = -(m * self.g + e.cylinder) * e.y + 0.5 * self.air_spring * e.y * e.y;
+        let own = |k: usize| 0.5 * self.ratio * self.ratio * self.j_rotor * (e.shaft_w[k].powi(2) - e.w[k].powi(2));
+        let kinetic = if self.cores.is_some() { kinetic + own(0) + own(1) } else { kinetic };
+        let potential = -(m * self.g + e.cylinder) * e.y + 0.5 * self.air * self.air_spring * e.y * e.y;
         let web: f64 = (0..2)
             .filter(|&k| self.elastic && e.length[k] > e.material[k])
             .map(|k| self.ea * (e.length[k] - e.material[k]).powi(2) / (2.0 * e.material[k]))
             .sum();
-        [kinetic, potential, web + e.stop[1]]
+        [kinetic, potential, web + e.stop[1] + e.core]
     }
 
     /// The loss powers in the order of `effect_infos`: each motor's shaft, the dancer's slide and roller, the web's
@@ -745,9 +851,9 @@ impl Winder {
     fn losses(&self, e: &Eval) -> [f64; 9] {
         let (i, rd, h) = (self.ratio, self.roller_radius, self.roll.thickness);
         // The gearbox's drag acts on the rotor with the shaft's friction, but its loss is the gearbox's.
-        let shaft = [0, 1].map(|k| (e.shaft[k] - e.drag[k]) * i * e.w[k]);
+        let shaft = [0, 1].map(|k| (e.shaft[k] - e.drag[k]) * i * e.shaft_w[k]);
         // What goes into a gearbox less what comes out: (1 - factor) times the input's power, either way positive.
-        let gearbox = [0, 1].map(|k| ((1.0 - e.factor[k]) * e.gear_input[k] + e.drag[k]) * i * e.w[k]);
+        let gearbox = [0, 1].map(|k| ((1.0 - e.factor[k]) * e.gear_input[k] + e.drag[k]) * i * e.shaft_w[k]);
         let dancer = e.slide * e.vy + e.roller * e.wd;
         let growth = [-h * e.w[0] / TAU, h * e.w[1] / TAU];
         let mass_flow: f64 = (0..2).map(|k| 0.5 * self.roll.inertia_slope(e.r[k]) * growth[k] * e.w[k] * e.w[k]).sum();
@@ -761,7 +867,7 @@ impl Winder {
         }
         let r = e.r[1].max(self.roll.core);
         let slope = -2.0 * self.tension * self.taper * self.roll.core / (r * r);
-        let cylinder = if e.r[1] > self.roll.core { slope * growth[1] * e.y } else { 0.0 };
+        let cylinder = if e.r[1] > self.roll.core { self.air * slope * growth[1] * e.y } else { 0.0 };
         [
             shaft[0],
             shaft[1],
@@ -955,7 +1061,7 @@ impl Machine for Winder {
     }
 
     fn state_len(&self) -> usize {
-        if self.elastic { N_ELASTIC } else { N_RIGID }
+        if self.elastic { N_ELASTIC + if self.cores.is_some() { 4 } else { 0 } } else { N_RIGID }
     }
 
     /// At rest at the line position, the dancer in the middle and each span at the tension setpoint: M = L / (1 + T / EA);
@@ -966,7 +1072,9 @@ impl Machine for Winder {
         let t = self.tension_setpoint(rr);
         *state = if self.elastic {
             let m = self.spans.map(|span| span / (1.0 + t / self.ea));
-            vec![u, r, 0.0, 0.0, 0.0, 0.0, 0.0, m[0], m[1], 0.0, 0.0, 0.0]
+            let mut rest = vec![u, r, 0.0, 0.0, 0.0, 0.0, 0.0, m[0], m[1], 0.0, 0.0, 0.0];
+            rest.resize(self.state_len(), 0.0);
+            rest
         } else {
             vec![u, r, 0.0, 0.0, 0.0, 0.0]
         };
@@ -978,7 +1086,7 @@ impl Machine for Winder {
         let e = self.eval(s, torque);
         if self.elastic {
             let slack = if e.t.iter().any(|t| *t <= 0.0) { 1.0 } else { 0.0 };
-            out.copy_from_slice(&[
+            out[..N_ELASTIC].copy_from_slice(&[
                 e.w[0],
                 e.w[1],
                 e.vy,
@@ -992,6 +1100,10 @@ impl Machine for Winder {
                 e.brake_rate[0],
                 e.brake_rate[1],
             ]);
+            if self.cores.is_some() {
+                let own = |k: usize| e.shaft_acc[k].map_or(0.0, |a| a - e.acc[k]);
+                out[N_ELASTIC..].copy_from_slice(&[s[N_ELASTIC + 2], s[N_ELASTIC + 3], own(0), own(1)]);
+            }
         } else {
             out.copy_from_slice(&[e.w[0], e.w[1], e.acc[0], e.acc[1], e.brake_rate[0], e.brake_rate[1]]);
         }
@@ -1015,9 +1127,9 @@ impl Machine for Winder {
         }
     }
     fn motor_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
-        let w = if self.elastic { [s[3], s[4]] } else { [s[2], s[3]] };
+        let w = self.shafts(s, if self.elastic { [s[3], s[4]] } else { [s[2], s[3]] });
         for k in 0..2 {
-            pos[k] = self.ratio * s[k];
+            pos[k] = self.ratio * if self.cores.is_some() { s[k] + s[N_ELASTIC + k] } else { s[k] };
             vel[k] = self.ratio * w[k];
         }
     }
@@ -1159,26 +1271,72 @@ impl Machine for Winder {
     }
 
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        let kinds = vec!["eccentric"];
-        let part =
-            |roll| sim_core::FaultPart { id: format!("roll.{roll}"), kinds: kinds.clone(), needs: Some("web_stretch") };
-        let sensor = sim_core::FaultPart {
-            id: "dancer".into(),
-            kinds: vec!["sensor_drift"],
-            needs: Some("dancer.position_loop"),
-        };
-        ROLLS.map(part).into_iter().chain([sensor]).collect()
+        let part = |id: String, kinds: &[&'static str], needs| sim_core::FaultPart { id, kinds: kinds.to_vec(), needs };
+        let roll = |roll| part(format!("roll.{roll}"), &["eccentric", "core_slip"], Some("web_stretch"));
+        let brake = |roll| part(format!("brake.{roll}"), &["stuck_open"], Some("holding_brake"));
+        let dancer = [
+            part("dancer".into(), &["sensor_drift"], Some("dancer.position_loop")),
+            part("dancer".into(), &["pressure_lost"], None),
+        ];
+        ROLLS.map(roll).into_iter().chain(ROLLS.map(brake)).chain(dancer).collect()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
         if (part, kind) == ("dancer", "sensor_drift") {
             self.sensor_off = severity * self.sensor_off_at_full;
             return true;
         }
-        let Some(k) = ROLLS.iter().position(|r| part == format!("roll.{r}")).filter(|_| kind == "eccentric") else {
+        if (part, kind) == ("dancer", "pressure_lost") {
+            self.air = 1.0 + severity * (self.air_at_full - 1.0);
+            return true;
+        }
+        let Some((of, k)) = part.split_once('.').and_then(|(of, id)| Some((of, ROLLS.iter().position(|r| *r == id)?)))
+        else {
             return false;
         };
-        self.off_centre[k] = severity * self.off_centre_at_full;
+        match (of, kind) {
+            ("roll", "eccentric") => self.off_centre[k] = severity * self.off_centre_at_full,
+            ("brake", "stuck_open") => self.brake_open[k] = severity >= 0.5,
+            ("roll", "core_slip") => {
+                if let Some(cores) = &mut self.cores
+                    && (severity > 0.0 || cores.loose[k].is_some())
+                {
+                    let holds = if severity > 0.0 { (cores.full / severity).min(cores.sound) } else { cores.sound };
+                    cores.loose[k] = Some((holds, cores.loose[k].map_or(f64::NAN, |(_, rest)| rest)));
+                }
+            }
+            _ => return false,
+        }
         true
+    }
+
+    fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, _severity: f64) {
+        let Some(k) = ROLLS.iter().position(|r| part == format!("roll.{r}")).filter(|_| kind == "core_slip") else {
+            return;
+        };
+        let e = self.eval(state, &[0.0, 0.0]);
+        let web = [e.t[0] * e.r[0], -e.t[1] * e.r[1]][k];
+        if let Some(cores) = &mut self.cores
+            && let Some((most, rest)) = &mut cores.loose[k]
+            && rest.is_nan()
+        {
+            *rest = state[N_ELASTIC + k] + web.clamp(-*most, *most) / cores.spring[0];
+        }
+    }
+    /// Per roll whether its core has come loose and where it hangs.
+    fn breakage(&self) -> Vec<f64> {
+        let core = |c: &Option<(f64, f64)>| c.map_or([0.0, 0.0], |(_, rest)| [1.0, rest]);
+        self.cores.as_ref().map_or(Vec::new(), |c| c.loose.iter().flat_map(core).collect())
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        let Some(cores) = &mut self.cores else { return };
+        for (core, was) in cores.loose.iter_mut().zip(breakage.chunks(2)) {
+            if was[0] == 1.0 {
+                *core = Some((core.map_or(cores.sound, |(holds, _)| holds), was[1]));
+            }
+        }
+    }
+    fn take_fault_energy(&mut self) -> f64 {
+        self.cores.as_mut().map_or(0.0, |c| -std::mem::take(&mut c.heat))
     }
 
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
@@ -1198,6 +1356,9 @@ impl Machine for Winder {
     fn after_step(&mut self, s: &mut [f64], dt: f64) {
         if self.elastic && self.web.limit.is_finite() {
             self.slide_web(s);
+        }
+        if let Some(cores) = &mut self.cores {
+            cores.slide(&s[N_ELASTIC..], dt);
         }
         if self.drives_off {
             (self.trim_speed, self.trim_integral) = (0.0, 0.0);

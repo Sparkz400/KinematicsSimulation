@@ -306,7 +306,7 @@ impl Crane {
         mm[2 * n + 2] += self.masses[2];
         // An obstacle's push (`Crane::set_tool_force`) beside the weights: on the hook block (or the hook and load), on
         // the payload.
-        let (on_hook, on_payload) = self.push_on();
+        let (on_hook, on_payload) = self.push_on(s);
         add_body(&mut mm, &mut rhs, m1, &jp, [0.0; 3], [on_hook[0], on_hook[1], on_hook[2] - m1 * g]);
         if let Some(sl) = self.sling_state(s) {
             if m2 > 0.0 {

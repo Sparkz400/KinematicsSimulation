@@ -1029,6 +1029,7 @@ group-fault = Fehler
 quantity-fault-count = Wirksame Fehler
 quantity-fault-severity = Größte Fehlerschwere
 quantity-fault-tripped = Antriebe ausgelöst
+quantity-part-slid = Auf dem Werkzeug gerutscht
 quantity-fault-energy = Energie, die ein Fehler der Maschine entnommen hat
 group-contact = Berührung
 quantity-contact-force = Kontaktkraft

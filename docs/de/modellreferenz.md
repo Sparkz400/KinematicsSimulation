@@ -2956,7 +2956,7 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
 - **Die Maschine arbeitet mit dem, woraus sie gebaut wurde.** `set_fault(part, kind, severity)` ist eine Einstellung, kein Zuwachs: Eine
   Maschine behält ihre gebauten Werte und gibt die fehlerhaften als Funktion der Schwere, dieselbe Schwere ist also dieselbe
   Maschine, was auch vorher war. Nach `Sim::restore` und `Sim::reconfigure` setzt die Simulation jeden Fehler neu (eine neu gebaute
-  Maschine ist gesund); die Momentaufnahme trägt die Schweren, und der serialisierte Zustand der FMU hat das Format 10 (er trägt die Fehler selbst, ein auf einer anderen Instanz gesetzter Zustand hat also die eingespeisten).
+  Maschine ist gesund); die Momentaufnahme trägt die Schweren, und der serialisierte Zustand der FMU hat das Format 12 (er trägt die Fehler selbst, ein auf einer anderen Instanz gesetzter Zustand hat also die eingespeisten).
 - **Die Steuerung weiß es nicht.** Mit Fehlern in der Konfiguration und ausgeschaltetem `fault_options.controller_knows` behält die Simulation
   eine zweite, ohne sie gebaute Maschine (`model`), und die Steuerung liest diese (`Controller::update`: die Vorsteuerung, die
   erwartete Reibung, das Moment, mit dem die Überwachung vergleicht). Sie wird nie gerechnet; vor jedem Schritt bekommt sie, was die Maschine
@@ -2979,7 +2979,7 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   Grundschritt) nach ihrem Beginn aus, wo die Steuerung die gesunde Reibung erwartet; ein abgescherter Antriebsstrang des D3 löst nichts aus, da die
   Antriebe ihren Motoren folgen. Test `the_fault_report_says_what_the_monitoring_made_of_each_fault`. Noch nicht in den Ergebnissen von Python und
   MCP.
-- **Signale.** `fault.active_count`, `fault.severity_max`, `fault.tripped` (ein Antrieb hat abgeschaltet), `fault.energy` (J), am
+- **Signale.** `fault.active_count`, `fault.severity_max`, `fault.tripped` (ein Antrieb hat abgeschaltet), `fault.energy` (J), `fault.part_slid` (m, wie weit das Teil auf seinem Werkzeug gerutscht ist), am
   Ende der Signalliste, 0 ohne Fehler: Eine Signalliste, die von der Konfiguration abhängt, taugte nicht für eine FMU.
 - **Was sich löst: Rutschen** (`sim_core::Loose`, `Machine::loose`; `mech::Gearbox::slide`, `Belt::pay_out`, das `slide_web` des Wicklers). Eine
   Verbindung eines Antriebsstrangs hält eine Grenze M_max: Vollwert × das Spitzenmoment des Motors / Schwere, am
@@ -2999,7 +2999,8 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   axial loses Festlager in m am Schlitten der Spindel, ein Spiel c in den Bolzen einer Parallelmaschine als c / l an einem
   Antrieb mit der Armlänge l (die ganze Trägheit des Arms steht dann auf der Plattformseite des Spiels). Von Hand: Der tote
   Gang einer langsamen Hin- und Rückbewegung ist das Spiel, 0,2 mm bei einer Bohrung mit 0,01 rad an 20 mm. Bei der Schwere 0 ist die Grenze
-  unendlich und das Spiel 0, und gerechnet wird bis auf das Bit wie gesund.
+  unendlich und das Spiel 0, und gerechnet wird bis auf das Bit wie gesund. Die Teleskopwelle eines Deltas und ihre Kreuzgelenke haben
+  ihr Spiel in rad um die Welle; das Werkzeug des T-Portals an seinem Flansch eine Totzone in der Neigung der Z-Achse (`tool`/`loose_on_flange`).
 - **Der Reibungsfehler der Führung** (Einzelachse `guide`, T-Portal `guide.x` und `guide.z`, `friction`): Coulomb-, Haft- und viskose Reibung der Führung mal
   1 + severity (A - 1), A das Gesetz `guide_friction_at_full` (`faults.toml`, `[estimate]` 5, eine Führung, die ihre
   Schmierung verloren hat oder im Schmutz läuft, hat das Drei- bis Zehnfache ihrer Reibung). Von Hand: Schwere 0,5 und A = 5 geben 3; eine Rampe von
@@ -3038,6 +3039,28 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   übertragenen Kraft an der Steigung des Fehlers, der wechselnde Radius von Scheibe und Rolle (nur ihr Moment) und die Resonanz eines gerissenen Laufrings
   (seine Welligkeit ist ein Sinus bei der Überrollfrequenz, kein Aufprall). Die Elemente werden in jeder Stufe der Integration ausgewertet, ihre Arbeit
   wird mit dem Zustand integriert und in der Zeile `fault` der Bilanz gebucht; bei der Schwere 0 gibt es keine, und der Schritt ist der gesunde.
+- **Riemen, die verlaufen, an einer Stelle rutschen oder an einer losen Platte hängen** (`disturb.toml`, `inject::LOOSE_KINDS`). Die Reibung der Bordscheibe ist
+  0,03 P r / i am Motor (P die Vorspannung, r der Radius der Scheibe, i die Übersetzung). Ein Riemen, der nach dem Weg s ab der Stelle, an der er gerade läuft, zur Seite wandert, bremst mit
+  2 P clamp(Schwere × s / 0,2 m − 1, 0, 1). Eine Umlenkrolle mit dem Schlag e verlängert den Riemen um 2 e sin(s / r_Rolle); die beiden Federn EA / L geben dem Schlitten davon den Anteil
+  L_Seite / L, L die Schlaufe und L_Seite das Stück zwischen Schlitten und Motorscheibe ohne die Rolle. Ein kahles Stück ist das Rutschen von oben, dessen Grenze nur
+  gilt, solange der Winkel des Motors das Stück auf der Scheibe hat (`disturb::Element::Gate`, in jedem Schritt nachgesehen). Eine lose Klemmplatte ist ein Spiel im Weg des Riemens
+  am Schlitten, durch r ein Winkel an der Scheibe. Eine Seitenlast F_a auf das Lager einer Scheibe zählt nach ISO 281 für ein Rillenkugellager: P = 0,56 F_r + 1,99 F_a, wo
+  F_a / F_r über 0,22 liegt, darunter F_r (die Zeile der leichten Axiallasten, wie in den technischen Unterlagen von New Hampshire Ball Bearings).
+- **Ein Wellgetriebe, das überspringt** (`gearbox`/`ratcheting`, `mech::Gearbox::slide`): Der Flexspline hat zwei Zähne weniger als der Circular Spline, 2 i Stück, ein
+  Zahn ist also π / i am Abtrieb. Über der Grenze M gehen die Zähne auseinander, übertragen 0,2 M, solange sie aufreiten, und greifen beim nächsten Vielfachen von π / i wieder; die Energie dafür,
+  (M² − (0,2 M)²) / (2 K₁) aus der Feder und 0,2 M über den Rest des Wegs, ist die Zeile `fault`. Der Geber des Motors sieht es nicht. Ein Gelenk, das
+  stehen bleibt, während die Zähne aufreiten, bleibt zwischen zwei Eingriffen, bis es weiterbewegt wird.
+- **Eine krumme Spindel** (`screw`/`bent`): m y'' + c y' + k (y − e exp(iωt)) = 0 der ersten Biegeform der Welle, die Masse die halbe der Welle und die kritische Drehzahl
+  die ihrer Bemessung, (λ / l)² √(E / ρ) d / 4: y = e / √((1 − ρ²)² + (2 ζ ρ)²). Der Dämpfer nimmt dem Antrieb c ω² y², ein Moment c ω y² an der Welle. Das Schleppen ist das stationäre zur
+  augenblicklichen Drehzahl (die Zeit zum Aufschaukeln, 1 / (ζ ω_c), fehlt); die Seitenkraft der Welle auf Mutter und Lager ist nicht modelliert.
+- **Führungen** (`guide`/`play`, `rail_bowed`, `rail_sag`): Was eine Führung quer zu ihrem Weg tut, zeigt sich an den anderen Linearachsen der Maschine als Fehler ihrer
+  Übertragung: e = 0,2 mm sin(π u) über die Länge der Schiene, oder bei einem Spiel e = die eigene Verformung des Antriebsstrangs innerhalb von ± 50 µm, so dass dort nichts
+  den Schlitten hält. Eine Schiene über die doppelte Stützweite hat ein Achtel ihrer Biegesteifigkeit (F L³ / 48 E I). Das Kippen um die eigenen Achsen der Führung fehlt: Nur
+  Maschinen mit `carriage_modes` drehen sich dort.
+- **Der Luftspalt des Linearmotors**: Die Anziehung geht mit B², die Kraftkonstante mit B; ein Spalt, der die Anziehung auf das a-Fache bringt, ändert Kraftkonstante und Gegenspannung
+  also auf das √a-Fache (`DriveFaults::gap`).
+- **Eine Rolle neben ihrer Achse und eine Bahn in Falten** (Wickler): Bahngeschwindigkeit und Hebel sind beide r + e cos φ, die Leistung ist also auf beiden Seiten dieselbe; in Falten trägt die halbe Breite,
+  mit dem halben E.
 - **Diagnose** (`diagnose.rs`, `pattern.rs`): der Zyklus mit und ohne die Fehler, ab dem Start über zwei Durchläufe, in Mitteln über 0,25 ms.
   Die Signale werden nach RMS(fehlerhaft - gesund) / (max - min des gesunden) geordnet. Der Ort wird in dem gesucht, was jeden Motor belastet, und nicht im
   Signal, das nachschwingt: ΔLast = ΔMoment - J Δω̇, J die starre Trägheit, solange die Achsen der beiden Maschinen auf 2 % ihres
@@ -3125,6 +3148,21 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   zur Lage hinzu, die der Geber liest: Die Achse ruht 0,2 rad / 5 x 0,02 m = 0,8 mm zu kurz (auf 2 %, Test
   `an_encoder_with_an_offset_leaves_the_carriage_short_by_the_offset_over_the_ratio`). Die Energiebilanz schließt mit einem
   Motor, der Fluss verloren hat.
+- **Im Motor und in seinem Umrichter** (`motor_faults.rs`; e der elektrische Winkel p θ, null, wo die Gegenspannung der Phase a liegt). Ein kurzgeschlossener Anteil m der Windungen einer Phase ist eine eigene
+  Wicklung: Gegenspannung m E, Widerstand m R, Induktivität m² L. Sie nimmt dem Läufer m E² / (R (1 + (ω m L / R)²)) und verheizt es in der Wicklung; die Phase gibt noch 1 − 2/3 m sin² e
+  des Moments. Ein Transistor, der nicht einschaltet, nimmt 1 − sin² e von den Halbwellen einer Richtung. Zwei vertauschte Phasen drehen den Stromzeiger
+  andersherum: Einem Servomotor bleibt −cos 2 e, ein gesteuerter Motor läuft gespiegelt. Drei Hallsensoren geben die Mitte jedes Sechstels einer Umdrehung, im Mittel 3 / π = 0,955 des Moments; klemmt
+  einer, 2 / π = 0,637. Ein Fehler des Stromsensors der Phase a ist zu 2/3 ein Fehler längs der Phase a, auf der q-Achse das −sin e-Fache davon. Ein Läufer mit gebrochenem Stab hat
+  längs einer mitdrehenden Achse mehr Widerstand: Bei kleinem Schlupf ist das Moment 1 − x / (1 + x) sin² des Schlupfwinkels, x der zusätzliche Widerstand. Nicht modelliert: die heiße Stelle
+  in den kurzgeschlossenen Windungen, das Feld der dritten Oberwelle des Stabs, der magnetische Zug eines unwuchtigen Läufers.
+- **Ein Kühlkörper ohne seinen Lüfter**: x' = (s (1 + a) (i / i_nenn)² − x) / (τ (1 + a)), x seine Erwärmung bezogen auf die, ab der der Antrieb zurücknimmt, a der zusätzliche Widerstand; die Stromgrenze
+  ist 1 − (x − 1) / Band. Gerechnet wird das nur mit dem Fehler, ab einem kalten Kühlkörper zu seinem Beginn.
+- **Das Netz ohne eine Phase** (`SupplyFaults::phase_lost`): Der Gleichrichter hält den Zwischenkreis auf abs(sin 2π f t) seiner Spitze; zwischen den Halbwellen speisen also nur die Kondensatoren
+  die Antriebe, und die Spannung fällt mit C U dU = −P dt. Die Impedanz des Netzes ist nicht modelliert, wie beim gesunden Gleichrichter.
+- **Referenzfahrt und Schalter** (`switches.rs`): Die Maschine referenziert beim Start und bei jedem Einschalten. Ein verrutschter Schalter verschiebt, was der Geber liest, solange die Antriebe ein sind;
+  ein späterer Fehler zeigt sich bei der nächsten Referenzfahrt, wie an der Maschine. Nach einem Endschalter wird in jedem Schritt gesehen, an der Achse selbst und nicht an ihrem Messwert, und nur, solange sich die Achse
+  nach außen bewegt.
+- **Uhren, die auseinanderlaufen** (`sync_lost`, `clock_drift`): Der Sollwert des Antriebs ist x v T alt, x der Anteil eines Takts T, um den die Uhren auseinander sind, von 0 bis 1 und wieder von vorn.
 - **Ein gerissener Riemen** (T-Portal `belt.1` bis `belt.3`, `cut`): Ab Schwere 0,5 sind die Kraft des Abschnitts und die auf sein
   Material 0, und seine Dehnungsenergie und sein Dämpfungsverlust fallen weg (nie `ea = 0`, durch das geteilt wird); die Masse des Riemens
   bewegt sich weiter wie zuvor. Mit einer Dehnung von T^2 L / (2 EA) ist die Energie, die er enthielt, die Zeile `fault` (ein Abschnitt bei 300 N, 1,9 m,
@@ -3175,6 +3213,30 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   Strecke. Eine Trommel mit dem Seil auf seinen eigenen Windungen gibt beim l der Trommel l + δ (l − l_start) ab, und das Seil zieht sie mit dem
   (1 + δ)-Fachen seiner Kraft, die Leistung ist also auf beiden Seiten dieselbe. Bei gehaltenen Trommeln geht die Plattform dorthin, wo die Federn EA / l wieder
   im Gleichgewicht sind.
+- **Eine schiefe Maschine, ein warmes Gestell, ein Boden, der schwingt** (`base`/`not_level`, `frame`/`warmed`, `floor`/`vibrates`; [`base.rs`](../../crates/sim-components/src/base.rs)): Steht das Gestell um θ um x und y schief, wirkt das Gewicht mit
+  w = g × θ längs des Gestells auf alles, was sich bewegt: v'' = v₀'' + M⁻¹ Aᵀ w, A der Impuls der Maschine je Koordinatengeschwindigkeit; seine Energie steht mit der des Gewichts in der Bilanz. Ein warmes Gestell trägt das Werkzeug
+  um α ΔT mal seinem Platz am Gestell davon, im Raum und nicht an den Antrieben. Ein Boden bewegt die Füße der Federn unter dem Fundament: K u + C u' auf das Fundament, u = v / (2π f) sin 2π f t.
+- **Anschläge und Schläuche** (`stop`, `hose`): Federn zwischen einer Achse und dem Gestell auf der eigenen Koordinate der Achse, in jeder Stufe ausgewertet. Ein nach innen gerückter Anschlag ist ein zweiter mit der
+  Steifigkeit der Konfiguration; der Schlauch eines Arms ist eine Feder nach beiden Seiten seines Platzes, ein hängen gebliebener nur jenseits davon.
+- **Ausgeschlagene Gelenke eines Arms** (`link.<n>`, `joint`, `bar.<n>`): In verschlissenen Lagern kippt das Glied quer zur Gelenkachse auf die Seite, auf die es die Gewichte dahinter drücken, und fällt hinüber, wo sich deren Moment
+  umkehrt; der Flansch folgt. Das Kippen misst etwa 1e-3 rad und bewegt kein Gewicht, das zählt. Lose Schrauben geben ihr Spiel zu dem des Getriebes und zum Kippen. Ein Glied, das nachgibt, knickt in seiner Mitte mit
+  (|M| − M_y) / d, solange sein Gelenk mehr als M_y = Gesetz / Schwere überträgt; der Knick bleibt, und d (Geschwindigkeit)² ist als Verlust gebucht. Eine lose Stange lässt den Unterarm frei wippen, um je ein halbes Spiel ihrer zwei Bolzen durch ihren Hebel c, bevor ihre Feder hält.
+- **Eine Stange eines Deltas, die da ist, aber nicht wie gebaut** (`rod.<n>`; [`loose.rs`](../../crates/sim-components/src/loose.rs), [`lengths.rs`](../../crates/sim-components/src/lengths.rs)): An den Deltas, deren Plattform sich lösen kann, hängt sie
+  von Anfang an als freier Körper an sechs Stangen, wie bei der gebrochenen Stange. Ein Bogen b (eine halbe Sinuswelle über die Länge L) bringt die Enden um (π b)² / (4 L) näher und gibt je Newton um b² L / (2 E I) mehr nach. Eine festsitzende Kugel hält
+  das Drehen der Plattform gegen die Stange mit dem Moment M, auch als Kräftepaar M / L an den Enden der Stange. Eine verschlissene Kugel bewegt sich in ihrer Pfanne ringsum um das Spiel; eine Pfanne an schwachen Federn hebt sich über deren Zug ab und ist nach ihrer Tiefe
+  herunter; eine gelöste ist es gleich. Die Stange ist dann ein eigener Körper mit ihren zwei Enden als Koordinaten (12 Zustände) und hängt am Arm, wenn die Kugel heraus ist. Am D2 und am H4, deren Plattform die anderen Stangen gerade halten, verschiebt eine falsche Länge die Mitte
+  des Paars um die Hälfte. Ein zu langer Oberarm ist Geometrie allein der Strecke. Nicht modelliert: der Winkel, bei dem eine Kugel herausspringt, und Stangen, die einander oder die Arme berühren.
+- **Die Seile eines Seilroboters** (`cable.<n>`; [`faults.rs`](../../crates/machine-cable-robot/src/faults.rs)): Zu viel abgewickeltes Seil und Kriechen verlängern seine freie Länge; ausgefranst hat es weniger Litzen (E A) und reißt endgültig über dem Rest seiner Bruchlast. Ein Seil neben seiner Rolle
+  läuft gerade von der Trommel weg. Ein hängen gebliebenes hängt auf halbem Weg seines damaligen Laufs fest: Das Stück dahinter zieht von dort mit seinem E A durch seine eigene Länge, das Stück der Trommel folgt der Plattform nicht mehr, und wo die beiden Zugkräfte weiter auseinanderliegen, als die Stelle hält,
+  rutscht das Seil hindurch.
+- **Räder, Brückenträger und Haken eines Krans** (`wheel.<Achse>`, `crossbeam`, `hook`): Ein Rad auf Fett ist eine Verbindung, die bei einem Anteil des Spitzenmoments rutscht (oben); nur auf einer Seite, mit `bridge_skew`, stellt sich die Brücke schief, um den Unterschied der Zugkräfte beider
+  Seiten mal der halben Spurweite durch die Steifigkeit gegen das Schiefstellen. Ein hängen gebliebener Haken hängt an einer Feder an seinem damaligen Platz.
+- **Hülsen, Bremsen und Tänzer eines Wicklers** (`roll.<id>`/`core_slip`, `brake.<id>`, `dancer`): Die Welle der Rolle hat einen eigenen Winkel und eine eigene Drehzahl; eine steife Drehfeder verbindet sie mit der Rolle und rutscht bei dem Moment, das ihre Reibung hält. Der Tänzer ohne Luft behält sein Gewicht.
+- **Verschlissene Bolzen und Kurven** (`rod`, `toggle`, `cam`; [`pin.rs`](../../crates/machine-crank-cam/src/pin.rs)): Der Schieber hat eine eigene Koordinate g jenseits des Platzes, den ihm die Glieder geben, F(g) = 0, solange |g| < c / 2, und darüber eine steife Feder mit Dämpfer; der Antrieb spürt F x'. Das Spiel liegt längs der
+  Führung des Schiebers. Eine verschlissene Kurve hebt um h (1 − w / h_max).
+- **Was ein Greifer nicht mehr hält** (`gripper`, `payload`; [`letting_go.rs`](../../crates/sim-components/src/letting_go.rs)): Ein Leck Q_l (beim Endvakuum p_v) gegen den Volumenstrom Q des Erzeugers lässt p_v / (1 + Q_l / Q) übrig, erreicht mit V p_v / (Q + Q_l). Backen halten 2 μ N quer
+  und N längs x. Was das Teil verlangt, ist das, was `gripper-hold` ausrechnet; darüber ist es bis zum nächsten Greifen verloren. Ein Teil, das auf seinem Werkzeug steht, rutscht, wo das Werkzeug mehr als μ (g + a_z) verlangt: Die Maschine trägt dann keine Nutzlast, sondern deren Gewicht und Reibung,
+  das Teil folgt mit der Beschleunigung der Reibung, und jenseits von `part_lost_at_m` ist es herunter. Die Energie der Teile bei diesen Wechseln ist die Zeile `fault`. Mit `effects.gripper_dynamics` wirken die Fehler des Greifers stattdessen in dessen Modell (Leck, Endvakuum, Reibung, Antrieb der Backen), und dieses sagt, was rutscht und was verloren geht; ein Teil, das hängen bleibt, bleibt auf der Nachgiebigkeit des Greifers.
 
 ## Aufnehmen vom Förderband
 

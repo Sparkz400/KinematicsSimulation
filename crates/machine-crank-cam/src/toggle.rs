@@ -71,6 +71,7 @@
 //! (`ratings.frame_max_deflection_m`).
 
 use crate::crank::slider_motion;
+use crate::pin::{self, Pin, gap};
 use crate::{Table, axis, gravity, machine, master, payload};
 use sim_components::cam::Cam;
 use sim_components::chain::Mechanism;
@@ -120,6 +121,8 @@ pub struct TogglePress {
     /// What the frame and the links are rated for, N.
     pub rated_force: f64,
     pub cam: Option<(Cam, CamMaster)>,
+    /// `toggle/pin_worn`, where the config asks for it.
+    pin: Option<Pin>,
     /// Limits of the link, rod and frame checks (infinite: no check).
     limits: [f64; 3],
 }
@@ -320,6 +323,7 @@ impl TogglePress {
             drive_force: 0.0,
             rated_force: cfg.positive("ratings.rated_press_force_n")?,
             cam: master.map(|m| (cam, m)),
+            pin: Pin::from_config(cfg, "pin_worn")?,
             limits: ["link_max_force_n", "rod_max_force_n", "frame_max_deflection_m"]
                 .map(|k| cfg.f64(&format!("ratings.{k}")).unwrap_or(f64::INFINITY)),
         })
@@ -439,9 +443,21 @@ impl TogglePress {
             return (0.0, 0.0);
         }
         let p = self.pose(q);
-        let share = (1.0 + p.x[1] * speed / self.smoothing).clamp(0.0, 1.0);
-        let force = self.press_force_at(self.a + self.b - p.x[0]) * share;
+        self.press_at(p.x[0], p.x[1] * speed)
+    }
+    /// The same with the ram at x and its speed.
+    fn press_at(&self, x: f64, speed: f64) -> (f64, f64) {
+        if self.process.is_none() {
+            return (0.0, 0.0);
+        }
+        let share = (1.0 + speed / self.smoothing).clamp(0.0, 1.0);
+        let force = self.press_force_at(self.a + self.b - x) * share;
         (force, self.frame.map_or(0.0, |k| force / k))
+    }
+
+    /// The pin at the ram, once it is worn.
+    fn worn(&self) -> Option<&Pin> {
+        self.pin.as_ref().filter(|p| p.free)
     }
 
     /// The forces of the upper link, the lower link and the rod or the screw (compression positive), N, at the joint's
@@ -451,13 +467,26 @@ impl TogglePress {
     /// carried by the nut beside the trunnion: the knee pushes it across the screw with
     /// S = (J_s alpha'' + m_s g l_s cos(alpha)) / l, and feels -S n.
     pub fn link_forces(&self, q: f64, speed: f64, acc: f64) -> [f64; 3] {
-        let (a, b) = (self.a, self.b);
         let p = self.pose(q);
         let (force, _) = self.press_force(q, speed);
         let ram_acc = p.x[2] * speed * speed + p.x[1] * acc;
+        self.link_forces_under(self.m_x() * (ram_acc - self.g) + force, q, speed, acc)
+    }
+    /// The same from the joints, with what a worn pin gives the ram.
+    fn links_now(&self, q: &[f64], qd: &[f64], qdd: &[f64]) -> [f64; 3] {
+        let ([g, gd, _], [at, speed, acc]) = (gap(q, qd, &[]), [q[0], qd[0], qdd[0]]);
+        match self.worn() {
+            Some(pin) => self.link_forces_under(pin.hold(self.m_x(), g, gd)[0], at, speed, acc),
+            None => self.link_forces(at, speed, acc),
+        }
+    }
+    /// The same with the lower link's push on the ram along the guide, C_b w / b.
+    fn link_forces_under(&self, push: f64, q: f64, speed: f64, acc: f64) -> [f64; 3] {
+        let (a, b) = (self.a, self.b);
+        let p = self.pose(q);
         let (sp, cp) = p.phi[0].sin_cos();
         let w = p.x[0] - a * cp;
-        let lower = (self.m_x() * (ram_acc - self.g) + force) * b / w;
+        let lower = push * b / w;
         let (phi_v, phi_a) = (p.phi[1] * speed, p.phi[2] * speed * speed + p.phi[1] * acc);
         let across = (-self.m_upper * self.g * a * sp / 2.0 - self.m_upper * a * a / 3.0 * phi_a) / a;
         let knee_acc = [a * cp * phi_a - a * sp * phi_v * phi_v, a * sp * phi_a + a * cp * phi_v * phi_v];
@@ -568,8 +597,9 @@ impl Mechanism for TogglePress {
         use sim_components::base::{add_point, add_spin};
         let (p, w) = (self.pose(q[0]), qd[0]);
         let at = |v: [f64; 2]| [v[0], 0.0, v[1]];
-        let (force, _) = self.press_force(q[0], w);
-        let ram = -p.x[0];
+        let [g, gd, _] = gap(q, qd, &[]);
+        let (ram, ram_v) = (-(p.x[0] + g), -(p.x[1] * w + gd));
+        let (force, _) = self.press_at(-ram, -ram_v);
         let mut f = sim_core::FrameMomentum {
             gravity: [0.0, 0.0, -self.g],
             external: [0.0, 0.0, force],
@@ -584,7 +614,7 @@ impl Mechanism for TogglePress {
         add_point(&mut f, self.m_knee, at(p.knee), knee_v);
         add_point(&mut f, self.m_upper, at([p.knee[0] / 2.0, p.knee[1] / 2.0]), knee_v.map(|v| v / 2.0));
         add_spin(&mut f, [0.0, -1.0, 0.0], self.m_upper * self.a * self.a / 12.0, phi_v);
-        add_point(&mut f, self.m_x(), [0.0, 0.0, ram], [0.0, 0.0, -p.x[1] * w]);
+        add_point(&mut f, self.m_x(), [0.0, 0.0, ram], [0.0, 0.0, ram_v]);
         add_spin(&mut f, [0.0, -1.0, 0.0], self.j_swing - self.m_swing * l * l, turn);
         match self.knee_drive {
             Knee::Crank { .. } => f.angular[1] -= rotor_spin[0],
@@ -605,13 +635,24 @@ impl Mechanism for TogglePress {
         let rise =
             self.j_knee() * p.phi[1] * p.phi[2] + self.m_x() * p.x[1] * p.x[2] + self.j_swing * p.swing[1] * p.swing[2];
         bias[0] = rise * qd[0] * qd[0] + gravity;
+        if self.pin.is_some() {
+            let ([g, gd, _], m, [x, x1, x2]) = (gap(q, qd, &[]), self.m_x(), p.x);
+            let own = self.worn().map(|pin| {
+                let process = self.press_at(x + g, x1 * qd[0] + gd).0;
+                [process - m * self.g, process, pin.hold(m, g, gd)[0]]
+            });
+            pin::on_its_own(mass, bias, [m, x1, x2], qd[0], own);
+        }
     }
+    crate::pin::pin_joint!("toggle", "pin_worn", "group-toggle");
     fn potential(&self, q: &[f64]) -> f64 {
         let p = self.pose(q[0]);
+        let pin = self.worn().map_or(0.0, |pin| pin.hold(self.m_x(), q[1], 0.0)[1]);
         self.g
             * (self.m_swing * (self.centre[1] + self.swing_lever * p.swing[0].sin())
                 - (self.m_knee + self.m_upper / 2.0) * self.a * p.phi[0].cos()
-                - self.m_x() * p.x[0])
+                - self.m_x() * (p.x[0] + q.get(1).copied().unwrap_or(0.0)))
+            + pin
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.payload_share = if attached { 1.0 } else { 0.0 };
@@ -627,7 +668,15 @@ impl Mechanism for TogglePress {
         self.process.is_some()
     }
     fn process_torque(&self, q: &[f64], qd: &[f64], out: &mut [f64]) {
-        out[0] -= self.press_force(q[0], qd[0]).0 * self.pose(q[0]).x[1];
+        // (With a worn pin it acts on the ram's own joint, in `dynamics`.)
+        if self.worn().is_none() {
+            out[0] -= self.press_force(q[0], qd[0]).0 * self.pose(q[0]).x[1];
+        }
+    }
+    fn process_power(&self, q: &[f64], qd: &[f64]) -> Option<f64> {
+        let ([x, x1, _], [g, gd, _]) = (self.pose(q[0]).x, gap(q, qd, &[]));
+        let v = x1 * qd[0] + gd;
+        self.worn().map(|_| -self.press_at(x + g, v).0 * v)
     }
     fn cam(&self) -> Option<CamMaster> {
         self.cam.as_ref().map(|(_, m)| *m)
@@ -684,12 +733,21 @@ impl Mechanism for TogglePress {
     }
     fn signals_with_jerk(&self, q: &[f64], qd: &[f64], qdd: &[f64], qddd: &[f64], drive: &[f64], out: &mut Vec<f64>) {
         let p = self.pose(q[0]);
-        let (force, stretch) = self.press_force(q[0], qd[0]);
+        let (mut force, mut stretch) = self.press_force(q[0], qd[0]);
         let capacity = self.capacity(q[0]);
-        let [upper, lower, rod] = self.link_forces(q[0], qd[0], qdd[0]);
+        let [upper, lower, rod] = self.links_now(q, qd, qdd);
         // The frame's stretch changes with the angle and (where the force fades as the ram rises) with the speed.
-        let (h, at) = (1e-7, |q: f64, w: f64| self.press_force(q, w).1);
-        let (q, w, a) = (q[0], qd[0], qdd[0]);
+        // (With a worn pin by the ram's own place and speed; what the ram's jerk adds where the force fades is left out then.)
+        let own = self.worn().is_some();
+        let at = |q: f64, w: f64| if own { self.press_at(q, w).1 } else { self.press_force(q, w).1 };
+        let (h, crank, mut jerk) = (1e-7, q[0], qddd[0]);
+        let ([g, gd, gdd], (mut q, mut w, mut a)) = (gap(q, qd, qdd), (q[0], qd[0], qdd[0]));
+        let mut ram = [p.x[0], p.x[1] * w, p.x[2] * w * w + p.x[1] * a];
+        if own {
+            ram = [ram[0] + g, ram[1] + gd, ram[2] + gdd];
+            (force, stretch) = self.press_at(ram[0], ram[1]);
+            ([q, w, a], jerk) = (ram, 0.0);
+        }
         let stretch_rate =
             (at(q + h, w) - at(q - h, w)) / (2.0 * h) * w + (at(q, w + h) - at(q, w - h)) / (2.0 * h) * a;
         // Its second derivative s_qq w^2 + 2 s_qw w a + s_ww a^2 + s_q a + s_w j (a wider step for the second
@@ -699,12 +757,12 @@ impl Mechanism for TogglePress {
             + (at(q + k, w + k) - at(q + k, w - k) - at(q - k, w + k) + at(q - k, w - k)) / (2.0 * k * k) * w * a
             + (at(q, w + k) - 2.0 * s + at(q, w - k)) / (k * k) * a * a
             + (at(q + h, w) - at(q - h, w)) / (2.0 * h) * a
-            + (at(q, w + h) - at(q, w - h)) / (2.0 * h) * qddd[0];
+            + (at(q, w + h) - at(q, w - h)) / (2.0 * h) * jerk;
         out.extend([
-            self.a + self.b - p.x[0] + stretch,
+            self.a + self.b - ram[0] + stretch,
             // The height is a + b - x + stretch, so its derivatives carry the minus sign of x (x is positive down).
-            -p.x[1] * w + stretch_rate,
-            -(p.x[2] * w * w + p.x[1] * a) + stretch_acc,
+            -ram[1] + stretch_rate,
+            -ram[2] + stretch_acc,
             p.x[1],
             force,
             capacity,
@@ -713,7 +771,7 @@ impl Mechanism for TogglePress {
             upper,
             lower,
             rod,
-            self.inertia(q),
+            self.inertia(crank),
         ]);
         if let Knee::Screw { screw, .. } = &self.knee_drive {
             screw.signals(w, drive[0], out);
@@ -757,8 +815,9 @@ impl Mechanism for TogglePress {
     fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
         let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
         let p = self.pose(q[0]);
-        let ([upper, lower, rod], (press, _)) = (self.link_forces(q[0], qd[0], qdd[0]), self.press_force(q[0], qd[0]));
-        let ram = [0.0, -p.x[0]];
+        let [g, gd, _] = gap(q, qd, &[]);
+        let ([upper, lower, rod], x) = (self.links_now(q, qd, qdd), p.x[0] + g);
+        let ((press, _), ram) = (self.press_at(x, p.x[1] * qd[0] + gd), [0.0, -x]);
         let mut put = |at: [f64; 2], force: [f64; 2], owner_key| {
             out.push(sim_core::Arrow { pos: [at[0], 0.0, at[1]], force: [force[0], 0.0, force[1]], owner_key });
         };
@@ -782,9 +841,10 @@ impl Mechanism for TogglePress {
         use crate::draw::*;
         let (a, b) = (self.a, self.b);
         let p = self.pose(q[0]);
-        let (_, stretch) = self.press_force(q[0], 0.0);
+        let x = p.x[0] + q.get(1).copied().unwrap_or(0.0);
+        let (_, stretch) = self.press_at(x, 0.0);
         let at = |v: [f64; 2], y: f64| [v[0], y, v[1]];
-        let ram = -(p.x[0] - out.exaggeration * stretch);
+        let ram = -(x - out.exaggeration * stretch);
         // The bed's top 5 mm below the die at the dead centre: the part's thickness.
         let bottom = -(a + b) - 0.13;
         out.parts.push(Part::new("crown", Shape::Box { size: [0.36, 0.2, 0.05] }, [0.0, 0.0, 0.05], GREY));

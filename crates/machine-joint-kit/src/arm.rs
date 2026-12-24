@@ -755,6 +755,17 @@ struct Rocking {
     /// k c^2 (N m/rad) and c_a c^2 (N m s/rad).
     stiffness: f64,
     damping: f64,
+    /// How far it turns either way before the rod holds it, rad: the clearance of the rod's two worn pins over c (`bar.<n>/joint_loose`),
+    /// now and at severity 1.
+    play: f64,
+    play_at_full: f64,
+}
+
+impl Rocking {
+    /// The part of the turn `r` that lies in the pins' play, which strains nothing.
+    fn idle(&self, r: f64) -> f64 {
+        r.clamp(-self.play, self.play)
+    }
 }
 
 fn rocking(
@@ -796,7 +807,8 @@ fn rocking(
     if !bars.iter().any(|b| b.on < first && b.turns >= first && b.closure.is_none() && b.inertial.mass > 0.0) {
         return Err(bad("bars_on (a crank pinned before the forearm, turning with it)"));
     }
-    Ok(Some(Rocking { column, first, stiffness: k * lever, damping: c * lever }))
+    let play_at_full = sim_components::inject::law(cfg, "pin_clearance_at_full_m")? / lever.sqrt();
+    Ok(Some(Rocking { column, first, stiffness: k * lever, damping: c * lever, play: 0.0, play_at_full }))
 }
 
 /// The momentum of `bodies` about the base's origin: sum m v and sum c x m v + I w.
@@ -1281,7 +1293,8 @@ impl Arm {
 
     /// The flange's orientation and position at the motors' joints.
     fn tip(&self, q: &[f64]) -> (M3, V3) {
-        self.chain.tip(&self.full(q))
+        let at = self.chain.tip(&self.full(q));
+        if self.tips() { self.tipped(q, at) } else { at }
     }
 
     /// The payload fixed to the last body, the share of it carried; on the swing it is the swing's body instead.
@@ -2053,6 +2066,10 @@ impl Mechanism for Arm {
         // The rod's damper on the rocking (its row of the losses, `loss_power`).
         if let (Some(rock), Some(rate)) = (&self.rocking, qd.get(n)) {
             bias[n] += rock.damping * rate;
+            // (The spring of `passive_joints` pulls on the whole of r.)
+            if rock.play > 0.0 {
+                bias[n] -= rock.stiffness * rock.idle(q[n]);
+            }
         }
     }
     fn potential(&self, q: &[f64]) -> f64 {
@@ -2063,10 +2080,18 @@ impl Mechanism for Arm {
             let states = self.bodies(q, &vec![0.0; q.len()]);
             states[states.len() - self.bars.len()..].iter().map(|b| b.inertial.mass * self.g * b.com[2]).sum()
         };
-        bars + match self.swing.is_some() && self.attached {
-            true => self.moving.potential(&qm, self.g, None),
-            false => self.chain.potential(&qm[..self.chain.len()], self.g, self.extra()),
-        }
+        let loose = match (&self.rocking, q.get(self.ratios.len())) {
+            (Some(rock), Some(&r)) if rock.play > 0.0 => {
+                0.5 * rock.stiffness * ((r - rock.idle(r)).powi(2) - r.powi(2))
+            }
+            _ => 0.0,
+        };
+        loose
+            + bars
+            + match self.swing.is_some() && self.attached {
+                true => self.moving.potential(&qm, self.g, None),
+                false => self.chain.potential(&qm[..self.chain.len()], self.g, self.extra()),
+            }
     }
     /// The rocking on the rod's spring (`Rocking`; its damper in `dynamics`, its loss in its own row, `loss_row`),
     /// then the swing's two.
@@ -2163,10 +2188,19 @@ impl Mechanism for Arm {
             self.run_through(k, q, qd);
         }
     }
+    fn weak(&self) -> bool {
+        self.failures.as_ref().is_some_and(|f| f.weak())
+    }
+    fn yields(&mut self, load: &[f64], dt: f64) -> bool {
+        self.give(load, dt)
+    }
     fn dead_modes(&self) -> Vec<usize> {
         // Two-way only the first shapes are states (`lean`).
         let states = self.bending.iter().filter(|l| !(self.reaction && l.second));
         states.enumerate().filter(|(_, l)| self.dead(l)).map(|(i, _)| i).collect()
+    }
+    fn falling(&self) -> bool {
+        self.failures.as_ref().is_some_and(|f| !f.fallen.is_empty())
     }
     fn fall(&mut self, dt: f64, around: &sim_components::collision::Bodies) {
         let g = self.g;

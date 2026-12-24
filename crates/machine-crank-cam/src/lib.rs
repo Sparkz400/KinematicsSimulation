@@ -26,6 +26,7 @@ mod disc;
 mod draw;
 mod indexer;
 mod knife;
+mod pin;
 mod saw;
 mod toggle;
 

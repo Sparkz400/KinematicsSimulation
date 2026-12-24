@@ -65,6 +65,7 @@ param-roller_width_m = Width of the follower's roller (its line contact) [m]
 param-contact_damping_ratio = Damping ratio of the roller contact
 param-guide_friction_n = Friction of the follower's guide [N]
 quantity-follower-gap = Gap between follower and disc
+quantity-pin-play = Travel in the worn pin
 quantity-follower-off-disc = Follower off the disc (1: yes)
 machine-toggle-press = Toggle press (knuckle-joint press)
 machine-toggle-press-screw = Toggle press driven by a ball screw

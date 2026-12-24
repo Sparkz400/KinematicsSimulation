@@ -327,6 +327,12 @@ pub struct Crane {
     wheels: [f64; 2],
     wheelbase: f64,
     strokes: [f64; 2],
+    /// How far in the end stop of a travel stands at severity 1 of `stop.x/moved`, m.
+    stop_moved_at_full: f64,
+    /// `hook/caught`: what the hook block hangs on gives way by that at severity 1, N/m (the law), how stiff it is now, and where it
+    /// caught.
+    snag_at_full: f64,
+    snag: Option<(f64, V3)>,
     dwelling: bool,
     brake_engaged: bool,
     /// An obstacle's push on the contact coordinates (`contact_state`: the load's point, and with the hook block the
@@ -374,6 +380,9 @@ impl Crane {
                 damping_ratio: 0.0,
             }
             .apply_to(&own, &mut joint, masses[k])?;
+            if k < 2 {
+                joint.gearbox.loose.end = sim_core::LooseEnd::Wheel;
+            }
             drives.push(joint);
         }
         let drives: [RotaryJoint; 3] = drives.try_into().map_err(|_| ConfigError::Invalid("motor".into()))?;
@@ -482,6 +491,9 @@ impl Crane {
             wheels: wheel_radii,
             wheelbase,
             strokes,
+            stop_moved_at_full: sim_components::inject::law(cfg, "stop_moved_at_full_m")?,
+            snag_at_full: sim_components::inject::law(cfg, "hook_snag_stiffness_at_full_n_m")?,
+            snag: None,
             dwelling: false,
             brake_engaged: false,
             push: Vec::new(),
@@ -491,13 +503,25 @@ impl Crane {
         })
     }
 
-    /// Hook and, while attached, payload.
-    /// An obstacle's push (`set_tool_force`) on the hook's point and, with the hook block, on the payload's (N).
-    fn push_on(&self) -> (V3, V3) {
+    /// What is not the crane's own on the hook's point (an obstacle's push, `set_tool_force`, and what the hook has caught on) and, with
+    /// the hook block, on the payload's (N).
+    fn push_on(&self, s: &[f64]) -> (V3, V3) {
         let at = |k: usize| self.push.get(k).copied().unwrap_or(0.0);
-        ([at(0), at(1), at(2)], [at(3), at(4), at(5)])
+        let (mut hook, payload) = ([at(0), at(1), at(2)], [at(3), at(4), at(5)]);
+        if self.snag.is_some() {
+            hook = add(hook, self.snagged(s).0);
+        }
+        (hook, payload)
     }
 
+    /// The force of what the hook has caught on, k (x0 - x), and its energy k |x0 - x|^2 / 2 (N, J).
+    fn snagged(&self, s: &[f64]) -> (V3, f64) {
+        let Some((k, place)) = self.snag.filter(|(_, at)| !at[0].is_nan()) else { return ([0.0; 3], 0.0) };
+        let off: V3 = std::array::from_fn(|i| place[i] - s[LOAD + i]);
+        (off.map(|v| k * v), 0.5 * k * dot(off, off))
+    }
+
+    /// Hook and, while attached, payload.
     pub fn load_mass(&self) -> f64 {
         self.hook + if self.attached { self.payload } else { 0.0 }
     }
@@ -725,7 +749,7 @@ impl Crane {
         }
         let mut rope = self.rope(s);
         // An obstacle's push on the load (`set_tool_force`), beside its weight; in the rigid rope's tension too.
-        let push = self.push_on().0;
+        let push = self.push_on(s).0;
         let m = self.load_mass();
         let u = rope.u;
         let (mut drive, mut brake_rates) = ([0.0; 3], [0.0; 3]);
@@ -949,13 +973,15 @@ impl Crane {
     }
 
     fn energy_parts(&self, s: &[f64]) -> [f64; 3] {
+        let caught = self.snagged(s).1;
         if self.full {
-            return self.full_energy(s);
+            let [kinetic, potential, elastic] = self.full_energy(s);
+            return [kinetic, potential, elastic + caught];
         }
         let m = self.load_mass();
         let v = [s[LOAD_SPEED], s[LOAD_SPEED + 1], s[LOAD_SPEED + 2]];
         let mut kinetic = 0.5 * m * dot(v, v);
-        let mut elastic = 0.0;
+        let mut elastic = caught;
         for k in 0..3 {
             let j = &self.drives[k];
             kinetic += 0.5 * (self.masses[k] + j.reflected_inertia()) * s[RATES + k].powi(2);
@@ -994,6 +1020,9 @@ impl Machine for Crane {
             let v = std::array::from_fn(|k| 0.5 * (sheave_speed[k] + paid * u[k] + speed[k]));
             add_point(&mut f, self.rope_mass * s[2], mid, v);
             add_point(&mut f, self.rope_mass * (self.capacity - s[2]), sheave, sheave_speed);
+        }
+        if self.snag.is_some() {
+            (f.external, f.external_at) = (self.snagged(s).0, load);
         }
         Some(f)
     }
@@ -1347,6 +1376,43 @@ impl Machine for Crane {
         }
         self.pick_loss += (before - self.energy(s)) / dt;
         self.measure_reach(s);
+    }
+
+    /// The end stops of the two travels, and the hook block, which can catch on something.
+    fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
+        let stop =
+            |axis| sim_core::FaultPart { id: format!("stop.{axis}"), kinds: vec!["moved"], needs: Some("hard_stops") };
+        let mut parts: Vec<_> = ["x", "y"].map(stop).into();
+        parts.push(sim_core::FaultPart { id: "hook".into(), kinds: vec!["caught"], needs: None });
+        parts
+    }
+    fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if (part, kind) == ("hook", "caught") {
+            let place = self.snag.map_or([f64::NAN; 3], |(_, place)| place);
+            self.snag = (severity > 0.0).then_some((severity * self.snag_at_full, place));
+            return true;
+        }
+        let Some(k) = ["stop.x", "stop.y"].iter().position(|p| *p == part).filter(|_| kind == "moved") else {
+            return false;
+        };
+        let end = self.strokes[k] - severity * self.stop_moved_at_full;
+        self.drives[k].range.1 = end;
+        self.side_b.iter_mut().filter(|_| k == 0).for_each(|j| j.range.1 = end);
+        true
+    }
+    /// It catches where it is.
+    fn fault_event(&mut self, s: &mut [f64], part: &str, _kind: &str, _severity: f64) {
+        if let Some((_, place)) = self.snag.as_mut().filter(|(_, at)| part == "hook" && at[0].is_nan()) {
+            place.copy_from_slice(&s[LOAD..LOAD + 3]);
+        }
+    }
+    fn breakage(&self) -> Vec<f64> {
+        self.snag.map_or(Vec::new(), |(_, place)| place.to_vec())
+    }
+    fn set_breakage(&mut self, breakage: &[f64]) {
+        if let (Some((_, place)), Ok(kept)) = (&mut self.snag, breakage.try_into()) {
+            *place = kept;
+        }
     }
 
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {

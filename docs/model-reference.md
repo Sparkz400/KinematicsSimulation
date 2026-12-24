@@ -2950,7 +2950,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **The machine works from what it was built with.** `set_fault(part, kind, severity)` is a setting, not an increment: a
   machine keeps its built values and gives the faulted ones as a function of the severity, so the same severity is the same
   machine whatever came before. After `Sim::restore` and `Sim::reconfigure` the simulation sets every fault again (a rebuilt
-  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 11 (it carries the faults themselves, so a state set on another instance has the injected ones).
+  machine is healthy); the snapshot carries the severities, and the FMU's serialized state is format 12 (it carries the faults themselves, so a state set on another instance has the injected ones).
 - **The controller does not know.** With faults in the config and `fault_options.controller_knows` off, the simulation keeps
   a second machine built without them (`model`) and the controller reads that one (`Controller::update`: feedforward, the
   friction it expects, the torque the monitor compares). It is never stepped; before each step it is given what the machine
@@ -2973,7 +2973,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   step) after it begins, where the controller expects the healthy friction; a sheared D3 drive train trips nothing, since the
   drives track their motors. Test `the_fault_report_says_what_the_monitoring_made_of_each_fault`. Not in the Python and MCP
   results yet.
-- **Signals.** `fault.active_count`, `fault.severity_max`, `fault.tripped` (a drive has tripped), `fault.energy` (J), at the
+- **Signals.** `fault.active_count`, `fault.severity_max`, `fault.tripped` (a drive has tripped), `fault.energy` (J), `fault.part_slid` (m, how far the part has slid on its tool), at the
   end of the signal list, 0 without faults: a signal list that depends on the config would not do for an FMU.
 - **What comes loose: slip** (`sim_core::Loose`, `Machine::loose`; `mech::Gearbox::slide`, `Belt::pay_out`, the winder's `slide_web`). A
   connection of a drive train holds a limit M_max: full × the motor's peak torque / severity, times the ratio at the
@@ -2993,7 +2993,8 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   axially loose fixed bearing in m at the screw's carriage, a clearance c in the pins of a parallel machine as c / l at a
   drive with the arm length l (the arm's whole inertia then stands on the platform's side of the play). By hand: the lost
   motion of a slow move there and back is the play, 0.2 mm of a bore of 0.01 rad at 20 mm. At severity 0 the limit is
-  infinite and the play 0, and the arithmetic is the healthy one to the bit.
+  infinite and the play 0, and the arithmetic is the healthy one to the bit. A delta's telescopic shaft and its cardan joints have
+  their play in rad about the shaft; the T-gantry's tool on its flange a dead zone in the lean of the Z axis (`tool`/`loose_on_flange`).
 - **The guide's friction fault** (single axis `guide`, T-gantry `guide.x` and `guide.z`, `friction`): Coulomb, stiction and viscous friction of the guide times
   1 + severity (A - 1), A the law `guide_friction_at_full` (`faults.toml`, [estimate] 5, a guide that has lost its
   lubrication or runs in dirt carries three to ten times its friction). By hand: severity 0.5 and A = 5 give 3; a ramp of
@@ -3206,6 +3207,30 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   plant alone. A drum with the cable on its own turns pays out l + δ (l − l_start) at the drum's l, and the cable pulls it with
   (1 + δ) times its force, so the power is the same on both sides. With the drums held the platform goes to where the springs EA / l balance
   again.
+- **A machine off level, a warm frame, a floor that shakes** (`base`/`not_level`, `frame`/`warmed`, `floor`/`vibrates`; [`base.rs`](../crates/sim-components/src/base.rs)): the weight's part along a
+  frame that leans by θ about x and y is w = g × θ, on everything that moves v'' = v₀'' + M⁻¹ Aᵀ w with A the machine's momentum per coordinate rate; its energy is in the budget with the weight's.
+  A warm frame carries the tool by α ΔT times its place on the frame, in the room and not at the drives. A floor moves the feet of the base's springs: K u + C u' on the base, u = v / (2π f) sin 2π f t.
+- **Stops, hoses and what they hold back** (`stop`, `hose`): springs between one axis and the frame on the axis's own coordinate, evaluated in every stage. A stop moved in is a second one with the
+  config's stiffness; an arm's hose a spring on both sides of its place, a snagged one beyond it only.
+- **An arm's worn joints** (`link.<n>`, `joint`, `bar.<n>`): in worn bearings the link tips across its joint's axis to the side the weights beyond press it to, and falls over where their moment turns
+  round; the flange follows, and as the tip is some 1e-3 rad it moves no weight that counts. Loose bolts add their play to the gearbox's and to the tip. A link that yields bends in its middle at
+  (|M| − M_y) / d while its joint passes more than M_y = law / severity; the kink stays, and d (rate)² is booked as lost. A loose bar rocks freely by two clearances' half each over its lever c before its spring holds.
+- **A delta's rod that is there but not as built** (`rod.<n>`; [`loose.rs`](../crates/sim-components/src/loose.rs), [`lengths.rs`](../crates/sim-components/src/lengths.rs)): on the deltas whose platform can come loose it hangs
+  from the first moment on six rods, the free body of the broken rod. A bow b (a half sine over the length L) brings the ends nearer by (π b)² / (4 L) and gives b² L / (2 E I) more per newton. A seized ball holds the
+  platform's turning against the rod by the moment M, as a couple M / L at the rod's ends too. A worn ball moves in its socket by the clearance all round; a socket on weak springs lifts beyond their pull and is off after its depth;
+  released it is off. The rod is then a body of its own with its two ends as coordinates (12 states) and hangs from the arm when its ball is off. On the D2 and the H4, whose platforms the other rods hold level, a wrong length moves the pair's middle
+  by half of it. An upper arm made too long is geometry of the plant alone. Not modelled: the angle a ball comes off at, rods that meet each other or the arms.
+- **A cable robot's cables** (`cable.<n>`; [`faults.rs`](../crates/machine-cable-robot/src/faults.rs)): too much cable paid out and creep add to its free length; frayed, it has fewer strands (E A) and snaps for good above what is left of its breaking load. A cable off its pulley
+  runs straight from the drum. A caught one hangs halfway along the run it had: the piece beyond pulls from there with its E A over its own length, the drum's piece no longer follows the platform, and where the two pulls differ by more than the place holds the cable drags
+  through.
+- **A crane's wheels, crossbeam and hook** (`wheel.<axis>`, `crossbeam`, `hook`): a greasy wheel is a connection that slips (above) at a share of the motor's peak torque; on one side alone, with `bridge_skew`, the bridge goes askew by the difference of the two
+  sides' pulls times half the gauge over the yaw stiffness. A caught hook hangs on a spring at the place it had.
+- **A winder's cores, brakes and dancer** (`roll.<id>`/`core_slip`, `brake.<id>`, `dancer`): the roll's shaft has an angle and a speed of its own, tied to the roll by a stiff torsion spring that slides at the torque its friction holds. The dancer without air keeps its weight.
+- **Worn pins and cams** (`rod`, `toggle`, `cam`; [`pin.rs`](../crates/machine-crank-cam/src/pin.rs)): the slider has a coordinate g of its own beyond the place the links give it, F(g) = 0 while |g| < c / 2 and a stiff spring with a damper beyond; the drive feels F x'. The clearance is taken along the slider's
+  guide. A worn cam lifts by h (1 − w / h_max).
+- **What a gripper no longer holds** (`gripper`, `payload`; [`letting_go.rs`](../crates/sim-components/src/letting_go.rs)): a leak Q_l (at the end vacuum p_v) against the generator's Q leaves p_v / (1 + Q_l / Q), reached with V p_v / (Q + Q_l). Jaws hold 2 μ N across
+  and N along x. What the part asks is what `gripper-hold` works out; above it the part is lost until the next grip. A part that stands on its tool slides where the tool asks for more than μ (g + a_z): the machine then carries no payload but its weight and its friction,
+  the part follows with the friction's acceleration, and beyond `part_lost_at_m` it is off. The parts' energy at these changes is the row `fault`. With `effects.gripper_dynamics` the gripper's faults act in that model instead (leak, end vacuum, friction, the jaws' drive), and it says what slips and what is lost; a part that sticks stays on its give.
 
 ## Picking from a conveyor
 

@@ -38,6 +38,9 @@ pub struct Rule {
     /// Effect switches of which one at least has to be on for the values to count; none: always.
     #[serde(default)]
     pub needs_any: Vec<String>,
+    /// Config values with which the rule does not apply, as the machine then has its own in their place.
+    #[serde(default)]
+    pub without: Vec<String>,
     /// A failure that has no half: the law's full change from severity 0.5 up, none below (a seized joint, a parted belt).
     #[serde(default)]
     pub discrete: bool,
@@ -136,6 +139,9 @@ impl Rule {
 
     /// As `keys_in`, with the selector of a part (`guide.x`).
     pub fn keys_for(&self, cfg: &Config, selector: Option<&str>) -> Vec<String> {
+        if !self.applies(cfg) {
+            return Vec::new();
+        }
         let mut keys: Vec<String> = self.groups().iter().flat_map(|g| g.keys_in(cfg, selector)).collect();
         keys.sort();
         keys.dedup();
@@ -145,6 +151,7 @@ impl Rule {
     /// Whether the rule would change something in `cfg`: the effect is on, and some value is there that a scale does not leave at zero.
     pub fn active(&self, cfg: &Config, selector: Option<&str>) -> bool {
         self.effect_on(cfg)
+            && self.applies(cfg)
             && self.groups().iter().any(|g| {
                 g.keys_in(cfg, selector).iter().any(|k| {
                     g.mode == Mode::Add
@@ -154,6 +161,11 @@ impl Rule {
                             .unwrap_or_else(|_| cfg.f64s(k).is_ok_and(|vs| vs.iter().any(|v| *v != 0.0)))
                 })
             })
+    }
+
+    /// Whether the machine has nothing of its own in the values' place (`without`).
+    fn applies(&self, cfg: &Config) -> bool {
+        !self.without.iter().any(|key| cfg.get(key).is_ok())
     }
 
     /// Whether the config has an effect on for the values to count (always, where the rule names none).
