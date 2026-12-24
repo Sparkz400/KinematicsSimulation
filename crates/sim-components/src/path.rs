@@ -2363,13 +2363,18 @@ impl PlanLimits {
     /// T0 (w / n0)^(2/3), as `mech::ShaftFriction::torque` has it at the reference temperature, without the breakaway's
     /// Stribeck rise near a standstill.
     pub fn shaft_friction(&self, m: usize, speed: f64) -> f64 {
-        let Some(&[coulomb, viscous, smoothing, drag, drag_speed]) = self.friction.get(m) else { return 0.0 };
+        let Some(&[coulomb, viscous, smoothing, ..]) = self.friction.get(m) else { return 0.0 };
         // Without a smoothing (some machines' motors have none here) 0 / 0 is no friction at rest, not no number.
         if speed == 0.0 {
             return 0.0;
         }
-        let drag = if drag > 0.0 { drag * (speed / drag_speed).powf(crate::mech::DRAG_EXPONENT) } else { 0.0 };
-        coulomb * (speed / smoothing).tanh() + viscous * speed + drag
+        coulomb * (speed / smoothing).tanh() + viscous * speed + self.gearbox_drag(m, speed)
+    }
+
+    /// The share of `shaft_friction` that is motor `m`'s gearbox's: the drag at its input.
+    pub fn gearbox_drag(&self, m: usize, speed: f64) -> f64 {
+        let Some(&[_, _, _, drag, at]) = self.friction.get(m) else { return 0.0 };
+        if drag > 0.0 { drag * (speed / at).powf(crate::mech::DRAG_EXPONENT) } else { 0.0 }
     }
 }
 
