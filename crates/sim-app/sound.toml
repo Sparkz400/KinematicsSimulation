@@ -1,0 +1,65 @@
+# How loud and how long the parts of the sound are (`sound.rs`). Only the frequencies are physics (orders of the motor's turns,
+# the drive's pulse frequency); no level here is a measured one: a machine's sound pressure hangs on its frame, its housings
+# and the room, of which the model knows nothing. All values are [estimate], picked so that each part can be told by ear.
+#
+# level: the amplitude at the motor's rated current and top speed, of a full scale of 1. Bounds 0 to 1.
+# idle: the share of it that is there without current. Bounds 0 to 1.
+# speed_exponent: how it grows with the speed over the top speed. Bounds 0 (the same at any speed) to 2 (radiated power of a
+# vibrating surface of constant swing grows with the square of the frequency).
+
+# The torque's ripple, `ripple_order` times a turn, and cogging, `cogging_order` times a turn.
+[ripple]
+level = 0.10
+idle = 0.05
+speed_exponent = 0.5
+
+[cogging]
+level = 0.03
+idle = 1.0
+speed_exponent = 0.5
+
+# The drive's pulse frequency with a line on either side of it, the electrical frequency away, and twice the pulse frequency.
+[pulse]
+level = 0.015
+idle = 0.3
+speed_exponent = 0.0
+
+# The gearbox's meshing teeth (a strain-wave gear: its wave generator) and their second harmonic.
+[gear]
+level = 0.12
+idle = 0.15
+speed_exponent = 1.0
+
+# The belt's teeth running onto the pulley.
+[belt]
+level = 0.08
+idle = 0.3
+speed_exponent = 1.0
+
+# The balls of a screw's nut passing a point of its thread.
+[screw]
+level = 0.06
+idle = 0.4
+speed_exponent = 1.0
+
+# The motor's bearings: a noise round the frequency the balls pass the outer race at, and no tone, which only a defect has.
+[bearing]
+level = 0.05
+idle = 0.6
+speed_exponent = 1.0
+
+# A holding brake's armature plate striking, and air let out of a valve: frequency in Hz (bounds 200 to 4000), and the time in
+# s in which it falls to 1 / e (bounds 0.005 to 0.2).
+[brake]
+level = 0.35
+hz = 900.0
+decay_s = 0.02
+
+[valve]
+level = 0.20
+hz = 3500.0
+decay_s = 0.06
+
+# How long a change of a frequency or level takes, s, so that none is heard as a click. Bounds 0.005 to 0.05.
+[change]
+time_s = 0.015

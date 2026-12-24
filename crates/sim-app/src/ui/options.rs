@@ -56,6 +56,15 @@ pub fn settings(
         if units != model.units {
             actions.push(Action::Units(units));
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut now.sound, tr("ui-sound")).on_hover_text(tr("ui-sound-hint"));
+            let mut percent = (now.volume() * 100.0).round();
+            let slider = slide(&mut percent, 0.0..=100.0).suffix(" %").step_by(1.0);
+            let slider = ui.add_enabled(now.sound, slider);
+            if named(slider, &tr("ui-sound-volume")).on_hover_text(tr("ui-sound-volume")).changed() {
+                now.loud = Some(percent / 100.0);
+            }
+        });
         ui.separator();
         ui.strong(tr("ui-folder"));
         ui.label(tr("ui-folder-hint"));

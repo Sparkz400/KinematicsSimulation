@@ -21,6 +21,8 @@ pub enum Skin {
     Black,
     /// Black oxide steel: bolts and the holes they sit in.
     Bolt,
+    /// What is there half the time, over a turn: teeth and threads too fast to follow (`motion`).
+    Haze,
 }
 
 /// The pieces of one part, each with what it is made of.
@@ -363,13 +365,18 @@ pub fn bolted_disc(radius: f32, length: f32, bevel: f32) -> Pieces {
     vec![(Skin::Body, round_bar(radius, length, bevel)), (Skin::Bolt, heads)]
 }
 
+/// How deep a screw's groove is.
+pub fn groove(radius: f32, lead: f32) -> f32 {
+    (0.12 * radius).min(0.25 * lead.abs().max(1e-3))
+}
+
 /// A screw about y: its right-handed thread, a round groove, climbs `lead` a turn.
 pub fn screw(radius: f32, length: f32, lead: f32) -> Solid {
     const ROUND: usize = 20;
     let (lead, h) = (lead.abs().max(1e-3), length / 2.0);
     // Eight rings a thread, fewer on a screw so long and fine that nobody could tell.
     let rings = (8.0 * length / lead).ceil().clamp(1.0, 1200.0) as usize;
-    let deep = (0.12 * radius).min(0.25 * lead);
+    let deep = groove(radius, lead);
     let mut solid = round_bar(radius - deep, length, 0.0);
     let point = |i: usize, k: usize| {
         let (a, y) = (TAU * k as f32 / ROUND as f32, length * i as f32 / rings as f32 - h);
@@ -736,16 +743,26 @@ pub fn teeth(radius: f32, pitch: f32) -> usize {
 /// Where the middle of a pulley's gap is, as a share of a tooth from the tooth's start.
 pub const GAP: f32 = 0.725;
 
+/// How far out a pulley's teeth and the ground between them stand.
+pub fn tooth(radius: f32) -> (f32, f32) {
+    (radius - 0.0006, radius - 0.0024_f32.min(0.2 * radius))
+}
+
 /// A toothed pulley about y: `radius` to where the belt runs, with a flange either side that holds the belt.
 pub fn pulley(radius: f32, length: f32, pitch: f32) -> Pieces {
     let teeth = teeth(radius, pitch);
-    let (outer, inner) = (radius - 0.0006, radius - 0.0024_f32.min(0.2 * radius));
+    let (outer, inner) = tooth(radius);
     let gear: Vec<Vec2> = (0..teeth)
         .flat_map(|i| {
             [(0.0, outer), (0.45, outer), (0.55, inner), (0.9, inner)]
                 .map(|(f, r)| Vec2::from_angle(TAU * (i as f32 + f) / teeth as f32) * r)
         })
         .collect();
+    vec![(Skin::Body, wheel(radius, length, extruded(&gear, 0.88 * length)))]
+}
+
+/// `body` between a pulley's two flanges.
+pub fn wheel(radius: f32, length: f32, mut body: Solid) -> Solid {
     let (rim, h) = (radius + 0.0035_f32.min(0.15 * radius), length / 2.0);
     let wall = 0.08 * length;
     // Pressed discs with a turned-out rim; the outer face is flat, the turn's mark is painted on it.
@@ -757,11 +774,10 @@ pub fn pulley(radius: f32, length: f32, pitch: f32) -> Pieces {
         [rim - 0.2 * wall, 0.5 * wall],
         [0.0, 0.5 * wall],
     ]);
-    let mut body = extruded(&gear, length - 1.5 * wall);
     body.add(&flange, Transform::from_translation(Vec3::Y * (h - 0.5 * wall)));
     let below = Transform::from_translation(Vec3::NEG_Y * (h - 0.5 * wall)).with_rotation(Quat::from_rotation_x(PI));
     body.add(&flange, below);
-    vec![(Skin::Body, body)]
+    body
 }
 
 /// A guide rail in the box of `size` along its longest edge: waisted on its narrow sides, with the holes of its bolts.

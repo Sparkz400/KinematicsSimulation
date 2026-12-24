@@ -921,8 +921,13 @@ impl TGantry {
             None => (self.sag(s[X]).0, self.on_beam_weight()),
         };
         out.push(deflection);
-        let moment = sim_components::beam::span_moment(force, beam.own_weight, beam.span, beam.at(s[X]));
-        out.extend(beam.ratings.modulus.map(|w| moment / w));
+        out.extend(self.beam_stress(beam, force, s[X], beam.at(s[X])));
+    }
+
+    /// The beam's bending stress at its edges, `at` from its left post, Pa, with `force` on it under a carriage at `x`.
+    fn beam_stress(&self, beam: &Beam, force: f64, x: f64, at: f64) -> Option<f64> {
+        let moment = sim_components::beam::span_moment_at(force, beam.own_weight, beam.span, beam.at(x), at);
+        beam.ratings.modulus.map(|w| moment / w)
     }
 
     /// With effects.beam_vertical_mode (elastic model): the beam and its mode, whose deflection w is a state.
@@ -2650,7 +2655,7 @@ impl Machine for TGantry {
 
     fn scene(&self, s: &[f64], out: &mut Scene) {
         use sim_core::draw::{self, ARC, UPRIGHT, facing, inclined, round_pulleys};
-        use sim_core::scene::{belt_along, drive_unit, idler};
+        use sim_core::scene::{Stress, belt_along, drive_unit, idler};
         use std::f64::consts::{PI, TAU};
         let (x, z, r, ratio) = (s[0], s[1], self.r, self.gearbox.ratio);
         let (sx, sz, span) = (self.axes[0].max, self.axes[1].max, self.span_min);
@@ -2681,13 +2686,25 @@ impl Machine for TGantry {
         let low = |at: f64| -Self::beam_drop([span, end - span], cx, drop, at);
         let pieces = if self.beam.is_some() { BEAM_PIECES } else { 1 };
         let long = (end - 0.14) / pieces as f64;
+        let force = match (&self.beam, self.vertical()) {
+            (Some(beam), Some(_)) => beam.stiffness(x) * self.beam_low(s),
+            _ => self.on_beam_weight(),
+        };
+        // It hangs through: its upper edge is pressed, its lower one pulled.
+        let stress = |from: f64, to: f64| {
+            let beam = self.beam.as_ref()?;
+            let [a, b] = [from, to].map(|at| self.beam_stress(beam, force, x, at - span));
+            let ends = [a?, b?].map(|edge| [0.0, 0.0, -edge, 0.0]);
+            Some(Stress { size: [0.07, 2.0 * beam_half], round: false, ends })
+        };
         for k in 0..pieces {
             let (from, to) = (0.07 + k as f64 * long, 0.07 + (k + 1) as f64 * long);
             let (a, b) = (low(from), low(to));
             let rot = inclined((b - a).atan2(long));
             let mut along = |id, size: [f64; 2], y, z, color| {
                 let shape = Shape::Box { size: [long, size[0], size[1]] };
-                out.parts.push(part(id, shape, [0.5 * (from + to), y, z + 0.5 * (a + b)], color).facing(rot));
+                let part = part(id, shape, [0.5 * (from + to), y, z + 0.5 * (a + b)], color).facing(rot);
+                out.parts.push(part.stressed(if id == "beam" { stress(from, to) } else { None }));
             };
             along("beam", [0.07, 2.0 * beam_half], 0.045, 0.0, [0.62, 0.64, 0.68]);
             for z in [-0.065, 0.065] {

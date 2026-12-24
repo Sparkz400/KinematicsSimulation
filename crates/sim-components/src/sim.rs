@@ -2087,7 +2087,7 @@ impl Sim {
     /// stored energy changes when a part is made softer or is gone, with no work done.
     /// Whether the machine's brake is engaged: as the controller commands it, unless a brake fault holds it (`inject`).
     /// The pristine model gets the command.
-    fn plant_brake(&self) -> bool {
+    pub fn plant_brake(&self) -> bool {
         self.injection.brake_override().unwrap_or_else(|| self.control.brake_engaged())
     }
 
@@ -2653,19 +2653,21 @@ impl Sim {
         let bodies = crate::collision::Bodies::of(self.machine.as_ref(), &self.state);
         out.clearance = crate::collision::nearest(&bodies, &self.obstacles).map(|(_, gap)| gap);
         out.first_contact = self.contact.as_ref().map(|c| c.time);
-        let mut colour = |id: &str, index: usize, heat: f64| {
+        let mut colour = |id: &str, index: usize, heat: f64, warmth: [f64; 2]| {
             if let Some(part) = out.parts.iter_mut().filter(|p| p.id == id).nth(index) {
-                part.heat = Some(heat as f32);
+                (part.heat, part.warmth) = (Some(heat as f32), Some(warmth.map(|w| w as f32)));
             }
         };
         if self.control.drive_params().heating {
             for (k, d) in self.control.drives.iter().enumerate() {
-                colour(sim_core::scene::MOTOR_PART, k, d.temperature_rise / self.control.drive_params_of(k).rated_rise);
+                let (p, inside) = (self.control.drive_params_of(k), d.temperature_rise);
+                let housing = if p.thermal_nodes.is_some() { d.housing_rise } else { inside };
+                colour(sim_core::scene::MOTOR_PART, k, inside / p.rated_rise, [inside, housing]);
             }
         }
         if self.part_heating {
             for h in &self.heated {
-                colour(h.part.scene_part, h.part.scene_index, h.rise / h.max_rise);
+                colour(h.part.scene_part, h.part.scene_index, h.rise / h.max_rise, [h.rise; 2]);
             }
         }
         if let Ok(pitch) = self.sound.f64("belt.tooth_pitch_m") {

@@ -28,6 +28,11 @@ pub enum Design {
     Round,
     /// A screw whose thread climbs so many metres a turn.
     Screw(f32),
+    /// The mean of a pulley and of a screw over their turn (`motion`).
+    SpunPulley(f32),
+    SpunScrew(f32),
+    /// Coloured by what is known of its inside (`field`), which has its mesh.
+    Field,
     /// A plate of any outline: which one, as a number of its corners.
     Plate(u64),
     /// A thin tube with a ball joint at each end.
@@ -246,6 +251,9 @@ pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
         Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch)),
         // A pressure vessel's ends are domed.
         Design::Round if is(part, &["accumulator"]) => body(solid::round_bar(size.x / 2.0, size.y, 0.33 * size.x)),
+        Design::Field => None,
+        Design::SpunPulley(_) => Some(crate::motion::spun_pulley(size.x / 2.0, size.y)),
+        Design::SpunScrew(lead) => Some(crate::motion::spun_screw(size.x / 2.0, size.y, lead)),
         Design::Round | Design::Tube => body(solid::round_bar(size.x / 2.0, size.y, bevel)),
         Design::Rod => Some(solid::jointed_rod(size.x / 2.0, size.y)),
         Design::Profile(axis) | Design::Hollow(axis) => {
@@ -559,6 +567,8 @@ pub struct Textures {
     milled: Handle<Image>,
     /// A toothed belt's teeth, cut out (`belt`).
     pub teeth: Handle<Image>,
+    /// What a part coloured from point to point is drawn in (`field`).
+    pub field: Handle<StandardMaterial>,
     skins: HashMap<Skin, Handle<StandardMaterial>>,
 }
 
@@ -587,6 +597,7 @@ impl Textures {
             laid: images.add(laid()),
             milled: images.add(milled()),
             teeth: images.add(teeth()),
+            field: materials.add(crate::field::material(images)),
             skins: HashMap::new(),
         };
         let skins = [
@@ -599,6 +610,10 @@ impl Textures {
             finish.apply(&mut material, &textures);
             textures.skins.insert(skin, materials.add(material));
         }
+        let mut haze = StandardMaterial { alpha_mode: AlphaMode::Blend, ..default() };
+        STEEL.apply(&mut haze, &textures);
+        haze.base_color = STEEL.tint([0.62, 0.63, 0.65]).with_alpha(0.5);
+        textures.skins.insert(Skin::Haze, materials.add(haze));
         textures
     }
 }

@@ -4,6 +4,7 @@
 //! view's own controls over the view. Everything shown comes from the model and the translation files; no text for
 //! the user is written here.
 
+use crate::field::Field;
 use crate::stage::Quality;
 use bevy_egui::egui::{
     self, Align, Checkbox, Color32, ComboBox, CornerRadius, DragValue, FontData, FontDefinitions, FontFamily, FontId,
@@ -359,6 +360,15 @@ pub struct Overlays {
     pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+    /// Moving parts are blurred as by an open shutter, and teeth and threads too fast to follow drawn as their mean (`motion`).
+    pub blur: bool,
+    /// The edges are smoothed over the last pictures (TAA) and not within one.
+    pub steady: bool,
+    /// Ray traced as it runs, where the graphics card can (`live`).
+    pub rays: bool,
+    /// What of the parts' insides their colour shows, and how far its scale goes, Pa or K.
+    pub field: Field,
+    pub field_top: f32,
     /// What stands round the machine to be seen with it; kept in the settings.
     pub around: crate::hall::Surroundings,
 }
@@ -417,6 +427,8 @@ pub fn trail_scale(overlays: Overlays, range: (f64, f64)) -> (f64, f64) {
 pub struct ViewInfo<'a> {
     /// The machine tells a mode to show.
     pub has_mode: bool,
+    /// The graphics card can trace rays.
+    pub can_trace: bool,
     /// The lowest and highest value the travelled path is coloured by, in SI units.
     pub range: Option<(f64, f64)>,
     /// The run compared beside the machine's: whether it runs, and the effect (its config path) switched in it.
@@ -556,6 +568,9 @@ pub struct PanelState {
     pub distinct: bool,
     /// How large the text is where the user picked it (`text_size`).
     pub text: Option<f32>,
+    /// The machine's sound (`sound`), and how loud where the user picked it (`volume`).
+    pub sound: bool,
+    pub loud: Option<f32>,
     /// The settings or the help, open over everything.
     pub over: Option<Over>,
     /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
@@ -566,6 +581,10 @@ pub struct PanelState {
 impl PanelState {
     pub fn text_size(self) -> f32 {
         self.text.unwrap_or(1.0).clamp(0.5, 3.0)
+    }
+
+    pub fn volume(self) -> f32 {
+        self.loud.unwrap_or(0.5).clamp(0.0, 1.0)
     }
 
     /// Whether `other` is drawn with the same fonts and colours (`apply_theme`).
@@ -1121,6 +1140,17 @@ pub fn view_controls(
             ui.checkbox(&mut shown.forces, tr("ui-view-forces")).on_hover_text(tr("ui-view-forces-hint"));
             ui.checkbox(&mut shown.planned, tr("ui-view-planned")).on_hover_text(tr("ui-view-planned-hint"));
             ui.checkbox(&mut shown.load, tr("ui-view-load")).on_hover_text(tr("ui-view-load-hint"));
+            ui.label(tr("ui-view-field")).on_hover_text(tr("ui-view-field-hint"));
+            for field in Field::ALL {
+                let id = field.id();
+                let one = ui.radio_value(&mut shown.field, field, tr(&format!("ui-view-field-{id}")));
+                if field != Field::Off {
+                    one.on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
+                }
+            }
+            if shown.field != overlays.field {
+                shown.field_top = 0.0;
+            }
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
@@ -1158,6 +1188,13 @@ pub fn view_controls(
             ui.checkbox(&mut shown.grid, tr("ui-view-grid")).on_hover_text(tr("ui-view-grid-hint"));
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
+            ui.checkbox(&mut shown.blur, tr("ui-view-blur")).on_hover_text(tr("ui-view-blur-hint"));
+            let steady = ui.add_enabled(!shown.ortho, Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
+            steady.on_hover_text(tr("ui-view-steady-hint")).on_disabled_hover_text(tr("ui-view-steady-ortho"));
+            let against = crate::live::why_not(view.can_trace, &shown);
+            let rays = ui.add_enabled(against.is_none(), Checkbox::new(&mut shown.rays, tr("ui-view-rays")));
+            rays.on_hover_text(tr("ui-view-rays-hint"))
+                .on_disabled_hover_text(tr(against.unwrap_or("ui-view-rays-hint")));
             ui.checkbox(&mut shown.turntable, tr("ui-view-turntable")).on_hover_text(tr("ui-view-turntable-hint"));
             ui.checkbox(&mut shown.frames, tr("ui-view-frames")).on_hover_text(tr("ui-view-frames-hint"));
             if shown != overlays {

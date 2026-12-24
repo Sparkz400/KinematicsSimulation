@@ -1385,6 +1385,8 @@ pub struct Model {
     pub session: Session,
     /// The end of the simulation thread has been reported.
     ended: bool,
+    /// What struck since the sound last took it.
+    pub switched: Vec<crate::session::Switched>,
     pub scopes: Vec<Scope>,
     pub history: History,
     /// The scopes' window as it was when they were frozen; the simulation runs on meanwhile. Only the window is kept,
@@ -1633,6 +1635,7 @@ impl Model {
             file: String::new(),
             session,
             ended: false,
+            switched: Vec::new(),
             history: History::new(HISTORY),
             frozen: None,
             freezes: 0,
@@ -2595,6 +2598,9 @@ impl Model {
                 Event::Refused(key, detail) => self.say((key, detail)),
                 Event::Limits(violations) => self.say_limits(violations),
                 Event::Superseded => drop(self.sent.pop_front()),
+                // Bounded, for a model nobody listens to.
+                Event::Switched(what) if self.switched.len() < 16 => self.switched.push(what),
+                Event::Switched(_) => {}
                 Event::Configured(answer) => {
                     let config = self.sent.pop_front();
                     match answer {
