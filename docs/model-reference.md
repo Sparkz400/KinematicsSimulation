@@ -2876,7 +2876,7 @@ feeds back (`effects.dc_link`); without the DC link it is Σ max(P_k, 0), as a r
 The breaker is the smallest of characteristic C whose rated current I_n is above the RMS current, whose instant trip 5 I_n is above the peak and the inrush, and whose bimetal
 holds: one body with x' = (i² - x) / 4.574 s, repeated over the pass, below (1.13 I_n)². The time constant is the quickest IEC 60898-1 allows (2.55 I_n held for 1 s from cold). Inrush: √2 U / R
 of the precharge resistor, one per rectifier. Short circuit: the supply as a reactance, the cable cold for the highest current; line to earth, warm, for the lowest, without the
-standard's voltage factor c. From 10 I_n on the breaker switches off within 0.1 s; allowed are 0.4 s up to 32 A and 5 s beyond (IEC 60364-4-41, 230 V to earth). The cable survives
+standard's voltage factor c. From 10 I_n on the breaker switches off within 0.1 s; allowed are up to 32 A 0.4 s at 230 V to earth (0.8 s up to 120 V, 0.2 s up to 400 V, 0.1 s above) and 5 s beyond (IEC 60364-4-41, Table 41.1). The cable survives
 with √(I²t) / 115 mm². The supply cable is the smallest that carries the breaker, keeps the voltage drop, is switched off in time and survives. Distortion: √((0.98 / λ)² - 1), λ the
 power factor. A motor keeps 0.67 to 1 of its torque by air and altitude (Siemens' table for 1FK7 and 1FT7, taken for every motor; what it gives above 1 is not used).
 

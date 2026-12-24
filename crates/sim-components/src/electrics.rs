@@ -219,9 +219,13 @@ pub fn protective(mm2: f64) -> f64 {
     if mm2 <= 16.0 { mm2 } else { (0.5 * mm2).max(16.0) }
 }
 
-/// The longest a fault may last, s (IEC 60364-4-41, TN, 230 V to earth): 0.4 up to 32 A, 5 for a fixed connection beyond.
-pub fn off_within(rated: f64) -> f64 {
-    if rated <= 32.0 { 0.4 } else { 5.0 }
+/// The longest a fault may last, s (IEC 60364-4-41, Table 41.1, TN, alternating voltage to earth): up to 32 A by that
+/// voltage, 5 for a fixed connection beyond.
+pub fn off_within(rated: f64, to_earth_v: f64) -> f64 {
+    let small = [(120.0, 0.8), (230.0, 0.4), (400.0, 0.2)];
+    // 400 V between the lines of three phases are 230.9 V to earth, the table's 230 V.
+    let of = |(volts, _): &&(f64, f64)| to_earth_v <= 1.01 * volts;
+    if rated <= 32.0 { small.iter().find(of).map_or(0.1, |(_, s)| *s) } else { 5.0 }
 }
 
 /// The surface a cabinet gives heat off through, m^2 (IEC 60890, as the cabinet makers calculate it): width, height, depth.
@@ -361,7 +365,8 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         length_m: length,
         let_through_a2s: positive(cfg, "wiring.breaker_let_through_a2s")?,
     };
-    let safe = |mm2: f64| feed.off_after(mm2, fuse) <= off_within(fuse) && feed.least_section(mm2) <= mm2;
+    let safe =
+        |mm2: f64| feed.off_after(mm2, fuse) <= off_within(fuse, feed.to_earth_v) && feed.least_section(mm2) <= mm2;
     let least_mm2 = laid.choose(fuse, |mm2| drop(mm2) <= most_drop && safe(mm2));
     let supply_mm2 = match number(cfg, "wiring.supply_cable_mm2", 0.0)? {
         0.0 => least_mm2,
@@ -384,7 +389,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let loop_row = Finding::new("loop_impedance", "", loop_ohm, "Ω");
     found.rows.push(loop_row.at_most(feed.to_earth_v / (SURE_TO_TRIP * fuse)));
     let off = Finding::new("disconnecting_time", "", feed.off_after(supply_mm2, fuse), "s");
-    found.rows.push(off.at_most(off_within(fuse)));
+    found.rows.push(off.at_most(off_within(fuse, feed.to_earth_v)));
     let least = Finding::new("short_circuit_section", "", feed.least_section(supply_mm2), "mm²");
     found.rows.push(least.at_most(supply_mm2));
     if supply.regenerative {
@@ -560,7 +565,10 @@ mod tests {
         assert_eq!([16.0, 50.0, 80.0].map(|rated| feed.off_after(2.5, rated)), [0.1, 0.1, 120.0]);
         assert!((feed.least_section(2.5) - 2.039).abs() < 1e-3);
         assert_eq!([10.0, 25.0, 50.0].map(protective), [10.0, 16.0, 25.0]);
-        assert_eq!((off_within(32.0), off_within(40.0)), (0.4, 5.0));
+        assert_eq!((off_within(32.0, 230.0), off_within(40.0, 230.0)), (0.4, 5.0));
+        // 400, 480 and 690 V between three lines, 100 V on one.
+        let of = |line: f64| off_within(16.0, line / 3f64.sqrt());
+        assert_eq!([of(400.0), of(480.0), of(690.0), off_within(16.0, 100.0)], [0.4, 0.2, 0.2, 0.8]);
     }
 
     /// A power factor of 0.65 is a distortion of sqrt((0.98 / 0.65)^2 - 1) = sqrt(1.27314) = 1.1283, of 0.90

@@ -80,11 +80,13 @@ struct Standstill {
     window: f64,
     way: f64,
     turned: Option<f64>,
+    /// Its speed as the last wait for standstill was over (`creeps`).
+    waited: f64,
 }
 
 impl Standstill {
     fn new(slow: f64, window: f64) -> Self {
-        Self { slow, window, way: 0.0, turned: None }
+        Self { slow, window, way: 0.0, turned: None, waited: 0.0 }
     }
 
     /// The axis's place and speed after a step; whether it moves.
@@ -96,6 +98,14 @@ impl Standstill {
             self.way = v;
         }
         v.abs() >= self.slow && self.turned.is_none_or(|at| (x - at).abs() > self.window)
+    }
+
+    /// Asked after each `STANDING_S` of standing still: whether the slow axis has become faster since, by over a hundredth
+    /// of the low speed (0.001 m/s^2 with 10 mm/s). It sinks, and will not stay slow.
+    fn creeps(&mut self, x: f64, v: f64) -> bool {
+        let faster = v * self.waited >= 0.0 && v.abs() - self.waited.abs() > 0.01 * self.slow;
+        self.waited = v;
+        faster && self.turned.is_none_or(|at| (x - at).abs() > self.window)
     }
 }
 
@@ -282,6 +292,13 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
             (result.time, still) = (steps as f64 * sim.dt, 0.0);
         } else {
             still += sim.dt;
+            if still >= STANDING_S {
+                let places = pose.iter().zip(&rate);
+                let creeping = stands.iter_mut().zip(places).filter_map(|(s, (x, v))| s.creeps(*x, *v).then_some(()));
+                if creeping.count() > 0 {
+                    still = 0.0;
+                }
+            }
         }
         result.hard_stop |= pose.iter().zip(&axes).any(|(x, a)| *x < a.min - slack || *x > a.max + slack);
         let drives = &sim.control.drives;
@@ -509,6 +526,15 @@ mod tests {
             let moved: Vec<bool> = (0..2000).map(|i| swing(i as f64 * dt)).map(|(x, v)| axis.moves(x, v)).collect();
             moved.iter().rposition(|m| *m).unwrap() as f64 * dt
         };
+        // An axis let go that sinks with 0.05 m/s^2: 5 mm/s after the first 0.1 s, and 10 after the second. One that
+        // comes to rest from 5 mm/s stands, and so does one that swings within its window.
+        let mut sinks = Standstill::new(0.01, 1e-3);
+        assert!(!sinks.moves(0.00025, 0.005) && sinks.creeps(0.00025, 0.005) && sinks.creeps(0.001, 0.01));
+        let mut rests = Standstill::new(0.01, 1e-3);
+        rests.waited = 0.005;
+        assert!(!rests.creeps(0.1, 0.002));
+        let mut swings = Standstill::new(0.01, 1e-3);
+        assert!(!swings.moves(0.1, 0.004) && !swings.moves(0.1, -0.001) && !swings.creeps(0.1001, -0.006));
         // Slower than 10 mm/s before its first turn, where cos(w t) = 0.01 / (3e-4 * 157.08) = 0.2122: at 8.64 ms.
         assert!((last(3e-4, 1e-3) - 8.64e-3).abs() < 1.5e-4, "{}", last(3e-4, 1e-3));
         assert!(last(8e-4, 1e-3) > 0.18 && last(3e-4, 0.0) > 0.18);

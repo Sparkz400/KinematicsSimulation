@@ -681,6 +681,7 @@ learn-at-source = Fehler, aus dem gelernt wird, RMS über den Takt: { $arg }
 learn-at-tool = Fehler am Werkzeug, RMS über den Takt: { $arg }
 error-learn-changing = Der Zyklus wiederholt sich nicht: Zwei Takte ohne Korrektur haben verschiedene Sollwerte (zufällige Teile, ein Band ohne festen Takt, Buszittern). Dann ist nichts zu lernen.
 error-learn-unstable = Mit dieser Verstärkung wächst der Fehler oder schrumpft kaum: Je Takt bleibt der Faktor { $arg }, erlaubt sind 0,9. Kleinere Verstärkung wählen.
+error-learn-dead = Eine Achse antwortet nicht auf den kleinen Probesprung (bei { $arg }), etwa weil er die Haftreibung nicht überwindet. Ohne Antwort lässt sich keine Korrektur lernen.
 error-learn-tripped = Beim Lernen haben die Antriebe abgeschaltet: Diesen Zyklus schafft die Maschine nicht.
 learn-floor = Von Takt zu Takt schwankt er ohne Korrektur um { $arg }: Besser kann das Lernen nicht werden.
 learn-cutoff = Gelernt wird bis { $arg } Hz; darüber ist der Regelkreis zu unterschiedlich, um ihn umzukehren.

@@ -209,6 +209,9 @@ impl Refused {
     pub fn error(&self) -> ConfigError {
         match self {
             Self::Changing => ConfigError::Part("error-learn-changing", String::new()),
+            Self::Unstable { factor, hz } if factor.is_nan() => {
+                ConfigError::Part("error-learn-dead", format!("{hz:.0} Hz"))
+            }
             Self::Unstable { factor, hz } => {
                 ConfigError::Part("error-learn-unstable", format!("{factor:.2} ({hz:.0} Hz)"))
             }

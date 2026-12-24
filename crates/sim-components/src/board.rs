@@ -48,6 +48,8 @@ pub struct Robot {
     pub free: f64,
     pub(crate) approach: f64,
     pub picked: u64,
+    /// When the last of them is in the gripper, and when it is placed.
+    pub last: [f64; 2],
     /// The time it moved, and the time it stood waiting for its next part or a zone, s.
     pub busy: f64,
     pub waited: f64,
@@ -326,6 +328,7 @@ impl Board {
             robot.blocked.push([start - held, start]);
         }
         (robot.ends, robot.approach, robot.picked) = (start + duration, grip, robot.picked + 1);
+        robot.last = [start + gripped, start + released];
         (robot.busy, robot.waited) = (robot.busy + duration, robot.waited + start - now);
         robot.passes.push(duration);
         robot.free = robot.ends;
