@@ -1138,8 +1138,11 @@ fn trail_range(points: &[TrailPoint], by: ui::TrailColor) -> Option<(f64, f64)> 
 fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), With<ToolCamera>>) {
     let (mut transform, mut camera) = camera.into_inner();
     let tool = state.drawn.tool.map(to_bevy);
-    camera.is_active = state.overlays.tool_view && tool.is_some();
-    if let Some(tool) = tool {
+    let on = state.overlays.tool_view && tool.is_some();
+    if camera.is_active != on {
+        camera.is_active = on;
+    }
+    if let Some(tool) = tool.filter(|_| on) {
         *transform = Transform::from_translation(tool + TOOL_VIEW_FROM).looking_at(tool, Vec3::Y);
     }
 }
@@ -1514,7 +1517,7 @@ fn sync_scene(
         let (mut cad, mut design) = (false, None);
         if let Ok((mut transform, file, drawn)) = transforms.get_mut(*entity) {
             // A CAD mesh is drawn at its true size, and so is a part's own, stretched only until it is made anew.
-            *transform = match file {
+            let mut stands = match file {
                 Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
                 None => look::place(part),
             };
@@ -1525,7 +1528,7 @@ fn sync_scene(
                 let made = field::draw(field, part, state.overlays.field_top, eye, mesh.as_deref_mut());
                 drop(mesh);
                 if let Some((place, new)) = made {
-                    *transform = place;
+                    transform.set_if_neq(place);
                     if let Some(new) = new {
                         let looks = (Mesh3d(meshes.add(new)), MeshMaterial3d(textures.field.clone()));
                         let drawn = Drawn { design: Design::Field, ..*drawn };
@@ -1547,20 +1550,22 @@ fn sync_scene(
                 };
                 if matches!(design, Design::SpunPulley(_) | Design::SpunScrew(_)) {
                     // Round, it need not turn: its motion vectors are those of its travel.
-                    transform.rotation = look::place(&Part { angle: 0.0, ..part.clone() }).rotation;
+                    stands.rotation = look::place(&Part { angle: 0.0, ..part.clone() }).rotation;
                 }
                 if !drawn.fits(size) || design != drawn.design {
                     made = size;
                     let anew = Drawn { made, design };
                     solids.dress(&mut commands.entity(*entity), anew, part, material, &mut meshes, &textures);
                 }
-                transform.scale = size / made;
+                stands.scale = size / made;
             }
             // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
             let hidden = part.id == sim_app::cad::ROOM || (dressed.0 && !line && cad_view::STICKS.contains(&part.id));
             if hidden || (belt_cut && part.id == "belt-tooth") {
-                transform.scale = Vec3::ZERO;
+                stands.scale = Vec3::ZERO;
             }
+            // Only what moved is worked out anew and sent to the graphics card.
+            transform.set_if_neq(stands);
             (cad, design) = (file.is_some(), drawn.map(|d| d.design));
         }
         // The load view's colour in place of the part's own; x-ray: CAD parts see-through, to show the belt and pulleys they hide.
@@ -1648,8 +1653,8 @@ fn fill_obstacles(
         if let Ok(mut transform) = transforms.get_mut(*entity) {
             // One off its belt is not there.
             let there = if obstacle.away { 0.0 } else { 1.0 };
-            *transform = Transform::from_translation(to_bevy(obstacle.aabb.centre))
-                .with_scale(to_bevy(obstacle.aabb.size).abs() * there);
+            let place = Transform::from_translation(to_bevy(obstacle.aabb.centre));
+            transform.set_if_neq(place.with_scale(to_bevy(obstacle.aabb.size).abs() * there));
         }
         let color = palette(if obstacle.contact { ui::over_limit() } else { ui::dim() }).with_alpha(0.22);
         if materials.get(material).is_some_and(|m| m.base_color != color)

@@ -71,7 +71,7 @@ impl Quality {
 
     /// How many times as wide and high as on screen the view is drawn, to be made smaller again with smooth edges.
     pub fn oversize(self) -> f32 {
-        if self == Self::High { 2.0 } else { 1.0 }
+        if self == Self::High { 1.5 } else { 1.0 }
     }
 }
 
@@ -566,8 +566,8 @@ pub fn light_stage(
         // A picture is no smaller for a smaller window.
         _ if state.posed.is_some() => (4096, 2),
         Quality::Low => (1024, 1),
-        Quality::Medium => (2048, 2),
-        Quality::High => (2048, 2),
+        // One map of 4096 is as fine near by as two of 2048, finer further off, and half the views to draw for.
+        Quality::Medium | Quality::High => (4096, 1),
     };
     commands.insert_resource(DirectionalLightShadowMap { size: map });
     let shadow: CascadeShadowConfig = CascadeShadowConfigBuilder {
