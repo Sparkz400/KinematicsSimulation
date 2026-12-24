@@ -7,8 +7,16 @@ use sim_components::cam::Law;
 use sim_components::{Command, Sim};
 use std::f64::consts::{PI, TAU};
 
-const ENTRIES: [&MachineEntry; 7] =
-    [&SLIDER_CRANK, &ROTARY_KNIFE, &FLYING_SAW, &DISC_CAM, &TOGGLE_PRESS, &GENEVA_DRIVE, &CAM_INDEXER];
+const ENTRIES: [&MachineEntry; 8] = [
+    &SLIDER_CRANK,
+    &ROTARY_KNIFE,
+    &FLYING_SAW,
+    &DISC_CAM,
+    &TOGGLE_PRESS,
+    &TOGGLE_PRESS_SCREW,
+    &GENEVA_DRIVE,
+    &CAM_INDEXER,
+];
 
 #[test]
 fn slider_crank_passes_the_standard_suite() {

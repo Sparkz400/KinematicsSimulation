@@ -693,7 +693,7 @@ fn overmodulation_takes_the_six_step_fundamental_of_the_bridge() {
 /// A switch that a machine's config has with the others of its crate but that the machine does not model is refused
 /// switched on (`error-effect-not-modelled`), not silently without effect; where the machine models it, not for that
 /// reason. The table's twist is the indexers', the follower's lift-off the disc cam's, the links' bending (and its
-/// reaction) the joint kit's arms'. Refused: on the four other crank-cam machines all four, on the disc cam and the two
+/// reaction) the joint kit's arms'. Refused: on the five other crank-cam machines all four, on the disc cam and the two
 /// indexers the three others, on the mover track and the joint kit's three slides and table the two of the links.
 #[test]
 fn a_switch_the_machine_does_not_model_is_refused_switched_on() {
@@ -722,7 +722,7 @@ fn a_switch_the_machine_does_not_model_is_refused_switched_on() {
             refused += usize::from(ours);
         }
     }
-    assert_eq!(refused, 4 * 4 + 3 * 3 + 2 + 4 * 2);
+    assert_eq!(refused, 5 * 4 + 3 * 3 + 2 + 4 * 2);
 }
 
 /// The cycle optimiser's second input shaper on the crane (`second_shaper_frequency`) is a swing the shaper acts on

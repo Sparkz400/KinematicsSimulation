@@ -38,7 +38,8 @@ def _rising(path, rows, columns, group=lambda r: ""):
 def stepper_motors_agree_with_their_own_physics(tables):
     """Holding torque = motor constant x stall current (15 %; EMMS-ST: sqrt(2) Ke x rated current, 60 %), motor constant =
     sqrt(2) Ke (25 %), the speed without load takes up 48 V / sqrt(2) (-10, +50 %), step angle = 2 pi / (4 x pole pairs),
-    and the 48 V curve starts at the peak torque, falls and ends at the largest speed."""
+    and the 48 V curve starts at the peak torque, falls and ends at the largest speed; with field weakening it holds at
+    least that torque at every speed and ends above it."""
     path, curves = "festo/stepper_motors.csv", "festo/stepper_torque_curves.csv"
     if not have(tables, path, curves):
         return []
@@ -64,15 +65,26 @@ def stepper_motors_agree_with_their_own_physics(tables):
 
     errors = _each(path, tables[path], motor)
     for r in tables[path]:
-        points = [(need(p, "speed_rad_s"), need(p, "torque_nm")) for p in tables[curves] if p["part_number"] == r["part_number"]]
+        points, weakened = ([(need(p, "speed_rad_s"), need(p, "torque_nm")) for p in tables[curves]
+                             if p["part_number"] == r["part_number"] and p["quantity"] == quantity]
+                            for quantity in ("peak_torque_48v", "field_weakened_peak_torque_48v"))
         if not points:
             continue
         name = f"{curves}:{r['part_number']}"
+        for speed, torque in points[:-1]:
+            after = next((i for i, p in enumerate(weakened) if p[0] >= speed), None)
+            if after is None:
+                errors.append(f"{name}: no field weakened torque at {speed:.4g} rad/s")
+                break
+            (x0, y0), (x1, y1) = weakened[max(after - 1, 0)], weakened[after]
+            with_it = y1 if x1 == x0 else y0 + (y1 - y0) * (speed - x0) / (x1 - x0)
+            if with_it < 0.97 * torque:
+                errors.append(f"{name}: at {speed:.4g} rad/s {with_it:.3g} N m with field weakening, {torque:g} without")
         if not close(points[0][1], need(r, "max_torque_nm"), 0.01) or points[0][0] != 0:
             errors.append(f"{name}: starts at {points[0]}, peak torque {r['max_torque_nm']} N m")
         if not close(points[-1][0], need(r, "max_speed_rad_s"), 0.01) or points[-1][1] > 0.02 * points[0][1]:
             errors.append(f"{name}: ends at {points[-1]}, largest speed {r['max_speed_rad_s']} rad/s")
-        if any(b[0] <= a[0] or b[1] > a[1] for a, b in zip(points, points[1:])):
+        if any(b[0] <= a[0] or b[1] > a[1] for line in (points, weakened) for a, b in zip(line, line[1:])):
             errors.append(f"{name}: not falling over a rising speed")
     known = {r["part_number"] for r in tables[path]}
     return errors + [f"{curves}: {p} is not in {path}" for p in sorted({p["part_number"] for p in tables[curves]} - known)]

@@ -163,7 +163,7 @@ pub struct DriveParams {
 }
 
 /// motor.kind: "servo" (the default, the permanent-magnet servo motor of this module), "stepper" (`stepper::Stepper`
-/// behind an open-loop step and direction drive) or "induction" (`induction::Induction` on a frequency converter).
+/// behind an open-loop step and direction drive, or closed loop on its encoder) or "induction" (`induction::Induction` on a frequency converter).
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Motor {
     #[default]
@@ -182,12 +182,12 @@ impl Motor {
         }
     }
 
-    /// Whether the drive runs the motor without its speed loop: the stepper's step generator and the induction motor's
+    /// Whether the drive runs the motor without its speed loop: an open-loop stepper's step generator and the induction motor's
     /// V/f control follow the speed setpoint open loop, and take no torque setpoint.
     pub fn open_loop(&self) -> bool {
         match self {
             Self::Servo => false,
-            Self::Stepper(_) => true,
+            Self::Stepper(s) => !s.closed,
             Self::Induction(m) => !m.field_oriented,
         }
     }
@@ -214,8 +214,14 @@ pub struct Phases {
     pub x: [f64; 4],
     /// The voltages held over the base step (stepper: phases a and b; induction: d and q).
     pub u: [f64; 2],
-    /// The current controllers' integrators (induction, field-oriented).
+    /// The current controllers' integrators (field-oriented: d and q).
     pub integral: [f64; 2],
+    /// Stepper: the voltages under way through the current loop's computation delay (closed loop), and for how long the
+    /// step generator has stood on its microstep, s (open loop).
+    #[serde(default)]
+    pub queue: VecDeque<[f64; 2]>,
+    #[serde(default)]
+    pub stood: f64,
     /// The rotor at the end of the last step: its angle and speed at the motor, rad and rad/s.
     pub angle: f64,
     pub speed: f64,
@@ -500,7 +506,15 @@ impl DriveParams {
         // The three switches of 14 November 2026 read as off where a config has none; their keys only when on.
         let switched =
             |effect: &str| -> Result<bool> { Ok(cfg.get(&format!("effects.{effect}")).is_ok() && on(effect)?) };
-        let field_weakening = if switched("field_weakening")? {
+        let motor = Motor::from_config(cfg)?;
+        // A closed-loop stepper's d-q model is its own two phases': the rotor teeth and the one inductance.
+        let closed_stepper = match &motor {
+            Motor::Stepper(s) if s.closed => Some(s.weakening(cfg.positive("motor.inductance_h")?)),
+            _ => None,
+        };
+        let field_weakening = if closed_stepper.is_some() {
+            closed_stepper.filter(|_| switched("field_weakening").unwrap_or(false))
+        } else if switched("field_weakening")? {
             Some(FieldWeakening {
                 pole_pairs: cfg.positive("motor.pole_pairs")?,
                 d_inductance: cfg.positive("motor.d_inductance_h")?,
@@ -581,7 +595,6 @@ impl DriveParams {
         } else {
             None
         };
-        let motor = Motor::from_config(cfg)?;
         let servo = matches!(motor, Motor::Servo);
         let saturation = if on("torque_saturation")? { 1.0 - kt_at_max / kt } else { 0.0 };
         let max_current = cfg.positive("motor.max_current_a")?;
@@ -702,7 +715,7 @@ impl DriveParams {
             current_delay: delay("current_delay_cycles")?,
             velocity_delay: delay("velocity_delay_cycles")?,
             inductance: cfg.positive("motor.inductance_h")?,
-            pole_pairs: match (&field_weakening, cfg.get("motor.pole_pairs")) {
+            pole_pairs: match (closed_stepper.as_ref().or(field_weakening.as_ref()), cfg.get("motor.pole_pairs")) {
                 (Some(fw), _) => fw.pole_pairs,
                 (None, Ok(_)) => cfg.positive("motor.pole_pairs")?,
                 (None, Err(_)) => 0.0,
@@ -741,7 +754,7 @@ impl DriveParams {
             if self.limit { self.torque_curve_at(speed, max_voltage) } else { (f64::NEG_INFINITY, f64::INFINITY) };
         // The induction motor has no servo torque constant: its curve holds the drive's current itself
         // (`Induction::torque_curve`), as the field-weakened curve does (`field_weakened_torque`, the current circle).
-        let curve_has_it = matches!(self.motor, Motor::Induction(_)) || (self.limit && self.field_weakening.is_some());
+        let curve_has_it = matches!(&self.motor, Motor::Induction(_)) || (self.limit && self.field_weakening.is_some());
         if self.drive_max_current.is_finite() && !curve_has_it {
             let most = self.torque_of(self.drive_max_current);
             (low.max(-most), high.min(most))
@@ -812,13 +825,17 @@ impl DriveParams {
     /// The RMS phase current with which the winding, warm at its rated rise, holds the air-gap torque `torque` at `speed`,
     /// and the current that heats it (`Drive::thermal_current`): the d current of field weakening is in both, an
     /// induction motor's magnetizing current too and its rotor's loss in the second. For judging a plan without a run
-    /// (`control::cycle`). A stepper's are 0: its drive holds the same current whatever the motion, no plan changes it.
+    /// (`control::cycle`). An open-loop stepper's are 0: its drive sets its current whatever the torque, no plan changes it.
     pub fn steady_currents(&self, torque: f64, speed: f64) -> (f64, f64) {
         let resistance = if self.heating { self.resistance_at(self.rated_rise) } else { self.resistance };
         match &self.motor {
             Motor::Servo => {
                 let (q, most) = (self.current_for(torque), self.max_current.min(self.drive_max_current));
                 let current = q.hypot(self.d_current_for(q, speed, self.max_voltage, most, resistance, 1.0));
+                (current, current)
+            }
+            Motor::Stepper(s) if s.closed => {
+                let current = s.steady_current(self, torque, speed, resistance);
                 (current, current)
             }
             Motor::Stepper(_) => (0.0, 0.0),
@@ -1704,10 +1721,29 @@ impl Drive {
         let voltage = self.winding_resistance(p) * self.current;
         (self.voltage, self.current_integral) = (voltage, voltage);
         self.voltage_queue.iter_mut().for_each(|v| *v = voltage);
+        if let Motor::Stepper(s) = &p.motor
+            && s.closed
+        {
+            s.hold_voltage(self, p);
+        }
     }
 
     pub fn encoder(&self) -> f64 {
         self.encoder
+    }
+
+    /// The share of the curve's torque an open-loop stepper has with its current reduced at standstill
+    /// (`stepper::Stepper::standstill_share`); 1 for every other motor.
+    pub fn standstill_share(&self, p: &DriveParams) -> f64 {
+        match &p.motor {
+            Motor::Stepper(s) => s.standstill_share(&self.phases),
+            _ => 1.0,
+        }
+    }
+
+    /// The next number of the drive's own noise (standard deviation 1).
+    pub(crate) fn noise(&mut self) -> f64 {
+        self.noise.next()
     }
 
     pub fn mode(&self) -> DriveMode {
@@ -1927,6 +1963,7 @@ impl Drive {
     /// integrator takes the winding through it (`DriveParams::winding_rates`); then `winding_stepped`.
     pub fn current_control(&mut self, p: &DriveParams, speed: f64) {
         match &p.motor {
+            Motor::Stepper(s) if s.closed => s.control_closed(self, p, speed),
             Motor::Stepper(s) => s.control(self, p),
             Motor::Induction(m) => m.control(self, p, speed),
             Motor::Servo => self.servo_control(p, speed),

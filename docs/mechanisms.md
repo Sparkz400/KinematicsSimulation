@@ -362,6 +362,7 @@ into a stroke, and two axes that work on a moving web or bar through an electron
 | `flying-saw` | carriage 40 kg with a saw of 25 kg, material at 1 m/s cut into 1.5 m lengths in a window of 0.2 m | helical pinion on a rack behind a planetary gearbox of ratio 5 | x (m) | `rack-feed-force` |
 | `disc-cam` | disc cam: base circle 60 mm, a roller follower of 2 kg (and a 1 kg tool) lifted 30 mm against its return spring, 60 turns a minute | planetary gearbox of ratio 10 | disc angle (rad) | `disc-contact-force`, `disc-pressure-angle` |
 | `toggle-press` | knuckle-joint press: links of 150 mm in line between crown and ram, a crank of 50 mm pushing the knee through a rod of 250 mm, ram 20 kg and die 8 kg, stroke 57.7 mm, rated 20 kN, press force up to 12 kN | planetary gearbox of ratio 10 | crank angle (rad), 0 at the links' dead centre | `press-capacity`, `upper-link-force`, `lower-link-force`, `rod-force`, `frame-deflection` |
+| `toggle-press-screw` | the same links, ram, frame and process; the knee on the nut of a ball screw 25 x 10 whose housing with motor and coupling swings on a trunnion 320 mm from the stretched knee, nut travel 85 mm in the cycle | coupling and ball screw (5 N m motor, no gearbox) | nut travel along the screw (m), 0 at its end stop | `press-capacity`, `upper-link-force`, `lower-link-force`, `frame-deflection`; the screw's `screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life` |
 | `geneva-drive` | rotary indexing table of 6 stations by a Geneva wheel of 6 slots, crank 60 mm, centre distance 120 mm; table 0.4 kg m² with six parts of 0.5 kg at 200 mm; an index a second | planetary gearbox of ratio 20 | crank angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 | `cam-indexer` | the same table stepped by a cam index drive (roller-gear cam, modified sine over 120° of the cam's turn, rollers at 80 mm) | planetary gearbox of ratio 20 | cam angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 
@@ -418,9 +419,8 @@ range lies on the first half of the rise, where s'' > 0 and spring and weight ho
 them; past the rise's middle they turn it away.
 
 **Toggle press.** A knuckle-joint press: two links in line between the crown's pivot O and the ram, the upper one a, the
-lower one b, their joint the knee; a crank of radius r pushes the knee across through a rod of length c. The crank and
-not a ball screw: the crank-driven knuckle joint is the classic form and keeps the crate's turning drive and cam; the
-screw-driven toggle (the knee on the nut) is not built. With the upper link at φ from straight down, the ram stands
+lower one b, their joint the knee; a crank of radius r pushes the knee across through a rod of length c (the
+classic form; the screw-driven one below has the knee on a ball screw's nut). With the upper link at φ from straight down, the ram stands
 x = a cos φ + √(b² − a² sin² φ) below O (the slider-crank's formula, the upper link its crank), x = a + b where the
 links stand stretched (φ = 0, the dead centre). The joint is the crank angle q from that dead centre; the crank's
 centre lies where the rod is level at it, at crank.angle_at_dead_centre_deg from the rod (90: across it, the ratio falls
@@ -429,7 +429,7 @@ crank centre: φ from the two circles in closed form, φ' = D·P_q / D·K_φ and
 from the rod's constant length (D = K − P, E = K_φ φ' − P_q), so x' = x_φ φ' and x'' = x_φφ φ'² + x_φ φ''. The ratio
 x' (m/rad) is zero at the dead centre: a crank torque τ holds the ram force τ / x', which grows without bound into
 it. The inverse from the ram's height has two branches, before and after the dead centre
-(`TogglePress::crank_angle`); the stops (`joint.max_angle_deg`) say whether the crank may go through it. The masses:
+(`TogglePress::joint_at`); the stops (`joint.max_angle_deg`) say whether the crank may go through it. The masses:
 the crank and the rod's crank end at the pin, the upper link a uniform bar (m a² / 3 about O), the knee with the rod's
 other end and a share of the lower link, the ram with the die and the rest:
 J(q) = J_crank + m_pin r² + (m_up / 3 + m_knee) a² φ'² + m_x x'², with its speed term and the weights' torque. The
@@ -449,6 +449,23 @@ stroke fails it (and the motor's `motor-peak`); `upper-link-force` and `lower-li
 it holds the ram's weight without torque) into the dead centre in one move, the ratio slowing the ram over the last
 millimetres, dwells there under 11.5 kN while the motor gives almost nothing, and returns; `config/toggle-press-cam.toml` does the same by a cam at 30
 strokes a minute.
+
+**Screw-driven toggle press.** `toggle-press-screw` has the same links, ram, frame, process and checks; the knee sits on
+the nut of a ball screw. Motor, coupling and screw are in a housing that swings on a trunnion T of the frame, level with
+the stretched knee and e = `toggle.trunnion_distance_m` from it. The joint is the nut's travel q along the screw (m), the
+links stretched at q_d = `toggle.travel_at_dead_centre_m`, so the nut is l = e − q_d + q from the trunnion and the knee
+closes the triangle O-K-T: the formulas above with P = T at rest and c = l growing with q,
+φ' = l / D·K_φ, φ'' = −(φ'² K_φ·K_φ + D·K_φφ φ'² − 1) / D·K_φ. At the dead centre φ' = −1/a, x' = 0 and
+x'' = −(1/a + 1/b): s before it the ratio is about (1/a + 1/b) s, and the ram's force the screw's thrust over it, 37
+times at 2 mm. The housing turns with the angle α of D: its mass, centre and inertia about the trunnion
+(`toggle.screw_swing_*`) come into M(q) with α'², its weight and its turning push the knee across the screw
+(J_s α̈ + m_s g l_s cos α = S l), the nut's mass (`toggle.nut_mass_kg`) moves with the knee. The screw is the one of the
+other screw machines (`transmission::BallScrew`, `[screw]`): it turns with the rotor, its shaft (with
+`effects.screw_stiffness_with_position` the part between bearing and nut), nut and bearings are a spring in the drive
+train, the nut's preload drags, and it is judged for critical speed, d·n, buckling, static load and life, with
+`press-capacity`'s thrust the least of what motor, static load and buckling allow. The shipped cycle goes from 10 mm of
+the nut's travel (the ram 55 mm up) into the dead centre in one move, dwells there under 11.5 kN and returns;
+`config/toggle-press-screw-cam.toml` does the same by a cam at 30 strokes a minute.
 
 **Electronic cam.** `sim_components::cam` holds a cam as the slave's position over a master's, periodic, the slave rising
 by its advance per master period (a crank or knife one turn, the saw 0). Segments take the motion laws of VDI 2143:
@@ -861,7 +878,7 @@ Most pick-and-place machines carry a pneumatic actuator beside their servo axes:
 stopper. A machine file adds one with a `[[machine.cylinder]]` node whose `values` table holds the cylinder, its valve,
 tube, throttles and cushions (`sim_components::pneumatic`, keys in [config-reference.md](config-reference.md), model
 in [model-reference.md](model-reference.md)). It is no tool axis: no drive moves it and the controller plans nothing
-for it. The cycle commands its valve once a segment has arrived (`valves = { z = "extend" }`) and waits for its
+for it (with a proportional valve and a position loop it can be one, below). The cycle commands its valve once a segment has arrived (`valves = { z = "extend" }`) and waits for its
 end-position sensors (`wait = ["z.extended"]`) before the dwell counts and the next segment starts.
 
 `machines/pneumatic-axis.toml`: the belt-driven servo X of `single-axis.toml` carrying a Festo DSBC-32-100-PPVA-N3
@@ -881,6 +898,17 @@ pressure and the wall's temperature 1.15 l, the 4 % less because the dwells are 
 What the cylinder gives for sizing: stroke times out and back, the speed profile, the speed and kinetic energy
 entering the cushion against its rating, the speed at the end stop, bounce and settling, the load factor, the air per
 double stroke and its energy at the compressor, the pressure and temperature traces of both chambers.
+
+`machines/servo-pneumatic-axis.toml` is the same shuttle with a servo-pneumatic Z: the DSBC-32-100 on a proportional
+5/3 valve (Festo MPYE-5-1/8-LF-010-B) under a position loop, `tool_axis = true` in its node. Its cycle has points in x
+and z and carries a part over a step 40 mm high, no stop involved. Z follows its setpoint within 3.1 mm and rests
+within 0.35 mm of it, the valve opens at most 16 %, and the loop's sensitivity peaks at 1.75 (`cylinder-following`,
+`cylinder-accuracy`, `cylinder-valve`, `cylinder-stability`). What limits such an axis is the air: the piston rings on
+it at 12 to 26 Hz, and only a valve several times faster can damp that. The lighter the load, the higher that frequency:
+with 0.5 kg moved the same valve is too slow.
+
+A cylinder that lies along an axis that carries it pushes that axis back, and every one a frame that gives way
+(`effects.base_compliance`); `effects.cylinder_reaction` switches both.
 
 ## Winder and unwinder with a dancer (`machine-winder`)
 
@@ -1202,8 +1230,7 @@ just below its value. A category 2 stop and, in the middle of the roll, a catego
   the arm's motor rotors' gyroscopic moments are left out of the guide load, and the blocks are rigid supports (no
   guide stiffness: the carriage does not tilt on them); the guide load is not told to the time-optimal plan
   (`rigid_guide_loads`), which keeps the motors' and gears' limits only.
-- A pneumatic cylinder is no tool axis and does not act back on the axis that carries it; its valve switches on/off
-  (no proportional valve, no servo-pneumatic position loop); a tube is a flow element whose volume goes into the dead
+- A pneumatic cylinder cannot ride on a rotary axis; a tube is a flow element whose volume goes into the dead
   volumes; Festo prints no ISO 6358 C and b for the VUVG valves, so the shipped valve's are estimates.
 - A link bends in one mode per direction (in its joint's plane; across it and in torsion with
   `link_bending.directions`); with `effects.link_bending_reaction` the bending acts back on the joints, without

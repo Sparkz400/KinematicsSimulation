@@ -65,7 +65,7 @@ pub struct Induction {
 }
 
 /// The pair `v` = [d, q] turned by `angle`.
-fn rotate(v: [f64; 2], angle: f64) -> [f64; 2] {
+pub(crate) fn rotate(v: [f64; 2], angle: f64) -> [f64; 2] {
     let (s, c) = angle.sin_cos();
     [c * v[0] - s * v[1], s * v[0] + c * v[1]]
 }

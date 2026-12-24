@@ -5,11 +5,11 @@
 //! the crank's torque over a ratio dx/dq that falls to zero at the dead centre, the force amplification the machine is
 //! built for.
 //!
-//! Why a crank and not a ball screw: the crank-driven knuckle joint is the classic form and keeps the crate's turning
-//! drive, cam and axis in rad; its ratio near the dead centre falls with both the links' and the four-bar's geometry,
-//! which `crank.angle_at_dead_centre_deg` sets (90: the crank across the rod there, the ratio falls linearly; towards
-//! 180 the crank comes into line with the rod and the dwell grows flat). The screw-driven toggle (the knee on the nut)
-//! is the same links with the knee's travel a linear joint; not built.
+//! Two forms of what pushes the knee (`Knee`). The crank-driven one, `toggle-press`, is the classic form and keeps the
+//! crate's turning drive, cam and axis in rad; its ratio near the dead centre falls with both the links' and the
+//! four-bar's geometry, which `crank.angle_at_dead_centre_deg` sets (90: the crank across the rod there, the ratio falls
+//! linearly; towards 180 the crank comes into line with the rod and the dwell grows flat). The screw-driven one,
+//! `toggle-press-screw`, has the same links and the knee on the nut of a ball screw (below).
 //!
 //! Frame (scene's x across, z up), O at the origin, the ram on a vertical guide through O. The knee K = (a sin(phi),
 //! -a cos(phi)), phi the upper link's angle from straight down; the ram x = a cos(phi) + sqrt(b^2 - a^2 sin^2(phi)) below
@@ -28,6 +28,23 @@
 //! The joint works through the dead centre (the ram then rises again) where its stops let it: `joint.max_angle_deg`
 //! above 0; on one side of it where they end there. The inverse from the ram's distance to the dead centre has two
 //! branches, before (phi > 0) and after it (`TogglePress::crank_angle`).
+//!
+//! The screw-driven form: motor, coupling and screw sit in a housing that swings on a trunnion T = (e, -a) of the frame,
+//! level with the stretched knee and e from it (`toggle.trunnion_distance_m`), and the nut is on the knee's pin. The
+//! joint q is the nut's travel along the screw in m from its end stop, `toggle.travel_at_dead_centre_m` = q_d where the
+//! links stand stretched, so the nut is l = e - q_d + q from T and K closes the triangle O-K-T by the formula above with
+//! P = T and c = l. With D = K - T:
+//!
+//!   phi' = l / (D . K_phi),   phi'' = -(phi'^2 K_phi . K_phi + D . K_phiphi phi'^2 - 1) / (D . K_phi),
+//!
+//! at the dead centre phi' = -1 / a and x'' = -(1 / a + 1 / b): the ratio x' (m/m) is (1 / a + 1 / b) times the nut's
+//! distance from it, and the ram force the screw's thrust over it. The housing with motor and screw swings by the angle
+//! alpha of D from the scene's x: alpha' = (D x K_q) / l^2, alpha'' = (D x K_qq) / l^2 - 2 alpha' / l. Its mass, centre and
+//! inertia about the trunnion (`toggle.screw_swing_*`) come into J(q) with alpha'^2 as the crank's with 1, the nut's
+//! mass (`toggle.nut_mass_kg`) goes to the knee. The screw is `transmission::BallScrew` behind the joint's coupling, as on
+//! the other screw machines: its inertia turns with the rotor, its shaft, nut and bearings are the spring between rotor
+//! and nut, its thrust is the force of the joint, judged for speed, d n, buckling, static load and life. Frame, process
+//! force, signals and checks are the crank-driven form's; the rod's force and its check are the screw's.
 //!
 //! Masses: the crank and the rod's crank end (`rod.crank_end_share`) at the pin; the upper link a uniform bar about O
 //! (J = m a^2 / 3, its centre at a / 2); at the knee the rod's other end and the lower link's share
@@ -58,22 +75,31 @@ use crate::{Table, axis, gravity, machine, master, payload};
 use sim_components::cam::Cam;
 use sim_components::chain::Mechanism;
 use sim_components::joint::RotaryJoint;
+use sim_components::transmission::BallScrew;
 use sim_core::{CamMaster, Config, ConfigError, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+/// What pushes the knee.
+pub enum Knee {
+    /// A crank of radius r, at the angle t0 (from the scene's x towards z) at the dead centre, through a rod of length c.
+    /// `branch`: the crank's assembly for the inverse, the sign of the angle from C-K to C-P.
+    Crank { r: f64, c: f64, t0: f64, branch: f64 },
+    /// The nut of a ball screw, `reach` from the trunnion at the dead centre, where its travel is `dead_centre`, m.
+    Screw { screw: Box<BallScrew>, reach: f64, dead_centre: f64, required_life: Option<f64> },
+}
+
 pub struct TogglePress {
-    /// Upper and lower link, crank radius, rod length, m.
+    /// Upper and lower link, m.
     pub a: f64,
     pub b: f64,
-    pub r: f64,
-    pub c: f64,
-    /// The crank's angle (from the scene's x towards z) at the dead centre, rad.
-    pub t0: f64,
-    /// The crank's centre (x, z), m, the top pivot at the origin.
+    pub knee_drive: Knee,
+    /// The crank's centre or the screw's trunnion (x, z), m, the top pivot at the origin.
     pub centre: [f64; 2],
-    pub j_crank: f64,
-    /// The rod's crank end, at the pin.
-    pub m_pin: f64,
+    /// What turns about `centre`: the crank with the rod's crank end at the pin, or the housing with motor and screw.
+    /// Its mass off that axis, how far off, and its inertia about it.
+    pub m_swing: f64,
+    pub swing_lever: f64,
+    pub j_swing: f64,
     /// The upper link, a uniform bar.
     pub m_upper: f64,
     /// At the knee: the rod's other end and the lower link's share.
@@ -89,25 +115,25 @@ pub struct TogglePress {
     pub smoothing: f64,
     /// The frame's stiffness under the press force, N/m; `None` with effects.frame_stretch off (a rigid frame).
     pub frame: Option<f64>,
-    /// The torque the drive can put on the crank, N m: its peak torque through the gearbox.
-    pub crank_torque: f64,
+    /// What the drive can put on the crank (N m) or the nut (N): its peak torque through the gearbox, and the screw.
+    pub drive_force: f64,
     /// What the frame and the links are rated for, N.
     pub rated_force: f64,
     pub cam: Option<(Cam, CamMaster)>,
-    /// The crank's assembly for the inverse: the sign of the angle from C-K to C-P.
-    branch: f64,
     /// Limits of the link, rod and frame checks (infinite: no check).
     limits: [f64; 3],
 }
 
-/// The linkage at a crank angle: the pin and the knee (x, z), the upper link's angle and its two rates over q, and the
-/// ram x, x', x''.
+/// The linkage at a crank angle or a nut's travel: the far end of what pushes the knee (the crank's pin, the trunnion) and
+/// the knee (x, z), the upper link's angle and its two rates over q, the ram x, x', x'', and the angle of what turns
+/// about `TogglePress::centre` (the crank's t, the screw's alpha) with its rates.
 #[derive(Debug, Clone, Copy)]
 pub struct Pose {
     pub pin: [f64; 2],
     pub knee: [f64; 2],
     pub phi: [f64; 3],
     pub x: [f64; 3],
+    pub swing: [f64; 3],
 }
 
 pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
@@ -126,48 +152,156 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     machine(cfg, press, (joint, None, "rad"), q, false)
 }
 
+/// The screw-driven form.
+pub fn build_screw(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
+    let mut joint = RotaryJoint::linear_from_config(cfg)?;
+    let press = TogglePress::screw_from_config(cfg)?;
+    let Knee::Screw { screw, reach, dead_centre, .. } = &press.knee_drive else { unreachable!() };
+    let invalid = |key: &str| Err(ConfigError::Invalid(key.into()));
+    if *dead_centre > joint.range.1 {
+        return invalid("toggle.travel_at_dead_centre_m");
+    }
+    // The nut stays on the shaft and beyond the trunnion.
+    if reach - dead_centre <= 0.0 {
+        return invalid("toggle.trunnion_distance_m");
+    }
+    if screw.length < reach - dead_centre + joint.range.1 {
+        return invalid("screw.length_m");
+    }
+    // The links must reach the knee over the whole stroke, away from where the screw lies in line with the upper link.
+    let mut lightest = f64::INFINITY;
+    for k in 0..=400 {
+        let q = joint.range.1 * k as f64 / 400.0;
+        let p = press.pose(q);
+        if !(p.phi[1].is_finite() && p.x[0].is_finite() && p.phi[1].abs() * press.a < 10.0) {
+            return invalid("toggle.trunnion_distance_m");
+        }
+        lightest = lightest.min(press.inertia(q));
+    }
+    screw.converter(screw.softest_position()).apply_to(cfg, &mut joint, lightest)?;
+    if cfg.bool("effects.joint_friction")? {
+        // The nut's preload drags like friction, as a force at the nut (as on the screw axis).
+        let drag = screw.preload_torque() * screw.ratio();
+        joint.friction.coulomb += drag;
+        if joint.friction.presliding > 0.0 {
+            joint.friction.stiction += drag;
+        }
+    }
+    let lever = 1.0 / screw.ratio();
+    let q = axis(cfg, "nut", "axis-nut", "m", joint.range)?;
+    machine(cfg, press, (joint, Some(lever), "m"), q, false)
+}
+
+/// The angle between C-K and C-P where a rod of length c reaches K from the circle of the crank r.
+fn crank_delta(r: f64, c: f64, to_knee: [f64; 2]) -> f64 {
+    let e = to_knee[0].hypot(to_knee[1]);
+    ((r * r + e * e - c * c) / (2.0 * r * e)).acos()
+}
+
 fn dot(u: [f64; 2], v: [f64; 2]) -> f64 {
     u[0] * v[0] + u[1] * v[1]
 }
 
+/// A share of a mass, 0 to 1.
+fn share(cfg: &Config, key: &str) -> Result<f64, ConfigError> {
+    let s = cfg.non_negative(key)?;
+    if s > 1.0 { Err(ConfigError::Invalid(key.into())) } else { Ok(s) }
+}
+
+/// What the drive gives behind its gearbox, N m: the peak torque through it, at most what the gearbox takes.
+fn output_torque(cfg: &Config) -> Result<f64, ConfigError> {
+    let torque =
+        cfg.positive("drive.peak_torque_nm")? * cfg.positive("gearbox.ratio")? * cfg.positive("gearbox.efficiency")?;
+    Ok(match cfg.get("ratings.gearbox_max_torque_nm") {
+        Ok(_) => torque.min(cfg.positive("ratings.gearbox_max_torque_nm")?),
+        Err(_) => torque,
+    })
+}
+
 impl TogglePress {
     pub fn from_config(cfg: &Config) -> Result<Self, ConfigError> {
-        let (a, b) = (cfg.positive("toggle.upper_link_m")?, cfg.positive("toggle.lower_link_m")?);
+        let a = cfg.positive("toggle.upper_link_m")?;
         let (r, c) = (cfg.positive("crank.radius_m")?, cfg.positive("rod.length_m")?);
-        if b < a {
-            return Err(ConfigError::Invalid("toggle.lower_link_m".into()));
-        }
-        let share = |key: &str| -> Result<f64, ConfigError> {
-            let s = cfg.non_negative(key)?;
-            if s > 1.0 { Err(ConfigError::Invalid(key.into())) } else { Ok(s) }
-        };
-        let (rod_share, knee_share) = (share("rod.crank_end_share")?, share("toggle.lower_link_knee_share")?);
-        let (rod, lower) = (cfg.non_negative("rod.mass_kg")?, cfg.non_negative("toggle.lower_link_mass_kg")?);
+        let rod_share = share(cfg, "rod.crank_end_share")?;
+        let rod = cfg.non_negative("rod.mass_kg")?;
         let t0 = cfg.f64("crank.angle_at_dead_centre_deg")?.to_radians();
         if !(0.0..PI).contains(&t0) || t0 == 0.0 {
             return Err(ConfigError::Invalid("crank.angle_at_dead_centre_deg".into()));
         }
-        let cam = Cam::from_config(cfg, "cam")?;
-        let master = master(cfg, cam.period * cfg.positive("crank.strokes_per_min")? / 60.0, cam.period)?;
-        let crank_torque = (cfg.positive("drive.peak_torque_nm")?
-            * cfg.positive("gearbox.ratio")?
-            * cfg.positive("gearbox.efficiency")?)
-        .min(match cfg.get("ratings.gearbox_max_torque_nm") {
-            Ok(_) => cfg.positive("ratings.gearbox_max_torque_nm")?,
-            Err(_) => f64::INFINITY,
-        });
         let centre = [c - r * t0.cos(), -a - r * t0.sin()];
-        let mut press = TogglePress {
+        // The crank's assembly: the side of C-K that puts the crank at t0 with the links stretched.
+        let to_knee = [-centre[0], -a - centre[1]];
+        let (gamma, delta) = (to_knee[1].atan2(to_knee[0]), crank_delta(r, c, to_knee));
+        let wrap = |x: f64| (x + PI).rem_euclid(TAU) - PI;
+        let branch = if wrap(gamma + delta - t0).abs() < wrap(gamma - delta - t0).abs() { 1.0 } else { -1.0 };
+        let m_pin = rod_share * rod;
+        let mut press = Self::links(
+            cfg,
+            Knee::Crank { r, c, t0, branch },
+            centre,
+            [m_pin, r, cfg.positive("crank.inertia_kgm2")? + m_pin * r * r],
+            (1.0 - rod_share) * rod,
+            cfg.positive("crank.strokes_per_min")?,
+        )?;
+        press.drive_force = output_torque(cfg)?;
+        Ok(press)
+    }
+
+    pub fn screw_from_config(cfg: &Config) -> Result<Self, ConfigError> {
+        let a = cfg.positive("toggle.upper_link_m")?;
+        let (reach, screw) = (cfg.positive("toggle.trunnion_distance_m")?, BallScrew::from_config(cfg)?);
+        let swing = [
+            cfg.non_negative("toggle.screw_swing_mass_kg")?,
+            cfg.f64("toggle.screw_swing_centre_m")?,
+            cfg.non_negative("toggle.screw_swing_inertia_kgm2")?,
+        ];
+        // No body has less inertia about an axis than its mass at its centre.
+        if swing[2] < swing[0] * swing[1] * swing[1] {
+            return Err(ConfigError::Invalid("toggle.screw_swing_inertia_kgm2".into()));
+        }
+        let drive_force = (output_torque(cfg)? * screw.ratio() * screw.efficiency)
+            .min(screw.allowed_static_force())
+            .min(screw.allowed_buckling_force());
+        let knee = Knee::Screw {
+            screw: Box::new(screw),
+            reach,
+            dead_centre: cfg.positive("toggle.travel_at_dead_centre_m")?,
+            required_life: cfg.positive("ratings.required_life_h").ok(),
+        };
+        let nut = cfg.non_negative("toggle.nut_mass_kg")?;
+        let mut press = Self::links(cfg, knee, [reach, -a], swing, nut, cfg.positive("toggle.strokes_per_min")?)?;
+        press.drive_force = drive_force;
+        Ok(press)
+    }
+
+    /// The links, the ram, the frame and the process of either form: `swing` the mass, its lever and the inertia about
+    /// `centre`, `at_knee` the drive's mass at the knee.
+    fn links(
+        cfg: &Config,
+        knee_drive: Knee,
+        centre: [f64; 2],
+        [m_swing, swing_lever, j_swing]: [f64; 3],
+        at_knee: f64,
+        strokes_per_min: f64,
+    ) -> Result<Self, ConfigError> {
+        let (a, b) = (cfg.positive("toggle.upper_link_m")?, cfg.positive("toggle.lower_link_m")?);
+        if b < a {
+            return Err(ConfigError::Invalid("toggle.lower_link_m".into()));
+        }
+        let (knee_share, lower) =
+            (share(cfg, "toggle.lower_link_knee_share")?, cfg.non_negative("toggle.lower_link_mass_kg")?);
+        let cam = Cam::from_config(cfg, "cam")?;
+        let master = master(cfg, cam.period * strokes_per_min / 60.0, cam.period)?;
+        Ok(TogglePress {
             a,
             b,
-            r,
-            c,
-            t0,
+            knee_drive,
             centre,
-            j_crank: cfg.positive("crank.inertia_kgm2")?,
-            m_pin: rod_share * rod,
+            m_swing,
+            swing_lever,
+            j_swing,
             m_upper: cfg.non_negative("toggle.upper_link_mass_kg")?,
-            m_knee: (1.0 - rod_share) * rod + knee_share * lower,
+            m_knee: at_knee + knee_share * lower,
             m_ram: cfg.positive("ram.mass_kg")? + (1.0 - knee_share) * lower,
             payload: payload(cfg)?,
             payload_share: 1.0,
@@ -183,33 +317,26 @@ impl TogglePress {
             } else {
                 None
             },
-            crank_torque,
+            drive_force: 0.0,
             rated_force: cfg.positive("ratings.rated_press_force_n")?,
             cam: master.map(|m| (cam, m)),
-            branch: 1.0,
             limits: ["link_max_force_n", "rod_max_force_n", "frame_max_deflection_m"]
                 .map(|k| cfg.f64(&format!("ratings.{k}")).unwrap_or(f64::INFINITY)),
-        };
-        // The crank's assembly: the side of C-K that puts the crank at t0 with the links stretched.
-        let to_knee = [-centre[0], -a - centre[1]];
-        let (gamma, delta) = (to_knee[1].atan2(to_knee[0]), press.crank_delta(to_knee));
-        let wrap = |x: f64| (x + PI).rem_euclid(TAU) - PI;
-        press.branch = if wrap(gamma + delta - t0).abs() < wrap(gamma - delta - t0).abs() { 1.0 } else { -1.0 };
-        Ok(press)
+        })
     }
 
-    /// The angle between C-K and C-P where the rod of length c reaches K from the crank's circle.
-    fn crank_delta(&self, to_knee: [f64; 2]) -> f64 {
-        let e = to_knee[0].hypot(to_knee[1]);
-        ((self.r * self.r + e * e - self.c * self.c) / (2.0 * self.r * e)).acos()
-    }
-
-    /// The linkage at the crank angle q (the module's formulas); NaN where the four-bar does not close.
+    /// The linkage at the crank angle or the nut's travel q (the module's formulas); NaN where it does not close.
     pub fn pose(&self, q: f64) -> Pose {
-        let (a, r, c) = (self.a, self.r, self.c);
-        let (s, co) = (self.t0 + q).sin_cos();
-        let pin = [self.centre[0] + r * co, self.centre[1] + r * s];
-        let (pq, pqq) = ([-r * s, r * co], [-r * co, -r * s]);
+        let a = self.a;
+        // The end that pushes the knee with its rates, its distance from the knee and that one's rate.
+        let (pin, pq, pqq, c, cq) = match self.knee_drive {
+            Knee::Crank { r, c, t0, .. } => {
+                let (s, co) = (t0 + q).sin_cos();
+                let pin = [self.centre[0] + r * co, self.centre[1] + r * s];
+                (pin, [-r * s, r * co], [-r * co, -r * s], c, 0.0)
+            }
+            Knee::Screw { reach, dead_centre, .. } => (self.centre, [0.0; 2], [0.0; 2], reach - dead_centre + q, 1.0),
+        };
         let d = pin[0].hypot(pin[1]);
         let phi = pin[1].atan2(pin[0]) - ((a * a + d * d - c * c) / (2.0 * a * d)).acos() + FRAC_PI_2;
         let (sp, cp) = phi.sin_cos();
@@ -217,17 +344,28 @@ impl TogglePress {
         let (kp, kpp) = ([a * cp, a * sp], [-a * sp, a * cp]);
         let dk = [knee[0] - pin[0], knee[1] - pin[1]];
         let den = dot(dk, kp);
-        let phi1 = dot(dk, pq) / den;
+        let phi1 = (dot(dk, pq) + c * cq) / den;
         let e = [kp[0] * phi1 - pq[0], kp[1] * phi1 - pq[1]];
-        let phi2 = -(dot(e, e) + dot(dk, [kpp[0] * phi1 * phi1 - pqq[0], kpp[1] * phi1 * phi1 - pqq[1]])) / den;
+        let phi2 =
+            -(dot(e, e) + dot(dk, [kpp[0] * phi1 * phi1 - pqq[0], kpp[1] * phi1 * phi1 - pqq[1]]) - cq * cq) / den;
         let [x, xp, xpp] = slider_motion(a, self.b, phi);
-        Pose { pin, knee, phi: [phi, phi1, phi2], x: [x, xp * phi1, xpp * phi1 * phi1 + xp * phi2] }
+        let swing = match self.knee_drive {
+            Knee::Crank { t0, .. } => [t0 + q, 1.0, 0.0],
+            Knee::Screw { .. } => {
+                let cross = |v: [f64; 2]| dk[0] * v[1] - dk[1] * v[0];
+                let kq = kp.map(|k| k * phi1);
+                let kqq = [kpp[0] * phi1 * phi1 + kp[0] * phi2, kpp[1] * phi1 * phi1 + kp[1] * phi2];
+                let rate = cross(kq) / (c * c);
+                [dk[1].atan2(dk[0]), rate, cross(kqq) / (c * c) - 2.0 * rate / c]
+            }
+        };
+        Pose { pin, knee, phi: [phi, phi1, phi2], x: [x, xp * phi1, xpp * phi1 * phi1 + xp * phi2], swing }
     }
 
-    /// The inverse: the crank angle that puts the ram (the links, without the frame's stretch) `distance` above the
+    /// The inverse: the crank angle or the nut's travel that puts the ram (the links, without the frame's stretch) `distance` above the
     /// bottom dead centre, before the dead centre (`before`, phi > 0) or after it; `None` beyond the links' reach or the
     /// crank's.
-    pub fn crank_angle(&self, distance: f64, before: bool) -> Option<f64> {
+    pub fn joint_at(&self, distance: f64, before: bool) -> Option<f64> {
         let (a, b) = (self.a, self.b);
         let x = a + b - distance;
         let cos = (a * a + x * x - b * b) / (2.0 * a * x);
@@ -238,9 +376,14 @@ impl TogglePress {
         let phi = if before { cos.acos() } else { -cos.acos() };
         let knee = [a * phi.sin(), -a * phi.cos()];
         let to_knee = [knee[0] - self.centre[0], knee[1] - self.centre[1]];
-        let delta = self.crank_delta(to_knee);
-        let t = to_knee[1].atan2(to_knee[0]) + self.branch * delta;
-        delta.is_finite().then(|| (t - self.t0 + PI).rem_euclid(TAU) - PI)
+        match self.knee_drive {
+            Knee::Crank { r, c, t0, branch } => {
+                let delta = crank_delta(r, c, to_knee);
+                let t = to_knee[1].atan2(to_knee[0]) + branch * delta;
+                delta.is_finite().then(|| (t - t0 + PI).rem_euclid(TAU) - PI)
+            }
+            Knee::Screw { reach, dead_centre, .. } => Some(to_knee[0].hypot(to_knee[1]) - reach + dead_centre),
+        }
     }
 
     fn m_x(&self) -> f64 {
@@ -252,13 +395,13 @@ impl TogglePress {
         (self.m_upper / 3.0 + self.m_knee) * self.a * self.a
     }
 
-    /// J(q): what the crank feels of crank, pin, links, knee and ram.
+    /// J(q): what the crank or the nut feels of crank and pin (motor and screw swinging), links, knee and ram.
     pub fn inertia(&self, q: f64) -> f64 {
         let p = self.pose(q);
-        self.j_crank + self.m_pin * self.r * self.r + self.j_knee() * p.phi[1] * p.phi[1] + self.m_x() * p.x[1] * p.x[1]
+        self.j_swing * p.swing[1] * p.swing[1] + self.j_knee() * p.phi[1] * p.phi[1] + self.m_x() * p.x[1] * p.x[1]
     }
 
-    /// The torque the crank needs to hold the ram force `force` at q against nothing else: F x'.
+    /// The torque the crank (the thrust the nut) needs to hold the ram force `force` at q against nothing else: F x'.
     pub fn holding_torque(&self, q: f64, force: f64) -> f64 {
         force * self.pose(q).x[1]
     }
@@ -266,7 +409,7 @@ impl TogglePress {
     /// The force the press can give at q: the rated force, or less where the drive's torque through the ratio gives less.
     pub fn capacity(&self, q: f64) -> f64 {
         let ratio = self.pose(q).x[1].abs();
-        if ratio * self.rated_force <= self.crank_torque { self.rated_force } else { self.crank_torque / ratio }
+        if ratio * self.rated_force <= self.drive_force { self.rated_force } else { self.drive_force / ratio }
     }
 
     /// The press force at the links' distance `d` from the bottom dead centre, before the motion's share: the root of
@@ -301,10 +444,12 @@ impl TogglePress {
         (force, self.frame.map_or(0.0, |k| force / k))
     }
 
-    /// The forces of the upper link, the lower link and the rod (compression positive), N, at the crank's angle, speed
-    /// and acceleration. The ram along z: C_b w / b = m_x x'' + F - m_x g (w = x - a cos(phi)). The upper link about O:
+    /// The forces of the upper link, the lower link and the rod or the screw (compression positive), N, at the joint's
+    /// position, speed and acceleration. The ram along z: C_b w / b = m_x x'' + F - m_x g (w = x - a cos(phi)). The upper link about O:
     /// across the link at the knee it pushes T = (-m_up g a sin(phi) / 2 - J_up phi'') / a; the knee:
-    /// m_knee K'' = C_a u_a + T n_a - C_b u_b + C_rod u_rod + m_knee g, solved for C_a and C_rod.
+    /// m_knee K'' = C_a u_a + T n_a - C_b u_b + C_rod u_rod + m_knee g, solved for C_a and C_rod. The screw's housing is
+    /// carried by the nut beside the trunnion: the knee pushes it across the screw with
+    /// S = (J_s alpha'' + m_s g l_s cos(alpha)) / l, and feels -S n.
     pub fn link_forces(&self, q: f64, speed: f64, acc: f64) -> [f64; 3] {
         let (a, b) = (self.a, self.b);
         let p = self.pose(q);
@@ -318,21 +463,126 @@ impl TogglePress {
         let knee_acc = [a * cp * phi_a - a * sp * phi_v * phi_v, a * sp * phi_a + a * cp * phi_v * phi_v];
         let (ua, na) = ([sp, -cp], [cp, sp]);
         let ub = [-a * sp / b, -w / b];
-        let ur = [(p.knee[0] - p.pin[0]) / self.c, (p.knee[1] - p.pin[1]) / self.c];
+        let (length, swung) = match self.knee_drive {
+            Knee::Crank { c, .. } => (c, 0.0),
+            Knee::Screw { .. } => {
+                let l = (p.knee[0] - p.pin[0]).hypot(p.knee[1] - p.pin[1]);
+                let turn = p.swing[2] * speed * speed + p.swing[1] * acc;
+                let weight = self.m_swing * self.g * self.swing_lever * p.swing[0].cos();
+                (l, (self.j_swing * turn + weight) / l)
+            }
+        };
+        let ur = [(p.knee[0] - p.pin[0]) / length, (p.knee[1] - p.pin[1]) / length];
+        let nr = [-ur[1], ur[0]];
         let rhs: Vec<f64> = (0..2)
-            .map(|k| self.m_knee * (knee_acc[k] + if k == 1 { self.g } else { 0.0 }) - across * na[k] + lower * ub[k])
+            .map(|k| {
+                self.m_knee * (knee_acc[k] + if k == 1 { self.g } else { 0.0 }) - across * na[k]
+                    + lower * ub[k]
+                    + swung * nr[k]
+            })
             .collect();
         let det = ua[0] * ur[1] - ua[1] * ur[0];
         let upper = (rhs[0] * ur[1] - rhs[1] * ur[0]) / det;
         let rod = (ua[0] * rhs[1] - ua[1] * rhs[0]) / det;
         [upper, lower, rod]
     }
+
+    /// The rod, the crank with its motor and gearbox, and the motor's speed.
+    fn crank_scene(&self, p: &Pose, r: f64, (rotor, speed): (f64, f64), out: &mut Scene) {
+        let at = |v: [f64; 2]| [v[0], 0.0, v[1]];
+        let centre = at(self.centre);
+        out.parts.push(Part::new("rod", Shape::Segment { to: at(p.knee), width: 0.025 }, at(p.pin), [0.6, 0.6, 0.64]));
+        out.parts.push(Part::new(
+            "crank",
+            Shape::Cylinder { radius: 1.25 * r, length: 0.03 },
+            centre,
+            [0.45, 0.47, 0.5],
+        ));
+        out.parts.push(
+            Part::new(
+                "crank-arm",
+                Shape::Box { size: [r, 0.004, 0.2 * r] },
+                [(centre[0] + p.pin[0]) / 2.0, -0.02, (centre[2] + p.pin[1]) / 2.0],
+                [0.1, 0.1, 0.1],
+            )
+            .turned(p.swing[0]),
+        );
+        out.parts.push(Part::new(
+            sim_core::scene::MOTOR_PART,
+            Shape::Cylinder { radius: 0.05, length: 0.12 },
+            [centre[0], 0.12, centre[2]],
+            [0.9, 0.45, 0.1],
+        ));
+        out.parts.push(Part::new(
+            "gearbox",
+            Shape::Box { size: [0.1, 0.06, 0.1] },
+            [centre[0], 0.06, centre[2]],
+            [0.25, 0.25, 0.28],
+        ));
+        out.parts.push(
+            Part::new(
+                "rotor-bar",
+                Shape::Box { size: [0.07, 0.004, 0.012] },
+                [centre[0], 0.19, centre[2]],
+                [0.1, 0.1, 0.1],
+            )
+            .turned(rotor),
+        );
+        out.labels.push(Label {
+            pos: [centre[0], 0.0, centre[2] + 1.25 * r + 0.08],
+            owner_key: "motor-joint-1",
+            value: speed * 60.0 / TAU,
+            unit_key: "unit-rpm",
+            decimals: 0,
+        });
+    }
+
+    /// The screw from its housing through the nut at the knee, the motor behind the trunnion, and the motor's speed.
+    fn screw_scene(&self, p: &Pose, screw: &BallScrew, (rotor, speed): (f64, f64), out: &mut Scene) {
+        let (s, c) = p.swing[0].sin_cos();
+        // A point `along` the screw from the trunnion, `up` across it, and the turn that lays x along the screw.
+        let at = |along: f64, up: f64| [self.centre[0] + along * c - up * s, 0.0, self.centre[1] + along * s + up * c];
+        let turn = p.swing[0];
+        out.parts.push(Part::new(
+            "screw",
+            Shape::Segment { to: at(screw.length, 0.0), width: 1.2 * screw.nominal_diameter },
+            at(0.0, 0.0),
+            [0.75, 0.75, 0.78],
+        ));
+        out.parts.push(
+            Part::new("nut", Shape::Box { size: [0.06, 0.06, 0.05] }, [p.knee[0], 0.0, p.knee[1]], [0.6, 0.6, 0.64])
+                .turned(turn),
+        );
+        out.parts.push(
+            Part::new("trunnion", Shape::Box { size: [0.08, 0.1, 0.09] }, at(0.0, 0.0), [0.45, 0.47, 0.5]).turned(turn),
+        );
+        out.parts.push(
+            Part::new(
+                sim_core::scene::MOTOR_PART,
+                Shape::Box { size: [0.14, 0.1, 0.1] },
+                at(-0.12, 0.0),
+                [0.9, 0.45, 0.1],
+            )
+            .turned(turn),
+        );
+        out.parts.push(
+            Part::new("rotor-bar", Shape::Box { size: [0.07, 0.004, 0.012] }, at(-0.2, 0.0), [0.1, 0.1, 0.1])
+                .turned(rotor),
+        );
+        out.labels.push(Label {
+            pos: at(-0.12, 0.13),
+            owner_key: "motor-joint-1",
+            value: speed * 60.0 / TAU,
+            unit_key: "unit-rpm",
+            decimals: 0,
+        });
+    }
 }
 
 impl Mechanism for TogglePress {
     /// In the scene's frame: the crank turning about -y with the rod's crank end at the pin, the upper link a bar turning
     /// about the top pivot (about -y as phi grows), the knee's and the ram's masses, the rotor about the crank's axis; the
-    /// press force pushing the ram up.
+    /// press force pushing the ram up. Or the screw's housing swinging about its trunnion, motor and screw turning along it.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
         use sim_components::base::{add_point, add_spin};
         let (p, w) = (self.pose(q[0]), qd[0]);
@@ -345,16 +595,23 @@ impl Mechanism for TogglePress {
             external_at: [0.0, 0.0, ram],
             ..Default::default()
         };
-        let (s, c) = (self.t0 + q[0]).sin_cos();
-        add_point(&mut f, self.m_pin, at(p.pin), [-self.r * s * w, 0.0, self.r * c * w]);
+        let ((s, c), l, turn) = (p.swing[0].sin_cos(), self.swing_lever, p.swing[1] * w);
+        let off_axis = [self.centre[0] + l * c, self.centre[1] + l * s];
+        add_point(&mut f, self.m_swing, at(off_axis), [-l * s * turn, 0.0, l * c * turn]);
         let phi_v = p.phi[1] * w;
         let knee_v = [self.a * p.phi[0].cos() * phi_v, 0.0, self.a * p.phi[0].sin() * phi_v];
         add_point(&mut f, self.m_knee, at(p.knee), knee_v);
         add_point(&mut f, self.m_upper, at([p.knee[0] / 2.0, p.knee[1] / 2.0]), knee_v.map(|v| v / 2.0));
         add_spin(&mut f, [0.0, -1.0, 0.0], self.m_upper * self.a * self.a / 12.0, phi_v);
         add_point(&mut f, self.m_x(), [0.0, 0.0, ram], [0.0, 0.0, -p.x[1] * w]);
-        add_spin(&mut f, [0.0, -1.0, 0.0], self.j_crank, w);
-        f.angular[1] -= rotor_spin[0];
+        add_spin(&mut f, [0.0, -1.0, 0.0], self.j_swing - self.m_swing * l * l, turn);
+        match self.knee_drive {
+            Knee::Crank { .. } => f.angular[1] -= rotor_spin[0],
+            Knee::Screw { .. } => {
+                f.angular[0] += rotor_spin[0] * c;
+                f.angular[2] += rotor_spin[0] * s;
+            }
+        }
         Some(f)
     }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
@@ -363,13 +620,15 @@ impl Mechanism for TogglePress {
         let gravity = self.g
             * (-self.m_x() * p.x[1]
                 + (self.m_knee + self.m_upper / 2.0) * self.a * p.phi[0].sin() * p.phi[1]
-                + self.m_pin * self.r * (self.t0 + q[0]).cos());
-        bias[0] = (self.j_knee() * p.phi[1] * p.phi[2] + self.m_x() * p.x[1] * p.x[2]) * qd[0] * qd[0] + gravity;
+                + self.m_swing * self.swing_lever * p.swing[0].cos() * p.swing[1]);
+        let rise =
+            self.j_knee() * p.phi[1] * p.phi[2] + self.m_x() * p.x[1] * p.x[2] + self.j_swing * p.swing[1] * p.swing[2];
+        bias[0] = rise * qd[0] * qd[0] + gravity;
     }
     fn potential(&self, q: &[f64]) -> f64 {
         let p = self.pose(q[0]);
         self.g
-            * (self.m_pin * p.pin[1]
+            * (self.m_swing * (self.centre[1] + self.swing_lever * p.swing[0].sin())
                 - (self.m_knee + self.m_upper / 2.0) * self.a * p.phi[0].cos()
                 - self.m_x() * p.x[0])
     }
@@ -403,23 +662,35 @@ impl Mechanism for TogglePress {
     }
 
     fn signal_infos(&self) -> Vec<SignalInfo> {
-        [
+        let (ratio, inertia) = match self.knee_drive {
+            Knee::Crank { .. } => ("m/rad", ("crank.inertia", "group-crank", "quantity-reflected-inertia", "kg m²")),
+            Knee::Screw { .. } => ("m/m", ("nut.mass", "group-axis-nut", "quantity-reflected-mass", "kg")),
+        };
+        let rod = match self.knee_drive {
+            Knee::Crank { .. } => ("rod.force", "group-rod", "quantity-rod-force", "N"),
+            Knee::Screw { .. } => ("screw.1.thrust", "group-screw", "quantity-screw-thrust", "N"),
+        };
+        let mut out: Vec<SignalInfo> = [
             ("ram.height", "group-ram", "quantity-height-above-bdc", "m"),
             ("ram.speed", "group-ram", "quantity-speed", "m/s"),
             ("ram.acceleration", "group-ram", "quantity-acceleration", "m/s²"),
-            ("toggle.ratio", "group-toggle", "quantity-transmission-ratio", "m/rad"),
+            ("toggle.ratio", "group-toggle", "quantity-transmission-ratio", ratio),
             ("press.force", "group-process", "quantity-process-force", "N"),
             ("press.capacity", "group-process", "quantity-force-capacity", "N"),
             ("press.capacity_use", "group-process", "quantity-capacity-use", ""),
             ("frame.deflection", "group-frame", "quantity-frame-deflection", "m"),
             ("toggle.upper_link_force", "group-upper-link", "quantity-link-force", "N"),
             ("toggle.lower_link_force", "group-lower-link", "quantity-link-force", "N"),
-            ("rod.force", "group-rod", "quantity-rod-force", "N"),
-            ("crank.inertia", "group-crank", "quantity-reflected-inertia", "kg m²"),
+            rod,
+            inertia,
         ]
         .into_iter()
         .map(|(id, owner, quantity, unit)| SignalInfo::new(id, owner, quantity, unit))
-        .collect()
+        .collect();
+        if let Knee::Screw { screw, .. } = &self.knee_drive {
+            out.extend(screw.signal_infos("1", "group-screw"));
+        }
+        out
     }
     /// The signals along a crank motion without jerk.
     fn signals(&self, q: &[f64], qd: &[f64], qdd: &[f64], force: &[f64], out: &mut Vec<f64>) {
@@ -430,7 +701,7 @@ impl Mechanism for TogglePress {
     fn reads_jerk(&self) -> bool {
         self.process.is_some() && self.frame.is_some()
     }
-    fn signals_with_jerk(&self, q: &[f64], qd: &[f64], qdd: &[f64], qddd: &[f64], _force: &[f64], out: &mut Vec<f64>) {
+    fn signals_with_jerk(&self, q: &[f64], qd: &[f64], qdd: &[f64], qddd: &[f64], drive: &[f64], out: &mut Vec<f64>) {
         let p = self.pose(q[0]);
         let (force, stretch) = self.press_force(q[0], qd[0]);
         let capacity = self.capacity(q[0]);
@@ -463,11 +734,19 @@ impl Mechanism for TogglePress {
             rod,
             self.inertia(q),
         ]);
+        if let Knee::Screw { screw, .. } = &self.knee_drive {
+            screw.signals(w, drive[0], out);
+        }
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let [link, rod, frame] = self.limits;
-        // The press's capacity over the crank angle rests on its rated force: a share of 1 of it.
-        [
+        let mut out = match &self.knee_drive {
+            Knee::Crank { .. } => Vec::new(),
+            Knee::Screw { screw, required_life, .. } => screw.rating_checks("1", 0, *required_life),
+        };
+        let rod = if out.is_empty() { rod } else { f64::INFINITY };
+        // The press's capacity rests on its rated force: a share of 1 of it.
+        let own = [
             ("press-capacity", "press.capacity_use", 1.0, Some("ratings.rated_press_force_n")),
             ("upper-link-force", "toggle.upper_link_force", link, Some("ratings.link_max_force_n")),
             ("lower-link-force", "toggle.lower_link_force", link, Some("ratings.link_max_force_n")),
@@ -484,8 +763,9 @@ impl Mechanism for TogglePress {
             life: false,
             pair: None,
             limit_keys: key.into_iter().map(String::from).collect(),
-        })
-        .collect()
+        });
+        out.extend(own);
+        out
     }
 
     fn collision_parts(&self) -> &'static [&'static str] {
@@ -493,9 +773,10 @@ impl Mechanism for TogglePress {
     }
 
     /// Seen from the front: the crown with the top pivot, the two links to the ram on its guide, the rod from the crank's
-    /// pin to the knee, the crank disc with the motor behind it; the bed below the ram's bottom dead centre.
+    /// pin to the knee, the crank disc with the motor behind it; the bed below the ram's bottom dead centre. Screw-driven: the
+    /// screw from its housing on the trunnion through the nut at the knee.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        let (a, b, r) = (self.a, self.b, self.r);
+        let (a, b) = (self.a, self.b);
         let p = self.pose(q[0]);
         let (_, stretch) = self.press_force(q[0], 0.0);
         let at = |v: [f64; 2]| [v[0], 0.0, v[1]];
@@ -522,23 +803,6 @@ impl Mechanism for TogglePress {
             at(p.knee),
             [0.75, 0.75, 0.78],
         ));
-        out.parts.push(Part::new("rod", Shape::Segment { to: at(p.knee), width: 0.025 }, at(p.pin), [0.6, 0.6, 0.64]));
-        let centre = at(self.centre);
-        out.parts.push(Part::new(
-            "crank",
-            Shape::Cylinder { radius: 1.25 * r, length: 0.03 },
-            centre,
-            [0.45, 0.47, 0.5],
-        ));
-        out.parts.push(
-            Part::new(
-                "crank-arm",
-                Shape::Box { size: [r, 0.004, 0.2 * r] },
-                [(centre[0] + p.pin[0]) / 2.0, -0.02, (centre[2] + p.pin[1]) / 2.0],
-                [0.1, 0.1, 0.1],
-            )
-            .turned(self.t0 + q[0]),
-        );
         out.parts.push(Part::new(
             "ram",
             Shape::Box { size: [0.12, 0.1, 0.06] },
@@ -553,34 +817,10 @@ impl Mechanism for TogglePress {
                 [0.2, 0.7, 0.3],
             ));
         }
-        out.parts.push(Part::new(
-            sim_core::scene::MOTOR_PART,
-            Shape::Cylinder { radius: 0.05, length: 0.12 },
-            [centre[0], 0.12, centre[2]],
-            [0.9, 0.45, 0.1],
-        ));
-        out.parts.push(Part::new(
-            "gearbox",
-            Shape::Box { size: [0.1, 0.06, 0.1] },
-            [centre[0], 0.06, centre[2]],
-            [0.25, 0.25, 0.28],
-        ));
-        out.parts.push(
-            Part::new(
-                "rotor-bar",
-                Shape::Box { size: [0.07, 0.004, 0.012] },
-                [centre[0], 0.19, centre[2]],
-                [0.1, 0.1, 0.1],
-            )
-            .turned(rotors[0]),
-        );
-        out.labels.push(Label {
-            pos: [centre[0], 0.0, centre[2] + 1.25 * r + 0.08],
-            owner_key: "motor-joint-1",
-            value: rotor_speeds[0] * 60.0 / TAU,
-            unit_key: "unit-rpm",
-            decimals: 0,
-        });
+        match &self.knee_drive {
+            Knee::Crank { r, .. } => self.crank_scene(&p, *r, (rotors[0], rotor_speeds[0]), out),
+            Knee::Screw { screw, .. } => self.screw_scene(&p, screw, (rotors[0], rotor_speeds[0]), out),
+        }
         out.labels.push(Label {
             pos: [0.15, 0.0, ram],
             owner_key: "group-ram",
