@@ -9,6 +9,7 @@ mod belt;
 mod cad_files;
 mod cad_view;
 mod desk;
+mod frame;
 mod frames;
 mod keys;
 mod labels;
@@ -75,6 +76,7 @@ use sim_components::Command;
 use sim_components::analysis::{Window as Mark, set_window};
 use sim_core::{Config, Part, Scene, Shape};
 use sim_machines::{LANGUAGES, MACHINES};
+use solid::Skin;
 use stage::{Quality, Stage};
 use ui::Action;
 
@@ -1380,6 +1382,7 @@ fn sync_scene(
         // load. Another config file may bring other CAD meshes, so then everything is drawn anew.
         // Drawn parts that were forgotten (`part_ids` cleared for a new machine or config) are drawn anew too.
         let same_config = source == state.meshes && state.part_ids.len() == state.parts.len();
+        let anew = !same_config || state.parts.is_empty();
         let mut kept = std::collections::HashMap::new();
         let mut seen = std::collections::HashMap::new();
         for (old_index, (entity, material)) in state.parts.drain(..).enumerate() {
@@ -1442,8 +1445,11 @@ fn sync_scene(
             let beams = if line { Vec::new() } else { stand::beams(&scene.parts, reach, floor) };
             if !beams.is_empty() {
                 state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
-                let bundle = (Mesh3d(meshes.add(stand::mesh(&beams))), MeshMaterial3d(stage.stand.clone()));
-                state.stand = Some(commands.spawn((bundle, marks::Annotation)).id());
+                let (still, rooms) = stand::fixed(&scene.parts, reach).unwrap_or_default();
+                let held: Vec<Part> = still.iter().map(|&i| scene.parts[i].clone()).collect();
+                let whole = Mesh3d(meshes.add(stand::whole(&beams, &held, &rooms, floor).mesh()));
+                let bundle = (whole, MeshMaterial3d(stage.stand.clone()), marks::Annotation);
+                state.stand = Some(commands.spawn(bundle).id());
             }
             (state.fit, state.seen) = (true, None);
             let section = &mut state.overlays.section;
@@ -1455,6 +1461,22 @@ fn sync_scene(
             let width = (high - low).x.max((high - low).z) * 2.2 + 0.6;
             let middle = Vec3::new((low.x + high.x) / 2.0, near.y - 0.001, (low.z + high.z) / 2.0);
             state.floor = Some((commands.spawn(stage.floor(middle)).id(), middle, width));
+        }
+        if anew && !line {
+            // What joins the machine's own frame, as pieces of its bars.
+            let reach = &state.model.session.reach;
+            let (still, rooms) = stand::fixed(&scene.parts, reach).filter(|_| !line).unwrap_or_default();
+            for (i, pieces) in frame::joints(&scene.parts, &still, &rooms, state.floor.map_or(0.0, |f| f.1.y + 1e-3)) {
+                let (entity, material) = &state.parts[i];
+                if !transforms.get(*entity).is_ok_and(|(_, cad, _)| cad.is_some()) {
+                    let back = Transform::from_matrix(look::place(&scene.parts[i]).to_matrix().inverse());
+                    for (skin, solid) in pieces {
+                        let mesh = Mesh3d(meshes.add(solid.moved(back).mesh()));
+                        let own = if skin == Skin::Body { material.clone() } else { textures.skin(skin) };
+                        commands.entity(*entity).with_child((look::Trim, mesh, MeshMaterial3d(own)));
+                    }
+                }
+            }
         }
         state.part_ids = ids;
         // On to the move below: the parts kept were drawn where the last scene had them.
