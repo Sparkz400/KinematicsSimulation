@@ -18,6 +18,8 @@ pub enum Jacket {
     Cable,
     /// A hose of polyurethane: smooth, and a little of it shines.
     Hose,
+    /// A steel pipe.
+    Pipe,
 }
 
 /// The ropes, cables and hoses among the scene's `parts`, each the places of its strips.
@@ -105,6 +107,7 @@ impl Kit {
             (Jacket::Rope, look::ROPE),
             (Jacket::Cable, look::SHEATH),
             (Jacket::Hose, look::TUBING),
+            (Jacket::Pipe, look::PIPE),
         ];
         let jackets = jackets.map(|(jacket, finish)| {
             let mut material = StandardMaterial::default();
@@ -158,6 +161,7 @@ pub fn sync_lines(
             let jacket = match &parts[run[0]] {
                 _ if meant.contains(&true) => Jacket::Meaning,
                 part if is(part, &["hose"]) => Jacket::Hose,
+                part if is(part, &["pipe"]) => Jacket::Pipe,
                 part if is(part, &["cable"]) => Jacket::Cable,
                 _ => Jacket::Rope,
             };

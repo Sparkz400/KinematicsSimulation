@@ -122,7 +122,7 @@ impl Part {
     }
     /// Whether a strip is round: a rope, a hose, a rod.
     pub fn is_round(&self) -> bool {
-        self.is(&["cable", "rope", "sling", "hose", "wire", "rod", "forearm", "cylinder", "leg", "strut"])
+        self.is(&["cable", "rope", "sling", "hose", "pipe", "wire", "rod", "forearm", "cylinder", "leg", "strut"])
     }
     /// The least box along the scene's axes round a box, cylinder or plate, as half its edges; a strip's is of its `pos`
     /// alone.
