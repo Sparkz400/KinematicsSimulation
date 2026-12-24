@@ -896,6 +896,9 @@ fn tell_run(tr: &Translations, sim: &Sim) {
             eprintln!("{}", tr.tr_arg("cli-run-impact", &detail));
         }
     }
+    if let Some(why) = sim.pick_refused {
+        eprintln!("{}", tr.tr(why));
+    }
     tell_faults(tr, &sim.fault_report(), sim.machine.motors());
     if let Some(f) = &sim.control.fault {
         let motors = sim.machine.motors();

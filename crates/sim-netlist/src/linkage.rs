@@ -970,6 +970,23 @@ impl Machine for LinkageMachine {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The radii place the joints along the line between the arms' axes: axes and plate joints can be off square to it.
+    /// An axis that leans takes its elbow out of the arms' plane alone, square to the forearm.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let p = [tool[0], tool[1]];
+        let Some(t) = self.legs.inverse(p) else { return Vec::new() };
+        let of = |v: V2| [v[0], 0.0, v[1]];
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: of(self.legs.elbow(i, t[i])[0]),
+            foot: of(p),
+            top_off: vec![of([0.0, 1.0])],
+            foot_off: vec![of([0.0, 1.0])],
+            pivot: of([SIDE[i] * self.legs.e, 0.0]),
+            leans: Vec::new(),
+        };
+        (0..2).map(leg).collect()
+    }
     /// As the registered planar delta's: the plate at the tool, the arms turning about their joints at the base radius,
     /// the rotors about the joints' axes (+-y). The forearms are the rods they are, whatever share of their inertia the
     /// dynamics lump at the elbow: a rod's momentum, first moment and angular momentum (its turn in the plane included)

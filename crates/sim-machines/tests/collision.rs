@@ -194,9 +194,8 @@ fn a_push_at_the_tool_stops_a_load_on_a_belt_at_the_obstacles_face() {
 /// on the base through the tool's shift (`base::Based`) and is not in the machine's outside force (`FrameMomentum::
 /// external`, where it pushed the base a second time: 2 F / k_base back at rest, with each push's work booked once, so
 /// that the budget closed regardless). The carriage stands in the wall by F / k, the base by F / k_base, and the budget
-/// closes to `PUSH_BUDGET_TOLERANCE`. So also one-way (without effects.base_reaction), where the base is outside the
-/// budget (`Based::contact_state`): it was 8.9e-4 of the supply off on the crate's move into a slab, the crash row
-/// having booked the push's work on the base too.
+/// closes to `PUSH_BUDGET_TOLERANCE`. So also without effects.base_reaction: where an obstacle can push, the base is
+/// two-way whatever that switch says.
 #[test]
 fn on_a_compliant_base_a_machine_files_axis_stops_at_the_face() {
     for two_way in ["effects.base_reaction = true", "effects.base_reaction = false"] {
@@ -962,9 +961,8 @@ fn the_cranes_payload_on_the_hook_block_stops_at_the_face() {
 /// On a compliant base (effects.base_compliance, 2.5e6 N/m along x under the single axis, two-way with
 /// effects.base_reaction) the base's move shifts the carriage too, so the push acts on the base as well (`base::Based`):
 /// the carriage still stands in the slab by F / k and the budget closes (it was 9e-4 off with the push on the base
-/// through the machine's outside force, booked twice). One-way, the machine not feeling the base, the base is outside
-/// the budget (neither its energy nor its damping is booked): the crash row books the push's work on the machine alone
-/// (`Based::contact_state`), and the budget closes too (8.9e-4 off while it booked the work on the base as well).
+/// through the machine's outside force, booked twice). Without effects.base_reaction the same: where an obstacle can push,
+/// the base is two-way whatever that switch says (`base::mount`), and the two runs are one, bit for bit.
 #[test]
 fn on_a_compliant_base_the_single_axis_stops_at_the_face() {
     for two_way in ["effects.base_reaction = true", "effects.base_reaction = false"] {
@@ -972,19 +970,31 @@ fn on_a_compliant_base_the_single_axis_stops_at_the_face() {
     }
 }
 
-/// The T-gantry on its compliant base, two-way and one-way: its contact coordinates are its own (`x, z, q, u` with the
+/// The T-gantry on its compliant base: its contact coordinates are its own (`x, z, q, u` with the
 /// lean) and the base's deflections after them (`Based::contact_state`), so the push reaches the base through the
 /// slopes of the part that touches, not through the tool's move by the base. Through the tool's move it sprang back
 /// off the slab (no force at rest, 96 J taken out of the crash row with the push at its coordinates, 69 J with it at
-/// the tool before).
+/// the tool before). Without effects.base_reaction it sprang back off too, the lean feeding on a base that did not push
+/// back; the slab makes the base two-way (`base::mount`): the state then is the same, bit for bit.
 #[test]
 fn on_a_compliant_base_the_t_gantry_stops_at_the_face() {
     let base = ["effects.base_compliance = true", "effects.base_reaction = true"];
     assert_stops_at_the_face_with("t-gantry", &[0.9, 0.35], 1.3, &base);
+    let entry = find("t-gantry").unwrap();
+    let wall = r#"obstacles = [{ name = "wall", centre_m = [1.1, 0.0, 0.0], size_m = [1.0, 10.0, 10.0] }]"#;
+    let [two, one] = [true, false].map(|both| {
+        let both = format!("effects.base_reaction = {both}");
+        let cfg = with(entry, &[wall, "effects.crash = true", "effects.base_compliance = true", &both]);
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        sim.command(Command::MoveTo(vec![0.9, 0.35])).unwrap();
+        sim.run(0.5, |_| {});
+        assert!(sim.contact.is_some());
+        sim.state
+    });
+    assert_eq!(two, one);
 }
 
-/// The winder's moving parts are its dancer and the weight on it (`collision_bodies`), which the web holds and no motor
-/// moves: the push acts on the dancer's travel (`Machine::contact_state`). A slab under it, its top 0.05 mm above the
+/// The winder's dancer and the weight on it (`collision_bodies`) are held by the web and moved by no motor: the push acts on the dancer's travel (`Machine::contact_state`). A slab under it, its top 0.05 mm above the
 /// dancer's lowest point at the start: it lifts the dancer, which then stands on it by F / k (at 141 N), and the
 /// budget of a line move of 0.05 m closes with the crash row (negative: the slab gives back the start's overlap).
 #[test]
@@ -1004,7 +1014,7 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
     let target = vec![line[0] + 0.05];
 
     let mut sim = Sim::new(entry, &cfg).unwrap();
-    assert!(sim.machine.set_tool_force(&[0.0]), "the winder takes the push on its dancer");
+    assert!(sim.machine.set_tool_force(&[0.0; 3]), "the winder takes the push on its dancer");
     sim.command(Command::MoveTo(target.clone())).unwrap();
     sim.run(3.0, |_| {});
     let (depth, force) = (-sim.clearance, sim.contact_force);
@@ -1025,6 +1035,38 @@ fn the_winders_dancer_stands_on_a_slab_by_its_spring() {
         budget.unaccounted(),
         budget.supply
     );
+}
+
+/// The rewind roll grows into a wall. By hand r^2 = r_c^2 + h s / pi (core 45 mm, web 50 um): winding 3 m on from the start
+/// takes its radius from r_0 = r(s_0) to r_1, and a wall 0.05 mm off its side at the start is then r_1 - r_0 - 0.05 mm deep
+/// in it, F = k times that (to 1 %: the dancer's few micrometres of web), the work 1/2 k d^2 in the crash row, and the
+/// budget closes. The motor hardly notices, F h / (2 pi) at the shaft. Before 23 December 2026 the roll was no body.
+#[test]
+fn the_rewind_roll_grows_into_a_wall_beside_it() {
+    let entry = find("winder").unwrap();
+    let start = entry.config().f64s("start.pose").unwrap()[0];
+    let radius = |s: f64| (0.045f64 * 0.045 + 50e-6 * s / std::f64::consts::PI).sqrt();
+    let deep = radius(start + 3.0) - radius(start) - 5e-5;
+    // The roll's shaft, where it is drawn: 3 roller radii of 40 mm, the full roll's 150 mm and 50 mm beside the web.
+    let face = 0.32 + radius(start) + 5e-5;
+    let wall =
+        format!("obstacles = [{{ name = \"wall\", centre_m = [{}, 0.0, 0.0], size_m = [2.0, 5.0, 0.1] }}]", face + 1.0);
+    let mut sim = Sim::new(entry, &with(entry, &[&wall, "effects.crash = true"])).unwrap();
+    let points = sim.plan_path(&[Piece::Line(vec![start + 3.0])], false).unwrap();
+    let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
+    let budget = load.budget.unwrap();
+    let crash = budget.rows.iter().find(|r| r.id == "crash").map_or(0.0, |r| r.energy);
+    println!(
+        "{} m deep, by hand {deep}; {} N; crash {crash} J of {} J, {} open",
+        -sim.clearance,
+        sim.contact_force,
+        budget.supply,
+        budget.unaccounted()
+    );
+    assert!(deep > 1e-4 && (-sim.clearance / deep - 1.0).abs() < 0.01, "{} against {deep}", -sim.clearance);
+    assert!((sim.contact_force / (1e7 * deep) - 1.0).abs() < 0.01, "{} N", sim.contact_force);
+    assert!((crash / (0.5e7 * deep * deep) - 1.0).abs() < 0.03, "crash {crash} J");
+    assert!(budget.unaccounted().abs() < PUSH_BUDGET_TOLERANCE * budget.supply, "{} J open", budget.unaccounted());
 }
 
 /// With the T-gantry's Z axis leaning, its parts stand back from the tool's point each by its own lever: the payload
@@ -1428,3 +1470,90 @@ fn boxes_ride_on_a_belt() {
         assert_eq!(read(&belt(bad)).unwrap_err(), sim_core::ConfigError::Invalid("obstacles[0]".into()), "{bad}");
     }
 }
+
+/// Whichever part of a machine touches an obstacle, the push works on it at that part's own speed: every machine, on its
+/// shipped config and with what makes its parts move apart from its tool (`APART`), kicked off its rest for 0.1 s so that
+/// its springs, swings and bent links stand off and move; there the slopes of each collision body's centre and capsule's
+/// ends along the contact coordinates (`contact_placed`, by central differences, as `Sim` takes them) times their
+/// rates (`contact_state`) are its speed along the machine's own motion (the state led on and back by its rates), to
+/// 1e-4 of the fastest part's (1e-7 m/s where a cam or a crank in its dwell hardly moves). The four-arm delta's rods were
+/// off by 1.6 mm/s of 0.73 m/s by the amplifier's twist, the wafer handler's effector by 1.5 of 9.7 mm/s by its bands'
+/// stretch, with the push at their tools.
+#[test]
+fn every_part_is_pushed_at_its_own_speed() {
+    let mut wrong = Vec::new();
+    for entry in MACHINES {
+        let more = APART.iter().find(|(id, _)| *id == entry.id).map_or(&[][..], |(_, more)| more);
+        for settings in std::iter::once(&[][..]).chain(more.iter().copied()) {
+            let Sim { mut machine, mut state, .. } = Sim::new(entry, &with(entry, settings)).unwrap();
+            let motors = machine.motors().len();
+            let (mut rest, mut torque) = (Vec::new(), vec![0.0; motors]);
+            let mut pose = vec![0.0; machine.axes().len()];
+            machine.tool_state(&state, &mut pose, &mut vec![0.0; machine.axes().len()]);
+            machine.equilibrium(&pose, &mut rest, &mut torque);
+            let mut kick = vec![0.0; motors];
+            machine.feedforward_torque(
+                &pose,
+                &machine.axes().iter().enumerate().map(|(i, a)| (0.5 - 0.1 * i as f64) * a.max_acc).collect::<Vec<_>>(),
+                &mut kick,
+            );
+            let mut rk = sim_core::Rk4::new(state.len());
+            for _ in 0..1600 {
+                sim_core::advance_refined(machine.as_ref(), &mut rk, &mut state, &kick, 62.5e-6, 4);
+                machine.after_step(&mut state, 62.5e-6);
+            }
+            let points = |s: &[f64]| -> Vec<[f64; 3]> {
+                let bodies = sim_components::collision::Bodies::of(machine.as_ref(), s);
+                let ends = bodies.capsules.iter().flat_map(|c| [c.from, c.to]);
+                bodies.boxes.iter().map(|b| b.centre).chain(ends).collect()
+            };
+            let n = machine.contact_axes();
+            let (mut at, mut speed) = (vec![0.0; n], vec![0.0; n]);
+            machine.contact_state(&state, &mut at, &mut speed);
+            let mut by_slopes = vec![[0.0; 3]; points(&state).len()];
+            for m in 0..n {
+                let along = |by: f64| {
+                    let (mut to, mut placed) = (at.clone(), Vec::new());
+                    to[m] += by;
+                    machine.contact_placed(&state, &to, &mut placed);
+                    points(&placed)
+                };
+                let (up, down) = (along(1e-5), along(-1e-5));
+                for (v, (a, b)) in by_slopes.iter_mut().zip(up.iter().zip(&down)) {
+                    (0..3).for_each(|i| v[i] += (a[i] - b[i]) / 2e-5 * speed[m]);
+                }
+            }
+            let mut rate = vec![0.0; state.len()];
+            machine.derivatives(&state, &kick, &mut rate);
+            let led = |by: f64| points(&state.iter().zip(&rate).map(|(s, r)| s + by * r).collect::<Vec<_>>());
+            let own: Vec<[f64; 3]> = (led(1e-7).iter().zip(&led(-1e-7)))
+                .map(|(a, b)| std::array::from_fn(|i| (a[i] - b[i]) / 2e-7))
+                .collect();
+            let size = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let fastest = own.iter().map(|v| size(*v)).fold(0.0, f64::max);
+            let off = (own.iter().zip(&by_slopes))
+                .map(|(a, b)| size(std::array::from_fn(|i| a[i] - b[i])))
+                .fold(0.0, f64::max);
+            println!(
+                "{} {settings:?}: {} points, {n} coordinates, fastest {fastest} m/s, off by {off}",
+                entry.id,
+                own.len()
+            );
+            if !(off < 1e-4 * fastest.max(1e-3)) {
+                wrong.push(format!("{} {settings:?}: off by {off} of {fastest} m/s", entry.id));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What makes a machine's parts move apart from its tool, switched on beside its shipped config
+/// (`every_part_is_pushed_at_its_own_speed`).
+const APART: &[(&str, &[&[&str]])] = &[
+    ("t-gantry", &[&["effects.tool_flex = true"], &["effects.base_compliance = true"]]),
+    ("urdf-arm", &[&["effects.link_bending = true", "effects.link_bending_reaction = true"]]),
+    ("palletiser", &[&["effects.link_bending = true"]]),
+    ("overhead-crane", &[&["effects.hook_block = true"]]),
+    ("winder", &[&["effects.web_stretch = false"]]),
+    ("delta-h4", &[&["effects.arm_bending = true"], &["effects.amplifier_compliance = false"]]),
+];

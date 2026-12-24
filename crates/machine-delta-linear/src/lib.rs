@@ -518,7 +518,56 @@ impl LinearDelta {
         let resistance = 1.0 / conductance;
         let capacity = cfg.positive("belt.mass_kg_m")? * length * cfg.positive("belt.specific_heat_j_kg_k")?;
         m.belt_thermal = (resistance, capacity * resistance);
+        // (With the joints in the centre only a seized guide's friction gets there, which holds the carriage anyway.)
+        if m.joint_offset != [0.0; 3] && m.friction_gain() >= 1.0 {
+            let far = (0..3).fold(0, |a, i| if m.joint_offset[i].abs() > m.joint_offset[a].abs() { i } else { a });
+            let key = ["along", "outward", "tangent"][far];
+            return Err(ConfigError::Invalid(format!("geometry.rod_joint_{key}_m")));
+        }
         Ok(m)
+    }
+
+    /// The most a guide's friction brings back of itself: friction brakes the carriages, that changes the rods' pull, the
+    /// pull's force and moments load the guides (`guide_loads_of`), and the load gives friction (`scales_at`'s G', its
+    /// spectral radius over the carriages' eight ways to go, at the breakaway level). From 1 on a carriage jams on its guide like a drawer pulled at its corner,
+    /// and the friction has no value. Over the working range's centre and rim at its top and bottom, payload on.
+    fn friction_gain(&self) -> f64 {
+        // Small beside the weight, so that no rod's pull turns round.
+        let (mut most, h_f) = (0f64, 1e-6);
+        for (z, turn) in [self.axes[2].min, self.top].iter().flat_map(|z| (0..=12).map(move |turn| (*z, turn))) {
+            let (sin, cos) = (turn as f64 * std::f64::consts::TAU / 12.0).sin_cos();
+            let rho = if turn == 12 { 0.0 } else { self.radius };
+            let p = [rho * cos, rho * sin, z];
+            let Some(h) = self.legs.inverse(p).filter(|_| self.unreachable(&p, 0.0).is_none()) else { continue };
+            let plate = self.plate_motion(h, [0.0; 3]);
+            let mut mass = self.load_at(&plate).0;
+            if !self.elastic {
+                let rotor = self.gearbox.ratio.powi(2) * self.j_rotor;
+                (0..3).for_each(|k| mass[k][k] += (rotor + self.j_pulley) / (self.r * self.r));
+            }
+            let Some(inv) = inverse(&mass) else { continue };
+            let loads = self.guide_loads_of(h, plate.0);
+            let scales = |force: V3| -> V3 {
+                let loads = loads(mul(&plate.1, mul(&inv, force)));
+                std::array::from_fn(|k| self.friction[k].load_scale(loads[k], 0.0))
+            };
+            let rest = scales([0.0; 3]);
+            let ahead: M3 = std::array::from_fn(|c| {
+                let level = if self.friction[c].on { self.friction[c].stiction } else { 0.0 };
+                scales(std::array::from_fn(|k| if k == c { -h_f * level } else { 0.0 }))
+            });
+            for ways in 0..8 {
+                let way = |c: usize| if ways >> c & 1 == 1 { -1.0 } else { 1.0 };
+                // The spectral radius, |G'^64|^(1/64).
+                let mut g: M3 =
+                    std::array::from_fn(|k| std::array::from_fn(|c| way(c) * (ahead[c][k] - rest[k]) / h_f));
+                for _ in 0..6 {
+                    g = std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|l| g[i][l] * g[l][j]).sum()));
+                }
+                most = most.max(g.iter().flatten().fold(0.0, |a: f64, x| a.max(x.abs())).powf(1.0 / 64.0));
+            }
+        }
+        most
     }
 
     /// How far the tool can be from where the motors' angles put it at rest anywhere in the working range, payload on or
@@ -1189,6 +1238,28 @@ const BELT_PIECES: usize = 2 * sim_core::draw::ARC + 3;
 impl Machine for LinearDelta {
     fn own_legs(&self) -> bool {
         true
+    }
+    /// The column's and the plate's radius and the columns' incline place the joints in the plane of column and axis: the
+    /// carriage's joint can be off across it, the plate's across it and in height, and the column lean out of it.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let p = [tool[0], tool[1], tool[2]];
+        let Some(h) = self.legs.inverse(p) else { return Vec::new() };
+        let leg = |i: usize| {
+            let (d, (c, s)) = (self.legs.dir[i], self.legs.azimuth[i]);
+            let across = [-s, c, 0.0];
+            let square =
+                std::array::from_fn(|k| across[(k + 1) % 3] * d[(k + 2) % 3] - across[(k + 2) % 3] * d[(k + 1) % 3]);
+            sim_core::Leg {
+                motor: i,
+                top: self.legs.joint(i, h[i]),
+                foot: p,
+                top_off: vec![across],
+                foot_off: vec![across, [0.0, 0.0, 1.0]],
+                pivot: self.legs.joint(i, 0.0),
+                leans: vec![square],
+            }
+        };
+        (0..3).map(leg).collect()
     }
     /// The plate (with the payload and the rods' share) at the tool, the carriages (with theirs) on their columns, moving
     /// along them, and each column's pulley and rotor at its top spinning about the horizontal across the column,
@@ -1928,7 +1999,7 @@ impl Machine for LinearDelta {
         Some([tool_pose[0], tool_pose[1], tool_pose[2]])
     }
 
-    /// The plate and the payload under it, where `scene` draws them; the rods are left out.
+    /// The plate and the payload under it, where `scene` draws them (a loose plate's as it tumbles); the rods are left out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         if let Some(pose) = self.loose_pose(s) {
             // The tilted plate's bars are among the capsules.

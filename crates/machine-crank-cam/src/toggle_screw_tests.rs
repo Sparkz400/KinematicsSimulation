@@ -59,6 +59,21 @@ fn the_nut_moves_the_ram_as_the_hand_worked_triangle() {
     assert!(dc.swing[1].abs() < 1e-12 && (dc.swing[2] + 20.8333333).abs() < 1e-6, "{dc:?}");
 }
 
+/// The screw turns against the way its nut goes (a right-hand thread, the nut held from turning by the knee:
+/// theta = -2 pi q / lead about the way out). At the dead centre the screw lies level from the trunnion towards -x; the nut
+/// going out at 0.1 m/s goes along -x, so motor, coupling and screw turn about +x at 2 pi 0.1 / 0.01 = 62.83185 rad/s, with
+/// 1.7e-4 + 0.2e-4 + pi 7850 0.36 0.025^4 / 32 = 2.983757e-4 kg m^2: 0.01874750 N m s about x; the rest turns about y.
+#[test]
+fn the_screw_turns_against_its_nut() {
+    let cfg = shipped(&["effects.joint_elasticity = false"]);
+    let m = (TOGGLE_PRESS_SCREW.build)(&cfg).unwrap();
+    let (mut state, mut torque) = (Vec::new(), [0.0]);
+    m.equilibrium(&cfg.f64s("start.pose").unwrap(), &mut state, &mut torque);
+    (state[0], state[1]) = (DEAD_CENTRE, 0.1);
+    let l = m.frame_momentum(&state).unwrap().angular;
+    assert!((l[0] - 0.01874750).abs() < 1e-8 && l[2].abs() < 1e-12, "{l:?}");
+}
+
 /// The mass at the nut at the dead centre: x' = 0 and alpha' = 0, so (m_up / 3 + m_knee) a^2 / a^2 = 2 / 3 + 1.5 + 1 kg. The
 /// thrust of the screw by the forces on ram, links, knee and housing is the one by the work of the whole: J q'' + the
 /// speed terms, gravity and the press force's F x', wherever the nut is and however it moves (two derivations of one

@@ -856,6 +856,33 @@ mod tests {
         (loose, tops, Pose::level(at, [0.0; 3]))
     }
 
+    /// The payload's box (0.1 x 0.1 x 0.08 m, its middle 0.06 m under the platform's) on a platform tipped about y: by 90
+    /// degrees its middle is 0.06 m beside the platform's, at -x, and its height lies along x; by 30 degrees its middle is at
+    /// -0.06 (sin 30, 0, cos 30) and it is 0.1 cos 30 + 0.08 sin 30 = 0.12660 m along x and 0.1 sin 30 + 0.08 cos 30 =
+    /// 0.11928 m high.
+    #[test]
+    fn a_tipped_platforms_boxes_turn_with_it() {
+        let at = [0.1, 0.2, -0.8];
+        let payload = sim_core::Part::new(
+            "payload",
+            sim_core::Shape::Box { size: [0.1, 0.1, 0.08] },
+            [0.0, 0.0, -0.06],
+            [0.0; 3],
+        );
+        let tipped = |degrees: f64| {
+            let mut s = Pose::level(at, [0.0; 3]);
+            (s[6], s[8]) = ((0.5 * degrees.to_radians()).cos(), (0.5 * degrees.to_radians()).sin());
+            let pose = Pose::of(&s).unwrap();
+            sim_core::scene::scene_boxes(&[payload.clone().carried(&pose.rot, pose.at)], &["payload"])[0]
+        };
+        let near = |b: sim_core::Aabb, centre: V3, size: V3| {
+            (0..3).all(|k| (b.centre[k] - centre[k]).abs() < 1e-5 && (b.size[k] - size[k]).abs() < 1e-5)
+        };
+        assert!(near(tipped(0.0), [0.1, 0.2, -0.86], [0.1, 0.1, 0.08]), "{:?}", tipped(0.0));
+        assert!(near(tipped(90.0), [0.04, 0.2, -0.8], [0.08, 0.1, 0.1]), "{:?}", tipped(90.0));
+        assert!(near(tipped(30.0), [0.07, 0.2, -0.85196], [0.12660, 0.1, 0.11928]), "{:?}", tipped(30.0));
+    }
+
     /// `steps` Runge-Kutta steps of 15.625 us, the speeds times `keep` after each.
     fn run<const S: usize>(loose: &Loose, tops: &[Top<6>; 6], s: &mut [f64; S], steps: usize, keep: f64) {
         let h = 15.625e-6;

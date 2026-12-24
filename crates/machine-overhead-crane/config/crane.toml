@@ -225,11 +225,12 @@ damping_ratio_rz = 0.02
 damping_ratio_x = 0.02
 damping_ratio_y = 0.02
 damping_ratio_z = 0.02
-inertia_x_kgm2 = 10.0
-inertia_y_kgm2 = 10.0
-inertia_z_kgm2 = 20.0
-# Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
-mass_kg = 100.0
+inertia_x_kgm2 = 30000.0
+inertia_y_kgm2 = 30000.0
+inertia_z_kgm2 = 8000.0
+# [estimate] the runway twisting at 30 Hz with the crane on it, 985 kg and 5120 kg m^2 about z of it the bridge's,
+# trolley's and load's at the start pose. Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
+mass_kg = 2000.0
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
 pivot_m = [0.0, 0.0, 0.0]
 # 0: rigid in that direction (no state).
@@ -238,7 +239,7 @@ stiffness_y_n_m = 0.0
 stiffness_z_n_m = 0.0
 tilt_stiffness_x_nm_rad = 0.0
 tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 7.1e5
+tilt_stiffness_z_nm_rad = 2.8e8
 
 # The machine: a single-girder overhead crane of 250 kg safe working load, its bridge (x) travelling 10 m on a runway,
 # its trolley (y) 5 m along the girder, its hoist drum winding a single fall of steel wire rope down to the hook (z, the

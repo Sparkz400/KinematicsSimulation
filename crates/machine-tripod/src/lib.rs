@@ -735,6 +735,22 @@ impl Mechanism for Tripod {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The joints' radii place them towards the machine's axis: they can be off square to that. A base joint's hinge that
+    /// leans moves the platform sideways alone, square to its leg.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let place = self.geo.place(tool);
+        let legs = self.geo.legs_at(&place);
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: self.geo.base[i],
+            foot: add(place.p, legs.b[i]),
+            top_off: vec![[0.0, 0.0, 1.0], self.geo.tangents[i]],
+            foot_off: vec![mul(&place.r, [0.0, 0.0, 1.0]), mul(&place.r, self.geo.tangents[i])],
+            pivot: self.geo.base[i],
+            leans: Vec::new(),
+        };
+        (0..3).map(leg).collect()
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
         let fail = |mass: &mut [f64], bias: &mut [f64]| {
             mass.fill(f64::NAN);
@@ -752,7 +768,8 @@ impl Mechanism for Tripod {
 
     /// The platform (and the payload with it) at its centre p with its twist (v, w): L = m v + w x s, about the origin
     /// s x v + I_p w + p x L, its first moment m p + s; each leg's two parts as points with their velocity A_p xi and
-    /// their turn I_t u x u'. Each leg's rotor spins along the leg's u_i.
+    /// their turn I_t u x u'. Each leg's rotor spins about the leg's u_i
+    /// (against it as the leg grows, `RotaryJoint::spin`).
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
         let (p, r, legs) = self.platform_at(q)?;
         let xi = Lu::new(&self.geo.constraint_matrix(&legs))?.solve([qd[0], qd[1], qd[2], 0.0, 0.0, 0.0])?;
@@ -765,6 +782,12 @@ impl Mechanism for Tripod {
         f.angular = angular;
         f.mass = m;
         f.first_moment = add(scale(p, m), s);
+        // About the origin from the platform's centre: I_p + 2 p.s 1 - p s^T - s p^T + m (p^2 1 - p p^T).
+        f.inertia = sim_components::base::point_inertia(m, p);
+        for i in 0..3 {
+            f.inertia[i][i] += 2.0 * dot(p, s);
+            (0..3).for_each(|j| f.inertia[i][j] += ip[i][j] - p[i] * s[j] - s[i] * p[j]);
+        }
         for i in 0..3 {
             for part in &self.parts {
                 let moves = legs.leg(i).motion(part, (v, w));

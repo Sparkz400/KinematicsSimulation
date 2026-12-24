@@ -16,7 +16,7 @@ pub use i18n::Translations;
 pub use integrate::{MOST_CUTS, MOST_RUN_STEPS, Relaxing, Rk4, advance, advance_refined};
 pub use machine::{
     AxisDrive, AxisInfo, BASE_AXES, BeltSection, CamCurve, CamMaster, ENERGY_PARTS, FRICTION_SIGNALS, FaultPart,
-    FrameMomentum, FrictionContact, LOSS_PREFIX, Loose, LooseEnd, Machine, MachineEntry, Mode, MotorInfo, RatingCheck,
-    SignalInfo, TEMPERATURE_PREFIX, THERMAL_KINDS, TORQUE_PARTS, ThermalPart, Train, tool_force_on_rates,
+    FrameMomentum, FrictionContact, LOSS_PREFIX, Leg, Loose, LooseEnd, Machine, MachineEntry, Mode, MotorInfo,
+    RatingCheck, SignalInfo, TEMPERATURE_PREFIX, THERMAL_KINDS, TORQUE_PARTS, ThermalPart, Train, tool_force_on_rates,
 };
 pub use scene::{Aabb, Arrow, Capsule, Frame, Label, Obstacle, Part, Scene, Shape};

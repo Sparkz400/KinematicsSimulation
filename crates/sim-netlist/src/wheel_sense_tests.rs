@@ -23,11 +23,16 @@ fn mismatches(name: &str, changes: &[&str]) -> (Vec<String>, Vec<String>) {
     for change in changes {
         let _ = cfg.set_text(change);
     }
-    let net = Netlist::parse(&cfg).unwrap();
+    mismatches_of(&cfg, name)
+}
+
+/// `mismatches` of a machine file's config, named `name` in the messages.
+fn mismatches_of(cfg: &Config, name: &str) -> (Vec<String>, Vec<String>) {
+    let net = Netlist::parse(cfg).unwrap();
     if net.scissor.is_some() || net.linkage.is_some() || net.arm.is_some() {
         return (Vec::new(), Vec::new());
     }
-    let machine = ConfigMachine::new(&cfg, &net).unwrap();
+    let machine = ConfigMachine::new(cfg, &net).unwrap();
     let q: Vec<f64> = (0..machine.n()).map(|i| if i < machine.nt() { 0.37 * machine.stroke[i] } else { 0.0 }).collect();
     let (mut wrong, mut checked) = (Vec::new(), Vec::new());
     for axis in 0..machine.nt() {
@@ -192,6 +197,20 @@ fn the_xyz_portals_frame_momentum_with_its_z_belt_by_hand() {
     }
 }
 
+/// The screw portal's Z screw turns against its nut (a right-hand thread, the nut held from turning: theta = -2 pi z / lead):
+/// at 0.2 m/s and lead 0.01 m at -125.6637 rad/s about z, the rotor and coupling 0.15e-4 + 0.05e-4 and the steel shaft
+/// pi 7850 0.45 0.016^4 / 32 = 2.272804e-5 kg m^2: -5.369364e-3 N m s about z, about which nothing else turns.
+#[test]
+fn a_screw_turns_against_its_axis() {
+    let cfg = shipped("screw-portal.toml");
+    let machine = ConfigMachine::new(&cfg, &Netlist::parse(&cfg).unwrap()).unwrap();
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+    machine.equilibrium(&[0.5, 0.25, 0.1], &mut state, &mut torque);
+    machine.set_tool_velocity(&mut state, &[0.0, 0.0, 0.2]);
+    let l = machine.frame_momentum(&state).unwrap().angular[2];
+    assert!((l + 5.369364e-3).abs() < 1e-8, "{l} N m s");
+}
+
 /// The dual and rack gantries' Y belts by hand (machines/dual-gantry.toml, rack-gantry.toml): a loop from the clamp on
 /// the Y carriage to the motor's pulley (section y1, 0.1 + y), round it and back along the other strand to the far idler
 /// on the bridge, 0.1 + stroke + 0.1 from the pulley, and round that to the clamp (y2). A positive turn of the pulley
@@ -281,4 +300,42 @@ fn the_dual_gantrys_frame_momentum_with_its_y_belt_flat_by_hand() {
     eprintln!("angular {:?}, by hand [0, 0, {lz}] (runs {runs})", f.angular);
     assert!(f.angular[0].abs() < 1e-12 && f.angular[1].abs() < 1e-12, "{:?}", f.angular);
     assert!((f.angular[2] - lz).abs() < 1e-12, "{} against {lz}", f.angular[2]);
+}
+
+/// A belt standing along y (`plane = "y-z"`): the XYZ portal's Z loop turned a quarter about z, both its sections in y-z,
+/// at the pose and speed of `the_xyz_portals_frame_momentum_with_its_z_belt_by_hand`. Seen from +x (y to the right, z
+/// up) the loop is drawn as that one is from the front, so the clamp's strand lies left of the wheels' line, at -y, and
+/// rises with the slide. By the right-hand rule: a strand at y = -r with the velocity +z is w x (0, -r, 0) =
+/// (0, 0, -r w_x), so w_x = -vz / r: pulley and rotor turn about -x, clockwise seen from +x. The runs, sideways in y now,
+/// give about x, y_mid p_z, the same sum with the same sign: -mu vz (L1 e1 + L2 e2 + L3 e3). So
+/// L = (y m vz - (1e-4 + 10 x 0.15e-4) vz / r - runs, -x m vz, 0). The wheels' sense is checked against the belt too.
+#[test]
+fn a_belt_standing_along_y_turns_its_wheels_about_x_by_hand() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/xyz-portal.toml");
+    let mut text = std::fs::read_to_string(path).unwrap();
+    for route in ["route = [\"z_slide\", \"pulley_z\"]", "route = [\"pulley_z\", \"far_z\", \"z_slide\"]"] {
+        assert_eq!(text.matches(route).count(), 1);
+        text = text.replace(route, &format!("{route}\nplane = \"y-z\""));
+    }
+    let cfg = Config::parse(&text).unwrap();
+    let (wrong, checked) = mismatches_of(&cfg, "y-z");
+    assert!(wrong.is_empty(), "{wrong:?}");
+    for c in ["z1/z", "z2/z"] {
+        assert!(checked.iter().any(|k| k.ends_with(c)), "{c} not in {checked:?}");
+    }
+    let machine = ConfigMachine::new(&cfg, &Netlist::parse(&cfg).unwrap()).unwrap();
+    let (x, y, z, vz) = (0.5, 0.25, 0.1, 0.2);
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+    machine.equilibrium(&[x, y, z], &mut state, &mut torque);
+    machine.set_tool_velocity(&mut state, &[0.0, 0.0, vz]);
+    let f = machine.frame_momentum(&state).unwrap();
+    let (r, rf, mu, m) = (0.02, 0.012, 0.1, 3.5);
+    let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
+    let e2 = 0.5 * (r + rf) * (1.0 - ((r - rf) / 0.5f64).powi(2)).sqrt();
+    let runs = mu * vz * ((0.1 + z) * tangent(0.1 + z, r) + 0.5 * e2 + (0.4 - z) * tangent(0.4 - z, rf));
+    let hand = [y * m * vz - (1e-4 + 10.0 * 0.15e-4) * vz / r - runs, -x * m * vz, 0.0];
+    eprintln!("angular {:?}, by hand {hand:?} (runs {runs})", f.angular);
+    for k in 0..3 {
+        assert!((f.angular[k] - hand[k]).abs() < 1e-12, "{:?} against {hand:?}", f.angular);
+    }
 }

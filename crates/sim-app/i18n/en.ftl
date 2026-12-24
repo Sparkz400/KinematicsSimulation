@@ -1329,6 +1329,7 @@ node-field-back_efficiency = Efficiency driven back
 node-field-body = Rides on body
 node-field-cable_chain = Drags a cable chain
 node-field-carries = Carries the weight of
+node-field-clamp_at_m = Place of the belt clamps [m]
 node-field-clockwise = Belt runs clockwise
 node-field-com_drop_m = Centre of mass below the guide [m]
 node-field-drives = Drives and their levers [m]

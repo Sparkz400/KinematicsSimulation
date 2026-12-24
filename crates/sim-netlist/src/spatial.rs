@@ -1437,6 +1437,27 @@ impl Machine for Delta {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The radii and the arm's and forearms' lengths place the joints in the arm's plane at the radius they have: the arm's
+    /// axis can be off along itself and in height, the elbow along it, the platform's joint across and in height, and the axis
+    /// can lean about the two lines square to it.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let p = [tool[0], tool[1], tool[2]];
+        let Some(t) = self.legs.inverse(p) else { return Vec::new() };
+        let up = [0.0, 0.0, 1.0];
+        let leg = |i: usize| {
+            let (across, (c, s)) = (self.legs.tangent(i), self.legs.azimuth[i]);
+            sim_core::Leg {
+                motor: i,
+                top: self.legs.elbow(i, t[i])[0],
+                foot: p,
+                top_off: vec![across, up, across],
+                foot_off: vec![across, up],
+                pivot: [self.legs.e * c, self.legs.e * s, 0.0],
+                leans: vec![[c, s, 0.0], up],
+            }
+        };
+        (0..3).map(leg).collect()
+    }
     /// The platform (with the payload and the forearms' share), each arm's tube turning with its joint and what sits at
     /// its elbow turning with the elbow (the bend added), the elbow's move out of the arm's plane, the forearms' middles,
     /// and the rotors spinning about the joints' axes. The joints are where they are, at the base radius; the platform's
@@ -1925,7 +1946,8 @@ impl Machine for Delta {
     }
 
     /// The platform and the payload under it, where `scene` draws them, without drawing the rest: the live check asks
-    /// for them every base step. The rods and arms are `collision_capsules`.
+    /// for them every base step; a loose platform's as it tumbles. The rods and arms are
+    /// `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         if let Some(pose) = self.loose_pose(s) {
             // The tilted plate's bars are among the capsules.

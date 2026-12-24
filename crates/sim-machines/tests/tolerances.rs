@@ -151,15 +151,118 @@ fn each_rod_of_a_delta_has_its_own_error() {
     assert!((drawn / linear - 1.0).abs() < 0.03, "{drawn} {linear}");
 }
 
+/// The same delta with nothing but its joints' places, +-0.3 mm: across the plane of column and axis they move no rod
+/// lengthwise at the middle of the range, the plate's joints in height do by d H / L, as a rod longer by that. So
+/// sigma_z = s / sqrt(3) = 57.7 um and sigma_x = sigma_y = s (H / R) sqrt(2 / 3) = 182.1 um with s = 0.1 mm, 263.9 um
+/// together. (The radii and the rods are lengths of the config, with the tolerance 0 here.)
+#[test]
+fn each_joint_on_a_deltas_legs_is_off_its_place() {
+    let entry = find("delta-linear").unwrap();
+    let plain = config(entry, "[0.0, 0.0, -1.17]", "");
+    let own = format!("joint_place_m = 3e-4\n{}", exact_but(entry, &plain, &[]));
+    let found = study(entry, &config(entry, "[0.0, 0.0, -1.17]", &own), MANY).unwrap();
+    println!("{}", found.csv());
+    let (mean, hand) = (at_start(&found, "tolerance_mean"), 263.9e-6);
+    assert!(mean > 0.8863 * hand * 0.98 && mean < 0.9213 * hand * 1.02, "{mean}");
+    assert!(found.notes.iter().all(|n| n.0 != "tolerances-no-lean"), "{:?}", found.notes);
+}
+
+/// A delta whose arms' axes lean, +-3e-4 rad about each of the two lines square to them, with the plate off the middle. By
+/// hand: the axis of arm k at the radius R - r stands across its azimuth; leaning by e about the radius r_k or the vertical
+/// z it takes the elbow la (r_k cos t - z sin t) out of the arm's plane by la sin t e or la cos t e, and the plate stands
+/// where the three forearms, as long as before, still meet: three spheres about the elbows, solved here by Newton. The mean
+/// miss of the six parts together is that of the sum of their six moves, each times a normal number.
+#[test]
+fn a_deltas_leaning_arms_move_its_plate_as_three_spheres_do() {
+    let entry = find("delta-d3").unwrap();
+    let at = [0.25, 0.1, -0.85];
+    let start = format!("{at:?}");
+    let plain = config(entry, &start, "");
+    let own = format!("squareness_rad = 3e-4\n{}", exact_but(entry, &plain, &[]));
+    let found = study(entry, &config(entry, &start, &own), MANY).unwrap();
+    let cfg = plain;
+    let of = |key: &str| cfg.f64(key).unwrap();
+    let (e, la, lb) = (
+        of("geometry.base_radius_m") - of("geometry.platform_radius_m"),
+        of("geometry.upper_arm_m"),
+        of("geometry.forearm_m"),
+    );
+    // Each elbow from the closed form of its circle and the sphere about the plate.
+    let elbows: [[f64; 3]; 3] = std::array::from_fn(|k| {
+        let (s, c) = (k as f64 * 120f64.to_radians()).sin_cos();
+        let (x, y, z) = (c * at[0] + s * at[1] - e, -s * at[0] + c * at[1], -at[2]);
+        // la (x cos t + z sin t) = (x^2 + y^2 + z^2 + la^2 - lb^2) / 2, the elbow out.
+        let lean = (x * x + y * y + z * z + la * la - lb * lb) / (2.0 * la);
+        let t = z.atan2(x) - (lean / x.hypot(z)).acos();
+        [(e + la * t.cos()) * c, (e + la * t.cos()) * s, -la * t.sin()]
+    });
+    let meet = |elbows: &[[f64; 3]; 3]| {
+        let mut p = at;
+        for _ in 0..20 {
+            let d = elbows.map(|b| [p[0] - b[0], p[1] - b[1], p[2] - b[2]]);
+            let miss = d.map(|d| 0.5 * (lb * lb - d.iter().map(|v| v * v).sum::<f64>()));
+            let step = solve(d, miss);
+            (0..3).for_each(|k| p[k] += step[k]);
+        }
+        [p[0] - at[0], p[1] - at[1], p[2] - at[2]]
+    };
+    assert!(meet(&elbows).iter().all(|v| v.abs() < 1e-9), "{:?}", meet(&elbows));
+    let sigma = 1e-4;
+    let moves: Vec<[f64; 3]> = (0..6)
+        .map(|i| {
+            let (s, c) = ((i / 2) as f64 * 120f64.to_radians()).sin_cos();
+            let mut bent = elbows;
+            let b = &mut bent[i / 2];
+            let out = sigma * if i % 2 == 0 { -b[2] } else { b[0] * c + b[1] * s - e };
+            (b[0], b[1]) = (b[0] - s * out, b[1] + c * out);
+            meet(&bent)
+        })
+        .collect();
+    let mut seed = 1u64;
+    let mut unit = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+    };
+    const N: usize = 100_000;
+    let hand = (0..N)
+        .map(|_| {
+            let mut sum = [0.0; 3];
+            for m in &moves {
+                let g = (-2.0 * unit().ln()).sqrt() * (std::f64::consts::TAU * unit()).cos();
+                (0..3).for_each(|k| sum[k] += g * m[k]);
+            }
+            sum.iter().map(|v| v * v).sum::<f64>().sqrt()
+        })
+        .sum::<f64>()
+        / N as f64;
+    let mean = at_start(&found, "tolerance_mean");
+    println!("{mean} m against {hand} m by hand");
+    assert!((mean / hand - 1.0).abs() < 0.02, "{mean} against {hand}");
+}
+
+/// x of a x = b, a by rows, by Cramer's rule.
+fn solve(a: [[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
+    let det = |m: [[f64; 3]; 3]| {
+        (0..3)
+            .map(|k| m[0][k] * (m[1][(k + 1) % 3] * m[2][(k + 2) % 3] - m[1][(k + 2) % 3] * m[2][(k + 1) % 3]))
+            .sum::<f64>()
+    };
+    std::array::from_fn(|k| {
+        let mut with = a;
+        (0..3).for_each(|r| with[r][k] = b[r]);
+        det(with) / det(a)
+    })
+}
+
 /// The URDF arm holds its lengths in its file: each of its six joints counts with a place of its own, +-0.3 mm along x, y
-/// and z, which is 0.1 mm x sqrt(3 x 6) = 0.424 mm at the flange in every pose. A key no tool hangs on is refused; what a
+/// and z, and so does the flange against the last joint: 0.1 mm x sqrt(3 x 7) = 0.458 mm at the flange in every pose. A key no tool hangs on is refused; what a
 /// config does not say is named.
 #[test]
 fn a_urdf_arm_counts_its_joints_places_and_what_is_assumed_is_said() {
     let entry = find("urdf-arm").unwrap();
     let found = study(entry, &config(entry, "[0.0, -0.5, 1.0, 0.0, 0.5, 0.0]", "joint_place_m = 3e-4"), MANY).unwrap();
     println!("{}", found.csv());
-    let hand = 18f64.sqrt() * 1e-4;
+    let hand = 21f64.sqrt() * 1e-4;
     for q in ["tolerance_rms", "tolerance_rms_linear"] {
         assert!((found.get(q, "workspace").unwrap().value / hand - 1.0).abs() < 0.015, "{q}");
     }

@@ -197,13 +197,9 @@ impl Arm {
         let full = self.full(&q);
         let frames = self.chain.frames(&full);
         let (tip_rot, tip) = self.chain.tip(&full);
-        let mut amounts: Vec<_> = self.bending.iter().zip(d).map(|(l, d)| (*l, l.tip(), l.tip_turn(), k * d)).collect();
-        let modes = amounts.len();
-        if modes > 0 && !self.statics.is_empty() && self.g != 0.0 && self.cut().is_none() {
-            let states = self.bodies(&q, &vec![0.0; q.len()]);
-            let shapes = self.statics.iter().zip(self.static_loads(&states));
-            amounts.extend(shapes.map(|(st, (_, s))| (self.bending[st.mode], st.tip(), st.tip_turn(), k * s)));
-        }
+        let shapes = if d.is_empty() { Vec::new() } else { self.amplitudes(&q, d) };
+        let amounts: Vec<_> =
+            self.bending.iter().zip(shapes).map(|(l, x)| (*l, l.tip(), l.tip_turn(), k * x)).collect();
         let bend = self.bent(&frames, tip, &amounts);
         let ends = self.link_ends(&full);
         self.ground(&frames, out);
@@ -222,16 +218,12 @@ impl Arm {
             let width = self.link_width(i);
             // Link i belongs to body i - 1, and rides on the bends before it.
             let on = i.checked_sub(1).map_or((IDENTITY, [0.0; 3]), |b| bend[b]);
-            let own: Vec<_> = amounts.iter().enumerate().filter(|(_, (l, ..))| l.body + 1 == i).collect();
+            let own: Vec<_> = amounts.iter().filter(|(l, ..)| l.body + 1 == i).collect();
             let pieces = if own.is_empty() { 1 } else { PIECES };
             let spot = |xi: f64| {
                 let mut p = mix(*from, *to, xi);
-                for (m, (l, _, _, d)) in &own {
-                    let w = match m.checked_sub(modes) {
-                        None => l.shape_at(xi),
-                        Some(s) => self.statics[s].poly.shape_at(xi) - self.statics[s].c * l.shape_at(xi),
-                    };
-                    p = add(p, mul(&frames[l.body].0, l.across).map(|v| v * w * d));
+                for (l, _, _, d) in &own {
+                    p = add(p, mul(&frames[l.body].0, l.across).map(|v| v * l.shape_at(xi) * d));
                 }
                 moved(&on, p)
             };

@@ -1110,16 +1110,15 @@ impl TGantry {
 
     /// The belt's runs' angular momentum about y, all of the belt's (the lumps on the pulleys, `j_lump`, are not in their
     /// `spin` in `frame_momentum`), for the carriage at `xc` over ground along the beam (the frame swayed by `sway`), the Z axis's point at
-    /// (xc, z) where the belt's ends
-    /// are clamped, with the carriage's speed along the beam vx, the Z axis's vz and the frame's sway speed vq. Each run's
+    /// (xc, z), with the carriage's speed along the beam vx, the Z axis's vz and the frame's sway speed vq. Each run's
     /// mass, mu times its length of `belt_mass` (the clamp to an upper idler s + z, an upper idler to its motor pulley
     /// s + x and s + sx - x, a motor pulley to a lower idler alike, a lower idler to the bottom idler s + sz - z), at the
     /// middle of its straight piece between the wheels (`runs`), moves at its speed of `belt_mass` with the sway's vq
     /// along the beam: m (Z Vx - X Vz) each. The wheels stand as `belt_wraps` has them (and the 3D view and the machine
     /// file draw them): the motor pulleys at the posts, level with the carriage's idlers' middle, the four carriage idlers
     /// 0.03 m + r_i beside the carriage and r + r_i above and below that level, so the runs from them to the pulleys leave
-    /// level at +-r; the bottom idler 0.08 m under the Z axis's point. That level is the Z axis's at z = 0, the place the
-    /// frame's momentum takes moments about (the machine file's carriage, its centre of mass `z_com_drop` above it).
+    /// level at +-r; the clamp of the belt's ends s above the Z axis's point and the bottom idler s + sz under it, where
+    /// the lengths of the runs to them have them. That level is the Z axis's at z = 0, the place the frame's momentum takes moments about (the machine file's carriage, its centre of mass `z_com_drop` above it).
     fn belt_angular(&self, xc: f64, sway: f64, z: f64, v: [f64; 3]) -> f64 {
         let (mu, s, sx, sz) = (self.belt.mass_per_m, self.span_min, self.axes[0].max, self.axes[1].max);
         let ([vx, vz, vq], x) = (v, xc - sway);
@@ -1163,13 +1162,13 @@ impl TGantry {
         let (r, ri, s, sx) = (self.r, self.idler_radius, self.span_min, self.axes[0].max);
         let (side, up) = (self.idler_side(), r + ri);
         let wheel = |x: f64, h: f64, rho: f64| ([x, h], rho);
-        let clamp = wheel(xc, z, 0.0);
+        let clamp = wheel(xc, z + s, 0.0);
         let path = [
             clamp,
             wheel(xc - side, up, -ri),
             wheel(sway - s, 0.0, r),
             wheel(xc - side, -up, -ri),
-            wheel(xc, z - 0.08, ri),
+            wheel(xc, z - s - self.axes[1].max, ri),
             wheel(xc + side, -up, -ri),
             wheel(sway + s + sx, 0.0, r),
             wheel(xc + side, up, -ri),
@@ -1897,7 +1896,15 @@ impl Machine for TGantry {
         } else {
             0.0
         };
+        // The carriage with the chain, the Z axis and the belt's vertical runs where they are; what the counterweight and
+        // the belt's horizontal runs change of it with the pose is small beside them and left out.
+        let mut inertia = [[0.0; 3]; 3];
+        for (m, at) in [(m_carriage, carriage.0), (m_z, z_axis.0), (belt_cross, [x + q, 0.0, z - w])] {
+            let more = sim_components::base::point_inertia(m, at);
+            inertia = std::array::from_fn(|i| std::array::from_fn(|j| inertia[i][j] + more[i][j]));
+        }
         Some(sim_core::FrameMomentum {
+            inertia,
             linear: [
                 carriage.1[0] + z_axis.1[0] + frame * vq + belt_cross * vx + belt * vq,
                 0.0,

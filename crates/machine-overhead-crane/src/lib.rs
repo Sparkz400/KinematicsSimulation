@@ -300,8 +300,9 @@ pub struct Crane {
     free: bool,
     in_place: bool,
     appear: bool,
-    /// The length of the span at the last `after_step` while the payload is a mass in the equations (m).
-    reach: f64,
+    /// The span at the last `after_step` while the payload is a mass in the equations: its length and its part along the
+    /// floor (m).
+    reach: [f64; 2],
     /// effects.joint_elasticity.
     elastic_drives: bool,
     /// effects.bridge_skew: the yaw and the second end carriage's drive (the first is `drives[0]`).
@@ -459,7 +460,7 @@ impl Crane {
             free: false,
             in_place: false,
             appear: false,
-            reach: 0.0,
+            reach: [0.0; 2],
             picked: false,
             pick_loss: 0.0,
             floor: if cfg.bool("effects.floor_contact")? {
@@ -557,7 +558,7 @@ impl Crane {
     /// block's speed: 250 / 2 x 0.0102^2 = 0.013 J booked.
     fn measure_reach(&mut self, s: &[f64]) {
         if self.body_mass() > 0.0 {
-            self.reach = self.payload_span(s).map_or(0.0, |(d, _)| norm(d));
+            self.reach = self.payload_span(s).map_or([0.0; 2], |(d, _)| [norm(d), d[0].hypot(d[1])]);
         }
     }
 
@@ -1219,7 +1220,7 @@ impl Machine for Crane {
         }
         self.picked = true;
         if attached {
-            self.in_place = self.free && self.sling.is_some_and(|ls| self.reach <= ls);
+            self.in_place = self.free && self.sling.is_some_and(|ls| self.reach[0] <= ls);
             self.appear = self.free && !self.in_place;
             self.free = false;
         } else {
@@ -1230,11 +1231,17 @@ impl Machine for Crane {
 
     /// With the hook block and the floor: the payload stands on the floor under the hook block (`after_step`), so a hook
     /// block hanging lower over the floor than the two boxes' half heights (0.28 m, `full::faces`) would already be
-    /// inside it, which pushing it out would make energy.
+    /// inside it, which pushing it out would make energy; and one hanging higher over it than the sling is long does not
+    /// reach it. Nor does one whose sling could reach over the payload let go (`free`) along the floor but, swung aside or
+    /// too high, ends short of it. A payload lying further off than that was set down elsewhere: the pick is of the next.
     fn refuses_pick(&self, tool_pose: &[f64]) -> Option<&'static str> {
-        let floor = self.floor.filter(|_| self.layout.sling.is_some())?;
-        (tool_pose.len() == 3 && tool_pose[2] - floor < 0.5 * (HOOK_BOX[2] + PAYLOAD_BOX[2]))
-            .then_some("error-pick-hook-in-payload")
+        let floor = self.floor.filter(|_| self.layout.sling.is_some() && tool_pose.len() == 3)?;
+        let (over, sling) = (tool_pose[2] - floor, self.sling?);
+        if over < 0.5 * (HOOK_BOX[2] + PAYLOAD_BOX[2]) {
+            return Some("error-pick-hook-in-payload");
+        }
+        let short = self.free && self.reach[1] <= sling && self.reach[0] > sling;
+        (over > sling + FLOOR_ROUNDING || short).then_some("error-pick-out-of-sling-reach")
     }
 
     /// Pick and set-down are quasi-static: a load slung on the floor goes on as the hoist takes its weight up slowly,

@@ -38,6 +38,11 @@ pub struct RotaryJoint {
     /// The configured gearbox has ratio 1: it is the coupling of a direct drive, also with a screw or rack behind it
     /// (which changes the ratio). Nothing then warms as a gearbox, and its loss is the coupling's.
     pub coupled: bool,
+    /// Behind a screw the shaft turns against the joint's travel (`spin`).
+    pub(crate) against: bool,
+    /// What a screw's or pinion's inertia J_c, reflected to the motor in `rotor_inertia` as J_c / i^2, has of angular
+    /// momentum more than that per rad/s of the motor, J_c (1 / i - 1 / i^2) behind the gear i (`spin`).
+    pub(crate) output_spin: f64,
 }
 
 impl RotaryJoint {
@@ -124,11 +129,24 @@ impl RotaryJoint {
             stops,
             range,
             extra_efficiency: 1.0,
+            against: false,
+            output_spin: 0.0,
         })
     }
 
     pub fn ratio(&self) -> f64 {
         self.gearbox.ratio
+    }
+
+    /// The angular momentum of all that turns with the motor per rad/s of it, kg m^2, about the joint's axis (a rack's
+    /// pinion's): J_r + J_c / i, the motor's rotor at its own speed and a screw or pinion behind the gear at 1 / i of it,
+    /// where the kinetic energy has J_c / i^2. Negative behind a screw, whose shaft turns against the way the joint
+    /// moves: a right-hand thread's nut, held from turning, moves by -lead a turn of the shaft about the same direction (a
+    /// screw turned clockwise seen from behind goes ahead of its nut, so one that cannot go ahead draws the nut back); a
+    /// turning nut on a held shaft drives it the same way. A gear that reverses (i < 0) has it in the motor's speed.
+    pub fn spin(&self) -> f64 {
+        let spin = self.rotor_inertia + self.output_spin;
+        if self.against { -spin } else { spin }
     }
 
     /// Its train for the time-optimal plan (`Machine::trains`): the gearbox's spring (K1, which holds a converter's own
