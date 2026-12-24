@@ -76,3 +76,33 @@ fn the_wrapper_forwards_cam_gantry_twist_and_valves() {
         assert_eq!(on.end_sensors(valve), off.end_sensors(valve));
     }
 }
+
+/// Every machine with a base to stand on stands on it two-way (effects.base_reaction): held at its start pose for 0.03 s it
+/// neither trips nor leaves its place, the tool within 1 mm (or mrad) of where it stands on the base one-way. The arms
+/// lean at their start pose, with products of inertia about the pivot; taken off the configured `base.inertia_*` (the
+/// whole's about the axes) as if the base had them negative, what was left for its body was no body's inertia, and the
+/// six-axis arm's config was refused (before that check it tripped within 50 ms, the palletiser too).
+#[test]
+fn every_machine_stands_on_its_two_way_base() {
+    let mut stood = 0;
+    for entry in sim_machines::MACHINES {
+        if entry.config().get("effects.base_reaction").is_err() {
+            continue;
+        }
+        let end = |two_way: bool| {
+            let cfg = on_base(entry, true, &[&format!("effects.base_reaction = {two_way}")]);
+            let mut sim = Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
+            sim.run(0.03, |_| {});
+            assert!(sim.control.drives.iter().all(|d| !d.tripped), "{} two-way {two_way}", entry.id);
+            let (mut pos, mut vel) = (vec![0.0; sim.machine.axes().len()], vec![0.0; sim.machine.axes().len()]);
+            sim.machine.tool_state(&sim.state, &mut pos, &mut vel);
+            pos
+        };
+        let (one, two) = (end(false), end(true));
+        for (a, b) in one.iter().zip(&two) {
+            assert!((a - b).abs() < 1e-3, "{}: {one:?} one-way, {two:?} two-way", entry.id);
+        }
+        stood += 1;
+    }
+    assert!(stood > 20, "{stood} machines");
+}
