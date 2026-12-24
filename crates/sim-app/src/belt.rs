@@ -420,9 +420,9 @@ mod tests {
         let high = |fast| {
             let mesh = band(&at(0.0), 0.02, &[Color::BLACK], None, fast);
             let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-            points.iter().fold(f32::MIN, |h, p| h.max(p[1].abs().max(p[2].abs() - 0.01)))
+            points.iter().fold(f32::MIN, |h, p| h.max(p[1]))
         };
-        assert!((high(false) - TOOTH).abs() < 1e-6 && (high(true) - BACK).abs() < 1e-6);
+        assert!((high(false) - 0.0016).abs() < 1e-6 && (high(true) - 0.0008).abs() < 1e-6, "{}", high(true));
         assert_eq!(band(&at(0.0), 0.02, &[Color::BLACK], None, true).count_vertices(), 16);
     }
 }

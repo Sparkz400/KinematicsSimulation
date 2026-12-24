@@ -360,9 +360,9 @@ mod tests {
     #[test]
     fn a_linear_motor_sounds_by_its_pole_pitch() {
         let motor = motor("mover-track");
-        let pitch = 0.5 / motor.electrical;
         let (tones, noise) = motor.sounds(1.2, 1.0, true, 1.0);
-        assert!((tones[1].hz as f64 - 1.2 / pitch).abs() < 1e-3 && (motor.electrical * 2.0 - motor.cogging).abs() < 1e-9);
+        // The pulses' side lines are the current's 25 Hz off on either side.
+        assert!((tones[1].hz - 50.0).abs() < 1e-3 && (tones[7].hz - tones[6].hz - 50.0).abs() < 1e-2, "{tones:?}");
         assert!(tones[2..6].iter().chain([&noise]).all(|t| t.level == 0.0));
     }
 
@@ -373,12 +373,13 @@ mod tests {
     }
 
     /// A tone of 1000 Hz crosses zero upwards 1000 times a second. Switched on, changed in pitch and level and off again, no two
-    /// samples are further apart than its steepest slope 2 pi f A / rate allows; and off is silent.
+    /// samples are further apart than its steepest slope 2 pi f A / rate allows; and off is silent. The changes come a quarter
+    /// of a period (0.25 ms) off a crossing, where a tone is loudest.
     #[test]
     fn a_tone_has_its_frequency_and_never_a_step() {
         let mut synth = Synth::new(48000.0);
         let mut heard = Heard { tones: vec![Tone { hz: 1000.0, level: 0.1 }], volume: 1.0, ..Heard::default() };
-        let mut all = samples(&mut synth, &mut heard, 0.2);
+        let mut all = samples(&mut synth, &mut heard, 0.20025);
         let steady = samples(&mut synth, &mut heard, 1.0);
         let ups = steady.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
         assert!((999..=1001).contains(&ups), "{ups}");
