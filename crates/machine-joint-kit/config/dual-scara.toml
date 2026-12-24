@@ -228,7 +228,7 @@ stiffness_k3_nm_rad = 57000.0
 [strain_wave]
 rated_torque_nm = 67.0 # [estimate]
 rated_input_speed_rpm = 2000.0 # [estimate]
-rated_life_h = 10000.0 # [estimate]
+rated_life_h = 7000.0 # [catalogue] CSF-25-100
 
 [motor]
 # [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])

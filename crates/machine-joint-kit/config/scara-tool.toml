@@ -435,10 +435,10 @@ stiffness_t2_nm = 48.0
 stiffness_k2_nm_rad = 50000.0
 stiffness_k3_nm_rad = 57000.0
 
-[strain_wave] # [estimate] a strain wave gear of this size, 10000 h at 2000 r/min
+[strain_wave] # [estimate] the CSF-25-100, 7000 h at 2000 r/min
 rated_torque_nm = 67.0
 rated_input_speed_rpm = 2000.0
-rated_life_h = 10000.0
+rated_life_h = 7000.0 # [catalogue] CSF-25-100
 
 [motor]
 # [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
@@ -614,7 +614,7 @@ stiffness_k2_nm_rad = 7000.0
 stiffness_k3_nm_rad = 7000.0
 
 [strain_wave.4]
-rated_torque_nm = 7.8 # [estimate] a strain wave gear of this size, 10000 h at 2000 r/min
+rated_torque_nm = 7.8 # [estimate] the CSF-25-100, 7000 h at 2000 r/min
 
 [ratings.4] # [estimate] a strain wave gear of this size
 gearbox_rated_torque_nm = 11.0

@@ -59,7 +59,7 @@ stiffness_k3_nm_rad = 120000.0
 [strain_wave]
 rated_torque_nm = 137.0
 rated_input_speed_rpm = 2000.0
-rated_life_h = 10000.0
+rated_life_h = 7000.0 # [catalogue] CSF-32-100
 
 # With gear = "worm": the efficiency from lead angle and friction (transmission::WormGear). [estimate]
 [worm]
