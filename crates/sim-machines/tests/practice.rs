@@ -330,6 +330,37 @@ fn the_cable_and_the_cabinet_follow_from_the_cycle() {
     assert!((value("cabinet_temperature") - (30.0 + value("cabinet_heat") / (5.5 * 1.996))).abs() < 1e-9);
 }
 
+/// 100 m of 1.5 mm^2 are 0.02063 * 100 / 1.5 = 1.3753 ohm a conductor. A stepper has two to each of its two phases: 2.7507 ohm
+/// times the square of its current vector's 3.5 A is their loss, 100 * 2.7507 * 3.5 / 48 = 20.06 % of its 48 V their drop. An
+/// induction motor has three, 4.126 ohm times its phase current squared. What the cable warms with the line gives, no more;
+/// some of it on the lift comes from the falling load, which the braking resistor had.
+#[test]
+fn a_cable_has_the_conductors_its_motor_needs() {
+    for (file, ohm) in [("stepper-axis", 2.7507), ("induction-lift", 4.126)] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../machines/{file}.toml"));
+        let entry = sim_machines::load_file(&path).unwrap();
+        let study = |metres: f64| {
+            let mut cfg = entry.config();
+            for text in [&*format!("wiring.motor_cable_length_m = {metres:.1}"), "wiring.motor_cable_mm2 = 1.5"] {
+                set_config_text(entry, &mut cfg, text).unwrap();
+            }
+            electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap()
+        };
+        let (none, long) = (study(0.0), study(100.0));
+        let value =
+            |f: &sim_components::finding::Findings, q: &str| f.rows.iter().find(|r| r.quantity == q).unwrap().value;
+        let loss = value(&long, "motor_cable_loss");
+        // The drive's own loss in the table is 25 W + 10 W/A.
+        let rms = (value(&long, "drive_loss") - 25.0) / 10.0;
+        assert!((loss / (ohm * rms * rms) - 1.0).abs() < 1e-3, "{file}: {loss} {rms}");
+        let drawn = value(&long, "supply_power") - value(&none, "supply_power");
+        assert!((0.6..1.05).contains(&(drawn / loss)), "{file}: {drawn} {loss}");
+        if file == "stepper-axis" {
+            assert!((value(&long, "motor_cable_drop") - 20.06).abs() < 0.1, "{}", long.csv());
+        }
+    }
+}
+
 /// The machine's config with one more line in its `[bounds]`.
 fn bounded(entry: &MachineEntry, line: &str) -> Config {
     let text = entry.default_config.replacen("\n[bounds]\n", &format!("\n[bounds]\n{line}\n"), 1);

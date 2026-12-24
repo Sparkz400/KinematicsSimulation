@@ -5,6 +5,7 @@
 //! EMC, control cables and the choice between makers' breakers.
 
 use crate::analysis::analyse_cycle_with;
+use crate::drive::{Motor, WINDING_PER_DC_LINK};
 use crate::finding::{Finding, Findings};
 use crate::practice::{assumed, choice, keys_of, number, per_motor, positive, switch, value};
 use crate::{Command, Sim, catalog};
@@ -258,11 +259,18 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         // The drive holds the motor to its rated current for long, whatever this cycle takes.
         let amps = bare.motors[k].rms_current.max(own.f64("motor.rated_current_a").unwrap_or(0.0));
         let mm2 = if given[k] > 0.0 { given[k] } else { laid.choose(amps, |_| true) };
-        // The model's one winding has three times a phase's resistance (`catalog`: its loss is R i^2 with the phase's RMS).
-        let added = if mm2.is_finite() { 3.0 * conductor(lengths[k], mm2) } else { 0.0 };
+        let core = if mm2.is_finite() { conductor(lengths[k], mm2) } else { 0.0 };
+        // What the cable adds to `motor.resistance_ohm`, and the R of its loss R i^2. The servo's one winding has three
+        // times a phase's resistance (`catalog`: i is the phase's RMS); an induction motor's is a phase's; so is a
+        // stepper's, whose two phases have a conductor out and one back each and share i, the vector's length.
+        let (added, warms) = match &sim.control.drive_params_of(k).motor {
+            Motor::Servo => (3.0 * core, 3.0 * core),
+            Motor::Induction(_) => (core, 3.0 * core),
+            Motor::Stepper(_) => (2.0 * core, 2.0 * core),
+        };
         let ohm = own.positive("motor.resistance_ohm")? + added;
         crate::practice::set_motor_value(&mut with_cables, n, id, "resistance_ohm", ohm)?;
-        cables.push((amps, mm2, added));
+        cables.push((amps, mm2, warms));
     }
     let mut sim = Sim::new(entry, &with_cables)?;
     let load = analyse_cycle_with(&mut sim, false).map_err(refused)?;
@@ -274,16 +282,19 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     })?;
     let mut unprinted: Vec<&str> = Vec::new();
     for (k, id) in motors.iter().enumerate() {
-        let (amps, mm2, added) = cables[k];
+        let (amps, mm2, warms) = cables[k];
         let m = &load.motors[k];
         let mut row = |quantity, value, unit| found.rows.push(Finding::new(quantity, *id, value, unit));
         row("motor_cable_section", mm2, "mm²");
-        let loss = added * m.rms_current * m.rms_current;
+        let loss = warms * m.rms_current * m.rms_current;
         cable_loss += loss;
         row("motor_cable_loss", loss, "W");
-        let most = sim.control.drive_params_of(k).max_voltage;
+        let p = sim.control.drive_params_of(k);
+        // A stepper's phase has the whole DC link's voltage.
+        let of_link = if matches!(p.motor, Motor::Stepper(_)) { WINDING_PER_DC_LINK } else { 1.0 };
+        let most = p.max_voltage / of_link;
         if most.is_finite() {
-            row("motor_cable_drop", 100.0 * added * m.peak_current / most, "%");
+            row("motor_cable_drop", 100.0 * warms * m.peak_current / most, "%");
         }
         row("torque_use_without_cable", 100.0 * bare.motors[k].utilisation, "%");
         found.rows.push(Finding::new("torque_use_with_cable", *id, 100.0 * m.utilisation, "%").at_most(100.0));
