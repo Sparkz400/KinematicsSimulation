@@ -198,6 +198,11 @@ async fn main() {
             };
             println!("{}", tr.tr_arg("opcua-client-timing-writes", &intervals(&clients.writes)));
             println!("{}", tr.tr_arg("opcua-client-timing-reads", &intervals(&clients.reads)));
+            // Not the stop that was asked for: whoever started the process sees it by the exit code and can start it again.
+            if let Some(why) = link.failure() {
+                eprintln!("{}", tr.tr_arg("opcua-error-simulation", &why));
+                std::process::exit(1);
+            }
         }
         Err(sim_opcua::LinkError(key, detail)) => {
             eprintln!("{}", tr.tr_arg(key, &detail));

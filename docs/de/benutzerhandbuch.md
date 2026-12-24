@@ -3106,7 +3106,8 @@ Das gibt `OPC-UA-Server erreichbar unter opc.tcp://127.0.0.1:4840/` und den Ordn
 | `command.fault` | String | schreiben | Ein Fehler, der ab jetzt eingespeist wird, als `TEIL:ART` oder `TEIL:ART:SCHWERE` (Teile und Arten wie in `sim-cli faults`). Einen, den die Maschine nicht annehmen kann (ein Effekt aus, ein Wert fehlt, ein nicht modellierter Ausfall), zeigt `status.refused`, und nichts ändert sich. Derselbe Text noch einmal ist kein zweiter Fehler. Ein eingespeister Fehler ersetzt den eingespeisten desselben Teils und derselben Art, der vor ihm begann, ab seinem Beginn (Schwere 0 hebt ihn auf); die eigenen Fehler der Konfiguration bleiben. `:START_S` als viertes Wort legt den Beginn fest (s der Simulationsuhr). |
 | `command.path_time_optimal` | Boolean | schreiben | `true` legt die Bahn so schnell aus, wie die Motoren erlauben (wie `--time-optimal`), `false` innerhalb der Achsgrenzen (Standard) |
 | `command.run_path` | Boolean | schreiben | `true` legt `command.path` von dort aus, wo die Maschine steht, und fährt sie |
-| `status.busy` | Boolean | lesen | Eine Bewegung, eine Bahn oder der Zyklus läuft („In Bewegung“) |
+| `status.busy` | Boolean | lesen | Eine Bewegung, eine Bahn oder der Zyklus läuft („In Bewegung“), oder eine Bahn wird geplant |
+| `status.planning`, `status.behind` | Boolean | lesen | Eine Bahn wird neben der Schleife geplant; die Schleife kommt mit der Echtzeit nicht mit ([was ein Client dann sieht](sps.md#wenn-die-schleife-zurückbleibt-oder-steht)) |
 | `status.refused` | String | lesen | Schlüssel des zuletzt abgelehnten Befehls, oder leer |
 | `status.cycle_s`, `status.cycle_period_s`, `status.jitter_max_s`, `status.jitter_rms_s`, `status.overruns`, `status.cycles`, `status.realtime_factor`, `status.steps`, `status.client_*`, `command.reset_pacing` | | lesen (Zurücksetzen: schreiben) | Der Echtzeittakt und die Lese- und Schreibabstände der Clients, wie [SPS-Inbetriebnahme](sps.md) sie beschreibt |
 
@@ -3127,7 +3128,7 @@ Grenzen bei dieser Aufgabe:
 - **Nicht an einer realen SPS geprüft.** Der Client in den Tests ist mit derselben Bibliothek geschrieben wie der Server. Das Zusammenspiel mit Clients von Siemens, Beckhoff oder CODESYS, deren Datentypen, Sicherheitseinstellungen und Zyklus-Jitter sind ungeprüft.
 - Der Server bindet sich an eine Adresse (127.0.0.1, wenn `--host` keine andere nennt) und bietet die Konfiguration an, mit der er gestartet wurde (`--config`, `--set`); während er läuft, lässt sie sich nicht ändern.
 - Ein Benutzername (`--user`) oder Benutzerzertifikate (`--user-cert`), darüber hinaus keine Benutzerkonten; keine Methoden.
-- Bahnen: `status.refused` nennt den Schlüssel, nicht die Zeile, die sich nicht lesen ließ. Posen zu Zeitpunkten laufen nur aus `--trajectory` beim Start; einen Knoten dafür gibt es nicht. Eine Bahn wird innerhalb des Takts der Simulation (voreingestellt 10 ms) ausgelegt: Eine lange zeitoptimale Bahn, deren Auslegung länger dauert, lässt die Simulation in diesem Moment hinter der Echtzeit zurückfallen.
+- Bahnen: `status.refused` nennt den Schlüssel, nicht die Zeile, die sich nicht lesen ließ. Posen zu Zeitpunkten laufen nur aus `--trajectory` beim Start; einen Knoten dafür gibt es nicht. Eine Bahn wird neben der laufenden Simulation ausgelegt (`status.planning`): Bis sie fährt, steht die Maschine und gilt als beschäftigt, bei einer langen zeitoptimalen Bahn bis zu Minuten.
 - Der Server schreibt seine Schlüssel in einen Ordner `pki` im Arbeitsverzeichnis oder in den, den `--pki` nennt.
 
 ## Das Modell in Simulink / Modelica über FMI nutzen

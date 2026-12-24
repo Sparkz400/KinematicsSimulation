@@ -3037,7 +3037,8 @@ This prints `OPC UA server listening at opc.tcp://127.0.0.1:4840/` and the folde
 | `command.fault` | String | write | A fault to inject from now on as `PART:KIND` or `PART:KIND:SEVERITY` (the parts and kinds are those of `sim-cli faults`). One the machine cannot take (an effect off, a value missing, a failure that is not modelled) is shown in `status.refused` and changes nothing. The same text again is not a second fault. An injected fault replaces the injected fault of the same part and kind that started before it, from its start (severity 0 clears it); the config's own faults stay. `:START_S` as a fourth word sets the start (s of the simulation's clock). |
 | `command.path_time_optimal` | Boolean | write | `true` plans the path as fast as the motors allow (as `--time-optimal`), `false` within the axis limits (the default) |
 | `command.run_path` | Boolean | write | `true` plans `command.path` from where the machine stands and runs it |
-| `status.busy` | Boolean | read | A move, a path or the cycle is under way |
+| `status.busy` | Boolean | read | A move, a path or the cycle is under way, or a path is being planned |
+| `status.planning`, `status.behind` | Boolean | read | A path is being planned beside the loop; the loop cannot keep up with real time ([what a client sees then](plc.md#when-the-loop-falls-behind-or-stops)) |
 | `status.refused` | String | read | Key of the last refused command, or empty |
 | `status.cycle_s`, `status.cycle_period_s`, `status.jitter_max_s`, `status.jitter_rms_s`, `status.overruns`, `status.cycles`, `status.realtime_factor`, `status.steps`, `status.client_*`, `command.reset_pacing` | | read (reset: write) | The real-time pacing and the clients' read and write intervals, as [PLC virtual commissioning](plc.md) describes them |
 
@@ -3058,7 +3059,7 @@ Limits for this task:
 - **Not tested against a real PLC.** The client in the tests is written with the same library as the server. Interoperability with Siemens, Beckhoff or CODESYS clients, their data types, security settings and cycle jitter are untested.
 - The server binds to one address (127.0.0.1 unless `--host` names another) and serves the config it was started with (`--config`, `--set`); the config cannot be changed while it runs.
 - One user name (`--user`) or user certificates (`--user-cert`), no user accounts beyond those; no methods.
-- Paths: `status.refused` names the key, not the line that could not be read. Poses at times run only from `--trajectory` at the start; there is no node for them. A path is planned inside the simulation's tick (10 ms by default): a long time-optimal path that takes longer to plan makes the simulation fall behind real time for that moment.
+- Paths: `status.refused` names the key, not the line that could not be read. Poses at times run only from `--trajectory` at the start; there is no node for them. A path is planned beside the running simulation (`status.planning`): until it runs, the machine stands and counts as busy, for a long time-optimal path up to minutes.
 - The server writes its keys into a folder `pki` in the working directory, or the one `--pki` names.
 
 ## Use the model in Simulink / Modelica via FMI
