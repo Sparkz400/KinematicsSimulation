@@ -170,17 +170,8 @@ type Body = Vec<(Arc<Bvh>, Affine3A)>;
 fn between_parts(a: &Body, b: &Body) -> Option<Reading> {
     let mut best: Option<(Vec3, Vec3, f32)> = None;
     for (one, at) in a {
-        let back = at.inverse();
         for (other, there) in b {
-            // Measured in the scene's own lengths: `one` is moved, not only `other`, where it is drawn stretched.
-            let near = best.map_or(f32::INFINITY, |b| b.2);
-            let stretch = at.matrix3.x_axis.length().min(at.matrix3.y_axis.length()).min(at.matrix3.z_axis.length());
-            if let Some((p, q, _)) = one.nearest(other, &(back * *there), near / stretch.max(1e-6)) {
-                let (p, q) = (at.transform_point3(p), at.transform_point3(q));
-                if p.distance(q) < near {
-                    best = Some((p, q, p.distance(q)));
-                }
-            }
+            best = one.nearest(at, other, there, best.map_or(f32::INFINITY, |b| b.2)).or(best);
         }
     }
     let (from, to, distance) = best?;
@@ -380,6 +371,29 @@ mod tests {
         let reading = between_parts(&at(0.0, small), &at(0.0, Vec3::ONE)).unwrap();
         assert!(reading.overlap && reading.distance == 0.0);
         assert!(between_parts(&at(0.0, small), &at(0.15, small)).unwrap().overlap);
+    }
+
+    /// A beam 2 x 0.1 x 0.1 m along x and the edge of a plate 0.02 m thick, turned by 30 degrees about z, whose middle lies
+    /// 0.3 m over the beam's. By hand: the plate, 0.4 m wide, has its lowest corner 0.2 sin 30 + 0.01 cos 30 = 0.10866 m
+    /// under its middle, so 0.3 - 0.05 - 0.10866 = 0.14134 m are left between them, straight up; the same from either part,
+    /// and with a mirrored beam. The beam's own axes, in which it is a cube, are no measure for what is nearest.
+    #[test]
+    fn stretched_and_turned_parts_are_measured_in_the_scenes_lengths() {
+        let cube: Vec<_> = Mesh::from(Cuboid::new(1.0, 1.0, 1.0)).triangles().unwrap().map(|t| t.vertices).collect();
+        let cube = Arc::new(Bvh::new(&cube));
+        let body = |at: Transform| vec![(cube.clone(), at.compute_affine())];
+        let plate = Transform::from_xyz(0.0, 0.3, 0.0)
+            .with_rotation(Quat::from_rotation_z(30f32.to_radians()))
+            .with_scale(Vec3::new(0.4, 0.02, 0.1));
+        for x in [2.0, -2.0] {
+            let beam = Transform::from_scale(Vec3::new(x, 0.1, 0.1));
+            for (a, b) in [(body(beam), body(plate)), (body(plate), body(beam))] {
+                let reading = between_parts(&a, &b).unwrap();
+                assert!((reading.distance - 0.14134).abs() < 1e-5 && !reading.overlap, "{reading:?}");
+                let way = reading.to - reading.from;
+                assert!(way.x.abs() < 1e-5 && way.z.abs() < 0.1 + 1e-5, "{reading:?}");
+            }
+        }
     }
 
     #[test]
