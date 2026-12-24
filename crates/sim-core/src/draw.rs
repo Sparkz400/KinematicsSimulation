@@ -306,20 +306,27 @@ fn ease(line: &mut [V3], motors: &[&Part]) {
             for part in motors {
                 let Shape::Box { size } = part.shape else { continue };
                 let axes = part.axes();
-                let own = axes.map(|a| dot(a, sub(p, part.pos)));
-                let deep: V3 = std::array::from_fn(|i| 0.5 * size[i].abs() + OFF - own[i].abs());
-                let Some(side) = (0..3).min_by(|a, b| deep[*a].total_cmp(&deep[*b])).filter(|i| deep[*i] > 0.0) else {
-                    continue;
+                // How deep a point is in the motor, and the way out by its nearest side.
+                let out = |q: V3| -> (f64, V3) {
+                    let own = axes.map(|a| dot(a, sub(q, part.pos)));
+                    let deep: V3 = std::array::from_fn(|i| 0.5 * size[i].abs() + OFF - own[i].abs());
+                    let side = (1..3).fold(0, |least, i| if deep[i] < deep[least] { i } else { least });
+                    (deep[side], scale(axes[side], deep[side] * own[side].signum()))
                 };
-                p = add(p, scale(axes[side], deep[side] * own[side].signum()));
+                // The pieces to either side too: two points beside the motor may have its corner between them.
+                let on = [k - 1, k + 1].into_iter().flat_map(|n| (0..8).map(move |i| (n, 0.125 * i as f64)));
+                let deepest = on.map(|(n, share)| out(mix(p, was[n], share))).max_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, away)) = deepest.filter(|d| d.0 > 0.0) {
+                    p = add(p, away);
+                }
             }
             line[k] = p;
         }
     }
 }
 
-/// Leads what of a line runs through a box past its nearest side, 2 cm off where there is room, with as many points as before. The line may
-/// begin and end on the box.
+/// Leads what of a line runs through a box past its nearest side, 2 cm off where there is room, with as many points as
+/// before. The line may begin and end on the box.
 fn go_round(line: &mut [V3], part: &Part) {
     let Shape::Box { size } = part.shape else { return };
     let axes = part.axes();
