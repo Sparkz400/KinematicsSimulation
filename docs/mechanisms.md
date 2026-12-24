@@ -19,6 +19,10 @@ The German version of this document is [de/mechanismen.md](de/mechanismen.md).
 - [Pneumatic cylinder beside servo axes](#pneumatic-cylinder-beside-servo-axes-machinecylinder)
 - [Winder and unwinder with a dancer](#winder-and-unwinder-with-a-dancer-machine-winder)
 - [Overhead crane](#overhead-crane-machine-overhead-crane)
+- [Two SCARA arms on one base](#two-scara-arms-on-one-base-dual-scara)
+- [Storage and retrieval machine](#storage-and-retrieval-machine-stacker-crane)
+- [Belt conveyor with its drive](#belt-conveyor-with-its-drive-belt-conveyor)
+- [Planar motor](#planar-motor-planar-motor)
 - [What is checked by hand](#what-is-checked-by-hand)
 - [Limits](#limits)
 
@@ -34,6 +38,10 @@ The German version of this document is [de/mechanismen.md](de/mechanismen.md).
 | `scara` | SCARA arm, `urdf/scara.urdf` | strain wave gears; the quill on a ball screw | joints (rad, m, rad), or x, y, z, c in tool space | `strain-wave-life`, the screw's checks on joint 3 |
 | `palletiser` | four-axis palletiser, `urdf/palletiser.urdf`, a parallelogram keeping the flange level | gears of ratio 160, the flange's strain wave gear 50 | x, y, z, rz (shipped in tool space), or the four motors' joints | `strain-wave-life` per joint |
 | `arm-on-track` | the six-axis arm on an 80 kg carriage on a 4 m floor track, `urdf/arm-on-track.urdf` | the track: a pinion on a rack behind a planetary gearbox of ratio 10; the arm as `urdf-arm` | the track (m) and the six joints (rad), or the track beside x, y, z, rx, ry, rz in tool space | `rack-feed-force`, `gearbox-radial-load` on the track; `guide-load`, `guide-life` of its guide blocks; `strain-wave-life` per arm joint |
+| `dual-scara` | two SCARA arms of three joints on one base, their feet 0.5 m apart, `urdf/dual-scara.urdf` twice | strain wave gears of ratio 100 and 80; the quills on ball screws | both flanges, x, y, z, x2, y2, z2 (m) | `strain-wave-life`, the screw's checks on joints 3 and 6; `self-collision` between the arms |
+| `stacker-crane` | storage and retrieval machine: a chassis on a 20 m aisle, a bending mast of 9 m, a lift carriage, a telescopic fork to either side | a driven wheel, a belt drum and a fork pinion, each behind a planetary gearbox of ratio 10 | x along the aisle, z up, y of the fork (m) | `fork-sway`, `mast-stress`, `wheel-adhesion` |
+| `belt-conveyor` | belt of 8 m x 0.5 m between two drums, with goods on it and others held at a stop | a drum of 160 mm behind a planetary gearbox of ratio 20, by friction | s of the belt (m) | `drum-grip`, `conveyor-tension`, `belt-sag`, `load-grip` |
+| `planar-motor` | a mover of 118 x 118 mm that floats over a floor of coil tiles | none: the coils push the magnets | x, y, z (m), rx, ry, rz (rad) | `coil-power`, `mover-gap` |
 | `parallel-scara` | five-bar with parallelogram forearms in the horizontal plane (its own crate, not a joint machine); a Z stroke and a tool turn at the plate | planetary gearboxes of ratio 20 on the arms; the Z stroke on a ball screw 16 x 20 behind a coupling; the turn behind a planetary gearbox of ratio 8 | x, y (m), z (m), c (rad) | `screw-speed`, `screw-dn`, `screw-buckling`, `screw-static`, `screw-life` on the Z stroke |
 | `wafer-handler` | R-theta-Z arm of two equal links in the horizontal plane, its forearm and effector coupled to the shoulder by bands at 2:1 and 1:2 (its own crate, not a joint machine); a column that turns and lifts | strain wave gears of ratio 50 on the column and the upper arm; the lift on a ball screw 16 x 10 behind a coupling | r (m), theta (rad), z (m) | `wafer-slip`, `effector-direction`, `elbow-band-slack`, `wrist-band-slack`; the screw's checks on the lift |
 
@@ -909,6 +917,13 @@ within 0.35 mm of it, the valve opens at most 16 %, and the loop's sensitivity p
 it at 12 to 26 Hz, and only a valve several times faster can damp that. The lighter the load, the higher that frequency:
 with 0.5 kg moved the same valve is too slow.
 
+`machines/hydraulic-axis.toml` has oil in the cylinder (`medium = "oil"`): a tong of 100 kg on a Rexroth CDT3 25/18 x 200 behind a
+4WRPEH proportional valve, fed at 100 bar by a pressure-compensated pump, an accumulator of 1 l and a relief valve; X runs on a
+rack. Z lifts a blank of 10 kg by 140 mm and sets it down 60 mm higher. It follows its setpoint within 0.3 mm and rests within
+0.15 mm; the valve opens 36 % at most, the pump's shaft takes 2.0 kW at the peak and 0.35 kW in the mean, nearly all of it heat
+in the valve. The piston rings on its oil at 27 to 36 Hz. The valve has a 2:1 spool as the cylinder has 2:1 areas: with equal
+edges (`cylinder_z.valve_rod_share = 1`) the hanging load sucks the cap side empty (`cylinder-suction`).
+
 A cylinder that lies along an axis that carries it pushes that axis back, and every one a frame that gives way
 (`effects.base_compliance`); `effects.cylinder_reaction` switches both.
 
@@ -1090,6 +1105,72 @@ Switches of their own, off in the shipped config (the model above): the rope's o
 against 265 kg), a hook block and a load that swing on their own (`effects.hook_block`, a double pendulum), a bridge on
 two drives that can skew (`effects.bridge_skew`), the gearboxes' backlash and twist (`effects.joint_elasticity`) and the load standing on the floor during pick and set-down
 (`effects.floor_contact`). Left out: the rope's bending at the sheave and the load's own turning.
+
+## Two SCARA arms on one base (`dual-scara`)
+
+Two arms of the SCARA's kind side by side, mirrored, their elbows outwards: the middle, where both take and set down,
+belongs to both. Each arm has a shoulder, an elbow and a quill; the flanges do not turn, as a fourth joint each would make
+eight motors and a machine has at most seven. The tool pose is both flanges. On a rigid base the arms do not feel each
+other; on one that gives way (`effects.base_compliance`) they meet in its momentum. `payload` of a segment is the first arm's
+gripper, and the second carries while the first does not.
+
+The shipped cycle is coordinated: one arm at a time works in the middle while the other goes out to its side. What keeps
+them apart is the plan: every part of one arm is held against every part of the other over the whole cycle, 172 mm at the
+least as shipped, and `self-collision` fails (or a move is refused) below `profile.min_clearance_m`.
+
+## Storage and retrieval machine (`stacker-crane`)
+
+A chassis travels on a floor rail, driven by a wheel's adhesion; a mast stands on it, a lift carriage hangs on two belts
+from a drum, and its telescopic fork reaches 0.75 m into the racks on either side (the top table moves twice as far as
+the pinion drives the middle one). A tote of 50 kg; travel 2.5 m/s and 1 m/s², hoist 1.2 m/s, fork 1 m/s.
+
+The mast bends along the aisle, one coordinate for its top's deflection in the shape a force at the top gives it
+(`effects.mast_flex`): 3.3 Hz with the lift carriage in the middle, lower with the load further up. The travel's setpoints
+go through a ZVD shaper (`effects.input_shaping`) that follows this frequency with the lift carriage's height
+(`effects.shaper_follows_pose`); without it the mast rings on while the fork is waiting. `fork-sway` judges how far the lift
+carriage is off its bay while the fork is out, `mast-stress` the bending at the mast's foot, `wheel-adhesion` the share of
+its load the driven wheel passes on.
+
+The cycle is a double command as FEM 9.851 describes it for the cycle time: take a tote at the transfer place, store it at
+P1 (a fifth of the aisle, two thirds of the height), go empty to P2 (two thirds, a fifth), take one there and bring it back.
+
+```text
+sim-cli verdicts stacker-crane
+sim-cli verdicts stacker-crane --set effects.input_shaping=false
+sim-cli modes stacker-crane --axis-index 1
+```
+
+## Belt conveyor with its drive (`belt-conveyor`)
+
+The conveyor as a machine: drum, belt, rollers and goods. (`[conveyor]` of the picking machines is a moving target without
+a drive.) The drive drum pulls the belt by friction. Its two strands pull with T1 + T2 = 2 T0 of the take-up's
+pretension, and the drum passes on at most what Euler and Eytelwein allow, T1 / T2 = e^(μα); below that the belt creeps on
+the drum by its stretch, above it slips through (`effects.belt_slip`). The main resistance is DIN 22101's C f g m; a queue of
+goods at a stop drags on the belt that runs on beneath it (`effects.accumulation`); goods that the belt starts faster
+than their friction stay behind (`effects.load_slip`).
+
+Checks: the drum's grip in use against 1 / 1.3 of its limit (`drum-grip`), the tight strand against the belt's permissible
+tension (`conveyor-tension`), the sag between two rollers under the goods (`belt-sag`, 1 %), and the goods' grip on the
+belt (`load-grip`). The shipped cycle runs 5 m on and back; with `cam.run = true` the belt goes one way, a pitch per period.
+
+```text
+sim-cli verdicts belt-conveyor
+sim-cli verdicts belt-conveyor --set belt.pretension_n=500
+sim-cli verdicts belt-conveyor --set cam.run=true
+```
+
+## Planar motor (`planar-motor`)
+
+One mover with Halbach magnet arrays floats over 4 x 2 coil tiles, like Beckhoff's XPlanar, B&R's ACOPOS 6D or Planar
+Motor Inc.'s: x and y over the whole floor, z, rx, ry and rz by a little. Nothing touches it, so there is no friction and no gear,
+and without current it falls. Six direct drives stand for the coils (forces along x, y, z and moments about them), their force
+constants tied to one another by the geometry of the four arrays, so that their losses add up to the coils'. The magnets'
+field falls off with the height, e^(−2πz/λ): the loss at 2.5 mm is 1.87 times that at 1 mm.
+
+The mover's size, mass, payload, speed, gap and angles are the makers' ([catalogue]); the coils' constants are not published
+and are estimates. `coil-power` judges the coils' loss at the height the mover is at, `mover-gap` the air under its lowest
+corner, z − a/2 (|sin rx| + |sin ry|); a pose that leaves too little is refused. The cycle takes a part, carries it
+across tilted by 1.5°, turns it by 8°, sets it down and comes back empty.
 
 ## What is checked by hand
 

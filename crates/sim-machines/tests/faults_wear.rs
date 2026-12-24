@@ -642,24 +642,29 @@ fn worn_teeth_jump_at_the_pull_the_law_leaves_them() {
     assert_eq!(hold("tooth_shear", 9.786, 1.02), Some(-0.005));
 }
 
-/// A worn piston seal adds the law's 0.02 l/(s bar) to the cylinder's leak (add mode): the run with the fault is, bit for bit, the run of
-/// the config with `cylinder_z.seal_leak_c_dm3_s_bar = 0.02`, and not the tight cylinder's; a machine with no cylinder refuses it.
+/// A worn piston seal adds the law's 0.02 l/(s bar) (oil: 0.01 l/(min bar)) to the cylinder's leak (add mode): the run with the fault is,
+/// bit for bit, the run of the config with that leak, and not the tight cylinder's; a machine with no cylinder refuses it.
 #[test]
 fn a_worn_piston_seal_leaks_by_the_law() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/pneumatic-axis.toml");
+    seal_leaks("pneumatic-axis.toml", "seal_leak", "cylinder_z.seal_leak_c_dm3_s_bar = 0.02");
+    seal_leaks("hydraulic-axis.toml", "oil_seal_leak", "cylinder_z.seal_leak_l_min_bar = 0.01");
+}
+
+fn seal_leaks(file: &str, kind: &str, key: &str) {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(file);
     let entry = sim_machines::load_file(&file).unwrap();
     let run = |texts: &[String]| {
         let mut sim = Sim::new(entry, &with(entry, &entry.config(), texts)).unwrap();
         sim.run(0.3, |_| {});
         sim.state.clone()
     };
-    let (tight, by_hand) = (run(&[]), run(&["cylinder_z.seal_leak_c_dm3_s_bar = 0.02".to_string()]));
-    let worn = run(&[fault("cylinder", "seal_leak", 1.0)]);
+    let (tight, by_hand) = (run(&[]), run(&[key.to_string()]));
+    let worn = run(&[fault("cylinder", kind, 1.0)]);
     assert!(tight != by_hand);
     assert_eq!(worn, by_hand);
     let single = find("single-axis").unwrap();
     let mut cfg = single.config();
-    sim_components::set_config_text(single, &mut cfg, &fault("cylinder", "seal_leak", 1.0)).unwrap();
+    sim_components::set_config_text(single, &mut cfg, &fault("cylinder", kind, 1.0)).unwrap();
     assert!(matches!(Sim::new(single, &cfg), Err(ConfigError::Part(..))));
 }
 

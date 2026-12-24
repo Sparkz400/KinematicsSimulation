@@ -1731,7 +1731,8 @@ impl Machine for Based {
             let v = place.along(std::array::from_fn(|k| p[k] - self.pivot[k]));
             std::array::from_fn(|k| place.pivot[k] + v[k])
         };
-        for (from, to, width, member) in stand.lines(&d.map(|v| v * out.exaggeration)) {
+        let lines = stand.lines(&d.map(|v| v * out.exaggeration));
+        for (((from, to, width, member), edges), side) in lines.into_iter().zip(stand.edges(&d)).zip(&stand.sides) {
             let used = stand.max_stress.map_or(0.0, |limit| (stress[member] / limit).min(1.0));
             let part = sim_core::Part::new(
                 "stand-member",
@@ -1739,7 +1740,18 @@ impl Machine for Based {
                 at(from),
                 [0.6, 0.62, 0.65],
             );
-            out.parts.push(part.highlighted(used as f32));
+            // The strip's y is the member's side and its z the way down (up, where the scene mirrors the frame).
+            let [along, side] = [std::array::from_fn(|k| to[k] - from[k]), *side].map(|a| place.along(a));
+            let along = sim_core::draw::unit(along);
+            let own = [along, side, sim_core::draw::cross(along, side)];
+            let [height, wide] = stand.members[member].0.size;
+            let stress = sim_core::scene::Stress {
+                size: [wide, height],
+                round: false,
+                ends: edges.map(|[pull, up, side]| [pull, side, -up * place.handed, 0.0]),
+            };
+            let part = part.facing(std::array::from_fn(|r| std::array::from_fn(|c| own[c][r])));
+            out.parts.push(part.highlighted(used as f32).stressed(Some(stress)));
         }
     }
     /// The machine's forces where the swayed base has them, as large as the sway is (the scene draws it larger).

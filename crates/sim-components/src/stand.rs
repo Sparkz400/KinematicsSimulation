@@ -231,6 +231,8 @@ pub struct Stand {
     points: Vec<Point>,
     /// The mesh nodes of each element with its member.
     lines: Vec<([usize; 2], usize)>,
+    /// Each element's axis to its side (`axes`).
+    pub sides: Vec<[f64; 3]>,
     stress: Vec<StressAt>,
     /// `ratings.stand_max_stress_pa`, where it is given.
     pub max_stress: Option<f64>,
@@ -723,6 +725,7 @@ impl Stand {
                 .map(|(i, &at)| Point { at, rows: std::array::from_fn(|k| rows[SIX * i + k]) })
                 .collect(),
             lines: mesh.elements.iter().map(|e| (e.nodes, e.member)).collect(),
+            sides: mesh.elements.iter().map(|e| e.axes[2]).collect(),
             stress,
             max_stress: match cfg.get("ratings.stand_max_stress_pa") {
                 Ok(_) => Some(cfg.positive("ratings.stand_max_stress_pa")?),
@@ -740,6 +743,17 @@ impl Stand {
             (at.member, of(0) * s.area, [of(1) * s.modulus[0], of(2) * s.modulus[1]])
         };
         self.stress.iter().map(load).collect()
+    }
+
+    /// What each element (`lines`) carries at its two ends, Pa, the machine moved by `d`: the pull, and what bending adds at
+    /// its upper edge and at the one towards its side (`axes`). The moments turn the element's ends against each other, so
+    /// that a positive one pulls the upper edge at the start and presses it at the end.
+    pub fn edges(&self, d: &[f64; SIX]) -> Vec<[[f64; 3]; 2]> {
+        let load = |at: &StressAt| -> [f64; 3] {
+            std::array::from_fn(|k| at.rest[k] + at.rows[k].iter().zip(d).map(|(a, b)| a * b).sum::<f64>())
+        };
+        let [start, end] = [0, 1].map(|k| self.stress.iter().skip(k).step_by(2).map(load));
+        start.zip(end).map(|(a, [pull, up, side])| [a, [pull, -up, -side]]).collect()
     }
 
     /// The highest stress in each member, Pa, with the machine moved by `d` from where it rests: |N| / A + |M_up| / W_up
@@ -1125,6 +1139,13 @@ member = [{{ from = "floor", to = "top", tube_mm = [60.0, 60.0, 4.0] }}]
         let force = 1e-3 / (l * l * l / (3.0 * ei) + l / (8.1e10 * 4.48e-4));
         let pushed = f.highest_stress(&[0.0, 0.0, -1e-3, 0.0, force * l * l / (2.0 * ei), 0.0]);
         assert!((pushed / (rest + force * l / w) - 1.0).abs() < 1e-6, "{pushed}");
+        // Along it, an element to its middle and one from there: at the clamp the upper edge is pulled by all of that, in
+        // the middle by (m g L / 2 + q L^2 / 8) / W from both sides, at the free end by nothing.
+        let half = (20.0 * g * l / 2.0 + 7850.0 * 8.96e-4 * g * l * l / 8.0) / w;
+        let upper = f.edges(&[0.0; 6]).concat();
+        for ([pull, up, side], hand) in upper.iter().zip([rest, half, half, 0.0]) {
+            assert!((up - hand).abs().max(pull.abs()).max(side.abs()) < 1e-6 * rest, "{upper:?}");
+        }
     }
 
     /// A beam of item 8 80x40 (101.19 cm4 on edge, 25.29 cm3, 2.53 kg/m or so) on two feet: flat it bends as its other

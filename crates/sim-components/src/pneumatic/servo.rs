@@ -318,10 +318,14 @@ impl Cylinder {
     pub fn level(&self) -> [f64; 2] {
         let b = self.spool.map_or(self.inflow.b, |s| s.valve.b);
         let (mut low, mut high) = (self.ambient, self.supply);
-        for _ in 0..60 {
+        // (The root law's drops in and out are equal half way.)
+        for _ in 0..if self.oil.is_some() { 0 } else { 60 } {
             let p = 0.5 * (low + high);
             let more = self.supply * psi(p / self.supply, b) > p * psi(self.ambient / p, b);
             (low, high) = if more { (p, high) } else { (low, p) };
+        }
+        if self.oil.is_some() {
+            low = 0.5 * (low + high);
         }
         let force = self.ambient * (self.a1 - self.a2) + self.load + self.moved() * self.gravity;
         let cap = (2.0 * low * self.a2 + force) / (self.a1 + self.a2);
@@ -330,12 +334,18 @@ impl Cylinder {
 
     /// w0^2 (1/s^2) at the place `x` and the pressures `p`.
     pub(super) fn spring(&self, x: f64, p: [f64; 2]) -> f64 {
+        if let Some(oil) = &self.oil {
+            return self.oil_spring(oil, x, p);
+        }
         let v = self.volumes(x);
         KAPPA * (p[0] * self.a1 * self.a1 / v[0] + p[1] * self.a2 * self.a2 / v[1]) / self.moved()
     }
 
-    /// K / m, m/s^3 per m^3/(s Pa) of both paths, extending or retracting.
+    /// K / m, m/s^3 per m^3/(s Pa) of both paths (oil: per share of the valve's opening), extending or retracting.
     fn drive(&self, x: f64, p: [f64; 2], extending: bool) -> f64 {
+        if let Some(oil) = &self.oil {
+            return self.oil_drive(oil, x, p, extending);
+        }
         let b = self.spool.map_or(self.inflow.b, |s| s.valve.b);
         let v = self.volumes(x);
         let fill = |i: usize| self.supply * psi((p[i] / self.supply).min(1.0), b);
@@ -452,7 +462,8 @@ impl Cylinder {
             let ask =
                 jerk + k2 * (k.set[2] - (felt - k.mean)) + k1 * (k.set[1] - k.speed) + k0 * error + spring * k.speed;
             k.asked = if k.on > 0.0 && k.holding == 0.0 {
-                spool.opening_for(ask / self.drive(place, p, ask > 0.0))
+                let through = ask / self.drive(place, p, ask > 0.0);
+                if self.oil.is_some() { through } else { spool.opening_for(through) }
             } else {
                 0.0
             };

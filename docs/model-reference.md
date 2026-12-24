@@ -1780,6 +1780,10 @@ M(θ) θ̈ = τ_gear − m_nt Jᵀ J_x⁻¹ w + τ_joint,   M = I_b 1 + m_nt J�
 m_nt = plate + payload + 2 (1 − s) m_fb + what the plate carries (Z and C units, carriage)
 ```
 
+With `effects.forearm_inertia` (on as shipped) each pair is the slender rod it is, T = m_fb (v_e² + v_e·v_p + v_p²) / 6 with
+the speeds of its elbow and its plate end: s and 1 − s are both 1/3, and with E's columns the elbows' c_i′ the ends'
+coupling adds m_fb/6 (EᵀJ + JᵀE) to M and m_fb/6 (EᵀJ̇θ̇ + Jᵀ Σ c_i″θ̇_i²) to the speed's term.
+
 Gravity acts along −z on the joints' bearings and gives the arms no torque; the stroke lifts its carriage, m_z q̈ = F −
 m_z g, the turn spins the tool, J_c c̈ = T, both felt by the plane's motors only through their masses in m_nt. With
 `effects.joint_elasticity` the stroke and the turn are elastic like the arms' joints: the rotor a body of its own and the
@@ -1789,7 +1793,7 @@ tool. The arm's first moment is m c from `mass.upper_arm_kg` and `upper_arm_cg_m
 **Modes** (with elastic gearboxes): the plane's two, the arms on K = diag(k_1, k_2) against the load's mass matrix at the
 pose, det M λ² − (k_1 M_22 + k_2 M_11) λ + k_1 k_2 = 0, damping vᵀCv / (2 ω vᵀMv); the stroke's carriage and the tool on
 their gearboxes with their rotors held, √(K / m) / 2π, damping c / (2 √(K m)); lowest first. `resonance_hz` is the
-plane's lowest (what a shaper on the path is for). Shipped, at x = −0.04 m on the start pose's line: 45.60 and 47.27 Hz in the plane, 142.24 Hz
+plane's lowest (what a shaper on the path is for). Shipped, at x = −0.04 m on the start pose's line: 45.71 and 47.75 Hz in the plane, 142.24 Hz
 and 501.11 Hz (the stroke's screw at the start pose's height, `effects.screw_stiffness_with_position`) (`sim-cli modes parallel-scara`).
 
 ## Hexapod (six electric cylinders)
@@ -2090,6 +2094,50 @@ the transmissions in [mechanisms](mechanisms.md#ball-screw). One `chain::JointMa
   ratio); a worm whose back efficiency is not positive locks itself and the table refuses it (`worm.lead_angle_deg`).
   The worm's motor spins about the worm's own axis (`worm.motor_axis`, across z), a planetary gear's rotor about z with
   the table, a strain wave gear's against it.
+
+## Stacker crane, belt conveyor, planar motor, two SCARA arms (joint kit)
+
+One `chain::JointMachine` each; what the machines are: [mechanisms](mechanisms.md#two-scara-arms-on-one-base-dual-scara).
+
+**Stacker crane** ([`crane.rs`](../crates/machine-joint-kit/src/crane.rs)). Joints x, z, y and the passive deflection u of
+the mast's top. A body at the height h goes with x + φ(h/H) u, φ(s) = (3 s² − s³)/2, the cantilever's shape under a force at
+its top; m_c the chassis, μ the mast's mass per metre, m_t its top, m_l the lift carriage and all on it at s_l:
+
+```text
+T = m_c ẋ²/2 + μ/2 ∫(ẋ + φ u̇)² dh + m_t (ẋ + u̇)²/2 + m_l (ẋ + d/dt(φ u))²/2 + m_l ż²/2 + (m_1/4 + m_2) ẏ²/2
+V = m_l g z + k u²/2 − u² g/(2H) (m_t 6/5 + μ H 3/8 + m_l G(s_l)),   k = 3 E I/H³,   G(s) = ∫φ'² ds
+```
+
+The last term of V is the weights' sinking as the mast leans; a mast that it would topple is refused. Modal mass
+33/140 μH + m_t + φ² m_l. With `effects.mast_flex` off the mast is rigid. Signals: `mast.deflection`, `mast.sway` (φ u while the
+fork is out, else 0), `mast.stress` = 3 E u e/H² (e half the mast's depth), `travel.adhesion` = F over the driven wheel's
+load, its share of the weight less the moment of the inertia forces over the wheelbase. Not modelled: bending across the
+aisle, the mast's second shape, the belts' pull on the mast's top, the top guide's play, the shuttle of the wheels.
+
+**Belt conveyor** ([`conveyor.rs`](../crates/machine-joint-kit/src/conveyor.rs)). Joint s, the drum's surface travel, and two
+passive slips: b of the belt on the drum, l of the goods on the belt. The belt runs at ṡ + ḃ, the goods at ṡ + ḃ + l̇.
+
+```text
+W = C f g (m_R + (m_belt + m_l) cos δ) + μ_h m_h g cos δ         against the belt's motion (DIN 22101; m_h held at the stop)
+T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
+F = F_max tanh(EA Δv/(v F_max))                                  creep F/EA of the drum's speed, slip at F_max
+goods:  μ m_l g cos δ tanh(l̇/v_s),   sag between two rollers  q g a/(8 T2)
+```
+
+v is at least `drum.creep_speed_m_s`, so a standing drum holds the belt like a damper, not like a lock: a loaded incline creeps
+at standstill. Not modelled: waves along the belt (a short one), its tracking, its flexing beyond C.
+
+**Planar motor** ([`planar.rs`](../crates/machine-joint-kit/src/planar.rs)). Joints x, y, z, rx, ry, rz at the middle p of the
+magnets' underside, each a direct drive. Four arrays in a pinwheel at (±d, ±d), d = a/4, each with a force upwards and one along the
+floor; the least copper loss for a wrench is Σ F_i² = F_z²/4 + (F_x² + F_y²)/2 + (M_x² + M_y² + M_z²)/(4 d²), without
+cross terms, so six drives with k_x = k_y = k_z/√2 and k_z d for the moments lose what the coils lose (the
+shipped constants do). `coils.power` = Σ R I² e^(4π(z − z_ref)/λ). The load's mass centre h above p: T with the speed ṗ + h (ṙy, −ṙx, 0),
+V = g (m z − m h (rx² + ry²)/2), for small tilts; tilted until its edge lands on the tiles, it meets a stop. Not modelled: the
+force ripple over the tiles' seams, the drives' voltage falling with the height, single coils' currents, several movers.
+
+**Two SCARA arms** ([`dual.rs`](../crates/machine-joint-kit/src/dual.rs)). Two `arm::Arm` of the [SCARA](#arms-in-tool-space-scara-six-axis-arm)'s
+closed form, M block diagonal. The parts of the two arms are held against each other by `Mechanism::collision_arms`. Refused:
+`link_bending`, `link_bending_reaction`.
 
 ## Palletiser
 
@@ -2514,7 +2562,7 @@ The reserve is the motor's: the rigid model leaves out the output's friction and
 - **The gearbox's input speed**, `ratings.gearbox_max_input_speed_rpm` ("gearbox-input-speed"): the motor's maximum speed is the lower of its own and that.
 - **Speed ratings keep a share back** for the velocity loops' following (`PlanLimits::speed_kept`): a plan at the motors' 420 rad/s ran the T-gantry's up to 420.66 rad/s, and "motor-speed" failed by 0.16 %. The share is the most over the motors of `path::speed_kept_of`: a PI velocity loop on a ramp of acceleration a, with the share f of the torque J a from the precontrol, lags by at most (1 − f) a / ω_n, ω_n = sqrt(k_i / J), and that over the motor's top speed is kept back, at least 1 % (`SPEED_KEPT`) and at most 50 %; J is the rigid model's inertia at the place the plan is at (since 25 November 2026 each place of a piece keeps back the share of its own pose, with its own trains, inertia and jerks: `PlanLimits::kept_at`, `the_share_kept_back_is_taken_at_the_place_not_the_start`; `PlanLimits::speed_kept` is the start pose's, which the pieces' pre-timing keeps) and a what the torque reserve gives, R T_peak / J (`the_speed_kept_back_follows_the_velocity_loop`: k_i = 100 N m/rad, J = 0.01 kg m², 1000 rad/s² with half the torque precontrolled lag by 5 rad/s, 0.025 of 200 rad/s). With the shipped full precontrol it is the 1 %: the top speed of the single axis is 0.99 · 314 · 0.02 / 5 = 1.2434 m/s where it was 1.256 m/s. On top, where a motor's drive train is elastic (`Machine::trains`: the gearbox's spring K1 in series with the belt sections; behind a screw or rack K1 holds the converter's spring already, and the train is the elastic model's two-mass mode, `the_screw_axis_train_is_its_two_mass_mode`; the rotor on one side, the rest of the motor's rigid inertia J at the start pose on the other), the speed its twist adds (`path::train_speed`): two masses on a spring k, the load's share s of J and its frequency w = sqrt(k / J_load) with the motor held, the motor driven with the rigid J a(t), run ahead of the common speed by s j / w² while the acceleration changes at the jerk j (the most the axes' jerk limits give the motor, `control::motor_jerks`), and by at most s a W / w² after a step of the acceleration a (the swing's own W = w / sqrt(1 − s)), the lower of the two (`an_elastic_train_puts_the_motor_ahead_by_the_hand_calculated_speed`: J_m = 1e-4, J_L = 3e-4 kg m², k = 30 N m/rad, 1e6 rad/s³ put it 7.5 rad/s ahead on average over the ramp; `an_elastic_train_after_a_step_of_acceleration_leads_by_the_swing`: a step of 1e3 rad/s² 4.743 rad/s). The T-gantry's corner timed with the axes' jerk at 2000 m/s³ ran its motors to 420.7 and 423.5 rad/s with the 1 % alone, past the drive's 420 (with the belts rigid 416.5); with the trains' 2.6 % to 414.3 and 416.8 rad/s (21 November 2026; 414.4 and 416.7 before the runs met at their exact crossing) (`a_jerky_corner_on_the_belt_gantry_keeps_its_motors_within_their_speed`). The shipped jerks keep the shares within 1.0 to 2.1 %. An arm whose joints couple through the load (`JointMachine::trains`: each joint's M_kk with the others held) rings lower with its motors held than the trains: the hexapod's lowest held mode is 183.2 Hz, its trains 289.6 Hz. The jerk term takes the trains' frequency rightly: with motor k driven and the others held the twists y obey M y″ + K y = M e_k a, so under a jerk y_k′ = [K⁻¹ M]_kk j = M_kk j / K_k (K diagonal), which is the modal sum of the held modes' column k, Σ φ_ki (M φ_i)_k / ω_i² (K⁻¹ = Φ Ω⁻² Φᵀ); the lower modes come in through the step's swing alone, Σ |φ_ki (M φ_i)_k| / ω_i, which the cap's s a W / w² does not hold. On the default cycles the cap is not the one taken: at the start pose the jerk is 2.8e-4 to 7.6e-3 of a W on the tripod, the hexapod, the wafer handler and the joint-kit SCARA (21 November 2026), and the trains keep back 0.0044 to 0.015 rad/s on the tripod and the hexapod (of 620 and 615 rad/s), 0.0015 to 0.078 rad/s on the wafer handler (of 838).
 - **The braking power**, `ratings.braking_resistor_peak_w` where the config rates the DC link (`dc_link_capacitance_uf`; "braking-resistor-peak"): as a motor brakes at the speed ω its torque is held to P / |ω| as well, the mechanical power, which while braking exceeds the electrical by the losses, so the bound is on the safe side; a line-up that brakes through one Braking Module (`drive.braking_module`) shares P out evenly over its motors. Up to the speed P / (m a_max) the motor's torque binds, above it the power: the single axis held to 50 W brakes at no more than 50 / (6.125 kg · v), 6.565 m/s² from 1.2434 m/s (`the_braking_resistor_bounds_the_time_optimal_deceleration`; the speed levels of the runs make it up to 4 % softer). A braking that the DC link cannot take is not available. The resistor's mean power ("braking-resistor-continuous", over the whole cycle with its dwells) is not a bound at a point of the path: it is among the limits over the whole cycle (below).
-- **The machine's own parts** (`Machine::rigid_checks`): for each check of `Machine::rating_checks` the machine gives the value of its signal in the rigid model at a tool pose, speed and acceleration (NaN for a life or a signal the rigid model does not give). The joint machines give their mechanism's signals and each joint's force M q″ + h: a screw's speed and d n ("screw-speed", "screw-dn"), its axial force ("screw-buckling", "screw-static"), a rack's feed force ("rack-feed-force"). The plan reads each at rest, at the acceleration 1 and at the speeds 1 and 2 along the path, which gives c a + b v + d v² + e, and keeps | c a + b v + d v² + e | within the limit: the reserve's share of it where it grows with the acceleration (as the torques), the speed kept back off it where it is a speed alone, and all of it (times the margin) for a limit of the plan itself (a `plan.` signal: the flange's angular speed and acceleration, judged on the planned motion, which the rigid model gives exactly), less, where it grows with the acceleration, what the controller's cubics between the plan's points add: where a ramp of jerk J ends in a plateau the C2 spline overshoots the plateau by up to 0.0851 J h, the Hermite cubic by 0.138 J h with the five-point slopes and 2/3 J h with the neighbours' (which it takes next to the trajectory's ends), so the plan keeps back 0.0851 (with `profile.trajectory_spline = "hermite"` 2/3) of the quantity's change per acceleration times the ramps' jerk (and, per axis the piece bends, that axis's jerk left beside the ramps') times the cycle; the palletiser's turn uses 9.93 of its 10 rad/s² (2/3 · 100 rad/s³ · 1 ms = 0.067 back; before 17 November the reserve's 8, and with nothing kept back for the cubics its cycle timed time-optimal reached 10.003). The part b v takes its room off its side at its most over the speeds up to the place's, as the guides' friction does. A value at rest beyond the limit is refused (`error-path-rating`). The 1.6 m screw whirls at 1250 r/min: the plan runs it at 0.99 · 1250 / 60 · 0.02 m = 0.4125 m/s (`the_time_optimal_plan_keeps_the_screws_speed_rating`); a rack rated 500 N over the service factor 1.25 pushes 80 kg at 0.8 · 400 / 80 = 4 m/s² (`the_time_optimal_plan_keeps_the_racks_feed_force`). A rack's feed force is the force over the efficiency while the pinion drives and times it while the load drives it back (`RackPinion::feed_force`), so where the load at rest pulls against the motion the force is not of the form c a + b v + d v² + e and the fit from the four readings is not exact there.
+- **The machine's own parts** (`Machine::rigid_checks`): for each check of `Machine::rating_checks` the machine gives the value of its signal in the rigid model at a tool pose, speed and acceleration (NaN for a life or a signal the rigid model does not give). The joint machines give their mechanism's signals and each joint's force M q″ + h: a screw's speed and d n ("screw-speed", "screw-dn"), its axial force ("screw-buckling", "screw-static"), a rack's feed force ("rack-feed-force"). The plan reads each at rest, at the acceleration 1 and at the speeds 1 and 2 along the path, which gives c a + b v + d v² + e, and keeps | c a + b v + d v² + e | within the limit: the reserve's share of it where it grows with the acceleration (as the torques), the speed kept back off it where it is a speed alone, and all of it (times the margin) for a limit of the plan itself (a `plan.` signal: the flange's angular speed and acceleration, judged on the planned motion, which the rigid model gives exactly), less, where it grows with the acceleration, what the controller's cubics between the plan's points add: where a ramp of jerk J ends in a plateau the C2 spline overshoots the plateau by up to 0.0851 J h, the Hermite cubic by 0.138 J h with the five-point slopes and 2/3 J h with the neighbours' (which it takes next to the trajectory's ends), so the plan keeps back 0.0851 (with `profile.trajectory_spline = "hermite"` 2/3) of the quantity's change per acceleration times the ramps' jerk (and, per axis the piece bends, that axis's jerk left beside the ramps') times the cycle; the palletiser's turn uses 9.93 of its 10 rad/s² (2/3 · 100 rad/s³ · 1 ms = 0.067 back; before 17 November the reserve's 8, and with nothing kept back for the cubics its cycle timed time-optimal reached 10.003). A value that bends upwards over the acceleration (the planar motor's coil loss goes with the force squared) is held by its chords instead: from its value at rest straight to the acceleration, and to the deceleration, at which it meets its room, and on a bend to that v² too; it lies under them in between. The part b v takes its room off its side at its most over the speeds up to the place's, as the guides' friction does. A value at rest beyond the limit is refused (`error-path-rating`). The 1.6 m screw whirls at 1250 r/min: the plan runs it at 0.99 · 1250 / 60 · 0.02 m = 0.4125 m/s (`the_time_optimal_plan_keeps_the_screws_speed_rating`); a rack rated 500 N over the service factor 1.25 pushes 80 kg at 0.8 · 400 / 80 = 4 m/s² (`the_time_optimal_plan_keeps_the_racks_feed_force`). A rack's feed force is the force over the efficiency while the pinion drives and times it while the load drives it back (`RackPinion::feed_force`), so where the load at rest pulls against the motion the force is not of the form c a + b v + d v² + e and the fit from the four readings is not exact there.
 - **The joints' friction** (`Machine::rigid_friction` of the joint machines: each joint's Coulomb level and viscous part through its ratio and what a screw or rack passes on), taken off the motor's room as the guides' friction is. Before, the plan of the joint machines left it out: the linear motor axis's friction took some 210 N of its 900 N at 6 m/s, and the run asked 944 N of the motor ("motor-peak" 1.05).
 - **A margin** `profile.time_optimal_margin` (1 in the shipped configs; at most 1): the share of every limit the plan may use, on top of the reserves. It multiplies the torque reserve, the belt's share, the speed ratings and the braking power, so 0.9 plans at 90 % of the limits (`the_time_optimal_margin_plans_at_its_share_of_the_limits`).
 
@@ -3713,6 +3761,54 @@ and 1.75 of 2. Asked for a damping of 1.5 the valve is too slow, the check says 
 
 Not modelled: flow forces on the spool, a drift of the valve's zero, the pressure sensors' noise and the tubes' delay
 (at 0.5 m about 1.5 ms).
+
+## Hydraulic cylinder
+
+Source: [`pneumatic/oil.rs`](../crates/sim-components/src/pneumatic/oil.rs). A `[[machine.cylinder]]` whose table has
+`medium = "oil"`: piston, seals, stops, ride, proportional valve spool and position loop are those of the two sections above;
+the chambers hold oil with a share a of entrained air, and the supply is a power unit of its own.
+
+```text
+v(p) = (1 − a)(1 − (p − pa)/E0) + a (pa/p)^(1/n)
+E(p) = v / ((1 − a)/E0 + a (pa/p)^(1/n) / (n p))
+dp/dt = E/V (q v(p) − dV/dt)
+ω0² = (E1 A1²/V1 + E2 A2²/V2) / m
+q = o Q_N Δp / (sqrt(Δp_N) (Δp² + p_l²)^(1/4))
+(V_g/(n p_s) + V_o/E) dp_s/dt = v (q_pump − q_relief − q_valve),   V_g = V_a (p_0/p_s)^(1/n)
+```
+
+**The oil.** v is what a volume of 1 at the ambient pressure pa takes at p, E its bulk modulus, a sum of the liquid's give
+(`bulk_modulus_pa` = E0) and the bubbles' (`entrained_air_share`, `gas_exponent`; `effects.cylinder_entrained_air`). None of
+the air dissolves, the soft side. By hand at 50 bar with 0.5 % of air: 1.490 GPa of 1.6
+(`air_in_the_oil_softens_it_by_the_hand_calculated_amount`). Below 0.05 bar E stays what it is there: the bubbles fill what
+the piston leaves empty (cavitation).
+
+**The piston on its oil** rings at ω0; with equal areas in mid-stroke that is sqrt(4 E A²/(V m)), V both chambers together:
+120.5 Hz for 50 kg on a 40 mm bore with 0.35 l (`the_piston_rings_at_the_hydraulic_natural_frequency`). The position loop is
+that of "Servo pneumatics", with this ω0 and, per share of the valve's opening, the oil's gain.
+
+**The valve.** Each edge follows the square root of its drop from the data sheet's nominal flow (`valve_flow_l_min` at
+`valve_flow_drop_bar` per edge), laminar below `valve_laminar_bar`. The rod side's edges have the share `valve_rod_share` of
+it: on equal edges a cylinder of 2:1 lets a hanging load suck its cap side empty. A fully open valve moves the piston at
+k sqrt((p_s A1 − F)/(A1³ + A2³/s²)) (`a_loaded_piston_runs_at_the_hand_calculated_speed`). A little underlap is the spool's
+leakage; `seal_leak_l_min_bar` a laminar leak past the piston.
+
+**The supply** (`effects.cylinder_supply_dynamics`; off, it stands at its set pressure): a pressure-compensated pump gives
+its full flow up to `supply_pressure_bar` and none `pump_band_bar` above it, `pump_lag_s` late; the accumulator's gas is
+polytropic; the relief valve opens in proportion to the pressure above `relief_pressure_bar`.
+
+**Energy.** Oil of the flow q carries q (w + p v), w its elastic energy; every throttling turns the difference into heat. The
+pump's work is the change of what chambers, accumulator and piston have stored, the heat and the seals' and stops' work, to
+1e-6 over a stroke out and back with the relief valve open (`the_pump_s_work_is_stored_throttled_or_rubbed_away`).
+
+**Checks** beside the position loop's four and `load-factor`: `cylinder-pressure` (the higher chamber pressure against
+`rated_pressure_bar`), `cylinder-speed` (against the seals' `rated_speed_m_s`), `cylinder-supply` (how far the supply dips
+below its set pressure), `cylinder-suction` (how far a chamber falls below ambient pressure, where air leaves the oil) and
+`cylinder-buckling` (the rod's force over Euler's load π² E I/l², l `buckling_length_m`). On `machines/hydraulic-axis.toml`:
+91.8 of 161 bar, 0.33 of 1 m/s, no dip, no suction; ω0 27 to 36 Hz, sensitivity peak 1.34, 0.28 mm behind, 0.14 mm at rest.
+
+Not modelled: the oil's temperature and viscosity, pressure waves in the lines (their volume belongs in the dead volumes),
+flow forces on the spool, a tank under pressure.
 
 ## Known shortcuts
 

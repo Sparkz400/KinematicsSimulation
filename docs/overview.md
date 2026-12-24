@@ -30,7 +30,7 @@ What stands behind the numbers ([docs/validation.md](validation.md)):
 | Checked against | What | Where |
 | --- | --- | --- |
 | Hand calculations | Every component and every analysis figure has a test that compares it with a number worked out by hand: belt frequency, friction levels, backlash, cycle torque, winding temperature, DC link voltage, guide and shaft loads, path error, stops, the stepper and induction motor, the cylinder, and more | [validation](validation.md) |
-| Independent implementations | The T-gantry's open-loop move against SciPy (0.2 % of the travel); the arms' rigid-body dynamics and flange pose against MuJoCo 4.0.1 (six URDF files, 60 states each, asserted to 1e-9 relative, the largest difference seen 2e-14); the D3's dynamics against a Lagrangian in SymPy and its mass split against a MuJoCo multibody model; the D2's, the linear delta's, the D4's and the H4's inverse dynamics against Lagrangians; the drive's closed loop on the single axis against a Python implementation written from the model reference (four stages, 5e-10 to 1.1e-4 of each signal's peak) | [independent reference](validation.md#independent-reference) |
+| Independent implementations | The T-gantry's open-loop move against SciPy (0.2 % of the travel); the arms' rigid-body dynamics and flange pose against MuJoCo 4.0.1 (six URDF files, 60 states each, asserted to 1e-9 relative, the largest difference seen 2e-14); the hexapod, the tripod, the parallel SCARA and both cable robots, their cycles' motor torques and a free response, against MuJoCo models with closed loops and tendons (1e-6); the D3's dynamics against a Lagrangian in SymPy and its mass split against a MuJoCo multibody model; the D2's, the linear delta's, the D4's and the H4's inverse dynamics against Lagrangians; the drive's closed loop on the single axis against a Python implementation written from the model reference (four stages, 5e-10 to 1.1e-4 of each signal's peak) | [independent reference](validation.md#independent-reference) |
 | Measured data | One ball screw bench of ISW, University of Stuttgart (public recordings), replayed and fitted; what matched and what did not is below. One row per dataset, generated from each one's `fit --dataset --report`: [datasets/RESULTS.md](../datasets/RESULTS.md); to add a machine: [contributing a measured machine](measurement-procedure.md#contributing-a-measured-machine-step-by-step) | [against measured data](validation.md#against-measured-data), [results per dataset](../datasets/RESULTS.md) |
 | Vendor formulas and documents | Festo's own torque formula for the EXCT-30 within 2 %; the same Siemens motors read from two documents by two scripts must agree; catalogue values must fit their own physics | [catalogue](catalogue.md) |
 | Bad input | Property tests of configs, machine files, programs, traces, URDF, CAD files (STEP, DXF) and the FMU's C functions; every number of every shipped config set to bad values; fuzz targets for the readers of untrusted input | [validation](validation.md) |
@@ -96,6 +96,10 @@ cam-indexer	Indexing table with cam index drive
 mover-track	Mover track (independent movers on a closed loop)
 overhead-crane	Overhead crane (bridge, trolley, hoist)
 toggle-press-screw	Toggle press driven by a ball screw
+dual-scara	Dual-arm SCARA (URDF)
+stacker-crane	Storage and retrieval machine (miniload crane)
+belt-conveyor	Belt conveyor
+planar-motor	Planar motor with a floating mover
 ```
 
 A machine file is run like a registered machine: `sim-cli verdicts --machine-file machines/h-bot.toml`, or `sim-app --machine-file machines/h-bot.toml`.
