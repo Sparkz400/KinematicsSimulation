@@ -743,7 +743,7 @@ impl ConfigMachine {
             let own = &own[kk];
             let stroke = net.axes[axis].stroke;
             let free = ShaftFriction::NONE;
-            let mut joint = RotaryJoint::with(own, free, HardStop { stiffness: 0.0, damping: 0.0 }, (0.0, stroke))?;
+            let mut joint = RotaryJoint::with(own, free, HardStop::NONE, (0.0, stroke))?;
             let ratio = joint.ratio();
             // What the screw or rack moves at least: the bodies on its axis without their payload, shared with the
             // other drives of that axis (a gantry's). The mesh friction's bristle is capped by the lighter of it and the

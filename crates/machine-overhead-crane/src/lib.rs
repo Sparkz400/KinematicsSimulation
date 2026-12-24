@@ -350,9 +350,10 @@ impl Crane {
                 HardStop {
                     stiffness: cfg.positive(&format!("{table}.stop_stiffness_n_m"))?,
                     damping: cfg.non_negative(&format!("{table}.stop_damping_n_s_m"))?,
+                    ..HardStop::NONE
                 }
             } else {
-                HardStop { stiffness: 0.0, damping: 0.0 }
+                HardStop::NONE
             })
         };
         let wheel_radii = [cfg.positive("crane.bridge_wheel_radius_m")?, cfg.positive("crane.trolley_wheel_radius_m")?];

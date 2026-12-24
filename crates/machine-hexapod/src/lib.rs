@@ -398,9 +398,10 @@ impl Hexapod {
             HardStop {
                 stiffness: cfg.positive("leg.stop_stiffness_n_m")?,
                 damping: cfg.non_negative("leg.stop_damping_n_s_m")?,
+                ..HardStop::NONE
             }
         } else {
-            HardStop { stiffness: 0.0, damping: 0.0 }
+            HardStop::NONE
         };
         let mut joint = RotaryJoint::with(cfg, friction, stops, (0.0, geo.stroke))?;
         // The mesh friction's bristle capped by the lighter of the rotor and what the nut moves at least: the platform

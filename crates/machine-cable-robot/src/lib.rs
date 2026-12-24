@@ -588,9 +588,10 @@ impl CableRobot {
             HardStop {
                 stiffness: cfg.positive("winch.stop_stiffness_n_m")?,
                 damping: cfg.non_negative("winch.stop_damping_n_s_m")?,
+                ..HardStop::NONE
             }
         } else {
-            HardStop { stiffness: 0.0, damping: 0.0 }
+            HardStop::NONE
         };
         let mut winch = RotaryJoint::with(cfg, friction, stops, (0.0, cfg.positive("winch.capacity_m")?))?;
         let drum_mass = cfg.positive("winch.drum_inertia_kgm2")? / (drum_radius * drum_radius);

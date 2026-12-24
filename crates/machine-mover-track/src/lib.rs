@@ -1102,6 +1102,9 @@ impl Machine for MoverTrack {
     fn rigid_motor_torque(&self, angle: &[f64], speed: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.rigid_motor_torque(angle, speed, acc, out)
     }
+    fn process_motor_torque(&self, angle: &[f64], speed: &[f64], out: &mut [f64]) {
+        self.inner.process_motor_torque(angle, speed, out)
+    }
     fn twist(&self, torque: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.twist(torque, acc, out)
     }

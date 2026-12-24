@@ -28,7 +28,7 @@ fn row_like(like: &str, changes: &[(&str, &str)]) -> String {
 
 /// The machine elements and motors of `[parts]`, each with a change its check refuses: (own file, the catalogue's table, the
 /// column, a wrong value). "" is a value the simulator needs; the others contradict the row's own physics.
-const ELEMENTS: [(&str, &str, &str, &str); 11] = [
+const ELEMENTS: [(&str, &str, &str, &str); 16] = [
     ("couplings.csv", "mayr/couplings.csv", "max_torque_nm", "1"),
     ("holding_brakes.csv", "mayr/holding_brakes.csv", "inertia_kgm2", ""),
     ("pinions_x.csv", "neugart/pinions_pk1.csv", "pitch_diameter_m", "0.5"),
@@ -38,6 +38,11 @@ const ELEMENTS: [(&str, &str, &str, &str); 11] = [
     ("vacuum_generators.csv", "festo/vacuum_generators.csv", "max_suction_flow_m3_s", ""),
     ("deep_groove_bearings.csv", "schaeffler/deep_groove_bearings.csv", "bore_m", "5"),
     ("roller_chains.csv", "iwis/roller_chains.csv", "min_tensile_strength_n", ""),
+    ("linear_encoders.csv", "heidenhain/linear_encoders.csv", "measuring_step_m", "0.001"),
+    ("cable_chains.csv", "igus/cable_chains.csv", "outer_width_m", "0.002"),
+    ("shock_absorbers.csv", "ace/shock_absorbers.csv", "min_effective_mass_kg", "5000"),
+    ("screw_bearings.csv", "skf/screw_bearings.csv", "axial_stiffness_n_m", ""),
+    ("wire_ropes.csv", "certex/wire_ropes.csv", "min_breaking_force_n", "90000"),
     ("stepper_motors.csv", "festo/stepper_motors.csv", "phase_resistance_ohm", ""),
     ("induction_motors_x.csv", "siemens/induction_motors_1le1003.csv", "rated_power_w", "75000"),
 ];

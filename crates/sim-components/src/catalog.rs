@@ -120,6 +120,12 @@ const TABLES: &[(&str, &str)] = &tables![
     "neugart/racks.csv",
     "schaeffler/deep_groove_bearings.csv",
     "iwis/roller_chains.csv",
+    "heidenhain/linear_encoders.csv",
+    "renishaw/linear_encoders.csv",
+    "igus/cable_chains.csv",
+    "ace/shock_absorbers.csv",
+    "skf/screw_bearings.csv",
+    "certex/wire_ropes.csv",
     "beckhoff/linear_motors_al8000.csv",
     "festo/belt_axes_egc.csv",
     "festo/belt_axes_elga.csv",
@@ -392,6 +398,11 @@ fn unknown(what: &str, name: &str) -> ConfigError {
         "ejector" => "error-config-part-ejector",
         "bearing" => "error-config-part-bearing",
         "chain" => "error-config-part-chain",
+        "scale" => "error-config-part-scale",
+        "cable_chain" => "error-config-part-cable-chain",
+        "buffer" => "error-config-part-buffer",
+        "screw_bearing" => "error-config-part-screw-bearing",
+        "rope" => "error-config-part-rope",
         _ => "error-config-part-axis",
     };
     ConfigError::Part(key, name.into())
@@ -508,6 +519,23 @@ struct MotorData {
 /// The row of `winding_derived.csv` of a 1FK2 or 1FT2: what its braking table says of its winding (see the file's notes).
 fn derived_winding(article: &str) -> Option<Row> {
     rows(table("siemens/winding_derived.csv")).into_iter().find(|r| r["part_number"] == article)
+}
+
+/// Whether the motor `article` brings the config value `path` (as the shared tables have it) worked out of the maker's
+/// braking table (`winding_derived.csv`), not printed.
+pub(crate) fn is_worked_out(path: &str, article: &str, supply: &str) -> bool {
+    const OF_THE_WINDING: [&str; 7] = [
+        "motor.resistance_ohm",
+        "motor.inductance_h",
+        "motor.d_inductance_h",
+        "drive.current_kp_v_a",
+        "drive.current_tn_s",
+        "drive.back_emf_constant_v_s_rad",
+        "drive.no_load_speed_rad_s",
+    ];
+    OF_THE_WINDING.contains(&path)
+        && derived_winding(article).is_some()
+        && motor_data(article, supply).is_ok_and(|m| m.winding.is_none())
 }
 
 /// The one-winding back-EMF constant from a printed line-to-line RMS voltage constant. The two documented misprints
@@ -2178,9 +2206,14 @@ pub struct Parts<'a> {
 
 /// The keys of `[parts]`, in the order of `Parts`: the last ones are those of `ELEMENTS`.
 pub const PART_KEYS: [&str; 7 + ELEMENTS.len()] = {
-    let mut keys =
-        ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam", "", "", "", "", "", "", "", "", ""];
+    let mut keys = [""; 7 + ELEMENTS.len()];
+    let shared = ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam"];
     let mut i = 0;
+    while i < shared.len() {
+        keys[i] = shared[i];
+        i += 1;
+    }
+    i = 0;
     while i < ELEMENTS.len() {
         keys[7 + i] = ELEMENTS[i].key;
         i += 1;
@@ -2225,7 +2258,7 @@ impl<'a> Parts<'a> {
 
     /// Whether a named part changes what the machine moves, so that the velocity loop is retuned for it.
     fn moves(&self) -> bool {
-        let turns = ["coupling", "brake", "pinion", "chain"];
+        let turns = ["coupling", "brake", "pinion", "chain", "cable_chain"];
         !(self.motor.is_empty() && self.gearbox.is_empty() && self.belt.is_empty() && self.axis.is_empty())
             || turns.iter().any(|kind| !self.element(kind).is_empty())
     }
@@ -2255,7 +2288,7 @@ fn apply_parts(cfg: &mut Config, parts: &Parts, entry: Option<&MachineEntry>) ->
         profiles::apply_beam(cfg, parts.beam)?;
     }
     for (element, name) in ELEMENTS.iter().zip(parts.elements) {
-        elements::apply(cfg, element.key, name)?;
+        elements::apply(cfg, element.key, name, entry)?;
     }
     for key in PART_KEYS.into_iter().filter(|key| *key != "motor_supply") {
         let _ = cfg.set_text(&format!("parts.{key} = \"\""));
@@ -2522,7 +2555,7 @@ fn inertia_seen(entry: &MachineEntry, cfg: &Config) -> Result<f64, ConfigError> 
 
 /// The motor's angle per unit of each axis's travel at the middle of the travel, `[axis][motor]`, from `Machine::inverse`:
 /// a central difference of a step small against the travel, exact for a linear map, 1e-8 off for the rest.
-fn motor_rates(machine: &dyn Machine, pose: &[f64]) -> Vec<Vec<f64>> {
+pub(crate) fn motor_rates(machine: &dyn Machine, pose: &[f64]) -> Vec<Vec<f64>> {
     let angles = |pose: &[f64]| {
         let mut out = vec![0.0; machine.motors().len()];
         machine.inverse(pose, &mut out);

@@ -1381,9 +1381,10 @@ impl Machine for WaferHandler {
         self.lift.screw.signals(vel[2], force, &mut screw);
         for check in self.lift.screw.rating_checks("z", 2, self.required_life) {
             out.push(match check.check {
-                "screw-speed" => screw[0],
+                "screw-speed" | "screw-bearing-speed" => screw[0],
                 "screw-dn" => screw[1],
                 "screw-buckling" | "screw-static" => force,
+                "screw-bearing-static" => screw[4],
                 _ => f64::NAN,
             });
         }

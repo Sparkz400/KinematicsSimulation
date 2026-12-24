@@ -443,7 +443,7 @@ impl ParallelScara {
         if range.0 >= range.1 {
             return Err(ConfigError::Invalid("axis.c.max_angle_deg".into()));
         }
-        let joint = RotaryJoint::with(&own, friction, HardStop { stiffness: 0.0, damping: 0.0 }, range)?;
+        let joint = RotaryJoint::with(&own, friction, HardStop::NONE, range)?;
         let extra = Extra {
             elastic: cfg.bool("effects.joint_elasticity")?,
             joint,

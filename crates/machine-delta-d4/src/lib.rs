@@ -341,7 +341,7 @@ impl Delta4 {
             return Err(ConfigError::Invalid("axis.c.max_angle_deg".into()));
         }
         // No stops: the turn is endless, the axis range is the controller's.
-        let mut tool = RotaryJoint::with(&tcfg, friction, HardStop { stiffness: 0.0, damping: 0.0 }, (min, max))?;
+        let mut tool = RotaryJoint::with(&tcfg, friction, HardStop::NONE, (min, max))?;
         tool.gearbox.loose.end = sim_core::LooseEnd::Telescope;
         let (k_shaft, c_shaft) =
             (cfg.positive("shaft.torsional_stiffness_nm_rad")?, cfg.non_negative("shaft.torsional_damping_nm_s_rad")?);

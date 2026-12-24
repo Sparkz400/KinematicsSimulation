@@ -1290,8 +1290,9 @@ async def find_motor(
 
 @_tool
 async def find_part(session: str, kind: str, top: int = 5, ctx: Context | None = None) -> dict[str, Any]:
-    """Every catalogue part of a `kind` (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the
-    session's on its cycle, motor and all else as they are; the passing ones first, the lightest at the top; the top N."""
+    """Every catalogue part of a `kind` (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale,
+    cable_chain, buffer, screw_bearing, rope) in place of the session's on its cycle, motor and all else as they are;
+    the passing ones first, the lightest at the top; the top N."""
     r = await _call(ctx, "search_parts", ks.search_parts, _config(session), kind)
     rows = _rows(r)
     return {

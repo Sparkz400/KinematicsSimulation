@@ -98,9 +98,9 @@ impl RotaryJoint {
 
     fn stops(cfg: &Config, stiffness: f64, damping: f64) -> Result<HardStop, ConfigError> {
         Ok(if cfg.bool("effects.hard_stops")? {
-            HardStop { stiffness, damping }
+            HardStop { stiffness, damping, ..HardStop::NONE }
         } else {
-            HardStop { stiffness: 0.0, damping: 0.0 }
+            HardStop::NONE
         })
     }
 

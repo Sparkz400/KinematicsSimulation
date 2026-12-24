@@ -174,18 +174,19 @@ pub struct Report {
 }
 
 /// The source of each value of a config text, by dotted path, as its comments say: a comment line naming
-/// `[catalogue]`, `[estimate]`, `[cad]` or `[requirement]` (a choice such as a required life, no datum; any case) marks
-/// the keys right below it, up to a blank line or the next
-/// comment; a `[cad]` line, which the CAD tools write per key, marks only the key right below it. A tag in a comment
+/// `[catalogue]`, `[estimate]`, `[cad]`, `[derived]` (worked out of values with a source), `[chosen]` (a decision of the
+/// design) or `[requirement]` (a choice such as a required life, no datum; any case) marks the keys right below it, up to
+/// a blank line or the next comment; a `[cad]` line, which the CAD tools write per key, marks only the key right below it. A tag in a comment
 /// at the end of a key's line marks that key. One right above or after a table header marks every key of the table
-/// that has none of its own. A comment naming two tags gives both, "[catalogue] / [estimate]": which value is which
+/// that has none of its own; in a list of tables (`[[name]]`, the path without the place in the list) also of the ones
+/// after it, and a key that carries different tags in it has them all. A comment naming two tags gives both, "[catalogue] / [estimate]": which value is which
 /// is in its words. A comment that calls its values a placeholder ("Placeholder:", "Placeholders for a drive of this
 /// size", or the tag "[placeholder]") gives "[placeholder]". A switch (true or false, `effects.*`) is a choice, not a
 /// datum: it gets no source, though a comment above it may name a tag of the values it switches on.
 pub fn sources(text: &str) -> BTreeMap<String, String> {
     let tags = |comment: &str| {
         let lower = comment.to_lowercase();
-        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad", "requirement"]
+        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad", "derived", "chosen", "requirement"]
             .into_iter()
             .filter_map(|t| lower.find(&format!("[{t}]")).map(|at| (at, t)))
             .chain(lower.find("placeholder").map(|at| (at, "placeholder")))
@@ -193,23 +194,34 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
         found.sort();
         (!found.is_empty()).then(|| found.iter().map(|(_, t)| format!("[{t}]")).collect::<Vec<_>>().join(" / "))
     };
-    let (mut out, mut table, mut table_tag) = (BTreeMap::new(), Some(String::new()), None);
+    let open = |code: &str| code.matches('[').count() as i32 - code.matches(']').count() as i32;
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    let (mut table, mut table_tag, mut lists) = (String::new(), None, BTreeMap::new());
+    // The brackets still open of a list written over several lines.
+    let mut depth = 0;
     // The tags of the comment block just read (`Some(None)`: a block without one), and those the keys below carry.
     let (mut block, mut current): (Option<Option<String>>, Option<String>) = (None, None);
     for line in text.lines().map(str::trim) {
         let (code, comment) = line.split_once('#').map_or((line, ""), |(code, comment)| (code.trim(), comment));
-        if line.is_empty() {
+        if depth > 0 {
+            depth += open(code);
+        } else if line.is_empty() {
             (block, current) = (None, None);
         } else if code.is_empty() {
             // The tag nearest the key wins.
             block = Some(tags(comment).or(block.flatten()));
-        } else if code.starts_with("[[") {
-            // Arrays of tables (the cycle's segments) are the motion, not machine data.
-            (table, block, current) = (None, None, None);
+        } else if let Some(name) = code.strip_prefix("[[").and_then(|l| l.split(']').next()) {
+            let name = name.trim().to_string();
+            table_tag = tags(comment).or(block.flatten()).or_else(|| lists.get(&name).cloned());
+            if let Some(tag) = &table_tag {
+                lists.insert(name.clone(), tag.clone());
+            }
+            (table, block, current) = (name, None, None);
         } else if let Some(name) = code.strip_prefix('[').and_then(|l| l.split(']').next()) {
             (table, table_tag, block, current) =
-                (Some(name.trim().to_string()), tags(comment).or(block.flatten()), None, None);
-        } else if let (Some(table), Some((key, value))) = (&table, code.split_once('=')) {
+                (name.trim().to_string(), tags(comment).or(block.flatten()), None, None);
+        } else if let Some((key, value)) = code.split_once('=') {
+            depth = open(value);
             if let Some(found) = block.take() {
                 current = found;
             }
@@ -218,7 +230,10 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
             let switch = matches!(value.trim(), "true" | "false");
             if let (false, Some(t)) = (switch, tags(comment).or_else(|| current.clone()).or_else(|| table_tag.clone()))
             {
-                out.insert(path, t);
+                let tag = out.entry(path).or_insert_with(|| t.clone());
+                if !tag.contains(&t) {
+                    *tag = format!("{tag} / {t}");
+                }
             }
             if current.as_deref() == Some("[cad]") {
                 current = None;
@@ -595,9 +610,10 @@ pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
 /// Where each value the run used comes from: set on top of the file, brought by a part named in `[parts]`, or the
 /// file's own comment tag (see `sources`), as `marks::Origins` tells it.
 fn provenance<'a>(origins: &'a crate::marks::Origins, tr: &'a Translations) -> impl Fn(&str) -> String + 'a {
-    use crate::marks::Origin;
+    use crate::marks::{Origin, Source};
     move |path: &str| match origins.of(path) {
         Origin::Set => tr.tr("report-source-set").to_string(),
+        Origin::Parts if origins.source(path) == Source::Derived => tr.tr("report-source-parts-derived").to_string(),
         Origin::Parts => tr.tr("report-source-parts").to_string(),
         Origin::Tag(tag) => tag,
         Origin::None => tr.tr("report-source-none").to_string(),
@@ -1268,9 +1284,16 @@ base_compliance = false
 [ratings]
 # Placeholders for a drive of this size: the capacitors take the braking.
 dc_link_capacitance_uf = 110.0
-[[cycle.segment]]
-# [cad]
+[[cycle.segment]] # [chosen] the task
 g = 1
+scales = [
+    [1.0, 0.0],
+]
+h = 2
+[[cycle.segment]]
+g = 2 # [estimate]
+[bounds]
+i = 1
 ";
         let s = sources(text);
         let get = |path: &str| s.get(path).map(String::as_str);
@@ -1290,7 +1313,9 @@ g = 1
         assert_eq!(get("thermal.h"), Some("[estimate]"), "a tag after the header");
         assert_eq!(get("effects.base_compliance"), None, "a switch is no datum");
         assert_eq!(get("ratings.dc_link_capacitance_uf"), Some("[placeholder]"), "a comment calling it a placeholder");
-        assert_eq!(s.len(), 10, "nothing from the cycle's segments: {s:?}");
+        assert_eq!(get("cycle.segment.g"), Some("[chosen] / [estimate]"), "a list of tables: every tag of a key in it");
+        assert_eq!(get("cycle.segment.h"), Some("[chosen]"), "after a list over several lines");
+        assert_eq!(s.len(), 13, "{s:?}");
     }
 
     #[test]

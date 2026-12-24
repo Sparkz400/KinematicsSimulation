@@ -931,7 +931,8 @@ fn sizing(
     Ok(out.unbind())
 }
 
-/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing" or "chain")
+/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain",
+/// "scale", "cable_chain", "buffer", "screw_bearing" or "rope")
 /// in place of the config's on its cycle, all else as it is, as `sim-cli search --part` tries them: the passing ones first,
 /// the lightest at the top. Columns "part_number" (the name for `parts.<kind>`), "maker", "mass_kg", "passes",
 /// "tightest_check", "tightest_utilisation", "refused" (why the machine does not take the part or cannot run with it, else

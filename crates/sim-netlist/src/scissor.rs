@@ -275,10 +275,14 @@ impl ScissorMachine {
         let on = cfg.bool("effects.hard_stops")?;
         let stop = |theta: f64| {
             let squared = if on { Stages { stages, arm, lever, span_low }.height(theta)[1].powi(2) } else { 0.0 };
-            HardStop { stiffness: v("stop_stiffness_n_m") * squared, damping: v("stop_damping_n_s_m") * squared }
+            HardStop {
+                stiffness: v("stop_stiffness_n_m") * squared,
+                damping: v("stop_damping_n_s_m") * squared,
+                ..HardStop::NONE
+            }
         };
         let stops = [stop(0.0), stop(theta_max)];
-        let none = HardStop { stiffness: 0.0, damping: 0.0 };
+        let none = HardStop::NONE;
         let mut joint = RotaryJoint::with(&own, free, none, (0.0, theta_max))?;
         let counts = cfg.bool("effects.gearbox_efficiency")?;
         let screw_efficiency = if counts { v("screw_efficiency") } else { 1.0 };
