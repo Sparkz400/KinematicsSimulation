@@ -541,7 +541,7 @@ pub fn config_hint(entry: &MachineEntry, cfg: &Config, error: &ConfigError) -> O
     cfg.hint_within(error, &schema, crate::analysis::RATINGS_BEYOND_DEFAULT)
 }
 
-/// The keys a config for `entry` may have: its default config's, and a motor's own table (`[motor.<id>]` and the rest
+/// The keys a config for `entry` may have: its default config's, a proportional valve's, and a motor's own table (`[motor.<id>]` and the rest
 /// of `catalog::PER_MOTOR_TABLES`) for every motor of the machine `cfg` builds and any motor `cfg` gives one, with the
 /// shared table's keys, though the default has none for that motor (a seven-joint URDF on the arm whose default has six).
 /// An id of a table that the machine built from `cfg` has no motor of is refused (`ConfigError::Invalid` with
@@ -587,7 +587,7 @@ fn schema_with(entry: &MachineEntry, cfg: &Config, motors: Option<Vec<String>>) 
             }
         }
     }
-    Config::parse(&text)
+    crate::catalog::with_valve_keys(Config::parse(&text)?)
 }
 
 /// The configured start pose: one finite position per axis, within its range. A machine set up beyond its

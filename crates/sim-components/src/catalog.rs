@@ -12,6 +12,7 @@ use std::f64::consts::PI;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod elements;
+pub(crate) use elements::with_valve_keys;
 pub use elements::{ELEMENTS, Element, element_names, estimated_element_data, has_place};
 mod mechanics;
 pub use mechanics::{
