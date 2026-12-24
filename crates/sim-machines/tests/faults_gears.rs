@@ -37,7 +37,9 @@ fn a_strain_wave_gear_that_ratchets_leaves_the_joint_off_by_what_it_jumped() {
     let entry = find("scara").unwrap();
     let still = ["effects.drive_monitoring = false", "fault_law.ratcheting_torque_share_at_full = 0.05"];
     let ends = |edits: &[&str]| {
-        let mut sim = Sim::new(entry, &with(entry, entry.config(), &[&still[..], edits].concat())).unwrap();
+        let mut sim =
+            Sim::new(entry, &with(entry, sim_core::testkit::by_hand(entry.config()), &[&still[..], edits].concat()))
+                .unwrap();
         let mut target = pose(&sim);
         target[0] -= 0.4;
         sim.command(Command::MoveTo(target.clone())).unwrap();
@@ -162,8 +164,10 @@ fn a_fault_the_machine_has_no_place_for_says_why() {
             other => panic!("{id} {part}/{kind}: {other:?}"),
         }
     };
+    let gantry = find("t-gantry").unwrap();
     assert_eq!(refused("single-axis", "guide", "play"), "error-fault-needs-cross-axis");
     assert_eq!(refused("single-axis", "gearbox", "ratcheting"), "error-fault-not-modelled");
     assert_eq!(refused("single-axis", "screw", "bent"), "error-fault-needs-value");
-    assert_eq!(refused("t-gantry", "guide", "rail_sag"), "error-fault-needs-effect");
+    let straight = with(gantry, sim_core::testkit::by_hand(gantry.config()), &[&fault("guide", "rail_sag")]);
+    assert!(matches!(Sim::new(gantry, &straight).err(), Some(ConfigError::Part("error-fault-needs-effect", _))));
 }

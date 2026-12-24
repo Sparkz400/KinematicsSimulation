@@ -376,8 +376,9 @@ def accuracy(
     report: str | None = None, lang: Literal["en", "de"] = "en",
 ) -> dict[str, Any]:
     """Static positioning accuracy along ISO 230-2 and ISO 9283: per axis and target axis, target, mean_up, mean_down,
-    std_up, std_down; "summary" per axis (reversal, repeatability, systematic, mean_range, accuracy); tool_accuracy,
-    tool_repeatability, tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
+    std_up, std_down; "summary" per axis (reversal, repeatability and, 95 % sure, repeatability_low
+    and _high, systematic, mean_range, accuracy); tool_accuracy, tool_repeatability, tool_repeatability_interval,
+    tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
     "findings", the figures as rows as `safety` gives them."""
 
 def modes(config: Config, *, axis_index: int = 0, points: int = 21) -> dict[str, FloatArray]:

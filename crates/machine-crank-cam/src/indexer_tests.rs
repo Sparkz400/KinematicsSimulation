@@ -13,7 +13,7 @@ fn cam_indexer_passes_the_standard_suite() {
 /// The Geneva drive with the table shaft the hand calculations here take, 2e5 N m/rad. The shipped one has 8e5 since
 /// 13 December 2026, stiff enough that its ring stays within the tolerance and has no settling time to check.
 fn hand_geneva() -> sim_core::Config {
-    let mut cfg = GENEVA_DRIVE.config();
+    let mut cfg = sim_core::testkit::by_hand(GENEVA_DRIVE.config());
     cfg.set_text("table.stiffness_nm_rad = 200000.0").unwrap();
     cfg
 }

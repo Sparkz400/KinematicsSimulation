@@ -248,7 +248,7 @@ fn stiff_belt_converges_to_the_rigid_reference() {
     let travel = |edit: &[&str], substeps: u32| {
         let mut all = vec!["effects.gearbox_backlash = false"];
         all.extend(edit);
-        let m = machine(ENTRY.config(), &all);
+        let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &all);
         let mut run = PulseRun::new(&m, DT, 1.0, 0.1);
         run.substeps = substeps;
         let start = run.tool_pos()[0];
@@ -1525,7 +1525,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
             cfg.set_text(&format!("{path} = {:?}", cfg.f64(path).unwrap() * factor)).unwrap();
         }
     };
-    let mut truth = ENTRY.config();
+    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
     scale(&mut truth, &["mass.carriage_kg", "mass.payload_kg"], 1.25);
     scale(&mut truth, &coulomb, 1.4);
     scale(&mut truth, &viscous, 1.3);
@@ -1533,7 +1533,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
     let trace = noisy_trace(&truth, &mut Noise(1), NOISE);
 
     // Stage 1, the rigid values. The lumped mass of the config: 6 kg plus pulley, rotor and belt.
-    let mut cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
     let fit = fit_rigid(&ENTRY, &cfg, &trace).unwrap()[0].clone().unwrap();
     let m_total = 6.0 + (1.0e-4 + 25.0 * 0.3e-4 + 0.1 * 2.6 * 0.02 * 0.02) / (0.02 * 0.02);
     assert!((fit.config[0] - m_total).abs() < 0.03 * m_total, "config mass {} kg, by hand {m_total} kg", fit.config[0]);
@@ -2726,7 +2726,7 @@ fn a_held_force_moves_the_base_and_the_tool_by_force_over_stiffness() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

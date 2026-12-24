@@ -41,9 +41,8 @@ motor_friction = true
 # The gearboxes lose gearbox.efficiency of what they pass, either way.
 gearbox_efficiency = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here, as on the crank and
-# cam machines.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The dancer's end stops at +-dancer.stroke_m.
 hard_stops = true
 # Each motor's holding brake (motor.brake_torque_nm), engaged while the drives are off: it keeps the rolls, and with

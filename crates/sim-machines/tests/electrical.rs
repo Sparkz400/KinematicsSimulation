@@ -279,8 +279,10 @@ fn the_line_module_is_judged_against_its_ratings() {
 fn the_estimated_braking_resistor_power_is_not_below_the_simulated_one() {
     let entry = sim_machines::find("t-gantry").unwrap();
     let mean = |dc_link: bool| {
-        let cfg =
-            with(&entry.config(), &[&format!("effects.dc_link = {dc_link}"), "effects.thermal_warm_start = false"]);
+        let cfg = with(
+            &sim_core::testkit::by_hand(entry.config()),
+            &[&format!("effects.dc_link = {dc_link}"), "effects.thermal_warm_start = false"],
+        );
         let load = analyse_cycle_with(&mut Sim::new(entry, &cfg).unwrap(), false).unwrap();
         let all = verdicts(&cfg, &load).unwrap();
         let found = all.iter().find(|v| v.check == "braking-resistor-continuous" && v.motor == Some(1));

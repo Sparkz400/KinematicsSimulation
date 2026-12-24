@@ -281,8 +281,10 @@ fn iso_9283(up: &[Vec<f64>], down: &[Vec<f64>], into: &mut ToolResult) {
             (l.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (l.len() - 1) as f64).sqrt()
         };
         into.repeatability = worse(into.repeatability, mean + 3.0 * s);
-        for (most, times) in into.repeatability_interval.iter_mut().zip(std_interval(l.len())) {
-            *most = worse(*most, mean + if s == 0.0 { 0.0 } else { 3.0 * times * s });
+        // Two approaches always lie equally far from their barycentre: S_l is 0 whatever the machine does, and says nothing.
+        let known = if l.len() < 3 { [0.0, f64::INFINITY] } else { std_interval(l.len()).map(|times| 3.0 * times * s) };
+        for (most, spread) in into.repeatability_interval.iter_mut().zip(known) {
+            *most = worse(*most, mean + spread);
         }
     }
     into.direction_variation = worse(into.direction_variation, distance(&bu, &bd));
@@ -567,5 +569,12 @@ mod tests {
         assert!((t.accuracy - 2e-6).abs() < 1e-15);
         assert!((t.repeatability - 1e-6).abs() < 1e-15);
         assert!((t.direction_variation - 5f64.sqrt() * 1e-6).abs() < 1e-15);
+        // Two approaches leave the spread of l open; of three at 0, 1 and 5 um l is 2, 1 and 3 um: 2 + 3 S_l with S_l = 1 um
+        // between 0.5207 and 6.285 times that (chi-squared, 2 degrees of freedom: q = -2 ln(1 - p) = 7.378 and 0.05064).
+        assert!((t.repeatability_interval[0] - 1e-6).abs() < 1e-15 && t.repeatability_interval[1] == f64::INFINITY);
+        let (mut t, three) = (ToolResult::default(), [vec![0.0], vec![1e-6], vec![5e-6]]);
+        iso_9283(&three, &three, &mut t);
+        let [low, high] = t.repeatability_interval;
+        assert!((low - 3.5621e-6).abs() < 1e-9 && (high - 20.854e-6).abs() < 2e-9, "{low} {high}");
     }
 }

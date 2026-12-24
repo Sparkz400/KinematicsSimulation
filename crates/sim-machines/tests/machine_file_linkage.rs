@@ -628,7 +628,7 @@ fn the_scissor_lift_s_top_stop_is_as_stiff_in_height_as_its_bottom_stop() {
 /// carries 27.780 / 0.9 = 30.867 N m lifting and 27.780 * 0.9 = 25.002 N m lowering.
 #[test]
 fn the_scissor_lifts_gearbox_carries_the_screws_loss_both_ways() {
-    let mut cfg = scissor_file().config();
+    let mut cfg = sim_core::testkit::by_hand(scissor_file().config());
     for off in ["joint_elasticity", "torque_ripple", "motor_friction"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }
@@ -742,7 +742,7 @@ fn the_scissor_lift_file_passes_the_standard_suite() {
 /// the platform at 1.5 m/s^2.
 #[test]
 fn the_scissor_lifts_moving_feedforward_reaches_its_acceleration() {
-    let mut cfg = scissor_file().config();
+    let mut cfg = sim_core::testkit::by_hand(scissor_file().config());
     for effect in sim_netlist::scissor::LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

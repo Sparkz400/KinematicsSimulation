@@ -7614,7 +7614,7 @@ line_module_efficiency = 0.9
         // On rollers: (5000 / 1000)^(10/3) * 100 km = 213.75 * 100 km, 23 750 h at 0.25 m/s; and the mean of a load of 1000 N over one
         // half of the way and 2000 N over the other is ((1 + 2^(10/3)) / 2)^0.3 kN = 1671.3 N, with balls (4.5)^(1/3) = 1651.0 N.
         let mut rollers = cfg.clone();
-        rollers.set_text("ratings.guide_rollers = true").unwrap();
+        rollers.set_text_within("ratings.guide_rollers = true", &cfg, &["ratings.guide_rollers"]).unwrap();
         close(guide_life_km(&rollers, &load).unwrap(), 21374.7, "roller guide km");
         close(guide_life_h(&rollers, &load).unwrap(), 23749.7, "roller guide h");
         let half = |p: f64| mean_load(0.5 * 1000f64.powf(p) + 0.5 * 2000f64.powf(p), 1.0, p);

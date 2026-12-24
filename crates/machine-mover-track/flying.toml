@@ -57,8 +57,8 @@ gearbox_efficiency = true
 # torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
 gearbox_mesh_friction = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: nothing
+# is known of it, or a coupling has none (no_load_torque_nm is 0).
 gearbox_drag = false
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).

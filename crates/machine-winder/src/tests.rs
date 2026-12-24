@@ -218,6 +218,7 @@ fn the_dancer_settles_where_the_web_carries_its_load() {
         "effects.tension_taper = false",
         "effects.motor_friction = false",
         "effects.gearbox_efficiency = false",
+        "effects.gearbox_drag = false",
         "dancer.friction_coulomb_n = 0.0",
         "dancer.friction_viscous_n_s_m = 500.0",
         "web.tension_n = 120.0",

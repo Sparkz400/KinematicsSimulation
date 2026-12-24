@@ -80,7 +80,7 @@ fn what_a_result_leaves_out_is_named_with_its_size() {
 #[test]
 fn one_loop_together_is_the_loop_alone() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     cfg.set_text("effects.gearbox_backlash = false").unwrap();
     let together = mimo::margins(entry, &cfg).unwrap();
     let alone = velocity_loop_margins(entry, &cfg, &[]).unwrap();

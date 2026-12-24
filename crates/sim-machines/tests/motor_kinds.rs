@@ -379,7 +379,7 @@ fn tripped_stepper_on_the_portal(detent: bool) -> (f64, f64, f64, f64) {
 fn the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable() {
     use sim_components::{Command, Sim};
     let entry = file("stepper-axis.toml");
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for off in ["dc_link", "guide_friction", "motor_friction", "belt_damping", "winding_heating"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }
