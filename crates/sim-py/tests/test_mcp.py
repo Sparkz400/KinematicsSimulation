@@ -634,7 +634,6 @@ def test_safety_cabinet_and_calibration_answer():
         ("create_session", {"name": "p", "machine": AXIS}),
         ("safety_distance", {"session": "p", "stops": 2}),
         ("cables_and_cabinet", {"session": "p"}),
-        ("supply_networks", {"session": "p"}),
         ("calibrate_geometry", {"session": "p", "poses": 6}),
         ("stopping_time", {"session": "p", "stops": 2, "category": 1, "bands": 2}),
         ("performance_level", {"session": "p"}),
@@ -642,6 +641,7 @@ def test_safety_cabinet_and_calibration_answer():
         ("error_budget", {"session": "p"}),
         ("set_config_values", {"session": "p", "values": {"tolerances.class": "f"}}),
         ("error_budget", {"session": "p"}),
+        ("supply_networks", {"session": "p"}),
     ) if not error or pytest.fail(text)]
     values = {row["quantity"]: row["value"] for row in said[1]["rows"] + said[2]["rows"]}
     assert values["safety_distance"] > 0.1 and values["fuse"] >= 2 and values["cabinet_temperature"] > 30
@@ -656,6 +656,8 @@ def test_safety_cabinet_and_calibration_answer():
     built = {(row["quantity"], row["of"]): row["value"] for row in said[6]["rows"]}
     assert 0 < built["tolerance_mean", "workspace"] < built["tolerance_95", "workspace"]
     assert not any("geometry_um" in m for m in said[7]["moments"]) and all(m["geometry_um"] > 0 for m in said[9]["moments"])
+    link = {row["of"]: row["value"] for row in said[10]["rows"] if row["quantity"] == "link_lowest"}
+    assert 0 < link["dip"] < link["cycle"] and "Not given in the configuration" in said[10]["notes"]
 
 
 def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch):
