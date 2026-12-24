@@ -503,11 +503,10 @@ fn spread(axes: &[AxisInfo], model: &Model, poses: &[&Pose], unit: &str) -> Opti
 }
 
 /// Gauss-Newton over the model's parameters: which of them the poses tell apart (the others keep their values), their
-/// standard errors.
-fn solve(model: &mut Model, poses: &[&Pose]) -> Result<Vec<Option<f64>>, ConfigError> {
+/// standard errors. Which they are stays in `basis`, `None` before the first fit.
+fn solve(model: &mut Model, poses: &[&Pose], basis: &mut Option<Vec<usize>>) -> Result<Vec<Option<f64>>, ConfigError> {
     let n = model.parameters.len();
     let mut errors = vec![None; n];
-    let mut basis: Option<Vec<usize>> = None;
     for _ in 0..12 {
         crate::analysis::check_cancelled();
         let rest = model.residuals(poses);
@@ -584,7 +583,7 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
         if model.parameters.is_empty() {
             return Err(ConfigError::Part("error-calibrate-axes", String::new()));
         }
-        solve(&mut model, &fitted)?;
+        solve(&mut model, &fitted, &mut None)?;
     }
     let axes = model.machine.axes().to_vec();
     let spreads = |model: &Model| {
@@ -608,13 +607,15 @@ pub fn fit(entry: &MachineEntry, cfg: &Config, poses: &[Pose], known_frame: bool
             add(Parameter::Length(key.clone(), *leg), key.get(&cfg).unwrap_or(0.0));
         }
     }
-    let mut errors = solve(&mut model, &fitted)?;
-    // Places and angles have scatters of their own: weighed by them and fitted again until the weight stays.
+    let mut basis = None;
+    let mut errors = solve(&mut model, &fitted, &mut basis)?;
+    // Places and angles have scatters of their own: weighed by them and fitted again until the weight stays. What the poses
+    // tell apart does not change with it: angles that count a hundred times as much as places hide what only these show.
     for _ in 0..10 {
         if !model.weigh(&fitted) {
             break;
         }
-        errors = solve(&mut model, &fitted)?;
+        errors = solve(&mut model, &fitted, &mut basis)?;
     }
     let after = spreads(&model);
 

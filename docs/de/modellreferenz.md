@@ -2882,7 +2882,7 @@ zurückspeist (`effects.dc_link`); ohne den Zwischenkreis ist sie Σ max(P_k, 0)
 Der Leitungsschutzschalter ist der kleinste der Charakteristik C, dessen Bemessungsstrom I_n über dem effektiven Strom liegt, dessen Sofortauslösung 5 I_n über der Spitze und dem Einschaltstrom liegt und dessen Bimetall
 hält: ein Körper mit x' = (i² - x) / 4,574 s, über den Durchlauf wiederholt, unter (1,13 I_n)². Die Zeitkonstante ist die schnellste, die IEC 60898-1 erlaubt (2,55 I_n, 1 s lang aus dem Kalten gehalten). Einschaltstrom: √2 U / R
 des Vorladewiderstands, einer je Gleichrichter. Kurzschluss: das Netz als Reaktanz, die Leitung kalt für den höchsten Strom; Außenleiter gegen Erde, warm, für den niedrigsten, ohne den
-Spannungsfaktor c der Norm. Ab 10 I_n schaltet der Schalter innerhalb von 0,1 s ab; zulässig sind 0,4 s bis 32 A und darüber 5 s (IEC 60364-4-41, 230 V gegen Erde). Die Leitung übersteht es
+Spannungsfaktor c der Norm. Ab 10 I_n schaltet der Schalter innerhalb von 0,1 s ab; zulässig sind bis 32 A 0,4 s bei 230 V gegen Erde (0,8 s bis 120 V, 0,2 s bis 400 V, 0,1 s darüber) und bei größeren Schaltern 5 s (IEC 60364-4-41, Tabelle 41.1). Die Leitung übersteht es
 mit √(I²t) / 115 mm². Die Zuleitung ist die kleinste, die den Schalter trägt, den Spannungsfall einhält, rechtzeitig abgeschaltet wird und es übersteht. Verzerrung: √((0,98 / λ)² - 1), λ der
 Leistungsfaktor. Ein Motor behält nach Luft und Aufstellhöhe 0,67 bis 1 seines Moments (die Tabelle von Siemens für 1FK7 und 1FT7, für jeden Motor genommen; was sie über 1 angibt, wird nicht benutzt).
 

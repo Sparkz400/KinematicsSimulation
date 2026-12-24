@@ -100,7 +100,8 @@ struct Strut {
 #[serde(deny_unknown_fields)]
 struct Weld {
     id: String,
-    /// Stress = force / area + moment / modulus + a signal that is a stress itself.
+    /// Stress = force / area + moment / modulus + a signal that is a stress itself; and the same less moment / modulus on
+    /// the bent section's other side. The worse one is judged.
     force: Option<String>,
     area_m2: Option<f64>,
     moment: Option<String>,
@@ -396,8 +397,8 @@ impl Strength {
             if w.force.is_none() && w.moment.is_none() && w.stress.is_none() && w.shear.is_none() {
                 return Err(missing(&whose, "force"));
             }
-            // Judged by nothing, a detail would look as if it held.
-            if w.max_stress_pa.is_none() {
+            // Judged by nothing, a detail would look as if it held; judged for fatigue by one of its two stresses, too.
+            if w.max_stress_pa.is_none() || w.detail_category_pa.is_some() || w.shear_category_pa.is_some() {
                 let normal = w.force.is_some() || w.moment.is_some() || w.stress.is_some();
                 if normal && w.detail_category_pa.is_none() {
                     return Err(missing(&whose, "detail_category_pa"));
@@ -494,8 +495,8 @@ pub struct Watch {
     places: Vec<(String, usize)>,
     /// Per strut the highest force pressing and pulling.
     struts: Vec<(f64, f64)>,
-    /// Per weld its stress and shear stress, and the highest of both together.
-    welds: Vec<(Turns, Turns, f64)>,
+    /// Per weld its stress on either side of the moment, its shear stress, and the highest of both together.
+    welds: Vec<([Turns; 2], Turns, f64)>,
     /// Per bolt the working load of the bolt on either side of the moment, and the transverse force's peak.
     bolts: Vec<([Turns; 2], f64)>,
     base: [Option<usize>; 6],
@@ -537,13 +538,15 @@ impl Watch {
             let other = if s.compression == Sign::Either { f.abs() } else { s.compression.part(-f) };
             (*press, *pull) = (worse(*press, s.compression.part(f)), worse(*pull, other));
         }
-        for (w, (normal, shear, both)) in self.strength.welds.iter().zip(&mut self.welds) {
+        for (w, (sides, shear, both)) in self.strength.welds.iter().zip(&mut self.welds) {
             let over = |x: f64, by: Option<f64>| by.map_or(0.0, |by| x / by);
-            let stress = over(read(&w.force), w.area_m2) + over(read(&w.moment), w.modulus_m3) + read(&w.stress);
+            let (even, bent) = (over(read(&w.force), w.area_m2) + read(&w.stress), over(read(&w.moment), w.modulus_m3));
             let across = over(read(&w.shear), w.shear_area_m2);
-            normal.push(stress);
             shear.push(across);
-            *both = worse(*both, (stress * stress + 3.0 * across * across).sqrt());
+            for (side, stress) in sides.iter_mut().zip([even + bent, even - bent]) {
+                side.push(stress);
+                *both = worse(*both, (stress * stress + 3.0 * across * across).sqrt());
+            }
         }
         for ((b, _), (sides, across)) in self.strength.bolts.iter().zip(&mut self.bolts) {
             let turned = if b.tension == Sign::Negative { -1.0 } else { 1.0 };
@@ -600,7 +603,7 @@ impl Watch {
         }
         let times = s.life_h.map_or(f64::NAN, |h| h * 3600.0 / duration);
         let factor = s.fatigue_factor.unwrap_or(f64::NAN);
-        for (weld, (normal, shear, both)) in s.welds.iter().zip(&self.welds) {
+        for (weld, (sides, shear, both)) in s.welds.iter().zip(&self.welds) {
             if let Some(most) = weld.max_stress_pa {
                 let terms = vec![term("s", *both, "Pa", "term-run"), term("sa", most, "Pa", "term-allowed-stress")];
                 put("weld-static", &weld.id, both / most, "s / sa", terms);
@@ -610,7 +613,8 @@ impl Watch {
                 category.map_or(0.0, |c| damage(&ranges, times, c / factor, across, weld.curve))
             };
             if weld.detail_category_pa.is_some() || weld.shear_category_pa.is_some() {
-                let (d, t) = (used(normal, weld.detail_category_pa, false), used(shear, weld.shear_category_pa, true));
+                let normal = sides.each_ref().map(|side| used(side, weld.detail_category_pa, false));
+                let (d, t) = (worse(normal[0], normal[1]), used(shear, weld.shear_category_pa, true));
                 let terms = vec![
                     term("n", times, "1", "term-cycles"),
                     term("ds", d / times, "1", "term-damage-normal"),
@@ -864,6 +868,40 @@ bolt = [{ id = "flange", size = "M12", grade = "8.8", count = 2.0, axial = "f", 
         let broken = w.finish(1.0);
         assert!(broken.len() == 8 && broken.iter().all(|j| !(j.value <= 1.0)), "{broken:?}");
         assert!(turns(&[1.0, f64::NAN, 2.0]).swings().iter().any(|x| x.is_nan()));
+    }
+
+    /// A weld under 1000 N on 1e-5 m2 (100 MPa) and bent by -10, then 5 N m over 1e-7 m3 (-100, 50 MPa): one side sees 0
+    /// and 150 MPa, the other 200 and 50: 200 MPa at most and the same range of 150 MPa. With the force falling to 0
+    /// as the moment turns, the sides see 0 and 50, 200 and -50 MPa: a range of 250 MPa, 1e6 (250 / 80)^3 / 2e6 = 15.259.
+    /// A detail with a shear stress and a category for the other one alone is refused, whatever its highest stress may be.
+    #[test]
+    fn a_weld_is_judged_on_both_sides_and_by_both_its_stresses() {
+        let read = |weld: &str| {
+            let text = format!(
+                "format_version = 1\n[ratings]\nrequired_life_h = 1000.0\n[strength]\nfatigue_safety_factor = 1.0\n\
+                 weld = [{{ id = \"seam\", force = \"f\", area_m2 = 1e-5, max_stress_pa = 200e6, {weld} }}]\n"
+            );
+            Strength::new(&Config::parse(&text).unwrap(), [0.0; 3]).map(Option::unwrap)
+        };
+        let s = read("moment = \"m\", modulus_m3 = 1e-7, detail_category_pa = 80e6").unwrap();
+        let infos = [SignalInfo::new("f", "k", "q", "N"), SignalInfo::new("m", "k", "q", "N m")];
+        let shares = |samples: [[f64; 2]; 2]| {
+            let mut w = Watch::new(&s, &infos);
+            samples.iter().for_each(|x| w.sample(x));
+            w.finish(3.6).iter().map(|j| j.value).collect::<Vec<f64>>()
+        };
+        assert!((shares([[1000.0, -10.0], [1000.0, 5.0]])[0] - 1.0).abs() < 1e-12);
+        let swung = shares([[1000.0, -10.0], [0.0, 5.0]]);
+        assert!((swung[1] / 15.2588 - 1.0).abs() < 1e-4, "{swung:?}");
+        let shear = "shear = \"m\", shear_area_m2 = 1e-5";
+        for (one, lacks) in [("detail", "shear"), ("shear", "detail")] {
+            let said = read(&format!("{shear}, {one}_category_pa = 80e6")).unwrap_err();
+            assert_eq!(said.detail(), format!("strength.weld[0].{lacks}_category_pa"));
+        }
+        assert!(
+            read(shear).is_ok()
+                && read(&format!("{shear}, detail_category_pa = 80e6, shear_category_pa = 80e6")).is_ok()
+        );
     }
 
     /// A lying steel tube 60 x 40 x 4 of 1.2 m on edge, clamped, 20 kg at its end. At rest M = 20 g 1.2 + 56.659 N/m * 1.2^2 /

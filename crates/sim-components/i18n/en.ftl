@@ -681,6 +681,7 @@ learn-at-source = Error it learns from, RMS over the pass: { $arg }
 learn-at-tool = Error at the tool, RMS over the pass: { $arg }
 error-learn-changing = The cycle does not repeat: two passes without a correction have different setpoints (random parts, a belt without a fixed pace, bus jitter). Then there is nothing to learn.
 error-learn-unstable = With this gain the error grows or hardly shrinks: per pass it is left with the factor { $arg }, allowed is 0.9. Choose a smaller gain.
+error-learn-dead = An axis does not answer the small trial step (at { $arg }), for instance because it does not overcome the static friction. Without an answer no correction can be learned.
 error-learn-tripped = The drives tripped while learning: the machine cannot run this cycle.
 learn-floor = From pass to pass it varies by { $arg } without a correction: learning cannot get below that.
 learn-cutoff = Learnt up to { $arg } Hz; above that the loop differs too much to turn it round.
