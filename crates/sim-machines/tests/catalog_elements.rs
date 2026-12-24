@@ -8,7 +8,7 @@ use sim_components::catalog::{
     induction_circuit, motor_config, parts_list, resolve, resolve_but, search, search_elements,
 };
 use sim_components::drive::{DriveParams, Motor};
-use sim_components::{Sim, set_config_text};
+use sim_components::{Sim, load_config, set_config_text};
 use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::load_file;
 use std::f64::consts::PI;
@@ -452,4 +452,26 @@ fn every_name_of_every_kind_is_known() {
         names.dedup();
         assert_eq!(names.len(), count, "{kind}: a name twice");
     }
+}
+
+/// A config with a part's values in it is one the program takes: each key a part brings is one a file may have. Python
+/// checks it after each part set, and a config found by a search is written so. (A cup and an ejector bring no key.)
+#[test]
+fn what_a_part_brings_a_config_file_may_have() {
+    let mut taken = Vec::new();
+    for entry in
+        [&machine_joint_kit::SCREW, &machine_joint_kit::RACK, file("pneumatic-axis.toml"), file("stepper-axis.toml")]
+    {
+        let elements =
+            ELEMENTS.iter().flat_map(|e| element_names(e.key).into_iter().take(60).map(|name| (e.key, name)));
+        for (kind, name) in elements.chain([("gearbox", "SP100-05-20")]) {
+            let Ok(cfg) = resolve(entry, &named(entry, &[(kind, name)])) else { continue };
+            let read = load_config(entry, &cfg.to_text().unwrap());
+            assert!(read.is_ok(), "{} with the {kind} {name}: {:?}", entry.id, read.err());
+            taken.push(kind);
+        }
+    }
+    taken.sort_unstable();
+    taken.dedup();
+    assert_eq!(taken, ["bearing", "brake", "chain", "coupling", "gearbox", "pinion", "rack", "valve"]);
 }

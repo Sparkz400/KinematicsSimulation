@@ -1842,3 +1842,10 @@ param-part_place_tolerance_m = Allowed distance of the part from its place when 
 param-gripper_safety_factor = Safety factor of the suction hold
 param-close_s = Time the gripper takes to close [s]
 param-open_s = Time the gripper takes to open [s]
+# What a price list has wrong (`catalog::PriceList::parse`).
+cli-error-prices-header = The price list must start with the header part_number,price or part_number,price,currency,date: { $arg }
+cli-error-prices-fields = The price list needs two fields per line, part number and price: { $arg }
+cli-error-prices-value = The price is not a positive number: { $arg }
+cli-error-prices-duplicate = The part number is listed twice: { $arg }
+cli-error-prices-currency = One currency for the whole list, as three capital letters (EUR): { $arg }
+cli-error-prices-date = The day of a price is written YYYY-MM-DD: { $arg }

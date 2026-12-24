@@ -1394,6 +1394,25 @@ fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     let (planned, travelled) =
         (store.config::<PlanLine>().0, store.config::<bevy::gizmos::config::DefaultGizmoConfigGroup>().0);
     assert!(planned.depth_bias > travelled.depth_bias && planned.line.width > travelled.line.width);
+    // The other palette is of the lines already drawn too, with the machine at a stand.
+    d.state_mut().model.set_paused(true);
+    d.state_mut().overlays.trail = ui::TrailColor::Plain;
+    for distinct in [false, true] {
+        d.state_mut().panels.distinct = distinct;
+        d.state_mut().themed = false;
+        d.frames(100);
+        let color = |of: &trail::LineOf| match of {
+            trail::LineOf::Travelled => ui::measured(),
+            _ => ui::planned(),
+        };
+        let world = d.app.world_mut();
+        let mut lines = world.query::<(&Gizmo, &trail::LineOf)>();
+        let assets = world.resource::<Assets<GizmoAsset>>();
+        let drawn = lines.iter(world).map(|(line, of)| (assets.get(&line.handle).unwrap(), palette(color(of))));
+        let drawn: Vec<_> = drawn.map(|(line, color)| (line.buffer().strip_colors[0].with_alpha(1.0), color)).collect();
+        assert!(drawn.len() > 1);
+        drawn.iter().for_each(|(own, color)| assert_eq!(*own, LinearRgba::from(*color), "{distinct}"));
+    }
 }
 
 /// The workpiece's frame of the Path tab puts a drawing where it says, and what the drawing holds is said.
@@ -3662,6 +3681,20 @@ fn the_fmu_dialog_writes_what_it_shows() {
     assert_eq!(d.messages(), ["ui-job-cancelled"]);
     assert!(!folder.join("none.fmu").exists());
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Opened while another machine is on its way, the dialog closes when that is there: it is about the machine left, and
+/// nothing works out its content any more.
+#[test]
+fn the_fmu_dialog_closes_with_its_machine() {
+    let mut d = Driver::new();
+    d.on_window(|d| {
+        switch_machine(&mut d.state_mut(), MACHINES[1]);
+        d.state_mut().model.open_fmu();
+    });
+    assert!(d.state().model.inputs.fmu.is_some());
+    d.wait("the other machine", |d| d.state().model.entry.id == MACHINES[1].id);
+    assert!(d.state().model.inputs.fmu.is_none());
 }
 
 /// The commissioning tab: a setting goes into the config, the distance follows from it, and a recording of a machine with a

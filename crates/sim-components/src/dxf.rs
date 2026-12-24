@@ -294,7 +294,9 @@ fn edges(text: &str, drawing: &Drawing) -> Result<(Vec<Edge>, Vec<(String, usize
     let missing = || wrong(0, "program-error-dxf", "ENTITIES");
     let from = pairs.windows(2).position(section).ok_or_else(missing)? + 2;
     let rest = &pairs[from..];
-    let rest = &rest[..rest.iter().position(|p| p.1 == 0 && p.2 == "ENDSEC").unwrap_or(rest.len())];
+    // Without its end the file was cut off, and an unknown part of the drawing with it.
+    let end = rest.iter().position(|p| p.1 == 0 && p.2 == "ENDSEC");
+    let rest = &rest[..end.ok_or_else(|| wrong(0, "program-error-dxf", "ENDSEC"))?];
     let starts: Vec<usize> = (0..rest.len()).filter(|i| rest[*i].1 == 0).collect();
     let (mut out, mut skipped): (Vec<Edge>, Vec<(String, usize)>) = (Vec::new(), Vec::new());
     // Where each kind stands in `skipped`.
@@ -640,5 +642,10 @@ mod tests {
             assert_eq!(found(&drawing("4", broken), &said).unwrap_err().key, "program-error-dxf", "{broken}");
         }
         assert_eq!(read(&drawing("4", ""), &[0.0; 2], None, &said).unwrap_err().key, "program-error-dxf-empty");
+        // Cut off between two lines, both whole.
+        let two = drawing("4", "0 LINE 10 0 20 0 11 10 21 0 0 LINE 10 10 20 0 11 10 21 10");
+        assert_eq!(found(&two, &said).unwrap().contours, 1);
+        let cut = &two[..two.rfind("LINE").unwrap() - 2];
+        assert_eq!(found(cut, &said).unwrap_err().detail, "ENDSEC");
     }
 }

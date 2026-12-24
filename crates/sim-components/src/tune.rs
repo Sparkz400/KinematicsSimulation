@@ -456,6 +456,14 @@ impl Tuner<'_> {
 /// Where no gain meets the targets `met` is false and the gains are the best found.
 /// One search takes at most `BRACKET + BISECTIONS + 1` calls per motor (and as many for the notch).
 pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> Result<Tuned, ConfigError> {
+    // A loop's phase margin reaches 90 degrees nowhere; below zero a loop that swings up would do.
+    for (name, value, most) in
+        [("phase_margin_deg", targets.phase_margin_deg, 90.0), ("gain_margin_db", targets.gain_margin_db, f64::MAX)]
+    {
+        if !(0.0..most).contains(&value) {
+            return Err(ConfigError::Invalid(format!("{name} = {value}")));
+        }
+    }
     let mut tuner = Tuner { entry, targets: *targets, evaluations: 0, poses: 1 };
     let motors: Vec<String> = (entry.build)(cfg)?.motors().iter().map(|m| m.id.to_string()).collect();
     let before_runs = tuner.measure(cfg)?;
