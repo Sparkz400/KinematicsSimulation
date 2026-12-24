@@ -2326,7 +2326,7 @@ mod tests {
         let absorber = Buffer { stroke: 0.0232, stiffness: 0.0, damping };
         let stop = HardStop { stiffness: 1e6, damping: 200.0, buffer: Some(absorber) };
         for (mass, way) in [(40.0, 0.0232), (10.0, 0.0116)] {
-            let (mut x, mut v, dt, mut taken) = (1.0, (2.0 * 155.0 / mass as f64).sqrt(), 1e-6, 0.0);
+            let (mut x, mut v, dt, mut taken) = (1.0, (2.0 * 155.0 / mass).sqrt(), 1e-6, 0.0);
             for _ in 0..200_000 {
                 taken += stop.loss_power(x, v, 1.0) * dt;
                 let mid = v + stop.force(x, v, 1.0) / mass * dt / 2.0;

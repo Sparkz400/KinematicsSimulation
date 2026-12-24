@@ -31,7 +31,7 @@ presliding_stiffness_n_m = 1.0e7
 stop_stiffness_n_m = 2.0e6
 stop_damping_n_s_m = 2000.0
 
-# The ball screw (transmission::BallScrew). [estimate] a ground screw 25 x 20 with a preloaded nut.
+# The ball screw (transmission::BallScrew), 25 x 20 with a preloaded nut. [estimate] where a value says nothing else.
 [screw]
 # [catalogue] HIWIN's ball screw 25-20K3-FDC-3.969 (catalog/hiwin/ball_screws.csv), a preloaded double nut: lead, diameters,
 # C, C0 and the d n of its ball return.
