@@ -54,11 +54,11 @@ impl Studio {
         self.0.world_mut().resource_mut::<State>()
     }
 
-    /// Frames until `done`, for a minute at most.
+    /// Frames until `done`, for ten minutes at most: the safety study gives way to all else that runs.
     fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
         let start = std::time::Instant::now();
         while !done(self) {
-            assert!(start.elapsed().as_secs() < 60, "{what}: not within a minute");
+            assert!(start.elapsed().as_secs() < 600, "{what}: not within ten minutes");
             self.0.update();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -135,7 +135,7 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `low`, `medium`, `high`, `around=hall,cabinet,fence,person`.
+/// `ortho`, `light`, `low`, `medium`, `high`, `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -162,6 +162,8 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "reach" => overlays.reach = true,
             "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
             "ortho" => overlays.ortho = true,
+            // The caller's: it is the panels', not the view's.
+            "light" => (),
             "around" => overlays.around = hall::Surroundings::named(value),
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
@@ -217,6 +219,7 @@ fn every_machine_from_two_sides() {
         if let Some(words) = &shows {
             let mut state = studio.state();
             let state = &mut *state;
+            state.panels.light = words.split(';').any(|w| w == "light");
             show(words, &mut state.overlays, &mut state.shown, &state.model.scene.parts);
             if state.overlays.around.fence {
                 let model = &mut state.model;

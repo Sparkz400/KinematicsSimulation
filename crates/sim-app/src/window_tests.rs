@@ -2132,6 +2132,17 @@ fn the_views_aids_switch_on_from_its_controls() {
     assert_eq!(projection(&mut d), (false, true));
 }
 
+/// Bevy's shader is the one `look::keep_grain` knows, and works out a brushed metal's grain once the app has started.
+#[test]
+fn bevys_shader_is_given_the_metals_grain() {
+    let d = Driver::new();
+    let shaders = d.app.world().resource::<Assets<Shader>>();
+    let (_, shader) = shaders.iter().find(|(_, s)| s.path.ends_with("pbr_fragment.wesl")).expect("Bevy's shader");
+    let source = shader.source.as_str();
+    assert!(source.contains("(LOAD_PREPASS_NORMALS && !STANDARD_MATERIAL_ANISOTROPY)"));
+    assert!(!source.contains("PBR_ANISOTROPY_TEXTURE_SUPPORTED &&"));
+}
+
 /// Hall, cabinet and person appear when switched on and go again. The fence's switch starts the safety study, and the fence
 /// comes with its distance: 2 m high, all round what the machine reaches. None of it is in the machine's parts.
 #[test]

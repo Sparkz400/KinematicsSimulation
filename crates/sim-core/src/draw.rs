@@ -223,7 +223,7 @@ pub fn led_round(a: V3, b: V3) -> Vec<V3> {
 /// A line laid through `points` as a cable or a hose lies: straight on its way from one to the next and, at each point
 /// between, in a bend that begins `bend` before it (or half way, where that is nearer) and ends as far behind it. It is a
 /// uniform cubic B-spline, so that its curvature has no jump anywhere. It begins and ends at the ends and passes a corner's
-/// point by at most 0.24 `bend`; the tightest radius of a square corner is 0.35 `bend`. In `pieces` from each point to the next.
+/// point by at most 0.24 `bend`; the tightest radius of a square corner is 0.33 `bend`. In `pieces` from each point to the next.
 pub fn laid(points: &[V3], bend: f64, pieces: usize) -> Vec<V3> {
     let (Some(first), Some(last)) = (points.first(), points.last()) else { return Vec::new() };
     if points.len() == 1 {
@@ -706,7 +706,8 @@ mod tests {
     /// Up 1 m and along 1 m with bends of 0.1 m, 60 pieces each. The corner's pole and those 0.1 m either side of it: the line
     /// passes at (0.1, 0) / 6 + 4 (0, 0) / 6 + (0, -0.1) / 6 from the corner, 0.1 sqrt(2) / 6 = 23.6 mm off. There its first
     /// derivative is half of what lies between those two, 0.1 / sqrt(2), and its second 0.1 sqrt(2) square to it: a radius of
-    /// (0.1 / sqrt(2))^2 / (0.1 sqrt(2)) = 35.36 mm. Its bend changes evenly, from nothing where it begins: from one piece to the
+    /// (0.1 / sqrt(2))^2 / (0.1 sqrt(2)) = 35.36 mm. A little to either side, 0.055 of a span off, the same formula has its
+    /// tightest: 33.04 mm. Its bend changes evenly, from nothing where it begins: from one piece to the
     /// next by no more than a tenth of the most (the corner of a line through the points would have it all at once).
     #[test]
     fn a_cable_lies_in_even_bends() {
@@ -722,7 +723,8 @@ mod tests {
             })
             .collect();
         let most = bent.iter().copied().fold(0.0, f64::max);
-        assert!((1.0 / most - 0.1 * 0.125f64.sqrt()).abs() < 2e-4, "{} m", 1.0 / most);
+        assert!((1.0 / bent[59] - 0.1 * 0.125f64.sqrt()).abs() < 1e-4, "{} m", 1.0 / bent[59]);
+        assert!((1.0 / most - 0.03304).abs() < 4e-4, "{} m", 1.0 / most);
         assert!(bent.windows(2).all(|b| (b[1] - b[0]).abs() < 0.1 * most) && bent[0] < 1e-6, "{bent:?}");
     }
 

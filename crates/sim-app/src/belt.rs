@@ -324,6 +324,20 @@ mod tests {
         assert_eq!(faces(None) - faces(Some(gap)), 20, "five faces of four corners");
     }
 
+    /// The teeth are as far apart as the config says, on the belt and on its pulleys: 8 mm here, not the 5 mm of old.
+    #[test]
+    fn the_teeth_have_the_configs_pitch() {
+        let entry = sim_machines::MACHINES.iter().copied().find(|m| m.id == "single-axis").unwrap();
+        let mut config = entry.config();
+        config.set("belt.tooth_pitch_m", toml::Value::Float(0.008)).unwrap();
+        let mut scene = Scene::default();
+        sim_app::session::Runner::new(entry, &config).unwrap().sim.scene(&mut scene);
+        let on: Vec<f32> =
+            scene.parts.iter().filter(|p| p.id == "pulley").map(|p| pitch_on(p, &scene.parts)).collect();
+        assert!(!on.is_empty() && on.iter().all(|pitch| *pitch == 0.008), "{on:?}");
+        assert!(scene.parts.iter().filter(|p| p.id == "belt").all(|p| p.pitch == 0.008));
+    }
+
     /// A belt round two pulleys, at any place it has run to: at the middle of either wrap a tooth of the belt stands in the
     /// middle of a gap, and the pulley is drawn no further round than half a tooth.
     #[test]
