@@ -56,7 +56,7 @@ error bands of `[bounds]`, the sensitivity analysis, saving the config. A number
 by its path (`radius_m = "geometry.pulley_radius_m"`); then changing the value changes the machine. A plain number is
 fixed.
 
-Fourteen files ship in `machines/`:
+These files ship in `machines/`:
 
 | file | what it is |
 | ---- | ---------- |
@@ -69,6 +69,7 @@ Fourteen files ship in `machines/`:
 | `machines/rack-gantry.toml` | a two-axis gantry, X on a rack and pinion, Y on a belt |
 | `machines/planar-delta.toml` | the planar delta of `crates/machine-delta-d2` as a linkage of two arms ([below](#linkages-the-planar-and-the-spatial-delta)) |
 | `machines/delta-d3.toml` | the spatial delta of `crates/machine-delta-d3` as a linkage of three arms |
+| `machines/scara.toml` | the SCARA arm of `crates/machine-joint-kit` wired joint by joint (`joint` nodes), so that its lengths and masses are values |
 | `machines/scissor-lift.toml` | a two-stage scissor lift table on a ball screw ([below](#a-scissor-lift)) |
 | `machines/stepper-axis.toml` | the single axis's netlist with a stepper motor on an open-loop drive (`motor.kind = "stepper"`, [user guide](user-guide.md#size-a-stepper-or-an-induction-motor)) |
 | `machines/stepper-servo-axis.toml` | the same axis with a stepper motor under control on its encoder (`drive.stepper_control = "closed_loop"`), a Festo EMMT-ST by name |

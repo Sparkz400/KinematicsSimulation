@@ -57,7 +57,7 @@ funktioniert alles andere mit einer Maschinendatei so, wie es ist: die Parameter
 kann einen solchen Wert über seinen Pfad nennen (`radius_m = "geometry.pulley_radius_m"`); dann ändert eine Änderung
 des Werts die Maschine. Eine Zahl selbst bleibt fest.
 
-In `machines/` liegen vierzehn Dateien:
+In `machines/` liegen diese Dateien:
 
 | Datei | was sie ist |
 | ----- | ----------- |
@@ -70,6 +70,7 @@ In `machines/` liegen vierzehn Dateien:
 | `machines/rack-gantry.toml` | ein Zweiachsportal, X an Zahnstange und Ritzel, Y an einem Riemen |
 | `machines/planar-delta.toml` | der ebene Delta aus `crates/machine-delta-d2` als Koppelgetriebe mit zwei Armen ([unten](#koppelgetriebe-der-ebene-und-der-räumliche-delta)) |
 | `machines/delta-d3.toml` | der räumliche Delta aus `crates/machine-delta-d3` als Koppelgetriebe mit drei Armen |
+| `machines/scara.toml` | der SCARA aus `crates/machine-joint-kit`, Gelenk für Gelenk verschaltet (`joint`-Knoten), so dass seine Längen und Massen Werte sind |
 | `machines/scissor-lift.toml` | ein zweistufiger Scherenhubtisch an einem Kugelgewindetrieb ([unten](#ein-scherenhubtisch)) |
 | `machines/stepper-axis.toml` | die Netzliste der Einzelachse mit einem Schrittmotor an einem Antrieb ohne Rückführung (`motor.kind = "stepper"`, [Benutzerhandbuch](benutzerhandbuch.md#einen-schrittmotor-oder-einen-asynchronmotor-auslegen)) |
 | `machines/stepper-servo-axis.toml` | dieselbe Achse mit einem Schrittmotor, der über seinen Geber geregelt wird (`drive.stepper_control = "closed_loop"`), ein EMMT-ST von Festo aus dem Katalog |

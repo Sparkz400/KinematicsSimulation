@@ -39,7 +39,9 @@ Antriebe: permanenterregte Servomotoren, Schrittmotoren, Asynchronmotoren (U/f o
 
 ## Einstieg
 
-**Desktop-App und Befehlszeile:** den Windows-Installer oder das Linux-Paket unter [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases) herunterladen. Die App lässt sich im Betrieb auf Deutsch umschalten; Befehlszeile und OPC-UA-Server sprechen mit `--lang de` Deutsch.
+Neu hier? [Erste Auslegung in 10 Minuten](schnellstart.md).
+
+**Desktop-App und Befehlszeile:** den Build für Windows, Linux oder macOS unter [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases) herunterladen; [Eine Version installieren](installation.md) zeigt, was jeder braucht. Die App lässt sich im Betrieb auf Deutsch umschalten; Befehlszeile und OPC-UA-Server sprechen mit `--lang de` Deutsch.
 
 **Python:**
 
@@ -67,7 +69,7 @@ Weiter mit dem [Benutzerhandbuch](benutzerhandbuch.md), dem [Überblick mit den 
 
 ## Wie genau ist es?
 
-Jedes Bauteil und jede Kennzahl ist gegen eine Handrechnung getestet. Die Dynamik der Roboter ist gegen MuJoCo auf 1e-9 getestet (die größte gesehene Abweichung ist 2e-14); die inverse Dynamik des 3-Arm-, des ebenen und des Linear-Deltas gegen unabhängige Lagrange-Rechnungen (das 4-Achs- und das Quattro-artige Delta haben keine); der Regelkreis des Antriebs stimmt mit einer unabhängigen Python-Implementierung überein. Eine reale Maschine, ein Kugelgewinde-Prüfstand des ISW Stuttgart, wurde nachgefahren. Mit der Reibung, die an einer Aufzeichnung angepasst ist, weicht das simulierte Motormoment an dieser Aufzeichnung um 4,6 % des Spitzenmoments im Effektivwert vom gemessenen ab, an den beiden als Prüfung zurückgehaltenen um 2,1 % und 6,1 %; einzelne Abtastwerte um bis zu 72 % (am Ruck, mit dem die Sinus-Aufzeichnung endet; ohne ihn liegt deren Effektivwert bei 13,1 % ihrer eigenen Spitze, eine Zahl, die kein Test prüft). Ein Test hält diese Zahlen in N m fest; siehe [datasets/RESULTS.md](../../datasets/RESULTS.md).
+Jedes Bauteil und jede Kennzahl ist gegen eine Handrechnung getestet. Die Dynamik der Roboter ist gegen MuJoCo auf 1e-9 getestet (die größte gesehene Abweichung ist 2e-14); die inverse Dynamik aller fünf Deltas (3 Arme, eben, linear, 4 Achsen, Quattro-Art) gegen unabhängige Lagrange-Rechnungen; der Regelkreis des Antriebs stimmt mit einer unabhängigen Python-Implementierung überein. Eine reale Maschine, ein Kugelgewinde-Prüfstand des ISW Stuttgart, wurde nachgefahren. Mit der Reibung, die an einer Aufzeichnung angepasst ist, weicht das simulierte Motormoment an dieser Aufzeichnung um 4,6 % des Spitzenmoments im Effektivwert vom gemessenen ab, an den beiden als Prüfung zurückgehaltenen um 2,1 % und 6,1 %; einzelne Abtastwerte um bis zu 72 % (am Ruck, mit dem die Sinus-Aufzeichnung endet; ohne ihn liegt deren Effektivwert bei 13,1 % ihrer eigenen Spitze, eine Zahl, die kein Test prüft). Ein Test hält diese Zahlen in N m fest; siehe [datasets/RESULTS.md](../../datasets/RESULTS.md).
 
 Die Gleichungen sind geprüft; die Parameter einer bestimmten Maschine (Reibung, Dämpfung, Steifigkeit) sind oft Schätzungen, und die Konfigurationen kennzeichnen sie. Vergleiche und Tendenzen sind belastbar; absolute Zahlen sind so gut wie diese Werte. Einzelheiten: [Überblick und Grenzen](ueberblick.md) und [Validierung](validierung.md). Messdaten Ihrer Maschine sind der wertvollste Beitrag: siehe [datasets](../../datasets/README.md).
 
@@ -77,6 +79,7 @@ Die Gleichungen sind geprüft; die Parameter einer bestimmten Maschine (Reibung,
 | --- | --- |
 | Desktop-App | 3D-Ansicht, Oszilloskope, Zyklusanalyse, Suche und Einstellhilfe |
 | `sim-cli` | Skripte und CI; Ausgabe als CSV |
+| [MCP-Server](../mcp.md) (englisch) | KI-Programme (Claude, Cursor, jeder MCP-Client): Auslegung, Suche und Reserven im Gespräch |
 | [Python](python.md) | Ergebnisse für NumPy und pandas, Parameterstudien, eigener Regler |
 | [FMI 2.0 / 3.0](fmi.md) | Co-Simulation in Simulink, OpenModelica, Dymola |
 | [OPC UA](sps.md) | Virtuelle Inbetriebnahme mit einer SPS (PLCopen-artige Achsen) |
@@ -84,9 +87,9 @@ Die Gleichungen sind geprüft; die Parameter einer bestimmten Maschine (Reibung,
 
 ## Dokumentation
 
-Auf Deutsch: [Installation](installation.md) · [Benutzerhandbuch](benutzerhandbuch.md) · [Überblick und Grenzen](ueberblick.md) · [Maschinendateien](maschinendateien.md) · [Modellreferenz](modellreferenz.md) · [Mechanismen](mechanismen.md) · [Validierung](validierung.md) · [Messanleitung](messanleitung.md) · [Python-Modul](python.md) · [Browser](web.md) · [FMI-Export](fmi.md) · [SPS-Inbetriebnahme](sps.md) · [Feldbus-Emulation](feldbus-emulation.md) · [Anbindungen](integrationen.md)
+Auf Deutsch: [Erste Auslegung in 10 Minuten](schnellstart.md) · [Installation](installation.md) · [Benutzerhandbuch](benutzerhandbuch.md) · [Überblick und Grenzen](ueberblick.md) · [Maschinendateien](maschinendateien.md) · [Modellreferenz](modellreferenz.md) · [Mechanismen](mechanismen.md) · [Validierung](validierung.md) · [Messanleitung](messanleitung.md) · [Python-Modul](python.md) · [Browser](web.md) · [FMI-Export](fmi.md) · [SPS-Inbetriebnahme](sps.md) · [Feldbus-Emulation](feldbus-emulation.md) · [Anbindungen](integrationen.md)
 
-Nur auf Englisch: [Config reference](../config-reference.md) · [Catalogue](../catalogue.md) · [Roadmap](../../ROADMAP.md) · [Changelog](../../CHANGELOG.md)
+Nur auf Englisch: [Config reference](../config-reference.md) · [Catalogue](../catalogue.md) · [MCP server](../mcp.md) · [Roadmap](../../ROADMAP.md) · [Changelog](../../CHANGELOG.md)
 
 ## Lizenz
 

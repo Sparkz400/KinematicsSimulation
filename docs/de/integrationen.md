@@ -49,8 +49,7 @@ Modelle nutzen heute nicht mehr davon (zum Beispiel wird `geometry.z_com_drop_m`
 gesetzt). Zwei Dinge überlassen die Werkzeuge Ihnen: `[bounds]` eines Werts, der nun aus dem CAD kommt, bleiben, wie
 sie waren, so dass `--bands` ihn weiter über den Bereich der alten Schätzung variiert (enger fassen oder entfernen);
 und die `upper_arm_*`-Werte des Deltas sind der Arm ohne Ellbogenblock, der in `mass.elbow_kg` steht: den
-Ellbogenblock nicht markieren, sonst zählt er doppelt. `delta-d3` ist nutzbar, sobald der Simulator diese Maschine
-registriert (`sim-cli list`).
+Ellbogenblock nicht markieren, sonst zählt er doppelt.
 
 ## (a) STEP-Dateien
 

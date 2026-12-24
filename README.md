@@ -44,6 +44,8 @@ Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-
 
 ## Getting started
 
+New here? [First sizing in 10 minutes](docs/quick-start.md) ([Deutsch: Erste Auslegung in 10 Minuten](docs/de/schnellstart.md)).
+
 **Desktop app and command line:** download the build for Windows, Linux or macOS from [Releases](https://github.com/Sparkz400/KinematicsSimulation/releases). [Installing a release](docs/install.md) shows what each needs, how to verify a download, and how to open it on macOS: the builds are attested, but not code-signed yet.
 
 **Python:**
@@ -100,7 +102,7 @@ The equations are checked; the parameters of a given machine (friction, damping,
 
 ## Documentation
 
-[User guide](docs/user-guide.md) · [Overview and tour](docs/overview.md) · [Machine files](docs/machine-files.md) · [Config reference](docs/config-reference.md) · [Model reference](docs/model-reference.md) · [Mechanisms](docs/mechanisms.md) · [Catalogue](docs/catalogue.md) · [Validation](docs/validation.md) · [Validation dashboard](docs/dashboard.md) · [API docs](https://sparkz400.github.io/KinematicsSimulation/api/) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[Quick start](docs/quick-start.md) · [User guide](docs/user-guide.md) · [Overview and tour](docs/overview.md) · [Machine files](docs/machine-files.md) · [Config reference](docs/config-reference.md) · [Model reference](docs/model-reference.md) · [Mechanisms](docs/mechanisms.md) · [Catalogue](docs/catalogue.md) · [Validation](docs/validation.md) · [Validation dashboard](docs/dashboard.md) · [API docs](https://sparkz400.github.io/KinematicsSimulation/api/) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
 ## Contributing
 

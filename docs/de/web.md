@@ -19,8 +19,8 @@ Prüfung; Scopes von Lage, Drehzahl, Moment, Strom, Schleppfehler und Übertempe
 Durchlauf des Zyklus oder den Lauf eines Pfads, mit Zoom und den Werten unter dem Zeiger; und ein Link zum Teilen, der
 die geänderten Werte im Fragment der URL trägt.
 
-**Live-Seite:** https://sparkz400.github.io/KinematicsSimulation/, bei jedem Push auf `main` vom Workflow
-[`pages.yml`](../../.github/workflows/pages.yml) gebaut.
+**Live-Seite:** https://sparkz400.github.io/KinematicsSimulation/, aus `main` vom Workflow
+[`pages.yml`](../../.github/workflows/pages.yml) gebaut, wenn eine Version veröffentlicht wird, und von Hand.
 
 ## Bauen und öffnen
 
@@ -218,7 +218,7 @@ dem angekreuzten Feld die Steifigkeit aus den eigenen Fahrten der Aufzeichnung u
 `cargo test -p sim-wasm --release` rechnet die Anfragen des Moduls nativ: jede Maschine aufgeführt, die Auslegungsprüfung
 mit denselben Prüfungen, Werten und derselben Zykluszeit wie die Analyse- und Prüffunktionen der Befehlszeile, eine
 Konfiguration von der Seite wie eine Konfigurationsdatei gelesen (ein falsch geschriebener Schlüssel mit Namen
-abgelehnt) und die C-Funktionen, die JSON zurückgeben. Maschinendateien: die acht aus `machines/` aufgeführt und
+abgelehnt) und die C-Funktionen, die JSON zurückgeben. Maschinendateien: die aus `machines/` aufgeführt und
 gerechnet, eine übergebene mit derselben Auslegungsprüfung wie die eingebaute Kopie, ein falsch geschriebener Schlüssel
 mit Datei und Zeile abgelehnt. Pfade: die Auslegungsprüfung eines Pfads gegen `analyse_trajectory` derselben geplanten
 Posen, auch zeitoptimal, die Ansicht steht, wo ein nativer Lauf des Pfads steht, ein unlesbarer und ein leerer Pfad

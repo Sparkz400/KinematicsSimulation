@@ -126,8 +126,8 @@ It never fails: shared runners differ by 10 to 20 % between runs. Since each run
 slowdown in steps of under 15 % passes unwarned here (the job `work` holds the total); compare against an older commit by hand on a quiet machine (`cargo
 bench -p sim-machines --bench simulate -- --save-baseline before`, then `-- --baseline before` after the change).
 
-`.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs by hand too, at a release: the
-dashboard's tests take hours.
+`.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs on main when a release is
+published, and by hand, not on every push: the dashboard's tests take hours.
 
 Others run by the clock or by hand only:
 

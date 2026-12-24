@@ -44,8 +44,7 @@ Only `[mass]` values are written. The full tensor and the centre of mass are in 
 use no more of them today (for example the T-gantry's `geometry.z_com_drop_m` is not set from CAD). Two things the
 tools leave to you: `[bounds]` of a value now from CAD stay as they were, so `--bands` still varies it over the old
 estimate's range (narrow or remove them); and the delta's `upper_arm_*` values are the arm without its elbow block,
-which is `mass.elbow_kg`: tag the elbow block as nothing, or it counts twice. `delta-d3` is offered as soon as the
-simulator registers that machine (`sim-cli list`).
+which is `mass.elbow_kg`: tag the elbow block as nothing, or it counts twice.
 
 ## (a) STEP files
 

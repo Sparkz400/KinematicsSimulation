@@ -18,7 +18,7 @@ winding temperature rise per motor over one pass of the cycle or the run of a pa
 link that carries the changed values in the URL's fragment.
 
 **Live page:** https://sparkz400.github.io/KinematicsSimulation/, built from `main` by the workflow
-[`pages.yml`](../.github/workflows/pages.yml) on every push.
+[`pages.yml`](../.github/workflows/pages.yml) when a release is published, and by hand.
 
 ## Build and open
 
@@ -198,7 +198,7 @@ chosen for the sweep.
 
 `cargo test -p sim-wasm --release` runs the module's requests natively: every machine listed, the sizing check giving the
 same checks, values and cycle time as the analysis and verdict functions of the command line, a config from the page
-read as a config file (a misspelt key refused by name), and the C functions handing back JSON. Machine files: the eight
+read as a config file (a misspelt key refused by name), and the C functions handing back JSON. Machine files: those
 of `machines/` listed and run, one handed in giving the same sizing check as the built-in copy, a misspelt key refused
 with the file and its line. Paths: the sizing check of a path against `analyse_trajectory` of the same planned poses,
 time-optimal too, the view standing where a native run of the path stands, an unreadable and an empty path refused.
