@@ -193,12 +193,15 @@ impl LettingGo {
         };
         let state =
             State { vacuum: cup.map_or(0.0, |c| c[0]), motion: HeldMotion::new(machine.axes()), ..State::default() };
+        let support = Support::from_config(cfg);
+        // (A part that only sticks needs no mass here: a crane's load has its own key.)
+        let mass = if jaws.is_some() || support.is_some() { payload_mass(cfg)? } else { 0.0 };
         Ok(Some(Self {
             handling: Handling::from_config(cfg)?,
             cup,
             jaws,
-            support: Support::from_config(cfg),
-            mass: payload_mass(cfg)?,
+            support,
+            mass,
             g: gravity(cfg)?,
             lost_at: law(cfg, "part_lost_at_m")?,
             now: state,
