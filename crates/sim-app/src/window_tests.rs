@@ -13,6 +13,7 @@ use bevy::winit::WinitPlugin;
 use bevy_egui::{EguiContext, EguiOutput};
 use egui::accesskit::{Node, Role};
 
+mod look_into;
 mod usability;
 
 /// What was copied: caught before it reaches the clipboard, which is the user's.

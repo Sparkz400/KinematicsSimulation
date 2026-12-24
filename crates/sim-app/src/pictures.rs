@@ -8,11 +8,14 @@
 //!
 //! `SIM_PICTURES_OF` leaves the others out, `SIM_PICTURES_AT` is the simulated second of the cycle (1 without it),
 //! `SIM_PICTURES_NEAR=motor:1:4` looks at the second motor from four times as near, `SIM_PICTURES_SET=a.b=1;c.d=2` sets
-//! config values first.
+//! config values first, and `SIM_PICTURES_SHOW` switches the view's own (`show`). `SIM_PICTURES_EXPORT` makes each side's
+//! picture as the export does too (`shoot`), beside the window's: `still`, `clear` (without a background), `bare` (without
+//! marks) or `film` (half a second of it as PNG files), `SIM_PICTURES_SIZE=3840x2160` as large.
 
 use super::*;
 use bevy::render::RenderPlugin;
 use bevy::winit::WinitPlugin;
+use sim_app::film::Timing;
 
 /// Yaw and pitch of the two sides, in the pictures' names.
 const SIDES: [(&str, f32, f32); 2] = [("front", START_YAW, START_PITCH), ("back", START_YAW + 2.6, 0.45)];
@@ -75,6 +78,42 @@ impl Studio {
     }
 }
 
+/// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
+/// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
+/// `ortho`, `low`, `high`.
+fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
+    for word in words.split(';').filter(|w| !w.is_empty()) {
+        let (what, value) = word.split_once('=').unwrap_or((word, ""));
+        let part = || {
+            let (id, nth) = value.split_once(':').unwrap_or((value, "0"));
+            let id = parts.iter().map(|p| p.id).find(|p| *p == id).unwrap_or_else(|| panic!("no part {id}"));
+            (id, nth.parse().unwrap())
+        };
+        match what {
+            "section" => {
+                let (axis, at) = value.split_once(':').unwrap();
+                let (before, axis) = axis.strip_prefix('-').map_or((true, axis), |axis| (false, axis));
+                let axis = "xyz".find(axis).unwrap();
+                overlays.section = Some(section::Section { axis, at: at.parse().unwrap(), before });
+            }
+            "only" => *shown = shown::Shown::alone(part()),
+            "hide" => shown.show(part(), false),
+            "xray" => overlays.xray = true,
+            "forces" => overlays.forces = true,
+            "travel" => overlays.travel = true,
+            "planned" => overlays.planned = true,
+            "grid" => overlays.grid = true,
+            "triad" => overlays.triad = true,
+            "reach" => overlays.reach = true,
+            "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
+            "ortho" => overlays.ortho = true,
+            "low" => overlays.quality = Quality::Low,
+            "high" => overlays.quality = Quality::High,
+            _ => panic!("SIM_PICTURES_SHOW: {what}?"),
+        }
+    }
+}
+
 #[test]
 #[ignore = "draws on the graphics card; run by hand"]
 fn every_machine_from_two_sides() {
@@ -101,6 +140,9 @@ fn every_machine_from_two_sides() {
         (next(), next().parse().unwrap(), next().parse().unwrap())
     });
     let sets: Vec<String> = env("SIM_PICTURES_SET").map_or(vec![], |s| s.split(';').map(str::to_string).collect());
+    let (shows, export) = (env("SIM_PICTURES_SHOW"), env("SIM_PICTURES_EXPORT"));
+    let size = env("SIM_PICTURES_SIZE").unwrap_or("1920x1080".into());
+    let size = size.split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]).expect("WIDTHxHEIGHT");
     for (name, file) in subjects {
         let entry = MACHINES.iter().copied().find(|m| m.id == name).unwrap_or(MACHINES[0]);
         let mut model = Model::new(entry, "en");
@@ -114,10 +156,31 @@ fn every_machine_from_two_sides() {
         studio.state().model.command(sim_components::Command::StartCycle);
         studio.until("the cycle", |s| s.state().model.scene.time >= at);
         studio.state().model.set_paused(true);
+        if let Some(words) = &shows {
+            let mut state = studio.state();
+            let state = &mut *state;
+            show(words, &mut state.overlays, &mut state.shown, &state.model.scene.parts);
+        }
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{}-{side}.png", stem(&name)));
+            studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
             println!("{}", path.display());
+            let Some(how) = &export else { continue };
+            let path = out.join(format!("{}-{side}-{how}.png", stem(&name)));
+            let what = match how.as_str() {
+                "film" => shoot::What::Film {
+                    timing: Timing { start: at, length: 0.5, speed: 1.0, fps: 30, samples: 16, open: 1.0 },
+                    ffmpeg: None,
+                },
+                _ => shoot::What::Still { at, samples: shoot::STILL_SAMPLES },
+            };
+            let look = shoot::Look::of(&studio.state());
+            let (marks, clear) = (how != "bare", how == "clear");
+            let started = std::time::Instant::now();
+            let said = shoot::make(shoot::Order { look, size, marks, clear, path, what }, &Default::default());
+            println!("{said:?} in {:.1} s", started.elapsed().as_secs_f64());
+            said.unwrap();
         }
     }
 }

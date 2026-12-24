@@ -120,8 +120,9 @@ pub struct LinkMeshes {
 #[derive(Resource, Default)]
 pub struct Dressed(pub bool);
 
+/// A link's mesh, by its place among the scene's frames.
 #[derive(Component)]
-pub struct LinkMesh;
+pub struct LinkMesh(pub usize);
 
 pub fn draw_links(
     state: Res<State>,
@@ -143,7 +144,7 @@ pub fn draw_links(
             for (i, frame) in scene.frames.iter().enumerate() {
                 let Some(file) = state.meshes.mesh(&frame.id) else { continue };
                 let at = placed_link(&(frame.rot, frame.pos));
-                let entity = commands.spawn((WorldAssetRoot(load_mesh(&asset_server, file)), at, LinkMesh)).id();
+                let entity = commands.spawn((WorldAssetRoot(load_mesh(&asset_server, file)), at, LinkMesh(i))).id();
                 links.drawn.push((i, entity));
             }
             links.source = Some((state.meshes.clone(), scene.frames.iter().map(|f| f.id.clone()).collect()));
@@ -158,7 +159,7 @@ pub fn draw_links(
 }
 
 /// `placed` for a glTF mesh, whose own axes are Bevy's: y up.
-fn placed_link(frame: &(M3, V3)) -> Transform {
+pub fn placed_link(frame: &(M3, V3)) -> Transform {
     let to_scene = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let placed = placed(frame);
     placed.with_rotation(placed.rotation * to_scene)

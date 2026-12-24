@@ -72,6 +72,7 @@ pub mod profile;
 pub mod program;
 pub mod project;
 pub mod provenance;
+pub mod reach;
 pub mod report;
 pub mod rigid;
 pub mod route;

@@ -377,7 +377,9 @@ pub fn fit_picture(
     // Within what every graphics card can draw at once.
     let most = 8192.0;
     let size = Vec2::new(right - left, bottom - top);
-    let scale = (window.scale_factor() * state.overlays.quality.oversize()).min(most / size.max_element());
+    // A picture's edges are smooth already.
+    let oversize = if state.posed.is_some() { 1.0 } else { state.overlays.quality.oversize() };
+    let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
         line_widths(&mut lines, scale);
@@ -421,6 +423,33 @@ fn below(from: &Transform, y: f32) -> Transform {
     let axes = Mat3::from_cols(-mirrored(*from.right()), mirrored(*from.up()), mirrored(*from.back()));
     let at = from.translation;
     Transform::from_xyz(at.x, 2.0 * y - at.y, at.z).with_rotation(Quat::from_mat3(&axes))
+}
+
+/// How far from the middle of the main light its lamps stand, for its distance: a softbox's half width.
+const LAMP: f32 = 0.045;
+
+/// A lamp of the main light, so far across and up from its middle.
+fn sun_from(aside: Vec2) -> Transform {
+    let across = SUN.any_orthonormal_vector();
+    let up = SUN.cross(across).normalize();
+    let at = SUN + (across * aside.x + up * aside.y) * SUN.length();
+    Transform::from_translation(at).looking_at(Vec3::ZERO, Vec3::Y)
+}
+
+/// For a picture averaged of many (`shoot`): each is lit from other spots of the softbox, all over it, so that a shadow is
+/// sharp where its part stands on the floor and soft further up.
+pub fn sway(state: Res<State>, mut lamps: Query<(&DirectionalLight, &mut Transform), With<Lamp>>) {
+    let Some(posed) = &state.posed else { return };
+    let count = state.overlays.quality.lamps();
+    let all = (posed.of.max(1) * count) as f32;
+    let mut main = lamps.iter_mut().filter(|(light, _)| light.shadow_maps_enabled);
+    for i in 0..count {
+        let Some((_, mut place)) = main.next() else { return };
+        // A sunflower's seeds: evenly over the disc.
+        let k = (posed.sample * count + i) as f32;
+        let (far, turn) = (((k + 0.5) / all).sqrt(), k * 2.399_963_2);
+        *place = sun_from(Vec2::from_angle(turn) * far * LAMP);
+    }
 }
 
 /// What the stage was last set up for: another, and the cameras, lamps and floor are set up again.
@@ -473,6 +502,8 @@ pub fn light_stage(
     // The lamps: a wide one is several, each a share of the light, set round a ring as wide as a softbox.
     lamps.iter().for_each(|lamp| commands.entity(lamp).despawn());
     let (map, cascades) = match quality {
+        // A picture is no smaller for a smaller window.
+        _ if state.posed.is_some() => (4096, 2),
         Quality::Low => (1024, 1),
         Quality::Medium => (2048, 2),
         Quality::High => (2048, 2),
@@ -488,11 +519,9 @@ pub fn light_stage(
     .build();
     let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
     let count = quality.lamps();
-    let (across, up) = (SUN.any_orthonormal_vector(), SUN.cross(SUN.any_orthonormal_vector()).normalize());
     for i in 0..count {
         let round = std::f32::consts::TAU * i as f32 / count as f32;
-        let aside =
-            if count == 1 { Vec3::ZERO } else { (across * round.cos() + up * round.sin()) * 0.045 * SUN.length() };
+        let aside = if count == 1 { Vec2::ZERO } else { Vec2::from_angle(round) * LAMP };
         commands.spawn((
             Lamp,
             DirectionalLight {
@@ -503,7 +532,7 @@ pub fn light_stage(
                 ..default()
             },
             shadow.clone(),
-            Transform::from_translation(SUN + aside).looking_at(Vec3::ZERO, Vec3::Y),
+            sun_from(aside),
         ));
     }
     // The room fills the shade; the back light only rims the edges.

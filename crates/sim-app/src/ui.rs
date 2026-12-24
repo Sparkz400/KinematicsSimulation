@@ -31,6 +31,7 @@ mod cad;
 pub mod cycle;
 mod design;
 pub mod fmu;
+pub mod inspect;
 pub mod lesson;
 pub mod options;
 mod practice;
@@ -347,10 +348,34 @@ pub struct Overlays {
     pub ortho: bool,
     /// The camera turns slowly round the machine by itself.
     pub turntable: bool,
+    /// What is cut away of the machine (`section`).
+    pub section: Option<crate::section::Section>,
+    /// The camera goes with the tool.
+    pub follow: bool,
+    /// All the places the tool reaches, as a see-through body (`Model::reach`).
+    pub reach: bool,
     /// How long the window's frames take, as a table under the view's controls (`frames::show`).
     pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+}
+
+impl Overlays {
+    /// The machine alone, without what is written and drawn around it.
+    pub fn unmarked(self) -> Self {
+        Self {
+            forces: false,
+            planned: false,
+            trail: TrailColor::Plain,
+            tube: false,
+            ability: None,
+            triad: false,
+            grid: false,
+            travel: false,
+            reach: false,
+            ..self
+        }
+    }
 }
 
 /// The grid's spacing in m: 1, 2 or 5 times a power of ten, the one that gives about ten cells across `width`.
@@ -399,6 +424,7 @@ pub struct ViewInfo<'a> {
     pub recording: bool,
     /// The time shown, `None` live (`Timeline::time`).
     pub time: Option<f64>,
+    pub looked: inspect::Looked<'a>,
 }
 
 /// Which of the tool's abilities the view shows (`Overlays::ability`), with its values along x, y and z and in words.
@@ -568,6 +594,14 @@ pub enum Action {
     /// Camera yaw and pitch in degrees.
     View(f32, f32),
     Overlays(Overlays),
+    /// Which parts are drawn (`shown`); the one picked hidden, or the only one shown.
+    Shown(crate::shown::Shown),
+    HidePicked,
+    IsolatePicked,
+    /// The measuring tool taken, with what was picked, or put away (`measure`).
+    Measure(Option<crate::measure::Measure>),
+    /// The section on or off, by key.
+    Section,
     /// Start or stop recording the view.
     Record(bool),
     /// The timeline was scrubbed, replayed, stopped or sent live.
@@ -1055,6 +1089,10 @@ pub fn view_controls(
                 actions.push(Action::Overlays(shown));
             }
         });
+        inspect::legends(ui, model, overlays, view.looked.scene);
+        if !simple {
+            inspect::rows(ui, model, overlays, &view.looked, overlays.controls, actions);
+        }
         if simple || !overlays.controls {
             return;
         }
@@ -1181,18 +1219,6 @@ pub fn view_controls(
                 if shown != overlays {
                     actions.push(Action::Overlays(shown));
                 }
-            });
-        }
-        if overlays.load {
-            ui.horizontal(|ui| match model.cycle_report {
-                Some(_) => {
-                    for (color, key) in
-                        [(passing(), "ui-load-room"), (planned(), "ui-load-close"), (over_limit(), "ui-load-over")]
-                    {
-                        ui.label(RichText::new(format!("{} {}", sign(color), tr(key))).color(ink(color)));
-                    }
-                }
-                None => drop(ui.label(RichText::new(tr("ui-verdicts-none")).small().color(dim()))),
             });
         }
         let mut factor = model.exaggeration;
@@ -1946,6 +1972,12 @@ fn inspector(
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button(tr("ui-close")).clicked() {
                     actions.push(Action::Panels(PanelState { part: None, ..panels }));
+                }
+                for (key, action) in [("ui-parts-alone", Action::IsolatePicked), ("ui-parts-hide", Action::HidePicked)]
+                {
+                    if ui.small_button(tr(key)).on_hover_text(tr("ui-parts-hint")).clicked() {
+                        actions.push(action);
+                    }
                 }
             });
         });
@@ -3330,7 +3362,6 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
         ui.radio_value(&mut inputs.workspace_by, WorkspaceColour::Acceleration, tr("ui-workspace-acceleration"))
             .on_hover_text(tr("ui-workspace-acceleration-hint"));
     });
-    let by_acceleration = inputs.workspace_by == WorkspaceColour::Acceleration;
     let gone = |k: &usize| slice.nodes[*k].1;
     let top = (0..slice.nodes.len()).filter(gone).map(|k| slice.acceleration[k]).fold(0.0, f64::max);
     let side = ui.available_width().min(360.0);
@@ -3339,16 +3370,7 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
         if !condition.is_finite() {
             return None;
         }
-        let color = if by_acceleration {
-            let [r, g, b] = trail_color((1.0 - slice.acceleration[k] / top.max(1e-12)) as f32)
-                .map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
-            Color32::from_rgb(r, g, b)
-        } else if condition > slice.limit {
-            over_limit()
-        } else {
-            let [r, g, b] = trail_color((condition.ln() / slice.limit.ln()) as f32).map(|c| (c * 255.0) as u8);
-            Color32::from_rgb(r, g, b)
-        };
+        let color = workspace_color(inputs.workspace_by, condition, slice.acceleration[k], (slice.limit, top));
         Some(if goes { color } else { color.gamma_multiply(0.3) })
     });
     let travel = Rect::from_two_pos(map.place(axes[0].min, axes[1].min), map.place(axes[0].max, axes[1].max));
@@ -3373,16 +3395,39 @@ fn workspace(ui: &mut Ui, model: &Model, inputs: &mut Inputs) {
             tr("quantity-condition-number")
         ));
     }
+    workspace_scale(ui, model, inputs.workspace_by, (slice.limit, top));
+    ui.weak(tr("ui-workspace-faint"));
+}
+
+/// The colour of a place in the workspace, on the map and on the body in the 3D view: by the condition number, up to the
+/// rated `limit` and red above it, or by the acceleration, down from the best there is, `top`.
+pub fn workspace_color(
+    by: sim_app::insight::WorkspaceColour,
+    condition: f64,
+    acceleration: f64,
+    (limit, top): (f64, f64),
+) -> Color32 {
+    let share = match by {
+        sim_app::insight::WorkspaceColour::Acceleration => 1.0 - acceleration / top.max(1e-12),
+        _ if condition > limit => return over_limit(),
+        _ => condition.ln() / limit.ln(),
+    };
+    let [r, g, b] = trail_color(share as f32).map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+    Color32::from_rgb(r, g, b)
+}
+
+/// The scale of `workspace_color` with the values at its ends.
+fn workspace_scale(ui: &mut Ui, model: &Model, by: sim_app::insight::WorkspaceColour, (limit, top): (f64, f64)) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal(|ui| {
-        if by_acceleration {
+        if by == sim_app::insight::WorkspaceColour::Acceleration {
             let unit = tr("unit-m-per-s2");
             scale_bar(ui, &format!("{} {unit}", short(top)), &format!("0 {unit}"), trail_color);
         } else {
-            scale_bar(ui, "1", &short(slice.limit), trail_color);
+            scale_bar(ui, "1", &short(limit), trail_color);
             ui.colored_label(ink(over_limit()), format!("{} {}", sign(over_limit()), tr("ui-workspace-above")));
         }
     });
-    ui.weak(tr("ui-workspace-faint"));
 }
 
 /// A drive trace from a file, replayed through the simulator, and what it says the config should be.

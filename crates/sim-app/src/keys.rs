@@ -1,7 +1,7 @@
 //! The window's shortcuts, once for the keys and once for the help (`ui::options::help`). A key a text field could want
 //! is the field's as long as one is written in; Ctrl+S, Ctrl+O and Ctrl+N are nobody's, and work there too.
 
-use crate::ui::{Action, Over, PanelState, Timeline};
+use crate::ui::{Action, Over, Overlays, PanelState, Timeline};
 use bevy_egui::egui::{self, Key, Modifiers};
 use sim_app::model::{Draw, Inputs, Model, NewMachine};
 use sim_core::Translations;
@@ -19,6 +19,13 @@ enum What {
     RunPause,
     /// What is picked or being placed is let go. A dialog's Escape is its own.
     Leave,
+    /// What looks into the 3D view (`ui::inspect`).
+    Section,
+    Measure,
+    Hide,
+    Isolate,
+    ShowAll,
+    Follow,
 }
 
 struct Shortcut {
@@ -40,7 +47,7 @@ const fn of(keys: (Modifiers, Key), what: What, help: &'static str, writing: boo
 }
 
 /// Those with more modifiers first: Ctrl+Z also fits Ctrl+Shift+Z.
-const SHORTCUTS: [Shortcut; 11] = [
+const SHORTCUTS: [Shortcut; 17] = [
     of((CTRL_SHIFT, Key::S), What::SaveAs, "key-save-as", true, true),
     of((CTRL, Key::S), What::Save, "key-save", true, true),
     of((CTRL, Key::O), What::Open, "key-open", true, true),
@@ -52,6 +59,12 @@ const SHORTCUTS: [Shortcut; 11] = [
     of((Modifiers::NONE, Key::F1), What::Help, "key-help", true, false),
     of((Modifiers::NONE, Key::Space), What::RunPause, "key-run", false, false),
     of((Modifiers::NONE, Key::Escape), What::Leave, "key-leave", false, false),
+    of((Modifiers::NONE, Key::X), What::Section, "key-section", false, true),
+    of((Modifiers::NONE, Key::M), What::Measure, "key-measure", false, true),
+    of((Modifiers::SHIFT, Key::H), What::ShowAll, "key-show-all", false, true),
+    of((Modifiers::NONE, Key::H), What::Hide, "key-hide", false, true),
+    of((Modifiers::NONE, Key::I), What::Isolate, "key-isolate", false, true),
+    of((Modifiers::NONE, Key::F), What::Follow, "key-follow", false, true),
 ];
 
 /// What works by itself, by egui or by the 3D view, and is worth knowing: the names of the keys, and what they do.
@@ -92,6 +105,7 @@ pub fn pressed(
     model: &Model,
     panels: PanelState,
     timeline: Timeline,
+    (overlays, measuring): (Overlays, bool),
     span: Option<(f64, f64)>,
     actions: &mut Vec<Action>,
 ) {
@@ -106,7 +120,7 @@ pub fn pressed(
             continue;
         }
         if ctx.input_mut(|i| i.consume_key(s.keys.0, s.keys.1)) {
-            actions.extend(action(s.what, model, panels, timeline, span));
+            actions.extend(action(s.what, model, panels, timeline, (overlays, measuring), span));
         }
     }
 }
@@ -116,6 +130,7 @@ fn action(
     model: &Model,
     panels: PanelState,
     timeline: Timeline,
+    (overlays, measuring): (Overlays, bool),
     span: Option<(f64, f64)>,
 ) -> Option<Action> {
     // The schematic's own steps while it is open.
@@ -136,6 +151,13 @@ fn action(
             Some(span) if timeline.time.is_some() => Action::Timeline(timeline.toggled(span)),
             _ => Action::Pause(!model.paused),
         },
+        What::Section => Action::Section,
+        What::Measure => Action::Measure((!measuring).then(Default::default)),
+        What::Hide => Action::HidePicked,
+        What::Isolate => Action::IsolatePicked,
+        What::ShowAll => Action::Shown(Default::default()),
+        What::Follow => Action::Overlays(Overlays { follow: !overlays.follow, ..overlays }),
+        What::Leave if measuring => Action::Measure(None),
         What::Leave if panels.place => Action::Panels(PanelState { place: false, place_after: None, ..panels }),
         What::Leave if panels.part.is_some() => Action::Panels(PanelState { part: None, ..panels }),
         What::Leave if panels.check.is_some() => Action::Panels(PanelState { check: None, ..panels }),
