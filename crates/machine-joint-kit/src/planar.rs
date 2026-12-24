@@ -12,10 +12,9 @@
 //! ```
 //!
 //! without cross terms, so that the copper losses of six motors of one resistance R and of the force constants k_z,
-//! k_x = k_y = k_z / sqrt 2 and k_z d for the turns add up to the coils' loss (`coils.force_constant_n_a` is k_z). The
+//! k_x = k_y = k_z / sqrt 2 and k_z d for the turns add up to the coils' loss (`motor.<k>.torque_constant_nm_a`). The
 //! magnets' field falls off as e^(-2 pi z / lambda) over the gap: the motors' constants hold at `coils.reference_gap_m`, and
 //! the signal `coils.power` is their loss times e^(4 pi (z - z_ref) / lambda), what the coils take at the height the mover is at.
-//! The files' `motor.<k>.torque_constant_nm_a` have to be these six; others are refused.
 //!
 //! The body: the magnets are the drives' rotors, the rest of the mover and the payload, its mass centre `load.height_m` above p,
 //! the load. For small tilts, T has the constant matrix of the mass centre's speed p' + h (ry', -rx', 0), and
@@ -63,6 +62,8 @@ struct Planar {
     body: Body,
     load: Body,
     magnets: f64,
+    /// What the drives' forces speed up besides the joints' loads: the magnets, per joint (kg, kg m^2).
+    rotors: [f64; N],
     payload_share: f64,
     g: f64,
     side: f64,
@@ -97,8 +98,6 @@ fn assemble(cfg: &Config) -> Result<Assembled, ConfigError> {
         }
     };
     let load_size = size3("load.size_m")?;
-    let force = cfg.positive("coils.force_constant_n_a")?;
-    let constants = constants(force, side);
     let drag = if cfg.bool("effects.joint_friction")? { cfg.non_negative("mover.drag_n_s_m")? } else { 0.0 };
     let travel = [cfg.positive("floor.x_m")?, cfg.positive("floor.y_m")?];
     let (highest, turns) = (
@@ -126,12 +125,6 @@ fn assemble(cfg: &Config) -> Result<Assembled, ConfigError> {
     for (k, id) in MOTOR_IDS.iter().take(N).enumerate() {
         let own = motor_config(cfg, id)?;
         let kt = own.positive("motor.torque_constant_nm_a")?;
-        if (kt / constants[k] - 1.0).abs() > 0.01 {
-            return Err(ConfigError::Invalid(format!(
-                "motor.{id}.torque_constant_nm_a ({:.6} by coils)",
-                constants[k]
-            )));
-        }
         loss[k] = own.positive("motor.resistance_ohm")? / (kt * kt);
         let lever = if k < 3 { 1.0 } else { 0.25 * side * side };
         let viscous = if k < 2 { drag } else { 0.0 };
@@ -174,6 +167,7 @@ fn assemble(cfg: &Config) -> Result<Assembled, ConfigError> {
         body: Body::new(cfg.positive("mass.body_kg")?, 0.5 * thick, [side, side, thick]),
         load: Body::new(payload(cfg, "mass.payload_kg")?, thick + 0.5 * load_size[2], load_size),
         magnets,
+        rotors: std::array::from_fn(|k| joints[k].0.rotor_inertia),
         payload_share: 1.0,
         g: gravity(cfg)?,
         side,
@@ -194,13 +188,11 @@ fn assemble(cfg: &Config) -> Result<Assembled, ConfigError> {
 #[path = "planar_tests.rs"]
 mod tests;
 
-/// The force (torque) constants of the six drives, from the one upwards.
-fn constants(upwards: f64, side: f64) -> [f64; N] {
-    let (along, about) = (upwards / 2f64.sqrt(), upwards * 0.25 * side);
-    [along, along, upwards, about, about, about]
-}
-
 impl Planar {
+    /// What the coils push and turn the mover with: the joints' forces, and what speeds the magnets up.
+    fn push(&self, qdd: &[f64], force: &[f64]) -> [f64; N] {
+        std::array::from_fn(|k| force[k] + self.rotors[k] * qdd[k])
+    }
     /// The mover's body and the payload it carries.
     fn bodies(&self) -> [Body; 2] {
         let share = self.payload_share;
@@ -285,9 +277,9 @@ impl Mechanism for Planar {
             SignalInfo::new("mover.gap_ratio", "group-mover", "quantity-mover-gap-ratio", "1"),
         ]
     }
-    fn signals(&self, q: &[f64], _qd: &[f64], _qdd: &[f64], force: &[f64], out: &mut Vec<f64>) {
+    fn signals(&self, q: &[f64], _qd: &[f64], qdd: &[f64], force: &[f64], out: &mut Vec<f64>) {
         let over = (4.0 * PI * (q[2] - self.reference) / self.wavelength).exp();
-        let power = over * force.iter().zip(self.loss).map(|(f, r)| r * f * f).sum::<f64>();
+        let power = over * self.push(qdd, force).iter().zip(self.loss).map(|(f, r)| r * f * f).sum::<f64>();
         let gap = self.gap(q);
         out.extend([power, gap, self.min_gap / gap.max(1e-3 * self.min_gap)]);
     }
@@ -309,8 +301,9 @@ impl Mechanism for Planar {
 
     /// What the coils push the mover with.
     fn forces(&self, moving: Moving, out: &mut Vec<sim_core::Arrow>) {
-        let Moving { q, force, .. } = moving;
-        let (pos, force) = ([q[0], q[1], q[2]], [force[0], force[1], force[2]]);
+        let Moving { q, qdd, force, .. } = moving;
+        let push = self.push(qdd, force);
+        let (pos, force) = ([q[0], q[1], q[2]], [push[0], push[1], push[2]]);
         out.push(sim_core::Arrow { pos, force, owner_key: "force-drive" });
     }
     fn collision_parts(&self) -> &'static [&'static str] {
@@ -331,6 +324,13 @@ impl Mechanism for Planar {
                 let shape = Shape::Box { size: [tile - 0.002, tile - 0.002, 0.04] };
                 out.parts.push(Part::new("tile", shape, at, [shade, shade + 0.02, shade + 0.05]));
             }
+        }
+        // The coils at work under the mover, a strip for each drive's winding: x, y, z and the turns about them.
+        for k in 0..N {
+            let wide = self.side / N as f64;
+            let shape = Shape::Box { size: [1.6 * self.side, 0.8 * wide, 0.002] };
+            let at = [q[0], q[1] + (k as f64 - 2.5) * wide, -0.0008];
+            out.parts.push(Part::new("motor", shape, at, [0.72, 0.45, 0.2]).seen());
         }
         let bed = Shape::Box { size: [lx + 0.04, ly + 0.04, 0.06] };
         out.parts.push(Part::new("base", bed, [0.5 * lx, 0.5 * ly, -0.07], grey));

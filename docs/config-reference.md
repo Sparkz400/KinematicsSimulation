@@ -1988,7 +1988,7 @@ the models in the [model reference](model-reference.md#stacker-crane-belt-convey
 | `mover.drag_n_s_m` | N s/m | Eddy currents in the floor (`effects.joint_friction`) | 0.1 (bounds 0.02 to 0.5) |
 | `mover.stop_stiffness_n_m`, `stop_damping_n_s_m` | N/m, N s/m | The floor's rim, the floor and, tilted, the mover's edge on it | 100000 (bounds 30000 to 300000), 100 (bounds 30 to 300) |
 | `load.size_m` | m | The payload, a box in the middle of the mover | [0.1, 0.1, 0.06] |
-| `coils.force_constant_n_a` | N/A | Upwards, at the reference gap. The `motor.<k>.torque_constant_nm_a` have to be this over √2 (1, 2), this (3) and this times a quarter of the side (4 to 6) | 3 |
+| `motor.torque_constant_nm_a`, `motor.<k>.torque_constant_nm_a` | N/A, N m/A | Of the drives along x and y, k = 3 upwards, 4 to 6 about the axes, at the reference gap: one upwards of kz goes with kz/√2 along the floor and kz times a quarter of the side about the axes, so that the six drives lose what the coils lose | 2.12132; 3, 0.0885 |
 | `coils.reference_gap_m`, `wavelength_m` | m | Where the constants hold, and the magnets' period λ | 0.001, 0.03 (bounds 0.025 to 0.04) |
 | `coils.max_power_w` | W | `coil-power` | 250 (bounds 150 to 400) |
 | `floor.tile_m`, `x_m`, `y_m` | m | The coil tiles and the floor | 0.24, 0.96, 0.48 |

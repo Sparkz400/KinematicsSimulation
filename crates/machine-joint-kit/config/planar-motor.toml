@@ -261,10 +261,9 @@ stop_damping_n_s_m = 100.0
 [load]
 size_m = [0.1, 0.1, 0.06]
 
-# The coils (see the head of this file). [estimate] throughout; the force constant upwards at the reference gap, from which those of
-# the six drives follow: k_z / sqrt 2 along x and y, k_z a / 4 about the axes ([motor.<k>] has them).
+# The coils (see the head of this file). [estimate] throughout. The drives' force constants hold at the reference gap: k_z = 3 N/A
+# upwards ([motor.3]), k_z / sqrt 2 along x and y ([motor]), k_z a / 4 about the axes ([motor.4] to [motor.6]).
 [coils]
-force_constant_n_a = 3.0
 reference_gap_m = 0.001
 # The magnets' field falls off as e^(-2 pi z / wavelength): 30 mm, a Halbach array of 59 mm with two periods.
 wavelength_m = 0.03
@@ -383,15 +382,16 @@ torque_constant_at_max_current_nm_a = 0.08850
 rotor_inertia_kgm2 = 6.962e-04
 ripple_fraction = 0.0
 
-# [design choice] below the 3 m/s and 20 m/s2 the makers name.
+# [design choice] below the 3 m/s and 20 m/s2 the makers name: at 10 m/s2 with the payload up at 2.5 mm the coils would take 203 W,
+# and 280 W of their 250 with the estimates at their bounds.
 [axis.x]
 max_velocity_m_s = 2.0
-max_acceleration_m_s2 = 10.0
+max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
 [axis.y]
 max_velocity_m_s = 2.0
-max_acceleration_m_s2 = 10.0
+max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
 [axis.z]

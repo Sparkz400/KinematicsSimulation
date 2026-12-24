@@ -8,8 +8,10 @@ use sim_components::Sim;
 /// sum is w^T (A A^T)^-1 w: A A^T has to be diagonal, and its entries the squares of the drives' force constants by one array's.
 #[test]
 fn six_drives_lose_what_the_four_arrays_coils_lose() {
-    let (side, force) = (0.118, 3.0);
-    let d = 0.25 * side;
+    let cfg = PLANAR_MOTOR.config();
+    let k: Vec<f64> =
+        (0..N).map(|k| motor_config(&cfg, MOTOR_IDS[k]).unwrap().f64("motor.torque_constant_nm_a").unwrap()).collect();
+    let d = 0.25 * 0.118;
     // Place, and the direction along the floor.
     let arrays = [([d, d], [1.0, 0.0]), ([-d, d], [0.0, 1.0]), ([-d, -d], [1.0, 0.0]), ([d, -d], [0.0, 1.0])];
     let mut columns = Vec::new();
@@ -17,13 +19,13 @@ fn six_drives_lose_what_the_four_arrays_coils_lose() {
         columns.push([0.0, 0.0, 1.0, y, -x, 0.0]);
         columns.push([fx, fy, 0.0, 0.0, 0.0, x * fy - y * fx]);
     }
-    let one = force / 2.0;
-    let k = constants(force, side);
+    // Upwards the squares of four arrays make up the 3 N/A of the third drive: half of it an array.
+    let one = 3.0 / 2.0;
     for r in 0..6 {
         for c in 0..6 {
             let entry: f64 = columns.iter().map(|a| a[r] * a[c]).sum();
             let own = if r == c { (k[r] / one).powi(2) } else { 0.0 };
-            assert!((entry - own).abs() < 1e-12, "{r}, {c}: {entry}, by the drives {own}");
+            assert!((entry - own).abs() < 1e-5, "{r}, {c}: {entry}, by the drives {own}");
         }
     }
 }
@@ -81,10 +83,34 @@ fn a_tilt_that_leaves_no_gap_is_refused() {
     assert_eq!(p.unreachable(&[0.3, 0.2, 0.0038, 0.0, 0.0576, 0.0], 0.0), Some("error-mover-gap"));
 }
 
-/// A drive whose force constant is not the coils' is refused, with the constant it has to have.
+/// A move timed as fast as the motors allow keeps the coils' loss: 250 W hold 80 % of it, 200 W, along x. Of them the weight takes
+/// 11.08151^2 * 1.8 / 9 * w = 24.5600 w, w = e^(4 pi (z - 1 mm) / 30 mm), and the force 1.13 a along x (1.13 a)^2 * 1.8 / 4.5 * w; the
+/// moment 0.02504275 a about y, 1.8 / 0.0885^2 * w of it squared. At z = 2 mm (w = 1.520256) that is 200 = 37.3375 + a^2 (0.776486 +
+/// 0.219112): a = 12.7821 m/s^2; the controller's setpoint, a spline through the plan's points, went 0.3 % over it. Read off at
+/// 1 m/s^2 alone, as a straight line, the loss let 16.27 m/s^2 through (the cycle's 407 W); so did the force without the magnets' 0.3 kg.
 #[test]
-fn a_force_constant_that_is_not_the_coils_is_refused() {
+fn a_time_optimal_move_keeps_the_coils_loss() {
     let mut cfg = PLANAR_MOTOR.config();
-    cfg.set_text("coils.force_constant_n_a = 4.0").unwrap();
-    assert!(format!("{:?}", assemble(&cfg).err().unwrap()).contains("motor.1.torque_constant_nm_a (2.828427"));
+    for line in [
+        "profile.cycle_timing = \"time_optimal\"",
+        "axis.x.max_acceleration_m_s2 = 40.0",
+        "axis.x.max_jerk_m_s3 = 400.0",
+        "start.pose = [0.1, 0.2, 0.002, 0.0, 0.0, 0.0]",
+        "cycle.segment = [{ target = [0.8, 0.2, 0.002, 0.0, 0.0, 0.0], dwell_s = 0.1, payload = true }, \
+         { target = [0.1, 0.2, 0.002, 0.0, 0.0, 0.0], dwell_s = 0.1, payload = true }]",
+    ] {
+        cfg.set_text(line).unwrap();
+    }
+    let mut sim = Sim::new(&PLANAR_MOTOR, &cfg).unwrap();
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    let power = sim.signal_index("coils.power").unwrap();
+    let (mut sample, mut most, mut highest) = (Vec::new(), 0f64, 0f64);
+    sim.run(1.0, |s| {
+        sample.clear();
+        s.sample(&mut sample);
+        (most, highest) = (most.max(s.control.set_acc[0].abs()), highest.max(sample[power]));
+    });
+    assert!((0.97 * 12.7821..=1.005 * 12.7821).contains(&most), "{most} m/s^2");
+    // The loops and the elastic joints add to the plan's 200 W (217 W); the reserve is there for that.
+    assert!((195.0..=250.0).contains(&highest), "{highest} W");
 }
