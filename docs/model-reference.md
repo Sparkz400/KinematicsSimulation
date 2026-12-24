@@ -3135,7 +3135,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
 - **Inside the motor and its inverter** (`motor_faults.rs`; e the electrical angle p θ, zero where phase a's EMF is). A share m of a phase's turns shorted is a winding of its
   own: EMF m E, resistance m R, inductance m² L. It takes m E² / (R (1 + (ω m L / R)²)) of the rotor and burns it in the winding; the phase makes 1 − 2/3 m sin² e
   of the torque. A transistor that does not switch on takes 1 − sin² e of the torque's half waves of one sign. Two phases crossed turn the current vector the other way
-  round: a servo keeps −cos 2 e, an open-loop motor is itself in a mirror. Three Hall sensors give the middle of each sixth of a turn, 3 / π = 0.955 of the torque on average; with one
+  round: a servo or a closed-loop stepper keeps −cos 2 e, an open-loop motor is itself in a mirror. Three Hall sensors give the middle of each sixth of a turn, 3 / π = 0.955 of the torque on average; with one
   stuck, 2 / π = 0.637. An error of phase a's current sensor is 2/3 of it along phase a, on the q axis −sin e times that. A rotor with a broken bar has a higher
   resistance along one axis that turns with it: at small slip the torque is 1 − x / (1 + x) sin² of the slip's angle, x the resistance added. Not modelled: the heat's own spot
   in the shorted turns, the bar's third-harmonic field, the magnetic pull of an unbalanced rotor.
