@@ -171,7 +171,8 @@ crash = false
 drive_monitoring = false
 
 [geometry]
-pulley_radius_m = 0.05
+# [catalogue] a pulley of 32 teeth for an AT10 belt: 32 * 10 mm / 2 pi. (Until 24 December 2026 50 mm, 31.4 teeth.)
+pulley_radius_m = 0.0509296
 stroke_m = 0.7
 incline_deg = 90.0
 # Shortest free belt span between the carriage and either end.
@@ -184,10 +185,13 @@ carriage_kg = 20.0
 payload_kg = 30.0
 
 [belt]
-stiffness_ea_n = 2.0e6
+# [catalogue] Megadyne AT10, 50 mm wide, steel cords (catalog/megadyne/belts.csv): 8590 N at 0.4 % of stretch, 290 g/m.
+stiffness_ea_n = 2147500.0
+# [chosen] an eighth of the belt's allowable pull.
 pretension_n = 1000.0
 damping_n_s_m = 400.0
-mass_kg_m = 0.3
+# [catalogue] as above.
+mass_kg_m = 0.29
 tooth_pitch_m = 0.005
 tooth_force_n = 2.0
 # With effects.belt_tooth_stiffness: the teeth in mesh on a driven pulley give way, in series with the belt.
@@ -472,8 +476,8 @@ braking_module = false
 
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged.
 [ratings]
-# Placeholder for a belt of this size.
-belt_max_tension_n = 4000.0
+# [catalogue] the AT10-50's allowable pull.
+belt_max_tension_n = 8590.0
 # Below this the teeth can jump.
 belt_min_tension_n = 0.0
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts [estimate]: a lift's
@@ -515,8 +519,10 @@ gearbox_max_input_speed_rpm = 13000.0
 shaft_max_radial_load_n = 4000.0
 # Placeholders for a ball guide of this size: the highest load, and the dynamic load rating C of the
 # life estimate L10 = (C / P)^3 * 50 km.
-guide_max_load_n = 5000.0
-guide_dynamic_load_rating_n = 15000.0
+# [catalogue] two carriages HIWIN HGH20CA (catalog/hiwin/linear_guides.csv): together C =
+# 2 x 27.1 kN for the life L10 = (C / P)^3 * 50 km, and C0 = 2 x 36.68 kN over a static safety of 2 as the highest load.
+guide_max_load_n = 36680.0
+guide_dynamic_load_rating_n = 54200.0
 # [requirement] The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens
 # rates its planetary gearboxes' planet bearings for.
 required_life_h = 20000.0
@@ -554,14 +560,14 @@ gearbox_reference_speed_rpm = 175.0
 gearbox_gearing_wohler_exponent = 8.7
 # The belt's teeth, by Megadyne's MEGALINEAR handbook (02.2026, page 9): the effective pull at a pulley times a
 # service factor against the specific tooth load the teeth allow at the pulley's speed, times the width and the
-# teeth in mesh. Placeholders for a 25 mm AT5 steel-cord belt: the handbook's table for open-ended AT5 (page 52,
-# N/cm per tooth at the pulley's r/min), the factor for low shock loads (1.4, its Table 4), and 10 of the
-# pulley's 25 teeth in mesh (an estimate; the handbook counts at most 12).
+# teeth in mesh. [catalogue] the handbook's table for an open-ended AT10 (catalog/megadyne/belt_tooth_load.csv, N/cm
+# per tooth at the pulley's r/min) and the factor for low shock loads (1.4, its Table 4). [derived] 12 of the pulley's 32
+# teeth in mesh: half of them touch, and the handbook counts at most 12.
 belt_tooth_load_rpm = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0, 200.0, 300.0, 400.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 8000.0]
-belt_tooth_load_n_cm = [35.0, 35.0, 35.0, 34.0, 34.0, 34.0, 32.0, 31.0, 30.0, 29.0, 27.0, 26.0, 24.0, 22.0, 19.0, 18.0, 16.0, 13.0]
-belt_width_mm = 75.0
+belt_tooth_load_n_cm = [83.0, 80.0, 80.0, 80.0, 78.0, 77.0, 73.0, 69.0, 67.0, 65.0, 58.0, 55.0, 48.0, 44.0, 38.0, 33.0, 30.0, 22.0]
+belt_width_mm = 50.0
 belt_service_factor = 1.4
-belt_teeth_in_mesh = 10.0
+belt_teeth_in_mesh = 12.0
 # With effects.belt_span_vibration: how close a span's first sideways mode may come to what the drive excites, as a
 # share of the mode, at steady speed. An estimate: belt makers ask to keep the two apart without a figure; 10 % is the
 # separation usually kept from a resonance.
@@ -706,7 +712,7 @@ ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
 # Bounds around this file's own value, with the relative width the single axis's bounds have around its own (they
 # were the single axis's, copied, and left this file's value outside until 13 December 2026).
-belt.stiffness_ea_n = [1.6e6, 2.4e6]
+belt.stiffness_ea_n = [1.718e6, 2.577e6]
 belt.pretension_n = [667.0, 1333.0]
 belt.damping_n_s_m = [200.0, 800.0]
 belt.tooth_force_n = [1.0, 4.0]

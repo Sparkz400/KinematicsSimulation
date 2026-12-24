@@ -203,9 +203,10 @@ braking_module = false
 [ratings]
 # [estimate] 30 um: a linear motor axis on a 1 um scale.
 settling_tolerance_m = 0.00003
-# [estimate] four carriages of size 25: dynamic load rating of the set, and its highest load.
-guide_dynamic_load_rating_n = 60000.0
-guide_max_load_n = 20000.0
+# [catalogue] four carriages HIWIN HGH25CA (catalog/hiwin/linear_guides.csv): together C = 4 x 34.9 kN for 50 km, and
+# C0 = 4 x 52.82 kN over a static safety of 2 as the highest load.
+guide_dynamic_load_rating_n = 139600.0
+guide_max_load_n = 105640.0
 # The DC link of the S210 converter. [estimate] as for the delta picker.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0

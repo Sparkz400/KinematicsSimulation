@@ -386,9 +386,9 @@ damping_n_s_m = 190.0
 lateral_stiffness_n_m = 2.0e7
 tilt_stiffness_nm_rad = 1.2e4
 damping_n_s_m = 80.0
-# With effects.z_axis_bending [estimate]: the Z axis's bending stiffness E I, an aluminium profile of about 60 x 40 mm
-# (I = 2e-7 m^4, E = 70 GPa); its centre of mass h below the carriage gives way h^3 / (3 E I) more.
-z_axis_bending_stiffness_nm2 = 1.4e4
+# With effects.z_axis_bending: the Z axis's bending stiffness E I. [catalogue] Rexroth strut profile 45x60 on its weak
+# axis (catalog/rexroth/strut_profiles.csv: I = 2.27e-7 m^4, 3.0 kg/m), E = 70 GPa; its centre of mass h below the carriage gives way h^3 / (3 E I) more.
+z_axis_bending_stiffness_nm2 = 15890.0
 # [estimate] How far the belt's two upper vertical runs reach the clamp to either side of the Z axis's line (the pulleys'
 # diameter, 2 x 0.01591 m): as the guide tilts the Z axis by theta the clamp lifts one run's end and lowers the other's
 # by this times theta, which puts the moment (T1 - T3) times it on the lean.
@@ -400,11 +400,11 @@ belt_offset_m = 0.0318
 # [CAD] the drive heads 1354 mm apart (as for geometry); the stroke in their middle [estimate].
 span_m = 1.354
 carriage_at_zero_m = 0.177
-# [estimate] an aluminium profile of about 80 x 80 mm, I = 1.2e-6 m^4, E = 70 GPa.
-bending_stiffness_nm2 = 8.4e4
+# [catalogue] item profile 8 80x80 light (catalog/item/profiles.csv): I = 1.3406e-6 m^4, 5.33 kg/m, with E = 70 GPa.
+bending_stiffness_nm2 = 93842.0
 # With effects.beam_vertical_mode. [estimate] the same profile's mass per metre, about 3.5 kg/m (a light 80 x 80 mm
 # aluminium profile): the first mode's modal mass is 17/35 of the beam's mass in the middle.
-mass_kg_m = 3.5
+mass_kg_m = 5.33
 # [estimate] the damping ratio of the first mode, 1 %: a bolted aluminium structure (0.5 to 3 %).
 damping_ratio = 0.01
 
@@ -911,7 +911,7 @@ tool_flex.tilt_stiffness_nm_rad = [0.6e4, 2.4e4]
 tool_flex.damping_n_s_m = [40.0, 160.0]
 tool_flex.z_axis_bending_stiffness_nm2 = [0.7e4, 2.8e4]
 beam.bending_stiffness_nm2 = [4.2e4, 1.7e5]
-beam.mass_kg_m = [2.0, 6.0]
+beam.mass_kg_m = [4.8, 6.0]
 beam.damping_ratio = [0.003, 0.03]
 idler.inertia_kgm2 = [1.0e-6, 4.0e-6]
 idler.radius_m = [0.010, 0.015]

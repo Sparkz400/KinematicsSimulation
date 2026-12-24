@@ -117,3 +117,50 @@ fn the_deltas_upper_arms_weigh_what_their_tubes_and_hubs_do() {
     }
     assert!(seen >= 10, "{seen} arms");
 }
+
+/// A toothed pulley has whole teeth: 2 pi r is a whole number of the belt's pitch, 5 mm for the shipped AT5 and HTD 5
+/// belts (the AT10's 10 mm is two of them). Until 24 December 2026 the belt axes turned 20 mm pulleys, 2 pi 20 / 5 =
+/// 25.13 teeth of an AT5.
+#[test]
+fn every_toothed_pulley_has_whole_teeth() {
+    let (mut wrong, mut seen) = (Vec::new(), 0);
+    for (name, text) in shipped() {
+        let cfg = Config::parse(&text).unwrap();
+        let Ok(radius) = cfg.f64("geometry.pulley_radius_m") else { continue };
+        let teeth = std::f64::consts::TAU * radius / 0.005;
+        seen += 1;
+        if (teeth - teeth.round()).abs() > 0.01 {
+            wrong.push(format!("{name}: {teeth} teeth"));
+        }
+    }
+    assert!(seen > 15, "{seen} pulleys");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The shipped ball screws are HIWIN's nuts at the preload the config chooses, so naming the same screw changes
+/// nothing. By hand for the 15-10K3-FDC-3 of `portal-c`: C = 9120.18 N and K = 333.4 N/um at 10 % of C (912 N); at 4 %
+/// of C, 365 N, M38 gives 0.8 x 333.4 x 0.4^(1/3) = 196.5 N/um. At 10 % it is the printed 333.4.
+#[test]
+fn a_screw_by_name_keeps_the_configs_preload_class_and_takes_the_stiffness_at_it() {
+    let text = shipped().into_iter().find(|(n, _)| n.ends_with("portal-c.toml")).unwrap().1;
+    let shipped = Config::parse(&text).unwrap();
+    let named = |share: Option<f64>| {
+        let mut cfg = shipped.clone();
+        if let Some(share) = share {
+            cfg.set("screw_z.preload_n", toml::Value::Float(share * 9120.18)).unwrap();
+        }
+        sim_components::catalog::apply_axis(&mut cfg, "15-10K3-FDC-3", None).unwrap();
+        (cfg.f64("screw_z.nut_stiffness_n_m").unwrap(), cfg.f64("screw_z.preload_n").unwrap())
+    };
+    let (k, p) = named(None);
+    assert!((k / 196.5e6 - 1.0).abs() < 1e-3 && (p / 365.0 - 1.0).abs() < 1e-3, "{k} at {p}");
+    for key in ["nut_stiffness_n_m", "preload_n", "dynamic_load_rating_n", "root_diameter_m", "max_dn"] {
+        let key = format!("screw_z.{key}");
+        let mut cfg = shipped.clone();
+        sim_components::catalog::apply_axis(&mut cfg, "15-10K3-FDC-3", None).unwrap();
+        let (is, was) = (cfg.f64(&key).unwrap(), shipped.f64(&key).unwrap());
+        assert!((is / was - 1.0).abs() < 1e-3, "{key}: {is} against the shipped {was}");
+    }
+    let (k, p) = named(Some(0.1));
+    assert!((k / 333.4e6 - 1.0).abs() < 1e-3 && (p / 912.0 - 1.0).abs() < 1e-3, "{k} at {p}");
+}

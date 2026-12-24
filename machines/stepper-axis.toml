@@ -175,7 +175,8 @@ detent_torque = true
 standstill_current_reduction = false
 
 [geometry]
-pulley_radius_m = 0.016
+# [catalogue] a pulley of 20 teeth for an AT5 belt: 20 * 5 mm / 2 pi. (Until 24 December 2026 16 mm, 20.11 teeth.)
+pulley_radius_m = 0.0159155
 stroke_m = 0.5
 incline_deg = 0.0
 # Shortest free belt span between the carriage and either end.
@@ -188,10 +189,13 @@ carriage_kg = 1.0
 payload_kg = 0.5
 
 [belt]
-stiffness_ea_n = 1.5e5
+# [catalogue] Megadyne AT5, 10 mm wide, steel cords (catalog/megadyne/belts.csv): 670 N at 0.4 % of stretch, 35 g/m.
+stiffness_ea_n = 167500.0
+# [chosen] a seventh of the belt's allowable pull.
 pretension_n = 100.0
 damping_n_s_m = 30.0
-mass_kg_m = 0.04
+# [catalogue] as above.
+mass_kg_m = 0.035
 tooth_pitch_m = 0.005
 tooth_force_n = 2.0
 # With effects.belt_tooth_stiffness: the teeth in mesh on a driven pulley give way, in series with the belt.
@@ -479,8 +483,8 @@ braking_module = false
 
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged.
 [ratings]
-# Placeholder for a belt of this size.
-belt_max_tension_n = 1500.0
+# [catalogue] the AT5-10's allowable pull.
+belt_max_tension_n = 670.0
 # Below this the teeth can jump.
 belt_min_tension_n = 0.0
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts.
@@ -516,10 +520,10 @@ line_module_efficiency = 0.98
 # not published; this and the bearing below are a Siemens NRB120's output bearing (Table 7-14 of its configuration
 # manual 01/2023: FR,max 3800 N, here the 1500 N of its 30000 h average kept), not this motor's.
 shaft_max_radial_load_n = 1500.0
-# Placeholders for a ball guide of this size: the highest load, and the dynamic load rating C of the
-# life estimate L10 = (C / P)^3 * 50 km.
-guide_max_load_n = 2000.0
-guide_dynamic_load_rating_n = 5000.0
+# [catalogue] two carriages HIWIN HGH15CA (catalog/hiwin/linear_guides.csv), the smallest of their series: together C =
+# 2 x 14.7 kN for the life L10 = (C / P)^3 * 50 km, and C0 = 2 x 23.47 kN over a static safety of 2 as the highest load.
+guide_max_load_n = 23470.0
+guide_dynamic_load_rating_n = 29400.0
 # [requirement] The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens
 # rates its planetary gearboxes' planet bearings for.
 required_life_h = 20000.0
@@ -562,7 +566,7 @@ gearbox_gearing_wohler_exponent = 8.7
 # pulley's 25 teeth in mesh (an estimate; the handbook counts at most 12).
 belt_tooth_load_rpm = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0, 200.0, 300.0, 400.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 8000.0]
 belt_tooth_load_n_cm = [35.0, 35.0, 35.0, 34.0, 34.0, 34.0, 32.0, 31.0, 30.0, 29.0, 27.0, 26.0, 24.0, 22.0, 19.0, 18.0, 16.0, 13.0]
-belt_width_mm = 25.0
+belt_width_mm = 10.0
 belt_service_factor = 1.4
 belt_teeth_in_mesh = 10.0
 # With effects.belt_span_vibration: how close a span's first sideways mode may come to what the drive excites, as a
@@ -710,7 +714,7 @@ ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
 # Bounds around this file's own value, with the relative width the single axis's bounds have around its own (they
 # were the single axis's, copied, and left this file's value outside until 13 December 2026).
-belt.stiffness_ea_n = [1.2e5, 1.8e5]
+belt.stiffness_ea_n = [1.4e5, 2.0e5]
 belt.pretension_n = [67.0, 133.0]
 belt.damping_n_s_m = [15.0, 60.0]
 belt.tooth_force_n = [1.0, 4.0]

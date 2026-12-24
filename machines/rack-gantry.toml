@@ -178,7 +178,8 @@ gantry_yaw = false
 drive_monitoring = false
 
 [geometry]
-pulley_radius_m = 0.02
+# [catalogue] a pulley of 25 teeth for an AT5 belt: 25 * 5 mm / 2 pi. (Until 24 December 2026 20 mm, 25.13 teeth.)
+pulley_radius_m = 0.0198944
 stroke_x_m = 3.0
 stroke_y_m = 0.5
 # What hangs on the strokes: each belt's length and free spans at zero, the far wheels' places ([design] below).
@@ -195,10 +196,13 @@ y_carriage_kg = 4.0
 payload_kg = 1.0
 
 [belt]
-stiffness_ea_n = 5.0e5
+# [catalogue] Megadyne AT5, 25 mm wide, steel cords (catalog/megadyne/belts.csv): 1805 N at 0.4 % of stretch, 80 g/m.
+stiffness_ea_n = 451250.0
+# [chosen] a sixth of the belt's allowable pull.
 pretension_n = 300.0
 damping_n_s_m = 100.0
-mass_kg_m = 0.1
+# [catalogue] as above.
+mass_kg_m = 0.08
 tooth_pitch_m = 0.005
 tooth_force_n = 2.0
 # With effects.belt_tooth_stiffness: the teeth in mesh on a driven pulley give way, in series with the belt.
@@ -334,11 +338,15 @@ stiffness_t2_nm = 38.0
 # 30 teeth, 19.5283 degrees helix, 200 mm per turn, on a ground rack, backlash-free (a preloaded dual pinion). The joint
 # kit's rack axis's placeholders.
 [rack_x]
+# [catalogue] Neugart's pinion PK1-2-27H-115 (catalog/neugart/pinions_pk1.csv): module 2, 27 teeth, 19 deg 31' 42", so
+# 57.30 mm of pitch diameter, 9590 N of feed force and 0.46 kg; its racks are the NRS20 (catalog/neugart/racks.csv).
+# Until 24 December 2026 30 teeth and 3000 N of no maker.
 module_m = 0.002
-teeth = 30.0
+teeth = 27.0
 helix_angle_deg = 19.5283
+# [estimate] of a ground helical pair.
 efficiency = 0.97
-# Mesh and the rack's mounting, along the travel.
+# [estimate] Mesh and the rack's mounting, along the travel.
 stiffness_n_m = 1.0e8
 # [estimate] The damping ratio of the mass behind the pinion on the mesh's spring (c = 2 zeta sqrt(k m)): 0.026, the
 # mode a rack and double-pinion feed drive's servo sees on a heavy machine tool (Franco, Beudaert, Erkorkmaz, Effect
@@ -346,9 +354,12 @@ stiffness_n_m = 1.0e8
 # Fig. 4b: 35 Hz, 2.6 %), the carriage's rocking with the ram's bend, not the mesh's own: none is published.
 damping_ratio = 0.026
 backlash_m = 0.0
-pinion_inertia_kgm2 = 1.0e-4
-# The pair's permissible feed force, and the application factor K_A for smooth running.
-rated_feed_force_n = 3000.0
+# [estimate] a solid disc of its mass and pitch diameter, m r^2 / 2 = 0.46 kg * 0.02865^2 / 2.
+pinion_inertia_kgm2 = 1.89e-4
+# The pair's permissible feed force, and the application factor K_A.
+# [catalogue] as above.
+rated_feed_force_n = 9590.0
+# [estimate] smooth running.
 service_factor = 1.25
 
 # The bridge's yaw with effects.gantry_yaw [estimate]: the distance between its two X guides (the rack at the first);
@@ -530,8 +541,8 @@ braking_module = false
 
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged.
 [ratings]
-# Placeholder for a belt of this size.
-belt_max_tension_n = 1500.0
+# [catalogue] the AT5-25's allowable pull.
+belt_max_tension_n = 1805.0
 # Below this the teeth can jump.
 belt_min_tension_n = 0.0
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts.
@@ -574,10 +585,10 @@ line_module_efficiency = 0.98
 # the catalogue's gearbox files.
 gearbox_max_input_speed_rpm = 6500.0
 shaft_max_radial_load_n = 3800.0
-# Placeholders for a ball guide of this size: the highest load, and the dynamic load rating C of the
-# life estimate L10 = (C / P)^3 * 50 km.
-guide_max_load_n = 2000.0
-guide_dynamic_load_rating_n = 5000.0
+# [catalogue] two carriages HIWIN HGH15CA (catalog/hiwin/linear_guides.csv), the smallest of their series: together C =
+# 2 x 14.7 kN for the life L10 = (C / P)^3 * 50 km, and C0 = 2 x 23.47 kN over a static safety of 2 as the highest load.
+guide_max_load_n = 23470.0
+guide_dynamic_load_rating_n = 29400.0
 # [requirement] The life the parts are to last, against which the lives below are judged: 20000 h, the life Siemens
 # rates its planetary gearboxes' planet bearings for.
 required_life_h = 20000.0
@@ -760,7 +771,7 @@ motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [2.4, 2.7]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
-belt.stiffness_ea_n = [4.0e5, 6.0e5]
+belt.stiffness_ea_n = [3.61e5, 5.415e5]
 belt.pretension_n = [200.0, 400.0]
 belt.damping_n_s_m = [50.0, 200.0]
 belt.tooth_force_n = [1.0, 4.0]
