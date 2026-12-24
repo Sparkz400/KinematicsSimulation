@@ -291,9 +291,9 @@ delta-d3	Delta picker (3 arms)
 
 $ sim-cli verdicts t-gantry
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1469,1.000,ok,1,not-stated,
-motor-thermal,a,1.272,100.0,ok,K,not-stated,
-motor-s1,a,0.1684,1.270,ok,N m,estimate,
+motor-peak,a,0.1468,1.000,ok,1,estimate,
+motor-thermal,a,1.265,100.0,ok,K,estimate,
+motor-s1,a,0.1679,1.270,ok,N m,estimate,
 ...                                      (40 rows)
 
 $ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep FAIL
@@ -304,8 +304,8 @@ belt-least-tension,,0,0,FAIL,N,not-stated,
 $ sim-cli verdicts t-gantry --bands
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (rows below without their last five columns)
-motor-peak,a,0.1469,1.000,ok,0.1431,0.1542,ok
-motor-thermal,a,1.272,100.0,ok,1.198,1.446,ok
+motor-peak,a,0.1468,1.000,ok,0.1429,0.1539,ok
+motor-thermal,a,1.265,100.0,ok,1.191,1.438,ok
 ...
 
 $ sim-cli analyze t-gantry --set mass.payload_kg=3.5 --out load.csv
@@ -337,8 +337,8 @@ effects.corner_blending,false,true
 
 $ sim-cli margins t-gantry
 run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_frequency_hz,play_margin_db,result
-,a,178.1,57.7,9.93,1.773,277.3,,ok
-,b,170.5,56.1,9.84,1.768,277.3,,ok
+,a,179.9,53.1,9.56,1.823,277.3,,ok
+,b,168.1,56.3,9.96,1.746,277.3,,ok
 
 $ sim-cli accuracy t-gantry --points 3 --repeats 2 --out acc.csv
 Accuracy along ISO 230-2, axis x [m]: B 2.618e-5, R 2.621e-5, E 5.072e-5, M 3.724e-5, A 5.073e-5 (...)

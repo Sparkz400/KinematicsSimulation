@@ -238,7 +238,7 @@ fn a_cable_chain_is_as_heavy_as_its_cables_make_it() {
     let entry = file("t-gantry.toml");
     let cfg = resolved(entry, &[("cable_chain", "2400.02.250.0")]);
     has(&cfg, "cable_chain.mass_kg_m", 2.27);
-    has(&cfg, "cable_chain.length_at_zero_m", 0.392699);
+    has(&cfg, "cable_chain.length_at_zero_m", 0.125 * std::f64::consts::PI);
     assert!(cfg.bool("effects.cable_chain").unwrap());
     let mut own = named(entry, &[("cable_chain", "2400.02.250.0")]);
     set_config_text(entry, &mut own, "cable_chain.cables_kg_m = 0.5").unwrap();
