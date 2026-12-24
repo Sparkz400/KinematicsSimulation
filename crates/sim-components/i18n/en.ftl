@@ -1607,6 +1607,7 @@ step-too-large = The file is too large or too complex; the rest was left out.
 step-skipped-face = Face left out; the masses of this solid are not reliable
 step-skipped-item = Unsupported geometry left out
 step-skipped-placement = Part left out, its placement cannot be read
+step-skipped-more = More was left out than is listed here; further notes
 material-steel = Steel
 material-stainless = Stainless steel
 material-aluminium = Aluminium

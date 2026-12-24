@@ -3085,7 +3085,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   took 61 s instead of 7.6 s).
 - **Rule modes, failures with no half, and selectors** (`wear.toml`): a rule's law is a factor (`scale`, the default) or an amount
   added (`mode = "add"`: a backlash that starts from 0 cannot be scaled); `also` groups give a fault more than one law (a belt that
-  hardens gets stiffer and less damped); `discrete` gives the whole change from severity 0.5 up; `slider = false` keeps a rule out of
+  hardens gets stiffer and less damped); `discrete` gives the whole change from severity 0.5 up (a thousand times the friction stops a part within microseconds: while such a fault lasts, the step is cut finer for it, up to 256 times, and the run takes that much longer); `slider = false` keeps a rule out of
   the maintenance slider where it would count a value twice or contradict another. A fault part `guide.x` names the rule `guide` and
   the selector `x`, which picks the values whose first dotted segment ends in `_x` or that have a segment `x`; a part the machine lists
   itself (a belt section `belt.1`) is taken first. A fault whose rule has no value the scale could change (all zero) is refused as one

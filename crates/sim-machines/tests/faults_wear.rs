@@ -237,6 +237,32 @@ fn wear_is_refused_where_nothing_would_change() {
     assert!(matches!(error, ConfigError::Part("error-fault-needs-value", _)), "{error:?}");
 }
 
+/// A refusal that names a switch names one the machine has: whoever follows it must not be told the switch does not exist (the
+/// belt faults of a screw axis asked for `effects.belt_stretch`, which that machine's config refuses).
+#[test]
+fn a_refusal_names_only_switches_the_machine_has() {
+    let mut wrong = Vec::new();
+    for id in ["screw-axis", "overhead-crane", "disc-cam"] {
+        let entry = find(id).unwrap();
+        let cfg = entry.config();
+        let mut switches: Vec<String> = sim_components::inject::fault_table(entry, &cfg)
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| row.refused.filter(|(key, _)| *key == "error-fault-needs-effect"))
+            .flat_map(|(_, named)| named.split(" / ").map(str::to_owned).collect::<Vec<_>>())
+            .collect();
+        switches.sort();
+        switches.dedup();
+        for switch in switches {
+            let set = sim_components::set_config_text(entry, &mut cfg.clone(), &format!("{switch} = true"));
+            if let Err(e) = set {
+                wrong.push(format!("{}: {switch}: {e:?}", entry.id));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The slider at 0.5 sets every kind of wear the machine has values for to severity 0.5: the plant is the one of the same
 /// faults listed one by one, and the machine without wear (level 0) is the healthy one.
 #[test]
@@ -735,4 +761,20 @@ fn a_snapped_cable_holds_nothing_and_its_strain_is_the_fault_row() {
     sim.run(0.3, |_| {});
     let away = sim.state.iter().zip(&healthy).take(2).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
     assert!(away > 0.01, "the platform moved {away} m from where the whole machine holds it");
+}
+
+/// A shaft, a joint and a guide that seize while the machine runs come to rest, and what the drives go on supplying is all
+/// accounted for. By hand for the crank's joint: 1000 N m over 0.01 rad/s on 0.024 kg m^2 is a rate of 4.2e6 1/s at rest, 66
+/// in a sub-step of 15.6 us, where the integrator (RK4) holds 2.78: before the step was cut finer for it, the joint
+/// trembled and booked 0.4 of the supply as losses nobody had supplied.
+#[test]
+fn a_seized_part_comes_to_rest_and_loses_only_what_it_is_given() {
+    for (id, part) in [("single-axis", "gearbox"), ("slider-crank", "joint"), ("screw-axis", "guide")] {
+        let entry = find(id).unwrap();
+        let from = format!(r#"fault = [{{ part = "{part}", kind = "seized", severity = 1.0, start_s = 0.2 }}]"#);
+        let mut sim = Sim::new(entry, &with(entry, &entry.config(), &[from])).unwrap();
+        let budget = sim_components::analysis::analyse_cycle(&mut sim).unwrap().budget.unwrap();
+        let off = budget.unaccounted() / budget.supply;
+        assert!(off.abs() < sim_components::analysis::BUDGET_TOLERANCE, "{id}: {off:e} of {} J", budget.supply);
+    }
 }

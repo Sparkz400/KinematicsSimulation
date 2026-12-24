@@ -528,6 +528,11 @@ pub struct Injection {
     pub riding: f64,
 }
 
+/// Whether the machine's config takes a switch, on or off.
+fn has_switch(cfg: &Config, switch: &str) -> bool {
+    cfg.bool(switch).is_ok() || crate::analysis::RATINGS_BEYOND_DEFAULT.contains(&switch)
+}
+
 /// The strain a build error puts on the belts, and the change of the pretension that makes, N: a tooth too few or too many over the
 /// loop's length (`belt_loop_per_travel` times the longest linear travel), or the growth the tensioner did not follow. A belt that
 /// is too long keeps a twentieth of its pretension: it hangs, it does not push.
@@ -671,13 +676,13 @@ impl Injection {
             // the effect that makes the model read it is off.
             let machine_owns = machine_parts.iter().any(|p| p.id == part && p.kinds.contains(&kind.as_str()));
             if !machine_owns && let Some((rule, selector)) = crate::wear::resolve(&part, &kind) {
-                if !rule.effect_on(cfg) {
-                    return Err(ConfigError::Part(
-                        "error-fault-needs-effect",
-                        format!("effects.{}", rule.needs_any.join(" / effects.")),
-                    ));
+                // Of the switches the rule names those this machine has: without one it has no such part.
+                let switches: Vec<String> =
+                    rule.needs_any.iter().map(|e| format!("effects.{e}")).filter(|e| has_switch(cfg, e)).collect();
+                if !rule.effect_on(cfg) && !switches.is_empty() {
+                    return Err(ConfigError::Part("error-fault-needs-effect", switches.join(" / ")));
                 }
-                if !rule.active(cfg, selector) {
+                if !rule.effect_on(cfg) || !rule.active(cfg, selector) {
                     let keys: Vec<String> = rule.groups().iter().flat_map(|g| g.keys.clone()).collect();
                     return Err(ConfigError::Part("error-fault-needs-value", keys.join(", ")));
                 }
@@ -794,7 +799,9 @@ impl Injection {
             if let Some(needs) = listed.needs {
                 let switch = if needs.contains('.') { needs.to_string() } else { format!("effects.{needs}") };
                 if cfg.bool(&switch) != Ok(true) {
-                    return Err(ConfigError::Part("error-fault-needs-effect", switch));
+                    let has = has_switch(cfg, &switch);
+                    let key = if has { "error-fault-needs-effect" } else { "error-fault-needs-value" };
+                    return Err(ConfigError::Part(key, switch));
                 }
             }
             // A stepper's and an induction motor's models have no magnet flux to lose: refused, not silently without effect.

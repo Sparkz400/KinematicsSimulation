@@ -253,14 +253,79 @@ pub const CABLE_COLOR: [f32; 3] = [0.95, 0.45, 0.05];
 pub const HOSE_COLOR: [f32; 3] = [0.15, 0.35, 0.75];
 
 /// A motor's cable through `points`, laid smoothly; only to be seen. [estimate] 9 mm thick, a servo motor's hybrid cable of
-/// some 1.5 mm2.
+/// some 1.5 mm2. It goes round the motors drawn so far.
 pub fn motor_cable(out: &mut Vec<Part>, points: &[V3]) {
     let from = out.len();
-    line(out, "motor-cable", &smooth(points, 6), 0.009, CABLE_COLOR);
+    let mut way = smooth(points, 6);
+    for motor in out.iter().filter(|p| p.id == MOTOR_PART) {
+        go_round(&mut way, motor);
+    }
+    line(out, "motor-cable", &way, 0.009, CABLE_COLOR);
     out[from..].iter_mut().for_each(|p| p.visual = true);
     // Its connector where it leaves the machine or goes into a chain.
     if let Some(end) = points.last() {
         out.push(Part::new("cable-plug", Shape::Box { size: [0.024, 0.024, 0.02] }, *end, [0.2, 0.21, 0.23]).seen());
+    }
+}
+
+/// Leads what of a line runs through a box past its nearest side, 2 cm off where there is room, with as many points as before. The line may
+/// begin and end on the box.
+fn go_round(line: &mut [V3], part: &Part) {
+    let Shape::Box { size } = part.shape else { return };
+    let axes = part.axes();
+    let own = |p: V3| axes.map(|a| dot(a, sub(p, part.pos)));
+    let off = |p: &V3| (0..3).map(|k| own(*p)[k].abs() - 0.5 * size[k].abs()).fold(f64::NEG_INFINITY, f64::max);
+    // Closer where it ends beside another motor's plug, in less room than that.
+    let near = [line.first(), line.last()].into_iter().flatten().map(off).filter(|d| *d > 0.005);
+    let room = near.fold(0.02, f64::min);
+    let half = size.map(|s| 0.5 * s.abs() + room);
+    let back = |p: V3| (0..3).fold(part.pos, |at, k| add(at, scale(axes[k], p[k])));
+    // Whether the way from a to b passes through: the span of it that lies between each pair of sides.
+    let through = |a: V3, b: V3| {
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for k in 0..3 {
+            let run = b[k] - a[k];
+            if run.abs() < 1e-12 {
+                if a[k].abs() >= half[k] {
+                    return false;
+                }
+                continue;
+            }
+            let ends = [(-half[k] - a[k]) / run, (half[k] - a[k]) / run];
+            from = from.max(ends[0].min(ends[1]));
+            to = to.min(ends[0].max(ends[1]));
+        }
+        to - from > 1e-6
+    };
+    let points: Vec<V3> = line.iter().map(|p| own(*p)).collect();
+    let outside = |p: &V3| (0..3).any(|k| p[k].abs() >= half[k]);
+    let (Some(first), Some(last)) = (points.iter().position(outside), points.iter().rposition(outside)) else { return };
+    let crosses = |i: &usize| through(points[*i], points[*i + 1]);
+    let (Some(mut i), Some(j)) = ((first..last).find(crosses), (first..last).rfind(crosses)) else { return };
+    let mut j = j + 1;
+    // Two corners need two points between.
+    while j - i < 3 {
+        match (j < last, i > first) {
+            (true, _) => j += 1,
+            (_, true) => i -= 1,
+            _ => return,
+        }
+    }
+    let (a, b) = (points[i], points[j]);
+    let sides = (0..6).filter_map(|side| {
+        let (k, at) = (side / 2, if side % 2 == 0 { half[side / 2] } else { -half[side / 2] });
+        let [c, d] = [a, b].map(|mut p| {
+            // One that is further out there stays.
+            p[k] = if p[k] * at.signum() > at.abs() { p[k] } else { at };
+            p
+        });
+        let long = norm(sub(c, a)) + norm(sub(d, c)) + norm(sub(b, d));
+        (!through(a, c) && !through(d, b)).then_some((long, c, d))
+    });
+    let Some((_, c, d)) = sides.min_by(|x, y| x.0.total_cmp(&y.0)) else { return };
+    let between = (j - i - 2) as f64;
+    for (n, p) in line[i + 1..j].iter_mut().enumerate() {
+        *p = back(mix(c, d, n as f64 / between));
     }
 }
 

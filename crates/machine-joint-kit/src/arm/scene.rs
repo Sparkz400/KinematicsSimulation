@@ -403,9 +403,11 @@ impl Arm {
             let foot = edge.iter().map(|p| add(*p, [0.0, apart, 0.0]));
             foot.chain(links.flat_map(|i| beside(i, 0.02 + apart))).collect()
         };
-        if self.track.is_none() && !plugs.is_empty() {
+        let hose = self.attached && self.payload.mass > 0.0;
+        let lines = plugs.len() + usize::from(hose);
+        if self.track.is_none() && lines > 0 {
             // What holds the lines side by side where they come over the floor.
-            let wide = 0.01 * (plugs.len() + 1) as f64;
+            let wide = 0.01 * (lines + 1) as f64;
             let middle = add(edge[0], [0.0, 0.5 * wide - 0.01, 0.0]);
             out.push(Part::new("bracket", Shape::Box { size: [0.03, wide, 0.016] }, middle, [0.45, 0.45, 0.48]).seen());
         }
@@ -421,7 +423,7 @@ impl Arm {
             way.extend([*out_of, *plug]);
             draw::motor_cable(out, &way);
         }
-        if self.attached && self.payload.mass > 0.0 {
+        if hose {
             let mut way = trunk(ends.len() - 1, plugs.len());
             way.push(add(flange, scale(apply(&bend[frames.len()].0, [0.0, 0.0, 1.0]), 0.03)));
             draw::hose(out, &way);

@@ -536,3 +536,104 @@ fn the_geneva_pin_runs_in_the_slots() {
     assert!(inside > -2e-4, "{:.3} mm in the metal", 1e3 * inside);
     assert!(index > 20, "in a slot in {index} of 400 scenes");
 }
+
+/// No motor's cable runs through a motor, at rest and over the cycle. It may be 1 cm in: the last two motors of an arm stand
+/// so close that the plug of one is in the other.
+#[test]
+fn the_motors_cables_go_round_the_motors() {
+    over_all(|entry| {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut worst = std::collections::BTreeMap::<usize, (f64, String)>::new();
+        for at in [0.0, 0.3, 0.8, 1.7] {
+            if at > 0.0 && sim.time() == 0.0 {
+                sim.command(Command::StartCycle).unwrap();
+            }
+            sim.run(at - sim.time(), |_| {});
+            let parts = scene(&mut sim).parts;
+            for (i, cable) in parts.iter().enumerate().filter(|(_, p)| p.id == "motor-cable") {
+                let Shape::Segment { to, .. } = cable.shape else { panic!("{}", cable.id) };
+                for (j, motor) in parts.iter().enumerate().filter(|(_, p)| p.id == "motor") {
+                    let Shape::Box { size } = motor.shape else { continue };
+                    let deep = |p: V3| {
+                        let own = motor.axes().map(|a| dot(a, sub(p, motor.pos)));
+                        (0..3).map(|k| 0.5 * size[k] - own[k].abs()).fold(f64::INFINITY, f64::min)
+                    };
+                    let on_the_way = (0..=20).map(|k| add(cable.pos, scale(sub(to, cable.pos), 0.05 * k as f64)));
+                    let deep = on_the_way.map(deep).fold(f64::NEG_INFINITY, f64::max);
+                    if deep > 0.01 && worst.get(&j).is_none_or(|w| w.0 < deep) {
+                        worst.insert(j, (deep, format!("at {at} s piece {i} is {:.0} mm in motor {j}", 1e3 * deep)));
+                    }
+                }
+            }
+        }
+        worst.into_values().map(|w| w.1).collect()
+    });
+}
+
+/// The holder on the floor holds every line that begins there, the gripper's hose too: by hand, n lines 10 mm apart and
+/// as much of it again outside the first and the last make it 10 (n + 1) mm wide.
+#[test]
+fn an_arm_s_lines_all_begin_in_their_holder() {
+    for id in ["urdf-arm", "palletiser", "scara"] {
+        let entry = sim_machines::find(id).unwrap();
+        let parts = scene(&mut Sim::new(entry, &entry.config()).unwrap()).parts;
+        let holder = parts.iter().find(|p| p.id == "bracket").unwrap();
+        let Shape::Box { size } = holder.shape else { panic!("{id}") };
+        let here = |p: &&Part| ["motor-cable", "hose"].contains(&p.id) && norm(sub(p.pos, holder.pos)) < 0.1;
+        let begin = parts.iter().filter(here).filter(|p| (p.pos[0] - holder.pos[0]).abs() < 1e-9);
+        let lines: Vec<f64> = begin.map(|p| p.pos[1] - holder.pos[1]).collect();
+        assert!(
+            lines.len() > 2 && (size[1] - 0.01 * (lines.len() + 1) as f64).abs() < 1e-9,
+            "{id}: {size:?} {lines:?}"
+        );
+        assert!(lines.iter().all(|y| y.abs() < 0.5 * size[1] - 0.009), "{id}: {size:?} {lines:?}");
+    }
+}
+
+/// The CoreXY's far pulleys stand across from the gantry's beams (0.6 m by its file): each wheel that stands still in the drawing
+/// has a beam or a bar from it within its reach (the wheel's radius and half a beam), none hangs in its belt alone.
+#[test]
+fn a_wheel_across_from_the_beams_is_carried() {
+    let entry = subjects().into_iter().find(|e| e.id == "corexy").unwrap();
+    let mut sim = Sim::new(entry, &entry.config()).unwrap();
+    let first = scene(&mut sim).parts;
+    sim.command(Command::StartCycle).unwrap();
+    sim.run(0.5, |_| {});
+    let later = scene(&mut sim).parts;
+    let wheels = first.iter().zip(&later).filter(|(a, b)| ["pulley", "idler"].contains(&a.id) && a.pos == b.pos);
+    let carried: Vec<f64> = wheels
+        .map(|(wheel, _)| {
+            let bars = first.iter().filter(|p| ["beam", "strut"].contains(&p.id));
+            bars.map(|b| norm(sub(nearest(b, wheel.pos), wheel.pos))).fold(f64::INFINITY, f64::min)
+        })
+        .collect();
+    println!("{carried:?}");
+    assert!(carried.len() > 3 && carried.iter().all(|d| *d < 0.1), "{carried:?}");
+}
+
+/// Where a press's frame stretches under the force, the tool's point stays on the ram as it is drawn, a thousand times as
+/// far off too: on top of the ram, which is 60 mm high and drawn about its middle.
+#[test]
+fn a_presss_tool_stays_on_its_ram_however_large_the_stretch_is_drawn() {
+    let mut presses = 0;
+    for entry in sim_machines::MACHINES.iter().filter(|e| e.id.contains("press")) {
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let at = |sim: &Sim, exaggeration: f64| {
+            let mut scene = Scene { exaggeration, ..Scene::default() };
+            sim.scene(&mut scene);
+            let ram = scene.parts.iter().find(|p| p.id == "ram").unwrap().pos;
+            (scene.tool.unwrap(), [ram[0], ram[1], ram[2] + 0.03])
+        };
+        presses += 1;
+        sim.command(Command::StartCycle).unwrap();
+        let mut most = 0.0f64;
+        for _ in 0..40 {
+            sim.run(0.05, |_| {});
+            let (true_size, (tool, ram)) = (at(&sim, 1.0).1, at(&sim, 1000.0));
+            most = most.max(ram[2] - true_size[2]);
+            assert!((0..3).all(|i| (tool[i] - ram[i]).abs() < 1e-9), "{}: {tool:?} {ram:?}", entry.id);
+        }
+        assert!(most > 0.05, "{}: the frame did not stretch: {most}", entry.id);
+    }
+    assert!(presses > 0);
+}

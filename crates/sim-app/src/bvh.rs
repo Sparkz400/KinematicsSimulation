@@ -163,22 +163,23 @@ impl Bvh {
         }
     }
 
-    /// The nearest points of this body and `other`, whose own axes `there` puts into this one's, if they are nearer than
-    /// `best`: one on each, in this one's axes. The same point twice where the surfaces cross. `there` may not shear.
-    pub fn nearest(&self, other: &Bvh, there: &Affine3A, best: f32) -> Option<(Vec3, Vec3, f32)> {
+    /// The nearest points of this body, which `here` puts into the scene, and `other`, which `there` does, if they are nearer
+    /// than `best`: one on each, in the scene, whose lengths alone count (a part may be drawn stretched). The same point
+    /// twice where the surfaces cross.
+    pub fn nearest(&self, here: &Affine3A, other: &Bvh, there: &Affine3A, best: f32) -> Option<(Vec3, Vec3, f32)> {
         if self.nodes.is_empty() || other.nodes.is_empty() {
             return None;
         }
-        // Each box of the other as this one's axes have it: a box round the turned one.
-        let turned = [there.matrix3.x_axis.abs(), there.matrix3.y_axis.abs(), there.matrix3.z_axis.abs()];
-        let moved = |n: &Node| {
-            let (middle, half) = (there.transform_point3a((n.low + n.high) / 2.0), (n.high - n.low) / 2.0);
-            let half = turned[0] * half.x + turned[1] * half.y + turned[2] * half.z;
+        // Each box as the scene has it: a box round the turned one.
+        let moved = |n: &Node, at: &Affine3A| {
+            let (middle, half) = (at.transform_point3a((n.low + n.high) / 2.0), (n.high - n.low) / 2.0);
+            let axes = at.matrix3;
+            let half = axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z;
             (middle - half, middle + half)
         };
         let apart = |a: &Node, b: &Node| {
-            let (low, high) = moved(b);
-            (a.low - high).max(low - a.high).max(Vec3A::ZERO).length()
+            let ((low, high), (from, to)) = (moved(a, here), moved(b, there));
+            (low - to).max(from - high).max(Vec3A::ZERO).length()
         };
         let (mut best, mut found) = (best, None);
         let mut stack = vec![(0u32, 0u32, apart(&self.nodes[0], &other.nodes[0]))];
@@ -189,7 +190,7 @@ impl Bvh {
             let (a, b) = (&self.nodes[i as usize], &other.nodes[j as usize]);
             if a.count > 0 && b.count > 0 {
                 for t in &self.triangles[a.first as usize..(a.first + a.count) as usize] {
-                    let t = [t[0], t[0] + t[1], t[0] + t[2]];
+                    let t = [t[0], t[0] + t[1], t[0] + t[2]].map(|p| here.transform_point3a(p));
                     for s in &other.triangles[b.first as usize..(b.first + b.count) as usize] {
                         let s = [s[0], s[0] + s[1], s[0] + s[2]].map(|p| there.transform_point3a(p));
                         let (p, q) = nearest_of_triangles(&t, &s);
@@ -404,12 +405,12 @@ mod tests {
             Transform::from_xyz(x, y, 0.1).with_rotation(turn).compute_affine()
         };
         let reach = 0.2 * 2f32.sqrt();
-        let (p, q, d) = a.nearest(&b, &at(2.0, 0.0), f32::INFINITY).unwrap();
+        let (p, q, d) = a.nearest(&Affine3A::IDENTITY, &b, &at(2.0, 0.0), f32::INFINITY).unwrap();
         assert!((d - (1.5 - reach)).abs() < 1e-5, "{d}");
         assert!((p.x - 0.5).abs() < 1e-5 && (q.x - 2.0 + reach).abs() < 1e-5 && (p.z - 0.1).abs() < 1e-5);
-        let (_, _, d) = a.nearest(&b, &at(2.0, 2.0), f32::INFINITY).unwrap();
+        let (_, _, d) = a.nearest(&Affine3A::IDENTITY, &b, &at(2.0, 2.0), f32::INFINITY).unwrap();
         assert!((d - (1.5 - reach).hypot(1.3)).abs() < 1e-5, "{d}");
-        assert_eq!(a.nearest(&b, &at(0.6, 0.0), f32::INFINITY).unwrap().2, 0.0);
-        assert!(a.nearest(&b, &at(2.0, 0.0), 0.5).is_none(), "nothing nearer than that");
+        assert_eq!(a.nearest(&Affine3A::IDENTITY, &b, &at(0.6, 0.0), f32::INFINITY).unwrap().2, 0.0);
+        assert!(a.nearest(&Affine3A::IDENTITY, &b, &at(2.0, 0.0), 0.5).is_none(), "nothing nearer than that");
     }
 }

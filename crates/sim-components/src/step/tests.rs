@@ -393,7 +393,7 @@ fn faces_without_seams() {
     let circle = |r: f64, z: f64, back: bool| -> Vec<(V3, V3)> {
         let f = Frame { o: frame.out([0.0, 0.0, z]), ..frame };
         let start = f.out([r, 0.0, 0.0]);
-        let edge = mesh::edge(&geom::Curve::Ellipse(f, r, r), back, start, start, 1e-5, &file);
+        let edge = mesh::edge(&geom::Curve::Ellipse(f, r, r), back, start, start, 1e-5, &file).unwrap();
         edge.points.into_iter().zip(edge.mids).collect()
     };
     let area = |shape: Shape, lines: &[Vec<(V3, V3)>]| {

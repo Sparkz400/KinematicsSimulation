@@ -315,8 +315,9 @@ pub fn watch(
                     files.read += 1;
                     Stage::Read(worlds.add(WorldAsset::new(world)))
                 }
-                Some(Err(why)) => {
-                    state.model.say(why);
+                Some(Err((key, what))) => {
+                    // The file's own words, which may be one line of many megabytes.
+                    state.model.say((key, what.chars().take(200).collect()));
                     Stage::Refused
                 }
                 None => continue,
