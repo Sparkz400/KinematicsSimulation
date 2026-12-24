@@ -790,7 +790,8 @@ fn a_break_to_come_leaves_the_mode_shapes_alone() {
     }
 }
 
-/// What the motors of the six-axis arm hold at rest, without friction, loss and ripple; and where its flange stands.
+/// What the motors of the six-axis arm hold at rest, without friction, loss and ripple, on average over a second (at a single
+/// instant the encoders' steps show in it, 2 % of the water's weight on macOS); and where its flange stands.
 fn at_rest(edits: &[&str], faults: &str) -> (Vec<f64>, Vec<f64>) {
     let quiet = ["joint_friction", "motor_friction", "gearbox_drag", "gearbox_efficiency", "torque_ripple"];
     let mut all = vec![IN_TOOL_SPACE.to_string()];
@@ -798,7 +799,12 @@ fn at_rest(edits: &[&str], faults: &str) -> (Vec<f64>, Vec<f64>) {
     all.extend(edits.iter().map(|e| e.to_string()));
     let mut sim = sim("urdf-arm", &all.iter().map(|e| e.as_str()).collect::<Vec<_>>(), faults);
     sim.run(1.0, |_| {});
-    (sim.torque.clone(), tool(&sim))
+    let (mut held, mut steps) = (vec![0.0; sim.torque.len()], 0.0);
+    sim.run(1.0, |sim| {
+        steps += 1.0;
+        held.iter_mut().zip(&sim.torque).for_each(|(sum, torque)| *sum += torque);
+    });
+    (held.iter().map(|sum| sum / steps).collect(), tool(&sim))
 }
 
 /// How far joint 2 leans link 2 of the arm at rest there: its centre's lever over its height, from the elbow's place.

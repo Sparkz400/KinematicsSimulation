@@ -138,7 +138,10 @@ function Test-App {
     $null = $run.Handle
     if (-not $run.WaitForExit(600000)) { $run.Kill(); Get-Content "$env:RUNNER_TEMP\app.txt" -Tail 40; throw 'sim-app did not end within 10 minutes' }
     $drawn = (Test-Path $picture) -and (Get-Item $picture).Length -gt 10000
-    if ($run.ExitCode -ne 0 -or -not $drawn) { Get-Content "$env:RUNNER_TEMP\app.txt" | Where-Object { $_ -notmatch "command_queue" } | Select-Object -Last 40 }
+    if ($run.ExitCode -ne 0 -or -not $drawn) {
+        # The first message is the cause; the many of the last kind are from its own end.
+        Get-Content "$env:RUNNER_TEMP\app.txt" | Where-Object { $_ -notmatch "command_queue" } | Select-Object -First 40
+    }
     Confirm-That "sim-app starts and ends ($($run.ExitCode))" ($run.ExitCode -eq 0)
     Confirm-That 'it drew its window' $drawn
 }
