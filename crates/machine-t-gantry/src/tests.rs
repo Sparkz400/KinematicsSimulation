@@ -1900,9 +1900,9 @@ fn the_report_names_the_source_of_each_exct_30_value() {
     let tags = sources(EXCT_30_CONFIG);
     let tag = |path: &str| tags.get(path).map(String::as_str);
     assert_eq!(tag("drive.encoder_counts_per_rev"), Some("[catalogue]"));
-    assert_eq!(tag("drive.velocity_filter_s"), None, "the encoder's tag is not the filters'");
+    assert_eq!(tag("drive.velocity_filter_s"), Some("[chosen]"), "the encoder's tag is not the filters'");
     assert_eq!(tag("geometry.span_min_m"), Some("[cad]"));
-    assert_eq!(tag("geometry.z_com_drop_m"), None, "a [cad] line marks one key");
+    assert_eq!(tag("geometry.z_com_drop_m"), Some("[estimate]"), "a [cad] line marks one key");
     assert_eq!(tag("thermal.guide_resistance_k_w"), Some("[estimate]"), "a tag at the end of the line");
     assert_eq!(tag("thermal_feedback.reference_c"), Some("[catalogue]"));
     assert_eq!(tag("mass.carriage_kg"), Some("[catalogue]"));

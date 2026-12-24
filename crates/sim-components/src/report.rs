@@ -243,6 +243,11 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The mark of a value in `sources`: its own, or that of the list or inline table it stands in.
+pub fn mark<'a>(sources: &'a BTreeMap<String, String>, path: &str) -> Option<&'a String> {
+    sources.get(path).or_else(|| mark(sources, path.rsplit_once('.')?.0))
+}
+
 /// The report of a config: `text` is the config file as read (for its comments), `source` names where it came from,
 /// `named` is the file with the parts named for this run in `[parts]` and not yet resolved, and `cfg` the config the
 /// run uses (`named`, resolved or not, with whatever was set on top). With `bands`, the error bands of `verdict_bands`
@@ -1316,6 +1321,8 @@ i = 1
         assert_eq!(get("cycle.segment.g"), Some("[chosen] / [estimate]"), "a list of tables: every tag of a key in it");
         assert_eq!(get("cycle.segment.h"), Some("[chosen]"), "after a list over several lines");
         assert_eq!(s.len(), 13, "{s:?}");
+        assert_eq!(mark(&s, "cycle.segment.h.share").unwrap(), "[chosen]", "in a list of inline tables: the list's");
+        assert_eq!(mark(&s, "belt.f"), None);
     }
 
     #[test]

@@ -215,8 +215,8 @@ fn the_file_and_the_crate_agree_with_the_beam_mode_at_a_leaning_state() {
 fn the_beams_vertical_mode_is_where_the_hand_value_has_it() {
     let m = file_machine(&["effects.beam_vertical_mode = true", "belt.stiffness_ea_n = 1.0e11"]);
     let riding = 0.08 * (4.0 * 0.15 + 2.0 * 0.5) + 0.08 * (4.0 * 0.15 + 2.0 * 1.0) / 3.0;
-    let by_hand =
-        (48.0 * 93842.0 / 1.3f64.powi(3) / (4.0 + 7.0 + riding + 17.0 / 35.0 * 5.33 * 1.3)).sqrt() / std::f64::consts::TAU;
+    let by_hand = (48.0 * 93842.0 / 1.3f64.powi(3) / (4.0 + 7.0 + riding + 17.0 / 35.0 * 5.33 * 1.3)).sqrt()
+        / std::f64::consts::TAU;
     assert!((by_hand - 59.717).abs() < 0.001, "{by_hand}");
     let hz = m.resonance_hz(&[0.5, 0.25]).unwrap();
     assert!((hz - by_hand).abs() < 1e-3 * by_hand, "{hz} Hz against {by_hand} Hz");
@@ -245,7 +245,8 @@ fn the_beam_rests_at_its_sag_and_its_damping_is_in_the_budget() {
     m.tool_state(&state, &mut pos, &mut vel);
     assert!((pos[1] - 0.25).abs() < 1e-12, "the tool is at {}", pos[1]);
     state[7 + 6] = 0.1;
-    let c = 2.0 * 0.01 * (48.0 * 93842.0 / 1.3f64.powi(3) * (11.0 + 0.208 / 3.0 + 0.128 + 17.0 / 35.0 * 5.33 * 1.3)).sqrt();
+    let c =
+        2.0 * 0.01 * (48.0 * 93842.0 / 1.3f64.powi(3) * (11.0 + 0.208 / 3.0 + 0.128 + 17.0 / 35.0 * 5.33 * 1.3)).sqrt();
     assert!((c - 109.284).abs() < 0.001, "{c}");
     let power = signals_ending(m.as_ref(), &state, &torque, "power.beam");
     assert!((power[0] - c * 0.01).abs() < 1e-9 * c, "{} W against {} W", power[0], c * 0.01);

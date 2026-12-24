@@ -164,3 +164,38 @@ fn a_screw_by_name_keeps_the_configs_preload_class_and_takes_the_stiffness_at_it
     let (k, p) = named(Some(0.1));
     assert!((k / 333.4e6 - 1.0).abs() < 1e-3 && (p / 912.0 - 1.0).abs() < 1e-3, "{k} at {p}");
 }
+
+/// Every number of a shipped config, of its `[bounds]` and of the example lines says where it comes from: `[catalogue]`,
+/// `[cad]`, `[derived]`, `[requirement]`, `[chosen]`, `[estimate]` or "placeholder" in the comment on its line, above its
+/// block or above its table's header (`report::sources`). Until 24 December 2026 every second one had none.
+#[test]
+fn every_number_says_where_it_comes_from() {
+    use sim_components::{provenance, report};
+    let mut files = shipped();
+    for name in ["line.toml", "line-buffer.toml"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name);
+        // A line file has no version, which `Config` asks for.
+        let text = std::fs::read_to_string(path).unwrap();
+        files.push((name.to_string(), format!("format_version = 1\n{text}")));
+    }
+    let (mut without, mut seen) = (Vec::new(), 0);
+    for (name, text) in &files {
+        let marks = report::sources(text);
+        for (path, value) in provenance::canonical(&Config::parse(text).unwrap()) {
+            if path == "format_version" || !(value.is_float() || value.is_integer()) {
+                continue;
+            }
+            seen += 1;
+            if report::mark(&marks, &provenance::marked_path(&path)).is_none() {
+                without.push(format!("{name}: {path} = {value}"));
+            }
+        }
+    }
+    assert!(seen > 20_000, "{seen} numbers");
+    assert!(
+        without.is_empty(),
+        "{} of {seen} without a mark, e.g.\n{}",
+        without.len(),
+        without[..without.len().min(40)].join("\n")
+    );
+}

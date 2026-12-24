@@ -1617,7 +1617,10 @@ fn the_time_optimal_deviation_refuses_what_the_plan_refuses() {
 #[test]
 fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &[&machine_single_axis::HAND_VALUES[..], &["drive.torque_feedforward_model = \"inertia\""]].concat());
+    let cfg = config(
+        entry,
+        &[&machine_single_axis::HAND_VALUES[..], &["drive.torque_feedforward_model = \"inertia\""]].concat(),
+    );
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let j = sim_components::control::rigid_inertias(sim.machine.as_ref(), &cfg.f64s("start.pose").unwrap())[0];
     let carried = if sim.control.payload_attached { 3.2e-5 } else { 0.0 };
@@ -1638,7 +1641,11 @@ fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
 #[test]
 fn a_load_side_encoder_measures_the_following_error_at_the_load() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &[&machine_single_axis::HAND_VALUES[..], &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]].concat());
+    let cfg = config(
+        entry,
+        &[&machine_single_axis::HAND_VALUES[..], &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]]
+            .concat(),
+    );
     let n_position = (cfg.f64("drive.position_cycle_s").unwrap() / cfg.f64("sim.dt_s").unwrap()).round() as u64;
     let mut sim = Sim::new(entry, &cfg).unwrap();
     sim.command(Command::MoveTo(long_move(&sim))).unwrap();

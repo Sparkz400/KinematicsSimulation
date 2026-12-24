@@ -174,7 +174,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1

@@ -3413,7 +3413,7 @@ pub(crate) mod tests {
     }
 
     /// The voltage-limit torque of the d-q model against a hand calculation, for the 1FK2205-4AF as the catalogue puts it
-    /// on a 400 V line: kt = 6 N m / 4.7 A = 1.27660 N m/A, R = 2 Ohm (the config's estimate), 4 pole pairs, L_d = L_q =
+    /// on a 400 V line: kt = 6 N m / 4.7 A = 1.27660 N m/A, R = 2 Ohm (the estimate until 24 December 2026), 4 pole pairs, L_d = L_q =
     /// kt^2 / (2 * 4 * 13 N m) = 15.670 mH from Siemens' maximum short-circuit braking torque (`catalog::apply_motor`),
     /// 15.1 A, and the DC link of 540 V: the winding gets sqrt(3/2) * 540 = 661.38 V. At 600 rad/s the back-EMF alone,
     /// 765.96 V, is above it: without a d current no torque (and the old fade from 314.16 to 518.07 rad/s none either).

@@ -637,8 +637,8 @@ fn path_instead(
 /// "at_high_bound" and "at_low_bound" (per row the parameters at that bound there), and "runs", the cycles simulated.
 /// With `path` (and `path_file`, `time_optimal`, see `path_instead`) the path's run is judged in place of the cycle.
 ///
-/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad",
-/// "fixed", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
+/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad", "derived",
+/// "fixed", "chosen", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
 /// above 1e6 h, a full DC link, a pass that fails within the bounds, ...; `marks::Note`). With `bands=True` also
 /// "nominal" (False: only a run at a bound brought the check up; its "value" and "limit" are NaN and its "ok" says
 /// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). `not_judged` lists the checks asked for

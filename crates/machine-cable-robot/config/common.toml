@@ -129,7 +129,7 @@ drive_monitoring = false
 # over temperature (motor.magnet_temperature_coefficient_1_k).
 iron_loss = true
 magnet_temperature = false
-[thermal]
+[thermal] # [estimate] see above
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
 gearbox_max_rise_k = 50.0
@@ -146,7 +146,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -193,7 +193,7 @@ corner_tolerance_m = 0.0
 # (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
 cycle_timing = "axis_limits"
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02

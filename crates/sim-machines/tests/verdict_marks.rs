@@ -83,16 +83,19 @@ fn a_thermal_input_speed_kept_from_the_old_gearbox_is_an_estimate() {
     assert_eq!(origins.source("ratings.gearbox_max_input_speed_rpm"), Source::Estimate);
 }
 
-/// The single axis's motor is made up and its torques carry no tag ("Placeholder values" heads the file, not its
-/// tables): "motor-peak" rests on values no tag names. `on_estimates`, which names the checks a run of the bands would
+/// The single axis's config without its comments, as a user's own file may be: "motor-peak" rests on values no tag
+/// names (in the shipped file on estimates: the motor is made up). `on_estimates`, which names the checks a run of the bands would
 /// test (the `--bands` hint, the report, MCP's `on_estimates`), took only estimates and placeholders, and left it out.
 #[test]
 fn a_check_on_values_no_tag_names_is_among_those_the_bands_would_test() {
     let entry = entry("single-axis");
-    let (origins, resolved) = origins(entry);
+    let (shipped, resolved) = origins(entry);
+    let bare: Vec<&str> = entry.default_config.lines().map(|l| l.split('#').next().unwrap()).collect();
+    let origins = Origins::new(entry, &bare.join("\n"), &entry.config(), &resolved).unwrap();
     let machine = (entry.build)(&resolved).unwrap();
     let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
     let peak = Verdict { check: "motor-peak", motor: Some(0), value: 0.5, limit: 1.0, ok: true };
+    assert_eq!(shipped.verdict(&peak, &ids), Source::Estimate);
     assert_eq!(origins.verdict(&peak, &ids), Source::NotStated);
     assert_eq!(sim_components::marks::on_estimates(&origins, &ids, [&peak]), ["motor-peak"]);
 }
@@ -172,7 +175,10 @@ fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their
         // The rated current standing in for the stall current of a motor named in [parts] (the hexapod's own motor
         // states its stall current from the catalogue, which equals its rated current).
         if text.contains("a motor named in [parts] brings its") {
-            let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim);
+            let value = |key: &str| {
+                let line = text.lines().find_map(|l| l.strip_prefix(key));
+                line.map(|l| l.split('#').next().unwrap_or(l).trim())
+            };
             assert_eq!(value("stall_current_a ="), value("rated_current_a ="), "{}", file.display());
             assert_eq!(source("motor.stall_current_a"), Source::Estimate, "{}", file.display());
         }

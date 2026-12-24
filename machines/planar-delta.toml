@@ -20,7 +20,7 @@ format_version = 1
 # or as [[obstacles]] tables at the end of the file. None by default.
 obstacles = []
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
 
@@ -248,7 +248,7 @@ magnet_temperature_coefficient_1_k = -0.0012
 rated_current_a = 4.35
 thermal_time_constant_s = 2220.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
 # With effects.holding_brake: while the drives are disabled, a brake holds each motor shaft up to this torque.
@@ -321,26 +321,26 @@ max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 50.0
 max_jerk_m_s3 = 2500.0
 
-[axis.z]
+[axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 50.0
 max_jerk_m_s3 = 2500.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # Velocity loop gain, checked with `sim-cli margins delta-d2 --bands`, also with motor, joint friction and the gearbox's
 # drag off, for at least 35 degrees and 6 dB in every run. Found with the SP+ 100 (14 November 2026): at least 47.8
 # degrees and 10.0 dB as configured, 35.4 degrees and 8.8 dB with friction off; the D3's 0.25 left 34.6 degrees there.
-velocity_kp_nm_s_rad = 0.24
-velocity_tn_s = 0.03
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 0.24 # [chosen]
+velocity_tn_s = 0.03 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
 # moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
 # speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
@@ -354,14 +354,14 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 139.6
-current_tn_s = 0.01311
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 139.6 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.01311 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link (as catalog.rs puts it for a 400 V motor)
 bus_voltage_v = 540.0
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
@@ -372,7 +372,7 @@ peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.1807 V s/rad
-no_load_speed_rad_s = 560.1
+no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
@@ -448,9 +448,9 @@ braking_resistor_rated_rise_k = 200.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last: a choice, no datum.
 required_life_h = 20000.0
 # [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
@@ -483,7 +483,7 @@ drive_max_current_time_s = 0.25
 # the D3: the working range has up to 1.56.
 max_condition_number = 5.0
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -561,7 +561,7 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see the other machines' configs).
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 base.mass_kg = [180.0, 480.0]
@@ -618,12 +618,12 @@ gearbox.lost_motion_band_rad = [0.0, 2.909e-4]
 gearbox.hysteresis_rad = [0.0, 2.909e-4]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
 [start]
-pose = [0.1525, -0.5]
+pose = [0.1525, -0.5] # [chosen] where the cycle starts
 
 # The Adept cycle 25/305/25 mm in the plane: up 25 mm, across 305 mm, down 25 mm, and back. Each leg is a move of its
 # own, stopping at the corners; at the bottom the gripper acts for 35 ms. It lies across the centre, 100 mm below the
 # top of the working range. "payload" is the state of the gripper once the segment has arrived.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.1525, -0.525]
 dwell_s = 0.035
 payload = false
@@ -657,11 +657,11 @@ payload = true
 # linkage, whose numbers name the values of the tables above. The axes have no stroke: the linkage's working range
 # sets their range (x from -half_width_m to +half_width_m, z from the bottom to top_z_m).
 [machine]
-version = 1
+version = 1 # [chosen] how the parts are wired and where they sit
 id = "planar-delta-file"
 name = "Planar delta (machine file)"
 
-[[machine.axis]]
+[[machine.axis]] # [chosen] how the parts are wired and where they sit
 id = "x"
 pos = [600, 0]
 
@@ -669,7 +669,7 @@ pos = [600, 0]
 id = "z"
 pos = [600, 150]
 
-[[machine.motor]]
+[[machine.motor]] # [chosen] how the parts are wired and where they sit
 id = "1"
 key = "motor-arm-1"
 pos = [0, 0]
@@ -679,7 +679,7 @@ id = "2"
 key = "motor-arm-2"
 pos = [0, 150]
 
-[[machine.gearbox]]
+[[machine.gearbox]] # [chosen] how the parts are wired and where they sit
 id = "gearbox_1"
 motor = "1"
 pos = [150, 0]
@@ -690,7 +690,7 @@ motor = "2"
 pos = [150, 150]
 
 # Arm 1 at +x, arm 2 at -x.
-[[machine.linkage]]
+[[machine.linkage]] # [chosen] how the parts are wired and where they sit
 id = "delta"
 arms = ["gearbox_1", "gearbox_2"]
 axes = ["x", "z"]
@@ -756,7 +756,7 @@ key = "geometry.base_radius_m"
 min = 0.075
 max = 0.3
 
-[[design.weight]]
+[[design.weight]] # [chosen] the sizes the design tool may change, and what counts
 key = "mass.upper_arm_kg"
 count = 2.0
 

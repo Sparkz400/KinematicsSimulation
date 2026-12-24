@@ -146,7 +146,7 @@ drive_monitoring = false
 # over temperature (motor.magnet_temperature_coefficient_1_k).
 iron_loss = true
 magnet_temperature = false
-[thermal]
+[thermal] # [estimate] see above
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
 gearbox_max_rise_k = 50.0
@@ -163,7 +163,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -218,7 +218,7 @@ corner_tolerance_m = 0.0
 # (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
 cycle_timing = "axis_limits"
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02
@@ -250,7 +250,7 @@ tilt_stiffness_z_nm_rad = 2.8e8
 #                [bounds] entry at the end, but for those of the drives' tuning and the cycle.
 #   [hand]       worked out from the values above it, the working shown.
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 # The stiffest mode is the empty hook on the shortest rope, sqrt(1.44e6 / 15) / (2 pi) = 49 Hz, 0.02 rad of a step of
 # 62.5 us; four sub-steps as on every machine, for the holding brakes' slip (mech::HoldingBrake).
@@ -337,7 +337,7 @@ min_tension_n = 50.0
 mass_per_m_kg_m = 0.126
 
 # The box the load may be in (x, y, z in m; z the load's height). The rope is 1 m long at the top, 4.5 m at the bottom.
-[workspace]
+[workspace] # [chosen] the room the task needs
 tool_min = [0.5, 0.5, 0.5]
 tool_max = [9.5, 4.5, 4.0]
 
@@ -347,13 +347,13 @@ max_velocity_m_s = 0.8
 max_acceleration_m_s2 = 0.4
 max_jerk_m_s3 = 2.0
 
-[axis.y]
+[axis.y] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.6
 max_acceleration_m_s2 = 0.4
 max_jerk_m_s3 = 2.0
 
 # 15 m/min of hoisting.
-[axis.z]
+[axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.25
 max_acceleration_m_s2 = 0.4
 max_jerk_m_s3 = 2.0
@@ -424,7 +424,7 @@ winding_time_constant_s = 60.0
 rated_current_a = 3.0
 thermal_time_constant_s = 2280.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 10.9
 torque_constant_at_max_current_nm_a = 0.91743
 # [estimate] the holding brake of a 1FK2 of shaft height 40
@@ -466,11 +466,11 @@ stall_current_a = 6.7
 # One drive per motor: the shared table for the bridge and the trolley, [drive.hoist] for the hoist. Cycle times must be
 # whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
 # [estimate] The position loop well inside the travels' velocity loops of some 5 Hz (below): measured across [bounds]
 # with friction off the least phase margin 47.2 degrees on the bridge, 45.7 on the hoist (whose loop crosses again
 # at some 8 Hz, below the rope's anti-resonance, with the rope's stiffness or the sheave at their bounds); 15 1/s left
@@ -485,24 +485,24 @@ kv_1_s = 10.0
 # away); on the rigid drive it is a band of 0.15 / 5.25e-3 = 29 rad/s (measured 4.5 Hz, 84.4 degrees, 40 dB). Tn 0.1 s
 # keeps the PI's corner below that band (0.03 s left 23 to 34 degrees). The trolley's motor is the same, its drive the
 # same (rotor alone above its mode: 51.0 degrees, 9.9 dB; rigid 35.6 Hz, 91.1 degrees, 22.5 dB).
-velocity_kp_nm_s_rad = 0.15
-velocity_tn_s = 0.1
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 0.15 # [chosen]
+velocity_tn_s = 0.1 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (the load carried along with the trolley), or
 # "inertia", one moment of inertia per motor times its acceleration setpoint (S120 p1498).
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the characteristic (none recorded) or the machine's own model.
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen] none recorded
+friction_feedforward_torque_nm = [0.0] # [chosen] none recorded
 friction_feedforward_model = "machine"
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
-load_encoder_step = 1.0e-6
-current_kp_v_a = 125.6
-current_tn_s = 0.008042
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 125.6 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.008042 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
@@ -513,7 +513,7 @@ peak_torque_nm = 10.0
 rated_torque_nm = 3.2
 rated_speed_rad_s = 314.159
 # [hand] sqrt(3/2) * 540 V / 1.2388 V s/rad
-no_load_speed_rad_s = 533.9
+no_load_speed_rad_s = 533.9 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] the no-load speed, where the torque-speed curve ends
 max_speed_rad_s = 533.9
 # [estimate] a 22-bit encoder
@@ -539,7 +539,7 @@ standstill_time_s = 1.0
 standstill_window_rad = 0.2
 torque_band = 0.0
 
-[drive.hoist]
+[drive.hoist] # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [estimate] rotor and gearbox input 4.5e-4 kg m2, the drum's 0.05 / 40^2 = 3e-5 kg m2 and the 265 kg on the rope
 # 265 / 500^2 = 1.06e-3 kg m2: 1.5e-3 kg m2, a band of some 100 rad/s (48 Hz measured without the gear's losses, where
 # the rope lets the load go). With them `sim-cli margins` finds no crossover (NaN): at rest under the 265 kg the
@@ -548,17 +548,17 @@ torque_band = 0.0
 velocity_kp_nm_s_rad = 0.15
 # Its band is the rope's to limit, not the gearbox's (the load hangs on the rope, its mode below the drive's): with the
 # elastic drives 49.5 Hz, 78.2 degrees, 20.7 dB.
-velocity_tn_s = 0.03
+velocity_tn_s = 0.03 # [chosen]
 current_kp_v_a = 67.58
 # [catalogue] 1FK2105-6AF at 400 V: 24 N m maximum, 6.6 N m rated at 3000 r/min
 peak_torque_nm = 24.0
 rated_torque_nm = 6.6
 rated_speed_rad_s = 314.159
 # [hand] sqrt(3/2) * 540 V / 1.3162 V s/rad
-no_load_speed_rad_s = 502.5
-max_speed_rad_s = 502.5
+no_load_speed_rad_s = 502.5 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
+max_speed_rad_s = 502.5 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 current_tn_s = 0.01331
-back_emf_constant_v_s_rad = 1.3162
+back_emf_constant_v_s_rad = 1.3162 # [derived] with the winding
 
 [ratings]
 # [estimate] the drives have put the hook (bridge, trolley, the load's height) within 50 mm; the load's sway has its
@@ -572,11 +572,11 @@ braking_threshold_v = 770.0
 braking_resistor_continuous_w = 100.0
 braking_resistor_peak_w = 6000.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
-dc_link_discharge_time_constant_s = 130.0
+dc_link_discharge_time_constant_s = 130.0 # [estimate] the 5 min a drive's manual has one wait, taken as 600 V falling to 60 V
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -606,10 +606,10 @@ braking_resistor_peak_w = 6000.0
 # [catalogue] The trolley's S210 6SL3210-5HE11-0UF0: 3 A rated, 10.9 A maximum; its braking resistor 50 W, 3000 W
 # peak. Base load current [estimate] 0.85 of the rated.
 
-[ratings.trolley]
+[ratings.trolley] # [catalogue] 6SL3210-5HE11-0UF0
 drive_rated_current_a = 3.0
 drive_max_current_a = 10.9
-drive_base_load_current_a = 2.55
+drive_base_load_current_a = 2.55 # [estimate] 0.85 of the rated current
 braking_resistor_continuous_w = 50.0
 braking_resistor_peak_w = 3000.0
 
@@ -619,11 +619,11 @@ braking_resistor_peak_w = 3000.0
 # 7 s a pass (13 s shaped), so that every check of every machine's cycle sees it whole: a workshop crane's real cycle
 # over its 10 m runway takes a minute (try a target of [8.0, 4.0, 1.0]).
 [start]
-pose = [1.0, 1.0, 3.0]
+pose = [1.0, 1.0, 3.0] # [chosen] where the cycle starts
 
 # To the place, the bridge 0.2 m and the trolley 0.1 m, lowering the load by 0.15 m on the way; the hook lets go on
 # arrival. The residual sway is judged at every dwell.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [1.2, 1.1, 2.85]
 dwell_s = 0.2
 payload = false
@@ -651,7 +651,7 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]

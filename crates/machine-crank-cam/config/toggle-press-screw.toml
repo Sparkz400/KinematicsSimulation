@@ -20,7 +20,7 @@ screw_lead_efficiency = false
 # from the bearing at its travel (screw.fixed_bearing_at_m), in place of the softest stiffness for the whole stroke.
 screw_stiffness_with_position = true
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
 
@@ -176,7 +176,7 @@ winding_time_constant_s = 60.0
 rated_current_a = 4.35
 thermal_time_constant_s = 2220.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 # [catalogue] 1FK2105-4AF: static torque 5 N m at the stall current 4.65 A (motors_s210.csv), as a motor named in
 # [parts] brings it; with effects.iron_loss the copper loss at it brings the winding to its rated rise, and the S1
 # check ("motor-s1") starts at kt times it.
@@ -195,11 +195,11 @@ max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
 # [estimate] the loops' gains: the shipped cycle passes every check with them, and `sim-cli margins` finds them stable.
 kv_1_s = 50.0
 velocity_kp_nm_s_rad = 0.14
@@ -219,14 +219,14 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 139.6
-current_tn_s = 0.01311
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 139.6 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.01311 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
@@ -237,7 +237,7 @@ peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.1807 V s/rad
-no_load_speed_rad_s = 560.1
+no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -249,8 +249,8 @@ current_noise_a = 0.01
 noise_seed = 1
 # Off: each axis brakes into a resistor of its own (an S210); on: one S120 Braking Module for all.
 braking_module = false
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
@@ -290,9 +290,9 @@ braking_resistor_rated_rise_k = 200.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -321,14 +321,14 @@ frame_max_deflection_m = 0.0004
 # master comes up to speed in ramp_s. table_file: a CSV of master, slave (and slopes) instead of the segments; "" none.
 [cam]
 run = false
-ramp_s = 0.5
+ramp_s = 0.5 # [chosen] the cam's law
 table_file = ""
 
 # A press stroke over one turn of a virtual master (rad) from 10 mm of the nut's travel (85 mm before the dead centre):
 # a fast approach to 25 mm before it (4.2 mm above the bottom dead centre), forming at a steady speed to 5 mm, into the
 # dead centre and a dwell there under force, a fast return. The slave's rises add up to 0. The 4-5-6-7 laws join the
 # steady forming without a step in the acceleration.
-[[cam.segment]]
+[[cam.segment]] # [chosen] the cam's law
 master = 1.4
 slave = 0.06
 law = "4-5-6-7"
@@ -357,9 +357,9 @@ law = "4-5-6-7"
 # move (the toggle slows the ram over the last millimetres by itself: the ratio falls to 0), a dwell under force there,
 # back up.
 [start]
-pose = [0.01]
+pose = [0.01] # [chosen] where the cycle starts
 
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.095]
 dwell_s = 0.3
 payload = true
@@ -377,7 +377,7 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 motor.pole_pairs = [3.0, 5.0]

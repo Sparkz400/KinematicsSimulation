@@ -17,7 +17,7 @@ format_version = 1
 # Obstacles in the work area, boxes along the axes of the 3D view (see docs/config-reference.md). None by default.
 obstacles = []
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
 
@@ -361,7 +361,7 @@ stop_damping_n_s_m = 2000.0
 lead_m = 0.01
 nominal_diameter_m = 0.015
 root_diameter_m = 0.012869
-length_m = 0.4
+length_m = 0.4 # [chosen] between the bearings
 mounting = "fixed-free"
 # [estimate] The fixed bearing at the motor below the stroke, 0.05 m under the nut at the stroke's bottom (z = 0):
 # the run-out of the 0.4 m shaft beyond the 0.3 m stroke, at the motor's end. With effects.screw_stiffness_with_position.
@@ -384,40 +384,40 @@ preload_n = 365.0
 # [catalogue] as above.
 dynamic_load_rating_n = 9120.0
 static_load_rating_n = 19319.0
-load_factor = 1.2
-static_safety_factor = 2.0
-critical_speed_factor = 0.8
-buckling_safety_factor = 2.0
+load_factor = 1.2 # [chosen] a design factor
+static_safety_factor = 2.0 # [chosen] a design factor
+critical_speed_factor = 0.8 # [chosen] a design factor
+buckling_safety_factor = 2.0 # [chosen] a design factor
 # [catalogue] as above.
 max_dn = 220000.0
 
 # One drive per motor, all with the same settings but the velocity loop's. Cycle times must be whole multiples of
 # sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # Velocity loop of the column's and the upper arm's drives, checked with `sim-cli margins wafer-handler --bands`.
-velocity_kp_nm_s_rad = 0.035
-velocity_tn_s = 0.03
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 0.035 # [chosen]
+velocity_tn_s = 0.03 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_model = "rigid"
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen] none recorded
+friction_feedforward_torque_nm = [0.0] # [chosen] none recorded
 friction_feedforward_model = "machine"
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
-load_encoder_step = 1.0e-6
+load_encoder_step = 1.0e-6 # [chosen]
 # [catalogue] the 1FK2103-2AH at 400 V (D 32): 1.95 N m maximum, 0.59 N m rated at 4500 r/min; no-load speed
 # sqrt(3/2) * 540 V / 0.6736 V s/rad. The current loop's gain for the winding's 78 mH.
-current_kp_v_a = 312.9
-current_tn_s = 0.002668
+current_kp_v_a = 312.9 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.002668 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 bus_voltage_v = 540.0
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
 # constant. A catalogue motor by name sets its own.
@@ -439,8 +439,8 @@ braking_module = false
 # [catalogue] The highest speed the motor may turn at: the 1FK2103-2AH's 8000 r/min (motors_s210.csv), below its
 # no-load speed.
 max_speed_rad_s = 837.758
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip, and what trips it. [estimate] as commissioned.
 fault_reaction = "off3"
 following_error_window_rad = 1.0
@@ -485,11 +485,11 @@ braking_threshold_v = 770.0
 braking_resistor_continuous_w = 50.0
 braking_resistor_peak_w = 1200.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
-dc_link_discharge_time_constant_s = 130.0
+dc_link_discharge_time_constant_s = 130.0 # [estimate] the 5 min a drive's manual has one wait, taken as 600 V falling to 60 V
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -510,7 +510,7 @@ braking_resistor_time_constant_s = 60.0
 drive_chip_share = 0.3
 drive_chip_time_constant_s = 1.0
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -548,7 +548,7 @@ vertical_axis = ""
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02
@@ -569,7 +569,7 @@ tilt_stiffness_y_nm_rad = 0.0
 tilt_stiffness_z_nm_rad = 0.0
 
 # Low and high bound of the values that are estimates.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 screw.friction_coefficient = [0.002, 0.01]
 geometry.link_m = [0.31, 0.33]
 geometry.effector_m = [0.17, 0.19]
@@ -637,7 +637,7 @@ base.stiffness_z_n_m = [7.6e6, 4.75e7]
 
 # Retracted in front of station A (theta 0), holding a wafer picked there.
 [start]
-pose = [0.05, 0.0, 0.06]
+pose = [0.05, 0.0, 0.06] # [chosen] where the cycle starts
 
 # Between two stations 90 degrees apart at r = 0.55 m, a load port A whose wafer lies at z = 0.05 m and a chamber B at
 # 0.25 m: turn to B while rising, extend to B and settle (the hand-off), lower 10 mm (the wafer on B), retract, turn
@@ -646,7 +646,7 @@ pose = [0.05, 0.0, 0.06]
 # the lift travels in the same legs, as a handler does, so that within the first 6 s every motor has run both ways for
 # over 0.8 s. "payload" is whether the
 # effector holds the wafer once the segment has arrived.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.05, 1.5707963267948966, 0.26]
 dwell_s = 0.1
 payload = true

@@ -181,7 +181,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -228,13 +228,13 @@ cycle_timing = "axis_limits"
 min_clearance_m = 0.0
 
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 # Three sub-steps of the integrator, not the belt machines' four. Two (as on the six-axis arm) diverge at the high bound
 # of gearbox.damping_nm_s_rad: 2 N m s/rad on joint 3, whose screw leaves little inertia behind the damper.
 substeps = 3
 
-[arm]
+[arm] # [chosen]
 payload_kg = 3.0
 payload_offset_m = [0.0, 0.0, 0.0]
 # About its centre in the flange frame: xx, yy, zz, xy, xz, yz. [estimate] a 3 kg cylinder of 0.1 m diameter and 0.1 m
@@ -303,17 +303,17 @@ max_velocity_m_s = 1.0
 max_acceleration_m_s2 = 5.0
 max_jerk_m_s3 = 200.0
 
-[axis.y]
+[axis.y] # [chosen] what the task asks of the axis
 max_velocity_m_s = 1.0
 max_acceleration_m_s2 = 5.0
 max_jerk_m_s3 = 200.0
 
-[axis.z]
+[axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.8
 max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
-[axis.c]
+[axis.c] # [chosen] what the task asks of the axis
 max_velocity_rad_s = 4.0
 max_acceleration_rad_s2 = 30.0
 max_jerk_rad_s3 = 1000.0
@@ -325,35 +325,35 @@ max_velocity_rad_s = 3.0
 max_acceleration_rad_s2 = 15.0
 max_jerk_rad_s3 = 300.0
 
-[axis.j2]
+[axis.j2] # [chosen] what the task asks of the axis
 max_velocity_rad_s = 3.5
 max_acceleration_rad_s2 = 20.0
 max_jerk_rad_s3 = 400.0
 
-[axis.j3]
+[axis.j3] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.8
 max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
-[axis.j4]
+[axis.j4] # [chosen] what the task asks of the axis
 max_velocity_rad_s = 6.0
 max_acceleration_rad_s2 = 60.0
 max_jerk_rad_s3 = 1500.0
 
-[joint]
+[joint] # [estimate]
 friction_coulomb_nm = 0.5
 friction_viscous_nm_s_rad = 0.2
 friction_smoothing_rad_s = 0.01
 # Where the URDF gives no limits (a continuous joint), and for the table.
-min_angle_deg = -360.0
-max_angle_deg = 360.0
+min_angle_deg = -360.0 # [chosen] the axis's range
+max_angle_deg = 360.0 # [chosen] the axis's range
 stop_stiffness_nm_rad = 100000.0
 stop_damping_nm_s_rad = 50.0
 
 # The quill's guide (a ball spline) and its stops; the stroke comes from the URDF.
-[slide]
-stroke_m = 0.2
-incline_deg = 90.0
+[slide] # [estimate]
+stroke_m = 0.2 # [chosen]
+incline_deg = 90.0 # [chosen]
 friction_coulomb_n = 10.0
 friction_viscous_n_s_m = 20.0
 friction_smoothing_m_s = 0.002
@@ -373,7 +373,7 @@ stop_damping_n_s_m = 2000.0
 lead_m = 0.02
 nominal_diameter_m = 0.015
 root_diameter_m = 0.012324
-length_m = 0.3
+length_m = 0.3 # [chosen] between the bearings
 mounting = "fixed-free"
 # [estimate] The fixed bearing at the motor on the arm, 0.05 m above the nut with the quill up (joint 3 at 0; it
 # travels down): half the run-out of the 0.3 m shaft beyond the 0.2 m stroke. With effects.screw_stiffness_with_position.
@@ -396,10 +396,10 @@ preload_n = 247.0
 # [catalogue] as above.
 dynamic_load_rating_n = 6178.0
 static_load_rating_n = 12317.0
-load_factor = 1.2
-static_safety_factor = 2.0
-critical_speed_factor = 0.8
-buckling_safety_factor = 2.0
+load_factor = 1.2 # [chosen] a design factor
+static_safety_factor = 2.0 # [chosen] a design factor
+critical_speed_factor = 0.8 # [chosen] a design factor
+buckling_safety_factor = 2.0 # [chosen] a design factor
 # [catalogue] as above.
 max_dn = 220000.0
 
@@ -423,7 +423,7 @@ no_load_torque_nm = 0.2
 no_load_speed_rpm = 2000.0
 # With effects.gearbox_lost_motion: no backlash and no band (the flexspline's teeth are in mesh preloaded);
 # [catalogue] the hysteresis loss, Harmonic Drive's Table 44 (size 25, ratio 50 and up): 2.9e-4 rad (1 arcmin).
-lost_motion_band_rad = 0.0
+lost_motion_band_rad = 0.0 # [estimate] none
 hysteresis_rad = 2.909e-4
 # With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's Table 43 (ratio 80 and up, size 25): K1 is
 # stiffness_nm_rad up to T1, K2 up to T2, K3 beyond. Its K1 is 3.1e4 N m/rad; stiffness_nm_rad is an
@@ -433,7 +433,7 @@ stiffness_t2_nm = 48.0
 stiffness_k2_nm_rad = 50000.0
 stiffness_k3_nm_rad = 57000.0
 
-[strain_wave]
+[strain_wave] # [estimate] a strain wave gear of this size, 10000 h at 2000 r/min
 rated_torque_nm = 67.0
 rated_input_speed_rpm = 2000.0
 rated_life_h = 10000.0
@@ -480,7 +480,7 @@ magnet_temperature_coefficient_1_k = -0.0012
 rated_current_a = 4.35
 thermal_time_constant_s = 2220.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
 # [estimate]
@@ -488,12 +488,12 @@ brake_torque_nm = 8.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # [estimate] scaled from the delta picker's 0.25 by the inertia at the motors.
 velocity_kp_nm_s_rad = 0.12
 velocity_tn_s = 0.03
@@ -512,14 +512,14 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 139.6
-current_tn_s = 0.01311
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 139.6 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.01311 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
@@ -530,7 +530,7 @@ peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.1807 V s/rad
-no_load_speed_rad_s = 560.1
+no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
@@ -581,40 +581,40 @@ motor = "1FK2104-5AF"
 drive = "6SL3210-5HE10-8UF0"
 
 [motor.3]
-brake_torque_nm = 3.2
+brake_torque_nm = 3.2 # [estimate] a holding brake of this size
 
 [motor.4]
-brake_torque_nm = 3.2
+brake_torque_nm = 3.2 # [estimate] a holding brake of this size
 
 [drive.3]
-velocity_kp_nm_s_rad = 0.04
+velocity_kp_nm_s_rad = 0.04 # [chosen]
 
 [drive.4]
-velocity_kp_nm_s_rad = 0.04
+velocity_kp_nm_s_rad = 0.04 # [chosen]
 
 # The joints' ratios where they are not the shared [gearbox]'s, as the joints below have them (the gearbox
 # life, its drag and the drives' tuning read the gearbox's own; a screw sits on its motor without one).
 [gearbox.2]
-ratio = 80.0
+ratio = 80.0 # [chosen]
 
 # With effects.gearbox_stiffness_curve: one stiffness each, K2 = K3 = K1: joint 3's is its screw's coupling, joint 4's
 # (7000 N m/rad) an estimate of its own (Harmonic Drive's CSF-14 at ratio 50: K1 3.4e3, K2 4.7e3, K3 5.7e3).
-[gearbox.3]
-ratio = 1.0
+[gearbox.3] # [estimate] a coupling, no gear
+ratio = 1.0 # [chosen]
 stiffness_k2_nm_rad = 40000.0
 stiffness_k3_nm_rad = 40000.0
 
-[gearbox.4]
-ratio = 50.0
+[gearbox.4] # [estimate] a strain wave gear of this size
+ratio = 50.0 # [chosen]
 stiffness_nm_rad = 7000.0
 inertia_at_input_kgm2 = 3.3e-6
 stiffness_k2_nm_rad = 7000.0
 stiffness_k3_nm_rad = 7000.0
 
 [strain_wave.4]
-rated_torque_nm = 7.8
+rated_torque_nm = 7.8 # [estimate] a strain wave gear of this size, 10000 h at 2000 r/min
 
-[ratings.4]
+[ratings.4] # [estimate] a strain wave gear of this size
 gearbox_rated_torque_nm = 11.0
 gearbox_max_torque_nm = 23.0
 
@@ -639,9 +639,9 @@ braking_resistor_rated_rise_k = 200.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -661,9 +661,9 @@ drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
 [start]
-pose = [0.0, 0.5, 0.05, 0.0]
+pose = [0.0, 0.5, 0.05, 0.0] # [chosen] where the cycle starts
 
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [1.2, -0.5, 0.15, 1.5]
 dwell_s = 0.05
 payload = false
@@ -719,7 +719,7 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 screw.friction_coefficient = [0.002, 0.01]
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
@@ -793,22 +793,22 @@ arm1_com_m = 0.16
 arm2_com_m = 0.14
 
 [mass]
-arm1_kg = 8.0
-arm2_kg = 5.0
-quill_kg = 1.5
-flange_kg = 1.0
+arm1_kg = 8.0 # [estimate] a design of plate and profile, not weighed
+arm2_kg = 5.0 # [estimate] a design of plate and profile, not weighed
+quill_kg = 1.5 # [estimate] a design of plate and profile, not weighed
+flange_kg = 1.0 # [estimate] a design of plate and profile, not weighed
 # About the link's centre of mass: along the arm, and across it.
-arm1_inertia_along_kgm2 = 0.02
-arm1_inertia_across_kgm2 = 0.1
-arm2_inertia_along_kgm2 = 0.01
-arm2_inertia_across_kgm2 = 0.05
+arm1_inertia_along_kgm2 = 0.02 # [estimate] a design of plate and profile, not weighed
+arm1_inertia_across_kgm2 = 0.1 # [estimate] a design of plate and profile, not weighed
+arm2_inertia_along_kgm2 = 0.01 # [estimate] a design of plate and profile, not weighed
+arm2_inertia_across_kgm2 = 0.05 # [estimate] a design of plate and profile, not weighed
 
 [machine]
-version = 1
+version = 1 # [chosen] how the parts are wired and where they sit
 id = "scara-file"
 name = "SCARA of joints (machine file)"
 
-[[machine.joint]]
+[[machine.joint]] # [chosen] how the parts are wired and where they sit
 id = "arm1"
 moves = "turns"
 at_m = [0.0, 0.0, "geometry.column_m"]
@@ -842,7 +842,7 @@ max_m = 0.2
 ratio = "gearbox.3.ratio"
 mass_kg = "mass.quill_kg"
 offset_m = [0.0, 0.0, -0.1]
-inertias_kgm2 = [0.005, 0.005, 0.0005]
+inertias_kgm2 = [0.005, 0.005, 0.0005] # [estimate] no part behind it
 pos = [440, 40]
 
 [[machine.joint]]
@@ -867,7 +867,7 @@ stays = [
     "mass.flange_kg",
 ]
 
-[[design.dimension]]
+[[design.dimension]] # [chosen] the sizes the design tool may change, and what counts
 key = "geometry.arm1_m"
 min = 0.15
 max = 0.6
@@ -889,7 +889,7 @@ scales = [
     { key = "mass.arm2_inertia_across_kgm2", power = 3.0 },
 ]
 
-[[design.weight]]
+[[design.weight]] # [chosen] the sizes the design tool may change, and what counts
 key = "mass.arm1_kg"
 count = 1.0
 

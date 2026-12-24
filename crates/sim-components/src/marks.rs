@@ -157,7 +157,7 @@ impl Origins {
         } else if !parts && brought != before {
             Origin::Parts
         } else {
-            self.tags.get(path).map_or(Origin::None, |t| Origin::Tag(t.clone()))
+            crate::report::mark(&self.tags, path).map_or(Origin::None, |t| Origin::Tag(t.clone()))
         }
     }
 

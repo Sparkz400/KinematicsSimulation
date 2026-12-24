@@ -124,7 +124,8 @@ guide = [{ id = "guide_x", axis = "x", friction = "friction_x", carries = ["carr
 #[test]
 fn the_pulleys_and_rotors_spin_is_in_the_frame_momentum() {
     let momentum = |changes: &[&str]| {
-        let machine = sim_netlist::build(&with(&belt_axis(), &[changes, &["geometry.pulley_radius_m = 0.02"]].concat())).unwrap();
+        let machine =
+            sim_netlist::build(&with(&belt_axis(), &[changes, &["geometry.pulley_radius_m = 0.02"]].concat())).unwrap();
         let (mut state, _) = at_rest(machine.as_ref(), &[0.4]);
         machine.set_tool_velocity(&mut state, &[0.5]);
         machine.frame_momentum(&state).unwrap().angular
@@ -439,11 +440,10 @@ guide = [{ id = "guide_x", axis = "x", friction = "friction_x", carries = ["carr
 #[test]
 fn the_belts_runs_have_angular_momentum_about_the_middle_of_their_straight_piece() {
     let angular = |belt: bool, stretch: bool| {
-        let cfg = with(&runs_axis(belt), &[
-                &format!("effects.belt_stretch = {stretch}"),
-                "geometry.pulley_radius_m = 0.02",
-                "belt.mass_kg_m = 0.1",
-            ]);
+        let cfg = with(
+            &runs_axis(belt),
+            &[&format!("effects.belt_stretch = {stretch}"), "geometry.pulley_radius_m = 0.02", "belt.mass_kg_m = 0.1"],
+        );
         let machine = sim_netlist::build(&cfg).unwrap();
         let (mut state, _) = at_rest(machine.as_ref(), &[0.4]);
         machine.set_tool_velocity(&mut state, &[0.5]);

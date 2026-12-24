@@ -13,7 +13,7 @@ format_version = 1
 # or as [[obstacles]] tables at the end of the file. None by default.
 obstacles = []
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
 
@@ -212,14 +212,14 @@ drive_monitoring = false
 # [catalogue] half the effective diameter of 31.82 mm
 pulley_radius_m = 0.01591
 # [catalogue] strokes within the EXCT-30 range
-stroke_x_m = 1.0
-stroke_z_m = 0.25
+stroke_x_m = 1.0 # [chosen]
+stroke_z_m = 0.25 # [chosen]
 # [CAD] Festo's model of this gantry (8026576): its drive heads are 1354 mm apart, the stroke and twice this
 span_min_m = 0.177
-z_com_drop_m = 0.2
-guide_spacing_m = 0.12
+z_com_drop_m = 0.2 # [estimate] Festo prints none
+guide_spacing_m = 0.12 # [estimate] Festo prints none
 # Tool tip below the carriage at z = 0; it rises with z.
-z_tool_drop_m = 0.45
+z_tool_drop_m = 0.45 # [estimate] Festo prints none
 
 [mass]
 # [catalogue] Festo's torque formula for 250 mm Z stroke fixes the total: with this carriage, the
@@ -283,7 +283,7 @@ bristle_stiffness_n_m = 5.0e5
 bristle_damping_n_s_m = 1500.0
 preload_n = 200.0
 
-[friction_z]
+[friction_z] # [estimate] ball guides of this size
 coulomb_n = 15.0
 stiction_n = 20.0
 viscous_n_s_m = 15.0
@@ -337,11 +337,11 @@ magnet_temperature_coefficient_1_k = -0.0012
 rated_current_a = 3.75
 thermal_time_constant_s = 1860.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 # With effects.torque_saturation: at high current the iron saturates and a motor gives less torque per
 # ampere. The torque constant falls with the square of the current to this value at the maximum current.
-max_current_a = 15.1
-torque_constant_at_max_current_nm_a = 1.192
+max_current_a = 15.1 # [catalogue] 1FK2205-4AF, as above
+torque_constant_at_max_current_nm_a = 1.192 # [catalogue] 1FK2205-4AF, as above
 # With effects.holding_brake: while the drives are disabled, a brake holds each motor shaft up to this
 # torque and slips with it beyond.
 # [estimate]
@@ -349,25 +349,25 @@ brake_torque_nm = 8.0
 
 # The coupling between motor shaft and belt pulley.
 [gearbox]
-ratio = 1.0
-efficiency = 1.0
-backlash_rad = 0.0
+ratio = 1.0 # [chosen]
+efficiency = 1.0 # [estimate] a coupling, no gear
+backlash_rad = 0.0 # [estimate] a coupling, no gear
 # [estimate]
 stiffness_nm_rad = 3.0e3
 damping_nm_s_rad = 0.2
 # The gearbox's own inertia at its input, which turns with the rotor. A gearbox named in [parts] brings it.
-inertia_at_input_kgm2 = 0.0
+inertia_at_input_kgm2 = 0.0 # [estimate] a coupling, no gear
 # A coupling (ratio 1): it has no no-load torque (effects.gearbox_drag leaves a coupling out), no lost motion and one
 # stiffness; these keys are there for a gearbox put in.
-efficiency_torque_nm = 1.0
-no_load_torque_nm = 0.0
-no_load_speed_rpm = 3000.0
-lost_motion_band_rad = 0.0
-hysteresis_rad = 0.0
-stiffness_t1_nm = 1.0
-stiffness_t2_nm = 1.0
-stiffness_k2_nm_rad = 3000.0
-stiffness_k3_nm_rad = 3000.0
+efficiency_torque_nm = 1.0 # [estimate] a coupling, no gear
+no_load_torque_nm = 0.0 # [estimate] a coupling, no gear
+no_load_speed_rpm = 3000.0 # [estimate] a coupling, no gear
+lost_motion_band_rad = 0.0 # [estimate] a coupling, no gear
+hysteresis_rad = 0.0 # [estimate] a coupling, no gear
+stiffness_t1_nm = 1.0 # [estimate] a coupling, no gear
+stiffness_t2_nm = 1.0 # [estimate] a coupling, no gear
+stiffness_k2_nm_rad = 3000.0 # [estimate] a coupling, no gear
+stiffness_k3_nm_rad = 3000.0 # [estimate] a coupling, no gear
 
 [pulley]
 # [estimate]
@@ -398,8 +398,8 @@ belt_offset_m = 0.0318
 # axis by m g a^2 b^2 / (3 E I L) (L^3 / (48 E I) per newton in the middle).
 [beam]
 # [CAD] the drive heads 1354 mm apart (as for geometry); the stroke in their middle [estimate].
-span_m = 1.354
-carriage_at_zero_m = 0.177
+span_m = 1.354 # [cad] Festo's model
+carriage_at_zero_m = 0.177 # [estimate] the stroke in the middle
 # [catalogue] item profile 8 80x80 light (catalog/item/profiles.csv): I = 1.3406e-6 m^4, 5.33 kg/m, with E = 70 GPa.
 bending_stiffness_nm2 = 93842.0
 # With effects.beam_vertical_mode. [estimate] the same profile's mass per metre, about 3.5 kg/m (a light 80 x 80 mm
@@ -436,7 +436,7 @@ force_z_n = 20.0
 stiffness_n_m = 1.0e6
 damping_n_s_m = 5.0e3
 
-[temperature]
+[temperature] # [estimate] a hand-set factor
 friction_scale = 1.5
 belt_stiffness_scale = 1.1
 
@@ -474,7 +474,7 @@ seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4   # [estimate]
 
 # Below Festo's limits of 5 m/s and 50 m/s2, which hold "under ideal conditions".
-[axis.x]
+[axis.x] # [chosen] what the task asks of the axis
 max_velocity_m_s = 2.5
 max_acceleration_m_s2 = 25.0
 # A choice, for settling. With 500 m/s3 the tool was up to 0.47 mm off its target in the second half of a
@@ -485,19 +485,19 @@ max_acceleration_m_s2 = 25.0
 # 0.099 mm and the shaper with 500 m/s3 0.22 mm.
 max_jerk_m_s3 = 150.0
 
-[axis.z]
+[axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 1.5
 max_acceleration_m_s2 = 15.0
 max_jerk_m_s3 = 500.0
 
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
 # With effects.drive_delay: a drive computes during one cycle what acts in the next. Whole cycles of
 # the current loop for the voltage, of the velocity loop for the torque setpoint.
-current_delay_cycles = 1
-velocity_delay_cycles = 1
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
 # [estimate] untuned for a real machine
 kv_1_s = 50.0
 # The sensitivity run shows the loop going unstable near 1.4 when rotor inertia, belt stiffness or
@@ -508,10 +508,10 @@ kv_1_s = 50.0
 # at its upper bound); 0.45 has at least 47.3 degrees and 9.1 dB, friction off 38.6 degrees (belt damping at its
 # lower bound) and 8.3 dB (inductance at its upper bound). 0.5 would leave 35.6 degrees friction off. (The figures
 # for 0.45 are those of the margins since 13 November, the phase unwrapped; those for 0.6 and 0.5 are from before.)
-velocity_kp_nm_s_rad = 0.45
-velocity_tn_s = 0.01
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 0.45 # [chosen]
+velocity_tn_s = 0.01 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
 # moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
 # speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
@@ -525,19 +525,19 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
+load_encoder_step = 1.0e-6 # [chosen]
 # Kp = L / T and Tn = L / R for a current loop time constant of 0.25 ms.
-current_kp_v_a = 76.59
-current_tn_s = 0.00442
+current_kp_v_a = 76.59 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.00442 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # The DC link voltage, here that of a 400 V line. The winding gets sqrt(3/2) times it at most, 661 V: the
 # model's one winding carries the RMS phase current, and its voltage times that current is the power of
 # all three phases.
-bus_voltage_v = 540.0
+bus_voltage_v = 540.0 # [derived] a 400 V line rectified: 1.35 * 400 V
 # [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
 # constant. A catalogue motor by name sets its own.
 back_emf_constant_v_s_rad = 1.4094
@@ -548,24 +548,24 @@ rated_torque_nm = 4.6
 # [catalogue] rated speed 3000 r/min at 400 V; the voltage is used up where the back-EMF meets what the
 # DC link gives the winding, 661 V / 1.4094 V s/rad.
 rated_speed_rad_s = 314.0
-no_load_speed_rad_s = 469.3
+no_load_speed_rad_s = 469.3 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [catalogue] maximum speed of the 1FK2205-4AF, 6000 r/min (mechanical). The time-optimal plan turns the motor up to it
 # along its torque-speed curve; the verdict motor-speed judges the cycle's peak speed against it.
 max_speed_rad_s = 628.3185307179587
 # [catalogue] 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 
-velocity_filter_s = 0.2e-3
-torque_filter_s = 0.2e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+velocity_filter_s = 0.2e-3 # [chosen]
+torque_filter_s = 0.2e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 # With effects.sensor_noise: standard deviation of the noise on the measured position, in encoder counts,
 # and on the measured current. Pseudo-random from the seed, so every run is the same; each motor has a stream of its own.
 # [estimate]
 encoder_noise_counts = 4.0
 current_noise_a = 0.02
 # The seed also draws the fieldbus jitter (effects.fieldbus_jitter), from a stream of its own.
-noise_seed = 1
+noise_seed = 1 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
@@ -608,9 +608,9 @@ braking_module = false
 # [estimate]
 belt_max_tension_n = 2140.0
 # Below this the teeth can jump.
-belt_min_tension_n = 0.0
+belt_min_tension_n = 0.0 # [chosen] no slack belt
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts.
-settling_tolerance_m = 0.0001
+settling_tolerance_m = 0.0001 # [requirement] what the task allows
 # [catalogue] the EXCT-30 allows 12.5 N m at its pulleys
 pulley_max_torque_nm = 12.5
 # The DC link and the braking resistor of the S210. Siemens publishes neither its DC link capacitance nor its
@@ -682,7 +682,7 @@ pulley_bearing_mean_diameter_mm = 23.5
 # The output speed at which a planetary gearbox's planet bearings last 20000 h at the rated torque. Not used:
 # there is no gearbox, and no gearbox_rated_torque_nm, so the gearbox life is not judged. The value is that of the
 # Siemens NRB060 with ratio 5 (Table 7-15 of the planetary gearbox configuration manual, 01/2023).
-gearbox_reference_speed_rpm = 175.0
+gearbox_reference_speed_rpm = 175.0 # [catalogue] Table 7-15
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
 # through Siemens' two figures: gearbox_max_torque_nm (M2max) for at most 30000 output revolutions (equipment manual
@@ -701,7 +701,7 @@ gearbox_gearing_wohler_exponent = 8.7
 belt_tooth_load_rpm = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0, 200.0, 300.0, 400.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 8000.0]
 belt_tooth_load_n_cm = [35.0, 35.0, 35.0, 34.0, 34.0, 34.0, 32.0, 31.0, 30.0, 29.0, 27.0, 26.0, 24.0, 22.0, 19.0, 18.0, 16.0, 13.0]
 belt_width_mm = 30.0
-belt_service_factor = 1.4
+belt_service_factor = 1.4 # [chosen] in the handbook's range
 # Of the pulley's 20 teeth, the half the belt wraps.
 # [estimate]
 belt_teeth_in_mesh = 10.0
@@ -725,7 +725,7 @@ drive_chip_time_constant_s = 1.0
 drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 # With effects.fieldbus_delay: whole profile cycles between the controller computing the motor setpoints
 # (position, speed, torque feedforward) and the drives using them.
@@ -951,10 +951,10 @@ motor.friction_stribeck_rad_s = [0.5, 10.0]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
 
 [start]
-pose = [0.1, 0.2]
+pose = [0.1, 0.2] # [chosen] where the cycle starts
 
 # Pick-and-place cycle: lower, grip, lift, traverse, lower, release, lift, traverse.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.1, 0.03]
 dwell_s = 0.1
 payload = true

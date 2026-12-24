@@ -269,9 +269,8 @@ fn a_shock_absorber_is_judged_by_the_energy_and_the_mass_it_takes() {
     let turning = v("motor.rotor_inertia_kgm2") + v("gearbox.inertia_at_input_kgm2");
     let wheel = v("geometry.pulley_radius_m");
     let [mass, _, push] = load.impacts[0];
-    let by_hand = v("mass.carriage_kg") + v("mass.payload_kg")
-        + turning / (r * r)
-        + v("pulley.inertia_kgm2") / (wheel * wheel);
+    let by_hand =
+        v("mass.carriage_kg") + v("mass.payload_kg") + turning / (r * r) + v("pulley.inertia_kgm2") / (wheel * wheel);
     assert!((mass / by_hand - 1.0).abs() < 2e-3, "{mass} kg, by hand {by_hand}");
     assert!((push / (v("drive.peak_torque_nm") / r) - 1.0).abs() < 1e-6, "{push} N");
     let mut judged = |impact: [f64; 3]| {
