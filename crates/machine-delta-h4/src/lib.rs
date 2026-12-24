@@ -2234,9 +2234,11 @@ impl Machine for H4 {
     }
     fn contact_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         let ((e, ev), (y, yv), n) = (self.elbows(s), self.lateral(s), self.contact_axes());
-        (pos[..4].copy_from_slice(&e), vel[..4].copy_from_slice(&ev));
+        pos[..4].copy_from_slice(&e);
+        vel[..4].copy_from_slice(&ev);
         if self.bending.is_some() {
-            (pos[4..8].copy_from_slice(&y), vel[4..8].copy_from_slice(&yv));
+            pos[4..8].copy_from_slice(&y);
+            vel[4..8].copy_from_slice(&yv);
         }
         if self.amplifier.is_some() {
             (pos[n - 1], vel[n - 1]) = self.turn(s);

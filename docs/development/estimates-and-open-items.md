@@ -431,7 +431,8 @@ track and linear motor axis, margins per payload state without encoder rounding)
 - `docs/user-guide.md`, `docs/de/benutzerhandbuch.md`, `docs/overview.md`, `docs/mcp.md`, `docs/mechanisms.md`,
   `docs/machine-files.md` and their German twins: every `$ sim-cli` block and the figures quoted from them, among them
   the T-gantry's `optimise --worst` (3.382 s, 3769 corner runs) and `--robust` (all four candidates fail
-  `thermal-warm-start` at their worst corner, since 8ee76bb9), the two-box height profile, the D3's Morris figures, the
+  `thermal-warm-start` at their worst corner, since 8ee76bb9; since 24 December 2026 the warm start reaches its balance
+  there, and they fail `settling` and `pulley-bearing-life`), the two-box height profile, the D3's Morris figures, the
   margins of every machine with `--bands` where the docs quote them.
 - `docs/model-reference.md`: the whole base table, the arm's link bending table, the worst-corner optimiser.
 - `docs/validation.md`: the friction feedforward table; `docs/config-reference.md`: the margins of the hexapod, tripod,
