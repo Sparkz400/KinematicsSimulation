@@ -250,7 +250,7 @@ Gleichungen der Kette: Der schwenkende Arm schiebt an der Schiene (Gelenk 2 mit 
 ausgestrecktem Arm verlangt von der Schiene -3 · Σ m y = -43,5 N, Σ m y = 14,505 kg m von Arm und Last), und die
 Beschleunigung der Schiene erreicht jedes Gelenk des Arms (bei 2 m/s² hält Gelenk 2 -2 · 14,505 = -29,0 N m). Der Motor
 der Schiene ist der 1FK2105-4AF des Katalogs an einem S210, hinter einem Siemens NRB080 mit i = 10 (Katalogwerte, ohne
-sein Spiel für ein vorgespanntes Ritzel) und dem Ritzel der Zahnstangenachse mit 200 mm je Umdrehung; 130,5 kg fahren
+sein Spiel für ein vorgespanntes Ritzel) und dem Ritzel der Zahnstangenachse mit 180 mm je Umdrehung; 130,5 kg fahren
 darauf mit bis zu 1 m/s und 3 m/s².
 
 `[track]` setzt den Schlitten auf vier Führungswagen, `block_spacing_m` (0,4 m) längs der Schienen auseinander und

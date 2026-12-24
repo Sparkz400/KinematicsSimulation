@@ -234,7 +234,7 @@ the Newton-Euler model and the coupling between track and arm is in the chain's 
 the track (joint 2 turning at 3 rad/s² with the arm stretched across the track asks -3 · Σ m y = -43.5 N of the track,
 Σ m y = 14.505 kg m of the arm and payload), and the track's acceleration reaches every joint of the arm (at 2 m/s²
 joint 2 holds -2 · 14.505 = -29.0 N m). The track's motor is the catalogue's 1FK2105-4AF on an S210, behind a Siemens
-NRB080 of ratio 10 (catalogue values, its backlash left out for a preloaded pinion) and the rack axis's pinion of 200 mm a
+NRB080 of ratio 10 (catalogue values, its backlash left out for a preloaded pinion) and the rack axis's pinion of 180 mm a
 turn; 130.5 kg move on it at up to 1 m/s and 3 m/s².
 
 `[track]` puts the carriage on four guide blocks, `block_spacing_m` (0.4 m) apart along the rails and `rail_spacing_m`

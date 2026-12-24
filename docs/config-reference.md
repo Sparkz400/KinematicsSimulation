@@ -32,7 +32,9 @@ The **Source** column says where a value of this kind normally comes from:
 - *measurement*: can only be had from the machine
 - *choice*: a setting, not a property of the machine
 
-For the EXCT-30 config the file itself is the authority: its `[catalogue]` and `[estimate]` comments say for each value which it is.
+The config itself is the authority: every number in a shipped one has a tag in its comments that says which it is
+(`[catalogue]`, `[derived]`, `[cad]`, `[requirement]`, `[chosen]`, `[estimate]` or "placeholder", see
+[where a value comes from](integrations.md#where-a-value-comes-from)), and a test refuses one without.
 
 ## Rules
 
@@ -88,10 +90,15 @@ Parts by name from the catalogue. The catalogue values of a named part replace t
 | `cup`, `ejector` | in none | Suction cups (`"VAS-30-1/8-NBRx4"`: four) and ejector (`"VN-07-H"`) of a gripper of `kind = "vacuum"` ([`festo/`](../catalog/festo)) |
 | `bearing` | in none | The bearing of the belt pulleys, e.g. `"6205-C"` ([`schaeffler/deep_groove_bearings.csv`](../catalog/schaeffler/deep_groove_bearings.csv)) |
 | `chain` | in none | A roller chain in the belt's place, e.g. `"08B-1"` ([`iwis/roller_chains.csv`](../catalog/iwis/roller_chains.csv)) |
+| `scale` | in none | A linear encoder beside the axes, e.g. `"LIC-4113-3UM"` ([`heidenhain/`](../catalog/heidenhain/linear_encoders.csv), [`renishaw/linear_encoders.csv`](../catalog/renishaw/linear_encoders.csv)): `drive.load_encoder_step`, `accuracy.scale_*`, and the two effects on |
+| `cable_chain` | in none | A cable chain, e.g. `"2400.02.250.0"` ([`igus/cable_chains.csv`](../catalog/igus/cable_chains.csv)): `[cable_chain]`'s mass and run, and the effect on |
+| `buffer` | in none | A shock absorber ahead of the end stops, e.g. `"MC3325EUM-1"` ([`ace/shock_absorbers.csv`](../catalog/ace/shock_absorbers.csv)): `hard_stop.buffer_*` |
+| `screw_bearing` | in none | The thrust bearing of `[screw]`, e.g. `"BEAS 020052-2RS"` ([`skf/screw_bearings.csv`](../catalog/skf/screw_bearings.csv)): `screw.bearing_*` |
+| `rope` | in none | The wire rope of a crane or cable robot, e.g. `"S14-6-1770"` ([`certex/wire_ropes.csv`](../catalog/certex/wire_ropes.csv)): stiffness, mass and breaking load |
 
 With `motor.kind` `"stepper"` or `"induction"`, `motor` names one of [`festo/stepper_motors.csv`](../catalog/festo/stepper_motors.csv) or [`siemens/induction_motors_1le1003.csv`](../catalog/siemens/induction_motors_1le1003.csv), whatever `motor_supply` says; a motor of another kind is refused. What each part sets and what it leaves to an estimate: [the catalogue](catalogue.md#couplings-brakes-pinions-valves-and-the-rest).
 
-The parts go in in the order axis, belt, gearbox, motor, drive, then coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain. A part by name other than the drive also retunes `drive.velocity_kp_nm_s_rad`: the gain is scaled by the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias, the gearbox's own included), new over old. The reference is the config's own numbers as the file has them before the part goes in, so a config states its gain for the rotor, gearbox and masses it has as numbers, whichever part it names. A motor by name sets `drive.bus_voltage_v` to the DC link voltage of its supply and scales `ratings.braking_threshold_v` and `ratings.dc_link_overvoltage_v` with it. The gearbox is put in before the motor, so the motor's peak torque is capped with the ratio in effect.
+The parts go in in the order axis, belt, gearbox, motor, drive, then coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable chain, buffer, screw bearing, rope. A part by name other than the drive also retunes `drive.velocity_kp_nm_s_rad`: the gain is scaled by the square root of (ratio of the inertia the motors turn) × (ratio of the rotor inertias, the gearbox's own included), new over old. The reference is the config's own numbers as the file has them before the part goes in, so a config states its gain for the rotor, gearbox and masses it has as numbers, whichever part it names. A motor by name sets `drive.bus_voltage_v` to the DC link voltage of its supply and scales `ratings.braking_threshold_v` and `ratings.dc_link_overvoltage_v` with it. The gearbox is put in before the motor, so the motor's peak torque is capped with the ratio in effect.
 
 `[parts]` is not shown in the app's parameter panel, which shows numbers only; the app's part fields and the "Use" button of a row of its motor search set it. A gain edited there is the gain for the config's own numbers; with a part named, the simulation runs with the retuned value.
 
@@ -129,6 +136,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `screw_stiffness_with_position` | every machine with a ball screw (`[screw]`: the joint kit's screw axis and SCARA, hexapod, tripod, parallel SCARA, wafer handler; `[screw_*]` of the machine files) | on; off in the measured ball screw's `datasets/isw-ball-screw-axis/machine.toml` (its fit was made with the far end's stiffness) | The screw's axial stiffness follows the nut: the shaft between the fixed bearing and the nut, E A / a (fixed-fixed a (L − a) / (E A L)), with a = \|s − `screw.fixed_bearing_at_m`\| (s the nut's place, the rotor's angle over the ratio), in series with the nut and the bearings, in the dynamics, the modes and the equilibrium at a pose; the rotor feels the place's own T² c′ / 2 from the spring's energy. The screw's damper keeps its ratio `screw.axial_damping_ratio` there (c ∝ √k), with the gear's damper in series laid out anew. Off, the softest place's stiffness for the whole stroke. Acts only with `joint_elasticity`. A config without the key has it off |
 | `thermal_growth` | none | off | The positioning accuracy test (`sim-cli accuracy`) only: the screw or belt of each axis in [`[accuracy]`](#accuracy) grows with its temperature, the real position the encoder's plus expansion × (rise) × (x − fixed end). Applied to the tool pose at rest, not fed back into the dynamics. Not with `load_encoder`. In no shipped config; a config may add it (absent: off) |
 | `lead_error` | none | off | The positioning accuracy test only: each axis in `[accuracy]` adds its lead (pitch) error table `lead_error` to the real position. As `thermal_growth`, not fed back and not with `load_encoder`. In no shipped config (absent: off) |
+| `scale_error` | none | off | The positioning accuracy test with `load_encoder` only: every axis in metres has the linear encoder's own error, ± `accuracy.scale_error_m` over any `accuracy.scale_error_length_m` and ± `accuracy.scale_interpolation_error_m` on top. A catalogue encoder (`parts.scale`) switches it on. In no shipped config (absent: off) |
 | `gearbox_lost_motion` | T E S D | off; on in D2 and D3 | The flanks take the load over `gearbox.lost_motion_band_rad` beyond the backlash, the stiffness rising from 0, and a hysteresis `gearbox.hysteresis_rad` (a Dahl friction state per gearbox: see the model reference) |
 | `gearbox_stiffness_curve` | T E S D | off | A strain wave gear's three-segment stiffness, K1 (`stiffness_nm_rad`) to T1, K2 to T2, K3 beyond (`gearbox.stiffness_*`), as Harmonic Drive gives it |
 | `torque_ripple` | T E S | on | Torque ripple (proportional to torque) and cogging (independent of it) |
@@ -351,7 +359,7 @@ T-gantry, and machine files whose `machine.lean` node names these values (`machi
 
 ## `[beam]`
 
-T-gantry. With `effects.beam_sag`: the X beam as a simple span between the posts; carriage, Z axis and payload, m g, sag it under the carriage at a from the left post by m g a² b² / (3 E I L), b = L − a (L³ / (48 E I) per newton in the middle), and the tool is that much lower. That is quasi-static; with `effects.beam_vertical_mode` the beam's first vertical mode with the carriage on it is a coordinate of its own (in the middle of the default gantry 58.78 Hz with a stiff belt; on the default belt the Z axis's own mode on it, 83 Hz, rides on the beam through −m_z and the belt's vertical runs and the two couple to about 51.0 and 142.2 Hz: M = [[13.457, −7.16], [−7.16, 7]] kg in (w, z), K = diag(1.835·10⁶, 1.92·10⁶) N/m; higher towards the posts): mass m_c + m_z + M and the belt's runs riding on it (0.16 kg of vertical runs and a third of the tilting horizontal ones, 0.087 kg; their weight, 0.29 kg, sags the beam with `beam_sag` too), stiffness the span's `1 / span_compliance`, M = ∫ μ φ² for the span's static shape (17 μ L / 35 in the middle).
+T-gantry. With `effects.beam_sag`: the X beam as a simple span between the posts; carriage, Z axis and payload, m g, sag it under the carriage at a from the left post by m g a² b² / (3 E I L), b = L − a (L³ / (48 E I) per newton in the middle), and the tool is that much lower. That is quasi-static; with `effects.beam_vertical_mode` the beam's first vertical mode with the carriage on it is a coordinate of its own (in the middle of the default gantry 59.72 Hz with a stiff belt; on the default belt the Z axis's own mode on it, 79 Hz, rides on the beam through −m_z and the belt's vertical runs and the two couple to about 51 and 130 Hz: M = [[14.563, −7.128], [−7.128, 7]] kg in (w, z), K = diag(2.050·10⁶, 1.73·10⁶) N/m; higher towards the posts): mass m_c + m_z + M and the belt's runs riding on it (0.128 kg of vertical runs and a third of the tilting horizontal ones, 0.069 kg; their weight, 0.232 kg, sags the beam with `beam_sag` too), stiffness the span's `1 / span_compliance`, M = ∫ μ φ² for the span's static shape (17 μ L / 35 in the middle).
 
 | Key | In | Unit | Meaning | Source |
 | --- | --- | --- | --- | --- |
@@ -418,6 +426,8 @@ With `effects.cable_chain`: the chain is fixed at the x = 0 end, so half of ever
 | `mass_kg_m` | T E S | kg/m | Mass of the chain with its cables per length | estimate |
 | `length_at_zero_m` | T E S | m | Length of chain that moves with the carriage at x = 0 | estimate |
 | `drag_n` | T E S | N | Constant drag force against the motion in X | estimate |
+| `cables_kg_m` | none | kg/m | Optional, read by `parts.cable_chain`: the mass per metre of the cables and hoses in the chain. Absent: the filling the maker's clearance height is stated for | none |
+| `min_bend_radius_m` | none | m | Optional, read by `parts.cable_chain`: the tightest bend the cables bear; a chain that bends tighter is refused | none |
 
 ## `[process]`
 
@@ -490,56 +500,60 @@ hexapod's and the tripod's legs, the parallel SCARA's quill, the wafer handler's
 `five-axis` and `five-axis-table`. `parts.axis` with a ball screw by name (`catalog/hiwin/ball_screws.csv`) sets lead,
 both diameters and both load ratings, and where the row has them the nut's stiffness, preload, efficiency and `max_dn`;
 length and mounting stay the config's. Its signals are `screw.<id>.speed`, `.dn`, `.damage_rate_pos` and
-`.damage_rate_neg` (each nut half's).
+`.damage_rate_neg` (each nut half's), and with the ratings of the thrust bearing `.bearing_load`, `.bearing_damage_pos`
+and `.bearing_damage_neg` (each ball set's).
 
-Values in the order screw axis / SCARA and parallel SCARA (16 x 20) / hexapod (25 x 10) / tripod (Hiwin
-20-10K3-FDC) / wafer handler (16 x 10) / `[screw_z]` of the machine files (16 x 10) / measured ball screw (40 x 40).
-All [estimate] (placeholders in the machine files), except the tripod's diameters, lead, load ratings, nut stiffness
-and d n ([catalogue]) and the measured screw's nominal diameter and length (its source).
+Values in the order screw axis (HIWIN's nut 25 x 20) / SCARA and parallel SCARA (15 x 20) / hexapod (25 x 10) / tripod
+(20-10K3-FDC) / wafer handler (15 x 10) / `[screw_z]` of the machine files (15-10K3-FDC-3) / measured ball screw
+(40 x 40). Since 24 December 2026 the shipped screws are HIWIN's: diameters, lead, load ratings and d n are read from
+`catalog/hiwin/ball_screws.csv` ([catalogue]), the preload is HIWIN's light one, 3 to 5 % of Ca ([chosen]), and the nut's stiffness the
+printed one at that preload (HIWIN's M38); the bearings, the efficiency and the damping stay [estimate]. Of the measured
+screw only the nominal diameter and the length have a source.
 
 | Key | Unit | Meaning | Default |
 | --- | --- | --- | --- |
 | `lead_m` | m | Travel per turn of the screw; the ratio is 2π / lead | 0.02 / 0.02 / 0.01 / 0.01 / 0.01 / 0.01 / 0.04 |
-| `nominal_diameter_m` | m | Nominal diameter d: the shaft's inertia (a solid steel cylinder of it), the lead angle atan(lead / (π d)), d n | 0.025 / 0.016 / 0.025 / 0.02 / 0.016 / 0.016 / 0.04 |
-| `root_diameter_m` | m | Root diameter: the section for the shaft's stiffness, critical speed and buckling load; at most the nominal diameter | 0.0212 / 0.0135 / 0.0212 / 0.017324 / 0.0135 / 0.0132 / 0.0337 |
+| `nominal_diameter_m` | m | Nominal diameter d: the shaft's inertia (a solid steel cylinder of it), the lead angle atan(lead / (π d)), d n | 0.025 / 0.015 / 0.025 / 0.02 / 0.015 / 0.015 / 0.04 |
+| `root_diameter_m` | m | Root diameter: the section for the shaft's stiffness, critical speed and buckling load; at most the nominal diameter | 0.021744 / 0.012324 / 0.022324 / 0.017324 / 0.012869 / 0.012869 / 0.0337 |
 | `length_m` | m | Between the bearings (from the fixed bearing to the free end with `fixed-free`): the stroke, the nut and the run-outs | 1.0 / 0.3 / 0.35 / 0.35 / 0.4 / 0.45 / 1.8 |
 | `mounting` | – | The shaft's ends: `"fixed-free"`, `"supported-supported"`, `"fixed-supported"` or `"fixed-fixed"`; sets the factors of the critical speed and the buckling load, and with `"fixed-fixed"` the shaft's stiffness over the nut's place | fixed-supported / fixed-free / fixed-supported / fixed-supported / fixed-free / fixed-supported / fixed-supported |
 | `efficiency` | – | Above 0 and at most 1: a catalogue's lumped efficiency, driving and driven back. Replaced by the lead's efficiency with `effects.screw_lead_efficiency` | 0.9 in all; bounds 0.85 to 0.95 (screw axis, hexapod, tripod, machine files, measured screw) |
 | `friction_coefficient` | – | With `effects.screw_lead_efficiency` (read only then): the balls' rolling friction μ, η = (1 − μ tan β) / (1 + μ / tan β); a screw that locks itself driven back is refused. THK's general value | 0.003 (not in the machine files); bounds 0.002 to 0.01 |
-| `nut_stiffness_n_m` | N/m | The nut's axial stiffness, in series with the shaft and the bearings | 4e8 / 2e8 / 4e8 / 4.118793e8 / 2e8 / 2e8 / 1e9; bounds 2.5e8 to 6e8 (screw axis, hexapod), 1.2e8 to 3e8 (machine files), 5e8 to 2e9 (measured) |
+| `nut_stiffness_n_m` | N/m | The nut's axial stiffness, in series with the shaft and the bearings | 2.889e8 / 1.156e8 / 3.113e8 / 2.428e8 / 1.965e8 / 1.965e8 / 1e9; bounds 2.17e8 to 3.61e8 (screw axis), 2.34e8 to 3.89e8 (hexapod), 1.47e8 to 2.46e8 (machine files), 5e8 to 2e9 (measured) |
 | `bearing_stiffness_n_m` | N/m | The fixed bearing's axial stiffness, in the same series | 7.5e8 / 4e8 / 7.5e8 / 5e8 / 4e8 / 3e8 / 1e9; bounds 5e8 to 1e9 (screw axis, hexapod), 3e8 to 8e8 (tripod), 2e8 to 4.5e8 (machine files), 5e8 to 2e9 (measured) |
 | `stiffness_ea_n` | N | Optional: the shaft's stiffness E A in tension, which over the length between nut and bearing is the third spring of the series. Without it E = 206 GPa times the area at `root_diameter_m` | none shipped |
 | `fixed_bearing_at_m` | m | With `effects.screw_stiffness_with_position` (read only then): the joint's travel at which the fixed bearing stands; the nut is \|q − it\| from the bearing. [estimate] at the motor, half the run-out (`length_m` less the stroke) before the stroke's start | −0.1 / −0.05 (SCARA, quill travelling down), 0.25 (parallel SCARA, motor on the plate above) / −0.075 / −0.075 / −0.05 / 0.375 (motor above the Z stroke) / −0.54 |
 | `axial_damping_ratio` | – | Optional, 0 where absent, below 1: the damping ratio ζ of the mass behind the nut on the screw's axial spring k (nut, bearings, guides), a damper c = 2ζ √(k m) across the screw's spring alone, k at the softest place (with `effects.screw_stiffness_with_position` the ratio holds wherever the nut is: c follows √k, and the gear's damper in series is laid out anew there), m the mass the screw moves without the payload; the gearbox's damper bridges its own spring, the two in series (`transmission::Converter`) | 0.04 in all; bounds 0.02 to 0.06 (where the stiffnesses have bounds). [estimate] Hosseinkhani, PhD thesis, University of Waterloo 2013, Table 3.5: the axial mode of a ball screw drive at 865 rad/s, ζ 0.04 |
-| `preload_n` | N | The nut's preload, at least 0: its drag torque K F l / (2π), K = 0.05 / sqrt(tan β) (THK), with `effects.guide_friction` or `joint_friction`, and the loads on the nut's two halves the life is reckoned from (ISO 3408-5:2006, 7.1.3 with the operating preload 0.6 F; the halves' lives combined by 7.2.3, Eq. (39.1)) | 390 / 200 / 600 / 400 / 200 / 150 / 1953; bounds 270 to 510 (screw axis), 300 to 900 (hexapod), 100 to 300 (SCARA, parallel SCARA, wafer handler), 200 to 600 (tripod), 75 to 225 (machine files), 1000 to 4000 (measured) |
-| `dynamic_load_rating_n` | N | Ca, for each nut half's life L10 = (Ca / (fw F))³ 10⁶ turns, the halves combined by ISO 3408-5's Eq. (39.1); `screw-life` against `ratings.required_life_h` | 13000 / 7000 / 13000 / 11081.5145 / 7000 / 9000 / 40000; bounds 11000 to 15000 (screw axis, hexapod), 7500 to 10500 (machine files), 30000 to 60000 (measured) |
-| `static_load_rating_n` | N | C0a: `screw-static` holds the axial force within C0a over `static_safety_factor` | 26000 / 12000 / 26000 / 26085.689 / 12000 / 14000 / 80000 |
+| `preload_n` | N | The nut's preload, at least 0: its drag torque K F l / (2π), K = 0.05 / sqrt(tan β) (THK), with `effects.guide_friction` or `joint_friction`, and the loads on the nut's two halves the life is reckoned from (ISO 3408-5:2006, 7.1.3 with the operating preload 0.6 F; the halves' lives combined by 7.2.3, Eq. (39.1)) | 503 / 247 / 618 / 443 / 365 / 365 / 1953; bounds 0.7 and 1.3 times it, 1000 to 4000 (measured) |
+| `dynamic_load_rating_n` | N | Ca, for each nut half's life L10 = (Ca / (fw F))³ 10⁶ turns, the halves combined by ISO 3408-5's Eq. (39.1); `screw-life` against `ratings.required_life_h` | 16769 / 6178 / 12356 / 11082 / 9120 / 9120 / 40000; bounds ±10 % (screw axis, hexapod, machine files), 30000 to 60000 (measured) |
+| `static_load_rating_n` | N | C0a: `screw-static` holds the axial force within C0a over `static_safety_factor` | 42071 / 12317 / 33048 / 26086 / 19319 / 19319 / 80000 |
 | `load_factor` | – | fw on the load in the life: smooth running without shocks, 1.0 to 1.2 in the makers' tables | 1.2 in all |
 | `static_safety_factor` | – | See `static_load_rating_n` | 2 in all |
 | `critical_speed_factor` | – | `screw-speed`: the screw's speed within this share of its first bending mode's speed (makers ask 0.8) | 0.8 in all |
 | `buckling_safety_factor` | – | `screw-buckling`: the axial force (pulling too) within Euler's buckling load over this | 2 in all |
-| `max_dn` | mm r/min | `screw-dn`: d n allowed for the nut's ball return, d in mm; 0 judges none | 70000; tripod 220000, measured 160000 |
+| `max_dn` | mm r/min | `screw-dn`: d n allowed for the nut's ball return, d in mm; 0 judges none | 220000; measured 160000 |
+| `bearing_dynamic_load_rating_n`, `bearing_static_load_rating_n`, `bearing_preload_n`, `bearing_max_speed_rpm` | N, N, N, 1/min | Optional: the bearing that takes the thrust, as `parts.screw_bearing` brings it. `screw-bearing-life` (each ball set's share of the force and the preload over C, cubed, the sets combined as the nut's halves) against `ratings.required_life_h`, `screw-bearing-static` against C0 / `static_safety_factor`, `screw-bearing-speed`; a speed of 0 judges none | in none |
 
 ### `[rack]`
 
 A pinion on a rack (`transmission::RackPinion`) behind the joint's gearbox. Read by the joint kit's rack axis
 (`rack.toml`), the arm on a track (`arm-on-track.toml`, `arm-on-track-tool.toml`, see [arms](#arms-six-axis-arm-scara-palletiser-arm-on-a-track)),
 the flying saw (`flying-saw.toml`, `flying-saw-cam.toml`) and as `[rack_x]` the machine files `rack-gantry` and
-`dual-gantry`. All shipped files have the same values, [estimate] a ground rack of module 2 as the makers' catalogues
-list it (placeholders in the machine files), with the same bounds. Signal `rack.<id>.feed_force`.
+`dual-gantry`. All shipped files have the same values: Neugart's pinion PK1-2-27H-115 ([catalogue]
+`catalog/neugart/pinions_pk1.csv`; until 24 December 2026 30 teeth of no maker), the mesh [estimate], with the same bounds. Signal `rack.<id>.feed_force`.
 
 | Key | Unit | Meaning | Default |
 | --- | --- | --- | --- |
 | `module_m` | m | Normal module m | 0.002 |
-| `teeth` | – | The pinion's teeth z; its pitch radius m z / (2 cos β) | 30 (31.831 mm, 200 mm per turn) |
+| `teeth` | – | The pinion's teeth z; its pitch radius m z / (2 cos β) | 27 (28.648 mm, 180 mm per turn) |
 | `helix_angle_deg` | ° | Helix angle β, at least 0 and below 45 | 19.5283 |
 | `pressure_angle_deg` | ° | Optional: normal pressure angle α_n, above 0 and below 45; the separating force F tan(α_n) / cos(β) in the radial load on the gearbox's shaft (`ratings.shaft_max_radial_load_n`) | absent in all: 20 (DIN 867) |
 | `efficiency` | – | Above 0 and at most 1: the mesh's efficiency, driving and driven back | 0.97; bounds 0.95 to 0.98 |
 | `stiffness_n_m` | N/m | The mesh and the rack's mounting along the travel | 1e8; bounds 6e7 to 1.5e8 |
 | `damping_ratio` | – | Optional, 0 where absent, below 1: the damping ratio ζ of the mass behind the pinion on the mesh's spring k, a damper c = 2ζ √(k m) across that spring alone, as the screw's `axial_damping_ratio` | 0.026; bounds 0.01 to 0.05. [estimate] Franco, Beudaert, Erkorkmaz, J. Manuf. Mater. Process. 4 (2020) 33, Fig. 4b: 2.6 % at 35 Hz, the mode a rack and double-pinion drive's servo sees (carriage rocking and ram bending; none is published for the mesh alone) |
 | `backlash_m` | m | At least 0, along the travel | 0 (a preloaded dual pinion) |
-| `pinion_inertia_kgm2` | kg m² | The pinion's inertia | 1e-4 |
-| `rated_feed_force_n` | N | The pair's permissible feed force; `rack-feed-force` holds the force on the teeth within it over `service_factor` | 3000 |
+| `pinion_inertia_kgm2` | kg m² | The pinion's inertia | 1.89e-4, [estimate] a solid disc of its 0.46 kg |
+| `rated_feed_force_n` | N | The pair's permissible feed force; `rack-feed-force` holds the force on the teeth within it over `service_factor` | 9590 |
 | `service_factor` | – | Application factor K_A for smooth running | 1.25 |
 
 ### `[linear_motor]`
@@ -660,6 +674,8 @@ With `effects.hard_stops`: a spring and a damper at both ends of each stroke tha
 | --- | --- | --- | --- | --- |
 | `stiffness_n_m` | T E S | N/m | Stiffness of a stop | estimate |
 | `damping_n_s_m` | T E S | N s/m | Damping of a stop | estimate |
+| `buffer_stroke_m`, `buffer_stiffness_n_m`, `buffer_damping_n_s_m` | none | m, N/m, N s/m | Optional: a shock absorber ahead of each stop, over its own stroke; the stop itself acts beyond it. `parts.buffer` brings it | none |
+| `buffer_energy_j`, `buffer_mass_min_kg`, `buffer_mass_max_kg` | none | J, kg, kg | Needed with a buffer: the energy per stroke (`buffer-energy`) and the effective mass it takes (`buffer-mass`) | none |
 
 ## `[temperature]`
 
@@ -995,7 +1011,8 @@ The DC link ratings of T and S are placeholders for the drive those configs were
 ## `[accuracy]`
 
 Read by the positioning accuracy test (`sim-cli accuracy`, `sim_components::accuracy`) with `effects.thermal_growth` or
-`effects.lead_error` on, and ignored with both off or with `effects.load_encoder` on. In no shipped config; any config
+`effects.lead_error` on, and ignored with both off; with `effects.load_encoder` on only the `scale_*` keys are read, by
+`effects.scale_error`. In no shipped config; any config
 may add it (`analysis::RATINGS_BEYOND_DEFAULT`). Without the table no axis grows or has a lead error. The test and its
 verdicts (`ratings.max_positioning_error_m`, `max_repeatability_m` and their `_rad` keys) are in the
 [user guide](user-guide.md#how-accurate-and-repeatable-is-an-axis).
@@ -1004,6 +1021,8 @@ verdicts (`ratings.max_positioning_error_m`, `max_repeatability_m` and their `_r
 | --- | --- | --- | --- |
 | `screw_expansion_per_k` | 1/K | Linear expansion of a ball screw, taken by the entries with `drive = "screw"` | absent: 11.5e-6, hardened bearing steel (EN 1.3505 / 100Cr6; makers give 11 to 12e-6) |
 | `belt_expansion_per_k` | 1/K | Linear expansion of a toothed belt along its length, taken by the entries with `drive = "belt"` | absent: 11.5e-6, [estimate] that of its steel cords; no belt maker gives one (a glass fibre cord about 5e-6, an aramid one about −2e-6) |
+| `scale_error_m`, `scale_error_length_m` | m | The linear encoder's accuracy grade ±a and the length it holds over (1 m at HEIDENHAIN); over a longer travel it grows with it | absent; needed with `scale_error` |
+| `scale_interpolation_error_m` | m | The encoder's error within a signal period, ±, on top | absent; needed with `scale_error` |
 | `axes` | – | A list of tables, one per tool axis that grows or has a lead error; another key in an entry is refused (`accuracy.axes.<key>`) | absent: none |
 | `axes[].axis` | – | Required: the id of a tool axis (`"x"`, `"z"`, ...) | – |
 | `axes[].drive` | – | `"screw"` or `"belt"`: which expansion it takes | absent: `"screw"` |

@@ -732,7 +732,7 @@ Eigenform w des Balkens (`belt_on_beam`): ein Trum, das sich entlang der senkrec
 Wagen nach unten, eines, dessen Länge sich nur mit der Achse des Balkens ändert, kippt von der Scheibe seines Pfostens,
 ein Drittel seiner Masse in der kinetischen Energie und die Hälfte im Gewicht, im ersten Moment und im Impuls; ihr
 Gewicht biegt den Balken durch, ihre Trägheit steht in seiner Dämpfung. Die Datei des T-Portals: ihre Eigenform des
-Balkens in der Mitte 58,776 Hz (59,32 Hz vor dem 21. November), ihre Durchbiegung in Ruhe 60,33 µm (58,78), die
+Balkens in der Mitte 59,717 Hz, ihre Durchbiegung in Ruhe 53,72 µm, die
 Handwerte von `machine_file_lean_beam.rs`; die mitfahrenden Trume müssen zusammen ihre Länge halten (eine Datei, deren
 Trume das nicht tun, wird abgelehnt). Beides ist ihr Crate auf 1e-9, einzeln und zusammen, mit dem Versatz an und
 aus.

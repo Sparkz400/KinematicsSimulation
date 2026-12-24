@@ -700,8 +700,8 @@ and damping, energy and modes follow from the lengths (the crate's `lean_offset`
 the belt's runs ride on the beam's mode w as in the crate (`belt_on_beam`): a run that moves along the vertical axis
 goes down with the carriage whole, one whose length changes with the beam's axis alone tilts from its post's pulley,
 a third of its mass in the kinetic energy and half in the weight, the first moment and the momentum; their weight sags
-the beam and their inertia is in its damping. The T-gantry file: its beam mode in the middle 58.776 Hz (59.32 Hz before
-21 November), its rest sag 60.33 um (58.78), the hand values of `machine_file_lean_beam.rs`; the riding runs must keep
+the beam and their inertia is in its damping. The T-gantry file: its beam mode in the middle 59.717 Hz,
+its rest sag 53.72 um, the hand values of `machine_file_lean_beam.rs`; the riding runs must keep
 their length together (a file whose do not is refused). Both are their crate to 1e-9, alone and together
 (`the_effects_of_a_machine_file_are_its_crates`, `the_file_and_the_crate_agree_with_the_beam_mode_at_a_leaning_state`,
 with the offset on and off, and the modes, `the_t_gantry_file_tells_its_crates_modes`).

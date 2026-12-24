@@ -15,8 +15,9 @@ below are about evidence first and code second.
 3. **No text for the user in code.** Every label, signal name and message has a key with a German *and* an English
    entry in the crate's `i18n/en.ftl` and `i18n/de.ftl`. The tests fail when one is missing.
 4. **Values belong in configs.** Machine parameters live in the machine's TOML config, with units in the key names,
-   each marked `[catalogue]` or `[estimate]`; an estimate gets a low and a high value in `[bounds]`. No magic
-   numbers for a machine in Rust code.
+   each marked with its source (`[catalogue]`, `[derived]`, `[chosen]`, `[estimate]`, ..., see
+   `docs/integrations.md`; a test refuses a number without); an estimate gets a low and a high value in `[bounds]`. No
+   magic numbers for a machine in Rust code.
 5. **No machine name outside its own crate**, except the registration list in `sim-machines`. Front ends and
    components work from what the machine supplies (signal list, axes, scene). `sim-machines/tests/architecture.rs`
    checks this and the direction of dependencies (a crate depends only on crates below it).

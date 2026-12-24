@@ -12,19 +12,25 @@ about getting numbers into that file from CAD, and getting the verdicts out as a
 
 ## Where a value comes from
 
-Every value in a config can say where it comes from, in a comment right above it:
+Every value in a config can say where it comes from, in a comment right above it. Every number of a shipped config does
+(the test `every_number_says_where_it_comes_from`):
 
-- `# [catalogue] …` read or derived from a maker's document;
+- `# [catalogue] …` read from a maker's document;
+- `# [derived] …` worked out from printed values by a formula the comment names, such as a 1FK2 motor's winding;
 - `# [estimate] …` not published, our estimate (with a low and a high value in `[bounds]`);
 - `# [cad] <source>: m=…, COM=(…) m, I_com=[[…]] kg m2` computed from a CAD model by the tools below;
-- `# [requirement] …` a choice and no datum, such as `ratings.required_life_h`: a verdict on it reads `fixed`.
+- `# [chosen] …` a design decision of the machine: its geometry, task, limits and gains;
+- `# [requirement] …` what is asked of the machine, such as `ratings.required_life_h`: a verdict on it reads `fixed`;
+- the word "placeholder" in the comment: a stand-in until the part is chosen.
 
 A tag marks the keys right below it, up to a blank line or the next comment, so a group of values shares one tag;
 a `[cad]` line, which the CAD tools write per key, marks only the key below it. A tag in a comment at the end of a
 key's line marks that key. A tag right above or after a table header (`[mass]`) marks every key of the table that
 has no tag of its own. Where a comment block has tags on several lines, the line nearest the key counts; a line that
 names two tags ("[catalogue] … its efficiency [estimate]") gives both, and its words say which value is which. A
-value in an inline table (`mass = { … }`) gets no tag. The sizing report lists every input with its source.
+value in an inline table (`mass = { … }`) gets no tag. A list has one tag, a list of tables (`[[cycle.segment]]`) for each
+key all the tags it has in the list. The sizing report lists every input with its source, and how many of the
+config's numbers have which (`counts`); beside a result, `<file>.source.toml` has the counts per source.
 
 ## Roles: which part goes where
 
@@ -159,7 +165,7 @@ Contents:
    are the ones `sim-cli verdicts` prints.
 4. **Error bands** (with `--bands`): per check the lowest and highest value with each bounded parameter at its
    bounds, and whether the worst case passes.
-5. **Inputs and their sources**: every value the run used with `[catalogue]`, `[estimate]` or `[cad]` from the
+5. **Inputs and their sources**: every value the run used with its tag from the
    comments, "part in [parts]" where a part named from the catalogue brought it, "set for this run" where it differs
    from the file (`--set`, a part name on the command line, an edit in the app), "not stated" where the file says
    nothing.
