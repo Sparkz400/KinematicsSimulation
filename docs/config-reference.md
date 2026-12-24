@@ -1335,7 +1335,7 @@ rated, 24 A maximum), gearbox WITTENSTEIN SP+ 100 MF, two stages, ratio 20, with
 3 arcmin with the reduced-backlash option: backlash 2.25 arcmin, an estimate, bounded 1.5 to 3 arcmin, as the D3's; until
 14 December 2026 the NRB120-05-20, whose 9 arcmin the config had replaced by an invented 3, and which failed settling at
 its 4 arcmin bound), converter 6SL3210-5HE12-0UF0 (7 A, 24 A; its internal braking resistor 100 W, 6 kW), the velocity
-loop 0.48 N m s/rad, 0.06 s with 0.1 ms filters (tuned with `sim-cli margins delta-h4 --bands`: at least 46.7°, 7.83 dB). Its upper arms bend as the D3's do with
+loop 0.48 N m s/rad, 0.06 s with 0.1 ms filters (tuned with `sim-cli margins delta-h4 --bands`: at least 46.7°, 7.83 dB, with the gears' drag damping the measurement; without it, as the margins are measured since 24 December 2026, 43.4° and 7.57 dB at the config's own values). Its upper arms bend as the D3's do with
 `effects.arm_bending` (off as shipped, `[upper_arm]`). The tool pose, `start.pose` and the cycle's targets are
 (x, y, z, c), c in rad. These keys are its own:
 
