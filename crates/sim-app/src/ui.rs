@@ -359,6 +359,8 @@ pub struct Overlays {
     pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+    /// What stands round the machine to be seen with it; kept in the settings.
+    pub around: crate::hall::Surroundings,
 }
 
 impl Overlays {
@@ -1121,6 +1123,31 @@ pub fn view_controls(
             ui.checkbox(&mut shown.load, tr("ui-view-load")).on_hover_text(tr("ui-view-load-hint"));
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
+            }
+        });
+        // What stands round the machine.
+        ui.horizontal_wrapped(|ui| {
+            let mut shown = overlays;
+            ui.label(tr("ui-view-around"));
+            for (on, name) in shown.around.flags().into_iter().zip(crate::hall::Surroundings::NAMES) {
+                ui.checkbox(on, tr(&format!("ui-view-{name}"))).on_hover_text(tr(&format!("ui-view-{name}-hint")));
+            }
+            if shown.around.fence && !overlays.around.fence && crate::hall::distance(model).is_none() {
+                actions.push(Action::RunView(sim_app::search_views::ViewJob::Safety));
+            }
+            if shown != overlays {
+                actions.push(Action::Overlays(shown));
+            }
+            if overlays.around.fence {
+                if let Some(m) = crate::hall::distance(model) {
+                    let mm = numbers::shown(&format!("{:.0}", m * 1e3));
+                    ui.colored_label(ink(measured()), model.tr.tr_arg("ui-view-fence-at", &mm));
+                } else if model.views.running(sim_app::search_views::ViewJob::Safety) {
+                    ui.spinner();
+                } else if ui.button(tr("ui-view-fence-none")).on_hover_text(tr("ui-view-fence-none-hint")).clicked() {
+                    // The config changed since, or the study found no distance: none is drawn.
+                    actions.push(Action::RunView(sim_app::search_views::ViewJob::Safety));
+                }
             }
         });
         // The aids for reading the view: which way the axes point, how large things are, how far each axis goes, and a

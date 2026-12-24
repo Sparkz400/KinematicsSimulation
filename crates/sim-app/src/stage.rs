@@ -533,7 +533,12 @@ pub fn light_stage(
         light,
         ortho,
         reach: (shadows.max(0.1).ln() / 1.25f32.ln()).ceil() as i32,
-        pool: [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5],
+        // In the hall the floor goes on to its walls and beyond.
+        pool: if state.overlays.around.hall {
+            [middle.x, middle.z, 0.8 * FLOOR, FLOOR]
+        } else {
+            [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5]
+        },
     };
     if *last == Some(now) {
         return;

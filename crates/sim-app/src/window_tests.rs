@@ -2132,6 +2132,41 @@ fn the_views_aids_switch_on_from_its_controls() {
     assert_eq!(projection(&mut d), (false, true));
 }
 
+/// Hall, cabinet and person appear when switched on and go again. The fence's switch starts the safety study, and the fence
+/// comes with its distance: 2 m high, all round what the machine reaches. None of it is in the machine's parts.
+#[test]
+fn what_stands_round_the_machine_is_switched_on() {
+    let mut d = Driver::new();
+    d.state_mut().overlays.controls = true;
+    d.settle();
+    let around = |d: &mut Driver| d.app.world_mut().query::<&hall::Around>().iter(d.app.world()).count();
+    let parts = d.state().parts.len();
+    assert_eq!(around(&mut d), 0, "all start off");
+    for key in ["ui-view-hall", "ui-view-cabinet", "ui-view-person"] {
+        let label = d.tr(key);
+        d.click(Role::CheckBox, &label);
+        d.frames(3);
+        assert!(around(&mut d) > 0, "{key}");
+        d.click(Role::CheckBox, &label);
+        d.frames(3);
+        assert_eq!(around(&mut d), 0, "{key} off again");
+    }
+    let label = d.tr("ui-view-fence");
+    d.click(Role::CheckBox, &label);
+    d.frames(1);
+    assert_eq!(around(&mut d), 0, "no fence without its distance");
+    d.wait_result("the safety study", |d| hall::distance(&d.state().model).is_some());
+    d.frames(3);
+    assert!(around(&mut d) > 0);
+    // Another config has another distance: the fence goes until that is worked out.
+    let (key, value, other) = edit_a_parameter(&mut d);
+    assert_ne!(value, other, "{key}");
+    d.wait("the fence gone", |d| hall::distance(&d.state().model).is_none());
+    d.frames(3);
+    assert_eq!(around(&mut d), 0);
+    assert_eq!(d.state().parts.len(), parts);
+}
+
 /// Each axis's travel is a line through the scene from its lower limit to its upper one, from the machine's own
 /// `scene_point`, so that no machine is named: on the default machine, every line has ends that are apart.
 #[test]
@@ -2321,7 +2356,7 @@ fn picking_and_framing_hold_at_every_display_scale_and_window_size() {
     }
 }
 
-/// Every machine's parts are drawn: each has a mesh of its own, or is a strip of a belt that one mesh draws; and no
+/// Every machine's parts are drawn: each has a mesh of its own, or is a strip of a belt or cable that one mesh draws; and no
 /// motor is drawn as a plain box.
 #[test]
 fn every_part_of_every_machine_is_drawn() {
@@ -2336,7 +2371,7 @@ fn every_part_of_every_machine_is_drawn() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let parts = scene.unwrap_or_else(|| panic!("{}: no scene", entry.id)).parts;
-        let belts: usize = belt::runs(&parts).iter().map(Vec::len).sum();
+        let belts: usize = belt::runs(&parts).iter().chain(&lines::runs(&parts)).map(Vec::len).sum();
         let mut strips = 0;
         for part in &parts {
             let design = look::design(part, &parts);

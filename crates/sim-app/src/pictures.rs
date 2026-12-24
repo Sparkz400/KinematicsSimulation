@@ -135,7 +135,7 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `low`, `medium`, `high`.
+/// `ortho`, `low`, `medium`, `high`, `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -162,6 +162,7 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "reach" => overlays.reach = true,
             "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
             "ortho" => overlays.ortho = true,
+            "around" => overlays.around = hall::Surroundings::named(value),
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
@@ -217,6 +218,11 @@ fn every_machine_from_two_sides() {
             let mut state = studio.state();
             let state = &mut *state;
             show(words, &mut state.overlays, &mut state.shown, &state.model.scene.parts);
+            if state.overlays.around.fence {
+                let model = &mut state.model;
+                model.views.start(sim_app::search_views::ViewJob::Safety, model.entry, &model.config, &model.inputs);
+                studio.until("the fence's distance", |s| hall::distance(&s.state().model).is_some());
+            }
         }
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{}-{side}.png", stem(&name)));

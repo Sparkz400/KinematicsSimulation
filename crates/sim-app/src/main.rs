@@ -11,6 +11,7 @@ mod cad_view;
 mod desk;
 mod frame;
 mod frames;
+mod hall;
 mod keys;
 mod labels;
 mod lines;
@@ -19,6 +20,7 @@ mod loop_view;
 mod marks;
 mod measure;
 mod orbit;
+mod person;
 #[cfg(test)]
 mod pictures;
 mod plots_window;
@@ -576,6 +578,7 @@ fn settings_of(state: &State) -> Settings {
         lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
+        surroundings: Some(state.overlays.around.names()),
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
@@ -718,6 +721,7 @@ fn add_app(app: &mut App, model: Model) {
                     .chain(),
                 marks::draw_ability,
                 (cad_view::draw_links, cad_view::draw_solids, reach_view::draw).chain(),
+                (hall::build, hall::open_up).chain(),
                 (shown::hide_parts, section::cut_parts, measure::read, measure::draw).chain(),
                 (draw_paths, trail::draw, trail::draw_run, trail::look).chain(),
                 orbit_camera,
@@ -1876,6 +1880,7 @@ fn orbit_camera(
     }
     let before = state.orbit;
     let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
+    let beside = hall::framed(state);
     let orbit = &mut state.orbit;
     // A drag turns or pans only where it started over the view: one from a panel or a control passing over the view
     // turned the camera.
@@ -1917,7 +1922,9 @@ fn orbit_camera(
         if state.fit || (!state.moved && *last_view != (size, ortho)) {
             let room = if state.posed.is_some() { [24.0; 2] } else { OVERLAY_ROOM };
             let free = room.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
-            if let Some(framed) = orbit::frame(&state.outline, rotation, size.x / size.y, free, ortho) {
+            if let Some(framed) =
+                orbit::frame(&[&state.outline[..], &beside].concat(), rotation, size.x / size.y, free, ortho)
+            {
                 // Going with the tool, the tool stays in the middle.
                 (orbit.target, orbit.distance) = (tool.unwrap_or(framed.0), framed.1);
                 (state.fit, state.moved) = (false, tool.is_some());

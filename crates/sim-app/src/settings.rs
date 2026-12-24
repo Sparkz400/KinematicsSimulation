@@ -14,6 +14,8 @@ pub struct Settings {
     pub light: Option<bool>,
     /// How much the 3D view asks of the graphics card: low, medium or high.
     pub quality: Option<String>,
+    /// What is shown round the machine (`hall::Surroundings`), by name, separated by commas.
+    pub surroundings: Option<String>,
     /// All rows of the 3D view's controls shown.
     pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
@@ -67,6 +69,7 @@ impl Settings {
             lang: text("language"),
             light: flag("light"),
             quality: text("quality"),
+            surroundings: text("surroundings"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
@@ -98,6 +101,7 @@ impl Settings {
         let strings = [
             ("language", &self.lang),
             ("quality", &self.quality),
+            ("surroundings", &self.surroundings),
             ("config_file", &self.config_file),
             ("machine", &self.machine),
             ("folder", &self.folder),
@@ -239,6 +243,7 @@ mod tests {
             lang: Some("de".into()),
             light: Some(true),
             quality: Some("high".into()),
+            surroundings: Some("hall,person".into()),
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),
