@@ -1166,8 +1166,8 @@ fn a_bound_on_the_moved_mass_gives_the_hand_calculated_band_and_fails_the_verdic
 
     // The bounds of a config are read from its [bounds]; one on a value the config does not have is refused.
     assert!(bounds(&ENTRY.config()).unwrap().contains(&("friction_x.coulomb_n".to_string(), 10.0, 20.0)));
-    let typo =
-        Config::parse(&ENTRY.default_config.replace("\n[bounds]", "\n[bounds]\nmass.cariage_kg = [3.0, 5.0]\n")).unwrap();
+    let typo = Config::parse(&ENTRY.default_config.replace("\n[bounds]", "\n[bounds]\nmass.cariage_kg = [3.0, 5.0]\n"))
+        .unwrap();
     assert_eq!(bounds(&typo).unwrap_err().detail(), "mass.cariage_kg");
 }
 
