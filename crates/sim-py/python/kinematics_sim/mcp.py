@@ -155,8 +155,13 @@ def _at_most(name: str, value: int, limit: int) -> None:
 
 def _store(name: str, cfg: ks.Config) -> str | None:
     """Keeps `cfg` as session `name`, the most recently used; the session dropped to stay within MAX_SESSIONS, or None.
-    Whatever way the config came about, the files it names are checked: every result of the session reads them."""
+    Whatever way the config came about, the files it names are checked: every result of the session reads them. A config
+    the simulator refuses is not kept: no tool could work with it, and the call would fail on `made_with` after it."""
     _check_files(cfg.named_files(), cfg.machine)
+    try:
+        cfg.made_with()
+    except ValueError as e:
+        raise ToolError(f"nothing was changed. {e}") from None
     _sessions.pop(name, None)
     dropped = next(iter(_sessions)) if len(_sessions) >= MAX_SESSIONS else None
     if dropped is not None:
@@ -269,7 +274,8 @@ def _output_file(name: str, extensions: tuple[str, ...]) -> Path:
     absolute path or drive, a link or junction), has another extension, or exists (unless the operator allows)."""
     out = _output_dir()
     given = Path(name)
-    if not name or given.anchor or given.drive or ".." in given.parts:
+    # A colon also names a stream hidden in a file on Windows.
+    if not name or given.anchor or ".." in given.parts or ":" in name or "\0" in name:
         raise ToolError(f"give a file name inside the output folder {out}, not a path out of it: {name!r}")
     if given.suffix.lower() not in extensions:
         raise ToolError(f"the file name must end in {' or '.join(extensions)}: {name!r}")

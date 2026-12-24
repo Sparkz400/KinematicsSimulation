@@ -29,6 +29,8 @@ struct Paint {
     range: Option<(f64, f64)>,
     tolerance: Option<f64>,
     planned: bool,
+    /// The colours for the colour blind (`ui::told_apart`).
+    distinct: bool,
 }
 
 /// The travelled path as a line in pieces, thinned where nothing of it is lost to the eye.
@@ -214,6 +216,7 @@ pub fn draw(
         range: state.trail.range().filter(|_| by != ui::TrailColor::Plain).map(|r| ui::trail_scale(overlays, r)),
         tolerance: overlays.tolerance.filter(|_| by == ui::TrailColor::FollowingError),
         planned: overlays.planned,
+        distinct: ui::told_apart(),
     };
     let color = |p: &TrailPoint| match paint.range {
         _ if paint.tolerance.is_some_and(|limit| trail_value(p, by) > limit) => palette(ui::over_limit()),
@@ -272,14 +275,14 @@ pub fn draw_run(
     mut commands: Commands,
     mut assets: ResMut<Assets<GizmoAsset>>,
     lines: Query<&Gizmo>,
-    mut drawn: Local<[(Option<(usize, usize)>, Option<Entity>); 2]>,
+    mut drawn: Local<[(Option<(usize, usize, bool)>, Option<Entity>); 2]>,
 ) {
     let on = !state.model.views.machine_hidden();
     let run = state.model.path_run.as_ref().filter(|_| on).map(|run| &run.scene_line).filter(|line| line.len() > 1);
     let colours = state.model.path_colours().filter(|c| on && c.points.len() > 1);
     let keys = [
-        run.map(|line| (line.as_ptr() as usize, line.len())),
-        colours.as_ref().map(|c| (std::sync::Arc::as_ptr(c) as usize, c.points.len())),
+        run.map(|line| (line.as_ptr() as usize, line.len(), ui::told_apart())),
+        colours.as_ref().map(|c| (std::sync::Arc::as_ptr(c) as usize, c.points.len(), ui::told_apart())),
     ];
     for (i, ((key, slot), now)) in drawn.iter_mut().zip(keys).enumerate() {
         if *key == now {

@@ -218,7 +218,7 @@ fn glyph(color: Color32) -> &'static str {
 }
 
 /// The palette for the colour blind is in use.
-fn told_apart() -> bool {
+pub fn told_apart() -> bool {
     TOLD_APART.load(Ordering::Relaxed)
 }
 
