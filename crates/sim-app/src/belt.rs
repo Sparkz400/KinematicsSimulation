@@ -327,7 +327,9 @@ mod tests {
     /// The teeth are as far apart as the config says, on the belt and on its pulleys: 8 mm here, not the 5 mm of old.
     #[test]
     fn the_teeth_have_the_configs_pitch() {
-        let entry = sim_machines::MACHINES.iter().copied().find(|m| m.id == "single-axis").unwrap();
+        // The first machine with a toothed belt; no machine is named outside its crate.
+        let belted = |m: &sim_core::MachineEntry| m.config().f64("belt.tooth_pitch_m").is_ok();
+        let entry = sim_machines::MACHINES.iter().copied().find(belted).unwrap();
         let mut config = entry.config();
         config.set("belt.tooth_pitch_m", toml::Value::Float(0.008)).unwrap();
         let mut scene = Scene::default();

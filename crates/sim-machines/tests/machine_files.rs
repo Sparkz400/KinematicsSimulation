@@ -158,10 +158,13 @@ fn same_machine(id: &str, name: &str, changes: &[&str], rises: &[f64], what: &st
         assert_close(&format!("{what}: equilibrium state"), &sa, &crate_state(&sb), 1e-9);
         assert_close(&format!("{what}: holding torque"), &ta, &tb, 1e-9);
 
+        // What a speed changes of the state: the state itself is compared above, as close as its solver goes.
         let speed: Vec<f64> = [0.4, -0.3][..n].to_vec();
+        let (ra, rb) = (sa.clone(), sb.clone());
         a.set_tool_velocity(&mut sa, &speed);
         b.set_tool_velocity(&mut sb, &speed);
-        assert_close(&format!("{what}: moving state"), &sa, &crate_state(&sb), 1e-12);
+        let less = |s: &[f64], r: &[f64]| s.iter().zip(r).map(|(s, r)| s - r).collect::<Vec<_>>();
+        assert_close(&format!("{what}: moving state"), &less(&sa, &ra), &crate_state(&less(&sb, &rb)), 1e-12);
         // Off rest: belts stretched a little more, and torques that accelerate.
         // Off rest: every state moved a little (belts stretched, friction bristles bent, brakes slipped).
         for (i, x) in sb.iter_mut().enumerate() {

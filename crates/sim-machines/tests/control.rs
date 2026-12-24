@@ -91,11 +91,17 @@ fn with_via_point(entry: &MachineEntry) -> Config {
     Config::parse(&format!("{}{segment}", entry.default_config)).unwrap()
 }
 
-/// A long move of the first axis, the others staying where they start.
+/// A long move of the first axis, the others staying where they start: to 90 % of its range, or where the arm reaches no
+/// further there (the first of two SCARA arms) to the farthest tenth it does.
 fn long_move(sim: &Sim) -> Vec<f64> {
     let axis = &sim.machine.axes()[0];
     let mut target = sim.control.set_pos.clone();
-    target[0] = axis.min + 0.9 * (axis.max - axis.min);
+    for tenths in (1..=9).rev() {
+        target[0] = axis.min + 0.1 * f64::from(tenths) * (axis.max - axis.min);
+        if sim.machine.unreachable(&target, 0.0).is_none() {
+            break;
+        }
+    }
     target
 }
 
@@ -425,11 +431,12 @@ fn bad_commands_are_refused() {
     }
 }
 
-/// External setpoints are interpolated over the setpoint interval, so they never arrive as a step.
+/// External setpoints are interpolated over the setpoint interval, so they never arrive as a step (without the shaper,
+/// with which the stacker crane ships: it spreads them over half a period of the mast's sway).
 #[test]
 fn external_setpoints_are_interpolated() {
     for entry in MACHINES {
-        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut sim = Sim::new(entry, &config(entry, &["effects.input_shaping = false"])).unwrap();
         let start = sim.control.set_pos.clone();
         let mut target = start.clone();
         target[0] += 0.002;
@@ -441,7 +448,8 @@ fn external_setpoints_are_interpolated() {
         });
         // 2 mm over 10 ms at a 1 ms profile cycle: ten steps of 0.2 mm.
         assert!((biggest_jump - 0.0002).abs() < 1e-9, "{}: setpoint jumped by {biggest_jump} m", entry.id);
-        assert!((sim.control.set_pos[0] - target[0]).abs() < 1e-12 && !sim.control.busy());
+        let left = (sim.control.set_pos[0] - target[0]).abs();
+        assert!(left < 1e-12 && !sim.control.busy(), "{}: {left} m left", entry.id);
     }
 }
 
@@ -1085,8 +1093,15 @@ fn a_cycle_of_one_segment_is_analysed() {
 [[cycle.segment]]",
                 )
                 .unwrap();
-        let cfg = Config::parse(&text[..second]).unwrap();
-        let dwell = cfg.array("cycle.segment").unwrap()[0]["dwell_s"].as_float().unwrap();
+        let mut cfg = Config::parse(&text[..second]).unwrap();
+        // A pass of one segment is its dwell: 0.1 s where the machine only passes through its first place.
+        let mut segments = cfg.array("cycle.segment").unwrap().clone();
+        let dwell = segments[0]["dwell_s"].as_float().unwrap();
+        let dwell = if dwell > 0.0 { dwell } else { 0.1 };
+        segments[0]["dwell_s"] = dwell.into();
+        cfg.set("cycle.segment", segments.into()).unwrap();
+        // The stacker crane's shaper would run out behind the setpoint first.
+        cfg.set_text("effects.input_shaping = false").unwrap();
         let mut sim = Sim::new(entry, &cfg).unwrap();
         let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
         assert!(

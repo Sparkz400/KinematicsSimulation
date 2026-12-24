@@ -571,17 +571,17 @@ pose = [0.0, 0.1, 0.0] # [chosen]
 
 [[cycle.segment]]
 target = [0, 0.1, -0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
 target = [0, 0.18, -0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
 target = [0, 0.18, 0]
-dwell_s = 0
+dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
@@ -591,17 +591,17 @@ payload = true
 
 [[cycle.segment]]
 target = [4.0, 5.4133, 0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
 target = [4.0, 5.3333, 0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
 target = [4.0, 5.3333, 0]
-dwell_s = 0
+dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
@@ -611,17 +611,17 @@ payload = false
 
 [[cycle.segment]]
 target = [13.3333, 1.6, -0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
 target = [13.3333, 1.68, -0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
 target = [13.3333, 1.68, 0]
-dwell_s = 0
+dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
@@ -631,17 +631,17 @@ payload = true
 
 [[cycle.segment]]
 target = [0, 0.18, 0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
 target = [0, 0.1, 0.75]
-dwell_s = 0
+dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
 target = [0, 0.1, 0] # [chosen]
-dwell_s = 0 # [chosen]
+dwell_s = 0.0 # [chosen]
 payload = false
 
 # With effects.base_compliance [estimate]: the floor rail and slab the crane stands on, as a mass of 3 t on 20 Hz along the aisle
