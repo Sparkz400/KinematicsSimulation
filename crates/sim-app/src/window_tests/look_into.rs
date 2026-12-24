@@ -205,6 +205,32 @@ fn the_camera_goes_with_the_tool() {
     assert_eq!(camera(&mut d), stays);
 }
 
+/// In the crane's hall framed whole its hook is a few pixels high: to follow it the camera comes near. A camera that is
+/// nearer already stays as near, and framed anew the whole hall is seen again.
+#[test]
+fn the_camera_comes_to_a_hook_in_a_hall() {
+    let mut d = Driver::of(MACHINES.iter().find(|e| e.id == "overhead-crane").unwrap(), "en");
+    d.camera_still();
+    let high = |d: &mut Driver| {
+        let at = to_bevy(d.state().drawn.parts.iter().find(|p| p.id == "hook").unwrap().pos);
+        d.on_screen(at + 0.045 * Vec3::Y).distance(d.on_screen(at - 0.045 * Vec3::Y))
+    };
+    let (far, small) = (d.state().orbit.distance, high(&mut d));
+    d.letter(KeyCode::KeyF, "f");
+    d.camera_still();
+    assert!(far > 2.0 * BY_THE_TOOL && d.state().orbit.distance == BY_THE_TOOL, "{far}");
+    let large = high(&mut d);
+    assert!(large > 2.0 * small && large > 15.0, "{small} to {large} pixels");
+    d.letter(KeyCode::KeyF, "f");
+    d.state_mut().orbit.distance = 1.0;
+    d.letter(KeyCode::KeyF, "f");
+    d.camera_still();
+    assert_eq!(d.state().orbit.distance, 1.0);
+    d.state_mut().fit = true;
+    d.camera_still();
+    assert!((d.state().orbit.distance / far - 1.0).abs() < 0.05, "{} from {far}", d.state().orbit.distance);
+}
+
 /// The body of the places reached is worked out in the background, drawn, and taken away again; the values its colours stand
 /// for are written.
 #[test]

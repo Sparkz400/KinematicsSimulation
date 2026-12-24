@@ -1597,6 +1597,9 @@ fn occurrence(seen: &mut std::collections::HashMap<&'static str, usize>, id: &'s
     (id, *count - 1)
 }
 
+/// How far from the tool the camera stands at most when it begins to go with it, m.
+const BY_THE_TOOL: f32 = 2.5;
+
 /// Orbit with the left mouse button, pan with the right or middle one, zoom with the wheel, while the pointer is over
 /// the 3D view. A click there without dragging picks the part under the pointer, or on empty space lets go of the one
 /// picked; a double click brings the camera to the part, or on empty space back to the whole machine. A resize frames the
@@ -1830,7 +1833,13 @@ fn orbit_camera(
                 state.orbit.target += tool - last;
                 state.seen.iter_mut().for_each(|seen| seen.target += tool - last);
             }
-            None => state.orbit.target = tool,
+            None => {
+                state.orbit.target = tool;
+                // In a hall framed whole a crane's hook is a few pixels. A picture's camera is given with its look.
+                if state.posed.is_none() {
+                    state.orbit.distance = state.orbit.distance.min(BY_THE_TOOL);
+                }
+            }
         }
         state.moved = true;
     } else {

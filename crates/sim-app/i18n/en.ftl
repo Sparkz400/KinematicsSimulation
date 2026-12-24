@@ -1847,7 +1847,7 @@ ui-cursor-difference = B − A
 
 # Looking into the machine in the 3D view (ui::inspect).
 ui-view-follow = Follow the tool
-ui-view-follow-hint = The camera goes with the tool, which so stays in place while the machine moves round it. You can still turn, zoom and pan. Switched off, the camera stays where it is; a double click on empty space shows the whole machine again. Key: F.
+ui-view-follow-hint = The camera comes to within 2.5 m of the tool and goes with it, so that it stays in place while the machine moves round it. You can still turn, zoom and pan. Switched off, the camera stays where it is; a double click on empty space shows the whole machine again. Key: F.
 ui-view-reach = Reach
 ui-view-reach-hint = All the places the machine can take its tool to, as a see-through body: within its axes' travel, its working envelope and its joints' stops. Coloured like the workspace map in the path tab, where the machine tells how well it moves its tool.
 ui-view-reach-working = working out the reach …

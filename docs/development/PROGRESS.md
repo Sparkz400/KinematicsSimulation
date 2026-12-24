@@ -5967,8 +5967,8 @@ the advice followed on 16 red cases. No crash and no error; what was wrong and i
   its temperatures settle.
 - **The view** offers a beginner the four views and nothing else, without the values at the parts; it runs in real time and
   undistorted whatever the expert's panels are set to, which have their own back afterwards.
-- **Open:** the wafer handler's arm floats over its base (its model draws no mast), and the crane's hoist and load are small
-  in the picture, as the whole hall is framed.
+- Since 24 December the wafer handler has its mast, and following the tool (F) brings the camera to within 2.5 m of the
+  crane's hook, which is small where the whole hall is framed.
 
 ## The time-optimal cycle keeps the limits over the whole cycle (worktree-agent-a8d28442f38631a23, 2026-12-22)
 

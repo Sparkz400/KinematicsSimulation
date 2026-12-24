@@ -3161,7 +3161,7 @@ The window has a bar on top (machine, language, run controls, units, theme and t
 - **Section** (X) cuts the machine open: what lies on one side of a plane across x, y or z is not drawn, and the cut faces are closed and hatched. A slider moves the plane; "Other side" takes the other half away. Shadows and exports are cut too.
 - **Measure** (M) reads, between two places you click, the distance, its share along x, y and z and the angle between the faces or axes there (a click near a corner takes the corner, on the round of a cylinder its axis counts), or with "Parts" the smallest distance between two parts' surfaces as they are drawn. The reading goes with the parts while the machine moves. The clearance to obstacles in the calculation uses the simpler boxes of the collision check and can be a little smaller. Esc puts the tool away.
 - **Hide and show alone.** Click a part, then H hides it, I shows it alone, Shift+H shows all again. A hidden part is simulated and checked as before.
-- **Follow the tool** (F): the camera goes with the tool, and you can still turn, zoom and pan.
+- **Follow the tool** (F): the camera comes to within 2.5 m of the tool and goes with it, so that even an overhead crane's hook is easy to see, and you can still turn, zoom and pan.
 - **Reach** shows all the places the machine can take its tool to as a see-through body, within its axes' travel, its working envelope and its joints' stops, coloured like the workspace map. The surface is right to about the distance written beside it. It is worked out in the background.
 - **Legends** beside the view say what the colours of temperature, belt tension, load and reach stand for.
 
