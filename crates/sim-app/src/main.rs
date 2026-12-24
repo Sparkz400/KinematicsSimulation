@@ -3296,7 +3296,8 @@ const HIDDEN_LABEL_RADIUS: f32 = 10.0;
 /// view draws besides the parts, "turntable" the presentation; SIM_APP_QUALITY (low, medium or high) is its quality, and
 /// SIM_APP_FRAMES (a number, at most `frames::KEPT`) prints how long that many frames took and what for, in a table (`frames::text`), not held to
 /// the screen's rate.
-/// SIM_APP_VIEW_ONLY (anything) runs the cycle and no analysis. SIM_APP_EXAGGERATION (a factor) draws
+/// SIM_APP_VIEW_ONLY (anything) runs the cycle and no analysis; with SIM_APP_SOON (anything) the picture is taken after 60
+/// frames, not 540. SIM_APP_EXAGGERATION (a factor) draws
 /// the deflections larger, and SIM_APP_VIEW ("yaw,pitch" in degrees) turns the camera and frames the machine.
 /// SIM_APP_ZOOM (a factor) goes that much nearer, to the part of SIM_APP_PART where one is given.
 /// SIM_APP_CHECK (a check's name, e.g. "motor-peak") opens that check in the tools panel; SIM_APP_TAB (cycle, effects,
@@ -3568,6 +3569,8 @@ fn developer_hooks(
                 ghost.session.send(Request::Command(Command::StartCycle));
             }
         }
+        // Soon, where a frame takes a second and nothing is being worked out.
+        60 if std::env::var_os("SIM_APP_SOON").is_some() => state.frame = 539,
         // Nearer, to the picked part where there is one, in time for the camera to have come to rest.
         440 => {
             if let Some(factor) = std::env::var("SIM_APP_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()) {

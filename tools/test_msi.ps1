@@ -131,7 +131,8 @@ function Test-App {
     $env:SIM_APP_SCREENSHOT = $picture
     $env:SIM_APP_VIEW_ONLY = '1'
     $env:SIM_APP_QUALITY = 'low'
-    # The software renderer took 12 GB of the runner's 16 at the usual size, and once more than there was.
+    # The software renderer draws a frame a second and takes more memory with each: 600 were too many for the runner.
+    $env:SIM_APP_SOON = '1'
     $env:SIM_APP_SIZE = '960x600'
     $env:WGPU_BACKEND = 'dx12'
     $env:WGPU_FORCE_FALLBACK_ADAPTER = '1'

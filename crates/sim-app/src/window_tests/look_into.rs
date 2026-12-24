@@ -209,7 +209,12 @@ fn the_camera_goes_with_the_tool() {
 /// nearer already stays as near, and framed anew the whole hall is seen again.
 #[test]
 fn the_camera_comes_to_a_hook_in_a_hall() {
-    let mut d = Driver::of(MACHINES.iter().find(|e| e.id == "overhead-crane").unwrap(), "en");
+    let hangs = |e: &&&'static sim_core::MachineEntry| {
+        let (e, mut scene) = (**e, sim_core::Scene::default());
+        sim_components::Sim::new(e, &e.config()).unwrap().scene(&mut scene);
+        scene.parts.iter().any(|p| p.id == "hook")
+    };
+    let mut d = Driver::of(MACHINES.iter().find(hangs).expect("a machine with a hook"), "en");
     d.camera_still();
     let high = |d: &mut Driver| {
         let at = to_bevy(d.state().drawn.parts.iter().find(|p| p.id == "hook").unwrap().pos);
