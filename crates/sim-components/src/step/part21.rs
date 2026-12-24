@@ -132,6 +132,10 @@ impl<'a> File<'a> {
     }
 
     pub fn get(&self, id: u64) -> Option<Entity<'a>> {
+        // What is not there is looked for as well.
+        if !self.burn(100) {
+            return None;
+        }
         let at = self.index.binary_search_by_key(&id, |entry| entry.0).ok()?;
         let (_, start, end) = self.index[at];
         if !self.burn(10 * (end - start)) {

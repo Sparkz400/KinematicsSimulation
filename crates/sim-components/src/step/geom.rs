@@ -112,16 +112,21 @@ impl Knots {
         let last = self.knots.len() - self.degree - 1;
         (self.degree + self.knots[self.degree..last].partition_point(|k| *k <= t)).saturating_sub(1).max(self.degree)
     }
+    /// The turns of a closed one from `a` to `b`.
+    fn turns(&self, a: f64, b: f64) -> std::ops::RangeInclusive<i64> {
+        let turn = |t: f64| ((t - self.from) / (self.to - self.from)).floor() as i64;
+        if self.closed { turn(a)..=turn(b) } else { 0..=0 }
+    }
+    /// `between` where the work allowed is enough for it: the knots of each turn are counted before they are listed.
+    fn breaks(&self, a: f64, b: f64, file: &File) -> Option<Vec<f64>> {
+        let turns = self.turns(a, b).count();
+        file.burn(turns.saturating_mul(100 * self.knots.len())).then(|| self.between(a, b))
+    }
     /// The knots strictly between `a` < `b`, over the seam of a closed one too.
     fn between(&self, a: f64, b: f64) -> Vec<f64> {
         let period = self.to - self.from;
-        let turns = if self.closed {
-            ((a - self.from) / period).floor() as i64..=((b - self.from) / period).floor() as i64
-        } else {
-            0..=0
-        };
         let mut out: Vec<f64> = Vec::new();
-        for turn in turns {
+        for turn in self.turns(a, b) {
             let own = self.knots[self.degree..self.knots.len() - self.degree].iter().map(|k| k + turn as f64 * period);
             for k in own {
                 if k > a + 1e-9 * period && k < b - 1e-9 * period && out.last().is_none_or(|l| k > l + 1e-9 * period) {
@@ -287,12 +292,12 @@ impl Curve {
         best.1
     }
 
-    /// Where the curve may bend anew between `a` < `b`: the pieces to sample it by.
-    pub fn breaks(&self, a: f64, b: f64) -> Vec<f64> {
+    /// Where the curve may bend anew between `a` < `b`: the pieces to sample it by. `None` where the work allowed is used up.
+    pub fn breaks(&self, a: f64, b: f64, file: &File) -> Option<Vec<f64>> {
         match self {
-            Curve::Spline(s) => s.along.between(a, b),
-            Curve::Ellipse(..) => quarters(a, b),
-            _ => Vec::new(),
+            Curve::Spline(s) => s.along.breaks(a, b, file),
+            Curve::Ellipse(..) => Some(quarters(a, b)),
+            _ => Some(Vec::new()),
         }
     }
 }
@@ -581,13 +586,13 @@ impl Surface {
         }
     }
 
-    /// Where the surface may bend anew between `a` < `b` of u (`dir` 0) or v (1).
-    pub fn breaks(&self, dir: usize, a: f64, b: f64) -> Vec<f64> {
+    /// Where the surface may bend anew between `a` < `b` of u (`dir` 0) or v (1). `None` where the work allowed is used up.
+    pub fn breaks(&self, dir: usize, a: f64, b: f64, file: &File) -> Option<Vec<f64>> {
         match (&self.shape, dir ^ usize::from(self.swapped)) {
-            (Shape::Extruded(curve, _), 0) | (Shape::Turned(_, curve), 1) => curve.breaks(a, b),
-            (Shape::Sheet(s), dir) => s.dirs[dir].between(a, b),
-            (Shape::Plane(_), _) | (Shape::Cylinder(..) | Shape::Cone(..) | Shape::Extruded(..), 1) => Vec::new(),
-            _ => quarters(a, b),
+            (Shape::Extruded(curve, _), 0) | (Shape::Turned(_, curve), 1) => curve.breaks(a, b, file),
+            (Shape::Sheet(s), dir) => s.dirs[dir].breaks(a, b, file),
+            (Shape::Plane(_), _) | (Shape::Cylinder(..) | Shape::Cone(..) | Shape::Extruded(..), 1) => Some(Vec::new()),
+            _ => Some(quarters(a, b)),
         }
     }
 }

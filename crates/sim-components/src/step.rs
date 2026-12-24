@@ -103,6 +103,11 @@ const MOST_PLACED: usize = 100_000;
 /// Memory for all solids together: some million triangles.
 const MOST_BYTES: usize = 1 << 30;
 const DEEPEST_ASSEMBLY: usize = 64;
+const TOO_LARGE: &str = "step-too-large";
+/// Notes on what was left out; of more only the number is told.
+const MOST_SAID: usize = 1000;
+/// Points of one face's outline: a sheet with ten thousand round holes has a third of them.
+const MOST_OUTLINE: usize = 1_000_000;
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -126,6 +131,9 @@ pub fn read(text: &[u8], tolerance: f64) -> Result<Model, StepError> {
         loader.too_large();
     }
     let mut model = loader.model;
+    if loader.unsaid > 0 {
+        model.skipped.push(("step-skipped-more", loader.unsaid.to_string()));
+    }
     if !file.whole {
         model.skipped.insert(0, ("step-truncated", String::new()));
     }
@@ -191,6 +199,8 @@ struct Loader<'a, 'f> {
     model: Model,
     /// What `skip` has said.
     said: HashSet<(&'static str, String)>,
+    /// How many times more there was something to say.
+    unsaid: usize,
     drawn: HashMap<u64, Option<Rc<Drawn>>>,
     /// Of each solid drawn, in which `turn` it was; those of an earlier one are not loaded again.
     done: HashMap<u64, u64>,
@@ -230,6 +240,7 @@ impl<'a, 'f> Loader<'a, 'f> {
             tolerance,
             model: Model::default(),
             said: HashSet::new(),
+            unsaid: 0,
             drawn: HashMap::new(),
             done: HashMap::new(),
             turn: 0,
@@ -253,17 +264,19 @@ impl<'a, 'f> Loader<'a, 'f> {
     /// Once.
     fn say(&mut self, key: &'static str, what: String) {
         let entry = (key, what);
-        if self.said.insert(entry.clone()) {
-            self.model.skipped.push(entry);
+        if self.said.contains(&entry) {
+            return;
         }
+        if self.said.len() >= MOST_SAID && key != TOO_LARGE {
+            self.unsaid += 1;
+            return;
+        }
+        self.said.insert(entry.clone());
+        self.model.skipped.push(entry);
     }
 
-    /// Said once.
     fn too_large(&mut self) {
-        let said = ("step-too-large", String::new());
-        if self.model.skipped.last() != Some(&said) {
-            self.model.skipped.push(said);
-        }
+        self.say(TOO_LARGE, String::new());
     }
 
     fn load(&mut self) {
@@ -747,6 +760,10 @@ impl<'a, 'f> Loader<'a, 'f> {
             let first = out.faces.len();
             let wrong = against_neighbours(&reader, &faces);
             for face in faces {
+                if !self.file.burn(100) {
+                    out.closed = false;
+                    break;
+                }
                 match draw_face(&reader, face, wrong.contains(&face), self.tolerance, &mut edges) {
                     Ok(face) => out.faces.push(face),
                     Err(Fail(at)) => {
@@ -935,6 +952,12 @@ fn draw_face(
     let inward = back != (e.arg(3).flag() == Some(false));
     let mut loops: Vec<Vec<(u64, bool)>> = Vec::new();
     let mut lines: Vec<Vec<(V3, V3)>> = Vec::new();
+    // What all its lines have together, counted before they are written out: a loop and an edge may be named again and again.
+    let mut outline = 0;
+    let mut fits = |more: usize| {
+        outline += more;
+        outline <= MOST_OUTLINE && reader.file.burn(50 * more)
+    };
     for bound in e.arg(1).list().ok_or(Fail(id))?.iter().filter_map(Value::id) {
         let b = reader.get(bound)?;
         // Left of the edges seen against the surface's own normal, not the face's.
@@ -946,7 +969,11 @@ fn draw_face(
             "VERTEX_LOOP" => {}
             "POLY_LOOP" => {
                 let mut points: Vec<V3> = Vec::new();
-                for p in ring_entity.arg(1).list().ok_or(Fail(ring))? {
+                let list = ring_entity.arg(1).list().ok_or(Fail(ring))?;
+                if !fits(list.len()) {
+                    return Err(Fail(id));
+                }
+                for p in list {
                     points.push(reader.point(p.id().ok_or(Fail(ring))?)?);
                 }
                 if !way {
@@ -970,7 +997,7 @@ fn draw_face(
             let curve = e.arg(3).id().filter(|_| e.kind() == "EDGE_CURVE").ok_or(Fail(edge))?;
             let (curve, back) = reader.curve(curve)?;
             let back = back != (e.arg(4).flag() == Some(false));
-            let sampled = mesh::edge(&curve, back, from, to, tolerance, reader.file);
+            let sampled = mesh::edge(&curve, back, from, to, tolerance, reader.file).ok_or(Fail(edge))?;
             if !reader.file.burn(100) || !sampled.points.iter().chain(&sampled.mids).flatten().all(|v| v.is_finite()) {
                 return Err(Fail(edge));
             }
@@ -988,6 +1015,9 @@ fn draw_face(
         return Ok((shape, inward, empty));
     }
     loops.retain(|l| !l.is_empty());
+    if !loops.iter().flatten().all(|(edge, _)| fits(edges[edge].mids.len())) {
+        return Err(Fail(id));
+    }
     for ways in without_seams(loops, reader.file) {
         let mut line = Vec::new();
         for (edge, way) in ways {

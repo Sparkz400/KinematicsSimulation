@@ -1607,6 +1607,7 @@ step-too-large = Die Datei ist zu groß oder zu verschachtelt; der Rest wurde we
 step-skipped-face = Fläche ausgelassen; die Massen dieses Körpers sind nicht verlässlich
 step-skipped-item = Nicht unterstützte Geometrie ausgelassen
 step-skipped-placement = Teil ausgelassen, seine Lage ist nicht lesbar
+step-skipped-more = Es fehlt mehr, als hier steht; weitere Hinweise
 material-steel = Stahl
 material-stainless = Edelstahl
 material-aluminium = Aluminium

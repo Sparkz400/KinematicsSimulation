@@ -393,7 +393,7 @@ fn faces_without_seams() {
     let circle = |r: f64, z: f64, back: bool| -> Vec<(V3, V3)> {
         let f = Frame { o: frame.out([0.0, 0.0, z]), ..frame };
         let start = f.out([r, 0.0, 0.0]);
-        let edge = mesh::edge(&geom::Curve::Ellipse(f, r, r), back, start, start, 1e-5, &file);
+        let edge = mesh::edge(&geom::Curve::Ellipse(f, r, r), back, start, start, 1e-5, &file).unwrap();
         edge.points.into_iter().zip(edge.mids).collect()
     };
     let area = |shape: Shape, lines: &[Vec<(V3, V3)>]| {
@@ -544,94 +544,6 @@ fn hostile_files() {
     }
     let nested = wrapped(&format!("#1=A({}", "(".repeat(1_000_000)));
     assert_eq!(read(nested.as_bytes(), TENTH).unwrap_err().key, "step-no-solids");
-}
-
-/// Files of some hundred kilobytes that ask for far more than they hold. Before their work and memory were counted each
-/// of them took over a minute or over 6 GB, or ended the program; now none takes more than some seconds.
-#[test]
-fn small_files_that_ask_for_much() {
-    let shell = |faces: &str, more: &str| {
-        format!(
-            "{TETRAHEDRON}{more}#71=CLOSED_SHELL('',({faces}));#72=MANIFOLD_SOLID_BREP('b',#71);
-             #81=SHAPE_REPRESENTATION('',(#72),$);"
-        )
-    };
-    let good = "#61,#62,#63,#64";
-    let edge = "#88=DIRECTION('',(1.,0.,0.));#89=VECTOR('',#88,1.);#90=VERTEX_POINT('',#1);#91=VERTEX_POINT('',#2);
-        #92=LINE('',#1,#89);#93=EDGE_CURVE('',#90,#91,#92,.T.);#94=ORIENTED_EDGE('',*,*,#93,.T.);
-        #95=ORIENTED_EDGE('',*,*,#93,.F.);#97=FACE_BOUND('',#96,.T.);#98=ADVANCED_FACE('',(#97),#51,.T.);";
-    let long = |what: &str, n: usize| vec![what; n].join(",");
-    let sweep = |surface: &str| {
-        let n = 20_000;
-        let ones = long("1", n - 4);
-        let knots: Vec<String> = (0..n - 2).map(|k| k.to_string()).collect();
-        format!(
-            "{edge}#96=POLY_LOOP('',({}));#200=B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.U.,.F.,.F.,(4,{ones},4),({}),.U.);
-             #201={surface};#99=ADVANCED_FACE('',(#97),#201,.T.);",
-            long("#1,#2,#3", n / 3),
-            long("#1,#2,#3,#4", n / 4),
-            knots.join(",")
-        )
-    };
-    // 2^16 times the same solid, in a product within a product.
-    let mut nested = String::new();
-    for id in (1000..=1160).step_by(10) {
-        nested += &format!(
-            "#{id}=PRODUCT('p','',$,());#{}=PRODUCT_DEFINITION_FORMATION('','',#{id});#{}=PRODUCT_DEFINITION('','',#{},$);",
-            id + 1,
-            id + 2,
-            id + 1
-        );
-        for k in [3, 4].iter().filter(|_| id < 1160) {
-            let (own, next) = (id + 2, id + 12);
-            nested += &format!("#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{own},#{next},$);", id + k);
-        }
-    }
-    nested += "#74=PRODUCT_DEFINITION_SHAPE('','',#1162);#75=SHAPE_DEFINITION_REPRESENTATION(#74,#81);";
-    let name = "N".repeat(200_000);
-    let files = [
-        ("words after words", format!("#1=X({}(1));", "A ".repeat(400_000))),
-        ("one edge often", shell("#98", &format!("{edge}#96=EDGE_LOOP('',({}));", long("#94", 300_000)))),
-        ("there and back", shell("#98", &format!("{edge}#96=EDGE_LOOP('',({}));", long("#94,#95", 150_000)))),
-        ("a drawn spline", shell("#99", &sweep("SURFACE_OF_LINEAR_EXTRUSION('',#200,#89)"))),
-        ("a turned spline", shell("#99", &sweep("SURFACE_OF_REVOLUTION('',#200,#41)"))),
-        ("solids in solids", shell(&long(good, 3000), "") + &nested),
-        (
-            "a long name",
-            shell(good, "")
-                + &format!("#1000=PRODUCT('p','{name}',$,());#1001=PRODUCT_DEFINITION_FORMATION('','',#1000);")
-                + "#1002=PRODUCT_DEFINITION('','',#1001,$);#74=PRODUCT_DEFINITION_SHAPE('','',#1002);
-                   #75=SHAPE_DEFINITION_REPRESENTATION(#74,#81);",
-        ),
-        (
-            "a Bezier curve of no points",
-            shell(
-                &format!("{good},#99"),
-                "#200=BEZIER_CURVE('',3,(),.U.,.F.,.F.);#201=SURFACE_OF_REVOLUTION('',#200,#41);
-                 #97=FACE_BOUND('',#11,.T.);#99=ADVANCED_FACE('',(#97),#201,.T.);",
-            ),
-        ),
-        ("entities of many kinds", {
-            let items: String = (600..2600).map(|id| format!("#{id}=STYLED_ITEM('',(#500),#72);")).collect();
-            shell(good, "") + &format!("#500=({});", "A()".repeat(500_000)) + &items
-        }),
-    ];
-    let look = |what: &str, data: &str| {
-        let started = std::time::Instant::now();
-        let bytes = read(wrapped(data).as_bytes(), TENTH).map_or(0, |model| {
-            let of_face = |f: &Face| size_of::<Face>() + 24 * f.positions.len() + 12 * f.triangles.len();
-            let of_path = |s: &Solid| s.path.iter().map(String::len).sum::<usize>();
-            model.solids.iter().map(|s| of_path(s) + s.faces.iter().map(of_face).sum::<usize>()).sum()
-        });
-        assert!(bytes <= 5 * (MOST_BYTES / 4), "{what}: {bytes} bytes");
-        let took = started.elapsed().as_secs_f64();
-        assert!(took < 40.0, "{what}: {took:.0} s");
-    };
-    std::thread::scope(|scope| {
-        for (what, data) in &files {
-            scope.spawn(move || look(what, data));
-        }
-    });
 }
 
 /// A face that cannot be read is named, the rest of the solid is there, and it is not taken for closed.

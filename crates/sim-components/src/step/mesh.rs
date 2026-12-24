@@ -24,13 +24,16 @@ fn middle(a: V3, b: V3) -> V3 {
 /// The most a curve is turned within one piece, however small it is: twelve pieces a turn.
 const BEND: f64 = PI / 6.0;
 
-/// Into how many equal pieces `a` to `b` has to be cut for each to stay within `tolerance` of its chord.
-fn pieces(at: &dyn Fn(f64) -> V3, a: f64, b: f64, tolerance: f64, file: &File) -> usize {
+/// Into how many equal pieces `a` to `b` has to be cut for each to stay within `tolerance` of its chord. `None` where the
+/// work allowed is used up.
+fn pieces(at: &dyn Fn(f64) -> V3, a: f64, b: f64, tolerance: f64, file: &File) -> Option<usize> {
     const MOST: usize = 1000;
     let mut n = 1;
     loop {
         let mut more: f64 = 1.0;
-        file.burn(200 * n);
+        if !file.burn(200 * n) {
+            return None;
+        }
         for i in 0..n {
             let p = [0.0, 0.25, 0.5, 0.75, 1.0].map(|k| at(a + (b - a) * (i as f64 + k) / n as f64));
             let chord = sub(p[4], p[0]);
@@ -46,17 +49,19 @@ fn pieces(at: &dyn Fn(f64) -> V3, a: f64, b: f64, tolerance: f64, file: &File) -
             }
         }
         if !(more > 1.0 + 1e-6) || n >= MOST {
-            return n;
+            return Some(n);
         }
         n = ((n as f64 * more).ceil() as usize).clamp(n + 1, MOST);
     }
 }
 
-/// The edge from `from` to `to` along `curve`, run backwards where `back`. One point where it has no length.
-pub fn edge(curve: &Curve, back: bool, from: V3, to: V3, tolerance: f64, file: &File) -> Edge {
+/// The edge from `from` to `to` along `curve`, run backwards where `back`. One point where it has no length. `None` where the
+/// work allowed is used up.
+pub fn edge(curve: &Curve, back: bool, from: V3, to: V3, tolerance: f64, file: &File) -> Option<Edge> {
     let point = Edge { points: vec![from], mids: Vec::new() };
     if let Curve::Line(..) = curve {
-        return if from == to { point } else { Edge { points: vec![from, to], mids: vec![middle(from, to)] } };
+        let line = || Edge { points: vec![from, to], mids: vec![middle(from, to)] };
+        return Some(if from == to { point } else { line() });
     }
     let (mut a, mut b) = (curve.find(from, file), curve.find(to, file));
     match (curve.period(), curve.ends()) {
@@ -72,14 +77,14 @@ pub fn edge(curve: &Curve, back: bool, from: V3, to: V3, tolerance: f64, file: &
         }
         (None, Some([start, end])) if from == to => {
             if away(curve.eval(start).0, curve.eval(end).0) > 10.0 * SAME {
-                return point;
+                return Some(point);
             }
             (a, b) = if back { (end, start) } else { (start, end) };
         }
-        _ if from == to => return point,
+        _ if from == to => return Some(point),
         _ => {}
     }
-    let mut stops = curve.breaks(a.min(b), a.max(b));
+    let mut stops = curve.breaks(a.min(b), a.max(b), file)?;
     if b < a {
         stops.reverse();
     }
@@ -89,7 +94,7 @@ pub fn edge(curve: &Curve, back: bool, from: V3, to: V3, tolerance: f64, file: &
     let mut out = Edge { points: vec![from], mids: Vec::new() };
     for w in stops.windows(2) {
         // Two at least: an edge of one piece could fall on another edge between the same corners.
-        let n = pieces(&at, w[0], w[1], tolerance, file).max(if stops.len() == 2 { 2 } else { 1 });
+        let n = pieces(&at, w[0], w[1], tolerance, file)?.max(if stops.len() == 2 { 2 } else { 1 });
         for i in 0..n {
             let t = |k: f64| w[0] + (w[1] - w[0]) * (i as f64 + k) / n as f64;
             out.mids.push(at(t(0.5)));
@@ -97,7 +102,7 @@ pub fn edge(curve: &Curve, back: bool, from: V3, to: V3, tolerance: f64, file: &
         }
     }
     *out.points.last_mut().expect("it has one") = to;
-    out
+    Some(out)
 }
 
 pub struct FaceMesh {
@@ -351,12 +356,14 @@ pub fn face(shape: &Shape, lines: &[Vec<(V3, V3)>], tolerance: f64, file: &File)
         if area(&hole.flat()) > 0.0 {
             hole.reverse();
         }
-        file.burn(25 * flat.len());
         // The hole's own turn of the surface may be another than the face's.
         let turns =
             |i: usize| periods[i].map_or(vec![0.0], |p| [0.0, 1.0, -1.0, 2.0, -2.0, 3.0].map(|k| k * p).to_vec());
         let shifts = turns(0).into_iter().flat_map(|u| turns(1).into_iter().map(move |v| [u, v]));
         let within = |by: &P2| {
+            if !file.burn(25 * flat.len()) {
+                return false;
+            }
             let count = hole.corners.iter().step_by(hole.corners.len().div_ceil(5));
             let (all, odd) = count.fold((0, 0), |(all, odd), c| {
                 (all + 1, odd + usize::from(inside(&flat, [c.uv[0] + by[0], c.uv[1] + by[1]])))
@@ -377,12 +384,14 @@ fn closed(surface: &Surface) -> bool {
 }
 
 /// A value of u (0) or v (1) that no hole reaches over.
-fn clear(holes: &[Ring], i: usize, period: f64) -> Option<f64> {
+fn clear(holes: &[Ring], i: usize, period: f64, file: &File) -> Option<f64> {
+    let corners: usize = holes.iter().map(|h| h.corners.len()).sum();
     let blocked = |at: f64| {
-        holes.iter().any(|h| {
-            let [from, to] = h.range(i);
-            (to - at).div_euclid(period) != (from - at).div_euclid(period)
-        })
+        !file.burn(corners)
+            || holes.iter().any(|h| {
+                let [from, to] = h.range(i);
+                (to - at).div_euclid(period) != (from - at).div_euclid(period)
+            })
     };
     (0..200).map(|k| period * f64::from(k) / 200.0).find(|at| !blocked(*at))
 }
@@ -390,14 +399,14 @@ fn clear(holes: &[Ring], i: usize, period: f64) -> Option<f64> {
 /// A line of one v round the surface that meets no hole, as the lower and the upper edge of a face.
 fn along(surface: &Surface, holes: &[Ring], tolerance: f64, file: &File) -> Option<Vec<Ring>> {
     let [Some(period), Some(high)] = surface.periods() else { return None };
-    let v = clear(holes, 1, high)?;
+    let v = clear(holes, 1, high, file)?;
     let at = |s: f64| surface.eval([s, v]).0;
     let mut stops = vec![0.0];
-    stops.extend(surface.breaks(0, 0.0, period));
+    stops.extend(surface.breaks(0, 0.0, period, file)?);
     stops.push(period);
     let mut corners = Vec::new();
     for w in stops.windows(2) {
-        let n = pieces(&at, w[0], w[1], tolerance, file);
+        let n = pieces(&at, w[0], w[1], tolerance, file)?;
         corners.extend((0..n).map(|i| {
             let s = w[0] + (w[1] - w[0]) * i as f64 / n as f64;
             Corner { uv: [s, v], at: at(s), mid: None }
@@ -551,7 +560,7 @@ fn band(surface: &Surface, around: Vec<Ring>, holes: &[Ring], tolerance: f64, fi
             a = tip(b[0].uv[0] - period, v, 1.0, &b);
         }
         (None, None) => {
-            let u = clear(holes, 0, period)?;
+            let u = clear(holes, 0, period, file)?;
             let even = |i| Corner { uv: [u + period * f64::from(i) / 32.0, 0.0], at: [0.0; 3], mid: None };
             let even: Vec<Corner> = (0..32).map(even).collect();
             a = tip(u, south?, 1.0, &even);
@@ -560,7 +569,7 @@ fn band(surface: &Surface, around: Vec<Ring>, holes: &[Ring], tolerance: f64, fi
     }
     let (from, to) = (a.last()?.uv, b[0].uv);
     let on = |s: f64| [from[0] + s * (to[0] - from[0]), from[1] + s * (to[1] - from[1])];
-    let n = pieces(&|s| surface.eval(on(s)).0, 0.0, 1.0, tolerance, file);
+    let n = pieces(&|s| surface.eval(on(s)).0, 0.0, 1.0, tolerance, file)?;
     let cut: Vec<Corner> = (1..n)
         .map(|i| {
             let uv = on(i as f64 / n as f64);
@@ -577,23 +586,24 @@ fn band(surface: &Surface, around: Vec<Ring>, holes: &[Ring], tolerance: f64, fi
     Some(a)
 }
 
-/// The lines of u (0) or v (1) between which the surface stays within the tolerance of its chords.
-fn lines(surface: &Surface, dir: usize, ranges: [[f64; 2]; 2], tolerance: f64, file: &File) -> Vec<f64> {
+/// The lines of u (0) or v (1) between which the surface stays within the tolerance of its chords. `None` where the work
+/// allowed is used up.
+fn lines(surface: &Surface, dir: usize, ranges: [[f64; 2]; 2], tolerance: f64, file: &File) -> Option<Vec<f64>> {
     let ([a, b], [low, high]) = (ranges[dir], ranges[1 - dir]);
     let mut stops = vec![a];
-    stops.extend(surface.breaks(dir, a, b));
+    stops.extend(surface.breaks(dir, a, b, file)?);
     stops.push(b);
     let mut out = vec![a];
     for w in stops.windows(2) {
-        let n = (0..=8).map(|i| {
+        let mut n = 1;
+        for i in 0..=8 {
             let other = low + (high - low) * f64::from(i) / 8.0;
             let at = |s: f64| surface.eval(if dir == 0 { [s, other] } else { [other, s] }).0;
-            pieces(&at, w[0], w[1], tolerance, file)
-        });
-        let n = n.max().unwrap_or(1);
+            n = n.max(pieces(&at, w[0], w[1], tolerance, file)?);
+        }
         out.extend((1..=n).map(|i| w[0] + (w[1] - w[0]) * i as f64 / n as f64));
     }
-    out
+    Some(out)
 }
 
 /// The outline filled with triangles, with points of the surface inside where it is curved.
@@ -616,7 +626,7 @@ fn fill(
         // Curved both ways, both add up in the middle of a cell.
         let both = matches!(surface.shape, Shape::Sphere(..) | Shape::Torus(..) | Shape::Turned(..) | Shape::Sheet(_));
         let tolerance = if both { 0.5 * tolerance } else { tolerance };
-        let mut cells = [0, 1].map(|dir| lines(surface, dir, ranges, tolerance, file));
+        let mut cells = [lines(surface, 0, ranges, tolerance, file)?, lines(surface, 1, ranges, tolerance, file)?];
         while cells[0].len() * cells[1].len() > MOST {
             for lines in &mut cells {
                 let last = lines.len() - 1;
@@ -659,12 +669,12 @@ fn fill(
     let fits = |uv: P2| {
         let (p, su, sv) = surface.eval(uv);
         let up = unit(cross(su, sv)).unwrap_or([0.0; 3]);
-        file.burn(100 + 10 * bent.len());
-        !bent.iter().any(|(start, chord, off)| {
-            let (d, long) = (sub(p, *start), dot(*chord, *chord).sqrt());
-            let (along, left) = (dot(d, *chord) / (long * long), dot(cross(*chord, d), up) / long);
-            (-0.1..1.1).contains(&along) && left < tolerance && left > -3.0 * off
-        })
+        file.burn(100 + 10 * bent.len())
+            && !bent.iter().any(|(start, chord, off)| {
+                let (d, long) = (sub(p, *start), dot(*chord, *chord).sqrt());
+                let (along, left) = (dot(d, *chord) / (long * long), dot(cross(*chord, d), up) / long);
+                (-0.1..1.1).contains(&along) && left < tolerance && left > -3.0 * off
+            })
     };
     for [i, j] in grid(&flat, &rings, [cells[0].len(), cells[1].len()], file)? {
         if !file.burn(300) {
