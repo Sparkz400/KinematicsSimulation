@@ -485,6 +485,28 @@ fn a_run_s_trace_without_its_rate_columns_fits_its_config_within_two_standard_er
     }
 }
 
+/// A drive writes its position setpoint in whole encoder counts. The replay of such a trace that starts at rest starts
+/// where the config's machine stands, as with the run's own digits: half a count of 2 pi / 2^20 = 6e-6 rad is no other
+/// place. With a run-up in its place the motor began on the backlash's other flank and broke away differently: 0.023 N m
+/// off at the worst sample. What is left, 0.006 N m, is the rounding in the speeds and accelerations taken from the rows:
+/// half a count over (1 ms)^2 alone is 3 rad/s^2, up to 5.3 times that through the five rows' weights, on 1.03e-4 kg m^2
+/// 0.0016 N m of feedforward, and the speed loop's answer to it (24 December 2026).
+#[test]
+fn a_trace_in_encoder_counts_is_replayed_from_where_the_machine_stands() {
+    let entry = sim_machines::MACHINES.iter().find(|m| (m.build)(&m.config()).unwrap().motors().len() == 1).unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.payload = false").unwrap();
+    let run = run_trace(entry, &cfg);
+    let mut counted = run.clone();
+    counted.tool_rates.clear();
+    let count = std::f64::consts::TAU / cfg.f64("drive.encoder_counts_per_rev").unwrap();
+    counted.motors[0].setpoint.iter_mut().for_each(|a| *a = (*a / count).round() * count);
+    let replayed = sim_components::trace::replay(entry, &cfg, &counted).unwrap();
+    let worst = run.motors[0].torque.iter().zip(&replayed.motors[0].torque).map(|(a, b)| (a - b).abs());
+    let worst = worst.fold(0.0, f64::max);
+    assert!(worst < 0.01, "{worst} N m");
+}
+
 /// The disc cam without its payload is fitted per axis (`per_axis_fit`: its inertia varies by 4.1 % over the range, the
 /// follower's mass through the cam's slope), and its fitted moved mass is a mean over the trace's poses: its error holds
 /// how far the inertia strays from one constant over them (`AxisFit::mass_spread`, 2.49e-4 kg m², 0.6 % of the mass),
