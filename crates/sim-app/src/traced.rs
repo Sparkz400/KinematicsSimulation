@@ -112,8 +112,6 @@ impl Taken<'_> {
             metallic: of.metallic,
             roughness: of.perceptual_roughness,
             reflectance: of.reflectance,
-            coat: of.clearcoat,
-            coat_roughness: of.clearcoat_perceptual_roughness,
             glow: of.emissive.to_vec3(),
             unlit: of.unlit,
             cover: match of.alpha_mode {

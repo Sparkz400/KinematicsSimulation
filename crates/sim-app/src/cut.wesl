@@ -96,10 +96,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     if hatch.y != 0.0 || (!is_front_face(in.instance_index, front) && !both_sides()) {
         input.N = plane.xyz;
         input.world_normal = plane.xyz;
-        input.clearcoat_N = plane.xyz;
         // Matt, as sawn; darker than the outside, on which the light plays.
         input.material.metallic = 0.0;
-        input.material.clearcoat = 0.0;
         input.material.perceptual_roughness = 0.7;
         input.material.reflectance = vec3(0.3);
         let color = input.material.base_color.rgb * 0.65;

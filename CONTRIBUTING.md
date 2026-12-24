@@ -77,7 +77,11 @@ SIM_PICTURES=<folder> SIM_PICTURES_OF=winder,machines/scara.toml cargo nextest r
 ```
 
 `SIM_PICTURES_OF` leaves the others out; `SIM_PICTURES_AT` is the second of the cycle; `SIM_PICTURES_NEAR=motor:1:4` goes
-four times as near to the second motor; `SIM_PICTURES_SET=a.b=1;c.d=2` sets config values first. The tests of
+four times as near to the second motor; `SIM_PICTURES_SET=a.b=1;c.d=2` sets config values first; `SIM_PICTURES_SHOW`
+switches the view's own (`section:x;reach;high`); `SIM_PICTURES_EXPORT` (`still`, `traced`, `film`, ...) makes the export's
+picture as well. `SIM_PICTURES_FRAMES=600` tells instead how long a frame takes, on the graphics card by pass. All of it is
+in the file's header. The export itself has a test on the graphics card, `test(=window_tests::export::pictures_and_films_are_drawn_on_a_card)`,
+run in the same way. The tests of
 `crates/sim-machines/tests/drawing.rs` check what a picture cannot: that nothing floats, that a belt runs as fast as its
 pulleys' faces, and that rods end on their joints.
 

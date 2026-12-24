@@ -2,6 +2,7 @@
 //! the places the tool reaches; and what the view's colours stand for, wherever it draws any.
 
 use super::*;
+use crate::cad_files::CadPick;
 use crate::measure::{Anchor, Angle, Between, Measure, Reading};
 use crate::section::Section;
 use crate::shown::{Key, Shown};
@@ -274,4 +275,41 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
             None => drop(ui.label(RichText::new(tr("ui-verdicts-none")).small().color(dim()))),
         });
     }
+}
+
+/// The CAD file the picked part is drawn from in place of its simple shape: chosen, turned, taken away.
+pub fn cad_file(ui: &mut Ui, model: &Model, scene: &Scene, part: Key, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    if model.views.machine_hidden() {
+        return;
+    }
+    let (id, nth) = part;
+    let entry = crate::cad_files::entry_of(model, id, nth);
+    let many = scene.parts.iter().filter(|p| p.id == id).count() > 1;
+    let mut ask = |pick| actions.push(Action::CadPart(pick));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("ui-mesh")).on_hover_text(tr("ui-mesh-hint"));
+        let name = entry.as_ref().map_or_else(|| tr("ui-mesh-none"), |e| e.file.clone());
+        ui.label(RichText::new(name).small().color(dim()));
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button(tr("ui-mesh-choose")).on_hover_text(tr("ui-mesh-choose-hint")).clicked() {
+            ask(CadPick::Choose { part, all: false });
+        }
+        if many && ui.small_button(tr("ui-mesh-choose-all")).on_hover_text(tr("ui-mesh-choose-hint")).clicked() {
+            ask(CadPick::Choose { part, all: true });
+        }
+        if entry.is_none() {
+            return;
+        }
+        for (axis, name) in AXES.into_iter().enumerate() {
+            let turn = ui.small_button(model.tr.tr_arg("ui-mesh-turn", name)).on_hover_text(tr("ui-mesh-turn-hint"));
+            if turn.clicked() {
+                ask(CadPick::Turn { part, axis });
+            }
+        }
+        if ui.small_button(tr("ui-mesh-remove")).clicked() {
+            ask(CadPick::Remove(part));
+        }
+    });
 }

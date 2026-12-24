@@ -612,6 +612,8 @@ pub enum Action {
     Record(bool),
     /// The dialog for a picture or film (`export`).
     Shoot(export::Export),
+    /// The CAD file the picked part is drawn from.
+    CadPart(crate::cad_files::CadPick),
     /// The timeline was scrubbed, replayed, stopped or sent live.
     Timeline(Timeline),
     /// One recorded scene on (`true`) or back.
@@ -2000,6 +2002,7 @@ fn inspector(
             use sim_app::model::Draw;
             actions.extend([Draw::Open(false), Draw::Select(Some(body))].map(Action::Draw));
         }
+        inspect::cad_file(ui, model, scene, (id, nth), actions);
         // The labels drawn near the part are its live values.
         // shortcut: near is within 0.2 m of the part's middle, which fits drive units of a few hundred millimetres; upgrade to
         // labels naming their part when a machine puts them further away.

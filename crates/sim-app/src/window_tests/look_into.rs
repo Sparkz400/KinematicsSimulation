@@ -27,7 +27,7 @@ impl Driver {
         *self.app.world().get::<Visibility>(entity).unwrap() != Visibility::Hidden
     }
 
-    fn says(&mut self, text: &str) -> bool {
+    pub fn says(&mut self, text: &str) -> bool {
         self.widgets().iter().any(|w| w.label.contains(text) || w.value.contains(text))
     }
 

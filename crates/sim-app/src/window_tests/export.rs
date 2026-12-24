@@ -64,6 +64,26 @@ fn a_picture_is_made_beside_the_window() {
     assert!(!path.exists());
 }
 
+/// A part's CAD file is in the picture too, which waits until it is read there.
+#[test]
+fn a_cad_file_is_in_the_picture() {
+    let mut d = Driver::new();
+    let block = concat!(env!("CARGO_MANIFEST_DIR"), "/../sim-components/tests/step/block.step").replace('\\', "/");
+    let pictures = ["", &format!("{{ part = \"beam\", file = \"{block}\" }}")].map(|entry| {
+        d.state_mut().model.set_value(&format!("scene.meshes = [{entry}]"));
+        d.wait("the file read", |d| !d.state().cad_files.reading());
+        let path = own_file(if entry.is_empty() { "simple.png" } else { "cad.png" });
+        let small = Form { size: [96, 54], paths: 4, kind: Kind::Traced, clear: true, ..default() };
+        d.state_mut().shooting.form = small;
+        crate::shoot_to(&mut d.state_mut(), path.clone());
+        d.wait("the picture", |d| d.state().shooting.progress().is_none());
+        assert_eq!(d.state().model.messages.last().unwrap().0, "ui-shoot-saved");
+        told(&picture(&path)).0
+    });
+    // The block is much smaller than the long beam it stands for.
+    assert!(pictures[1] > pictures[0], "{pictures:?}");
+}
+
 /// Without a window, as a script asks; what is wrong with the asking is said and makes no file.
 #[test]
 fn a_script_gets_its_picture() {

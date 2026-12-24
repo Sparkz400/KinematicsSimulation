@@ -896,20 +896,55 @@ Maschinendatei in einer optionalen Tabelle `[scene]`:
 meshes_dir = "meshes"       # ein Verzeichnis, relativ zu dieser Datei (oder absolut)
 ```
 
-In diesem Verzeichnis sucht die App für jedes Teil der Szene `<Teil-id>.glb`, so wie die Teil-ids der 3D-Ansicht heißen
-(`motor`, `belt`, ...; ein Teil in der Ansicht anzuklicken zeigt seine id). Ein Teil mit Datei wird daraus gezeichnet;
-ein Teil ohne bleibt, wie es war, und ebenso die ganze Ansicht, wo der Schlüssel fehlt oder das Verzeichnis nicht da
-ist. Gemeldet wird nichts, da die meisten Teile kein Modell haben. Gelesen werden nur glTF-Binärdateien (`.glb`), und
-jede muss alles enthalten, was sie braucht (eingebettete Texturen). Ein Modell behält die Größe, in der es gemacht
-wurde, mit seinem Ursprung am Ort des Teils in der Szene und den Achsen von glTF, wie die 3D-Ansicht sie hat (x nach
-rechts, y nach oben, z zum Betrachter); es bewegt und dreht sich mit dem Teil und wird nicht an es angepasst gestreckt.
-CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
-nicht in ein Repository, das veröffentlicht wird. Wo der Schlüssel fehlt, werden die Netze im eigenen Ordner
-`assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden.
+In diesem Verzeichnis sucht die App für jedes Teil der Szene `<Teil-id>-<Nummer>` (der zweite Motor ist `motor-2`), dann
+`<Teil-id>`, jeweils als `.glb`, `.step`, `.stp` oder `.stl`, so wie die Teil-ids der 3D-Ansicht heißen (`motor`, `belt`,
+...; ein Teil in der Ansicht anzuklicken zeigt seine id). Ein Teil mit Datei wird daraus gezeichnet; ein Teil ohne bleibt,
+wie es war, und ebenso die ganze Ansicht, wo der Schlüssel fehlt oder das Verzeichnis nicht da ist. Gemeldet wird nichts,
+da die meisten Teile kein Modell haben. Ein solches Modell liegt mit seinem Ursprung am Ort des Teils in der Szene: eine
+glTF-Datei in Metern mit den Achsen, wie die 3D-Ansicht sie hat (x nach rechts, y nach oben, z zum Betrachter), eine
+STEP-Datei in der Einheit, die sie nennt, und eine STL-Datei in mm, beide mit z nach oben. Es bewegt und dreht sich mit
+dem Teil und wird nicht an es angepasst gestreckt.
 
-`scene.meshes_dir` ist ein Schlüssel, den die Konfiguration jeder Maschine annimmt. Die App liest ihn neu, wenn sich die
-Konfiguration ändert (das Parameterfeld nimmt `scene.meshes_dir = "meshes"`), und zeichnet die Teile neu; die
-Kommandozeile und die übrigen Oberflächen ignorieren ihn.
+Eine Datei für ein einzelnes Teil, mit ihrer Lage, ist ein Eintrag in `scene.meshes`; er geht einer Datei im Verzeichnis
+vor. „Datei wählen …“ an einem angeklickten Teil schreibt einen:
+
+```toml
+[[scene.meshes]]
+part = "motor"              # die id des Teils
+number = 2                  # welches der Teile mit dieser id, ab 1; ohne sie alle
+file = "cad/servo.step"     # relativ zu dieser Datei oder ein voller Pfad
+scale = 1.0                 # Meter je Einheit der Datei; ohne sie 0.001 für STL, sonst 1
+turn_deg = [0, 90, 0]       # um x der Ansicht, dann y (oben), dann z
+shift_m = [0, 0, 0.012]     # von der Mitte des Teils zum Ursprung der Datei
+```
+
+Die Farben sind die der Datei; was keine hat, wird im Material des Teils gezeichnet. Von einer `.glb` werden die Körper mit
+Farbe, Metallanteil und Rauheit gezeichnet; ihre Bilder (Texturen) nicht, was eine Meldung sagt, auch nicht ihre Kameras,
+Lampen und Animationen, und ein Körper mit Skelett oder veränderlichen Formen in Ruhe. Die Normalen einer STEP-Datei sind
+die ihrer Flächen; die einer STL-Datei und einer `.glb` ohne eigene werden über Kanten unter 34 Grad geglättet.
+
+**Was nicht geöffnet wird.** Eine Konfiguration oder CAD-Datei kann von jemand anderem stammen. Die App liest sie
+deshalb alle selbst, folgt nichts, was sie nennen, und sagt in einer Meldung, was sie weglässt; das Teil behält dann seine
+einfache Form.
+
+- Ein Name, der auf einen anderen Rechner oder ein Gerät führt (`\\rechner\freigabe\...`, `//rechner/...`, `\\?\...`,
+  `\\.\...`), und einer über eine Verknüpfung: Schon die Frage, ob es eine solche Datei gibt, lässt Windows sich an
+  jenem Rechner anmelden. Eine Konfiguration, die Sie selbst von einer Freigabe geöffnet haben, findet die Dateien neben
+  sich weiterhin.
+- Eine `.glb`, die ihre Zahlen in anderen Dateien oder als Text hat: als eine binäre Datei exportieren. Auch eine, die für
+  ihre Zahlen eine Erweiterung braucht (etwa Draco-Kompression), wird nicht gelesen.
+- Eine Datei über 100 MB und eine `.glb`, die mehr als 4 Millionen Dreiecke zeichnen würde, gezählt für jeden Ort, an dem
+  ein Körper steht, oder mehr als 100 000 Knoten, mehr als 64-mal ineinander liegende Knoten oder mehr als 10 MB Text hat.
+  Eine kleine Datei kann denselben Körper vielfach nennen; deshalb wird gezählt, bevor etwas vorbereitet wird.
+
+CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
+nicht in ein Repository, das veröffentlicht wird. Wo die Schlüssel fehlen, werden die Netze im eigenen Ordner
+`assets/meshes/<Name der Konfigurationsdatei>/` der App weiter gefunden (`.glb`, ebenso gelesen).
+
+`scene.meshes_dir` und `scene.meshes` sind Schlüssel, die die Konfiguration jeder Maschine annimmt. Die App liest sie neu,
+wenn sich die Konfiguration ändert (das Parameterfeld nimmt `scene.meshes_dir = "meshes"`), und zeichnet die Teile neu;
+die Kommandozeile und die übrigen Oberflächen ignorieren sie. Nur das Bild ändert sich: Die Rechnung und die
+Kollisionsprüfung behalten die Maße der Konfiguration.
 
 ## Was geprüft wird, und wie Fehler lauten
 

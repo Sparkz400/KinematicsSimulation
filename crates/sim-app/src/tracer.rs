@@ -66,8 +66,6 @@ pub struct Surface {
     pub metallic: f32,
     pub roughness: f32,
     pub reflectance: f32,
-    pub coat: f32,
-    pub coat_roughness: f32,
     pub glow: Vec3,
     /// It shows its colour whatever the light.
     pub unlit: bool,
@@ -95,8 +93,6 @@ impl Default for Surface {
             metallic: 0.0,
             roughness: 0.5,
             reflectance: 0.5,
-            coat: 0.0,
-            coat_roughness: 0.5,
             glow: Vec3::ZERO,
             unlit: false,
             cover: Cover::Whole,
@@ -328,14 +324,9 @@ struct Spot {
     /// Mirrored looking straight on it, and how rough (the square of what a material calls so).
     mirror: Vec3,
     alpha: f32,
-    coat: f32,
-    coat_alpha: f32,
     normal: Vec3,
-    /// The coat's: without the texture's bumps.
-    coat_normal: Vec3,
-    /// The share of the light from the viewer's side that the coat and the surface mirror, in all directions together, and
-    /// what light that bounces about in the roughness adds (Turquin, 2019).
-    coat_share: f32,
+    /// The share of the light from the viewer's side that the surface mirrors, in all directions together, and what light
+    /// that bounces about in the roughness adds (Turquin, 2019).
     mirror_share: Vec3,
     again: Vec3,
 }
@@ -416,50 +407,36 @@ fn schlick(f0: Vec3, vh: f32) -> Vec3 {
 }
 
 impl Spot {
-    fn prepare(mut self, view: Vec3, roughness: f32, coat_roughness: f32) -> Self {
+    fn prepare(mut self, view: Vec3, roughness: f32) -> Self {
         let (a, b) = shares(roughness, self.normal.dot(view).clamp(1e-3, 1.0));
         self.again = Vec3::ONE + self.mirror * (1.0 / (a + b).max(1e-3) - 1.0);
         self.mirror_share = ((self.mirror * a + grazing(self.mirror) * b) * self.again).min(Vec3::ONE);
-        let (a, b) = shares(coat_roughness, self.coat_normal.dot(view).clamp(1e-3, 1.0));
-        self.coat_share = self.coat * (0.04 * a + b).clamp(0.0, 1.0);
         self
     }
 
-    /// How likely a path goes on by the coat's mirror, the surface's, or diffusely.
-    fn picks(&self) -> [f32; 3] {
-        let under = 1.0 - self.coat_share;
-        let mirror = under * self.mirror_share.element_sum() / 3.0;
-        let diffuse = under * (self.diffuse * (Vec3::ONE - self.mirror_share)).element_sum() / 3.0;
-        let all = (self.coat_share + mirror + diffuse).max(1e-6);
-        [self.coat_share / all, mirror / all, diffuse / all]
+    /// How likely a path goes on mirrored, and diffusely.
+    fn picks(&self) -> [f32; 2] {
+        let mirror = self.mirror_share.element_sum();
+        let diffuse = (self.diffuse * (Vec3::ONE - self.mirror_share)).element_sum();
+        let all = (mirror + diffuse).max(1e-6);
+        [mirror / all, diffuse / all]
     }
 
     /// What of the light from `to` goes to `view`, with the cosine; and how likely `follow` takes that way.
     fn gives(&self, view: Vec3, to: Vec3) -> (Vec3, f32) {
         let (nl, half) = (self.normal.dot(to), (view + to).normalize_or_zero());
-        let [coat, mirror, diffuse] = self.picks();
+        let [mirror, diffuse] = self.picks();
         let (mut out, mut chance) = (Vec3::ZERO, 0.0);
-        let lobe = |n: Vec3, alpha: f32| {
-            let (nl, nv, nh) = (n.dot(to), n.dot(view), n.dot(half));
-            if nl <= 0.0 || nv <= 0.0 || nh <= 0.0 {
-                return (0.0, 0.0);
-            }
-            let there = normals_there(alpha, nh);
-            // Of the light alone, and as likely as `half_way` finds it.
-            (there * shade(alpha, nl, nv) * nl, there * seen_from(alpha, nv) / (4.0 * nv))
-        };
-        let vh = view.dot(half).max(0.0);
-        if self.coat > 0.0 {
-            let (value, likely) = lobe(self.coat_normal, self.coat_alpha);
-            out += self.coat * schlick(Vec3::splat(0.04), vh) * value;
-            chance += coat * likely;
+        let (nv, nh) = (self.normal.dot(view), self.normal.dot(half));
+        if nl > 0.0 && nv > 0.0 && nh > 0.0 {
+            let there = normals_there(self.alpha, nh);
+            let bent = schlick(self.mirror, view.dot(half).max(0.0));
+            out += bent * self.again * there * shade(self.alpha, nl, nv) * nl;
+            // As likely as `half_way` finds it.
+            chance += mirror * there * seen_from(self.alpha, nv) / (4.0 * nv);
         }
-        let under = 1.0 - self.coat_share;
-        let (value, likely) = lobe(self.normal, self.alpha);
-        out += under * schlick(self.mirror, vh) * self.again * value;
-        chance += mirror * likely;
         if nl > 0.0 {
-            out += under * self.diffuse * (Vec3::ONE - self.mirror_share) * nl * FRAC_1_PI;
+            out += self.diffuse * (Vec3::ONE - self.mirror_share) * nl * FRAC_1_PI;
             chance += diffuse * nl * FRAC_1_PI;
         }
         (out, chance)
@@ -467,22 +444,16 @@ impl Spot {
 
     /// A way for the path to go on, likely where much light would come from.
     fn follow(&self, view: Vec3, which: f32, u: Vec2) -> Vec3 {
-        let [coat, mirror, _] = self.picks();
-        let mirrored = |n: Vec3, alpha: f32| {
-            let (x, y) = n.any_orthonormal_pair();
+        let n = self.normal;
+        let (x, y) = n.any_orthonormal_pair();
+        if which < self.picks()[0] {
             let own = Vec3::new(view.dot(x), view.dot(y), view.dot(n).max(1e-4));
-            let h = half_way(alpha, own, u);
+            let h = half_way(self.alpha, own, u);
             let h = x * h.x + y * h.y + n * h.z;
             2.0 * view.dot(h) * h - view
-        };
-        if which < coat {
-            mirrored(self.coat_normal, self.coat_alpha)
-        } else if which < coat + mirror {
-            mirrored(self.normal, self.alpha)
         } else {
-            let (x, y) = self.normal.any_orthonormal_pair();
             let (r, turn) = (u.x.sqrt(), TAU * u.y);
-            x * r * turn.cos() + y * r * turn.sin() + self.normal * (1.0 - u.x).max(0.0).sqrt()
+            x * r * turn.cos() + y * r * turn.sin() + n * (1.0 - u.x).max(0.0).sqrt()
         }
     }
 }
@@ -616,18 +587,16 @@ impl World {
         let side = if hit.behind { -1.0 } else { 1.0 };
         let flat = self.bodies.normal(hit.at) * side;
         let mut normal = (blend(&face.normals, hit) * side).try_normalize().unwrap_or(flat);
-        let coat_normal = normal;
         let uv = place(face, surface, hit);
         let mut color = color;
-        let (mut metallic, mut roughness, mut coat, mut reflectance) =
-            (surface.metallic, surface.roughness, surface.coat, surface.reflectance);
+        let (mut metallic, mut roughness, mut reflectance) = (surface.metallic, surface.roughness, surface.reflectance);
         if let Some(map) = surface.metal_map {
             let texel = self.pictures[map].at(uv);
             (roughness, metallic) = (roughness * texel.y, metallic * texel.z);
         }
         if let Some((plane, apart)) = surface.hatch {
             // As `cut.wesl` draws it.
-            (metallic, coat, roughness, reflectance) = (0.0, 0.0, 0.7, 0.3);
+            (metallic, roughness, reflectance) = (0.0, 0.7, 0.3);
             color *= 0.65;
             let across = plane.xyz().cross(Vec3::new(0.31, 0.77, 0.55)).normalize();
             let aslant = at.dot((across + plane.xyz().cross(across)).normalize()) / apart;
@@ -645,27 +614,22 @@ impl World {
             }
         }
         // One bent so far that its back would be seen, by a bump or a rough mesh, is bent back as far as it takes.
-        let upright = |n: Vec3| {
-            let facing = n.dot(view);
-            if facing > 0.02 { n } else { (n + view * (0.02 - facing)).normalize() }
-        };
+        let facing = normal.dot(view);
+        if facing <= 0.02 {
+            normal = (normal + view * (0.02 - facing)).normalize();
+        }
         // As smooth as Bevy lets a surface be at most.
-        let rough = |r: f32| r.clamp(0.089, 1.0);
-        let (roughness, coat_roughness) = (rough(roughness), rough(surface.coat_roughness));
+        let roughness = roughness.clamp(0.089, 1.0);
         let spot = Spot {
             diffuse: color * (1.0 - metallic),
             mirror: Vec3::splat(0.16 * reflectance * reflectance) * (1.0 - metallic) + color * metallic,
             alpha: roughness * roughness,
-            coat,
-            coat_alpha: coat_roughness * coat_roughness,
-            normal: upright(normal),
-            coat_normal: upright(coat_normal),
-            coat_share: 0.0,
+            normal,
             mirror_share: Vec3::ZERO,
             again: Vec3::ONE,
         };
         let glow = surface.glow_map.map_or(surface.glow, |map| surface.glow * self.pictures[map].at(uv).xyz());
-        (spot.prepare(view, roughness, coat_roughness), glow, flat)
+        (spot.prepare(view, roughness), glow, flat)
     }
 }
 
@@ -822,27 +786,15 @@ mod tests {
     }
 
     /// In a furnace, light all round of the same strength, a surface that swallows none cannot be told from it: matt,
-    /// painted, metal, coated, from straight above and aslant. What the fit of the mirrored share is off is allowed for.
+    /// painted, metal, from straight above and aslant. What the fit of the mirrored share is off is allowed for.
     #[test]
     fn a_white_surface_vanishes_in_a_furnace() {
-        let white = |metallic, roughness, coat, reflectance| Surface {
-            metallic,
-            roughness,
-            coat,
-            coat_roughness: 0.2,
-            reflectance,
-            ..Default::default()
-        };
-        let all = [
-            (0.0, 1.0, 0.0, 0.0),
-            (0.0, 0.4, 0.0, 0.5),
-            (1.0, 0.3, 0.0, 0.5),
-            (1.0, 0.9, 0.0, 0.5),
-            (0.0, 0.5, 1.0, 0.5),
-        ];
-        for (metallic, roughness, coat, reflectance) in all {
+        let white =
+            |metallic, roughness, reflectance| Surface { metallic, roughness, reflectance, ..Default::default() };
+        let all = [(0.0, 1.0, 0.0), (0.0, 0.4, 0.5), (1.0, 0.3, 0.5), (1.0, 0.9, 0.5)];
+        for (metallic, roughness, reflectance) in all {
             for at in [Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)] {
-                let world = world(vec![white(metallic, roughness, coat, reflectance)], &[], even(1.0), vec![]);
+                let world = world(vec![white(metallic, roughness, reflectance)], &[], even(1.0), vec![]);
                 let off = if reflectance == 0.0 { 0.001 } else { 0.01 };
                 let found = seen(&world, at, 256);
                 near(found, 1.0, off);

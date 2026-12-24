@@ -23,7 +23,12 @@ pub fn normals(triangles: &[[Vec3; 3]], crease: f32) -> Vec<[Vec3; 3]> {
     }
     let near = crease.cos();
     let at = |p: Vec3, own: Vec3| {
-        let sum: Vec3 = around[&key(p)]
+        let around = &around[&key(p)];
+        // Each of them is asked for each: a broken file may have all its triangles meet in one point.
+        if around.len() > 1000 {
+            return own;
+        }
+        let sum: Vec3 = around
             .iter()
             .filter(|(n, angle)| n.dot(own) >= near && angle.is_finite())
             .map(|(n, angle)| *n * *angle)

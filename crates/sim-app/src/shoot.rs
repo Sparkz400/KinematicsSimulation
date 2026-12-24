@@ -404,8 +404,7 @@ impl Studio {
                     primary_window: Some(Window { resolution, ..default() }),
                     close_when_requested: false,
                     ..default()
-                })
-                .set(AssetPlugin { unapproved_path_mode: UnapprovedPathMode::Deny, ..default() }),
+                }),
         );
         add_app(&mut app, model);
         let arrived = Arrived::default();
@@ -538,15 +537,10 @@ impl Studio {
             let waits = world.query_filtered::<(), With<GeneratedEnvironmentMapLight>>().iter(world).count() > 0
                 || world.query_filtered::<(), (With<WorldCamera>, With<EnvironmentMapLight>)>().iter(world).count()
                     == 0;
-            let files: Vec<_> = world.query::<&WorldAssetRoot>().iter(world).map(|root| root.0.id()).collect();
-            let server = world.resource::<AssetServer>();
-            let loads = files
-                .into_iter()
-                .any(|file| !server.is_loaded_with_dependencies(file) && !server.load_state(file).is_failed());
             let waits = waits && self.draws;
             let state = self.state();
             let framed = !state.fit;
-            if state.bounds.is_none() || waits || loads || state.model.working() {
+            if state.bounds.is_none() || waits || state.cad_files.reading() || state.model.working() {
                 continue;
             }
             if let Some(aim) = self.look.take() {

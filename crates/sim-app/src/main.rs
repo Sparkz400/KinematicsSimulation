@@ -6,6 +6,7 @@
 
 mod access;
 mod belt;
+mod cad_files;
 mod cad_view;
 mod desk;
 mod frames;
@@ -34,11 +35,9 @@ mod views;
 mod window_tests;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::asset::UnapprovedPathMode;
 use bevy::asset::io::file::FileAssetReader;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, OrthographicProjection, Projection, RenderTarget, ScalingMode};
-use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::PrimitiveTopology;
@@ -57,6 +56,7 @@ use bevy_egui::{
     EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, EguiTextureHandle,
     EguiUserTextures, PrimaryEguiContext, egui,
 };
+use cad_files::MeshSource;
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
 use sim_app::cad::CadAction;
@@ -115,6 +115,7 @@ struct State {
     themed: bool,
     /// Where the drawn parts were told to find their CAD meshes (`MeshSource`): another, and they are drawn anew.
     meshes: MeshSource,
+    cad_files: cad_files::Files,
     /// The 3D view's rectangle in logical pixels: (left, top, right, bottom).
     view_rect: [f32; 4],
     frame: u32,
@@ -383,12 +384,11 @@ fn main() {
     };
     let mut app = App::new();
     // The close request is answered by `on_close_request`, which asks first where edits would be lost.
-    // Paths outside the assets folder are denied unless asked for by name (`load_mesh`): a config's own meshes.
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() })
-            .set(AssetPlugin { unapproved_path_mode: UnapprovedPathMode::Deny, ..default() }),
-    );
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(window),
+        close_when_requested: false,
+        ..default()
+    }));
     // From here on nothing long is done on this thread, the window's.
     set_window(Mark::Yes);
     let model = match first.wait(patience) {
@@ -653,6 +653,7 @@ fn add_app(app: &mut App, model: Model) {
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
+            cad_files: Default::default(),
             part_ids: Vec::new(),
             view_rect: [0.0; 4],
             frame: 0,
@@ -698,6 +699,7 @@ fn add_app(app: &mut App, model: Model) {
             (
                 (
                     follow_opened,
+                    cad_files::watch,
                     sync_scene,
                     belt::sync_belts,
                     fill_obstacles,
@@ -712,7 +714,8 @@ fn add_app(app: &mut App, model: Model) {
                 (draw_paths, trail::draw, trail::draw_run, trail::look).chain(),
                 orbit_camera,
                 camera_projection,
-                (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::follow_mirror).chain(),
+                (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::sort_glass, stage::follow_mirror)
+                    .chain(),
                 follow_tool,
                 developer_hooks.run_if(|| std::env::var_os("SIM_APP_SCREENSHOT").is_some()),
                 record,
@@ -864,68 +867,10 @@ fn corners(part: &Part) -> [Vec3; 8] {
     std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
 
-/// A part drawn from a vendor CAD mesh instead of a box: the index of its part in the scene.
+/// A part drawn from a CAD file instead of its simple shape: the index of its part in the scene, and how the file lies in
+/// it.
 #[derive(Component)]
-struct CadPart(usize);
-
-/// The CAD mesh for a part, if there is one: `assets/meshes/<config file name>/<part id>.glb`, made by
-/// `catalog/tools/step_to_glb.py`. Without a config file, or without that file, the part stays a box.
-/// shortcut: the mesh has the size of the config as it was converted (stroke, Z length); edit those in the
-/// app and the mesh no longer matches. Upgrade to checking the stroke when someone edits them often.
-fn cad_mesh(config_file: &str, part_id: &str) -> Option<String> {
-    let name = std::path::Path::new(config_file).file_stem()?.to_str()?;
-    let file = ["meshes", name, &format!("{part_id}.glb")].join("/");
-    FileAssetReader::get_base_path().join("assets").join(&file).is_file().then_some(file)
-}
-
-/// Where the parts of the machine on screen look for their CAD meshes: the file the config was opened from or saved to
-/// (`cad_mesh` by its name; not the field's, which a typed name changes at every key) and the directory the config's
-/// `scene.meshes_dir` names. Drawn parts are made anew when either changes.
-#[derive(Clone, Default, PartialEq, Debug)]
-struct MeshSource {
-    file: String,
-    dir: Option<String>,
-}
-
-impl MeshSource {
-    fn of(model: &Model) -> Self {
-        let dir = model.config.get("scene.meshes_dir").ok().and_then(|v| v.as_str()).map(str::to_string);
-        Self { file: model.file.clone(), dir }
-    }
-
-    /// The CAD mesh of the part with this id, if one is to be had: `<id>.glb` in `scene.meshes_dir`, which is
-    /// relative to the config or machine file (as is, if there is no file or the directory is absolute), else the
-    /// one `cad_mesh` finds. A part without a mesh file stays a box or a cylinder.
-    fn mesh(&self, part_id: &str) -> Option<CadFile> {
-        let own = self.dir.as_deref().map(|dir| {
-            let from = std::path::Path::new(&self.file).parent().unwrap_or(std::path::Path::new(""));
-            from.join(dir).join(format!("{part_id}.glb"))
-        });
-        match own.filter(|path| path.is_file()) {
-            Some(path) => Some(CadFile::File(path)),
-            None => cad_mesh(&self.file, part_id).map(CadFile::Assets),
-        }
-    }
-}
-
-/// A CAD mesh's file: in the app's assets folder (a path inside it), or anywhere (named by a config).
-#[derive(Debug, PartialEq)]
-enum CadFile {
-    Assets(String),
-    File(std::path::PathBuf),
-}
-
-/// Starts loading the first scene of a CAD mesh's glTF file. A file outside the assets folder is loaded by name,
-/// which the asset server otherwise denies (`main`); a .glb holds all it needs, so its own loads stay inside it.
-fn load_mesh(asset_server: &AssetServer, mesh: CadFile) -> Handle<WorldAsset> {
-    match mesh {
-        CadFile::Assets(file) => asset_server.load(GltfAssetLabel::Scene(0).from_asset(file)),
-        CadFile::File(path) => asset_server
-            .load_builder()
-            .override_unapproved()
-            .load(GltfAssetLabel::Scene(0).from_asset(path.to_string_lossy().replace('\\', "/"))),
-    }
-}
+struct CadPart(usize, Transform);
 
 /// The scene the 3D view draws this frame, once `sync_scene` has run: what stands in the machine's place, the timeline's
 /// moment of what was recorded, or live the moment `Pace` has come to; a mode swings as it comes, at no simulated time.
@@ -958,20 +903,17 @@ fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
 #[derive(Component)]
 struct VendorMaterial(Handle<StandardMaterial>);
 
-/// Keeps the vendor's colours on a CAD part, except where it has none (a STEP file through FreeCAD without
-/// its window: the glTF's default material), while the heat, belt or load view colours it, or in x-ray: then the
-/// part's own material paints it (see-through in x-ray, `sync_scene`). Runs every frame, since a glTF's meshes arrive some frames after the part is spawned.
+/// Keeps the vendor's colours on a CAD part, except where it has none (`cad_files::watch`: the default material), while the heat, belt or load view colours it, or in x-ray: then the
+/// part's own material paints it (see-through in x-ray, `sync_scene`). Runs every frame, since its meshes arrive some frames after the part is spawned.
 fn paint_cad_parts(
     state: Res<State>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     cad_parts: Query<(Entity, &CadPart)>,
     children: Query<&Children>,
     mut meshes: Query<(AnyOf<(&mut MeshMaterial3d<StandardMaterial>, &mut section::Halved)>, Option<&VendorMaterial>)>,
 ) {
-    let colourless = GltfAssetLabel::DefaultMaterial.to_string();
     let scene = &state.drawn;
-    for (root, CadPart(index)) in &cad_parts {
+    for (root, CadPart(index, _)) in &cad_parts {
         let (Some(part), Some((_, ours))) = (scene.parts.get(*index), state.parts.get(*index)) else { continue };
         let coloured = part.heat.is_some()
             || part.highlight != 0.0
@@ -987,7 +929,7 @@ fn paint_cad_parts(
                 _ => continue,
             };
             let own = vendor.map_or(&*material, |v| &v.0);
-            let plain = asset_server.get_path(own).is_some_and(|p| p.label() == Some(colourless.as_str()));
+            let plain = *own == Handle::default();
             match (coloured || plain, vendor) {
                 (true, None) => {
                     commands.entity(entity).insert(VendorMaterial(std::mem::replace(&mut *material, ours.clone())));
@@ -1355,8 +1297,7 @@ fn sync_scene(
     mut commands: Commands,
     stage: Res<Stage>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    asset_server: Res<AssetServer>,
-    mut transforms: Query<(&mut Transform, Has<CadPart>, Option<&Drawn>), Without<WorldCamera>>,
+    mut transforms: Query<(&mut Transform, Option<&CadPart>, Option<&Drawn>), Without<WorldCamera>>,
     clock: Res<Time>,
     (mut solids, mut meshes, textures, dressed): (
         ResMut<Solids>,
@@ -1425,6 +1366,7 @@ fn sync_scene(
     // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
     let line = state.model.views.machine_hidden();
     let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
+    let source = MeshSource { read: state.cad_files.read, ..source };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
         // The drawn parts stay, matched again by id and by how many of that id came before (the second
@@ -1444,18 +1386,22 @@ fn sync_scene(
         state.meshes = source;
         seen.clear();
         for (index, part) in scene.parts.iter().enumerate() {
-            if let Some((entity, material)) = kept.remove(&occurrence(&mut seen, part.id)) {
-                if transforms.get(entity).is_ok_and(|(_, cad, _)| cad) {
-                    commands.entity(entity).insert(CadPart(index));
+            let (id, nth) = occurrence(&mut seen, part.id);
+            if let Some((entity, material)) = kept.remove(&(id, nth)) {
+                if let Ok((_, Some(cad), _)) = transforms.get(entity) {
+                    commands.entity(entity).insert(CadPart(index, cad.1));
                 }
                 state.parts.push((entity, material));
                 continue;
             }
             // The colour and finish are set by the move below, as the part is drawn.
             let material = materials.add(StandardMaterial::default());
-            if let Some(file) = state.meshes.mesh(part.id) {
-                let at = part_transform(part).with_scale(Vec3::ONE);
-                let entity = commands.spawn((WorldAssetRoot(load_mesh(&asset_server, file)), at, CadPart(index))).id();
+            // Its simple shape until the file is read, and where it cannot be.
+            if let Some(found) = state.meshes.mesh(part.id, nth)
+                && let Some(world) = state.cad_files.take(&found.file)
+            {
+                let at = part_transform(part).with_scale(Vec3::ONE) * found.place;
+                let entity = commands.spawn((WorldAssetRoot(world), at, CadPart(index, found.place))).id();
                 state.parts.push((entity, material));
                 continue;
             }
@@ -1522,9 +1468,12 @@ fn sync_scene(
     let belt_cut = marks::belt_cut(state);
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         let (mut cad, mut design) = (false, None);
-        if let Ok((mut transform, is_cad, drawn)) = transforms.get_mut(*entity) {
+        if let Ok((mut transform, file, drawn)) = transforms.get_mut(*entity) {
             // A CAD mesh is drawn at its true size, and so is a part's own, stretched only until it is made anew.
-            *transform = if is_cad { part_transform(part).with_scale(Vec3::ONE) } else { look::place(part) };
+            *transform = match file {
+                Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
+                None => look::place(part),
+            };
             if let Some(drawn) = drawn.filter(|d| d.design != Design::Belt) {
                 let size = look::size_of(part);
                 let mut made = drawn.made;
@@ -1542,7 +1491,7 @@ fn sync_scene(
             if hidden || (belt_cut && part.id == "belt-tooth") {
                 transform.scale = Vec3::ZERO;
             }
-            (cad, design) = (is_cad, drawn.map(|d| d.design));
+            (cad, design) = (file.is_some(), drawn.map(|d| d.design));
         }
         // The load view's colour in place of the part's own; x-ray: CAD parts see-through, to show the belt and pulleys they hide.
         let load = load_color(state, scene, index);
@@ -1982,6 +1931,7 @@ fn moving(state: &State) -> bool {
         || state.recording.is_some()
         || !state.encodings.is_empty()
         || state.shooting.progress().is_some()
+        || state.cad_files.reading()
         || state.model.working()
         || (state.model.views.line_shown && state.model.views.recorded.as_ref().is_some_and(|r| r.playing))
 }
@@ -2461,6 +2411,7 @@ fn panels(
                 }
             }
             Action::Record(on) => set_recording(state, on),
+            Action::CadPart(pick) => state.cad_files.pick = Some(pick),
             Action::Shoot(what) => export(state, what),
             Action::Timeline(timeline) => set_timeline(state, timeline),
             Action::Step(on) => {
