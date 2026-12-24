@@ -1178,6 +1178,9 @@ impl Machine for MoverTrack {
     fn fault_event(&mut self, state: &mut [f64], part: &str, kind: &str, severity: f64) {
         self.inner.fault_event(state, part, kind, severity)
     }
+    fn shake_floor(&mut self, state: &[f64], place: f64, speed: f64) -> Option<f64> {
+        self.inner.shake_floor(state, place, speed)
+    }
     fn thermal_values(&self, id: &str) -> Option<(f64, f64)> {
         self.inner.thermal_values(id)
     }

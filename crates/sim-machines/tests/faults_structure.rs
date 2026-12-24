@@ -9,11 +9,15 @@ use sim_core::{Config, ConfigError, Scene};
 use sim_machines::find;
 
 const G: f64 = 9.80665;
+/// Joints 2 and 3 of the six-axis arm at 0.4 and 0.2 rad, its flange held level.
+const IN_TOOL_SPACE: &str = "start.pose = [0.9, 0.0, 0.7, 0.0, 1.5707963267948966, 0.0]";
 
 fn config(id: &str, edits: &[&str], faults: &str) -> Config {
     let entry = find(id).unwrap();
-    // The SCARA in tool space, where its flange's pose is the machine's.
+    // In tool space the flange's pose is the machine's: the SCARA, and the six-axis arm where the edits ask for it.
+    let tool_space = edits.contains(&IN_TOOL_SPACE);
     let mut cfg = match id {
+        "urdf-arm" if tool_space => sim_components::load_config(entry, machine_joint_kit::ARM_TOOL_CONFIG).unwrap(),
         "scara" => sim_components::load_config(entry, machine_joint_kit::SCARA_TOOL_CONFIG).unwrap(),
         _ => entry.config(),
     };
@@ -434,7 +438,7 @@ fn signal(sim: &Sim, id: &str) -> f64 {
 /// The planar cable robot at rest at `target` (its start is x 0, z 0.8) with the law and the fault given.
 fn planar_at(target: [f64; 2], law: &str, faults: &str) -> Sim {
     let mut edits = vec!["effects.cable_stretch = true", "cable.mass_per_m_kg = 0.0"];
-    edits.extend((!law.is_empty()).then_some(law));
+    edits.extend(law.lines());
     let mut sim = sim("cable-planar", &edits, faults);
     let points = sim.plan_path(&[Piece::Line(target.to_vec())], false).unwrap();
     sim.command(sim_components::Command::Trajectory(points)).unwrap();
@@ -445,12 +449,17 @@ fn planar_at(target: [f64; 2], law: &str, faults: &str) -> Sim {
 /// By hand: where the drums stand still and cable k is e_k longer than it has to be, the platform goes to where the cables' springs
 /// k_k = EA / l_k balance again: K d = sum of -k_k e_k u_k, K = sum of k_k u_k u_k^T, u_k from the platform to the pulley.
 fn platform_goes(sim: &Sim, e: [f64; 4]) -> [f64; 2] {
+    platform_goes_on(sim, e, [1.0; 4])
+}
+
+/// The same with the share `left` of each cable's EA.
+fn platform_goes_on(sim: &Sim, e: [f64; 4], left: [f64; 4]) -> [f64; 2] {
     let at = tool(sim);
     let (mut k, mut f) = ([[0.0; 2]; 2], [0.0; 2]);
     for (i, exit) in [[-1.0, 1.6], [1.0, 1.6], [1.0, 0.0], [-1.0, 0.0]].iter().enumerate() {
         let line = [exit[0] - at[0], exit[1] - at[1]];
         let u = line.map(|v| v / line[0].hypot(line[1]));
-        let stiffness = 1e5 / signal(sim, &format!("cable.{}.length", i + 1));
+        let stiffness = left[i] * 1e5 / signal(sim, &format!("cable.{}.length", i + 1));
         for r in 0..2 {
             f[r] -= stiffness * e[i] * u[r];
             (0..2).for_each(|c| k[r][c] += stiffness * u[r] * u[c]);
@@ -497,9 +506,81 @@ fn a_cable_wound_on_its_own_turns_is_off_by_what_it_has_run() {
     }
 }
 
+/// By hand, the third cable: let out 0.2 mm too far; crept by 1e-4 of its length L; with 0.9 of its strands' stiffness under its tension
+/// T, T L / EA (1 / 0.9 - 1) more stretch; and off its pulley, straight from the drum D = 1 mm under the pulley to the platform at P, 1 mm
+/// + L - |D - P| of cable too much. Each time the platform goes where the springs say.
+#[test]
+fn a_cable_that_is_too_long_lets_the_platform_go() {
+    for (kind, law) in [
+        ("slack", "fault_law.cable_paid_out_at_full_m = 0.0002"),
+        ("stretched", "fault_law.cable_creep_at_full = 1.0e-4"),
+        ("frayed", "fault_law.strand_stiffness_left_at_full = 0.9"),
+        ("pulley_detached", "frame.run_lengths_m = [0.001, 0.001, 0.001, 0.001]"),
+    ] {
+        let place = [0.1, 0.9];
+        let healthy = planar_at(place, law, "");
+        let (length, tension) = (signal(&healthy, "cable.3.length"), signal(&healthy, "cable.3.tension"));
+        let (e, left) = match kind {
+            "slack" => (2e-4, 1.0),
+            // (It has 0.8 of its stiffness left too, and stretches further for it.)
+            "stretched" => (1e-4 * length + tension * length / 1e5 * (1.0 / 0.8 - 1.0), 0.8),
+            "frayed" => (tension * length / 1e5 * (1.0 / 0.9 - 1.0), 0.9),
+            _ => (0.001 + length - (place[0] - 1.0f64).hypot(place[1] + 0.001), 1.0),
+        };
+        let off = planar_at(place, law, &fault("cable.3", kind, 1.0, 0.0));
+        let by_hand = platform_goes_on(&healthy, [0.0, 0.0, e, 0.0], [1.0, 1.0, left, 1.0]);
+        let (from, to, size) = (tool(&healthy), tool(&off), by_hand[0].hypot(by_hand[1]));
+        println!("{kind}: {from:?} to {to:?}, by hand {by_hand:?} for {e} m under {tension} N");
+        assert!(size > 5e-5, "{kind}: {by_hand:?}");
+        for k in 0..2 {
+            assert!(
+                (to[k] - from[k] - by_hand[k]).abs() < 0.05 * size,
+                "{kind} {k}: {from:?} to {to:?}, by hand {by_hand:?}"
+            );
+        }
+    }
+}
+
+/// By hand: a frayed cable holds what strands it has: with a breaking load a tenth over its tension it stays, a tenth under it snaps.
+/// (Its stiffness is left as it was here, so that its tension is.)
+#[test]
+fn a_frayed_cable_snaps_above_what_its_strands_hold() {
+    let tension = signal(&planar_at([0.1, 0.9], "", ""), "cable.3.tension");
+    let after = |share: f64| {
+        let law = format!(
+            "fault_law.strand_stiffness_left_at_full = 1.0\nfault_law.cable_strength_left_at_full = {:?}",
+            share * tension / 4000.0
+        );
+        let mut sim = planar_at([0.1, 0.9], &law, &fault("cable.3", "frayed", 1.0, 3.0));
+        sim.run(1.5, |_| {});
+        signal(&sim, "cable.3.tension")
+    };
+    let (holds, gone) = (after(1.1), after(0.9));
+    println!("{tension} N, {holds} N and {gone} N");
+    assert!((holds / tension - 1.0).abs() < 0.01 && gone == 0.0, "{holds} N and {gone} N");
+}
+
+/// By hand: a caught cable is held back at the place by 50 N (the law's here) while it drags through as the platform goes straight away
+/// from its pulley: the platform's side pulls that much harder than the drum's, which is what the winch's motor holds, T r / i.
+#[test]
+fn a_caught_cable_pulls_harder_beyond_the_place() {
+    let quiet = ["gearbox_efficiency", "gearbox_mesh_friction", "torque_ripple", "motor_friction", "winch_friction"];
+    let mut law: String = quiet.map(|e| format!("effects.{e} = false\n")).concat();
+    law += "fault_law.cable_snag_grip_at_full_n = 50.0\n";
+    // (Slowly and evenly, so that the rotor takes no torque.)
+    law += "axis.x.max_velocity_m_s = 0.1\naxis.z.max_velocity_m_s = 0.1";
+    let mut sim = planar_at([0.1, 0.9], &law, &fault("cable.3", "caught", 1.0, 1.9));
+    let points = sim.plan_path(&[Piece::Line(vec![-0.1, 1.1])], false).unwrap();
+    sim.command(sim_components::Command::Trajectory(points)).unwrap();
+    sim.run(1.0, |_| {});
+    let (far, near) = (signal(&sim, "cable.3.tension"), sim.torque[2].abs() * 5.0 / 0.025);
+    println!("{far} N beyond, {near} N at the drum");
+    assert!((far - near - 50.0).abs() < 2.0, "{far} N beyond, {near} N at the drum");
+}
+
 /// The budget closes with either cable fault coming on during a move, at full severity, on both cable robots.
 fn budget_of_cables(id: &str) {
-    for kind in ["anchor_shift", "spooling"] {
+    for kind in ["anchor_shift", "spooling", "slack", "stretched", "frayed", "pulley_detached", "caught"] {
         for ramp in ["", ", ramp_s = 0.05"] {
             let broken = fault("cable.2", kind, 1.0, 0.05).replace(" }", &format!("{ramp} }}"));
             let mut sim = sim(id, &["effects.cable_stretch = true"], &broken);
@@ -707,4 +788,116 @@ fn a_break_to_come_leaves_the_mode_shapes_alone() {
             assert!((x - y).abs() < 1e-6, "{} Hz: {:?} and {:?}", a.hz, a.shape.re, b.shape.re);
         }
     }
+}
+
+/// What the motors of the six-axis arm hold at rest, without friction, loss and ripple; and where its flange stands.
+fn at_rest(edits: &[&str], faults: &str) -> (Vec<f64>, Vec<f64>) {
+    let quiet = ["joint_friction", "motor_friction", "gearbox_drag", "gearbox_efficiency", "torque_ripple"];
+    let mut all = vec![IN_TOOL_SPACE.to_string()];
+    all.extend(quiet.iter().map(|e| format!("effects.{e} = false")));
+    all.extend(edits.iter().map(|e| e.to_string()));
+    let mut sim = sim("urdf-arm", &all.iter().map(|e| e.as_str()).collect::<Vec<_>>(), faults);
+    sim.run(1.0, |_| {});
+    (sim.torque.clone(), tool(&sim))
+}
+
+/// How far joint 2 leans link 2 of the arm at rest there: its centre's lever over its height, from the elbow's place.
+fn lean(sim: &Sim) -> f64 {
+    let (mut motors, n) = (vec![0.0; 6], sim.machine.axes().len());
+    assert_eq!(n, 6);
+    sim.machine.inverse(&sim.control.set_pos, &mut motors);
+    motors[1] / 120.0
+}
+
+/// By hand: link 2 of the arm (12 kg, centre 0.3 m up it) with water in it weighs half as much again. Leaning by q its motor
+/// holds 6 x 9.80665 x 0.3 sin q more at the joint, behind 120 : 1.
+#[test]
+fn a_link_full_of_water_is_heavier_to_hold() {
+    let (sound, _) = at_rest(&[], "");
+    let (filled, _) = at_rest(&[], &fault("link.2", "tube_filled", 1.0, 0.0));
+    let (more, by_hand) =
+        (sound[1] - filled[1], 6.0 * G * 0.3 * lean(&sim("urdf-arm", &[IN_TOOL_SPACE], "")).sin() / 120.0);
+    println!("{more} N m more, by hand {by_hand}");
+    assert!((more / by_hand - 1.0).abs() < 0.01, "{more} N m, by hand {by_hand}");
+}
+
+/// By hand: a dent leaves a share s of link 2's E I, so it sags 1 / s times as far: from 1 to 0.7 the flange goes down by 0.4286 of
+/// link 2's own sag, from 1 to 0.5 by all of it, 2.333 times as much.
+#[test]
+fn a_dented_link_sags_by_what_is_left_of_its_section() {
+    let bends = "effects.link_bending = true";
+    let dent = fault("link.2", "dented", 1.0, 0.0);
+    let height = |edits: &[&str], faults: &str| at_rest(edits, faults).1[2];
+    let sound = height(&[bends], "");
+    let by_law = sound - height(&[bends], &dent);
+    let by_half = sound - height(&[bends, "fault_law.dent_stiffness_left_at_full = 0.5"], &dent);
+    println!("{by_law} m and {by_half} m");
+    assert!(by_law > 2e-6, "{by_law} m");
+    assert!((by_half / by_law / (7.0 / 3.0) - 1.0).abs() < 0.02, "{by_law} m and {by_half} m");
+}
+
+/// By hand: the arm stands out over its first joint (axis upright), whose worn bearings let it tip forward by 2 mrad about the weights'
+/// moment: a flange x out sinks by 2e-3 x. The bolts of link 2 loose, 4 mrad of play: it drops by half of them, 2e-3 (x - x_2) with x_2
+/// = 0.15 m, joint 2's place. Neither is seen by a motor.
+#[test]
+fn worn_bearings_and_loose_bolts_let_the_flange_sink() {
+    let (_, sound) = at_rest(&[], "");
+    for (faults, lever) in [
+        (fault("link.1", "bearing_play", 1.0, 0.0), sound[0]),
+        (fault("joint.2", "bolts_loose", 1.0, 0.0), sound[0] - 0.15),
+    ] {
+        let (_, worn) = at_rest(&[], &faults);
+        let (sunk, by_hand) = (sound[2] - worn[2], 2e-3 * lever);
+        println!("{faults}: {sunk} m, by hand {by_hand}");
+        assert!((sunk / by_hand - 1.0).abs() < 0.02, "{faults}: {sunk} m, by hand {by_hand}");
+    }
+}
+
+/// By hand: link 2 with less strength than the weights ask of it (M at the joint, half of that its limit) goes on bending at M / 2 over
+/// the law's damping: after 0.1 s the flange, x beyond the link's middle, is down by that angle times x. A stronger link stays straight.
+#[test]
+fn an_overloaded_link_goes_on_bending() {
+    let moment = at_rest(&[], "").0[1].abs() * 120.0;
+    let run = |share: f64| {
+        let limit = format!("fault_law.link_yield_moment_at_full_nm = {:?}", share * moment);
+        let mut sim = sim("urdf-arm", &[IN_TOOL_SPACE, &limit], &fault("link.2", "yields", 1.0, 0.5));
+        sim.run(0.5, |_| {});
+        let before = tool(&sim);
+        sim.run(0.1, |_| {});
+        (before[0], lean(&sim), before[2] - tool(&sim)[2])
+    };
+    let (x, q, sunk) = run(0.5);
+    // The middle of link 2: 0.3 m up it from joint 2 at x = 0.15 m.
+    let lever = x - 0.15 - 0.3 * q.sin();
+    let by_hand = 0.5 * moment / 2000.0 * 0.1 * lever;
+    println!("{sunk} m, by hand {by_hand} (M = {moment} N m)");
+    assert!((sunk / by_hand - 1.0).abs() < 0.05, "{sunk} m, by hand {by_hand}");
+    assert!(run(1.2).2.abs() < 1e-6);
+}
+
+/// The arm turned into a wall: link 2 has come out of the crash bent, and the flange is off by it ever after; the energy the kink took is
+/// booked. A strong link is as it was.
+#[test]
+fn a_crash_bends_the_link_that_is_too_weak_for_it() {
+    let wall = r#"obstacles = [{ name = "wall", centre_m = [0.9, 0.55, 1.0], size_m = [1.2, 0.2, 2.0] }]"#;
+    let run = |limit: f64| {
+        let limit = format!("fault_law.link_yield_moment_at_full_nm = {limit:?}");
+        let edits = [IN_TOOL_SPACE, wall, "effects.crash = true", limit.as_str()];
+        let mut sim = sim("urdf-arm", &edits, &fault("link.2", "yields", 1.0, 0.0));
+        let start = sim.control.set_pos.clone();
+        let before = tool(&sim);
+        let mut away = start.clone();
+        away[1] += 0.5;
+        for target in [away, start] {
+            let points = sim.plan_path(&[Piece::Line(target)], false).unwrap();
+            sim.command(sim_components::Command::Trajectory(points)).unwrap();
+            sim.run(1.2, |_| {});
+        }
+        let after = tool(&sim);
+        ((0..3).map(|k| (after[k] - before[k]).powi(2)).sum::<f64>().sqrt(), sim.fault_energy)
+    };
+    let (bent, strong) = (run(170.0), run(1e6));
+    println!("bent {bent:?}, strong {strong:?}");
+    assert!(strong.1 == 0.0 && strong.0 < 1e-3, "{strong:?}");
+    assert!(bent.0 > 2.0 * strong.0 && bent.0 > 1e-3 && bent.1 != 0.0, "{bent:?}");
 }

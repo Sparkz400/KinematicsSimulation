@@ -57,6 +57,7 @@
 use crate::linkage::{Arms, LinkageNode, Numbers};
 use crate::netlist::Netlist;
 use sim_components::joint::RotaryJoint;
+use sim_components::lengths::Lengths;
 use sim_components::mech::{GearTorque, ShaftFriction, ThermalFeedback};
 use sim_core::{
     Arrow, AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, Mode, MotorInfo, Part, Scene,
@@ -138,12 +139,14 @@ pub struct Legs {
     pub lb: f64,
     /// cos and sin of the legs' azimuths, 0, 120 and 240 degrees.
     pub azimuth: [(f64, f64); 3],
+    /// What each upper arm is too long by (`sim_components::lengths`), m.
+    longer: V3,
 }
 
 impl Legs {
     pub fn new(e: f64, la: f64, lb: f64) -> Self {
         let azimuth = [0.0f64, 120.0, 240.0].map(|deg| (deg.to_radians().cos(), deg.to_radians().sin()));
-        Self { e, la, lb, azimuth }
+        Self { e, la, lb, azimuth, longer: [0.0; 3] }
     }
 
     /// A vector in leg i's frame turned into the base frame (R_z(phi_i) v), and back.
@@ -159,7 +162,7 @@ impl Legs {
     /// The elbow of leg i at arm angle t, and its first and second derivative by t.
     pub fn elbow(&self, i: usize, t: f64) -> [V3; 3] {
         let (s, c) = t.sin_cos();
-        let la = self.la;
+        let la = self.la + self.longer[i];
         [
             self.to_base(i, [self.e + la * c, 0.0, -la * s]),
             self.to_base(i, [-la * s, 0.0, -la * c]),
@@ -191,11 +194,11 @@ impl Legs {
         let mut out = [0.0; 3];
         for (i, t) in out.iter_mut().enumerate() {
             let [x, y, z] = self.to_leg(i, p);
-            let y = y - moved[i];
+            let (y, la) = (y - moved[i], self.la + self.longer[i]);
             let (a, b, c) = (
-                -2.0 * self.la * (x - self.e),
-                2.0 * self.la * z,
-                (x - self.e).powi(2) + y * y + z * z + self.la * self.la - self.lb * self.lb,
+                -2.0 * la * (x - self.e),
+                2.0 * la * z,
+                (x - self.e).powi(2) + y * y + z * z + la * la - self.lb * self.lb,
             );
             let d = a * a + b * b - c * c;
             if !(d >= 0.0) {
@@ -379,6 +382,7 @@ struct Bending {
 
 pub struct Delta {
     legs: Legs,
+    lengths: Lengths<3>,
     /// `PlatformDrag`, set by a machine built on this one; `None` on the D3.
     drag: Option<PlatformDrag>,
     /// The geometry as configured, for the scene: base and platform radius, the rods' spacing.
@@ -669,6 +673,7 @@ impl Delta {
         }
         let mut delta = Self {
             legs: Legs::new(base_radius - platform_radius, la, lb),
+            lengths: Lengths::new(cfg, lb)?,
             drag: None,
             base_radius,
             platform_radius,
@@ -1525,7 +1530,7 @@ impl Machine for Delta {
     fn state_len(&self) -> usize {
         self.bend_at()
             + if self.bending.is_some() { 12 } else { 0 }
-            + if self.broken.is_some() { sim_components::loose::STATES } else { 0 }
+            + self.broken.as_ref().map_or(0, |b| b.loose.states())
     }
     fn loose_states(&self) -> Option<usize> {
         self.loose_at()
@@ -1706,9 +1711,10 @@ impl Machine for Delta {
         self.brake_engaged = engaged;
     }
     /// A stop met within the step (`HardStop::substeps`, `RotaryJoint::stop_substeps`).
-    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, _substeps: u32) -> u32 {
+    fn substeps_wanted(&self, s: &[f64], _torque: &[f64], dt: f64, substeps: u32) -> u32 {
         let (t, w) = self.arms(s);
-        (0..t.len()).map(|k| self.joints[k].stop_substeps(t[k], w[k], dt)).max().unwrap_or(1)
+        let rods = self.broken.as_ref().map_or(1, |b| b.loose.substeps(dt, substeps));
+        (0..t.len()).map(|k| self.joints[k].stop_substeps(t[k], w[k], dt)).max().unwrap_or(1).max(rods)
     }
 
     fn fall(&mut self, s: &[f64], dt: f64, around: &[sim_core::Aabb]) {

@@ -321,6 +321,8 @@ pub struct Cylinder {
     servo: Option<Servo>,
     ride: Ride,
     track: Track,
+    /// The valve's spool sticks (`valve.<id>/stuck`).
+    stuck: bool,
 }
 
 /// The cylinder's signals, after `cylinder.<id>.`, with their quantity keys (`quantity-cylinder-<name>`) and units.
@@ -453,6 +455,7 @@ impl Cylinder {
             servo: None,
             ride: Ride::default(),
             track: Track::default(),
+            stuck: false,
         };
         if let Some((what, rate)) = cylinder.stiffest().into_iter().find(|(_, rate)| rate * h > STABLE) {
             return Err(ConfigError::Part(
@@ -626,7 +629,12 @@ impl Cylinder {
         out[H_OUT] = f.exhaust_enthalpy;
         out[HEAT] = heat[0] + heat[1];
         out[LOSS] = seal * v + self.stops.loss_power(x, v, self.stroke);
-        [out[SPOOL], out[SPOOL_SPEED]] = self.spool.map_or([0.0; 2], |v| v.rates(s[SPOOL], s[SPOOL_SPEED], command));
+        [out[SPOOL], out[SPOOL_SPEED]] = match &self.spool {
+            // (A spool that sticks stays where it is, and what speed it had is gone.)
+            Some(v) if self.stuck => [0.0, -v.omega() * s[SPOOL_SPEED]],
+            Some(v) => v.rates(s[SPOOL], s[SPOOL_SPEED], command),
+            None => [0.0; 2],
+        };
     }
 
     /// At rest in the end the valve holds it at: the driven chamber at the supply pressure, the other at ambient, the
@@ -700,7 +708,7 @@ impl Cylinder {
         }
         let t = &mut self.track;
         t.since_switch += dt;
-        if t.pending_left >= 0.0 {
+        if t.pending_left >= 0.0 && !self.stuck {
             t.pending_left -= dt;
             if t.pending_left <= 1e-12 {
                 t.spool = t.pending;
@@ -1180,6 +1188,9 @@ impl Machine for Pneumatic {
             c.command(command);
         }
     }
+    fn shake_floor(&mut self, state: &[f64], place: f64, speed: f64) -> Option<f64> {
+        self.inner.shake_floor(&state[..self.n()], place, speed)
+    }
     fn set_tool_setpoint(&mut self, setpoint: Option<[&[f64]; 3]>) {
         self.inner.set_tool_setpoint(setpoint.map(|s| s.map(|of| self.own(of))));
         let own = self.inner.axes().len();
@@ -1260,11 +1271,19 @@ impl Machine for Pneumatic {
     fn set_breakage(&mut self, breakage: &[f64]) {
         self.inner.set_breakage(breakage)
     }
+    /// The machine's, and each cylinder's valve (`valve.<id>`), whose spool sticks where it stands from severity 0.5 up.
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
-        self.inner.fault_parts()
+        let valve =
+            |c: &Cylinder| sim_core::FaultPart { id: format!("valve.{}", c.id), kinds: vec!["stuck"], needs: None };
+        self.inner.fault_parts().into_iter().chain(self.cylinders.iter().map(valve)).collect()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        self.inner.set_fault(part, kind, severity)
+        let of = part.strip_prefix("valve.").filter(|_| kind == "stuck");
+        match self.cylinders.iter_mut().find(|c| of == Some(c.id.as_str())) {
+            Some(c) => c.stuck = severity >= 0.5,
+            None => return self.inner.set_fault(part, kind, severity),
+        }
+        true
     }
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
         self.inner.loose()

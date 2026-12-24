@@ -2282,6 +2282,8 @@ impl ConfigMachine {
             let (c, dc) = lean_weight(lean, q, self.body_mass(&self.bodies[lean.body]), self.g);
             let mut on_lean = 0.0;
             let mut rise = 0.0;
+            // A tool loose on its flange: the spring holds what is beyond the play only.
+            let idle = lean.idle(w);
             if let Some(z) = lean.lever_axis {
                 let (runs, mut ahead, mut behind) = (self.lean_runs(q), q.to_vec(), q.to_vec());
                 (ahead[z], behind[z]) = (q[z] + 1e-6, q[z] - 1e-6);
@@ -2297,11 +2299,12 @@ impl ConfigMachine {
                     .sum();
                 let [a, da, _] = rise_coefficients(lean, q);
                 force[z] += -0.5 * w * w * (dk + dc) - on_z
+                    + 0.5 * dk * idle * (2.0 * w - idle)
                     + process[z] * da * w * w
                     + process[lean.axis] * tip_slope(lean, q)[0] * w;
                 rise = 2.0 * process[z] * a * w;
             }
-            force.push(tip * process[lean.axis] + rise - on_lean - (k + c) * w - lean.damping * dw);
+            force.push(tip * process[lean.axis] + rise - on_lean - (k + c) * w - lean.damping * dw + k * idle);
         }
         // The beam mode (`BeamMode`): M(x) w'' + M' x' w' + c w' + k w = (carried weight) - F_vertical on w, and on the beam's
         // axis the speed term 1/2 M' w'^2 less the stiffness's change with it, 1/2 k' w^2.
@@ -2617,7 +2620,10 @@ impl ConfigMachine {
             let kk = self.jump_motor[j];
             turning += jump.slip_energy(&s[self.jump_at(j)..], self.r[kk] * s[v + n + kk]);
         }
-        let lean = self.lean.as_ref().map_or(0.0, |lean| 0.5 * flex_at(lean, q).0 * self.leaning(s).0.powi(2));
+        let lean = self.lean.as_ref().map_or(0.0, |lean| {
+            let (k, w) = (flex_at(lean, q).0, self.leaning(s).0);
+            0.5 * k * w.powi(2) - 0.5 * k * lean.idle(w) * (2.0 * w - lean.idle(w))
+        });
         // The leaning body's weight rises as it leans: its potential 1/2 c w^2 (`lean_weight`).
         let potential = potential
             + self.lean.as_ref().map_or(0.0, |lean| {
@@ -4463,7 +4469,9 @@ impl Machine for ConfigMachine {
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         let kinds = || vec!["cut", "pretension_loss"];
         let part = |s: &Section| sim_core::FaultPart { id: s.id.into(), kinds: kinds(), needs: Some("belt_stretch") };
-        self.sections.iter().map(part).chain(self.balance.fault_parts()).collect()
+        let tool = sim_core::FaultPart { id: "tool".into(), kinds: vec!["loose_on_flange"], needs: Some("tool_flex") };
+        let parts = self.sections.iter().map(part).chain(self.lean.iter().map(|_| tool.clone()));
+        parts.chain(self.balance.fault_parts()).collect()
     }
     /// A straight axis's counterweight is one more body, on the axes that carry it.
     fn set_balance(&mut self, items: Vec<Balancer>) -> Result<(), String> {
@@ -4480,6 +4488,10 @@ impl Machine for ConfigMachine {
     }
     /// A tear has no half: from severity 0.5. A loss of pretension leaves the belt longer at rest: L / (1 + T / EA).
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if let (("tool", "loose_on_flange"), Some(lean)) = ((part, kind), &mut self.lean) {
+            lean.play = severity * lean.play_at_full;
+            return true;
+        }
         let Some(i) = self.sections.iter().position(|s| s.id == part) else {
             return self.balance.set_fault(part, kind, severity);
         };

@@ -171,10 +171,10 @@ impl EnergyBudget {
 /// once (`TAKES_HOLD`) at the end of each sub-step where the step was cut finer (`Sim::step_losses`).
 pub const BUDGET_TOLERANCE: f64 = 1e-3;
 
-/// The loss powers of a damper that takes hold at once, at a stop or where a lifted roller lands: at the step's end they are
+/// The loss powers of a damper that takes hold at once, at a stop, where a lifted roller lands or a worn pin knocks: at the step's end they are
 /// missed by up to a step of their height. The others are smooth, or are settled at the step's end alone, as the wind-up of
 /// a slipping coupling is, and are taken there.
-const TAKES_HOLD: [&str; 2] = ["power.hard_stops", "power.follower_contact"];
+const TAKES_HOLD: [&str; 3] = ["power.hard_stops", "power.follower_contact", "power.pin"];
 
 /// How far the electrical side of an energy budget may be off (`EnergyBudget::electrical_unaccounted`), as a share
 /// of the supply: the error of the fourth-order integration of the winding's energy over a base step.
@@ -2018,6 +2018,7 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "gripper.release_pressure_pa",
     "gripper.cup_area_m2",
     "gripper.friction_coefficient",
+    "gripper.grip_force_n",
     "gripper.lever_m",
     // The gripper as a moving body (`grasp::Grasp`).
     "effects.gripper_dynamics",
@@ -2353,6 +2354,59 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "fault_law.plc_slow_cycles_at_full",
     "fault_law.clock_drift_at_full",
     "fault_law.dancer_sensor_offset_at_full_m",
+    "fault_law.link_filled_mass_at_full",
+    "fault_law.dent_stiffness_left_at_full",
+    "fault_law.bearing_tilt_at_full_rad",
+    "fault_law.link_yield_moment_at_full_nm",
+    "fault_law.link_yield_damping_nm_s_rad",
+    "fault_law.link_bolt_play_at_full_rad",
+    "fault_law.stop_moved_at_full_m",
+    "fault_law.stop_moved_at_full_rad",
+    "fault_law.stop_left_at_full",
+    "fault_law.arm_length_error_at_full_m",
+    "fault_law.hook_snag_stiffness_at_full_n_m",
+    "fault_law.crank_pin_clearance_at_full_m",
+    "fault_law.crank_pin_stiffness_n_m",
+    "fault_law.crank_pin_damping_ratio",
+    "fault_law.cam_wear_at_full_m",
+    "fault_law.part_lost_at_m",
+    "fault_law.tool_play_at_full_m",
+    "fault_law.telescope_play_at_full_rad",
+    "fault_law.cardan_play_at_full_rad",
+    "fault_law.pad_friction_left_at_full",
+    "fault_law.gripper_force_left_at_full",
+    "fault_law.jaw_friction_left_at_full",
+    "fault_law.vacuum_left_at_full",
+    "fault_law.cup_leak_at_full",
+    "fault_law.dancer_pressure_left_at_full",
+    "fault_law.core_stiffness_nm_rad",
+    "fault_law.core_grip_share_sound",
+    "fault_law.core_grip_share_at_full",
+    "fault_law.rod_bow_at_full_m",
+    "fault_law.rod_bending_stiffness_nm2",
+    "fault_law.rod_length_error_at_full_m",
+    "fault_law.joint_grip_at_full_nm",
+    "fault_law.socket_play_at_full_m",
+    "fault_law.worn_socket_hold_at_full_n",
+    "fault_law.rod_springs_hold_at_full_n",
+    "fault_law.socket_depth_m",
+    "fault_law.cable_paid_out_at_full_m",
+    "fault_law.cable_creep_at_full",
+    "fault_law.cable_stretched_stiffness_left_at_full",
+    "fault_law.cable_strength_left_at_full",
+    "fault_law.cable_snag_grip_at_full_n",
+    "fault_law.wheel_grip_share_at_full",
+    "fault_law.stop_range_left_at_full",
+    "fault_law.crossbeam_stiffness_left_at_full",
+    "fault_law.hose_stiffness_at_full_nm_rad",
+    "fault_law.hose_snag_stiffness_at_full_nm_rad",
+    "fault_law.level_error_at_full_rad",
+    "fault_law.frame_warmed_at_full_k",
+    "fault_law.frame_expansion_1_k",
+    "fault_law.frame_half_width_m",
+    "fault_law.frame_height_m",
+    "fault_law.floor_speed_at_full_m_s",
+    "fault_law.floor_vibration_hz",
 ];
 
 fn at_most(check: &'static str, motor: Option<usize>, value: f64, limit: f64) -> Verdict {

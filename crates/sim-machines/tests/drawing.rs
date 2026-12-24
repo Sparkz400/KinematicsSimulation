@@ -490,9 +490,7 @@ fn belts_ropes_and_webs_go_round_their_wheels() {
 fn over_cycle(id: &str, set: &str, n: usize, dt: f64) -> Vec<Scene> {
     let entry = sim_machines::find(id).unwrap();
     let mut cfg = entry.config();
-    if !set.is_empty() {
-        cfg.set_text(set).unwrap();
-    }
+    set.lines().for_each(|line| sim_components::set_config_text(entry, &mut cfg, line).unwrap());
     let mut sim = Sim::new(entry, &cfg).unwrap();
     sim.command(Command::StartCycle).unwrap();
     (0..n)
@@ -508,13 +506,14 @@ fn one<'a>(scene: &'a Scene, id: &str) -> &'a Part {
 }
 
 /// The disc cam is cut as its lift law and roller have it: wherever it stands, its contour is the roller's radius from the
-/// roller's middle, within 0.05 mm.
+/// roller's middle, within 0.05 mm. So is one worn by 0.3 mm.
 #[test]
 fn the_follower_s_roller_touches_the_cam_at_every_angle() {
-    let scenes = over_cycle("disc-cam", "cam.run = true", 400, 0.01);
+    let run = |fault| over_cycle("disc-cam", &format!("cam.run = true\n{fault}"), 400, 0.01);
+    let scenes = [run(""), run("fault = [{ part = \"cam\", kind = \"worn\" }]")];
     let turned = |s: &Scene| one(s, "disc").angle;
-    assert!((turned(&scenes[399]) - turned(&scenes[0])).abs() > std::f64::consts::TAU, "the cam goes round once");
-    for s in &scenes {
+    assert!((turned(&scenes[0][399]) - turned(&scenes[0][0])).abs() > std::f64::consts::TAU, "the cam goes round once");
+    for s in scenes.iter().flatten() {
         let (cam, roller) = (one(s, "disc"), one(s, "roller"));
         let Shape::Cylinder { radius, .. } = roller.shape else { panic!("a roller is round") };
         let off = norm(sub(nearest(cam, roller.pos), roller.pos)) - radius;

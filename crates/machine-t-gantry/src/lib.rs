@@ -212,6 +212,16 @@ struct ToolFlex {
     /// How far the belt's two upper vertical runs (sections 1 and 3) reach the clamp to either side of the Z axis's line,
     /// m (`TGantry::lean_offset`).
     belt_offset: f64,
+    /// How far the Z axis goes to either side before its spring holds it (`tool/loose_on_flange`), m: now and at severity 1.
+    play: f64,
+    play_at_full: f64,
+}
+
+impl ToolFlex {
+    /// The part of the lean `u` that lies in the play, which strains nothing.
+    fn idle(&self, u: f64) -> f64 {
+        u.clamp(-self.play, self.play)
+    }
 }
 
 /// The X beam between the posts (effects.beam_sag, effects.beam_vertical_mode): a simple span of `span` m and bending
@@ -381,6 +391,8 @@ impl TGantry {
                 tilt: stiff(lean, "tool_flex.tilt_stiffness_nm_rad")?,
                 damping: cfg.non_negative("tool_flex.damping_n_s_m")?,
                 ei: stiff(bend, "tool_flex.z_axis_bending_stiffness_nm2")?,
+                play: 0.0,
+                play_at_full: sim_components::inject::law(cfg, "tool_play_at_full_m")?,
                 belt_offset: if lean && cfg.bool("effects.belt_run_offset")? {
                     cfg.non_negative("tool_flex.belt_offset_m")?
                 } else {
@@ -1337,6 +1349,8 @@ impl TGantry {
         } else {
             0.0
         };
+        // A tool loose on its flange: the spring holds what is beyond the play only.
+        let idle = self.flex.as_ref().map_or(0.0, |f| f.idle(s[U]));
         let mut force: Short<f64, MAX_COORDINATES> = Short::default();
         force.push(fx + process_x + chain_growth * w * (0.5 * w - vx) + belt_x + beam_x);
         force.push(
@@ -1346,7 +1360,8 @@ impl TGantry {
                 + self.stop_force(1, s[Z], vz)
                 - self.z_load(s[Z])
                 - self.balance.drag(1, s[Z], vz)
-                + belt_z,
+                + belt_z
+                + 0.5 * dk_dz * idle * (2.0 * s[U] - idle),
         );
         if let Some(f) = &self.frame {
             force.push(-f.stiffness * s[Q] - f.damping * s[V + Q] + process_x - chain_growth * vx * w);
@@ -1356,7 +1371,8 @@ impl TGantry {
                 tip * process_x + 2.0 * process_z * rise * s[U]
                     - on_lean
                     - (k + self.lean_weight_stiffness(s[Z])) * s[U]
-                    - f.damping * s[V + U],
+                    - f.damping * s[V + U]
+                    + k * idle,
             );
         }
         if self.vertical().is_some() {
@@ -1524,6 +1540,8 @@ impl TGantry {
         let mut potential = potential + 0.5 * self.lean_weight_stiffness(s[Z]) * s[U] * s[U];
         let mut elastic =
             0.5 * self.flex_at(s[Z]).0 * s[U] * s[U] + self.stop_energy(s[X], s[Z]) + belt + gears + frame;
+        let idle = self.flex.as_ref().map_or(0.0, |f| f.idle(s[U]));
+        elastic -= 0.5 * self.flex_at(s[Z]).0 * idle * (2.0 * s[U] - idle);
         if let Some((beam, mode)) = self.vertical() {
             // The Z axis's weight at z - w, the carriage's at -w, the beam's own at -phi w (its first moment, -p0 w,
             // `frame_momentum`); the beam's spring, which holds the stress of the beam's own sag: its cross term with
@@ -2322,10 +2340,15 @@ impl Machine for TGantry {
     }
 
     /// The belt's three sections, which can tear (`belt.1` from the left clamp round the pulleys to `belt.3`); the torn
-    /// section is gone from the belt's forces and energy, so it needs the elastic belt.
+    /// section is gone from the belt's forces and energy, so it needs the elastic belt. And the tool on its flange.
     fn fault_parts(&self) -> Vec<sim_core::FaultPart> {
         (1..=3)
             .map(|i| sim_core::FaultPart { id: format!("belt.{i}"), kinds: vec!["cut"], needs: Some("belt_stretch") })
+            .chain([sim_core::FaultPart {
+                id: "tool".into(),
+                kinds: vec!["loose_on_flange"],
+                needs: Some("tool_flex"),
+            }])
             .chain(self.balance.fault_parts())
             .collect()
     }
@@ -2344,6 +2367,10 @@ impl Machine for TGantry {
     /// A belt section is torn from severity 0.5 up and whole below it: a tear has no half, and a severity that ramps
     /// tears the belt where it passes the middle.
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
+        if (part, kind) == ("tool", "loose_on_flange") {
+            self.flex.iter_mut().for_each(|f| f.play = severity * f.play_at_full);
+            return self.flex.is_some();
+        }
         let Some(i) = part.strip_prefix("belt.").and_then(|n| n.parse::<usize>().ok()).filter(|i| (1..=3).contains(i))
         else {
             return self.balance.set_fault(part, kind, severity);

@@ -22,6 +22,7 @@
 //! rod force, the guide's and the bearing's load are judged against `ratings.rod_max_force_n`,
 //! `ratings.slider_guide_max_load_n` and `ratings.crank_bearing_max_load_n`.
 
+use crate::pin::{self, Pin, gap};
 use crate::{Table, axis, forwards, gravity, machine, master, payload};
 use sim_components::cam::Cam;
 use sim_components::chain::Mechanism;
@@ -48,6 +49,8 @@ pub struct SliderCrank {
     /// The process force fades in from rest to this slider speed, m/s.
     pub smoothing: f64,
     pub cam: Option<(Cam, CamMaster)>,
+    /// `rod/bearing_worn`, where the config asks for it.
+    pin: Option<Pin>,
     limits: [f64; 3],
 }
 
@@ -94,6 +97,7 @@ impl SliderCrank {
             limits: ["rod_max_force_n", "slider_guide_max_load_n", "crank_bearing_max_load_n"]
                 .map(|k| cfg.f64(&format!("ratings.{k}")).unwrap_or(f64::INFINITY)),
             cam: master.map(|m| (cam, m)),
+            pin: Pin::from_config(cfg, "bearing_worn")?,
         })
     }
 }
@@ -142,9 +146,20 @@ impl SliderCrank {
 
     /// The process force on the slider at the angle and speed, N, pushing it back towards the crank.
     pub fn process_force(&self, theta: f64, speed: f64) -> f64 {
-        let Some(table) = &self.process else { return 0.0 };
+        if self.process.is_none() {
+            return 0.0;
+        }
         let [x, x1, _] = self.slider(theta);
-        table.at(self.r + self.l - x) * forwards(x1 * speed, self.smoothing)
+        self.process_at(x, x1 * speed)
+    }
+    /// The same with the slider at x and its speed.
+    fn process_at(&self, x: f64, speed: f64) -> f64 {
+        self.process.as_ref().map_or(0.0, |table| table.at(self.r + self.l - x) * forwards(speed, self.smoothing))
+    }
+
+    /// The pin, once it is worn.
+    fn worn(&self) -> Option<&Pin> {
+        self.pin.as_ref().filter(|p| p.free)
     }
 
     /// The rod's force (tension positive), the guide's load across and the crank bearing's load, N, at the crank's
@@ -152,14 +167,27 @@ impl SliderCrank {
     /// along; across: N + T sin(phi) - m_x g cos(beta) = 0, sin(phi) = r sin(theta) / l. The bearing holds the pin's
     /// mass on its circle against gravity and the rod's pull T (x - r cos, -r sin) / l.
     pub fn loads(&self, theta: f64, speed: f64, acc: f64) -> [f64; 3] {
+        let [_, x1, x2] = self.slider(theta);
+        let slider_acc = x2 * speed * speed + x1 * acc;
+        let along = -self.process_force(theta, speed) - self.m_x() * self.g * self.beta.sin();
+        self.loads_under(along - self.m_x() * slider_acc, theta, speed, acc)
+    }
+    /// The same from the joints, with what a worn pin gives the slider.
+    fn loads_now(&self, q: &[f64], qd: &[f64], qdd: &[f64]) -> [f64; 3] {
+        let ([g, gd, _], [theta, speed, acc]) = (gap(q, qd, &[]), [q[0], qd[0], qdd[0]]);
+        match self.worn() {
+            Some(pin) => self.loads_under(pin.hold(self.m_x(), g, gd)[0], theta, speed, acc),
+            None => self.loads(theta, speed, acc),
+        }
+    }
+    /// The same with the rod's pull on the slider along the guide, T cos(phi).
+    fn loads_under(&self, pull: f64, theta: f64, speed: f64, acc: f64) -> [f64; 3] {
         let (r, l, m) = (self.r, self.l, self.m_x());
-        let [x, x1, x2] = self.slider(theta);
+        let x = self.slider(theta)[0];
         let (s, c) = theta.sin_cos();
         let (sb, cb) = self.beta.sin_cos();
-        let slider_acc = x2 * speed * speed + x1 * acc;
-        let along = -self.process_force(theta, speed) - m * self.g * sb;
         let w = x - r * c;
-        let tension = (along - m * slider_acc) * l / w;
+        let tension = pull * l / w;
         let guide = (m * self.g * cb - tension * r * s / l).abs();
         let pin_acc = [r * (-acc * s - speed * speed * c), r * (acc * c - speed * speed * s)];
         let rod = [tension * w / l, -tension * r * s / l];
@@ -178,7 +206,9 @@ impl Mechanism for SliderCrank {
         let (sb, cb) = self.beta.sin_cos();
         let at = |a: f64, b: f64| [a * cb - b * sb, 0.0, a * sb + b * cb];
         let ((s, c), [x, x1, _], w) = (q[0].sin_cos(), self.slider(q[0]), qd[0]);
-        let process = self.process_force(q[0], w);
+        let [g, gd, _] = gap(q, qd, &[]);
+        let (x, v) = (x + g, x1 * w + gd);
+        let process = self.process_at(x, v);
         let mut f = sim_core::FrameMomentum {
             gravity: [0.0, 0.0, -self.g],
             external: at(-process, 0.0),
@@ -186,20 +216,31 @@ impl Mechanism for SliderCrank {
             ..Default::default()
         };
         add_point(&mut f, self.m_pin, at(self.r * c, self.r * s), at(-self.r * s * w, self.r * c * w));
-        add_point(&mut f, self.m_x(), at(x, 0.0), at(x1 * w, 0.0));
+        add_point(&mut f, self.m_x(), at(x, 0.0), at(v, 0.0));
         add_spin(&mut f, [0.0, -1.0, 0.0], self.j_crank, w);
         f.angular[1] -= rotor_spin[0];
         Some(f)
     }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
-        let [_, x1, x2] = self.slider(q[0]);
+        let [x, x1, x2] = self.slider(q[0]);
         mass[0] = self.inertia(q[0]);
         bias[0] = self.m_x() * x1 * x2 * qd[0] * qd[0]
             + self.g * (self.m_x() * x1 * self.beta.sin() + self.m_pin * self.r * (q[0] + self.beta).cos());
+        if self.pin.is_some() {
+            let ([g, gd, _], m) = (gap(q, qd, &[]), self.m_x());
+            let own = self.worn().map(|pin| {
+                let process = self.process_at(x + g, x1 * qd[0] + gd);
+                [m * self.g * self.beta.sin() + process, process, pin.hold(m, g, gd)[0]]
+            });
+            pin::on_its_own(mass, bias, [m, x1, x2], qd[0], own);
+        }
     }
     fn potential(&self, q: &[f64]) -> f64 {
-        self.g * (self.m_x() * self.slider(q[0])[0] * self.beta.sin() + self.m_pin * self.r * (q[0] + self.beta).sin())
+        let place = self.slider(q[0])[0] + q.get(1).copied().unwrap_or(0.0);
+        let pin = self.worn().map_or(0.0, |p| p.hold(self.m_x(), q[1], 0.0)[1]);
+        self.g * (self.m_x() * place * self.beta.sin() + self.m_pin * self.r * (q[0] + self.beta).sin()) + pin
     }
+    crate::pin::pin_joint!("rod", "bearing_worn", "group-rod");
     fn set_payload_attached(&mut self, attached: bool) {
         self.payload_share = if attached { 1.0 } else { 0.0 };
     }
@@ -214,7 +255,15 @@ impl Mechanism for SliderCrank {
         self.process.is_some()
     }
     fn process_torque(&self, q: &[f64], qd: &[f64], out: &mut [f64]) {
-        out[0] -= self.process_force(q[0], qd[0]) * self.slider(q[0])[1];
+        // (With a worn pin it acts on the slider's own joint, in `dynamics`.)
+        if self.worn().is_none() {
+            out[0] -= self.process_force(q[0], qd[0]) * self.slider(q[0])[1];
+        }
+    }
+    fn process_power(&self, q: &[f64], qd: &[f64]) -> Option<f64> {
+        let [x, x1, _] = self.slider(q[0]);
+        let ([g, gd, _], v) = (gap(q, qd, &[]), x1 * qd[0]);
+        self.worn().map(|_| -self.process_at(x + g, v + gd) * (v + gd))
     }
     fn cam(&self) -> Option<CamMaster> {
         self.cam.as_ref().map(|(_, m)| *m)
@@ -245,18 +294,14 @@ impl Mechanism for SliderCrank {
         .collect()
     }
     fn signals(&self, q: &[f64], qd: &[f64], qdd: &[f64], _force: &[f64], out: &mut Vec<f64>) {
-        let [x, x1, x2] = self.slider(q[0]);
-        let [rod, guide, bearing] = self.loads(q[0], qd[0], qdd[0]);
-        out.extend([
-            x,
-            x1 * qd[0],
-            x2 * qd[0] * qd[0] + x1 * qdd[0],
-            self.process_force(q[0], qd[0]),
-            rod,
-            guide,
-            bearing,
-            self.inertia(q[0]),
-        ]);
+        let [mut x, x1, x2] = self.slider(q[0]);
+        let [mut v, mut a] = [x1 * qd[0], x2 * qd[0] * qd[0] + x1 * qdd[0]];
+        if self.worn().is_some() {
+            let [g, gd, gdd] = gap(q, qd, qdd);
+            (x, v, a) = (x + g, v + gd, a + gdd);
+        }
+        let [rod, guide, bearing] = self.loads_now(q, qd, qdd);
+        out.extend([x, v, a, self.process_at(x, v), rod, guide, bearing, self.inertia(q[0])]);
     }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         [
@@ -289,18 +334,19 @@ impl Mechanism for SliderCrank {
     fn forces(&self, moving: sim_components::chain::Moving, out: &mut Vec<sim_core::Arrow>) {
         let sim_components::chain::Moving { q, qd, qdd, .. } = moving;
         let (theta, m) = (q[0], self.m_x());
-        let [x, x1, _] = self.slider(theta);
-        let [tension, ..] = self.loads(theta, qd[0], qdd[0]);
+        let ([x, x1, _], [g, gd, _]) = (self.slider(theta), gap(q, qd, &[]));
+        let [tension, ..] = self.loads_now(q, qd, qdd);
         let pin = [self.r * theta.cos(), self.r * theta.sin()];
         let rod = [tension * (x - pin[0]) / self.l, -tension * pin[1] / self.l];
         let guide = m * self.g * self.beta.cos() + rod[1];
-        let process = -self.process_force(theta, qd[0]) * f64::from(x1 != 0.0);
+        let process = -self.process_at(x + g, x1 * qd[0] + gd) * f64::from(x1 != 0.0);
         let tilt = sim_core::draw::inclined(self.beta);
         let mut put = |at: [f64; 2], force: [f64; 2], owner_key| {
             let [pos, force] = [at, force].map(|v| sim_core::draw::apply(&tilt, [v[0], 0.0, v[1]]));
             out.push(sim_core::Arrow { pos, force, owner_key });
         };
         put(pin, rod, "force-rod");
+        let x = x + g;
         put([x, 0.0], rod.map(|f| -f), "force-rod");
         put([x, -0.06], [0.0, guide], "force-guide");
         put([x + 0.06, 0.0], [process, 0.0], "force-process");
@@ -308,7 +354,7 @@ impl Mechanism for SliderCrank {
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         use crate::draw::*;
         let (r, l, theta) = (self.r, self.l, q[0]);
-        let x = self.slider(theta)[0];
+        let x = self.slider(theta)[0] + q.get(1).copied().unwrap_or(0.0);
         let pin = [r * theta.cos(), 0.0, r * theta.sin()];
         let (start, end, web) = (l - r - 0.1, l + r + 0.1, 1.25 * r);
         let bed = web + 0.03;

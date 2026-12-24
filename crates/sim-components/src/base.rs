@@ -42,6 +42,11 @@
 //! the change of the base's inertia with the machine's pose, are left out. A gantry crate's and the machine files' own frame mode (effects.frame_compliance)
 //! is the coupled one along one axis: the portal's posts swaying under its beam; the base is what the whole machine
 //! stands on, in series with it.
+//!
+//! What is wrong with where it stands (`Standing`, a config's `[[fault]]` on `base` or `frame`) is on any machine, with
+//! springs under it or none: a machine that is not level has the weight's pull along its frame, w = g x theta of a small
+//! tilt theta, as an acceleration on everything that moves, v'' = v0'' + M^-1 A^T w; a frame that has grown warm carries
+//! the tool away. A floor that shakes (`Machine::shake_floor`) moves the springs' feet: K u + C u' on the base.
 
 use crate::stand::Stand;
 use sim_core::{
@@ -137,6 +142,32 @@ pub struct Based {
     /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`), which the base's move shifts too: it
     /// acts on the base as well (`pushed`). Empty for none.
     push: Vec<f64>,
+    standing: Option<Standing>,
+    /// How far the floor under the springs is moved along x, y and z alike, m, and how fast, m/s.
+    floor: [f64; 2],
+}
+
+/// The faults of a machine's stand (`inject::STAND_KINDS`), on a machine whose config lists one of them.
+struct Standing {
+    /// What the momentum and the energy of the machine tell of its speeds.
+    field: Reaction,
+    /// The tilt at severity 1, the same about x and about y, rad, and how the frame's top moves then, m (x, y, z).
+    level_full: f64,
+    grown_full: [f64; 3],
+    level: f64,
+    grown: f64,
+}
+
+impl Standing {
+    /// The weight's pull along the machine's frame, m/s^2: g x theta with theta = (-1, 1, 0) times the tilt.
+    fn pull(&self) -> [f64; 3] {
+        let tilt = self.level * self.level_full;
+        cross(self.field.gravity, [-tilt, tilt, 0.0])
+    }
+    /// The potential energy of that pull at the machine's momentum `f`, J.
+    fn potential(&self, f: &FrameMomentum) -> f64 {
+        -self.pull().iter().zip(&f.first_moment).map(|(w, c)| w * c).sum::<f64>()
+    }
 }
 
 /// The two-way coupling (effects.base_reaction, see the module).
@@ -237,23 +268,38 @@ fn configured(cfg: &Config) -> Result<(Springs, [f64; 3]), ConfigError> {
 /// written before 14 November 2026) has a rigid base.
 pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Machine>, ConfigError> {
     crate::balance::mount(cfg, machine.as_mut())?;
-    if cfg.get("effects.base_compliance").is_err() || !cfg.bool("effects.base_compliance")? {
+    let compliant = cfg.get("effects.base_compliance").is_ok() && cfg.bool("effects.base_compliance")?;
+    let asked = crate::inject::STAND_KINDS.iter().any(|kind| crate::inject::asked_for(cfg, kind));
+    if !compliant && !asked {
         return Ok(machine);
     }
     let pose = crate::sim::start_pose(cfg, machine.as_ref())?;
     let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
     machine.equilibrium(&pose, &mut state, &mut torque);
-    let at_rest =
-        machine.frame_momentum(&state).ok_or_else(|| ConfigError::Invalid("effects.base_compliance".into()))?;
-    let stand = Stand::of(cfg, at_rest.gravity)?;
+    let at_rest = machine.frame_momentum(&state).ok_or_else(|| match compliant {
+        true => ConfigError::Invalid("effects.base_compliance".into()),
+        false => ConfigError::Part("error-fault-not-modelled", crate::inject::STAND_KINDS.join(", ")),
+    })?;
+    let stand = if compliant { Stand::of(cfg, at_rest.gravity)? } else { None };
     let (springs, pivot) = match &stand {
+        _ if !compliant => (Springs::own(&[]), [0.0; 3]),
         Some(stand) => (Springs::of_stand(stand, cfg.non_negative("stand.damping_ratio")?), stand.centre),
         None => configured(cfg)?,
     };
     let mut signals = Vec::new();
     machine.base_signals(&state, &torque, &mut signals);
-    let reaction = (cfg.get("effects.base_reaction").is_ok() && cfg.bool("effects.base_reaction")?)
-        .then(|| Reaction::new(machine.as_ref(), &state, &torque, pivot, &at_rest));
+    let field = || Reaction::new(machine.as_ref(), &state, &torque, pivot, &at_rest);
+    let reaction =
+        (compliant && cfg.get("effects.base_reaction").is_ok() && cfg.bool("effects.base_reaction")?).then(field);
+    let law = |name: &str| crate::inject::law(cfg, name);
+    let standing = if asked {
+        let growth = law("frame_expansion_1_k")? * law("frame_warmed_at_full_k")?;
+        let (side, up) = (growth * law("frame_half_width_m")?, growth * law("frame_height_m")?);
+        let (level_full, grown_full) = (law("level_error_at_full_rad")?, [side, side, up]);
+        Some(Standing { field: field(), level_full, grown_full, level: 0.0, grown: 0.0 })
+    } else {
+        None
+    };
     let based = Based {
         reference: static_load(&at_rest),
         external_reference: external_wrench(&at_rest),
@@ -264,6 +310,8 @@ pub fn mount(cfg: &Config, mut machine: Box<dyn Machine>) -> Result<Box<dyn Mach
         pivot,
         reaction,
         push: Vec::new(),
+        standing,
+        floor: [0.0; 2],
     };
     // What sways must be heavier than what the machine moves on it along each direction: M_B - A M^-1 A^T > 0.
     if let Some(r) = &based.reaction {
@@ -463,6 +511,38 @@ impl Based {
         (x, g)
     }
 
+    /// How far what stands on the base is moved: the base's deflection, and what a frame that has grown warm adds.
+    fn moved_by(&self, s: &[f64]) -> [f64; 6] {
+        let mut d = self.full(s, false);
+        if let Some(standing) = &self.standing {
+            (0..3).for_each(|k| d[k] += standing.grown * standing.grown_full[k]);
+        }
+        d
+    }
+
+    /// The floor's push on the base in each direction, through the springs whose feet it moves: K u + C u'.
+    fn floor_force(&self) -> Vec<f64> {
+        let (s, [place, speed]) = (&self.springs, self.floor);
+        let along = |v: f64| s.dofs.iter().map(|&d| if d < 3 { v } else { 0.0 }).collect::<Vec<f64>>();
+        let (at, rate) = (along(place), along(speed));
+        (0..s.len()).map(|k| s.row(&s.stiffness, k, &at) + s.row(&s.damping, k, &rate)).collect()
+    }
+
+    /// The energy of the weight's pull on a machine that is not level; `None` on one that is.
+    fn standing_energy(&self, state: &[f64]) -> Option<f64> {
+        let standing = self.standing.as_ref().filter(|s| s.level != 0.0)?;
+        Some(standing.potential(&self.inner.frame_momentum(&state[..self.n()])?))
+    }
+
+    /// The pull of the weight on a machine that is not level, on its speeds.
+    fn pull_aside(&self, state: &[f64], out: &mut [f64]) {
+        let Some(standing) = self.standing.as_ref().filter(|s| s.level != 0.0) else { return };
+        let (w, (x, _)) = (standing.pull(), self.coupling(&standing.field, &state[..self.n()]));
+        for (row, &i) in x.iter().zip(&standing.field.speeds) {
+            out[i] += (0..3).map(|j| row[j] * w[j]).sum::<f64>();
+        }
+    }
+
     /// The base's share of the energy at state `s` with effects.base_reaction, as [kinetic, potential, elastic]: its
     /// sway with the machine's momentum, the weight's work on its tilt, its springs.
     fn reaction_energy(&self, r: &Reaction, s: &[f64]) -> [f64; 3] {
@@ -533,7 +613,7 @@ impl Based {
     /// the pivot in the machine's frame. (A direction the scene point does not show is taken along the scene's own axis.)
     fn scene_mover(&self, s: &[f64], scale: f64) -> Option<impl Fn([f64; 3]) -> [f64; 3]> {
         let place = self.scene_place(s)?;
-        let d = self.full(s, false);
+        let d = self.moved_by(s);
         let t = place.along([d[0], d[1], d[2]]).map(|v| scale * v);
         let theta = place.along([d[3], d[4], d[5]]).map(|v| scale * v * place.handed);
         let pivot = place.pivot;
@@ -655,9 +735,16 @@ impl Machine for Based {
     fn derivatives(&self, state: &[f64], torque: &[f64], out: &mut [f64]) {
         let n = self.n();
         self.inner.derivatives(&state[..n], torque, &mut out[..n]);
+        self.pull_aside(state, out);
+        if self.springs.len() == 0 {
+            return;
+        }
         let load = self.load(&state[..n], &out[..n]);
         let (s, m) = (&self.springs, self.springs.len());
-        let pushed = self.pushed(state);
+        let mut pushed = self.pushed(state);
+        if self.floor != [0.0; 2] {
+            pushed.iter_mut().zip(self.floor_force()).for_each(|(p, f)| *p += f);
+        }
         let (deflection, rate) = state[n..n + 2 * m].split_at(m);
         out[n..n + m].copy_from_slice(rate);
         let Some(r) = &self.reaction else {
@@ -696,7 +783,7 @@ impl Machine for Based {
     }
     fn tool_state(&self, state: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         self.inner.tool_state(&state[..self.n()], pos, vel);
-        let shift = self.tool_shift(pos, &self.full(state, false));
+        let shift = self.tool_shift(pos, &self.moved_by(state));
         let rate = self.tool_shift(pos, &self.full(state, true));
         pos.iter_mut().zip(shift).for_each(|(p, d)| *p += d);
         vel.iter_mut().zip(rate).for_each(|(v, d)| *v += d);
@@ -769,12 +856,13 @@ impl Machine for Based {
     /// machine's own energy is not conserved with it anyway). With effects.base_reaction the base's share as the module
     /// has it, which the two together conserve.
     fn energy(&self, state: &[f64]) -> f64 {
+        let aside = self.standing_energy(state).unwrap_or(0.0);
         if let Some(r) = &self.reaction {
-            return self.inner.energy(&state[..self.n()]) + self.reaction_energy(r, state).iter().sum::<f64>();
+            return self.inner.energy(&state[..self.n()]) + self.reaction_energy(r, state).iter().sum::<f64>() + aside;
         }
         let (n, m, s) = (self.n(), self.springs.len(), &self.springs);
         let base = 0.5 * (s.form(&s.mass, &state[n + m..n + 2 * m]) + s.form(&s.stiffness, &state[n..n + m]));
-        self.inner.energy(&state[..n]) + base
+        self.inner.energy(&state[..n]) + base + aside
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.inner.set_payload_attached(attached)
@@ -926,7 +1014,22 @@ impl Machine for Based {
         self.inner.fault_parts()
     }
     fn set_fault(&mut self, part: &str, kind: &str, severity: f64) -> bool {
-        self.inner.set_fault(part, kind, severity)
+        match (part, kind, &mut self.standing) {
+            ("base", "not_level", Some(s)) => s.level = severity,
+            ("frame", "warmed", Some(s)) => s.grown = severity,
+            _ => return self.inner.set_fault(part, kind, severity),
+        }
+        true
+    }
+    fn shake_floor(&mut self, state: &[f64], place: f64, speed: f64) -> Option<f64> {
+        if self.springs.len() == 0 {
+            return None;
+        }
+        self.floor = [place, speed];
+        let rate = &state[self.n() + self.springs.len()..];
+        // (One-way the base is outside the energy budget, as `contact_state` has it.)
+        let given = self.floor_force().iter().zip(rate).map(|(f, v)| f * v).sum();
+        Some(if self.reaction.is_some() { given } else { 0.0 })
     }
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
         self.inner.loose()
@@ -1047,6 +1150,11 @@ impl Machine for Based {
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         let start = out.len();
         self.inner.effect_signals(&state[..self.n()], torque, out);
+        if let (Some(aside), Some(s)) = (self.standing_energy(state), &self.standing)
+            && let Some([_, potential, _]) = s.field.parts
+        {
+            out[start + potential] += aside;
+        }
         let Some(r) = &self.reaction else { return };
         if let Some(parts) = r.parts {
             let shares = self.reaction_energy(r, state);
@@ -1522,6 +1630,8 @@ mod tests {
             inner_base_signals: 0,
             reaction: Some(reaction),
             push: Vec::new(),
+            standing: None,
+            floor: [0.0; 2],
         };
         state.extend([0.0; 6]);
         let mut rk = Rk4::new(state.len());
