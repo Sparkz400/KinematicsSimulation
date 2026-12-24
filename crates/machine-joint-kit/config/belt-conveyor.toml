@@ -2,7 +2,7 @@
 # it, driven at its head drum through a planetary gearbox; at its end a stop holds two totes of 20 kg each while the belt
 # runs on beneath them (effects.accumulation). It hands its goods over after 5 m and runs back empty for the next ones;
 # --set cam.run=true clocks it one way instead, a pitch at a time.
-#   [catalogue]  Siemens: the motor, gearbox and drive named in [parts] (their files in catalog/siemens).
+#   [catalogue]  Siemens: the motor 1FK2105-4AF, gearbox NRB080-03-20 and drive 6SL3210-5HE11-5UF0 (catalog/siemens).
 #   [estimate]   ours: belt, drums, rollers and friction, not drawn after a maker's conveyor. The main resistance by
 #                DIN 22101, the grip of the drum by Euler and Eytelwein.
 # The tool pose is the travel of the drive drum's surface (m): the goods', less what the belt and they slip.
@@ -14,14 +14,14 @@ obstacles = []
 # Parts by name from the catalogue in catalog/, as for every machine (see docs/config-reference.md). "" names none:
 # the numbers in this file are used as written.
 [parts]
-motor = "1FK2105-4AF"
+motor = ""
 motor_supply = "400v"
 # Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev;
 # "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
 motor_brake = false
 motor_encoder = ""
-gearbox = "NRB080-03-20"
-drive = "6SL3210-5HE11-5UF0"
+gearbox = ""
+drive = ""
 belt = ""
 axis = ""
 
