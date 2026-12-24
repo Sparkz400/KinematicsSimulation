@@ -139,7 +139,7 @@ pub fn beams(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Beam> {
         return Vec::new();
     }
     if !high_up {
-        // Higher parts too where something passes under the lowest: a hexapod's ring instead of its joints.
+        // Higher parts too where something passes under the lowest: the ring its legs stand on instead of their joints.
         let under = |more: f32| {
             let lowest = still.iter().map(|&i| &parts[i]).filter(|p| extent(p).0.y < floor + gap + more);
             feet(lowest.cloned(), floor, clear)
