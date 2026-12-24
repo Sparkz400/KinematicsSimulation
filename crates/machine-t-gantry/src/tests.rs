@@ -1909,7 +1909,7 @@ fn the_report_names_the_source_of_each_exct_30_value() {
 
     let tr = sim_core::Translations::parse(sim_components::I18N.iter().find(|(lang, _)| *lang == "en").unwrap().1);
     let source = |text: &str, named: &Config, cfg: &Config, path: &str| -> String {
-        let report = make(&ENTRY, text, "test", named, cfg, false, &tr).unwrap();
+        let report = make(&ENTRY, text, "test", named, cfg, [false; 2], &tr).unwrap();
         let mut found = Vec::new();
         for block in &report.blocks {
             if let Block::Table(_, rows) = block {

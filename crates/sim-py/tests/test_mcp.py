@@ -154,6 +154,11 @@ def test_describe_check_analyze_margins_accuracy(machine):
         if r["margin_share"] is not None and r["limit"]:
             # The share of the limit left: |limit - value| / |limit|, to the 4 digits given.
             assert abs(r["margin_share"]) == pytest.approx(abs(r["limit"] - r["value"]) / abs(r["limit"]), rel=2e-3)
+    # A pass by less than what the numerics may have wrong is none; without `numerics` the answer says nobody looked.
+    assert "not checked" in sizing["undecided"]
+    studied = call("check_sizing", session=machine, top=500, numerics=True)
+    assert studied["undecided"] == [] and studied["passed"] == sizing["passed"]
+    assert all(r["numerical_error"] >= 0 for r in studied["rows"])
     top = call("check_sizing", session=machine, top=3)
     assert len(top["rows"]) == 3 and top["rows_left_out"] == sizing["row_count"] - 3
 

@@ -200,6 +200,7 @@ fn a_pass_share_below_one_never_shows_as_one() {
             limit_high: 1.0,
             ok: false,
             share: passed / runs,
+            numerical: None,
         }
         .share_shown(decimals)
     };

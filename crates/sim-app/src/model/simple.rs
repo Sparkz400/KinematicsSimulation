@@ -19,10 +19,23 @@ pub struct Shown {
     pub hidden: Vec<String>,
 }
 
+/// The load and checks of the first pass of the cycle being worked out, once it has run.
+pub(super) type Rough = Arc<Mutex<Option<(CycleLoad, Vec<Verdict>)>>>;
+
+/// "Make it work" on its way.
+struct Search {
+    /// The config it looks for a setting of; once a first setting was found and taken in (`told`), that one.
+    of: Config,
+    job: Job<Fix>,
+    first: Arc<Mutex<Option<Fix>>>,
+    told: bool,
+}
+
 #[derive(Default)]
 pub struct Simple {
     pub shown: Option<Shown>,
-    job: Option<(Config, Job<Fix>)>,
+    search: Option<Search>,
+    pub(super) rough: Rough,
     /// The last setting "Make it work" found, while the config is that setting.
     pub fixed: Option<Fix>,
     /// What `Shown` is made of (the config's version, the sliders, what they do not show), and up to which version only a
@@ -57,6 +70,9 @@ pub enum Outcome {
     None,
     Changed,
     Running,
+    /// Still running, and what the first pass showed: from a cold start, before the machine has settled into its cycle. Never
+    /// green.
+    Rough(Verdicts),
     /// Started, but there is no result: stopped, or it could not be worked out.
     Failed,
     Done(Verdicts),
@@ -229,10 +245,11 @@ impl Model {
             model.set_paused(false);
             model.pace_of_view(true);
             model.command(Command::StartCycle);
-            // The error bands are the expert's: many more runs than a first look needs.
-            let bands = std::mem::take(&mut model.inputs.bands);
+            // The error bands and the numerical error are the expert's: many more runs than a first look needs.
+            let more = (model.inputs.bands, model.inputs.numerics);
+            (model.inputs.bands, model.inputs.numerics) = (false, false);
             model.run_analysis(Analysis::Cycle);
-            model.inputs.bands = bands;
+            (model.inputs.bands, model.inputs.numerics) = more;
             true
         });
     }
@@ -242,36 +259,72 @@ impl Model {
         let (entry, config, offer) = (self.entry, self.config.clone(), Offer::of(self.entry));
         let started = config.clone();
         self.simple.no_fix = None;
-        let job = Job::spawn(move |progress| make_it_work(entry, &config, &offer, progress));
-        self.simple.job = Some((started, job));
+        let first = Arc::new(Mutex::new(None));
+        let slot = first.clone();
+        let tell = move |fix| {
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(fix);
+            }
+        };
+        let job = Job::spawn(move |_| make_it_work(entry, &config, &offer, &tell));
+        self.simple.search = Some(Search { of: started, job, first, told: false });
     }
 
     pub(super) fn fix_progress(&self) -> Option<Arc<Progress>> {
-        self.simple.job.as_ref().map(|(_, job)| job.progress.clone())
+        self.simple.search.as_ref().map(|search| search.job.progress.clone())
     }
 
-    /// Takes in the setting "Make it work" found: one step to undo.
+    /// "Make it work" has put a setting that works into the config and looks for a better one.
+    pub fn refining(&self) -> bool {
+        self.simple.search.as_ref().is_some_and(|search| search.told)
+    }
+
+    /// Takes in the setting "Make it work" found, and before it the first one that works: together one step to undo.
     fn poll_simple(&mut self) {
-        let job = self.simple.job.as_ref().filter(|_| self.opening.is_none());
-        let Some((config, result)) = job.and_then(|(c, job)| Some((c.clone(), answer(job)?))) else {
+        let Some(search) = self.simple.search.as_mut().filter(|_| self.opening.is_none()) else { return };
+        let told = search.told;
+        if told && search.of != self.config {
+            // Changed or undone since: the first setting is not wanted, and neither is a better one.
+            self.simple.search = None;
+            return;
+        }
+        let Some(result) = answer(&search.job) else {
+            let first = search.first.lock().ok().and_then(|mut first| first.take());
+            if let Some(fix) = first.filter(|_| search.of == self.config) {
+                (search.of, search.told) = (fix.config.clone(), true);
+                self.take_fix(fix, false);
+            }
             return;
         };
-        self.simple.job = None;
+        let of = self.simple.search.take().map(|search| search.of);
         let answer = match result {
-            Ok(_) if config != self.config => ("simple-fix-stale", String::new()),
-            Ok(fix) => {
-                let before = self.config.version();
-                self.edit(fix.config.clone(), None);
-                self.own_edit(before);
-                self.show_parts();
-                (self.simple.fixed, self.simple.start_again) = (Some(fix), true);
-                return;
-            }
+            Ok(_) if of.as_ref() != Some(&*self.config) => ("simple-fix-stale", String::new()),
+            Ok(fix) => return self.take_fix(fix, told),
+            // Stopped with a setting that works in place: that one stays.
+            Err(_) if told => return,
             Err(message) if message.0 == "simple-fix-none" => message,
             Err(("ui-job-cancelled", _)) => ("simple-fix-stopped", String::new()),
             Err(_) => ("simple-fix-not-possible", String::new()),
         };
         self.simple.no_fix = Some((self.config.clone(), answer));
+    }
+
+    /// Puts a setting found into the config and has the machine start with it; `again`: in place of the first one, which
+    /// was the step to undo.
+    fn take_fix(&mut self, fix: Fix, again: bool) {
+        if again && fix.config == *self.config {
+            return;
+        }
+        let before = self.config.version();
+        if again {
+            self.config.replace(fix.config.clone());
+            self.reconfigure();
+        } else {
+            self.edit(fix.config.clone(), None);
+        }
+        self.own_edit(before);
+        self.show_parts();
+        (self.simple.fixed, self.simple.start_again) = (Some(fix), true);
     }
 
     /// What "Make it work" said of the config as it is where it changed nothing, and what to change instead.
@@ -297,7 +350,13 @@ impl Model {
     pub fn outcome(&self) -> Outcome {
         let starting = self.opening.as_ref().is_some_and(|o| o.kind == Opened::Start);
         if starting || self.running(Analysis::Cycle) {
-            return Outcome::Running;
+            let rough = self.simple.rough.lock().ok().filter(|_| !starting);
+            let current = self.simple.shown.as_ref().is_some_and(|shown| shown.version == self.config.version())
+                && self.simple.started.as_ref() == Some(&*self.config);
+            return match rough.as_ref().and_then(|rough| rough.as_ref()).filter(|_| current) {
+                Some((load, verdicts)) => Outcome::Rough(self.in_words(load, verdicts, None)),
+                None => Outcome::Running,
+            };
         }
         let Some((load, verdicts, _)) = self.cycle_report.as_ref().filter(|_| !self.outdated(Analysis::Cycle)) else {
             return match &self.simple.started {
@@ -310,15 +369,19 @@ impl Model {
         if self.simple.shown.as_ref().is_some_and(|shown| shown.version != self.config.version()) {
             return Outcome::Running;
         }
+        Outcome::Done(self.in_words(load, verdicts, self.cycle_marks.as_ref()))
+    }
+
+    /// A result in plain words. Without `marks` nothing says what was not judged: no green light.
+    fn in_words(&self, load: &CycleLoad, verdicts: &[Verdict], marks: Option<&CycleMarks>) -> Verdicts {
         use sim_components::marks::{NotJudged, Source};
-        let marks = self.cycle_marks.as_ref();
         let gaps = marks.map(|m| m.not_judged.iter().filter(|n| NotJudged::is_gap(n)).count());
         let shown = self.simple.shown.as_ref();
         let faulty = self.config.array("fault").is_ok_and(|list| !list.is_empty());
         let broken: Vec<(String, String)> = shown.map_or(Vec::new(), |s| {
             s.offer.faults.iter().zip(&s.broken).filter(|(_, on)| **on).map(|(fault, _)| fault.clone()).collect()
         });
-        let at_bounds = marks.map_or(0, |m| m.counts.fail_within_bounds);
+        let at_bounds = marks.map_or(0, |m| m.counts.fail_within_bounds + m.counts.undecided);
         let judged = light(verdicts, load.tripped, gaps, at_bounds, faulty);
         let light = if broken.iter().any(undone) { Light::Red } else { judged };
         let kinds: Vec<&str> =
@@ -327,7 +390,7 @@ impl Model {
             let (value, limit) = short_pair(v.value, v.limit, v.ok);
             format!("{}: {value} / {limit}", self.tr.tr(&self.check_key(v.check, v.motor)))
         });
-        Outcome::Done(Verdicts {
+        Verdicts {
             light,
             sentences: sentences(&self.tr, light, verdicts, gaps, &kinds, &broken, faulty),
             technical: technical.collect(),
@@ -336,7 +399,7 @@ impl Model {
             }),
             figures: (light != Light::Red && !faulty)
                 .then(|| Figures::of(&self.config, load, verdicts, shown.map_or(0.0, |s| s.offer.parts))),
-        })
+        }
     }
 
     /// What "Make it work" changed, a sentence each.
@@ -355,5 +418,88 @@ impl Model {
             }
         };
         fix.steps.iter().map(step).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The simple mode's model, its sliders worked out.
+    fn started() -> Model {
+        let mut model = Model::new(MACHINES[1], "en");
+        until(&mut model, |m| m.simple.shown.is_some());
+        model
+    }
+
+    fn until(model: &mut Model, done: impl Fn(&Model) -> bool) {
+        let start = std::time::Instant::now();
+        while !done(model) {
+            assert!(start.elapsed().as_secs() < 600, "{:?}", model.messages);
+            model.poll();
+            model.take_opened();
+            model.refresh_simple();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// The first pass of a run has its result before the run has: shown while that goes on, never green, with the cycle's
+    /// time, and no longer once a setting has changed. The final result is green on this machine.
+    #[test]
+    fn the_first_pass_gives_a_rough_result_that_is_never_green() {
+        let mut model = started();
+        model.start_simple();
+        until(&mut model, |m| matches!(m.outcome(), Outcome::Done(_)));
+        let Outcome::Done(last) = model.outcome() else { unreachable!() };
+        assert_eq!(last.light, Light::Green, "{:?}", last.sentences);
+        // As it stood a moment before: the run without its answer.
+        assert!(model.simple.rough.lock().unwrap().is_some(), "the run told its first pass");
+        let (_running, answer) = std::sync::mpsc::channel();
+        model.analysis_jobs.push((Analysis::Cycle, model.config.clone(), Job::of(answer)));
+        let Outcome::Rough(rough) = model.outcome() else { panic!("no rough result") };
+        assert_eq!(rough.light, Light::Amber);
+        let (rough, last) = (rough.figures.unwrap(), last.figures.unwrap());
+        assert!((rough.cycle_s - last.cycle_s).abs() < 0.02 * last.cycle_s, "{rough:?} {last:?}");
+        model.set_param("mass.payload_kg", Value::Float(1.5));
+        until(&mut model, |m| m.simple.shown.as_ref().unwrap().version == m.config.version());
+        assert!(matches!(model.outcome(), Outcome::Running));
+    }
+
+    /// The first setting that works goes into the config while a better one is looked for, which then takes its place:
+    /// one step to undo. Stopped before that, the first stays; undone, the search ends.
+    #[test]
+    fn the_first_setting_that_works_is_taken_in_and_then_the_better_one() {
+        let mut model = started();
+        let own = model.config.clone();
+        let fix = |kg: f64| {
+            let mut config = own.clone();
+            config.set("mass.payload_kg", Value::Float(kg)).unwrap();
+            Fix { config, steps: vec![Step::Tuned] }
+        };
+        let search = |model: &mut Model| {
+            let (answer, job) = std::sync::mpsc::channel();
+            let first = Arc::new(Mutex::new(Some(fix(1.25))));
+            model.simple.search = Some(Search { of: own.clone(), job: Job::of(job), first, told: false });
+            model.refresh_simple();
+            assert!(model.refining() && model.simple.start_again && *model.config == fix(1.25).config);
+            answer
+        };
+        let answer = search(&mut model);
+        answer.send(Ok(fix(1.5))).unwrap();
+        model.refresh_simple();
+        assert!(!model.refining() && *model.config == fix(1.5).config && model.simple.fixed == Some(fix(1.5)));
+        model.undo();
+        assert_eq!(model.config, own);
+
+        let _answer = search(&mut model);
+        model.cancel_job(JobRef::Fix);
+        model.refresh_simple();
+        assert!(!model.refining() && model.simple.fixed == Some(fix(1.25)) && model.no_fix().is_none());
+        model.undo();
+
+        let _answer = search(&mut model);
+        model.undo();
+        model.refresh_simple();
+        assert!(!model.refining() && model.no_fix().is_none() && *model.config == own);
     }
 }

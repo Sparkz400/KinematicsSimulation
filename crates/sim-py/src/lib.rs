@@ -641,10 +641,11 @@ fn path_instead(
 /// "fixed", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
 /// above 1e6 h, a full DC link, a pass that fails within the bounds, ...; `marks::Note`). With `bands=True` also
 /// "nominal" (False: only a run at a bound brought the check up; its "value" and "limit" are NaN and its "ok" says
-/// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). `not_judged` lists the checks asked for
-/// and not judged.
+/// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). With `numerics=True` also how far the
+/// numerics may have the value wrong ("numerical_error", "numerical_order", see `numerics`) and "undecided": its room to
+/// the limit is smaller; without, that is not checked. `not_judged` lists the checks asked for and not judged.
 #[pyfunction]
-#[pyo3(signature = (config, *, bands=false, samples=None, seed=1, worst=false, path=None, path_file=None, time_optimal=false))]
+#[pyo3(signature = (config, *, bands=false, samples=None, seed=1, worst=false, path=None, path_file=None, time_optimal=false, numerics=false))]
 #[allow(clippy::too_many_arguments)]
 fn verdicts(
     py: Python<'_>,
@@ -656,7 +657,11 @@ fn verdicts(
     path: Option<&str>,
     path_file: Option<&str>,
     time_optimal: bool,
+    numerics: bool,
 ) -> PyResult<Py<PyDict>> {
+    if numerics && worst {
+        return Err(PyValueError::new_err("numerics does not go together with worst"));
+    }
     if samples.is_some() && !bands {
         return Err(PyValueError::new_err("samples needs bands=True"));
     }
@@ -701,10 +706,13 @@ fn verdicts(
             let machine = (entry.build)(&cfg)?;
             let motors: Vec<&'static str> = machine.motors().iter().map(|m| m.id).collect();
             let bounded = if bands { bounds(&cfg)? } else { Vec::new() };
-            let found = match samples {
+            let mut found = match samples {
                 Some(n) => verdict_bands_sampled(entry, &cfg, &bounded, n, seed)?,
                 None => verdict_bands(entry, &cfg, &bounded)?,
             };
+            if numerics {
+                sim_components::numerics::study(entry, &cfg)?.mark(&mut found);
+            }
             let marks = verdict_marks(config, &cfg, &*machine, &found, bands)?;
             Ok((motors, found, marks))
         })
@@ -728,7 +736,57 @@ fn verdicts(
     if samples.is_some() {
         out.set_item("pass_share", PyArray1::from_vec(py, found.iter().map(|b| b.share).collect()))?;
     }
+    if numerics {
+        let of = |b: &sim_components::analysis::Band| b.numerical;
+        let error = found.iter().map(|b| of(b).map_or(f64::NAN, |n| n.error)).collect();
+        let order = found.iter().map(|b| of(b).and_then(|n| n.order).unwrap_or(f64::NAN)).collect();
+        let undecided = found.iter().map(|b| of(b).is_some_and(|n| n.undecided)).collect();
+        out.set_item("numerical_error", PyArray1::from_vec(py, error))?;
+        out.set_item("numerical_order", PyArray1::from_vec(py, order))?;
+        out.set_item("undecided", PyArray1::from_vec(py, undecided))?;
+    }
     set_marks(&out, marks)?;
+    Ok(out.unbind())
+}
+
+/// How far the numerics may have every figure and check of the cycle (or a path) wrong (`sim_components::numerics`), as
+/// `sim-cli numerics`: columns "figure", "motor" (None: the machine's), "value", "error", "sampling_error", "order" (NaN:
+/// it did not close in evenly), "unit", and of a check "limit", "ok" and "undecided" (its room to the limit is smaller
+/// than the error; NaN, None and None for a figure).
+#[pyfunction]
+#[pyo3(signature = (config, *, path=None, path_file=None, time_optimal=false))]
+fn numerics(
+    py: Python<'_>,
+    config: &PyConfig,
+    path: Option<&str>,
+    path_file: Option<&str>,
+    time_optimal: bool,
+) -> PyResult<Py<PyDict>> {
+    let entry = config.entry;
+    let cfg = path_instead(entry, config.cfg.clone(), path, path_file, time_optimal)?;
+    let (machine, found) = py
+        .detach(|| Ok(((entry.build)(&cfg)?, sim_components::numerics::study(entry, &cfg)?)))
+        .map_err(|e: ConfigError| config_error(entry, e))?;
+    let figures = found.figures.iter().map(|f| {
+        let unit = f.unit(f.motor.is_some_and(|k| machine.motor_linear(k))).to_string();
+        (f.id, f.motor, f.value, f64::NAN, None, None, f.numerical, unit)
+    });
+    let checks = found.checks.iter().map(|(v, n)| {
+        let unit = sim_components::marks::unit(&*machine, v);
+        (v.check, v.motor, v.value, v.limit, Some(v.ok), Some(n.undecided), *n, unit)
+    });
+    let rows: Vec<_> = figures.chain(checks).collect();
+    let out = PyDict::new(py);
+    out.set_item("figure", rows.iter().map(|r| r.0).collect::<Vec<_>>())?;
+    out.set_item("motor", rows.iter().map(|r| r.1.map(|k| machine.motors()[k].id)).collect::<Vec<_>>())?;
+    out.set_item("value", PyArray1::from_vec(py, rows.iter().map(|r| r.2).collect()))?;
+    out.set_item("limit", PyArray1::from_vec(py, rows.iter().map(|r| r.3).collect()))?;
+    out.set_item("ok", rows.iter().map(|r| r.4).collect::<Vec<_>>())?;
+    out.set_item("undecided", rows.iter().map(|r| r.5).collect::<Vec<_>>())?;
+    out.set_item("error", PyArray1::from_vec(py, rows.iter().map(|r| r.6.error).collect()))?;
+    out.set_item("sampling_error", PyArray1::from_vec(py, rows.iter().map(|r| r.6.sampling).collect()))?;
+    out.set_item("order", PyArray1::from_vec(py, rows.iter().map(|r| r.6.order.unwrap_or(f64::NAN)).collect()))?;
+    out.set_item("unit", rows.into_iter().map(|r| r.7).collect::<Vec<_>>())?;
     Ok(out.unbind())
 }
 
@@ -1863,12 +1921,13 @@ fn compare(py: Python<'_>, config: &PyConfig, effect: &str, signals: Option<Vec<
 }
 
 /// The sizing report a customer signs, written to `path` as `sim-cli report` writes it: PDF for a path ending in .pdf,
-/// HTML otherwise, in `lang`; `bands=True` adds the error bands. True where no check failed (with `bands`, in its worst
-/// case either): a check the config asks for that was not judged makes no failure, so True does not say every check
+/// HTML otherwise, in `lang`; `bands=True` adds the error bands, `numerics=True` the numerical error of every
+/// figure and check. True where no check failed (with `bands`, in its worst case either; with `numerics`, by more than its
+/// numerical error): a check the config asks for that was not judged makes no failure, so True does not say every check
 /// passed. The report lists those not judged; `not_judged` gives them.
 #[pyfunction]
-#[pyo3(signature = (config, path, *, bands=false, lang="en"))]
-fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &str) -> PyResult<bool> {
+#[pyo3(signature = (config, path, *, bands=false, lang="en", numerics=false))]
+fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &str, numerics: bool) -> PyResult<bool> {
     if !LANGUAGES.contains(&lang) {
         return Err(PyValueError::new_err(format!("unknown language: {lang}")));
     }
@@ -1877,8 +1936,16 @@ fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &
     py.detach(|| -> Result<bool, String> {
         let tr = translations(&lang, entry);
         let source = config.source.clone().unwrap_or_else(|| tr.tr("report-default-config").to_string());
-        let report = sim_components::report::make(entry, &config.text, &source, &config.base, &config.cfg, bands, &tr)
-            .map_err(|e| tr.tr_arg(e.key(), e.detail()).to_string())?;
+        let report = sim_components::report::make(
+            entry,
+            &config.text,
+            &source,
+            &config.base,
+            &config.cfg,
+            [bands, numerics],
+            &tr,
+        )
+        .map_err(|e| tr.tr_arg(e.key(), e.detail()).to_string())?;
         let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         let bytes = if pdf { report.pdf() } else { report.html(&lang).into_bytes() };
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -2358,6 +2425,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
     m.add_function(wrap_pyfunction!(path_notes, m)?)?;
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
+    m.add_function(wrap_pyfunction!(numerics, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
     m.add_function(wrap_pyfunction!(search_parts, m)?)?;

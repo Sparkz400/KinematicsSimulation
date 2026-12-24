@@ -666,15 +666,22 @@ def _margin(value: Any, limit: Any, ok: Any) -> float | None:
 
 @_tool
 async def check_sizing(
-    session: str, bands: bool = False, path: str | None = None, top: int = MAX_ROWS, ctx: Context | None = None
+    session: str,
+    bands: bool = False,
+    path: str | None = None,
+    top: int = MAX_ROWS,
+    numerics: bool = False,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Pass or fail of the configured cycle (or a `path`, text of a path file) against every rating: per check and
     motor the value, the limit, the margin, a one-line meaning, the unit, where the limit comes from (source) and notes;
     tightest first. not_judged lists the checks asked for that were not judged, and why. `bands` adds each check's
-    range with each estimate alone at its bounds and whether that worst case passes (slower). passed: no check failed,
-    none that could be judged was left unjudged (gap), and with `bands` none failed in its worst case either."""
+    range with each estimate alone at its bounds and whether that worst case passes (slower). `numerics` adds how far the
+    numerics may have each value wrong, from runs at half and a quarter of the step (slower). passed: no check failed,
+    none that could be judged was left unjudged (gap), with `bands` none failed in its worst case either, and with
+    `numerics` none passes by less than its numerical error (undecided)."""
     cfg = _config(session)
-    r = await _call(ctx, "verdicts", ks.verdicts, cfg, bands=bands, path=path)
+    r = await _call(ctx, "verdicts", ks.verdicts, cfg, bands=bands, path=path, numerics=numerics)
     rows = []
     for i, check in enumerate(r["check"]):
         row = {"check": check, "motor": r["motor"][i], "meaning": ks.label(cfg, f"check-{check}")}
@@ -685,6 +692,7 @@ async def check_sizing(
     # A row only a bound brought up (nominal false) is no result of the config as it is.
     nominal = [x for x in rows if x.get("nominal", True)]
     failed = [f"{x['check']}" + (f" ({x['motor']})" if x["motor"] else "") for x in nominal if not x["ok"]]
+    undecided = [x["check"] for x in nominal if x["ok"] and x.get("undecided")]
     unjudged = ks.not_judged(cfg, r)
     not_judged = [
         {"check": c, "motor": m, "reason": why, "gap": gap}
@@ -692,8 +700,12 @@ async def check_sizing(
     ]
     worst_case_failed = [x["check"] for x in rows if x.get("worst_ok") is False]
     out = {
-        "passed": not failed and not any(n["gap"] for n in not_judged) and not (bands and worst_case_failed),
+        "passed": not failed
+        and not undecided
+        and not any(n["gap"] for n in not_judged)
+        and not (bands and worst_case_failed),
         "failed": failed,
+        "undecided": undecided if numerics else "numerical error not checked: run with numerics",
         "not_judged": not_judged,
         # As `sim-cli verdicts` names them: a value no tag names is no better than an estimate.
         "on_estimates": sorted(
@@ -1625,15 +1637,21 @@ async def sensitivity(
 
 @_tool
 async def write_report(
-    session: str, file_name: str, bands: bool = False, lang: str = "en", ctx: Context | None = None
+    session: str,
+    file_name: str,
+    bands: bool = False,
+    lang: str = "en",
+    numerics: bool = False,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Write the sizing report into the server's output folder: `file_name` ending in .html (or .pdf), e.g.
     "gantry-3kg.html". The result gives the full path to show the user. no_check_failed: no check failed (with `bands`,
-    in its worst case either); a check not judged is no failure, so it does not say every check passed: check_sizing's
+    in its worst case either; with `numerics`, which adds the numerical error of every figure and check, none passes by
+    less than that either); a check not judged is no failure, so it does not say every check passed: check_sizing's
     not_judged and the report list those."""
     cfg = _config(session)
     p = _output_file(file_name, (".html", ".htm", ".pdf"))
-    passed = await _call(ctx, "report", ks.report, cfg, p, bands=bands, lang=lang)
+    passed = await _call(ctx, "report", ks.report, cfg, p, bands=bands, lang=lang, numerics=numerics)
     return {"written": str(p), "no_check_failed": passed, "notes": ESTIMATES}
 
 

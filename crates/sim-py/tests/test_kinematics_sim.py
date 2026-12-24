@@ -190,6 +190,19 @@ def test_verdicts_and_bands_match_the_cli():
         ks.verdicts(cfg, samples=3)
 
 
+def test_a_pass_by_less_than_its_numerical_error_is_undecided():
+    cfg = ks.Config(FIRST)
+    checked = ks.verdicts(cfg, numerics=True)
+    assert "undecided" not in ks.verdicts(cfg)
+    assert np.all(np.array(checked["numerical_error"]) >= 0) and not any(checked["undecided"])
+    settling = checked["value"][checked["check"].index("settling")]
+    cfg["ratings.settling_tolerance_m"] = 1.0005 * float(settling)
+    study = ks.numerics(cfg)
+    row = study["figure"].index("settling")
+    assert study["ok"][row] and study["undecided"][row]
+    assert {"rms_torque_nm", "path_error_peak_m", "winding_rise_k"} <= set(study["figure"])
+
+
 def test_a_heavier_payload_raises_the_torque():
     light, heavy = ks.Config(FIRST), ks.Config(FIRST)
     key = next(k for k in light.leaves() if k.endswith("payload_kg"))

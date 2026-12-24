@@ -5,10 +5,9 @@
 //! (`ui/simple.rs`). No machine is named here: a machine supplies its sliders, its faults and its card.
 
 use crate::model::Message;
-use crate::search_views::on_cores;
 use sim_components::Sim;
 use sim_components::analysis::{
-    CycleLoad, OptimiseOptions, Progress, Verdict, analyse_cycle_with, any_not_finite, optimise_cycle_with,
+    CycleLoad, OptimiseOptions, Verdict, analyse_cycle_with, any_not_finite, on_all_cores_until, optimise_cycle_with,
     supply_energy, utilisation, verdicts,
 };
 use sim_components::catalog::{self, Parts};
@@ -780,11 +779,22 @@ fn passes(judged: &Judged) -> bool {
 /// takes, and with the optimiser (`optimise_cycle_with`) to win time back. The task itself, its weight, way and pauses,
 /// stays. Every setting given back was run and judged as it is. "simple-fix-none" where none was found, with the check that
 /// fails furthest at the slowest pace; "simple-fix-not-possible" where even that one does not run.
-pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress: &Progress) -> Result<Fix, Message> {
+///
+/// The setting as it is and the slower paces run side by side, and `first` is given the quickest pace that passes as soon
+/// as it is known: a setting that works, while a better one is still looked for. A stopped job (`with_progress`) stops the
+/// runs where they are.
+pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, first: &dyn Fn(Fix)) -> Result<Fix, Message> {
     let refused = |e: ConfigError| (e.key(), e.detail().to_string());
-    let run = |configs: &[Config]| {
-        let judged = on_cores(configs.len(), progress, |i| judge(entry, &configs[i]));
-        judged.ok_or(("ui-job-cancelled", String::new()))
+    // Each config judged, and how long that took, s; none after the first that passes.
+    let run = |configs: &[Config]| -> Vec<Option<(Judged, f64)>> {
+        let timed = |i: usize| {
+            let started = std::time::Instant::now();
+            (judge(entry, &configs[i]), started.elapsed().as_secs_f64())
+        };
+        on_all_cores_until(configs.len(), timed, |(judged, _)| passes(judged))
+    };
+    let passing = |runs: &[Option<(Judged, f64)>]| {
+        runs.iter().position(|run| run.as_ref().is_some_and(|(judged, _)| passes(judged)))
     };
     let (mut config, mut steps) = (cfg.clone(), Vec::new());
     let broken = offer.faults.iter().zip(offer.broken(cfg)).filter(|(_, on)| *on).map(|(fault, _)| fault.clone());
@@ -796,14 +806,42 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
         steps.push(Step::Repaired(broken));
     }
     let started = std::time::Instant::now();
-    let first = run(std::slice::from_ref(&config))?.remove(0);
-    let one_run_s = started.elapsed().as_secs_f64();
-    if passes(&first) {
+    // Without a time to set (a cam, a path) the pace is no way out.
+    let wanted = planned(entry, &config);
+    let slowest = offer.slowest(entry, &config);
+    let paced = |pace: f64| {
+        let mut slower = config.clone();
+        set_pace(&mut slower, pace).map(|()| slower)
+    };
+    let paces: Vec<f64> = match wanted {
+        Some(_) if slowest <= 0.999 => (1..=PACES).map(|i| slowest.powf(i as f64 / PACES as f64)).collect(),
+        _ => Vec::new(),
+    };
+    let mut tried = vec![config.clone()];
+    for pace in &paces {
+        tried.push(paced(*pace).map_err(refused)?);
+    }
+    let runs = run(&tried);
+    let (as_asked, one_run_s) = runs[0].as_ref().expect("nothing stops the first run");
+    let found = passing(&runs);
+    if found == Some(0) {
         return Ok(Fix { config, steps });
+    }
+    let slower = |config: &Config, more: &[Step]| -> Result<Fix, Message> {
+        let mut steps = [&steps[..], more].concat();
+        if let (Some(wanted), Some(taken)) = (wanted, planned(entry, config))
+            && taken > 1.005 * wanted
+        {
+            steps.push(Step::Time(wanted, taken));
+        }
+        Ok(Fix { config: config.clone(), steps })
+    };
+    if let Some(i) = found {
+        first(slower(&tried[i], &[])?);
     }
 
     let failed: Vec<&str> =
-        first.as_ref().map_or(Vec::new(), |(_, v)| v.iter().filter(|v| !v.ok).map(|v| v.check).collect());
+        as_asked.as_ref().map_or(Vec::new(), |(_, v)| v.iter().filter(|v| !v.ok).map(|v| v.check).collect());
     let of_drives = |check: &&str| {
         ["motor-", "drive-", "dc-link-", "braking-", "line-module-"].iter().any(|p| check.starts_with(p))
     };
@@ -820,73 +858,55 @@ pub fn make_it_work(entry: &MachineEntry, cfg: &Config, offer: &Offer, progress:
             .filter_map(|c| Some((c.article.to_string(), with_parts(&config, c, &supply).ok()?)))
             .take(3)
             .collect();
-        let judged = run(&named.iter().map(|(_, config)| config.clone()).collect::<Vec<_>>())?;
-        if let Some(((article, config), _)) = named.into_iter().zip(&judged).find(|(_, judged)| passes(judged)) {
+        let runs = run(&named.iter().map(|(_, config)| config.clone()).collect::<Vec<_>>());
+        if let Some(i) = passing(&runs) {
+            let (article, config) = named[i].clone();
             steps.push(Step::Motor(article));
             return Ok(Fix { config, steps });
         }
     }
 
-    let none = |judged: &Judged| match judged.as_ref().ok().and_then(|(_, v)| failing(v).first().copied()) {
-        Some((check, _)) => ("simple-fix-none", check.to_string()),
-        None => ("simple-fix-not-possible", String::new()),
+    let Some(i) = found else {
+        let last = runs.last().and_then(Option::as_ref).map(|(judged, _)| judged);
+        return Err(
+            match last.and_then(|judged| judged.as_ref().ok()).and_then(|(_, v)| failing(v).first().copied()) {
+                Some((check, _)) => ("simple-fix-none", check.to_string()),
+                None => ("simple-fix-not-possible", String::new()),
+            },
+        );
     };
-    // Without a time to set (a cam, a path) the pace is no way out.
-    let time = |c: &Config| planned(entry, c).ok_or_else(|| none(&first));
-    let wanted = time(&config)?;
-    let slowest = offer.slowest(entry, &config);
-    if slowest > 0.999 {
-        return Err(none(&first));
-    }
-    let paces: Vec<f64> = (1..=PACES).map(|i| slowest.powf(i as f64 / PACES as f64)).collect();
-    // The first of `paces`, given fastest first, that passes, or how the last of them fails.
-    let fastest = |paces: &[f64]| -> Result<Result<(usize, Config), Message>, Message> {
-        let at = |pace: &f64| {
-            let mut slower = config.clone();
-            set_pace(&mut slower, *pace).map(|()| slower)
-        };
-        let configs: Vec<Config> = paces.iter().map(at).collect::<Result<_, _>>().map_err(refused)?;
-        let judged = run(&configs)?;
-        let found = configs.into_iter().enumerate().zip(&judged).find(|(_, judged)| passes(judged));
-        Ok(found.map(|(found, _)| found).ok_or_else(|| none(judged.last().expect("a pace was tried"))))
-    };
-    let (i, mut slower) = fastest(&paces)??;
     // Between the pace that passes and the next faster one that does not, in eighths.
-    let (low, high) = (paces[i], if i == 0 { 1.0 } else { paces[i - 1] });
-    let between: Vec<f64> = (1..8).rev().map(|k| low + (high - low) * f64::from(k) / 8.0).collect();
-    // What a run at about this pace takes on the machine as busy as it is: the optimiser's go one after another.
-    let batch = std::time::Instant::now();
-    if let Ok((_, better)) = fastest(&between)? {
-        slower = better;
-    }
-    let one_run_s = batch.elapsed().as_secs_f64();
-    let mut taken = time(&slower)?;
-    if started.elapsed().as_secs_f64() + one_run_s * TUNING_RUNS as f64 <= SEARCH_S {
+    let (low, high) = (paces[i - 1], if i == 1 { 1.0 } else { paces[i - 2] });
+    let between = (1..8).rev().map(|k| paced(low + (high - low) * f64::from(k) / 8.0));
+    let between: Vec<Config> = between.collect::<Result<_, _>>().map_err(refused)?;
+    let mut best = passing(&run(&between)).map_or_else(|| tried[i].clone(), |i| between[i].clone());
+    let mut more = Vec::new();
+    let taken = planned(entry, &best).zip(wanted);
+    if let Some((taken, wanted)) = taken
+        && started.elapsed().as_secs_f64() + one_run_s * TUNING_RUNS as f64 <= SEARCH_S
+    {
         let options = OptimiseOptions { max_runs: TUNING_RUNS, robust: false, pareto: false, worst: false };
         // The way stays as asked for: a result with other targets is not taken.
-        if let Ok(found) = optimise_cycle_with(entry, &slower, &options)
+        if let Ok(found) = optimise_cycle_with(entry, &best, &options)
             && !found.changes.iter().any(|(path, ..)| path.starts_with("cycle"))
         {
-            let mut tuned = slower.clone();
+            let mut tuned = best.clone();
             let set =
                 found.changes.iter().try_for_each(|(path, _, after)| tuned.set_text(&format!("{path} = {after}")));
-            let quicker = set.is_ok().then(|| time(&tuned).ok()).flatten().filter(|t| *t < 0.98 * taken);
+            let quicker = set.is_ok().then(|| planned(entry, &tuned)).flatten().filter(|t| *t < 0.98 * taken);
             if let Some(quicker) = quicker {
                 // Faster than asked for is no use: the pace goes back to what was asked for.
                 if quicker < wanted {
                     set_pace(&mut tuned, quicker / wanted).map_err(refused)?;
                 }
-                if passes(&run(std::slice::from_ref(&tuned))?.remove(0)) {
-                    (taken, slower) = (time(&tuned)?, tuned);
-                    steps.push(Step::Tuned);
+                if passing(&run(std::slice::from_ref(&tuned))).is_some() {
+                    best = tuned;
+                    more.push(Step::Tuned);
                 }
             }
         }
     }
-    if taken > 1.005 * wanted {
-        steps.push(Step::Time(wanted, taken));
-    }
-    Ok(Fix { config: slower, steps })
+    slower(&best, &more)
 }
 
 /// `cfg` with the parts of `candidate` named in `[parts]`; what it has none of its own of stays.
@@ -1257,7 +1277,7 @@ mod tests {
         let (entry, offer) = (slide(), Offer::of(slide()));
         let broken = faulty(&entry.config(), &offer.faults[0], 1.0);
         assert!(!passes(&judge(entry, &broken)), "a torn belt does not pass");
-        let fix = make_it_work(entry, &broken, &offer, &Progress::default()).unwrap();
+        let fix = make_it_work(entry, &broken, &offer, &|_| {}).unwrap();
         assert_eq!(fix.steps, [Step::Repaired(vec![offer.faults[0].clone()])]);
         assert_eq!(offer.hidden(entry, &fix.config), Vec::<String>::new(), "only the fault went");
 
@@ -1267,11 +1287,17 @@ mod tests {
         let time = dial(&offer, entry, &heavy, "time");
         let heavy = offer.set(entry, &heavy, time.slider, time.min).unwrap();
         assert!(!passes(&judge(entry, &heavy)), "the heaviest part at the fastest is beyond the shipped drives");
-        let fix = make_it_work(entry, &heavy, &offer, &Progress::default()).unwrap();
+        let firsts = std::cell::RefCell::new(Vec::new());
+        let fix = make_it_work(entry, &heavy, &offer, &|fix| firsts.borrow_mut().push(fix)).unwrap();
         assert!(!fix.steps.is_empty());
         assert!(passes(&judge(entry, &fix.config)), "{:?}", fix.steps);
         assert_eq!(fix.config.f64("mass.payload_kg").unwrap(), weight.max);
         assert_eq!(span(&fix.config, 0), span(&heavy, 0));
+        // A setting that works was told before the better one was found: slower, and passing as well.
+        let [first] = &firsts.borrow()[..] else { panic!("{firsts:?}") };
+        assert!(matches!(first.steps[..], [Step::Time(..)]), "{:?}", first.steps);
+        assert!(passes(&judge(entry, &first.config)));
+        assert_ne!(first.config, fix.config);
     }
 
     /// An offer that does not read is refused with what is wrong with it.
