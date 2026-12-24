@@ -982,23 +982,45 @@ impl Machine for Pneumatic {
     }
     fn frame_momentum(&self, state: &[f64]) -> Option<sim_core::FrameMomentum> {
         let mut f = self.inner.frame_momentum(&state[..self.n()])?;
-        let tool = self.inner.scene_point(&self.carrier(state)[0]).unwrap_or_default();
-        // The moved masses are in the machine's; what they do beyond riding with it is their stroke.
+        let [pos, vel] = self.carrier(state);
+        let place = |t: f64| self.inner.tool_place(&pos.iter().zip(&vel).map(|(x, v)| x + t * v).collect::<Vec<_>>());
+        let (tool, before, after) = (place(0.0), place(-1e-6), place(1e-6));
+        let speed: [f64; 3] = std::array::from_fn(|i| (after[i] - before[i]) / 2e-6);
+        // The moved masses are in the machine's at the tool, riding with it: each goes from there to its stroke's end.
         for (k, c) in self.cylinders.iter().enumerate() {
             let (dir, s) = (c.direction(), self.of(state, k));
-            let mut own = sim_core::FrameMomentum::default();
-            crate::base::add_point(&mut own, c.moved(), tool, dir.map(|d| d * s[V]));
-            for i in 0..3 {
-                f.linear[i] += own.linear[i];
-                f.angular[i] += own.angular[i];
-                f.first_moment[i] += c.moved() * dir[i] * s[X];
+            crate::base::add_point(&mut f, -c.moved(), tool, speed);
+            let at = std::array::from_fn(|i| tool[i] + dir[i] * s[X]);
+            crate::base::add_point(&mut f, c.moved(), at, std::array::from_fn(|i| speed[i] + dir[i] * s[V]));
+            // An outside force acts at the tool, which a cylinder that is a tool axis carries.
+            if self.driven.contains(&k) {
+                (0..3).for_each(|i| f.external_at[i] += dir[i] * s[X]);
             }
         }
         Some(f)
     }
+    /// With the cylinders that are tool axes out by their strokes.
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        let mut at = self.inner.tool_place(self.own(tool_pose));
+        for (x, &k) in tool_pose[self.inner.axes().len()..].iter().zip(&self.driven) {
+            let dir = self.cylinders[k].direction();
+            (0..3).for_each(|i| at[i] += dir[i] * x);
+        }
+        at
+    }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         out.fill(0.0);
-        self.inner.base_shift(self.own(tool_pose), pivot, shift, self.own_mut(out))
+        // The tool is a stroke further than the machine's own axes have it: as if the pivot were that much nearer.
+        let (at, carried) = (self.tool_place(tool_pose), self.inner.tool_place(self.own(tool_pose)));
+        let nearer = std::array::from_fn(|i| pivot[i] - (at[i] - carried[i]));
+        self.inner.base_shift(self.own(tool_pose), nearer, shift, self.own_mut(out));
+        // A cylinder that is a tool axis shows the move along its stroke.
+        let (r, t) = (std::array::from_fn(|i| at[i] - pivot[i]), [shift[3], shift[4], shift[5]]);
+        let turned = sim_core::draw::cross(t, r);
+        for (x, &k) in out[self.inner.axes().len()..].iter_mut().zip(&self.driven) {
+            let dir = self.cylinders[k].direction();
+            *x = (0..3).map(|i| dir[i] * (shift[i] + turned[i])).sum();
+        }
     }
     fn twist(&self, torque: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.twist(torque, acc, out)
@@ -1101,7 +1123,10 @@ impl Machine for Pneumatic {
         let own = self.inner.axes().len();
         for (j, &k) in self.driven.iter().enumerate() {
             let s = self.of(state, k);
-            (pos[own + j], vel[own + j]) = (s[X], s[V]);
+            // On a compliant base the tool moves along the stroke with it, as along the machine's own axes.
+            let ride = self.inner.base_ride(&state[..self.n()], &vec![0.0; own], self.cylinders[k].direction());
+            let [place, speed, _] = ride.map_or([0.0; 3], |(_, moved)| moved);
+            (pos[own + j], vel[own + j]) = (s[X] + place, s[V] + speed);
         }
     }
     fn set_tool_velocity(&self, state: &mut [f64], vel: &[f64]) {

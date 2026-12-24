@@ -515,6 +515,29 @@ pub fn rod_arrows(rods: &[[[f64; 3]; 2]], force: [f64; 3], out: &mut Vec<Arrow>)
     }
 }
 
+/// The three directions of a machine's frame in the scene (or its bodies' frame), where its tool axes show some of them:
+/// `shown` along x, y and z, zero for one no axis shows. That is the scene's own where it is square to those shown (a
+/// planar machine's y), else square to the other two (an axis on an incline along x: z stands across it).
+pub fn whole_frame(shown: M3) -> M3 {
+    let mut out = shown;
+    let missing = |c: &[f64; 3]| c.iter().all(|v| v.abs() < 1e-9);
+    let own = |i: usize| std::array::from_fn(|k| if k == i { 1.0 } else { 0.0 });
+    let square = |out: &M3, i: usize| out.iter().all(|c| c[i].abs() < 1e-9);
+    for k in 0..3 {
+        if missing(&out[k]) && square(&out, k) {
+            out[k] = own(k);
+        }
+    }
+    for k in 0..3 {
+        if missing(&out[k]) {
+            let (a, b) = (out[(k + 1) % 3], out[(k + 2) % 3]);
+            let free = (0..3).find(|&i| square(&out, i));
+            out[k] = if missing(&a) || missing(&b) { own(free.unwrap_or(k)) } else { cross(a, b) };
+        }
+    }
+    out
+}
+
 /// Adds a point mass `m` at `r` moving at `v` to a machine's `FrameMomentum`.
 pub fn add_point(f: &mut FrameMomentum, m: f64, r: [f64; 3], v: [f64; 3]) {
     let l = cross(r, v);
@@ -932,23 +955,14 @@ impl Based {
             let to = self.inner.scene_point(&moved)?;
             *column = std::array::from_fn(|i| (to[i] - from[i]) / STEP);
         }
-        // A direction the scene point does not show (a planar machine has no z axis): the scene's axis furthest from
-        // the directions it shows.
-        for k in 0..3 {
-            if columns[k].iter().all(|c| c.abs() < 1e-9) {
-                let shown = |i: usize| columns.iter().map(|c| c[i].abs()).sum::<f64>();
-                let free = (0..3).min_by(|&a, &b| shown(a).total_cmp(&shown(b))).unwrap_or(k);
-                columns[k] = std::array::from_fn(|i| if i == free { 1.0 } else { 0.0 });
-            }
-        }
+        let columns = whole_frame(columns);
         let x = cross(columns[0], columns[1]);
         let det: f64 = (0..3).map(|i| x[i] * columns[2][i]).sum();
         let mut place = ScenePlace { columns, handed: if det < 0.0 { -1.0 } else { 1.0 }, pivot: [0.0; 3] };
         let axes = self.inner.axes();
-        let found = BASE_AXES[0].map(|id| axes.iter().position(|a| a.id == id));
-        place.pivot = if found.iter().any(Option::is_some) {
-            let at_tool: [f64; 3] = std::array::from_fn(|k| found[k].map_or(0.0, |i| pose[i]) - self.pivot[k]);
-            let away = place.along(at_tool);
+        place.pivot = if axes.iter().any(|a| BASE_AXES[0].contains(&a.id)) {
+            let at = self.inner.tool_place(&pose);
+            let away = place.along(std::array::from_fn(|k| at[k] - self.pivot[k]));
             std::array::from_fn(|k| from[k] - away[k])
         } else {
             // Tool axes that are joints tell nothing of where the tool is in the frame: the scene's origin is the
@@ -975,6 +989,9 @@ impl Machine for Based {
     }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
+    }
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        self.inner.tool_place(tool_pose)
     }
     /// The machine's, and the highest stress in the frame's members against `ratings.stand_max_stress_pa`.
     fn rating_checks(&self) -> Vec<RatingCheck> {
@@ -1218,7 +1235,13 @@ impl Machine for Based {
         let (n, m) = (self.n(), self.springs.len());
         let (mut pose, mut vel) = (vec![0.0; along.len()], vec![0.0; along.len()]);
         self.inner.tool_state(&state[..n], &mut pose, &mut vel);
-        let at = self.inner.scene_point(&pose).unwrap_or_default();
+        // `dir` is the scene's; the base moves along the machine's own.
+        let place = self.scene_place(state).unwrap_or(ScenePlace {
+            columns: whole_frame([[0.0; 3]; 3]),
+            handed: 1.0,
+            pivot: [0.0; 3],
+        });
+        let at = self.inner.tool_place(&pose);
         let arm = std::array::from_fn(|k| at[k] - self.pivot[k]);
         let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
         let mut beyond = [0.0; 3];
@@ -1226,7 +1249,7 @@ impl Machine for Based {
             let mut unit = [0.0; 6];
             unit[dof] = 1.0;
             let turned = cross([unit[3], unit[4], unit[5]], arm);
-            let whole = dot(&unit[..3], &dir) + dot(&turned, &dir);
+            let whole = dot(&place.along(std::array::from_fn(|k| unit[k] + turned[k])), &dir);
             // The tool axes show some of it already (`tool_state`).
             let shown = dot(&self.tool_shift(&pose, &unit), along);
             beyond[0] += (whole - shown) * state[n + j];
@@ -1648,6 +1671,43 @@ mod tests {
         fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
             Some([if self.flipped { -tool[0] } else { tool[0] }, 0.0, 0.0])
         }
+    }
+
+    /// Directions no tool axis shows, by hand: a planar machine's y is the scene's; an axis up a slope of 30 degrees has z
+    /// across it, (-1/2, 0, cos 30), and upright (-1, 0, 0); an x along the scene's y (a left hand) leaves z alone; none
+    /// shown is the scene itself.
+    #[test]
+    fn a_frame_is_filled_up_square_to_the_axes_it_shows() {
+        let (o, c) = ([0.0; 3], 0.75f64.sqrt());
+        let own = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        for (shown, want) in [
+            ([own[0], o, own[2]], own),
+            ([[c, 0.0, 0.5], o, o], [[c, 0.0, 0.5], own[1], [-0.5, 0.0, c]]),
+            ([own[2], o, o], [own[2], own[1], [-1.0, 0.0, 0.0]]),
+            ([own[1], own[0], o], [own[1], own[0], own[2]]),
+            ([o; 3], own),
+        ] {
+            let got = whole_frame(shown);
+            assert!((0..9).all(|k| (got[k / 3][k % 3] - want[k / 3][k % 3]).abs() < 1e-15), "{shown:?}: {got:?}");
+        }
+    }
+
+    /// `FrameMomentum::moved` is the same masses that much further along: two points summed up there, to 1e-14.
+    #[test]
+    fn a_moved_momentum_is_that_of_the_moved_masses() {
+        let sum = |d: [f64; 3]| {
+            let mut f = FrameMomentum { external: [1.0, 2.0, 3.0], external_at: d, ..Default::default() };
+            let at = |r: [f64; 3]| std::array::from_fn(|k| r[k] + d[k]);
+            add_point(&mut f, 2.0, at([0.3, -0.1, 0.5]), [1.0, 0.5, -0.2]);
+            add_point(&mut f, 0.7, at([-0.4, 0.2, 0.1]), [0.0, -0.3, 0.9]);
+            f
+        };
+        let d = [0.2, -0.6, 0.7];
+        let (got, want) = (sum([0.0; 3]).moved(d), sum(d));
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-14);
+        assert!(near(got.angular, want.angular) && near(got.first_moment, want.first_moment), "{got:?} {want:?}");
+        assert!((0..3).all(|k| near(got.inertia[k], want.inertia[k])), "{got:?} {want:?}");
+        assert!(near(got.external_at, want.external_at) && got.linear == want.linear && got.mass == want.mass);
     }
 
     /// An arm in the x-z plane turning about the y axis at the origin, its angle a from x towards z: a point mass `mass`

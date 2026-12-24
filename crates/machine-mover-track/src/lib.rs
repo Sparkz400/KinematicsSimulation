@@ -1012,6 +1012,9 @@ impl Machine for MoverTrack {
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
     }
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        self.inner.tool_place(tool_pose)
+    }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut out = self.inner.rating_checks();
         out.extend(self.own_checks());

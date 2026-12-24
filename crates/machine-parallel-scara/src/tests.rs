@@ -639,3 +639,17 @@ fn the_inverse_is_finite_where_the_half_angle_equations_leading_coefficient_vani
     let t = Legs::new(0.25, 0.5, 1.25).inverse([0.5, -1.0]).unwrap();
     assert!((t[0] - 2.0 * (-0.25f64).atan()).abs() < 1e-15, "{t:?}");
 }
+
+/// The arms' plane over the tool, by hand: at the stroke's top (0.2 m) the tool's place, the flange's underside, is 0.1 +
+/// 0.02 m under the plate, so in the tool pose's frame the plane is at 0.32 m whatever the pose. At z = 0.08 m the first
+/// moment along z is 6 kg (the stroke's carriage and the payload) x 0.08 m + the other 7.38 kg x 0.32 m = 2.8416 kg m; with
+/// the plane at the pose's 0 it was 0.48.
+#[test]
+fn the_arms_turn_in_their_plane_over_the_tool() {
+    let s = scara(&[]);
+    let (mut state, mut torque) = (Vec::new(), vec![0.0; s.motors().len()]);
+    s.equilibrium(&[0.1, -0.6, 0.08, 0.0], &mut state, &mut torque);
+    let f = s.frame_momentum(&state).unwrap();
+    close(f.mass, 13.38, 1e-3, "the mass that moves");
+    close(f.first_moment[2], 6.0 * 0.08 + (f.mass - 6.0) * 0.32, 1e-9, "the first moment along z");
+}

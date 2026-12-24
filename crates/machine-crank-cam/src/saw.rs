@@ -41,7 +41,7 @@ pub struct FlyingSaw {
     g: f64,
 }
 
-/// The carriage's height in the scene (`scene`), m.
+/// The carriage's height in the scene (`scene`) alone, m.
 const CARRIAGE_Z: f64 = 0.35;
 
 /// The flying saw's cam (the module's): material at `speed`, mean synchronising acceleration `acc`, cut window `window`,
@@ -119,10 +119,10 @@ impl FlyingSaw {
 }
 
 impl Mechanism for FlyingSaw {
-    /// In the scene's frame: the carriage with the saw (and the blade, the payload) along x at its height, the pinion's
-    /// rotor about y; the cut pushing the carriage along the material.
+    /// In the tool pose's frame, which has the carriage at its x and at the height 0 (there is no z axis; a base's
+    /// `pivot_m` counts from there): the carriage with the saw (and the blade, the payload), the pinion's rotor about y; the cut pushing the carriage along the material.
     fn frame_momentum(&self, q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
-        let at = [q[0], 0.0, CARRIAGE_Z];
+        let at = [q[0], 0.0, 0.0];
         let mut f = sim_core::FrameMomentum {
             gravity: [0.0, 0.0, -self.g],
             external: [self.cut_force(q[0], qd[0]), 0.0, 0.0],

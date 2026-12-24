@@ -1118,13 +1118,17 @@ impl Machine for WaferHandler {
         Some(f)
     }
 
-    /// The wafer centre at (r cos theta, r sin theta, z) moves with the base by its translation and tilt (as the
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        let u = unit(tool_pose[1]);
+        [tool_pose[0] * u[0], tool_pose[0] * u[1], tool_pose[2]]
+    }
+    /// The wafer centre (`tool_place`) moves with the base by its translation and tilt (as the
     /// default moves a point), told along and across the radial line: r by the move along u(theta), theta by the move
     /// across it over r, z by the move up.
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         let (r, theta) = (tool_pose[0], tool_pose[1]);
-        let (u, n) = (unit(theta), normal(theta));
-        let p = [r * u[0] - pivot[0], r * u[1] - pivot[1], tool_pose[2] - pivot[2]];
+        let (u, n, at) = (unit(theta), normal(theta), self.tool_place(tool_pose));
+        let p: [f64; 3] = std::array::from_fn(|k| at[k] - pivot[k]);
         let t = [shift[3], shift[4], shift[5]];
         let moved = [t[1] * p[2] - t[2] * p[1], t[2] * p[0] - t[0] * p[2], t[0] * p[1] - t[1] * p[0]];
         let d: [f64; 3] = std::array::from_fn(|k| shift[k] + moved[k]);
