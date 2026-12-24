@@ -31,8 +31,9 @@ fn every_fault_of(entry: &'static MachineEntry) {
         if let Some(effect) = part.needs {
             let mut on = base.clone();
             // An effect the machine's values do not support (a brake with no torque) stays off: the part is refused for it below.
-            if on.bool(&format!("effects.{effect}")).is_ok()
-                && on.set_text(&format!("effects.{effect} = true")).is_ok()
+            let switch = if effect.contains('.') { effect.to_string() } else { format!("effects.{effect}") };
+            if on.bool(&switch).is_ok()
+                && on.set_text(&format!("{switch} = true")).is_ok()
                 && Sim::new(entry, &on).is_ok()
             {
                 base = on;

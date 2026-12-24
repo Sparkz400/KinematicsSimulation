@@ -4,8 +4,9 @@
 Zyklusanalyse, die Prüfurteile mit ihren Fehlerbändern, die Auslegung aus dem Katalog, den Zyklusoptimierer, den
 Frequenzgang, das Anpassen und Identifizieren aus gemessenen Traces, die Regelkreisanalysen (Sprung, Bode, Abstimmung,
 Stabilitätsreserven, Eigenformen), die Empfindlichkeit, das Nachfahren von Traces, den Vergleich eines Effekts, den
-Auslegungsbericht, die Prüfung von Datensätzen und den FMU-Export. Jeder Befehl von `sim-cli` ist eine Funktion (`list`
-heißt `machines`; was die Funktionen auslassen, steht am Ende), und sie liefern dieselben Zahlen (die Tests in `crates/sim-py/tests` vergleichen sie). Ergebnisse
+Auslegungsbericht, die Prüfung von Datensätzen und den FMU-Export. Jeder Befehl von `sim-cli` außer `bundle` und
+`rerun` ist eine Funktion (`list` heißt `machines`; die [Tabelle der Oberflächen](integrationen.md#welche-oberfläche-was-hat)
+nennt alle, und was die Funktionen auslassen, steht am Ende), und sie liefern dieselben Zahlen (die Tests in `crates/sim-py/tests` vergleichen sie). Ergebnisse
 kommen als NumPy-Arrays und als Dicts gleich langer Spalten; `pandas.DataFrame(ergebnis)` nimmt jede Tabelle so, wie sie ist.
 
 Quelle: `crates/sim-py` (PyO3 0.30.1, gebaut mit maturin 1.16.0). Das Wheel ist abi3: ein Wheel je Plattform dient jedem
@@ -109,6 +110,14 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `report(cfg, path, bands=False, lang="en")` | der Auslegungsbericht als PDF (ein Pfad auf .pdf) oder HTML; gibt zurück, ob jede Prüfung bestand | `sim-cli report` |
 | `check_dataset(path)` | was einen Datensatz-Ordner vom Veröffentlichen abhält, ein Text je Problem; leer: bereit | `sim-cli check-dataset` |
 | `fmu(cfg, path, binaries=[...], fmi=2, lang="en")` | die Maschine als FMU nach FMI 2.0 oder 3.0 ([FMI](fmi.md)) mit den genannten sim-fmi-Binärdateien (`cargo build -p sim-fmi --release` baut die dieser Plattform) | `sim-cli fmu [--binary DATEI]` |
+| `diagnose(cfg, report=None, lang="en")` | welches Signal die Einträge `[[fault]]` der Konfiguration am besten zeigt und wo darin man hinsehen muss, aus dem Zyklus mit ihnen und ohne sie: `signals`, `place`, `expected`, `sentences`; eine Aufzeichnung wird nicht gelesen | `sim-cli diagnose` |
+| `workspace(cfg, z=None, points=61, report=None, lang="en")` | wohin eine Parallelmaschine auf einem Schnitt kommt: `condition` und `acceleration_m_s2` je Knoten (y zuerst), und über den Verfahrbereich `reached_share`, `worst_condition`, `least_acceleration_m_s2` | `sim-cli workspace` |
+| `parts(cfg, prices=None, report=None, lang="en")` | die Katalogteile der Konfiguration mit Anzahl, `mass_kg` (NaN, wo unbekannt), dem Geschätzten (`estimated`) und mit dem Text einer Preisliste ihrem `price`; `total` nennt, wem Masse oder Preis fehlt | `sim-cli parts` |
+| `transmission(cfg, key="gearbox.ratio", low=None, high=None, count=9, gearboxes=None)` | Übersetzung oder Scheibenradius über einen Bereich, jeder Wert auf dem Zyklus, mit `best` und dem klassischen Wert `classic` (kleinstes Moment je Beschleunigung) | `sim-cli transmission` |
+| `compare_kinematics(task, machines, supply=, vendor=, series="", gearboxes=, drives="paired", rank_by="cost")` | eine Aufgabe (Text einer Aufgabendatei) auf mehreren Maschinen (IDs oder Konfigurationen), auf jeder der Katalog durchsucht | `sim-cli compare-kinematics` |
+| `tune(cfg, phase_margin_deg=None, gain_margin_db=None, notch=True)` | je Motor die größte Drehzahlverstärkung, die die Reserven an jeder Pose des Zyklus hält, die Sperrfilter und die abgestimmte `config` | `sim-cli tune` |
+| `parameters(cfg, family=None)` | die Antriebseinstellungen mit dem zugehörigen SINAMICS-Parameter | `sim-cli parameters` |
+| `upgrade_text(text)` | die Datei einer früheren Version, wie diese sie hat, und was sich geändert hat | `sim-cli upgrade` |
 
 `path` und `trajectory` nehmen den Text einer Bahn- oder Trajektoriendatei (Formate: `sim_components::path`), keinen
 Dateinamen: `ks.analyze(cfg, path=open("pick.path").read())`. Eine abgelehnte Konfiguration, ein abgelehnter Befehl oder
@@ -268,6 +277,7 @@ Auslegung.
 Was die Kommandozeile neben ihrer Tabelle auf den Fehlerkanal schreibt (der Abstand einer geplanten Bahn zu Hindernissen,
 der thermische Start des gemessenen Durchlaufs, die Picks des Förderbands, Zeit und Zahl der Suche, die Abweichung einer
 geplanten Bahn), hat keinen Platz in den Ergebnissen. Die Tabellen `--breakdown` und `--budget` von `analyze`, das TOML des
-neuen Zyklus von `optimise` haben kein Argument. `path=` nimmt nur den
-Text einer Bahndatei, kein G-Code-, KRL-, RAPID- oder Roboter-CSV-Programm wie `--path DATEI`. `fmu` braucht die genannten
-sim-fmi-Binärdateien. Meldungen gibt es nur auf Englisch.
+neuen Zyklus von `optimise` und `--robust` von `search` haben kein Argument. `path=` nimmt den Text; `path_file=` sagt, wie die
+Datei heißt, und daran wird ein G-Code-, KRL-, RAPID- oder Roboter-CSV-Programm von einer Bahndatei unterschieden. `fmu`
+braucht die genannten sim-fmi-Binärdateien. Fehlermeldungen gibt es nur auf Englisch; die Texte in Ergebnissen kommen in der
+Sprache von `lang`.

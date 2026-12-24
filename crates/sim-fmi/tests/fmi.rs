@@ -370,7 +370,7 @@ fn a_saved_fmu_state_restores_the_simulation_bit_for_bit() {
         bytes.resize(size, 0);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size), fmi2OK);
         assert_eq!(fmi2SerializeFMUstate(c, state, bytes.as_mut_ptr() as *mut c_char, size - 1), fmi2Error);
-        assert!(bytes.starts_with(b"sim-fmi state 10\0"));
+        assert!(bytes.starts_with(b"sim-fmi state 11\0"));
         assert_eq!(fmi2FreeFMUstate(c, &mut state), fmi2OK);
         assert!(state.is_null());
         fmi2FreeInstance(c);
@@ -447,7 +447,7 @@ fn the_directional_derivative_is_the_finite_difference_zero() {
 /// the layout of `FmuState::to_bytes` up to there, with `sim_fmi::crc32` over everything before the last four bytes.
 fn state_offsets(bytes: &[u8]) -> (usize, Vec<usize>, usize) {
     let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
-    let mut at = b"sim-fmi state 10\0".len();
+    let mut at = b"sim-fmi state 11\0".len();
     for _ in 0..2 {
         at += 8 + u64_at(at);
     }

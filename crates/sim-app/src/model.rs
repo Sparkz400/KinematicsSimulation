@@ -29,6 +29,7 @@ use sim_components::identify::{
 };
 use sim_components::import::{Mapping, decode, import};
 use sim_components::motor_fit::{Identified, QUANTITIES};
+use sim_components::parameters::{Family, Row as DriveParameter};
 use sim_components::stand::{Table as StandTable, with_profile};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
 use sim_components::{Command, CommandError, Sim, path, set_config_text};
@@ -50,9 +51,11 @@ pub const HISTORY: usize = 60_000;
 /// A message for the user, as a translation key and its argument.
 pub type Message = (&'static str, String);
 
+mod fmu;
 mod kept;
 mod new_machine;
 mod schematic;
+pub use fmu::{FmuForm, Package};
 pub use kept::Edited;
 use kept::Kept;
 pub use new_machine::{FAMILIES, NewMachine};
@@ -113,6 +116,7 @@ pub enum JobRef {
     View(crate::search_views::ViewJob),
     Tuning,
     Report,
+    Fmu,
     Bands,
     /// "Make it work" of the simple mode.
     Fix,
@@ -197,6 +201,12 @@ pub struct Inputs {
     pub project: crate::project::ProjectForm,
     /// The "New machine" dialog while it is open (`new_machine::NewMachine`).
     pub new_machine: Option<NewMachine>,
+    /// The drive family the parameters are listed for; `None`: the config's drive's.
+    #[serde(skip)]
+    pub family: Option<Family>,
+    /// The "Export FMU" dialog while it is open.
+    #[serde(skip)]
+    pub fmu: Option<FmuForm>,
     /// Frequency response: lowest and highest frequency in Hz, number of frequencies and torque amplitude in
     /// N m, as `sim-cli sweep` takes them. The amplitude is also the one a measured sweep was taken with.
     pub sweep_from: f64,
@@ -258,6 +268,8 @@ impl Default for Inputs {
             line: Default::default(),
             project: Default::default(),
             new_machine: None,
+            family: None,
+            fmu: None,
             sweep_from: 5.0,
             sweep_to: 500.0,
             sweep_count: SWEEP_POINTS,
@@ -607,6 +619,8 @@ struct Cache {
     plan: Kept<u64, Option<Vec<f64>>>,
     /// The parts list, for the config (`Model::parts`).
     parts: Kept<u64, Vec<sim_components::catalog::Part>>,
+    /// The drive parameters, for the config and the family asked for (`Model::drive_parameters`).
+    parameters: Kept<(u64, Option<Family>), Result<Vec<DriveParameter>, Message>>,
     /// The workspace map, for the config, the height asked for and the grid.
     workspace: Kept<(u64, Option<u64>, usize), Option<Arc<WorkspaceSlice>>>,
     /// Per kind of analysis whether its result is outdated, for the config and the result.
@@ -624,9 +638,16 @@ impl Cache {
         self.drives.settle();
         self.plan.settle();
         self.parts.settle();
+        self.parameters.settle();
         self.workspace.settle();
-        let since =
-            [self.machine.since(), self.drives.since(), self.plan.since(), self.parts.since(), self.workspace.since()];
+        let since = [
+            self.machine.since(),
+            self.drives.since(),
+            self.plan.since(),
+            self.parts.since(),
+            self.parameters.since(),
+            self.workspace.since(),
+        ];
         since.into_iter().flatten().min()
     }
 }
@@ -1383,6 +1404,7 @@ pub struct Model {
     tuning_job: Option<Job<Tuning>>,
     /// The sizing report being written; answers with the message to show.
     report_job: Option<Job<Message>>,
+    fmu: fmu::Export,
     pub inputs: Inputs,
     /// Results of the analysis panel, each for the config as it was when it was asked for.
     /// With the motors' torque-speed curves, to plot the operating points over.
@@ -1493,7 +1515,7 @@ pub(crate) fn saved_text(config: &Config, text: &str) -> Result<String, Message>
 
 pub fn texts(lang: &str, entry: &MachineEntry) -> Translations {
     let mut tr = translations(lang, entry);
-    crate::I18N.iter().filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
+    crate::I18N.iter().chain(sim_fmi::I18N).filter(|(l, _)| *l == lang).for_each(|(_, text)| tr.add(text));
     tr
 }
 
@@ -1604,6 +1626,7 @@ impl Model {
             tuning: None,
             tuning_job: None,
             report_job: None,
+            fmu: Default::default(),
             inputs: Inputs { sweep_amplitude, ..Inputs::default() },
             cycle_report: None,
             cycle_marks: None,
@@ -1752,6 +1775,7 @@ impl Model {
         let formulas = std::mem::take(&mut self.math.formulas);
         let (report_job, export_jobs, mut messages) =
             (self.report_job.take(), std::mem::take(&mut self.export_jobs), std::mem::take(&mut self.messages));
+        let fmu = std::mem::take(&mut self.fmu);
         let left = std::mem::replace(self, fresh);
         (self.runs, self.units, self.run_jobs) = (runs, units, run_jobs);
         self.math.formulas = formulas;
@@ -1759,6 +1783,7 @@ impl Model {
         messages.retain(|(key, _)| !key.starts_with("limit-"));
         self.messages.splice(0..0, messages);
         (self.report_job, self.export_jobs) = (report_job, export_jobs);
+        self.fmu.keep(fmu);
         let parts = std::mem::take(&mut self.inputs.parts);
         let sweep_motor = inputs.sweep_motor.min(self.session.motors.len().saturating_sub(1));
         let sweep_amplitude = if old_amplitude == Some(inputs.sweep_amplitude) {
@@ -2597,6 +2622,9 @@ impl Model {
             self.report_job = None;
             self.say(result.unwrap_or_else(|message| message));
         }
+        if let Some(message) = self.fmu.poll() {
+            self.say(message);
+        }
         if let Some(result) = self.tuning_job.as_ref().and_then(answer) {
             self.tuning_job = None;
             match result {
@@ -3177,6 +3205,7 @@ impl Model {
         self.exporting()
             || self.recording_runs()
             || self.report_running()
+            || self.fmu.running()
             || self.tuning_running()
             || self.analysis_running()
             || self.loop_response.running()
@@ -3203,6 +3232,7 @@ impl Model {
             JobRef::View(kind) => self.views.progress(kind),
             JobRef::Tuning => self.tuning_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Report => self.report_job.as_ref().map(|j| j.progress.clone()),
+            JobRef::Fmu => self.fmu.progress(),
             JobRef::Bands => self.insight.band_job.as_ref().map(|j| j.progress.clone()),
             JobRef::Fix => self.fix_progress(),
             JobRef::Opening => self.opening.as_ref().map(|o| o.progress.clone()),
@@ -4345,6 +4375,18 @@ impl Model {
             move || list().unwrap_or_default()
         });
         parts.cloned().unwrap_or_default()
+    }
+
+    /// The drive settings with the SINAMICS parameter of each (`sim_components::parameters`), once per config; of the
+    /// drive's own family where the inputs name none. `None` while they are worked out.
+    pub fn drive_parameters(&self) -> Option<Result<Vec<DriveParameter>, Message>> {
+        let family = self.inputs.family;
+        let list = move |entry: &'static MachineEntry, config: Config| {
+            sim_components::parameters::list(entry, &config, family)
+                .map_err(|e| (e.message().0, e.message().1.to_string()))
+        };
+        let mut cache = self.cache();
+        cache.parameters.get((self.config.version(), family), || self.with_config_of(list)).cloned()
     }
 
     /// What the motors' drives give, once per config: the simulation is built for it, which takes longer than a frame.

@@ -46,31 +46,31 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Belt stretch with age / elongation | pretension falls over time, lead of the axis changes | `belt_stretch` (exists), NEW age drift | accuracy loss, tooth jump | built: `belt/pretension_loss`; age through `maintenance.hours` |
 | Belt hardening (cold, age) | stiffness up, damping down | stiffness and damping scale | ringing | built: `belt/hardening` |
 | Belt softening (heat, oil, ozone) | stiffness down, damping up | same | slower settling | built: `belt/softening` |
-| Tooth shear (several teeth stripped) | belt skips and cannot carry torque at that spot, once per revolution | `belt_tooth_jump` (exists), NEW: a bad spot | position steps, bursts | built: `belt/tooth_shear` (teeth stripped); not built: the once-per-revolution bad spot |
+| Tooth shear (several teeth stripped) | belt skips and cannot carry torque at that spot, once per revolution | `belt_tooth_jump` (exists), NEW: a bad spot | position steps, bursts | built: `belt/tooth_shear` (teeth stripped everywhere), `belt/bald_spot` (a stretch without teeth: it slips only while that lies on the pulley, at `position_m`; on a clamped belt that place of the travel, not once per revolution) |
 | Single tooth jump (random) | belt moves one pitch against the pulley | `belt_tooth_jump` (exists) | position error of one pitch | built: `belt/tooth_skip` (single axis with `belt_tooth_jump`: one pitch at once, from severity 0.5) |
-| Belt wears the flanges / side wander | belt rubs on the pulley flange, friction up, dust | `belt_run_offset` (exists), friction | extra drag, heat | not built |
-| Belt crowned wrongly, rides off the pulley | tracking away until it climbs the flange | NEW | sudden friction, jam | not built |
-| Belt contaminated (oil, dust, ice) | friction on idlers changes; tooth meshing noise | idler friction scale | torque up | built: `friction/lubrication_loss` (idler friction), `belt/foreign_body` (dirt in the teeth); not built: the tooth-meshing noise |
+| Belt wears the flanges / side wander | belt rubs on the pulley flange, friction up, dust | `belt_run_offset` (exists), friction | extra drag, heat | built: `belt/flange_rub` (the flange's friction, and the side load on the pulley's bearing) |
+| Belt crowned wrongly, rides off the pulley | tracking away until it climbs the flange | NEW | sudden friction, jam | built: `belt/tracking_off` |
+| Belt contaminated (oil, dust, ice) | friction on idlers changes; tooth meshing noise | idler friction scale | torque up | built: `friction/lubrication_loss` (idler friction), `belt/foreign_body` (dirt in the teeth), `belt/contaminated` (the torque that swings with every tooth) |
 | Belt foreign object between belt and pulley | tooth pitch error spike once per revolution | NEW pulse | position bump | built: `belt/foreign_body` (in the belt, at its place of the travel), `pulley/foreign_body` (stuck in the pulley, once per revolution) |
 | Pulley tooth wear (pulley, not belt) | backlash up, tooth-meshing effect worse | `tooth_meshing`, `belt_tooth_stiffness` | noise, lost accuracy | built: `belt/tooth_wear` (tooth stiffness and jump pull), `pulley/bore_wear` (the lost motion) |
 | Pulley loose on shaft (set screw / clamp, key sheared) | the motor turns, the pulley slips or lags | NEW: shaft-hub stick-slip with a torque limit | torque limit hit, then position runs away | built: `pulley/slip`, one drive `pulley.<motor>/slip` |
 | Pulley bore wear (fretting) | lost motion at reversals | NEW backlash in the hub | reversal error | built: `pulley/bore_wear` |
 | Idler seized | one idler stops turning, belt drags over it | `idlers` friction to a stuck value | heat, torque up, then belt wear | built: `idler/seized` |
 | Idler bearing worn / rough | friction up, once-per-revolution ripple | `idlers` friction + ripple | torque ripple | built: `friction/lubrication_loss` (idler friction), `idler/bearing` (the ripple at the outer race's frequency) |
-| Idler shaft bent / eccentric | belt length oscillates once per revolution | NEW | periodic position error | built as a torque once per revolution of the idler: `idler/eccentric`; not built: the belt length |
+| Idler shaft bent / eccentric | belt length oscillates once per revolution | NEW | periodic position error | built: `idler/eccentric` (a torque once per revolution of the idler), `idler/runout` (the belt's length, and with it the carriage) |
 | Tensioner spring fatigue or lost preload | tension falls | pretension scale | as slack belt | built: `belt/pretension_loss` |
 | Tensioner stuck (cannot follow thermal growth) | tension swings with temperature | `thermal_growth` + pretension | drift | built: `belt/tensioner_stuck` (the strain the tensioner did not follow, on the pretension) |
-| Belt clamp (carriage fixing) loosened | belt slips against the carriage, lost motion | NEW stick-slip clamp | position error, bangs at reversal | built: `clamp/slip`, one section's end `clamp.<n>/slip`; not built: the bang of a loose clamp that slides both ways |
+| Belt clamp (carriage fixing) loosened | belt slips against the carriage, lost motion | NEW stick-slip clamp | position error, bangs at reversal | built: `clamp/slip`, one section's end `clamp.<n>/slip`, `clamp/plate_loose` (the plate slides both ways and bangs at the reversal) |
 | Belt clamp pulled out (one end) | one end of the belt free | = torn at one end | | built: T-gantry `belt.1`..`belt.3/cut` (the one end that lets go is a section torn) |
 | Wrong belt fitted (pitch, width, stiffness class) | different rate, capacity | belt article swap (catalogue exists) | verdicts | built as its stiffness: `belt/softening`, `belt/hardening`; a wrong pitch does not mesh at all: no kind |
 | Belt too short or too long by a tooth (build error) | pretension off, travel offset | pretension scale, offset | | built: `belt/tooth_short`, `belt/tooth_long` (the pretension; the axis is homed afterwards, so no travel offset) |
-| Pulley mounted out of line (misaligned) | belt tracking, side load, friction | `belt_run_offset` | wear, noise | built: `pulley/misaligned` (the flange rubs once per revolution); not built: the side load on the bearings |
+| Pulley mounted out of line (misaligned) | belt tracking, side load, friction | `belt_run_offset` | wear, noise | built: `pulley/misaligned` (the flange rubs once per revolution; the side load on its bearing, in the bearing's life) |
 | Dual-belt axes: the two belts differ in tension (gantry yaw) | uneven drive of a bridge, yaw | `gantry_yaw`, `bridge_skew` (exist) | skew, binding | built: `belt.<section>/pretension_loss` on machines from files (a loop's sections one by one) |
 | CoreXY: one belt slack or one motor lost | the other belt drives alone, diagonal error | NEW | path shears | built: `motor.<id>/magnet_loss` (a motor lost), `belt.<section>/cut` and `/pretension_loss` (one belt); an H-bot has one belt only |
 | H-bot / CoreXY frame racking | pulleys move relative to each other | `frame_compliance` scale | path error | built: `structure/loosening` (frame stiffness) |
 | Winder: web break | web force goes to zero, the roll runs free and the dancer hits its end | NEW: web span cut | dancer slams, roll overspeed | built: `web/break` |
-| Winder: web slack / wrinkles | tension falls | `web_stretch`, `tension_taper` | | built: `web/slack` (the tension setpoint's share left); not built: wrinkles |
-| Winder: roll out of round, core eccentric | inertia and radius oscillate once per revolution | NEW | tension ripple | built: `roll/out_of_round` (a torque once per revolution of the roll); not built: the radius itself |
+| Winder: web slack / wrinkles | tension falls | `web_stretch`, `tension_taper` | | built: `web/slack` (the tension setpoint's share left), `web/wrinkled` (part of the width carries) |
+| Winder: roll out of round, core eccentric | inertia and radius oscillate once per revolution | NEW | tension ripple | built: `roll/out_of_round` (a torque once per revolution of the roll), `roll.unwind/eccentric` and `roll.rewind/eccentric` (the radius itself) |
 | Winder: splice passing | a thick spot in the web | NEW pulse | tension spike | built: `roll/splice` (a jolt once per revolution of the roll it is wound on) |
 | Winder: web slips on a roller | web speed differs from roller speed | NEW slip | tension error | built: `web/slip` (the dancer's roller; the winder's one roller with an inertia of its own) |
 
@@ -92,7 +92,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Circular spline wear | hysteresis and lost motion up, once-per-rev ripple | `gearbox_lost_motion` | ripple | built: `gearbox/backlash_growth` (hysteresis), `gearbox/spline_ripple` (the ripple) |
 | Wave generator bearing worn | friction ripple up | NEW | noise, torque ripple | built: `friction/lubrication_loss` (friction), `gearbox/wave_generator_worn` (the ripple) |
 | Strain wave: input speed above rating | heating, life down | existing life check | `strain-wave-life` | no physics fault: the verdict `strain-wave-life` judges it |
-| Strain wave: ratcheting (tooth skip) under overload | output skips a tooth pitch relative to input | NEW | position offset after overload (like belt jump) | built as the event: `gearbox/tooth_skip` on the single axis (one input tooth, 0.314 rad, forced at severity 0.5; it does not ratchet by itself under overload); not built: the overload trigger and a strain-wave-specific flexspline |
+| Strain wave: ratcheting (tooth skip) under overload | output skips a tooth pitch relative to input | NEW | position offset after overload (like belt jump) | built: `gearbox/ratcheting` (every elastic drive with a strain wave gear: over the limit the teeth ride to the next mesh, pi / ratio of the output each), `gearbox/tooth_skip` (the event by itself, on the single axis) |
 | Worm: self-locking lost with wear | back-driving becomes possible | `screws_and_worms_driven_back` efficiency | load drops when stopped | built: `worm/self_locking_lost` |
 | Worm: wheel wear (bronze) | backlash up, efficiency down | both | | built: `worm/self_locking_lost`, `gearbox/backlash_growth`, `gearbox/efficiency_loss` |
 | Gearbox mounting loosened | the case rotates a little, the base compliance goes up | `base_compliance` scale | extra lost motion | built: `structure/loosening` (base stiffness) |
@@ -114,7 +114,7 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Ball return tube jam / ball recirculation fault | friction spike once per ball pass, or jam | NEW pulse, or S jam | stick, trip | built: `screw/ball_return` (the ripple at the ball pass), `screw/seized` (the jam) |
 | Ball nut seized | the nut locks on the screw | S: hard stop | blocked, trip | built: `screw/seized` |
 | Screw pitting (spalling) | drag ripple at ball pass frequency, rising | NEW ripple | torque ripple, life check | built: `screw/pitting` |
-| Screw bent | once-per-revolution lateral and axial error, critical speed down | NEW, critical speed scale | speed limit hit, vibration | built: `motor.<id>/eccentric_load` (the torque once per revolution); not built: the critical speed |
+| Screw bent | once-per-revolution lateral and axial error, critical speed down | NEW, critical speed scale | speed limit hit, vibration | built: `motor.<id>/eccentric_load` (the torque once per revolution), `screw/bent` (the shaft swings out towards its critical speed and takes the drive's power) |
 | Screw support bearing worn | stiffness down, friction ripple, axial play | `screw_stiffness_with_position` scale, friction | | built: `screw/nut_wear` (bearing stiffness), `screw/support_bearing` (the ripple), `screw/bearing_play` (the axial play) |
 | Fixed bearing loosened (axial play) | axial lost motion | NEW axial backlash | reversal error | built: `screw/bearing_play` |
 | Screw shaft contaminated (chips) | drag spikes, wear | friction noise | | built: `screw/drag_up` |
@@ -131,14 +131,14 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Guide: friction very high at one place (dent in rail) | position-dependent friction | NEW positional friction map | trips at one spot | built: `guide/dent`, `guide/dry_zone`, `guide/dirt` (at `position_m`) |
 | Guide: carriage seized (one of four blocks) | a block locks; binding and torque | NEW | stall | built: `guide/seized` (the whole guide), `guide/block_seized` (one block of four, as friction) |
 | Guide: ball chain broken | friction jumps, play | friction scale | | built: `guide/friction` |
-| Guide: preload lost, play | clearance, rocking | NEW play | rattle | not built (Phase 4: play element) |
-| Guide: rail loose or twisted | straightness error with travel | NEW straightness map | pose error | not built |
+| Guide: preload lost, play | clearance, rocking | NEW play | rattle | built: `guide/play` |
+| Guide: rail loose or twisted | straightness error with travel | NEW straightness map | pose error | built: `guide/rail_bowed` (a loose rail's clearance: `guide/play`) |
 | Guide: rail joint step | jolt at a place | NEW | | built: `guide/rail_step` |
 | Guide: seal dragging (new seal) | extra drag | `seal_drag_n` scale (exists) | torque up | built as the guide's friction: `guide/friction` |
-| Guide: sag of a long unsupported rail | `beam_sag` (exists) scale | | | not built |
-| Linear motor: magnet track contaminated by iron chips | attraction force noise, dragging | `linear_motor` attraction scale | | not built |
+| Guide: sag of a long unsupported rail | `beam_sag` (exists) scale | | | built: `guide/rail_sag` |
+| Linear motor: magnet track contaminated by iron chips | attraction force noise, dragging | `linear_motor` attraction scale | | built: `linear_motor/chips` |
 | Linear motor: magnet loss (demagnetised or cracked) | force constant down locally | force constant scale, positional | force dips | built: `motor.<id>/magnet_loss` (the motors the track lists); `segment.<n>/force_loss` (per coil segment, by the share of the magnet plate over it) |
-| Linear motor: air gap changes | attraction force and force constant | NEW gap | | built: `linear_motor/gap_closed` (the attraction on the guide); not built: the force constant |
+| Linear motor: air gap changes | attraction force and force constant | NEW gap | | built: `linear_motor/gap_closed`, `linear_motor/gap_opened` (the attraction on the guide, and the force constant with its root) |
 | Linear motor: cable and cable chain stiff / fatigue | `cable_chain` force up, then broken conductor | `cable_chain` scale, S | force, then loss of encoder or power | built: `cable_chain/stiffening`, `cable_chain/snag` (at a place), `motor.<id>/encoder_freeze` and `supply/outage` (the broken conductor) |
 
 ## 4. Motors and windings
@@ -147,9 +147,9 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | --- | --- | --- | --- | --- |
 | Torque constant lower (magnet demagnetisation from heat or overcurrent) | torque per amp down, back-EMF down | `torque constant` scale, `magnet_temperature` (exists) | tracking error, current up | built: `motor.<id>/magnet_loss` |
 | One phase open (broken winding or cable) | torque ripple at electrical frequency, torque down by ~sqrt(3)/... | NEW: phase mask in the winding model | big ripple, current limit | built: `motor.<id>/phase_open` (stepper and induction motor), `motor.<id>/phase_lost` (a servo's, at the torque's level) |
-| One phase shorted to another (turn-to-turn short) | local heating, unbalanced torque, ripple | NEW | heat, trip | not built |
+| One phase shorted to another (turn-to-turn short) | local heating, unbalanced torque, ripple | NEW | heat, trip | built: `motor.<id>/turn_short` (the shorted turns' drag and heat; two phases shorted in the drive's own protection: `ground_short`) |
 | Winding resistance up (bad solder joint, hot) | voltage drop, power loss | winding R scale (`winding_heating` exists) | limits earlier | built: `motor.<id>/winding_resistance_up` |
-| Winding to ground short | drive trips, torque lost | S | ground fault trip | not built |
+| Winding to ground short | drive trips, torque lost | S | ground fault trip | built: `motor.<id>/ground_short` |
 | Insulation ageing | not visible in dynamics; failure later | none until S | | no physics fault before it fails: no dynamic effect |
 | Cooling failed (no airflow, blocked fins, fan stopped) | thermal resistance up | `motor_thermal_nodes` scale | overheating, derating | built: `cooling/fouling` |
 | Ambient too high | thermal margin falls | `temperature` ambient | | built: `ambient/rise` |
@@ -161,14 +161,14 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Brake not releasing (holding brake stuck on) | brake drag against motor | `holding_brake` NEW state | motor blocked, heat | built: `brake/stuck_closed` |
 | Brake not engaging (worn, oil on pads) | load falls when drive is off | `holding_brake` torque scale to 0 | **vertical axis falls**, big case for Z axes and arms | built: `brake/stuck_open` |
 | Brake dragging partly | extra friction | brake drag | | built: `brake/dragging` |
-| Brake engage / release delay changed | falls a little before it holds | `brake_delay` exists | stopping distance | not built |
+| Brake engage / release delay changed | falls a little before it holds | `brake_delay` exists | stopping distance | built: `brake/engages_late`, `brake/releases_late` |
 | Stepper: missed steps | open loop loses sync under overload | `stepper` (exists), NEW fault inject | position error with no sensor | built: `motor.<id>/phase_open`, `motor.<id>/current_limit` (a load beyond the holding torque makes it miss steps) |
 | Stepper: resonance band, wrong current setting | stall in a band | `stepper` current scale | stall | built: `motor.<id>/current_limit` |
-| Stepper: driver overheat reduces current | torque falls | NEW | | built: `motor.<id>/current_limit`; not built: the thermal link |
-| Induction motor: broken rotor bar | slip-frequency ripple | NEW | | not built |
+| Stepper: driver overheat reduces current | torque falls | NEW | | built: `motor.<id>/drive_fan_stopped` (the drive's heat sink warms and takes the current back), `motor.<id>/current_limit` |
+| Induction motor: broken rotor bar | slip-frequency ripple | NEW | | built: `motor.<id>/rotor_bar_broken` |
 | Induction motor: supply phase loss | single-phasing | `motor.<id>` / `phase_open` (built) | | built: `motor.<id>/phase_open` (induction motor) |
 | Motor connector loose (intermittent) | I: torque drops out | NEW intermittent mask | jerks | built: `motor.<id>/current_limit` or `magnet_loss` with `pattern = "intermittent"` |
-| Wrong motor phase order | motor runs backward, or wrong direction | NEW sign flip | reversed axis | not built |
+| Wrong motor phase order | motor runs backward, or wrong direction | NEW sign flip | reversed axis | built: `motor.<id>/phases_swapped` (a stepper and an induction motor run backwards, a servo shakes) |
 | Motor and encoder offset wrong (commutation angle error) | torque drop and ripple, current up | NEW commutation offset | inefficient, ripple, could run away | built: `motor/commutation_error` (the ripple), `motor.<id>/commutation_offset` (the torque lost) |
 
 ## 5. Drives, power supply, DC link, braking
@@ -176,24 +176,24 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
 | Mains sag (brown-out) | DC link voltage drops, voltage limit lowers, speed ceiling falls | `dc_link`, `voltage_limit` | speed limited, lag | built: `supply/mains_sag` |
-| Phase loss on the supply | DC link ripple, power limit down | NEW | power limit | not built |
-| Mains over-voltage | braking chopper active, trips | `dc_link` | | not built |
+| Phase loss on the supply | DC link ripple, power limit down | NEW | power limit | built: `supply/phase_loss` |
+| Mains over-voltage | braking chopper active, trips | `dc_link` | | built: `supply/mains_high` |
 | Braking resistor failed (open) | regen energy cannot go, DC link rises, trips | `braking_resistor_heating`, `dc_link` NEW | overvoltage trip on decel | built: `dc_link/resistor_open` |
-| Braking resistor too small / fouled | resistor overheats | resistor scale | thermal | not built |
+| Braking resistor too small / fouled | resistor overheats | resistor scale | thermal | built: `dc_link/resistor_undersized`, `dc_link/resistor_fouled` |
 | DC link capacitors aged (capacity down, ESR up) | ripple, higher bus swing | `dc_link` capacitance scale | | built: `dc_link/capacitor_ageing` |
 | Shared DC link: another drive pulls power | `shared_dc_link` | | | no physics fault: an operating state, `effects.shared_dc_link` has it |
-| Regen supply failure | = no regen path | `regenerative_supply` off mid-run | | not built |
+| Regen supply failure | = no regen path | `regenerative_supply` off mid-run | | built: `supply/regen_failed` |
 | Drive current limit reduced (thermal derating, wrong parameter) | torque ceiling down | `drive_current_limit` scale | accel too high for the drive, trips | built: `motor.<id>/current_limit` |
-| Drive overload (I²t) early | `drive_overload` reduced | | | not built |
-| Drive output transistor failure (one leg) | = open phase | motor phase fault | | built: `motor.<id>/phase_open` (stepper and induction motor only) |
-| Drive amplifier gain drifts | current loop gain off | current-loop gain scale | | not built (Phase 1: gain scale) |
+| Drive overload (I²t) early | `drive_overload` reduced | | | built: `motor.<id>/overload_early` |
+| Drive output transistor failure (one leg) | = open phase | motor phase fault | | built: `motor.<id>/transistor_open` (a servo's: the half waves of one sign), `motor.<id>/phase_open` (both transistors of a leg, stepper and induction motor) |
+| Drive amplifier gain drifts | current loop gain off | current-loop gain scale | | built: `motor.<id>/current_gain_low`, `current_gain_high` |
 | Amplifier dead band / backlash grows | crossover distortion | `amplifier_backlash` scale | small-signal ripple | built: `motor.<id>/amplifier_dead_band` |
-| Gate driver glitch | torque spike | NEW | | not built |
-| Controller gains wrong (bad parameter set loaded) | velocity or position loop too soft or too stiff | velocity/position gain scale | ringing or sag | built: `motor.<id>/loop_gain_low` (too soft); too stiff is `sim-cli margins`' question |
-| Cooling fan of the drive stopped | drive thermal runaway | NEW | | not built |
+| Gate driver glitch | torque spike | NEW | | built: `motor.<id>/gate_glitch` |
+| Controller gains wrong (bad parameter set loaded) | velocity or position loop too soft or too stiff | velocity/position gain scale | ringing or sag | built: `motor.<id>/loop_gain_low` (too soft), `loop_gain_high` (too stiff) |
+| Cooling fan of the drive stopped | drive thermal runaway | NEW | | built: `motor.<id>/drive_fan_stopped` |
 | Safety relay (STO) triggers | STO mid-run, coasting | `fault_reaction = sto` forced | the stop | built: `supply/outage` (drives disabled, brake engages) |
 | Fault reaction misconfigured (OFF3 time too long) | stopping distance too long | existing, a user setting | | no physics fault: a config setting |
-| Drive-to-drive sync lost (one drive drifts) | different delays | `drive_delay` per axis | path error | not built (`fieldbus/latency` delays all drives alike) |
+| Drive-to-drive sync lost (one drive drifts) | different delays | `drive_delay` per axis | path error | built: `motor.<id>/sync_lost` |
 
 ## 6. Sensors and measurement (the control sees something else than the mechanics)
 
@@ -207,18 +207,18 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Encoder disc cracked or dirty | glitches | NEW | | built: `motor.<id>/encoder_noise` (glitches as noise) |
 | Encoder cable cut | position freezes or flies, drive trips | S | | built: `motor.<id>/encoder_freeze` (from severity 0.5 the reading holds) |
 | Encoder drops out and back (cable, connector) | I: dropouts | NEW | | built: `motor.<id>/encoder_freeze` with `pattern = "intermittent"` |
-| Linear scale (second encoder) dirt | load-side measurement off, `load_encoder` | NEW | | built: `load_encoder/offset` (an offset only) |
+| Linear scale (second encoder) dirt | load-side measurement off, `load_encoder` | NEW | | built: `load_encoder/dirt` (lines lost at one place), `load_encoder/offset` |
 | Resolver / sin-cos errors (amplitude, phase) | interpolation error, periodic | NEW | | built: `motor.<id>/resolver_mismatch` (twice per electrical revolution) |
-| Hall sensor wrong (commutation) | torque ripple | NEW | | built as the commutation angle: `motor.<id>/commutation_offset`; not built: the six steps |
-| Temperature sensor wrong | thermal protection too late or too early | NEW | | not built |
-| Limit or reference switch stuck, lost, or moved | homing wrong, over-travel | NEW | position origin wrong | not built (Phase 1: switch faults) |
-| End-stop switch fails | crash (we have `hard_stops` and `crash`) | link to `crash` | | not built (Phase 1: switch faults) |
-| Current sensor offset or gain error | torque error, ripple | NEW | | not built |
-| Force or tension sensor (winder) drifts | tension control off | NEW | | not built |
+| Hall sensor wrong (commutation) | torque ripple | NEW | | built: `motor.<id>/hall_stuck` (one of three sensors), `hall_steps` (the six steps of sound ones), `commutation_offset` (all of them turned) |
+| Temperature sensor wrong | thermal protection too late or too early | NEW | | built: `motor.<id>/temperature_sensor_high`, `temperature_sensor_low` |
+| Limit or reference switch stuck, lost, or moved | homing wrong, over-travel | NEW | position origin wrong | built: `reference_switch.<axis>` and `limit_switch.<axis>`, each `moved`, `stuck`, `lost` |
+| End-stop switch fails | crash (we have `hard_stops` and `crash`) | link to `crash` | | built: `limit_switch.<axis>/lost` (the axis runs on, into its stop with `effects.hard_stops`) |
+| Current sensor offset or gain error | torque error, ripple | NEW | | built: `motor.<id>/current_offset`, `current_gain` |
+| Force or tension sensor (winder) drifts | tension control off | NEW | | built: `dancer/sensor_drift` |
 | Fieldbus delay up or jitter up | `fieldbus_delay`, `fieldbus_jitter` exist, scale up | | lag | built: `fieldbus/latency` |
 | Fieldbus frames lost | NEW | | stale setpoints | built: `fieldbus/frame_loss` |
-| PLC cycle time too slow | | | | not built |
-| Clock drift between controller and drive | | | | not built |
+| PLC cycle time too slow | | | | built: `fieldbus/plc_slow` |
+| Clock drift between controller and drive | | | | built: `fieldbus/clock_drift` |
 
 ## 7. Structure, frame, base, joints (serial arms, SCARA, palletiser, gantries)
 

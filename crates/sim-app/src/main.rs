@@ -2258,6 +2258,7 @@ fn panels(
         ui::unsaved(ctx, &state.model, key, &mut actions);
     } else {
         ui::new_machine(ctx, &state.model, &mut actions);
+        ui::fmu::window(ctx, &state.model, &mut actions);
         let [x0, y0, x1, y1] = state.view_rect;
         let view = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
         ui::schematic::window(ctx, &state.model, view, &mut actions);
@@ -2494,6 +2495,16 @@ fn panels(
                     .save_file();
                 if let Some(path) = picked {
                     model.export_cad(&path.display().to_string());
+                }
+            }
+            Action::OpenFmu => model.open_fmu(),
+            Action::ExportFmu(package) => {
+                let picked = desk::dialog()
+                    .add_filter(package.extension().to_uppercase(), &[package.extension()])
+                    .set_file_name(format!("{}.{}", model.entry.id, package.extension()))
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_fmu(&path.display().to_string(), package);
                 }
             }
             Action::ExportLinear(friction) => {

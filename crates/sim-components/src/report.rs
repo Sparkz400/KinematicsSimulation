@@ -549,6 +549,34 @@ pub fn make(
     })
 }
 
+/// A study's `blocks` as a report of its own: `title` a key, `of` what it was made with, where it is of one machine's config.
+pub fn study(
+    title: &str,
+    machine: &str,
+    mut blocks: Vec<Block>,
+    of: Option<&crate::provenance::Provenance>,
+    tr: &Translations,
+) -> Report {
+    blocks.extend(crate::provenance::blocks(of, tr));
+    Report { title: format!("{}: {machine}", tr.tr(title)), blocks, passed: true, not_judged: 0 }
+}
+
+/// The parts list as a report's part: the table with each line's price, and the total or the parts the price list lacks.
+pub fn parts_blocks(list: &[catalog::Part], prices: Option<&catalog::PriceList>, tr: &Translations) -> Vec<Block> {
+    if list.is_empty() {
+        return vec![Block::Text(tr.tr("report-parts-none").to_string())];
+    }
+    let mut table = parts_table(list, tr);
+    if let (Some(prices), Block::Table(head, rows)) = (prices, &mut table) {
+        head.push(tr.tr("offer-price").to_string());
+        for ((row, _), part) in rows.iter_mut().zip(list) {
+            row.push(prices.of(part).map_or("–".into(), |price| format!("{price:.2}")));
+        }
+    }
+    let said = prices.map(|prices| Block::Text(prices.total_text(list, tr)));
+    [Block::Text(tr.tr("report-parts-text").to_string()), table].into_iter().chain(said).collect()
+}
+
 /// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.
 pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
     let head = ["part", "part-number", "count", "maker", "weight", "source", "estimated"];

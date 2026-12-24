@@ -61,7 +61,9 @@ def test_the_tools_are_listed_with_descriptions():
         "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
         "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
-        "run_with_faults",
+        "run_with_faults", "diagnose_faults", "signals_of_run", "effect_on_and_off", "parts_list", "workspace_map",
+        "gear_ratio", "compare_machines", "tune_loops", "loop_response", "resonances", "drive_parameters",
+        "replay_recording", "fit_recording", "identify_drive_train", "measure_machine",
     }
     assert all(len(d) > 40 for d in tools.values())
 
@@ -261,7 +263,7 @@ def test_report_and_fmu_only_inside_the_output_folder(tmp_path, monkeypatch):
     (error, text), = calls(("export_fmu", {"session": AXIS, "file_name": "axis.fmu"}))
     assert error and "KINEMATICS_SIM_FMI_BINARIES" in text
     name = "sim_fmi.dll" if os.name == "nt" else "libsim_fmi.dylib" if sys.platform == "darwin" else "libsim_fmi.so"
-    binary = ROOT / "target" / "release" / name
+    binary = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / name
     if not binary.exists():
         pytest.skip("build the FMU binary first: cargo build -p sim-fmi --release")
     monkeypatch.setenv("KINEMATICS_SIM_FMI_BINARIES", str(binary))
@@ -315,7 +317,7 @@ def test_over_stdio_as_a_client_starts_it():
             return tools, r
 
     tools, r = anyio.run(go)
-    assert len(tools.tools) == 41
+    assert {t.name for t in tools.tools} == {t.name for t in anyio.run(server.mcp.list_tools)}
     assert [m["id"] for m in r.structured_content["machines"]] == [m["id"] for m in ks.machines()]
     json.dumps(r.structured_content)
 
@@ -657,3 +659,121 @@ def test_the_error_is_taken_apart_and_learnt_away():
         assert abs(signed + m["rest_um"] - m["total_um"]) < 0.01
     assert learnt["source_rms_um"][-1] < 0.3 * learnt["source_rms_um"][0] and learnt["best_pass"] > 0
     assert refused and "gain" in str(why)
+
+
+def test_a_fault_is_diagnosed():
+    call("create_session", name="broken", machine=AXIS)
+    (error, text), = calls(("diagnose_faults", {"session": "broken"}))
+    assert error, text  # no fault to look for
+    call("inject_fault", session="broken", part="gearbox", kind="tooth_skip")
+    out = call("diagnose_faults", session="broken", top=2)
+    assert len(out["rows"]) == 2 and out["rows"][0]["signal"] in out["sentences"][0]
+    assert out["place"]["kind"] and out["made_with"]["config_sha256"]
+
+
+def test_a_workspace_map_is_small_and_says_what_is_out_of_reach():
+    machine = next(m["id"] for m in ks.machines() if m["id"].startswith("delta") and len(ks.Config(m["id"])["start.pose"]) == 3)
+    out = call("workspace_map", session=machine, points=9)
+    assert len(out["condition"]) == len(out["acceleration_m_s2"]) == 9 == len(out["x"])
+    nodes = [v for row in out["condition"] for v in row]
+    assert None in nodes and max(v for v in nodes if v is not None) == pytest.approx(out["worst_condition"], rel=0.01)
+    (error, text), = calls(("workspace_map", {"session": machine, "points": 42}))
+    assert error and "limit of 41" in text
+    (error, text), = calls(("workspace_map", {"session": AXIS}))
+    assert error and "three axes" in text
+
+
+def test_the_parts_come_with_prices_only_where_given():
+    call("create_session", name="p", machine=AXIS)
+    call("set_config_values", session="p", values={"parts.motor_supply": "400v", "parts.motor": "1FK2205-4AF"})
+    out = call("parts_list", session="p")
+    assert [r["part_number"] for r in out["rows"]][0] == "1FK2205-4AF" and "price" not in out["rows"][0]
+    (error, text), = calls(("parts_list", {"session": "p", "prices": "1FK2205-4AF,512.50"}))
+    assert error and "line 1" in text  # no header
+    out = call("parts_list", session="p", prices="part_number,price\n1FK2205-4AF,512.50")
+    assert out["rows"][0]["price"] == 512.5 and out["total"]["price"] == 512.5 * out["rows"][0]["count"]
+
+
+def test_the_signals_of_a_run_are_thinned_and_named():
+    names = call("signals_of_run", session=AXIS)["signals"]
+    one = next(n for n in names if n.endswith(".torque"))
+    out = call("signals_of_run", session=AXIS, signals=[one], seconds=0.5, samples=20)
+    signal = out["signals"][one]
+    assert len(out["time_s"]) == len(signal["values"]) == 20 and out["time_s"][-1] == pytest.approx(0.5, abs=0.002)
+    assert signal["min"] <= min(signal["values"]) and max(signal["values"]) <= signal["max"] and signal["rms"] > 0
+    refused = calls(
+        ("signals_of_run", {"session": AXIS, "signals": [one[:-1]]}),
+        ("signals_of_run", {"session": AXIS, "signals": [one] * 11}),
+        ("signals_of_run", {"session": AXIS, "signals": [one], "seconds": 61}),
+        ("signals_of_run", {"session": AXIS, "signals": [one], "samples": 201}),
+    )
+    assert all(error for error, _ in refused) and f"did you mean {one}" in refused[0][1]
+
+
+def test_the_loops_answer_and_the_effects_are_compared():
+    rows = call("loop_response", session=AXIS)["rows"]
+    assert rows[0]["bandwidth_hz"] is None or rows[0]["bandwidth_hz"] > 0
+    step = call("loop_response", session=AXIS, what="step", points=30)
+    assert len(step["response"]) == 30 and step["rise_time_s"] > 0
+    assert len(call("loop_response", session=AXIS, what="bode", points=5)["gain_db"]) == 5
+    assert len(call("loop_response", session=AXIS, what="sweep", points=5, from_hz=20, to_hz=60)["phase_deg"]) == 5
+    refused = calls(("loop_response", {"session": AXIS, "what": "guess"}), ("loop_response", {"session": AXIS, "points": 201}))
+    assert all(error for error, _ in refused)
+    assert call("resonances", session=AXIS, points=3)["rows"][0]["mode1_hz"] > 0
+    out = call("effect_on_and_off", session=AXIS, effect="belt_stretch", top=5)
+    shares = [r["share_of_peak"] or 0 for r in out["rows"]]
+    assert len(shares) == 5 and shares == sorted(shares, reverse=True) and shares[0] > 0
+
+
+def test_the_drives_parameters_come_with_a_warning():
+    out = call("drive_parameters", session=AXIS, family="s120")
+    assert any(r["parameter"] == "p1460" for r in out["rows"]) and "check each number" in out["notes"]
+    (error, text), = calls(("drive_parameters", {"session": AXIS}))
+    assert error and "s120" in text
+
+
+@pytest.mark.slow
+def test_the_gear_ratio_the_tuning_and_the_machines_compared():
+    out = call("gear_ratio", session=AXIS, count=3)
+    assert out["best"] in [r["value"] for r in out["rows"]] and out["classic"] > 0
+    out = call("tune_loops", session=AXIS, save_as="tuned")
+    assert out["saved_as"] == "tuned" and out["motors"][0]["kp_after"] > 0
+    assert call("config_diff", session="tuned")["differences"]
+    task = "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\nlift_m = 0.025\ndwell_s = 0.05\npayload_kg = 1.0\nrate_per_min = 30\n"
+    out = call("compare_machines", task_toml=task, machines=["tuned", GANTRY], series="1FK2104")
+    assert [r["session"] for r in out["rows"]] == ["tuned", GANTRY]
+    refused = calls(("gear_ratio", {"session": AXIS, "count": 51}),
+                    ("compare_machines", {"task_toml": task, "machines": [AXIS] * 11}))
+    assert all(error and "limit" in text for error, text in refused)
+
+
+def test_recordings_are_read_only_inside_the_input_folder(tmp_path, monkeypatch):
+    inside, out_dir = tmp_path / "in", tmp_path / "out"
+    inside.mkdir()
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(out_dir))
+    # A run of the model itself as the recording: the replay finds next to no difference, the fit the config's own values.
+    seen = ks.run(ks.Config(AXIS), cycle=True, time=2.0)
+    table = np.column_stack(list(seen.values()))
+    for file in (inside / "trace.csv", tmp_path / "secret.csv"):
+        np.savetxt(file, table, delimiter=",", header=",".join(seen), comments="")
+    monkeypatch.delenv("KINEMATICS_SIM_MCP_IN_DIR", raising=False)
+    tools = (("replay_recording", {"session": AXIS}), ("fit_recording", {"session": AXIS}),
+             ("identify_drive_train", {"session": AXIS}), ("measure_machine", {"session": AXIS}))
+    assert all(error for error, _ in calls(*((t, {**a, "trace_file": "trace.csv"}) for t, a in tools)))
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(inside))
+    for name in ("../secret.csv", str(tmp_path / "secret.csv"), "missing.csv", "../missing.csv"):
+        for tool, args in tools:
+            (error, text), = calls((tool, {**args, "trace_file": name}))
+            assert error and "KINEMATICS_SIM_MCP_IN_DIR" in text, text
+    (error, _), = calls(("replay_recording", {"session": AXIS, "trace_file": "trace.csv", "map_file": "../secret.csv"}))
+    assert error
+    replayed = call("replay_recording", session=AXIS, trace_file="trace.csv")
+    assert replayed["rows"][0]["torque_rms_nm"] < 0.05 * float(np.abs(seen[next(k for k in seen if k.endswith(".torque"))]).max())
+    assert call("fit_recording", session=AXIS, trace_file="trace.csv")["rows"]
+    assert call("identify_drive_train", session=AXIS, trace_file="trace.csv")["rows"]
+    # The runs to drive go into a new folder of the output folder and nowhere else.
+    out = call("measure_machine", session=AXIS, runs_into="runs")
+    assert out["written"] and all(Path(f).is_file() and Path(f).is_relative_to(out_dir.resolve()) for f in out["written"])
+    refused = calls(*(("measure_machine", {"session": AXIS, "runs_into": to}) for to in ("runs", "../runs", ".", str(tmp_path))),
+                    ("measure_machine", {"session": AXIS}))
+    assert all(error for error, _ in refused), refused

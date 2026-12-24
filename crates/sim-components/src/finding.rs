@@ -207,9 +207,6 @@ impl Findings {
     /// The study as a report that is saved as HTML or PDF (`Report::file`).
     /// `of` says what it was made with, where it is of one machine's config.
     pub fn report(&self, machine: &str, of: Option<&Provenance>, tr: &Translations) -> Report {
-        let mut blocks = self.blocks(tr);
-        blocks.extend(crate::provenance::blocks(of, tr));
-        let title = format!("{}: {machine}", tr.tr(self.title));
-        Report { title, blocks, passed: self.passed(), not_judged: 0 }
+        Report { passed: self.passed(), ..crate::report::study(self.title, machine, self.blocks(tr), of, tr) }
     }
 }

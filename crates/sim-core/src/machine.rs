@@ -138,6 +138,20 @@ pub struct Loose {
     /// The limit it had before `limit` fell in the run, until the end of the step after (0: it did not fall): what it held
     /// beyond the new one it lets go of, a store's fall, and only the way beyond the old one is slid at the new.
     pub fell_from: f64,
+    /// The way from one tooth to the next in the output's unit, for a gear that can ratchet (a strain wave's flexspline); 0: none.
+    pub tooth: f64,
+    /// The share of `limit` that is left while such a gear's teeth ride over each other, from the mesh to the next one: it
+    /// ratchets. 0: what slips slides on.
+    pub ride: f64,
+}
+
+impl Loose {
+    /// The teeth of a gear that ratchets stand between two meshes (each a whole `tooth` of slip from the others).
+    #[inline]
+    pub fn rides(&self) -> bool {
+        let between = |teeth: f64| (teeth - teeth.round()).abs() > 1e-9;
+        self.ride > 0.0 && self.tooth > 0.0 && between(self.slipped / self.tooth)
+    }
 }
 
 impl Default for Loose {
@@ -151,6 +165,8 @@ impl Default for Loose {
             slipped: 0.0,
             heat: 0.0,
             fell_from: 0.0,
+            tooth: 0.0,
+            ride: 0.0,
         }
     }
 }
