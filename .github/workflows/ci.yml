@@ -553,4 +553,8 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
+          # By what may pass, not by what may not: jobs that no runner took ended as "abandoned", which hid a red test
+          # behind them (pull request 33, 24 December 2026).
+          for result in $RESULTS; do
+            case $result in success | skipped) ;; *) exit 1 ;; esac
+          done
