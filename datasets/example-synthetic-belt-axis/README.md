@@ -16,16 +16,13 @@ the mapping and the checker have something to run on:
 Semicolons and decimal commas, as a German Windows writes CSV. Six significant digits; the noise is Python's
 `random.Random(1).gauss(0, 0.003)`, one draw per row.
 
-Regenerated on 17 November 2026 (`sim-cli run single-axis --cycle --time 6 --every 16 --set effects.payload=false`):
-the trace of 13 November had been recorded by an older model, whose belt rang so that `fit --stiffness` read
-× 1.027 ± 0.006 against this model's 1; the trace now reads × 1.005 ± 0.006.
-The guides' bristle damping was constant then: since 13 December 2026 the default fades it
-(`effects.bristle_damping_fade`), so the dataset's `set` turns the fade off to replay it as recorded. It turns the friction feedforward off too, which
-the default has had on since 22 December 2026 (on, the replay is 0.0080 N m RMS from the trace instead of 0.0031).
+Regenerated on 24 December 2026 (`sim-cli run single-axis --cycle --time 6 --every 16 --set effects.payload=false`), when
+the machine got a catalogue pulley and belt: `fit` finds the config again, the moved mass 6.521 kg ± 0.003 (config
+6.520 kg), and `fit --stiffness` reads × 0.998 ± 0.006. The traces before it were of 13 and 17 November 2026.
 
 ```text
 sim-cli identify --trace trace.csv --map map.toml
 ```
 
-gives a total inertia of 1.049e-4 kg m² ± 0.1 % and Coulomb friction of 0.0848 N m. These are the
+gives a total inertia of 1.031e-4 kg m² ± 0.2 % and Coulomb friction of 0.0820 N m. These are the
 simulator's own values, reflected to the motor, with its gearbox losses and belt included.
