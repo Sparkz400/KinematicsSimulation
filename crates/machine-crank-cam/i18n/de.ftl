@@ -65,6 +65,7 @@ param-roller_width_m = Breite der Stößelrolle (ihr Linienkontakt) [m]
 param-contact_damping_ratio = Dämpfungsgrad des Rollenkontakts
 param-guide_friction_n = Reibung der Stößelführung [N]
 quantity-follower-gap = Spalt zwischen Stößel und Scheibe
+quantity-pin-play = Weg im ausgeschlagenen Bolzen
 quantity-follower-off-disc = Stößel von der Scheibe abgehoben (1: ja)
 machine-toggle-press = Kniehebelpresse
 machine-toggle-press-screw = Kniehebelpresse mit Kugelgewindetrieb

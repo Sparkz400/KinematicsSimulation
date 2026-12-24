@@ -779,13 +779,13 @@ arm.payload_swing_damping_nm_s_rad = [0.2, 1.0]
 base.damping_ratio_rx = [0.01, 0.05]
 base.damping_ratio_ry = [0.01, 0.05]
 base.damping_ratio_rz = [0.01, 0.05]
-base.inertia_x_kgm2 = [36.0, 96.0]
-base.inertia_y_kgm2 = [36.0, 96.0]
-base.inertia_z_kgm2 = [6.0, 16.0]
+base.inertia_x_kgm2 = [90.0, 160.0]
+base.inertia_y_kgm2 = [90.0, 160.0]
+base.inertia_z_kgm2 = [17.0, 32.0]
 base.mass_kg = [150.0, 400.0]
-base.tilt_stiffness_x_nm_rad = [6.0e5, 3.75e6]
-base.tilt_stiffness_y_nm_rad = [6.0e5, 3.75e6]
-base.tilt_stiffness_z_nm_rad = [2.52e5, 1.575e6]
+base.tilt_stiffness_x_nm_rad = [1.0e6, 6.25e6]
+base.tilt_stiffness_y_nm_rad = [1.0e6, 6.25e6]
+base.tilt_stiffness_z_nm_rad = [5.2e5, 3.2e6]
 gearbox.no_load_torque_nm = [0.4, 0.6]
 link_bending.damping_ratio = [0.01, 0.05]
 link_bending.youngs_modulus_pa = [6.5e10, 7.2e10]
@@ -806,9 +806,9 @@ damping_ratio_rz = 0.02
 damping_ratio_x = 0.02
 damping_ratio_y = 0.02
 damping_ratio_z = 0.02
-inertia_x_kgm2 = 60.0
-inertia_y_kgm2 = 60.0
-inertia_z_kgm2 = 10.0
+inertia_x_kgm2 = 100.0
+inertia_y_kgm2 = 100.0
+inertia_z_kgm2 = 20.0
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 250.0
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
@@ -817,9 +817,9 @@ pivot_m = [0.0, 0.0, 0.0]
 stiffness_x_n_m = 0.0
 stiffness_y_n_m = 0.0
 stiffness_z_n_m = 0.0
-tilt_stiffness_x_nm_rad = 1.5e6
-tilt_stiffness_y_nm_rad = 1.5e6
-tilt_stiffness_z_nm_rad = 6.3e5
+tilt_stiffness_x_nm_rad = 2.5e6
+tilt_stiffness_y_nm_rad = 2.5e6
+tilt_stiffness_z_nm_rad = 1.3e6
 
 [link_bending]
 damping_ratio = 0.02

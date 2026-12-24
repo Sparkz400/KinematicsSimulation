@@ -445,13 +445,13 @@ fn the_sag_softens_the_cable_by_ernsts_modulus() {
     // 1.283539: 77.2386 N^3; T - 1000 N = c / (2 T^2) = 3.86193e-5 N.
     assert!((c - 77.2386).abs() < 2e-3, "{c}");
     assert!((sagged(t0, c) - 1000.0 - 3.86193e-5).abs() < 1e-9);
-    let pull = robot.drum_share(sagged(t0, c), c, e, l);
+    let pull = robot.drum_share(robot.ea, sagged(t0, c), c, e, l);
     let energy = |l: f64| robot.spring_energy(s, l);
     assert!((pull + (energy(l + h) - energy(l - h)) / (2.0 * h)).abs() < 1e-5, "{pull}");
     // And slack by 1 % it still hangs: the drum's pull is the energy's derivative there too.
     let l = s.length * 1.01;
     let (e, t0) = (s.length - l, robot.ea * (s.length - l) / l);
-    let pull = robot.drum_share(sagged(t0, c), c, e, l);
+    let pull = robot.drum_share(robot.ea, sagged(t0, c), c, e, l);
     assert!(pull > 0.0 && (pull + (energy(l + h) - energy(l - h)) / (2.0 * h)).abs() < 1e-6, "{pull}");
     // At rest the platform and the drums hold with the sagged tensions (the elastic model's equilibrium).
     let (mut state, mut torque) = (Vec::new(), vec![0.0; 4]);

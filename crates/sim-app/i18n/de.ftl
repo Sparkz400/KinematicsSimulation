@@ -1388,6 +1388,7 @@ node-field-back_efficiency = Wirkungsgrad rückwärts
 node-field-body = Fährt mit Körper
 node-field-cable_chain = Zieht eine Energiekette
 node-field-carries = Trägt das Gewicht von
+node-field-clamp_at_m = Ort der Riemenklemmen [m]
 node-field-clockwise = Riemen läuft im Uhrzeigersinn
 node-field-com_drop_m = Schwerpunkt unter der Führung [m]
 node-field-drives = Antriebe und ihre Hebel [m]

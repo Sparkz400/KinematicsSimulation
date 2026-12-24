@@ -135,7 +135,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `tooth_meshing` | T E S | on | A small periodic force at the tooth-pass frequency |
 | `frame_compliance` | T E | on | One spring-mass mode of the frame in X: the portal's posts swaying under its beam, coupled to the belt both ways |
 | `base_compliance` | every machine and machine file | off | The base the whole machine stands on gives way ([`[base]`](#base)): up to six spring-mass directions under the motors' reactions and the moving masses, the tool moving with it. In series with `frame_compliance` |
-| `base_reaction` | every machine and machine file | off | With `base_compliance`: two-way. The machine feels the base's acceleration (its motors see the sway and hold against it), base and machine solved together; the base's energy is in `energy.*` and its damping in `power.*` (`power.base`). Off: one-way, the base sways under the machine |
+| `base_reaction` | every machine and machine file | off | With `base_compliance`: two-way. The machine feels the base's acceleration (its motors see the sway and hold against it), base and machine solved together; the base's energy is in `energy.*` and its damping in `power.*` (`power.base`). Off: one-way, the base sways under the machine; but where an obstacle can push (`effects.crash` with `obstacles`) the base is two-way whatever this says |
 | `z_axis_bending` | T E | off | The Z axis bends as a cantilever from the carriage (`tool_flex.z_axis_bending_stiffness_nm2`), in series with its guide's give; with `tool_flex` off it only bends. Elastic model |
 | `beam_sag` | T E | off | The X beam sags under the carriage and the Z axis as a simple span ([`[beam]`](#beam)), quasi-static, lowering the tool. Elastic model |
 | `beam_vertical_mode` | T E | off | The beam's first vertical mode with the carriage on it as one more coordinate ([`[beam]`](#beam)): rests at the `beam_sag` value, driven by the Z axis's acceleration and by the carriage's weight moving along the beam; supersedes `beam_sag`. Elastic model |
@@ -369,7 +369,7 @@ Every machine and machine file. With `effects.base_compliance` the frame or stan
 | --- | --- | --- |
 | `pivot_m` | m | The point the base tilts about, (x, y, z) in the tool pose's frame |
 | `mass_kg` | kg | Everything that sways with the base, the machine on it included: the frequency of a direction is sqrt(k / M) / 2π |
-| `inertia_x_kgm2`, `inertia_y_kgm2`, `inertia_z_kgm2` | kg m² | The same about the axes through the pivot, for the tilts |
+| `inertia_x_kgm2`, `inertia_y_kgm2`, `inertia_z_kgm2` | kg m² | The same about the axes through the pivot, for the tilts. With `effects.base_reaction` (and where an obstacle can push) it must be more than the machine's own at its start pose, else the config is refused; the machine's products of inertia come on top |
 | `stiffness_x_n_m`, `stiffness_y_n_m`, `stiffness_z_n_m` | N/m | Translation stiffness; 0 rigid |
 | `tilt_stiffness_x_nm_rad`, `tilt_stiffness_y_nm_rad`, `tilt_stiffness_z_nm_rad` | N m/rad | Tilt stiffness; 0 rigid |
 | `damping_ratio_x`, `_y`, `_z`, `_rx`, `_ry`, `_rz` | – | Damping ratio of each direction, c = 2 ζ sqrt(k M); 0.02 (welded steel) in all configs |
@@ -945,7 +945,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `guide_max_load_n` | T E S | N | Highest load on a guide (on the arm on a track: its four blocks' set, C0 over 2 of four HGH20CA, 73360 N, catalogue). The time-optimal plan keeps the guides' loads in the rigid model within it where the machine gives them (T-gantry, single axis) | `guide-load` | placeholder (T S), estimate (E) |
 | `guide_carriages` | | – | Optional: the carriages of the guide set, a whole number of at least 1, which the catalogue's guide search (`search --axes`) sizes the set with. Absent = 4 (two rails with two carriages each); a value that is not a whole number of at least 1 is refused when the config is loaded | – (the search) | absent |
 | `guide_rail_length_m` | | m | Optional: the rails' length, which the catalogue's guide search takes the installed weight from. Absent = the stroke plus two carriage lengths | – (the search's cost) | absent |
-| `guide_moment_x_nm`, `guide_moment_y_nm`, `guide_moment_z_nm` | L | N m | Optional: the guide's highest moments about the column, the tangential and the outward axis (Festo's Mx, My, Mz); an absent one leaves that moment out of the equivalent load | `guide-load`, `guide-life` | absent |
+| `guide_moment_x_nm`, `guide_moment_y_nm`, `guide_moment_z_nm` | L | N m | Optional: the guide's highest moments about the column, the tangential and the outward axis (Festo's Mx, My, Mz); an absent one leaves that moment out of the equivalent load, and with an offset of the rods' joints the verdicts say so | `guide-load`, `guide-life` | catalogue: 36, 97, 97, Festo's data sheet of the EGC-80-TB-KF (556814), My and Mz 97 to 228 by the slide, the lower ends |
 | `guide_dynamic_load_rating_n` | T E S | N | Dynamic load rating C of the life estimate L10 = (C / P)³ · 50 km (on the arm on a track: four HGH20CA, 108400 N, catalogue) | `guide_life_km` of `analyze`; in hours `guide-life` | placeholder (T S), estimate (E) |
 | `required_life_h` | T E S | h | The life bearings, gearbox, gearing and guide are to last. 20000 h in all three, the life Siemens rates its planetary gearboxes' planet bearings for | `pulley-bearing-life`, `gearbox-life`, `gearbox-gearing-life`, `motor-bearing-life`, `guide-life` (each passes at or above it) | choice |
 | `bearing_reliability_percent` | T E S | % | Reliability of the two bearing lives: the life factor a1 of ISO 281 turns their L10 (90 %) into the life this share of bearings reaches (0.64 at 95 %, 0.25 at 99 %). 90 to 99.95; 90 in all three, which leaves the lives as they were | `pulley-bearing-life`, `gearbox-life` | choice |
@@ -1229,7 +1229,7 @@ The linear delta's config ([`machine-delta-linear/default.toml`](../crates/machi
 | `plate_radius_m` | m | Centre of the plate to a rod pair's centre, r. The equations use e = R − r | 0.07 |
 | `rod_m` | m | Rod length, carriage joint to plate joint (the parallelogram's centre line), L | 1.1 |
 | `rod_spacing_m` | m | Distance of the two rods of a pair; for the 3D view only | 0.08 |
-| `rod_joint_along_m`, `rod_joint_outward_m`, `rod_joint_tangent_m` | m | Where the rod pairs' joints stand from the guide's centre, along the column, outward (away from the axis) and tangentially. The pull's moments about the guide's centre are Mx (about the column), My (tangential axis), Mz (outward axis), signals `carriage.<id>.guide_moment_x/y/z`; with the ratings `guide_moment_x_nm`, `_y_`, `_z_` they enter the equivalent load P = F + `guide_max_load_n` · Σ\|M\|/M_max, the guide's load, its verdict and its friction's load. 0: the force through the centre | 0, 0, 0, estimates (the EGC-80's ball studs' standoff is not in the sources) |
+| `rod_joint_along_m`, `rod_joint_outward_m`, `rod_joint_tangent_m` | m | Where the rod pairs' joints stand from the guide's centre, along the column, outward (away from the axis) and tangentially. The pull's moments about the guide's centre are Mx (about the column), My (tangential axis), Mz (outward axis), signals `carriage.<id>.guide_moment_x/y/z`; with the ratings `guide_moment_x_nm`, `_y_`, `_z_` they enter the equivalent load P = F + `guide_max_load_n` · Σ\|M\|/M_max, the guide's load, its verdict and its friction's load. So far off that the friction would load the guide with more friction than it is (a jam), the config is refused by the key. 0: the force through the centre | 0, 0, 0, estimates (the EGC-80's ball studs' standoff is not in the sources) |
 | `column_incline_deg` | ° | The columns' lean from the vertical, positive with their tops towards the axis, negative away from it; below 60° either way. The carriage's place (`carriage_top_m`, `stroke_m`) is then its travel along the column, its joint standing at that times cos α; `column_radius_m` is measured at z = 0. Not an estimate: a choice of design, no bound | 0 (upright; Festo gives no angle for the EXPT) |
 | `carriage_top_m` | m | The carriages' upper stop: their joints' travel along the column from z = 0 (upright: the joints' height) | 0.0 |
 | `stroke_m` | m | The carriages' stroke below it | 0.7 |
@@ -1412,8 +1412,8 @@ crank-cam machines and the mover track, which have the key too; off as shipped) 
 arms' configs): each link from its joint to the next joint (the flange after the last) bends as a cantilever, in the
 plane its joint turns it in; its own URDF mass spread along it, everything beyond at its tip. One-way each bend has two
 modes, a Ritz pair over the static shapes under a tip force and a tip moment (its first within 0.48 % of the exact
-beam's frequency, the static sag exact); two-way the exact first mode alone. Signals `link.<n>.bend` (m, the first
-mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the first mode's, in and across the joint's plane), `link.<n>.bend_across`,
+beam's frequency, the static sag exact); two-way one coordinate, which the second shape follows, as exact in both. Signals `link.<n>.bend` (m, the first
+mode's tip deflection), `link.<n>.bend_2` (one-way, the second mode's coordinate), `link.<n>.bend_static` and `link.<n>.bend_across_static` (two-way, the tip's static deflection beside the coordinate's, in and across the joint's plane), `link.<n>.bend_across`,
 `link.<n>.bend_across_2` (m) and `link.<n>.twist` (rad) for the other directions. Estimates: cast aluminium. `effects.link_bending_reaction` (in the same configs, off as shipped;
 acts only with `effects.link_bending`): the bending acts back on the joints, joints, gearboxes and links one coupled
 system, the bending's energy and its damping (`power.link_bending`) in the machine's; off, the bending is one-way.
@@ -1529,7 +1529,7 @@ least damping keeps 6 dB without friction, where 0.4 kept 5.5 at the start pose;
 screw's damping and its stiffness at the nut: 127.7 Hz, 100.0 degrees, 7.78 dB, across the bounds at least 90.1 degrees and 7.48 dB, the same on 28 November, at the poses the cycle stops at without the payload at least 86.0 degrees and 7.64 dB; 145 Hz, 89 degrees, 10.6 dB before: the coupling's damper bridging its own spring, not the screw's too, 60e59797, and the screw's stiffness at the nut, ddd3bbc9); `profile.vertical_axis` "z". The tool pose, `start.pose` and the targets are x, y, z (m), rx,
 ry, rz (rad, a rotation vector); `[axis.x]`, `[axis.y]`, `[axis.z]` take `max_velocity_m_s`, `max_acceleration_m_s2`,
 `max_jerk_m_s3` (0.2, 3, 100, estimates), `[axis.rx]`, `[axis.ry]`, `[axis.rz]` the same in rad (0.8, 10, 400,
-estimates). Its own effect: `rotor_gyroscopic` (off as shipped, since on it moves the default cycle's peak torques by up to 0.078 %; each leg's rotor, spinning along its leg, turns with it and pushes the platform by the couple F = J i q' (u × u') / L at its joint, which does no work; off, the spin is in the frame's momentum only; a config without the key has it off). Effects as on the ball screw axis: `joint_elasticity` (each leg's coupling, screw, nut and bearings
+estimates). Its own effect: `rotor_gyroscopic` (off as shipped, since on it moves the default cycle's peak torques by up to 0.034 %; each leg's rotor, spinning along its leg, turns with it and pushes the platform by the couple F = J i q' (u × u') / L at its joint, which does no work; off, the spin is in the frame's momentum only; a config without the key has it off). Effects as on the ball screw axis: `joint_elasticity` (each leg's coupling, screw, nut and bearings
 stretch; off: the rigid reference model), `joint_friction` (the rod's guide and the nut's preload), `hard_stops` (the
 legs' stroke ends), the gearbox and motor effects; shipped as there. Its own keys (all estimates; the masses and the
 legs' friction bounded):
@@ -1807,7 +1807,7 @@ Its own keys (estimates, each with a `[bounds]` entry where it is a part's prope
 | `effects.bridge_skew` | true/false | The bridge a rigid girder on two end carriages with a drive each (the bridge's command shared equally), the wheels' lateral stiffness holding the skew; signals `bridge.skew_angle`, `bridge.travel_a/b`, `bridge.torque_a/b` | false |
 | `crane.floor_friction_coefficient` | – | With `effects.floor_contact`: Coulomb friction of the standing load on the floor (smoothed over `rolling_smoothing_m_s`) | 0.3 |
 | `crane.hook_block_friction_coefficient` | – | With `effects.hook_block` and `effects.floor_contact`: Coulomb friction of the hook block rubbing along the payload's faces (smoothed over `rolling_smoothing_m_s`) | 0.3 |
-| `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass | 1.0 |
+| `crane.sling_length_m` | m | With `effects.hook_block`: the sling from the hook block to the load's centre of mass. With `effects.floor_contact` a pick with the hook block higher over the floor (`crane.floor_height_m`) than this is refused | 1.0 |
 | `crane.bridge_gauge_m`, `bridge_wheelbase_m` | m | With `effects.bridge_skew`: the rails' distance and an end carriage's wheelbase | 5.6, 2.0 |
 | `crane.bridge_wheel_lateral_stiffness_n_m` | N/m | With `effects.bridge_skew`: the lateral stiffness of one carriage's wheels; the girder's yaw is held with k b^2 / 2 per rad | 2e6 |
 | `crane.bridge_skew_damping_ratio` | – | With `effects.bridge_skew` and `effects.guide_friction`: the flanges' damping of the yaw, as a share of the critical | 0.05 |
@@ -1969,8 +1969,10 @@ refused (`error-fault-unknown-part`, `error-fault-unknown-kind`), and so is one 
 | `screw` | `nut_loose` | severity × law of play between nut and carriage | `nut_play_at_full_m` (0.2 mm) |
 | `screw` | `bearing_play` | severity × law of axial play in the fixed bearing | `bearing_play_at_full_m` (0.1 mm) |
 | `joint` | `pin_wear` | severity × law of clearance in the pins or balls between arm (leg, crank) and rod, as play at the drive over the arm's length: parallel SCARA, deltas, hexapods, tripod | `pin_clearance_at_full_m` (0.2 mm) |
+| `telescope` | `worn` | severity × law of play in the splines of a delta's telescopic shaft, about the shaft | `telescope_play_at_full_rad` (0.0087 rad) |
+| `cardan` | `worn` | the same in its cardan joints | `cardan_play_at_full_rad` (0.0052 rad) |
 
-The signals `fault.active_count`, `fault.severity_max`, `fault.tripped` and `fault.energy` are always there (0 without faults).
+The signals `fault.active_count`, `fault.severity_max`, `fault.tripped`, `fault.energy` and `fault.part_slid` (how far the part has slid on its tool, m) are always there (0 without faults).
 What setting a fault takes out of the machine's stored energy (a part that is softer or gone) and the friction heat of a loose connection that slips are the budget's row `fault`.
 On the command line `--fault PART:KIND[:SEVERITY[:START_S]]` (severity 1 and start 0 where left out; may repeat) is the same as `--set 'fault=[{part=..., kind=..., ...}]'`. `sim-cli faults MACHINE` (with the `--set` or `--config` of the run) lists every part and kind the machine takes, each with `ok` where this config takes it, else the refusal key (`error-fault-needs-effect` with the switch to turn on, `error-fault-needs-value` with the config keys it lacks), tab-separated.
 
@@ -2036,9 +2038,22 @@ Built so far. **Every machine's drives** take faults on the part `motor.<id>` (t
 | `payload` | `mass_error` | the plant's payload weighs `1 + severity × payload_mass_at_full` times the configured mass; the controller still believes the configured one | `payload` |
 | `payload` | `cog_shift` | the payload's centre of gravity is `1 + severity × cog_shift_at_full` times as far from the platform's centre as the config says (`mass.payload_offset_m`); refused on a machine that has no such value (today the tripod alone) | `payload` |
 | `payload` | `drop` | from severity 0.5 the payload is gone from the plant while the controller goes on thinking it holds it; its energy is booked in the row `fault` | `payload` |
+| `payload` | `slips` | the friction under a part that stands on its tool (`payload.product.support = "stands"`, a wafer on its pads) falls to `pad_friction_left_at_full` (0.3): the part slides where the tool asks for more, and is off it after `part_lost_at_m` (20 mm); the signal `fault.part_slid` says how far. Refused with `effects.gripper_dynamics`, where the part hangs in the grip | `payload` |
+| `payload` | `stuck` | severity × the payload stays in the gripper when it lets go | `payload` |
+| `gripper` | `cup_leaks` | a torn lip lets in `cup_leak_at_full` (3) times the generator's flow at its end vacuum p_v: the cup keeps p_v / (1 + 3 severity). What asks more of the cup or the jaws than they hold falls, until the next grip. With `effects.gripper_dynamics` this and the three below act in the simulated gripper, which says what slips and what is lost | `payload`, a `[gripper]` of kind `"vacuum"` with all its values |
+| `gripper` | `supply_low` | the generator's end vacuum falls to `vacuum_left_at_full` (0.3) | the same |
+| `gripper` | `jaws_worn`, `spring_weak` | the jaws' friction falls to `jaw_friction_left_at_full` (0.3), their force to `gripper_force_left_at_full` (0.3) | `payload`, a `[gripper]` of kind `"mechanical"` with `grip_force_n` and `friction_coefficient` |
 | `process` | `force_spike` | every `process.force*` value is `1 + severity × process_force_at_full` times what the config says; for a spike use an intermittent `pattern` with a short duty | `process_force` |
 | `ambient` | `rise` | `thermal_feedback.ambient_c` is severity × `ambient_rise_at_full_k` higher on the plant (the controller expects the configured air) | `thermal_feedback` |
 | `ambient` | `drop` | `thermal_feedback.ambient_c` is severity × `ambient_drop_at_full_k` (25) lower: cold grease | `thermal_feedback` |
+
+**Base, frame and floor** (every machine):
+
+| Part | Kind | Model | Needs |
+| --- | --- | --- | --- |
+| `base` | `not_level` | the machine stands severity × `level_error_at_full_rad` (0.005) out of level about x and about y: its weight has a part along its axes, which the controller does not know of | – |
+| `frame` | `warmed` | the frame is severity × `frame_warmed_at_full_k` (15 K) warmer than its foot and grows by `frame_expansion_1_k` (12e-6, steel) over `frame_half_width_m` (0.5) and `frame_height_m` (1.5): the tool is that far off in the room | – |
+| `floor` | `vibrates` | the floor swings along x, y and z at up to severity × `floor_speed_at_full_m_s` (2 mm/s), `floor_vibration_hz` (10) times a second | `base_compliance` |
 
 **Wear** (every machine, `crates/sim-components/wear.toml`): a rule per kind scales the config values it finds by key (`*` any run of characters, `?` one) by `1 + severity × (law - 1)`, in steps of 0.05, and the machine is rebuilt from the scaled config, so what a machine derives from a value follows it; the controller keeps the values it was built with (it is not told, unless `fault_options.controller_knows`). A machine with none of the values refuses the fault (`error-fault-needs-value`, naming the keys), and so does one where none of the effects that make the model read them is on (`error-fault-needs-effect`).
 
@@ -2118,6 +2133,43 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `linear_motor` | `chips` | friction F sin² | `chips_drag_at_full` (0.02) of the magnets' attraction over 30 mm |
 | `rack` | `broken_tooth`, `segment_joint`, `pitch_error` | E sin² at the tooth; E more beyond the joint; E sin(2π x / P) all along | 0.3 mm and 0.1 mm over 6.7 mm; 0.05 mm with P = 0.5 m |
 | `screw` | `lead_error` | E x, from `position_m` | 0.1 mm per metre |
+| `stop` | `moved` | the end stop at the upper end of the axis's travel stands further in than it should (needs `hard_stops`) | `stop_moved_at_full_m` (50 mm), `_rad` (0.2) |
+| `hose` | `stiff` | a turning axis's hose package pulls it back to `position_m` (rad; by default where it starts) like a spring | `hose_stiffness_at_full_nm_rad` (20) |
+| `hose` | `snagged` | caught on something it holds the axis back beyond `position_m` alone | `hose_snag_stiffness_at_full_nm_rad` (500) |
+
+**Parts of one machine.** `sim-cli faults MACHINE` lists them with what they need. `<n>` counts from 1.
+
+| Part | Kind | Model | Law at severity 1 | Needs |
+| --- | --- | --- | --- | --- |
+| `link.<n>` (arms) | `tube_filled` | the link's mass and inertia | `link_filled_mass_at_full` (1.5 times) | – |
+| `link.<n>` | `bearing_play` | worn bearings let the link tip across its joint's axis, to the side its load leans | `bearing_tilt_at_full_rad` (0.002) | – |
+| `link.<n>` | `dented` | its bending stiffness | `dent_stiffness_left_at_full` (0.7) | `link_bending` |
+| `link.<n>` | `yields` | above the moment of the law / severity at its joint it bends, against `link_yield_damping_nm_s_rad` (2000), and stays bent: a crash that leaves its mark | `link_yield_moment_at_full_nm` (300) | `joint_elasticity` |
+| `joint` (arms) | `bolts_loose` | play of a link on its gearbox's flange, about the joint and across it | `link_bolt_play_at_full_rad` (0.004) | – |
+| `bar.<n>` (arms with a bar) | `joint_loose` | the pins' clearance over the lever: play in the bar's rocking | `pin_clearance_at_full_m` (0.2 mm) | `bar_rocking` |
+| `rod.<n>` (deltas with three pairs of rods) | `joint_seized` | its ball holds the platform's tilt by a moment | `joint_grip_at_full_nm` (1) | what `rod_break` needs |
+| `rod.<n>` | `joint_worn` | the ball moves in its socket all round, and comes out above `worn_socket_hold_at_full_n` (400) / severity | `socket_play_at_full_m` (0.2 mm) | the same |
+| `rod.<n>` | `springs_weak` | the socket lifts off the ball above the pull the springs have left, and is off it after `socket_depth_m` (5 mm) | `rod_springs_hold_at_full_n` (40) | the same |
+| `rod.<n>` | `joint_released` | the rod is off its ball: the platform has five left, the rod hangs from its other end | – | the same |
+| `rod.<n>` (also D2 and H4) | `length_error`, `bent` | made too long; bowed, so too short by (π b)² / 4 l and softer | `rod_length_error_at_full_m` (0.5 mm); `rod_bow_at_full_m` (10 mm), `rod_bending_stiffness_nm2` (52.7) | – or the same |
+| `arm.<motor>` (deltas with arms) | `length_error` | an upper arm made too long | `arm_length_error_at_full_m` (0.5 mm) | – |
+| `belt.<n>` (linear delta, T-gantry) | `cut` | one section of one belt | – | `belt_stretch` |
+| `stop.<n>`, `stop.x`, `stop.y` (linear delta, crane) | `moved` | the stop of that carriage | `stop_moved_at_full_m` (50 mm) | `hard_stops` |
+| `cable.<n>` (cable robot) | `slack` | its winch has paid out too much | `cable_paid_out_at_full_m` (10 mm) | `cable_stretch` |
+| `cable.<n>` | `stretched` | longer for good, and softer | `cable_creep_at_full` (0.005), `cable_stretched_stiffness_left_at_full` (0.8) | the same |
+| `cable.<n>` | `frayed` | fewer strands: softer, and it snaps above what is left of `cable.breaking_load_n` | `strand_stiffness_left_at_full` (0.7), `cable_strength_left_at_full` (0.3) | the same |
+| `cable.<n>` | `pulley_detached` | from severity 0.5 the cable runs straight from its drum to the platform | – | the same |
+| `cable.<n>` | `caught` | it hangs on something halfway, which holds a difference in pull | `cable_snag_grip_at_full_n` (200) | the same |
+| `wheel.bridge`, `wheel.trolley`, `wheel.side_b` (crane) | `slip` | a greasy rail: the wheels pass the law's share / severity of the motor's peak torque; `side_b` the far side alone, with `bridge_skew` | `wheel_grip_share_at_full` (0.1) | – |
+| `hook` (crane) | `caught` | the hook block hangs on something where it is | `hook_snag_stiffness_at_full_n_m` (5e5) | – |
+| `tool` (T-gantry) | `loose_on_flange` | play of the Z axis with its tool before the lean's spring holds it | `tool_play_at_full_m` (0.2 mm) | `tool_flex` |
+| `roll.unwind`, `roll.rewind` (winder) | `core_slip` | the roll slides on its shaft above a share of the web tension's torque at the full roll, `core_grip_share_sound` (3) falling to the law | `core_grip_share_at_full` (0.5), `core_stiffness_nm_rad` (2e4) | `web_stretch` |
+| `brake.unwind`, `brake.rewind` (winder) | `stuck_open` | from severity 0.5 that roll's brake does not engage | – | `holding_brake` |
+| `dancer` (winder) | `pressure_lost` | the air of the dancer's cylinder | `dancer_pressure_left_at_full` (0.1) | – |
+| `cam` (disc cam) | `worn` | the lift falls short, in proportion to itself | `cam_wear_at_full_m` (0.3 mm) | – |
+| `rod` (slider-crank) | `bearing_worn` | clearance in the pin at the slider, a stiff contact on either side | `crank_pin_clearance_at_full_m` (0.2 mm), `crank_pin_stiffness_n_m` (1e8), `crank_pin_damping_ratio` (0.1) | – |
+| `toggle` (toggle press) | `pin_worn` | the same at the ram | the same | – |
+| `valve.<cylinder>` (pneumatics) | `stuck` | from severity 0.5 the valve stays in the position it has, a proportional one at its opening | – | – |
 
 **Parameters that are wrong** (rules of `wear.toml`, not in the maintenance slider, and the belt's build errors):
 
@@ -2136,6 +2188,10 @@ The others sit at `position_m` of an axis (`guide.x`; without a selector the axi
 | `telescope` | `jammed` | the telescope's slide friction from severity 0.5 | `seized_friction_at_full` (1000) | `telescope_friction` |
 | `linear_motor` | `gap_closed`, `gap_opened` | the attraction on the guide; the motor's force constant and back-EMF with the root of it | `attraction_up_at_full` (1.3), `attraction_left_at_full` (0.7) | – |
 | `web` | `wrinkled` | `web.modulus_pa` (the tension runs in the strips that are tight; the web's mass is all there) | `web_width_carrying_at_full` (0.5) | `web_stretch` |
+| `stop` | `damaged` | the end stops' stiffness and damping | `stop_left_at_full` (0.1) | `hard_stops` |
+| `joint_stop` | `moved` | the range a joint's stops leave (`joint.max_angle_deg`, a leg's or a dancer's stroke, a drum's capacity) | `stop_range_left_at_full` (0.8) | `hard_stops` |
+| `crossbeam` | `bolts_loose` | the bridge's stiffness against going askew | `crossbeam_stiffness_left_at_full` (0.2) | `gantry_yaw`, `bridge_skew` |
+| `upper_arm` | `dented`, `tube_filled` | a delta's upper arms: their bending stiffness; their mass and inertia | `dent_stiffness_left_at_full` (0.7), `link_filled_mass_at_full` (1.5) | `link_elasticity`, `arm_bending`; – |
 | `guide` | `rail_sag` | `beam.bending_stiffness_nm2` (a rail that lost a support spans twice the length: 1 / 2³) | `rail_stiffness_left_at_full` (0.125) | `beam_sag`, `beam_vertical_mode` |
 
 `pulley/misaligned` and `belt/flange_rub` push the pulley's bearing sideways by severity × `belt_side_load_at_full` (0.5) of its radial load, which counts in its equivalent load (`radial_load_equivalent`, and with it the bearing's life). The winder's `roll.unwind` and `roll.rewind` take `eccentric`: the roll's core sits severity × `roll_eccentricity_at_full_m` (1 mm) off its shaft, so the web winds up more and less once per revolution (needs `web_stretch`). `guide/play` and `guide/rail_bowed` are refused on a machine with one linear axis alone (`error-fault-needs-cross-axis`): nothing stands across it that could show them. The winder's `dancer` takes `sensor_drift`: its position sensor reads severity × `dancer_sensor_offset_at_full_m` (5 mm) too much, and the position loop trims the dancer that far to the other side (needs `dancer.position_loop`).
@@ -2231,7 +2287,8 @@ On a gripper of kind `"vacuum"`, `parts.cup` and `parts.ejector` put a catalogue
 | `vent_flow_m3_s` | m³/s | The flow that vents the cup (an ejector pulse: about four times the suction flow) | 6.67e-4 |
 | `release_pressure_pa` | Pa | The vacuum at which the part is let go, below `vacuum_pa` | 10000 |
 | `cup_area_m2` | m² | The cup's effective area (30 mm: 7.07e-4) | 7.07e-4 |
-| `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2) | 0.5 |
+| `friction_coefficient` | – | The cup's friction on the part sideways (rubber on dry sheet metal 0.5, on oily 0.1 to 0.2); the jaws' for the faults of `gripper` | 0.5 |
+| `grip_force_n` | N | Jaws: the force of each jaw. Only the faults `gripper/jaws_worn` and `gripper/spring_weak` read it, and refuse without it | 60 |
 
 With `effects.gripper_dynamics` the table also has the keys below (as shipped in `machines/gripper-portal.toml`, all of them
 [estimate]); `close_s` and `open_s` are then not read. The model is "The gripper as a moving body" in the
@@ -2272,10 +2329,10 @@ value below (`crates/sim-components/src/practice.toml`), an estimate that the re
 | `class` | `"m"` | Lengths without a tolerance of their own: the class `"f"`, `"m"`, `"c"` or `"v"` of ISO 2768-1 for the length's size (0.2, 0.5, 1.2, 2.5 mm from 120 to 400 mm) |
 | `distribution` | `"normal"` | `"normal"`: the tolerance is three standard deviations. `"uniform"`: every value between its ends is as likely |
 | `angle_rad` | 0.0029 | Angles of the config, ± |
-| `joint_place_m` | 0.0005 | A robot's joint against the one before, ± along x, y and z, where the config has no lengths because a URDF file has them |
+| `joint_place_m` | 0.0005 | How far a joint is off its place, ±: a robot's against the one before and its flange against the last joint, along x, y and z, where the config has no lengths because a URDF file has them; on the legs of a parallel machine (arm's axis or carriage, elbow, platform joint) in the directions in which no length of the config places it |
 | `zero_m`, `zero_rad` | 0.0001, 0.0003 | How exactly an axis is set to its zero, ±: a slide, and a joint at its output side |
 | `pitch_m_per_m` | 0.000167 | Pitch error of screw, rack, belt or scale per travel from zero, ±. The default is a rolled screw of class C7, 0.05 mm in 300 mm; a ground C3 has 0.008 mm |
-| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a robot's joint axis out of its direction, ± |
+| `squareness_rad` | 0.0002 | Straight axes out of square with each other, and a joint's axis out of its direction, ±: a robot's, and on a parallel machine that of an arm or a carriage's rail |
 | `straightness_m_per_m` | 0.000015 | How far an axis runs out of a straight line, from peak to peak per length of its travel. The default is the rail alone, class Normal |
 | `[[tolerances.of]]` | none | A dimension's own tolerance: `key`, its path in the config (`"geometry.rod_m"`, one of a list as `"geometry.offset_m[2]"`), and `plus_minus` in the unit of that key. A key that moves no tool is refused |
 

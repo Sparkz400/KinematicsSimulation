@@ -77,6 +77,8 @@ struct Jaws {
     damping: f64,
     /// The force at which the grip counts as made, N.
     made: f64,
+    /// The share of their drive's force there is (`gripper/spring_weak`).
+    left: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -89,6 +91,8 @@ struct Cups {
     /// The vacuum at which the grip is made and at which it is let go, Pa.
     made: f64,
     released: f64,
+    /// The generator's suction flow as a share of its and the leak's.
+    own: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -148,7 +152,7 @@ impl Jaws {
                     area * (now.pressure[0] - now.pressure[1])
                 }
             };
-            let free = push - self.touch(now);
+            let free = self.left * push - self.touch(now);
             // Dry friction: it stops the jaw and holds it up to its level.
             let speed = now.speed + h * free / self.mass;
             let drag = h * self.friction / self.mass;
@@ -243,6 +247,7 @@ impl Kind {
                     vent: volume / get("vent_flow_m3_s")?,
                     made: get("holding_pressure_pa")?,
                     released: get("release_pressure_pa")?,
+                    own: flow / all,
                 }))
             }
             Some("mechanical") => {
@@ -273,6 +278,7 @@ impl Kind {
                     stiffness,
                     damping: 2.0 * share("finger_damping_ratio")? * (stiffness * mass).sqrt(),
                     made: get("grip_force_n")?,
+                    left: 1.0,
                 }))
             }
             _ => Err(ConfigError::Invalid("gripper.kind".into())),
@@ -307,6 +313,8 @@ struct Swing {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Grasp {
     kind: Kind,
+    /// The gripper and its friction as built, without a fault.
+    sound: (Kind, f64),
     mass: f64,
     inertia: V3,
     centre: f64,
@@ -367,6 +375,7 @@ impl Grasp {
             now: if closed { kind.closed(cfg.positive("sim.dt_s")?) } else { kind.open() },
             closed,
             kind,
+            sound: (kind, get("friction_coefficient")?),
             mass,
             inertia,
             centre,
@@ -389,6 +398,20 @@ impl Grasp {
             (self.now, self.swing, self.motion) = (old.now, old.swing, old.motion);
             (self.closed, self.placed) = (old.closed, old.placed);
         }
+    }
+
+    /// With the gripper's faults (`letting_go`): a leak as a share of the generator's flow, and what is left of the generator's end
+    /// vacuum, of the jaws' friction and of their drive's force.
+    pub fn weaken(&mut self, [leak, vacuum, friction, force]: [f64; 4]) {
+        let (kind, mu) = self.sound;
+        self.kind = match kind {
+            Kind::Cups(c) => {
+                let all = 1.0 + leak * c.own;
+                Kind::Cups(Cups { vacuum: vacuum * c.vacuum / all, fill: c.fill / all, ..c })
+            }
+            Kind::Jaws(j) => Kind::Jaws(Jaws { left: force, ..j }),
+        };
+        self.friction = friction * mu;
     }
 
     /// The step's sub-steps, by the stiffest of the part's springs.
@@ -742,6 +765,22 @@ mod tests {
         let slow = sped_up(&config("mechanical", &edits), 0.0, 0.05).2;
         near(slow.slipped(), 0.5 * 3.80665 * 0.05 * 0.05, 0.03, "slip");
         assert_eq!(sped_up(&config("mechanical", &edits[1..]), 0.0, 0.05).2.slipped(), 0.0);
+    }
+
+    /// The same with sound jaws of friction 0.5 worn to a tenth of it (`gripper/jaws_worn`).
+    #[test]
+    fn a_part_falls_through_worn_jaws() {
+        let cfg = config("mechanical", &["gripper.compliance_damping_ratio = 1.0"]);
+        let slip = |left: f64| {
+            let mut grasp = sped_up(&cfg, 0.0, 0.01).2;
+            grasp.weaken([0.0, 1.0, left, 1.0]);
+            (0..(0.05 / DT) as usize).for_each(|_| {
+                grasp.push(&[0.0; 3], &[0.0; 3], true, 1.0, DT);
+            });
+            grasp.slipped()
+        };
+        near(slip(0.1), 0.5 * 3.80665 * 0.05 * 0.05, 0.03, "slip");
+        assert_eq!(slip(1.0), 0.0);
     }
 
     /// Without its switch, or with effects.payload off, there is none; without effects.gripper_time it is refused.

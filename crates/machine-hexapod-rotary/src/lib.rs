@@ -910,6 +910,23 @@ impl Mechanism for RotaryPlatform {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The joints' radii and half angles place them in their planes, `geometry.axis_turn_deg` turns the crank's axis in the
+    /// base's: a crank's axis can be off in height, its tip along the axis, a platform joint square to the platform, and the
+    /// axis can lean out of the base's plane.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let Some(legs) = self.geo.legs(tool) else { return Vec::new() };
+        let normal = mul(&Geometry::rotation(tool), Z);
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: legs[i].tip,
+            foot: legs[i].joint,
+            top_off: vec![Z, self.geo.axis[i]],
+            foot_off: vec![normal],
+            pivot: self.geo.base[i],
+            leans: vec![self.geo.dir[i]],
+        };
+        (0..6).map(leg).collect()
+    }
     fn dynamics(&self, q: &[f64], qd: &[f64], mass: &mut [f64], bias: &mut [f64]) {
         let Some((m, k)) = self.motion(q, qd).and_then(|m| crank_rates(&m.at.lu, &m.at.legs).map(|k| (m, k))) else {
             mass.fill(f64::NAN);
@@ -1017,6 +1034,7 @@ impl Mechanism for RotaryPlatform {
             });
             let spin = mul(&own, w);
             (0..3).for_each(|k| f.angular[k] += spin[k]);
+            sim_components::base::add_inertia(&mut f, &own);
         }
         for (i, leg) in m.at.legs.iter().enumerate() {
             let (v_low, v_high) = (scale(leg.t, qd[i]), add(v, cross(w, leg.b)));

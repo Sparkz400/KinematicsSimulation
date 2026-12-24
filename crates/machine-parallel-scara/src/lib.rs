@@ -911,6 +911,23 @@ impl Machine for ParallelScara {
     fn own_legs(&self) -> bool {
         true
     }
+    /// The radii place the joints along the line between the arms' axes: axes and plate joints can be off square to it.
+    /// An axis that leans takes its elbow out of the arms' plane alone, square to the forearm.
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        let p = [tool[0], tool[1]];
+        let Some(t) = self.legs.inverse(p) else { return Vec::new() };
+        let of = |v: V2| [v[0], v[1], 0.0];
+        let leg = |i: usize| sim_core::Leg {
+            motor: i,
+            top: of(self.legs.elbow(i, t[i])[0]),
+            foot: of(p),
+            top_off: vec![of([0.0, 1.0])],
+            foot_off: vec![of([0.0, 1.0])],
+            pivot: of([SIDE[i] * self.legs.e, 0.0]),
+            leans: Vec::new(),
+        };
+        (0..2).map(leg).collect()
+    }
     /// In the tool's frame (x, y in the plane, z up): the plate with all it carries at the tool's (x, y), of it the Z
     /// stroke's carriage and payload moving up at the tool's z; the arms turning about their joints at +-base radius,
     /// about -+z, their rotors with them; the stroke's rotor, the tool's turn and its rotor about z.
@@ -925,7 +942,6 @@ impl Machine for ParallelScara {
         for (e, x) in self.extras.iter().enumerate() {
             let state = self.extra_state(s, e);
             let (q, v, spin) = (state[0], state[1], x.rotor(state).1);
-            let rotor = x.joint.rotor_inertia;
             if x.screw.is_some() {
                 let moved = x.mass(self.payload_share);
                 plate -= moved;
@@ -933,7 +949,7 @@ impl Machine for ParallelScara {
             } else {
                 add_spin(&mut f, [0.0, 0.0, 1.0], x.mass(self.payload_share), v);
             }
-            add_spin(&mut f, [0.0, 0.0, 1.0], rotor, spin);
+            add_spin(&mut f, [0.0, 0.0, 1.0], x.joint.spin(), spin);
         }
         // The forearms as the rods they are, whatever share of their inertia the lumped dynamics put at the elbow: a
         // sixth at each end and two thirds at the middle give a rod's momentum, first moment and angular momentum. What

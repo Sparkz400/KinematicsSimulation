@@ -227,92 +227,92 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | **Arm link broken** (fracture at a section) | link mass beyond the break detaches, lever lost | NEW: link split into two bodies | arm drops, drive blocked or runaway | built: `link.<n>/link_break` on the joint kit's arms (six-axis arms, SCARA, palletiser, arm on track): what is beyond the break falls, the lever is shorter; an upper arm of the D3 and D4: `arm.<id>/arm_break` |
 | Link cracked (stiffness down before breaking) | link bending stiffness down | `link_bending`, `link_elasticity`, `arm_bending` scale | sag, vibration | built: `link.<n>/crack` (needs `link_bending`; breaks through above its strength), `structure/loosening` (arm and tool stiffness keys) |
 | Link bent (permanent deformation after a crash) | tool pose off by a fixed error | NEW: link offset | accuracy off | built: `link.<n>/bent` (a kink in the link's middle; the controller does not know). It comes on as a fault, not by itself out of a crash |
-| Link tube dented or hollow filled | mass, inertia change | `arm_tube_inertia` | | not built |
-| Link bolts loose | stiffness down, play, clicks | NEW joint stiffness / play | | built: `structure/loosening` (stiffness); not built (Phase 4): the play |
-| Joint bearing play (worn) | backlash at the joint | `joint_friction`, NEW play | | built: `joint/pin_wear` (parallel SCARA, D2); not built: a serial arm's own bearings (`gearbox/backlash_onset` is the nearest) |
+| Link tube dented or hollow filled | mass, inertia change | `arm_tube_inertia` | | built: `link.<n>/tube_filled` (mass and inertia), `link.<n>/dented` (the bending stiffness; needs `link_bending`); a delta's `upper_arm/tube_filled`, `upper_arm/dented` |
+| Link bolts loose | stiffness down, play, clicks | NEW joint stiffness / play | | built: `structure/loosening` (stiffness), `joint/bolts_loose` (the play on the flange's bolts, about the joint and across it) |
+| Joint bearing play (worn) | backlash at the joint | `joint_friction`, NEW play | | built: `link.<n>/bearing_play` (a serial arm's joint tips across its axis), `joint/pin_wear` (parallel SCARA, D2) |
 | Joint bearing seized | joint locked | S | | built: `joint/seized` |
 | Joint friction up | | `joint_friction` scale | | built: `friction/lubrication_loss` (joint friction) |
-| Joint hard stop moved, damaged | `hard_stops` | | | not built |
-| Joint cable (hose package) stiff or snagged | torque offset by angle, then snags | NEW joint torque map | | built on machines with a cable chain: `cable_chain/snag`; not built: the torque by joint angle |
+| Joint hard stop moved, damaged | `hard_stops` | | | built: `stop/moved`, `stop/damaged`, `joint_stop/moved` (stops given as a joint's range); on the linear delta `stop.<n>`, on the crane `stop.x`, `stop.y` (all need `hard_stops`) |
+| Joint cable (hose package) stiff or snagged | torque offset by angle, then snags | NEW joint torque map | | built: `hose/stiff`, `hose/snagged` (a moment by the joint's angle, every arm); on machines with a cable chain `cable_chain/snag` |
 | Parallelogram bar broken (palletiser, SCARA-like, delta) | flange no longer kept level | `bar_elasticity` to zero for one bar | tilt | built: `bar.2/bar_break` on the palletiser (needs `bar_rocking`); deltas: `rod.<n>/rod_break`, section 8 |
-| Bar joint (ball joint) worn: play | rattle, lost motion | NEW | | built: `joint/pin_wear`, as play at the arm's or leg's drive; not built: the rod's rattle across itself |
-| Bar joint ball socket pulled out | S: the rod is free | NEW | platform collapses | not built |
+| Bar joint (ball joint) worn: play | rattle, lost motion | NEW | | built: `rod.<n>/joint_worn` on the deltas (D3, D4, linear: the ball in its socket, across the rod too), `bar.<n>/joint_loose` on arms with a bar, `joint/pin_wear` as play at the arm's or leg's drive |
+| Bar joint ball socket pulled out | S: the rod is free | NEW | platform collapses | built: `rod.<n>/joint_released` (D3, D4, linear delta); by itself above what a worn joint holds (`joint_worn`) or its springs do (`springs_weak`) |
 | Frame bolts loose, base not rigid | `base_compliance` scale | | | built: `structure/loosening` |
 | Frame cracked | stiffness down | `frame_compliance` scale | | built: `structure/loosening` |
-| Frame thermal growth | | `thermal_growth` | | not built |
-| Floor vibrates, machine moves on feet | base excited | NEW external base motion | | not built |
-| Machine not levelled | gravity direction in the frame changes | `gravity` direction | | not built |
-| Gantry beam sag grows | `beam_sag` scale | | | not built |
-| Gantry crossbeam bolt loose | one side lags | `bridge_skew` | | not built |
+| Frame thermal growth | | `thermal_growth` | | built: `frame/warmed` (steel or aluminium; the machine's own warming is `effects.thermal_growth`) |
+| Floor vibrates, machine moves on feet | base excited | NEW external base motion | | built: `floor/vibrates` (needs `base_compliance`) |
+| Machine not levelled | gravity direction in the frame changes | `gravity` direction | | built: `base/not_level` (about x and y alike) |
+| Gantry beam sag grows | `beam_sag` scale | | | built: `guide/rail_sag` (the beam's stiffness; needs `beam_sag` or `beam_vertical_mode`) |
+| Gantry crossbeam bolt loose | one side lags | `bridge_skew` | | built: `crossbeam/bolts_loose` (needs `gantry_yaw` or `bridge_skew`) |
 | Z axis counterbalance (spring, gas strut, weight) failed | gravity load jumps | `[[balancer]]` | vertical axis load doubles or falls | built: `balancer/lost` |
 | Gas spring weaker | | | | built: `balancer/weak` |
 | Cable chain jams or breaks | force, then loss | `cable_chain` | | built: `cable_chain/stiffening`, `cable_chain/snag` (jam), `motor.<id>/encoder_freeze`, `supply/outage` (the break) |
 | Cable break in a moving harness (power, encoder, brake) | S per cable | NEW | specific faults above | built as its effects: `motor.<id>/encoder_freeze`, `supply/outage` |
-| Tool or gripper loose on flange | tool offset, rocking | `tool_flex` scale, NEW | | built: `structure/loosening` (tool flex stiffness); not built: the rocking play |
-| Tool collision (previous crash left damage) | persistent offset | `crash` + NEW persistent | | built as the fault `link.<n>/bent`; not built: a crash that bends the link by itself |
+| Tool or gripper loose on flange | tool offset, rocking | `tool_flex` scale, NEW | | built: `structure/loosening` (tool flex stiffness), `tool/loose_on_flange` (the rocking play; T-gantry and machines from files, needs `tool_flex`); an arm's tool: `link.<n>/bearing_play` of its last link, the same play across the flange |
+| Tool collision (previous crash left damage) | persistent offset | `crash` + NEW persistent | | built: `link.<n>/yields` (a crash, or any load above what the link holds, bends it for good; needs `joint_elasticity`), `link.<n>/bent` (bent already) |
 
 ## 8. Parallel kinematics (deltas D2, D3, D4, H4, linear delta, tripod, hexapod, hexapod-rotary, parallel SCARA, cable robots)
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
 | Rod broken (a delta forearm, hexapod leg) | platform loses a constraint, collapses to a mechanism | NEW: remove a kinematic link | platform sags, tilts, goes unstable | built: `rod.<n>/rod_break` on the D3, D4 and linear delta (the platform a free body on the rods left) and on the H4 (one rod: its plate stays held by seven); refused (`error-fault-unknown-part`, no model): D2, tripod, hexapods; an H4 with a second broken rod (`error-fault-not-modelled`) |
-| Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | not built |
-| Ball joint worn / loose | play, rattle, then loss | NEW play per joint | | built: `joint/pin_wear` (D3, H4, D4), as play at the arm's drive; not built: the loss of the joint, the linear delta's rods |
-| Ball joint seized (stiff) | extra friction, binding, over-constrained | NEW | | not built |
-| Ball joint released (spring holding the rods fails) | rod pops off | NEW S | platform loose | not built |
-| Spring pair (holding the delta rods) broken or weak | rods rattle, clearance | NEW | | not built |
-| Bar parallelogram sloppy (loose joint) | platform tilts | `bar_rocking` scale | | not built |
-| Telescope shaft (D4) jammed or worn | friction and play | `telescope_friction` scale | | built: `telescope/jammed`; not built: the play |
-| Cardan joint worn (D4) | backlash, ripple | `cardan` NEW play | | not built (Phase 4: play element) |
+| Rod bent | rod length and stiffness change | `link_bending`, `bar_elasticity`, length error | platform pose error and parasitic motion | built: `rod.<n>/bent` (shorter and softer; D2, D3, D4, H4, linear delta) |
+| Ball joint worn / loose | play, rattle, then loss | NEW play per joint | | built: `rod.<n>/joint_worn` (D3, D4, linear delta: play, then the joint comes apart), `joint/pin_wear` (D3, H4, D4: the play at the arm's drive) |
+| Ball joint seized (stiff) | extra friction, binding, over-constrained | NEW | | built: `rod.<n>/joint_seized` (D3, D4, linear delta); D2 and H4: `joint/seized` |
+| Ball joint released (spring holding the rods fails) | rod pops off | NEW S | platform loose | built: `rod.<n>/joint_released` (D3, D4, linear delta); on the H4 the same as `rod.<n>/rod_break`: a rod off its ball carries nothing |
+| Spring pair (holding the delta rods) broken or weak | rods rattle, clearance | NEW | | built: `rod.<n>/springs_weak` (D3, D4, linear delta) |
+| Bar parallelogram sloppy (loose joint) | platform tilts | `bar_rocking` scale | | built: `bar.<n>/joint_loose` (palletiser, SCARA with a bar; needs `bar_rocking`); a delta's: `rod.<n>/joint_worn` |
+| Telescope shaft (D4) jammed or worn | friction and play | `telescope_friction` scale | | built: `telescope/jammed`, `telescope/worn` (play about the shaft) |
+| Cardan joint worn (D4) | backlash, ripple | `cardan` NEW play | | built: `cardan/worn` (play; the ripple is `effects.cardan`) |
 | One arm's motor, gearbox or encoder dead | that actuator can't hold; the platform goes off | per-actuator faults above | one-arm collapse | built: `drive.<id>/shear`, `motor.<id>/magnet_loss`, `motor.<id>/encoder_freeze` |
 | One leg's drive weak | uneven | per-actuator | | built: `motor.<id>/current_limit`, `motor.<id>/magnet_loss` |
 | Zero offset of one arm wrong (assembly) | a systematic pose error | NEW per-axis offset | accuracy | built: `motor.<id>/encoder_offset` |
-| Arm length error (production) | | NEW | | not built |
+| Arm length error (production) | | NEW | | built: `arm.<motor>/length_error` (D2, D3, D4, H4), a forearm's: `rod.<n>/length_error` |
 | Singularity trouble made worse by a play | | condition number | | no physics fault: a property of the pose (the condition number is reported) |
 | Hexapod cylinder: screw faults per cylinder | see section 3 | | | built: `screw/*` wear (all cylinders alike, not one) |
 | Hexapod crank: link and crank pins worn | | NEW play | | built: `joint/pin_wear` |
-| Tripod / delta-linear belts: per-axis belt faults | section 1 per belt | | | built: `belt/*` wear (all belts alike); not built (Phase 3): one belt cut on delta-linear |
+| Tripod / delta-linear belts: per-axis belt faults | section 1 per belt | | | built: `belt/*` wear (all belts alike), `belt.<n>/cut` on the linear delta (one section of one column; needs `belt_stretch`) |
 | Cable robot: **cable snapped** | one tension goes to zero, the platform loses control | `cable_stretch` stiffness to 0 | platform swings, other cables overloaded | built: `cable/snap` (all cables together), `cable.<n>/snap` (one cable, needs `cable_stretch`) |
-| Cable robot: cable slack (winch pays out too much) | tension 0 transiently | `cable_*` | | not built |
-| Cable robot: cable stretched / creep | length offset, stiffness down | `cable_stretch` scale | | not built |
-| Cable robot: cable frayed | strength down | NEW capacity | | built: `cable/frayed` (the strands' stiffness); not built: the breaking load. A crane's rope: `rope/frayed` |
+| Cable robot: cable slack (winch pays out too much) | tension 0 transiently | `cable_*` | | built: `cable.<n>/slack` (needs `cable_stretch`) |
+| Cable robot: cable stretched / creep | length offset, stiffness down | `cable_stretch` scale | | built: `cable.<n>/stretched` (longer and softer; needs `cable_stretch`) |
+| Cable robot: cable frayed | strength down | NEW capacity | | built: `cable.<n>/frayed` (stiffness and breaking load: it snaps above what is left), `cable/frayed` (all cables' stiffness). A crane's rope: `rope/frayed` |
 | Cable robot: winch drum spooling wrong (cable jumps groove) | length error | NEW | | built: `cable.<n>/spooling` (needs `cable_stretch`) |
 | Cable robot: winch brake failed | cable pays out | brake faults | | built: `brake/stuck_open` |
-| Cable robot: pulley seized or detached | cable friction, direction wrong | `winch_friction` scale | | built: `winch/friction`; not built: the detached pulley |
+| Cable robot: pulley seized or detached | cable friction, direction wrong | `winch_friction` scale | | built: `winch/friction` (seized), `cable.<n>/pulley_detached` (the cable runs straight from the drum; needs `cable_stretch`) |
 | Cable robot: anchor point moved (frame loose) | geometry changes | NEW anchor offset | | built: `cable.<n>/anchor_shift` (needs `cable_stretch`) |
-| Cable robot: cable catches on an obstacle | tension spikes | NEW | | not built |
+| Cable robot: cable catches on an obstacle | tension spikes | NEW | | built: `cable.<n>/caught` (needs `cable_stretch`) |
 
 ## 9. Crane, winder, indexing, cam, special mechanisms
 
 | Fault | Physics | Enters via | Seen as | Status |
 | --- | --- | --- | --- | --- |
 | Crane rope snapped (one rope of a multi-rope) | load tilts or swings, others overloaded | `rope_stretch` per rope | | built: `rope/parted` (all ropes together) |
-| Crane hook block catches | | `hook_block` | | not built |
-| Crane wheel slip / skew (bridge skew) | `bridge_skew` | | | not built |
+| Crane hook block catches | | `hook_block` | | built: `hook/caught` |
+| Crane wheel slip / skew (bridge skew) | `bridge_skew` | | | built: `wheel.bridge/slip`, `wheel.side_b/slip` (one side alone; needs `bridge_skew`), `crossbeam/bolts_loose` |
 | Crane brake failure | bridge or trolley slides | brake faults | | built: `brake/stuck_open` |
 | Crane load swings after emergency stop | `payload_swing` | | | no physics fault: `effects.payload_swing` has it |
 | Winder: dancer sticks (friction up) | `dancer_friction` scale | | | built: `dancer/stuck`, `friction/lubrication_loss` |
-| Winder: dancer spring or pneumatics fails | dancer drifts to a stop | NEW | | built: `spring/fatigue` (air spring); not built (Phase 3): a dancer that drifts to a stop |
-| Winder: roll core slipping | | NEW | | not built |
-| Winder: unwinder brake fails | roll coasts, web slackens | | | not built |
+| Winder: dancer spring or pneumatics fails | dancer drifts to a stop | NEW | | built: `dancer/pressure_lost` (the cylinder's air is gone), `spring/fatigue` (air spring). The rolls are geared to the line's position, so the web goes slack where a dancer loop would let the dancer go to its stop; one that drifts because its sensor does: `dancer/sensor_drift` |
+| Winder: roll core slipping | | NEW | | built: `roll.<unwind or rewind>/core_slip` (needs `web_stretch`) |
+| Winder: unwinder brake fails | roll coasts, web slackens | | | built: `brake.<unwind or rewind>/stuck_open` (needs `holding_brake`) |
 | Geneva / cam indexer: cam follower wear | lift-off, backlash | `follower_lift_off` | | built: `spring/fatigue`, `indexer/play_growth` |
-| Cam surface worn | the curve error | NEW cam error | | not built (Phase 4: cam wear) |
+| Cam surface worn | the curve error | NEW cam error | | built: `cam/worn` (disc cam) |
 | Cam follower roller seized | friction up | | | built: `guide/seized`, `friction/lubrication_loss` (follower guide friction) |
-| Crank-slider: rod bearing worn | slop at the pins, once-per-rev knock | NEW | | not built (Phase 4: play element) |
-| Toggle press: toggle pin worn | stroke changes, lock-up point shifts | NEW | | not built (Phase 4: toggle wear) |
+| Crank-slider: rod bearing worn | slop at the pins, once-per-rev knock | NEW | | built: `rod/bearing_worn` (the pin at the slider) |
+| Toggle press: toggle pin worn | stroke changes, lock-up point shifts | NEW | | built: `toggle/pin_worn` |
 | Flying saw / knife: blade dull | process force up | `process_force` scale | | built: `process/force_spike` |
 | Wafer handler: band (steel belt) broken | forearm loses coupling | `band_elasticity` NEW cut | | built: `band/cut` |
 | Wafer handler: band slack | `elbow-band-slack`, `wrist-band-slack` verdicts exist | band pretension scale | | built: `belt/pretension_loss` (the bands' pretension) |
-| Wafer handler: wafer slips on the effector | `wafer-slip` exists; friction down | NEW friction scale | | not built (Phase 4: slip element) |
+| Wafer handler: wafer slips on the effector | `wafer-slip` exists; friction down | NEW friction scale | | built: `payload/slips` (any part that stands on its tool, a wafer on its pads) |
 | Mover track: one mover loses its magnets | | linear-motor faults | | built: `motor.<id>/magnet_loss` (the motors the mover track lists); `segment.<n>/force_loss` (per coil segment, by the share of the magnet plate over it) |
 | Mover track: a track segment dead | | NEW | | built: `segment.<n>/force_loss` at severity 1 |
 | Pneumatic cylinder: seal leak | force down, drifts | `cylinder_friction`, NEW leak | | built: `cylinder/seal_leak` |
 | Pneumatic: supply pressure low | force down | pressure scale | | built: `cylinder/supply_low` |
-| Pneumatic: valve stuck open or closed | | NEW | | not built |
+| Pneumatic: valve stuck open or closed | | NEW | | built: `valve.<cylinder>/stuck` (in the position it has) |
 | Pneumatic: cushion failed | hard end hit | `cylinder_cushion` | | built: `cylinder/cushion_failed` |
-| Vacuum gripper: cup torn / leaks | holding force down | gripper | part dropped | built: `payload/drop` (the part dropped); not built: the leaking cup |
-| Vacuum gripper: supply low | | | | not built |
-| Mechanical gripper: jaw wear, spring weak | | | | not built |
+| Vacuum gripper: cup torn / leaks | holding force down | gripper | part dropped | built: `gripper/cup_leaks`, `payload/drop` (the part dropped) |
+| Vacuum gripper: supply low | | | | built: `gripper/supply_low` |
+| Mechanical gripper: jaw wear, spring weak | | | | built: `gripper/jaws_worn`, `gripper/spring_weak` |
 
 ## 10. Payload, process, environment, operations
 
@@ -322,21 +322,21 @@ OFF1, OFF3, STO, current limit), `belt_tooth_jump`, `belt_slack`, `holding_brake
 | Payload off-centre | inertia and CoG shift | NEW CoG | tilt, pose error | built: `payload/cog_shift` (tripod only: the one machine with a value to move) |
 | Payload dropped mid-move | mass step to zero | `gripper_time` + step | sudden unload | built: `payload/drop` |
 | Payload swinging (not rigid) | `payload_swing` | | | no physics fault: `effects.payload_swing` has it |
-| Part stuck in the gripper after release | | NEW | | not built |
+| Part stuck in the gripper after release | | NEW | | built: `payload/stuck` |
 | Process force up (cutting dull tool, press jam) | `process_force` scale | | | built: `process/force_spike` |
 | Process force spike (jam, crash into part) | | | | built: `process/force_spike` (with `pattern = "intermittent"` for a short spike) |
 | Collision with an obstacle | `crash` exists | | | no physics fault: `effects.crash` has it |
 | Obstacle not where it should be | | `obstacles` | | no physics fault: the obstacle list says where it is |
 | Temperature low or high ambient | friction, grease, belt, motor | `temperature` | | built: `ambient/rise`, `ambient/drop` |
 | Humidity, dust, ice | friction, sensors | multiple | | no kind of its own: its effects are `friction/lubrication_loss`, `cooling/fouling`, `guide/dirt` |
-| Vibration from neighbours | | NEW base motion | | not built |
+| Vibration from neighbours | | NEW base motion | | built: `floor/vibrates` (needs `base_compliance`) |
 | Power outage mid-move | all drives off together | STO forced | coasting, brake | built: `supply/outage` |
 | Emergency stop at a wrong moment | stop categories exist | | | no physics fault: `sim-cli stop` and `run --stop-at` do it |
 | Wrong program (units, wrong tool offset) | | program | | no physics fault |
 | Teach point drift | | NEW | | no physics fault |
 | Speed override too high | | | | no physics fault |
 | Software limits misconfigured | | | | no physics fault |
-| Homing done wrongly | | = limit switch fault | | not built (Phase 1: switch faults) |
+| Homing done wrongly | | = limit switch fault | | built: `reference_switch.<axis>/moved`, `/stuck`, `/lost` |
 | Maintenance skipped: the aggregate | friction ×, backlash ×, stiffness ×, tension ×, all at once | **one "maintenance level" slider mapped to many parametric faults** | the user's "more friction through lack of maintenance" | built: `[maintenance] level` slider (every wear kind that has values and its effect on) |
 | Wear over operating hours | scale factors as a function of hours or cycles | NEW time-dependent degradation model (Weibull-like) | | built: `maintenance.hours` (level = (hours / life)^shape) |
 

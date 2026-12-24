@@ -452,3 +452,53 @@ kind = "gap_opened"
 law = "attraction_left_at_full"
 slider = false
 keys = ["linear_motor.attraction_force_n"]
+
+# An end stop whose buffer is crushed or gone: what is left gives way, and it no longer brakes.
+[[wear]]
+part = "stop"
+kind = "damaged"
+law = "stop_left_at_full"
+slider = false
+needs_any = ["hard_stops"]
+keys = [
+    "hard_stop.stiffness_n_m", "hard_stop.damping_n_s_m", "*.stop_stiffness_n_m", "*.stop_damping_n_s_m",
+    "joint.stop_stiffness_nm_rad", "joint.stop_damping_nm_s_rad",
+]
+
+# The same out of its place on a joint whose range the config has: an arm of a parallel machine, a leg, a crank, a dancer, a drum. (An
+# arm from a URDF file has its ranges there: `stop/moved`.)
+[[wear]]
+part = "joint_stop"
+kind = "moved"
+law = "stop_range_left_at_full"
+slider = false
+needs_any = ["hard_stops"]
+without = ["arm.urdf_file"]
+keys = [
+    "joint.max_angle_deg", "joint.?.max_angle_deg", "leg.stroke_m", "dancer.stroke_m", "winch.capacity_m", "hoist.capacity_m",
+]
+
+# The crossbeam's bolts loose at one side: the bridge no longer stands square on its two drives, and one side lags.
+[[wear]]
+part = "crossbeam"
+kind = "bolts_loose"
+law = "crossbeam_stiffness_left_at_full"
+slider = false
+needs_any = ["gantry_yaw", "bridge_skew"]
+keys = ["gantry.stiffness_nm_rad", "crane.bridge_wheel_lateral_stiffness_n_m"]
+
+# A delta's upper arm, a thin tube: dented it bends more, filled with water it is heavier.
+[[wear]]
+part = "upper_arm"
+kind = "dented"
+law = "dent_stiffness_left_at_full"
+slider = false
+needs_any = ["link_elasticity", "arm_bending"]
+keys = ["upper_arm.*stiffness*"]
+
+[[wear]]
+part = "upper_arm"
+kind = "tube_filled"
+law = "link_filled_mass_at_full"
+slider = false
+keys = ["mass.upper_arm_kg", "mass.upper_arm_inertia_kgm2"]

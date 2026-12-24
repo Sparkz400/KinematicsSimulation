@@ -250,7 +250,8 @@ pub struct Sim {
     /// plans with (feedforward, friction it expects, the torque it watches). Never stepped: it is given what the machine
     /// keeps between steps (`mirror_model`).
     model: Option<Box<dyn Machine>>,
-    /// Why the last pick was refused at the moment of the grip (`Machine::refuses_pick` at the tool's real pose).
+    /// Why the last pick was refused at the moment of the grip (`Machine::refuses_pick` at the tool's real pose); `None`
+    /// again once a cycle is started.
     pub pick_refused: Option<&'static str>,
     /// Axis limits that exceed what the drives allow, found when the config was applied.
     pub limit_violations: Vec<LimitViolation>,
@@ -308,6 +309,8 @@ pub struct Sim {
     pub workpiece_force: f64,
     /// The liquid the payload is (`[payload.liquid]`), swinging in its vessel and pushing the machine.
     slosh: Option<crate::liquid::Slosh>,
+    /// A part the gripper loses, lets slip or does not let go, where a fault asks for it (`letting_go`).
+    letting_go: Option<crate::letting_go::LettingGo>,
     /// The gripper as a moving body with the part on its give (effects.gripper_dynamics), and whether the config has that
     /// switch, on or off: the signals are there with it.
     pub grasp: Option<crate::grasp::Grasp>,
@@ -406,6 +409,8 @@ pub struct Snapshot {
     absorbed: f64,
     #[serde(default)]
     slosh: Option<crate::liquid::Slosh>,
+    #[serde(default)]
+    letting_go: Option<crate::letting_go::State>,
     #[serde(default)]
     grasp: Option<crate::grasp::Grasp>,
 }
@@ -883,11 +888,13 @@ impl Sim {
         let motors = torque.len();
         let strength = strength_of(cfg, machine.as_ref(), &state)?;
         let slosh = control.sloshes(cfg, machine.as_ref())?;
+        let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
         let mut sim = Self {
             strength,
             slosh,
+            letting_go,
             grasp,
             grips,
             rk: Rk4::new(state.len()),
@@ -1150,6 +1157,10 @@ impl Sim {
         (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
         self.strength = strength;
         self.workpiece = workpiece;
+        let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
+        if let (Some(old), Some(new)) = (std::mem::replace(&mut self.letting_go, letting_go), &mut self.letting_go) {
+            new.now = old.now;
+        }
         let old = std::mem::replace(&mut self.slosh, self.control.sloshes(cfg, machine.as_ref())?);
         if let (Some(new), Some(old)) = (&mut self.slosh, old) {
             new.carry_on(old);
@@ -1192,11 +1203,36 @@ impl Sim {
         self.step as f64 * self.dt
     }
 
-    /// The payload as the plant has it: as the controller holds it, unless a fault dropped it.
+    /// The payload as the plant has it (attached, share): as the controller holds it, unless a fault dropped it or keeps it.
+    fn plant_payload(&self) -> (bool, f64) {
+        match &self.letting_go {
+            _ if self.injection.dropped() => (false, 0.0),
+            Some(l) => l.carried(self.payload_attached, self.payload_share),
+            None => (self.payload_attached, self.payload_share),
+        }
+    }
+    /// The share of the payload that is on the tool: the plant's, and one that slides on it, which `plant_payload` leaves out.
+    fn payload_there(&self) -> f64 {
+        match &self.letting_go {
+            Some(l) if !self.injection.dropped() => l.there(self.payload_attached, self.payload_share).1,
+            _ => self.plant_payload().1,
+        }
+    }
     fn hand_plant_payload(&mut self) {
-        let dropped = self.injection.dropped();
-        let share = if dropped { 0.0 } else { self.payload_share };
-        hand_payload(self.machine.as_mut(), self.payload_attached && !dropped, share);
+        let (attached, share) = self.plant_payload();
+        hand_payload(self.machine.as_mut(), attached, share);
+    }
+
+    /// The part in a faulty gripper over the step that has ended (`letting_go`); what the machine loses with it is the fault's.
+    fn let_go(&mut self) {
+        let carried = self.plant_payload();
+        let Some(l) = &mut self.letting_go else { return };
+        l.step(self.machine.as_ref(), &self.state, &self.injection, self.payload_share, self.dt);
+        if self.plant_payload() != carried {
+            let before = self.machine.energy(&self.state);
+            self.hand_plant_payload();
+            self.fault_energy += self.machine.energy(&self.state) - before;
+        }
     }
 
     /// Everything but the machine, to go back to with `restore`: a copy, as long as the simulation's state takes to copy.
@@ -1229,6 +1265,7 @@ impl Sim {
             gaps: self.gaps.clone(),
             absorbed: self.absorbed,
             slosh: self.slosh.clone(),
+            letting_go: self.letting_go.as_ref().map(|l| l.now.clone()),
             grasp: self.grasp.clone(),
         }
     }
@@ -1286,6 +1323,9 @@ impl Sim {
         (self.contact_force, self.absorbed) = (s.contact_force, s.absorbed);
         self.workpiece_force = s.workpiece_force;
         self.slosh = s.slosh.clone().or(self.slosh.take());
+        if let (Some(l), Some(now)) = (&mut self.letting_go, &s.letting_go) {
+            l.now = now.clone();
+        }
         self.grasp = s.grasp.clone().or(self.grasp.take());
         // The pushes are those of the next step, which works them out afresh; until then the restored state has none.
         self.pushes.clear();
@@ -1309,6 +1349,9 @@ impl Sim {
     pub fn command(&mut self, command: Command) -> Result<(), CommandError> {
         if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
             l.origin = Some(self.step);
+        }
+        if matches!(command, Command::StartCycle) {
+            self.pick_refused = None;
         }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         self.control.command(command, planner)
@@ -1468,8 +1511,6 @@ impl Sim {
             l.offsets(self.step, per, &mut self.control.setpoint_offset);
         }
         self.control.update(self.step, planner, &self.state, &mut self.torque);
-        let c = &self.control;
-        self.machine.set_tool_setpoint(c.enabled().then_some([&c.set_pos, &c.set_vel, &c.set_acc]));
         if let Some(l) = &mut self.learned {
             let now = self.control.cycle_passes();
             // A path's origin is its command's. A stopped cycle has no pass.
@@ -1480,6 +1521,9 @@ impl Sim {
             }
         }
         self.unmirror_model();
+        // (A setpoint is part of the machine's memory: after what the model gives back.)
+        let c = &self.control;
+        self.machine.set_tool_setpoint(c.enabled().then_some([&c.set_pos, &c.set_vel, &c.set_acc]));
         // A pick the machine cannot make where the tool really is (a hook block that hangs inside the payload) is
         // refused as the cycle's segment is at load (`Machine::refuses_pick`), as the grip starts: the step the machine
         // would take its first share of the payload (all of it at once, or the first of the gripper's close time with
@@ -1588,13 +1632,14 @@ impl Sim {
             self.fault_energy -= self.joint[at];
         }
         let taken = self.pushed();
+        self.let_go();
         self.control.pressing.felt(self.workpiece_force);
         // The disturbances' force on the carriages where the step ended, for what is sampled after it.
         if self.loads.on_axes() {
             let motors = self.torque.len();
             let (mut angle, mut speed, mut rest) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            self.loads.stage(self.machine.as_mut(), &self.state, &angle, &speed, &mut rest);
+            self.loads.stage(self.machine.as_mut(), &self.state, self.dt, &angle, &speed, &mut rest);
         }
         if !self.obstacles.is_empty() {
             self.check_obstacles(approach.unwrap_or(0.0));
@@ -1679,9 +1724,13 @@ impl Sim {
         self.pushes.clear();
         self.on_workpiece = false;
         let (axes, contact) = (self.machine.axes().len(), self.machine.contact_axes());
-        let swung = self.swung();
+        let swung = match (self.swung(), self.slid()) {
+            (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(a, b)| a + b).collect()),
+            (a, b) => a.or(b),
+        };
         // The probe also clears the force of the last step.
-        let pushed = self.crash || self.workpiece.is_some() || self.slosh.is_some() || self.grasp.is_some();
+        let slides = self.letting_go.as_ref().is_some_and(|l| l.slides());
+        let pushed = self.crash || self.workpiece.is_some() || self.slosh.is_some() || slides || self.grasp.is_some();
         let tool_route = pushed && self.machine.set_tool_force(&vec![0.0; contact]);
         self.tool_push = false;
         let near: Vec<usize> = (0..self.obstacles.len())
@@ -1807,15 +1856,29 @@ impl Sim {
         let n = self.machine.axes().len();
         let (mut tool, mut rate) = (vec![0.0; n], vec![0.0; n]);
         self.machine.tool_state(&self.state, &mut tool, &mut rate);
-        let (share, dt) = (self.payload_share, self.dt);
+        let (share, dt) = (self.payload_there(), self.dt);
         let mut liquid = self.slosh.as_mut().and_then(|s| s.push(&tool, &rate, share > 0.0, dt));
         liquid.iter_mut().flatten().for_each(|f| *f *= share);
-        let closed = self.control.gripper_closed();
+        // (What sticks in the gripper stays on its give; a fault's parts act in the gripper's own model.)
+        let stuck = self.letting_go.as_ref().is_some_and(|l| l.now.stuck > 0.0);
+        let closed = self.control.gripper_closed() || stuck;
+        if let (Some(g), Some(_)) = (&mut self.grasp, &self.letting_go) {
+            g.weaken(crate::letting_go::weakened(&self.injection));
+        }
         let part = self.grasp.as_mut().and_then(|g| g.push(&tool, &rate, closed, share, dt));
         match (liquid, part) {
             (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(a, b)| a + b).collect()),
             (a, b) => a.or(b),
         }
+    }
+
+    /// The same of a part that slides on the tool (`letting_go`).
+    fn slid(&self) -> Option<Vec<f64>> {
+        let l = self.letting_go.as_ref()?;
+        let n = self.machine.axes().len();
+        let (mut tool, mut rate) = (vec![0.0; n], vec![0.0; n]);
+        self.machine.tool_state(&self.state, &mut tool, &mut rate);
+        l.push(self.machine.as_ref(), &tool, self.payload_there())
     }
 
     /// The step done: the obstacles' force at its end (`contact_force`), and the work their pushes took out of the
@@ -1899,7 +1962,7 @@ impl Sim {
     /// The disturbances of the faults over the coming step (`disturb`): the eccentric loads (`Drive::faults`, the share of the motor's
     /// peak torque, once per revolution) and those of `Injection::elements` at the severities now.
     fn set_loads(&mut self) {
-        let on_axes = self.loads.on_axes();
+        let (on_axes, shaken, time) = (self.loads.on_axes(), self.loads.shakes(), self.time());
         self.loads.clear();
         let peak = |control: &Controller, k: usize| {
             let p = control.drive_params_of(k);
@@ -1920,6 +1983,7 @@ impl Sim {
                     self.loads.turning(element, severity, peak(&self.control, motor));
                 }
                 crate::disturb::Element::Gate { .. } => {}
+                &crate::disturb::Element::Shake { speed, hz } => self.loads.shake(severity * speed, hz, time),
                 spot => spots.push((severity, spot.clone())),
             }
         }
@@ -1929,6 +1993,9 @@ impl Sim {
         // A spot that has gone (its severity back to 0) leaves no force behind.
         if on_axes && !self.loads.on_axes() {
             self.machine.set_axis_force(&vec![0.0; self.machine.axes().len()]);
+        }
+        if shaken && !self.loads.shakes() {
+            self.machine.shake_floor(&self.state, 0.0, 0.0);
         }
     }
 
@@ -1977,7 +2044,7 @@ impl Sim {
                     let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
                     rest.fill(0.0);
                     let last = rest.len() - 1;
-                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, angle, speed, push);
+                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, after, angle, speed, push);
                     rest[last - 1] = at_motors;
                     for k in 0..stage.len() {
                         stage[k] = torque[k] + push[k];
@@ -2039,12 +2106,8 @@ impl Sim {
         let (breakage, memory) = (self.machine.breakage(), self.machine.memory());
         self.state =
             self.as_built(|sim| taken_over(machine.as_mut(), &memory, sim.machine.as_ref(), &sim.state, !geared));
-        let dropped = self.injection.dropped();
-        hand_payload(
-            machine.as_mut(),
-            self.payload_attached && !dropped,
-            if dropped { 0.0 } else { self.payload_share },
-        );
+        let (attached, share) = self.plant_payload();
+        hand_payload(machine.as_mut(), attached, share);
         machine.set_dwelling(self.control.dwell_progress().is_some());
         machine.set_brake_engaged(self.plant_brake());
         self.machine = machine;
@@ -2125,8 +2188,8 @@ impl Sim {
             // The drives' faults are the controller's (`inject::drive_parts`), the rest the machine's.
             match fault.part.as_str() {
                 _ if set_controller_fault(&mut self.control, self.machine.as_ref(), fault, severity) => {}
-                // The brake's faults are read where the brake is set (`plant_brake`), the cooling's below.
-                "brake" | "cooling" => {}
+                // The brake's faults are read where the brake is set (`plant_brake`), the cooling's below, the gripper's in `let_go`.
+                "brake" | "cooling" | "gripper" => {}
                 "payload" => {
                     payload_touched |= fault.kind == "drop";
                 }
@@ -2325,7 +2388,7 @@ impl Sim {
                     let after = y[y.len() - STEP_ENTRIES];
                     let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
                     let work = dwindings.len() - 1;
-                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, angle, speed, push);
+                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, after, angle, speed, push);
                     dwindings[work - 1] = at_motors;
                     for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
                         *stage += push;
@@ -2446,6 +2509,8 @@ impl Sim {
             SignalInfo::new("fault.severity_max", "group-fault", "quantity-fault-severity", ""),
             SignalInfo::new("fault.tripped", "group-fault", "quantity-fault-tripped", ""),
             SignalInfo::new("fault.energy", "group-fault", "quantity-fault-energy", "J"),
+            // How far a part has slid on the tool (`payload/slips`).
+            SignalInfo::new("fault.part_slid", "group-fault", "quantity-part-slid", "m"),
             // The obstacles' force on the machine (effects.crash) and the workpiece's (`[contact]`), 0 without.
             SignalInfo::new("contact.force", "group-contact", "quantity-contact-force", "N"),
         ]);
@@ -2462,7 +2527,14 @@ impl Sim {
         self.machine.signals(&self.state, &self.machine_torque(), out);
         out.extend(self.heated.iter().map(|h| h.rise));
         let (count, greatest) = self.injection.active();
-        out.extend([count as f64, greatest, f64::from(u8::from(self.control.fault.is_some())), self.fault_energy]);
+        let slid = self.letting_go.as_ref().map_or(0.0, |l| l.slid());
+        out.extend([
+            count as f64,
+            greatest,
+            f64::from(u8::from(self.control.fault.is_some())),
+            self.fault_energy,
+            slid,
+        ]);
         out.push(self.contact_force + self.workpiece_force);
         if self.grips {
             out.extend(self.grasp.as_ref().map_or([0.0; crate::grasp::SIGNALS.len()], |g| g.signals()));
@@ -2485,7 +2557,7 @@ impl Sim {
         self.machine.motor_state(&self.state, &mut angle, &mut speed);
         let c = &self.control;
         out.clear();
-        out.extend([self.time(), self.payload_share, c.setpoint_age(self.time())]);
+        out.extend([self.time(), self.payload_there(), c.setpoint_age(self.time())]);
         for i in 0..axes {
             out.extend([pos[i], vel[i], c.set_pos[i], c.set_vel[i], c.set_acc[i], c.tool_error[i]]);
         }

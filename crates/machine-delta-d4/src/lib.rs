@@ -325,6 +325,7 @@ impl Delta4 {
         }
         // No stops: the turn is endless, the axis range is the controller's.
         let mut tool = RotaryJoint::with(&tcfg, friction, HardStop { stiffness: 0.0, damping: 0.0 }, (min, max))?;
+        tool.gearbox.loose.end = sim_core::LooseEnd::Telescope;
         let (k_shaft, c_shaft) =
             (cfg.positive("shaft.torsional_stiffness_nm_rad")?, cfg.non_negative("shaft.torsional_damping_nm_s_rad")?);
         let elastic = cfg.bool("effects.joint_elasticity")?;
@@ -625,6 +626,9 @@ const GEARBOX_BOX: sim_core::Aabb = sim_core::Aabb { centre: [0.0, 0.0, 0.065], 
 impl Machine for Delta4 {
     fn own_legs(&self) -> bool {
         true
+    }
+    fn leg_lines(&self, tool: &[f64]) -> Vec<sim_core::Leg> {
+        self.arms.leg_lines(&tool[..3])
     }
     /// The D3's, plus the tool's turn (tool, gripper, payload and the shaft's spin) and its rotor about z.
     fn frame_momentum(&self, s: &[f64]) -> Option<sim_core::FrameMomentum> {

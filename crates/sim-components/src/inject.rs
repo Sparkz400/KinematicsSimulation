@@ -127,10 +127,12 @@ type Fits = fn(&Loose) -> bool;
 
 /// The kinds of what comes loose: part, kind, law, what it does and to which connections (`Machine::loose`). A machine lists
 /// those it has a connection for.
-const LOOSE_KINDS: [(&str, &str, &str, Loosens, Fits); 13] = [
+const LOOSE_KINDS: [(&str, &str, &str, Loosens, Fits); 17] = [
     ("pulley", "slip", "clamp_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pulley),
     ("pulley", "bore_wear", "pulley_play_at_full_rad", Loosens::Play, |l| l.end == LooseEnd::Pulley),
     ("pinion", "slip", "clamp_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pinion),
+    // A greasy or wet rail; `wheel.side_b` the wheels at the second side alone, which then lags.
+    ("wheel", "slip", "wheel_grip_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Wheel),
     ("coupling", "slip", "clamp_torque_share_at_full", Loosens::Torque, on_a_shaft),
     ("gearbox", "teeth_stripped", "teeth_torque_share_at_full", Loosens::Torque, |l| on_a_shaft(l) && l.geared),
     ("gearbox", "ratcheting", "ratcheting_torque_share_at_full", Loosens::Teeth, |l| on_a_shaft(l) && l.tooth > 0.0),
@@ -143,6 +145,10 @@ const LOOSE_KINDS: [(&str, &str, &str, Loosens, Fits); 13] = [
     ("belt", "bald_spot", "bald_spot_torque_share_at_full", Loosens::Torque, |l| l.end == LooseEnd::Pulley),
     ("web", "slip", "web_friction_at_full", Loosens::Web, |l| l.end == LooseEnd::Web),
     ("joint", "pin_wear", "pin_clearance_at_full_m", Loosens::Pin, |l| l.pin_lever.is_some()),
+    ("telescope", "worn", "telescope_play_at_full_rad", Loosens::Play, |l| l.end == LooseEnd::Telescope),
+    ("cardan", "worn", "cardan_play_at_full_rad", Loosens::Play, |l| l.end == LooseEnd::Telescope),
+    // The bolts that hold a link or an arm on its gearbox's flange.
+    ("joint", "bolts_loose", "link_bolt_play_at_full_rad", Loosens::Play, |l| l.end == LooseEnd::Shaft && l.geared),
 ];
 
 /// The kind of `LOOSE_KINDS` that is loose at one place only.
@@ -163,15 +169,16 @@ fn loose_kind<'a>(part: &'a str, kind: &str) -> Option<(usize, Option<&'a str>)>
 /// motor's id where a selector is given, a clamp's by its belt section's (`belt.2`: `2`). A linear motor has no shaft.
 fn loosened(machine: &dyn Machine, row: usize, selector: Option<&str>) -> Vec<usize> {
     let sections = machine.belt_sections();
-    let named = |of: usize, l: &Loose| match (selector, l.end) {
+    let sound = machine.loose();
+    let named = |i: usize, of: usize, l: &Loose| match (selector, l.end) {
         (None, _) => true,
+        (Some("side_b"), LooseEnd::Wheel) => sound[..i].iter().any(|(first, _)| *first == of),
         (Some(_), LooseEnd::Web) => false,
         (Some(s), LooseEnd::Clamp) => sections.get(of).is_some_and(|b| b.id.rsplit('.').next() == Some(s)),
         (Some(s), _) => machine.motors().get(of).is_some_and(|m| m.id == s),
     };
-    let sound = machine.loose();
-    let fits = |&(_, (of, l)): &(usize, &(usize, &Loose))| {
-        LOOSE_KINDS[row].4(l) && named(*of, l) && !(on_a_shaft(l) && machine.motor_linear(*of))
+    let fits = |&(i, (of, l)): &(usize, &(usize, &Loose))| {
+        LOOSE_KINDS[row].4(l) && named(i, *of, l) && !(on_a_shaft(l) && machine.motor_linear(*of))
     };
     sound.iter().enumerate().filter(fits).map(|(i, _)| i).collect()
 }
@@ -220,6 +227,8 @@ pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
     parts.push(FaultPart { id: "load_encoder".into(), kinds: names(&SCALE_KINDS), needs: Some("load_encoder") });
     parts.push(FaultPart { id: "fieldbus".into(), kinds: names(&BUS_KINDS), needs: None });
     parts.push(FaultPart { id: "payload".into(), kinds: names(&PAYLOAD_KINDS), needs: Some("payload") });
+    let gripper = names(&crate::letting_go::GRIPPER_KINDS);
+    parts.push(FaultPart { id: "gripper".into(), kinds: gripper, needs: Some("payload") });
     parts.push(FaultPart { id: "ambient".into(), kinds: names(&AMBIENT_KINDS), needs: Some("thermal_feedback") });
     parts.push(FaultPart { id: "process".into(), kinds: names(&PROCESS_KINDS), needs: Some("process_force") });
     parts.push(FaultPart { id: "cooling".into(), kinds: names(&COOLING_KINDS), needs: Some("part_heating") });
@@ -233,6 +242,11 @@ pub fn drive_parts(machine: &dyn Machine) -> Vec<FaultPart> {
             None => parts.push(FaultPart { id: id.into(), kinds, needs: None }),
         }
     }
+    parts.extend(STAND_PARTS.iter().zip(STAND_KINDS).map(|(id, kind)| FaultPart {
+        id: (*id).into(),
+        kinds: vec![kind],
+        needs: None,
+    }));
     // What can come loose in it, beside the other kinds of the part.
     for (row, (id, kind, ..)) in LOOSE_KINDS.iter().enumerate() {
         if !loosened(machine, row, None).is_empty() {
@@ -314,8 +328,13 @@ const CURRENT_LOOP_KINDS: [&str; 4] = ["current_gain_low", "current_gain_high", 
 /// the pretension by the belt's stiffness times a strain (`belt_strain`).
 const BELT_KINDS: [(&str, Option<&str>); 3] = [("tooth_short", None), ("tooth_long", None), ("tensioner_stuck", None)];
 /// The payload the plant carries is not the one the controller believes it does: heavier (or lighter), or gone.
-const PAYLOAD_KINDS: [(&str, Option<&str>); 3] =
-    [("mass_error", Some("payload_mass_at_full")), ("drop", None), ("cog_shift", Some("cog_shift_at_full"))];
+const PAYLOAD_KINDS: [(&str, Option<&str>); 5] = [
+    ("mass_error", Some("payload_mass_at_full")),
+    ("drop", None),
+    ("cog_shift", Some("cog_shift_at_full")),
+    ("stuck", None),
+    ("slips", Some("pad_friction_left_at_full")),
+];
 /// The air round the machine is warmer than the config says (a cabinet whose fan failed, a hot summer).
 /// Or colder: the grease is thick (a start in an unheated hall).
 const AMBIENT_KINDS: [(&str, Option<&str>); 2] =
@@ -357,6 +376,10 @@ pub fn fault_table(entry: &sim_core::MachineEntry, cfg: &Config) -> Result<Vec<F
 /// message (`error-fault-not-modelled`), not as an unknown kind. Which machines have one: `Machine::fault_parts`
 /// (`docs/development/fault-implementation-plan.md`, Phase 5).
 pub(crate) const BREAKS: [&str; 5] = ["rod_break", "arm_break", "link_break", "arm_fall", "bar_break"];
+
+/// What is wrong with where the machine stands (`base::Standing`), on every machine: it is not level, or its frame has grown warm.
+pub(crate) const STAND_KINDS: [&str; 2] = ["not_level", "warmed"];
+const STAND_PARTS: [&str; 2] = ["base", "frame"];
 
 /// Whether `cfg` lists a fault of kind `kind` with a severity above 0, for a machine whose broken state needs states of its own.
 pub fn asked_for(cfg: &Config, kind: &str) -> bool {
@@ -402,7 +425,16 @@ const RESISTOR_KINDS: [(&str, Option<&str>); 1] = [("resistor_fouled", Some("res
 pub fn is_controller_part(machine: &dyn Machine, part: &str) -> bool {
     matches!(
         part,
-        "supply" | "dc_link" | "brake" | "load_encoder" | "fieldbus" | "payload" | "ambient" | "process" | "cooling"
+        "supply"
+            | "dc_link"
+            | "brake"
+            | "load_encoder"
+            | "fieldbus"
+            | "payload"
+            | "gripper"
+            | "ambient"
+            | "process"
+            | "cooling"
     ) || part.starts_with("load_encoder.")
         || crate::switches::PARTS.iter().any(|p| part.strip_prefix(p).is_some_and(|rest| rest.starts_with('.')))
         || drive_of(machine, part).is_some()
@@ -810,6 +842,11 @@ impl Injection {
             if kind == "cog_shift" && cfg.f64s("mass.payload_offset_m").is_err() {
                 return Err(ConfigError::Part("error-fault-needs-value", "mass.payload_offset_m".into()));
             }
+            if ["payload", "gripper"].contains(&part.as_str())
+                && let Some(key) = crate::letting_go::lacks(cfg, &kind)
+            {
+                return Err(ConfigError::Part("error-fault-needs-value", key));
+            }
             // (By the part: a kind's name is only its part's, `payload` and `ambient` both have a `drop`.)
             let of = |tables: &[&[(&'static str, Option<&'static str>)]]| {
                 tables.iter().flat_map(|t| t.iter()).find(|(k, _)| *k == kind).and_then(|(_, name)| *name)
@@ -821,6 +858,7 @@ impl Injection {
                 "load_encoder" => of(&[&SCALE_KINDS]),
                 "fieldbus" => of(&[&BUS_KINDS]),
                 "payload" => of(&[&PAYLOAD_KINDS]),
+                "gripper" => of(&[&crate::letting_go::GRIPPER_KINDS]),
                 "ambient" => of(&[&AMBIENT_KINDS]),
                 "process" => of(&[&PROCESS_KINDS]),
                 "cooling" => of(&[&COOLING_KINDS]),

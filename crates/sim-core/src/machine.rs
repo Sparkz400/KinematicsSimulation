@@ -21,6 +21,23 @@ pub struct MotorInfo {
     pub key: &'static str,
 }
 
+/// A leg of a parallel machine at a tool pose (`Machine::leg_lines`), in the frame of the tool pose: the line between its two
+/// joints (the middle one of a pair of rods), and how those can stand off their places in ways no length of the config
+/// says. (The radii of the joints from the machine's axis, an arm's length and the rod's are such lengths.)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Leg {
+    /// The motor that drives it: turns or moves `top`, or changes the leg's length.
+    pub motor: usize,
+    pub top: [f64; 3],
+    pub foot: [f64; 3],
+    /// The unit directions `top` and `foot` can be off in, one for each part that is fitted.
+    pub top_off: Vec<[f64; 3]>,
+    pub foot_off: Vec<[f64; 3]>,
+    /// Where the arm's axis or the carriage's rail starts, and the unit directions it can lean about: `top` goes along.
+    pub pivot: [f64; 3],
+    pub leans: Vec<[f64; 3]>,
+}
+
 /// One scope trace and one PLC variable. The label is built from two translation keys.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalInfo {
@@ -109,12 +126,16 @@ pub enum LooseEnd {
     Pulley,
     /// The pinion of a rack.
     Pinion,
+    /// A wheel on its rail.
+    Wheel,
     /// A ball screw, its nut in the carriage and its fixed bearing.
     Screw,
     /// A belt's end in its clamp on the carriage.
     Clamp,
     /// The web on a roller it turns.
     Web,
+    /// A telescopic shaft between two cardan joints.
+    Telescope,
 }
 
 /// A connection that can slip at a limit and rattle in a play: a drive train (`mech::Gearbox::loose`), a belt's end in its
@@ -246,6 +267,9 @@ pub struct FrameMomentum {
     /// The moving mass and its first moment, the sum of m r: kg and kg m.
     pub mass: f64,
     pub first_moment: [f64; 3],
+    /// Its inertia about the origin, the sum of m (r^2 1 - r r^T) and the bodies' own, kg m^2: what a base that turns
+    /// (effects.base_reaction) turns with it, as it changes with the pose. What never changes may be left out.
+    pub inertia: [[f64; 3]; 3],
     /// Gravity in this frame, m/s^2; zero with effects.gravity off.
     pub gravity: [f64; 3],
     /// A force from outside on the moving parts (a process force from a workpiece on the floor), N, and where it
@@ -473,6 +497,10 @@ pub trait Machine: Send {
     fn own_legs(&self) -> bool {
         false
     }
+    /// The legs of a parallel machine at a tool pose (`Leg`); none by default.
+    fn leg_lines(&self, _tool_pose: &[f64]) -> Vec<Leg> {
+        Vec::new()
+    }
     /// Told every step whether the cycle dwells at a target, for machines with a process force there.
     fn set_dwelling(&mut self, _dwelling: bool) {}
     /// An external force on the contact coordinates (`contact_state`, by default the tool's: one component per axis, N,
@@ -502,6 +530,11 @@ pub trait Machine: Send {
     /// How the axes' own coordinates hang on the motors at a tool pose (`AxisDrive`). `None` by default: worked out from
     /// `forward` and `trains`, which is right where each motor's train stretches by itself.
     fn axis_drive(&self, _tool_pose: &[f64]) -> Option<AxisDrive> {
+        None
+    }
+    /// The floor a compliant base stands on moves by `place` (m) at `speed` (m/s) along x, y and z alike, held until changed.
+    /// Returns the power (W) that gives the machine at the state `state`; `None`, the default, where nothing gives way under it.
+    fn shake_floor(&mut self, _state: &[f64], _place: f64, _speed: f64) -> Option<f64> {
         None
     }
     /// How many contact coordinates an obstacle's push acts on (`set_tool_force`): by default the tool's axes. A machine
@@ -543,8 +576,7 @@ pub trait Machine: Send {
     fn set_brake_engaged(&mut self, _engaged: bool) {}
     /// How many parts the coming base step `dt` (s), taken in `substeps` sub-steps, is to have each sub-step cut into,
     /// at least 1, from its start state `s` and the motors' torques: for what changes faster than a sub-step resolves
-    /// (a gearbox's efficiency switch held near zero power at a large torque, `mech::fade_substeps`; a joint's stop met
-    /// within the step, `mech::STOP_SUBSTEPS`). The model is the same; only its integration is finer
+    /// (a joint's stop met within the step, `mech::STOP_SUBSTEPS`). The model is the same; only its integration is finer
     /// (`integrate::advance_refined`). 1 by default.
     fn substeps_wanted(&self, _s: &[f64], _torque: &[f64], _dt: f64, _substeps: u32) -> u32 {
         1
@@ -831,8 +863,8 @@ pub trait Machine: Send {
         None
     }
 
-    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), on a machine whose
-    /// config asks for such a break; zero until it comes. `None`: it has none.
+    /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), and after them its rods', on
+    /// a machine whose config asks for such a fault; the last of its states, zero until it comes. `None`: it has none.
     fn loose_states(&self) -> Option<usize> {
         None
     }
@@ -878,9 +910,15 @@ pub fn adopt_as_it_is<M: Machine + ?Sized>(new: &M, old: &dyn Machine, old_state
         return None;
     }
     let mut state = old_state.to_vec();
-    match (old.loose_states(), new.loose_states()) {
-        (None, Some(at)) if at <= state.len() => drop(state.splice(at..at, [0.0; LOOSE])),
-        (Some(at), None) => drop(state.drain(at..at + LOOSE)),
+    // (Of two platforms with other rods' states the rods' come or go.)
+    let at = match (old.loose_states(), new.loose_states()) {
+        (Some(at), Some(_)) => Some(at + LOOSE),
+        (there, here) => there.or(here),
+    };
+    let (had, has) = (state.len(), new.state_len());
+    match at {
+        Some(at) if has > had && at <= had => drop(state.splice(at..at, vec![0.0; has - had])),
+        Some(at) if has < had && at + had - has <= had => drop(state.drain(at..at + had - has)),
         _ => {}
     }
     (state.len() == new.state_len()).then_some(state)

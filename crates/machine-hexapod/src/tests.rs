@@ -378,24 +378,25 @@ fn assert_figures(id: &str, got: &[f64], want: &[f64], tol: f64) {
 /// couple's force F_i = -(M_i x u_i) / L_i at the joint, moment b_i x F_i. `rotor_gyroscopic` gives that wrench to 1e-7,
 /// each leg's force square to its joint's velocity (no power), and the dynamics' bias moves by -J^-T of it.
 /// h is the chain's: on a rigid state the frame momentum of the machine (`JointMachine`: the drive's rotor inertia times
-/// its speed, ratio times q') is the mechanism's with J i q' along each leg. J i = 0.185583 N m s per m/s: the rotor's
+/// its speed, ratio times q') is the mechanism's with J i q' along each leg. J i = -0.185583 N m s per m/s: the screw, a
+/// right-hand thread, turns about -u as the nut pushes the leg out along u; the rotor's
 /// 2.9537e-4 kg m^2 (the motor's 1.7e-4 with the screw's and the coupling's) times 2 pi / 0.01 m.
 /// By hand at home (leg 1: u = (-0.471222, -0.090806, 0.877328), L = 0.5471158 m), the platform moving at 0.1 m/s
 /// along x: q' = u . v = -0.0471222 m/s, u' = (v - u q') / L = (0.142191, -0.0078209, 0.0755628) 1/s, h = J i q' =
-/// -8.7451e-3 N m s, so the leg gives its rotor h |u'| = 1.410e-3 N m and the platform F = h (u x u') / L =
-/// (0, -2.56312e-3, -2.65289e-4) N at its joint.
+/// 8.7451e-3 N m s, so the leg gives its rotor h |u'| = 1.410e-3 N m and the platform F = h (u x u') / L =
+/// (0, 2.56312e-3, 2.65289e-4) N at its joint.
 #[test]
 fn the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns() {
     let mut cfg = ENTRY.config();
     cfg.set_text("effects.rotor_gyroscopic = true").unwrap();
     let mech = mechanism(&cfg);
-    assert!((mech.rotor_spin - 0.185583).abs() < 1e-6, "{}", mech.rotor_spin);
+    assert!((mech.rotor_spin + 0.185583).abs() < 1e-6, "{}", mech.rotor_spin);
     let home = [0.0, 0.0, 0.48, 0.0, 0.0, 0.0];
     let at_home = mech.geo.legs(&home);
     let v = [0.1, 0.0, 0.0, 0.0, 0.0, 0.0];
     let rates: [f64; 6] = std::array::from_fn(|i| dot(at_home.u[i], [0.1, 0.0, 0.0]));
     let first = mech.rotor_gyroscopic(&at_home, &v, &[rates[0], 0.0, 0.0, 0.0, 0.0, 0.0]);
-    let hand = [0.0, -2.56312e-3, -2.65289e-4];
+    let hand = [0.0, 2.56312e-3, 2.65289e-4];
     for k in 0..3 {
         assert!((first[k] - hand[k]).abs() < 1e-8, "leg 1 at home: {first:?} against {hand:?} by hand");
     }

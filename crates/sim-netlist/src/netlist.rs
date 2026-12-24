@@ -184,6 +184,12 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
                 false,
                 "Its centre of mass from where its axes put it, [x, y, z], m: on rotary axes from the point their axes meet at angle 0 (it turns with them); on straight axes alone a constant offset, which only its place in the frame momentum has (its angular momentum and first moment). Default [0, 0, 0].",
             ),
+            field(
+                "clamp_at_m",
+                Kind::Point,
+                false,
+                "Where it holds the ends of the belts clamped to it, [x, y, z], m from where its axes put it: the angular momentum of the belt's runs and the 3D view take the clamp there. Default [0, 0, 0].",
+            ),
             POS,
         ],
     ),
@@ -902,6 +908,16 @@ pub struct LeanNode {
     /// With effects.belt_run_offset: how far the belt's runs that reach the body from above meet it to either side of
     /// its line, m (`belt_offset_m`); 0 otherwise.
     pub belt_offset: f64,
+    /// How far the body goes to either side before its spring holds it (`tool/loose_on_flange`), m: now and at severity 1.
+    pub play: f64,
+    pub play_at_full: f64,
+}
+
+impl LeanNode {
+    /// The part of the lean `w` that lies in the play, which strains nothing.
+    pub fn idle(&self, w: f64) -> f64 {
+        w.clamp(-self.play, self.play)
+    }
 }
 
 pub struct SectionNode {
@@ -967,6 +983,8 @@ pub struct BodyNode {
     /// The rotary axes it rides on, outermost first, and its centre of mass from where their axes meet at angle 0.
     pub rotaries: Vec<usize>,
     pub offset: [f64; 3],
+    /// Where the belts' clamps on it are, from where its axes put it.
+    pub clamp_at: [f64; 3],
 }
 
 /// A gantry's bridge that yaws (`machine.gantry`).
@@ -1591,7 +1609,8 @@ impl Netlist {
                 return Err(ConfigError::Missing(node.at("axes")));
             }
             let offset = node.point(cfg, "offset_m", &mut refs)?.unwrap_or_default();
-            body_nodes.push(BodyNode { id: id_of(node), mass, payload, axes: moves, rotaries, offset });
+            let clamp_at = node.point(cfg, "clamp_at_m", &mut refs)?.unwrap_or_default();
+            body_nodes.push(BodyNode { id: id_of(node), mass, payload, axes: moves, rotaries, offset, clamp_at });
         }
 
         let mut guide_nodes: Vec<GuideNode> = Vec::new();
@@ -1858,6 +1877,8 @@ fn lean_node(
         tilt: value("tilt_stiffness_nm_rad", refs)?,
         damping: value("damping_n_s_m", refs)?,
         belt_offset: 0.0,
+        play: 0.0,
+        play_at_full: sim_components::inject::law(cfg, "tool_play_at_full_m")?,
     };
     // The offset counts with its switch (a file written before it may leave the switch out: off).
     let offset = match node.get("belt_offset_m") {

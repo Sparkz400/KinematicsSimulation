@@ -11,7 +11,14 @@
 //! but the size of a pulley, pinion or lead: there the pitch error stands in its place, one per motor. One that only
 //! shifts the readings (a rail's stroke) is where the axis is set to its zero, and that has a tolerance of its own.
 //!
-//! A robot out of a URDF file has no lengths in its config; there every joint's place against the one before has one tolerance.
+//! A robot out of a URDF file has no lengths in its config; there every joint's place against the one before has one tolerance,
+//! and the flange's against the last joint.
+//!
+//! On a parallel machine the lengths of the config place a leg's joints in some directions only. In the others
+//! (`sim_core::Leg`) each fitted part has the tolerance of a joint's place, and an arm's axis or a carriage's rail that of
+//! being square. Either counts by its part along the leg, which is what the leg's drive would have to make up for: with n
+//! the unit vector from the leg's upper joint to its lower, d the joint's error and s the travel along n that a unit of the
+//! motor's reading gives, the tool stands as if the motor stood n . d / s further.
 //!
 //! An error is taken against the machine's own frame, with the axes' lean, bow and pitch measured from the axis's zero.
 //! What a robot is taught at the place is free of the part that does not change with the pose.
@@ -23,7 +30,7 @@ use crate::learn::Ways;
 use crate::parts::unit;
 use crate::practice::{choice, number};
 use crate::rigid::{exp, log, matmul, transpose};
-use sim_core::{Config, ConfigError, Machine, MachineEntry};
+use sim_core::{Config, ConfigError, Leg, Machine, MachineEntry};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// The accuracy classes for lengths, `tolerances.class`: ISO 2768-1 fine, medium, coarse, very coarse.
@@ -83,6 +90,16 @@ enum Source {
     Shift(usize),
     /// The axis of joint k leans, about one of two lines square to it.
     Tilt { motor: usize, about: usize },
+    /// A part of leg `leg` (`Machine::leg_lines`) is off.
+    Leg { leg: usize, part: LegPart },
+}
+
+/// What of a leg is off, by its place in the lists of `sim_core::Leg`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LegPart {
+    Top(usize),
+    Foot(usize),
+    Lean(usize),
 }
 
 struct Cause {
@@ -95,11 +112,67 @@ struct Cause {
 }
 
 /// A pose of the tool and the motor readings the controller sends for it; per joint that turns the tool about an axis, the
-/// tool's place from the axis's nearest point and two directions square to the axis.
+/// tool's place from the axis's nearest point and two directions square to the axis; per leg `along_legs`.
 struct Place {
     pose: Vec<f64>,
     motors: Vec<f64>,
     joints: Vec<Option<[[f64; 3]; 3]>>,
+    legs: Vec<LegPull>,
+}
+
+/// A leg at a pose, and how far its motor's reading goes per metre that its upper joint is off along the leg.
+struct LegPull {
+    leg: Leg,
+    per_m: [f64; 3],
+}
+
+impl LegPull {
+    /// What the motor's reading would have to be more by for the same tool pose, per unit of `part`'s error.
+    fn of(&self, part: LegPart) -> f64 {
+        let along = |v: [f64; 3]| self.per_m.iter().zip(&v).map(|(a, b)| a * b).sum::<f64>();
+        match part {
+            LegPart::Top(i) => along(self.leg.top_off[i]),
+            LegPart::Foot(i) => -along(self.leg.foot_off[i]),
+            LegPart::Lean(i) => {
+                let arm = std::array::from_fn(|k| self.leg.top[k] - self.leg.pivot[k]);
+                along(cross(self.leg.leans[i], arm))
+            }
+        }
+    }
+}
+
+/// The legs of `machine` at the tool pose `pose`. The leg's lower joint moves with the tool by F, its motor by f, over the tool's
+/// axes; n . F = s f in each of them, which gives s, the travel along the leg per unit of the motor's reading.
+fn along_legs(machine: &dyn Machine, pose: &[f64]) -> Vec<LegPull> {
+    const H: f64 = 1e-6;
+    let legs = machine.leg_lines(pose);
+    if legs.is_empty() {
+        return Vec::new();
+    }
+    let at = |j: usize, h: f64| {
+        let (mut pose, mut motors) = (pose.to_vec(), vec![0.0; machine.motors().len()]);
+        pose[j] += h;
+        machine.inverse(&pose, &mut motors);
+        (machine.leg_lines(&pose), motors)
+    };
+    let moved: Vec<_> = (0..pose.len()).map(|j| (at(j, H), at(j, -H))).collect();
+    let pull = |(i, leg): (usize, Leg)| {
+        let line: [f64; 3] = std::array::from_fn(|k| leg.foot[k] - leg.top[k]);
+        let n = line.map(|v| v / norm(&line));
+        let (mut both, mut square) = (0.0, 0.0);
+        for ((up, q_up), (down, q_down)) in &moved {
+            let (Some(up), Some(down)) = (up.get(i), down.get(i)) else { continue };
+            let foot: f64 = (0..3).map(|k| n[k] * (up.foot[k] - down.foot[k])).sum();
+            let motor = q_up[leg.motor] - q_down[leg.motor];
+            if motor.is_finite() {
+                (both, square) = (both + foot * motor, square + motor * motor);
+            }
+        }
+        // n . F = s f by least squares: s = both / square.
+        let per_m = if both == 0.0 { [0.0; 3] } else { n.map(|v| v * square / both) };
+        LegPull { leg, per_m }
+    };
+    legs.into_iter().enumerate().map(pull).collect()
 }
 
 /// The machine with its tolerances.
@@ -305,12 +378,29 @@ impl<'a> Geometry<'a> {
         // A robot out of a URDF file has its lengths there and not in the config.
         let places_unknown = model.legs.is_empty()
             && (lengths.is_empty() || cfg.get("arm.urdf_file").is_ok_and(|f| f.as_str() != Some("")));
+        // The legs of a parallel machine: what of them moves the tool, at any of the poses.
+        let pulls: Vec<Vec<LegPull>> = poses.iter().map(|p| along_legs(&*model.machine, &p.0)).collect();
+        for (i, LegPull { leg, .. }) in pulls[0].iter().enumerate() {
+            let parts = |n: usize, part: fn(usize) -> LegPart| (0..n).map(part);
+            let places = parts(leg.top_off.len(), LegPart::Top).chain(parts(leg.foot_off.len(), LegPart::Foot));
+            let places = places.map(|part| (part, "tolerance_share_place", joint));
+            let leans = parts(leg.leans.len(), LegPart::Lean).map(|part| (part, "tolerance_share_tilt", square));
+            for (part, quantity, tolerance) in places.chain(leans) {
+                let moves = |p: &Vec<LegPull>| p.get(i).is_some_and(|l| l.of(part).abs() > 1e-9 * norm(&l.per_m));
+                if pulls.iter().any(moves) {
+                    add(Source::Leg { leg: i, part }, quantity, motors[leg.motor].to_string(), tolerance);
+                }
+            }
+        }
         let mut placed = false;
         let mut lean_unknown = Vec::new();
         for (k, id) in motors.iter().enumerate().filter(|(k, _)| !even[*k]) {
             if places_unknown {
                 placed = true;
                 (0..3).for_each(|i| add(Source::Shift(i), "tolerance_share_place", id.to_string(), joint));
+            }
+            if pulls[0].iter().any(|l| l.leg.motor == k) {
+                continue;
             }
             if !model.legs.is_empty() || !turning(k) {
                 lean_unknown.push(id.to_string());
@@ -321,16 +411,24 @@ impl<'a> Geometry<'a> {
             }
         }
 
+        // The last link too: the flange off its place against the last joint.
+        if placed {
+            (0..3).for_each(|i| add(Source::Shift(i), "tolerance_share_place", "tool".into(), joint));
+        }
+
         let mut notes = Vec::new();
         let mut assumed = Vec::new();
         for (key, used) in [
             ("class", lengths.iter().any(|k| k.unit() == "m" && !wound(k) && !is_own(k))),
             ("angle_rad", lengths.iter().any(|k| k.unit() != "m" && !is_own(k))),
-            ("joint_place_m", causes.iter().any(|c| matches!(c.source, Source::Shift(_)))),
+            ("joint_place_m", causes.iter().any(|c| c.quantity == "tolerance_share_place")),
             ("zero_m", (0..motors.len()).any(|k| pitched[k].is_some() || (even[k] && part(k, "m") > 0.0))),
             ("zero_rad", (0..motors.len()).any(|k| pitched[k].is_none() && !(even[k] && part(k, "m") > 0.0))),
             ("pitch_m_per_m", pitched.iter().any(Option::is_some) || lengths.iter().any(wound)),
-            ("squareness_rad", causes.iter().any(|c| matches!(c.source, Source::Lean { .. } | Source::Tilt { .. }))),
+            (
+                "squareness_rad",
+                causes.iter().any(|c| ["tolerance_share_square", "tolerance_share_tilt"].contains(&c.quantity)),
+            ),
             ("straightness_m_per_m", causes.iter().any(|c| matches!(c.source, Source::Bow { .. }))),
         ] {
             if used && cfg.get(&format!("tolerances.{key}")).is_err() {
@@ -380,15 +478,22 @@ impl<'a> Geometry<'a> {
             })
         });
         let joints = joints.collect();
-        Place { pose, motors, joints }
+        let legs = along_legs(machine, &pose);
+        Place { pose, motors, joints, legs }
     }
 
     /// The tool less where it should be, with the errors `drawn`; the model has its values from them (`apply`).
     fn off(&self, model: &Model, drawn: &[f64], place: &Place) -> Vec<f64> {
         let mut motors = place.motors.clone();
         for (c, e) in self.causes.iter().zip(drawn) {
-            if let Source::Pitch(k) = c.source {
-                motors[k] += e * place.motors[k];
+            match c.source {
+                Source::Pitch(k) => motors[k] += e * place.motors[k],
+                Source::Leg { leg, part } => {
+                    if let Some(l) = place.legs.get(leg) {
+                        motors[l.leg.motor] += e * l.of(part);
+                    }
+                }
+                _ => {}
             }
         }
         let measured = place.pose.iter().map(|v| Some(*v)).collect();
@@ -397,7 +502,7 @@ impl<'a> Geometry<'a> {
         let axes = model.machine.axes();
         for (c, e) in self.causes.iter().zip(drawn).filter(|(_, e)| **e != 0.0) {
             match c.source {
-                Source::Value { .. } | Source::Pitch(_) => {}
+                Source::Value { .. } | Source::Pitch(_) | Source::Leg { .. } => {}
                 Source::Lean { of, to, zero } => out[to] += e * (place.pose[of] - zero),
                 Source::Bow { of, to, from, travel, turned } => {
                     let phase = TAU * (place.pose[of] - from) / travel + if turned { FRAC_PI_2 } else { 0.0 };

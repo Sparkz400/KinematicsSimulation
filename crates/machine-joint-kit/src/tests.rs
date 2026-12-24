@@ -508,8 +508,13 @@ fn the_tool_configs_are_the_defaults_but_for_tool_space_start_cycle_and_settling
         assert!(tool.bool("kinematics.tool_space").unwrap());
         tool.set_text("kinematics.tool_space = false").unwrap();
         // The settling tolerances are the joints' in joint space, the flange's place and orientation in tool space.
+        // And the base's inertia about z holds the arm where it starts, its stiffness the same frequency on it.
+        let base = ["base.inertia_z_kgm2", "base.tilt_stiffness_z_nm_rad"];
         for key in ["start.pose", "cycle", "ratings.settling_tolerance_rad", "ratings.settling_tolerance_m"] {
             tool.set(key, default.get(key).unwrap().clone()).unwrap();
+        }
+        for key in base.into_iter().flat_map(|k| [k.to_string(), format!("bounds.{k}")]) {
+            tool.set(&key, default.get(&key).unwrap().clone()).unwrap();
         }
         assert_eq!(tool.to_text().unwrap(), default.to_text().unwrap(), "{}", entry.id);
     }
@@ -765,11 +770,13 @@ fn one_bending_link() -> Box<dyn Machine> {
 
 /// The one-way bend's Ritz pair over w = a xi^2 + b xi^3 (`arm::BentLink`) by hand: a cantilever of E I `ei`, its own
 /// mass `m` over `length`, `tip` and a tip inertia `j` at its end. M = m [[1/5, 1/6], [1/6, 1/7]] + tip [[1, 1], [1, 1]] +
-/// j / L^2 [[4, 6], [6, 9]] (the tip's deflection a + b, its slope (2 a + 3 b) / L), K = E I / L^3 [[4, 6], [6, 12]]
-/// (int w''^2), det(K - w^2 M) = 0: both frequencies (Hz), lowest first.
-fn ritz_hz(ei: f64, m: f64, length: f64, tip: f64, j: f64) -> [f64; 2] {
-    let r = j / (length * length);
-    let mass = [m / 5.0 + tip + 4.0 * r, m / 6.0 + tip + 6.0 * r, m / 7.0 + tip + 9.0 * r];
+/// j / L^2 [[4, 6], [6, 9]] (the tip's deflection a + b, its slope (2 a + 3 b) / L) + over / L^2 [[1, 0.9], [0.9, 0.81]],
+/// `over` what the link's turning inertia about its centre has over a uniform bar's m L^2 / 12 (it turns with the line of
+/// the bend's momentum, 12 / L int (xi - 1/2) w = (a + 0.9 b) / L), K = E I / L^3 [[4, 6], [6, 12]] (int w''^2),
+/// det(K - w^2 M) = 0: both frequencies (Hz), lowest first.
+fn ritz_hz(ei: f64, m: f64, length: f64, tip: f64, j: f64, over: f64) -> [f64; 2] {
+    let (r, o) = (j / (length * length), over / (length * length));
+    let mass = [m / 5.0 + tip + 4.0 * r + o, m / 6.0 + tip + 6.0 * r + 0.9 * o, m / 7.0 + tip + 9.0 * r + 0.81 * o];
     let k = ei / length.powi(3);
     let stiffness = [4.0 * k, 6.0 * k, 12.0 * k];
     let a = mass[0] * mass[2] - mass[1] * mass[1];
@@ -793,7 +800,7 @@ fn a_link_bends_at_the_euler_bernoulli_frequency_of_a_cantilever() {
     let euler_bernoulli =
         1.875_104_068_711_961f64.powi(2) / std::f64::consts::TAU * (58_225.524f64 / (4.5 * 0.512)).sqrt();
     assert!((euler_bernoulli - 88.958).abs() < 1e-3);
-    let [first, second] = ritz_hz(58_225.524, 4.5, 0.8, 0.0, 0.0);
+    let [first, second] = ritz_hz(58_225.524, 4.5, 0.8, 0.0, 0.0, 0.0);
     println!("{modes:?}: by hand {first} Hz and {second} Hz, the exact beam's {euler_bernoulli} Hz");
     assert!((first - 89.381).abs() < 1e-3 && (second - 880.64).abs() < 0.01, "{first} {second}");
     // Beside the joint's own mode on its gearbox (46.3 Hz).
@@ -840,12 +847,10 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does() {
     assert!((exact - 48.506e-6).abs() < 1e-9 && bend > 0.0);
 }
 
-/// Two-way the tube's own weight bends its tip as the exact cantilever does, q L^4 / (8 E I) = 48.506 um: the exact first
-/// mode alone gives 49.16 um (1.3 % high), and the static coordinate without inertia beside it (`arm::Static`: the
-/// tip-force shape less its part along the first mode, K-orthogonal to it, its amplitude from the weights' load on it)
-/// completes the span of the first mode and the static shape, in which the tip's deflection is exact. `link.1.bend` is
-/// the first mode's coordinate, `link.1.bend_static` the static part's tip. Without the coordinate there is no such
-/// signal and the sum is the first mode's alone.
+/// Two-way the tube's own weight bends its tip as the exact cantilever does, q L^4 / (8 E I) = 48.506 um: the pair's shapes
+/// span the static shapes under a tip force and a tip moment, in which a uniform load's tip deflection is exact.
+/// `link.1.bend` is the coordinate, the shape the lowest mode has; `link.1.bend_static` what the weight bends beside it,
+/// 0.5 um of it, without inertia (`Arm::lean`). Without that part the coordinate alone would miss the sag by it.
 #[test]
 fn a_level_link_sags_under_its_weight_as_a_cantilever_does_two_way() {
     let mut cfg = URDF_ARM.config();
@@ -878,9 +883,8 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does_two_way() {
     let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
     let exact = 4.5 * 9.80665 / 0.8 * 0.8f64.powi(4) / (8.0 * ei);
     println!("bend {bend}, static {rest}, tip {}, exact {exact}", bend + rest);
-    assert!(bend > exact && rest < 0.0, "the first mode alone is high: {bend} against {exact}, the rest {rest}");
-    near(bend + rest, exact, 1e-4, "the tip's sag");
-    assert!((bend / exact - 1.0 - 0.013).abs() < 0.002, "the first mode alone is 1.3 % high");
+    near(bend + rest, exact, 1e-9, "the tip's sag");
+    assert!(rest.abs() > 1e-3 * exact && rest.abs() < 0.02 * exact, "the static part {rest} of {exact}");
 }
 
 /// A steel tube 60 x 4 mm, 0.8 m long along x, on joint 1 about y (its URDF mass and inertia `tube`: kg, then ixx, iyy,
@@ -958,7 +962,7 @@ fn a_tube_twists_at_the_frequency_of_its_tip_inertia_and_bends_alike_in_both_pla
     let modes = m.modes(&[0.0, 0.0]);
     assert_eq!(modes.len(), 5, "{modes:?}");
     let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
-    let [first, second] = ritz_hz(ei, 4.5, 0.8, 10.0, 0.0);
+    let [first, second] = ritz_hz(ei, 4.5, 0.8, 10.0, 0.0, 0.0);
     let exact = sim_components::beam::cantilever_first_frequency(ei, 4.5, 10.0, 0.0, 0.8) / std::f64::consts::TAU;
     println!("{modes:?}: by hand {first} and {second} Hz, exact {exact} Hz");
     assert!((first - 27.9493).abs() < 1e-4 && (second - 535.42).abs() < 0.01 && first / exact - 1.0 < 1e-4);
@@ -977,16 +981,19 @@ fn a_tube_twists_at_the_frequency_of_its_tip_inertia_and_bends_alike_in_both_pla
 /// (a rotor of 1e4 kg m^2). Joint and tube are two springs in series for the tip: L^2 / k_g = 3.2e-6 m/N and
 /// 1 / k_b = 1 / 351467 N/m, together k_s = 165420 N/m.
 ///
-/// The mode: in q (joint 1) and d (the tube's tip) the masses are M_qq = 0.024 + 0.45 x 0.4^2 + 20 x 0.8^2 + 0.001 =
-/// 12.897 kg m^2, B = 0.391496 x 0.45 x 0.4 + 20 x 0.8 + 1.37651 / 0.8 x 0.001 = 16.07219 kg m, M_d = 0.45 / 4 + 20 +
-/// (1.37651 / 0.8)^2 x 0.001 = 20.11546 kg; det(diag(k_g, k_b) - w^2 M) = 0 gives 14.43363 Hz, the series spring on the
-/// modal mass sqrt(k_s / M_d) / 2 pi = 14.43276 Hz (and 440.88 Hz). One-way the joint would ring alone at
-/// sqrt(k_g / M_qq) / 2 pi = 19.82 Hz and the tube clamped at 21.04 Hz.
+/// The mode: in q (joint 1) and d (the first shape's tip, w1 = (3 xi^2 - xi^3) / 2, the second w2 = (xi^3 - xi^2) / 2
+/// following it) with E I = 58225.5 N m^2 the raw pair has M = [[20.10960, -7.39955e-3], [., 1.46205e-3]] kg (m int w w', the
+/// tip 20 kg, its slopes 1.5 / L and 0.5 / L with 0.001 kg m^2) and K = E I / L^3 [[3, 0], [0, 1]] = [341165.2, 113721.7]
+/// N/m. w2 follows by d2 = w^2 M_12 / K_22 with w^2 = K_d / M_d, twice: -1.10412e-3, K_d = 341165.32 N/m, M_d = 20.10960 kg.
+/// M_qq = 0.024 + 0.45 x 0.4^2 + 20 x 0.8^2 + 0.001 = 12.897 kg m^2 and B = m L int xi w + 20 x 0.8 + 1.875 x 0.001 =
+/// 16.10088 kg m; det(diag(k_g, K_d) - w^2 M) = 0 gives 14.32636 Hz. The exact beam with that tip on the root spring
+/// (`TwoBeams` with a stub behind it) 14.3263 Hz, the series spring on the tip mass alone sqrt(k_s / 20) / 2 pi = 14.37 Hz
+/// (L^2 / k_g and L^3 / (3 E I) in series: 163102 N/m). One-way the joint would ring alone at sqrt(k_g / M_qq) / 2 pi = 19.82 Hz and
+/// the tube clamped at 20.73 Hz.
 ///
-/// Statically the tip sinks by L tau / k_g + Q_g / k_b, tau = g (20 x 0.8 + 0.45 x 0.4) = 158.6716 N m, Q_g =
-/// g (20 + 0.391496 x 0.45) = 197.8609 N: 0.6346864 + 0.5629561 = 1.197642 mm, within 1 % of the series springs under
-/// the tip mass alone, M g / k_s = 1.185666 mm (the tube's own weight is the rest). Let go from straight (gear untwisted,
-/// tube unbent) it rings about that at the mode's frequency.
+/// Statically the tip sinks by L tau / k_g + the cantilever's own sag: tau = g (20 x 0.8 + 0.45 x 0.4) = 158.6716 N m,
+/// 0.6346864 mm, and the tip force's M g L^3 / (3 E I) = 0.5749 mm with the own weight's m g L^3 / (8 E I) = 4.85e-3 mm:
+/// 1.214429 mm. Let go from straight (gear untwisted, tube unbent) it rings about that at the mode's frequency.
 #[test]
 fn a_bending_link_on_an_elastic_joint_rings_as_the_two_springs_in_series() {
     let m = tube_with_tip(
@@ -1005,9 +1012,16 @@ fn a_bending_link_on_an_elastic_joint_rings_as_the_two_springs_in_series() {
     );
     // The lowest mode the machine reports (the input shaper's) is the coupled one.
     let modes = m.modes(&[0.0, 0.0]);
-    near(modes[0].hz, 14.43363, 1e-5, "coupled mode");
-    near(modes[0].hz, 14.43276, 1e-4, "series spring on the modal mass");
-    near(modes[1].hz, 440.88, 1e-4, "second mode");
+    near(modes[0].hz, 14.32636, 1e-5, "coupled mode");
+    let beam = TwoBeams {
+        ei: [58225.5, 1e9],
+        mass: [0.45, 1e-6],
+        length: [0.8, 1e-4],
+        spring: [2e5, 1e12],
+        elbow: 0.0,
+        tip: (20.0, 0.001),
+    };
+    near(modes[0].hz, beam.lowest(), 1e-3, "the exact beam on the root spring");
     let (mut state, mut hold) = (Vec::new(), vec![0.0; 2]);
     m.equilibrium(&[0.0, 0.0], &mut state, &mut hold);
     let at = state.len() - 2;
@@ -1016,8 +1030,7 @@ fn a_bending_link_on_an_elastic_joint_rings_as_the_two_springs_in_series() {
     // Straight: joint 1 where its rotor is (state: joints, their speeds, then the rotors), the tube unbent.
     state[0] = state[4] / 120.0;
     state[at] = 0.0;
-    near(rest - tip(&state), 1.197642e-3, 1e-4, "static deflection");
-    near(rest - tip(&state), 1.185666e-3, 0.011, "series springs under the tip mass");
+    near(rest - tip(&state), 1.214429e-3, 1e-4, "static deflection");
     let (dt, mut rk) = (sim_core::testkit::DT, sim_core::Rk4::new(state.len()));
     let (mut low, mut high, mut ups, mut was) = (f64::INFINITY, f64::NEG_INFINITY, Vec::new(), tip(&state) - rest);
     for step in 1..=(1.0 / dt) as usize {
@@ -1030,9 +1043,9 @@ fn a_bending_link_on_an_elastic_joint_rings_as_the_two_springs_in_series() {
         was = now;
     }
     let hz = (ups.len() - 1) as f64 / (ups[ups.len() - 1] - ups[0]);
-    near(hz, 14.43363, 2e-3, "ringing");
-    near(0.5 * (high - low), 1.197642e-3, 0.01, "amplitude");
-    assert!((0.5 * (high + low)).abs() < 0.01 * 1.197642e-3, "it rings about {} m from rest", 0.5 * (high + low));
+    near(hz, 14.32636, 2e-3, "ringing");
+    near(0.5 * (high - low), 1.214429e-3, 0.01, "amplitude");
+    assert!((0.5 * (high + low)).abs() < 0.01 * 1.214429e-3, "it rings about {} m from rest", 0.5 * (high + low));
 }
 
 /// With the links two-way and no losses the energy stays within the suite's 0.1 % of what its pulse puts in: the tube
@@ -1113,6 +1126,35 @@ fn two_way_bending_keeps_the_six_axis_arms_energy() {
         cfg.set_text(edit).unwrap();
     }
     sim_core::testkit::energy_conservation((URDF_ARM.build)(&cfg).unwrap().as_ref());
+}
+
+/// The fastest rate of the six-axis arm linearised at rest (|A^200 x|^(1/200) of `shapes::linearised`), its links two-way in
+/// all directions, under gravity on its elastic gears with their mesh friction as a running simulation has it (`after_step`):
+/// inside what a classical Runge-Kutta step of 62.5 us / 4 holds on the negative real axis, 2.785 / 15.6 us = 1.78e5 1/s.
+/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.)
+#[test]
+fn two_way_bending_leaves_the_arm_within_the_integrators_reach() {
+    let mut cfg = URDF_ARM.config();
+    for edit in ["effects.link_bending = true", "effects.link_bending_reaction = true", ALL_DIRECTIONS] {
+        cfg.set_text(edit).unwrap();
+    }
+    let mut m = (URDF_ARM.build)(&cfg).unwrap();
+    for pose in [[0.0; 6], [0.4, 0.9, -1.2, 0.3, 0.8, -0.5]] {
+        let (mut state, mut hold) = (Vec::new(), vec![0.0; 6]);
+        m.equilibrium(&pose, &mut state, &mut hold);
+        m.after_step(&mut state, sim_core::testkit::DT);
+        let (_, a) = sim_components::shapes::linearised(m.as_ref(), &pose);
+        let n = a.len().isqrt();
+        let (mut x, mut grown) = ((0..n).map(|i| 1.0 + 0.1 * i as f64).collect::<Vec<_>>(), 0.0);
+        for _ in 0..200 {
+            x = a.chunks(n).map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum()).collect();
+            let size = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+            x.iter_mut().for_each(|v| *v /= size);
+            grown += size.ln() / 200.0;
+        }
+        println!("{pose:?}: {} 1/s", grown.exp());
+        assert!(grown.exp() < 1.0e5, "{} 1/s at {pose:?}", grown.exp());
+    }
 }
 
 /// The shipped six-axis arm with its links two-way in all three directions holds still under its weight at rest (the
@@ -1258,15 +1300,16 @@ fn the_palletisers_rod_and_crank_hold_by_hand() {
 /// forearm, wrist, flange and carton (20 + 5 + 8 + 20 = 53 kg) move with the arm's tip and do not turn; the rod (8 kg),
 /// pinned on the forearm's lever and parallel to the arm's chord, swings about its lower end, m / 3 at the tip (its turn
 /// is the tip's deflection over L, whatever the shape); the crank stays. By hand the one-way Ritz pair (`ritz_hz`) of 25
-/// kg with 53 + 8 / 3 = 55.6667 kg at its tip and no tip inertia: 52.9823 Hz and 1015.83 Hz; the exact Euler-Bernoulli
-/// cantilever with that tip mass (`beam::cantilever_first_frequency`) 52.9796 Hz, 0.005 % lower. The exact first mode
-/// alone (before 22 November, and two-way still) gave 53.626 Hz, 1.22 % high. Without the bars the forearm and all
+/// kg with 53 + 8 / 3 = 55.6667 kg at its tip, no tip inertia and the URDF's 2.2 kg m^2 about its centre, 0.1167 over a
+/// uniform bar's 25 / 12: 52.9269 Hz; the exact Euler-Bernoulli cantilever with that tip mass, a uniform bar
+/// (`beam::cantilever_first_frequency`), 52.9800 Hz, 0.1 % higher. The exact first mode
+/// alone (before 22 November, two-way before 23 December) gave 53.626 Hz, 1.22 % high. Without the bars the forearm and all
 /// beyond turn with the tip's slope, and their turning inertia about the tip lowers the mode by far more than 5 %.
 #[test]
 fn the_parallelogram_holds_the_forearm_against_the_upper_arms_bend() {
     let bent = |bars: bool| (PALLETISER.build)(&bent_config(bars, false)).unwrap();
     let ei = 2.1e11 * std::f64::consts::PI / 64.0 * (0.15f64.powi(4) - 0.13f64.powi(4));
-    let [by_hand, second] = ritz_hz(ei, 25.0, 1.0, 53.0 + 8.0 / 3.0, 0.0);
+    let [by_hand, second] = ritz_hz(ei, 25.0, 1.0, 53.0 + 8.0 / 3.0, 0.0, 2.2 - 25.0 / 12.0);
     let exact =
         sim_components::beam::cantilever_first_frequency(ei, 25.0, 53.0 + 8.0 / 3.0, 0.0, 1.0) / std::f64::consts::TAU;
     let (held, free) = (bent(true).modes(&[0.0; 4]), bent(false).modes(&[0.0; 4]));
@@ -1279,18 +1322,19 @@ fn the_parallelogram_holds_the_forearm_against_the_upper_arms_bend() {
     );
     near(found, by_hand, 1e-6, "the held mode");
     near(nearest(&held, second), second, 1e-6, "the held pair's second");
-    assert!(found >= exact && found / exact - 1.0 < 1e-4, "{found} against the exact {exact}");
+    assert!((found / exact - 1.0).abs() < 2e-3, "{found} against the exact {exact}");
     assert!((unheld - by_hand).abs() > 0.05 * by_hand, "without the bars {unheld} Hz");
     // Acting back on the joints (effects.link_bending_reaction), the bars' fields in the coupling with their rates: its
     // energy holds over the suite's run with gravity (`testkit::energy_conservation`): 1.8e-8 J of the 2.8 mJ put in over
     // 10 s with the joints' stops off, the arm without its bars 6.9e-9 J of 3.2 mJ (the integrator's level). With the
     // bars the swinging upper arm reaches its stop at 0.9 rad: the steps that meet it cut 16 times finer
-    // (`mech::STOP_SUBSTEPS`), 5.3e-9 J. Before 22 November 1.3e-5 J, in steps at each contact (1.3e-6 J at half the
-    // step): the stop's damper taking hold within a step, integrated across.
+    // (`mech::STOP_SUBSTEPS`), 5.1e-8 J (5.3e-9 J with the first mode alone, before 23 December), in steps at each contact
+    // that fall with the step (4.7e-9 J at half of it): the integrator's. Before 22 November 1.3e-5 J: the stop's
+    // damper taking hold within a step, integrated across.
     let cfg = bent_config(true, true);
     let (drift, injected) = sim_core::testkit::energy_drift((PALLETISER.build)(&cfg).unwrap().as_ref());
     println!("with the stops: {drift} J of {injected} J");
-    assert!(injected > 0.0 && drift < 1e-5 * injected, "{drift} J of {injected} J");
+    assert!(injected > 0.0 && drift < 1e-4 * injected, "{drift} J of {injected} J");
 }
 
 /// The palletiser rigid and loss-free in joint space, its upper arm bending in its plane (a steel tube 150 x 10 mm,
@@ -1928,6 +1972,12 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
 /// 5.636 Hz against a ring of 5.628, and Kp 0.4, Kv 50 (before) 5.351 against 5.345. With the friction on the rotor
 /// sticks part of each swing and holds the turret stiffer: 5.774 and 5.340 Hz, which the linear model cannot follow
 /// (at Kp 0.4 and Kv 20 it read 5.08 Hz against such a ring of 5.73, and 5.22 with the friction off).
+///
+/// The rotor's Coulomb friction by its describing function: at the speed's amplitude V the friction T(w) = Tc tanh(w / ws)
+/// answers with N(V) V in phase with the speed, N = 2 / (pi V) int_0^pi T(V cos u) cos u du (4 Tc / (pi V) for ws -> 0),
+/// a damper j w N beside Z that grows as the ring dies and holds the rotor ever stiffer. With the gear's damper c,
+/// k_s = (k + j w c) i^2 Z / (k + j w c + i^2 Z); the ring w^2 = Re(k_s) / M, M = k / w_held^2, decays by
+/// Im(k_s) / (2 w M) per second (Krylov and Bogoliubov's averaging), from the amplitude measured at the window's start.
 #[test]
 fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop() {
     use sim_components::{Command, Sim};
@@ -1952,7 +2002,9 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
         }
         sim.run(0.5, |_| {});
         let n = sim.machine.axes().len();
-        let (mut last, mut crossings) = (0.0, Vec::new());
+        let (mut last, mut crossings, begun) = (0.0, Vec::new(), sim.time());
+        // The largest speeds across the arm in the first and in the last 0.2 s of the window, over the tool's radius.
+        let mut swing = [0.0_f64; 2];
         sim.run(3.0, |s| {
             let (mut p, mut v) = (vec![0.0; n], vec![0.0; n]);
             s.machine.tool_state(&s.state, &mut p, &mut v);
@@ -1960,11 +2012,17 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
                 crossings.push(s.time());
             }
             last = v[1];
+            let (t, speed) = (s.time() - begun, v[1].abs() / p[0].hypot(p[1]));
+            if t < 0.2 {
+                swing[0] = swing[0].max(speed);
+            } else if t > 2.8 {
+                swing[1] = swing[1].max(speed);
+            }
         });
         let ring = (crossings.len() - 1) as f64 / (2.0 * (crossings[crossings.len() - 1] - crossings[0]));
-        (ring, held, at_start, cfg)
+        (ring, held, at_start, cfg, swing)
     };
-    let (shipped, held, at_start, _) = ring(&[]);
+    let (shipped, held, at_start, ..) = ring(&[]);
     assert!(
         (held - 5.95).abs() < 0.02 && (at_start - 8.21).abs() < 0.02,
         "{at_start} Hz at the start, {held} at the end"
@@ -1973,7 +2031,7 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
     let linear =
         ["effects.motor_friction = false", "effects.joint_friction = false", "effects.gearbox_efficiency = false"];
     for gains in [&[][..], &["drive.1.velocity_kp_nm_s_rad = 0.4", "drive.1.kv_1_s = 50.0"]] {
-        let (ring, held, _, cfg) = ring(&[&linear[..], gains].concat());
+        let (rung, held, _, cfg, _) = ring(&[&linear[..], gains].concat());
         // The turret's motor, drive and gear as resolved (its named motor's rotor, the gear's inertia at its input).
         let resolved = sim_components::catalog::resolve(&PALLETISER, &cfg).unwrap();
         let own = sim_components::catalog::motor_config(&resolved, "1").unwrap();
@@ -1997,11 +2055,55 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
             let series_re = k * (zr * dr + zi * di) / d2;
             f = held * (series_re / k).sqrt();
         }
-        assert!(ring < held, "{gains:?}: the ring {ring} Hz above the held mode {held} Hz");
+        assert!(rung < held, "{gains:?}: the ring {rung} Hz above the held mode {held} Hz");
         assert!(
-            (f / ring - 1.0).abs() < 0.02,
-            "{gains:?}: the loop's estimate {f} Hz against the ring {ring} Hz (held {held} Hz)"
+            (f / rung - 1.0).abs() < 0.02,
+            "{gains:?}: the loop's estimate {f} Hz against the ring {rung} Hz (held {held} Hz)"
         );
+        // The same with the friction on the rotor.
+        let (rung, .., swing) = ring(&[&linear[1..], gains].concat());
+        let of = |key: &str| own.f64(key).unwrap();
+        let (tc, ws, b, c) = (
+            of("motor.friction_coulomb_nm"),
+            of("motor.friction_smoothing_rad_s"),
+            of("motor.friction_viscous_nm_s_rad"),
+            of("gearbox.damping_nm_s_rad"),
+        );
+        let answer = |v: f64| {
+            let part = |j: usize| {
+                let u = std::f64::consts::PI * (j as f64 + 0.5) / 400.0;
+                tc * (v * u.cos() / ws).tanh() * u.cos()
+            };
+            b + 2.0 / (std::f64::consts::PI * v) * (0..400).map(part).sum::<f64>() * std::f64::consts::PI / 400.0
+        };
+        let mass = k / (std::f64::consts::TAU * held).powi(2);
+        let (mut w, mut rotor_speed) = (std::f64::consts::TAU * f, ratio * swing[0]);
+        // The amplitude of the joint's speed over the window, at 1 ms, and the frequency's mean.
+        let (mut speed, mut sum) = (swing[0], 0.0);
+        for _ in 0..3000 {
+            let mut drain = 0.0;
+            for _ in 0..30 {
+                let n = answer(rotor_speed.max(1e-9));
+                let (zr, zi) = (
+                    ratio * ratio * (kp * (kv + 1.0 / tn) - w * w * rotor),
+                    ratio * ratio * (kp * (w - kv / (w * tn)) + w * n),
+                );
+                let (kr, ki) = (k, w * c);
+                // k z and k + z, their quotient.
+                let (nr, ni, dr, di) = (kr * zr - ki * zi, kr * zi + ki * zr, kr + zr, ki + zi);
+                let d2 = dr * dr + di * di;
+                let (sr, si) = ((nr * dr + ni * di) / d2, (ni * dr - nr * di) / d2);
+                w = (sr / mass).sqrt();
+                rotor_speed = 0.5 * (rotor_speed + ratio * speed * (kr * kr + ki * ki).sqrt() / d2.sqrt());
+                drain = si / (2.0 * w * mass);
+            }
+            sum += w / std::f64::consts::TAU / 3000.0;
+            speed *= (-drain * 1e-3).exp();
+        }
+        println!(
+            "{gains:?}: with the rotor's friction {sum} Hz against {rung}, linear {f}; swing {swing:?}, {speed} left"
+        );
+        assert!((sum / rung - 1.0).abs() < 0.005, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
     }
 }
 
@@ -2539,6 +2641,26 @@ fn the_track_is_a_given_axis_beside_the_tool_pose() {
     sim_core::testkit::static_hold(m.as_ref());
 }
 
+/// The screw axis's shaft turns against the way its carriage goes. The pitch relation: a right-hand thread (all shipped
+/// screws) runs through the points (lead phi / 2 pi, r cos phi, r sin phi). The nut, held from turning, meets it at one angle
+/// phi_0; with the shaft turned by theta about +x that point of the thread is the one that was at phi_0 - theta, so the nut
+/// is at lead (phi_0 - theta) / 2 pi: theta = -2 pi x / lead. At 0.2 m/s with lead 0.02 m the shaft turns at -62.83185 rad/s.
+/// Rotor and coupling 1.7e-4 + 0.2e-4, the steel shaft pi 7850 L d^4 / 32 = 3.010437e-4 kg m^2 (1 m of 25 mm): together
+/// -4.910437e-4 x 62.83185 = -0.03085319 N m s about x. Behind a gear of 3 the motor turns three times as fast the same way
+/// and the shaft as before: -(3 x 1.9e-4 + 3.010437e-4) x 62.83185 = -0.05472929 N m s.
+#[test]
+fn a_right_hand_screw_turns_against_its_carriage() {
+    for (ratio, hand) in [(1.0, -0.03085319), (3.0, -0.05472929)] {
+        let mut cfg = rigid(&SCREW);
+        cfg.set_text(&format!("gearbox.ratio = {ratio:.1}")).unwrap();
+        let m = (SCREW.build)(&cfg).unwrap();
+        let (mut state, mut torque) = (Vec::new(), [0.0; 1]);
+        m.equilibrium(&[0.2], &mut state, &mut torque);
+        state[1] = 0.2;
+        near(m.frame_momentum(&state).unwrap().angular[0], hand, 1e-6, "the shaft's angular momentum");
+    }
+}
+
 /// The linear motor axis's frame momentum counts the forcer in the moving mass as it does in the first moment: every
 /// moving part sits on the x axis at the carriage's travel x, so by hand at 0.2 m the first moment is 0.2 times the
 /// mass, whatever the payload's share, and the mass holds at least the carriage's 5 kg and the forcer's 3 kg.
@@ -2603,7 +2725,7 @@ fn the_one_way_bend_carries_the_turning_inertia_of_the_tip() {
     let modes = m.modes(&[0.0, 0.0]);
     assert_eq!(modes.len(), 2, "{modes:?}");
     let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
-    let [first, second] = ritz_hz(ei, 4.5, 0.8, 10.0, 0.5);
+    let [first, second] = ritz_hz(ei, 4.5, 0.8, 10.0, 0.5, 0.0);
     let exact = sim_components::beam::cantilever_first_frequency(ei, 4.5, 10.0, 0.5, 0.8) / std::f64::consts::TAU;
     println!("{modes:?}: by hand {first} and {second} Hz, exact {exact} Hz");
     assert!((first - 25.9029).abs() < 1e-4 && (second - 124.575).abs() < 1e-3, "{first} {second}");
@@ -2614,36 +2736,214 @@ fn the_one_way_bend_carries_the_turning_inertia_of_the_tip() {
 
 /// The bent link's lowest mode against the exact Euler-Bernoulli cantilever with a tip mass M and a tip inertia J
 /// (`beam::cantilever_first_frequency`): the 4.5 kg tube with M / m from 0 to 3 and J / (m L^2) 0, 0.1 and 0.3 at its
-/// tip, one-way on rigid joints, within 0.5 % everywhere: +0.475 % bare, at most +0.11 % with anything at the tip. The
-/// exact first mode alone (before 22 November, two-way still) stood up to 15.7 % high (J / (m L^2) = 0.3, no tip mass),
-/// 6.6 % at 0.1 and 1.3 % at M / m = 3 without inertia; the exact mode with the static shape (the pair the brief named)
-/// would stand 1.4 % high at J / (m L^2) = 0.1 and 3.9 % at 1 (worked out by hand off this test).
+/// tip, on rigid joints, one-way and two-way, within 0.5 % everywhere: +0.475 % bare, at most +0.11 % with anything at
+/// the tip. The exact first mode alone (one-way before 22 November, two-way before 23 December) stood up to 15.7 % high
+/// (J / (m L^2) = 0.3, no tip mass), 6.6 % at 0.1 and 1.3 % at M / m = 3 without inertia; the exact mode with the static
+/// shape would stand 1.4 % high at J / (m L^2) = 0.1 and 3.9 % at 1 (worked out by hand off this test).
 #[test]
 fn the_bend_modes_lowest_is_the_exact_beams_over_tip_masses_and_inertias() {
     let (m, length) = (4.5, 0.8);
     let ei = 2.1e11 * sim_components::beam::tube_second_moment(0.06, 0.004);
     let mut worst: f64 = 0.0;
-    for ratio in [0.0_f64, 0.25, 0.5, 1.0, 2.0, 3.0] {
-        for turning in [0.0, 0.1, 0.3] {
-            // A moving link of 0 kg is refused (`rigid`): a milligram stands for none.
-            let (tip, j) = ((ratio * m).max(1e-6), turning * m * length * length);
-            let machine = tube_with_tip(
-                "sweep",
-                (m, [3.546e-3, 0.24, 0.24]),
-                (tip, [j, j, j]),
-                -0.57,
-                &["effects.joint_elasticity = false", r#"link_bending.directions = ["in_plane"]"#],
-            );
-            let found = machine.modes(&[0.0, 0.0])[0].hz;
-            let exact = sim_components::beam::cantilever_first_frequency(ei, m, tip, j, length) / std::f64::consts::TAU;
-            println!(
-                "M / m {ratio}, J / (m L^2) {turning}: {found} Hz, exact {exact} Hz, {:+.4} %",
-                100.0 * (found / exact - 1.0)
-            );
-            worst = worst.max((found / exact - 1.0).abs());
+    for two_way in ["effects.link_bending_reaction = false", "effects.link_bending_reaction = true"] {
+        for ratio in [0.0, 0.25, 0.5, 1.0, 2.0, 3.0] {
+            for turning in [0.0, 0.1, 0.3] {
+                let (tip, j) = (f64::max(ratio * m, 1e-9), turning * m * length * length);
+                let machine = tube_with_tip(
+                    "sweep",
+                    (m, [3.546e-3, 0.24, 0.24]),
+                    (tip, [j, j, j]),
+                    -0.57,
+                    &["effects.joint_elasticity = false", r#"link_bending.directions = ["in_plane"]"#, two_way],
+                );
+                let found = machine.modes(&[0.0, 0.0])[0].hz;
+                let exact =
+                    sim_components::beam::cantilever_first_frequency(ei, m, tip, j, length) / std::f64::consts::TAU;
+                println!(
+                    "{two_way}, M / m {ratio}, J / (m L^2) {turning}: {found} Hz, exact {exact} Hz, {:+.4} %",
+                    100.0 * (found / exact - 1.0)
+                );
+                worst = worst.max((found / exact - 1.0).abs());
+            }
         }
     }
     assert!(worst < 0.005, "{:.3} % off the exact beam", 100.0 * worst);
+}
+
+/// Two Euler-Bernoulli beams in a plane as an arm's two links: E I, mass and length of each, the spring at each joint
+/// (N m/rad, the first from a held rotor), the elbow's angle, and at the end a mass and an inertia about it.
+struct TwoBeams {
+    ei: [f64; 2],
+    mass: [f64; 2],
+    length: [f64; 2],
+    spring: [f64; 2],
+    elbow: f64,
+    tip: (f64, f64),
+}
+
+impl TwoBeams {
+    /// The determinant of the exact boundary conditions at the circular frequency `w`, zero at a natural one. Along a beam
+    /// w(x) = w0 S + w0' T / b + w0'' U / b^2 + w0''' V / b^3 with b^4 = m w^2 / (L E I) and Krylov's functions
+    /// S, U = (cosh +- cos) / 2, T, V = (sinh +- sin) / 2 of b x (S' = b V, T' = b S, U' = b T, V' = b U). Unknown are the
+    /// first beam's root slope and w''' and the second joint's twist and the second beam's root w'''. At the roots
+    /// E I w'' = k (the joint's twist); at the elbow w2(0) = w1(L) cos e, w2'(0) = w1'(L) + twist, E I w'' goes on, and
+    /// across the first beam E1 I1 w1''' - E2 I2 w2'''(0) cos e + w^2 (m2 + M) w1(L) sin^2 e = 0 (the second beam and its tip
+    /// go along their own axis as one body); at the end E I w'' = w^2 J w', E I w''' = - w^2 M w.
+    fn determinant(&self, w: f64) -> f64 {
+        let along = |k: usize, at: [f64; 4]| -> [f64; 4] {
+            let b = (self.mass[k] * w * w / (self.length[k] * self.ei[k])).powf(0.25);
+            let x = b * self.length[k];
+            let (s, u) = (0.5 * (x.cosh() + x.cos()), 0.5 * (x.cosh() - x.cos()));
+            let (t, v) = (0.5 * (x.sinh() + x.sin()), 0.5 * (x.sinh() - x.sin()));
+            let [a, c, d, e] = [at[0], at[1] / b, at[2] / (b * b), at[3] / (b * b * b)];
+            [
+                a * s + c * t + d * u + e * v,
+                b * (a * v + c * s + d * t + e * u),
+                b * b * (a * u + c * v + d * s + e * t),
+                b * b * b * (a * t + c * u + d * v + e * s),
+            ]
+        };
+        let (cos, sin) = (self.elbow.cos(), self.elbow.sin());
+        let (tip, turning) = self.tip;
+        // Each unknown at one, the rest zero (the slopes in rad, w''' scaled to them): a column of residuals.
+        let mut a = [[0.0; 4]; 4];
+        for c in 0..4 {
+            let unit = |i: usize| if i == c { 1.0 } else { 0.0 };
+            let first =
+                along(0, [0.0, unit(0), self.spring[0] * unit(0) / self.ei[0], unit(1) / self.length[0].powi(2)]);
+            let second = [
+                first[0] * cos,
+                first[1] + unit(2),
+                self.spring[1] * unit(2) / self.ei[1],
+                unit(3) / self.length[1].powi(2),
+            ];
+            let end = along(1, second);
+            a[0][c] = self.ei[0] * first[2] - self.ei[1] * second[2];
+            a[1][c] = self.ei[0] * first[3] - self.ei[1] * second[3] * cos
+                + w * w * (self.mass[1] + tip) * first[0] * sin * sin;
+            a[2][c] = self.ei[1] * end[2] - w * w * turning * end[1];
+            a[3][c] = self.ei[1] * end[3] + w * w * tip * end[0];
+        }
+        let mut det = 1.0;
+        for c in 0..4 {
+            let pivot = (c..4).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs())).unwrap();
+            if pivot != c {
+                a.swap(pivot, c);
+                det = -det;
+            }
+            det *= a[c][c];
+            for r in c + 1..4 {
+                let f = a[r][c] / a[c][c];
+                (c..4).for_each(|k| a[r][k] -= f * a[c][k]);
+            }
+        }
+        det
+    }
+
+    /// The lowest natural frequency, Hz: the determinant's first change of sign, by halving.
+    fn lowest(&self) -> f64 {
+        let (mut low, mut high) = (0.5, 0.5);
+        let sign = self.determinant(low).signum();
+        while self.determinant(high).signum() == sign {
+            (low, high) = (high, high * 1.01);
+        }
+        for _ in 0..60 {
+            let mid = 0.5 * (low + high);
+            if self.determinant(mid).signum() == sign { low = mid } else { high = mid }
+        }
+        low / std::f64::consts::TAU
+    }
+}
+
+/// Two bending links on two elastic gearboxes, two-way (effects.link_bending_reaction): a steel tube 100 x 5 mm, 0.6 m and
+/// 9 kg, and at its end one of 80 x 4 mm, 0.5 m and 5 kg, about parallel axes, the rotors held (1e4 kg m^2). At its end
+/// 0, 5 or 15 kg with J / (m L^2) of 0 or 0.3 of the second tube, the elbow at -2.6 to 2.6 rad, the gearboxes 5e4 N m/rad,
+/// 1e6 or nearly rigid (1e9): the lowest mode within 0.5 % of the exact beams' (`TwoBeams`). With one shape a bend (the exact
+/// first mode, before 23 December) it stood several per cent high.
+///
+/// `TwoBeams` itself by hand where one beam is left: the second a stub of 1 mm (E I 1e9, 1e-6 kg) on a rigid joint at the first's
+/// end is that beam's tip, `beam::cantilever_first_frequency` within 1e-3; with no beam mass and a root spring k the tip
+/// mass M rings at sqrt(1 / (M (L^3 / (3 E I) + L^2 / k))).
+#[test]
+fn two_bending_links_ring_as_the_exact_beams_at_every_elbow() {
+    let tau = std::f64::consts::TAU;
+    let stub = |mass: f64, k: f64, tip: (f64, f64)| TwoBeams {
+        ei: [58226.0, 1e9],
+        mass: [mass, 1e-6],
+        length: [0.8, 1e-3],
+        spring: [k, 1e12],
+        elbow: 0.0,
+        tip,
+    };
+    let exact = sim_components::beam::cantilever_first_frequency(58226.0, 4.5, 10.0, 0.5, 0.8) / tau;
+    near(stub(4.5, 1e12, (10.0, 0.5)).lowest(), exact, 3e-3, "one beam with its tip");
+    let give = 0.8f64.powi(3) / (3.0 * 58226.0) + 0.64 / 2e5;
+    near(stub(1e-4, 2e5, (10.0, 0.0)).lowest(), (1.0 / (10.0 * give)).sqrt() / tau, 4e-3, "a tip mass on two springs");
+
+    let (tubes, mass, length) = ([(0.1, 0.005), (0.08, 0.004)], [9.0, 5.0], [0.6, 0.5]);
+    let ei = tubes.map(|(d, wall)| 2.1e11 * sim_components::beam::tube_second_moment(d, wall));
+    let own = |k: usize| mass[k] * length[k] * length[k] / 12.0;
+    let mut worst: f64 = 0.0;
+    for (load, turning) in [(0.0, 0.0), (0.0, 0.3), (5.0, 0.0), (5.0, 0.3), (15.0, 0.0), (15.0, 0.3)] {
+        let j: f64 = turning * mass[1] * length[1] * length[1];
+        let path = std::env::temp_dir().join(format!("joint-kit-test-two-beams-{}.urdf", std::process::id()));
+        let body = |m: f64, at: f64, turn: f64| {
+            format!(
+                r#"<inertial><origin xyz="{at} 0 0"/><mass value="{m}"/><inertia ixx="{turn}" ixy="0" ixz="0" iyy="{turn}" iyz="0" izz="{turn}"/></inertial>"#
+            )
+        };
+        let joint = |name: &str, on: &str, link: &str, at: f64, axis: &str| {
+            format!(
+                r#"<joint name="{name}" type="revolute"><parent link="{on}"/><child link="{link}"/><origin xyz="{at} 0 0"/><axis xyz="{axis}"/><limit lower="-3" upper="3"/></joint>"#
+            )
+        };
+        let text = format!(
+            r#"<robot name="two-beams"><link name="b"/><link name="l1">{}</link><link name="l2">{}</link><link name="tip">{}</link>{}{}{}</robot>"#,
+            body(mass[0], 0.5 * length[0], own(0)),
+            body(mass[1], 0.5 * length[1], own(1)),
+            body(f64::max(load, 1e-9), 0.0, j.max(1e-6)),
+            joint("a", "b", "l1", 0.0, "0 1 0"),
+            joint("c", "l1", "l2", length[0], "0 1 0"),
+            joint("e", "l2", "tip", length[1], "1 0 0"),
+        );
+        std::fs::write(&path, text).unwrap();
+        for spring in [5e4, 1e6, 1e9] {
+            let mut cfg = lossless_config(&URDF_ARM);
+            for edit in [
+                format!("arm.urdf_file = {:?}", path.to_str().unwrap()),
+                "arm.gear_ratios = [100.0, 100.0, 100.0]".into(),
+                "effects.payload = false".into(),
+                "effects.joint_elasticity = true".into(),
+                "effects.gearbox_stiffness_curve = false".into(),
+                "effects.gearbox_backlash = false".into(),
+                format!("gearbox.stiffness_nm_rad = {spring:?}"),
+                "motor.rotor_inertia_kgm2 = 1.0e4".into(),
+                "effects.link_bending = true".into(),
+                "effects.link_bending_reaction = true".into(),
+                r#"link_bending.directions = ["in_plane"]"#.into(),
+                "link_bending.outer_diameter_m = [0.1, 0.08, 0.0]".into(),
+                "link_bending.wall_m = [0.005, 0.004, 0.0]".into(),
+                "link_bending.youngs_modulus_pa = 2.1e11".into(),
+                "link_bending.damping_ratio = 0.0".into(),
+            ] {
+                cfg.set_text(&edit).unwrap();
+            }
+            let m = (URDF_ARM.build)(&cfg).unwrap();
+            for elbow in [-2.6, -1.6, -0.7, 0.0, 0.4, 1.2, 2.0, 2.6] {
+                let beams = TwoBeams { ei, mass, length, spring: [spring; 2], elbow, tip: (load, j) };
+                let (found, exact) = (m.modes(&[0.3, elbow, 0.0])[0].hz, beams.lowest());
+                let off = found / exact - 1.0;
+                if off.abs() > worst.abs() {
+                    println!(
+                        "{load} kg, J {j}, k {spring}, elbow {elbow}: {found} Hz, exact {exact} Hz, {:+.3} %",
+                        100.0 * off
+                    );
+                    worst = off;
+                }
+            }
+        }
+    }
+    assert!(worst.abs() < 0.005, "{:.3} % off the exact beams", 100.0 * worst);
 }
 
 /// A bar of its own (`arm.bars_*`): 5 kg on joint 2's link at (0, 0, 0.3) of its frame, 0.3 m from the joint's axis with
