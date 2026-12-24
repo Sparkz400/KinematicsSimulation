@@ -231,7 +231,7 @@ fn a_part_that_is_no_name_and_a_key_the_machine_does_not_know_are_refused() {
             entry.id
         );
         // Bounds have their own check, which names the bound.
-        let bound = entry.default_config.replacen("\n[bounds]\n", "\n[bounds]\nbelt.pretention_n = [1.0, 2.0]\n", 1);
+        let bound = entry.default_config.replacen("\n[bounds]", "\n[bounds]\nbelt.pretention_n = [1.0, 2.0]\n", 1);
         assert!(load_config(entry, &bound).is_ok());
         assert_eq!(
             sim_components::analysis::bounds(&Config::parse(&bound).unwrap()).err(),

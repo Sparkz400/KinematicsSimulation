@@ -1167,7 +1167,7 @@ fn a_bound_on_the_moved_mass_gives_the_hand_calculated_band_and_fails_the_verdic
     // The bounds of a config are read from its [bounds]; one on a value the config does not have is refused.
     assert!(bounds(&ENTRY.config()).unwrap().contains(&("friction_x.coulomb_n".to_string(), 10.0, 20.0)));
     let typo =
-        Config::parse(&ENTRY.default_config.replace("[bounds]\n", "[bounds]\nmass.cariage_kg = [3.0, 5.0]\n")).unwrap();
+        Config::parse(&ENTRY.default_config.replace("\n[bounds]", "\n[bounds]\nmass.cariage_kg = [3.0, 5.0]\n")).unwrap();
     assert_eq!(bounds(&typo).unwrap_err().detail(), "mass.cariage_kg");
 }
 
@@ -1188,7 +1188,7 @@ fn a_float_key_written_whole_is_not_a_count() {
     set_config_text(&ENTRY, &mut cfg, "mass.carriage_kg=4.5").unwrap();
     assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
     // Hand calculation: the band [3.5, 5] around 4 is a fraction, which a count would refuse; set_bounded keeps 3.5.
-    let banded = whole.replace("[bounds]\n", "[bounds]\nmass.carriage_kg = [3.5, 5]\n");
+    let banded = whole.replace("\n[bounds]", "\n[bounds]\nmass.carriage_kg = [3.5, 5]\n");
     let mut cfg = load_config(&ENTRY, &banded).unwrap();
     assert!(bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 3.5, 5.0)));
     set_bounded(&mut cfg, "mass.carriage_kg", 3.5).unwrap();

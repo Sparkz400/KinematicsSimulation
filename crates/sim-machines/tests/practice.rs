@@ -392,7 +392,7 @@ fn a_cable_has_the_conductors_its_motor_needs() {
 
 /// The machine's config with one more line in its `[bounds]`.
 fn bounded(entry: &MachineEntry, line: &str) -> Config {
-    let text = entry.default_config.replacen("\n[bounds]\n", &format!("\n[bounds]\n{line}\n"), 1);
+    let text = entry.default_config.replacen("\n[bounds]", &format!("\n[bounds]\n{line}\n"), 1);
     assert!(text.contains(line));
     sim_components::load_config(entry, &text).unwrap()
 }
