@@ -1776,41 +1776,35 @@ impl Machine for CableRobot {
         Some(f)
     }
     /// The platform's twist and the winches' spins, each about an axis fixed on the frame.
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], _turns: bool, out: &mut [[f64; 6]]) -> bool {
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
         // (Rigid, the winches turn with the platform, and a cable with mass moves with both: the base asks the momentum.)
         if !self.elastic || self.cable_moving > 0.0 {
             return false;
         }
         let (n, m, body) = (self.n(), self.m(), self.carried(s));
-        for (out, &at) in out.iter_mut().zip(speeds) {
-            let winch = |from: usize, spin: f64| {
-                let axis = self.spin[at - from];
-                [0.0, 0.0, 0.0, axis[0] * spin, axis[1] * spin, axis[2] * spin]
+        let (force, moment) = nu.map_or(([0.0; 3], [0.0; 3]), |nu| body.turning(nu));
+        let (drums, rotors) = (2 * n + m, 2 * n + 3 * m);
+        for ((out, turning), &at) in out.iter_mut().zip(turning).zip(speeds) {
+            let winch = |k: usize, spin: f64| {
+                let axis = self.spin[k].map(|a| a * spin);
+                [0.0, 0.0, 0.0, axis[0], axis[1], axis[2]]
             };
-            let (drums, rotors) = (2 * n + m, 2 * n + 3 * m);
-            *out = if (n..2 * n).contains(&at) {
-                body.momentum(self.unit_twist(at - n))
-            } else if (drums..drums + m).contains(&at) {
-                winch(drums, self.drum_mass[at - drums] * self.drum_radius)
-            } else if (rotors..rotors + m).contains(&at) {
-                winch(rotors, self.winches[at - rotors].rotor_inertia)
-            } else {
-                [0.0; 6]
-            };
-        }
-        true
-    }
-    fn turning_forces(&self, s: &[f64], speeds: &[usize], nu: &[f64; 6], out: &mut [f64]) -> bool {
-        if !self.elastic || self.cable_moving > 0.0 {
-            return false;
-        }
-        let (n, (force, moment)) = (self.n(), self.carried(s).turning(nu));
-        for (out, &at) in out.iter_mut().zip(speeds) {
-            *out = if (n..2 * n).contains(&at) {
+            (*out, *turning) = if (n..2 * n).contains(&at) {
                 let (v, w) = self.unit_twist(at - n);
-                dot(v, force) + dot(w, moment)
+                (body.momentum((v, w)), dot(v, force) + dot(w, moment))
+            } else if (drums..drums + m).contains(&at) {
+                (winch(at - drums, self.drum_mass[at - drums] * self.drum_radius), 0.0)
+            } else if (rotors..rotors + m).contains(&at) {
+                (winch(at - rotors, self.winches[at - rotors].rotor_inertia), 0.0)
             } else {
-                0.0
+                ([0.0; 6], 0.0)
             };
         }
         true

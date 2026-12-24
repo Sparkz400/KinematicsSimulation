@@ -1961,8 +1961,15 @@ impl Machine for TGantry {
         Some(f.moved([0.0, 0.0, self.z_tool_drop]))
     }
     /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum.
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
-        if turns {
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
+        if nu.is_some() {
             return false;
         }
         out.fill([0.0; 6]);

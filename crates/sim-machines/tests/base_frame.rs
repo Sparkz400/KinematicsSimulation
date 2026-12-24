@@ -323,7 +323,7 @@ fn a_cylinder_rides_on_the_base_at_the_tool() {
     assert!((out[0] + 0.54e-3).abs() < 1e-12 && (out[1] - 0.38e-3).abs() < 1e-12, "{out:?}");
 }
 
-/// What a base that turns puts on a machine's speeds where the machine says it itself (`Machine::turning_forces`) is what
+/// What a base that turns puts on a machine's speeds where the machine says it itself (`Machine::speed_momenta`) is what
 /// its momentum has, by Lagrange's equations of T(v, nu) = 1/2 v M v + nu . A v + 1/2 nu . M_L nu with nu held:
 /// nu . dA_j/dt - d/dq_j (nu . A v + 1/2 nu . M_L nu), by central differences of +-1 us, to 1e-6 of the largest (their
 /// rounding, 1e-16 / 1e-6 of a momentum in motion, and their h^2).
@@ -360,7 +360,7 @@ fn a_machine_says_what_a_turning_base_puts_on_its_speeds() {
         }
         let nu = [0.3, -0.2, 0.1, 0.5, 0.4, -0.7];
         let mut got = vec![0.0; speeds.len()];
-        if !m.turning_forces(&state, &speeds, &nu, &mut got) {
+        if !m.speed_momenta(&state, &speeds, Some(&nu), &mut vec![[0.0; 6]; speeds.len()], &mut got) {
             continue;
         }
         said.push(id.clone());
@@ -464,7 +464,8 @@ fn a_machine_says_the_mass_matrix_its_energy_has() {
             }
             for turns in [false, true] {
                 let mut momenta = vec![[0.0; 6]; n];
-                if !m.speed_momenta(&state, &speeds, turns, &mut momenta) {
+                let nu = turns.then_some([0.0; 6]);
+                if !m.speed_momenta(&state, &speeds, nu.as_ref(), &mut momenta, &mut vec![0.0; n]) {
                     continue;
                 }
                 let told = if turns { 6 } else { 3 };

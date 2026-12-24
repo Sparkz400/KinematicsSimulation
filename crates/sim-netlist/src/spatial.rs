@@ -1536,8 +1536,15 @@ impl Machine for Delta {
     /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum: the arm's by its speed, the elbow's by its
     /// own (the arm's and the bend's) and by its move out of the plane, the platform with the rods' share through the
     /// Jacobians.
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
-        if turns || self.loose_pose(s).is_some() {
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
+        if nu.is_some() || self.loose_pose(s).is_some() {
             return false;
         }
         out.fill([0.0; 6]);

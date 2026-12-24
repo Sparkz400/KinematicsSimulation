@@ -639,8 +639,15 @@ impl Machine for Delta4 {
         Some(f)
     }
     /// The arms' (the D3's): the tool turns about the platform's centre.
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
-        self.arms.speed_momenta(&s[..self.n3], speeds, turns, out)
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
+        self.arms.speed_momenta(&s[..self.n3], speeds, nu, out, turning)
     }
     /// The arms' (the D3's), the turn, its rotor and its gearbox's output.
     fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {

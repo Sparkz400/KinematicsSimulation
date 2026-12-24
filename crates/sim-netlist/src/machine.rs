@@ -3890,8 +3890,15 @@ impl Machine for ConfigMachine {
         sim_core::shift_on_axes(&self.axes, self.tool_place(tool_pose), pivot, shift, out);
     }
     /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum, term by term as it has them.
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], turns: bool, out: &mut [[f64; 6]]) -> bool {
-        let Some(axes) = self.pose_axes.filter(|_| !turns) else { return false };
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
+        let Some(axes) = self.pose_axes.filter(|_| nu.is_none()) else { return false };
         out.fill([0.0; 6]);
         let (q, vel) = (self.positions(s).0, self.vel());
         let sway = self.frame.as_ref().map(|fr| (fr, self.dirs[fr.axis], vel + self.frame_at()));

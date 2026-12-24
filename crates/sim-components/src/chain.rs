@@ -837,10 +837,10 @@ pub trait Mechanism: Send {
     fn frame_momentum(&self, _q: &[f64], _qd: &[f64], _rotor_spin: &[f64]) -> Option<FrameMomentum> {
         None
     }
-    /// Beside it, for `Machine::speed_momenta` and `Machine::turning_forces`: the momentum per unit speed of each joint and
-    /// per unit of each `rotor_spin`, and on a base that moves at `nu` the force of the load's inertia against each joint
-    /// and the torque against each rotor per unit of its inertia (`OnBase`), added to what they hold. `false`, the
-    /// default, where the mechanism does not say, or not for a moving base.
+    /// Beside it, for `Machine::speed_momenta`: the momentum per unit speed of each joint and per unit of each
+    /// `rotor_spin`, and on a base that turns, at `nu`, the force of the load's inertia against each joint and the torque
+    /// against each rotor per unit of its inertia (`OnBase`), added to what they hold. `false`, the default, where the
+    /// mechanism does not say, or not for such a base.
     fn on_base(
         &self,
         _q: &[f64],
@@ -2016,13 +2016,20 @@ impl<M: Mechanism> JointMachine<M> {
 }
 
 impl<M: Mechanism> Machine for JointMachine<M> {
-    fn speed_momenta(&self, s: &[f64], speeds: &[usize], _turns: bool, out: &mut [[f64; 6]]) -> bool {
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
         out.fill([0.0; 6]);
-        self.on_base(s, speeds, None, |at, share| (0..6).for_each(|k| out[at][k] += share.momentum[k]))
-    }
-    fn turning_forces(&self, s: &[f64], speeds: &[usize], nu: &[f64; 6], out: &mut [f64]) -> bool {
-        out.fill(0.0);
-        self.on_base(s, speeds, Some(nu), |at, share| out[at] += share.force)
+        turning.fill(0.0);
+        self.on_base(s, speeds, nu, |at, share| {
+            (0..6).for_each(|k| out[at][k] += share.momentum[k]);
+            turning[at] += share.force;
+        })
     }
     /// The mechanism's (`Mechanism::frame_momentum`, passive joints included), each rotor's spin from the state.
     fn frame_momentum(&self, s: &[f64]) -> Option<FrameMomentum> {

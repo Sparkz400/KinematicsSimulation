@@ -361,17 +361,19 @@ pub trait Machine: Send {
     fn speed_mass(&self, _state: &[f64], _speeds: &[usize], _out: &mut [f64]) -> bool {
         false
     }
-    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`; the
-    /// angular one may be anything where the base does not turn (`turns`). `false`, the default: the base then asks
-    /// `frame_momentum` once per speed.
-    fn speed_momenta(&self, _state: &[f64], _speeds: &[usize], _turns: bool, _out: &mut [[f64; 6]]) -> bool {
-        false
-    }
-    /// Beside them, on a base that turns: what the machine's own inertia puts on each of `speeds`, against its motion, as
-    /// the base moves at `nu` (the velocity of the frame's origin and the turn, both constant along the frame's own axes),
-    /// beyond what it puts there on a base that stands. `false`, the default: the base then finds it from
-    /// `frame_momentum` a little to both sides of the state.
-    fn turning_forces(&self, _state: &[f64], _speeds: &[usize], _nu: &[f64; 6], _out: &mut [f64]) -> bool {
+    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`, the
+    /// angular one of a base that turns only. Such a one moves at `nu` (the velocity of the frame's origin and the turn,
+    /// both constant along the frame's own axes): into `turning` then what the machine's own inertia puts on each of the
+    /// speeds, against it, beyond what it puts there on a base that stands. `false`, the default: the base then asks
+    /// `frame_momentum`, once per speed and for `turning` a little to both sides of the state.
+    fn speed_momenta(
+        &self,
+        _state: &[f64],
+        _speeds: &[usize],
+        _nu: Option<&[f64; 6]>,
+        _out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
         false
     }
     /// Where the tool is at `tool_pose` in the frame of `FrameMomentum`, m: by default the pose's own x, y and z, 0 for an

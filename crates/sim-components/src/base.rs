@@ -717,6 +717,8 @@ struct Coupled {
     momenta: Vec<V6>,
     /// L of M = L L^T, row by row.
     lower: Vec<f64>,
+    /// What the machine says a base that turns puts on each speed (`Based::turning_forces`), where it does.
+    turning: Option<Vec<f64>>,
 }
 
 impl Coupled {
@@ -814,21 +816,25 @@ impl Based {
     }
 
     /// A^T (see the module) at the machine's state `s` (its own): its momentum about the pivot per unit of each speed,
-    /// the linear one alone where nothing turns the base.
-    fn momenta(&self, r: &Reaction, s: &[f64], out: &mut [V6]) {
-        let turns = self.turns();
-        if self.inner.speed_momenta(s, &r.speeds, turns, out) {
+    /// the linear one alone where nothing turns the base, which else moves at `nu`: whether `turning` then has its force on
+    /// each (`turning_forces`).
+    fn momenta(&self, r: &Reaction, s: &[f64], nu: Option<&V6>, out: &mut [V6], turning: &mut [f64]) -> bool {
+        let at_origin = nu.map(|nu| {
+            let about = cross([nu[3], nu[4], nu[5]], self.pivot);
+            std::array::from_fn(|k| if k < 3 { nu[k] - about[k] } else { nu[k] })
+        });
+        if self.inner.speed_momenta(s, &r.speeds, at_origin.as_ref(), out, turning) {
             for a in out {
                 let about = cross(self.pivot, [a[0], a[1], a[2]]);
                 (0..3).for_each(|k| a[3 + k] -= about[k]);
             }
-            return;
+            return true;
         }
         room::<f64, STATES, _>(s.len(), |at| {
             at.copy_from_slice(s);
             r.speeds.iter().for_each(|&i| at[i] = 0.0);
             for ((&i, a), wheel) in r.speeds.iter().zip(out).zip(&r.wheels) {
-                if *wheel && !turns {
+                if *wheel && nu.is_none() {
                     *a = [0.0; 6];
                     continue;
                 }
@@ -837,6 +843,7 @@ impl Based {
                 at[i] = 0.0;
             }
         });
+        false
     }
 
     /// M (see the module) at the machine's state `s` (its own), row by row.
@@ -861,14 +868,15 @@ impl Based {
         }
     }
 
-    /// M and A at the machine's state `s` (its own).
-    fn coupled(&self, r: &Reaction, s: &[f64]) -> Coupled {
-        let n = r.speeds.len();
-        let (mut momenta, mut lower) = (vec![[0.0; 6]; n], vec![0.0; n * n]);
-        self.momenta(r, s, &mut momenta);
+    /// M and A at the state `state`.
+    fn coupled(&self, r: &Reaction, state: &[f64]) -> Coupled {
+        let (n, s) = (r.speeds.len(), &state[..self.n()]);
+        let nu = self.turns().then(|| Turned::new(&self.full(state, false), &self.full(state, true)).rate);
+        let (mut momenta, mut lower, mut turning) = (vec![[0.0; 6]; n], vec![0.0; n * n], vec![0.0; n]);
+        let said = self.momenta(r, s, nu.as_ref(), &mut momenta, &mut turning);
         self.mass(r, s, &mut lower);
         cholesky(&mut lower, n);
-        Coupled { momenta, lower }
+        Coupled { momenta, lower, turning: said.then_some(turning) }
     }
 
     /// M_L (see the module) with the machine's `f`.
@@ -881,17 +889,12 @@ impl Based {
     /// The turning base's force on each of the machine's speeds, c (see the module), at the machine's state `s`, whose
     /// change is `rate`, the base's rates in its own axes `nu`, into `out`.
     fn turning_forces(&self, r: &Reaction, s: &[f64], rate: &[f64], nu: &V6, out: &mut [f64]) {
-        let about = cross([nu[3], nu[4], nu[5]], self.pivot);
-        let at_origin = std::array::from_fn(|k| if k < 3 { nu[k] - about[k] } else { nu[k] });
-        if self.inner.turning_forces(s, &r.speeds, &at_origin, out) {
-            return;
-        }
         // nu . dA/dt.
         room::<f64, STATES, _>(s.len(), |at| {
             room::<V6, SPEEDS, _>(out.len(), |momenta| {
                 for h in [H, -H] {
                     at.iter_mut().zip(s.iter().zip(rate)).for_each(|(a, (x, r))| *a = x + h * r);
-                    self.momenta(r, at, momenta);
+                    self.momenta(r, at, Some(nu), momenta, &mut []);
                     out.iter_mut().zip(&*momenta).for_each(|(c, a)| *c += dot6(nu, a) / (2.0 * h));
                 }
             });
@@ -948,7 +951,10 @@ impl Based {
             }
             let moving = turns && nu.iter().any(|v| *v != 0.0);
             if moving {
-                self.turning_forces(r, own, &out[..n], &nu, forces);
+                match &coupled.turning {
+                    Some(said) => forces.copy_from_slice(said),
+                    None => self.turning_forces(r, own, &out[..n], &nu, forces),
+                }
                 coupled.down(forces);
             }
             let rows: [&[f64]; 6] = std::array::from_fn(|j| &rows[j * speeds..(j + 1) * speeds]);
@@ -1261,7 +1267,7 @@ impl Machine for Based {
         self.inner.derivatives(&state[..n], torque, &mut out[..n]);
         let aside = self.standing.as_ref().filter(|s| s.level != 0.0);
         // (Both have the same speeds: they are found at the same state.)
-        let coupled = aside.map(|s| &s.field).or(self.reaction.as_ref()).map(|r| self.coupled(r, &state[..n]));
+        let coupled = aside.map(|s| &s.field).or(self.reaction.as_ref()).map(|r| self.coupled(r, state));
         if let Some((standing, c)) = aside.zip(coupled.as_ref()) {
             self.pull_aside(standing, c, out);
         }

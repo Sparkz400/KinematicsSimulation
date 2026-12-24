@@ -49,9 +49,7 @@ use sim_components::chain::{
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
 use sim_components::platform::{Anchors, LegAt, LegPart, M6, settle, solve_mass, times};
-use sim_components::rigid::{
-    Carried, M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose,
-};
+use sim_components::rigid::{M3, V3, add, cross, dot, exp, left_jacobian_inverse, log, matmul, mul, transpose};
 use sim_components::transmission::BallScrew;
 use sim_core::draw::{self, Motor};
 use sim_core::{
@@ -650,8 +648,9 @@ impl Mechanism for Hexapod {
         }
         Some(f)
     }
-    /// Of a base that shifts: the momentum of the platform's twist, a column per component, each leg's parts through the
-    /// velocity of its platform joint, v + w x b, and over J^-1 of the legs' speeds.
+    /// Of a base that shifts, the linear momentum by the platform's twist, over J^-1 of the legs' speeds: a leg's parts go
+    /// with its platform joint's velocity d' = v + w x b (`LegAt::motion`), (c / L) P d' on the base joint and d' - (c / L)
+    /// P d' on the platform's, P = 1 - u u^T.
     fn on_base(
         &self,
         q: &[f64],
@@ -659,44 +658,32 @@ impl Mechanism for Hexapod {
         _rotor_spin: &[f64],
         nu: Option<&[f64; 6]>,
         joints: &mut [OnBase],
-        rotors: &mut [OnBase],
+        _rotors: &mut [OnBase],
     ) -> bool {
         if nu.is_some() {
             return false;
         }
-        let Some((Place { p, r, legs, .. }, inverse)) = self.place(q).and_then(|at| Some((at, at.lu.inverse()?)))
-        else {
+        let Some((Place { legs, .. }, inverse)) = self.place(q).and_then(|at| Some((at, at.lu.inverse()?))) else {
             joints.fill(OnBase { momentum: [f64::NAN; 6], force: 0.0 });
             return true;
         };
-        let iw = matmul(&matmul(&r, &self.platform_inertia()), &transpose(&r));
         let unit = |k: usize| -> V3 { std::array::from_fn(|i| if i == k { 1.0 } else { 0.0 }) };
-        let platform = Carried { mass: self.moving(), inertia: iw, com: p, velocity: [0.0; 3], spin: [0.0; 3] };
-        let mut twist: [[f64; 6]; 6] = std::array::from_fn(|k| {
-            platform.momentum(if k < 3 { (unit(k), [0.0; 3]) } else { ([0.0; 3], unit(k - 3)) })
-        });
-        for i in 0..6 {
-            let mut leg = [[0.0; 6]; 3];
-            for part in &self.parts {
-                let com = self.part_position(i, &legs, p, part);
-                let own: M3 = std::array::from_fn(|a| unit(a).map(|x| x * part.inertia));
-                let body = Carried { mass: part.mass, inertia: own, com, velocity: [0.0; 3], spin: [0.0; 3] };
-                for (k, leg) in leg.iter_mut().enumerate() {
-                    let moves = legs.leg(i).motion(part, (unit(k), [0.0; 3]));
-                    let of = body.momentum((moves.velocity, cross(legs.u[i], moves.turn)));
-                    leg.iter_mut().zip(of).for_each(|(a, b)| *a += b);
-                }
-            }
+        let whole = self.moving() + 6.0 * self.parts.iter().filter(|p| p.on_platform).map(|p| p.mass).sum::<f64>();
+        let mut twist: [V3; 6] = std::array::from_fn(|k| if k < 3 { unit(k).map(|x| whole * x) } else { [0.0; 3] });
+        for (u, (b, length)) in legs.u.iter().zip(legs.b.iter().zip(&legs.length)) {
+            // m c / L of the parts, the platform's against the base's; the platform's whole mass in their turn about it.
+            let across: f64 =
+                self.parts.iter().map(|p| if p.on_platform { -p.mass } else { p.mass } * p.centre / length).sum();
+            let riding: f64 = self.parts.iter().filter(|p| p.on_platform).map(|p| p.mass).sum();
             for (k, twist) in twist.iter_mut().enumerate() {
-                let joint = if k < 3 { unit(k) } else { cross(unit(k - 3), legs.b[i]) };
-                (0..6).for_each(|a| twist[a] += (0..3).map(|c| leg[c][a] * joint[c]).sum::<f64>());
+                let joint = if k < 3 { unit(k) } else { cross(unit(k - 3), *b) };
+                let along = dot(*u, joint);
+                let rides = if k < 3 { 0.0 } else { riding };
+                (0..3).for_each(|a| twist[a] += rides * joint[a] + across * (joint[a] - u[a] * along));
             }
         }
         for (i, joint) in joints.iter_mut().enumerate() {
-            joint.momentum = std::array::from_fn(|a| (0..6).map(|k| twist[k][a] * inverse[k][i]).sum());
-        }
-        for (rotor, u) in rotors.iter_mut().zip(&legs.u) {
-            rotor.momentum = [0.0, 0.0, 0.0, u[0], u[1], u[2]];
+            (0..3).for_each(|a| joint.momentum[a] = (0..6).map(|k| twist[k][a] * inverse[k][i]).sum());
         }
         true
     }
