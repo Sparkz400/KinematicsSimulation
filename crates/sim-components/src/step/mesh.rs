@@ -58,7 +58,7 @@ pub fn edge(curve: &Curve, back: bool, from: V3, to: V3, tolerance: f64, file: &
     if let Curve::Line(..) = curve {
         return if from == to { point } else { Edge { points: vec![from, to], mids: vec![middle(from, to)] } };
     }
-    let (mut a, mut b) = (curve.find(from), curve.find(to));
+    let (mut a, mut b) = (curve.find(from, file), curve.find(to, file));
     match (curve.period(), curve.ends()) {
         (Some(period), _) if from == to => b = if back { a - period } else { a + period },
         (Some(period), _) => {
@@ -146,13 +146,12 @@ impl Ring {
     /// arrives there at one u and leaves at another.
     fn new(surface: &Surface, line: &[(V3, V3)], file: &File) -> Option<Ring> {
         let periods = surface.periods();
-        let other = Surface { swapped: !surface.swapped, ..surface.clone() };
         // (the parameter that is fixed at the pole, its value there, where it is)
         let mut poles: Vec<(usize, f64, V3)> = Vec::new();
         for v in surface.poles().into_iter().flatten() {
             poles.push((1, v, surface.eval([0.0, v]).0));
         }
-        for u in other.poles().into_iter().flatten() {
+        for u in surface.poles_across().into_iter().flatten() {
             poles.push((0, u, surface.eval([u, 0.0]).0));
         }
         let pole = |p: V3| poles.iter().find(|(_, _, at)| away(p, *at) < SAME);
@@ -174,6 +173,10 @@ impl Ring {
                 for i in 0..2 {
                     if let Some(period) = periods[i] {
                         uv[i] += ((last.uv[i] - uv[i]) / period).round() * period;
+                        // A thread runs round a shaft some dozen times, and none as often as a file has references.
+                        if (uv[i] - corners[0].uv[i]).abs() > 1000.0 * period {
+                            return None;
+                        }
                     }
                 }
                 if let Some((fixed, value, at, mid)) = waiting.take() {
@@ -272,6 +275,9 @@ fn best_sphere(f: Frame, r: f64, lines: &[Vec<(V3, V3)>], file: &File) -> Option
         let turned = line.iter().zip(line.iter().cycle().skip(1));
         axes.push(turned.fold([0.0; 3], |sum, (a, b)| add(sum, cross(sub(a.0, f.o), sub(b.0, f.o)))));
     }
+    if !file.burn(axes.len() * lines.iter().map(Vec::len).sum::<usize>()) {
+        return None;
+    }
     let mut ranked: Vec<(f64, V3)> = axes
         .into_iter()
         .filter_map(unit)
@@ -281,7 +287,6 @@ fn best_sphere(f: Frame, r: f64, lines: &[Vec<(V3, V3)>], file: &File) -> Option
         })
         .collect();
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    file.burn(ranked.len() * lines.iter().map(Vec::len).sum::<usize>());
     ranked.into_iter().take(12).map(|(_, axis)| Shape::Sphere(Frame::new(f.o, axis, f.x), r)).find(|shape| {
         let surface = Surface { shape: shape.clone(), swapped: false };
         lines.is_empty()
@@ -484,7 +489,7 @@ fn band(surface: &Surface, around: Vec<Ring>, holes: &[Ring], tolerance: f64, fi
     let walls: Vec<&Ring> = holes.iter().chain(&lower).chain(&upper).collect();
     // The cut meets nothing but its two ends.
     let free = |a: P2, b: P2| {
-        file.burn(5 * walls.iter().map(|w| w.corners.len()).sum::<usize>())
+        file.burn(100 * walls.iter().map(|w| w.corners.len()).sum::<usize>())
             && !walls.iter().any(|w| {
                 let n = w.corners.len();
                 (0..n).any(|i| {
@@ -635,8 +640,10 @@ fn fill(
     let mut flat: Vec<P2> = corners.iter().map(|c| to_cells(c.uv)).collect();
     let mut uvs: Vec<P2> = corners.iter().map(|c| c.uv).collect();
     let mut points: Vec<V3> = corners.iter().map(|c| c.at).collect();
-    let next = |i: usize| rings.iter().find(|r| r.contains(&i)).map(|r| if i + 1 == r.end { r.start } else { i + 1 });
-    let after: Vec<Option<usize>> = (0..corners.len()).map(next).collect();
+    let mut after: Vec<Option<usize>> = vec![None; corners.len()];
+    for r in &rings {
+        r.clone().for_each(|i| after[i] = Some(if i + 1 == r.end { r.start } else { i + 1 }));
+    }
     let half = |a: P2, b: P2| [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
     // Near a pole a line straight in u and v is bent: beside such an edge of the face a point can be inside in u and v
     // and yet lie past the chord. (start, chord, how far the two lines are apart)
@@ -659,7 +666,7 @@ fn fill(
             (-0.1..1.1).contains(&along) && left < tolerance && left > -3.0 * off
         })
     };
-    for [i, j] in grid(&flat, &rings, [cells[0].len(), cells[1].len()]) {
+    for [i, j] in grid(&flat, &rings, [cells[0].len(), cells[1].len()], file)? {
         if !file.burn(300) {
             return None;
         }
@@ -740,10 +747,10 @@ fn fill(
 }
 
 /// The crossings of the lines (`size` of them each way) that lie in the polygon and not close to its edges.
-fn grid(flat: &[P2], rings: &[std::ops::Range<usize>], size: [usize; 2]) -> Vec<[usize; 2]> {
+fn grid(flat: &[P2], rings: &[std::ops::Range<usize>], size: [usize; 2], file: &File) -> Option<Vec<[usize; 2]>> {
     const CLOSE: f64 = 0.35;
     if size[0] < 3 || size[1] < 3 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     // For each line of v: where the polygon crosses it, and what is too near to an edge.
     let mut crossed: Vec<Vec<f64>> = vec![Vec::new(); size[1]];
@@ -753,7 +760,11 @@ fn grid(flat: &[P2], rings: &[std::ops::Range<usize>], size: [usize; 2]) -> Vec<
             let (a, b) = (flat[i], flat[if i + 1 == ring.end { ring.start } else { i + 1 }]);
             let (a, b) = if a[1] < b[1] { (a, b) } else { (b, a) };
             let first = (a[1] - CLOSE).ceil().max(0.0) as usize;
-            for j in first..size[1] {
+            let past = ((b[1] + CLOSE).max(0.0) as usize + 1).min(size[1]);
+            if !file.burn(50 * past.saturating_sub(first)) {
+                return None;
+            }
+            for j in first..past {
                 let v = j as f64;
                 if v > b[1] + CLOSE {
                     break;
@@ -797,7 +808,7 @@ fn grid(flat: &[P2], rings: &[std::ops::Range<usize>], size: [usize; 2]) -> Vec<
             out[start..].reverse();
         }
     }
-    out
+    Some(out)
 }
 
 /// Of a body within curved triangles (corners and the middles between 0 and 1, 1 and 2, 2 and 0), what each adds to: the

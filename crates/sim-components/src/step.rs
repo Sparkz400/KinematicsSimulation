@@ -100,8 +100,8 @@ struct Fail(u64);
 
 /// Placements of parts in a file: more is a mistake or malice.
 const MOST_PLACED: usize = 100_000;
-/// Triangles of all solids together.
-const MOST_TRIANGLES: usize = 20_000_000;
+/// Memory for all solids together: some million triangles.
+const MOST_BYTES: usize = 1 << 30;
 const DEEPEST_ASSEMBLY: usize = 64;
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -175,7 +175,8 @@ struct Drawn {
     /// The integrals of x x, x y and so on about the centre of mass.
     second: M3,
     closed: bool,
-    triangles: usize,
+    /// What it takes where it is placed.
+    bytes: usize,
 }
 
 /// A part placed: the product, the placement, and the representations that are its shape from elsewhere.
@@ -191,8 +192,9 @@ struct Loader<'a, 'f> {
     /// What `skip` has said.
     said: HashSet<(&'static str, String)>,
     drawn: HashMap<u64, Option<Rc<Drawn>>>,
-    /// The solids not to be loaded again.
-    done: HashSet<u64>,
+    /// Of each solid drawn, in which `turn` it was; those of an earlier one are not loaded again.
+    done: HashMap<u64, u64>,
+    turn: u64,
     /// The colours of solids, shells and faces.
     colors: HashMap<u64, [f32; 3]>,
     /// Product definition to the representations of its shape, and back.
@@ -206,7 +208,7 @@ struct Loader<'a, 'f> {
     /// The products and representations on the way to where the loader is.
     way: Vec<u64>,
     placed: usize,
-    triangles: usize,
+    bytes: usize,
 }
 
 /// The entities that stand for a body, and where their shells are.
@@ -229,7 +231,8 @@ impl<'a, 'f> Loader<'a, 'f> {
             model: Model::default(),
             said: HashSet::new(),
             drawn: HashMap::new(),
-            done: HashSet::new(),
+            done: HashMap::new(),
+            turn: 0,
             colors: HashMap::new(),
             shapes: HashMap::new(),
             owner: HashMap::new(),
@@ -238,13 +241,18 @@ impl<'a, 'f> Loader<'a, 'f> {
             within: HashMap::new(),
             way: Vec::new(),
             placed: 0,
-            triangles: 0,
+            bytes: 0,
         }
     }
 
     fn skip(&mut self, key: &'static str, id: u64, of: &str) {
         let what = self.file.show(id);
-        let entry = (key, if of.is_empty() { what } else { format!("{of}: {what}") });
+        self.say(key, if of.is_empty() { what } else { format!("{of}: {what}") });
+    }
+
+    /// Once.
+    fn say(&mut self, key: &'static str, what: String) {
+        let entry = (key, what);
         if self.said.insert(entry.clone()) {
             self.model.skipped.push(entry);
         }
@@ -283,7 +291,7 @@ impl<'a, 'f> Loader<'a, 'f> {
         placed.extend(self.file.of("REPRESENTATION_MAP").iter().filter_map(|&map| self.file.get(map)?.arg(1).id()));
         for inner in [false, true] {
             for rep in bare.iter().filter(|rep| placed.contains(rep) == inner) {
-                self.done = self.drawn.keys().copied().collect();
+                self.turn += 1;
                 self.representation(*rep, HERE, &[]);
             }
         }
@@ -555,6 +563,9 @@ impl<'a, 'f> Loader<'a, 'f> {
             // Not into the shape of another product: that has its own place.
             let foreign = |r: &u64| own.is_some() && self.owner.get(r).is_some_and(|o| Some(*o) != own);
             let more: Vec<u64> = self.same.get(&rep).into_iter().flatten().copied().filter(|r| !foreign(r)).collect();
+            if !self.file.burn(more.len() * group.len()) {
+                break;
+            }
             for other in more {
                 if !group.contains(&other) && group.len() < 1000 {
                     group.push(other);
@@ -570,7 +581,7 @@ impl<'a, 'f> Loader<'a, 'f> {
             .filter(|(_, item)| self.file.get(*item).is_some_and(|e| is_solid(e.kind())))
             .collect();
         for (k, &(rep, solid)) in solids.iter().enumerate() {
-            if !self.done.contains(&solid) {
+            if self.done.get(&solid).is_none_or(|turn| *turn == self.turn) {
                 self.solid(solid, rep, place, path, (k, solids.len()));
             }
         }
@@ -647,10 +658,11 @@ impl<'a, 'f> Loader<'a, 'f> {
                 self.skip("step-no-unit", rep, "");
             }
             self.drawn.insert(id, drawn);
+            self.done.insert(id, self.turn);
         }
         let Some(drawn) = self.drawn[&id].clone() else { return };
-        self.triangles += drawn.triangles;
-        if self.triangles > MOST_TRIANGLES || self.model.solids.len() >= MOST_PLACED {
+        self.bytes += drawn.bytes + path.iter().map(String::len).sum::<usize>();
+        if self.bytes > MOST_BYTES || self.model.solids.len() >= MOST_PLACED {
             self.too_large();
             return;
         }
@@ -708,7 +720,7 @@ impl<'a, 'f> Loader<'a, 'f> {
             com: [0.0; 3],
             second: [[0.0; 3]; 3],
             closed: true,
-            triangles: 0,
+            bytes: 0,
         };
         let mut total = [0.0; 10];
         let mut origin: Option<V3> = None;
@@ -739,8 +751,7 @@ impl<'a, 'f> Loader<'a, 'f> {
                     Ok(face) => out.faces.push(face),
                     Err(Fail(at)) => {
                         let what = if at == face { String::new() } else { format!(" {}", self.file.show(at)) };
-                        let entry = format!("{of}: {}{what}", self.file.show(face));
-                        self.model.skipped.push(("step-skipped-face", entry));
+                        self.say("step-skipped-face", format!("{of}: {}{what}", self.file.show(face)));
                         out.closed = false;
                     }
                 }
@@ -772,7 +783,8 @@ impl<'a, 'f> Loader<'a, 'f> {
         if out.faces.is_empty() {
             return None;
         }
-        out.triangles = out.faces.iter().map(|(_, _, m)| m.triangles.len()).sum();
+        let of_face = |m: &mesh::FaceMesh| 24 * m.points.len() + 12 * m.triangles.len() + size_of::<Face>();
+        out.bytes = size_of::<Solid>() + out.faces.iter().map(|(_, _, m)| of_face(m)).sum::<usize>();
         // By number, then by value, for the same file to give the same colour each time.
         out.color =
             tally.into_iter().max_by_key(|(rgb, n)| (*n, *rgb)).map(|(rgb, _)| rgb.map(|c| f32::from(c) / 255.0));
@@ -823,8 +835,12 @@ fn is_closed<'m>(faces: impl Iterator<Item = (&'m mesh::FaceMesh, bool)>) -> boo
 
 /// Takes out each edge that a face runs along both ways, the seam where its surface closes: what is left are the true
 /// borders of the face.
-fn without_seams(mut loops: Vec<Vec<(u64, bool)>>) -> Vec<Vec<(u64, bool)>> {
+/// Taken as it is where the work allowed is used up.
+fn without_seams(mut loops: Vec<Vec<(u64, bool)>>, file: &File) -> Vec<Vec<(u64, bool)>> {
     loop {
+        if !file.burn(50 * loops.iter().map(Vec::len).sum::<usize>()) {
+            return loops;
+        }
         let mut seen: HashMap<(u64, bool), (usize, usize)> = HashMap::new();
         let mut pair = None;
         'all: for (l, edges) in loops.iter().enumerate() {
@@ -889,8 +905,8 @@ fn against_neighbours(reader: &Reader, faces: &[u64]) -> HashSet<u64> {
     }
     let mut wrong = HashSet::new();
     for (face, own) in &runs {
-        let seams: HashSet<u64> =
-            own.iter().map(|(e, _)| *e).filter(|e| own.contains(&(*e, true)) && own.contains(&(*e, false))).collect();
+        let ways: HashSet<(u64, bool)> = own.iter().copied().collect();
+        let seams: HashSet<u64> = own.iter().filter(|(e, way)| ways.contains(&(*e, !way))).map(|(e, _)| *e).collect();
         let mut shared = own.iter().filter(|(e, _)| uses[e].1 == 2 && !seams.contains(e)).peekable();
         if shared.peek().is_some() && shared.all(|(e, _)| uses[e].0 != 0) {
             wrong.insert(*face);
@@ -972,8 +988,7 @@ fn draw_face(
         return Ok((shape, inward, empty));
     }
     loops.retain(|l| !l.is_empty());
-    reader.file.burn(100 * loops.iter().map(Vec::len).sum::<usize>());
-    for ways in without_seams(loops) {
+    for ways in without_seams(loops, reader.file) {
         let mut line = Vec::new();
         for (edge, way) in ways {
             let edge = &edges[&edge];
