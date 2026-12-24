@@ -91,25 +91,28 @@ fn a_script_gets_its_picture() {
     let ask = |more: &str| {
         let of = |file: &std::path::Path| file.display().to_string();
         let args: Vec<String> = std::iter::once("sim-app".to_string())
-            .chain(more.split_whitespace().map(|word| word.replace("FILE", &of(&path))))
+            .chain(
+                more.split_whitespace()
+                    .map(|word| word.replace("FILE", &of(&path)).replace("ANY", sim_machines::MACHINES[0].id)),
+            )
             .collect();
         crate::shoot_as_told(&args, None, &[], &Settings::default(), "en")
     };
-    let made = ask("--export-picture FILE --machine t-gantry --traced --size 64x48 --samples 2 --at 0.2 --view 90,10");
+    let made = ask("--export-picture FILE --machine ANY --traced --size 64x48 --samples 2 --at 0.2 --view 90,10");
     assert_eq!(made.unwrap().unwrap()[0].0, "ui-shoot-saved");
     let made = picture(&path);
     assert_eq!([made.width(), made.height()], [64, 48]);
     assert!(told(&made).1 > 50);
     std::fs::remove_file(&path).unwrap();
-    assert!(ask("--machine t-gantry").is_none());
+    assert!(ask("--machine ANY").is_none());
     for (wrong, why) in [
         ("--export-picture", "ui-shoot-no-file"),
         ("--export-picture FILE", "ui-shoot-which"),
         ("--export-picture FILE --machine none", "ui-shoot-no-machine"),
-        ("--export-picture FILE --machine t-gantry --size 64", "ui-shoot-unread"),
-        ("--export-picture FILE --machine t-gantry --size 64000x20", "ui-shoot-size"),
-        ("--export-video FILE.avi --machine t-gantry", "ui-film-ending"),
-        ("--export-video FILE.mp4 --machine t-gantry --size 64x48 --speed 0", "ui-shoot-timing"),
+        ("--export-picture FILE --machine ANY --size 64", "ui-shoot-unread"),
+        ("--export-picture FILE --machine ANY --size 64000x20", "ui-shoot-size"),
+        ("--export-video FILE.avi --machine ANY", "ui-film-ending"),
+        ("--export-video FILE.mp4 --machine ANY --size 64x48 --speed 0", "ui-shoot-timing"),
     ] {
         assert_eq!(ask(wrong).unwrap().unwrap_err().0, why, "{wrong}");
         assert!(!path.exists());
