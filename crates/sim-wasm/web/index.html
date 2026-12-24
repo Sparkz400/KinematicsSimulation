@@ -138,7 +138,7 @@ line,0.5,-0.4</textarea>
 "use strict";
 let wasm, current;
 // The module calls env.progress with the seconds simulated so far in a request; the page hears it while the request runs.
-const imports = { env: { progress: (seconds) => postMessage({ id: current, progress: seconds }) } };
+const imports = { env: { progress: (seconds) => postMessage({ id: current, progress: seconds }), now: () => Date.now() / 1000 } };
 const answer = () => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.out_ptr(), wasm.out_len()));
 function request(kind, text) {
   const bytes = new TextEncoder().encode(text);

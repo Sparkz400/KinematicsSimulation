@@ -43,8 +43,9 @@ build tool. The module is 2,887,035 bytes (14 November 2026, with the machine fi
 
 The module runs in two Web Workers, so that the page stays responsive: one steps the 3D view, the other runs the sizing
 check, the sweep and the fit, which before blocked the page for seconds. Each worker has its own copy of the module and
-so its own machine files; the page hands an opened file to both. While a request runs, the module calls the one
-function it imports, `env.progress(seconds)`, every 0.5 s of machine time simulated in it (`sim_components::analysis::on_step`
+so its own machine files; the page hands an opened file to both. The module imports two
+functions: `env.now()`, the page's clock in seconds since 1970 for the date in a result's origin, and, while a request
+runs, `env.progress(seconds)`, called every 0.5 s of machine time simulated in it (`sim_components::analysis::on_step`
 counts the base steps); the worker posts that to the page, which shows "Sizing check: 12.0 s of machine time simulated
 so far" and then the same for the scopes. It is time simulated, not a share: the warm start runs passes until the
 rises settle, so the total is not known beforehand. On the T-gantry the page's two requests took 11.8 s in Chrome (13

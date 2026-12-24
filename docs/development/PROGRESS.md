@@ -6204,3 +6204,552 @@ The [plan](ausbauplan.md)'s first two waves; what the four trials of wave 0 gave
 - **Measuring runs.** `measure.rs`. Matching the rotor's inertia alone left 2.7 % of error behind a belt; the masses themselves are matched. The window test recorded at every
   simulation step and found nothing: setpoints held for several rows were read as jumps (`one_per_setpoint`).
 - **Open.** No recording of a real machine. Hexapods take minutes to evaluate. Closed chains from CAD. Collision bodies from the CAD meshes.
+
+## The survey of 59 points (alle-59, 2026-12-23 and 2026-12-24)
+
+### Stopping, safety, electrics, performance level, calibration
+
+**Stopping, safety, electrics, performance level, calibration.**
+
+- What: calibration note and weighing; mains current per rectifier; worst-case stop; bands; brake reserve; safety distance over the curtain and by edition; defaults named; electrics (inrush, harmonics, cable lengths, short circuit, disconnecting time, derating); performance level.
+- Where: `sim-components` calibrate, electrics, safety, stop, practice, performance (new), accuracy, finding, `practice.toml`, `analysis.rs` (`torque_at_rest`, `brake_limit`); front ends sim-cli, sim-app (Commissioning), sim-py, mcp.py; `catalog/siemens/motor_cable_lengths.csv`; `machine-cable-robot/config/spatial.toml` (turn range).
+- Tests: `crates/sim-machines/tests/practice.rs`, `stop.rs`, `balance.rs`; unit tests in each module; `cli.rs`, `window_tests.rs`, `test_kinematics_sim.py`, `test_mcp.py`. Five fixes were taken out one by one and exactly their five tests failed: calibration note, weighing, rectifier sum (26.78 against 25.66 W), loss from current, low brake share.
+- Reserve found on shipped machines: every braked axis passes, the tightest `hexapod-rotary` (1.78 of 2.46 N m) and `cable-spatial` (at 0.035 rad, below 4.1 of 4.92 N m).
+- Moved figures, stopping time in s and safety distance in m (light curtain, `safety M --points 5`), before -> as configured, worst case, distance from the worst: single-axis 0.093 -> 0.079, 0.079, 0.297 -> 0.268; t-gantry 0.634 -> 0.069, 0.070, 1.103 -> 0.251; delta-d2 0.118 -> 0.120, 0.124, 0.347 -> 0.358; delta-d3 0.115 -> 0.093, 0.408, 0.341 -> 0.741; delta-d4 0.224 -> 0.175, 0.398, 0.500 -> 0.724; delta-linear 0.082 -> 0.066, 0.071, 0.274 -> 0.252; parallel-scara 0.460 -> 0.173, 0.232, 0.824 -> 0.500; rotary-table 0.222 -> 0.181, 0.376, 0.500 -> 0.690; rack-axis 0.099 -> 0.094, 0.094, 0.308 -> 0.299; arm-on-track 0.573 -> 0.385, 0.844, 1.005 -> 1.439; cable-planar 0.573 -> 0.324, 1.058, 1.004 -> 1.781; hexapod-rotary 0.522 -> 0.149, 0.219, 0.923 -> 0.500; mover-track 0.084 -> 0.111, 0.717, 0.278 -> 1.234; palletiser 1.355 -> 1.173, 2.604, 2.256 -> 4.255; scara 0.436 -> 0.362, 0.635, 0.786 -> 1.105; wafer-handler 0.888 -> 0.562, 1.846, 1.508 -> 3.042; urdf-arm 0.790 -> 0.711, 2.340, 1.353 -> 3.832. `cable-spatial` and `winder` run into an end stop on a category 1 stop, before and after: no distance. The winder's category 1 stop 4.97 -> 4.90 s.
+- `delta-h4` gets no safety distance from its worst case (`stop_ends` FAIL): with the largest payload inertia and the least friction and damping its tool's turn rings by more than 1 mrad past the time simulated. As configured it stands after 0.65 s. The note names the window that decides this.
+- Moved figures, electrics: supply cable 0.75 -> 2.5 mm2 on every machine; supply power single-axis 238 -> 265 W, t-gantry 225 -> 281 W, hexapod 277 -> 443 W, cable-spatial 599 -> 886 W; breaker 6 -> 10 A on several machines with 4 to 6 drives, arm-on-track 6 -> 13 A; cabinet single-axis 34.8 -> 37.3, delta-d3 34.9 -> 46.2, hexapod 35 -> 50.2, cable-spatial 37 -> 63.2 degrees C. About 14 machines are too warm for the default cabinet of 0.8 x 1.0 x 0.3 m.
+- After merging alle-59 (8d22d2c2): clippy of the workspace clean; 283 of 284 fast tests of the touched files, the one failure a wrong expectation in the new test of the standstill window (corrected, passes); then 42 of 42 and 29 of 29. Python and MCP tests of these studies ran through a stand-in for pytest, mcp and anyio, which were not installed; the real suites are for CI.
+- Found at the end: `safety` and `stop --worst` stopped with an error on `wafer-handler`, which takes no payload of 0; now a thousandth. Test: `every_machine_builds_at_the_bounds_of_its_worst_stop`.
+
+### Tolerances, lines, liquids, measuring runs
+
+- **Constant torque** (`measure.rs`): an offset per motor in the comparison. 30 % of the peak found to 1 %; 5 % more friction beside it to a tenth of the change (`practice.rs`).
+- **Screw** (`error_budget.rs`, `transmission.rs`): the lever stiffens shaft, nut and bearing; the second way is the force on the nut over the three springs. On end with 15 kg at 0.7 m: 2.23 um, all within 1 %.
+- **Swing at the stop**: from a pass without encoder steps and noise. Belt axis: 0.03 um beside 0.40 um.
+- **URDF, STEP, cup** (`rigid.rs`, `step.rs`, `gripper.rs`, `marks.rs`): refused, said, judged or named; inch files by CONVERSION_BASED_UNIT tested.
+- **Line** (`line.rs`, `board.rs`): MTBF 20 s, MTTR 5 s: 80.1 % available against 80 % by hand. Two machines with a finite buffer against a Markov chain solved by hand: 73.9 and 73.8 % busy (hand 73.5 %), 8.0 % blocked and 8.1 % starved (hand 8.2 %). Quick way and full simulation the same picks. `mtbf_s` 1 to 1e9, `mttr_s` 1 to 1e6; a sizing run lasts at most 1e5 s (was 1e6 while in work); the breakdowns of a pass stop with a cancelled job.
+- **Liquid** (`liquid.rs`): 40 modes in the wave (at most 1 % too high), five push the machine. Tray 1.944 against 1.939 by hand; cart 3.167 Hz; belt axis 2.33e-3 against 2.22e-3 N m.
+- **Tolerances** (`tolerances.rs`, uses `calibrate`'s dimensions, legs and slopes): tests in `sim-machines/tests/tolerances.rs`, every machine. 95 % at the tool with the estimated defaults: belt axis 0.09 mm, D3 1.2 mm, linear delta 2.1 mm (the rods 81 %).
+  Not counted and said so: leaning joints on the legs of parallel machines.
+
+Tests: 1362 fast tests of sim-components, sim-machines and sim-cli, 162 unit and window tests of sim-app; clippy and fmt clean. Each regression test failed with its fix taken out. The Python tests of `tolerances`, `line`, `error_budget` and the measuring runs ran against the built module with stand-ins for pytest and mcp; the real suites run in CI. `error_budget` over MCP has `geometry_um`.
+
+Moved figures: no shipped config has a liquid or `[tolerances]`, so no verdict moves. `error-budget` moves in the row `swing`, and on machines with a screw in the screw's lever and second way. `sim-cli line examples/line.toml` keeps its means (0.10 %, 89.9 a minute).
+
+The URDF and machine files that moved without a mass no longer load.
+
+### Full physics, all loops together, strength, provenance, upgrades
+
+- **Full physics** (`crates/sim-components/src/full_physics.rs`, `effects.toml`: what is physics, what a choice). `thermal-warm-start` and `thermal-cycle-repeat` judge the simulation's own convergence and are left out of an effect's share. Tests: 2 unit, `crates/sim-machines/tests/full_physics.rs`, CLI, MCP, app window test. T-gantry: 28 effects, strongest gearbox drag (-0.64 of a limit), beam vertical mode, beam sag; one check fails that passed (`belt-span-resonance`). Delta D3: 14 effects, no check turns.
+- **All loops together** (`crates/sim-components/src/mimo.rs`): S from the closed-loop responses, L = S^-1 - I, eigen-loci count, disk margin. By hand: rotating satellite alpha 0.0998, coupled pair of velocity loops phase margin 43.88 deg, two loops that turn each other (stable at a = 0.9, unstable at 1.1). Shipped single axis alpha 0.80/0.90, T-gantry 0.636 to 0.718.
+- **Strength** (`crates/sim-components/src/strength.rs`, shear in `stand.rs`): rainflow, Miner, S-N by detail category, bolts, Euler/Johnson. Hand calculations in the unit tests; a force that is not a number fails every check.
+- **Provenance** (`crates/sim-build`, `crates/sim-components/src/provenance.rs`, `crates/sim-cli/src/bundle.rs`).
+- **Upgrades** (`crates/sim-core/upgrades.toml`, `upgrade.rs`): real steps of the history; fixture `crates/machine-delta-d4/tests/conveyor-2026-11-14.toml`. The v1.0.0 files of five machines run without a failing check; the v1.0.0 tripod runs, but its velocity gain of then (0.15, today 0.03) is unstable in today's model: 19 checks fail, and `coupled-margins` says so.
+- **One place that opens files** (`crates/sim-core/src/files.rs` `place`, `confine`, `within`). Tests: `a_name_stays_in_its_folder`, `a_confined_run_opens_nothing_outside_its_folder`, `a_bundle_from_someone_else_stays_in_itself`, `only_a_file_of_a_sane_size_is_hashed`, MCP tests with lists and shares; both CLI tests fail with the confinement and the early check taken out. A new reader of a file someone's config names has to go through `sim_core::files`.
+- Found by the tests and mended: the FMU's GUID counted the program's commit, which the FMU's own binary does not know, so that every exported FMU would have been refused; `report --full-physics` was read as an option with a value.
+- Tests run: the unit and property tests of sim-core, sim-components, sim-fmi, machine-delta-d4, machine-joint-kit; 86 CLI tests and the ones touched; sim-machines full_physics, architecture, i18n, verdict_marks, explain, practice, project, line, machine_files, design, limits, suite, pick and the catalogue; the app window tests of the touched tabs; Python (68 run, 27 skipped: they want a release build of sim-cli or the FMU binary). The full workspace run is left for after the merge.
+- Moved figures: stands only (shear, about 0.5 % softer for the test post). No shipped config has `stand.member` or `[strength]`.
+
+### Machine elements and two more kinds of motor in the catalogue
+
+**Catalogue of machine elements and two more motor kinds (item 57, 23 December 2026)**
+
+- **Tables** (`catalog/`, each with extraction script, meta, schema, checks in `tools/cataloglib/checks_parts.py`): festo/stepper_motors (14) + stepper_torque_curves (70 points of 7 curves), festo/suction_cups (53), vacuum_generators (16), valves (35), mayr/couplings (52), holding_brakes (22), neugart/pinions_pk1 (28), racks (16), schaeffler/deep_groove_bearings (302), iwis/roller_chains (47), siemens/induction_motors_1le1003 (49). Every printed value was compared a second time with the PDF's text; misprints of the makers are kept and named in the notes.
+- **Use** (`crates/sim-components/src/catalog/elements.rs`, `other_motors.rs`): nine new `[parts]` keys and steppers and induction motors under `motor`; `has_place`, `search_elements`, `resolve_but`; `parts_list` with `estimated`; the company's own rows of the same kinds (`own.rs`).
+- **Front ends**: CLI (`--coupling` ..., `search --part`), app (part fields, schematic's coupling and brake per motor, "Other parts" on the search tab with "Take over"), web page (part fields), Python (`search_parts`), MCP (`find_part`), report.
+- **Physics found on the way**: the stepper model's ideal pull-out keeps the full torque to 1.7 to 1.9 times the speed at which Festo's 48 V curves begin to fall, so the printed curve caps the verdict; without one (EMMS-ST) `motor-pull-out` is named as an estimate. The induction motors' circuits worked out from the plate give the printed breakdown torque exactly and 0.79 to 1.0 of the printed starting current (no skin effect).
+- **Tests**: `crates/sim-machines/tests/catalog_elements.rs` (14, each kind by hand calculation; 10 of them seen failing with the code taken out), `catalog_own.rs` (own rows of the 11 new kinds, each with a refused one), 2 in `other_motors.rs`, CLI `other_parts_are_named_listed_and_searched`, app window test `a_bearing_is_searched_and_taken_over`, Python `test_search_parts_tries_every_part_of_a_kind`, catalogue tool test of the checks.
+- **No figure of a shipped machine moved**: the configs name a part of each kind in their comments.
+- **Section 7 retried**: THK, Kollmorgen, Harmonic Drive still not to be had; Rexroth MS2N: the public 2021 sheet's ranges agree with the 155 rows' standstill torques (new length A0 aside), its maximum torques are about 9 % higher.
+
+### Open model limits
+
+**Two-way link bending (arm.rs, chain.rs `FlexCoupling`)**
+
+The second bend shape follows the first (improved reduced system, O'Callahan, IMAC 1989, two rounds), no state of its own.
+- one link, tip masses 0 to 3 m, tip inertias 0 to 0.3 m L^2: at most +0.475 % (bare)
+- two links on two elastic gearboxes, elbows -2.6 to 2.6 rad, against both beams' exact boundary conditions: worst +0.143 %
+- fastest rate of the six-axis arm at rest 8.0e4 1/s (RK4 at 15.6 us holds 1.78e5)
+- energy, static hold, loss budget of the standard suite pass (10 s runs)
+
+**Base (base.rs)**
+
+- free base and arm thrown into a turn: linear and angular momentum over ground kept to 1e-8 (15 % lost without the terms)
+- skater: omega = 20 / I(x), v by the energy, 1e-8 and 1e-6
+
+**Moved figures (before -> after)**
+
+- two-way bending only (off as shipped): palletiser's upper arm 52.9823 -> 52.9269 Hz (by hand 52.9269, exact beam 52.9800);
+  tube on an elastic gearbox 14.43363 -> 14.32636 Hz (exact 14.3263)
+- URDF arms, tolerance study: the flange's own place counts, 0.424 -> 0.458 mm with +-0.3 mm places (by hand sqrt(21) x 0.1)
+- parallel machines, tolerance study: figures rise by the joints on the legs
+
+**More progress**
+
+- Winder: roll grown into a wall, 0.47338 mm by hand and measured (`the_rewind_roll_grows_into_a_wall_beside_it`)
+- Every machine: the pushed part's speed against the contact coordinates' (`every_part_is_pushed_at_its_own_speed`), at most 3e-9 off
+- Rotary hexapod, all couplings slipping: 0.5 J of 276 J open -> 6 mJ. Cause: the stop damper's power jumps at the contact and was taken at the step's end (`sim::StopLoss` sums the sub-steps)
+- Turret ring: 5.6385 Hz against 5.6354 by hand; at Kp 0.4, Kv 50 5.3441 against 5.3300
+
+**Build: base keys moved (off in every shipped config, no shipped figure moves)**
+
+arm 60/60/10 -> 100/100/12, palletiser 60/60/10 -> 260/260/80 kg m2 and others, stiffnesses scaled for the same 25 / 40 Hz (30 Hz crane).
+
+**Moved figures, measured (sim-cli analyze + verdicts, alle-59 830c46e4 against this branch, every machine's default, conveyor, exct-30, flying configs and the machine files)**
+
+- palletiser: identical (a shift in its 4th digit in an earlier build of this branch was a bug of `fit_switches`, which left the inverse's last solution changed; fixed, found by `setting_another_fault_leaves_…`).
+- crane trolley peak torque 0.393583 -> 0.393591 N m.
+- machines/scissor-lift.toml, 4th digit (the gear's efficiency switch, now a stick decision instead of cut steps): lift peak torque 1.985994 -> 1.986340 N m, motor-peak 0.1325 -> 0.1326, drive-peak-current 1.853 -> 1.854 A, braking-resistor-peak 34.93 -> 34.91 W, path error 9.486e-6 -> 9.400e-6 m. The other 54 configs are identical. No verdict flips.
+- with effects.base_reaction on (off as shipped): a payload picked up now sways with the base (its mass was not the base's before): linear motor axis tracking 2.776e-4 -> 3.198e-4 m, dwell 1.460e-4 -> 1.418e-4 m; rack axis dwell 9.299e-5 -> 8.540e-5 m; without a payload identical. Deltas and H4 in the 3rd digit (turning terms). Six-axis arm refused -> 2.831e-3 rad tracking (2.796e-3 off), palletiser refused -> 6.078e-3 m (5.794e-3 off).
+- the whole base table of the model reference re-measured on 24 December 2026 (its off columns had moved since November, not by this work)
+
+**Warm start**
+
+- goes on after 4 passes until a pass starts within 0.1 K of the balance of the passes (at most 12), then one repeat pass: `thermal-warm-start` tells the start against the balance, `thermal-cycle-repeat` whether the motion repeats.
+- EXCT-30 with 1FK2204-5AF at its worst corner: thermal-warm-start 2.48 K -> 0.095 K at the corner found first (1.97 K); there two passes from the same rises settle 1.45 K apart: the motion itself does not repeat (velocity loop near its limit), told by thermal-cycle-repeat
+
+**Found by the tests after the merge**
+
+- linear delta: with the moment ratings now shipped, a rod joint far off its guide (tangentially from about 0.12 m) makes the friction load the guide with more friction than it is; the run gave signals that are not finite (bad_numbers `default_delta_linear`). Refused now by the offset's key: `LinearDelta::friction_gain`, `a_guide_that_jams_under_its_own_friction_is_refused` (hand calculation), config-reference and model reference EN/DE.
+- the fault simulation's broken links with two-way bending: `Arm::dead_modes` counted all shapes, two-way only the first of each bend is a state (index out of bounds). `faults_structure` 31/31.
+- crane with hook block, unshaped: warm start ends at the balance, 0.072 K (3.88 before), thermal-cycle-repeat 2.7 K FAIL as before; shaped 0.025 K.
+- arm-tool link bending table re-run: off 2.230e-3 path peak, one-way 2.344e-3, two-way 2.329e-3 (the table's old values were from before the friction feedforward).
+- `search t-gantry --config exct-30.toml --series 1FK2 --robust 4` (24 December): worst corners' failing check thermal-warm-start 24.8 / 9.08 / 25.9 / 3.45 -> settling 3.89, settling 3.96, pulley-bearing-life 2.01, 2.01 (the warm start now ends within its tolerance there); the order of the four stays.
+- merge of alle-59 81c3ffb6: my stops' loss summed over the sub-steps (`StopLoss`) replaced by `Sim::step_losses` of the drives' part, same result (hexapod-rotary slip 6.4 mJ of 276 J)
+- each new regression test seen to fail with its fix taken out (one build with all fixes out): balance, step bound, products of inertia, turning-base terms (momentum test; the skater test never ends without them), foot and lean tolerances, flange tolerance, stops' loss, efficiency switch, pick out of the sling's reach, rewind roll.
+- work gate (24 December, after the last merge): passes against the stored work.txt, which stays as it is; most +2 % (machine files' winder 82.60 -> 84.05), hexapod -4 %, tripod -3 %; allocations fewer on hexapod, tripod, cam machines, none more beyond the stored ones but delta D3 116.8 -> 117.8 and D4 117.2 -> 119.2 per ms, within the gate (where from: not looked into).
+- fast tests of the 18 touched simulation crates: 1949 run, three failed and were fixed (tool configs' base keys follow the start pose; `fit_switches`' memory; the jam refusal hit a guide injected as seized), rerun green.
+
+**The two fixes of the frame's momentum: by hand, and the figures they moved**
+
+- By hand: screw axis at 0.2 m/s +0.03085 -> -0.03085 N m s, behind a gear of 3 -0.05473; toggle press at the dead centre 0.1 m/s: 0.01875 about +x; screw portal Z -5.369e-3; belt about y, X 2 m/s, Z = 0: +0.0074 -> -0.0620 N m s; hexapod J i 0.1856 -> -0.1856. All seen to fail without the fix.
+- Merge: the arm's bent links are drawn by both shapes and the static part (`Arm::amplitudes`); the winder's rolls collide where they are drawn (0.32 m).
+- Figures moved by the two fixes (sim-cli analyze, merge without them against with them): no shipped default and none with the shipped base one-way (13 crates' machines; of the machine files the T-gantry's), as those bases do not tilt about the axis concerned. Two-way: SCARA joint 2 peak torque 0.231715 -> 0.231556 N m, tracking 1.533e-5 -> 1.531e-5 m, dwell 5.673e-6 -> 5.680e-6 m. Six-axis arm and arm on track in the 4th digit or below, rounding: the old build moves as much with 1e-12 more base inertia (1.288914 -> 1.288946).
+- With a base that tilts (not shipped; one-way): T-gantry, 6.3e5 N m/rad about y: tracking 3.081e-4 -> 3.080e-4 m; hexapod, 1e6 about all axes: path error 1.664e-4 -> 1.663e-4 m, dwell 3.826e-5 -> 3.827e-5 m.
+- Hexapod with effects.rotor_gyroscopic (off as shipped): joint 5 peak 0.881527 -> 0.881611 N m, joint 6 1.105146 -> 1.105259; its largest effect on a peak torque is now 0.034 % (motor 5; the docs had 0.078 %, motor 2).
+- Not compared: the files screw-portal, five-axis, five-axis-table, portal-c, rack-gantry (runs stopped; their bases do not tilt).
+
+### The missing drives
+
+**Stepper (stepper.rs, stepper_foc.rs, drive.rs, catalog/other_motors.rs, catalog/festo/stepper_torque_curves.csv)**
+
+The two phases are controlled in the rotor's frame from the encoder; the detent, the voltage left over the speed and the current loop's delay
+stay in. Field weakening only with `effects.field_weakening`; its source is the maker's two printed curves per motor (EMMT-ST at 48 V).
+- torque step: 1 - 0.7531^4 = 0.6783 of the setpoint after 0.25 ms (5e-3)
+- 40 rad/s on 24 V: 0.9719 N m; 60 rad/s: nothing without field weakening, 0.7057 N m with it (1 %)
+- EMMT-ST-57-M at 48 V: 0.47 N m at 1915 rpm; with field weakening 0.6 N m at 1999 and 0.242 N m at 3782 rpm (2e-3 N m)
+- `machines/stepper-servo-axis.toml`: three times the open-loop axis's speed, torque reserve 0.42 of at most 0.52 by hand, limit 0.2
+- standstill reduction: R I^2 = 11.025 W to 2.756 W, holding torque by the share; `stepper-axis.toml` with it on 58.8 to 57.4 K (off as shipped)
+Tests: 5 in stepper.rs / stepper_foc.rs, 2 in motor_kinds.rs, 1 in catalog_elements.rs, 2 in the catalogue's Python tests.
+
+**Servo pneumatics (pneumatic.rs, pneumatic/servo.rs, sim-core machine.rs `set_tool_setpoint`/`own_errors`, sim-netlist, catalog/elements.rs)**
+
+- spool of second order from the limit frequency at -3 dB, hysteresis, overlap; an edge half open in series with its tube: 6.78556e-3 kg/s (1e-5)
+- the piston on its air: 0.5 kg in mid-stroke of a DSBC-32-100 31.44 Hz (0.2 %)
+- the position loop places the poles on that frequency over the stroke; its margins are worked out over frequency and stroke
+- `machines/servo-pneumatic-axis.toml`: follows within 3.12 mm (10), rests within 0.351 mm (0.5), valve 0.161 (0.9), sensitivity 1.75 (2);
+  `loop_damping = 1.5`: stability 1000, 5.51 mm, 0.78 mm. With 0.5 kg moved instead of 2.5 kg the checks fail (19.4 and 1.76 mm).
+- a rod of 0.5 kg out along a free carriage, 7.885 kg: the carriage goes back by 0.5 / 7.885 of the rod's way (0.2 %); budget 1.2e-8 open
+- on a frame that gives way along the rod: 2.5 kg at 0.3 m/s have given it 0.750 N s halfway (by hand 0.7495), none at the end; budget
+  with x, z and tilt 5.6e-8 open. The push reaches the frame along the whole stroke by `Machine::base_ride`, new, since the X tool axis of
+  the shipped file does not show a frame's move along z.
+Tests: 2 in pneumatic.rs, 7 in tests/pneumatic.rs.
+
+**Gripper (grasp.rs, wired in gripper.rs, conveyor.rs, control.rs, sim.rs, analysis.rs)**
+
+- cups: 40.456 N after 0.1 s, 60 kPa after 0.277 s; jaws: 40 N after 108.28 ms; pneumatic jaws 57 N after 3 N of friction
+- a part of 1 kg on 1e4 N/m at 5 m/s^2 swings 1 mm back; hanging 50 mm low it tilts by 0.0122 rad; slip 5.48 mm in 0.1 s at 6 m/s^2
+- a free carriage of 6.385 kg with 2 kg on 1e5 N/m: 24.529 ms, by hand 24.520 ms (28.10 with the carriage held)
+- `machines/gripper-portal.toml`: jaws place within 5.9 um, no slip; cups 7.0 um; budgets 1.2e-8 and 4.1e-8 open
+Tests: 9 in grasp.rs, 4 in tests/grasp.rs.
+
+**Screw toggle press (machine-crank-cam: toggle.rs, toggle_screw_tests.rs, config/, simple/, i18n/)**
+
+One linkage with two drives of its knee: the crank's rod or the nut of a ball screw on a swinging housing. Links, ram, frame, process and
+checks are shared; the screw's stiffness, speed, buckling, static load and life are `transmission::BallScrew`'s.
+- 12.2 mm before the dead centre 9281.56 N at the ram (185.6 um of stretch): thrust 1515.07 N, motor 2.41131 N m, in the running machine
+- capacity 5457.9 N at 55 mm, the rated 20 kN from 6.5 mm on; buckling 38.89 kN over 2
+Tests: 6, and every per-machine suite.
+
+**Budget at the end stops (sim.rs `step_losses`, analysis.rs `TAKES_HOLD`)**
+
+Cause: the budget took each loss power at the end of a base step (62.5 us). A stop's damper takes hold at once in the middle of a step, so up to a
+step of its power was missed or counted twice. The integrator already cuts such a step into up to 64 parts; the losses of
+`power.hard_stops` and `power.follower_contact` are now summed over them.
+- toggle press onto its stop: 0.24, 0.04, 0.20 J of 33 J open before; -0.0036, 0.0035, 0.0030 J after
+- T-gantry with a torn belt: -0.0062 J of 49.3 J open, up to 1.5 % before; the test's tolerance is now the budget's own 1e-3 (was 1.5e-2)
+
+**Moved figures**
+
+None by this work: `verdicts` and `analyze` of the 32 machines and the machine files both branches have are the same line for line with
+this branch (alle-59 at 7ffb7dc6 merged in) and with 7ffb7dc6 alone; before the merge the same held against the base 5086d3a3.
+Between 5086d3a3 and alle-59 itself some figures did move, in the last digits (arm-on-track gearbox-peak 18.57 to 18.56 N m, cam-indexer
+motor-peak 0.1324 to 0.1323), and the cable robots have new brake-reserve rows. Not from here.
+
+**Closed-loop stepper under the faults of alle-59 (stepper_foc.rs, motor_faults.rs, stepper.rs)**
+
+It takes the current sensor's offset and gain, the current loop's gains, the reference switch, crossed phases and the diagnosis of a
+winding. By hand: a sensor 1.1 too steep takes the torque down to 0.8 / 1.1 = 0.7273 N m, 0.1 A of offset swings it by 0.05 N m, crossed
+phases by -cos 2e. An open-loop stepper with crossed phases now shows the load angle and torque of the mirrored motor.
+
+The German model reference and validation (new on alle-59) have the sections of this work. `tools/check_docs.py` reports one gap that alle-59 itself has: 30 rows of the new
+faults in docs/validation.md (from `a_belt_on_its_flange_costs_its_friction` on) are not in docs/de/validierung.md. One
+sentence of the stepper's section was out of date in both (a tripped stepper does coast on its detent) and is corrected.
+
+**Sources**
+
+- Field-oriented stepper and its field weakening: Bodson, Chiasson, Novotnak, Rekowski, IEEE Trans. Control Systems Technology 1(1), 1993, pp. 5-14.
+- Festo, EMMT-ST catalogue 2026/09, pp. 11-13 (torque curves). Festo, MPYE catalogue 2021/08, p. 6, and data sheet 151692.
+- Standstill current: Trinamic's IHOLD, IRUN, TPOWERDOWN. Torque reserve: Oriental Motor's safety factor 1.5 to 2.
+- Sensitivity peak 2 = 6 dB and 29 degrees: by geometry, the distance to -1 is at least 1/2 (GM >= 2, PM >= 2 asin(1/4)).
+
+### Faults, chapters 1 to 6
+
+- **Machinery.** `motor_faults.rs` (inside motor and inverter), `switches.rs` (homing and limit switches), new shapes in `disturb.rs` (`Runout`, `Bow`, `Play`, `Climb`,
+  `Whirl`, `Gate`, `Reading`). A part may be listed several times in `drive_parts` with different `needs`; `FaultPart::needs` may be a whole key
+  (`dancer.position_loop`) as well as an effect's name.
+- **Always on.** Ground fault, motor temperature and limit switch trip the drives whatever `effects.drive_monitoring` says (`Monitor::{GroundFault, MotorTemperature,
+  LimitSwitch}`); without a fault or their keys they never do.
+- **A strain wave gear between two meshes.** A joint that comes to rest while the teeth ride stays there until it moves on; in the first test the joint was expected to
+  be off by whole teeth, and it is not.
+- **Not modelled, said in the manuals.** The hot spot in shorted turns, the bar's third harmonic, the mains' impedance, the whirling shaft's side force.
+- **Rows with no fault of their own, checked again.** A belt of the wrong pitch (does not mesh), a strain wave gear above its input speed (the verdict judges it), a torn screw
+  cover (its effects are the dirt faults), insulation ageing (no effect before it fails), a shared DC link and a wrong OFF3 time (an operating state and a setting).
+
+- **Checked after the merge of 4459ce3d.** 32 machines and 18 machine files, 1 s of the cycle, every signal: byte for byte those of 4459ce3d, the verdicts of the
+  32 machines too (before the last commit, which only moves checks). `tools/work.sh`: a healthy second runs 0.3 to 1.7 % more code regions (winder 2.8 %), no more allocations.
+
+### Faults, chapters 7 to 10
+
+- **Shared elements.** `base.rs` (`Standing`: off level, warm; `shake_floor`), `disturb.rs` shapes `stop`, `hose`, `snag`, `shake`, `lengths.rs` (geometry the controller does not
+  know, all deltas), `loose.rs` (flawed rods: the platform a free body from the start; a rod off its ball a body of 12 states of its own), `letting_go.rs` (cups, jaws, sliding
+  and sticking parts, every machine), `LooseEnd::{Wheel, Telescope}`, `pin.rs` (a slider on a worn pin), crane `hook`, winder `Cores`.
+- **States only on demand.** `inject::asked_for` adds a fault's own states when the machine is built, so a machine without the fault has the arithmetic it had.
+- **A sliding part.** First it stayed a part of the machine's mass and a push gave the difference, m (a - a_part), from the last step's acceleration. That feeds the T-gantry's lean mode
+  (m dt omega^2 beats its damper) and blew up to 1e4 times the supply. Now the plant carries no payload while the part slides, only its weight (smoothed over 2 ms) and its friction.
+- **A valve that stays stuck** ends a cycle analysis after 600 simulated seconds with `error-cycle-timeout`, as any cycle that waits for ever.
+- **Tests.** `faults_own.rs`, `faults_parallel.rs`, `faults_stand.rs`, `faults_structure.rs`, `loose` unit tests: hand calculation per row, budget per element.
+- **Refused as before.** A broken rod on the D2, the tripod and the hexapods, a second one on the H4.
+- `docs/de/modellreferenz.md` and `docs/de/validierung.md` lacked part 1's passages and 30 rows; both have them now.
+- **After the merge of the new drives (81c3ffb6).** With `effects.gripper_dynamics` the four gripper faults act in `grasp.rs` (`Grasp::weaken`), `payload/stuck` keeps the part on
+  its give, `payload/slips` is refused there; `valve.<id>/stuck` stops a proportional spool at its opening; `toggle/pin_worn` works on the screw-driven toggle press too.
+- **Found on the way.** With any `[[fault]]` in its config a servo-pneumatic axis stood still: `Sim::step` gave the machine its setpoint and then overwrote it with the planning model's memory
+  (`unmirror_model`). The setpoint comes after that now (`a_stuck_spool_of_a_servo_valve_stays_at_its_opening`). A worn pin's knock is cut into 8 parts (`Mechanism::substeps_wanted`): the
+  screw-driven press's budget was off by 2.2e-3, now 2.2e-4.
+- **Proof.** Every hand-calculation test failed with its effect taken out of a copy of the sources (three runs). The first second of every signal of all 54 machines and machine files is bit
+  for bit that of alle-59 at 81c3ffb6, the new column `fault.part_slid` apart; `tools/work.sh` passes.
+- **Trap.** Cargo goes by file times: a copy of the sources mirrored over a newer build is taken as built. A first comparison of two builds in one copy compared one program with itself; touch
+  the sources before each build, and compare the programs' own hashes.
+
+### The 3D view: attitudes, wheels, contours, forces
+
+**Moved figures**
+
+- Self-collision and clearance: an arm's links are as thick as `link_bending.outer_diameter_m` (50 mm bars before), its payload is the box its inertia describes at its centre of mass, turned with the flange (an 80 mm cube at the flange before). SCARA folded back over itself: -100 mm between first arm and quill (before -5 mm, flange box and column).
+- Boxes of a turned part (payload on hexapod, tripod, H4, D4, SCARA) are the least upright box round it.
+- Tripod's tool plate 40 mm thick (30 mm), so that the load stands on it; mover boxes 70 x 60 mm, turned with the track: two movers meet at s = 0.145 m (0.135 m).
+- Arms: two links on either side of one shorter than they are thick (a wrist's) count as joined; with the links as thick as their tubes the six-axis arm's forearm and flange stub would overlap by 2 mm at every pose and every planned path would be refused.
+- An arm's payload is judged against its links as it stands turned (`Machine::collision_turns`), not by the upright box round it.
+
+- Winder dancer box 57.5 mm along; table fixture (as drawn).
+- No model figure moved: the indexer, the D4 tool drive, the T-gantry's belt momentum and the machine files' `at_m` are as on 811ccc26; where the picture needs another place the file says `drawn_at_m` (new key of `pulley` and `idler`, drawing only: corexy.toml, t-gantry.toml).
+
+**Found in the model, not changed**
+
+- T-gantry, `TGantry::runs` and machines/t-gantry.toml: the belt's angular momentum has the bottom idler 0.08 m under the Z point; the run's own length s + sz - z puts it 0.65 m under (about 0.07 N m s about y at 2 m/s in X; only with frame or base compliance).
+- Slide with a screw (`machine-joint-kit/src/slide.rs`, `frame_momentum`) and the screw-driven toggle press: the rotor's spin counts along the nut's travel; with the right-hand thread the view draws, the screw turns against it. Only the reaction moment about the screw's own axis has its sign from that (base or frame compliance).
+
+**Bugs found on the way and fixed**
+
+- A piece let go from inside a part fell out of its underside with a jump of up to 5 mm (`fallen.rs`, `advance`).
+- Tripod: the hinges' forces across the legs are part of the rods' arrows; without them the arrows missed about 25 N in x.
+- Live view: slowed down it stood still in most pictures (the pace took 2 s to follow, and it was always 25 ms behind however far apart the scenes came).
+- A belt whose free end is as far from a pulley's axis as its round piece was not meshed with that pulley.
+
+- 24 interpolation: `Scene.time`, `Scene::between` (sim-core/scene.rs); `sim-app/src/replay.rs` (`Pace`, `record`, `at`); session.rs sends scenes at even simulated times. Tests: `replay::tests`, `window_tests::slow_motion_moves_in_every_picture`.
+- 25 turning wheels, teeth in mesh: `belt.rs`, `look.rs`. Tests: `a_belts_teeth_stand_in_the_pulleys_gaps`; sim-machines/tests/drawing.rs (belt speed = surface speed).
+- 26 attitude: `Part.rot`, `carried`, `facing`; every machine's `scene`; `Machine::collision_turns`. Tests: drawing.rs (rigid parts, pin joints), self_collision.rs.
+- 27 cam, indexer, Geneva: machine-crank-cam (`Shape::Prism`). 28 tangents: `sim_core::draw::round_pulleys`, winder, crane, cable robot.
+- 29 torque arrows: `marks.rs`, test over every machine and file.
+- 30 force arrows: `Machine::forces`; drawing.rs checks sum of arrows on the tool = m a - m g where the machine gives them all.
+- 31 deflections: `draw::give`, `Scene.exaggeration`, base.rs also moves `frames` and the tool.
+- 36 wafer handler's mast, rotary table's motor, fallen parts (`fallen.rs`: contacts with table, obstacles, standing parts; floor as drawn, test `stand::tests::a_broken_rod_lies_on_the_drawn_floor`), loose platform as it stands.
+- 35 geometry: cables, hoses, chains, couplings, stops (`sim_core::draw`, `Part.visual`).
+- Stand, feet, cable ends: `sim-app/src/stand.rs` (`fixed`, `hangs`, `feet`), `sim-netlist/src/{machine_scene,spatial}.rs` (`guides`, `cable_box`), `sim_core::draw::led_round`, machine-crank-cam `cable_to_floor`, machine-joint-kit `arm/scene.rs` (`cable_foot`). Tests: `stand::tests` over every machine and machine file, `a_cable_is_led_round_the_middle`.
+- Merge with the common branch (436557f4): conflicts in arm.rs, hexapod, hexapod-rotary, tripod (`held` serves `dynamics` and the arrows), main.rs, session.rs, both user guides; `chain::Moving` was defined by both (the private alias is `PerMode` now); `trail::draw` ends at the moment drawn.
+- Later merges: alle-59 up to 7ffb7dc6 (fault simulation, interfaces) without conflicts, and up to 81c3ffb6 (missing drives) with conflicts in toggle.rs (`crank_scene`, `screw_scene`) and pneumatic.rs (`scene`, `forces` with `carrier`, `direction`). The guides say what a falling piece meets and where feet stand.
+- Every cable's connector and every chain's fixed end lies on a part or the floor: `stand::tests::cables_end_on_something` over every machine and file (it found the linear delta's, the slides' and the D4's).
+- Pictures without a window: `sim-app/src/pictures.rs`, `SIM_PICTURES`.
+
+**Limits**
+
+- The machine does not feel the push of a piece that falls on it.
+- Marks on fast shafts fade out (no blur disc); belt and pulley teeth and bolts can still alias at speed.
+
+**Final numbers (24 December, merged with alle-59 at 81c3ffb6)**
+
+- Touched crates without the app: 2030 of 2030 pass (629 s). sim-app and sim-wasm: 710 of 710 (296 s). Clippy -D warnings clean.
+- Model figures against alle-59: 1296 of 1296 lines identical.
+- Work gate (tools/work.sh) passes. Three machines had gone over it through this branch and were brought back: the tripod solved its legs' columns twice a step (now 664 million regions a second against 659 stored), the indexers and the rotary hexapod drew cams and cables for the collision check (`Mechanism::solids` now leaves them out). Still up by 4 to 9 % in allocations, under the gate's 10 %: urdf-arm, scara, mover-track, cable-spatial, arm-on-track, hexapod-rotary.
+- tools/check_docs.py fails on docs/de/validierung.md (43 table rows, English 73): so on alle-59 too, from the fault simulation's merge.
+
+### The 3D view: sections, measuring, export, light
+
+Where: crates/sim-app/src unless said.
+
+| Item | Where | Tests |
+| --- | --- | --- |
+| 32 section | section.rs, slice.rs, cut.wesl | slice.rs (2), `a_section_through_the_seam_finds_the_whole_face`, `a_section_cuts_every_part_and_the_clicks_on_it`, `a_look_starts_where_the_section_does` |
+| 32 measuring | measure.rs, bvh.rs | measure.rs (4), bvh.rs (2), `a_reading_follows_the_parts` |
+| 32 hide, alone, follow | shown.rs, ui/inspect.rs | shown.rs, `a_part_is_hidden_shown_alone_and_shown_again`, `the_camera_goes_with_the_tool` |
+| 32 reach, legends | sim-components/reach.rs, reach_view.rs | reach.rs (4), `the_reach_is_drawn_with_its_scale`, `the_folded_controls_leave_the_view_free` |
+| 33 pictures, films | shoot.rs, film.rs, session.rs, ui/export.rs, terminal.rs | film.rs (6), session.rs, window_tests/export.rs (4, one of them by hand on a graphics card) |
+| 34 shadows, order of see-through bodies | stage.rs (`sort_glass`, lamps) | `the_lamps_fill_the_softbox_and_the_layers_fit_the_card`, by eye |
+| 34 ray-traced pictures | tracer.rs, traced.rs | tracer.rs (8) |
+| 35 CAD files | cad_files.rs, cad_files/glb.rs, facets.rs | cad_files.rs (5), glb.rs (6), facets.rs (2), window_tests/cad_parts.rs (3), `a_cad_file_is_in_the_picture` |
+
+Choices: soft shadows come from 1, 4 or 9 lamps spread over the softbox (low, medium, high), not from Bevy's percentage-closer
+filter, whose result was worse. Ray tracing runs on the processor because bevy_solari needs a card with ray-tracing hardware.
+Order-independent transparency is off at low quality and while the ghost of another run is shown (the ghost is kept behind the
+machine by a depth bias that the sorting does not know).
+
+CAD files, limits: 100 MB a file; for `.glb` 10 MB of text, 4 million triangles over all places, 100 000 nodes, 64 deep, all
+counted before memory is taken. Bevy is built without its glTF feature (two crates fewer); `gltf` 1.4.1, already in the lock
+file, is now a direct dependency without its default features.
+
+Numbers, RTX 5080 and Ryzen 9800X3D, 2560 x 1440, time on the graphics card a picture, before -> after:
+
+| Quality | before | after |
+| --- | --- | --- |
+| low | 0.41 to 0.44 ms | 0.35 to 0.42 ms |
+| medium (default) | 0.71 to 0.87 ms | 1.23 to 1.39 ms |
+| medium, X-ray, reach and ability | 0.75 to 0.91 ms | 1.42 to 1.59 ms |
+| high | 2.9 to 3.1 ms | 4.4 to 4.7 ms |
+| high, X-ray, reach and ability | 3.1 to 3.4 ms | 5.0 to 5.7 ms |
+
+"After" is the final state, merged with alle-59 (31cda63e). Whole frames there: medians 3.5 to 9.1 ms at low, 4.1 to 10.3 at
+medium, 10.3 to 15.7 at high (delta-d3 and t-gantry); other builds may have run beside, before and after are not comparable.
+
+Exports: picture 1080p 1.7 s; ray-traced 1080p, 128 paths, 16 to 40 s; video a picture with 16 moments: 720p 0.3 s, 1080p 0.6 s,
+4K 1.8 to 2.8 s.
+
+Only a real window shows: the feel of the sliders and the gliding camera; the file dialogs; frame times on a weak graphics card.
+
+Runs, final state: 1494 fast tests of sim-app, sim-components and machine-joint-kit and 25 shared machine tests (scene, keys, docs,
+reach) pass; clippy -D warnings, fmt, check_docs, the third-party list clean; cargo deny clean before the merge. The export
+test on the graphics card passes (before the last merge). Seen failing with the code taken out: the path checks, the memory
+limits, the range checks and the mirrored nodes of the `.glb` reader, the count of normals (14 s instead of 0.05 s), the seam.
+
+Pictures: views-section, views-reach, views-ray-traced, views-picture, views-video-frame, views-cad-parts (.png).
+
+### Speed of the simulation core
+
+**Speed of the simulation core (alle-59, 2026-12-23)**
+
+- **What had made it slow** (16 Nov 7e0891d0 against 811ccc26, same machine, sampled): delta-linear 0.22 -> 0.92 s per simulated
+  second, palletiser 0.46 -> 2.32, hexapod 0.99 -> 1.89, cable-spatial 1.26 -> 1.98, tripod 1.11 -> 1.55; hexapod-rotary not at all.
+  Linear delta (fc0086c7, 17 Nov): the friction's load factor as a fixed point at every stage (70 % of the time). Palletiser (9404c3a4, 17 Nov): `bar_dynamics` with
+  finite differences (53 %). Hexapod and tripod (ddd3bbc9, 21 Nov, and later): the gearbox cloned per stage and the dampers of the
+  travel's compliance worked out again. Cable robot: sag, trigonometry and the controller's `forward` repeated.
+- **What was changed.** Formulas in place of finite differences: `Arm::dynamics` and its bars (no allocation), `Chain::jacobian`,
+  the tool's angular motion, the platforms (`sim-components/src/platform.rs`: `forward_with_jacobian`, `Mechanism::accelerate` in the platform's
+  twist), the cable robot's sag gradient. `chain::Last`: the last answer of a pure function of the joints, used only for
+  joints equal to the bit, so a pose never depends on earlier calls. `platform::settle` and the H4's `newton` start from a grid point
+  that the joints alone fix.
+- **The winding.** L i' = u - R i - e has R i solved exactly by an integrating factor inside RK4 (Lawson; `Rk4::step_relaxing`).
+  Not split off (half a step of the exact winding, a step of the mechanics, half a step): on a model motor that is of order 2, and at
+  h R / L = 0.125 current and energies are off over a hundred times as much
+  (`the_relaxing_step_keeps_the_order_and_the_energy_a_splitting_loses`). At the 15.6 us substep h R / L is 0.0004 to 0.08 over the
+  catalogue's motors, which plain RK4 already followed: this makes the scheme robust, not faster or visibly more exact.
+- **Same results.** Every machine and machine file over its default cycle, all signals, against 811ccc26: RMS difference
+  at most 5e-4 of a signal's largest value on all but
+  four (hexapod 1.3e-3, winder 1.7e-3, five-axis file 9e-4, mover track 1.8e-2), about what twice the substeps alone change in the old
+  code (mover track 1.8e-2). At one instant a few percent, where an encoder count falls a sample earlier or later; where none does,
+  1e-9 (flying saw, rack axis, linear delta, linear motor). `cargo run --release -p sim-machines --example figures` compares two builds.
+- **Tests**: `the_relaxing_step_keeps_the_order_and_the_energy_a_splitting_loses`, `a_winding_at_a_constant_voltage_and_speed_is_exact_at_any_step` (core);
+  the machines' own formulas against finite differences (`the_tools_speed_is_the_forward_kinematics_rate`, all machines);
+  `the_pose_depends_on_the_elbows_alone_not_on_what_was_asked_before` (four-arm delta);
+  `the_setpoint_slack_is_that_of_the_machine_as_built_whenever_it_is_asked_for` and `the_configured_cycle_runs_once_for_all_analyses_and_anew_after_a_change`,
+  both seen to fail with their change taken out. The drive agrees with the independent Python reference to 3.5e-10 of the peak torque
+  (1.1e-10 before). A first version, the integrating factor about u / R, was off by 1.0e-8 there and failed
+  `the_drive_with_delays_filters_feedforward_and_limits_matches_the_python_reference`; it now goes about the value under the step's first rate.
+- **The gate** (`tests/work.rs`): allocations and the compiler's coverage counters per simulated second. The counts repeat exactly. The code of 811ccc26 fails
+  it on every machine: million regions a simulated second hexapod 2648 -> 929, tripod 1882 -> 659, palletiser 1737 -> 659, hexapod-rotary
+  1720 -> 814, cable-spatial 1323 -> 930, delta-linear 747 -> 417. No machine allocates in a derivative evaluation (counted with one and
+  two times the substeps); before, the palletiser took 14.4 million a simulated second in all, the tripod 7.4 million (now 1.3 and 0.5). The regions of one-joint cranks and tables rose by a third without more work: loops
+  that ran inside the standard library, which is not counted, now run in `chain::Short`.
+- **Open**: the aim of three times faster than real time with every step sampled is not reached for the slowest: from the idle figures of
+  811ccc26 and the ratios above, the hexapod, the hexapod on cranks and the spatial cable robot come to 0.55 to 0.7 s per simulated second
+  (an estimate, to be measured on an idle machine). What is left is spread out: no function has over 6 % on the hexapod, on the cable robot the
+  cables' geometry (`spans_at`) 12 %. The next lever would be fewer evaluations (another step size or scheme), which the brief excluded.
+
+### The app never waits
+
+**The app never waits (points 38 to 42 and 45).** - 38, background work: `model::Job`, `model/kept.rs` (`Kept`: the last value is shown until the next is worked out, newest key next; `Edited`: the config with a version, so nothing compares whole configs per frame), `Model::open`/`take_opened` for everything that brings another machine, start of the app in a job (`main.rs`), ghost, modes, kept runs, project/practice files, "New machine" templates (`Family::ready`), the machine built from a CAD file (`Model::build_cad`/`take_cad_built`).
+- 39: `Runner::reconfigure` applies the newest config not refused; every request still has one answer, in order (`Event::Superseded`); `Model::edit` sends nothing for an unchanged config.
+- 40: `runs::Thinned` (stretches of a power of two samples, counted from the history's start); `History` in shared blocks, so a copy costs nothing.
+- 41: `trail.rs`: retained lines in pieces, thinned to a fortieth of a pixel and a two hundredth of the colour scale.
+- 42: `threads.rs`: three processors free, lower rank per thread on Windows and Linux; `analysis::set_worker_start`.
+- 45: `frames.rs` (table in the view, `SIM_APP_FRAMES`), `analysis::heavy` refuses long work on a guarded thread, `Driver::on_window` guards every window test, `window_tests::no_frame_waits` (three machines; limit 400 ms of the thread's processor time, measured 16 ms at most; 1 to 3 s each).
+- `sim_components::set_config` built the machine for every key the config had not got (65 ms on delta-h4, 25 on arm-on-track, 17 on the palletiser); now only for a key of a motor's own table or a misspelt one.
+- Tests: session `of_edits_that_wait_only_the_newest_is_applied`; model `a_drags_edits_end_in_the_newest_and_a_refused_one_goes_back_to_it`, `another_machine_is_built_behind_the_one_shown`; kept, runs, trail, threads and frames unit tests.
+- No figure of a shipped machine moved: no physics touched.
+- Each fix taken out once: the tests above fail (coalescing, unchanged edit, `Thinned`, `Kept`, the trail's tolerance, the free processors; `no_frame_waits` panics with "CyclePlan::of on the window's thread").
+- Found while testing: a start, a move or an analysis given while another machine was being opened went to the machine about to leave and was lost without a word. It is now refused with a message (`left_behind` in main.rs, `Action::starts`, `Model::machine_leaves`); a stop still acts at once. Test `a_start_is_not_lost_while_another_machine_opens`. The jobs of the machine left stop at the switch itself, not when its data are given back.
+- alle-59 (8d22d2c2) merged: the element search and the tolerance study run as the other jobs do; taking an element over does not build the machine (`a_key_is_added_without_building_the_machine`).
+
+### Using the app
+
+What, where, tests (crates/sim-app/src unless said):
+
+| Item | Where | Tests |
+| --- | --- | --- |
+| 46 clipboard | desk.rs (`paste`), clip.rs, Cargo.toml `manage_clipboard` | `messages_tables_and_plots_are_copied_with_tabs`, clip.rs |
+| 47 folders | places.rs, desk.rs, ui/options.rs | places.rs (4), `the_settings_are_picked_used_and_kept` |
+| 48 drafts, crash log | draft.rs, crash.rs, desk.rs | draft.rs (3), crash.rs (1), `a_draft_is_offered_and_restored` |
+| 49 decimal comma | numbers.rs; sim-components/trace.rs reads `;` tables | numbers.rs, `every_number_field_reads_through_the_one_parser`, `a_number_is_typed_and_shown_with_a_comma`, `a_table_with_semicolons_has_decimal_commas` |
+| 50 console | terminal.rs | `the_help_names_every_option`; the attaching by a separate GUI-subsystem program (console, redirect to files, PowerShell pipe, no console) |
+| 51 keys, colours, reader | keys.rs, access.rs, ui/options.rs, ui.rs `palette_tests` | `the_shortcuts_do_what_the_help_says`, `every_control_has_a_name`, `the_tab_key_reaches_every_control`, `a_screen_reader_presses_a_button`, palette tests |
+| 52 plots | scope_math.rs, formula.rs, ui/scopes.rs, plots_window.rs | `two_cursors_measure_the_scopes`, `a_formula_is_typed_drawn_and_kept`, `the_plots_have_a_window_of_their_own`, formula.rs, scope_math.rs |
+
+Numbers: least colour distance (CIE76, Machado 2009, worst of normal, deuteranopia, protanopia, tritanopia): usual palette 12.5
+among the meaning colours, 3.9 over all ten; palette for colour blindness 35.5 and 19.5. Drafts 2 s after the last change, at the
+latest every 15 s. 41 more crates in the list, all for the Linux screen reader (AT-SPI over D-Bus) and clipboard.
+
+Runs: all 673 fast tests of sim-app pass on the merge with alle-59 (4459ce3d), 23 December 2026. With 16 pieces of the code taken out
+at once (paste, comma in copies, values while typing, the reader's presses, the names, the primary window's close, the
+fields' keys, the end of a draft, the fonts, the focus frame, the palette's setting, the slope, making the folder, kept formulas,
+semicolons) the 18 tests on them failed.
+
+Changed tests: `space_and_the_arrows_...` is now `space_replays_the_past_and_...` (Space live pauses instead of replaying).
+
+Only a real window shows: the system clipboard; console and message box of the installed app; the second window on a second screen and
+its frame times; a screen reader (NVDA, Narrator, Orca); file dialogs and "Open folder"; the look of focus frame, palette and 250 % text.
+
+sim-components and sim-core: 659 fast tests pass. clippy -D warnings, fmt, cargo deny, third-party list clean; sim-wasm checks for
+wasm32. The app for Linux could not be checked on this machine (libudev-sys needs pkg-config); the Linux-only parts of places.rs and
+terminal.rs were type-checked for that target alone.
+
+### Python, MCP and the app beside sim-cli
+
+**Python, MCP and the app beside sim-cli.**
+
+- What: diagnosis, workspace and parts list in Python and MCP; every other command one of the front ends lacked; the FMU dialog, loop tuning and drive parameters in the app; `--report` for `diagnose`, `parts`, `workspace`; the table of the front ends with its tests.
+- Where: `crates/sim-py/src/insight.rs` (new), `mcp.py`, `kinematics_sim.pyi`; `sim-components` diagnose, shapes (`workspace`, `Workspace::findings`), tune (`Tuned::findings`), catalog/parts (`PriceList::total`), parameters (`table_text`); `sim-fmi` (`own_library`, `architectures`); `sim-app` `model/fmu.rs`, `ui/fmu.rs` (new), Config file and Commissioning tabs; docs/integrations.md and docs/de/integrationen.md.
+- Tests: `test_insight.py` (new), `test_mcp.py`; `parity_of_the_front_ends_is_in_the_documentation` (sim-cli help.rs) and `parity_of_the_apps_computations_is_in_the_documentation` (sim-app search_views.rs); `the_workspace_figures_are_those_of_the_travel_range` (by hand); three window tests; `a_cancelled_diagnosis_ends_both_its_runs`: without the fix 472 ms after the cancel where a run takes 774 ms.
+- Found: `test_over_stdio_as_a_client_starts_it` still counted 41 MCP tools where there were 45; it now compares the names. `diagnose` compares two simulated runs and reads no recording; `replay`, `fit` and `identify` do.
+- Reasons that stay: `bundle` and `rerun` (they keep a command line), `check-dataset` in the app and MCP (a folder before publishing), `urdf` and `from-cad` over MCP (sessions take registered machines only).
+- Options, not commands, that Python has no argument for: `analyze --breakdown`, `--budget`, `search --robust`, `optimise`'s TOML (named in docs/python.md).
+- An FMU always carries every signal and input, as from sim-cli; the dialog lists them and has no choice of them.
+- No figure of a shipped machine moved.
+
+### CI, releases and installers
+
+**CI, releases and installers (23 December 2026).**
+- `ci.yml`: a pull request that touches what is compiled or tested builds and runs the fast tests on Windows too (three
+  partitions, linked with rust-lld); a push to main on Windows and macOS (arm64); labels `macos` and `windows`. Before, the
+  Windows build took 15.6 min with a warm cache, the tests 7.0 and 7.7 min in two partitions, the plc tests 1.2 min fast.
+  The pip lists with hashes are checked on Python 3.12: without typing-extensions (the mistake of 1.2.0) the check fails.
+- `weekly.yml` (Saturday, the full run where main changed), `coverage.yml` (monthly, cargo-llvm-cov, `tools/coverage_table.py`),
+  `mutants.yml` (by hand, cargo-mutants 27.1.0, 10 779 changes in sim-core and the modules added since 1.2.0, 20 shards),
+  Dependabot for Cargo and pip, monthly, grouped.
+- STEP and DXF readers: fuzz targets `step` and `dxf`, property tests in `crates/sim-components/tests/cad_props.rs`
+  (any text, edited and bit-flipped files, every entity left out, every reference turned to every entity, units that are
+  none, large files). Found by the large files: 300 000
+  kinds of skipped entities took 298 s in the DXF reader (now 0.3 s), 100 000 unreadable solids 95.5 s in the STEP reader (now
+  2.5 s), each on a loaded PC. Five of the properties held over 100 000 cases each (16 min); libFuzzer with the address
+  sanitizer on Windows, 15 min each: DXF 127 053 runs, STEP 32 669, no crash, no hang, at most 618 MB.
+- `the_fit_s_errors_cover_its_noise` is `#[ignore]`d with its reason: 40 fits that print figures and check nothing.
+- `packages.yml` builds, signs, installs, upgrades from the published version, runs and removes the MSI, .deb and
+  tarballs; `release.yml` calls it, drafts from a tag only, and needs `tools/release_gate.sh` to pass;
+  `release-verify.yml` checks a published release. `docs/development/signing.md`: what the owner has to do.
+- The MSI built locally (WiX 5.0.2) and signed step by step with a self-made certificate that was in no store and is deleted:
+  all five files signed with a timestamp, the content of the MSI (taken out with `msiexec /a`, not installed) equal to the
+  zip, no program asks for vcruntime140.dll, `sim-cli --version` and a run from the extracted folder.
+- The gate against canned answers: refuses a commit with a schedule run only, with a red push run, with a pull request's or a
+  side branch's runs, with a dry run on a side branch, on the tag, or red; against GitHub: refuses the commit the files of
+  1.2.0 came from.
+
+### The German documents
+
+**Corrections found while translating (both languages)**
+
+- measurement-procedure: "mapping file (step 5)" -> section 5; new section what is needed / which run gives what
+- validation: text glued to the thermal table; energy-budget rows and nine collision/crash rows stood outside their table; |centre| broke a table row
+- validation: nine fault rows (ripples, tooth, dent, cord, screw, gearbox, short belt, resolver, seven disturbances) had no tolerance and no test name: added from faults_disturb.rs
+- validation: contents list lacked 9 sections
+- validation: "slip and play elements, tooth skip, belt length are not built" was out of date (faults_loose.rs, gearbox/tooth_skip, belt/tooth_short exist); "both machines" placeholders -> single axis and T-gantry, other configs name their estimates
+- validation: screw shaft unexplained mass 57 -> 54 kg (550 - 496, as the section above says); 500 -> 499 kg, +354 -> +355 N as in the tables
+- config-reference: blank lines inside tables that broke them; the row of the `guide_moment_*` signals
+- user-guide: `|a_xy|` broke a table row; the other makers, the trace formats and an identify example were only in the German page: added; three indented command blocks fenced so the check compares them
+- python: empty third cells in tables; overview (German): D4 and H4 were missing
+- model-reference:
+  - belt wrap: "Machine files give no geometry" removed (`belt_wraps` in sim-netlist does)
+  - T-gantry beam mode: equations with the belt riding on the beam; sag 107.87 N / 58.8 / 9.8 um -> 110.72 N / 60.33 / 10.1 um
+  - D3 `Machine::condition` sentence; D4 forearms' turning; a broken `|v|` row; the PROGRESS link
+  - cable robots: the paid-out cable's momentum and the run from drum to pulley are in the model (`cable_momentum`, `frame.run_lengths_m`)
+  - overhead crane: the hook block meets the load with friction (`full.rs`); left out are only the rope's bending at the sheave and the load's own turning
+  - time-optimal plan: the resistor's mean power and the cable robots' tensions are in the plan
+  - field weakening: points to the d-axis dynamics
+  - known shortcuts: 26 of 17 November -> 35 in the code: ten rows added, `loop_margins` moved to the other simplifications (no such comment left)
+  - friction: moments on a guide block exist on the linear delta
+- mechanisms: the crane's "left out" list named rope mass, hook block, skew, floor contact, which are switches (`effects.*`); rope 0.14 -> 0.126 kg/m; backlash acts with `effects.joint_elasticity`
+- German pages that were shorter than the English: mechanismen (crane, cable robots, crank and cam tuning), fmi (units), benutzerhandbuch, ueberblick (tour), web, python, sps
+- noticed, not changed (code comment): crates/machine-cable-robot/src/lib.rs ~1702 says the cable's momentum is not in the frame's; `cable_momentum` a few lines below has it
+
+What: German twins of docs/install.md, measurement-procedure.md, validation.md, model-reference.md, each from 4459ce3d with the corrections above; docs/de/README.md, docs/SUMMARY.md and every German link lead to them; the other German pages brought up to the English.
+Where: docs/de/, tools/check_docs.py, .github/workflows/ci.yml (job `catalogue`, runs on every pull request), tools/prepr.ps1, CONTRIBUTING.md rule 8.
+Tests: `python tools/check_docs.py test` ok; `python tools/check_docs.py` finds nothing on 15 pairs. No cargo run: no code changed.
+Later sync: `git diff 4459ce3d..main -- docs/*.md` shows what to translate; check_docs.py names changed headings, tables, code and numbers, but not changed prose.
+
+### Review by experiment: calculations and drives
+
+**Findings and fixes**
+
+1. **Panic, high.** Error budget and `effects.load_encoder` on `machines/servo-pneumatic-axis.toml` (`scale_state`: slice of 1 for 2 axes). 8c1135d8, test `a_scale_reads_the_cylinder_that_is_an_axis`. Now 77.3 um at rest, 3124 um in motion.
+2. **Weld, medium.** Only one side of the bending moment was judged, and a stress without a category was left out of the fatigue silently. By hand 100 MPa +-100/50: other side 200 MPa, range 250 MPa, share 15.259. b06e4857, `a_weld_is_judged_on_both_sides_and_by_both_its_stresses`.
+3. **Motor cable, medium.** Stepper and induction motor got three conductors a phase. ea22cf1d, `a_cable_has_the_conductors_its_motor_needs`.
+4. **Calibration, medium.** With angles measured much better than places the weighing made zeros look indistinguishable: they were dropped, and zero 1 of a SCARA came out 0.169 instead of 0.349 rad. What the poses tell apart is now settled in the first fit. c7ed9a3b, `a_good_angle_does_not_hide_what_the_places_show`.
+5. **Cylinder as an axis, medium.** `Controller::setpoint_offset` never reached its loop: `step`, `bode`, `tuning` showed a dead axis (rise NaN, gain 0), a learned correction did nothing. 69ab0ca4, `a_step_reaches_the_cylinder_that_is_an_axis`. Tuning of z: rise NaN -> 0.285 s, overshoot 0 -> 0.116.
+6. **Snapshot, low.** Two things missing: temperatures fed back (above), and a cylinder's push on a yielding base (1e-19 and less). 78b5f5e4, `a_run_goes_on_from_a_snapshot_as_from_the_moment` (new file tests/repeat.rs: every machine as shipped, five with all effects).
+7. **Closed-loop stepper, low.** `field_weakening = "yes"` in a machine file was read as off. 51d97ea4, `a_closed_steppers_switch_must_be_one`.
+8. Config reference: the weld row (86cbc997).
+
+**Moved figures (100 m of 1.5 mm2 motor cable; shipped lengths move by the same rule)**
+
+- stepper-axis: cable loss 50.76 -> 33.84 W, drop 24.65 -> 20.13 %, supply 325.9 -> 308.7 W
+- induction-lift: cable loss 11.67 -> 11.68 W, supply 409.3 -> 392.1 W
+- With `thermal_feedback` on (no shipped machine): some 1e-9 relative, the controller has the temperatures one step fresher.
+
+**Doubts, settled by the coordinator**
+
+- `learn`: an axis that does not answer the trial step is named so (`error-learn-dead`).
+- `electrics`: the longest disconnecting time goes by the voltage to earth (0.8 / 0.4 / 0.2 / 0.1 s; 480 V: 0.2 s).
+- `stop`: an axis that stays slow but gets faster (over 0.001 m/s^2) does not stand; the stop is followed on.
+- `line`: a part counts as picked, and as made, when it is in the gripper or placed by the end; the wait before a pass beyond the end is no longer taken off the working time; `a_pass_beyond_the_end_counts_as_far_as_it_came`.
+- Figures of ISO 13855:2024 come from public reprints of the standard.
+
+### Review by experiment: app, interfaces, files, CI
+
+**Defects found and fixed**
+
+| Severity | What | Proof | Fix and test |
+| --- | --- | --- | --- |
+| high | MCP `set_config_values`: a refused value stayed in the session although the call failed, and the call said only "Error executing tool" | `{"mass": {"payload_kg": 2.0}}`: every later call "missing: mass.carriage_kg" | mcp.py `_store` asks the simulator first; `test_a_config_the_simulator_refuses_leaves_the_session_as_it_was` |
+| medium | A coupling (every machine that takes one) or a proportional valve that the part search offers as passing could not be set in Python and MCP, nor a config file with its values be read: "does not know: ratings.gearbox_max_input_speed_rpm", "cylinder_z.valve_bandwidth_hz" | `ks.search_parts` on screw-axis: 31 pass, each of the 4 tried refused; delta-linear and linear-motor-axis alike | five ratings in `RATINGS_BEYOND_DEFAULT`, the valve's keys in `schema` (`elements::with_valve_keys`); `what_a_part_brings_a_config_file_may_have` |
+| medium | `upgrade` took configs with `[belt]` for line files: said "in today's format", changed only the version | 22 shipped configs | upgrade.rs `Kind::of`; `a_config_with_a_drive_belt_is_no_line` |
+| low | "Export FMU" opened while another machine is on its way: spins for ever over the new machine | window test: dialog open after the switch, content None and stays None | model.rs `restart`; `the_fmu_dialog_closes_with_its_machine` |
+| low | The colours for the colour blind left the path lines already drawn in the old ones (two colours in one path) | window test at a stand: the plan's line keeps (227, 179, 65) | trail.rs `Paint`; in `a_path_from_a_file_is_planned_run_and_drawn_as_two_lines` |
+| low | MCP wrote into an alternate data stream; a NUL character in a name raised a bare error | empty `ab.txt` in the output folder | mcp.py `_output_file` |
+| low | A wrong price list in Python and MCP answers with a key ("cli-error-prices-header") | `ks.parts(cfg, prices=...)` | six texts moved from sim-cli to sim-components; `test_the_parts_come_with_prices_only_where_given` |
+| low | docs/validation.md and validierung.md name a test that has another name | grep over 1500 names | both corrected |
+
+**Doubts, not settled**
+
+- A draft that cannot be read is told at every start until its file is deleted (draft.rs keeps its lock file). Left so: letting go of the lock would also hide a draft that only a newer version can read. The owner decides.
+- An error about a broken file quotes the whole line: a 5 MB line gives a 10 MB message in the CLI.
+- A DXF cut in half runs without saying that it is cut.
+- `bundle.rs` `Workplace::run`: `code > 1` takes a crashed child (negative exit code on Windows) for a result; not reproduced.
+- `analysis.rs` `configured_cycle` reads named files with `std::fs::read`, not `files::read` (no confinement); only their bytes go into a key.
+- Settings of 1.2.0 with a relative file (`config_file = "mine.toml"`) say "missing": the working folder may be another one now. Only where the app was started from its own folder; not followed up.
+- `phase_margin_deg = -5` or 1000 for `tune_loops` is taken without a word.
