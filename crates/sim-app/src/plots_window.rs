@@ -114,7 +114,15 @@ fn show(
         .show(&mut root, |ui| ui::scopes(ui, &state.model, state.timeline, state.panels, &mut actions));
     if state.ask.is_none() && state.desk.left.is_empty() {
         let span = state.recorded.front().zip(state.recorded.back()).map(|((first, _), (last, _))| (*first, *last));
-        keys::pressed(ctx, &state.model, state.panels, state.timeline, span, &mut actions);
+        keys::pressed(
+            ctx,
+            &state.model,
+            state.panels,
+            state.timeline,
+            (state.overlays, state.measure.is_some()),
+            span,
+            &mut actions,
+        );
     }
     state.plots.writing = ctx.text_edit_focused();
     state.plots.asked.append(&mut actions);

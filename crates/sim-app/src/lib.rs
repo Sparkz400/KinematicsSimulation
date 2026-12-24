@@ -1,11 +1,14 @@
 //! The app's logic without its window: the simulation session and the interface model.
 //! `main.rs` and `ui.rs` draw it with Bevy and egui.
 
+pub mod bvh;
 pub mod cad;
 pub mod clip;
 pub mod crash;
 pub mod design;
 pub mod draft;
+pub mod facets;
+pub mod film;
 pub mod formula;
 pub mod frequency;
 pub mod insight;
@@ -24,8 +27,10 @@ pub mod search_views;
 pub mod session;
 pub mod settings;
 pub mod simple;
+pub mod slice;
 pub mod terminal;
 pub mod threads;
+pub mod tracer;
 pub mod video;
 
 /// (language code, translation file contents) for the app's own labels.

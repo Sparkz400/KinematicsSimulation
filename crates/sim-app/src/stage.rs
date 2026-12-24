@@ -5,9 +5,10 @@ use crate::look::{smooth_noise, tiled};
 use crate::*;
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
+use bevy::core_pipeline::oit::OrderIndependentTransparencySettings;
 use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox};
-use bevy::math::Affine2;
+use bevy::math::{Affine2, Vec4Swizzles};
 use bevy::pbr::generate::{GeneratorBindGroups, GeneratorPipelines};
 use bevy::pbr::{
     ContactShadows, ExtendedMaterial, MaterialExtension, ScreenSpaceAmbientOcclusion,
@@ -15,7 +16,7 @@ use bevy::pbr::{
 };
 use bevy::post_process::bloom::Bloom;
 use bevy::render::render_resource::{AsBindGroup, PipelineCache};
-use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use std::sync::Arc;
@@ -26,10 +27,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub enum Quality {
     /// For a laptop on its battery: one shadow map, smoothed edges, nothing that is worked out from the screen.
     Low,
-    /// With the shade in corners and where parts meet, finer shadows and edges, and a glow on highlights.
+    /// With soft shadows, the shade in corners and where parts meet, finer edges, a glow on highlights, and what is seen
+    /// through several bodies in its right order.
     #[default]
     Medium,
-    /// With a lamp as wide as a softbox, so that shadows get softer with distance, and the machine mirrored in the floor.
+    /// With softer shadows, drawn at twice the size, and the machine mirrored in the floor.
     High,
 }
 
@@ -49,9 +51,14 @@ impl Quality {
         Self::ALL.into_iter().find(|q| q.id() == id)
     }
 
-    /// How many lamps make up the main light: several close together are one wide one.
+    /// How many lamps make up the main light: several close together are one wide one, whose shadows are sharp where a part
+    /// stands on another and soft further off. Bevy draws ten at most, one of which shines from behind.
     fn lamps(self) -> usize {
-        if self == Self::High { 4 } else { 1 }
+        match self {
+            Self::Low => 1,
+            Self::Medium => 4,
+            Self::High => 9,
+        }
     }
 
     /// What to start with on a graphics card of this type (wgpu's name for it), until the user picks one: the processor's
@@ -97,6 +104,13 @@ pub struct Mirrored {
     backdrop: Vec4,
     #[uniform(104)]
     pool: Vec4,
+}
+
+impl Mirrored {
+    /// Round where the floor fades, from how far and to where, and into what.
+    pub fn fades(&self) -> (Vec2, [f32; 2], Vec3) {
+        (self.pool.xy(), [self.pool.z, self.pool.w], self.backdrop.truncate())
+    }
 }
 
 /// The floor's shader, by a name of its own: it is compiled in, not loaded.
@@ -205,6 +219,18 @@ pub fn studio(light: bool) -> Image {
     })
 }
 
+/// How bright the room is, in cd/m² where its picture is 1, and how bright the background: so that it is on the screen as
+/// its picture has it.
+fn room_light(light: bool) -> f32 {
+    if light { 1000.0 } else { 1400.0 }
+}
+const SKY: f32 = 998.0;
+
+/// The room that lights the parts and the background behind them, each with its brightness.
+pub fn surroundings(light: bool) -> [(Image, f32); 2] {
+    [(studio(light), room_light(light)), (sky(light), SKY)]
+}
+
 /// The background: the theme's colour at the horizon and below it, where the floor fades into it, a little lighter just
 /// above and darker towards the top.
 fn sky(light: bool) -> Image {
@@ -290,7 +316,7 @@ impl Stage {
             rooms: [false, true].map(|light| {
                 let room = GeneratedEnvironmentMapLight {
                     environment_map: images.add(studio(light)),
-                    intensity: if light { 1000.0 } else { 1400.0 },
+                    intensity: room_light(light),
                     ..default()
                 };
                 commands.spawn(room).id()
@@ -377,7 +403,9 @@ pub fn fit_picture(
     // Within what every graphics card can draw at once.
     let most = 8192.0;
     let size = Vec2::new(right - left, bottom - top);
-    let scale = (window.scale_factor() * state.overlays.quality.oversize()).min(most / size.max_element());
+    // A picture's edges are smooth already.
+    let oversize = if state.posed.is_some() { 1.0 } else { state.overlays.quality.oversize() };
+    let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
         line_widths(&mut lines, scale);
@@ -423,6 +451,35 @@ fn below(from: &Transform, y: f32) -> Transform {
     Transform::from_xyz(at.x, 2.0 * y - at.y, at.z).with_rotation(Quat::from_mat3(&axes))
 }
 
+/// How far from the middle of the main light its lamps stand, for its distance: a softbox's half width.
+const LAMP: f32 = 0.045;
+
+/// A lamp of the main light, so far across and up from its middle.
+fn sun_from(aside: Vec2) -> Transform {
+    let across = SUN.any_orthonormal_vector();
+    let up = SUN.cross(across).normalize();
+    let at = SUN + (across * aside.x + up * aside.y) * SUN.length();
+    Transform::from_translation(at).looking_at(Vec3::ZERO, Vec3::Y)
+}
+
+/// For a picture averaged of many (`shoot`): each is lit from other spots of the softbox, all over it, so that a shadow is
+/// sharp where its part stands on the floor and soft further up.
+pub fn sway(state: Res<State>, mut lamps: Query<(&DirectionalLight, &mut Transform), With<Lamp>>) {
+    let Some(posed) = &state.posed else { return };
+    let count = state.overlays.quality.lamps();
+    let all = (posed.of.max(1) * count) as f32;
+    let mut main = lamps.iter_mut().filter(|(light, _)| light.shadow_maps_enabled);
+    for i in 0..count {
+        let Some((_, mut place)) = main.next() else { return };
+        *place = sun_from(on_disc(posed.sample * count + i, all) * LAMP);
+    }
+}
+
+/// The `k`-th of `all` places evenly over a disc of radius 1, as a sunflower has its seeds.
+fn on_disc(k: usize, all: f32) -> Vec2 {
+    Vec2::from_angle(k as f32 * 2.399_963_2) * ((k as f32 + 0.5) / all).sqrt()
+}
+
 /// What the stage was last set up for: another, and the cameras, lamps and floor are set up again.
 #[derive(Clone, Copy, PartialEq)]
 pub struct SetFor {
@@ -438,6 +495,16 @@ pub struct SetFor {
 /// Which way the main light shines from: over the viewer's right shoulder.
 const SUN: Vec3 = Vec3::new(2.2, 4.4, 4.2);
 
+/// The main light and the one from behind, which only rims the edges: where from, how wide (`LAMP`), how much light in lux,
+/// and its colour.
+pub fn lamps(light: bool) -> [(Vec3, f32, f32, Color); 2] {
+    let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
+    [
+        (SUN, LAMP, sun, Color::srgb(1.0, 0.985, 0.96)),
+        (Vec3::new(-3.0, 2.0, -4.0), LAMP, rim, Color::srgb(0.9, 0.95, 1.0)),
+    ]
+}
+
 /// Puts the quality and the theme in place, when either changes: what the cameras work out from the picture, the lamps
 /// and their shadows, the room and the background. And, as the camera moves, where the floor fades away.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -446,7 +513,7 @@ pub fn light_stage(
     stage: Res<Stage>,
     mut commands: Commands,
     camera: Single<Entity, With<WorldCamera>>,
-    lamps: Query<Entity, With<Lamp>>,
+    old: Query<Entity, With<Lamp>>,
     (mut floors, mut solids): (ResMut<Assets<FloorMaterial>>, ResMut<Assets<StandardMaterial>>),
     mut clear: ResMut<ClearColor>,
     mut last: Local<Option<SetFor>>,
@@ -470,9 +537,11 @@ pub fn light_stage(
     *last = Some(now);
     let far = 1.25f32.powi(now.reach);
 
-    // The lamps: a wide one is several, each a share of the light, set round a ring as wide as a softbox.
-    lamps.iter().for_each(|lamp| commands.entity(lamp).despawn());
+    // The lamps: a wide one is several, each a share of the light, all over a disc as wide as a softbox.
+    old.iter().for_each(|lamp| commands.entity(lamp).despawn());
     let (map, cascades) = match quality {
+        // A picture is no smaller for a smaller window.
+        _ if state.posed.is_some() => (4096, 2),
         Quality::Low => (1024, 1),
         Quality::Medium => (2048, 2),
         Quality::High => (2048, 2),
@@ -486,38 +555,35 @@ pub fn light_stage(
         ..default()
     }
     .build();
-    let (sun, rim) = if light { (8000.0, 1200.0) } else { (10500.0, 6000.0) };
+    let [(.., sun, color), (behind, _, rim, rim_color)] = lamps(light);
     let count = quality.lamps();
-    let (across, up) = (SUN.any_orthonormal_vector(), SUN.cross(SUN.any_orthonormal_vector()).normalize());
     for i in 0..count {
-        let round = std::f32::consts::TAU * i as f32 / count as f32;
-        let aside =
-            if count == 1 { Vec3::ZERO } else { (across * round.cos() + up * round.sin()) * 0.045 * SUN.length() };
+        let aside = if count == 1 { Vec2::ZERO } else { on_disc(i, count as f32) * LAMP };
         commands.spawn((
             Lamp,
             DirectionalLight {
                 illuminance: sun / count as f32,
                 shadow_maps_enabled: true,
                 contact_shadows_enabled: quality != Quality::Low && !ortho,
-                color: Color::srgb(1.0, 0.985, 0.96),
+                color,
                 ..default()
             },
             shadow.clone(),
-            Transform::from_translation(SUN + aside).looking_at(Vec3::ZERO, Vec3::Y),
+            sun_from(aside),
         ));
     }
     // The room fills the shade; the back light only rims the edges.
     commands.spawn((
         Lamp,
-        DirectionalLight { illuminance: rim, color: Color::srgb(0.9, 0.95, 1.0), ..default() },
-        Transform::from_xyz(-3.0, 2.0, -4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        DirectionalLight { illuminance: rim, color: rim_color, ..default() },
+        Transform::from_translation(behind).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
     // What is worked out from the picture is made for perspective and goes without it.
     let mut world = commands.entity(*camera);
     world.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows)>().insert(Skybox {
         image: Some(stage.skies[usize::from(light)].clone()),
-        brightness: 998.0,
+        brightness: SKY,
         ..default()
     });
     match quality {
@@ -550,6 +616,50 @@ pub fn light_stage(
     }
 }
 
+/// Sorts what is see-through pixel by pixel, where such bodies stand in one another: drawn one body after the other, the
+/// nearer could end up behind. It takes memory for every pixel, so only while there is something to see through, and not
+/// at low quality.
+pub fn sort_glass(
+    state: Res<State>,
+    card: Option<Res<RenderDevice>>,
+    images: Res<Assets<Image>>,
+    mut commands: Commands,
+    camera: Single<(Entity, &RenderTarget, Option<&OrderIndependentTransparencySettings>), With<WorldCamera>>,
+) {
+    let (camera, target, now) = camera.into_inner();
+    let shown = &state.overlays;
+    let bodies = shown.xray || state.cad_files.glass || !state.drawn.obstacles.is_empty();
+    let glass = bodies || shown.reach || shown.ability.is_some();
+    // The ghost lies where the machine is and is kept behind it by a bias, which the sorting does not know.
+    let ghost = state.ghost.is_some() || state.posed.as_ref().is_some_and(|p| p.ghost.is_some());
+    let wanted = glass && shown.quality != Quality::Low && !ghost;
+    let size = target.as_image().and_then(|picture| images.get(picture)).map(|i| i.size().as_vec2());
+    let settings = size.zip(card).filter(|_| wanted).map(|(size, card)| {
+        // As much as the card lends one buffer, and no more than 1 GiB.
+        let most = card.limits().max_storage_buffer_binding_size.min(1 << 30) as f32;
+        layers(size, most)
+    });
+    match (settings, now) {
+        (Some(layers), now) if now.is_none_or(|now| now.fragments_per_pixel_average != layers) => {
+            commands.entity(camera).insert(OrderIndependentTransparencySettings {
+                fragments_per_pixel_average: layers,
+                sorted_fragment_max_count: 12,
+                alpha_threshold: 0.0,
+            });
+        }
+        (None, Some(_)) => {
+            commands.entity(camera).remove::<OrderIndependentTransparencySettings>();
+        }
+        _ => {}
+    }
+}
+
+/// How many see-through layers a pixel of a picture so large has room for on average: four, or what fits in `most` bytes
+/// at 12 a layer.
+fn layers(size: Vec2, most: f32) -> f32 {
+    (most / (12.0 * size.x * size.y)).min(4.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,6 +675,21 @@ mod tests {
             ["Cpu", "IntegratedGpu", "DiscreteGpu", "Other"].map(Quality::suited),
             [Quality::Low, Quality::Low, Quality::Medium, Quality::Medium]
         );
+    }
+
+    /// The lamps' middle is the light's, near enough that the light comes from where it should, and none stands outside the
+    /// softbox. By hand: a picture of 3840 x 2160 with four layers of 12 bytes takes 398 MB, one of 7680 x 4320 in 1 GiB
+    /// has 2.7.
+    #[test]
+    fn the_lamps_fill_the_softbox_and_the_layers_fit_the_card() {
+        for quality in Quality::ALL {
+            let count = quality.lamps();
+            let places: Vec<Vec2> = (0..count).map(|k| on_disc(k, count as f32)).collect();
+            assert!(places.iter().all(|p| p.length() <= 1.0));
+            assert!(count == 1 || (places.iter().sum::<Vec2>() / count as f32).length() < 0.2, "{places:?}");
+        }
+        assert_eq!(layers(Vec2::new(3840.0, 2160.0), 1073741824.0), 4.0);
+        assert!((layers(Vec2::new(7680.0, 4320.0), 1073741824.0) - 2.697).abs() < 1e-3);
     }
 
     /// By hand: a camera 2 m up looking 45 degrees down at the origin is mirrored by the ground 2 m below it, looking 45

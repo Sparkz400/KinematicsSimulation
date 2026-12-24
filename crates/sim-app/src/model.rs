@@ -55,11 +55,13 @@ mod fmu;
 mod kept;
 mod new_machine;
 mod schematic;
+mod sitting;
 pub use fmu::{FmuForm, Package};
 pub use kept::Edited;
 use kept::Kept;
 pub use new_machine::{FAMILIES, NewMachine};
 pub use schematic::{AXES, Draw, Drawing, Handle};
+pub use sitting::Sitting;
 mod lesson;
 pub use lesson::Course;
 mod simple;
@@ -370,7 +372,7 @@ enum Report {
 /// a file opened, the window closed).
 pub struct Job<T> {
     answer: Mutex<Receiver<Result<T, Message>>>,
-    pub(crate) progress: Arc<Progress>,
+    pub progress: Arc<Progress>,
 }
 
 /// What a cancelled job says: not an error, the earlier results stay as they were.
@@ -623,6 +625,8 @@ struct Cache {
     parameters: Kept<(u64, Option<Family>), Result<Vec<DriveParameter>, Message>>,
     /// The workspace map, for the config, the height asked for and the grid.
     workspace: Kept<(u64, Option<u64>, usize), Option<Arc<WorkspaceSlice>>>,
+    /// The body of all the places the tool reaches, for the config.
+    reach: Kept<u64, Option<Arc<sim_components::reach::Reach>>>,
     /// Per kind of analysis whether its result is outdated, for the config and the result.
     outdated: [Option<(u64, u64, bool)>; 9],
     /// The coloured path, for the quantity and the path run (the address and length of its time column).
@@ -640,6 +644,7 @@ impl Cache {
         self.parts.settle();
         self.parameters.settle();
         self.workspace.settle();
+        self.reach.settle();
         let since = [
             self.machine.since(),
             self.drives.since(),
@@ -647,6 +652,7 @@ impl Cache {
             self.parts.since(),
             self.parameters.since(),
             self.workspace.since(),
+            self.reach.since(),
         ];
         since.into_iter().flatten().min()
     }
@@ -1432,7 +1438,7 @@ pub struct Model {
     route_job: Option<Job<Option<RoutePreview>>>,
     /// The motors of the search as ranked, and the supply they were searched for.
     pub candidates: Option<(Vec<Candidate>, String)>,
-    pub path_run: Option<PathRun>,
+    pub path_run: Option<Arc<PathRun>>,
     /// Where the tool has been in the 3D scene since the machine took the planned path, a point per 0.1 mm of
     /// travel and the newest `session::TRAIL` of them: the path it really took, to draw beside the planned one. `None`
     /// before the machine has taken a path (it may refuse it), and after a reconfigure or the start of a cycle.
@@ -1586,6 +1592,16 @@ impl Model {
         text: String,
     ) -> Result<Self, ConfigError> {
         let session = Session::start(entry, &config)?;
+        Self::with_session(entry, lang, config, text, session)
+    }
+
+    fn with_session(
+        entry: &'static MachineEntry,
+        lang: &'static str,
+        config: Config,
+        text: String,
+        session: Session,
+    ) -> Result<Self, ConfigError> {
         let sweep_amplitude = default_sweep_amplitude(entry, &config)?;
         let mut model = Self {
             entry,
@@ -2711,7 +2727,7 @@ impl Model {
                         self.command(Command::Trajectory(run.points.clone()));
                     }
                     let note = tripped(&run.load).or(stale.then_some(("ui-analysis-stale", String::new())));
-                    self.path_run = Some(run);
+                    self.path_run = Some(Arc::new(run));
                     note
                 }
                 Report::Trace(fit, file) => {
@@ -4360,6 +4376,19 @@ impl Model {
             move || work().map(Arc::new)
         });
         slice.cloned().flatten()
+    }
+
+    /// All the places the machine can take its tool to, as a body in the scene (`reach`), once per config. `None` until it is
+    /// worked out, `Some(None)` for a machine that tells no place or only turns its tool.
+    pub fn reach(&self) -> Option<Option<Arc<sim_components::reach::Reach>>> {
+        let mut cache = self.cache();
+        let body = cache.reach.get(self.config.version(), || {
+            let work = |entry: &'static MachineEntry, config: Config| {
+                sim_components::reach::reach(entry, &config).ok().flatten().map(Arc::new)
+            };
+            self.with_config_of(work)
+        });
+        body.cloned()
     }
 
     /// Per friction contact of the machine its curve of steady sliding and where it is now (see `FrictionView`). The

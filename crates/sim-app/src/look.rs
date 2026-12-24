@@ -305,31 +305,22 @@ pub struct Finish {
     pub metallic: f32,
     pub roughness: f32,
     pub reflectance: f32,
-    pub clearcoat: f32,
     pub grain: Grain,
     /// How far the part's grey is lifted towards bare metal's own brightness, 0 to 1: a metal reflects most of the light
     /// that meets it, so a mid grey that reads as aluminium on paint reads as lead on metal.
     pub lift: f32,
 }
 
-const PAINT: Finish =
-    Finish { metallic: 0.0, roughness: 0.42, reflectance: 0.5, clearcoat: 0.35, grain: Grain::Cast, lift: 0.0 };
+const PAINT: Finish = Finish { metallic: 0.0, roughness: 0.42, reflectance: 0.5, grain: Grain::Cast, lift: 0.0 };
 /// What a colour with a meaning (heat, load, tension) is drawn on: matt paint, so that it reads the same on a profile as
 /// on a motor and no reflection washes it out.
-pub const MEANING: Finish =
-    Finish { metallic: 0.0, roughness: 0.6, reflectance: 0.35, clearcoat: 0.0, grain: Grain::None, lift: 0.0 };
-const ANODISED: Finish =
-    Finish { metallic: 1.0, roughness: 0.38, reflectance: 0.5, clearcoat: 0.0, grain: Grain::Brushed, lift: 0.55 };
-const STEEL: Finish =
-    Finish { metallic: 1.0, roughness: 0.24, reflectance: 0.5, clearcoat: 0.0, grain: Grain::Brushed, lift: 0.35 };
-const RUBBER: Finish =
-    Finish { metallic: 0.0, roughness: 0.82, reflectance: 0.3, clearcoat: 0.0, grain: Grain::None, lift: 0.0 };
-const ROPE: Finish =
-    Finish { metallic: 0.55, roughness: 0.5, reflectance: 0.5, clearcoat: 0.0, grain: Grain::Laid, lift: 0.0 };
-const PLASTIC: Finish =
-    Finish { metallic: 0.0, roughness: 0.5, reflectance: 0.45, clearcoat: 0.0, grain: Grain::None, lift: 0.0 };
-const MIRROR: Finish =
-    Finish { metallic: 1.0, roughness: 0.06, reflectance: 0.5, clearcoat: 0.0, grain: Grain::None, lift: 0.2 };
+pub const MEANING: Finish = Finish { metallic: 0.0, roughness: 0.6, reflectance: 0.35, grain: Grain::None, lift: 0.0 };
+const ANODISED: Finish = Finish { metallic: 1.0, roughness: 0.38, reflectance: 0.5, grain: Grain::Brushed, lift: 0.55 };
+const STEEL: Finish = Finish { metallic: 1.0, roughness: 0.24, reflectance: 0.5, grain: Grain::Brushed, lift: 0.35 };
+const RUBBER: Finish = Finish { metallic: 0.0, roughness: 0.82, reflectance: 0.3, grain: Grain::None, lift: 0.0 };
+const ROPE: Finish = Finish { metallic: 0.55, roughness: 0.5, reflectance: 0.5, grain: Grain::Laid, lift: 0.0 };
+const PLASTIC: Finish = Finish { metallic: 0.0, roughness: 0.5, reflectance: 0.45, grain: Grain::None, lift: 0.0 };
+const MIRROR: Finish = Finish { metallic: 1.0, roughness: 0.06, reflectance: 0.5, grain: Grain::None, lift: 0.2 };
 
 /// The colour a part is drawn in: its own, but for the greys near black, which the scenes give a third of all parts and
 /// which against a dark hall are holes in the picture. They are lifted, by kind: what slides a cool slate, a gearbox a
@@ -375,6 +366,14 @@ pub fn finish(part: &Part, design: Design) -> Finish {
     }
 }
 
+/// The finish of a colour a CAD file gives and nothing more: a light grey is metal, any other colour paint. Without a
+/// grain, for which the file has no measure.
+pub fn bare([r, g, b]: [f32; 3]) -> Finish {
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let metal = most - least < 0.06 && (0.3..0.95).contains(&most);
+    Finish { grain: Grain::None, ..if metal { ANODISED } else { PLASTIC } }
+}
+
 impl Finish {
     /// The part's colour on this finish.
     pub fn tint(&self, color: [f32; 3]) -> Color {
@@ -384,9 +383,8 @@ impl Finish {
 
     /// Sets this finish on a material, its colour and transparency aside.
     pub fn apply(&self, material: &mut StandardMaterial, textures: &Textures) {
-        (material.metallic, material.perceptual_roughness, material.reflectance, material.clearcoat) =
-            (self.metallic, self.roughness, self.reflectance, self.clearcoat);
-        material.clearcoat_perceptual_roughness = 0.12;
+        (material.metallic, material.perceptual_roughness, material.reflectance) =
+            (self.metallic, self.roughness, self.reflectance);
         let texture = textures.normal(self.grain);
         material.uv_transform = Affine2::from_scale(texture.as_ref().map_or(Vec2::ONE, |t| t.1));
         material.normal_map_texture = texture.map(|t| t.0);

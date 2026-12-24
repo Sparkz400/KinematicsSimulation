@@ -31,7 +31,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let away = sqrt((f32(i) + 0.5) / 16.0) * mirror.y;
             let place = at + vec2<f32>(cos(turn) * aspect, sin(turn)) * away;
             // The camera below sees left and right swapped.
-            seen += textureSampleLevel(picture, picture_sampler, vec2<f32>(1.0 - place.x, place.y), 0.0) / 16.0;
+            let one = textureSampleLevel(picture, picture_sampler, vec2<f32>(1.0 - place.x, place.y), 0.0);
+            // A glint far brighter than white would show as sixteen dots.
+            seen += min(one, vec4<f32>(1.2, 1.2, 1.2, 1.0)) / 16.0;
         }
         // More the flatter it is looked at, as any smooth floor.
         let flat_on = 1.0 - saturate(dot(input.N, input.V));

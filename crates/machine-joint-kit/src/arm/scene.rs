@@ -396,12 +396,15 @@ impl Arm {
         };
         let long = |i: usize| draw::norm(sub(ends[i][1], ends[i][0])) > 0.12;
         let edge = self.cable_foot(frames[0].1, out);
-        let trunk = |to: usize, gap: f64| -> Vec<V3> {
+        // The `m`-th line beside the one before it, from the foot on: in one place they flickered through each other.
+        let trunk = |to: usize, m: usize| -> Vec<V3> {
+            let apart = 0.01 * m as f64;
             let links = (0..=to).filter(|&i| long(i) && !(self.track.is_some() && i == 0));
-            edge.iter().copied().chain(links.flat_map(|i| beside(i, gap))).collect()
+            let foot = edge.iter().map(|p| add(*p, [0.0, apart, 0.0]));
+            foot.chain(links.flat_map(|i| beside(i, 0.02 + apart))).collect()
         };
         for (m, (on, [plug, out_of])) in plugs.iter().enumerate() {
-            let mut way = trunk(*on, 0.02 + 0.004 * m as f64);
+            let mut way = trunk(*on, m);
             // The way past the motor's own plug is left out.
             while way.len() > edge.len().max(2)
                 && draw::norm(sub(way[way.len() - 1], way[way.len() - 2]))
@@ -413,7 +416,7 @@ impl Arm {
             draw::motor_cable(out, &way);
         }
         if self.attached && self.payload.mass > 0.0 {
-            let mut way = trunk(ends.len() - 1, 0.045);
+            let mut way = trunk(ends.len() - 1, plugs.len());
             way.push(add(flange, scale(apply(&bend[frames.len()].0, [0.0, 0.0, 1.0]), 0.03)));
             draw::hose(out, &way);
         }

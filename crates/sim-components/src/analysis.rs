@@ -2193,9 +2193,10 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "ratings.tracking_tolerance_rad",
     "ratings.pulley_max_torque_nm",
     "ratings.motor_bearing_load_rating_n",
-    // Where the 3D view finds CAD meshes of the parts (`<id>.glb`), a directory relative to the config file (sim-app).
+    // Where the 3D view finds CAD files of the parts: a directory relative to the config file, or a list (sim-app).
     "scene",
     "scene.meshes_dir",
+    "scene.meshes",
     "conveyor",
     "conveyor.enabled",
     "conveyor.direction",

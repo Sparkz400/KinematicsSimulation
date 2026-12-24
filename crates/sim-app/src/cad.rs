@@ -12,6 +12,7 @@ use std::path::Path;
 /// The part that stands for the file's solids where the view is framed; not drawn.
 pub const ROOM: &str = "cad-room";
 
+#[derive(Clone)]
 pub struct CadWork {
     /// When it was read: another reading of the same file is drawn anew.
     pub read: std::time::Instant,

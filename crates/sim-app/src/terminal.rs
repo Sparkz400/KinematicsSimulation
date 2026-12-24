@@ -10,8 +10,21 @@ static READ: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicBool = AtomicBool::new(false);
 
 /// What `--help` prints: a key per line, the option first.
-const HELP: [(&str, &str); 6] = [
+const HELP: [(&str, &str); 19] = [
     ("--machine-file FILE", "help-machine-file"),
+    ("--export-picture FILE", "help-export-picture"),
+    ("--export-video FILE", "help-export-video"),
+    ("--machine ID", "help-machine"),
+    ("--size WIDTHxHEIGHT", "help-size"),
+    ("--view YAW,PITCH", "help-view"),
+    ("--at SECONDS", "help-at"),
+    ("--no-marks", "help-no-marks"),
+    ("--transparent", "help-transparent"),
+    ("--traced", "help-traced"),
+    ("--seconds SECONDS", "help-seconds"),
+    ("--speed FACTOR", "help-speed"),
+    ("--fps NUMBER", "help-fps"),
+    ("--samples NUMBER", "help-samples"),
     ("--set PATH=VALUE", "help-set"),
     ("--catalog DIR", "help-catalog"),
     ("--catalog-extra DIR", "help-catalog-extra"),
@@ -95,7 +108,7 @@ pub fn starting() -> bool {
 pub fn help(tr: &sim_core::Translations) -> String {
     let mut out = format!("{}\n\nsim-app [OPTIONS]\n\n", tr.tr("ui-window-title"));
     for (option, key) in HELP {
-        out += &format!("  {option:22}{}\n", tr.tr(key));
+        out += &format!("  {option:24}{}\n", tr.tr(key));
     }
     out + "\n" + tr.tr("help-more")
 }

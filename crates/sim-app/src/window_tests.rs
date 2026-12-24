@@ -13,6 +13,9 @@ use bevy::winit::WinitPlugin;
 use bevy_egui::{EguiContext, EguiOutput};
 use egui::accesskit::{Node, Role};
 
+mod cad_parts;
+mod export;
+mod look_into;
 mod usability;
 
 /// What was copied: caught before it reaches the clipboard, which is the user's.
@@ -2336,17 +2339,37 @@ fn a_configs_mesh_directory_is_relative_to_its_file_and_a_missing_mesh_leaves_th
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::write(cad.join("motor.glb"), b"glTF").unwrap();
     let file = root.join("machine.toml").to_string_lossy().into_owned();
-    let source = |file: &str, dir: Option<&str>| MeshSource { file: file.to_string(), dir: dir.map(str::to_string) };
+    let source = |file: &str, dir: Option<&str>| MeshSource {
+        file: file.to_string(),
+        dir: dir.map(str::to_string),
+        ..Default::default()
+    };
+    let mesh = |source: MeshSource, id: &str, nth: usize| source.mesh(id, nth).map(|found| found.file);
+    let glb = Some(cad.join("motor.glb"));
     // Relative: found beside the file, by the part's id.
-    assert_eq!(source(&file, Some("cad")).mesh("motor"), Some(CadFile::File(cad.join("motor.glb"))));
+    assert_eq!(mesh(source(&file, Some("cad")), "motor", 0), glb);
+    // A file for the second of them comes before the one for all, whatever its kind; one entry of the config before both,
+    // and the one for a single part before that for all.
+    std::fs::write(cad.join("motor-2.stl"), b"").unwrap();
+    let second = Some(cad.join("motor-2.stl"));
+    assert_eq!([0, 1, 2].map(|n| mesh(source(&file, Some("cad")), "motor", n)), [glb.clone(), second, glb.clone()]);
+    let mut listed = Model::new(MACHINES[0], "en");
+    listed.set_value(
+        "scene.meshes = [{ part = \"motor\", file = \"a.step\" }, { part = \"motor\", number = 2, file = \"b.stl\" }]",
+    );
+    let entries = crate::cad_files::entries(&listed).unwrap();
+    let of = |n| MeshSource { entries: entries.clone(), ..source(&file, Some("cad")) }.mesh("motor", n).unwrap();
+    assert_eq!([of(0).file, of(1).file], ["a.step", "b.stl"].map(|f| root.join(f)));
+    // STEP names its unit, STL is taken for mm.
+    assert_eq!([of(0).place.scale.x, of(1).place.scale.x], [1.0, 1e-3]);
     // No such file for another part, no such directory, no key: no mesh, so a primitive.
-    assert_eq!(source(&file, Some("cad")).mesh("belt"), None);
-    assert_eq!(source(&file, Some("nowhere")).mesh("motor"), None);
-    assert_eq!(source(&file, None).mesh("motor"), None);
+    assert_eq!(mesh(source(&file, Some("cad")), "belt", 0), None);
+    assert_eq!(mesh(source(&file, Some("nowhere")), "motor", 0), None);
+    assert_eq!(mesh(source(&file, None), "motor", 0), None);
     // Absolute: wherever the file is.
     let absolute = cad.to_string_lossy().into_owned();
     let other = elsewhere.join("other.toml").to_string_lossy().into_owned();
-    assert_eq!(source(&other, Some(&absolute)).mesh("motor"), Some(CadFile::File(cad.join("motor.glb"))));
+    assert_eq!(mesh(source(&other, Some(&absolute)), "motor", 0), glb);
     // And the config's own value is what the window reads, a key every config takes.
     let mut model = Model::new(MACHINES[0], "en");
     assert_eq!(MeshSource::of(&model).dir, None);
