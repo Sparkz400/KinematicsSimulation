@@ -69,7 +69,7 @@ impl Studio {
         let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone();
         let RenderTarget::Image(picture) = target else { panic!("the view is drawn into the window") };
         let _ = std::fs::remove_file(path);
-        world.spawn(Screenshot::image(picture.handle)).observe(save_to_disk(path.to_path_buf()));
+        world.spawn(Screenshot::image(picture.handle)).observe(save_to_disk(std::path::PathBuf::from(path)));
         self.until("the picture", |_| path.is_file());
         (0..3).for_each(|_| self.0.update());
     }

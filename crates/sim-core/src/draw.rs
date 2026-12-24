@@ -512,8 +512,8 @@ mod tests {
 
     /// Two pulleys of radius 0.05 and 0.03 m, 0.4 m apart, a closed belt round both counter-clockwise: by hand its length is
     /// 2 sqrt(0.4^2 - 0.02^2) + pi (0.05 + 0.03) + 2 * 0.02 asin(0.02 / 0.4) = 0.7989994 + 0.2513274 + 0.0020008 =
-    /// 1.0523276 m. Crossed (the second the other way round): 2 sqrt(0.4^2 - 0.08^2) + (pi + 2 asin(0.2)) 0.08 = 0.7838367
-    /// + 0.2835451 = 1.0673818 m. Every point is on a pulley's circle or between two that are, and every straight run is
+    /// 1.0523276 m. Crossed (the second the other way round): 2 sqrt(0.4^2 - 0.08^2) + (pi + 2 asin(0.2)) 0.08 =
+    /// 0.7838367 + 0.2835451 = 1.0673818 m. Every point is on a pulley's circle or between two that are, and every straight run is
     /// square to the radius it leaves at.
     #[test]
     fn a_belt_runs_tangentially_round_its_pulleys() {

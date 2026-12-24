@@ -304,7 +304,7 @@ mod tests {
             let chain: Vec<Room> = parts.iter().filter(|p| link(p)).map(extent).collect();
             for (i, part) in parts.iter().enumerate() {
                 // A chain is drawn from its fixed end on.
-                let held = match &*part.id {
+                let held = match part.id {
                     "cable-plug" => &chain[..],
                     "cable-chain" if i == 0 || !link(&parts[i - 1]) => &[],
                     _ => continue,
@@ -332,7 +332,7 @@ mod tests {
         for entry in MACHINES {
             let mut cfg = entry.config();
             let mut runner = sim_app::session::Runner::new(entry, &cfg).unwrap();
-            let breaks = |f: &sim_core::FaultPart| f.kinds.iter().any(|kind| *kind == "rod_break");
+            let breaks = |f: &sim_core::FaultPart| f.kinds.contains(&"rod_break");
             let Some(rod) = runner.sim.machine.fault_parts().iter().find(|f| breaks(f)).map(|f| f.id.to_string())
             else {
                 continue;

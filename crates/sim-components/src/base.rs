@@ -303,8 +303,9 @@ pub fn tool_rates<M: Machine + ?Sized>(machine: &M, s: &[f64], torque: &[f64]) -
 /// The middle lines of the pairs of rods, whole or none.
 pub fn rod_pairs(rods: &[Option<[[f64; 3]; 2]>]) -> Vec<[[f64; 3]; 2]> {
     use sim_core::draw::mix;
-    let pair = |p: &[Option<[[f64; 3]; 2]>]| p[0].zip(p[1]).map(|(a, b)| [mix(a[0], b[0], 0.5), mix(a[1], b[1], 0.5)]);
-    rods.chunks_exact(2).filter_map(pair).collect()
+    let pair =
+        |p: &[Option<[[f64; 3]; 2]>; 2]| p[0].zip(p[1]).map(|(a, b)| [mix(a[0], b[0], 0.5), mix(a[1], b[1], 0.5)]);
+    rods.as_chunks::<2>().0.iter().filter_map(pair).collect()
 }
 
 /// The arrows of a parallel machine's rods: together they give the platform `force`, each along itself, `rods` going from

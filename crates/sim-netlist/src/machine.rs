@@ -3250,15 +3250,15 @@ impl ConfigMachine {
             let e = if drawn { self.dirs[0] } else { [1.0, 0.0, 0.0] };
             [along * e[0], along * e[1] - 0.05, along * e[2] - 0.15 * (kk / 2) as f64]
         });
-        self.from_body(self.pulley_body[kk], at, q)
+        self.seen_from(self.pulley_body[kk], at, q)
     }
 
     fn idler_scene_at(&self, d: &Idler, q: &[f64]) -> [f64; 3] {
-        self.from_body(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q)
+        self.seen_from(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q)
     }
 
     /// A place given from the body it rides on, where it rides on one.
-    fn from_body(&self, body: Option<usize>, at: [f64; 3], q: &[f64]) -> [f64; 3] {
+    fn seen_from(&self, body: Option<usize>, at: [f64; 3], q: &[f64]) -> [f64; 3] {
         body.map_or(at, |b| {
             let body = self.scene_at(q, &self.bodies[b].axes);
             std::array::from_fn(|k| body[k] + at[k])
@@ -3298,7 +3298,7 @@ impl ConfigMachine {
             Waypoint::Pulley(kk) => (self.pulley_place(kk, q, false), self.r[kk] * sense(self.clockwise.0[kk])),
             Waypoint::Idler(d) => {
                 let idler = &self.idlers[d];
-                (self.from_body(idler.body, idler.at.unwrap_or_default(), q), idler.radius * sense(self.clockwise.1[d]))
+                (self.seen_from(idler.body, idler.at.unwrap_or_default(), q), idler.radius * sense(self.clockwise.1[d]))
             }
             Waypoint::Body(b) => (self.scene_at(q, &self.bodies[b].axes), 0.0),
         };
