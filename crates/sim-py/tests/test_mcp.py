@@ -148,7 +148,8 @@ def test_describe_check_analyze_margins_accuracy(machine):
     margins = [r["margin_share"] for r in rows if r["ok"] and r["margin_share"] is not None]
     assert margins == sorted(margins)
     # Each row says where its limit comes from; what was not judged is listed, not counted as a pass.
-    assert all(r["source"] in ("catalogue", "cad", "fixed", "set", "not-stated", "estimate", "placeholder") for r in rows)
+    sources = ("catalogue", "cad", "derived", "fixed", "chosen", "set", "not-stated", "estimate", "placeholder")
+    assert all(r["source"] in sources for r in rows)
     assert [n["check"] for n in sizing["not_judged"]] == list(unjudged["check"])
     for r in rows:
         if r["margin_share"] is not None and r["limit"]:
