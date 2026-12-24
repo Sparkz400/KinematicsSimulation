@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn pictures_go_when_the_film_is_given_up() {
         let folder = scratch("pictures");
-        let picture = || vec![10, 20, 30, 255].repeat(4);
+        let picture = || [10, 20, 30, 255].repeat(4);
         let film = |name: &str| Reel::new(&folder.join(name), [2, 2], 30, None);
         let mut reel = film("a.png").unwrap();
         (0..3).for_each(|_| reel.add(picture()).unwrap());

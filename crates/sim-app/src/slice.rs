@@ -20,8 +20,9 @@ pub fn slice(body: impl Iterator<Item = [Vec3; 3]>, normal: Vec3, at: f32) -> Ve
     // The outline in pieces, each with the body on the same side of its way.
     let mut outline: Vec<[Vec2; 2]> = Vec::new();
     for corners in body {
-        // A corner in the plane counts as over it, so that an edge along the plane belongs to one side.
-        let over = corners.map(|c| c.dot(normal) - at);
+        // A corner in the plane counts as over it, so that an edge along the plane belongs to one side; and so does one under
+        // it by a rounding, or a skin closed along the plane, whose two edges are never quite the same, would leave a gap.
+        let over = corners.map(|c| c.dot(normal) - at + 1e-5 * c.length());
         let side = over.map(|o| o >= 0.0);
         if side[0] == side[1] && side[1] == side[2] {
             continue;

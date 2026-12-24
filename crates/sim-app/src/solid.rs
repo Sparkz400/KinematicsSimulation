@@ -711,4 +711,19 @@ mod tests {
         let got = volume(&profile(0.04, 0.5, 0.04));
         assert!((got - area * 0.5).abs() < 1e-7, "{got} against {}", area * 0.5);
     }
+
+    /// The two edges a turned part's skin is closed at lie apart by rounding. A section right through them, as the one the
+    /// app begins with is, finds the whole face all the same, the bar's length times its width, however the rounding of the
+    /// part's place falls.
+    #[test]
+    fn a_section_through_the_seam_finds_the_whole_face() {
+        let bar = round_bar(0.05, 0.6, 0.0);
+        let corners = |t: &[u32; 3]| t.map(|i| Vec3::from(bar.position[i as usize]));
+        for (x, y, at) in (0..1331).map(|k| (k % 11 - 5, k / 11 % 11 - 5, k / 121 - 5)) {
+            let way = Vec3::new(x as f32 * 3e-9, y as f32 * 3e-9, 1.0);
+            let face = sim_app::slice::slice(bar.index.as_chunks().0.iter().map(corners), way, at as f32 * 2e-9);
+            let area: f32 = face.iter().map(|[a, b, c]| (b - a).cross(c - a).dot(way) / 2.0).sum();
+            assert!((area - 0.06).abs() < 1e-4, "{x} {y} {at}: {area}");
+        }
+    }
 }

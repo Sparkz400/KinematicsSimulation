@@ -248,19 +248,24 @@ fn parts(ui: &mut Ui, model: &Model, looked: &Looked, open: bool, actions: &mut 
 /// What the colours of the parts stand for, where the scene drawn has such: their warmth, a belt's pull, the load.
 pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
     let tr = |key: &str| model.tr.tr(key).to_string();
-    if scene.parts.iter().any(|p| p.heat.is_some()) {
-        ui.label(tr("ui-legend-heat")).on_hover_text(tr("ui-legend-heat-hint"));
-        ui.horizontal(|ui| {
+    // In one row, since most machines have both always: what stands here covers the view.
+    ui.horizontal_wrapped(|ui| {
+        if scene.parts.iter().any(|p| p.heat.is_some()) {
+            ui.label(tr("ui-legend-heat")).on_hover_text(tr("ui-legend-heat-hint"));
             scale_bar(ui, "0 %", "100 %", sim_core::scene::heat_color);
             let [r, g, b] = sim_core::scene::heat_color(1.1).map(|c| (c * 255.0) as u8);
-            ui.colored_label(Color32::from_rgb(r, g, b), format!("■ > 100 % {}", tr("ui-legend-heat-over")));
-        });
-    }
-    if scene.parts.iter().any(|p| p.highlight != 0.0) {
-        ui.label(tr("ui-legend-belt")).on_hover_text(tr("ui-legend-belt-hint"));
-        let color = |f: f32| sim_core::scene::part_color(sim_core::scene::BELT_COLOR, 2.0 * f - 1.0, None);
-        scale_bar(ui, "0 %", "200 %", color);
-    }
+            ui.colored_label(Color32::from_rgb(r, g, b), "■ > 100 %");
+        }
+        if scene.parts.iter().any(|p| p.highlight != 0.0) {
+            // A scale does not go to the next row by itself as a word does.
+            if ui.available_size_before_wrap().x < 360.0 {
+                ui.end_row();
+            }
+            ui.label(tr("ui-legend-belt")).on_hover_text(tr("ui-legend-belt-hint"));
+            let color = |f: f32| sim_core::scene::part_color(sim_core::scene::BELT_COLOR, 2.0 * f - 1.0, None);
+            scale_bar(ui, "0 %", "200 %", color);
+        }
+    });
     if overlays.load {
         ui.horizontal_wrapped(|ui| match model.cycle_report {
             Some(_) => {

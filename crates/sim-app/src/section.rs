@@ -238,7 +238,7 @@ fn cap_parts(
         let Some([_, material]) = cuts.0.get(&halved.0.id()) else { continue };
         let affine = place.affine();
         let normal = affine.matrix3.transpose() * plane.truncate();
-        let own = Vec3::from(normal).extend(plane.w - plane.truncate().dot(affine.translation.into()));
+        let own = normal.extend(plane.w - plane.truncate().dot(affine.translation.into()));
         let known = made.get(&part).filter(|(face, ..)| face.is_none_or(|face| faces.contains(face)));
         if let Some((face, of, was)) = known
             && *of == mesh.id()

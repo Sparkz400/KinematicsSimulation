@@ -47,7 +47,7 @@ pub fn reach(entry: &MachineEntry, cfg: &Config) -> Result<Option<Reach>, Config
     // A machine is one thread's: each piece of the work builds its own.
     let new = || crate::Sim::new(entry, cfg).expect("built before").machine;
     let Some(found) =
-        body(&ranges, &new, &|m: &Box<dyn Machine>, p| m.scene_point(p), &|m, p| m.unreachable(p, 0.0).is_none())
+        body::<Box<dyn Machine>>(&ranges, &new, &|m, p| m.scene_point(p), &|m, p| m.unreachable(p, 0.0).is_none())
     else {
         return Ok(None);
     };

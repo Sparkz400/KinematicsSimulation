@@ -16,8 +16,12 @@ pub enum Export {
 }
 
 /// The usual sizes, by the names people know them by.
-const SIZES: [(&str, [u32; 2]); 4] =
-    [("Full HD", [1920, 1080]), ("WQHD", [2560, 1440]), ("4K UHD", [3840, 2160]), ("8K UHD", [7680, 4320])];
+const SIZES: [(&str, [u32; 2]); 4] = [
+    ("ui-export-size-full-hd", [1920, 1080]),
+    ("ui-export-size-wqhd", [2560, 1440]),
+    ("ui-export-size-4k", [3840, 2160]),
+    ("ui-export-size-8k", [7680, 4320]),
+];
 
 /// The dialog, open over everything else. `aspect` is the view's width for its height, `whole` how long the machine's motion
 /// takes, where it has one.
@@ -95,7 +99,7 @@ fn size(ui: &mut Ui, model: &Model, form: &mut Form, aspect: f32) {
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("ui-export-size"));
         for (name, size) in SIZES {
-            ui.selectable_value(&mut form.size, size, name);
+            ui.selectable_value(&mut form.size, size, tr(name));
         }
         ui.selectable_value(&mut form.size, crate::shoot::as_the_view(aspect, 3840), tr("ui-export-size-view"))
             .on_hover_text(tr("ui-export-size-view-hint"));
@@ -154,8 +158,8 @@ fn film(
         *open = percent / 100.0;
         ui.label(tr("ui-export-file"));
         ui.horizontal(|ui| {
-            for (ending, name) in [(Ending::Mp4, "MP4"), (Ending::Webm, "WebM")] {
-                ui.selectable_value(&mut form.ending, ending, name);
+            for (ending, name) in [(Ending::Mp4, "ui-export-mp4"), (Ending::Webm, "ui-export-webm")] {
+                ui.selectable_value(&mut form.ending, ending, tr(name));
             }
             ui.selectable_value(&mut form.ending, Ending::Png, tr("ui-export-pictures"))
                 .on_hover_text(tr("ui-export-pictures-hint"));
@@ -172,7 +176,7 @@ fn film(
     if form.ending != Ending::Png {
         ui.horizontal_wrapped(|ui| {
             match &shooting.ffmpeg {
-                Some(at) => drop(ui.weak(format!("ffmpeg: {}", at.display()))),
+                Some(at) => drop(ui.weak(at.display().to_string())),
                 None => drop(ui.label(RichText::new(tr("ui-film-no-ffmpeg")).color(ink(noted())))),
             }
             if ui.button(tr("ui-export-ffmpeg")).on_hover_text(tr("ui-export-ffmpeg-hint")).clicked() {

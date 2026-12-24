@@ -231,3 +231,21 @@ fn the_reach_is_drawn_with_its_scale() {
     d.frames(3);
     assert_eq!(d.count::<Mesh3d>(), before);
 }
+
+/// Folded, the controls with the colours' scales take little of the view, and none of the panel beside it.
+#[test]
+fn the_folded_controls_leave_the_view_free() {
+    for language in ["en", "de"] {
+        let mut d = Driver::new();
+        d.state_mut().model.set_language(language);
+        d.settle();
+        let [.., right, _] = d.state().view_rect;
+        let world = d.app.world_mut();
+        let controls = world
+            .query::<&mut EguiContext>()
+            .iter_mut(world)
+            .find_map(|mut c| c.get_mut().memory(|m| m.area_rect("view-controls")))
+            .unwrap();
+        assert!(controls.height() < 110.0 && controls.right() <= right, "{language}: {controls} beside {right}");
+    }
+}

@@ -45,7 +45,7 @@ fn a_picture_is_made_beside_the_window() {
     let small = Form { size: [96, 54], paths: 4, kind: Kind::Traced, clear: true, ..default() };
     d.state_mut().shooting.form = small.clone();
     crate::shoot_to(&mut d.state_mut(), path.clone());
-    assert!(d.state().panels.over.is_none() && crate::moving(&d.state()));
+    assert!(d.state().panels.over.is_none() && crate::moving(d.state()));
     d.wait("the picture", |d| d.state().shooting.progress().is_none());
     let said = d.state().model.messages.last().cloned().unwrap();
     assert_eq!(said, ("ui-shoot-saved", path.display().to_string()));

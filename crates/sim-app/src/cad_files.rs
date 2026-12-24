@@ -193,7 +193,7 @@ impl MeshSource {
             let names = [format!("{id}-{}", nth + 1), id.to_string()];
             let mut files = names.iter().flat_map(|n| KINDS.map(|k| self.beside(&format!("{dir}/{n}.{k}")))).flatten();
             if let Some(file) = files.find(|f| f.is_file()) {
-                return Some(Found { place: as_is(&file), file: file });
+                return Some(Found { place: as_is(&file), file });
             }
         }
         let name = Path::new(&self.file).file_stem()?.to_str()?;
@@ -526,7 +526,7 @@ fn stl(bytes: &[u8]) -> Result<Vec<[[f32; 3]; 3]>, Message> {
     // By its length: a binary file's header may begin with "solid" too.
     let mut out: Vec<[[f32; 3]; 3]> = if count.is_some_and(|n| bytes.len() - 84 >= n.saturating_mul(50) && n > 0) {
         let number = |at: &[u8]| f32::from_le_bytes(at.try_into().unwrap());
-        let triangles = bytes[84..].chunks_exact(50).take(count.unwrap_or(0));
+        let triangles = bytes[84..].as_chunks::<50>().0.iter().take(count.unwrap_or(0));
         let point = |t: &[u8], i: usize| std::array::from_fn(|k| number(&t[12 + 12 * i + 4 * k..][..4]));
         triangles.map(|t| std::array::from_fn(|i| point(t, i))).collect()
     } else {
