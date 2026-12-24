@@ -209,6 +209,15 @@ pub struct Sim {
     pub step: u64,
     pub dt: f64,
     substeps: u32,
+    /// The error up to which a base step is taken whole instead of in `substeps` (`sim.step_tolerance`, `Rk4::error`); 0:
+    /// never.
+    step_tolerance: f64,
+    /// Whether the next base step is tried whole.
+    whole: bool,
+    /// How many base steps were taken whole since the start.
+    pub whole_steps: u64,
+    /// The integrated state at the start of the step, to take it again.
+    step_start: Vec<f64>,
     rk: Rk4,
     /// For the steps with the drives enabled: the machine's state and per drive its winding current and the energies
     /// of the step (`DriveParams::winding_rates`), integrated together; with the motors' angles and speeds and
@@ -267,6 +276,8 @@ pub struct Sim {
     /// effects.thermal_warm_start: the cycle analysis measures its pass with the windings and parts at the rises they
     /// settle at (`analysis::analyse_cycle_with`), not from cold.
     pub warm_start: bool,
+    /// The cycle analysis takes its figures from every so-many-th step (`numerics`: what taking them only then changes).
+    pub(crate) tally_stride: u64,
     /// The machine's loss powers, for the heated parts.
     losses: Vec<f64>,
     /// `[strength]`: the parts whose strength the cycle's forces are judged on.
@@ -416,6 +427,9 @@ pub struct Snapshot {
     letting_go: Option<crate::letting_go::State>,
     #[serde(default)]
     grasp: Option<crate::grasp::Grasp>,
+    /// Whether the next base step is tried whole, and the sizes its error is a share of (`Sim::step_tolerance`).
+    #[serde(default)]
+    whole: Option<(bool, Vec<f64>)>,
 }
 
 /// A path in place of the cycle (`[path]` of a config, see `with_path`): the text of a path file or a program
@@ -481,13 +495,17 @@ fn warm_start(cfg: &Config) -> Result<bool, ConfigError> {
     Ok(cfg.get("effects.thermal_warm_start").is_ok() && cfg.bool("effects.thermal_warm_start")?)
 }
 
-fn timing(cfg: &Config) -> Result<(f64, u32), ConfigError> {
+/// The base step, its sub-steps and the error up to which it is taken whole (`Sim::step_tolerance`; a config without the
+/// key, one written before 24 December 2026, never does).
+fn timing(cfg: &Config) -> Result<(f64, u32, f64), ConfigError> {
     let substeps = cfg.positive("sim.substeps")?;
     // The configs ship 2 to 4; a huge count (1e30 saturated to 4e9 a step) made every step hang.
     if substeps.fract() != 0.0 || substeps > 1000.0 {
         return Err(ConfigError::Invalid("sim.substeps".into()));
     }
-    Ok((cfg.positive("sim.dt_s")?, substeps as u32))
+    let key = "sim.step_tolerance";
+    let tolerance = if cfg.get(key).is_ok() { cfg.non_negative(key)? } else { 0.0 };
+    Ok((cfg.positive("sim.dt_s")?, substeps as u32, tolerance))
 }
 
 /// A config file for a machine, as a front end loads it. The machine's default config is the schema: a key
@@ -874,7 +892,7 @@ impl Sim {
         let mut machine = (entry.build)(cfg)?;
         let (injection, mut model) = injection_of(entry, cfg, machine.as_ref())?;
         let rebuild = rebuild_of(entry, cfg, &injection);
-        let (dt, substeps) = timing(cfg)?;
+        let (dt, substeps, step_tolerance) = timing(cfg)?;
         let start = start_pose(cfg, machine.as_ref())?;
         let min_clearance = cfg.non_negative("profile.min_clearance_m")?;
         let mut state = Vec::new();
@@ -914,6 +932,10 @@ impl Sim {
             step: 0,
             dt,
             substeps,
+            step_tolerance,
+            whole: true,
+            whole_steps: 0,
+            step_start: Vec::new(),
             payload_attached: true,
             payload_share: 1.0,
             payload_energy: 0.0,
@@ -931,6 +953,7 @@ impl Sim {
             thermal_feedback: cfg.bool("effects.thermal_feedback")?,
             learned: None,
             warm_start: warm_start(cfg)?,
+            tally_stride: 1,
             losses: Vec::new(),
             space: crate::space::given(cfg)?,
             obstacles: crate::collision::obstacles(cfg)?,
@@ -1035,7 +1058,7 @@ impl Sim {
         let cfg = &crate::catalog::resolve(entry, cfg)?;
         let mut machine = (entry.build)(cfg)?;
         let (injection, model) = injection_of(entry, cfg, machine.as_ref())?;
-        let (dt, substeps) = timing(cfg)?;
+        let (dt, substeps, step_tolerance) = timing(cfg)?;
         if dt != self.dt {
             // The step counter is the clock; a new base step would make time jump.
             return Err(ConfigError::Invalid("sim.dt_s".into()));
@@ -1199,7 +1222,7 @@ impl Sim {
         }
         self.feed_temperatures_back();
         self.fault_energy += std::mem::take(&mut self.control.fault_jump);
-        self.substeps = substeps;
+        (self.substeps, self.step_tolerance) = (substeps, step_tolerance);
         Ok(())
     }
 
@@ -1271,6 +1294,7 @@ impl Sim {
             slosh: self.slosh.clone(),
             letting_go: self.letting_go.as_ref().map(|l| l.now.clone()),
             grasp: self.grasp.clone(),
+            whole: Some((self.whole, self.rk_joint.most.clone())),
         }
     }
 
@@ -1331,6 +1355,9 @@ impl Sim {
             l.now = now.clone();
         }
         self.grasp = s.grasp.clone().or(self.grasp.take());
+        if let Some((whole, most)) = s.whole.as_ref().filter(|(_, most)| most.len() == self.rk_joint.most.len()) {
+            (self.whole, self.rk_joint.most) = (*whole, most.clone());
+        }
         // The pushes are those of the next step, which works them out afresh; until then the restored state has none.
         self.pushes.clear();
         // What the machine keeps between steps, as `step` sets it.
@@ -2361,6 +2388,10 @@ impl Sim {
             windings: (held, relaxing),
             dt,
             substeps,
+            step_tolerance,
+            whole,
+            whole_steps,
+            step_start,
             pushes,
             push_from,
             tool_push,
@@ -2391,66 +2422,97 @@ impl Sim {
         } else {
             1
         };
-        let substeps = *substeps * finer.max(*cuts);
-        let h = *dt / substeps as f64;
-        for _ in 0..substeps {
-            rk_joint.step_relaxing(
-                |y, dy| {
-                    let ((mech, windings), (dmech, dwindings)) = (y.split_at(n), dy.split_at_mut(n));
-                    machine.motor_state(mech, angle, speed);
-                    for (k, d) in drives.iter().enumerate() {
-                        // A drive whose pulses are off after a trip: no current, no torque (`Controller::react`).
-                        if d.pulses_off {
-                            // Only the iron's drag acts (`DriveParams::iron_drag`), and a stepper's magnets hold their
-                            // detent without current, at the stage's angle; their work is integrated in the winding's
-                            // work slot, which `Controller::winding_stepped` books as the shaft's and what the magnets
-                            // and the iron gave, as with the drives disabled.
-                            let p = control.drive_params_of(k);
-                            stage_torque[k] = -p.iron_drag(speed[k]);
-                            if let crate::drive::Motor::Stepper(s) = &p.motor {
-                                stage_torque[k] += s.detent_torque(angle[k], d.phases.origin);
+        let most = *substeps * finer.max(*cuts);
+        // Whole where the error allows it (`Rk4::error`); a step in which something touches or the machine asks for finer
+        // ones (`Machine::substeps_wanted`) never.
+        let tries = *step_tolerance > 0.0 && most == *substeps && most > 1 && pushes.is_empty();
+        let mut parts = if tries && *whole { 1 } else { most };
+        if tries {
+            step_start.clone_from(joint);
+        }
+        loop {
+            let h = *dt / f64::from(parts);
+            let mut error = 0.0f64;
+            for _ in 0..parts {
+                rk_joint.step_relaxing(
+                    |y, dy| {
+                        let ((mech, windings), (dmech, dwindings)) = (y.split_at(n), dy.split_at_mut(n));
+                        machine.motor_state(mech, angle, speed);
+                        for (k, d) in drives.iter().enumerate() {
+                            // A drive whose pulses are off after a trip: no current, no torque (`Controller::react`).
+                            if d.pulses_off {
+                                // Only the iron's drag acts (`DriveParams::iron_drag`), and a stepper's magnets hold their
+                                // detent without current, at the stage's angle; their work is integrated in the winding's
+                                // work slot, which `Controller::winding_stepped` books as the shaft's and what the magnets
+                                // and the iron gave, as with the drives disabled.
+                                let p = control.drive_params_of(k);
+                                stage_torque[k] = -p.iron_drag(speed[k]);
+                                if let crate::drive::Motor::Stepper(s) = &p.motor {
+                                    stage_torque[k] += s.detent_torque(angle[k], d.phases.origin);
+                                }
+                                dwindings[WINDING_STATES * k..WINDING_STATES * (k + 1)].fill(0.0);
+                                dwindings[WINDING_STATES * k + 3] = stage_torque[k] * speed[k];
+                                continue;
                             }
-                            dwindings[WINDING_STATES * k..WINDING_STATES * (k + 1)].fill(0.0);
-                            dwindings[WINDING_STATES * k + 3] = stage_torque[k] * speed[k];
-                            continue;
+                            let range = WINDING_STATES * k..WINDING_STATES * (k + 1);
+                            stage_torque[k] = control.drive_params_of(k).motor_rates(
+                                d,
+                                held[k],
+                                &windings[range.clone()],
+                                angle[k],
+                                speed[k],
+                                &mut dwindings[range],
+                            );
                         }
-                        let range = WINDING_STATES * k..WINDING_STATES * (k + 1);
-                        stage_torque[k] = control.drive_params_of(k).motor_rates(
-                            d,
-                            held[k],
-                            &windings[range.clone()],
-                            angle[k],
-                            speed[k],
-                            &mut dwindings[range],
-                        );
-                    }
-                    push.fill(0.0);
-                    let after = y[y.len() - STEP_ENTRIES];
-                    let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
-                    let work = dwindings.len() - 1;
-                    let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, after, angle, speed, push);
-                    dwindings[work - 1] = at_motors;
-                    for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
-                        *stage += push;
-                    }
-                    dwindings[work] =
-                        -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
-                    dwindings[work - 1] += on_axes;
-                    if on_tool {
-                        let buffers = [&mut *pos, &mut *vel, &mut *force];
-                        let (taken, by) = tool_push_stage(machine.as_mut(), pushes, push_from, mech, after, buffers);
-                        (dwindings[work], given) = (dwindings[work] + taken, given + by);
-                    }
-                    (dwindings[work - 3], dwindings[work - 2]) = (1.0, given);
-                    machine.derivatives(mech, stage_torque, dmech);
-                },
-                joint,
-                h,
-                relaxing,
-            );
-            if *cuts > 1 {
-                add_losses(machine.as_ref(), &joint[..n], stage_torque, h / *dt, step_losses);
+                        push.fill(0.0);
+                        let after = y[y.len() - STEP_ENTRIES];
+                        let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
+                        let work = dwindings.len() - 1;
+                        let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, after, angle, speed, push);
+                        dwindings[work - 1] = at_motors;
+                        for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
+                            *stage += push;
+                        }
+                        dwindings[work] =
+                            -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
+                        dwindings[work - 1] += on_axes;
+                        if on_tool {
+                            let buffers = [&mut *pos, &mut *vel, &mut *force];
+                            let (taken, by) =
+                                tool_push_stage(machine.as_mut(), pushes, push_from, mech, after, buffers);
+                            (dwindings[work], given) = (dwindings[work] + taken, given + by);
+                        }
+                        (dwindings[work - 3], dwindings[work - 2]) = (1.0, given);
+                        machine.derivatives(mech, stage_torque, dmech);
+                    },
+                    joint,
+                    h,
+                    relaxing,
+                );
+                if *cuts > 1 {
+                    add_losses(machine.as_ref(), &joint[..n], stage_torque, h / *dt, step_losses);
+                }
+                if tries {
+                    error = error.max(rk_joint.error(joint, h, relaxing));
+                }
             }
+            if !tries {
+                break;
+            }
+            if parts == 1 && error > *step_tolerance {
+                // Again from its start, in the config's sub-steps.
+                joint.clone_from(step_start);
+                (*whole, parts) = (false, most);
+                continue;
+            }
+            rk_joint.seen(joint);
+            if parts == 1 {
+                *whole_steps += 1;
+            } else {
+                // The error goes with the third power of the step: whole again where it would be well within.
+                *whole = error * f64::from(most).powi(3) < 0.5 * *step_tolerance;
+            }
+            break;
         }
         state.copy_from_slice(&joint[..n]);
         // The rotors where the step leaves them, for a stepper's torque at its end.

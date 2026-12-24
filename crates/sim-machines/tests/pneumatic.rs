@@ -146,6 +146,7 @@ fn halving_the_step_leaves_the_stroke_time() {
     let times = |substeps: u32| {
         let mut cfg = entry().config();
         cfg.set_text(&format!("sim.substeps = {substeps}")).unwrap();
+        cfg.set_text("sim.step_tolerance = 0.0").unwrap();
         let rows = run(&cfg, 3.0, &["cylinder.z.stroke_time_extend", "cylinder.z.stroke_time_retract"]);
         rows.last().unwrap().clone()
     };

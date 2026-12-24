@@ -519,7 +519,8 @@ fn the_same_run_twice_is_bit_identical() {
 fn halving_the_integration_step_changes_a_controlled_move_by_less_than_one_percent() {
     for entry in MACHINES {
         let run = |substeps: u32| {
-            let cfg = config(entry, &[&format!("sim.substeps = {substeps}"), "effects.velocity_feedforward = false"]);
+            let step = [&*format!("sim.substeps = {substeps}"), "sim.step_tolerance = 0.0"];
+            let cfg = config(entry, &[&step[..], &["effects.velocity_feedforward = false"]].concat());
             let mut sim = Sim::new(entry, &cfg).unwrap();
             let start = sim.control.set_pos[0];
             sim.command(Command::MoveTo(long_move(&sim))).unwrap_or_else(|e| panic!("{}: {}", entry.id, e.key));

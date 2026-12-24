@@ -10,7 +10,7 @@
 //! The comparison says per machine "bit for bit", or the signal that differs most at one instant and the one whose RMS
 //! value over the run does, each over the largest value the signal has in the run (signals that stay under 1e-6 are left
 //! out). A change at the rounding moves an encoder's tick here and there, and with it the measured torque of an instant
-//! by a percent; what a change of the step alone does (`SUBSTEPS=2`: twice the config's sub-steps) says how much that
+//! by a percent; what a change of the step alone does (`SUBSTEPS=2`: twice the config's sub-steps, all taken) says how much that
 //! is. More arguments name the machines to run, `SECONDS=5` another length than 2 s.
 
 use sim_core::MachineEntry;
@@ -30,6 +30,7 @@ fn run(entry: &MachineEntry, seconds: f64) -> (Vec<String>, Run) {
     if let Some(times) = std::env::var("SUBSTEPS").ok().and_then(|s| s.parse::<f64>().ok()) {
         let own = cfg.f64("sim.substeps").expect("sim.substeps");
         cfg.set_text(&format!("sim.substeps = {}", times * own)).expect("sim.substeps");
+        cfg.set_text("sim.step_tolerance = 0.0").expect("sim.step_tolerance");
     }
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
     // A machine whose cycle does not start stands at its start pose.
