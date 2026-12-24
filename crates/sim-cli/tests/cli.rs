@@ -1269,6 +1269,7 @@ fn parts_are_named_on_the_command_line() {
 /// disabled at rest, and disabled on the way it stops elsewhere than without them (where an axis coasts or falls).
 #[test]
 fn a_run_can_disable_the_drives_on_the_way() {
+    let mut not_driven = 0;
     for entry in MACHINES {
         let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
         let rows = |args: &[&str]| -> Vec<Vec<f64>> {
@@ -1311,13 +1312,17 @@ fn a_run_can_disable_the_drives_on_the_way() {
                 rows(&["--cycle", "--disable-at", "0.3", "--set", "effects.holding_brake=false"]),
             );
             let (held, released) = (apart(&at_rest[1000], &at_rest[0]), apart(&off[1000], &free[1000]));
+            // The screw press stands at its dead centre then: nothing drives it on, brakes or none (0.2 mm in 0.7 s).
+            let driven = apart(&free[1000], &free[330]) > 1e-3;
+            not_driven += u32::from(!driven);
             assert!(
-                held < 1e-4 && released > 0.01,
+                held < 1e-4 && (released > 0.01 || !driven),
                 "{}: moved {held} m with brakes, {released} m from there without",
                 entry.id
             );
         }
     }
+    assert!(not_driven <= 1, "{not_driven} machines that nothing drives on");
 }
 
 /// `run --stop-at` stops the machine in the category of `--stop-category`: in category 0 the torque is off from then on,
@@ -1467,26 +1472,17 @@ fn the_belt_stiffness_is_fitted_to_a_moves_trace_on_the_command_line() {
             .to_string()
     };
     let (moved, gentle) = (file("move"), file("gentle"));
-    // A belt of 0.7 times the config's, out to 0.9 m at the config's limits; and 2 mm at 1 m/s³ and 0.2 m/s², with the
+    // A belt of 0.7 times the config's over the config's cycle (one move out to 0.9 m left it to chance: a drive's cycle
+    // more or less at the breakaway shifts the ringing, and the fit gave 0.69 +- 0.009 or 0.72 +- 0.08, 24 December
+    // 2026); and 2 mm at 1 m/s³ and 0.2 m/s², with the
     // sensors' noise: it rings at that noise (2.02 mN m RMS, of which the replay leaves 1.98: a power ratio of 1.04
     // against `MOVE_RINGING_RATIO` 1.25). Without noise its 0.41 mN m ring above the 0.09 the replay leaves, and the
     // refusal hung on the curvature of the sum of squares alone, which CI's Linux runner found (left Some(0)).
     let slow = ["--set", "axis.x.max_jerk_m_s3=1", "--set", "axis.x.max_acceleration_m_s2=0.2"];
     assert!(
-        cli(&[
-            "run",
-            entry.id,
-            "--move",
-            "0.9",
-            "--time",
-            "1.4",
-            "--out",
-            &moved,
-            "--set",
-            "belt.stiffness_ea_n=3.5e5"
-        ])
-        .status
-        .success()
+        cli(&["run", entry.id, "--cycle", "--time", "2.5", "--out", &moved, "--set", "belt.stiffness_ea_n=3.5e5"])
+            .status
+            .success()
     );
     assert!(
         cli(&[

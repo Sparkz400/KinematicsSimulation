@@ -3079,7 +3079,16 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     typed.apply_parts();
     assert_eq!(typed.config.get("parts.gearbox").unwrap().as_str(), Some(""));
 
-    // Names the catalogue does not have, and a supply it has no data for: refused, the config stays.
+    // Names the catalogue does not have, and a supply it has no data for: refused, the config stays. The simulation refuses
+    // the names, so its answer is waited for.
+    let refused = |model: &mut Model, said: (&'static str, &str)| {
+        let start = Instant::now();
+        while model.messages.last().is_none_or(|(key, name)| (*key, name.as_str()) != said) {
+            assert!(start.elapsed() < PATIENCE, "{said:?} is not said: {:?}", model.messages);
+            model.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     let before = typed.config.clone();
     for (parts, (key, name)) in [
         (["1FK9999-9XX", "400v", "", "", "", "", ""], ("error-config-part-motor", "1FK9999-9XX")),
@@ -3092,7 +3101,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     ] {
         typed.inputs.parts = parts_of(&parts);
         typed.apply_parts();
-        assert_eq!(typed.messages.last(), Some(&(key, name.to_string())));
+        refused(&mut typed, (key, name));
         assert!(typed.config == before && typed.tr.tr_arg(key, name).contains(name));
     }
     // A config without `[parts]` takes a name, as on the command line, and one the catalogue does not have is refused.
@@ -3105,7 +3114,7 @@ fn typed_part_names_give_the_config_of_the_search_button_and_the_command_line() 
     let opened = typed.config.clone();
     typed.inputs.parts[0] = "1FK9999-9XX".into();
     typed.apply_parts();
-    assert_eq!(typed.messages.last(), Some(&("error-config-part-motor", "1FK9999-9XX".to_string())));
+    refused(&mut typed, ("error-config-part-motor", "1FK9999-9XX"));
     assert!(typed.config == opened);
     typed.inputs.parts[0] = motor.into();
     typed.apply_parts();

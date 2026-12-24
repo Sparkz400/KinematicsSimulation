@@ -258,6 +258,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Signs the window's fonts lacked (→, ▾, ✕, the pause bars of the timeline) were empty boxes: the last fallback is now the font that has them.
 - Cancelling a diagnosis ended one of its two runs only; the job went on to the end of the other.
 - An FMI 3.0 FMU can be written with a universal macOS library, as the macOS package has it: each architecture goes to its own folder. It was refused.
+- A small STEP file could make the reader run for minutes, take gigabytes or end the program; what a file names is counted now, not what it defines.
+- A part that seizes (guide, joint, gearbox) comes to rest. Before, it trembled and booked up to 2.8 times the supply as losses nobody had supplied. While such a fault lasts the step is cut finer and the run takes longer.
+- A refused fault names only switches the machine has.
 - A DXF drawing with very many kinds of entities the reader skips, and a STEP file with very many solids it cannot
   read, no longer take a time that grows with the square of their number.
 - With `effects.thermal_feedback` a run restored from a snapshot goes on bit for bit as the first did. The controller had the parts' temperatures of one step earlier, which no snapshot holds (differences up to some 1e-8 rad/s after 50 ms).

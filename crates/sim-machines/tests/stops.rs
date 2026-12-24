@@ -79,7 +79,9 @@ fn file_without_losses(entry: &MachineEntry) -> sim_core::Config {
     for (key, value) in cfg.leaves() {
         if key.starts_with("effects.") && value.as_bool().is_some() {
             cfg.set_text(&format!("{key} = {}", key == "effects.hard_stops")).unwrap();
-        } else if key.rsplit('.').next().is_some_and(|leaf| leaf.contains("damping") && !leaf.starts_with("valve")) && value.as_float().is_some() {
+        } else if key.rsplit('.').next().is_some_and(|leaf| leaf.contains("damping") && !leaf.starts_with("valve"))
+            && value.as_float().is_some()
+        {
             cfg.set_text(&format!("{key} = 0.0")).unwrap();
         }
     }

@@ -6818,3 +6818,34 @@ Later sync: `git diff 4459ce3d..main -- docs/*.md` shows what to translate; chec
 - `analysis.rs` `configured_cycle` reads named files with `std::fs::read`, not `files::read` (no confinement); only their bytes go into a key.
 - Settings of 1.2.0 with a relative file (`config_file = "mine.toml"`) say "missing": the working folder may be another one now. Only where the app was started from its own folder; not followed up.
 - `phase_margin_deg = -5` or 1000 for `tune_loops` is taken without a word.
+
+### Review by experiment: 3D view, files from strangers, faults, model limits
+
+**Fixed**
+
+- Seized parts, on nearly every machine that has one (at least 22 kinds of machine and part open): friction 1000 times as high over the shipped smoothing is a rate of about 1e6 1/s, past what RK4 holds at 15.6 us. Unaccounted energy / supply before -> after: single axis gearbox -0.55 -> 5e-10, slider crank joint -0.40 -> 2e-10, screw axis guide -1.08 -> 5e-10, rack axis guide -2.79 -> under 1e-3. `Sim::cuts_it_needs` measures the plant's fastest rate at rest by power iteration when a fault changes the plant, and only then; without such a fault the number of cuts is as before.
+- STEP reader: hostile files took over 60 s, over 6 GB or overflowed the stack; now at most about 8 s and 1.3 GB. Its own test program `step_hostile.rs`, 13 cases, 5 GB limit.
+- Cut face: 4000 thin slats asked for 32 million entries; bounded at 5 million, then no face is drawn.
+
+**Found, and fixed with the base's frame:** the tool point on a yielding base; the forcer's inertia about z.
+
+**Checked and sound**
+
+- Drawn tool against the simulated one: all machines and files that tell a tool point, 12 moments of the cycle, rigid base: on a part that carries it. Exceptions explained: the press (fixed); the crane's tool point is the commanded one under the trolley, without the load's sway.
+- Reach body: 1500 random poses a machine against `unreachable`. No reachable pose further outside than three times the stated accuracy, except 12 of the wafer handler (up to 0.15 m, not followed up). Slider crank, cam and presses showed up only because their line is covered twice and the inside test counts crossings.
+- Section, hidden part and CAD part in the view, the picture export and the ray-traced picture: compared by eye on the SCARA only.
+- Film: the app's ffmpeg arguments give 20 pictures, 30/s and 0.667 s for .mp4 and .webm. Errors and cancel: by the tests there and by reading.
+- glb and STL mutation loop, 200 s, tens of millions of files: one panic, inside the gltf library on a missing accessor; the app already catches it. STEP, 240 s, 94,763 files: no panic, slowest 4.1 s.
+- White furnace 1.000 +- 0.005.
+- Faults by hand formula: about twenty, all agree; severity 0 is bit-identical; before its start a fault changes nothing (palletiser 1.4e-11, rounding). Catalogue: 241 rows built, 16 say why there is no fault of their own; all 180 kinds named exist in the code.
+- Model limits, 8 samples: turning base (an equation of its own, 4e-7 rad apart), tolerances of the linear delta's legs (4.38e-4 m), URDF flange (sqrt 21 x 0.1), screw's sense of rotation (by reasoning), two-way bending against separate beam elements twice (14.32636 Hz same; 52.980 against 52.927 Hz), end stops' energy, settled winding rise (1.81 K by hand and by program).
+
+**Open doubts**
+
+- With a seized guide the balance stays open by -0.36 % (linear motor axis), -0.83 % (mover track) and +0.50 % (single axis); limit 0.1 %. Probably the power that appears at once, half a base step of it, and for the single axis the energy in the guide's bristles. Not proven.
+- Absolute paths in a config are not checked for links; on Linux and macOS `/net/<host>/` (autofs) could reach another computer.
+- `cad_files::bodies` takes time quadratic in the number of colours.
+- Drawing: the plug beside cam indexer and Geneva drive lies about 4 cm off the plate; wrist motors of the URDF arm overlap by about 6 mm.
+- A film into a folder that exists is refused only after the run up to its start.
+
+Not done: the energy balance of seized parts on every machine (22 done) and of the other faults (every ninth kind, 19 machines, none open); how much longer a run takes with a seized part.

@@ -533,7 +533,9 @@ fn every_machine_file_passes_the_standard_suite() {
         LOSSLESS.lock().unwrap().clone()
     }
     // The pneumatic axis's cylinder rests in its end stop through the suite (it has no motor; the suite's pulse is on the
-    // servo X): its own energy and step checks are in tests/pneumatic.rs and sim_components::pneumatic.
+    // servo X): its own energy and step checks are in tests/pneumatic.rs and sim_components::pneumatic. The
+    // servo-pneumatic axis is not here: no motor says where its cylinder is, so the suite's round trip has none to
+    // make, and nothing without a loop holds it still; tests/pneumatic.rs has its budget, repeat.rs its determinism.
     let files = [
         "single-axis.toml",
         "t-gantry.toml",
@@ -544,7 +546,6 @@ fn every_machine_file_passes_the_standard_suite() {
         "stepper-servo-axis.toml",
         "induction-lift.toml",
         "pneumatic-axis.toml",
-        "servo-pneumatic-axis.toml",
     ];
     for name in files {
         let shipped = file(name);
