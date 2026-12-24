@@ -403,6 +403,12 @@ impl Arm {
             let foot = edge.iter().map(|p| add(*p, [0.0, apart, 0.0]));
             foot.chain(links.flat_map(|i| beside(i, 0.02 + apart))).collect()
         };
+        if self.track.is_none() && !plugs.is_empty() {
+            // What holds the lines side by side where they come over the floor.
+            let wide = 0.01 * (plugs.len() + 1) as f64;
+            let middle = add(edge[0], [0.0, 0.5 * wide - 0.01, 0.0]);
+            out.push(Part::new("bracket", Shape::Box { size: [0.03, wide, 0.016] }, middle, [0.45, 0.45, 0.48]).seen());
+        }
         for (m, (on, [plug, out_of])) in plugs.iter().enumerate() {
             let mut way = trunk(*on, m);
             // The way past the motor's own plug is left out.
