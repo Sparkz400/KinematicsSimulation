@@ -131,6 +131,8 @@ function Test-App {
     $env:SIM_APP_SCREENSHOT = $picture
     $env:SIM_APP_VIEW_ONLY = '1'
     $env:SIM_APP_QUALITY = 'low'
+    # The software renderer took 12 GB of the runner's 16 at the usual size, and once more than there was.
+    $env:SIM_APP_SIZE = '960x600'
     $env:WGPU_BACKEND = 'dx12'
     $env:WGPU_FORCE_FALLBACK_ADAPTER = '1'
     $run = Start-Process (Join-Path $bin 'sim-app.exe') -PassThru -RedirectStandardError "$env:RUNNER_TEMP\app.txt"
