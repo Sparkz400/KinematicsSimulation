@@ -2003,7 +2003,7 @@ pub fn label_text(model: &Model, label: &sim_core::Label) -> String {
 fn inspector(
     ui: &mut Ui,
     model: &Model,
-    scene: &Scene,
+    (scene, library): (&Scene, Option<&crate::maker_cad::Library>),
     (id, nth): (&'static str, usize),
     panels: PanelState,
     actions: &mut Vec<Action>,
@@ -2032,7 +2032,7 @@ fn inspector(
             use sim_app::model::Draw;
             actions.extend([Draw::Open(false), Draw::Select(Some(body))].map(Action::Draw));
         }
-        inspect::cad_file(ui, model, scene, (id, nth), actions);
+        inspect::cad_file(ui, model, scene, library, (id, nth), actions);
         // The labels drawn near the part are its live values.
         // shortcut: near is within 0.2 m of the part's middle, which fits drive units of a few hundred millimetres; upgrade to
         // labels naming their part when a machine puts them further away.
@@ -2150,7 +2150,7 @@ pub fn timeline(
 pub fn tools(
     ui: &mut Ui,
     model: &Model,
-    scene: &Scene,
+    (scene, library): (&Scene, Option<&crate::maker_cad::Library>),
     panels: PanelState,
     actions: &mut Vec<Action>,
     scroll: Option<f32>,
@@ -2182,7 +2182,7 @@ pub fn tools(
     area.show(ui, |ui| {
         let mut inputs = model.inputs.clone();
         if let Some(part) = panels.part {
-            inspector(ui, model, scene, part, panels, actions);
+            inspector(ui, model, (scene, library), part, panels, actions);
         }
         match panels.tools {
             ToolTab::Cycle => {

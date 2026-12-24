@@ -17,6 +17,7 @@ mod labels;
 mod lines;
 mod look;
 mod loop_view;
+mod maker_cad;
 mod marks;
 mod measure;
 mod orbit;
@@ -120,6 +121,8 @@ struct State {
     themed: bool,
     /// Where the drawn parts were told to find their CAD meshes (`MeshSource`): another, and they are drawn anew.
     meshes: MeshSource,
+    /// The user's folder of makers' CAD files, kept in the settings.
+    cad_folder: Option<String>,
     cad_files: cad_files::Files,
     /// The 3D view's rectangle in logical pixels: (left, top, right, bottom).
     view_rect: [f32; 4],
@@ -438,6 +441,9 @@ fn main() -> AppExit {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
+    state.overlays.around = hall::Surroundings::named(stored.surroundings.as_deref().unwrap_or_default());
+    state.cad_files.look_in(stored.cad_folder.as_deref());
+    state.cad_folder = stored.cad_folder;
     // Not 0 where the graphics card was lost: the draft stays, and whoever started the app is told.
     app.run()
 }
@@ -579,6 +585,7 @@ fn settings_of(state: &State) -> Settings {
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
         surroundings: Some(state.overlays.around.names()),
+        cad_folder: state.cad_folder.clone(),
         view_controls: Some(state.overlays.controls),
         rpm: Some(model.units.rpm),
         mm: Some(model.units.mm),
@@ -662,6 +669,7 @@ fn add_app(app: &mut App, model: Model) {
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
+            cad_folder: None,
             cad_files: Default::default(),
             part_ids: Vec::new(),
             view_rect: [0.0; 4],
@@ -1377,7 +1385,8 @@ fn sync_scene(
     }
     // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
     let line = state.model.views.machine_hidden();
-    let source = if line { MeshSource::default() } else { MeshSource::of(&state.model) };
+    let source =
+        if line { MeshSource::default() } else { MeshSource::with(&state.model, state.cad_files.library.as_ref()) };
     let source = MeshSource { read: state.cad_files.read, ..source };
     if ids != state.part_ids || source != state.meshes {
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
@@ -1410,9 +1419,15 @@ fn sync_scene(
             // The colour and finish are set by the move below, as the part is drawn.
             let material = materials.add(StandardMaterial::default());
             // Its simple shape until the file is read, and where it cannot be.
-            if let Some(found) = state.meshes.mesh(part.id, nth)
+            let count = ids.iter().filter(|other| **other == part.id).count();
+            if let Some(mut found) = state.meshes.found(part.id, nth, count)
                 && let Some(world) = state.cad_files.take(&found.file)
+                && let Some(lies) = found
+                    .named
+                    .as_ref()
+                    .map_or(Some(found.place), |named| state.cad_files.lie(&found.file, named, part))
             {
+                found.place = lies;
                 let at = part_transform(part).with_scale(Vec3::ONE) * found.place;
                 let entity = commands.spawn((WorldAssetRoot(world), at, CadPart(index, found.place))).id();
                 state.parts.push((entity, material));
@@ -2176,7 +2191,7 @@ fn panels(
                     ui::tools(
                         ui,
                         &state.model,
-                        scene,
+                        (scene, state.cad_files.library.as_deref()),
                         state.panels,
                         &mut actions,
                         state.scroll,
@@ -3405,6 +3420,7 @@ fn developer_hooks(
                 ortho: has("ortho"),
                 frames: has("frames"),
                 turntable: has("turntable"),
+                around: hall::Surroundings::named(&overlays),
                 quality: asked("SIM_APP_QUALITY")
                     .and_then(|id| Quality::from_id(&id))
                     .unwrap_or(state.overlays.quality),

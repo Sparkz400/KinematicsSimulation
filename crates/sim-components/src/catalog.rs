@@ -16,8 +16,8 @@ pub(crate) use elements::with_valve_keys;
 pub use elements::{ELEMENTS, Element, element_names, estimated_element_data, has_place};
 mod mechanics;
 pub use mechanics::{
-    GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, gearbox_series, guide_carriages, is_linear_motor, linear_motor_articles_for,
-    magnet_track_weight, mech_axes, motor_shaft_diameter,
+    GUIDE_CARRIAGES, GUIDE_STATIC_SAFETY, MotorShaft, gearbox_series, guide_carriages, is_linear_motor,
+    linear_motor_articles_for, magnet_track_weight, mech_axes, motor_shaft, motor_shaft_diameter, part_and_maker,
 };
 mod other_motors;
 pub use other_motors::{Circuit, induction_circuit, motor_kind, other_motor_articles};

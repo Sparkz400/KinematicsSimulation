@@ -14,6 +14,8 @@ pub struct Settings {
     pub light: Option<bool>,
     /// How much the 3D view asks of the graphics card: low, medium or high.
     pub quality: Option<String>,
+    /// The user's folder of makers' CAD files (`maker_cad`).
+    pub cad_folder: Option<String>,
     /// What is shown round the machine (`hall::Surroundings`), by name, separated by commas.
     pub surroundings: Option<String>,
     /// All rows of the 3D view's controls shown.
@@ -70,6 +72,7 @@ impl Settings {
             light: flag("light"),
             quality: text("quality"),
             surroundings: text("surroundings"),
+            cad_folder: text("cad_folder"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
@@ -102,6 +105,7 @@ impl Settings {
             ("language", &self.lang),
             ("quality", &self.quality),
             ("surroundings", &self.surroundings),
+            ("cad_folder", &self.cad_folder),
             ("config_file", &self.config_file),
             ("machine", &self.machine),
             ("folder", &self.folder),
@@ -244,6 +248,7 @@ mod tests {
             light: Some(true),
             quality: Some("high".into()),
             surroundings: Some("hall,person".into()),
+            cad_folder: Some("D:\\CAD \"new\"".into()),
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),
