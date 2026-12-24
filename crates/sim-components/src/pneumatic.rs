@@ -835,6 +835,8 @@ pub struct Pneumatic {
     driven: Vec<usize>,
     /// An obstacle's push on the machine's contact coordinates (`Machine::set_tool_force`), beside the cylinders' own.
     push: Vec<f64>,
+    /// The cylinders' own there, as the last step's end left them (`load`).
+    carried: Vec<f64>,
 }
 
 /// The signal of the power the cylinders' pistons take out of what carries them.
@@ -905,7 +907,8 @@ pub fn attach(
     for (&k, x) in driven.iter().zip(&pose[own..]) {
         cylinders[k].servo_at(*x);
     }
-    Ok(Box::new(Pneumatic { inner_base_signals: signals.len(), inner: machine, cylinders, axes, driven, push }))
+    let (inner_base_signals, carried) = (signals.len(), vec![0.0; push.len()]);
+    Ok(Box::new(Pneumatic { inner_base_signals, inner: machine, cylinders, axes, driven, push, carried }))
 }
 
 /// The id of a carrying axis that a cylinder extending at `incline` (rad, above x in the x-z plane) pushes on: a rotary one
@@ -963,7 +966,11 @@ impl Pneumatic {
                 }
             }
         }
-        force.iter_mut().zip(&self.push).for_each(|(f, p)| *f += p);
+        self.carried = force;
+        self.hand_load();
+    }
+    fn hand_load(&mut self) {
+        let force: Vec<f64> = self.carried.iter().zip(&self.push).map(|(c, p)| c + p).collect();
         self.inner.set_tool_force(&force);
     }
     /// What the cylinders' forces took out of the machine over the last step, W: a row of its energy budget (`CARRIED`).
@@ -1245,19 +1252,25 @@ impl Machine for Pneumatic {
             m.extend(c.servo.as_ref().map_or([0.0; KEPT], |s| s.kept.to_vec()));
             m.extend(c.ride.kept);
         }
+        m.extend(&self.carried);
         m
     }
     fn set_memory(&mut self, memory: &[f64]) {
         const EACH: usize = TRACK + KEPT + RIDDEN;
+        let (memory, carried) = memory.split_at(memory.len() - self.carried.len());
         let own = EACH * self.cylinders.len();
         let (inner, own) = memory.split_at(memory.len() - own);
         self.inner.set_memory(inner);
+        self.carried.copy_from_slice(carried);
         for (c, m) in self.cylinders.iter_mut().zip(own.chunks(EACH)) {
             c.track = Track::from_slice(m);
             if let Some(s) = &mut c.servo {
                 s.kept = Kept::from_slice(&m[TRACK..]);
             }
             c.ride.kept.copy_from_slice(&m[TRACK + KEPT..]);
+        }
+        if self.rides() {
+            self.hand_load();
         }
     }
     fn set_part_temperatures(&mut self, rises: &[f64]) {

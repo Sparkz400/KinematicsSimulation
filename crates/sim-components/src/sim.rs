@@ -1487,6 +1487,10 @@ impl Sim {
     /// One base step: the controller sets the windings' voltages, then windings and mechanics go through the step
     /// together (with the drives disabled, the mechanics alone without torque).
     pub fn step(&mut self) {
+        // The temperatures the last step ended with; fed back here and not after the parts warm, so that the losses
+        // the parts warmed with are those the machine reports after the step. Before the controller, whose model of the
+        // machine this is: it saw those of a step earlier, which no snapshot holds.
+        self.feed_temperatures_back();
         self.apply_faults(true);
         let place_loss = self.machine.motor_flux_loss(&self.state);
         for (k, drive) in self.control.drives.iter_mut().enumerate() {
@@ -1568,9 +1572,6 @@ impl Sim {
                 model.set_valve(k, command);
             }
         }
-        // The temperatures the last step ended with; fed back here and not after the parts warm, so that the losses
-        // the parts warmed with are those the machine reports after the step.
-        self.feed_temperatures_back();
         // The tool's speed before the step, the impact's if it finds the first contact (its push may brake the tool in
         // the step already, where it acts at the tool).
         let approach = (self.contact.is_none() && !self.obstacles.is_empty()).then(|| {
