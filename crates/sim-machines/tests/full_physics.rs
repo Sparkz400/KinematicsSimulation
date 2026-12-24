@@ -99,9 +99,15 @@ fn the_study_sets_the_cycle_against_the_full_one() {
     let judged = |cfg: &Config| {
         let mut sim = Sim::new(entry, cfg).unwrap();
         let load = analyse_cycle(&mut sim).unwrap();
-        verdicts(cfg, &load).unwrap()
+        (verdicts(cfg, &load).unwrap(), [load.duration, load.path_error_rms, load.motors[0].rms_torque])
     };
-    let (before, after) = (judged(&cfg), judged(&all.config));
+    let ((before, was), (after, now)) = (judged(&cfg), judged(&all.config));
+    let motor = (entry.build)(&cfg).unwrap().motors()[0].id;
+    let figures = [("full_cycle_time", ""), ("full_path_error_rms", ""), ("full_rms_torque", motor)];
+    for (((quantity, of), was), now) in figures.into_iter().zip(was).zip(now) {
+        let row = found.get(quantity, of).unwrap();
+        assert_eq!((row.before, row.value), (Some(was), now), "{quantity}");
+    }
     assert!(before.iter().zip(&after).any(|(a, b)| a.value != b.value));
     for v in &after {
         let row = found.rows.iter().find(|r| r.check && r.quantity == v.check).unwrap();
