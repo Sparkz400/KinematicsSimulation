@@ -5,7 +5,7 @@ default_source = "mc33_mc64_2016"
 notes = '''
 Read by: parts.buffer (sim-components catalog/elements.rs); the check ace_absorbers_are_plausible.
 Self-compensating industrial shock absorbers MC33EUM to MC64EUM with their return spring; the last digit is the range of the effective mass (0 the softest).
-energy_per_hour_j is W4 without an oil tank. The load at the end of the stroke is not printed: with the mass at the top of its range the simulator takes the force of a uniform deceleration.
+energy_per_hour_j is W4 without an oil tank. The force over the stroke is not printed: the simulator takes a linear damper that stops the energy per stroke for every mass up to the top of the range.
 '''
 
 [[sources]]
