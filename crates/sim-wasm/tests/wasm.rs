@@ -869,6 +869,11 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
 #[test]
 fn a_path_of_robot_moves_is_read_like_a_path_file() {
     let entry = sim_machines::MACHINES[1];
-    let request = |path: &str| handle(2, &format!("{}\nen path\n\n---\n{path}", entry.id));
-    assert_eq!(request("movel,0.5\nmovel,0.2\n").unwrap(), request("line,0.5\nline,0.2\n").unwrap());
+    // Without the second it was made at (`made_with`), which may pass between the two.
+    let request = |path: &str| {
+        let answer = handle(2, &format!("{}\nen path\n\n---\n{path}", entry.id)).unwrap();
+        let (before, after) = answer.split_once("date = ").expect("it says when");
+        format!("{before}{}", after.split_once("\\n").expect("a line of its own").1)
+    };
+    assert_eq!(request("movel,0.5\nmovel,0.2\n"), request("line,0.5\nline,0.2\n"));
 }

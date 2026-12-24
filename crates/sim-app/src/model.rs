@@ -2190,7 +2190,8 @@ impl Model {
     /// (the config changed meanwhile).
     pub fn segment_now(&self) -> Option<(usize, f64)> {
         let (i, since) = self.segment?;
-        Some((i, self.history.back()?.first()? - since?))
+        // A segment's start is told at its step, the next sample comes up to a sample later.
+        Some((i, (self.history.back()?.first()? - since?).max(0.0)))
     }
 
     fn forget_times(&mut self) {
