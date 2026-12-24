@@ -102,6 +102,23 @@ def test_sessions_config_and_a_misspelt_key():
     assert ks.Config(GANTRY, text=text).leaves() == ks.Config(GANTRY).leaves()
 
 
+def test_a_config_the_simulator_refuses_leaves_the_session_as_it_was():
+    """Values of the right type the machine cannot have, a part there is not, and a table put in the place of a whole one."""
+    call("create_session", name="s", machine=AXIS)
+    before = call("get_config", session="s", as_toml=True)["toml"]
+    for values, named in [
+        ({"mass.payload_kg": -1.0}, "mass.payload_kg"),
+        ({"parts.motor": "no-such-motor"}, "no-such-motor"),
+        ({"mass": {"payload_kg": 2.0}}, "mass."),
+    ]:
+        (error, text), = calls(("set_config_values", {"session": "s", "values": values}))
+        assert error and "nothing was changed" in text and named in text, text
+        assert call("get_config", session="s", as_toml=True)["toml"] == before
+    refused = before.replace("payload_kg = ", "payload_kg = -", 1)
+    (error, text), = calls(("create_session", {"name": "t", "machine": AXIS, "toml": refused}))
+    assert error and "mass.payload_kg" in text
+
+
 @pytest.mark.parametrize("machine", [pytest.param(GANTRY, marks=pytest.mark.slow), AXIS])
 def test_describe_check_analyze_margins_accuracy(machine):
     cfg = ks.Config(machine)
@@ -231,13 +248,14 @@ def test_report_and_fmu_only_inside_the_output_folder(tmp_path, monkeypatch):
         ("write_report", {"session": AXIS, "file_name": "../escape.html"}),
         ("write_report", {"session": AXIS, "file_name": "variants/../../escape.html"}),
         ("write_report", {"session": AXIS, "file_name": str(tmp_path / "absolute.html")}),
+        ("write_report", {"session": AXIS, "file_name": "axis.txt:hidden.html"}),
         ("write_report", {"session": AXIS, "file_name": "axis.exe"}),
         ("write_report", {"session": AXIS, "file_name": "axis.html"}),
         ("export_fmu", {"session": AXIS, "file_name": "axis.html"}),
     )
     assert all(error for error, _ in refused), refused
-    assert all("output folder" in t for _, t in refused[:3])
-    assert "must end in .html" in refused[3][1] and "exists" in refused[4][1] and "must end in .fmu" in refused[5][1]
+    assert all("output folder" in t for _, t in refused[:4])
+    assert "must end in .html" in refused[4][1] and "exists" in refused[5][1] and "must end in .fmu" in refused[6][1]
     assert not (tmp_path / "escape.html").exists() and not (tmp_path / "absolute.html").exists()
     # The operator may allow overwriting.
     monkeypatch.setenv("KINEMATICS_SIM_MCP_OVERWRITE", "1")
