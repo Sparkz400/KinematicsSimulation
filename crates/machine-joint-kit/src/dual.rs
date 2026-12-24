@@ -88,8 +88,8 @@ impl Dual {
         if self.arms[0].0.carries() { [0, 1] } else { [1, 0] }
     }
 
-    fn draw(&self, order: [usize; 2], q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
-        for k in order {
+    fn draw(&self, order: &[usize], q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        for &k in order {
             let ((arm, _, at), q) = (&self.arms[k], &q[k * N..(k + 1) * N]);
             let own = |all: &'static str| if k == 0 { all } else { "axis-z2" };
             let mut one = Scene { exaggeration: out.exaggeration, ..Default::default() };
@@ -259,13 +259,23 @@ impl Mechanism for Dual {
         }
     }
     fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
-        self.draw(self.order(), q, &[], &[], out);
+        self.draw(&self.order(), q, &[], &[], out);
     }
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         let long = 2.0 * self.arms[0].2[1] + 0.4;
         let plate = Shape::Box { size: [0.4, long, 0.04] };
         out.parts.push(Part::new("base", plate, [0.0, 0.0, -0.07], [0.62, 0.64, 0.68]));
-        self.draw([0, 1], q, rotors, rotor_speeds, out);
+        // What comes after an arm's flange (gripper, payload, hoses) goes from one arm to the other: last, so that every other
+        // part keeps its place in the list.
+        let mut hands = Vec::new();
+        for k in 0..2 {
+            let from = out.parts.len();
+            self.draw(&[k], q, rotors, rotor_speeds, out);
+            if let Some(hand) = out.parts[from..].iter().position(|p| p.id == "flange") {
+                hands.extend(out.parts.split_off(from + hand + 1));
+            }
+        }
+        out.parts.extend(hands);
     }
     /// The first arm's flange.
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
