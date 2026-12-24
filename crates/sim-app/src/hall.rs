@@ -184,7 +184,7 @@ fn cabinet() -> Vec<Piece> {
                 round_bar(0.03, 0.012, 0.002).moved(at(0.1, h + 0.006, d / 2.0)),
                 round_bar(0.01, 0.12, 0.001).moved(at(0.1, h + 0.07, d / 2.0)),
                 round_bar(0.028, 0.02, 0.002).moved(at(0.1, h + 0.14, d / 2.0)),
-                round_bar(0.028, 0.016, 0.003).moved(at(0.1, h + 0.318, d / 2.0)),
+                round_bar(0.028, 0.016, 0.003).moved(at(0.1, h + 0.315, d / 2.0)),
             ]),
             None,
         ),
