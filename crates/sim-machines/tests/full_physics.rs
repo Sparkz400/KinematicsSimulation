@@ -88,7 +88,8 @@ fn what_stays_off_stays_off_for_the_reason_told() {
 }
 
 /// The study's two columns are the verdicts of the config and of the full one, run here on their own; the effects come
-/// ranked; a value that is missing is named, and what is a choice stays as it was.
+/// ranked; a value that is missing is named, and what is a choice stays as it was. A verdict that turned is marked, one that
+/// did not is not.
 #[test]
 fn the_study_sets_the_cycle_against_the_full_one() {
     let entry = find("single-axis").unwrap();
@@ -105,7 +106,15 @@ fn the_study_sets_the_cycle_against_the_full_one() {
     for v in &after {
         let row = found.rows.iter().find(|r| r.check && r.quantity == v.check).unwrap();
         assert!(row.value == v.value && row.ok == Some(v.ok), "{}", v.check);
-        assert_eq!(row.before, before.iter().find(|b| b.check == v.check).map(|b| b.value), "{}", v.check);
+        let was = before.iter().find(|b| b.check == v.check);
+        assert_eq!(row.before, was.map(|b| b.value), "{}", v.check);
+        let turned = match was.map(|b| b.ok) {
+            None => "full-new",
+            Some(was) if was == v.ok => "",
+            Some(true) => "full-fails-now",
+            Some(false) => "full-passes-now",
+        };
+        assert_eq!(row.note, turned, "{}", v.check);
     }
     let shares: Vec<f64> = found.rows.iter().filter(|r| r.quantity == "full_effect_share").map(|r| r.value).collect();
     assert_eq!(shares.len(), all.on.len());
