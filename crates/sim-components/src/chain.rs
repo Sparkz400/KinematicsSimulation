@@ -837,6 +837,21 @@ pub trait Mechanism: Send {
     fn frame_momentum(&self, _q: &[f64], _qd: &[f64], _rotor_spin: &[f64]) -> Option<FrameMomentum> {
         None
     }
+    /// Beside it, for `Machine::speed_momenta`: the momentum per unit speed of each joint and per unit of each
+    /// `rotor_spin`, and on a base that turns, at `nu`, the force of the load's inertia against each joint and the torque
+    /// against each rotor per unit of its inertia (`OnBase`), added to what they hold. `false`, the default, where the
+    /// mechanism does not say, or not for such a base.
+    fn on_base(
+        &self,
+        _q: &[f64],
+        _qd: &[f64],
+        _rotor_spin: &[f64],
+        _nu: Option<&[f64; 6]>,
+        _joints: &mut [OnBase],
+        _rotors: &mut [OnBase],
+    ) -> bool {
+        false
+    }
     /// Bending modes of the load's links (effects.link_bending): its motion drives them and they move the tool; the
     /// joints feel them only where `flex_coupling` gives them two-way, else not (one-way, as `base::Based`). Their count
     /// must not change. Empty by default.
@@ -947,6 +962,25 @@ pub struct FlexCoupling {
     pub joint: Vec<f64>,
     /// V.
     pub potential: f64,
+}
+
+/// What one joint's or rotor's speed is to the base the machine stands on (`Mechanism::on_base`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnBase {
+    /// The momentum and the angular momentum about the frame's origin it gives per unit.
+    pub momentum: [f64; 6],
+    /// What the moving base puts against it.
+    pub force: f64,
+}
+
+impl OnBase {
+    pub fn times(&self, k: f64) -> Self {
+        Self { momentum: self.momentum.map(|p| k * p), force: k * self.force }
+    }
+    pub fn add(&mut self, other: &Self) {
+        self.momentum.iter_mut().zip(&other.momentum).for_each(|(a, b)| *a += b);
+        self.force += other.force;
+    }
 }
 
 impl FlexCoupling {
@@ -1952,12 +1986,83 @@ impl<M: Mechanism> JointMachine<M> {
     }
 }
 
+impl<M: Mechanism> JointMachine<M> {
+    /// `Mechanism::on_base` over the machine's `speeds`, each one's place in them and share to `put`.
+    fn on_base(&self, s: &[f64], speeds: &[usize], nu: Option<&[f64; 6]>, mut put: impl FnMut(usize, OnBase)) -> bool {
+        // (A counterweight's momentum comes on top: the base asks `frame_momentum`.)
+        if !self.balance.is_empty() {
+            return false;
+        }
+        let (n, (q, qd)) = (self.n(), self.all_joints(s));
+        let (all, passive) = (q.len(), self.passive_at() + self.passive.len());
+        let spin: Joints = self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.spin() * w).collect();
+        crate::rigid::room::<OnBase, 24, _>(all + n, |out| {
+            let (joints, rotors) = out.split_at_mut(all);
+            if !self.mechanism.on_base(&q, &qd, &spin, nu, joints, rotors) {
+                return false;
+            }
+            for (at, &state) in speeds.iter().enumerate() {
+                let joint = (0..all).find(|&i| state == if i < n { n + i } else { passive + i - n });
+                joint.into_iter().for_each(|i| put(at, joints[i]));
+                let rotor = (0..n).find(|&k| state == if self.elastic { 3 * n + k } else { n + k });
+                rotor.into_iter().for_each(|k| {
+                    let drive = &self.joints[k].drive;
+                    put(at, rotors[k].times(drive.spin() * if self.elastic { 1.0 } else { drive.ratio() }));
+                });
+            }
+            true
+        })
+    }
+}
+
 impl<M: Mechanism> Machine for JointMachine<M> {
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        turning: &mut [f64],
+    ) -> bool {
+        out.fill([0.0; 6]);
+        turning.fill(0.0);
+        self.on_base(s, speeds, nu, |at, share| {
+            (0..6).for_each(|k| out[at][k] += share.momentum[k]);
+            turning[at] += share.force;
+        })
+    }
     /// The mechanism's (`Mechanism::frame_momentum`, passive joints included), each rotor's spin from the state.
     fn frame_momentum(&self, s: &[f64]) -> Option<FrameMomentum> {
         let (q, qd) = self.all_joints(s);
         let spin: Vec<f64> = self.rotors(s).1.iter().zip(&self.joints).map(|(w, j)| j.drive.spin() * w).collect();
         self.mechanism.frame_momentum(&q, &qd, &spin).and_then(|f| self.balance.with_weights(f, &q, &qd))
+    }
+    /// The load's mass matrix (`Mechanism::dynamics`), with two-way modes theirs beside it, and the rotors.
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, (q, qd)) = (self.n(), self.all_joints(s));
+        let (all, passive) = (q.len(), self.passive_at() + self.passive.len());
+        let mass = self.load_all(&q, &Joints::zeros(all)).0;
+        let mut whole = crate::base::SpeedMass::new(speeds, out);
+        let joint = |i: usize| if i < n { n + i } else { passive + i - n };
+        match self.two_way.then(|| self.mechanism.flex_coupling(&q, &qd, self.flex_state(s).0, self.flex_state(s).1)) {
+            Some(Some(c)) => {
+                let (size, joined, bent) = (all + self.flex, c.joined(&mass, all), self.flex_at() + self.flex);
+                let at: Vec<usize> = (0..size).map(|i| if i < all { joint(i) } else { bent + i - all }).collect();
+                whole.add(&at, |r, c| joined[r * size + c]);
+            }
+            _ => {
+                let at: Short<usize, 64> = (0..all).map(joint).collect();
+                whole.add(&at, |r, c| mass[r * all + c]);
+            }
+        }
+        for (k, j) in self.joints.iter().enumerate() {
+            if self.elastic {
+                whole.add_own(3 * n + k, j.drive.rotor_inertia);
+            } else {
+                whole.add_own(n + k, j.drive.reflected_inertia());
+            }
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes

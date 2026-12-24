@@ -984,10 +984,10 @@ fn the_t_gantry_files_tilting_runs_turn_with_the_beam_as_the_crates() {
 
 /// The T-gantry's angular momentum and first moment, crate against file, over 1 s of the default cycle (the file's run,
 /// each state the crate's too; frame and leaning Z off in both, as `pair` has them). Both take moments about the same
-/// point: the place of the Z axis's centre of mass at z = 0 under the carriage at x = 0. The bodies are the same there:
-/// the Z axis at (x, 0, z), the carriage (and its chain) at (x, 0, 0.3), z_com_drop above it, which the file gives as its
-/// carriage's `offset_m`, naming geometry.z_com_drop_m (checked with it moved to 0.45 m too; before it the file had the carriage at 0: its angular momentum about y was 0.3 m * 4 kg * vx
-/// less, its first moment 1.2 kg m less). With the belt's mass off the two agree to rounding, the linear momentum and the
+/// point: the tool's tip at (0, 0), the tool pose's own. The bodies are the same there: the carriage (and its chain) at
+/// (x, 0, 0.7), z_tool_drop up, the Z axis at (x, 0, z + 0.7 - 0.3), which the file has from its `machine.lean` (checked with
+/// geometry.z_com_drop_m moved to 0.45 m and z_tool_drop_m to 0.9 m too). The inertia agrees too, each of the belt's runs at
+/// its middle, and where the process force acts. With the belt's mass off the two agree to rounding, the linear momentum and the
 /// first moment with it on too (the runs' first moment, mu sum (L0 + c q / 2) V q, has no place in it). The belt's
 /// angular momentum too, since 22 November: both take each run's mass at the middle of its straight piece between the
 /// wheels where the 3D view draws them (the carriage idlers 0.042 m beside and 0.032 m above and below the carriage's
@@ -998,8 +998,8 @@ fn the_t_gantry_files_tilting_runs_turn_with_the_beam_as_the_crates() {
 /// y over the run; now 1.1e-16.
 #[test]
 fn the_t_gantry_file_has_its_crates_angular_momentum() {
-    // The carriage's offset names geometry.z_com_drop_m, which the crate reads too: moved, the two still agree.
-    let moved = ["effects.belt_mass = false", "geometry.z_com_drop_m = 0.45"];
+    // The lean names both drops, which the crate reads too: moved, the two still agree.
+    let moved = ["effects.belt_mass = false", "geometry.z_com_drop_m = 0.45", "geometry.z_tool_drop_m = 0.9"];
     for (belt_mass, changes) in [(false, &moved[..1]), (false, &moved[..]), (true, &[][..])] {
         let [(ea, ca), (eb, cb)] = pair("t-gantry", "t-gantry.toml", changes);
         let krate = (ea.build)(&ca).unwrap();
@@ -1017,6 +1017,8 @@ fn the_t_gantry_file_has_its_crates_angular_momentum() {
             assert_close("linear momentum", &fa.linear, &fb.linear, 1e-9);
             assert_close("first moment", &fa.first_moment, &fb.first_moment, 1e-9);
             assert!(close(fa.mass, fb.mass, 1e-12), "{} against {}", fa.mass, fb.mass);
+            assert_close("inertia", &fa.inertia.concat(), &fb.inertia.concat(), 1e-9);
+            assert_close("the tool", &fa.external_at, &fb.external_at, 1e-12);
             speed = speed.max(fa.linear[0].hypot(fa.linear[2]) / fa.mass);
             for k in 0..3 {
                 worst[k] = worst[k].max((fa.angular[k] - fb.angular[k]).abs());
@@ -1024,6 +1026,39 @@ fn the_t_gantry_file_has_its_crates_angular_momentum() {
         }
         eprintln!("belt mass {belt_mass}: angular momentum apart by {worst:?} N m s, speed up to {speed} m/s");
         assert!(worst.iter().all(|w| *w < 1e-12), "{worst:?}");
+    }
+}
+
+/// The one-axis machine up a slope, crate against file: a base takes both in the tool pose's frame, x along the axis and z
+/// across it, so at 30 degrees and upright all of the frame momentum agrees, the weight -g (sin, 0, cos) and the process
+/// force included. The file had it in the scene's directions: upright its x momentum was 0 and its force along z,
+/// while the base moved the tool along x. (The wheels' spin without the belt's lumped mass is the crate's against its sign:
+/// the file's carriage hangs on the lower run, the crate's on the upper.)
+#[test]
+fn an_axis_up_a_slope_stands_in_its_own_frame_as_the_crates() {
+    for (degrees, down) in [(30.0, [0.5, 0.0, 0.75f64.sqrt()]), (90.0, [1.0, 0.0, 0.0])] {
+        let incline = format!("geometry.incline_deg = {degrees:?}");
+        let changes =
+            [&incline[..], "effects.process_force = true", "process.force_x_n = 7.0", "effects.belt_mass = false"];
+        let [(ea, ca), (eb, cb)] = pair("single-axis", "single-axis.toml", &changes);
+        let (mut a, mut b) = ((ea.build)(&ca).unwrap(), (eb.build)(&cb).unwrap());
+        let at = |m: &mut Box<dyn Machine>| {
+            m.set_dwelling(true);
+            let (mut s, mut torque) = (Vec::new(), [0.0]);
+            m.equilibrium(&[0.4], &mut s, &mut torque);
+            m.set_tool_velocity(&mut s, &[0.5]);
+            m.frame_momentum(&s).unwrap()
+        };
+        let (fa, fb) = (at(&mut a), at(&mut b));
+        assert!((fb.linear[0] - 0.5 * fb.mass).abs() < 1e-9 && fb.linear[2].abs() < 1e-12, "{:?}", fb.linear);
+        assert!((0..3).all(|k| (fb.gravity[k] + 9.80665 * down[k]).abs() < 1e-9), "{:?}", fb.gravity);
+        assert_close("linear", &fa.linear, &fb.linear, 1e-9);
+        assert_close("angular", &fa.angular.map(|l| -l), &fb.angular, 1e-9);
+        assert_close("first moment", &fa.first_moment, &fb.first_moment, 1e-9);
+        assert_close("inertia", &fa.inertia.concat(), &fb.inertia.concat(), 1e-9);
+        assert_close("gravity", &fa.gravity, &fb.gravity, 1e-9);
+        assert_close("force", &fa.external, &fb.external, 1e-9);
+        assert_close("where", &fa.external_at, &fb.external_at, 1e-9);
     }
 }
 

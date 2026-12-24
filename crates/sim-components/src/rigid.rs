@@ -309,6 +309,37 @@ pub struct BodyMotion {
     acceleration: V3,
 }
 
+/// A body as a base that moves under it carries it: its mass, its inertia about its centre along the frame's axes, and
+/// where the centre is and how it and the body move on the base.
+pub struct Carried {
+    pub mass: f64,
+    pub inertia: M3,
+    pub com: V3,
+    pub velocity: V3,
+    pub spin: V3,
+}
+
+impl Carried {
+    /// The momentum and the angular momentum about the frame's origin at the centre's velocity `v` and the turn `w`.
+    pub fn momentum(&self, (v, w): (V3, V3)) -> [f64; 6] {
+        let p = scale(v, self.mass);
+        let l = add(cross(self.com, p), mul(&self.inertia, w));
+        [p[0], p[1], p[2], l[0], l[1], l[2]]
+    }
+
+    /// What its inertia takes at its centre, force and moment, as the frame's origin moves at V and the frame turns at W
+    /// (`nu`, constant along the frame's axes), beyond what it takes on a base that stands: with c its centre, w its
+    /// spin on the base and I its inertia, m (W x (V + W x c) + 2 W x c'), and of d/dt I (W + w) + (W + w) x I (W + w),
+    /// whose W + w changes by W x w, all but w x I w: I (W x w) + W x I w + w x I W + W x I W.
+    pub fn turning(&self, nu: &[f64; 6]) -> (V3, V3) {
+        let (origin, w) = ([nu[0], nu[1], nu[2]], [nu[3], nu[4], nu[5]]);
+        let carried = add(add(origin, cross(w, self.com)), scale(self.velocity, 2.0));
+        let (own, base) = (mul(&self.inertia, self.spin), mul(&self.inertia, w));
+        let moment = add(mul(&self.inertia, cross(w, self.spin)), cross(w, add(own, base)));
+        (scale(cross(w, carried), self.mass), add(moment, cross(self.spin, base)))
+    }
+}
+
 impl BodyMotion {
     /// The velocity and the acceleration (at q'' = 0) of the body's point at `p` in the base frame.
     pub fn at(&self, p: V3) -> (V3, V3) {
@@ -372,6 +403,11 @@ impl Chain {
     fn last(&self, extra: Option<Inertial>) -> Inertial {
         let own = self.bodies.last().map(|b| b.inertial).unwrap_or_default();
         extra.map_or(own, |payload| own.merged(&payload, &IDENTITY, [0.0; 3]))
+    }
+
+    /// Body `k`'s inertial, `extra` merged into the last.
+    pub fn inertial(&self, k: usize, extra: Option<Inertial>) -> Inertial {
+        if k + 1 == self.len() { self.last(extra) } else { self.bodies[k].inertial }
     }
 
     /// Recursive Newton-Euler: the joint torques (forces for prismatic joints) that give the accelerations `qdd` at
@@ -950,6 +986,42 @@ mod tests {
                     assert!((rot[i][j] - by_hand).abs() < 3e-16, "{a} rad, {i}{j}: {} {by_hand}", rot[i][j]);
                 }
             }
+        }
+    }
+
+    /// What a base that turns takes of a body moving on it. By hand, a 2 kg point 0.5 m out along x that runs outwards at
+    /// 1 m/s on a base turning at 3 rad/s about z and shifting at 4 m/s along x: m W^2 r = 2 * 9 * 0.5 = 9 N inwards,
+    /// Coriolis' 2 m W v = 12 N along y, and the base's own shift held along its turning axes m W V = 24 N along y. And
+    /// any body: the change of its momentum in the room less the same on a base that stands, both by central differences of
+    /// +-1e-5 s of the motion c + v t, R(w t) (their h^2 1e-10 of it): F = m d/dt u + W x m u with u = V + W x c + v, and
+    /// M = d/dt L + W x L with L = R I R^T (W + w).
+    #[test]
+    fn a_turning_base_takes_the_change_of_a_bodys_momentum() {
+        let still = [[0.0; 3]; 3];
+        let point =
+            Carried { mass: 2.0, inertia: still, com: [0.5, 0.0, 0.0], velocity: [1.0, 0.0, 0.0], spin: [0.0; 3] };
+        let (force, moment) = point.turning(&[4.0, 0.0, 0.0, 0.0, 0.0, 3.0]);
+        assert_eq!((force, moment), ([-9.0, 36.0, 0.0], [0.0; 3]));
+
+        let inertia = [[0.4, 0.05, -0.02], [0.05, 0.7, 0.1], [-0.02, 0.1, 0.9]];
+        let (com, velocity, spin) = ([0.3, -0.2, 0.5], [0.4, 0.1, -0.6], [1.5, -2.0, 0.7]);
+        let body = Carried { mass: 3.0, inertia, com, velocity, spin };
+        let nu = [0.3, -0.2, 0.1, 0.5, 0.4, -0.7];
+        let wrench = |v: V3, w: V3| -> [V3; 2] {
+            let at = |t: f64| {
+                let (c, r) = (add(com, scale(velocity, t)), exp(scale(spin, t)));
+                let turned = matmul(&matmul(&r, &inertia), &transpose(&r));
+                [scale(add(add(v, cross(w, c)), velocity), body.mass), mul(&turned, add(w, spin))]
+            };
+            let (h, now) = (1e-5, at(0.0));
+            let (after, before) = (at(h), at(-h));
+            std::array::from_fn(|k| add(scale(sub(after[k], before[k]), 0.5 / h), cross(w, now[k])))
+        };
+        let (moving, standing) = (wrench([nu[0], nu[1], nu[2]], [nu[3], nu[4], nu[5]]), wrench([0.0; 3], [0.0; 3]));
+        let (force, moment) = body.turning(&nu);
+        for (got, k) in [(force, 0), (moment, 1)] {
+            let want = sub(moving[k], standing[k]);
+            assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-8), "{got:?} {want:?}");
         }
     }
 

@@ -282,10 +282,9 @@ fn the_frame_momentum_is_the_hand_calculated_one() {
     let about = f.angular[2] - (centre[0] * f.linear[1] - centre[1] * f.linear[0]);
     let hand = 1.051 * v * (r + e) * (r + e) / r + 0.2 * v * r;
     assert!((hand - 0.36968).abs() < 1e-5, "{hand}");
-    // The curve's table turns its chord by 1 / 2000 of pi between two points: the heading within that of the hand's.
-    assert!((about / hand - 1.0).abs() < 1e-6, "{about} N m s about the arc's centre against {hand}");
+    assert!((about / hand - 1.0).abs() < 1e-9, "{about} N m s about the arc's centre against {hand}");
     let speed = f.linear[0].hypot(f.linear[1]);
-    assert!((speed / (1.051 * v * (1.0 + e / r) + 0.2 * v) - 1.0).abs() < 1e-6, "{speed}");
+    assert!((speed / (1.051 * v * (1.0 + e / r) + 0.2 * v) - 1.0).abs() < 1e-9, "{speed}");
     // Its first moment moves at its momentum with the mass centre outside, at the middle of the axes, and on the shipped
     // clothoid where the rollers straddle its start (by central differences over +-1 us at 1.5 m/s).
     for at in [&[][..], &["mass.centre_offset_m = 0.035"]] {
@@ -303,6 +302,33 @@ fn the_frame_momentum_is_the_hand_calculated_one() {
         for k in 0..2 {
             let moved = (after.first_moment[k] - before.first_moment[k]) / (2.0 * h);
             assert!((moved - now.linear[k]).abs() < 1e-6 * now.linear[k].abs().max(1.0), "{s}, {k}: {moved} {now:?}");
+        }
+    }
+}
+
+/// A mover through a curve pulls the base towards the arc's centre with m v^2 / R at every place, not in pulses at the
+/// points of the curve's table: no clothoid, R = 0.1303 m, 1.251 kg at 2 m/s: 1.251 * 4 / 0.1303 = 38.4037 N. The rate of
+/// the momentum as the base takes it, over +-1 us (one-way at v), at 1000 places of the arc;
+/// the central difference's own error (v h / R)^2 / 6 is 4e-11.
+#[test]
+fn a_mover_pulls_the_base_evenly_through_a_curve() {
+    let (m, v, h) = (track(&["track.clothoid_m = 0.0"]), 2.0, 1e-6);
+    let mv = m.movers();
+    let (mut q, mut qd, mut rotor) = (mv.start.clone(), vec![0.0; mv.start.len()], vec![0.0; mv.start.len()]);
+    (qd[0], rotor[0]) = (v, 0.2 * v);
+    let apex = mv.track.point(mv.track.straight + 0.5 * mv.track.curve);
+    let centre = [apex[0] - 0.1303, apex[1]];
+    for i in 1..1000 {
+        let s = mv.track.straight + mv.track.curve * i as f64 / 1000.3;
+        let [before, after] = [-h, h].map(|dt| {
+            q[0] = s + v * dt;
+            mv.frame_momentum(&q, &qd, &rotor).unwrap().linear
+        });
+        let place = mv.track.point(s);
+        for k in 0..2 {
+            let hand = 38.4037 * (centre[k] - place[k]) / 0.1303;
+            let force = (after[k] - before[k]) / (2.0 * h);
+            assert!((force - hand).abs() < 1e-3, "{force} N against {hand} at {s} m");
         }
     }
 }

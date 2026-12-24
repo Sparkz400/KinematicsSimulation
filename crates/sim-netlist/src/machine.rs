@@ -511,6 +511,13 @@ pub struct ConfigMachine {
     /// lumped on each belt pulley (at its radius).
     run_mass: f64,
     lump: f64,
+    /// First moment of those runs with every axis at 0, about the origin of the bodies' places (`frame_momentum`), kg m.
+    run_rest: [f64; 3],
+    /// Each section's `route_waypoints` and `plane`, found once.
+    routes: Vec<Vec<Waypoint>>,
+    planes: Vec<[usize; 3]>,
+    /// How the tool pose's x, y and z lie in the bodies' frame, where they are square to each other (`base::whole_frame`).
+    pose_axes: Option<[[f64; 3]; 3]>,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
     brake_engaged: bool,
@@ -1238,7 +1245,18 @@ impl ConfigMachine {
                 }
             })
             .collect();
-        Ok(Self {
+        // The tool's straight axes by their ids, as a base's moves shift them (`Machine::base_shift`).
+        let shown = sim_core::BASE_AXES[0].map(|id| {
+            let at = axes.iter().position(|a: &AxisInfo| a.id == id && a.unit != "rad");
+            at.map_or([0.0; 3], |i| dirs[i])
+        });
+        let whole = sim_components::base::whole_frame(shown);
+        let square = (0..3).all(|k| dot(&whole[k], &whole[(k + 1) % 3]).abs() < 1e-9);
+        let mut machine = Self {
+            pose_axes: square.then_some(whole),
+            run_rest: [0.0; 3],
+            routes: Vec::new(),
+            planes: Vec::new(),
             elastic,
             g: gravity,
             g_along: (0..d).map(|i| straight(i, gravity * incline[i.min(n - 1)].sin())).collect(),
@@ -1326,7 +1344,51 @@ impl ConfigMachine {
             worms,
             balance: Balance::default(),
             weights: Vec::new(),
+        };
+        machine.planes = (0..machine.sections.len()).map(|s| machine.section_plane(s)).collect();
+        machine.routes = (0..machine.sections.len()).map(|s| machine.section_route(s)).collect();
+        if machine.run_mass > 0.0 {
+            for (span, ends) in machine.spans.iter().zip(machine.run_ends(&vec![0.0; machine.n()])) {
+                if let (Some(_), Some([(_, a), (_, b)])) = (&span.velocity, ends) {
+                    let m = machine.run_mass * span.length;
+                    (0..3).for_each(|k| machine.run_rest[k] += m * 0.5 * (a[k] + b[k]));
+                }
+            }
+        }
+        Ok(machine)
+    }
+
+    /// `f` from the bodies' frame into the tool pose's: its x, y and z may run along other directions there (one axis
+    /// up an incline), and be a left hand (`x` along the second axis), whose turns and angular momenta count the other way.
+    /// `None` where they are not square to each other: such a machine cannot stand on a compliant base.
+    fn in_pose_axes(&self, f: sim_core::FrameMomentum) -> Option<sim_core::FrameMomentum> {
+        let e = self.pose_axes?;
+        let own = |i: usize, k: usize| if i == k { 1.0 } else { 0.0 };
+        if (0..3).all(|i| (0..3).all(|k| (e[i][k] - own(i, k)).abs() < 1e-12)) {
+            return Some(f);
+        }
+        let on = |v: [f64; 3]| e.map(|e| dot(&e, &v));
+        let hand = dot(&cross(e[0], e[1]), &e[2]);
+        let half = f.inertia.map(on);
+        Some(sim_core::FrameMomentum {
+            linear: on(f.linear),
+            angular: on(f.angular).map(|l| hand * l),
+            mass: f.mass,
+            first_moment: on(f.first_moment),
+            inertia: e.map(|e| std::array::from_fn(|j| (0..3).map(|k| e[k] * half[k][j]).sum())),
+            gravity: on(f.gravity),
+            external: on(f.external),
+            external_at: on(f.external_at),
         })
+    }
+    /// The workpiece rides on a table of the machine (`machine.tcp`'s `table`).
+    fn carries_workpiece(&self) -> bool {
+        self.tcp.as_ref().is_some_and(|t| !t.table.is_empty())
+    }
+    /// How far the tool's tip hangs under the place of the tool's axes (`machine.lean`'s `tool_drop_m`), m: 0 without it, and
+    /// with a tcp, which says where the tip is itself.
+    fn tip_drop(&self) -> f64 {
+        self.lean_node.as_ref().filter(|_| self.tcp.is_none()).map_or(0.0, |l| l.tool_drop)
     }
 
     /// The angle and speed of motor kk's gearbox output in the elastic model: its pulley's, or the axis's that its
@@ -3284,8 +3346,11 @@ impl ConfigMachine {
         let cs: Vec<&[f64]> = self.sections.iter().map(|s| &s.c[..]).collect();
         crate::netlist::default_plane(&cs, &self.dirs)
     }
-    /// The plane section `s`'s belt runs in: its `plane`, else the default (`belt_plane`).
     fn plane(&self, s: usize) -> [usize; 3] {
+        self.planes[s]
+    }
+    /// The plane section `s`'s belt runs in: its `plane`, else the default (`belt_plane`).
+    fn section_plane(&self, s: usize) -> [usize; 3] {
         self.sections[s].plane.unwrap_or_else(|| self.belt_plane())
     }
     /// The plane a wheel turns in: that of the first section its pulley feeds or whose route runs past it (the
@@ -3335,7 +3400,7 @@ impl ConfigMachine {
     /// waypoints; `None` for a section whose span count is not the route's pairs, and for a pair with no straight piece.
     fn run_ends(&self, q: &[f64]) -> Vec<Option<[(Waypoint, [f64; 3]); 2]>> {
         let mut next = vec![0usize; self.sections.len()];
-        let routes: Vec<Vec<Waypoint>> = (0..self.sections.len()).map(|s| self.route_waypoints(s)).collect();
+        let routes = &self.routes;
         let mut count = vec![0usize; self.sections.len()];
         self.spans.iter().for_each(|span| count[span.section] += 1);
         self.spans
@@ -3377,7 +3442,7 @@ impl ConfigMachine {
         let (route, plane) = (self.route_waypoints(s), self.plane(s));
         let mut wheels: Vec<(Wheel, [f64; 3])> = route.iter().map(|&w| self.drawn_wheel(w, q, plane)).collect();
         let mut rides: Vec<Vec<bool>> = route.iter().map(|w| self.rides_on(*w)).collect();
-        if let ([_, _], Some(at)) = (&route[..], self.far_idler())
+        if let ([_, _], Some(at)) = (route, self.far_idler())
             && self.sections[s].c[0] < 0.0
         {
             let far = Wheel {
@@ -3471,7 +3536,7 @@ impl ConfigMachine {
     /// (`wrap_neighbours`' rule), as polylines with the section that ends there; none where a pulley does not end one
     /// route and start another.
     fn pulley_wraps(&self, q: &[f64]) -> Vec<(usize, Vec<[f64; 3]>)> {
-        let routes: Vec<Vec<Waypoint>> = (0..self.sections.len()).map(|s| self.route_waypoints(s)).collect();
+        let routes = &self.routes;
         (0..self.m())
             .filter(|&kk| self.direct[kk].is_none())
             .filter_map(|kk| {
@@ -3507,9 +3572,13 @@ impl ConfigMachine {
         if self.route_waypoints(sec).last() == Some(&Waypoint::Pulley(kk)) { -f } else { f }
     }
 
+    fn route_waypoints(&self, s: usize) -> &[Waypoint] {
+        &self.routes[s]
+    }
+
     /// The waypoints a section's belt runs through: its `route`, else its pulleys and the body it is clamped to (the
     /// one that moves with most of the axes its length changes with, and the fewest others).
-    fn route_waypoints(&self, s: usize) -> Vec<Waypoint> {
+    fn section_route(&self, s: usize) -> Vec<Waypoint> {
         let sec = &self.sections[s];
         let mut route = sec.route.clone();
         if route.is_empty() {
@@ -3577,8 +3646,10 @@ impl ConfigMachine {
 }
 
 impl Machine for ConfigMachine {
+    /// In the tool pose's frame: summed up in the frame of the bodies' places, then moved by how far the tool's tip hangs
+    /// under them (`tip_drop`) and turned onto the pose's axes (`in_pose_axes`).
     /// Each body moving with its axes (an axis with the id x, y or z along that direction), over ground with the frame's
-    /// sway and the lean; the frame's own mass in its sway; a rotary axis's inertia turning about its own axis; the process
+    /// sway and the lean, the leaning body's centre of mass its `com_drop_m` under its place; the frame's own mass in its sway; a rotary axis's inertia turning about its own axis; the process
     /// force on the tool, each along its axis's direction (`dirs`, whatever the axis's id). The belt drives' spin: a
     /// pulley, its rotor and the idlers turn about the normal of the belt's plane (`belt_plane`), a screw's rotor against
     /// its axis, I w each. The sense of a wheel: the belt along its section's route turns it as its `clockwise` says (seen
@@ -3641,6 +3712,9 @@ impl Machine for ConfigMachine {
             if let Some(lean) = self.lean.as_ref().filter(|l| l.body == b) {
                 let (e, (x, dx)) = (self.dirs[lean.axis], self.leaning(s));
                 (0..3).for_each(|k| (r[k], w[k]) = (r[k] + x * e[k], w[k] + dx * e[k]));
+            }
+            if let Some(lean) = self.lean_node.as_ref().filter(|l| l.body == b) {
+                r[2] -= lean.com_drop;
             }
             // The bodies that move along the beam hang w lower with it.
             if let Some(beam) = self.beam.as_ref().filter(|beam| body.axes[beam.axis]) {
@@ -3719,6 +3793,17 @@ impl Machine for ConfigMachine {
                 (Some(Direct { kind: DirectKind::Rotary(_), axis, .. }), _) => {
                     ax(rotary_axis(*axis), rotor_speed[kk], self.j_rotor[kk]);
                 }
+                // The forcer goes along its axis at the rotor's speed, its mass the rotor's inertia; the axes that carry
+                // that one have it in their bodies' masses.
+                (Some(Direct { kind: DirectKind::Linear { forcer, .. }, axis, .. }), _) => {
+                    let e = self.dirs[*axis];
+                    sim_components::base::add_point(
+                        &mut f,
+                        *forcer,
+                        e.map(|e| q[*axis] * e),
+                        e.map(|e| rotor_speed[kk] * e),
+                    );
+                }
                 _ => {}
             }
         }
@@ -3735,12 +3820,13 @@ impl Machine for ConfigMachine {
         }
         // The belt's runs (`runs_mass`), each at V_s v over ground and the sway on top: momentum mu sum L_s y_s, and the
         // first moment mu sum (L0_s + c_s . q / 2) V_s q, whose rate that is (the belt's runs being one piece), with
-        // mu L e u of the sway.
+        // mu L e u of the sway, from what it is with every axis at 0 (`run_rest`). Its inertia is each run's at its middle.
         // The runs' angular momentum, m_s x (mu L_s y_s) about the origin of the bodies' places, from where each run lies
         // (`run_ends`, the middle of its straight piece, the sway on top).
         if self.run_mass > 0.0 {
             let (e, (u, du)) = (self.sway_direction(), self.sway(s));
             let ends = self.run_ends(q);
+            (0..3).for_each(|k| f.first_moment[k] += self.run_rest[k]);
             // With the beam's mode the runs riding on it (`riding_share`) go down by their share of w: the vertical ones
             // whole, the tilting ones by w / 2 on average. A tilting run's point at the share xi of the way from its
             // fixed end f to the end c on the carriage goes down by xi w: its first moment is w / 2 at the middle, its
@@ -3770,6 +3856,7 @@ impl Machine for ConfigMachine {
                 f.mass += weight;
                 if let (Some(m), Some([(wa, a), (wb, b)])) = (middle, ends) {
                     let at = std::array::from_fn(|k| m[k] + e[k] * u - share * dev * up[k]);
+                    sim_components::base::add_inertia(&mut f, &sim_components::base::point_inertia(weight, at));
                     let mut turning = cross(at, y);
                     // A tilting run: its w' at the weighted point, a sixth of the run from the middle towards the carriage.
                     if share == 0.5 && rides(wa) != rides(wb) {
@@ -3783,14 +3870,128 @@ impl Machine for ConfigMachine {
             }
         }
         // The process force acts on the tool along the axes' directions, at the tool's place over ground. An obstacle's
-        // push is not in it: a compliant base takes it through the tool's shift (`base::Based`).
-        for (i, force) in self.dwelling_force().iter().enumerate().take(n) {
-            (0..3).for_each(|k| f.external[k] += *force * self.dirs[i][k]);
+        // push is not in it: a compliant base takes it through the tool's shift (`base::Based`). On a workpiece that a
+        // table of the machine carries it pushes the table back as hard: nothing from outside.
+        let drop = self.tip_drop();
+        if !self.carries_workpiece() {
+            for (i, force) in self.dwelling_force().iter().enumerate().take(n) {
+                (0..3).for_each(|k| f.external[k] += *force * self.dirs[i][k]);
+            }
+            f.external_at[2] = -drop;
+            for i in (0..n).filter(|&i| self.axes[i].unit != "rad") {
+                (0..3).for_each(|k| f.external_at[k] += pos[i] * self.dirs[i][k]);
+            }
         }
-        for i in (0..n).filter(|&i| self.axes[i].unit != "rad") {
-            (0..3).for_each(|k| f.external_at[k] += pos[i] * self.dirs[i][k]);
+        self.in_pose_axes(f.moved([0.0, 0.0, drop]))
+    }
+    /// With a table under the workpiece the pose is on the workpiece: the tip is where the machine's axes have it.
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        if let Some(t) = self.tcp.as_ref().filter(|_| self.carries_workpiece()) {
+            let q = self.joints(tool_pose);
+            let tip = self.turned_by(&t.rotaries, &q, t.tool);
+            return std::array::from_fn(|k| q[t.axes[k]] + tip[k]);
         }
-        Some(f)
+        sim_core::place_on_axes(&self.axes, tool_pose)
+    }
+    /// A table under the workpiece stands on the base too: the base takes tool and workpiece along alike.
+    fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
+        if self.carries_workpiece() {
+            return out.fill(0.0);
+        }
+        sim_core::shift_on_axes(&self.axes, self.tool_place(tool_pose), pivot, shift, out);
+    }
+    /// Of a base that shifts, the slopes of `frame_momentum`'s linear momentum, term by term as it has them.
+    fn speed_momenta(
+        &self,
+        s: &[f64],
+        speeds: &[usize],
+        nu: Option<&[f64; 6]>,
+        out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
+        let Some(axes) = self.pose_axes.filter(|_| nu.is_none()) else { return false };
+        out.fill([0.0; 6]);
+        let (q, vel) = (self.positions(s).0, self.vel());
+        let sway = self.frame.as_ref().map(|fr| (fr, self.dirs[fr.axis], vel + self.frame_at()));
+        let beam = self.beam.as_ref().map(|b| (b, self.dirs[b.vertical], vel + self.beam_at()));
+        let mut add = |at: usize, m: f64, e: [f64; 3]| {
+            sim_components::base::add_momentum(speeds, out, at, axes.map(|axis| m * dot(&axis, &e)));
+        };
+        let mut place = q.to_vec();
+        if let Some((fr, e, at)) = sway {
+            place[fr.axis] += self.sway(s).0;
+            add(at, fr.mass, e);
+        }
+        for i in (0..self.n()).filter(|&i| self.chain_axes[i]) {
+            let m = self.chain.mass(q[i]).0;
+            add(vel + i, m, self.dirs[i]);
+            if let Some((_, e, at)) = sway.filter(|(fr, ..)| fr.axis == i) {
+                add(at, m, e);
+            }
+        }
+        let mut beam_done = false;
+        for (b, body) in self.bodies.iter().enumerate() {
+            let m = self.body_mass(body);
+            for (i, column) in self.body_jacobian(body, &place).into_iter().enumerate() {
+                add(vel + i, m, column);
+                if let Some((_, _, at)) = sway.filter(|(fr, ..)| fr.axis == i && body.axes[i]) {
+                    add(at, m, column);
+                }
+            }
+            if let Some((_, e, at)) = sway.filter(|(fr, ..)| !body.axes[fr.axis]) {
+                add(at, m, e);
+            }
+            if let Some(lean) = self.lean.as_ref().filter(|l| l.body == b) {
+                add(vel + self.lean_at(), m, self.dirs[lean.axis]);
+            }
+            if let Some(&(_, axis, ratio)) = self.weights.iter().find(|w| w.0 == b) {
+                add(vel + axis, -ratio * m, [0.0, 0.0, 1.0]);
+            }
+            if let Some((mode, up, at)) = beam.filter(|(mode, ..)| body.axes[mode.axis]) {
+                add(at, -m, up);
+                if !body.axes[mode.vertical] && !std::mem::replace(&mut beam_done, true) {
+                    let (x, p0) = (q[mode.axis], |x: f64| mode.shape_moments(x)[0]);
+                    add(at, -p0(x), up);
+                    add(vel + mode.axis, -(p0(x + 1e-6) - p0(x - 1e-6)) / 2e-6 * self.deflection(s).0, up);
+                }
+            }
+        }
+        for (kk, d) in self.direct.iter().enumerate() {
+            if let Some(Direct { kind: DirectKind::Linear { forcer, .. }, axis, .. }) = d {
+                let at = if self.elastic { self.n() + self.m() + kk } else { *axis };
+                add(vel + at, *forcer, self.dirs[*axis]);
+            }
+        }
+        for span in self.spans.iter().filter(|_| self.run_mass > 0.0) {
+            let Some(rows) = &span.velocity else { continue };
+            let weight = self.run_mass * (span.length + dot(&span.c, q));
+            (0..self.n()).for_each(|i| add(vel + i, weight, rows.each_ref().map(|row| row[i])));
+            sway.iter().for_each(|&(_, e, at)| add(at, weight, e));
+            if let Some((mode, up, at)) = beam {
+                add(at, -weight * riding_share(span, up, mode).unwrap_or(0.0), up);
+            }
+        }
+        true
+    }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (n, m, v) = (self.n(), self.m(), self.vel());
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        let mut rates: Vec<usize> = (v..v + n).collect();
+        if !self.elastic {
+            let mass = self.rigid_mass(&s[..n]);
+            all.add(&rates, |r, c| mass[r][c]);
+            return true;
+        }
+        rates.extend(self.frame.as_ref().map(|_| v + self.frame_at()));
+        rates.extend(self.lean.as_ref().map(|_| v + self.lean_at()));
+        rates.extend(self.beam.as_ref().map(|_| v + self.beam_at()));
+        let mass = self.elastic_mass(&s[..n]);
+        all.add(&rates, |r, c| mass[r][c]);
+        for kk in 0..m {
+            all.add_own(v + n + kk, self.j_pulley[kk]);
+            all.add_own(v + n + m + kk, self.j_rotor[kk]);
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -4656,7 +4857,8 @@ impl Machine for ConfigMachine {
         self.draw(s, out);
     }
 
-    /// The tool's tip: where the straight axes put the rotaries, plus the tool turned by them.
+    /// The tool's tip: where the straight axes put the rotaries, plus the tool turned by them; `tip_drop` under the axes'
+    /// place where the tool hangs on a leaning body.
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         let q = self.joints(tool_pose);
         let mut p = self.scene_at(&q, &vec![true; self.n()]);
@@ -4664,6 +4866,7 @@ impl Machine for ConfigMachine {
             let tip = self.turned_by(&t.rotaries, &q, t.tool);
             (0..3).for_each(|k| p[k] += tip[k]);
         }
+        p[2] -= self.tip_drop();
         Some(p)
     }
 

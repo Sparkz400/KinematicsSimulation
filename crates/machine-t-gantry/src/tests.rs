@@ -2481,7 +2481,7 @@ fn the_idlers_ride_on_the_speed_along_the_beam_alone() {
 fn the_belt_hangs_as_deep_as_its_runs_are_long() {
     let m = machine(lossless_config(), &[]);
     assert!(m.belt.mass_per_m == 0.1 && m.span_min == 0.15 && m.axes[0].max == 1.0 && m.axes[1].max == 0.5);
-    let l = m.belt_angular(0.5, 0.0, 0.0, [2.0, 0.0, 0.0]);
+    let l = TGantry::belt_angular(&m.belt_pieces(0.5, 0.0, 0.0), [2.0, 0.0, 0.0]);
     assert!((l + 0.0620).abs() < 6e-4, "{l} N m s");
 }
 
@@ -2543,7 +2543,7 @@ fn the_belt_angular_momentum_is_the_sum_over_its_runs() {
             mu * lengths[k] * (mz * (speeds[k][0] + vq) - mx * speeds[k][1])
         })
         .sum();
-    let got = m.belt_angular(xc, sway, z, [vx, vz, vq]);
+    let got = TGantry::belt_angular(&m.belt_pieces(xc, sway, z), [vx, vz, vq]);
     assert!((got - by_hand).abs() < 1e-15 * by_hand.abs().max(1.0), "{got} against {by_hand}");
 }
 
@@ -2655,4 +2655,40 @@ fn tearing_the_belt_takes_its_strain_energy_out_of_the_machine() {
     assert!(stored > 0.0 && (lost - stored).abs() < 0.01 * stored, "{lost} J lost, by hand {stored} J");
     // And a part the machine does not have is not taken.
     assert!(!m.set_fault("belt.4", "cut", 1.0) && !m.set_fault("belt.1", "friction", 1.0));
+}
+
+/// Everything a base feels, in the tool pose's frame, by hand. At (0.5, 0.2) m without the belt's mass: the tip is at 0.2 m,
+/// the carriage (4 kg) 0.7 m over the tip's 0, the Z axis with its payload (7 kg) at 0.2 + 0.7 - 0.3 = 0.6 m. X at 2 m/s and Z at
+/// 1 m/s, the wheels held still: about y 4 x 0.7 x 2 + 7 (0.6 x 2 - 0.5 x 1) = 10.5 N m s; the first moment
+/// (11 x 0.5, 0, 4 x 0.7 + 7 x 0.6) = (5.5, 0, 7) kg m; the inertia about y 11 x 0.25 + 4 x 0.49 + 7 x 0.36 = 7.23 kg m^2 and
+/// off the diagonal -0.5 x 7 = -3.5; the process force at the tip. (With the Z axis at z, the carriage at 0.3 m and the force
+/// 0.4 m under the tip: 1.7 N m s, 2.6 kg m, a lever of -0.2 m.)
+/// The belt adds its 0.42 kg: 0.26 kg level with the carriage, the runs up to the clamp 2 x 0.015 kg at 0.0895 m over it and down to the
+/// bottom idler 2 x 0.065 kg at 0.341 m under it at z = 0 (`the_belt_hangs_as_deep_as_its_runs_are_long`): 0.42 x 0.7 +
+/// 0.002685 - 0.04433 = 0.25235 kg m, and 0.16 kg per metre of z.
+#[test]
+fn the_base_feels_the_t_gantry_in_the_tool_poses_frame() {
+    let at = |belt: bool, z: f64| {
+        let on = format!("effects.belt_mass = {belt}");
+        let mut m = machine(lossless_config(), &[&on, "effects.process_force = true", "process.force_x_n = 7.0"]);
+        m.set_dwelling(true);
+        let (mut s, mut torque) = (Vec::new(), [0.0; 2]);
+        m.equilibrium(&[0.5, z], &mut s, &mut torque);
+        (s[V + X], s[V + Z]) = (2.0, 1.0);
+        m.frame_momentum(&s).unwrap()
+    };
+    let near =
+        |got: f64, want: f64, by: f64, what: &str| assert!((got - want).abs() < by, "{what}: {got}, by hand {want}");
+    let f = at(false, 0.2);
+    near(f.angular[1], 10.5, 1e-9, "N m s about y");
+    near(f.first_moment[0], 5.5, 1e-9, "kg m along x");
+    near(f.first_moment[2], 7.0, 1e-9, "kg m along z");
+    near(f.inertia[1][1], 7.23, 1e-9, "kg m^2 about y");
+    near(f.inertia[0][2], -3.5, 1e-9, "kg m^2 xz");
+    assert_eq!((f.external[0], f.external_at[1]), (7.0, 0.0));
+    near(f.external_at[0], 0.5, 1e-9, "the tip's x");
+    near(f.external_at[2], 0.2, 1e-9, "the tip's height");
+    let belt = |z: f64| at(true, z).first_moment[2] - at(false, z).first_moment[2];
+    near(belt(0.0), 0.25235, 1e-4, "kg m of belt");
+    near(belt(0.2) - belt(0.0), 0.16 * 0.2, 1e-9, "kg m more at z = 0.2 m");
 }

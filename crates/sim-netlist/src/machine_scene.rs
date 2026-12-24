@@ -543,6 +543,7 @@ impl ConfigMachine {
         if let Some(t) = &self.tcp {
             tool = add(tool, self.turned_by(&t.rotaries, &q, t.tool));
         }
+        tool[2] -= self.tip_drop();
         out.tool = Some(add(tool, shift));
     }
 }

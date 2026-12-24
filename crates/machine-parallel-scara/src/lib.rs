@@ -253,8 +253,11 @@ impl Extra {
     }
 }
 
-/// How far the tool's flange hangs below the plate with the stroke at its top (or without a stroke), m (view only).
+/// How far the tool's flange hangs below the plate with the stroke at its top (or without a stroke), m, and how thick it
+/// is down to its underside, the tool's place: as drawn, and where the arms are over the tool on a compliant base
+/// (`frame_momentum`). [estimate] a flange clear of the forearms' joints.
 const TOOL_DROP: f64 = 0.1;
+const FLANGE: f64 = 0.02;
 
 pub struct ParallelScara {
     legs: Legs,
@@ -929,8 +932,8 @@ impl Machine for ParallelScara {
         (0..2).map(leg).collect()
     }
     /// In the tool's frame (x, y in the plane, z up): the plate with all it carries at the tool's (x, y), of it the Z
-    /// stroke's carriage and payload moving up at the tool's z; the arms turning about their joints at +-base radius,
-    /// about -+z, their rotors with them; the stroke's rotor, the tool's turn and its rotor about z.
+    /// stroke's carriage and payload moving up at the tool's z; the rest in the arms' plane, which lies above every place of
+    /// the tool (`flange_z`); the arms turning about their joints at +-base radius, about -+z, their rotors with them; the stroke's rotor, the tool's turn and its rotor about z.
     fn frame_momentum(&self, s: &[f64]) -> Option<sim_core::FrameMomentum> {
         use sim_components::base::{add_point, add_spin, add_turning};
         let mut f = sim_core::FrameMomentum { gravity: [0.0, 0.0, -self.g], ..Default::default() };
@@ -938,6 +941,7 @@ impl Machine for ParallelScara {
         let (p, j) = self.pose(t);
         let pv = mul(&j, w);
         let mut plate = self.m_nt();
+        let plane = FLANGE - self.flange_z(&vec![0.0; self.axes.len()]);
         let rotor_speed = self.rotors(s).1;
         for (e, x) in self.extras.iter().enumerate() {
             let state = self.extra_state(s, e);
@@ -956,20 +960,43 @@ impl Machine for ParallelScara {
         // the split puts at the elbow and at the plate beyond those sixths:
         let (la, m_fb) = (self.legs.la, self.m_forearms);
         let (at_elbow, at_plate) = ((self.forearm_share - 1.0 / 6.0) * m_fb, (5.0 / 6.0 - self.forearm_share) * m_fb);
-        add_point(&mut f, plate - 2.0 * at_plate, [p[0], p[1], 0.0], [pv[0], pv[1], 0.0]);
+        add_point(&mut f, plate - 2.0 * at_plate, [p[0], p[1], plane], [pv[0], pv[1], 0.0]);
         for k in 0..2 {
             let (side, (sin, cos)) = (SIDE[k], t[k].sin_cos());
             let (dir, ddir) = ([side * cos, -sin, 0.0], [-side * sin, -cos, 0.0]);
-            let joint = [side * self.base_radius, 0.0, 0.0];
+            let joint = [side * self.base_radius, 0.0, plane];
             let (inertia, moment) = (self.arm_inertia - la * la * at_elbow, self.arm_moment - la * at_elbow);
             add_turning(&mut f, joint, dir, ddir, w[k], inertia, moment);
-            let end = [p[0] + side * self.platform_radius, p[1], 0.0];
+            let end = [p[0] + side * self.platform_radius, p[1], plane];
             let middle: [f64; 3] = std::array::from_fn(|i| 0.5 * (joint[i] + la * dir[i] + end[i]));
             let speed: [f64; 3] = std::array::from_fn(|i| 0.5 * (la * w[k] * ddir[i] + [pv[0], pv[1], 0.0][i]));
             add_point(&mut f, 2.0 / 3.0 * m_fb, middle, speed);
             add_spin(&mut f, [0.0, 0.0, -side], self.joints[k].rotor_inertia, rotor_speed[k]);
         }
         Some(f)
+    }
+    fn speed_mass(&self, s: &[f64], speeds: &[usize], out: &mut [f64]) -> bool {
+        let (t, w) = self.arms(s);
+        let mass = self.load(t, w).0;
+        let mut all = sim_components::base::SpeedMass::new(speeds, out);
+        all.add(&[2, 3], |r, c| mass[r][c]);
+        for (k, joint) in self.joints.iter().enumerate() {
+            if self.elastic {
+                all.add_own(6 + k, joint.rotor_inertia);
+            } else {
+                all.add_own(2 + k, joint.reflected_inertia());
+            }
+        }
+        for (e, x) in self.extras.iter().enumerate() {
+            let at = self.planar_len() + self.extra_len() * e;
+            all.add_own(at + 1, x.mass(self.payload_share));
+            if self.elastic {
+                all.add_own(at + 4, x.joint.rotor_inertia);
+            } else {
+                all.add_own(at + 1, x.joint.reflected_inertia());
+            }
+        }
+        true
     }
     fn axes(&self) -> &[AxisInfo] {
         &self.axes
@@ -1607,7 +1634,7 @@ impl Machine for ParallelScara {
 
     /// The underside of the tool's flange.
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
-        Some([tool_pose[0], tool_pose[1], self.flange_z(tool_pose) - 0.02])
+        Some([tool_pose[0], tool_pose[1], self.flange_z(tool_pose) - FLANGE])
     }
 
     /// The plate, the quill, the tool's flange and the payload under it, where `scene` draws them. The forearms are left

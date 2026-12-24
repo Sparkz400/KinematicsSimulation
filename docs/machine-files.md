@@ -265,7 +265,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | `body` | `mass_kg` | required | mass, kg |
 | | `payload_kg` | | payload it carries while `effects.payload` is on and the gripper holds it, kg |
 | | `axes` | required | the axes it moves with; rotary axes among them carry it round, the first outermost |
-| | `offset_m` | | its centre of mass from where its axes put it, `[x, y, z]`, m: on rotary axes from where their axes meet at angle 0, turning with them ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)); on straight axes alone a constant offset that only its place in the frame momentum takes (the T-gantry's carriage `geometry.z_com_drop_m` above its Z axis: each entry of a point, here and in every `at_m`, `tool_m` and `table_pivot_m`, is a number or the path of one, as a number field) |
+| | `offset_m` | | its centre of mass from where its axes put it, `[x, y, z]`, m: on rotary axes from where their axes meet at angle 0, turning with them ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)); on straight axes alone a constant offset that only its place in the frame momentum takes (a leaning body's centre of mass hangs its `lean`'s `com_drop_m` under that on its own). Each entry of a point, here and in every `at_m`, `tool_m` and `table_pivot_m`, is a number or the path of one, as a number field |
 | | `clamp_at_m` | | where it holds the ends of the belts clamped to it, `[x, y, z]`, m from where its axes put it: the angular momentum of the belt's runs and the 3D view take the clamp there (the T-gantry's at the top of its Z axis); default `[0, 0, 0]` |
 | `guide` | `axis` | required | the axis it guides; one guide per axis at most; its loss is `power.<id>` |
 | | `friction` | required | the table of its friction values, laid out as `[friction_x]` |
@@ -304,7 +304,7 @@ the file. The order of the motors in the file is the order of the motor signals 
 | | `ratio` | required | its ratio, in place of the gearbox's |
 | | `efficiency`, `back_efficiency` | required | driven by the worm (above 0, at most 1) and back by the wheel (at most 1; 0 or less locks itself, which needs a driven efficiency below 0.5) |
 | `lean` | `body`, `axis` | required | a body leaning on its carriage along a horizontal axis it moves with (`effects.tool_flex`, elastic model); at most one ([below](#the-belts-wrap-and-a-leaning-axis)) |
-| | `com_drop_m`, `tool_drop_m` | required | its centre of mass and the tool tip below the guide with `lever_axis` at 0, m |
+| | `com_drop_m`, `tool_drop_m` | required | its centre of mass and the tool tip below the guide with `lever_axis` at 0, m; also with `effects.tool_flex` off, where a compliant base and the 3D view's path have them |
 | | `lever_axis` | | an axis whose travel raises both towards the guide |
 | | `lateral_stiffness_n_m`, `tilt_stiffness_nm_rad`, `damping_n_s_m` | required | the guide's stiffness sideways and in tilt, the lean's damping |
 | | `belt_offset_m` | | with `effects.belt_run_offset`: how far the belt's runs that reach the body from above meet it to either side of its line (the side their other wheel is on), m; the guide's tilt lengthens one and shortens the other by it times the tilt; default 0 |
@@ -668,6 +668,11 @@ k (1 / lateral + h h_tool / tilt) per metre of w. The body moves at its axis's s
 couples the axes and w; the spring acts inside, between carriage and body, the process force on the tool tip, and as
 the lever axis travels the stiffer spring pushes back on it by -w² / 2 dk/dz. The tool is at the tip (`tool_state`),
 the lean's damping is `power.tool_flex`, its tip travel `axis.<axis>.tool_deflection`, and the belt's mode includes it.
+
+The node also says where things hang when nothing leans: the tool pose's height is the tip's, so on a
+[compliant base](model-reference.md#compliant-base) the bodies' places, the wheels' `at_m` and the belt stand
+`tool_drop_m` over it, the leaning body's centre of mass `com_drop_m` under them, and the 3D view's path runs at the tip.
+Without a `lean` (or with a `tcp`, which has the tip itself) the tool is at the bodies' places.
 
 ```toml
 [[machine.lean]]           # machines/t-gantry.toml

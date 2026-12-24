@@ -270,7 +270,7 @@ Motorsignale und von `--motor N`.
 | `body` | `mass_kg` | Pflicht | Masse, kg |
 | | `payload_kg` | | Nutzlast, die er trägt, solange `effects.payload` an ist und der Greifer sie hält, kg |
 | | `axes` | Pflicht | die Achsen, mit denen er sich bewegt; Drehachsen darunter nehmen ihn mit herum, die erste ganz außen |
-| | `offset_m` | | sein Schwerpunkt von dort, wo seine Achsen ihn hinstellen, `[x, y, z]`, m: auf Drehachsen von dort, wo sich ihre Achsen treffen, bei Winkel 0, mit ihnen gedreht ([unten](#ein-portal-das-giert-und-werkzeuge-auf-drehachsen)); auf geraden Achsen allein ein fester Versatz, den nur sein Ort im Impuls des Rahmens nimmt (der Wagen des T-Portals `geometry.z_com_drop_m` über seiner Z-Achse: jeder Eintrag eines Punkts, hier und in jedem `at_m`, `tool_m` und `table_pivot_m`, ist eine Zahl oder der Pfad einer, wie in einem Zahlenfeld) |
+| | `offset_m` | | sein Schwerpunkt von dort, wo seine Achsen ihn hinstellen, `[x, y, z]`, m: auf Drehachsen von dort, wo sich ihre Achsen treffen, bei Winkel 0, mit ihnen gedreht ([unten](#ein-portal-das-giert-und-werkzeuge-auf-drehachsen)); auf geraden Achsen allein ein fester Versatz, den nur sein Ort im Impuls des Rahmens nimmt (der Schwerpunkt eines sich neigenden Körpers hängt von sich aus um `com_drop_m` seines `lean` darunter). Jeder Eintrag eines Punkts, hier und in jedem `at_m`, `tool_m` und `table_pivot_m`, ist eine Zahl oder der Pfad einer, wie in einem Zahlenfeld |
 | | `clamp_at_m` | | wo er die Enden der an ihm geklemmten Riemen hält, `[x, y, z]`, m von dort, wo seine Achsen ihn hinstellen: Der Drehimpuls der Riementrume und die 3D-Ansicht nehmen die Klemme dort (beim T-Portal oben an der Z-Achse); Vorgabe `[0, 0, 0]` |
 | `guide` | `axis` | Pflicht | die Achse, die sie führt; höchstens eine Führung je Achse; ihr Verlust ist `power.<id>` |
 | | `friction` | Pflicht | die Tabelle ihrer Reibwerte, aufgebaut wie `[friction_x]` |
@@ -309,7 +309,7 @@ Motorsignale und von `--motor N`.
 | | `ratio` | Pflicht | ihre Übersetzung, anstelle der des Getriebes |
 | | `efficiency`, `back_efficiency` | Pflicht | angetrieben von der Schnecke (über 0, höchstens 1) und rückwärts vom Rad (höchstens 1; 0 oder weniger sperrt selbst, was ein angetriebenes eta unter 0,5 verlangt) |
 | `lean` | `body`, `axis` | Pflicht | ein Körper, der sich an seinem Wagen entlang einer waagrechten Achse neigt, mit der er fährt (`effects.tool_flex`, elastisches Modell); höchstens einer ([unten](#die-umschlingung-des-riemens-und-eine-sich-neigende-achse)) |
-| | `com_drop_m`, `tool_drop_m` | Pflicht | sein Schwerpunkt und die Werkzeugspitze unter der Führung bei `lever_axis` auf 0, m |
+| | `com_drop_m`, `tool_drop_m` | Pflicht | sein Schwerpunkt und die Werkzeugspitze unter der Führung bei `lever_axis` auf 0, m; auch mit `effects.tool_flex` aus, wo ein nachgiebiger Grund und die Bahn der 3D-Ansicht sie haben |
 | | `lever_axis` | | eine Achse, deren Weg beide zur Führung hebt |
 | | `lateral_stiffness_n_m`, `tilt_stiffness_nm_rad`, `damping_n_s_m` | Pflicht | Steifigkeit der Führung seitlich und gegen Kippen, die Dämpfung der Neigung |
 | | `belt_offset_m` | | mit `effects.belt_run_offset`: wie weit die Trume, die den Körper von oben erreichen, ihn neben seiner Linie treffen (auf der Seite ihres anderen Rads), m; das Kippen der Führung macht das eine um es mal den Kippwinkel länger, das andere kürzer; Vorgabe 0 |
@@ -697,6 +697,12 @@ der Geschwindigkeit seiner Achse plus w' über Grund, seine Masse koppelt also d
 zwischen Wagen und Körper, die Prozesskraft an der Werkzeugspitze, und wenn die Hebelachse fährt, drückt die steifere
 Feder sie mit -w² / 2 dk/dz zurück. Das Werkzeug sitzt an der Spitze (`tool_state`), die Dämpfung der Neigung ist
 `power.tool_flex`, der Weg der Spitze `axis.<Achse>.tool_deflection`, und die Eigenform des Riemens schließt sie ein.
+
+Der Knoten sagt auch, wo alles hängt, wenn sich nichts neigt: die Höhe der Werkzeuglage ist die der Spitze, auf einem
+[nachgiebigen Grund](modellreferenz.md#nachgiebiger-grund) stehen die Orte der Körper, die `at_m` der Räder und der
+Riemen also `tool_drop_m` darüber, der Schwerpunkt des sich neigenden Körpers `com_drop_m` unter ihnen, und die Bahn der
+3D-Ansicht läuft an der Spitze. Ohne `lean` (oder mit einem `tcp`, das die Spitze selbst nennt) ist das Werkzeug an den
+Orten der Körper.
 
 ```toml
 [[machine.lean]]           # machines/t-gantry.toml

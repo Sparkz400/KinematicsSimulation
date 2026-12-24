@@ -44,7 +44,7 @@
 //! spin about the leg's axis is free between the two joints and nothing excites it.
 
 use sim_components::chain::{
-    JOINT_KEYS, JointMachine, JointSpec, Last, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, condition_number, solve,
+    JOINT_KEYS, JointMachine, JointSpec, Last, Lu, MOTOR_IDS, MOTOR_KEYS, Mechanism, OnBase, condition_number, solve,
 };
 use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction, ThermalFeedback};
@@ -647,6 +647,45 @@ impl Mechanism for Hexapod {
             sim_components::base::add_spin(&mut f, *u, 1.0, *spin);
         }
         Some(f)
+    }
+    /// Of a base that shifts, the linear momentum by the platform's twist, over J^-1 of the legs' speeds: a leg's parts go
+    /// with its platform joint's velocity d' = v + w x b (`LegAt::motion`), (c / L) P d' on the base joint and d' - (c / L)
+    /// P d' on the platform's, P = 1 - u u^T.
+    fn on_base(
+        &self,
+        q: &[f64],
+        _qd: &[f64],
+        _rotor_spin: &[f64],
+        nu: Option<&[f64; 6]>,
+        joints: &mut [OnBase],
+        _rotors: &mut [OnBase],
+    ) -> bool {
+        if nu.is_some() {
+            return false;
+        }
+        let Some((Place { legs, .. }, inverse)) = self.place(q).and_then(|at| Some((at, at.lu.inverse()?))) else {
+            joints.fill(OnBase { momentum: [f64::NAN; 6], force: 0.0 });
+            return true;
+        };
+        let unit = |k: usize| -> V3 { std::array::from_fn(|i| if i == k { 1.0 } else { 0.0 }) };
+        let whole = self.moving() + 6.0 * self.parts.iter().filter(|p| p.on_platform).map(|p| p.mass).sum::<f64>();
+        let mut twist: [V3; 6] = std::array::from_fn(|k| if k < 3 { unit(k).map(|x| whole * x) } else { [0.0; 3] });
+        for (u, (b, length)) in legs.u.iter().zip(legs.b.iter().zip(&legs.length)) {
+            // m c / L of the parts, the platform's against the base's; the platform's whole mass in their turn about it.
+            let across: f64 =
+                self.parts.iter().map(|p| if p.on_platform { -p.mass } else { p.mass } * p.centre / length).sum();
+            let riding: f64 = self.parts.iter().filter(|p| p.on_platform).map(|p| p.mass).sum();
+            for (k, twist) in twist.iter_mut().enumerate() {
+                let joint = if k < 3 { unit(k) } else { cross(unit(k - 3), *b) };
+                let along = dot(*u, joint);
+                let rides = if k < 3 { 0.0 } else { riding };
+                (0..3).for_each(|a| twist[a] += rides * joint[a] + across * (joint[a] - u[a] * along));
+            }
+        }
+        for (i, joint) in joints.iter_mut().enumerate() {
+            (0..3).for_each(|a| joint.momentum[a] = (0..6).map(|k| twist[k][a] * inverse[k][i]).sum());
+        }
+        true
     }
     fn potential(&self, q: &[f64]) -> f64 {
         self.place(q).map_or(f64::NAN, |Place { p, legs, .. }| {

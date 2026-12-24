@@ -2672,6 +2672,8 @@ fn the_linear_motor_frame_momentum_has_the_forcers_mass() {
     let f = m.frame_momentum(&state).unwrap();
     assert!(f.mass >= 5.0 + 3.0, "{} kg is less than carriage and forcer", f.mass);
     near(f.first_moment[0], f.mass * 0.2, 1e-9, "first moment");
+    // Its inertia about the frame's z likewise: 13 kg x 0.04 m^2 = 0.52 kg m^2, 0.12 of it the forcer's.
+    near(f.inertia[2][2], f.mass * 0.04, 1e-9, "inertia");
 }
 
 /// The mesh friction takes energy out as the other gearbox losses do, so the lossless config has it off.

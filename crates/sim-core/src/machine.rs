@@ -255,7 +255,8 @@ pub struct Mode {
 }
 
 /// What everything that moves on a machine's base does to it, for effects.base_compliance (`Machine::frame_momentum`).
-/// In the frame of the tool pose's x, y and z (m; an axis the machine lacks stands at 0), about its origin. A part whose
+/// In the frame of the tool pose's x, y and z (m; an axis the machine lacks stands at 0), about its origin: the tool is
+/// at `Machine::tool_place`, and every mass and force stands where it is as seen from there. A part whose
 /// mass does not change may leave out what of it does not move (its mass at a joint, the frame's own): the base takes
 /// the load against that at rest at the start pose, so a constant cancels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -278,9 +279,51 @@ pub struct FrameMomentum {
     pub external_at: [f64; 3],
 }
 
+impl FrameMomentum {
+    /// The same about an origin that lies `d` behind: everything stands `d` further along, at the same speeds. The
+    /// angular momentum gains d x p, the first moment m d, the inertia Steiner's 2 (S.d) 1 - S d^T - d S^T + m (d^2 1 - d d^T).
+    pub fn moved(mut self, d: [f64; 3]) -> Self {
+        let (m, s, p) = (self.mass, self.first_moment, self.linear);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let more = [d[1] * p[2] - d[2] * p[1], d[2] * p[0] - d[0] * p[2], d[0] * p[1] - d[1] * p[0]];
+        for i in 0..3 {
+            for j in 0..3 {
+                let one = if i == j { 2.0 * dot(s, d) + m * dot(d, d) } else { 0.0 };
+                self.inertia[i][j] += one - s[i] * d[j] - d[i] * s[j] - m * d[i] * d[j];
+            }
+            self.angular[i] += more[i];
+            self.first_moment[i] += m * d[i];
+            self.external_at[i] += d[i];
+        }
+        self
+    }
+}
+
 /// The tool axes a base's motion moves (`Machine::base_shift`): those with these ids, by translation [x, y, z] and by
 /// tilt about [x, y, z].
 pub const BASE_AXES: [[&str; 3]; 2] = [["x", "y", "z"], ["rx", "ry", "rz"]];
+
+/// `Machine::tool_place` of a machine whose tool axes x, y and z say it.
+pub fn place_on_axes(axes: &[AxisInfo], tool_pose: &[f64]) -> [f64; 3] {
+    BASE_AXES[0].map(|id| axes.iter().position(|a| a.id == id).map_or(0.0, |i| tool_pose[i]))
+}
+
+/// `Machine::base_shift` onto the axes with the ids of `BASE_AXES` for a tool at `place`.
+pub fn shift_on_axes(axes: &[AxisInfo], place: [f64; 3], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
+    let find = |ids: [&str; 3], k: usize| axes.iter().position(|a| a.id == ids[k]);
+    let r: [f64; 3] = std::array::from_fn(|k| place[k] - pivot[k]);
+    let t = [shift[3], shift[4], shift[5]];
+    let moved = [t[1] * r[2] - t[2] * r[1], t[2] * r[0] - t[0] * r[2], t[0] * r[1] - t[1] * r[0]];
+    out.fill(0.0);
+    for k in 0..3 {
+        if let Some(i) = find(BASE_AXES[0], k) {
+            out[i] = shift[k] + moved[k];
+        }
+        if let Some(i) = find(BASE_AXES[1], k).or(if k == 2 { find(["", "", "c"], 2) } else { None }) {
+            out[i] = t[k];
+        }
+    }
+}
 
 /// An electronic cam's curve as `Machine::cam_at` reads it, on its own (`Machine::cam_curve`): each slave at a master
 /// position, as [s, s', s'', s'''].
@@ -311,26 +354,40 @@ pub trait Machine: Send {
     fn frame_momentum(&self, _state: &[f64]) -> Option<FrameMomentum> {
         None
     }
+    /// For a base that acts back (effects.base_reaction), and a machine that is not level: the mass matrix over the
+    /// entries `speeds` of the state, the machine's speeds, row by row into `out`, as `energy` has them (T = 1/2 v^T M v).
+    /// `false`, the default, where the machine does not say: the base then finds it from `energy` at unit speeds, in
+    /// n (n + 1) / 2 evaluations.
+    fn speed_mass(&self, _state: &[f64], _speeds: &[usize], _out: &mut [f64]) -> bool {
+        false
+    }
+    /// Beside `speed_mass`: the momentum and the angular momentum of `frame_momentum` per unit of each of `speeds`, the
+    /// angular one of a base that turns only. Such a one moves at `nu` (the velocity of the frame's origin and the turn,
+    /// both constant along the frame's own axes): into `turning` then what the machine's own inertia puts on each of the
+    /// speeds, against it, beyond what it puts there on a base that stands. `false`, the default: the base then asks
+    /// `frame_momentum`, once per speed and for `turning` a little to both sides of the state.
+    fn speed_momenta(
+        &self,
+        _state: &[f64],
+        _speeds: &[usize],
+        _nu: Option<&[f64; 6]>,
+        _out: &mut [[f64; 6]],
+        _turning: &mut [f64],
+    ) -> bool {
+        false
+    }
+    /// Where the tool is at `tool_pose` in the frame of `FrameMomentum`, m: by default the pose's own x, y and z, 0 for an
+    /// axis the machine lacks. A machine whose axes say it otherwise (a radius and an angle) names it.
+    fn tool_place(&self, tool_pose: &[f64]) -> [f64; 3] {
+        place_on_axes(self.axes(), tool_pose)
+    }
     /// For effects.base_compliance: how far the tool pose moves at `tool_pose` when the base moves by `shift`
     /// (translation [x, y, z] in m and a small tilt [x, y, z] in rad about `pivot`, in the frame of `FrameMomentum`),
-    /// written into `out` (as long as the axes). By default the axes x, y, z take the move of the tool point at the
-    /// pose's x, y, z, u + theta x (r - pivot), and a rotary axis with an id of `BASE_AXES[1]`, or `c` (about z), the
+    /// written into `out` (as long as the axes). By default the axes x, y, z take the move of the tool point r
+    /// (`tool_place`), u + theta x (r - pivot), and a rotary axis with an id of `BASE_AXES[1]`, or `c` (about z), the
     /// tilt; a machine whose tool axes are its joints moves nothing.
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
-        let axes = self.axes();
-        let find = |ids: [&str; 3], k: usize| axes.iter().position(|a| a.id == ids[k]);
-        let r: [f64; 3] = std::array::from_fn(|k| find(BASE_AXES[0], k).map_or(0.0, |i| tool_pose[i]) - pivot[k]);
-        let t = [shift[3], shift[4], shift[5]];
-        let moved = [t[1] * r[2] - t[2] * r[1], t[2] * r[0] - t[0] * r[2], t[0] * r[1] - t[1] * r[0]];
-        out.iter_mut().for_each(|o| *o = 0.0);
-        for k in 0..3 {
-            if let Some(i) = find(BASE_AXES[0], k) {
-                out[i] = shift[k] + moved[k];
-            }
-            if let Some(i) = find(BASE_AXES[1], k).or(if k == 2 { find(["", "", "c"], 2) } else { None }) {
-                out[i] = t[k];
-            }
-        }
+        shift_on_axes(self.axes(), self.tool_place(tool_pose), pivot, shift, out);
     }
 
     /// The ratings of the machine's own parts (ball screw, rack, strain wave gear, ...) that its cycle is judged
