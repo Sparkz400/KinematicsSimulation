@@ -762,7 +762,10 @@ fn changes_keep_the_comments_and_make_the_share_link() {
     let answer =
         json(&handle(9, &format!("{}\nen\n\n---\nmass.payload_kg = 3.5\ndrive.kv_1_s = 40", first())).unwrap());
     let text = answer["config"].as_str().unwrap();
-    assert!(text.contains("payload_kg = 3.5\n") && text.contains("kv_1_s = 40.0\n"), "{text}");
+    assert!(
+        text.contains("payload_kg = 3.5 # [chosen] the task\n") && text.contains("kv_1_s = 40.0 # [chosen]\n"),
+        "{text}"
+    );
     for line in entry.default_config.lines().filter(|l| l.starts_with('#')) {
         assert!(text.contains(line), "{line}");
     }

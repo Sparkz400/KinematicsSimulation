@@ -52,14 +52,14 @@ fn the_study_takes_the_device_and_the_edition_the_config_names() {
     assert_eq!(refused(&[scanner[0], "safety.detection_capability_m = 0.08"]), "safety.detection_capability_m");
 }
 
-/// What the brake holds is judged with the distance: upright, 6 kg * 9.81 * 0.02 m / 5 = 0.2354 N m against 0.8 * 1 N m / 1.3
-/// = 0.6154 N m, as in `practice.rs`; lying there is nothing to hold and nothing said of it.
+/// What the brake holds is judged with the distance: upright, 6 kg * 9.80665 * 0.0198944 m / 5 = 0.2341 N m (the pulley's
+/// 25 teeth of 5 mm over 2 pi) against 0.8 * 1 N m / 1.3 = 0.6154 N m, as in `practice.rs`; lying there is nothing to hold and nothing said of it.
 #[test]
 fn the_study_judges_the_holding_brake_where_gravity_pulls() {
     let of = |texts: &[&str]| study(texts).unwrap().rows.into_iter().find(|r| r.quantity == "brake_load");
     assert!(of(&[]).is_none());
     let up = of(&["geometry.incline_deg = 90.0"]).unwrap();
-    assert!((up.value - 0.2354).abs() < 1e-3 && (up.limit.unwrap() - 0.6154).abs() < 1e-4, "{up:?}");
+    assert!((up.value - 0.2341).abs() < 1e-3 && (up.limit.unwrap() - 0.6154).abs() < 1e-4, "{up:?}");
     assert!(up.ok == Some(true) && up.unit == "N m", "{up:?}");
 }
 

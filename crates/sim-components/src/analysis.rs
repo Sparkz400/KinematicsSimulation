@@ -7395,14 +7395,20 @@ mod tests {
             check_cancelled();
             std::thread::yield_now();
         };
+        let third = std::sync::atomic::AtomicBool::new(false);
         let work = |run: usize| match run {
             0 => 0,
-            // Slower than the third, which is enough, too.
+            // Slower than the third, which is enough, too: 50 ms were not under load, where it had not begun yet.
             1 => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                while !third.load(Relaxed) {
+                    std::thread::yield_now();
+                }
                 1
             }
-            2 => 2,
+            2 => {
+                third.store(true, Relaxed);
+                2
+            }
             _ => endless(),
         };
         assert_eq!(on_all_cores_until(4, work, |n| *n > 0), [Some(0), Some(1), Some(2), None]);
