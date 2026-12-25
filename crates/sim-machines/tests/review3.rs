@@ -40,6 +40,22 @@ fn a_path_from_an_end_of_a_stroke_is_run() {
                     .collect()
             })
             .collect();
+        // A mover at the end of its tilt has its corners in the floor at the middle height: such a face has one other axis at
+        // an end of its own instead, the first with which it is within reach.
+        let faces: Vec<Vec<f64>> = faces
+            .into_iter()
+            .enumerate()
+            .map(|(f, face)| {
+                let moved =
+                    (0..axes.len()).filter(|k| *k != f / 2).flat_map(|k| [axes[k].min, axes[k].max].map(|v| (k, v)));
+                let others =
+                    moved.map(|(k, v)| face.iter().enumerate().map(|(i, p)| if i == k { v } else { *p }).collect());
+                std::iter::once(face.clone())
+                    .chain(others)
+                    .find(|p: &Vec<f64>| machine.unreachable(p, 0.0).is_none())
+                    .unwrap_or(face)
+            })
+            .collect();
         // Seven axes and more (the arm on a track) have 128 corners and more, each a run of seconds: there too the faces'
         // middles, 2 n poses, each at the end of one stroke, which is what the scenario needs.
         let few = axes.len() <= 6;

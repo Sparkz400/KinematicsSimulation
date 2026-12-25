@@ -7,8 +7,9 @@ use sim_machines::{MACHINES, load_file};
 use std::path::Path;
 
 /// The machines with their stops on whose runs here meet none (22 November 2026): the cable robots, the crank and cam
-/// drives but the flying saw and the toggle press, the mover track and the winder.
-const NO_STOP_MET: [&str; 9] = [
+/// drives but the flying saw and the toggle press, the mover track, the winder and the belt conveyor, whose belt runs on.
+const NO_STOP_MET: [&str; 10] = [
+    "belt-conveyor",
     "cable-planar",
     "cable-spatial",
     "cam-indexer",
