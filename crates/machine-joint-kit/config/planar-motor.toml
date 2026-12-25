@@ -545,8 +545,8 @@ encoder_counts_per_rev = 741000.0 # [estimate]
 # [chosen] 10 um in x, y and z and 0.2 mrad about them in the second half of a stop.
 settling_tolerance_m = 0.00001 # [requirement]
 settling_tolerance_rad = 0.0002 # [estimate]
-# [estimate] the tiles' 48 V supply as one DC link the six drives share (effects.shared_dc_link), as for the mover track:
-# its capacitors, its chopper at 70 V and its trip at 80 V.
+# [estimate] the tiles' 48 V supply as one DC link the six drives share (effects.shared_dc_link), as on a track of
+# linear-motor movers: its capacitors, its chopper at 70 V and its trip at 80 V.
 dc_link_capacitance_uf = 4700.0
 braking_threshold_v = 70.0
 braking_resistor_continuous_w = 100.0
