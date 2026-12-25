@@ -243,17 +243,17 @@ Fixed since (22 November), each was a row of the table above:
   the turn of the bodies beyond a bent link it spans, in the joints' plane; the palletiser's upper arm by hand
   53.626 Hz, the exact beam 52.980 Hz, 35.17 Hz without the bars. Left: the row above.
 
-## 5. The 35 `shortcut:` comments still in the code
+## 5. The 36 `shortcut:` comments still in the code
 
-`git grep -n "shortcut:" -- crates catalog/tools tools` lists them (31 in the Rust crates, 4 in Python); the
+`git grep -n "shortcut:" -- crates catalog/tools tools` lists them (32 in the Rust crates, 4 in Python); the
 [model reference](../model-reference.md#known-shortcuts) has each with when to upgrade.
 
 - **Need data (section 1):** standstill values, base-load current, adapter plates (`catalog.rs`, `catalog/mechanics.rs`);
   the S3 line (`charts.rs`); the rotor's temperature (`drive.rs`); the bearing factor below κ 0.1 (`analysis/life.rs`); a
   self-compensating shock absorber's force over its stroke (`mech.rs`).
 - **Limits of the fixed-step solver:** bristles faster than the step (`mech.rs`); the last 0.5 % of the pneumatic flow
-  law (`pneumatic.rs`); the speed curve's sweeps to 1e-7 (`path/by_motors.rs`); a chain's drag on an axis without a
-  guide below 1 cm/s (`sim-netlist`).
+  law (`pneumatic.rs`); the last 0.1 % of a conveyor drum's grip (`conveyor.rs`); the speed curve's sweeps to 1e-7
+  (`path/by_motors.rs`); a chain's drag on an axis without a guide below 1 cm/s (`sim-netlist`).
 - **Small, conservative or without effect on a figure:** the thermal image after it tripped (`analysis/tally.rs`, the
   verdict fails anyway); the swing joints' unit inertia without a payload and the planar mover's one landing tilt
   (`machine-joint-kit`); a balancer spring's rate in the held modes (`chain.rs`) and a counterweight's frame momentum

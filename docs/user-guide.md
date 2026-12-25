@@ -1358,17 +1358,17 @@ Every check passes. With `--bands` one fails at a bound of an estimate: the pull
 
 ```text
 $ sim-cli verdicts delta-linear --set geometry.column_incline_deg=-20
-pulley-torque,1,4.519,5.000,ok,N m,estimate,
-belt-tooth-load,1,0.9022,1.000,ok,1,estimate,
-settling,,0.00004159,0.0005000,ok,m,catalogue,
-guide-load,1,32.63,3050,ok,N,catalogue,
+pulley-torque,1,4.274,5.000,ok,N m,estimate,
+belt-tooth-load,1,0.8533,1.000,ok,1,estimate,
+settling,,0.00003183,0.0005000,ok,m,catalogue,
+guide-load,1,33.04,3050,ok,N,catalogue,
 singularity,,3.715,5.000,ok,1,estimate,
 ...
 ```
 
-Leaning out, the columns run nearly along the rods: the guides carry less (32 N against 115 N upright), the condition number rises (3.72 against 3.28) and so do the motors' torques. Leaning in by 10° every check passes (guide 149 N); by 20° with `workspace.max_rod_angle_deg=65` too, but the pulley bearing of column 1 (16131 h against 20000 h; the guide carries 167 N).
+Leaning out, the columns run nearly along the rods: the guides carry less (33 N against 110 N upright), the condition number rises (3.72 against 3.28) and so does the peak torque of motor 1. Leaning in by 10° every check passes (guide 138 N); by 20° with `workspace.max_rod_angle_deg=65` too, but the pulley bearing of column 1 (16250 h against 20000 h; the guide carries 153 N).
 
-What the linear delta does not have: the rods' own rotational inertia, elastic frame, rods and joints, a fourth axis, the guides' moments, and warming belts and pulleys (its guides warm with `effects.part_heating`: 9.1 K on the cycle). Trace replay and fit take it, the fit in its motors' coordinates as on the D3. See the [model reference](model-reference.md#linear-delta).
+What the linear delta does not have: an elastic frame, elastic rods and joints, a fourth axis, the guides' moments, and warming belts and pulleys (its guides warm with `effects.part_heating`: 9.6 K on the cycle). Trace replay and fit take it, the fit in its motors' coordinates as on the D3. See the [model reference](model-reference.md#linear-delta).
 
 ### The parallel SCARA
 

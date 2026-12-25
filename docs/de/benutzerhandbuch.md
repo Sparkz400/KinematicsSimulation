@@ -1379,17 +1379,17 @@ Jede Prüfung besteht. Mit `--bands` fällt eine an einer Grenze einer Schätzun
 
 ```text
 $ sim-cli verdicts delta-linear --set geometry.column_incline_deg=-20
-pulley-torque,1,4.519,5.000,ok,N m,estimate,
-belt-tooth-load,1,0.9022,1.000,ok,1,estimate,
-settling,,0.00004159,0.0005000,ok,m,catalogue,
-guide-load,1,32.63,3050,ok,N,catalogue,
+pulley-torque,1,4.274,5.000,ok,N m,estimate,
+belt-tooth-load,1,0.8533,1.000,ok,1,estimate,
+settling,,0.00003183,0.0005000,ok,m,catalogue,
+guide-load,1,33.04,3050,ok,N,catalogue,
 singularity,,3.715,5.000,ok,1,estimate,
 ...
 ```
 
-Nach außen geneigt laufen die Säulen fast längs der Stäbe: Die Führungen tragen weniger (32 N gegen 115 N senkrecht), die Konditionszahl steigt (3,72 gegen 3,28) und mit ihr die Momente der Motoren. Um 10° nach innen geneigt besteht jede Prüfung (Führung 149 N); um 20° mit `workspace.max_rod_angle_deg=65` ebenso, bis auf das Lager der Riemenscheibe an Säule 1 (16131 h gegen 20000 h; die Führung trägt 167 N).
+Nach außen geneigt laufen die Säulen fast längs der Stäbe: Die Führungen tragen weniger (33 N gegen 110 N senkrecht), die Konditionszahl steigt (3,72 gegen 3,28) und mit ihr das Spitzenmoment von Motor 1. Um 10° nach innen geneigt besteht jede Prüfung (Führung 138 N); um 20° mit `workspace.max_rod_angle_deg=65` ebenso, bis auf das Lager der Riemenscheibe an Säule 1 (16250 h gegen 20000 h; die Führung trägt 153 N).
 
-Was der Linear-Delta nicht hat: die Drehträgheit der Stäbe selbst, elastisches Gestell, elastische Stäbe und Gelenke, eine vierte Achse, die Momente auf die Führungen und sich erwärmende Riemen und Riemenscheiben (seine Führungen erwärmen sich mit `effects.part_heating`: 9,1 K im Zyklus). Trace-Wiedergabe und Fit nehmen ihn, den Fit in den Koordinaten seiner Motoren wie beim D3. Siehe die [Modellreferenz](modellreferenz.md#linear-delta).
+Was der Linear-Delta nicht hat: ein elastisches Gestell, elastische Stäbe und Gelenke, eine vierte Achse, die Momente auf die Führungen und sich erwärmende Riemen und Riemenscheiben (seine Führungen erwärmen sich mit `effects.part_heating`: 9,6 K im Zyklus). Trace-Wiedergabe und Fit nehmen ihn, den Fit in den Koordinaten seiner Motoren wie beim D3. Siehe die [Modellreferenz](modellreferenz.md#linear-delta).
 
 ### Der Parallel-SCARA
 
