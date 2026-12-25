@@ -6814,9 +6814,9 @@ fn across_the_play(play: &mut Loop, closed: &mut Loop, traces: [&Trace; 2]) -> R
 /// the friction's small-signal share, scaled with kappa), and the rest of the loop, C = L / P, from the closed
 /// measurement. The least gain margin (`loop_margins`) of L(kappa) = C P(kappa) over kappa from 1e-3 to 1 (301 values,
 /// log spaced), each on 3000 frequencies over the band (C's log gain and unwrapped phase and y interpolated in log f).
-/// A swing that the friction still damps is quieter: the five-bar's tool turn reads -3.07 dB at 0.08 N m s/rad, so it
-/// would hammer from 0.0562, where the time run (`backlash_hammering`, bisected) hammers from 0.0782 with its friction
-/// and from 0.0478 with it off (the impacts' harmonics and the damper that cannot pull, which the first harmonic leaves
+/// A swing that the friction still damps is quieter: the five-bar's tool turn reads 1.15 dB at 0.045 N m s/rad, so it
+/// would hammer from 0.0514, where the time run (`backlash_hammering`, bisected) hammers from 0.0622 with its friction
+/// and from 0.046 with it off (the impacts' harmonics and the damper that cannot pull, which the first harmonic leaves
 /// out). NaN where the play does not change the loop (none on that motor: the two measurements within 1e-3 at every
 /// common frequency), where a measurement is not valid, or the inertias do not come out positive.
 pub fn play_margin(play: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
