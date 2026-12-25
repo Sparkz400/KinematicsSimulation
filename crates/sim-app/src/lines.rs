@@ -116,6 +116,9 @@ pub struct Kit {
     /// Each as it is, and to be seen through where it is thinner than a line on screen (`thin`).
     jackets: std::collections::HashMap<(Jacket, bool), Handle<StandardMaterial>>,
     fittings: std::collections::HashMap<Jacket, Vec<(Skin, Handle<Mesh>)>>,
+    /// A line nobody sees. Bevy keeps meshes of like vertices in one buffer and throws it away with the last of them: where
+    /// every line moved, it was made anew for each picture.
+    _still: Handle<Mesh>,
 }
 
 impl Kit {
@@ -140,7 +143,15 @@ impl Kit {
             pieces.into_iter().map(|(skin, solid)| (skin, meshes.add(solid.mesh()))).collect()
         };
         let fittings = [(Jacket::Cable, made(solid::gland())), (Jacket::Hose, made(solid::push_in()))];
-        Self { jackets, fittings: fittings.into() }
+        let still = Way {
+            points: vec![Vec3::ZERO, Vec3::Y],
+            colours: vec![Color::WHITE],
+            radius: 1.0,
+            jacket: Jacket::Rope,
+            drawn: (1.0, 1.0),
+        };
+        let _still = meshes.add(mesh(&still, &Transform::IDENTITY));
+        Self { jackets, fittings: fittings.into(), _still }
     }
 
     fn jacket(&self, way: &Way) -> Handle<StandardMaterial> {
