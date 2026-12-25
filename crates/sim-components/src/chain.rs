@@ -395,23 +395,25 @@ pub fn generalized_eigen(m: &[f64], k: &[f64], n: usize) -> Option<Vec<(f64, Vec
 /// and K). Each with its undamped shape x. Empty where M is not positive definite.
 fn matrix_shapes_at(m: &[f64], k: &[f64], c: impl Fn(usize, usize, f64) -> f64, n: usize) -> Vec<Shaped> {
     let Some(pairs) = generalized_eigen(m, k, n) else { return Vec::new() };
-    let undamped: Vec<(f64, f64, &Vec<f64>)> = pairs
+    let undamped: Vec<(f64, f64)> = pairs
         .iter()
         .filter_map(|(eig, x)| {
             let omega = eig.sqrt();
             let damping =
                 (0..n * n).map(|rc| x[rc / n] * c(rc / n, rc % n, omega) * x[rc % n]).sum::<f64>() / (2.0 * omega);
-            (omega > 0.0 && omega.is_finite()).then_some((omega, damping, x))
+            (omega > 0.0 && omega.is_finite()).then_some((omega, damping))
         })
         .collect();
-    let seeds: Vec<[f64; 2]> = undamped.iter().map(|&(w, z, _)| seed(w, z)).collect();
+    let seeds: Vec<[f64; 2]> = undamped.iter().map(|&(w, z)| seed(w, z)).collect();
     // X^T M X = 1 for the shapes in the columns of X, so M^-1 = X X^T.
     let m_inv: Vec<f64> = (0..n * n).map(|rc| pairs.iter().map(|(_, x)| x[rc / n] * x[rc % n]).sum()).collect();
+    let shapes = pairs.into_iter().filter(|(eig, _)| *eig > 0.0 && eig.is_finite()).map(|(_, x)| x);
     undamped
         .iter()
-        .map(|&(omega, estimate, x)| {
+        .zip(shapes)
+        .map(|(&(omega, estimate), x)| {
             let damping = damped_ratio(&m_inv, k, &c, n, omega, estimate, &seeds).unwrap_or(estimate);
-            (sim_core::Mode { hz: omega / std::f64::consts::TAU, damping }, x.clone())
+            (sim_core::Mode { hz: omega / std::f64::consts::TAU, damping }, x)
         })
         .collect()
 }
@@ -1395,7 +1397,8 @@ impl<M: Mechanism> JointMachine<M> {
 
     /// The two-way modes with the motors held (`Machine::modes`): the joints on their gearboxes' springs where they are
     /// elastic (held where rigid; passive joints held), the modes on theirs, coupled through the mass, K x = w^2 M x.
-    /// Without `damped` the frequencies alone (damping 0), as `resonance_hz` wants them. Each with its shape in the state.
+    /// Without `damped` the frequencies alone (damping 0), as `resonance_hz` wants them in the control cycle.
+    /// Damped, each with its shape in the state.
     fn coupled_modes(&self, q: &[f64], damped: bool) -> Vec<Shaped> {
         let (n, f) = (self.n(), self.flex);
         let all = n + self.passive.len();
@@ -1427,6 +1430,9 @@ impl<M: Mechanism> JointMachine<M> {
             r => damping[r],
         };
         let modes = matrix_shapes_at(&m, &k, |r, col, w| if r == col { c(r, w) } else { 0.0 }, size);
+        if !damped {
+            return modes;
+        }
         let bend = self.flex_at();
         self.in_state(modes, |i| Some(if i < free { i } else { bend + i - free }))
     }
@@ -1453,7 +1459,7 @@ impl<M: Mechanism> JointMachine<M> {
     /// with M the load's mass matrix there (passive joints held, the rotors left out: a velocity loop far stiffer than
     /// the mode holds them) and K, C the gearboxes' stiffnesses and dampings. Empty for one joint (`two_mass_frequency`
     /// tells its mode) and in the rigid model. With the links' bending two-way these are among `coupled_modes`. Without
-    /// `damped` the frequencies alone (damping 0). Each with its shape in the state.
+    /// `damped` the frequencies alone (damping 0), else each with its shape in the state.
     fn held_modes(&self, q: &[f64], damped: bool) -> Vec<Shaped> {
         let n = self.n();
         if n < 2 || !self.elastic {
@@ -1477,8 +1483,12 @@ impl<M: Mechanism> JointMachine<M> {
             j if j < n => gear(j).at(q[j]).damping_at(w),
             j => self.passive[j - n].1 + extra.get(j - n).copied().unwrap_or(0.0),
         };
+        let modes = generalized_shapes(&load, &k, c, size);
+        if !damped {
+            return modes;
+        }
         let passive = self.passive_at();
-        self.in_state(generalized_shapes(&load, &k, c, size), |i| Some(if i < n { i } else { passive + i - n }))
+        self.in_state(modes, |i| Some(if i < n { i } else { passive + i - n }))
     }
 
     /// The bending modes' deflections at rest at the driven joints q (the passive ones at zero): two-way K d = Q_g with

@@ -57,7 +57,7 @@ fn planar_motor_passes_the_standard_suite() {
 /// setpoints is a tenth more, 0.1152 mm; at its floor of 0.1 mm a move from where the drum stands was refused at the range's end.
 #[test]
 fn a_joint_without_a_load_counts_half_its_gears_play_as_slack() {
-    let slack = BELT_CONVEYOR.build(&BELT_CONVEYOR.config()).unwrap().setpoint_slack();
+    let slack = (BELT_CONVEYOR.build)(&BELT_CONVEYOR.config()).unwrap().setpoint_slack();
     let by_hand = 1.1 * (9.0 / 60.0f64).to_radians() / 2.0 * 0.08;
     assert!((slack - by_hand).abs() < 1e-3 * by_hand, "{slack} m, {by_hand} by hand");
 }
