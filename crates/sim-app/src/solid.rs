@@ -996,6 +996,8 @@ mod tests {
             ("gland", gland(), Vec3::new(5.2, 11.0, 5.2), 0.0),
             ("fitting", push_in(), Vec3::new(4.2, 10.0, 4.2), 0.0),
             ("line", vec![(Skin::Body, swept())], Vec3::new(0.24, 0.24, 0.02), 1e-3),
+            ("tote", tote(Vec3::new(0.4, 0.32, 0.6), false), Vec3::new(0.4, 0.32, 0.6), 0.0),
+            ("tote on angles", tote(Vec3::new(0.4, 0.405, 0.6), true), Vec3::new(0.4, 0.405, 0.6), 0.0),
             ("ball", vec![(Skin::Body, ball(0.05))], up, 0.06),
             ("arrow", vec![(Skin::Body, straight_arrow(0.1, 0.004))], up * 2.0, 0.02),
             ("bent", vec![(Skin::Body, bent_arrow(0.05, 0.004, 4.0))], Vec3::splat(0.1), 0.02),

@@ -882,6 +882,19 @@ mod tests {
         assert_eq!(MEANING.metallic, 0.0);
     }
 
+    /// What has a Euro container's footprint, 400 by 600 mm, is drawn as one, in a rack on its two angles; a load of 400 by
+    /// 500 mm or half a metre high is none.
+    #[test]
+    fn a_load_the_size_of_a_container_is_one() {
+        let of = |id, size| design(&Part::new(id, Shape::Box { size }, [0.0; 3], [0.5; 3]), &[]);
+        assert!(of("payload", [0.4, 0.6, 0.32]) == Design::Tote(false));
+        assert!(of("payload", [0.6, 0.4, 0.32]) == Design::Tote(false));
+        assert!(of("tote", [0.4, 0.6, 0.405]) == Design::Tote(true));
+        for size in [[0.4, 0.5, 0.32], [0.4, 0.6, 0.5]] {
+            assert!(!matches!(of("payload", size), Design::Tote(_)), "{size:?}");
+        }
+    }
+
     /// Bare aluminium is as bright as its measured reflectance under the oxide, steel darker, and a part the scene gives half
     /// the grey a quarter of it (both are squared: the scene's greys are for the screen). By hand: 0.916 * 0.62 = 0.568.
     #[test]
