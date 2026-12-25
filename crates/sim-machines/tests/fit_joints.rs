@@ -507,6 +507,62 @@ fn a_trace_in_encoder_counts_is_replayed_from_where_the_machine_stands() {
     assert!(worst < 0.01, "{worst} N m");
 }
 
+/// A drive's trace of four rows per controller cycle: each position setpoint stands for four rows and then steps. The
+/// first of the four says all four, so the replay is that of every fourth row alone, to rounding. Taken row by row, the
+/// steps' slopes (1 ms of travel within 0.25 ms, four times the speed, then none) were fed forward: 12.7 N m off on a motor
+/// that asks for 0.93, on other arms an axis thrown against its stops, 256 cuts a step (25 December 2026). Cut out of
+/// the motion two rows behind a new setpoint, the run-up meets the motion where it is by then, not where that setpoint was:
+/// a tenth of the torque error is left behind the jolt of the run-up's end (it lacks the motion's acceleration, some ms).
+#[test]
+fn a_drive_s_trace_with_several_rows_a_cycle_replays_as_with_one() {
+    let entry = sim_machines::find("scara").unwrap();
+    let mut cfg = entry.config();
+    for edit in ["payload = false", "encoder_resolution = false"] {
+        cfg.set_text(&format!("effects.{edit}")).unwrap();
+    }
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    assert_eq!(cfg.f64("profile.cycle_s").unwrap() / sim.dt, 16.0);
+    sim.command(Command::StartCycle).unwrap();
+    let mut run = Trace::default();
+    for step in 0..=(0.75 / sim.dt).round() as u64 {
+        if step % 4 == 0 {
+            run.record(&sim);
+        }
+        sim.step();
+    }
+    // The rows from `from` on, every `every`th.
+    let rows = |trace: &Trace, from: usize, every: usize| {
+        let mut out = trace.clone();
+        let pick = |column: &mut Vec<f64>| *column = column.iter().skip(from).step_by(every).copied().collect();
+        pick(&mut out.time);
+        for m in &mut out.motors {
+            for column in [&mut m.setpoint, &mut m.angle, &mut m.speed, &mut m.torque] {
+                pick(column);
+            }
+        }
+        out
+    };
+    let replay = |trace: &Trace| sim_components::trace::replay(entry, &cfg, trace).unwrap();
+    let (all, one) = (replay(&run), replay(&rows(&run, 0, 4)));
+    let [cut, cut_one] = [(2203, 1), (2204, 4)].map(|(from, every)| {
+        let trace = rows(&run, from, every);
+        (replay(&trace), trace)
+    });
+    for k in 0..run.motors.len() {
+        let off = |a: &Trace, b: &Trace| {
+            let apart = a.motors[k].torque.iter().zip(&b.motors[k].torque).map(|(a, b)| (a - b).abs());
+            apart.fold(0.0, f64::max) / run.motors[k].torque.iter().fold(0.0, |m: f64, t| m.max(t.abs()))
+        };
+        let several = off(&rows(&all, 0, 4), &one);
+        // Behind the run-up's end, 5 ms: 20 rows, 5 with one a cycle.
+        let settled = |(replayed, trace): &(Trace, Trace), from| off(&rows(replayed, from, 1), &rows(trace, from, 1));
+        let [short, short_one] = [settled(&cut, 20), settled(&cut_one, 5)];
+        println!("motor {k}: {several:.1e} of the largest torque; cut {short:.4}, with one row {short_one:.4}");
+        // Measured 0.35 at most, 0.28 with one row a cycle; 3.5 with the run-up ending at the old setpoint.
+        assert!(several < 1e-6 && short < 0.5, "motor {k}: {several}, cut {short} against {short_one}");
+    }
+}
+
 /// The setpoints of a trace are the drives', behind the input shaper and the fieldbus: the replay feeds them to the drives
 /// as they are. Shaped a second time (a ZVD shaper of 25 Hz delays by half a period, 20 ms on average) the SCARA's
 /// torque was off by 30 % of its largest, delayed a second time by 4 %, with jitter by 70 % (25 December 2026). Of the jitter

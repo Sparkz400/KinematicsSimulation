@@ -1270,30 +1270,30 @@ Das Werkzeug ist die Mitte der Plattform, x, y und z in Metern, z nach oben ab d
 $ sim-cli analyze delta-d3
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.003 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...,rms_current_a,winding_rise_k,...
-1,0.720000,6.790815,2.382896,118.0650,0.4534,0.5180,,,2.2515,18.82,...
-2,0.720000,3.732787,1.416670,64.6758,0.2493,0.3080,,,1.3221,6.27,...
-3,0.720000,3.732787,1.416670,64.6758,0.2493,0.3080,,,1.3221,6.27,...
+1,0.720000,6.741961,2.383018,118.2357,0.4497,0.5180,,,2.2517,18.83,...
+2,0.720000,3.733434,1.416356,64.6943,0.2493,0.3079,,,1.3218,6.27,...
+3,0.720000,3.733434,1.416356,64.6943,0.2493,0.3079,,,1.3218,6.27,...
 ```
 
 Der Zyklus liegt entlang x, also arbeitet Arm 1 (in +x) am meisten, Arm 2 und 3 gleich. Seine 0,720 s sind die S-Kurven von Hand (Querfahrt d/v + v/a + a/j = 0,1817 s, ein Hub von 25 mm 4 (d / 2j)^(1/3) = 0,0684 s, mit den Verweilzeiten 0,7069 s) im 1-ms-Takt des Profilgenerators (`the_adept_cycle_takes_the_hand_calculated_time`). Die Herstellerangaben für denselben Zyklus sind kürzer (ABB IRB 360-3/1130: 0,40 s bei 1 kg, 0,52 s bei 3 kg): Sie verschleifen die Ecken statt anzuhalten und fahren schneller als die 3 m/s und 50 m/s², die diese Konfiguration je Achse erlaubt. `sim-cli optimise delta-d3` verschleift die Ecken über Stützpunkte (Splines auf drei Achsen) und hebt die Grenzwerte, soweit jede Prüfung es zulässt.
 
 ```text
 $ sim-cli verdicts delta-d3
-motor-peak,1,0.4534,1.000,ok,1,derived,
-motor-thermal,1,18.82,100.0,ok,K,catalogue,
+motor-peak,1,0.4497,1.000,ok,1,derived,
+motor-thermal,1,18.83,100.0,ok,K,catalogue,
 drive-current,1,2.252,5.000,ok,A,catalogue,
-gearbox-continuous,1,59.70,259.0,ok,N m,catalogue,
-gearbox-peak,1,121.1,347.0,ok,N m,catalogue,
-gearbox-life,1,19891873,20000,ok,h,catalogue,life-above-1e6-h
+gearbox-continuous,1,59.77,259.0,ok,N m,catalogue,
+gearbox-peak,1,120.4,347.0,ok,N m,catalogue,
+gearbox-life,1,19809287,20000,ok,h,catalogue,life-above-1e6-h
 ...
-settling,,0.0001744,0.0005000,ok,m,estimate,
+settling,,0.0001701,0.0005000,ok,m,estimate,
 singularity,,2.072,5.000,ok,1,estimate,
-thermal-warm-start,,0.003206,0.1000,ok,K,fixed,
+thermal-warm-start,,0.003473,0.1000,ok,K,fixed,
 ```
 
-Jede Prüfung besteht, auch mit `--bands` an beiden Grenzen jedes Schätzwerts (Getriebespitzenmoment 112 bis 130 N m, Einschwingen 0,13 bis 0,22 mm); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1301 Zyklen) besteht ebenfalls, Einschwingen 0,36 mm von 0,5 mm (24. Dezember 2026). Was sie sagen:
+Jede Prüfung besteht, auch mit `--bands` an beiden Grenzen jedes Schätzwerts (Getriebespitzenmoment 112 bis 129 N m, Einschwingen 0,12 bis 0,22 mm); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1301 Zyklen) besteht ebenfalls, Einschwingen 0,39 mm von 0,5 mm (25. Dezember 2026). Was sie sagen:
 
-- **Getriebe.** Das Getriebe des Arms, das Präzisions-Planetengetriebe SP100 von Siemens (das SP+ 100 von WITTENSTEIN alpha), trägt bis zu 121 N m seines maximalen Beschleunigungsmoments T2B von 347 N m; das kubische Mittel, 60 N m, ist das, wofür sein Nennmoment T2N von 259 N m gilt, und darunter nimmt die Verzahnung keinen Schaden. Seine Planetenlager halten 19,9 Millionen h, nach Siemens' Bezugsdrehzahl von 59 1/min mit dem Nennmoment, zu dem Siemens sie angibt, 347 N m (`gearbox_life_reference_torque_nm`; 6,4 Millionen h mit 259 N m daneben, den Angaben beider Blätter gemischt, bis zum 14. Dezember 2026). (Bis zum 13. Dezember 2026 prüfte die Konfiguration gegen Siemens' Angaben zum selben Getriebe, 347 N m als Nennmoment und die 278 N m des Getriebemotors als Maximum.) Sein Leerlaufmoment (0,93 N m am Motor bei 3000 1/min und 20 °C), das Losbrechmoment des Motors und die Lose der Zahnflanken mit einer Hysterese von einer halben Winkelminute sind an (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, siehe [Modellreferenz](modellreferenz.md#getriebe)); die Wärme des Leerlaufmoments erwärmt das Getriebe. Bis zum 14. November 2026 hatte die Konfiguration das Economy-Getriebe NRB080 (192 N m Maximal-, 120 N m Nennmoment): Seine Spitzen über 120 N m nutzten die Verzahnung auf etwa 11600 h der geforderten 20000 h ab.
+- **Getriebe.** Das Getriebe des Arms, das Präzisions-Planetengetriebe SP100 von Siemens (das SP+ 100 von WITTENSTEIN alpha), trägt bis zu 120 N m seines maximalen Beschleunigungsmoments T2B von 347 N m; das kubische Mittel, 60 N m, ist das, wofür sein Nennmoment T2N von 259 N m gilt, und darunter nimmt die Verzahnung keinen Schaden. Seine Planetenlager halten 19,8 Millionen h, nach Siemens' Bezugsdrehzahl von 59 1/min mit dem Nennmoment, zu dem Siemens sie angibt, 347 N m (`gearbox_life_reference_torque_nm`; 6,4 Millionen h mit 259 N m daneben, den Angaben beider Blätter gemischt, bis zum 14. Dezember 2026). (Bis zum 13. Dezember 2026 prüfte die Konfiguration gegen Siemens' Angaben zum selben Getriebe, 347 N m als Nennmoment und die 278 N m des Getriebemotors als Maximum.) Sein Leerlaufmoment (0,93 N m am Motor bei 3000 1/min und 20 °C), das Losbrechmoment des Motors und die Lose der Zahnflanken mit einer Hysterese von einer halben Winkelminute sind an (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, siehe [Modellreferenz](modellreferenz.md#getriebe)); die Wärme des Leerlaufmoments erwärmt das Getriebe. Bis zum 14. November 2026 hatte die Konfiguration das Economy-Getriebe NRB080 (192 N m Maximal-, 120 N m Nennmoment): Seine Spitzen über 120 N m nutzten die Verzahnung auf etwa 11600 h der geforderten 20000 h ab.
 - **Einschwingen: ein Befund der Auslegung, mit dem Getriebe gelöst.** Es wird gegen 0,5 mm geprüft, eine Schätzung der Positioniergenauigkeit der Klasse (Festo EXPT: ±0,5 mm), nicht gegen die 0,1 mm Wiederholgenauigkeit der Hersteller. Verdrehung und Spiel der Getriebe unter dem Gewicht der Plattform lassen das Werkzeug neben der Stelle, an die die Geber der Motoren es setzen, in jedem Durchlauf gleich, was die Wiederholgenauigkeit nicht sieht. Mit den 9 Winkelminuten des Economy-Getriebes NRB080 scheiterte der Zyklus: 0,64 mm in Ruhe beim Aufnehmen und Ablegen, 0,68 mm beim Verweilen, bis zu 2,09 mm am unteren Rand des Arbeitsraums; jedes Economy-Getriebe dieser Größe und Übersetzung (NRB, NRK, NLC) hat 7 bis 9 Winkelminuten. Deshalb nimmt die Konfiguration das Präzisionsgetriebe SP100 mit reduziertem Verdrehspiel: höchstens 3 Winkelminuten (typisch 2,25 angesetzt, Grenzen 1,5 bis 3) und dreimal so steif (31 N m/Winkelminute). Siemens baut es nur an 1FT2-Motoren, also ist der Motor der 1FT2105-4AF, dessen Moment, Strom und Trägheit in D 32 die des 1FK2105-4AF sind, den Autonox nennt. 0,17 mm beim Verweilen, bis zu 0,66 mm am unteren Rand in Ruhe (dies mit den schwereren Armen vor dem 24. Dezember 2026).
 - **Singularität**: die höchste Konditionszahl der Jacobi-Matrix im Zyklus gegen `ratings.max_condition_number` (5). Nahe einer Singularität bewegt ein kleiner Motorwinkel die Plattform weit, und die Motormomente für eine Kraft wachsen unbegrenzt; im Arbeitsraum sind es bis zu 3,6, im Zyklus 2,07.
 - **Keine Prüfungen für Riemen, Riemenscheibe oder Führung**: Der Delta hat keine.
@@ -1406,10 +1406,10 @@ dass sich auf jedem Querweg jede Achse bewegt: 0,906 s.
 $ sim-cli verdicts parallel-scara
 motor-peak,1,0.4888,1.000,ok
 gearbox-peak,1,134.4,347.0,ok
-motor-peak,3,0.4499,1.000,ok
+motor-peak,3,0.4505,1.000,ok
 ...
-settling,,0.0001910,0.0005000,ok
-screw-speed,3,1527,4710,ok
+settling,,0.0002050,0.0005000,ok
+screw-speed,3,1526,4710,ok
 singularity,,1.135,5.000,ok
 ```
 
@@ -2347,13 +2347,13 @@ $ sim-cli optimise t-gantry --path ecke.path --runs 20
 ```text
 $ sim-cli analyze delta-d3 --config crates/machine-delta-d3/conveyor.toml --lang de
 Thermischer Start: warm, bei den Übertemperaturen, auf die der Zyklus einschwingt; größte Änderung einer Übertemperatur im gemessenen Durchlauf 0.006 K
-Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 60.00 / min, 0.091 mm, 0.00 / min
+Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 60.00 / min, 0.101 mm, 0.00 / min
 $ sim-cli verdicts delta-d3 --config crates/machine-delta-d3/conveyor.toml
 ...
-pick-tracking,,0.00009071,0.001000,ok,m,chosen,
+pick-tracking,,0.0001009,0.001000,ok,m,chosen,
 parts-missed,,0,0,ok,1/min,fixed,
 $ sim-cli analyze delta-d3 --config crates/machine-delta-d3/conveyor.toml --set conveyor.pitch_s=0.5 --lang de
-Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 63.63 / min, 0.084 mm, 63.63 / min
+Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 63.63 / min, 0.092 mm, 63.63 / min
 ```
 
 - Der eigene Durchlauf des Delta dauert 0,94 s; bei einem Teil je Sekunde wartet er, bis jedes Teil das Fenster erreicht, und greift 60 in der Minute, alle, die das Band bringt. Bei einem Teil alle 0,5 s (`--set conveyor.pitch_s=0.5`) kommt er nicht nach: Teile, die das Fenster ungegriffen verlassen, sind verpasst, und `parts-missed` ist nicht bestanden.
@@ -2487,7 +2487,7 @@ belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,9.71,ok
 | `gain_margin_db` | dB | Amplitudenreserve: um wie viel die Verstärkung steigen darf, bis L −1 erreicht, an der ungünstigsten Stelle, an der die Phase durch −180° fällt und die kein späteres Steigen durch −180° mit \|L\| > 1 aufhebt (eine Nyquist-Zählung, die netto: ein Fallen und ein Steigen jenseits von −1 heben einander auf, gleich in welcher Reihenfolge; unterhalb des Durchtritts ist das die bedingt stabile Art); negativ, wo dort \|L\| > 1 ist (instabil); `inf`, wenn es bis 2 kHz keine solche Stelle gibt |
 | `peak_sensitivity` | | Das größte \|1 / (1 + L)\|: 1 durch den kürzesten Abstand von L zu −1. Bis 2 heißt mindestens 6 dB und 29° |
 | `peak_frequency_hz` | Hz | Wo es am größten ist |
-| `play_margin_db` | dB | Mit `effects.gearbox_backlash`: um wie viel die Verstärkung steigen darf, bis der Kreis über das Spiel hämmern kann, aus einem Zeitlauf ohne Reibung, der die Schwingung bei hoher Verstärkung anstößt und die Verstärkung senkt, bis sie erlischt. Leer, wo nicht das Spiel die Verstärkung begrenzt oder der Motor keines hat. Wird angegeben, nicht bewertet: über `result` entscheidet der Zeitlauf. Die Werkzeugdrehung des Fünfgelenks: 2,82 dB bei den ausgelieferten 0,033 N m s/rad (sie kann ab 0,046 hämmern, mit ihrer Reibung zwischen 0,06 und 0,07) |
+| `play_margin_db` | dB | Mit `effects.gearbox_backlash`: um wie viel die Verstärkung steigen darf, bis der Kreis über das Spiel hämmern kann, aus einem Zeitlauf ohne Reibung, der die Schwingung bei hoher Verstärkung anstößt und die Verstärkung senkt, bis sie erlischt. Leer, wo nicht das Spiel die Verstärkung begrenzt oder der Motor keines hat. Wird angegeben, nicht bewertet: über `result` entscheidet der Zeitlauf. Die Werkzeugdrehung des Fünfgelenks: 5,31 dB bei den ausgelieferten 0,025 N m s/rad (sie kann ab 0,047 hämmern, mit ihrer Reibung zwischen 0,06 und 0,07) |
 | `result` | | `ok`, oder `FAIL`, wo eine Reserve negativ ist oder die Messung nicht gültig: Der Kreis lief dabei in seine Momentengrenze oder bewegte sich von selbst (schwang). Dann ist der Kreis instabil, und seine Reserven sind `NaN`. Ebenso `FAIL`, wo der Kreis über das Getriebespiel hämmert: Innerhalb des Spiels sieht die Messung nur den Rotor, und die Reserven können gut aussehen. Mit `effects.gearbox_backlash` wird darum jeder Kreis in Ruhe zusätzlich mit einem Gleitsinus vom Nennmoment seines Motors angestoßen und 0,3 s beobachtet; einer, der weiter von Flanke zu Flanke schwingt (und ohne Spiel nicht), wird auf stderr genannt, z. B. `Motor Werkzeugdrehung: hämmert über das Getriebespiel bei 690 Hz, 1.63 N m` (die Frequenz und die Spitze des Moments, das der Regler fordert), die Werkzeugdrehung des Fünfgelenks bei 0,08 N m s/rad |
 
 Die Drehzahlverstärkungen der Standardkonfigurationen wurden damit gewählt: mindestens 35° Phasenreserve und 6 dB Amplitudenreserve in jedem Lauf von `--bands`, auch mit `--set effects.motor_friction=false --set effects.guide_friction=false` (die Reibung dämpft den Kreis nahe dem Stillstand, wie bei der Messung, die die Maschine hält, aber nicht bei Konstantfahrt). Ergebnis: T-Portal 0,04 N m s/rad, mindestens 46,2° und 8,38 dB, ohne Reibung 35,7° und 7,42 dB, dann 0,037 (22. November 2026), als die Reserven die Posen des Zyklus bekamen: 0,04 ließ ohne Reibung links mit Z unten 33,0°, 0,037 dort mindestens 35,7° und 7,7 dB; Einzelachse 0,025, mindestens 50,3° und 10,83 dB, ohne Reibung 39,1° und 10,05 dB (gemessen am 17. November 2026 an den Konfigurationen, wie sie ausgeliefert werden). Die Verstärkung von 0,08, die die Konfigurationen vorher hatten, ließ dem T-Portal 12° und 2 dB (Motor B pendelte bei Konstantfahrt im Getriebespiel) und der Einzelachse 1° und 0,3 dB (sie wurde mit dem Riemen an seiner steifsten Grenze instabil). Die EXCT-30 wurde ebenso eingestellt, von 0,6 (34,9° und 6,6 dB, ohne Reibung 29,6° und 5,8 dB) auf 0,45: mindestens 48,8° und 9,36 dB, ohne Reibung 40,6° und 8,61 dB (17. November). Die Zahlen für die früheren Verstärkungen stammen von vor dem 13. November, gemessen ohne stetig verfolgte Phase. Mit der mit der Geschwindigkeit abklingenden Borstendämpfung der Führungen (`effects.bristle_damping_fade`, seit dem 13. Dezember 2026 in den mitgelieferten Konfigurationen an) sind die kleinsten Reserven mit Reibung niedriger, die ohne Reibung unverändert: Einzelachse 47,0° und 10,79 dB, T-Portal 45,9° und 9,09 dB (vorher 49,6°), EXCT-30 46,3° und 9,35 dB (vorher 48,8° und 9,36 dB); jeder Lauf besteht.
@@ -2542,7 +2542,7 @@ Ein sinusförmiges Moment an einem Motor, zusätzlich zu den Haltemomenten, geme
 --set effects.input_shaping=true --set profile.shaper_frequency_hz=25 --set profile.shaper_damping=0.03
 ```
 
-`profile.shaper_type` wählt den Shaper: `"zv"` (zwei Stufen, der kürzeste, lässt 20 % neben der Frequenz 31 % übrig), `"zvd"` (Vorgabe, drei Stufen, 10 %), `"zvdd"` (vier, 3 %), `"ei"` (drei Stufen, lässt V = `profile.shaper_ei_tolerance` bei der Frequenz und etwa höchstens V über ±20 %) und `"ei2"` (Zwei-Höcker-EI, vier Stufen, ein breiteres Band innerhalb V). Weitere Resonanzen gehören in `profile.shaper_modes`, jede mit den anderen gefaltet, und können nur auf einige Achsen wirken; `profile.shaper_axes` begrenzt den ersten und zweiten Shaper ebenso:
+`profile.shaper_type` wählt den Shaper: `"zv"` (zwei Stufen, der kürzeste, lässt 20 % neben der Frequenz 31 % übrig), `"zvd"` (Vorgabe, drei Stufen, 10 %), `"zvdd"` (vier, 3 %), `"ei"` (drei Stufen, lässt V = `profile.shaper_ei_tolerance` bei der Frequenz und etwa höchstens V über ±20 %) und `"ei2"` (Zwei-Höcker-EI, vier Stufen, ein breiteres Band innerhalb V). Weitere Resonanzen gehören in `profile.shaper_modes`, jede mit den anderen gefaltet, und können nur auf einige Achsen wirken; `profile.shaper_axes` begrenzt den ersten und zweiten Shaper ebenso. Eine geformte Achse läuft einer ungeformten nach, eine gerade Bahn durch beide wird krumm: Das Regalbediengerät, dessen Fahrwerk geformt ist und dessen Hubwerk nicht, verlässt eine geplante Gerade bei 2,5 m/s um bis zu 0,13 m (der Bahnfehler der Analyse ist der des Werkzeugs gegen seine Sollwerte und enthält das nicht):
 
 ```text
 --set 'profile.shaper_axes = ["x"]' --set 'profile.shaper_modes = [{ frequency_hz = 42.0, damping = 0.02, type = "ei", axes = ["z"] }]'
@@ -2699,7 +2699,7 @@ In der App im Reiter Auslegung („Den Zyklus lernen“), in Python `learn`, üb
 | `motor.<id>.speed` | rad/s |
 | `motor.<id>.torque` | N m |
 
-`<id>` ist `a` und `b` am T-Portal und `m` an der Einzelachse. Eine Einheit in eckigen Klammern hinter einem Spaltennamen wird ignoriert (`time[s]`), weitere Spalten ebenso. Eine Datei, die `sim-cli run` geschrieben hat, ist also eine Aufzeichnung. Eine Zeile je Profiltakt (1 ms) gibt die Lagesollwerte exakt wieder. Mindestens vier Zeilen; eine kürzere Aufzeichnung wird abgelehnt.
+`<id>` ist `a` und `b` am T-Portal und `m` an der Einzelachse. Eine Einheit in eckigen Klammern hinter einem Spaltennamen wird ignoriert (`time[s]`), weitere Spalten ebenso. Eine Datei, die `sim-cli run` geschrieben hat, ist also eine Aufzeichnung. Eine Zeile je Profiltakt (1 ms) gibt die Lagesollwerte exakt wieder, mehrere ebenso: Von Zeilen, die denselben Sollwert bis zum nächsten Takt halten (bis 10 ms), zählt die erste. Mindestens vier Zeilen; eine kürzere Aufzeichnung wird abgelehnt.
 
 **Nachfahren.** Die Lagesollwerte der Aufzeichnung werden in Werkzeugposen umgerechnet und durch den Simulator gefahren:
 
@@ -3523,7 +3523,7 @@ Ein Antrieb, der wegen Überspannung im Zwischenkreis abschaltet, wird unter „
 
 Was die laufende Maschine mit einer Änderung tut:
 
-- Eine geänderte Getriebeübersetzung (`gearbox.ratio`) oder ein geänderter Scheibenradius (`geometry.pulley_radius_m`) baut den Zustand der Maschine an der Pose und mit der Geschwindigkeit des Werkzeugs neu auf, mit Riemen und Getriebe so, wie sie dort in Ruhe sind. Die Riemenkräfte bleiben bis auf einige Prozent, wie sie waren. Der Linear-Delta behält stattdessen die Dehnung seiner Riemen, das Moment seiner Kupplungen und die Reibung seiner Führungen, wie sie waren: in Fahrt tragen seine Riemen 34 N mehr als in Ruhe.
+- Eine geänderte Getriebeübersetzung (`gearbox.ratio`) oder ein geänderter Scheibenradius (`geometry.pulley_radius_m`) baut den Zustand der Maschine an der Pose und mit der Geschwindigkeit des Werkzeugs neu auf, mit Riemen und Getriebe so, wie sie dort in Ruhe sind. Die Riemenkräfte bleiben bis auf einige Prozent, wie sie waren. Der Linear-Delta behält stattdessen die Dehnung seiner Riemen, das Moment seiner Kupplungen und die Reibung seiner Führungen, wie sie waren: in Fahrt tragen seine Riemen 34 N mehr als in Ruhe. So halten es bei geänderter Übersetzung auch die Arme, die Schlitten und die übrigen Maschinen aus angetriebenen Gelenken: Die Verdrehung ihrer Getriebe, die Neigung eines Mastes und die Biegung der Glieder bleiben, wie sie sind, und nur die Motoren nehmen den neuen Winkel an (der Mast des Regalbediengeräts, unterwegs senkrecht gestellt, schwang neu um 0,43 mm).
 - Eine Änderung am Input Shaper (sein Schalter, die Frequenz, der Dämpfungsgrad oder „Input Shaper folgt der Pose“) wird übernommen, sobald die geplante Bewegung das nächste Mal steht. So springt der Sollwert nicht. Ein Zyklus ohne Verweilzeit und ohne Greiferwechsel steht nie; dort wartet die Änderung auf „Nach Segment anhalten“.
 - Ein Zyklus, der im Lauf Segmente verliert, läuft in den Segmenten weiter, die er hat.
 

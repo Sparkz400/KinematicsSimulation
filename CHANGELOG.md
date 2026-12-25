@@ -314,6 +314,13 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - A command of an evidence bundle that crashes on Windows is no longer taken for its result.
 - The pick-and-place task example and both user guides named a key that does not exist, `cycle.timing`; it is
   `profile.cycle_timing`.
+- The sweep fit read a belt half as stiff as a fifth of its stiffness, because the second dip of the response was too faint to count.
+- The design search left the losses of a drive chosen by name out of the energy (120 J where 253 J is right).
+- Winder: a core that slips booked no heat for its damper (0.57 % of the supply open, now 0.001 %).
+- T-gantry: a tool speed set on a sagging beam left out the slope of the beam.
+- Replaying a drive's trace with several rows per controller cycle threw axes against their stops.
+- PLC server: a start refused while a path is planned stays refused when the plan is there.
+- Loops retuned across every bound of their machines, friction on and off: parallel SCARA, D3 delta, screw-driven toggle press, hexapod on cranks.
 
 ## [1.2.0] - 2026-12-22
 

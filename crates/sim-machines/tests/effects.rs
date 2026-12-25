@@ -77,6 +77,27 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
         !(["scara", "dual-scara", "hexapod", "tripod"].contains(&entry.id)
             && (name == "loss-free 2" || name == "loss-free 3"))
     });
+    // The elastic configs of the two machines whose magnets or coils are glued on keep a share of that bond's shipped damping,
+    // for on none at all it is the same undamped mode, which the velocity loops ring up (25 December 2026). The planar
+    // motor's took 187 J of copper in place of 0.1 J, and 3 % of the supply went into its integration; with a tenth the
+    // budget closes to 3e-9 J of 83 J. The linear motor's, at 1743 Hz, drove the motor into its force limit (utilisation 0.98
+    // to 1.02 for 0.43), a limit cycle whose supply moved with the step (40.8, 41.1, 41.0 and 40.9 J at 4, 8, 16 and 32
+    // sub-steps); with a tenth still, with half, the least of its [bounds], 35.896, 35.899 and 35.898 J at 4, 8 and 16.
+    let share = match entry.id {
+        "planar-motor" => 0.1,
+        "linear-motor-axis" => 0.5,
+        _ => 0.0,
+    };
+    if share > 0.0 {
+        let shipped = entry.config();
+        for (_, cfg) in out.iter_mut().filter(|(name, _)| name == "loss-free 2" || name == "loss-free 3") {
+            for key in ["gearbox", "gearbox.4", "gearbox.5", "gearbox.6"].map(|g| format!("{g}.damping_nm_s_rad")) {
+                if let Ok(damping) = shipped.f64(&key) {
+                    cfg.set(&key, toml::Value::Float(share * damping)).unwrap();
+                }
+            }
+        }
+    }
     if entry.id == machine_t_gantry::ENTRY.id {
         out.push(("EXCT-30".into(), sim_components::load_config(entry, machine_t_gantry::EXCT_30_CONFIG).unwrap()));
     }
@@ -759,7 +780,8 @@ fn the_cranes_second_shaper_is_its_upper_swing_not_the_bounce() {
 }
 
 /// The margin across a gearbox's play (`play_margin`) on the five-bar's tool turn, whose loop hammers across its 1 arcmin
-/// play at 0.08 N m s/rad: there it reads -4.86 dB, at the shipped 0.033 +2.82 dB, both saying the loop can hammer from
+/// play at 0.08 N m s/rad: there it reads -4.86 dB, at 0.033 +2.82 dB (the gain and the 10 ms of integral time it was
+/// shipped with until 25 December 2026, which the figures below were worked out for), both saying the loop can hammer from
 /// 0.0457 (the loop gain is kv times the rest). Both with the rotor's friction at its high bound, 0.1 N m: with the
 /// config's 0.05 the loop at 0.08 swings under the test torque already, and nothing is measured. The time run from a kick
 /// with the friction off (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at
@@ -783,6 +805,7 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     let at = |kv: f64, friction: bool| {
         let mut cfg = entry.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
+        cfg.set_text("drive.4.velocity_tn_s = 0.01").unwrap();
         cfg.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
         if !friction {
             for key in ["joint_friction", "motor_friction", "gearbox_drag", "motor_stiction", "iron_loss"] {
@@ -796,9 +819,9 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
         let runs = velocity_loop_margins(entry, &at(kv, true), &[]).unwrap();
         runs.iter().map(|(_, m)| m[3].play_margin_db).fold(f64::INFINITY, f64::min)
     };
-    let (hammers, shipped) = (margin(0.08), margin(0.033));
-    assert!(hammers < 0.0 && shipped > 0.0, "{hammers} dB at 0.08, {shipped} dB at 0.033");
-    let onset = 0.033 * 10f64.powf(shipped / 20.0);
+    let (hammers, quiet) = (margin(0.08), margin(0.033));
+    assert!(hammers < 0.0 && quiet > 0.0, "{hammers} dB at 0.08, {quiet} dB at 0.033");
+    let onset = 0.033 * 10f64.powf(quiet / 20.0);
     assert!((onset / (0.08 * 10f64.powf(hammers / 20.0)) - 1.0).abs() < 0.01, "{onset}");
     assert_eq!(backlash_hammering(entry, &at(0.95 * onset, false), 3).unwrap(), None, "{onset}");
     assert!(backlash_hammering(entry, &at(1.05 * onset, false), 3).unwrap().is_some(), "{onset}");
