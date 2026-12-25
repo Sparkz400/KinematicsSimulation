@@ -434,7 +434,7 @@ Alles liegt in Dateien auf dem Rechner der Firma. Kein Server, kein Konto, keine
 - Unter der 3D-Ansicht ein Balken je Segment, Länge aus `CyclePlan`, wo der `None` liefert aus dem letzten Lauf.
 - Bearbeiten: Ziel als Zahl, Pause durch Ziehen am Rand, Last ja/nein, Warten und Ventile, Reihenfolge durch Ziehen, Verdoppeln, Löschen. Heute
   gehen nur Ziele setzen, verschieben und löschen.
-- Alles schreibt über `write_segments` (`model.rs:1875`), damit Rückgängig und Speichern ohne Zusatz funktionieren.
+- Alles schreibt über `write_segments` (`model/edit.rs`), damit Rückgängig und Speichern ohne Zusatz funktionieren.
 - Zeiger läuft mit; Klick auf einen Balken zeigt das Segment in 3D. Farbe nach dem, was begrenzt (G1).
 - Greifen ohne Ablegen, Ablegen ohne Greifen und unerreichbare Ziele werden am Balken markiert, bevor der Zyklus startet.
 - Der veraltete Satz „The cycle itself cannot be edited in the app“ im Handbuch wird ersetzt.

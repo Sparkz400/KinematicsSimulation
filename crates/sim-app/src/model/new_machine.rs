@@ -4,9 +4,11 @@
 //! follows. Every value the dialog does not ask stays the template's.
 
 use super::*;
+use sim_components::analysis::on_window;
 use sim_components::design::{dimensions, retuned_for, sized};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// One value the dialog asks: its config path, the range it accepts (in the path's unit), and whether it is a dimension
 /// of the template (what hangs on it follows). `also`: paths set to the same value (a delta's speed limit holds for x, y
