@@ -8,8 +8,8 @@
 #                mover of 155 x 155 mm standing at 2 mm with 1 kg on it (catalogue, APM4330): with its own 1.2 kg or so,
 #                0.12 W/N2; over the smaller magnets of 118 mm, 0.2 W/N2.
 # The tool pose is the middle of the mover's underside: x, y, z (m, z the gap) and rx, ry, rz (rad). Motors 1 to 6 are the
-# drives of these six; motors 4 to 6 read N m and rad, 1 to 3 N and m ([motor.<k>]). No holding brake, no friction and no
-# DC link of the drives' own: the tiles are fed with 48 V.
+# drives of these six; motors 4 to 6 read N m and rad, 1 to 3 N and m ([motor.<k>]). No holding brake and no friction; the
+# six share the 48 V supply of the tiles as one DC link.
 format_version = 1
 # Obstacles the machine must not touch, as for every machine (see docs/config-reference.md): a list of
 # { name, centre_m, size_m } boxes, or [[obstacles]] tables. None by default.
@@ -151,8 +151,8 @@ thermal_feedback = false
 thermal_warm_start = true
 torque_saturation = true
 drive_delay = true
-dc_link = false
-shared_dc_link = false
+dc_link = true
+shared_dc_link = true
 regenerative_supply = false
 fieldbus_delay = false
 fieldbus_jitter = false
@@ -296,8 +296,8 @@ lost_motion_band_rad = 0.0
 hysteresis_rad = 0.0
 stiffness_t1_nm = 1.0
 stiffness_t2_nm = 1.0
-stiffness_k2_nm_rad = 2.0e7
-stiffness_k3_nm_rad = 2.0e7
+stiffness_k2_nm_rad = 2.0e8
+stiffness_k3_nm_rad = 2.0e8
 
 [gearbox.4]
 stiffness_nm_rad = 2.0e5
@@ -423,7 +423,8 @@ velocity_cycle_s = 125.0e-6
 position_cycle_s = 1.0e-3
 current_delay_cycles = 1
 velocity_delay_cycles = 1
-kv_1_s = 150.0
+# At most about a quarter of the velocity loop's crossover, 63.5 Hz along x and y, 49.5 Hz upwards ([drive.3]).
+kv_1_s = 80.0
 # Found with `velocity_loop_margins` at the poses the cycle stops at, with the payload and without: at least 40 degrees and
 # 12 dB (x, y, z), 46 degrees and 14 dB (about the axes, [drive.4] to [drive.6]).
 velocity_kp_nm_s_rad = 330.0
@@ -497,6 +498,7 @@ braking_module = false
 
 # Upwards, and about x, y and z.
 [drive.3]
+kv_1_s = 65.0
 velocity_kp_nm_s_rad = 330.0
 peak_torque_nm = 45.0000
 rated_torque_nm = 15.0000
@@ -541,22 +543,22 @@ encoder_counts_per_rev = 741000.0
 # [design choice] 10 um in x, y and z and 0.2 mrad about them in the second half of a stop.
 settling_tolerance_m = 0.00001
 settling_tolerance_rad = 0.0002
-# The DC link of the S210 converter. [estimate] as for the delta picker.
-dc_link_capacitance_uf = 66.0
-braking_threshold_v = 770.0
-# [catalogue] internal braking resistor and trip level of the S210 (catalog/siemens/braking_s210.csv)
+# [estimate] the tiles' 48 V supply as one DC link the six drives share (effects.shared_dc_link), as for the mover track:
+# its capacitors, its chopper at 70 V and its trip at 80 V.
+dc_link_capacitance_uf = 4700.0
+braking_threshold_v = 70.0
 braking_resistor_continuous_w = 100.0
-braking_resistor_peak_w = 5700.0
+braking_resistor_peak_w = 1000.0
 # With effects.braking_resistor_heating [estimate]: the braking resistor's time constant and its rise at its continuous
 # power. Siemens gives duty cycles (catalog/siemens/braking_s120.csv: peak power 1 s in 68 s), not these.
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
 braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
-dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
+dc_link_overvoltage_v = 80.0
 dc_link_discharge_time_constant_s = 130.0
-# [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
+# [estimate] the 48 V supply's own power.
+line_module_rated_power_w = 768.0
+line_module_max_power_w = 2300.0
 line_module_efficiency = 0.98
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
@@ -664,6 +666,7 @@ motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
+ratings.dc_link_capacitance_uf = [2200.0, 10000.0]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
 ratings.line_module_efficiency = [0.95, 0.99]
 thermal_feedback.ambient_c = [10.0, 40.0]

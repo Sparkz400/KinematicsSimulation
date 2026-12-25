@@ -415,7 +415,7 @@ current_delay_cycles = 1
 velocity_delay_cycles = 1
 kv_1_s = 15.0
 # Travel; the hoist's and the fork's in [drive.2] and [drive.3]. Found with `velocity_loop_margins` at the poses the cycle stops at,
-# with the tote and without: at least 81 degrees and 20 dB (travel), 82 and 27 (hoist), 72 and 16 across the backlash (fork).
+# with the tote and without: at least 81 degrees and 20 dB (travel), 78 and 18 (hoist), 72 and 16 across the backlash (fork).
 velocity_kp_nm_s_rad = 1.5
 velocity_tn_s = 0.05
 velocity_feedforward_factor = 1.0
@@ -500,7 +500,7 @@ brake_torque_nm = 8.0
 
 [drive.2]
 kv_1_s = 25.0
-velocity_kp_nm_s_rad = 0.7
+velocity_kp_nm_s_rad = 2.0
 
 [drive.3]
 kv_1_s = 25.0
