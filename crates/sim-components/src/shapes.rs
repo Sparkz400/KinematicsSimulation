@@ -506,12 +506,12 @@ pub fn envelope<'a>(traces: impl IntoIterator<Item = &'a [f64]>) -> (Vec<f64>, V
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Four axes, the first from 1 to 1.8 (0 lies outside it), the fourth from 1 to 2; the condition tells where the first
     /// and the fourth are: 1 + x0 + x3, `None` (no map) unless x0 lies in its range.
-    struct Probe(Vec<sim_core::AxisInfo>, Vec<sim_core::MotorInfo>);
+    pub(crate) struct Probe(pub(crate) Vec<sim_core::AxisInfo>, pub(crate) Vec<sim_core::MotorInfo>);
 
     impl Machine for Probe {
         fn axes(&self) -> &[sim_core::AxisInfo] {

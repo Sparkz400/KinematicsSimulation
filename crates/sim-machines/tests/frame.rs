@@ -95,3 +95,20 @@ fn an_arc_with_a_turning_tool_takes_as_long_in_the_frame() {
     let (_, cap) = placed(&arm, [0.0; 3], [0.0, 0.0, FRAC_PI_2], &[0.3, 0.1, 0.0, 0.0, 0.0, 0.0], arc);
     assert!((cap - 0.213971).abs() < 2e-6, "{cap}");
 }
+
+/// An arm's tool turned 0.2 rad about x at (0.2, 0.1, 0), in a frame a quarter about z: the place goes to (-0.1, 0.2, 0), the turn
+/// to that of the test above, (0.157033, 0.157033, 1.565097), all of it by the rotation vector: none of its three
+/// numbers is an axis that turns about z on its own. A machine with such an axis, c, adds the quarter to it.
+#[test]
+fn a_pose_turns_with_the_frame() {
+    let of = |ids: &[&'static str], to: Vec<f64>| {
+        let start = vec![0.0; to.len()];
+        let (piece, _) = placed(ids, [0.0; 3], [0.0, 0.0, FRAC_PI_2], &start, Piece::Line(to));
+        let Piece::Line(to) = piece else { panic!("{piece:?}") };
+        to
+    };
+    let arm = of(&["x", "y", "z", "rx", "ry", "rz"], vec![0.2, 0.1, 0.0, 0.2, 0.0, 0.0]);
+    let hand = [-0.1, 0.2, 0.0, 0.157033, 0.157033, 1.565097];
+    assert!(arm.iter().zip(hand).all(|(a, b)| (a - b).abs() < 2e-6), "{arm:?}");
+    assert!(near(&of(&["x", "y", "z", "c"], vec![0.2, 0.1, 0.0, 0.3]), &[-0.1, 0.2, 0.0, 0.3 + FRAC_PI_2]));
+}

@@ -37,6 +37,11 @@ fn too_much_gain_and_a_cycle_that_changes_are_refused() {
     let (entry, cfg) = axis();
     let refused = |cfg: &Config, gain| learn(entry, cfg, Settings { gain, ..Settings::default() }).unwrap_err().key();
     assert_eq!(refused(&cfg, 2.5), "error-learn-unstable");
+    // None, one that adds to the error, or one without end.
+    for gain in [0.0, -0.7, f64::INFINITY] {
+        let settings = Settings { gain, ..Settings::default() };
+        assert_eq!(learn(entry, &cfg, settings).unwrap_err(), sim_core::ConfigError::Invalid("gain".into()), "{gain}");
+    }
     let high = Settings { cutoff_hz: 1e9, ..Settings::default() };
     assert_eq!(learn(entry, &cfg, high).unwrap_err(), sim_core::ConfigError::Invalid("cutoff_hz".into()));
     let mut jitter = cfg.clone();

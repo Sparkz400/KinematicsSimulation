@@ -152,3 +152,62 @@ fn a_breaker_s_bimetal_at_its_limits() {
     let feed = electrics::Feed { to_earth_v: 230.0, short_circuit_a: 1e4, length_m: 20.0, let_through_a2s: 55e3 };
     assert_eq!([300.0, 500.0].map(|rated| feed.off_after(2.5, rated)), [3600.0, f64::INFINITY]);
 }
+
+/// What the mains give is what the motors take and what the line module loses, less what it feeds back: with a load of 6 kg
+/// upright the regenerative supply gives some back in each pass. The motors' power is measured here over the same pass, their
+/// cables are 0 m long, the module's loss is what the cabinet warms with beside the drives and the other 50 W.
+#[test]
+fn what_is_fed_back_is_not_drawn() {
+    let entry = find("single-axis").unwrap();
+    let load = ["effects.regenerative_supply = true", "geometry.incline_deg = 90.0", "mass.payload_kg = 6.0"];
+    let found = study(&[load[0], load[1], load[2], "wiring.motor_cable_length_m = 0.0"], "").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("effects.thermal_warm_start", false.into()).unwrap();
+    load.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
+    let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+    sim.command(sim_components::Command::StartCycle).unwrap();
+    let first = sim.control.cycle_passes();
+    let (mut power, mut back, mut steps) = (0.0, 0.0, 0.0);
+    while sim.control.cycle_passes() < first + 3 {
+        let judged = sim.control.cycle_passes() == first + 2;
+        sim.step();
+        if judged {
+            (power, back) = (power + sim.control.drives[0].power, back + sim.control.drives[0].mains_power);
+            steps += 1.0;
+        }
+    }
+    let value = |q: &str| row(&found, q).value;
+    let line = value("supply_power") - value("drive_loss") - 200.0;
+    let module = value("cabinet_heat") - value("drive_loss") - 50.0;
+    let (power, back) = (power / steps, back / steps);
+    assert!(back > 0.5 && (line - power - module).abs() < 0.1 * back, "{line} W, {power}, {module}, {back} back");
+}
+
+/// The supply is judged by a pass that repeats: the way the axis first goes to where its cycle begins is not in it. Without other
+/// loads, from 0.1 m, where the cycle begins, and from 0.9 m it is the same to a milliwatt.
+/// A pass of 2.2 s is short beside the bimetal's 4.57 s, which so keeps to the current's mean square and not to its peaks, whose
+/// square is over twice as much.
+#[test]
+fn the_supply_is_that_of_a_pass_that_repeats() {
+    let of = |start: &str| study(&["wiring.other_power_w = 0.0", start], "").unwrap();
+    let (at_it, away) = (of("start.pose = [0.1]"), of("start.pose = [0.9]"));
+    let value = |q: &str| row(&at_it, q).value;
+    assert!((value("supply_power") - row(&away, "supply_power").value).abs() < 1e-3, "{}", away.csv());
+    let square = value("supply_current").powi(2);
+    let warm = value("fuse_warmth") / 100.0 * (1.13 * value("fuse_in_cabinet")).powi(2);
+    assert!(value("supply_current_peak").powi(2) > 1.3 * square, "{}", at_it.csv());
+    assert!(warm >= square && warm < 1.1 * square, "{warm} A^2, mean {square}");
+}
+
+/// The delta's two drives without a DC link in the model have a rectifier each, whatever the config says of sharing one: both
+/// charge through 50 ohm at once, 2 sqrt(2) 400 / 50 = 22.63 A.
+#[test]
+fn two_rectifiers_charge_at_once() {
+    let entry = find("delta-d2").unwrap();
+    let mut cfg = entry.config();
+    for (effect, on) in [("effects.dc_link", false), ("effects.shared_dc_link", true)] {
+        cfg.set(effect, on.into()).unwrap();
+    }
+    let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();
+    assert!(near(row(&found, "inrush_current").value, 22.627, 1e-4), "{}", found.csv());
+}
