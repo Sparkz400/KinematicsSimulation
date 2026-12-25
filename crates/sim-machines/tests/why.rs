@@ -1,5 +1,8 @@
 //! What limits a cycle and what helps (`sim_components::why`), against a cycle timed by hand.
 
+#[macro_use]
+mod per_machine;
+
 use sim_components::why::{Cause, answer, by_cause, standing, time_shares};
 use sim_machines::find;
 
@@ -73,15 +76,13 @@ fn where_a_check_fails_the_levers_bring_it_back() {
 }
 
 /// On every machine whose config has a cycle the shares add up to the cycle `analyse_cycle` measures.
-#[test]
-fn on_every_machine_the_shares_add_up_to_the_cycle() {
-    let check = |entry: &'static sim_core::MachineEntry| {
-        let cfg = entry.config();
-        let shares = time_shares(entry, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
-        let total: f64 = shares.iter().map(|s| s.seconds).sum();
-        let cycle = standing(entry, &cfg).unwrap().duration;
-        assert!((total - cycle).abs() < 1e-3 * cycle, "{}: {total} against {cycle}", entry.id);
-        println!("{} {cycle:.3} s: {:?}", entry.id, by_cause(&shares));
-    };
-    std::thread::scope(|scope| sim_machines::MACHINES.iter().for_each(|entry| drop(scope.spawn(|| check(entry)))));
+fn on_every_machine_the_shares_add_up_to_the_cycle(entry: &sim_core::MachineEntry) {
+    let cfg = entry.config();
+    let shares = time_shares(entry, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
+    let total: f64 = shares.iter().map(|s| s.seconds).sum();
+    let cycle = standing(entry, &cfg).unwrap().duration;
+    assert!((total - cycle).abs() < 1e-3 * cycle, "{}: {total} against {cycle}", entry.id);
+    println!("{} {cycle:.3} s: {:?}", entry.id, by_cause(&shares));
 }
+
+per_machine!(on_every_machine_the_shares_add_up_to_the_cycle);

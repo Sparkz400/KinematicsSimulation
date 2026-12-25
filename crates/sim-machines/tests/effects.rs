@@ -1,5 +1,8 @@
 //! The effect views on every machine: the parts of the motor torque add up to it, and the energy budget closes.
 
+#[macro_use]
+mod per_machine;
+
 use sim_components::analysis::{
     BUDGET_TOLERANCE, CycleLoad, ELECTRICAL_TOLERANCE, analyse_cycle, analyse_cycle_with, bounds, sensitivity, verdicts,
 };
@@ -80,27 +83,23 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
     out
 }
 
-/// Every config of `configs` on every machine, each cycle analysed on a thread of its own with `edits` on top:
+/// Every config of `configs` of the machine, each cycle analysed on a thread of its own with `edits` on top:
 /// (name, its load).
-fn analysed(edits: &[&str]) -> Vec<(String, CycleLoad)> {
-    analysed_where(edits, |_| true)
+fn analysed(entry: &MachineEntry, edits: &[&str]) -> Vec<(String, CycleLoad)> {
+    analysed_where(entry, edits, |_| true)
 }
 
 /// `analysed`, of the configs whose name `which` takes.
-fn analysed_where(edits: &[&str], which: impl Fn(&str) -> bool) -> Vec<(String, CycleLoad)> {
-    let runs: Vec<(String, Config, &MachineEntry)> = MACHINES
-        .iter()
-        .flat_map(|entry| {
-            configs(entry)
-                .into_iter()
-                .map(move |(name, cfg)| (format!("{} {name}", entry.id), with(&cfg, edits), *entry))
-        })
-        .filter(|(name, ..)| which(name))
+fn analysed_where(entry: &MachineEntry, edits: &[&str], which: impl Fn(&str) -> bool) -> Vec<(String, CycleLoad)> {
+    let runs: Vec<(String, Config)> = configs(entry)
+        .into_iter()
+        .map(|(name, cfg)| (format!("{} {name}", entry.id), with(&cfg, edits)))
+        .filter(|(name, _)| which(name))
         .collect();
     std::thread::scope(|scope| {
         let workers: Vec<_> = runs
             .iter()
-            .map(|(name, cfg, entry)| {
+            .map(|(name, cfg)| {
                 scope.spawn(move || (name.clone(), analyse_cycle(&mut Sim::new(entry, cfg).unwrap()).unwrap()))
             })
             .collect();
@@ -108,16 +107,12 @@ fn analysed_where(edits: &[&str], which: impl Fn(&str) -> bool) -> Vec<(String, 
     })
 }
 
-/// `check` on every config of `configs` on every machine, each on a thread of its own: (machine, config name, config).
-fn on_every_config(check: impl Fn(&MachineEntry, &str, Config) + Sync) {
-    let runs: Vec<(&MachineEntry, String, Config)> = MACHINES
-        .iter()
-        .flat_map(|entry| configs(entry).into_iter().map(move |(name, cfg)| (*entry, name, cfg)))
-        .collect();
+/// `check` on every config of `configs` of the machine, each on a thread of its own: (config name, config).
+fn on_every_config(entry: &MachineEntry, check: impl Fn(&str, Config) + Sync) {
     let check = &check;
     std::thread::scope(|scope| {
         let workers: Vec<_> =
-            runs.into_iter().map(|(entry, name, cfg)| scope.spawn(move || check(entry, &name, cfg))).collect();
+            configs(entry).into_iter().map(|(name, cfg)| scope.spawn(move || check(&name, cfg))).collect();
         workers.into_iter().for_each(|w| w.join().unwrap());
     });
 }
@@ -139,9 +134,8 @@ fn cold(cfg: &Config) -> Config {
 /// Δ capacitors + the work of the torques on the shafts, to within `ELECTRICAL_TOLERANCE` (1e-6) of the supply.
 /// The current is integrated with the mechanics, so what is left is the integration's error: measured at most 3.2e-7
 /// (single axis, loss-free, inclined), 1e-12 on the default configs.
-#[test]
-fn the_energy_budget_closes_on_every_machine_and_config() {
-    let results = analysed(&[]);
+fn the_energy_budget_closes_on_every_machine_and_config(entry: &MachineEntry) {
+    let results = analysed(entry, &[]);
     for (name, load) in &results {
         let budget = load.budget.as_ref().expect("every machine reports its losses");
         for row in &budget.rows {
@@ -172,6 +166,8 @@ fn the_energy_budget_closes_on_every_machine_and_config() {
         );
     }
 }
+
+per_machine!(the_energy_budget_closes_on_every_machine_and_config);
 
 /// With the gearboxes' mesh friction (effects.gearbox_mesh_friction) on every machine that has a gearbox, also where
 /// its shipped config leaves it off: the friction's work and its bristle's store go into the gearbox's loss row and the
@@ -211,21 +207,16 @@ fn the_energy_budget_closes_with_the_mesh_friction_on_every_gearbox() {
 /// With the efficiency of 0.98: 2 % of what is fed back and 1 / 0.98 - 1 = 2.04 % of what is drawn. A shared link nets
 /// the drives first, so it feeds back no more than that. The budget closes, its electrical side to `ELECTRICAL_TOLERANCE`; the
 /// two line module checks judge the mean and the highest power through it.
-#[test]
-fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
+fn the_regenerative_supply_feeds_back_what_the_motors_regenerate(entry: &MachineEntry) {
     // From cold: the line module's share is judged here, nothing thermal; the budget of a warm start closes in
     // `the_energy_budget_closes_on_every_machine_and_config`, and the warm start would run each cycle once more.
     // A link is shared where its config shares it: in "shared DC link", and in every config of a machine that ships one.
-    let shared: Vec<String> = MACHINES
-        .iter()
-        .flat_map(|e| {
-            configs(e)
-                .into_iter()
-                .filter(|(_, c)| c.bool("effects.shared_dc_link").unwrap_or(false))
-                .map(move |(n, _)| format!("{} {n}", e.id))
-        })
+    let shared: Vec<String> = configs(entry)
+        .into_iter()
+        .filter(|(_, c)| c.bool("effects.shared_dc_link").unwrap_or(false))
+        .map(|(n, _)| format!("{} {n}", entry.id))
         .collect();
-    for (name, load) in analysed(&["effects.regenerative_supply = true", "effects.thermal_warm_start = false"])
+    for (name, load) in analysed(entry, &["effects.regenerative_supply = true", "effects.thermal_warm_start = false"])
         .into_iter()
         .filter(|(name, _)| !name.contains("no DC link"))
     {
@@ -281,6 +272,8 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
     }
 }
 
+per_machine!(the_regenerative_supply_feeds_back_what_the_motors_regenerate);
+
 /// Step-size convergence of the supply: the cycle with twice the integrator's sub-steps (`sim.substeps`, the base step
 /// and so the controller unchanged) draws the same energy to within 0.5 %, on every config, the loss-free ones
 /// included. Measured: at most 0.06 % (single axis, loss-free elastic, level: 0.4687 J against 0.4684 J).
@@ -293,14 +286,13 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
 /// Compared with 16 sub-steps instead of 8: the single axis's loss-free elastic config, inclined. Nothing damps it and
 /// its gearbox knocks through the backlash, so one run can take another path: 20.925, 20.804, 20.924 and 20.925 J at 4,
 /// 8, 16 and 32 sub-steps; the run at 8 alone is off.
-#[test]
-fn the_supply_converges_with_the_integration_step_on_every_config() {
+fn the_supply_converges_with_the_integration_step_on_every_config(entry: &MachineEntry) {
     // From cold: the warm start would run each cycle once more and change nothing the step does. At 16 sub-steps only
     // the config compared there: run on every config, they took more than those at 4 and 8 together.
     let (cold, chaotic) = ("effects.thermal_warm_start = false", "single-axis loss-free 3");
-    let (coarse, fine) = (analysed(&["sim.substeps = 4", cold]), analysed(&["sim.substeps = 8", cold]));
-    let finer = analysed_where(&["sim.substeps = 16", cold], |name| name == chaotic);
-    assert_eq!(finer.len(), 1);
+    let (coarse, fine) = (analysed(entry, &["sim.substeps = 4", cold]), analysed(entry, &["sim.substeps = 8", cold]));
+    let finer = analysed_where(entry, &["sim.substeps = 16", cold], |name| name == chaotic);
+    assert_eq!(finer.len(), usize::from(entry.id == "single-axis"));
     let mut saturated = Vec::new();
     for ((name, a), (_, b)) in coarse.iter().zip(&fine) {
         let b = if name == chaotic { &finer[0].1 } else { b };
@@ -319,48 +311,42 @@ fn the_supply_converges_with_the_integration_step_on_every_config() {
     assert!(saturated.is_empty(), "{saturated:?}");
 }
 
+per_machine!(the_supply_converges_with_the_integration_step_on_every_config);
+
 /// At every step of a cycle the four parts of each motor's torque add up to the motor torque, to rounding: the
 /// rest is defined as what the other three leave.
-#[test]
-fn the_torque_parts_add_up_to_the_motor_torque() {
-    for entry in MACHINES {
-        for (name, cfg) in configs(entry) {
-            let mut sim = Sim::new(entry, &cfg).unwrap();
-            let parts: Vec<Vec<usize>> = sim
-                .machine
-                .motors()
-                .iter()
-                .map(|m| {
-                    TORQUE_PARTS
-                        .iter()
-                        .map(|p| sim.signal_index(&format!("motor.{}.torque_{p}", m.id)).unwrap())
-                        .collect()
-                })
-                .collect();
-            let torques: Vec<usize> = sim
-                .machine
-                .motors()
-                .iter()
-                .map(|m| sim.signal_index(&format!("motor.{}.torque", m.id)).unwrap())
-                .collect();
-            sim.command(Command::StartCycle).unwrap();
-            let mut sample = Vec::new();
-            for _ in 0..200 {
-                sim.run(0.005, |_| {});
-                sim.sample(&mut sample);
-                for (places, &torque) in parts.iter().zip(&torques) {
-                    let sum: f64 = places.iter().map(|&i| sample[i]).sum();
-                    assert!(
-                        (sum - sample[torque]).abs() < 1e-9 * sample[torque].abs().max(1.0),
-                        "{} {name}: parts {sum} N m, torque {} N m",
-                        entry.id,
-                        sample[torque]
-                    );
-                }
+fn the_torque_parts_add_up_to_the_motor_torque(entry: &MachineEntry) {
+    on_every_config(entry, |name, cfg| {
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let parts: Vec<Vec<usize>> = sim
+            .machine
+            .motors()
+            .iter()
+            .map(|m| {
+                TORQUE_PARTS.iter().map(|p| sim.signal_index(&format!("motor.{}.torque_{p}", m.id)).unwrap()).collect()
+            })
+            .collect();
+        let torques: Vec<usize> =
+            sim.machine.motors().iter().map(|m| sim.signal_index(&format!("motor.{}.torque", m.id)).unwrap()).collect();
+        sim.command(Command::StartCycle).unwrap();
+        let mut sample = Vec::new();
+        for _ in 0..200 {
+            sim.run(0.005, |_| {});
+            sim.sample(&mut sample);
+            for (places, &torque) in parts.iter().zip(&torques) {
+                let sum: f64 = places.iter().map(|&i| sample[i]).sum();
+                assert!(
+                    (sum - sample[torque]).abs() < 1e-9 * sample[torque].abs().max(1.0),
+                    "{} {name}: parts {sum} N m, torque {} N m",
+                    entry.id,
+                    sample[torque]
+                );
             }
         }
-    }
+    });
 }
+
+per_machine!(the_torque_parts_add_up_to_the_motor_torque);
 
 fn with(cfg: &Config, edits: &[&str]) -> Config {
     let mut cfg = cfg.clone();
@@ -421,9 +407,8 @@ fn a_direct_drive_has_no_gearbox_that_warms() {
 /// With effects.part_heating a part settles where its thermal resistance times its mean loss over the measured pass
 /// puts it: R_th times its row of the energy budget over the cycle's duration. "gearbox-thermal" and "guide-thermal"
 /// judge the hottest of each kind against `thermal.<kind>_max_rise_k`. Without the effect neither is judged.
-#[test]
-fn the_part_thermal_verdicts_judge_where_the_parts_settle() {
-    on_every_config(|entry, name, cfg| {
+fn the_part_thermal_verdicts_judge_where_the_parts_settle(entry: &MachineEntry) {
+    on_every_config(entry, |name, cfg| {
         // The temperature feedback warms the parts too, so both are off here. From cold: with no part warming, no part
         // rise and no part's verdict can come up whatever the windings start at.
         let off = analyse_cycle_with(
@@ -480,10 +465,11 @@ fn the_part_thermal_verdicts_judge_where_the_parts_settle() {
     });
 }
 
+per_machine!(the_part_thermal_verdicts_judge_where_the_parts_settle);
+
 /// What the costly effect signals were split out for changes no number: the cheap loss powers are the `power.*`
 /// signals, and a cycle analysed without the effect views has every figure and verdict of the full one.
-#[test]
-fn the_cheap_signals_and_the_lean_analysis_change_no_number() {
+fn the_cheap_signals_and_the_lean_analysis_change_no_number(entry: &MachineEntry) {
     let same = |a: &CycleLoad, b: &CycleLoad| {
         let motors = a.motors.iter().zip(&b.motors).all(|(a, b)| {
             (
@@ -526,7 +512,7 @@ fn the_cheap_signals_and_the_lean_analysis_change_no_number() {
             )
             && a.part_rises == b.part_rises
     };
-    on_every_config(|entry, name, cfg| {
+    on_every_config(entry, |name, cfg| {
         let mut sim = Sim::new(entry, &cfg).unwrap();
         let losses: Vec<usize> = sim
             .machine
@@ -561,6 +547,8 @@ fn the_cheap_signals_and_the_lean_analysis_change_no_number() {
         assert_eq!(verdicts(&cfg, &full).unwrap(), verdicts(&cfg, &lean).unwrap(), "{} {name}", entry.id);
     });
 }
+
+per_machine!(the_cheap_signals_and_the_lean_analysis_change_no_number);
 
 /// The `[thermal]` values change nothing while effects.part_heating is off, so they get no runs then: no bounds for
 /// the bands and no rows in the sensitivity. With the effect on they have their bounds. The same for the line module's
