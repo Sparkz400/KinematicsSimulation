@@ -101,7 +101,7 @@ fn centre_by_hand(d: &Delta2, z: f64) -> (f64, f64) {
 
 /// Static hold at the centre, 100 mm below the top: the plate's weight shares out evenly. By hand (default config):
 /// e = 0.1 m, t = 1.4290 degrees, dz/dt per arm = -0.20503 m/rad, m_nt = 1.0 + 5 + 2 (1/3) 0.6 = 6.4 kg, m_LG =
-/// 1.2 * 0.2 + 0.4 (0.4 + 2/3 0.6) = 0.560 kg m for the inertia. The weight splits a forearm half and half (a rod's
+/// 1.2 * 0.2 + 0.4 (0.4 + 1/3 0.6) = 0.480 kg m for the inertia (a rod's thirds). The weight splits a forearm half and half (a rod's
 /// mass is at its middle): m_LG,w = 1.2 * 0.2 + 0.4 (0.4 + 0.3) = 0.520 kg m, m_w = 1.0 + 5 + 0.6 = 6.6 kg. Each gearbox
 /// holds -(g m_LG,w cos t) + m_w g dz/dt = -5.098 - 13.270 = -18.368 N m (negative: the arm is held up), the motor
 /// that over 20: -0.9184 N m.
@@ -110,8 +110,8 @@ fn the_holding_torque_at_the_centre_is_the_plates_weight_shared_out_and_the_arms
     let d = delta(&["effects.torque_ripple = false"]);
     let z = -0.5;
     let (t, dz) = centre_by_hand(&d, z);
-    let (m_nt, m_lg) = (1.0 + 5.0 + 0.6 / 3.0 * 2.0, 1.2 * 0.2 + 0.4 * (0.4 + 0.6667 * 0.6));
-    close(m_nt, d.m_nt(), 1e-3, "m_nt");
+    let (m_nt, m_lg) = (1.0 + 5.0 + 0.6 / 3.0 * 2.0, 1.2 * 0.2 + 0.4 * (0.4 + 0.6 / 3.0));
+    close(m_nt, d.m_nt(), 1e-12, "m_nt");
     close(m_lg, d.arm_moment(), 1e-12, "m_LG");
     let (m_lg_w, m_w) = (1.2 * 0.2 + 0.4 * (0.4 + 0.3), 1.0 + 5.0 + 0.6);
     let by_hand = -G * m_lg_w * t.cos() + m_w * G * dz;
@@ -136,11 +136,16 @@ fn the_holding_torque_at_the_centre_is_the_plates_weight_shared_out_and_the_arms
 /// inertia's share 2/3 at the elbow it took 0.2 (2/3 (-0.009976) + 1/3 (-0.5)) = -0.034664 kg m.
 #[test]
 fn the_forearms_momentum_and_first_moment_are_at_their_middles() {
-    for share in ["mass.forearm_elbow_share = 0.6667", "mass.forearm_elbow_share = 0.5"] {
-        sim_core::testkit::weight_is_at_the_first_moment(&delta(&[share]));
+    let lumped = "effects.forearm_inertia = false";
+    for (rods, share) in [
+        ("effects.forearm_inertia = true", "mass.forearm_elbow_share = 0.6667"),
+        (lumped, "mass.forearm_elbow_share = 0.6667"),
+        (lumped, "mass.forearm_elbow_share = 0.5"),
+    ] {
+        sim_core::testkit::weight_is_at_the_first_moment(&delta(&[rods, share]));
         let z = -0.5;
         let moment = |m: &str| {
-            let d = delta(&[share, m]);
+            let d = delta(&[rods, share, m]);
             let (mut state, mut torque) = (Vec::new(), [0.0; 2]);
             d.equilibrium(&[0.0, z], &mut state, &mut torque);
             d.frame_momentum(&state).unwrap().first_moment
@@ -189,9 +194,11 @@ fn the_holding_torque_at_the_edge_is_the_weight_through_the_jacobians_transpose(
 }
 
 /// A vertical acceleration of 10 m/s^2 at the centre, 500 mm down: the arms turn together, t'' = a / (2 dz/dt per arm)
-/// = -24.387 rad/s^2. I_b = 0.064 + 0.16 (0.4 + 2/3 0.6) = 0.1920 kg m^2. At the arm I_b t'' + m_nt a dz/dt = -4.682 -
-/// 13.122 = -17.804 N m, at the motor over 20 plus the rotor's own (1.7 + 0.70) 1e-4 * 20 * t'' = -0.1171: -1.0073 N m
-/// (the SP+ 100's 0.70 kg cm2 at the input; with the NRB080's 0.406 it was -0.9929 N m).
+/// = -24.387 rad/s^2. I_b = 0.064 + 0.16 (0.4 + 1/3 0.6) = 0.160 kg m^2, m_nt = 6.4 kg, and the rods' coupling
+/// m_c = 0.1 kg between each elbow, which moves by e' = L_a (-sin t, -cos t) = (-0.0100, -0.3999) m/rad (its x outwards), and the
+/// plate. At the arm I_b t'' + m_nt a dz/dt = -3.902 - 13.122, the elbow's m_c a e'_z = -0.400 and the plate's
+/// m_c (2 e'_z t'') dz/dt = -0.400: -17.824 N m; at the motor over 20 plus the rotor's own (1.7 + 0.70) 1e-4 * 20 * t'' =
+/// -0.1171: -1.0083 N m (lumped, 2/3 at the elbow: -1.0073 N m; the SP+ 100's 0.70 kg cm2 at the input).
 /// The feedforward says so, and the rigid model given that torque accelerates the plate at 10 m/s^2 with no sideways part.
 #[test]
 fn a_vertical_acceleration_at_the_centre_takes_the_hand_calculated_inertia_torque() {
@@ -203,11 +210,12 @@ fn a_vertical_acceleration_at_the_centre_takes_the_hand_calculated_inertia_torqu
         "effects.joint_elasticity = false",
     ]);
     let z = -0.5;
-    let (_, dz) = centre_by_hand(&d, z);
-    let i_b = 0.064 + 0.16 * (0.4 + 0.6667 * 0.6);
+    let (t, dz) = centre_by_hand(&d, z);
+    let i_b = 0.064 + 0.16 * (0.4 + 0.6 / 3.0);
     close(i_b, d.arm_inertia(), 1e-12, "I_b");
     let acc = 10.0 / (2.0 * dz);
-    let at_arm = i_b * acc + d.m_nt() * 10.0 * dz;
+    let elbow = -0.4 * t.cos();
+    let at_arm = i_b * acc + d.m_nt() * 10.0 * dz + 0.1 * (10.0 * elbow + 2.0 * elbow * acc * dz);
     let at_motor = at_arm / 20.0 + (1.7e-4 + 7.0e-5) * 20.0 * acc;
     println!("t'' = {acc:.3} rad/s^2, {at_arm:.4} N m at the arm, {at_motor:.4} N m at the motor");
     let (mut moving, mut still) = ([0.0; 2], [0.0; 2]);
@@ -216,7 +224,7 @@ fn a_vertical_acceleration_at_the_centre_takes_the_hand_calculated_inertia_torqu
     for k in 0..2 {
         close(moving[k] - still[k], at_motor, 1e-6, "inertia torque");
     }
-    assert!((at_motor + 1.0073).abs() < 1e-3, "{at_motor}");
+    assert!((at_motor + 1.0083).abs() < 1e-4, "{at_motor}");
     let (mut state, mut hold) = (Vec::new(), [0.0; 2]);
     d.equilibrium(&[0.0, z], &mut state, &mut hold);
     let mut rates = vec![0.0; d.state_len()];
@@ -224,6 +232,29 @@ fn a_vertical_acceleration_at_the_centre_takes_the_hand_calculated_inertia_torqu
     let (_, j) = d.pose([state[0], state[1]]);
     let plate = mul(&j, [rates[2], rates[3]]);
     assert!(plate[0].abs() < 1e-9 && (plate[1] - 10.0).abs() < 1e-9, "{plate:?}");
+}
+
+/// Sideways by 10 m/s^2 at the centre, 500 mm down, from rest, with the forearms the slender rods they are: Newton and Euler
+/// for each body. t = 1.4290 degrees; arm 1's elbow is at (0.499876, -0.009975) m, its forearm runs u = (-0.499876, -0.490025) m to
+/// the plate. The rod keeps its length, u . (a_p - a_e) = 0, with a_e = t'' (-0.009975, -0.399876): t''_1 = -24.8774 rad/s^2, and arm
+/// 2 turns the other way. Along the plate's coordinates the rods' virtual power takes 2 m_fb/3 more than the plate's 6 kg and
+/// m_c = m_fb/6 = 0.1 kg of each elbow's own acceleration (0.2482 m/s^2): 6.4 x 10 + 2 x 0.1 x 0.2482 = 64.050 N, through the plate's
+/// 0.20098 m per rad of arm 1: -12.8729 N m. The arm with elbow and a third of the rod, 0.128 t'' = -3.1843; the rod's elbow end
+/// m_c (2 x 0.16 t'' + a . e') = -0.8061. Together -16.8632 N m, over 20 and with the rotor's 2.4e-4 x 20 t'' = -0.1194:
+/// **-0.96257 N m** (the lumped model said -1.00138, 4 % more).
+#[test]
+fn a_sideways_acceleration_at_the_centre_takes_the_rods_inertia_worked_out_by_hand() {
+    let torque = |rods: bool| {
+        let d = delta(&[&format!("effects.forearm_inertia = {rods}"), "effects.joint_elasticity = false"]);
+        let (mut moving, mut still) = ([0.0; 2], [0.0; 2]);
+        d.feedforward_torque(&[0.0, -0.5], &[10.0, 0.0], &mut moving);
+        d.feedforward_torque(&[0.0, -0.5], &[0.0; 2], &mut still);
+        [moving[0] - still[0], moving[1] - still[1]]
+    };
+    let (rods, lumped) = (torque(true), torque(false));
+    close(rods[0], -0.962574, 2e-5, "arm 1, rods");
+    close(rods[1], 0.962574, 2e-5, "arm 2, rods");
+    close(lumped[0], -1.001383, 2e-5, "arm 1, lumped");
 }
 
 /// The working range's edge at a height, by hand: the bottom is the arc through both edges, 250 mm below the top, and

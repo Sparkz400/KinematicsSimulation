@@ -473,7 +473,8 @@ impl ParallelScara {
         let i_arm = cfg.positive("mass.upper_arm_inertia_kgm2")?;
         let (m_elbow, m_fb) = (cfg.non_negative("mass.elbow_kg")?, cfg.non_negative("mass.forearm_pair_kg")?);
         // A slender rod's kinetic energy m (v_e^2 + v_e . v_p + v_p^2) / 6: a third of it at each end and a coupling.
-        let rods = cfg.bool("effects.forearm_inertia")?;
+        // Off where a config written before 24 December 2026 does not name it.
+        let rods = cfg.get("effects.forearm_inertia").is_ok() && cfg.bool("effects.forearm_inertia")?;
         let (shares, m_coupled) = if rods { ([1.0 / 3.0; 2], m_fb / 6.0) } else { ([share, 1.0 - share], 0.0) };
         let elbow = m_elbow + shares[0] * m_fb;
         let (half_width, top) = (cfg.positive("workspace.half_width_m")?, cfg.f64("workspace.near_y_m")?);

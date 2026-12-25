@@ -508,8 +508,9 @@ Datei des ebenen Delta nennt `[geometry]`, `[mass]` und `[workspace]` des Crates
 
 Das Modell ist das des Crates ([Modellreferenz](modellreferenz.md)): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
 unterer Schnittpunkt zweier Kreise von Unterarmlänge um die Ellbogen, die Jacobi-Matrix J = J_x^-1 J_q der
-Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke mit einer Punktmasse an der Platte (die Masse jedes
-Unterarmpaars geteilt, der Anteil r am Ellbogen): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit
+Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke und der Platte: mit `effects.forearm_inertia` jedes
+Unterarmpaar ein schlanker Stab dazwischen, aus (oder nicht genannt) seine Masse geteilt, der Anteil r am Ellbogen, und dann
+M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit
 M = I_b 1 + m_nt J^T J. Das Gelenk jedes Arms ist ein `RotaryJoint`, elastisch oder starr (`effects.joint_elasticity`),
 sein Antriebsstrang aus der eigenen Konfiguration seines Motors ([oben](#motoren-die-sich-unterscheiden)), seine
 Lagerreibung und Anschläge aus `[joint]`. Ein Ziel außerhalb des Arbeitsraums, außer Reichweite, jenseits eines

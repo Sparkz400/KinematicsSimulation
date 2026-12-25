@@ -490,9 +490,9 @@ planar delta's file names the crate's `[geometry]`, `[mass]` and `[workspace]`.
 
 The model is the crate's ([model reference](model-reference.md)): inverse kinematics elbow out, forward kinematics as
 the lower meeting point of two circles of the forearm's length round the elbows, the Jacobian J = J_x^-1 J_q of the
-leg constraints, and the dynamics of two arms about their joints plus a point mass at the plate (each forearm pair's
-mass split, the share r at the elbow): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint with
-M = I_b 1 + m_nt J^T J. Each arm's joint is a `RotaryJoint`, elastic or rigid (`effects.joint_elasticity`), its drive
+leg constraints, and the dynamics of two arms about their joints and the plate: with `effects.forearm_inertia` each
+forearm pair a slender rod between them, off (or not named) its mass split, the share r at the elbow, and then
+M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint with M = I_b 1 + m_nt J^T J. Each arm's joint is a `RotaryJoint`, elastic or rigid (`effects.joint_elasticity`), its drive
 train from its motor's own config ([above](#motors-that-differ)), its bearing friction and stops from `[joint]`. A
 target outside the working range, out of reach, beyond a joint's stop or above the condition number is refused with
 the crate's reasons, and the `singularity` verdict judges the cycle against `ratings.max_condition_number`. The signals
