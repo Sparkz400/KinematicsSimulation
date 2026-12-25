@@ -228,7 +228,10 @@ fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &
             // A quarter of a pixel, in the lines' own unit.
             let off = 0.25 * seen.height() / f64::from(size.y) / scope.scale;
             for line in &scope.lines {
-                let mut points = columns(&line.trace.points, [seen.min()[0], seen.max()[0]], size.x.into(), off);
+                // Nothing finer than the line is wide shows, and along a dashed one less: each dash is a shape of its own.
+                let (wide, off) = if line.reference { (3.0, 2.0 * off) } else { (1.5, off) };
+                let count = f64::from(plot.response().rect.width()) / wide;
+                let mut points = columns(&line.trace.points, [seen.min()[0], seen.max()[0]], count, off);
                 points.iter_mut().for_each(|p| p[1] *= scope.scale);
                 shapes(plot, &points, line.color);
                 let drawn = Line::new(line.name.clone(), points).color(line.color);
