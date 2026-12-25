@@ -77,6 +77,27 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
         !(["scara", "dual-scara", "hexapod", "tripod"].contains(&entry.id)
             && (name == "loss-free 2" || name == "loss-free 3"))
     });
+    // The elastic configs of the two machines whose magnets or coils are glued on keep a share of that bond's shipped damping,
+    // for on none at all it is the same undamped mode, which the velocity loops ring up (25 December 2026). The planar
+    // motor's took 187 J of copper in place of 0.1 J, and 3 % of the supply went into its integration; with a tenth the
+    // budget closes to 3e-9 J of 83 J. The linear motor's, at 1743 Hz, drove the motor into its force limit (utilisation 0.98
+    // to 1.02 for 0.43), a limit cycle whose supply moved with the step (40.8, 41.1, 41.0 and 40.9 J at 4, 8, 16 and 32
+    // sub-steps); with a tenth still, with half, the least of its [bounds], 35.896, 35.899 and 35.898 J at 4, 8 and 16.
+    let share = match entry.id {
+        "planar-motor" => 0.1,
+        "linear-motor-axis" => 0.5,
+        _ => 0.0,
+    };
+    if share > 0.0 {
+        let shipped = entry.config();
+        for (_, cfg) in out.iter_mut().filter(|(name, _)| name == "loss-free 2" || name == "loss-free 3") {
+            for key in ["gearbox", "gearbox.4", "gearbox.5", "gearbox.6"].map(|g| format!("{g}.damping_nm_s_rad")) {
+                if let Ok(damping) = shipped.f64(&key) {
+                    cfg.set(&key, toml::Value::Float(share * damping)).unwrap();
+                }
+            }
+        }
+    }
     if entry.id == machine_t_gantry::ENTRY.id {
         out.push(("EXCT-30".into(), sim_components::load_config(entry, machine_t_gantry::EXCT_30_CONFIG).unwrap()));
     }

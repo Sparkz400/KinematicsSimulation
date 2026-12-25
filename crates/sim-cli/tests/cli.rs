@@ -452,7 +452,12 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
             }
         }
 
-        let out = cli(&["sweep", entry.id, "--from", "10", "--to", "100", "--count", "4"]);
+        // A mover that floats falls over without its loops, its weight above its magnets: below 50 Hz its swing never
+        // settles, and those frequencies are left out. It is swept above.
+        let floats = entry.config().get("mover.min_gap_m").is_ok();
+        let (from, to) = if floats { (60.0, 600.0) } else { (10.0, 100.0) };
+        let range = [from, to].map(|f| f.to_string());
+        let out = cli(&["sweep", entry.id, "--from", &range[0], "--to", &range[1], "--count", "4"]);
         assert!(out.status.success(), "{}", text(&out.stderr));
         let table = text(&out.stdout);
         assert!(table.lines().skip(1).all(|l| l.split(',').all(|v| v.parse::<f64>().is_ok_and(f64::is_finite))));
@@ -461,7 +466,7 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
             entry,
             &entry.config(),
             0,
-            &sim_components::analysis::log_spaced(10.0, 100.0, 4),
+            &sim_components::analysis::log_spaced(from, to, 4),
             sim_components::analysis::default_sweep_amplitude(entry, &entry.config()).unwrap(),
         )
         .unwrap();
@@ -1385,10 +1390,17 @@ fn a_run_can_disable_the_drives_on_the_way() {
             sim.machine.motors().iter().map(|m| sim.signal_index(&format!("motor.{}.torque", m.id)).unwrap()).collect();
         let positions: Vec<usize> =
             sim.machine.axes().iter().map(|a| sim.signal_index(&format!("axis.{}.position", a.id)).unwrap()).collect();
-        let (on, off) = (rows(&["--cycle"]), rows(&["--cycle", "--disable-at", "0.3"]));
-        // One row per millisecond: the same up to 0.3 s, then no torque.
-        assert_eq!(on[..=300], off[..=300], "{}", entry.id);
-        assert!(off[..=300].iter().any(|row| torques.iter().any(|&i| row[i] != 0.0)), "{}", entry.id);
+        let on = rows(&["--cycle"]);
+        // One row per millisecond. At 0.3 s, or at 0.1 s where every axis stands in a dwell then (the dual-arm SCARA's quills are
+        // down: without brakes they only sank, 3.4 mm in 0.7 s).
+        let speeds: Vec<usize> =
+            sim.machine.axes().iter().map(|a| sim.signal_index(&format!("axis.{}.velocity", a.id)).unwrap()).collect();
+        let at = if speeds.iter().all(|&i| on[300][i].abs() < 1e-2) { 100 } else { 300 };
+        let disabled = format!("{}", at as f64 * 1e-3);
+        let off = rows(&["--cycle", "--disable-at", &disabled]);
+        // The same up to then, and no torque after.
+        assert_eq!(on[..=at], off[..=at], "{}", entry.id);
+        assert!(off[..=at].iter().any(|row| torques.iter().any(|&i| row[i] != 0.0)), "{}", entry.id);
         // No current: what torque is left is the coasting rotor's iron drag (effects.iron_loss, `Drive::disabled_step`).
         let currents: Vec<usize> = sim
             .machine
@@ -1397,7 +1409,7 @@ fn a_run_can_disable_the_drives_on_the_way() {
             .map(|m| sim.signal_index(&format!("motor.{}.current", m.id)).unwrap())
             .collect();
         assert!(
-            off[301..].iter().all(|row| currents.iter().all(|&i| row[i] == 0.0)),
+            off[at + 1..].iter().all(|row| currents.iter().all(|&i| row[i] == 0.0)),
             "{}: current after disabling",
             entry.id
         );
@@ -1413,11 +1425,11 @@ fn a_run_can_disable_the_drives_on_the_way() {
             let apart = |a: &[f64], b: &[f64]| positions.iter().map(|&i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
             let (at_rest, free) = (
                 rows(&["--disable-at", "0.1"]),
-                rows(&["--cycle", "--disable-at", "0.3", "--set", "effects.holding_brake=false"]),
+                rows(&["--cycle", "--disable-at", &disabled, "--set", "effects.holding_brake=false"]),
             );
             let (held, released) = (apart(&at_rest[1000], &at_rest[0]), apart(&off[1000], &free[1000]));
             // The screw press stands at its dead centre then: nothing drives it on, brakes or none (0.2 mm in 0.7 s).
-            let driven = apart(&free[1000], &free[330]) > 1e-3;
+            let driven = apart(&free[1000], &free[at + 30]) > 1e-3;
             not_driven += u32::from(!driven);
             assert!(
                 held < 1e-4 && (released > 0.01 || !driven),

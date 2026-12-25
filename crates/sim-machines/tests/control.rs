@@ -57,15 +57,25 @@ fn config(entry: &MachineEntry, edit: &[&str]) -> Config {
     cfg
 }
 
+/// `cfg` with a cycle of more than ten moves cut to its first four, as in the tests of effects: three passes of a stacker
+/// crane's double cycle take 105 s.
+fn with_few_moves(mut cfg: Config) -> Config {
+    let segments = cfg.array("cycle.segment").unwrap().clone();
+    if segments.len() > 10 {
+        cfg.set("cycle.segment", toml::Value::Array(segments[..4].to_vec())).unwrap();
+    }
+    cfg
+}
+
 /// The machine's default config with one more cycle segment: a pass through the middle of the
 /// workspace without stopping. It gives every machine's cycle a corner that blending can round. Where a segment already
 /// ends in the middle (the cable robots'), or a machine of one axis would turn back there (the knife roll's, whose range
 /// goes to 400 degrees), the pass is halfway from the last segment's target to the first's instead: a stop that blending
 /// can leave out.
 fn with_via_point(entry: &MachineEntry) -> Config {
-    let cfg = entry.config();
+    let mut cfg = with_few_moves(entry.config());
+    let mut segments = cfg.array("cycle.segment").unwrap().clone();
     let machine = (entry.build)(&cfg).unwrap();
-    let segments = cfg.array("cycle.segment").unwrap();
     let target = |k: usize| -> Vec<f64> {
         segments[k]["target"].as_array().unwrap().iter().map(|v| v.as_float().unwrap()).collect()
     };
@@ -84,11 +94,13 @@ fn with_via_point(entry: &MachineEntry) -> Config {
     if (0..segments.len()).any(|k| at(&target(k))) || !between {
         middle = first.iter().zip(&last).map(|(f, l)| 0.5 * (f + l)).collect();
     }
-    let middle: Vec<String> = middle.iter().map(|m| format!("{m:?}")).collect();
-    let gripper = segments.last().unwrap().get("payload").unwrap().as_bool().unwrap();
-    let segment =
-        format!("\n[[cycle.segment]]\ntarget = [{}]\ndwell_s = 0.0\npayload = {gripper}\n", middle.join(", "));
-    Config::parse(&format!("{}{segment}", entry.default_config)).unwrap()
+    let mut pass = segments.last().unwrap().as_table().unwrap().clone();
+    pass.retain(|key, _| key == "payload");
+    pass.insert("target".into(), toml::Value::Array(middle.into_iter().map(toml::Value::Float).collect()));
+    pass.insert("dwell_s".into(), toml::Value::Float(0.0));
+    segments.push(toml::Value::Table(pass));
+    cfg.set("cycle.segment", toml::Value::Array(segments)).unwrap();
+    cfg
 }
 
 /// A long move of the first axis, the others staying where they start: to 90 % of its range, or where the arm reaches no
@@ -375,7 +387,7 @@ fn the_cycle_visits_every_segment_and_switches_the_payload() {
         let (mut last, mut sample) = (None, Vec::new());
         // The crane's pass takes 13 s shaped (7 s unshaped).
         let seconds = if SWINGING_LOAD.contains(&entry.id) { 14.0 } else { 8.0 };
-        sim.run(seconds, |s| {
+        let mut watch = |s: &Sim| {
             let now = s.control.cycle_segment();
             if now != last {
                 if let Some(i) = now {
@@ -386,7 +398,13 @@ fn the_cycle_visits_every_segment_and_switches_the_payload() {
             s.sample(&mut sample);
             payload_seen[sample[payload] as usize] = true;
             worst_error.iter_mut().zip(&s.control.tool_error).for_each(|(w, e)| *w = w.max(e.abs()));
-        });
+        };
+        sim.run(seconds, &mut watch);
+        // Or until the cycle starts over, where it takes longer (a belt conveyor's 5 m each way, a stacker crane's 35 s).
+        while sim.control.cycle_passes() < 2 && sim.time() < 60.0 {
+            sim.run(0.1, &mut watch);
+        }
+        let seconds = sim.time();
         // Every segment ran, and the cycle started over.
         assert!(
             visited.iter().all(|n| *n >= 1) && visited[0] >= 2,
@@ -412,7 +430,11 @@ fn the_cycle_visits_every_segment_and_switches_the_payload() {
         }
         // Stop ends the cycle after the segment under way.
         sim.command(Command::Stop).unwrap();
-        sim.run(3.0, |_| {});
+        let (mut left, segment) = (sim.control.cycle_segment(), sim.control.cycle_segment());
+        while sim.control.busy() && left == segment && sim.time() < seconds + 60.0 {
+            sim.step();
+            left = sim.control.cycle_segment().or(segment);
+        }
         assert!(!sim.control.busy(), "{}: the cycle did not stop", entry.id);
     });
 }
@@ -984,7 +1006,7 @@ fn corner_blending_shortens_the_cycle_and_still_reaches_every_dwell() {
 #[test]
 fn blended_default_cycles_stay_within_the_axis_limits() {
     for entry in MACHINES {
-        let mut cfg = entry.config();
+        let mut cfg = with_few_moves(entry.config());
         cfg.set_text("effects.corner_blending = true").unwrap();
         cfg.set_text("profile.blend_time_s = 10.0").unwrap();
         let pass = cycle_pass(entry, &cfg);
@@ -1044,12 +1066,12 @@ fn changing_the_profile_cycle_on_the_way_does_not_move_the_setpoint() {
             // The cycle goes on to its end with the new profile cycle.
             let segment = sim.control.cycle_segment();
             sim.run(3.0, |_| {});
-            assert!(
-                sim.control.cycle_segment().is_some()
-                    && (sim.control.cycle_segment() != segment || sim.control.cycle_passes() > 1),
-                "{}",
-                entry.id
-            );
+            let on = |s: &Sim| s.control.cycle_segment() != segment || s.control.cycle_passes() > 1;
+            // A long move takes longer than that (a belt conveyor's 5 m at 1 m/s).
+            while !on(&sim) && sim.time() < 60.0 {
+                sim.step();
+            }
+            assert!(sim.control.cycle_segment().is_some() && on(&sim), "{}", entry.id);
         }
     });
 }
@@ -1088,7 +1110,8 @@ fn with_input_shaping_a_dwell_starts_when_the_setpoint_has_arrived() {
                 dwells += (now && !dwelling) as usize;
                 switches += (sim.control.payload_attached != attached) as usize;
                 (attached, dwelling) = (sim.control.payload_attached, now);
-                assert!(sim.time() < 60.0, "{}: the cycle does not go on", entry.id);
+                // Against a hang: two passes of a stacker crane's double cycle take 70 s.
+                assert!(sim.time() < 120.0, "{}: the cycle does not go on", entry.id);
             }
             let actions = if NO_GRIPPER.contains(&entry.id) { switches == 0 } else { switches >= 3 };
             assert!(dwells >= 4 && actions, "{}: {dwells} dwells, {switches} gripper actions", entry.id);
@@ -1289,8 +1312,9 @@ fn a_shared_dc_link_is_one_voltage_for_all_drives_of_a_machine() {
             continue;
         }
         let bus = entry.config().f64("drive.bus_voltage_v").unwrap();
+        // 1 V on the 540 V of a mains drive, as much of a lower one (48 V: 0.09 V; a planar motor's links part by 0.23 V).
         assert!(
-            apart > 1.0 && together == 0.0,
+            apart > bus / 540.0 && together == 0.0,
             "{}: links {apart} V apart when separate, {together} when shared",
             entry.id
         );

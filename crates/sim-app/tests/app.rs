@@ -3061,7 +3061,7 @@ fn a_config_file_is_opened_changed_saved_and_opened_again() {
 
         // A changed array is not written over the old text: the file is written plainly and still reads back.
         let mut moved = model.config.clone();
-        // 10 mm towards the middle of each axis: a start pose may be 10 mm from an end (the linear delta's at its top),
+        // 10 mm (a quarter of the range on a shorter axis: a mover's height has 3.5 mm) towards the middle of each axis: a start pose may be 10 mm from an end (the linear delta's at its top),
         // where -1.13 + 0.01 lies a rounding beyond -1.12.
         let middle = |a: &sim_core::AxisInfo| 0.5 * (a.min + a.max);
         let pose: Vec<f64> = moved
@@ -3069,7 +3069,7 @@ fn a_config_file_is_opened_changed_saved_and_opened_again() {
             .unwrap()
             .iter()
             .zip(&model.session.axes)
-            .map(|(p, a)| p + 0.01 * (middle(a) - p).signum())
+            .map(|(p, a)| p + 0.01_f64.min(0.25 * (a.max - a.min)) * (middle(a) - p).signum())
             .collect();
         moved.set_text(&format!("start.pose = {pose:?}")).unwrap();
         std::fs::write(&original, moved.to_text().unwrap()).unwrap();

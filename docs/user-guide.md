@@ -2488,7 +2488,7 @@ A sine torque on one motor on top of the holding torques, measured at that motor
 --set effects.input_shaping=true --set profile.shaper_frequency_hz=25 --set profile.shaper_damping=0.03
 ```
 
-`profile.shaper_type` picks the shaper: `"zv"` (two steps, the shortest, 31 % left at ±20 % off the frequency), `"zvd"` (default, three steps, 10 %), `"zvdd"` (four, 3 %), `"ei"` (three steps, V = `profile.shaper_ei_tolerance` left at the frequency and at most about V over ±20 %) and `"ei2"` (two-hump EI, four steps, a wider band within V). Further resonances go into `profile.shaper_modes`, each convolved with the others, and can act on some axes only; `profile.shaper_axes` limits the first and second shaper the same way:
+`profile.shaper_type` picks the shaper: `"zv"` (two steps, the shortest, 31 % left at ±20 % off the frequency), `"zvd"` (default, three steps, 10 %), `"zvdd"` (four, 3 %), `"ei"` (three steps, V = `profile.shaper_ei_tolerance` left at the frequency and at most about V over ±20 %) and `"ei2"` (two-hump EI, four steps, a wider band within V). Further resonances go into `profile.shaper_modes`, each convolved with the others, and can act on some axes only; `profile.shaper_axes` limits the first and second shaper the same way. An axis that is shaped lags one that is not, so a straight path through both bends: the stacker crane, its travel shaped and its lift not, leaves a planned line by up to 0.13 m at 2.5 m/s (the path error of the analysis is the tool's from its setpoints and does not hold this):
 
 ```text
 --set 'profile.shaper_axes = ["x"]' --set 'profile.shaper_modes = [{ frequency_hz = 42.0, damping = 0.02, type = "ei", axes = ["z"] }]'
@@ -2642,7 +2642,7 @@ The app has it in the tab Design ("Learn the cycle"), Python as `learn`, MCP as 
 | `motor.<id>.speed` | rad/s |
 | `motor.<id>.torque` | N m |
 
-`<id>` is `a` and `b` on the T-gantry and `m` on the single axis. A unit in brackets after a column name is ignored (`time[s]`), and so are other columns. So a file written by `sim-cli run` is a trace. One row per profile cycle (1 ms) reproduces the position setpoints exactly. At least four rows; a shorter trace is refused.
+`<id>` is `a` and `b` on the T-gantry and `m` on the single axis. A unit in brackets after a column name is ignored (`time[s]`), and so are other columns. So a file written by `sim-cli run` is a trace. One row per profile cycle (1 ms) reproduces the position setpoints exactly, and so do several: of rows that hold the same setpoint until the next cycle (up to 10 ms) the first counts. At least four rows; a shorter trace is refused.
 
 **Replay.** The position setpoints of the trace are turned into tool poses and run through the simulator:
 

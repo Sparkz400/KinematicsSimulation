@@ -1161,12 +1161,15 @@ async fn simulate(mut s: SimLoop) {
         }
         // In the order they arrived, after the path that was being planned; `None` is a path to run, planned when its
         // turn comes.
-        let mut commands = Vec::new();
+        let (mut commands, mut planned) = (Vec::new(), false);
         let answer = planning.as_ref().map(|p| p.plan.try_recv());
         if let Some(plan) = answer.filter(|a| !matches!(a, Err(TryRecvError::Empty))) {
             planning = None;
             match plan.unwrap_or(Err("opcua-error-planning")) {
-                Ok(points) => commands.push(Some(Command::Trajectory(points))),
+                Ok(points) => {
+                    planned = true;
+                    commands.push(Some(Command::Trajectory(points)));
+                }
                 Err(key) => refused = Some((trajectory, key)),
             }
         }
@@ -1238,6 +1241,9 @@ async fn simulate(mut s: SimLoop) {
             commands.push(Some(Command::Setpoint(setpoint.clone())));
         }
         for command in commands {
+            // The path planned till now comes first: it settled an older refusal when it was asked for, and one that came
+            // while it was planned is another command's.
+            let planned = std::mem::take(&mut planned);
             // The path written last, also later in the same write, planned from where the commands before
             // left the machine; refused like the trajectory it would become.
             let command = match command {
@@ -1254,6 +1260,7 @@ async fn simulate(mut s: SimLoop) {
                     }
                     Ok(pieces) => {
                         let path = (pieces, time_optimal);
+                        refused = refused.filter(|(kind, _)| *kind != trajectory);
                         planning = Some(plan_beside(s.entry, s.cfg.clone(), s.sim.snapshot(), path, turn.clone()));
                         continue;
                     }
@@ -1276,7 +1283,7 @@ async fn simulate(mut s: SimLoop) {
                 Err(e) => refused = Some((kind, e.key)),
                 // Only a command of the same kind settles a refusal: a refused move stays to be read while
                 // setpoints stream on.
-                Ok(()) if refused.is_some_and(|(refused_kind, _)| refused_kind == kind) => refused = None,
+                Ok(()) if !planned && refused.is_some_and(|(refused_kind, _)| refused_kind == kind) => refused = None,
                 Ok(()) => {}
             }
         }
