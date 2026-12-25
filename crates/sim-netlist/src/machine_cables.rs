@@ -206,6 +206,11 @@ impl ConfigMachine {
             }
             lifted = Some([fixed, [far, y + 0.04, z + 0.1]]);
         }
+        // The box's face with the connectors in it, held under the tray.
+        let under = bed - 0.035;
+        let wide = 0.01 * (plugs.len() as f64 - 1.0) + 0.015;
+        let face = [[-0.022, deep - wide, under - 0.007], [-0.018, deep + wide, bed - 0.004]];
+        edge.block("chain-tray", face[0], face[1], out);
         let (mut on_z, mut on_y, mut in_x) = (0, 0, 0);
         for (nth, p) in plugs.iter().enumerate() {
             let rides = self.rides(p.motor);
@@ -317,7 +322,6 @@ impl ConfigMachine {
                 let [_, d, u] = from[1];
                 from.extend([[-0.165, d, u], [-0.165, d - 0.03, -0.11], [-0.165, across - sign * 0.03, bed - 0.02]]);
             }
-            let under = bed - 0.045;
             from.extend([[-0.12, across, under], [-0.09, across, under], [-0.04, across, under]]);
             edge.cable(&from, out);
         }
