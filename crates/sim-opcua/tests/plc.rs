@@ -32,6 +32,19 @@ async fn connect(entry: &'static MachineEntry, name: &str) -> Plc {
     connect_with(entry, &entry.config(), name).await
 }
 
+/// The shipped config, a mover that floats started at nine tenths of its range of height: at its shipped 1 mm the tilts these
+/// tests ask for, a fifth of the range about both axes, would put its corners into the tiles (59 mm x 2 x 0.016 rad =
+/// 1.9 mm), which the machine refuses.
+fn with_room_to_tilt(entry: &MachineEntry) -> sim_core::Config {
+    let mut cfg = entry.config();
+    if let (Ok(low), Ok(high)) = (cfg.f64("mover.min_gap_m"), cfg.f64("mover.max_gap_m")) {
+        let mut pose = cfg.f64s("start.pose").unwrap();
+        pose[2] = low + 0.9 * (high - low);
+        cfg.set_text(&format!("start.pose = {pose:?}")).unwrap();
+    }
+    cfg
+}
+
 /// `connect` with the config `cfg`.
 async fn connect_with(entry: &'static MachineEntry, cfg: &sim_core::Config, name: &str) -> Plc {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -190,7 +203,7 @@ async fn a_plc_commanded_move_runs_and_reports_position_and_following_error() {
         // The process machines' cut and press forces are loads their loops take, outside the feedforward, as in the
         // cycle test of sim-machines: the rotary knife's move starts with the blade in the cut (7.76 mrad of following
         // error with the cut force, 0.31 without).
-        let mut cfg = entry.config();
+        let mut cfg = with_room_to_tilt(entry);
         if cfg.bool("effects.process_force").is_ok() {
             cfg.set_text("effects.process_force = false").unwrap();
         }
@@ -520,7 +533,11 @@ async fn a_refusal_stays_until_a_command_of_its_kind_is_accepted() {
             // clock came together in one of its ticks and were refused as a jump (`error-setpoint-too-far`).
             plc.carried_out(0.02).await;
         }
-        plc.carried_out(0.1).await;
+        // An input shaper gives the last setpoint out over one to one and a half periods of its mode (the crane's mast, 2.8 Hz).
+        let cfg = entry.config();
+        let shaped = cfg.bool("effects.input_shaping").unwrap_or(false);
+        let held = if shaped { 1.5 / cfg.f64("profile.shaper_frequency_hz").unwrap() } else { 0.0 };
+        plc.carried_out(0.1 + held).await;
         let position = plc.numbers(&[format!("signal.axis.{}.position", axis.id)]).await[0];
         assert!((position - before - 0.0025).abs() < 2e-4, "{}: the setpoints were not followed", entry.id);
         assert_eq!(
@@ -779,8 +796,14 @@ async fn a_start_refused_while_a_path_is_planned_stays_refused_when_it_runs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_from_the_plc_is_planned_and_run() {
     for entry in MACHINES.iter().copied() {
-        let plc = connect(entry, &format!("path-{}", entry.id)).await;
-        let cfg = entry.config();
+        // A mover that floats has nothing but its loops to hold it: at rest it hunts within a count of its position sensor (1 um,
+        // 8.5 urad: +-0.5 um and up to 6 urad; not at all without the counts), more than the 1e-6 a machine may move here on a
+        // refused path. It is run without the counts.
+        let mut cfg = entry.config();
+        if cfg.f64("mover.min_gap_m").is_ok() {
+            cfg.set_text("effects.encoder_resolution = false").unwrap();
+        }
+        let plc = connect_with(entry, &cfg, &format!("path-{}", entry.id)).await;
         let sim = Sim::new(entry, &cfg).unwrap();
         let axes = sim.machine.axes();
         let position: Vec<String> = axes.iter().map(|a| format!("signal.axis.{}.position", a.id)).collect();
@@ -875,8 +898,23 @@ async fn a_path_from_the_plc_is_planned_and_run() {
             entry.id,
             slow.mean_step
         );
+        // The path error is the tool's from its setpoints. An input shaper on some axes only bends their way off the planned
+        // lines, by design: the stacker crane's holds its travel back by the mast's period, not its lift (0.128 m off the
+        // planned line at 2.5 m/s, 25 December 2026). There the way is the setpoints', from the same path run here.
+        let bends = cfg.bool("effects.input_shaping").unwrap_or(false)
+            && cfg.array("profile.shaper_axes").is_ok_and(|shaped| !shaped.is_empty() && shaped.len() < axes.len());
+        let mut way = planned.clone();
+        if bends {
+            let mut run = Sim::new(entry, &cfg).unwrap();
+            run.command(sim_components::Command::Trajectory(planned.clone())).unwrap();
+            way.clear();
+            while run.control.busy() {
+                run.step();
+                way.push((run.time(), run.control.set_pos.clone()));
+            }
+        }
         for (group, path_error) in groups.iter().zip(path_error) {
-            let worst = slow.poses.iter().map(|p| off_path(&planned, p, group)).fold(0.0, f64::max);
+            let worst = slow.poses.iter().map(|p| off_path(&way, p, group)).fold(0.0, f64::max);
             assert!(
                 worst <= path_error,
                 "{}: axes {group:?} {worst} off the planned path, the analysis gives {path_error}",
@@ -964,14 +1002,15 @@ async fn a_path_from_the_plc_is_planned_and_run() {
         // Nor where the axis limits take a gearbox's or pulley's output torque above the share of its rating the
         // time-optimal plan keeps (profile.torque_reserve, a limit of that plan since 14 November): the delta's lines
         // here, planned in 0.310 s time-optimal against 0.313 s within the axis limits, which ask more of its gearboxes
-        // than 0.8 of their 192 N m.
+        // than 0.8 of their 192 N m. And a belt conveyor's sag, as in the tests of the app and the command line: within the
+        // axis limits 0.89 % of the 1 % allowed, the plan keeps 0.8 % in its rigid model (with 1.25 % allowed it is quicker).
         let floor = cfg.f64("ratings.belt_min_tension_n").unwrap_or(f64::NEG_INFINITY)
             + cfg.f64("profile.tension_margin_n").unwrap_or(0.0);
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
         let gears_bind = sim_components::analysis::verdicts(&cfg, &analysed)
             .unwrap()
             .iter()
-            .any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
+            .any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque" | "belt-sag") && v.value > reserve * v.limit);
         if !gears_bind && analysed.belt_tension.is_none_or(|(slackest, _)| slackest >= floor) {
             let lifted: Vec<_> = axes
                 .iter()
@@ -1207,8 +1246,9 @@ fn towards_middle(axis: &sim_core::AxisInfo, from: f64) -> f64 {
 #[tokio::test(flavor = "multi_thread")]
 async fn plcopen_power_home_and_moves_reach_their_targets() {
     for entry in MACHINES.iter().copied() {
-        let plc = connect(entry, &format!("plcopen-{}", entry.id)).await;
-        let sim = Sim::new(entry, &entry.config()).unwrap();
+        let cfg = with_room_to_tilt(entry);
+        let plc = connect_with(entry, &cfg, &format!("plcopen-{}", entry.id)).await;
+        let sim = Sim::new(entry, &cfg).unwrap();
         // The setpoint is the target to 1e-6 m; the tool is off it by what gearboxes and belts give way at the pose the
         // setpoints make (`at_rest_within`).
         let setpoints: Vec<String> =
