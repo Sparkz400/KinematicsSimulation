@@ -82,7 +82,7 @@ fn an_arc_away_from_the_origin_keeps_its_plane_and_its_sense() {
 /// 0.2 rad about x: sqrt(0.024674 + 0.04) = 0.25431 in the planner's units. In a frame turned a quarter about z the tool goes
 /// from (0, 0, 1.570796) to the vector of Rz(90) Rx(0.2): cos(a/2) = cos 45 cos 0.1 = 0.703574, so a = 1.580763 about
 /// (0.0993403, 0.0993403, 0.990082), (0.157032, 0.157032, 1.565086). Those lie sqrt(0.0493510) apart: sqrt(0.024674 +
-/// 0.0493510) = 0.272076, the cap 0.2 * 0.272076 / 0.25431 = 0.213971 m/s.
+/// 0.0493510) = 0.272075, the cap 0.2 * 0.272075 / 0.25431 = 0.213971 m/s.
 #[test]
 fn an_arc_with_a_turning_tool_takes_as_long_in_the_frame() {
     let arc = Piece::Arc {

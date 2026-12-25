@@ -201,15 +201,16 @@ fn the_supply_is_that_of_a_pass_that_repeats() {
     assert!(warm >= square && warm < 1.1 * square, "{warm} A^2, mean {square}");
 }
 
-/// The delta's two drives without a DC link in the model have a rectifier each, whatever the config says of sharing one: both
-/// charge through 50 ohm at once, 2 sqrt(2) 400 / 50 = 22.63 A.
+/// Each rectifier of the delta's two drives charges through 50 ohm, sqrt(2) 400 / 50 = 11.31 A. With a DC link in common there is one;
+/// with one each there are two, 22.63 A, and also without a link in the model, whatever the config says of sharing it.
 #[test]
-fn two_rectifiers_charge_at_once() {
+fn every_rectifier_charges_at_once() {
     let entry = find("delta-d2").unwrap();
-    let mut cfg = entry.config();
-    for (effect, on) in [("effects.dc_link", false), ("effects.shared_dc_link", true)] {
-        cfg.set(effect, on.into()).unwrap();
+    for (link, shared, hand) in [(true, true, 11.314), (true, false, 22.627), (false, true, 22.627)] {
+        let mut cfg = entry.config();
+        cfg.set("effects.dc_link", link.into()).unwrap();
+        cfg.set("effects.shared_dc_link", shared.into()).unwrap();
+        let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();
+        assert!(near(row(&found, "inrush_current").value, hand, 1e-4), "{link} {shared}: {}", found.csv());
     }
-    let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();
-    assert!(near(row(&found, "inrush_current").value, 22.627, 1e-4), "{}", found.csv());
 }
