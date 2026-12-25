@@ -209,7 +209,15 @@ impl ConfigMachine {
                 let wide = if self.stack.is_some_and(|s| s.rise > 0.0) { 0.025 } else { 0.0 };
                 let (side, before) = (x - 0.05, 0.03 + wide);
                 let mut d = d;
-                if d < -0.3 {
+                let rail = self.direct[p.motor].as_ref().zip(self.rails()).filter(|(m, _)| m.side != 0.0);
+                if let Some(near) = rail.map(|(_, [near, far])| near - far).filter(|near| d < *near) {
+                    // From outside the first beam: back beside its motor, over the slider, past the drive of the axis
+                    // across and along under the bar.
+                    from.extend([[side, d + 0.02, u], [side, near - 0.03, before], [side, near + 0.04, before]]);
+                    from.extend([[side, near + 0.08, -0.02], [side, near + 0.2, -0.028 - k]]);
+                    d = -0.1;
+                    from.extend([[x - k, near + 0.26, -0.028 - k], [x - k, d, -0.028 - k], [side, -0.075, -0.028]]);
+                } else if d < -0.3 {
                     // From the beam across: along under the bar.
                     from.extend([[side, d + 0.02, u], [side, d + 0.05, -0.03], [x - k, d + 0.1, -0.028 - k]]);
                     d = -0.1;
@@ -294,7 +302,7 @@ impl ConfigMachine {
         let hangs = |p: &&Plug| self.rides(p.motor)[second] && third.is_none_or(|i| !self.rides(p.motor)[i]);
         let own = |p: V3| bar.own(arm.edge.put(p));
         if plugs.iter().filter(hangs).any(|p| own(p.at)[2] < 0.1) {
-            block("chain-arm", [0.025, y + 0.04, -0.004], [0.053, y + 0.075, 0.004]);
+            block("chain-arm", [0.025, y + 0.03, -0.004], [0.053, y + 0.075, 0.004]);
             block("chain-arm", [0.045, y + 0.04, 0.004], [0.053, y + 0.075, 0.11]);
             block("chain-arm", [0.0, y + 0.025, 0.11], [0.053, y + 0.075, 0.118]);
         }
@@ -303,6 +311,7 @@ impl ConfigMachine {
             let (z, high) = (q[i], 0.5 * self.stroke[i] + 0.1);
             let [a, b] = [column - 0.02, column + 0.02];
             block("chain-arm", [0.025, y - 0.17, 0.0], [b, y - 0.05, 0.008]);
+            block("chain-arm", [0.025, y - 0.05, 0.0], [0.035, y - 0.03, 0.008]);
             block("chain-arm", [a, y - 0.17, 0.008], [b, y - 0.1625, high]);
             block("chain-arm", [near, y - 0.17, 0.11], [a, y - 0.15, 0.118]);
             block("chain-arm", [a + 0.005, y - 0.0575, z + 0.05], [b - 0.005, y - 0.025, z + 0.08]);
