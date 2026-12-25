@@ -1249,7 +1249,8 @@ Feld der Magnete fällt mit der Höhe, e^(−2πz/λ): Der Verlust bei 2,5 mm is
 Größe, Masse, Nutzlast, Geschwindigkeit, Spalt und Winkel des Movers sind die der Hersteller ([catalogue]); die Konstanten der Spulen
 sind nicht veröffentlicht und geschätzt. `coil-power` beurteilt den Verlust der Spulen in der Höhe, in der der Mover ist, `mover-gap`
 die Luft unter seiner tiefsten Ecke, z − a/2 (|sin rx| + |sin ry|); eine Lage, die zu wenig lässt, wird abgelehnt. Der Zyklus nimmt
-ein Teil auf, trägt es um 1,5° geneigt hinüber, dreht es um 8°, setzt es ab und kommt leer zurück.
+ein Teil auf, trägt es um 1,5° geneigt hinüber, dreht es um 8°, setzt es ab und kommt leer zurück. Die sechs Antriebe teilen sich
+den 48-V-Zwischenkreis der Kacheln, dessen Kondensatoren und Bremssteller geschätzt sind.
 
 ## Was von Hand nachgerechnet ist
 

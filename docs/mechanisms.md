@@ -1170,7 +1170,8 @@ field falls off with the height, e^(−2πz/λ): the loss at 2.5 mm is 1.87 time
 The mover's size, mass, payload, speed, gap and angles are the makers' ([catalogue]); the coils' constants are not published
 and are estimates. `coil-power` judges the coils' loss at the height the mover is at, `mover-gap` the air under its lowest
 corner, z − a/2 (|sin rx| + |sin ry|); a pose that leaves too little is refused. The cycle takes a part, carries it
-across tilted by 1.5°, turns it by 8°, sets it down and comes back empty.
+across tilted by 1.5°, turns it by 8°, sets it down and comes back empty. The six drives share the tiles' 48 V link, whose
+capacitors and chopper are estimates.
 
 ## What is checked by hand
 
