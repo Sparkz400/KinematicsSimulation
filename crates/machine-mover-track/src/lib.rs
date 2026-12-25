@@ -1506,6 +1506,9 @@ impl Machine for MoverTrack {
     fn forces(&self, state: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
         self.inner.forces(state, torque, out);
     }
+    fn stresses(&self, state: &[f64], torque: &[f64], parts: &mut [sim_core::Part]) {
+        self.inner.stresses(state, torque, parts);
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(tool_pose)
     }

@@ -77,19 +77,18 @@ screw_stiffness_with_position = true
 # torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
 gearbox_mesh_friction = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # A slide's guides hold a load at rest within their breakaway force without creeping and turn over a presliding travel
 # at a reversal: a presliding friction state (slide.presliding_stiffness_n_m, friction_breakaway_n, friction_stribeck_m_s)
 # in place of the smoothed Coulomb step. Read by the slides only (screw, rack, linear motor, the SCARA's screw).
 slide_presliding = false
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
 # gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
 # under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
@@ -419,7 +418,7 @@ current_delay_cycles = 1 # [chosen]
 velocity_delay_cycles = 1 # [chosen]
 kv_1_s = 15.0 # [chosen]
 # Travel; the hoist's and the fork's in [drive.2] and [drive.3]. Found with `velocity_loop_margins` at the poses the cycle stops at,
-# with the tote and without: at least 81 degrees and 20 dB (travel), 82 and 27 (hoist), 72 and 16 across the backlash (fork).
+# with the tote and without: at least 81 degrees and 20 dB (travel), 78 and 18 (hoist), 72 and 16 across the backlash (fork).
 velocity_kp_nm_s_rad = 1.5 # [chosen]
 velocity_tn_s = 0.05 # [chosen]
 velocity_feedforward_factor = 1.0 # [chosen]
@@ -505,7 +504,7 @@ brake_torque_nm = 8.0 # [estimate]
 
 [drive.2]
 kv_1_s = 25.0 # [chosen]
-velocity_kp_nm_s_rad = 0.7 # [chosen]
+velocity_kp_nm_s_rad = 2.0 # [chosen]
 
 [drive.3]
 kv_1_s = 25.0 # [chosen]
@@ -571,22 +570,22 @@ drive_max_current_time_s = 0.25
 pose = [0.0, 0.1, 0.0] # [chosen]
 
 [[cycle.segment]]
-target = [0, 0.1, -0.75]
+target = [0.0, 0.1, -0.75]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0, 0.18, -0.75]
+target = [0.0, 0.18, -0.75]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.18, 0]
+target = [0.0, 0.18, 0.0]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [4.0, 5.4133, 0]
+target = [4.0, 5.4133, 0.0]
 dwell_s = 0.1
 payload = true
 
@@ -601,12 +600,12 @@ dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [4.0, 5.3333, 0]
+target = [4.0, 5.3333, 0.0]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [13.3333, 1.6, 0]
+target = [13.3333, 1.6, 0.0]
 dwell_s = 0.1
 payload = false
 
@@ -621,27 +620,27 @@ dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [13.3333, 1.68, 0]
+target = [13.3333, 1.68, 0.0]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.18, 0]
+target = [0.0, 0.18, 0.0]
 dwell_s = 0.1
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.18, 0.75]
+target = [0.0, 0.18, 0.75]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.1, 0.75]
+target = [0.0, 0.1, 0.75]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0, 0.1, 0] # [chosen]
+target = [0.0, 0.1, 0.0] # [chosen]
 dwell_s = 0.0 # [chosen]
 payload = false
 

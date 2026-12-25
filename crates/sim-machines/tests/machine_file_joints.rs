@@ -91,7 +91,7 @@ fn every_urdf_file_becomes_a_machine_file() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 6);
     assert!(urdf_as_machine_file("<robot/>", "x").is_err());
 }
 

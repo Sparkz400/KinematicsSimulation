@@ -79,19 +79,18 @@ screw_stiffness_with_position = true
 # torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
 gearbox_mesh_friction = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # A slide's guides hold a load at rest within their breakaway force without creeping and turn over a presliding travel
 # at a reversal: a presliding friction state (slide.presliding_stiffness_n_m, friction_breakaway_n, friction_stribeck_m_s)
 # in place of the smoothed Coulomb step. Read by the slides only (screw, rack, linear motor, the SCARA's screw).
 slide_presliding = false
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
 # gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
 # under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
@@ -270,8 +269,9 @@ tail_inertia_kgm2 = 0.087
 wrap_deg = 180.0
 # Rubber lagging on the belt's fabric side, dry: 0.3 to 0.45.
 friction_coefficient = 0.35
-# The least speed the creep is reckoned with (F / EA of the drum's speed): below it the drum holds the belt like a damper.
-creep_speed_m_s = 0.2
+# The damping of the belt on the arc of contact, where it holds like a spring of EA over the arc, over the critical one: the lagging's
+# and the belt's rubber, as LuGre's bristles are mostly damped. [estimate]
+grip_damping_ratio = 1.0
 # The share of the grip's limit the drive may use (check drum-grip): a safety of 1.3 against slipping.
 max_grip_share = 0.77
 # The coupling between gearbox and drum shaft.
@@ -295,6 +295,8 @@ friction_smoothing_m_s = 0.005
 length_m = 1.8
 friction_coefficient = 0.4
 friction_smoothing_m_s = 0.002
+# Below their friction they stick: force over the slip that turns it over, about 0.5 mm of the belt's cover in shear. [estimate]
+presliding_stiffness_n_m = 5.0e5
 # The share of their friction the belt may use to take them along (check load-grip): [chosen].
 max_grip_share = 0.8
 
@@ -620,8 +622,10 @@ drum.tail_inertia_kgm2 = [0.06, 0.12]
 drum.friction_coefficient = [0.3, 0.45]
 drum.coupling_stiffness_nm_rad = [1.0e4, 4.0e4]
 drum.coupling_damping_ratio = [0.02, 0.1]
+drum.grip_damping_ratio = [0.3, 2.0]
 rollers.mass_kg = [1.8, 3.2]
 rollers.friction_coefficient = [0.016, 0.027]
 rollers.secondary_factor = [3.5, 5.5]
 load.friction_coefficient = [0.3, 0.6]
+load.presliding_stiffness_n_m = [1.0e5, 2.0e6]
 accumulation.friction_coefficient = [0.2, 0.4]

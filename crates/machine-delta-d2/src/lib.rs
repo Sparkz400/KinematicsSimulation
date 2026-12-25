@@ -16,7 +16,9 @@
 //!           J_x p'' = J_q theta'' + w, w_i = theta_i'^2 (u_i . c_i'') - |p' - c_i' theta_i'|^2
 //! ```
 //!
-//! Dynamics as on the D3 (Codourey 1998, Olsson 2009): each forearm pair's mass split, a share r at the elbow and
+//! Dynamics as on the D3. With effects.forearm_inertia (on as shipped) each forearm pair is the slender rod it is, of the kinetic
+//! energy m_fb (v_e^2 + v_e . v_p + v_p^2) / 6: a third of its mass at each end and the ends' coupling. Off, the lumped model
+//! (Codourey 1998, Olsson 2009): each forearm pair's mass split, a share r at the elbow and
 //! 1 - r at the plate; two arms about their joints plus a point mass at the plate, m_nt = plate + payload +
 //! 2 (1 - r) m_fb, and
 //!

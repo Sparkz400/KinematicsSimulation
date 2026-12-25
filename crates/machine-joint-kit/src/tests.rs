@@ -1288,13 +1288,15 @@ fn two_way_bending_keeps_the_six_axis_arms_energy() {
 /// The fastest rate of the six-axis arm linearised at rest (|A^200 x|^(1/200) of `shapes::linearised`), its links two-way in
 /// all directions, under gravity on its elastic gears with their mesh friction as a running simulation has it (`after_step`):
 /// inside what a classical Runge-Kutta step of 62.5 us / 4 holds on the negative real axis, 2.785 / 15.6 us = 1.78e5 1/s.
-/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.) As shipped
+/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.) Without the
+/// effects of `by_hand` 1.055e5 1/s; until 25 December 2026 0.80e5 was read here, as a gear at exactly zero twist, where the two
+/// joints without load stand, showed no damper (a running one always had it). As shipped
 /// the gears' hysteresis stiffens them besides (`effects.gearbox_lost_motion`): 1.05e5 1/s.
 #[test]
 fn two_way_bending_leaves_the_arm_within_the_integrators_reach() {
     let shipped = URDF_ARM.config();
     let plain = sim_core::testkit::by_hand(URDF_ARM.config());
-    for (mut cfg, most) in [(plain, 1.0e5), (shipped, 1.78e5)] {
+    for (mut cfg, most) in [(plain, 1.1e5), (shipped, 1.78e5)] {
         for edit in ["effects.link_bending = true", "effects.link_bending_reaction = true", ALL_DIRECTIONS] {
             cfg.set_text(edit).unwrap();
         }

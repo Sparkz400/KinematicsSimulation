@@ -7,7 +7,7 @@
 //! and `tool_max`; poses near a singularity (`workspace.max_condition_number`) are refused.
 //!
 //! Config `[arm]`: `urdf_file` (a path, or "builtin:six-axis" / "builtin:scara" / "builtin:five-axis" /
-//! "builtin:dual-scara" / "builtin:seven-axis" / "builtin:palletiser" / "builtin:arm-on-track" for the files in `urdf/`), `gear_ratios` (one per motor, before any
+//! "builtin:seven-axis" / "builtin:palletiser" / "builtin:arm-on-track" for the files in `urdf/`), `gear_ratios` (one per motor, before any
 //! screw), `payload_kg`, `payload_offset_m` (its centre from the URDF's tip frame) and `payload_inertia_kgm2` (about its
 //! centre in the tip frame: xx, yy, zz, xy, xz, yz), `joint_coupling` (the URDF's joints as sums of the motors' joints,
 //! one row per URDF joint: a parallelogram that keeps a palletiser's flange level; `[]` for one motor per joint).
@@ -50,17 +50,16 @@ mod scene;
 mod tests;
 use failures::Failures;
 
-const BUILTIN: [(&str, &str); 7] = [
+const BUILTIN: [(&str, &str); 6] = [
     ("builtin:six-axis", include_str!("../urdf/six-axis.urdf")),
     ("builtin:scara", include_str!("../urdf/scara.urdf")),
-    ("builtin:dual-scara", include_str!("../urdf/dual-scara.urdf")),
     ("builtin:five-axis", include_str!("../urdf/five-axis.urdf")),
     ("builtin:seven-axis", include_str!("../urdf/seven-axis.urdf")),
     ("builtin:palletiser", include_str!("../urdf/palletiser.urdf")),
     ("builtin:arm-on-track", include_str!("../urdf/arm-on-track.urdf")),
 ];
 
-const AXIS_IDS: [&str; 7] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7"];
+const AXIS_IDS: [&str; 8] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7", "j8"];
 /// The SCARA's tool axes in closed form.
 const SCARA_AXES: [(&str, &str); 4] = [("x", "axis-x"), ("y", "axis-y"), ("z", "axis-z"), ("c", "axis-tool-c")];
 
@@ -2286,8 +2285,8 @@ impl Mechanism for Arm {
     fn passive_loss_row(&self) -> Option<(&'static str, &'static str)> {
         self.swing.map(|_| ("payload_swing", "group-payload-swing"))
     }
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-        self.rocking.as_ref().map(|_| ("bar_rocking", "group-bar-rocking"))
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
+        self.rocking.as_ref().map(|_| ["bar_rocking", "group-bar-rocking", "quantity-damping-power"])
     }
     fn loss_power(&self, _q: &[f64], qd: &[f64]) -> f64 {
         let n = self.ratios.len();

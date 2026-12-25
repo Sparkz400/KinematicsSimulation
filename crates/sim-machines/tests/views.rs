@@ -1,6 +1,9 @@
 //! The effect views, part 2, against hand calculations: gearboxes and guides warming with their losses, the belt
 //! sections at rest and in a static hold, and the comparison of the cycle with an effect on and off.
 
+#[macro_use]
+mod per_machine;
+
 use sim_components::Sim;
 use sim_components::analysis::{compare_configs, compare_effect};
 use sim_core::{Config, MachineEntry, Scene};
@@ -200,90 +203,86 @@ fn belt_sections_have_the_pretension_at_rest_and_carry_the_weight_in_a_static_ho
 /// The cycle against itself differs in nothing; guide friction on against off at constant speed differs in the motor
 /// torque by r / i times the friction force (lambda F_c + b v), divided by the gearbox efficiency the motor drives
 /// it through (the mean over 0.1 s of the cruise).
-#[test]
-fn comparing_friction_on_and_off_gives_the_friction_torque() {
-    for entry in MACHINES.iter().copied() {
-        let cfg = entry.config();
-        let same = compare_configs(entry, &cfg, &cfg).unwrap();
-        assert!(same.on.len() > 500 && same.on == same.off, "{}", entry.id);
-        // The friction of an X guide (not the delta's joints, whose friction its own tests check).
-        if !(entry.build)(&cfg).unwrap().friction_contacts().iter().any(|c| c.id == "axis.x") {
-            continue;
-        }
-        // Without torque ripple and tooth meshing, whose periodic torques the controller answers within a sample.
-        let cfg = edited(entry, &["effects.torque_ripple = false", "effects.tooth_meshing = false"]);
-        assert!(same.on.len() > 500 && same.on == same.off, "{}", entry.id);
-        assert!((0..same.signals.len()).all(|i| same.difference(i) == (0.0, 0.0)));
-
-        let found = compare_effect(entry, &cfg, "guide_friction").unwrap();
-        let place = |id: &str| found.signals.iter().position(|s| s.id == id).unwrap();
-        let machine = (entry.build)(&cfg).unwrap();
-        let (set, acc) = (place("axis.x.velocity_setpoint"), place("axis.x.acceleration_setpoint"));
-        let (scale, speed) = (place("axis.x.friction_load_scale"), place("axis.x.friction_speed"));
-        let top = machine.axes()[0].max_vel;
-        // The middle of the first stretch of 0.2 s at which X cruises at its top speed with every other axis at rest,
-        // on both runs.
-        let cruising = |row: &Vec<f64>| {
-            let others = found
-                .signals
-                .iter()
-                .zip(row)
-                .filter(|(s, _)| s.id.ends_with(".velocity_setpoint") && s.id != "axis.x.velocity_setpoint");
-            (row[set].abs() - top).abs() < 1e-9 && row[acc] == 0.0 && others.into_iter().all(|(_, v)| *v == 0.0)
-        };
-        let rows: Vec<usize> = (0..found.on.len().min(found.off.len()))
-            .filter(|&i| cruising(&found.on[i]) && cruising(&found.off[i]))
-            .collect();
-        let run = rows
-            .windows(200)
-            .find(|w| w[199] - w[0] == 199)
-            .unwrap_or_else(|| panic!("{}: no cruise of 0.2 s", entry.id));
-        let (on, off) = (&found.on[run[150]], &found.off[run[150]]);
-        let (r, ratio, eta) = (
-            cfg.f64("geometry.pulley_radius_m").unwrap(),
-            cfg.f64("gearbox.ratio").unwrap(),
-            cfg.f64("gearbox.efficiency").unwrap(),
-        );
-        let v = on[speed];
-        let force = (on[scale] * cfg.f64("friction_x.coulomb_n").unwrap()
-            + cfg.f64("friction_x.viscous_n_s_m").unwrap() * v.abs())
-            * v.signum();
-        // The T-gantry moves X with both motors, each giving half: k_r = r / (2 i).
-        let share = 1.0 / machine.motors().len() as f64;
-        // On the T-gantry the Z guide's friction is switched with it. Z stands still, so its bristles hold what they
-        // held when Z stopped: that force is read from its signal, and goes to motor A with +k_r and to B with -k_r.
-        let held_z = found.signals.iter().position(|s| s.id == "axis.z.friction").map_or(0.0, |i| on[i]);
-        let mut checked = 0;
-        for (k, motor) in machine.motors().iter().enumerate() {
-            let (torque, turn) =
-                (place(&format!("motor.{}.torque", motor.id)), place(&format!("motor.{}.speed", motor.id)));
-            // Through the gearbox: divided by the efficiency where the motor drives it, times it where it is driven back.
-            let factor = match (on[torque] * on[turn] > 0.0, off[torque] * off[turn] > 0.0) {
-                (true, true) => 1.0 / eta,
-                (false, false) => eta,
-                _ => continue,
-            };
-            let by_hand = share * r / ratio * (force + [1.0, -1.0][k] * held_z) * factor;
-            // Over the second half of the cruise's first 0.2 s: the difference swings by about 3 % around its mean with
-            // the belt mode (about 22 Hz on the T-gantry), which the velocity loop no longer damps away within 0.15 s.
-            let difference =
-                run[100..200].iter().map(|&i| found.on[i][torque] - found.off[i][torque]).sum::<f64>() / 100.0;
-            println!("{} motor {}: {difference:.4} against {by_hand:.4} N m", entry.id, motor.id);
-            assert!(
-                (difference - by_hand).abs() < 0.02 * by_hand.abs(),
-                "{} motor {} at {} s: {difference} N m against {by_hand} N m (v {v} m/s, F_z {held_z} N)",
-                entry.id,
-                motor.id,
-                on[0]
-            );
-            let (peak, rms) = found.difference(torque);
-            assert!(peak >= difference.abs() && rms > 0.0 && rms <= peak);
-            checked += 1;
-        }
-        assert!(checked > 0, "{}: no motor kept its direction of power", entry.id);
-        assert!(compare_effect(entry, &cfg, "no_such_effect").is_err());
+fn comparing_friction_on_and_off_gives_the_friction_torque(entry: &MachineEntry) {
+    let cfg = entry.config();
+    let same = compare_configs(entry, &cfg, &cfg).unwrap();
+    assert!(same.on.len() > 500 && same.on == same.off, "{}", entry.id);
+    // The friction of an X guide (not the delta's joints, whose friction its own tests check).
+    if !(entry.build)(&cfg).unwrap().friction_contacts().iter().any(|c| c.id == "axis.x") {
+        return;
     }
+    // Without torque ripple and tooth meshing, whose periodic torques the controller answers within a sample.
+    let cfg = edited(entry, &["effects.torque_ripple = false", "effects.tooth_meshing = false"]);
+    assert!(same.on.len() > 500 && same.on == same.off, "{}", entry.id);
+    assert!((0..same.signals.len()).all(|i| same.difference(i) == (0.0, 0.0)));
+
+    let found = compare_effect(entry, &cfg, "guide_friction").unwrap();
+    let place = |id: &str| found.signals.iter().position(|s| s.id == id).unwrap();
+    let machine = (entry.build)(&cfg).unwrap();
+    let (set, acc) = (place("axis.x.velocity_setpoint"), place("axis.x.acceleration_setpoint"));
+    let (scale, speed) = (place("axis.x.friction_load_scale"), place("axis.x.friction_speed"));
+    let top = machine.axes()[0].max_vel;
+    // The middle of the first stretch of 0.2 s at which X cruises at its top speed with every other axis at rest,
+    // on both runs.
+    let cruising = |row: &Vec<f64>| {
+        let others = found
+            .signals
+            .iter()
+            .zip(row)
+            .filter(|(s, _)| s.id.ends_with(".velocity_setpoint") && s.id != "axis.x.velocity_setpoint");
+        (row[set].abs() - top).abs() < 1e-9 && row[acc] == 0.0 && others.into_iter().all(|(_, v)| *v == 0.0)
+    };
+    let rows: Vec<usize> = (0..found.on.len().min(found.off.len()))
+        .filter(|&i| cruising(&found.on[i]) && cruising(&found.off[i]))
+        .collect();
+    let run =
+        rows.windows(200).find(|w| w[199] - w[0] == 199).unwrap_or_else(|| panic!("{}: no cruise of 0.2 s", entry.id));
+    let (on, off) = (&found.on[run[150]], &found.off[run[150]]);
+    let (r, ratio, eta) = (
+        cfg.f64("geometry.pulley_radius_m").unwrap(),
+        cfg.f64("gearbox.ratio").unwrap(),
+        cfg.f64("gearbox.efficiency").unwrap(),
+    );
+    let v = on[speed];
+    let force = (on[scale] * cfg.f64("friction_x.coulomb_n").unwrap()
+        + cfg.f64("friction_x.viscous_n_s_m").unwrap() * v.abs())
+        * v.signum();
+    // The T-gantry moves X with both motors, each giving half: k_r = r / (2 i).
+    let share = 1.0 / machine.motors().len() as f64;
+    // On the T-gantry the Z guide's friction is switched with it. Z stands still, so its bristles hold what they
+    // held when Z stopped: that force is read from its signal, and goes to motor A with +k_r and to B with -k_r.
+    let held_z = found.signals.iter().position(|s| s.id == "axis.z.friction").map_or(0.0, |i| on[i]);
+    let mut checked = 0;
+    for (k, motor) in machine.motors().iter().enumerate() {
+        let (torque, turn) =
+            (place(&format!("motor.{}.torque", motor.id)), place(&format!("motor.{}.speed", motor.id)));
+        // Through the gearbox: divided by the efficiency where the motor drives it, times it where it is driven back.
+        let factor = match (on[torque] * on[turn] > 0.0, off[torque] * off[turn] > 0.0) {
+            (true, true) => 1.0 / eta,
+            (false, false) => eta,
+            _ => continue,
+        };
+        let by_hand = share * r / ratio * (force + [1.0, -1.0][k] * held_z) * factor;
+        // Over the second half of the cruise's first 0.2 s: the difference swings by about 3 % around its mean with
+        // the belt mode (about 22 Hz on the T-gantry), which the velocity loop no longer damps away within 0.15 s.
+        let difference = run[100..200].iter().map(|&i| found.on[i][torque] - found.off[i][torque]).sum::<f64>() / 100.0;
+        println!("{} motor {}: {difference:.4} against {by_hand:.4} N m", entry.id, motor.id);
+        assert!(
+            (difference - by_hand).abs() < 0.02 * by_hand.abs(),
+            "{} motor {} at {} s: {difference} N m against {by_hand} N m (v {v} m/s, F_z {held_z} N)",
+            entry.id,
+            motor.id,
+            on[0]
+        );
+        let (peak, rms) = found.difference(torque);
+        assert!(peak >= difference.abs() && rms > 0.0 && rms <= peak);
+        checked += 1;
+    }
+    assert!(checked > 0, "{}: no motor kept its direction of power", entry.id);
+    assert!(compare_effect(entry, &cfg, "no_such_effect").is_err());
 }
+
+per_machine!(comparing_friction_on_and_off_gives_the_friction_torque);
 
 /// A run file from before the signal `setpoint_age` (the CLI's `run`: a sample before every 16th or 4th step of
 /// 62.5 us) has its tool error against the plan at the sample's time all the same: the age worked out from the run's

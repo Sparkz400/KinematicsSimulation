@@ -668,8 +668,8 @@ pub trait Mechanism: Send {
         0
     }
     /// A loss row of the mechanism's own (a contact's damper, a guide's friction), booked beside the joints' and the
-    /// two-way modes': its id (`power.<id>`) and the owner's key; `None` (no row) by default.
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
+    /// two-way modes': its id (`power.<id>`), the owner's key and the quantity's; `None` (no row) by default.
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
         None
     }
     /// The power the row of `loss_row` takes out, W, at all joints' q and qd (passive ones included): 0 by default.
@@ -723,6 +723,9 @@ pub trait Mechanism: Send {
     {
         None
     }
+    /// Ends a step at all joints' q and qd (passive ones included): a friction of the mechanism's own that sticks takes its anchor
+    /// on (as `ShaftFriction::commit`); it belongs to `memory`. Told only where there are passive joints. Nothing by default.
+    fn after_step(&mut self, _q: &[f64], _qd: &[f64]) {}
     /// What `inverse` carries from one call to the next (a numerical inverse's last solution, which the next starts
     /// from), as a fixed count of numbers, for `Machine::memory`. None by default.
     fn memory(&self) -> Vec<f64> {
@@ -1939,8 +1942,8 @@ impl<M: Mechanism> JointMachine<M> {
                 "W",
             ));
         }
-        if let Some((id, owner)) = self.mechanism.loss_row() {
-            out.push(SignalInfo::new(format!("{LOSS_PREFIX}{id}"), owner, "quantity-damping-power", "W"));
+        if let Some([id, owner, quantity]) = self.mechanism.loss_row() {
+            out.push(SignalInfo::new(format!("{LOSS_PREFIX}{id}"), owner, quantity, "W"));
         }
         if self.balance.has_friction() {
             out.push(SignalInfo::new(
@@ -2676,6 +2679,10 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         for k in 0..n {
             self.joints[k].drive.friction.commit(s[k], s[n + k]);
         }
+        if !self.passive.is_empty() {
+            let (q, qd) = self.all_joints(s);
+            self.mechanism.after_step(&q, &qd);
+        }
     }
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {
         if !self.elastic {
@@ -3181,12 +3188,12 @@ impl<M: Mechanism> JointMachine<M> {
     }
 }
 
-/// Motor ids "1" to "7" and the ids of their gearboxes' loss powers, so that `ThermalPart` gets `&'static str`s.
-pub const MOTOR_IDS: [&str; 7] = ["1", "2", "3", "4", "5", "6", "7"];
-const GEARBOX_IDS: [&str; 7] =
-    ["gearbox_1", "gearbox_2", "gearbox_3", "gearbox_4", "gearbox_5", "gearbox_6", "gearbox_7"];
-/// Translation keys of motors 1 to 7 and of joints 1 to 7.
-pub const MOTOR_KEYS: [&str; 7] = [
+/// Motor ids "1" to "8" and the ids of their gearboxes' loss powers, so that `ThermalPart` gets `&'static str`s.
+pub const MOTOR_IDS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+const GEARBOX_IDS: [&str; 8] =
+    ["gearbox_1", "gearbox_2", "gearbox_3", "gearbox_4", "gearbox_5", "gearbox_6", "gearbox_7", "gearbox_8"];
+/// Translation keys of motors 1 to 8 and of joints 1 to 8.
+pub const MOTOR_KEYS: [&str; 8] = [
     "motor-joint-1",
     "motor-joint-2",
     "motor-joint-3",
@@ -3194,9 +3201,12 @@ pub const MOTOR_KEYS: [&str; 7] = [
     "motor-joint-5",
     "motor-joint-6",
     "motor-joint-7",
+    "motor-joint-8",
 ];
-pub const JOINT_KEYS: [&str; 7] = ["joint-1", "joint-2", "joint-3", "joint-4", "joint-5", "joint-6", "joint-7"];
-const JOINT_SIGNALS: [&str; 7] = ["joint.1", "joint.2", "joint.3", "joint.4", "joint.5", "joint.6", "joint.7"];
+pub const JOINT_KEYS: [&str; 8] =
+    ["joint-1", "joint-2", "joint-3", "joint-4", "joint-5", "joint-6", "joint-7", "joint-8"];
+const JOINT_SIGNALS: [&str; 8] =
+    ["joint.1", "joint.2", "joint.3", "joint.4", "joint.5", "joint.6", "joint.7", "joint.8"];
 
 impl JointSpec {
     /// "joint.<id>" for the friction contact, where the id is one of `MOTOR_IDS`.
