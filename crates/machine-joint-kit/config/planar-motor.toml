@@ -77,8 +77,8 @@ screw_stiffness_with_position = true
 # torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
 gearbox_mesh_friction = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here, as
+# the two below: the mover has no gearbox and no shaft.
 gearbox_drag = false
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
@@ -277,13 +277,15 @@ x_m = 0.96
 y_m = 0.48
 
 # No gearbox: the ratio 1 is the magnets' mounting in the mover, in N/m and, for motors 4 to 6, N m/rad
-# ([gearbox.<k>]). [estimate] Used with effects.joint_elasticity only, which is off: the mover is one body.
+# ([gearbox.<k>]). [estimate] As on the linear motor's axis, 2e8 N/m, and that over the magnets' width about the axes; used with
+# effects.joint_elasticity only, which is off: the mover is one body, its magnets glued in over their whole face. A tenth of it
+# would swing at 2 kHz, where the loops' delay excites it and only its damping would hold it.
 [gearbox]
 ratio = 1.0
 efficiency = 1.0
 backlash_rad = 0.0
-stiffness_nm_rad = 2.0e7
-damping_nm_s_rad = 50.0
+stiffness_nm_rad = 2.0e8
+damping_nm_s_rad = 500.0
 inertia_at_input_kgm2 = 0.0
 # A coupling (ratio 1): it has no no-load torque (effects.gearbox_drag leaves a coupling out), no lost motion and one
 # stiffness; these keys are there for a gearbox put in.
@@ -298,22 +300,22 @@ stiffness_k2_nm_rad = 2.0e7
 stiffness_k3_nm_rad = 2.0e7
 
 [gearbox.4]
-stiffness_nm_rad = 2.0e4
-stiffness_k2_nm_rad = 2.0e4
-stiffness_k3_nm_rad = 2.0e4
-damping_nm_s_rad = 0.05
+stiffness_nm_rad = 2.0e5
+stiffness_k2_nm_rad = 2.0e5
+stiffness_k3_nm_rad = 2.0e5
+damping_nm_s_rad = 0.5
 
 [gearbox.5]
-stiffness_nm_rad = 2.0e4
-stiffness_k2_nm_rad = 2.0e4
-stiffness_k3_nm_rad = 2.0e4
-damping_nm_s_rad = 0.05
+stiffness_nm_rad = 2.0e5
+stiffness_k2_nm_rad = 2.0e5
+stiffness_k3_nm_rad = 2.0e5
+damping_nm_s_rad = 0.5
 
 [gearbox.6]
-stiffness_nm_rad = 2.0e4
-stiffness_k2_nm_rad = 2.0e4
-stiffness_k3_nm_rad = 2.0e4
-damping_nm_s_rad = 0.05
+stiffness_nm_rad = 2.0e5
+stiffness_k2_nm_rad = 2.0e5
+stiffness_k3_nm_rad = 2.0e5
+damping_nm_s_rad = 0.5
 
 [motor]
 # The magnets' mass, kg.
@@ -680,5 +682,5 @@ motor.ripple_fraction = [0.0, 0.03]
 motor.thermal_time_constant_s = [150.0, 600.0]
 motor.rated_current_a = [4.0, 6.0]
 motor.stall_current_a = [4.0, 6.0]
-gearbox.stiffness_nm_rad = [1.0e7, 5.0e7]
-gearbox.damping_nm_s_rad = [20.0, 100.0]
+gearbox.stiffness_nm_rad = [1.0e8, 1.0e9]
+gearbox.damping_nm_s_rad = [200.0, 1000.0]
