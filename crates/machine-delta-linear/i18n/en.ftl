@@ -26,6 +26,7 @@ group-axis-z = Z axis
 group-hard_stop = Stops at the carriages' stroke ends
 effect-hard_stops = Stops at the ends of the carriages' stroke
 effect-belt_pulley_conduction = Belt gives heat to its pulleys
+effect-rod_inertia = Rods as rigid bodies with their inertia (off: lumped at carriage and plate)
 param-column_radius_m = Column radius (centre to the carriages' joints)
 param-plate_radius_m = Plate radius (centre to a rod pair)
 param-rod_m = Rod length

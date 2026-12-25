@@ -267,8 +267,9 @@ pub(super) struct Servo {
     filter: f64,
     window: f64,
     settle: f64,
-    /// Without and with the payload: gain margin (dB), phase margin (degrees), the largest sensitivity.
-    margins: [[f64; 3]; 2],
+    /// Without and with the payload: gain margin (dB), phase margin (degrees), the largest sensitivity. Worked out where a
+    /// signal first asks: a simulation builds its machine up to 26 times (one build per question to it), 2.6 ms each.
+    margins: std::sync::OnceLock<[[f64; 3]; 2]>,
     /// Of `Cylinder::SERVO_CHECKS`.
     pub limits: [f64; 4],
     pub kept: Kept,
@@ -286,7 +287,7 @@ impl Servo {
             filter: nonneg("velocity_filter_s")?,
             window: nonneg("standstill_window_m")?,
             settle: nonneg("settle_time_s")?,
-            margins: [[0.0; 3]; 2],
+            margins: Default::default(),
             limits: [
                 pos("following_tolerance_m")?,
                 pos("position_tolerance_m")?,
@@ -408,18 +409,7 @@ impl Cylinder {
         worst
     }
 
-    /// With the cylinder built: its margins, and the loop at rest at the place `x`.
-    pub(super) fn servo_ready(&mut self) {
-        let Some(mut servo) = self.servo.take() else { return };
-        let share = self.payload_share;
-        servo.margins = [0.0, 1.0].map(|s| {
-            self.payload_share = s;
-            self.loop_margins(&servo)
-        });
-        self.payload_share = share;
-        self.servo = Some(servo);
-    }
-
+    /// The loop at rest at the place `x`.
     pub(super) fn servo_at(&mut self, x: f64) {
         if let Some(s) = &mut self.servo {
             s.kept = Kept { set: [x, 0.0, 0.0], on: 1.0, place: x, holding: 1.0, ..Kept::default() };
@@ -479,7 +469,10 @@ impl Cylinder {
     pub(super) fn servo_signals(&self, s: &[f64], out: &mut Vec<f64>) {
         let Some(servo) = &self.servo else { return };
         let k = &servo.kept;
-        let margins = servo.margins[(self.payload_share > 0.0) as usize];
+        let both = servo
+            .margins
+            .get_or_init(|| [0.0, 1.0].map(|share| Self { payload_share: share, ..self.clone() }.loop_margins(servo)));
+        let margins = both[(self.payload_share > 0.0) as usize];
         let hz = self.spring(s[X], self.gas(s)[0]).max(0.0).sqrt() / TAU;
         out.extend([k.set[0], k.error, k.rest_error, k.command, k.asked.abs(), hz]);
         out.extend(margins);

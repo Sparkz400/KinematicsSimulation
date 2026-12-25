@@ -31,6 +31,7 @@ error-delta-out-of-reach = The arms cannot reach the target.
 error-delta-joint-stop = An arm would have to go beyond its stop for the target.
 error-delta-singularity = The target lies too near a singularity of the kinematics.
 effect-hard_stops = Stops at the ends of the arms' angle range
+effect-forearm_inertia = Forearms as rigid rods with their inertia (off: lumped at elbow and plate)
 group-axis-x = X axis
 group-axis-z = Z axis
 param-half_width_m = Half width

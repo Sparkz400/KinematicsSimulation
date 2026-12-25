@@ -62,6 +62,38 @@ fn goods_slip_where_the_belt_starts_faster_than_their_friction() {
     near(b[3], 1.0, 5e-3, "grip");
 }
 
+/// A loaded incline whose drum its brake holds stands still, the drive off: at 10 degrees 60 kg weigh 60 * 9.80665 * sin 10 deg =
+/// 102.174 N down it, a fifteenth of the drum's grip of 1500.75 N and 0.4408 of the goods' 0.4 * 60 g cos 10 deg = 231.782 N, so that both
+/// stick. (Before 24 December 2026 they crept: the belt by 102.174 / 4e5 of the least speed 0.2 m/s, 0.051 mm/s, the goods by 0.002 m/s *
+/// atanh(0.4408) = 0.947 mm/s.) After a move up it and a stop the drive's brake holds too, and the slips end where the stop left them.
+/// At 25 degrees, steeper than atan 0.4 = 21.8, the goods slide at g (sin 25 - 0.4 cos 25) = 0.589332 m/s^2: 0.0736665 m in 0.5 s.
+#[test]
+fn a_loaded_incline_stands_still_behind_a_braked_drum() {
+    let slips = |incline: f64, move_first: bool, seconds: [f64; 2]| {
+        let mut cfg = BELT_CONVEYOR.config();
+        cfg.set_text(&format!("belt.incline_deg = {incline}")).unwrap();
+        cfg.set_text("effects.accumulation = false").unwrap();
+        let mut sim = Sim::new(&BELT_CONVEYOR, &cfg).unwrap();
+        if move_first {
+            sim.command(Command::MoveTo(vec![0.5])).unwrap();
+            sim.run(3.0, |_| {});
+        }
+        sim.command(Command::Disable).unwrap();
+        let mut sample = Vec::new();
+        seconds.map(|t| {
+            sim.run(t, |_| {});
+            sim.sample(&mut sample);
+            ["belt.slip", "load.slip"].map(|id| sample[sim.signal_index(id).unwrap()])
+        })
+    };
+    let [first, later] = slips(10.0, false, [1.0, 4.0]);
+    assert!(first.iter().chain(&later).all(|x| x.abs() < 1e-6), "from the start: {first:?}, {later:?} m");
+    let [first, later] = slips(10.0, true, [1.0, 4.0]);
+    assert!((0..2).all(|k| (later[k] - first[k]).abs() < 1e-6), "after a stop: {first:?}, {later:?} m");
+    let [_, slid] = slips(25.0, false, [0.25, 0.25]);
+    near(slid[1], -0.0736665, 5e-3, "goods on a slope steeper than their friction");
+}
+
 /// Without friction an inclined belt with its goods is a Lagrangian system; and goods that have left take their mass with them.
 #[test]
 fn the_inclined_belts_terms_follow_from_the_energies() {

@@ -1,5 +1,5 @@
 """Independent reference for the linear delta's rigid, loss-free inverse dynamics: the model of
-docs/model-reference.md ("Linear delta", lumped rods) written again as the D3's reference is
+docs/model-reference.md ("Linear delta", the rods slender rods, effects.rod_inertia) written again as the D3's reference is
 (the script of the same name beside the three-arm delta's crate): the carriages' travels and the plate's position are the
 coordinates, SymPy differentiates the Lagrangian, the legs' constraints |P_i - C_i|^2 = L^2 enter with Lagrange
 multipliers. The crate eliminates the plate through its Jacobian instead.
@@ -27,6 +27,7 @@ HERE = Path(__file__).parent
 cfg = tomllib.loads((HERE.parent / "default.toml").read_text(encoding="utf-8"))
 effects = cfg["effects"]
 assert effects["gravity"] and effects["payload"] and effects["belt_mass"], "this reference has these on"
+assert effects["rod_inertia"], "this reference has the rods as rods"
 assert not effects["belt_tooth_stiffness"], "this reference has no teeth in the belt's length"
 assert cfg["geometry"]["column_incline_deg"] == 0.0, "the first half of the states is for upright columns"
 
@@ -37,8 +38,7 @@ radius, ratio = geo["pulley_radius_m"], cfg["gearbox"]["ratio"]
 j_rotor = cfg["motor"]["rotor_inertia_kgm2"] + cfg["gearbox"]["inertia_at_input_kgm2"]
 # The whole belt runs at carriage speed: sections span + stroke - x and 3 span + stroke + x.
 j_pulley = cfg["pulley"]["inertia_kgm2"] + cfg["belt"]["mass_kg_m"] * (4 * geo["span_min_m"] + 2 * geo["stroke_m"]) * radius**2
-m_c = mass["carriage_kg"] + mass["rod_carriage_share"] * mass["rod_pair_kg"]
-m_nt = mass["plate_kg"] + mass["payload_kg"] + 3 * (1 - mass["rod_carriage_share"]) * mass["rod_pair_kg"]
+m_c, m_rod, m_nt = mass["carriage_kg"], mass["rod_pair_kg"], mass["plate_kg"] + mass["payload_kg"]
 PHI = [0.0, 2 * math.pi / 3, 4 * math.pi / 3]
 
 h, hd = sp.symbols("h0:3"), sp.symbols("hd0:3")
@@ -60,6 +60,10 @@ T = m_nt * sum(v**2 for v in ppd) / 2
 V = m_nt * G * pp[2]
 for i, c in enumerate(joints):
     vc = c.jacobian(q) * qd
+    vp = sp.Matrix(ppd)
+    # The integral of the speed squared along a slender rod whose ends move at vc and vp; its weight is at its middle.
+    T += m_rod * (vc.dot(vc) + vc.dot(vp) + vp.dot(vp)) / 6
+    V += m_rod * G * (c[2] + pp[2]) / 2
     T += m_c * vc.dot(vc) / 2 + (j_pulley + ratio**2 * j_rotor) / radius**2 * hd[i] ** 2 / 2
     V += m_c * G * c[2]
 T = sp.Matrix([T])

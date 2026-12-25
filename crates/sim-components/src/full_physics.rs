@@ -183,6 +183,9 @@ pub fn left_out(entry: &MachineEntry, cfg: &Config) -> Result<Vec<LeftOut>, Conf
         for pose in &poses {
             let mut at = vec![0.0; rest.len()];
             machine.inverse(pose, &mut at);
+            // Where the motors put the tool: an axis none of them drives (a cylinder's) stands elsewhere at the pose.
+            let mut here = pose.clone();
+            machine.forward(&at, &mut here);
             let mut sum = 0.0;
             for (k, motor) in machine.motors().iter().enumerate() {
                 let own = crate::catalog::motor_config(cfg, motor.id).ok()?;
@@ -190,7 +193,7 @@ pub fn left_out(entry: &MachineEntry, cfg: &Config) -> Result<Vec<LeftOut>, Conf
                 let (mut turned, mut there) = (at.clone(), pose.clone());
                 turned[k] += turn;
                 machine.forward(&turned, &mut there);
-                sum += length(&ways.of(pose, &there.iter().zip(pose).map(|(a, b)| a - b).collect::<Vec<_>>()));
+                sum += length(&ways.of(pose, &there.iter().zip(&here).map(|(a, b)| a - b).collect::<Vec<_>>()));
             }
             most = worse(most, sum);
         }

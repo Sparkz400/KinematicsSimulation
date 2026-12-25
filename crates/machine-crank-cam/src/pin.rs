@@ -86,8 +86,8 @@ macro_rules! pin_joint {
         fn passive_loss_row(&self) -> Option<(&'static str, &'static str)> {
             None
         }
-        fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-            self.pin.as_ref().map(|_| ("pin", $owner))
+        fn loss_row(&self) -> Option<[&'static str; 3]> {
+            self.pin.as_ref().map(|_| ["pin", $owner, "quantity-damping-power"])
         }
         fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
             let [g, gd, _] = crate::pin::gap(q, qd, &[]);

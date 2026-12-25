@@ -3060,11 +3060,12 @@ fn compare(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Ac
             ui,
             |ui| {
                 for scope in &model.scopes {
-                    ui.selectable_value(
-                        &mut inputs.compare_quantity,
-                        scope.quantity_key.clone(),
-                        format!("{} [{}]", tr(&scope.quantity_key), scope.unit),
-                    );
+                    let chosen = [&inputs.compare_quantity, &inputs.compare_unit] == [&scope.quantity_key, &scope.unit];
+                    let label = format!("{} [{}]", tr(&scope.quantity_key), scope.unit);
+                    if ui.selectable_label(chosen, label).clicked() {
+                        (inputs.compare_quantity, inputs.compare_unit) =
+                            (scope.quantity_key.clone(), scope.unit.clone());
+                    }
                 }
             },
         );

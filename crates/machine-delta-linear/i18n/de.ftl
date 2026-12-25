@@ -26,6 +26,7 @@ group-axis-z = Z-Achse
 group-hard_stop = Anschläge an den Hubenden der Schlitten
 effect-hard_stops = Anschläge an den Hubenden der Schlitten
 effect-belt_pulley_conduction = Riemen gibt Wärme an seine Riemenscheiben ab
+effect-rod_inertia = Stangen als starre Körper mit ihrer Trägheit (aus: an Schlitten und Platte verteilt)
 param-column_radius_m = Säulenradius (Mitte bis Schlittengelenke)
 param-plate_radius_m = Plattenradius (Mitte bis Stabpaar)
 param-rod_m = Stablänge
