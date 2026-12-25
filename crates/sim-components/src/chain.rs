@@ -1311,7 +1311,11 @@ impl<M: Mechanism> JointMachine<M> {
             let mut process = Joints::zeros(n);
             mechanism.process_torque(&q, &Joints::zeros(n), &mut process);
             let twisted: Vec<f64> = (0..n)
-                .map(|k| q[k] + self.joints[k].drive.gearbox.static_twist_at(q[k], gravity[k] - process[k]))
+                .map(|k| {
+                    // Without a load the joint stands anywhere in its gear's play: at a side of it, as after a move.
+                    let load = Some(gravity[k] - process[k]).filter(|l| *l != 0.0).unwrap_or(f64::MIN_POSITIVE);
+                    q[k] + self.joints[k].drive.gearbox.static_twist_at(q[k], load)
+                })
                 .collect();
             mechanism.forward(&q, &mut tool);
             mechanism.forward(&twisted, &mut sagged);

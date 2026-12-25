@@ -52,6 +52,16 @@ fn planar_motor_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&PLANAR_MOTOR);
 }
 
+/// A joint that no weight loads stands at a side of its gear's play after a move, which its motor does not see: the level
+/// belt's drum half of 9 arcmin off, 1.308997e-3 rad x 0.08 m = 0.1047 mm (measured 0.105 mm either way). The slack given to
+/// setpoints is a tenth more, 0.1152 mm; at its floor of 0.1 mm a move from where the drum stands was refused at the range's end.
+#[test]
+fn a_joint_without_a_load_counts_half_its_gears_play_as_slack() {
+    let slack = BELT_CONVEYOR.build(&BELT_CONVEYOR.config()).unwrap().setpoint_slack();
+    let by_hand = 1.1 * (9.0 / 60.0f64).to_radians() / 2.0 * 0.08;
+    assert!((slack - by_hand).abs() < 1e-3 * by_hand, "{slack} m, {by_hand} by hand");
+}
+
 /// The racks drawn beside the stacker crane are where its cycle works: each load it lets go of lies on two angles of the rack
 /// (their tops at its underside to 1 cm, the crane's sway and sag, under its left and its right), and nothing it moves passes
 /// through a tote, a beam or a post on the way.
