@@ -838,7 +838,7 @@ positiv hebt die Spitze). Jede Kurbel ist ein Gelenk von `chain::JointMachine` m
 - Dynamik über virtuelle Arbeit in den Kurbelwinkeln: Plattform und Nutzlast als ein starrer Körper mit Schwerpunkt
   außerhalb der Plattformmitte, jede Stange als schlanker Stab (ein Sechstel ihrer Masse an jedem Ende und zwei Drittel
   in der Mitte: genau für Masse, Schwerpunkt und Querträgheit eines gleichförmigen Stabs, was die Aufteilung der
-  Delta-Crates nicht ist), jede Kurbel mit Trägheit und Gewicht, die Rotoren über die Übersetzung; Schwerkraft; Energie
+  Deltas ohne `effects.forearm_inertia` nicht ist), jede Kurbel mit Trägheit und Gewicht, die Rotoren über die Übersetzung; Schwerkraft; Energie
   und Impuls für die Standardprüfungen und die nachgiebige Basis.
 - Prüfungen außer denen der Motoren: die Getriebemomente (`gearbox-peak`, `gearbox-continuous`, `gearbox-input-speed`
   gegen die Nennwerte des SP100), je Bein `crank-dead-centre` (Winkel der Stange zur Tangente der Kurbel gegen 90°
