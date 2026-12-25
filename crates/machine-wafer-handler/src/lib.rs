@@ -90,9 +90,10 @@ pub const HAND_VALUES: [&str; 7] = [
     "screw.max_dn = 70000.0",
 ];
 
-/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
 pub fn hand_config() -> Config {
-    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    let mut cfg = ENTRY.config();
     HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }

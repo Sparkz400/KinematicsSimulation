@@ -330,3 +330,68 @@ fn a_run_file_without_the_setpoint_age_has_it_from_its_timing() {
         assert!(gap < 1e-12, "every {every}: the error without the column off by {gap} m");
     }
 }
+
+/// Every rod, link, cable and rope that a shipped config names in its `[[section]]` is drawn with a stress as the machine
+/// comes, with no bending effect on, and so are the machines whose beam, links or mast have a section. Where the machine
+/// tells the force as a signal, the stress is that force over the section by hand: a cable's own tension over its fibres
+/// (its strips in the order of the winches), a rod's over its tube of pi / 4 (20^2 - 16^2) = 113.1 mm2.
+#[test]
+fn a_shipped_machine_shows_the_stress_in_its_rods() {
+    let beside = ["t-gantry", "urdf-arm", "scara", "arm-on-track", "dual-scara", "stacker-crane"];
+    let mut rods = 0;
+    for entry in MACHINES.iter().copied() {
+        let cfg = entry.config();
+        let named: Vec<String> = cfg.array("section").map_or(Vec::new(), |list| {
+            list.iter().map(|s| s.get("part").unwrap().as_str().unwrap().to_string()).collect()
+        });
+        if named.is_empty() && !beside.contains(&entry.id) {
+            continue;
+        }
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        // The stacker crane serves its first bay with the fork before it travels.
+        let first = match entry.id {
+            "stacker-crane" => sim_components::Command::MoveTo(vec![4.0, 0.1, 0.0]),
+            _ => sim_components::Command::StartCycle,
+        };
+        sim.command(first).unwrap();
+        let motors: Vec<&str> = sim.machine.motors().iter().map(|m| m.id).collect();
+        let told = match entry.id {
+            "cable-planar" => Some(("cable", "tension", 2.83e-6)),
+            "cable-spatial" => Some(("cable", "tension", 10.1e-6)),
+            "hexapod-rotary" => Some(("rod", "force", 113.1e-6)),
+            _ => None,
+        };
+        let mut top: f64 = 0.0;
+        for _ in 0..8 {
+            (0..(0.1 / sim.dt) as u32).for_each(|_| sim.step());
+            let mut scene = Scene::default();
+            sim.scene(&mut scene);
+            for id in &named {
+                let mut of = scene.parts.iter().filter(|p| p.id == id).peekable();
+                assert!(of.peek().is_some() && of.all(|p| p.stress.is_some()), "{}: {id}", entry.id);
+            }
+            let stresses = || scene.parts.iter().filter_map(|p| Some((p.id, p.stress.as_deref()?)));
+            let at = |s: &sim_core::scene::Stress| {
+                [s.at(0.0, 0.7, 0.7), s.at(0.0, 0.7, -0.7), s.at(1.0, 0.7, 0.7)].into_iter().fold(0.0, f64::max)
+            };
+            top = stresses().map(|(_, s)| at(s)).fold(top, f64::max);
+            if entry.id == "stacker-crane" {
+                let foot = stresses().next().unwrap().1.ends[0][2];
+                assert!((foot.abs() - signal(&sim, "mast.stress").abs()).abs() < 1.0, "{foot}");
+            }
+            let Some((of, what, area)) = told else { continue };
+            let strips: Vec<f64> = stresses().filter(|(id, _)| *id == of).map(|(_, s)| s.ends[0][0]).collect();
+            for (motor, own) in motors.iter().zip(strips.chunks(strips.len() / motors.len())) {
+                let by_hand = signal(&sim, &format!("{of}.{motor}.{what}")).abs() / area;
+                for shown in own {
+                    let off = (shown.abs() - by_hand).abs();
+                    assert!(off < 2e-2 * by_hand.max(1e6), "{} {motor}: {shown} {by_hand}", entry.id);
+                }
+            }
+        }
+        rods += named.len();
+        println!("{}: {:.2} MPa", entry.id, top * 1e-6);
+        assert!((1e4..5e8).contains(&top), "{}: {top} Pa", entry.id);
+    }
+    assert_eq!(rods, 18);
+}

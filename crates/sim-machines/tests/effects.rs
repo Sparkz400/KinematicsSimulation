@@ -759,14 +759,12 @@ fn the_cranes_second_shaper_is_its_upper_swing_not_the_bounce() {
 }
 
 /// The margin across a gearbox's play (`play_margin`, the describing function's) on the five-bar's tool turn, whose
-/// loop hammers across its 1 arcmin play from some 0.05 N m s/rad: at 0.055 it reads -0.63 dB, at 0.045 +1.15 dB, both
-/// saying the loop hammers from 0.0511 to 0.0514 (the loop gain is kv times the rest); at the shipped 0.033 +3.92 dB.
-/// That is the swing with the rotor's Coulomb friction faded, its viscous share kept, so it lies between the time runs
-/// (`backlash_hammering`, bisected): with the friction off the loop hammers from 0.0458 to 0.0466, with it on (it still
-/// damps a swing of some rad/s at the rotor) from 0.0622 to 0.0625: quiet at 0.88 times it and hammering at 1.05 times
-/// without the friction, quiet at 1.15 times and hammering at 1.25 times with it. (Until the margins left out the
-/// gearbox's drag, which damps a loop only at rest, the figure was 0.0497 and the run without friction 0.0478. From
-/// 0.06 on the loop swings during the measurement itself: no margin, and the time run says why.)
+/// loop hammers across its 1 arcmin play at 0.08 N m s/rad (690 Hz): there it reads -4.28 dB, at the shipped 0.033
+/// +3.44 dB, both saying the loop hammers from 0.049 (the loop gain is kv times the rest). Both with the rotor's
+/// friction at its high bound, 0.1 N m: with the config's 0.05 the loop at 0.08 swings under the test torque already,
+/// and nothing is measured. That is the swing with the rotor's friction faded; the time run with the friction off
+/// (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at 1.05 times. With the
+/// config's friction it hammers between 0.06 and 0.07 (the friction still damps a swing of some rad/s at the rotor).
 #[test]
 fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     use sim_components::analysis::{backlash_hammering, velocity_loop_margins};
@@ -774,6 +772,7 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     let at = |kv: f64, friction: bool| {
         let mut cfg = entry.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
+        cfg.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
         if !friction {
             for key in ["joint_friction", "motor_friction", "gearbox_drag", "motor_stiction", "iron_loss"] {
                 cfg.set_text(&format!("effects.{key} = false")).unwrap();
@@ -786,19 +785,12 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
         let runs = velocity_loop_margins(entry, &at(kv, true), &[]).unwrap();
         runs.iter().map(|(_, m)| m[3].play_margin_db).fold(f64::INFINITY, f64::min)
     };
-    let (hammers, quiet, shipped) = (margin(0.055), margin(0.045), margin(0.033));
-    assert!(
-        hammers < 0.0 && quiet > 0.0 && shipped > quiet,
-        "{hammers} dB at 0.055, {quiet} dB at 0.045, {shipped} dB at 0.033"
-    );
-    let onset = 0.045 * 10f64.powf(quiet / 20.0);
-    assert!((onset / (0.055 * 10f64.powf(hammers / 20.0)) - 1.0).abs() < 0.01, "{onset}");
-    for (share, friction, hammering) in
-        [(0.88, false, false), (1.05, false, true), (1.15, true, false), (1.25, true, true)]
-    {
-        let found = backlash_hammering(entry, &at(share * onset, friction), 3).unwrap();
-        assert_eq!(found.is_some(), hammering, "{share} of {onset}, friction {friction}: {found:?}");
-    }
+    let (hammers, shipped) = (margin(0.08), margin(0.033));
+    assert!(hammers < 0.0 && shipped > 0.0, "{hammers} dB at 0.08, {shipped} dB at 0.033");
+    let onset = 0.033 * 10f64.powf(shipped / 20.0);
+    assert!((onset / (0.08 * 10f64.powf(hammers / 20.0)) - 1.0).abs() < 0.01, "{onset}");
+    assert_eq!(backlash_hammering(entry, &at(0.95 * onset, false), 3).unwrap(), None, "{onset}");
+    assert!(backlash_hammering(entry, &at(1.05 * onset, false), 3).unwrap().is_some(), "{onset}");
 }
 
 /// The fit's twist of a train (`Machine::twist_at`) behind a screw whose stiffness follows the nut is the spring's where

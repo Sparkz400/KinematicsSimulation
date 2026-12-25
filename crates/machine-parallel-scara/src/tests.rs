@@ -291,14 +291,15 @@ fn the_default_cycle_passes_its_verdicts() {
     assert!(verdicts.iter().any(|v| v.check == "screw-speed"));
 }
 
-/// The tool turn's velocity loop at 0.08 N m s/rad hammers from flank to flank of its gearbox's 1 arcmin play: after the
-/// swept kick at rest (`backlash_hammering`) it keeps swinging at 690 Hz with 1.6 N m peak of the 1.95 N m the motor has
-/// (`sim-cli margins`, run 25 December 2026), so `velocity_loop_margins` calls it not stable at the start pose. Until the
-/// margins were measured without the gearbox's drag, which damps the loop only at rest (24 December 2026), it was 650 Hz
-/// with 0.77 N m, and the small-signal measurement inside the play still read 78.2 degrees and 10.54 dB; without the drag
-/// that one finds no stable loop either from 0.06 on. At 0.1 it hammers at 675 Hz
-/// with 2.41 N m, hardest with the payload on (1.45 N m without); at the shipped 0.033, and at 0.06, it
-/// does not at any of the cycle's poses.
+/// The tool turn's velocity loop at 0.08 N m s/rad hammers from flank to flank of its gearbox's 1 arcmin play, which
+/// the small-signal measurement inside the play does not see where the rotor's friction is at its high bound, 0.1 N m:
+/// there it reads 75.0 degrees and 11.54 dB, but after the swept kick at rest (`backlash_hammering`) the loop keeps
+/// swinging at 690 Hz with 1.41 N m peak of the 1.95 N m the motor has (`sim-cli margins`, run 25 December 2026), so
+/// `velocity_loop_margins` calls it not stable at the start pose. With the config's 0.05 N m the test torque alone sets it
+/// off and the measurement is not valid, since 24 December, when the gear's drag and the shaft's breaking away, which
+/// damped it at rest, left the measurement. At 0.1 it hammers at 675 Hz, hardest (2.41 N m) with the payload on, alike
+/// at the start and over the pick with the tool turned by 90 degrees (1.45 N m at most without the payload); at the
+/// shipped 0.033, and at 0.06, it does not at any of the cycle's poses.
 #[test]
 fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
     use sim_components::analysis::{backlash_hammering, margin_payloads, velocity_loop_margins};
@@ -307,9 +308,11 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
         cfg
     };
-    let m = velocity_loop_margins(&ENTRY, &at(0.08), &[]).unwrap()[0].1[3];
+    let mut sealed = at(0.08);
+    sealed.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
+    let m = velocity_loop_margins(&ENTRY, &sealed, &[]).unwrap()[0].1[3];
     let h = m.hammering.expect("0.08 hammers");
-    assert!(!m.stable(), "{m:?}");
+    assert!(m.valid && m.gain_margin_db > 0.0 && !m.stable(), "{m:?}");
     // The start pose's run (the first).
     assert!((h.frequency_hz - 690.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
     let h = backlash_hammering(&ENTRY, &at(0.1), 3).unwrap().expect("0.1 hammers");
@@ -333,7 +336,6 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
     let cruise = |model: bool| {
         let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
-        cfg.set_text("effects.gearbox_drag = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
         let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

@@ -1602,6 +1602,9 @@ impl Machine for Pneumatic {
             out.push(sim_core::Arrow { pos, force: dir.map(|d| force * d), owner_key: "force-cylinder" });
         }
     }
+    fn stresses(&self, state: &[f64], torque: &[f64], parts: &mut [sim_core::Part]) {
+        self.inner.stresses(&state[..self.n()], torque, parts);
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(self.own(tool_pose))
     }

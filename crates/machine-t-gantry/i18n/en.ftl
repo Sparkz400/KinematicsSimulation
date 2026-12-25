@@ -52,6 +52,7 @@ param-damping_ratio = Damping ratio of the beam's vertical mode
 param-span_m = Span between the posts [m]
 param-carriage_at_zero_m = Carriage from the left post at x = 0 [m]
 param-bending_stiffness_nm2 = Bending stiffness E I [N m²]
+param-section_modulus_m3 = Section modulus [m³]
 param-z_axis_bending_stiffness_nm2 = Z axis bending stiffness E I [N m²]
 param-belt_offset_m = Belt runs beside the Z axis's line at the clamp [m]
 

@@ -9,12 +9,27 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Added
 
+- Five machines: `hydraulic-axis` (cylinder, servo valve, pump, accumulator), `planar-motor`, `belt-conveyor`, `stacker-crane`, `dual-scara`.
+- How far the numerics may have each figure wrong: `sim-cli numerics`, `--numerics` on `verdicts`, also in the app and on the browser page. The cycle runs again with the step halved twice; a check whose margin is smaller than that error is "undecided".
+- Every result names the effects of the real machine it leaves out, with their size where it can be worked out.
+- Every number in a shipped config says where it comes from (`[catalogue]`, `[cad]`, `[derived]`, `[chosen]`, `[estimate]`); a test refuses one that does not.
+- Catalogue: linear encoders (HEIDENHAIN), cable chains (igus), shock absorbers (ACE), screw bearings (SKF), wire ropes (Certex).
+- The time-optimal cycle and path also keep bearing lives and the motors' settled warmth.
+- MuJoCo as an independent check of the hexapod, the tripod, the five-bar, the cable robots and the new machines.
+- 3D view: continuous cables and hoses, cable chains with links, metals with their grain, mitred and welded frames, foot plates; hall, control cabinet, guard fence and person to switch on.
+- 3D view: stress and temperature as a gradient on the part; motion blur; smoothing over several pictures; ray tracing while the machine moves on cards that can (experimental); the machine's sound from its speeds, teeth and pulse frequency (its loudness is an estimate).
+- Makers' CAD: a button opens the maker's page for the chosen part, and files in your own folder are matched by order number.
+- Simple mode and the design search show a first result early and refine it.
+- Browser page: motor search, bands, PDF report, simple mode, Cancel, and a mark on results older than the config.
+- MCP: `machine_file` and `machine_toml` load machines of your own.
+- `effects.forearm_inertia`: a parallel SCARA's forearms count as rods, not as two masses at their ends.
+- `cabinet.breaker_derating_1_k`, `stand_aluminium_*`, `buckling_curve`, `sim.step_tolerance`.
 - `sim-cli networks`, also in the app, the report, Python and MCP (`supply_networks`): the mains and the 24 V network over the cycle. Voltage dip, all axes at once, outage with a guided stop; 24 V supply, fuses, cables, short circuits, holding brakes that open late or close while moving.
 - `ratings.dc_link_undervoltage_v`: a drive whose DC link gets lower switches off, also in a normal run (`mains_sag`).
 - Catalogue: `siemens/power_supplies_24v.csv`, five SITOP PSU8200.
 - `sim-cli stop --worst`, also in the app, Python (`stopping`) and MCP (`stopping_time`): the longest and the farthest stop within the bounds of payload, friction and brakes, and which values gave them. `sim-cli safety` takes this longest stop.
 - `--bands` for `stop`, `safety`, `electrics` and `accuracy`, also in the app, the report, Python and MCP: the lowest and highest value of each row with everything uncertain between its bounds.
-- `sim-cli performance`, also in the app, Python and MCP: the performance level the stop function needs and reaches (ISO 13849-1:2015). An estimate, no proof.
+- `sim-cli performance`, also in the app, Python and MCP: the performance level the stop function needs and reaches (ISO 13849-1:2023, as far as a published article gives it: the standard itself was not at hand). An estimate, no proof.
 - Safety distance: reaching over a light curtain (`safety.curtain_top_m`, `hazard_height_m`), the 2024 edition as far as public sources give it (`safety.edition`), a makers' supplement.
 - The check `brake-reserve`: every holding brake that gravity loads, at the worst pose with payload, against its lowest torque over 1.3.
 - `sim-cli electrics`: motor cable length against the drive's limit, the motors' torque by air and altitude, inrush, short circuit, disconnecting time and the cable that survives it, harmonics with and without a choke.
@@ -164,6 +179,15 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Changed
 
+- **Needed key:** `effects.iron_loss` asks for `motor.rated_iron_loss_w`.
+- Gearbox drag, lost motion, stiction and the gantry's beam sag are on in the shipped configs that have values for them.
+- The windings of the Siemens 1FK2 and 1FT2 are derived from the catalogue's braking table. In seven machines the resistance had been about half as large.
+- Ball screws, profiles, pinions and pulleys of the shipped machines are catalogue parts with whole teeth; the EXCT-30's beam follows from Festo's outline and mass per metre.
+- Struts and members buckle by the curves of Eurocode 3 and 9, with their initial bow; aluminium profiles fatigue by EN 1999-1-3.
+- Stability margins count the whole loop with its delays: they are lower than reported before (the belt axis 56.6 instead of 81.6 degrees).
+- The simulation takes whole steps where its error allows: two to four times faster on hexapods, cable robots and deltas.
+- The view takes a half to a quarter of the time per picture, and no longer gets slower while the curves fill.
+- CI starts jobs again that GitHub gave no runner; the mutation run uses the tests that cover each file.
 - A machine counts as standing below 10 mm/s or 0.01 rad/s (`safety.standstill_speed_m_s`, `_rad_s`), no longer below a hundredth of each axis's speed limit. An axis that has turned round stands while it stays within `safety.standstill_window_m` / `_rad` (1 mm, 1 mrad, estimates) of that place, so ringing is not counted as travel.
 - The line current is what the simulated rectifiers draw; without the DC link each drive counts by itself. The breaker is also judged by its bimetal over the pass.
 - A drive without a printed loss counts with 25 W + 10 W/A instead of 5 % of its mean power. `cabinet.drive_loss_share` is gone: `drive_loss_idle_w`, `drive_loss_w_per_a`.
@@ -227,6 +251,16 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- The stop study judged only the first 60 s of a cycle without a word; the safety distance and the outage study took that over.
+- Checks passed on what was never measured: an accuracy test without readings, a grip force where the part was never held.
+- Mains power left out the drives' losses, and the cabinet's heat came out too low with feed-back into the mains.
+- The linear motor's resistance was that of one phase: its copper loss was a third of what it is.
+- Gearbox stiffness curves in six configs, and arm mass and stiffness of the deltas D3 and H4, described different parts.
+- The time-optimal plan judged squared losses by a wrong limit; stop category 1 used a wrong torque; a path was not blended over a valve's segment; a dwell showed no progress.
+- A replayed trace in whole encoder counts starts where the machine stands.
+- PLC server: planning no longer stops the real-time loop, and after a crash its values are marked bad instead of standing still.
+- PLC server: RUSTSEC-2023-0071 (see [docs/plc.md](docs/plc.md)).
+- Browser page: a run could mix two configs, and old results stayed after a change.
 - Calibration: the note on the motor zeros said subtract; they are added to the encoder's angle.
 - Calibration: metres and radians count by their own scatter, not as if 1 rad were 1 m; a change below its own standard error is named.
 - Measuring runs: a constant torque is added to the replayed one and reported with its error; it hid smaller errors and was never reported.

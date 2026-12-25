@@ -28,7 +28,7 @@ These need data that no vendor publishes, or a measurement on hardware.
 | The magnets' temperature (eddy heating of the rotor) | `drive.rs` | No maker gives the rotor's loss. |
 | The shape of a gear's hysteresis loop at a reversal, its presliding stiffness | `mech.rs` | Not published; both default to the gear's stiffness K1 (keys `gearbox.hysteresis_stiffness_factor`, `gearbox.mesh_stiffness_factor`). |
 | Motor-specific adapter plates and shaft lengths for a named axis | `catalog/mechanics.rs` | Needs the makers' configurators. |
-| Bearing life factor below κ = 0.1 | `analysis.rs` | ISO 281 gives no factor there; 0.1 is taken. |
+| Bearing life factor below κ = 0.1 | `analysis/life.rs` | ISO 281 gives no factor there; 0.1 is taken. |
 | The Beckhoff XTS mover's centre of mass | `machine-mover-track` (`mass.centre_offset_m` = 0) | Not published; needs the vendor's CAD or load diagrams. Mass 651 g is sourced. |
 | A planar motor's coils: force constant 3 N/A, 1.8 Ω, field over the gap e^(−2πz/30 mm) | `planar-motor.toml` (`[coils]`, `[motor]`) | No maker publishes them. Scaled from one figure, the 54 W Beckhoff names for a standing XPlanar mover of 155 mm. |
 | FEM 9.851's reference points of the double command (P1 and P2) | `stacker-crane.toml` (`[[cycle.segment]]`) | Written from memory: the rule was not at hand. |
@@ -75,13 +75,13 @@ matter most, and the ones added in November 2026:
 | Iron loss: the shaft's drag is the printed gap k_t·I_N − M_N less the motor's friction; the winding's heat is the thermal split R(I0² − I_N²); both scale with (n/n_N)^1.5 | `drive.rs` | Backed by the printed efficiencies of 144 1FK7/1FT7 rows (the gap is a median 2.9 times the thermal split). The friction subtracted is the config's estimate. |
 | The field-weakening d current uses the unsaturated back-EMF | `drive.rs` | With the saturated one braking beyond the curve ran away; costs 3.6 % torque at 380 rad/s on the test motor. |
 | The current controller's back-EMF feedforward uses the cold magnets' flux; the winding's own back-EMF follows the magnet temperature | `drive.rs` (`current_control`) | A drive does not measure its rotor's temperature. With `effects.magnet_temperature` on, the current integrator makes up the difference (the flux change, about 0.1 % per kelvin, of the back-EMF). The field-weakening d current does use the warm flux: an idealised controller there. |
-| Without `motor.stall_current_a` (and no printed S1 curve) no `motor-s1` verdict is given and the torque-speed chart draws no S1 line | `drive.rs` (`s1_torque`), `analysis.rs`, `charts.rs` | The motor is then judged by its thermal model alone. |
-| The loop measurement steps below 10 Hz, at the same spacing, until the loop gain exceeds 1, to 1 Hz at the lowest (`LOOP_FLOOR_HZ`) | `analysis.rs` | The floor is chosen. The old 10 Hz floor hid a hoist loop crossing at about 8 Hz with 29° to 31° at the bounds. A test that asked every machine for 4 Hz of position-loop band now asks for the smaller of 4 Hz and 0.8·Kv/2π: the crane has 1.6 to 1.9 Hz. |
+| Without `motor.stall_current_a` (and no printed S1 curve) no `motor-s1` verdict is given and the torque-speed chart draws no S1 line | `drive.rs` (`s1_torque`), `analysis/judge.rs`, `charts.rs` | The motor is then judged by its thermal model alone. |
+| The loop measurement steps below 10 Hz, at the same spacing, until the loop gain exceeds 1, to 1 Hz at the lowest (`LOOP_FLOOR_HZ`) | `analysis/loops.rs` | The floor is chosen. The old 10 Hz floor hid a hoist loop crossing at about 8 Hz with 29° to 31° at the bounds. A test that asked every machine for 4 Hz of position-loop band now asks for the smaller of 4 Hz and 0.8·Kv/2π: the crane has 1.6 to 1.9 Hz. |
 | Overmodulation carries the fundamental only (2√3/π three-phase, 4/π stepper bridges) | `drive.rs` | No harmonic loss. |
 | S1 curve of a Siemens S210 motor: the vendor's graph, scaled to the printed table when within 4 %; beyond its last point the last torque | `catalog/siemens/s1_curves_s210.csv`, `drive.rs` | 74 curves as read, 14 scaled by 0.985 to 1.036, 8 motors keep the straight line. |
 | A duty mix runs each duty in the order given, repeated; S1 and the thermal figure go through the motor's one node | `search.rs` | In the middle regime the order matters. Without `ratings.drive_overload_time_constant_s` the drive current of a mix is the time-weighted RMS. |
-| Planner shares: 0.3 of the jerk for the binormal; ½ of the acceleration limit for a slerp's bend; 0.8 torque and tension reserve; 1 % of the speed kept back at least (`speed_kept_of`); 32 grid steps for the tops; interpolation allowance 0.0851·J·h (C2) or 2/3·J·h (Hermite) | `path.rs` | A torsioned corner runs 9 % slower than a planar one; the tension reserve costs 1.9 % (planar) and 5.6 % (spatial) of the cable robots' time-optimal cycle; a fitting range narrower than 1/32 of the span can be missed. |
-| Friction is not counted as helping while braking | `path.rs` | Conservative. |
+| Planner shares: 0.3 of the jerk for the binormal; ½ of the acceleration limit for a slerp's bend; 0.8 torque and tension reserve; 1 % of the speed kept back at least (`speed_kept_of`); 32 grid steps for the tops; interpolation allowance 0.0851·J·h (C2) or 2/3·J·h (Hermite) | `path/` | A torsioned corner runs 9 % slower than a planar one; the tension reserve costs 1.9 % (planar) and 5.6 % (spatial) of the cable robots' time-optimal cycle; a fitting range narrower than 1/32 of the span can be missed. |
+| Friction is not counted as helping while braking | `path/motors.rs` | Conservative. |
 | Fit statistics: `PER_AXIS_SPREAD` 0.05, `REPEATABILITY` 1e-3, the larger of two error estimates, a non-central window only when 10 times smoother | `identify.rs`, `trace.rs` | The row-wise error is conservative (about 8 times the seed scatter on the elastic arm). |
 | Sweep fit: the stated error's exponent is measured over one whole probe step (a factor 1.1); S1 curve tolerance 2 % or half the last printed digit | `identify.rs`, `catalog/tools` | Half a step measured the sweep's resolution (0.23 where the T-gantry's belt mode moves as k^0.37). |
 | Input shaper on a machine that changes (a payload gripped or let go): the delays go from the old to the new period along a quintic smoothstep, none changing faster than 0.1 of elapsed time (`SHAPER_RAMP_RATE`) | `control.rs` | The rate is chosen, not derived. During the ramp the shaper is tuned between the two resonances; a higher rate shortens that but lets the delayed copies run further off the plan's speed (now 0.9 to 1.1 of it). A period that follows the pose alone does not ramp. |
@@ -99,7 +99,7 @@ matter most, and the ones added in November 2026:
 | The cylinder check refuses every rotary axis that carries the cylinder | `pneumatic.rs` | Conservative. |
 | Modes shown at 5 evenly spaced poses of a run; a refused start push keeps the last start | `sim-app` | The tool is then up to one sag off, on the envelope only. |
 | A machine-file table's reach box | `sim-netlist` | Conservative: a pose outside it may be reachable. |
-| The DC-link account switches to 257 passes after 131,072 stretches | `analysis.rs` | Error at most 1/512 of the link's room. |
+| The DC-link account switches to 257 passes after 131,072 stretches | `analysis/tally.rs` | Error at most 1/512 of the link's room. |
 | The torque-band monitor expects the model's own friction state | `control.rs` | An idealised observer; a real controller would drive the same model from measured speeds. |
 | OPC UA tests read the end of a path 1 s after it; timing tests assert the pacing's books, not wall time | `sim-opcua/tests` | — |
 
@@ -242,12 +242,12 @@ Fixed since (22 November), each was a row of the table above:
 
 - **Need data (section 1):** standstill values, winding resistance, base-load current, adapter plates
   (`catalog.rs`, `catalog/mechanics.rs`); the S3 line (`charts.rs`); the rotor's temperature
-  (`drive.rs`); the bearing factor below κ 0.1 (`analysis.rs`).
+  (`drive.rs`); the bearing factor below κ 0.1 (`analysis/life.rs`).
 - **Limits of the fixed-step solver:** bristles faster than the step (`mech.rs`); the last 0.5 % of
-  the pneumatic flow law (`pneumatic.rs`); the speed curve's sweeps to 1e-7 (`path.rs`); a chain's
+  the pneumatic flow law (`pneumatic.rs`); the speed curve's sweeps to 1e-7 (`path/by_motors.rs`); a chain's
   drag on an axis without a guide below 1 cm/s (`sim-netlist`).
 - **Conservative or without effect on a figure:** the thermal image after it tripped (the verdict
-  fails anyway); an unstable open loop's crossing (`analysis.rs`); the swing joints' unit inertia
+  fails anyway); an unstable open loop's crossing (`analysis/loops.rs`); the swing joints' unit inertia
   without a payload (`machine-joint-kit`); the shared cycle times and DC link of per-motor parts
   (`catalog.rs`).
 - **App and tooling:** the CAD mesh's size after an edit, three display heuristics (`sim-app`); bold
@@ -494,7 +494,7 @@ Fixed (after the second audit, 21 November):
   (`the_cranes_second_shaper_is_its_upper_swing_not_the_bounce`).
 - A margin figure for a loop across a backlash (was in section 4): `sim-cli margins` prints the describing function's
   margin across the play (`play_margin_db`, model reference, hammering across a backlash), with the rotor's friction
-  faded. Five-bar's tool turn: -0.63 dB at 0.055, +3.92 dB at the shipped 0.033 (onset 0.051); a time run with the
+  faded. Five-bar's tool turn: +3.92 dB at the shipped 0.033 (onset 0.052); a time run with the
   friction off hammers from 0.046, with it on from 0.062: the friction still damps the swing, which the
   figure leaves out on the safe side. Told, not judged (the time run stays the verdict); each run is measured once more
   with the play closed (margins of the five-bar 20.5 to 23.8 s). Since 21 November (review fix) the

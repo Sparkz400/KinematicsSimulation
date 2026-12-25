@@ -451,8 +451,8 @@ fn a_refused_pose_asks_nothing_of_the_brakes() {
     assert!(most > 1.5 && most <= 6.0, "{held:?}");
 }
 
-/// The single axis standing upright: gravity asks (4 + 20) kg * 9.81 * 0.02 m / 5 = 0.942 N m of the brake at the motor, with
-/// a payload of 20 kg, and 0.235 N m with the config's 2 kg. Its brake of 1 N m is worn to 0.8 and has to hold 1.3 times the
+/// The single axis standing upright: gravity asks (4 + 20) kg * 9.80665 * 0.0198944 m / 5 = 0.936 N m of the brake at the motor
+/// (the pulley's 25 teeth of 5 mm over 2 pi), with a payload of 20 kg, and 0.234 N m with the config's 2 kg. Its brake of 1 N m is worn to 0.8 and has to hold 1.3 times the
 /// load: it may carry 0.8 / 1.3 = 0.615 N m. With bounds of its own, [0.3, 1.0], 0.3 / 1.3 = 0.231 N m. Lying, nothing pulls.
 /// The crane's hoist has a brake of its own, 12 N m: 0.8 * 12 / 1.3 = 7.385 N m, whatever bounds the shared one has.
 #[test]
@@ -472,24 +472,25 @@ fn a_holding_brake_has_a_reserve_over_gravity() {
         of(entry, &cfg)
     };
     assert_eq!(judged(entry.config(), &[]), None);
-    let up = "geometry.incline_deg = 90.0";
+    let (up, at_motor) = ("geometry.incline_deg = 90.0", 9.80665 * 0.0198944 / 5.0);
     let light = judged(entry.config(), &[up]).unwrap();
-    assert!((light.value - 6.0 * 9.81 * 0.004).abs() < 1e-3 && (light.limit - 0.8 / 1.3).abs() < 1e-9 && light.ok);
+    assert!((light.value - 6.0 * at_motor).abs() < 1e-3 && (light.limit - 0.8 / 1.3).abs() < 1e-9 && light.ok);
     let heavy = judged(entry.config(), &[up, "mass.payload_kg = 20.0"]).unwrap();
-    assert!((heavy.value - 24.0 * 9.81 * 0.004).abs() < 2e-3 && !heavy.ok, "{heavy:?}");
+    assert!((heavy.value - 24.0 * at_motor).abs() < 2e-3 && !heavy.ok, "{heavy:?}");
     let weak = judged(bounded(entry, "motor.brake_torque_nm = [0.3, 1.0]"), &[up]).unwrap();
     assert!((weak.limit - 0.3 / 1.3).abs() < 1e-9 && !weak.ok, "{weak:?}");
 }
 
 /// Two drives with a rectifier each: what one gives back while it brakes the other cannot use. Simulated without the DC
 /// link, the mean the line gives is that of each motor's own positive power, not of the two's sum; the check samples both
-/// itself over the study's pass. The T-gantry's two motors turn against each other in y alone.
+/// itself over the study's pass. The T-gantry's two motors turn against each other in y alone;
+/// without its gearboxes' drag, which takes up most of what the braking one gives back.
 #[test]
 fn a_rectifier_of_its_own_takes_nothing_back() {
     let entry = find("t-gantry").unwrap();
     let mut cfg = entry.config();
     // Without the runs that settle its warmth.
-    for effect in ["effects.dc_link", "effects.thermal_warm_start"] {
+    for effect in ["effects.dc_link", "effects.thermal_warm_start", "effects.gearbox_drag"] {
         cfg.set(effect, false.into()).unwrap();
     }
     let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();

@@ -336,13 +336,13 @@ mod tests {
 
     /// By hand, the first machine's motor at 3000 rpm (50 turns a second, 100 pi rad/s): 24 ripples a turn are 1200 Hz; 4 pole pairs
     /// 200 Hz, so the 8 kHz of a 62.5 us current cycle have lines at 7800 and 8200 Hz; the gearbox of 5 with 18 teeth on the sun
-    /// meshes 18 (1 - 1 / 5) = 14.4 times a turn, 720 Hz; the pulley of 20 mm radius on it has 2 pi 20 / 5 = 25.133 pitches a turn of
-    /// its own, 50 / 5 x 25.133 = 251.3 Hz; 9 balls of 7.94 on 39.04 mm pass 4.5 (1 - 0.20338) = 3.5848 times, 179.2 Hz.
+    /// meshes 18 (1 - 1 / 5) = 14.4 times a turn, 720 Hz; the belt pulley on it has 25 teeth (AT5, 125 mm a turn), one
+    /// into the belt after the other: 50 / 5 x 25 = 250 Hz; 9 balls of 7.94 on 39.04 mm pass 4.5 (1 - 0.20338) = 3.5848 times, 179.2 Hz.
     #[test]
     fn a_motors_tones_are_its_orders_times_its_speed() {
         let motor = motor(false);
         let (tones, noise) = motor.sounds(100.0 * std::f64::consts::PI, 2.822, true, 1.0);
-        let by_hand = [1200.0, 1200.0, 720.0, 1440.0, 251.327, 0.0, 7800.0, 8200.0, 16000.0];
+        let by_hand = [1200.0, 1200.0, 720.0, 1440.0, 250.0, 0.0, 7800.0, 8200.0, 16000.0];
         for (tone, hz) in tones.iter().zip(by_hand) {
             assert!((tone.hz - hz).abs() < 1e-3 * hz.max(1.0), "{tones:?}");
             assert_eq!(tone.level > 0.0, hz > 0.0);

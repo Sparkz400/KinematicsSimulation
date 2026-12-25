@@ -94,6 +94,21 @@ pub struct Drawn {
     mesh: Handle<Mesh>,
     ends: [Option<Entity>; 2],
     way: Way,
+    /// Where it stands (`frame`): the mesh is made about it.
+    frame: Transform,
+}
+
+/// The frame of a line: at its start, y towards its end, turned from `last` the shortest way. A line's mesh is made anew
+/// wherever its points went; that its frame went with its two ends gives the picture motion vectors, right to the side it
+/// moves to, without which the smoothing over time (`Overlays::steady`) wipes a thin rope out.
+fn frame(way: &Way, last: Quat) -> Transform {
+    let (start, end) = (way.points[0], way.points[way.points.len() - 1]);
+    let turn = Quat::from_rotation_arc(last * Vec3::Y, (end - start).normalize_or(last * Vec3::Y));
+    Transform::from_translation(start).with_rotation((turn * last).normalize())
+}
+
+fn back(frame: &Transform) -> Transform {
+    Transform::from_matrix(frame.to_matrix().inverse())
 }
 
 /// What every line shares: the jackets' materials and the fittings, made for a line 1 m thick (half).
@@ -152,7 +167,7 @@ pub fn sync_lines(
     mut kit: Local<Option<Kit>>,
     mut drawn: Local<Vec<Drawn>>,
     mut lines: Query<&mut Belt>,
-    mut ends: Query<&mut Transform, With<Trim>>,
+    mut places: Query<&mut Transform, Or<(With<Trim>, With<Belt>)>>,
     cad: Query<(), With<CadPart>>,
 ) {
     let parts = &state.drawn.parts;
@@ -221,11 +236,15 @@ pub fn sync_lines(
             line.set_if_neq(Belt(run));
         }
         if old.way != way {
-            let _ = meshes.insert(&old.mesh, mesh(&way));
+            old.frame = frame(&way, old.frame.rotation);
+            if let Ok(mut place) = places.get_mut(old.entity) {
+                *place = old.frame;
+            }
+            let _ = meshes.insert(&old.mesh, mesh(&way, &old.frame));
             // Its box moved with it, by which the camera decides what it sees.
             commands.entity(old.entity).remove::<bevy::camera::primitives::Aabb>();
-            for (end, at) in old.ends.iter().zip(fitting(&way)) {
-                if let Some(mut place) = end.and_then(|e| ends.get_mut(e).ok()) {
+            for (end, at) in old.ends.iter().zip(fitting(&way, &old.frame)) {
+                if let Some(mut place) = end.and_then(|e| places.get_mut(e).ok()) {
                     *place = at;
                 }
             }
@@ -242,21 +261,21 @@ fn has(kit: &Kit, way: &Way, fitted: [bool; 2]) -> [bool; 2] {
     fitted.map(|f| f && kit.fittings.contains_key(&way.jacket))
 }
 
-/// The mesh of a line. A rope runs straight between its points; what bends goes on bending between them.
-fn mesh(way: &Way) -> Mesh {
+/// The mesh of a line about its frame. A rope runs straight between its points; what bends goes on bending between them.
+fn mesh(way: &Way, frame: &Transform) -> Mesh {
     let mut line = Solid::new(Vec3::Y);
     let (radius, share) = way.drawn;
     let colours: Vec<Color> = way.colours.iter().map(|c| c.with_alpha(share)).collect();
     line.sweep(&rings(&way.points, &colours, way.jacket != Jacket::Rope), radius, 14);
-    line.mesh()
+    line.moved(back(frame)).mesh()
 }
 
-/// Where the fittings at a line's two ends stand, y along it from the end.
-fn fitting(way: &Way) -> [Transform; 2] {
+/// Where the fittings at a line's two ends stand in its frame, y along it from the end.
+fn fitting(way: &Way, frame: &Transform) -> [Transform; 2] {
     let n = way.points.len();
     let at = |end: Vec3, next: Vec3| {
         let turn = Quat::from_rotation_arc(Vec3::Y, (next - end).normalize_or(Vec3::Y));
-        Transform::from_translation(end).with_rotation(turn).with_scale(Vec3::splat(way.radius))
+        back(frame) * Transform::from_translation(end).with_rotation(turn).with_scale(Vec3::splat(way.radius))
     };
     [at(way.points[0], way.points[1]), at(way.points[n - 1], way.points[n - 2])]
 }
@@ -270,12 +289,13 @@ fn spawn(
     way: Way,
     fitted: [bool; 2],
 ) -> Drawn {
-    let handle = meshes.add(mesh(&way));
+    let frame = frame(&way, Quat::IDENTITY);
+    let handle = meshes.add(mesh(&way, &frame));
     let material = MeshMaterial3d(kit.jacket(&way));
-    let shown = (Transform::default(), Visibility::default());
+    let shown = (frame, Visibility::default());
     let entity = commands.spawn((Belt(run), Mesh3d(handle.clone()), material, shown)).id();
     let mut ends = [None; 2];
-    for ((end, at), on) in ends.iter_mut().zip(fitting(&way)).zip(has(kit, &way, fitted)) {
+    for ((end, at), on) in ends.iter_mut().zip(fitting(&way, &frame)).zip(has(kit, &way, fitted)) {
         if on {
             let fitting = commands.spawn((Trim, at, Visibility::default(), ChildOf(entity))).id();
             for (skin, mesh) in &kit.fittings[&way.jacket] {
@@ -285,7 +305,7 @@ fn spawn(
             *end = Some(fitting);
         }
     }
-    Drawn { entity, mesh: handle, ends, way }
+    Drawn { entity, mesh: handle, ends, way, frame }
 }
 
 /// What a chain carries, side by side in its links: two cables and a hose between them.
@@ -342,6 +362,25 @@ mod tests {
         assert!(way.windows(2).all(|r| r[0].at.distance(r[1].at) > 1e-6), "a ring twice");
         assert_eq!((way[0].at, way[way.len() - 1].at), (points[0], points[3]));
         assert!(points.iter().all(|p| way.iter().any(|r| r.at.distance(*p) < 1e-6)), "through every point");
+    }
+
+    /// A hanging rope of 1 m whose hook swings 20 mm aside: by its two frames its middle came from where it was, 10 mm aside,
+    /// and its hook from its own place, to the hair (1e-4 m) by which a swinging rope's hook rises.
+    #[test]
+    fn a_ropes_frame_moves_with_it() {
+        let way = |x: f32| Way {
+            points: vec![Vec3::ZERO, Vec3::new(0.5 * x, -0.5, 0.0), Vec3::new(x, -1.0, 0.0)],
+            colours: vec![Color::BLACK; 2],
+            radius: 0.003,
+            jacket: Jacket::Rope,
+            drawn: (0.003, 1.0),
+        };
+        let before = frame(&way(0.0), Quat::IDENTITY);
+        let now = frame(&way(0.02), before.rotation);
+        for (was, is) in way(0.0).points.iter().zip(&way(0.02).points) {
+            let from = before.transform_point(back(&now).transform_point(*is));
+            assert!(from.distance(*was) < 3e-4, "{is} from {from}, not {was}");
+        }
     }
 
     /// Two strips of different colours keep them up to where they meet, and a corner of 90 degrees stays one.

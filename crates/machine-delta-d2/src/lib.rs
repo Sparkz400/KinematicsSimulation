@@ -71,9 +71,10 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 pub const HAND_VALUES: [&str; 3] =
     ["mass.upper_arm_kg = 1.2", "mass.upper_arm_cg_m = 0.2", "mass.upper_arm_inertia_kgm2 = 0.064"];
 
-/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
 pub fn hand_config() -> Config {
-    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    let mut cfg = ENTRY.config();
     HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }

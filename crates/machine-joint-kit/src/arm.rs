@@ -110,6 +110,8 @@ pub struct Arm {
     bending: Vec<BentLink>,
     /// `link_bending.outer_diameter_m`, per link after its joint, as it is drawn and checked for collisions; empty without.
     tubes: Vec<f64>,
+    /// The tubes' walls (`link_bending.wall_m`).
+    walls: Vec<f64>,
     /// effects.link_bending_reaction: the modes two-way (`Mechanism::flex_coupling`).
     reaction: bool,
     /// The bars that are bodies of their own (`bars`), after the chain's bodies in `with_bars`.
@@ -1109,6 +1111,7 @@ pub fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>, first: usize) 
         tool: Tool::Joints,
         bending,
         tubes: cfg.f64s("link_bending.outer_diameter_m").unwrap_or_default(),
+        walls: cfg.f64s("link_bending.wall_m").unwrap_or_default(),
         reaction,
         bars,
         rocking,
@@ -2587,6 +2590,9 @@ impl Mechanism for Arm {
         if let Some((pos, force)) = held {
             out.push(sim_core::Arrow { pos, force, owner_key: "force-grip" });
         }
+    }
+    fn stresses(&self, moving: sim_components::chain::Moving, parts: &mut [Part]) {
+        self.link_stresses(moving, &mut parts.iter_mut().filter(|p| p.id == "link"));
     }
     fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
         self.draw(q, &[], &[], &[], out);

@@ -436,7 +436,7 @@ fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static Machi
             }),
             "effects.gravity" => unloaded,
             "effects.part_heating" | "effects.thermal_feedback" => cold,
-            "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending.wall_m").is_err(),
+            "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending.youngs_modulus_pa").is_err(),
             // A press frame's stretch where the config gives no frame to stretch (a shared common file's switch).
             "effects.frame_stretch" => base.get("frame.stretch_stiffness_n_m").is_err(),
             // Two more such switches: a follower that may lift off its disc, a table that twists on its shaft. A machine
@@ -4421,9 +4421,9 @@ fn inclinable_axis() -> &'static MachineEntry {
     MACHINES.iter().copied().find(|e| e.config().get("geometry.incline_deg").is_ok()).unwrap()
 }
 
-/// `sim-app --set` at start (`Model::set_at_start`): the inclinable belt axis stood upright, its frictions, gearbox loss
-/// and ripple off, holds its moved masses with the motor torque m g r / i. 5 kg more payload set at start needs
-/// 5 kg * 9.80665 m/s^2 * 0.02 m / 5 = 0.196133 N m more. The value is in the config, and a key the config does not
+/// `sim-app --set` at start (`Model::set_at_start`): the inclinable belt axis stood upright, its frictions, gearbox losses
+/// and ripple off, holds its moved masses with the motor torque m g r / i, r = 25 teeth * 5 mm / 2 pi = 19.8944 mm. 5 kg
+/// more payload set at start needs 5 kg * 9.80665 m/s^2 * 0.0198944 m / 5 = 0.195097 N m more. The value is in the config, and a key the config does not
 /// have stops the start with the CLI's refusal, with nothing applied.
 #[test]
 fn values_set_at_start_change_the_config_and_the_run() {
@@ -4433,7 +4433,9 @@ fn values_set_at_start_change_the_config_and_the_run() {
         "effects.guide_friction = false",
         "effects.load_dependent_friction = false",
         "effects.motor_friction = false",
+        "effects.motor_stiction = false",
         "effects.gearbox_efficiency = false",
+        "effects.gearbox_drag = false",
         "effects.torque_ripple = false",
         "effects.tooth_meshing = false",
     ];
@@ -4447,11 +4449,10 @@ fn values_set_at_start_change_the_config_and_the_run() {
         simulate(&mut model, 0.3);
         latest(&model, "motor.m.torque")
     };
-    // (4 kg carriage + 2 kg payload) * 9.80665 * 0.02 / 5 = 0.235360 N m; `sim-cli run` with the same `--set`s gives
-    // 0.235361 and, with 7 kg, 0.43129 (some 2e-4 N m of ringing left at 0.3 s).
+    // (4 kg carriage + 2 kg payload) * 9.80665 * 0.0198944 / 5 = 0.234117 N m; a little ringing is left at 0.3 s.
     let (light, heavy) = (holding(2.0), holding(7.0));
-    assert!((light - 0.235360).abs() < 1e-3, "{light} N m for 2 kg");
-    assert!((heavy - light - 0.196133).abs() < 2e-3, "{} N m more for 5 kg", heavy - light);
+    assert!((light - 0.234117).abs() < 1e-3, "{light} N m for 2 kg");
+    assert!((heavy - light - 0.195097).abs() < 2e-3, "{} N m more for 5 kg", heavy - light);
     let mut model = Model::new(entry, "en");
     assert_eq!(
         model.set_at_start(&["mass.payload_kg = 3.0".into(), "mass.nope_kg = 1.0".into()]),
@@ -4862,9 +4863,9 @@ fn the_vendor_filter_keeps_only_that_makers_supplies() {
 }
 
 /// The ratio sweep of the search tab finds the classic optimum of a pure inertia: the second machine without its cable
-/// chain turns J_L = 0.002604 kg m^2 at the pulley (carriage and payload 6 kg and the belt 0.26 kg at r = 20 mm, the
-/// pulley 1e-4) with a rotor of J_m = 0.3e-4 kg m^2, so the torque J_m i a + J_L a / i is least at
-/// i = sqrt(J_L / J_m) = sqrt(86.8) = 9.3167.
+/// chain turns J_L = 0.00255705 kg m^2 at the pulley (carriage and payload 6 kg and the belt's 2.6 m of 0.08 kg/m, 0.208 kg,
+/// at r = 25 teeth * 5 mm / 2 pi = 19.8944 mm: 6.208 * 3.957872e-4; the pulley 1e-4) with a rotor of J_m = 0.3e-4 kg m^2, so
+/// the torque J_m i a + J_L a / i is least at i = sqrt(J_L / J_m) = sqrt(85.2349) = 9.2323.
 #[test]
 fn the_ratio_sweep_finds_the_root_of_the_inertia_ratio() {
     let entry = sim_machines::MACHINES[1];
@@ -4876,8 +4877,8 @@ fn the_ratio_sweep_finds_the_root_of_the_inertia_ratio() {
     model.views.start(sim_app::search_views::ViewJob::Sweep, entry, &model.config, &model.inputs);
     wait_for_analysis(&mut model);
     let (_, sweep) = model.views.sweep.as_ref().unwrap();
-    let by_hand = (0.002604f64 / 0.3e-4).sqrt();
-    assert!((by_hand - 9.3167).abs() < 1e-4);
+    let by_hand = ((6.208 * 0.0198944f64.powi(2) + 1e-4) / 0.3e-4).sqrt();
+    assert!((by_hand - 9.2323).abs() < 1e-4);
     assert!((sweep.classic / by_hand - 1.0).abs() < 1e-5, "{} against {by_hand}", sweep.classic);
     assert_eq!(sweep.rows.len(), 4);
     // The inertia ratio J_L / (i^2 J_m) falls as the ratio grows.
@@ -5008,7 +5009,8 @@ fn belt_axis() -> &'static MachineEntry {
 }
 
 /// The mode list of the single belt axis, with the effects that are not smooth at rest switched off (guide friction,
-/// backlash, the gearbox's efficiency, which passes the spring's torque on to the rotor less than it takes back, ripple,
+/// backlash and lost motion, in whose band the gearbox has no spring at rest and the pulley swings freely on the belt, the
+/// drag and the shaft's breaking away, the gearbox's efficiency, which passes the spring's torque on to the rotor less than it takes back, ripple,
 /// tooth meshing, the brake) and the belt's mass and damping too, so that its elastic model at rest
 /// is a chain of three masses on two springs, motors free: the carriage and payload m1 = 4 + 2 = 6 kg on the belt's
 /// two sections, k1 = EA / L1 + EA / L2; the pulley J_p / r_m^2; the rotor J_r i^2 / r_m^2 behind the gearbox's
@@ -5027,7 +5029,10 @@ fn the_belt_axis_two_mass_mode_has_the_hand_calculated_shape() {
     for effect in [
         "guide_friction",
         "motor_friction",
+        "motor_stiction",
         "gearbox_backlash",
+        "gearbox_lost_motion",
+        "gearbox_drag",
         "gearbox_efficiency",
         "torque_ripple",
         "tooth_meshing",

@@ -857,8 +857,13 @@ Optional, with `effects.base_compliance = true`: the stand under the machine as 
 | `[[stand.node]]` | | `id`, `at_m`, and `fixed` (bolted down), `pinned` (on a foot) or `mass_kg` (something mounted there). |
 | `[[stand.member]]` | | `from`, `to`, and `profile` (a catalogue name such as `"8 80x80"`) or `tube_mm = [height, width, wall]` with `material` `"steel"` or `"aluminium"`; `turn_deg` turns it about its length. |
 
+`[[section]]` names what the drawn rods and ropes carry their force over, for the stress the 3D view shows in them; it is no
+part of the physics and judges nothing (`[[strength.strut]]` does). `part` is the drawn part's id (`forearm`, `rod`, `upper-link`,
+`lower-link`, `cable`, `rope`), with one of `round_mm = [outer, inner]` (inner 0: solid), `tube_mm`, `profile` as above, or
+`area_mm2` for a rope's metal or fibres alone.
+
 Checks: `stand-first-mode` against `ratings.stand_min_frequency_hz` and `stand-stress` against `ratings.stand_max_stress_pa`. A
-beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness and mass per metre; `beam-deflection` and
+beam by name (`parts.beam`, the same profiles) sets the T-gantry's bending stiffness, section modulus and mass per metre; `beam-deflection` and
 `beam-stress` judge it against `ratings.beam_max_deflection_m` and `ratings.beam_max_stress_pa`.
 
 ## `[strength]`

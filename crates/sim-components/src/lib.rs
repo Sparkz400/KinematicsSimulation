@@ -18,6 +18,7 @@ pub mod board;
 pub mod cad;
 pub mod calibrate;
 pub mod cam;
+pub mod carried;
 pub mod catalog;
 pub mod chain;
 pub mod charts;
