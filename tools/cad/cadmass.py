@@ -106,7 +106,7 @@ def cad_comment(source, body):
     return f"# [cad] {source}: m={_g(body.mass)} kg, COM=({com}) m, I_com=[{tensor}] kg m2"
 
 
-TAG = re.compile(r"\[(catalogue|estimate|cad)\]", re.IGNORECASE)
+TAG = re.compile(r"\[(catalogue|estimate|cad|chosen|derived)\]", re.IGNORECASE)
 _TABLE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")
 
 

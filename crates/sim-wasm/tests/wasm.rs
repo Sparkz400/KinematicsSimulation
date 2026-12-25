@@ -796,8 +796,9 @@ fn changes_keep_the_comments_and_make_the_share_link() {
 /// The module built for the browser against the native numbers (WebAssembly's libm against the platform's maths
 /// library, amplified by the simulation): the cycle time and what sums over the pass (the scopes' RMS) to 4 significant
 /// digits, 1e-4; a peak, the highest of one base step, to 3, 1e-3 (measured 16 November 2026: up to 5.2e-4, the
-/// first machine's motor-peak of motor b, 0.12161 against 0.12154); a value near 0 to 1e-3 of its limit (the warm start's
-/// change, 1e-5 K against a limit of 0.1 K); a margin to 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and
+/// first machine's motor-peak of motor b, 0.12161 against 0.12154); a value near 0 to 1e-3 of its limit; the warm
+/// start's change to 5e-3 of its 0.1 K, as rounding alone moves it so far (25 December 2026: 0.03 to 0.26 mK with 1e-12 to 1e-4 kg
+/// more or less payload, while the shaft breaks away now a step earlier, now later); a margin to 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and
 /// passes. CI's job `wasm` builds the module before the tests, so it runs there.
 #[test]
 fn the_wasm_build_agrees_with_the_native_numbers() {
@@ -856,13 +857,14 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         for (w, n) in wv.iter().zip(nv) {
             assert_eq!(w["check"], n["check"]);
             let what = format!("{id} {} {}", w["check"], w["motor"]);
-            let limit = n["limit"].as_f64().unwrap_or(0.0).abs();
+            let near = if n["check"] == "thermal-warm-start" { 5.0 } else { 1.0 };
+            let limit = near * n["limit"].as_f64().unwrap_or(0.0).abs();
             for key in ["value", "limit"] {
                 let (a, b) = (w[key].as_f64().unwrap_or(0.0), n[key].as_f64().unwrap_or(0.0));
                 close(a, b, limit, 3, &format!("{what} {key}"));
             }
             let (wm, nm) = (w["margin"].as_f64().unwrap_or(0.0), n["margin"].as_f64().unwrap_or(0.0));
-            assert!((wm - nm).abs() <= 1e-3, "{what} margin: wasm {wm}, native {nm}");
+            assert!((wm - nm).abs() <= near * 1e-3, "{what} margin: wasm {wm}, native {nm}");
         }
         // A machine that passes as it is ends "Make it work" at its first run: the others stop without an unwind, which the
         // module cannot do.
