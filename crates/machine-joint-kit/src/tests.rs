@@ -1,6 +1,7 @@
 use super::*;
 use sim_components::analysis::{CycleLoad, Verdict};
 use sim_components::{Command, Sim};
+use sim_core::{Part, Scene, Shape};
 
 #[test]
 fn screw_axis_passes_the_standard_suite() {
@@ -49,6 +50,79 @@ fn belt_conveyor_passes_the_standard_suite() {
 #[test]
 fn planar_motor_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&PLANAR_MOTOR);
+}
+
+/// The racks drawn beside the stacker crane are where its cycle works: each load it lets go of lies on two angles of the rack
+/// (their tops at its underside to 1 cm, the crane's sway and sag, under its left and its right), and nothing it moves passes
+/// through a tote, a beam or a post on the way.
+#[test]
+fn the_stacker_crane_sets_its_loads_down_on_the_rack_and_passes_through_none_of_it() {
+    let cfg = STACKER_CRANE.config();
+    let mut machine = Sim::new(&STACKER_CRANE, &cfg).unwrap().machine;
+    let segments = cfg.array("cycle.segment").unwrap();
+    let targets: Vec<(Vec<f64>, bool)> = segments
+        .iter()
+        .map(|s| {
+            let at = s["target"].as_array().unwrap().iter();
+            let at = at.map(|v| v.as_float().or(v.as_integer().map(|i| i as f64)).unwrap()).collect();
+            (at, s["payload"].as_bool().unwrap())
+        })
+        .collect();
+    let (mut last, mut down): (Option<Part>, usize) = (None, 0);
+    // The load goes with the fork as the segment before left it; 40 poses to each.
+    let round = (0..targets.len()).map(|k| (&targets[k], &targets[(k + 1) % targets.len()]));
+    for (((from, held), (to, _)), share) in round.flat_map(|s| (0..40).map(move |i| (s, i as f64 / 40.0))) {
+        let at: Vec<f64> = from.iter().zip(to).map(|(a, b)| a + (b - a) * share).collect();
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+        machine.set_payload_attached(*held);
+        machine.equilibrium(&at, &mut state, &mut torque);
+        let mut scene = Scene::default();
+        machine.scene(&state, &mut scene);
+        let room = |p: &Part| {
+            let half = p.half_extent();
+            [0, 1, 2].map(|k| [p.pos[k] - half[k], p.pos[k] + half[k]])
+        };
+        let within = |a: &Part, b: &Part, by: f64| {
+            room(a).iter().zip(room(b)).all(|(a, b)| a[0] + by < b[1] && b[0] + by < a[1])
+        };
+        let of = |ids: &'static [&'static str]| scene.parts.iter().filter(move |p| ids.contains(&p.id));
+        for moved in of(&["payload", "fork", "fork-middle", "lift-carriage"]) {
+            for fixed in of(&["tote", "rack-beam", "rack-post"]) {
+                assert!(
+                    !within(moved, fixed, 2e-3),
+                    "{} in {} at {:?}, the crane at {:?}",
+                    moved.id,
+                    fixed.id,
+                    fixed.pos,
+                    at
+                );
+            }
+        }
+        let load = of(&["payload"]).next().cloned();
+        for brace in of(&["brace"]) {
+            let Shape::Segment { to, width } = brace.shape else { panic!("a brace is a bar") };
+            let near = load.as_ref().map_or(f64::MAX, |l| room(l)[0][0]);
+            assert!(
+                to[0].max(brace.pos[0]) + 0.5 * width < near,
+                "the load slides through a brace, the crane at {at:?}"
+            );
+        }
+        if let (Some(load), None) = (&last, &load) {
+            let [x, y, z] = room(load);
+            let under = of(&["rack-angle"]).filter(|a| {
+                let [ax, ay, az] = room(a);
+                ax[0] > x[0] - 0.02
+                    && ax[1] < x[1] + 0.02
+                    && ay[0] < y[1]
+                    && ay[1] > y[0]
+                    && (az[1] - z[0]).abs() < 0.01
+            });
+            assert_eq!(under.count(), 2, "nothing under the load let go of at {:?}", load.pos);
+            down += 1;
+        }
+        last = load;
+    }
+    assert_eq!(down, 2, "set down on the way");
 }
 
 /// Runs a machine's default cycle and judges it.

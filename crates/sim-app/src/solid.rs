@@ -254,6 +254,50 @@ pub fn bevelled(size: Vec3, bevel: f32) -> Solid {
     solid
 }
 
+/// A stacking tote of plastic in the box of `size`, y up: its body a little narrower than its rim, two ribs on each side, its
+/// lid sunk into the rim. With `angles` it stands on two steel angles in a rack, the lowest part of the box
+/// (`UNDER_TOTE`), between which a fork reaches under it.
+pub fn tote(size: Vec3, angles: bool) -> Pieces {
+    let foot = if angles { UNDER_TOTE * size.y } else { 0.0 };
+    let (tall, middle) = (size.y - foot, foot / 2.0);
+    let mut body = Solid::new(Vec3::X);
+    let mut put = |size: Vec3, at: Vec3| {
+        body.add(&bevelled(size, bevel_of(size)), Transform::from_translation(at + Vec3::Y * middle));
+    };
+    let rim = 0.16 * tall;
+    put(Vec3::new(0.93 * size.x, 0.97 * tall, 0.95 * size.z), Vec3::NEG_Y * 0.015 * tall);
+    let (wide, thick) = (Vec3::new(size.x, rim, size.z), 0.05 * size.x);
+    for (axis, across) in [(0, 2), (2, 0)] {
+        for side in [-1.0, 1.0] {
+            let mut bar = wide;
+            bar[axis] = thick;
+            let mut at = Vec3::Y * (tall - rim) / 2.0;
+            at[axis] = side * (wide[axis] - thick) / 2.0;
+            put(bar, at);
+            for by in [-0.22, 0.22] {
+                let mut rib = Vec3::new(0.0, tall - rim, 0.0);
+                (rib[axis], rib[across]) = (thick, 0.05 * size.x);
+                let mut at = Vec3::Y * -rim / 2.0;
+                (at[axis], at[across]) = (side * (0.985 * wide[axis] - thick) / 2.0, by * wide[across]);
+                put(rib, at);
+            }
+        }
+    }
+    let mut all = vec![(Skin::Body, body)];
+    if angles {
+        let mut steel = Solid::new(Vec3::Z);
+        for side in [-1.0, 1.0] {
+            let at = Vec3::new(side * 0.45 * size.x, (foot - size.y) / 2.0, 0.0);
+            steel.add(&bevelled(Vec3::new(0.075 * size.x, foot, size.z), 1e-3), Transform::from_translation(at));
+        }
+        all.push((Skin::Steel, steel));
+    }
+    all
+}
+
+/// How much of its box's height the angles under a tote take: 85 of 405 mm.
+const UNDER_TOTE: f32 = 0.21;
+
 /// How far the straight side of a turned part's outline may lie inside its circle, m: less than a pixel from 10 cm away.
 const CHORD: f32 = 4e-5;
 
@@ -952,6 +996,8 @@ mod tests {
             ("gland", gland(), Vec3::new(5.2, 11.0, 5.2), 0.0),
             ("fitting", push_in(), Vec3::new(4.2, 10.0, 4.2), 0.0),
             ("line", vec![(Skin::Body, swept())], Vec3::new(0.24, 0.24, 0.02), 1e-3),
+            ("tote", tote(Vec3::new(0.4, 0.32, 0.6), false), Vec3::new(0.4, 0.32, 0.6), 0.0),
+            ("tote on angles", tote(Vec3::new(0.4, 0.405, 0.6), true), Vec3::new(0.4, 0.405, 0.6), 0.0),
             ("ball", vec![(Skin::Body, ball(0.05))], up, 0.06),
             ("arrow", vec![(Skin::Body, straight_arrow(0.1, 0.004))], up * 2.0, 0.02),
             ("bent", vec![(Skin::Body, bent_arrow(0.05, 0.004, 4.0))], Vec3::splat(0.1), 0.02),

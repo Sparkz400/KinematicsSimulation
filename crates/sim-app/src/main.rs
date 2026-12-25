@@ -36,6 +36,7 @@ mod solid;
 mod sound;
 mod stage;
 mod stand;
+mod thin;
 mod traced;
 mod trail;
 mod ui;
@@ -451,7 +452,7 @@ fn main() -> AppExit {
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
     state.overlays.blur = stored.motion_blur.unwrap_or(false);
-    state.overlays.steady = stored.steady_edges.unwrap_or(true);
+    state.overlays.steady = stored.steady_edges.unwrap_or(false);
     state.overlays.rays = stored.ray_tracing.unwrap_or(false);
     state.overlays.field = stored.field.as_deref().and_then(Field::from_id).unwrap_or_default();
     state.overlays.around = hall::Surroundings::named(stored.surroundings.as_deref().unwrap_or_default());
@@ -730,9 +731,10 @@ fn add_app(app: &mut App, model: Model) {
         .init_gizmo_group::<measure::OnTop>()
         .init_resource::<Solids>()
         .init_resource::<cad_view::Dressed>()
+        .init_resource::<thin::Seen>()
         .add_plugins((stage::add, section::add, live::Rays))
         .add_systems(Startup, (setup, stage::suit_card))
-        .add_systems(First, look::keep_grain.run_if(resource_exists::<Assets<Shader>>))
+        .add_systems(First, look::mend_shaders.run_if(resource_exists::<Assets<Shader>>))
         .add_systems(
             Update,
             (
@@ -755,7 +757,14 @@ fn add_app(app: &mut App, model: Model) {
                 (draw_paths, trail::draw, trail::draw_run, trail::look).chain(),
                 orbit_camera,
                 camera_projection,
-                (stage::light_stage, stage::light_rooms, stage::fit_picture, stage::sort_glass, stage::follow_mirror)
+                (
+                    stage::light_stage,
+                    stage::light_rooms,
+                    stage::fit_picture,
+                    stage::sort_glass,
+                    stage::follow_mirror,
+                    thin::see,
+                )
                     .chain(),
                 follow_tool,
                 sound::play,
@@ -1350,8 +1359,9 @@ fn sync_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<(&mut Transform, Option<&CadPart>, Option<&Drawn>), Without<WorldCamera>>,
     clock: Res<Time>,
-    (bodies, mut solids, mut meshes, textures, dressed): (
+    (bodies, seen_from, mut solids, mut meshes, textures, dressed): (
         Query<&Mesh3d>,
+        Res<thin::Seen>,
         ResMut<Solids>,
         ResMut<Assets<Mesh>>,
         Res<Textures>,
@@ -1496,13 +1506,18 @@ fn sync_scene(
             if let Some(old) = state.stand.take() {
                 commands.entity(old).despawn();
             }
-            let beams = if line { Vec::new() } else { stand::beams(&scene.parts, reach, floor) };
-            if !beams.is_empty() {
+            let (beams, junctions) = if line {
+                (Vec::new(), Vec::new())
+            } else {
+                (stand::beams(&scene.parts, reach, floor), stand::junctions(&scene.parts, reach, floor))
+            };
+            if !beams.is_empty() || !junctions.is_empty() {
                 state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
                 let (still, rooms) = stand::fixed(&scene.parts, reach).unwrap_or_default();
                 let held: Vec<Part> = still.iter().map(|&i| scene.parts[i].clone()).collect();
-                let whole = Mesh3d(meshes.add(stand::whole(&beams, &held, &rooms, floor).mesh()));
-                let bundle = (whole, MeshMaterial3d(stage.stand.clone()), marks::Annotation);
+                let mut whole = stand::whole(&beams, &held, &rooms, floor);
+                whole.add(&stand::boxes(&junctions), Transform::IDENTITY);
+                let bundle = (Mesh3d(meshes.add(whole.mesh())), MeshMaterial3d(stage.stand.clone()), marks::Annotation);
                 state.stand = Some(commands.spawn(bundle).id());
             }
             (state.fit, state.seen) = (true, None);
@@ -1562,7 +1577,7 @@ fn sync_scene(
     }
     let eye = state.orbit.target + state.orbit.rotation() * Vec3::Z * state.orbit.distance;
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
-        let (mut cad, mut design) = (false, None);
+        let (mut cad, mut design, mut share) = (false, None, 1.0);
         if let Ok((mut transform, file, drawn)) = transforms.get_mut(*entity) {
             // A CAD mesh is drawn at its true size, and so is a part's own, stretched only until it is made anew.
             let mut stands = match file {
@@ -1605,7 +1620,8 @@ fn sync_scene(
                     let anew = Drawn { made, design };
                     solids.dress(&mut commands.entity(*entity), anew, part, material, &mut meshes, &textures);
                 }
-                stands.scale = size / made;
+                let (wider, seen) = seen_from.part(stands.translation, size);
+                (stands.scale, share) = (size / made * wider, seen);
             }
             // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
             let hidden = part.id == sim_app::cad::ROOM || (dressed.0 && !line && cad_view::STICKS.contains(&part.id));
@@ -1634,7 +1650,7 @@ fn sync_scene(
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
         let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
-        let fades = fades.remove(&index).unwrap_or(1.0);
+        let fades = fades.remove(&index).unwrap_or(1.0) * share;
         let (color, mode) = if cad && state.overlays.xray {
             (own.with_alpha(0.18), AlphaMode::Blend)
         } else if fades < 1.0 {

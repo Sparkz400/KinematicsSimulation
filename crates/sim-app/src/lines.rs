@@ -18,6 +18,8 @@ pub enum Jacket {
     Cable,
     /// A hose of polyurethane: smooth, and a little of it shines.
     Hose,
+    /// A steel pipe.
+    Pipe,
 }
 
 /// The ropes, cables and hoses among the scene's `parts`, each the places of its strips.
@@ -82,6 +84,8 @@ struct Way {
     colours: Vec<Color>,
     radius: f32,
     jacket: Jacket,
+    /// The radius it is drawn with, and how much of it is to be seen (`thin`).
+    drawn: (f32, f32),
 }
 
 /// A line on screen: its entity and mesh, its two fittings, and what it was last drawn from.
@@ -109,7 +113,8 @@ fn back(frame: &Transform) -> Transform {
 
 /// What every line shares: the jackets' materials and the fittings, made for a line 1 m thick (half).
 pub struct Kit {
-    jackets: std::collections::HashMap<Jacket, Handle<StandardMaterial>>,
+    /// Each as it is, and to be seen through where it is thinner than a line on screen (`thin`).
+    jackets: std::collections::HashMap<(Jacket, bool), Handle<StandardMaterial>>,
     fittings: std::collections::HashMap<Jacket, Vec<(Skin, Handle<Mesh>)>>,
 }
 
@@ -120,17 +125,26 @@ impl Kit {
             (Jacket::Rope, look::ROPE),
             (Jacket::Cable, look::SHEATH),
             (Jacket::Hose, look::TUBING),
+            (Jacket::Pipe, look::PIPE),
         ];
-        let jackets = jackets.map(|(jacket, finish)| {
-            let mut material = StandardMaterial::default();
-            finish.apply(&mut material, textures);
-            (jacket, materials.add(material))
+        let jackets = jackets.into_iter().flat_map(|(jacket, finish)| {
+            [false, true].map(|faint| {
+                let alpha_mode = if faint { AlphaMode::Blend } else { AlphaMode::Opaque };
+                let mut material = StandardMaterial { alpha_mode, ..default() };
+                finish.apply(&mut material, textures);
+                ((jacket, faint), material)
+            })
         });
+        let jackets = jackets.map(|(key, material)| (key, materials.add(material))).collect();
         let mut made = |pieces: solid::Pieces| -> Vec<(Skin, Handle<Mesh>)> {
             pieces.into_iter().map(|(skin, solid)| (skin, meshes.add(solid.mesh()))).collect()
         };
         let fittings = [(Jacket::Cable, made(solid::gland())), (Jacket::Hose, made(solid::push_in()))];
-        Self { jackets: jackets.into(), fittings: fittings.into() }
+        Self { jackets, fittings: fittings.into() }
+    }
+
+    fn jacket(&self, way: &Way) -> Handle<StandardMaterial> {
+        self.jackets[&(way.jacket, way.drawn.1 < 1.0)].clone()
     }
 }
 
@@ -147,7 +161,7 @@ fn colour(state: &State, materials: &Assets<StandardMaterial>, k: usize) -> (Col
 pub fn sync_lines(
     state: Res<State>,
     mut commands: Commands,
-    textures: Res<Textures>,
+    (textures, seen): (Res<Textures>, Res<thin::Seen>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut kit: Local<Option<Kit>>,
@@ -173,6 +187,7 @@ pub fn sync_lines(
             let jacket = match &parts[run[0]] {
                 _ if meant.contains(&true) => Jacket::Meaning,
                 part if is(part, &["hose"]) => Jacket::Hose,
+                part if is(part, &["pipe"]) => Jacket::Pipe,
                 part if is(part, &["cable"]) => Jacket::Cable,
                 _ => Jacket::Rope,
             };
@@ -180,7 +195,7 @@ pub fn sync_lines(
             let free = |end: Option<&Vec3>| end.is_some_and(|e| plugs.iter().all(|p| p.distance(*e) > 0.01));
             let fitted = [free(points.first()), free(points.last())];
             let radius = look::size_of(&parts[run[0]]).x / 2.0;
-            wanted.push((run, Way { points, colours, radius, jacket }, fitted));
+            wanted.push((run, Way { points, colours, radius, jacket, drawn: (radius, 1.0) }, fitted));
         }
         for run in chains(parts).into_iter().filter(own) {
             // Where its links' colour means something, the cables' own would seem to as well.
@@ -193,6 +208,9 @@ pub fn sync_lines(
                 (run.clone(), way, [false; 2])
             }));
         }
+    }
+    for (_, way, _) in &mut wanted {
+        way.drawn = seen.line(way.points[way.points.len() / 2], way.radius);
     }
     let kit = kit.get_or_insert_with(|| Kit::new(&textures, &mut meshes, &mut materials));
     let kept = wanted.len().min(drawn.len());
@@ -230,6 +248,9 @@ pub fn sync_lines(
                     *place = at;
                 }
             }
+            if (old.way.drawn.1 < 1.0) != (way.drawn.1 < 1.0) {
+                commands.entity(old.entity).insert(MeshMaterial3d(kit.jacket(&way)));
+            }
             old.way = way;
         }
     }
@@ -243,7 +264,9 @@ fn has(kit: &Kit, way: &Way, fitted: [bool; 2]) -> [bool; 2] {
 /// The mesh of a line about its frame. A rope runs straight between its points; what bends goes on bending between them.
 fn mesh(way: &Way, frame: &Transform) -> Mesh {
     let mut line = Solid::new(Vec3::Y);
-    line.sweep(&rings(&way.points, &way.colours, way.jacket != Jacket::Rope), way.radius, 14);
+    let (radius, share) = way.drawn;
+    let colours: Vec<Color> = way.colours.iter().map(|c| c.with_alpha(share)).collect();
+    line.sweep(&rings(&way.points, &colours, way.jacket != Jacket::Rope), radius, 14);
     line.moved(back(frame)).mesh()
 }
 
@@ -268,7 +291,7 @@ fn spawn(
 ) -> Drawn {
     let frame = frame(&way, Quat::IDENTITY);
     let handle = meshes.add(mesh(&way, &frame));
-    let material = MeshMaterial3d(kit.jackets[&way.jacket].clone());
+    let material = MeshMaterial3d(kit.jacket(&way));
     let shown = (frame, Visibility::default());
     let entity = commands.spawn((Belt(run), Mesh3d(handle.clone()), material, shown)).id();
     let mut ends = [None; 2];
@@ -313,7 +336,7 @@ fn carried(parts: &[Part], run: &[usize]) -> impl Iterator<Item = Way> {
         let [r, g, b] = colour;
         let jacket = if colour == sim_core::draw::HOSE_COLOR { Jacket::Hose } else { Jacket::Cable };
         let radius = (0.5 * thick).min(0.6 * half.y);
-        Way { colours: vec![Color::srgb(r, g, b); points.len() - 1], points, radius, jacket }
+        Way { colours: vec![Color::srgb(r, g, b); points.len() - 1], points, radius, jacket, drawn: (radius, 1.0) }
     })
 }
 
@@ -350,6 +373,7 @@ mod tests {
             colours: vec![Color::BLACK; 2],
             radius: 0.003,
             jacket: Jacket::Rope,
+            drawn: (0.003, 1.0),
         };
         let before = frame(&way(0.0), Quat::IDENTITY);
         let now = frame(&way(0.02), before.rotation);

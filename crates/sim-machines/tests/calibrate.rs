@@ -59,14 +59,14 @@ fn a_fit_the_checks_do_not_bear_out_changes_nothing() {
 }
 
 /// Halton's sequence to the base 2 is 1/2, 1/4, 3/4; on the stroke of 1 m, 5 % off its ends, 0.05 + 0.9 of that: 0.5, 0.275
-/// and 0.725 m. The motor turns 5 / 0.02 rad for a metre: 125, 68.75 and 181.25 rad.
+/// and 0.725 m. The motor turns 5 / 0.0198944 = 251.32701 rad for a metre (a pulley of 25 teeth of 5 mm).
 #[test]
 fn the_planned_poses_are_haltons() {
     let entry = find("single-axis").unwrap();
     let text = plan(entry, &entry.config(), 3).unwrap();
     let cells: Vec<Vec<&str>> = text.lines().map(|l| l.split(',').collect()).collect();
     assert_eq!(cells[0], ["command.x[m]", "motor.m[rad]", "measured.x[m]"]);
-    for (row, [x, q]) in cells[1..].iter().zip([[0.5, 125.0], [0.275, 68.75], [0.725, 181.25]]) {
+    for (row, [x, q]) in cells[1..].iter().zip([0.5, 0.275, 0.725].map(|x| [x, x * 5.0 / 0.0198944])) {
         let of = |k: usize| row[k].parse::<f64>().unwrap();
         assert!((of(0) - x).abs() < 1e-9 && (of(1) - q).abs() < 1e-6 && row[2].is_empty(), "{row:?}");
     }

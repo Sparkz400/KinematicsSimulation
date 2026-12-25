@@ -889,6 +889,8 @@ pub struct Pneumatic {
     push: Vec<f64>,
     /// The cylinders' own there, as the last step's end left them (`load`).
     carried: Vec<f64>,
+    /// Where the hydraulic power unit is drawn, and how long its hoses are, m.
+    unit: Option<([f64; 3], f64)>,
 }
 
 /// The signal of the power the cylinders' pistons take out of what carries them.
@@ -960,7 +962,34 @@ pub fn attach(
         cylinders[k].servo_at(*x);
     }
     let (inner_base_signals, carried) = (signals.len(), vec![0.0; push.len()]);
-    Ok(Box::new(Pneumatic { inner_base_signals, inner: machine, cylinders, axes, driven, push, carried }))
+    let unit = cylinders.iter().find(|c| c.oil.is_some()).and_then(|c| unit_place(machine.as_mut(), c));
+    Ok(Box::new(Pneumatic { inner_base_signals, inner: machine, cylinders, axes, driven, push, carried, unit }))
+}
+
+/// Where the power unit of the hydraulic cylinder `c` stands: behind the machine, in the middle of where its first axis takes
+/// the cylinder, its feet a little lower than anything goes, so that it stands on the floor; and hoses that reach it from
+/// everywhere there. None where the machine says no place for its tool.
+fn unit_place(machine: &mut dyn Machine, c: &Cylinder) -> Option<([f64; 3], f64)> {
+    let mut torque = vec![0.0; machine.motors().len()];
+    let axes: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
+    let (mut tools, mut low, mut behind) = (Vec::new(), f64::INFINITY, f64::NEG_INFINITY);
+    for end in [0, 1] {
+        let pose: Vec<f64> = axes.iter().enumerate().map(|(k, a)| a[if k == 0 { end } else { 0 }]).collect();
+        let (mut state, mut scene) = (Vec::new(), Scene::default());
+        machine.equilibrium(&pose, &mut state, &mut torque);
+        machine.scene(&state, &mut scene);
+        let tool = scene.tool.or_else(|| machine.scene_point(&pose))?;
+        for part in &scene.parts {
+            let half = part.half_extent();
+            (low, behind) = (low.min(part.pos[2] - half[2]), behind.max(part.pos[1] + half[1]));
+        }
+        low = low.min(tool[2] + (c.stroke + 0.05) * c.direction()[2]);
+        tools.push(tool);
+    }
+    let middle = sim_core::draw::mix(tools[0], tools[1], 0.5);
+    let at = [middle[0], behind + 0.45, low - 0.01];
+    let far = tools.iter().map(|t| sim_core::draw::norm(sim_core::draw::sub(*t, at))).fold(0.0, f64::max);
+    Some((at, far + 0.2))
 }
 
 /// The id of a carrying axis that a cylinder extending at `incline` (rad, above x in the x-z plane) pushes on: a rotary one
@@ -1033,6 +1062,60 @@ impl Pneumatic {
     }
     fn rides(&self) -> bool {
         self.cylinders.iter().any(|c| !c.ride.along.is_empty())
+    }
+    /// What a hydraulic cylinder has on it: its tie rods, the manifold with the proportional valve, and steel pipes to both
+    /// ends; and the power unit with its two hoses, which hang from over the carriage to before its tank and lie on the floor where they are too long.
+    fn hydraulics(
+        &self,
+        k: usize,
+        oil: &Oil,
+        [bore, long, wide]: [f64; 3],
+        rot: sim_core::draw::M3,
+        tool: [f64; 3],
+        out: &mut Vec<sim_core::Part>,
+    ) {
+        use sim_core::draw::{add, apply, hanging, laid};
+        use sim_core::scene::{Part, Shape};
+        let at = |across: f64, along: f64, up: f64| add(tool, apply(&rot, [across, along, up]));
+        for (x, z) in [(-0.4, -0.4), (0.4, -0.4), (-0.4, 0.4), (0.4, 0.4)] {
+            let rod = Shape::Segment { to: at(x * wide, -long, z * wide), width: 0.2 * bore.max(0.02) };
+            out.push(Part::new("cylinder-shaft", rod, at(x * wide, 0.0, z * wide), [0.7; 3]).seen());
+        }
+        let half = 0.5 * wide;
+        // The manifold, the valve on it, its solenoid and its electronics.
+        let on = -0.5 * long;
+        let blocks = [
+            ("manifold", [0.05, 0.09, 0.035], on, half + 0.0175, [0.6, 0.62, 0.65]),
+            ("valve", [0.045, 0.075, 0.045], on, half + 0.0575, [0.16, 0.24, 0.4]),
+            ("solenoid", [0.04, 0.06, 0.04], on - 0.0675, half + 0.0575, [0.1; 3]),
+            ("electronics", [0.045, 0.1, 0.03], on - 0.02, half + 0.095, [0.12; 3]),
+        ];
+        for (id, size, along, up, color) in blocks {
+            out.push(Part::new(id, Shape::Box { size }, at(0.0, along, up), color).facing(rot).seen());
+        }
+        for end in [-0.5, 0.5] {
+            let port = on + end * (long - 0.018);
+            let out_at = half + 0.0175;
+            let way = [at(0.0, on + 0.09 * end, out_at), at(0.0, port, out_at), at(0.0, port, half)];
+            oil::pipework(out, &laid(&way, 0.02, 5), 0.01);
+        }
+        let Some((unit, length)) = self.unit.filter(|_| self.cylinders.iter().position(|o| o.oil.is_some()) == Some(k))
+        else {
+            return;
+        };
+        let from = oil.draw_unit(unit, out);
+        for ([from, over_lid, before], side) in from.into_iter().zip([-1.0, 1.0]) {
+            let start = at(side * 0.025, on + 0.02 * side, half + 0.0175);
+            // Over the carriage to behind the machine; from there free.
+            let over = add(tool, [0.12 + 0.02 * side, 0.12, 0.42]);
+            let edge = [tool[0] + 0.05 * side, unit[1] - 0.4, tool[2] + 0.38];
+            let mut way = vec![start, at(side * 0.09, on + 0.02 * side, half + 0.03), over];
+            let mut free = hanging(edge, before, length, 9);
+            free.iter_mut().for_each(|p| p[2] = p[2].max(unit[2] + 0.012));
+            way.extend(free);
+            way.extend([over_lid, from]);
+            oil::rubber(out, &laid(&way, 0.1, 4), 0.02);
+        }
     }
     fn of<'a>(&self, state: &'a [f64], k: usize) -> &'a [f64] {
         let at = self.n() + STATES * k;
@@ -1488,6 +1571,10 @@ impl Machine for Pneumatic {
             }
             put("cylinder-rod", round(rod, long), x + 0.02 - 0.5 * long, 0.0, [0.85; 3], false);
             put("cylinder-plate", round(1.8 * rod, 0.008), x + 0.024, 0.0, [0.3, 0.32, 0.36], true);
+            if let Some(oil) = &c.oil {
+                self.hydraulics(k, oil, [bore, long, wide], rot, tool, &mut out.parts);
+                continue;
+            }
             let valve = 0.5 * wide + 0.012;
             put("valve", Shape::Box { size: [0.03, 0.05, 0.024] }, -0.5 * long, valve, [0.15, 0.35, 0.75], true);
             for end in [-0.5, 0.5] {

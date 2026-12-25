@@ -2,7 +2,7 @@
 
 use sim_components::analysis::frequency_sweep;
 use sim_components::linear::{Friction, Linear, linearise};
-use sim_core::Config;
+use sim_core::{AxisInfo, Config, Machine, MachineEntry, MotorInfo, Scene, SignalInfo};
 use sim_machines::{LANGUAGES, MACHINES, find, translations};
 
 /// The belt axis with its belt's stretch and damping and nothing else.
@@ -110,6 +110,8 @@ fn the_response_and_the_files_are_those_of_the_matrices() {
     at(1, 0, 2.0 / 13.0, 3.0 / 13.0);
     at(0, 1, 9.0 / 13.0 + 0.5, -6.0 / 13.0);
     let tr = translations("en", entry);
+    // An id of letters, digits and _-. stays as it is.
+    assert!(l.file("model.m", "axis-2_b.c", &tr).unwrap().contains("axis-2_b.c, ["));
     let matlab = l.file("model.m", "m", &tr).unwrap();
     for part in ["A = [\n  0e0 1e0\n  -4e0 -2e0\n];", "B = [\n  0e0 0e0\n  1e0 3e0\n];", "D = [\n  0e0 5e-1\n"] {
         assert!(matlab.contains(part), "{part}\n{matlab}");
@@ -149,4 +151,64 @@ fn every_machine_has_a_linear_model() {
             assert_eq!(l.drives.len(), m);
         }
     }
+}
+
+/// Six states, each tied to the rest in one way alone or in none: the place x' = drift; a sum' = x that nothing reads; a
+/// heat' = torque that nothing reads; the drift, which never changes; a speed that only the motor's sensor sees; and
+/// lost' = -lost, which nothing moves and nobody sees.
+struct Loose(Vec<AxisInfo>, Vec<MotorInfo>);
+
+impl Machine for Loose {
+    fn axes(&self) -> &[AxisInfo] {
+        &self.0
+    }
+    fn motors(&self) -> &[MotorInfo] {
+        &self.1
+    }
+    fn inverse(&self, tool: &[f64], motors: &mut [f64]) {
+        motors.copy_from_slice(tool);
+    }
+    fn forward(&self, motors: &[f64], tool: &mut [f64]) {
+        tool.copy_from_slice(motors);
+    }
+    fn state_len(&self) -> usize {
+        6
+    }
+    fn equilibrium(&self, pose: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
+        *state = vec![pose[0], 0.0, 0.0, 0.0, 0.0, 0.0];
+        torque.fill(0.0);
+    }
+    fn derivatives(&self, s: &[f64], torque: &[f64], out: &mut [f64]) {
+        out.copy_from_slice(&[s[3], s[0], torque[0], 0.0, 0.0, -s[5]]);
+    }
+    fn tool_state(&self, s: &[f64], place: &mut [f64], rate: &mut [f64]) {
+        (place[0], rate[0]) = (s[0], 0.0);
+    }
+    fn set_tool_velocity(&self, _: &mut [f64], _: &[f64]) {}
+    fn motor_state(&self, s: &[f64], angle: &mut [f64], speed: &mut [f64]) {
+        (angle[0], speed[0]) = (0.0, s[4]);
+    }
+    fn feedforward_torque(&self, _: &[f64], _: &[f64], _: &mut [f64]) {}
+    fn energy(&self, _: &[f64]) -> f64 {
+        0.0
+    }
+    fn set_payload_attached(&mut self, _: bool) {}
+    fn signal_infos(&self) -> Vec<SignalInfo> {
+        Vec::new()
+    }
+    fn base_signals(&self, _: &[f64], _: &[f64], _: &mut Vec<f64>) {}
+    fn scene(&self, _: &[f64], _: &mut Scene) {}
+}
+
+/// One tie is enough for a state to stay in the model, whichever it is; only the last, with none, goes.
+#[test]
+fn a_state_stays_that_anything_moves_or_that_moves_anything() {
+    let build = |_: &Config| -> Result<Box<dyn Machine>, sim_core::ConfigError> {
+        let x =
+            AxisInfo { id: "x", key: "x", unit: "m", min: -1.0, max: 1.0, max_vel: 1.0, max_acc: 1.0, max_jerk: 1.0 };
+        Ok(Box::new(Loose(vec![x], vec![MotorInfo { id: "m", key: "m" }])))
+    };
+    let entry = MachineEntry { build, ..*find("single-axis").unwrap() };
+    let l = linearise(&entry, &entry.config(), Some(&[0.0]), Friction::None).unwrap();
+    assert_eq!(l.states, ["tool.x.place", "inner.2", "inner.3", "inner.4", "motor.m.speed"]);
 }
