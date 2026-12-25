@@ -6921,6 +6921,19 @@ December. All hand calculations are in [validation](../validation.md), what is l
   number. The pictures of every machine come from `SIM_PICTURES`, without a window. Limits: smoothing over several
   pictures (TAA) is off at first because it makes thin moving ropes paler; the sound's levels are estimates; the stress
   is a beam's: the peaks at joints, bolts and notches are not in it.
+- **Frame time** on a calm PC (26 December 2026, RTX 5080, Ryzen 7 9800X3D, window 2560 x 1440, no vsync, median of 600
+  frames with `SIM_APP_FRAMES=600,30`, the second figure 30 simulated seconds later): it no longer grows as the scopes
+  fill (before: 2.9 to 7.1 ms and 5.8 to 13.3 ms on low).
+
+  | | low | medium | high |
+  | --- | --- | --- | --- |
+  | T-gantry, expert's panels with scopes | 3.0, 2.9 ms | 3.0, 3.0 ms | 5.9, 5.9 ms |
+  | Hexapod, expert's panels with scopes | 3.6, 3.5 ms | 3.7, 3.6 ms | 6.0, 6.1 ms |
+  | T-gantry, simple mode (a larger picture) | 2.1, 2.1 ms | 2.5, 2.5 ms | 7.1, 7.2 ms |
+  | Hexapod, simple mode | 1.9, 2.4 ms | 2.3, 2.9 ms | 7.5, 7.5 ms |
+
+  144 pictures a second are 6.9 ms: kept on medium everywhere, on high with the expert's panels but not in the simple
+  mode's larger picture (133 to 140).
 - **Interfaces** (`crates/sim-py`, `sim-opcua`, `sim-wasm`, CI). The MCP server runs a user's own machine file; the PLC
   server plans beside its loop, ends with Bad values and has a watchdog; async-opcua 0.20.1 with rsa 0.10.0 closes
   RUSTSEC-2023-0071; the browser page has the motor search, bands, the report and Cancel. CI names a platform without a

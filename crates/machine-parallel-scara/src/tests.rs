@@ -299,13 +299,16 @@ fn the_default_cycle_passes_its_verdicts() {
 /// off and the measurement is not valid, since 24 December, when the gear's drag and the shaft's breaking away, which
 /// damped it at rest, left the measurement. At 0.1 it hammers at 680 Hz, hardest (2.39 N m) with the payload on, alike
 /// at the start and over the pick with the tool turned by 90 degrees (1.45 N m at most without the payload); at the
-/// shipped 0.025, and at 0.06, it does not at any of the cycle's poses.
+/// 0.025, and at 0.06, it does not at any of the cycle's poses. All that behind the drive's shared speed filter, 0.1 ms,
+/// with 40 ms; nor does the shipped loop, behind a filter of its own.
 #[test]
 fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
     use sim_components::analysis::{backlash_hammering, margin_payloads, velocity_loop_margins};
     let at = |kv: f64| {
         let mut cfg = ENTRY.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
+        cfg.set_text("drive.4.velocity_filter_s = 0.1e-3").unwrap();
+        cfg.set_text("drive.4.velocity_tn_s = 0.04").unwrap();
         cfg
     };
     let mut sealed = at(0.08);
@@ -321,6 +324,7 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
     for kv in [0.025, 0.06] {
         assert_eq!(backlash_hammering(&ENTRY, &at(kv), 3).unwrap(), None, "{kv}");
     }
+    assert_eq!(backlash_hammering(&ENTRY, &ENTRY.config(), 3).unwrap(), None, "as shipped");
 }
 
 /// Friction feedforward from the machine's own model, by hand, on the tool turn (motor 4) in its cruise at 30 rad/s

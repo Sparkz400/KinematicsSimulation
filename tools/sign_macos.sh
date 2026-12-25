@@ -2,7 +2,7 @@
 # Signs the given macOS programs and libraries (hardened runtime, timestamp) and has Apple notarise them:
 # sh tools/sign_macos.sh FILE... From the environment (docs/development/signing.md):
 #   MACOS_CERTIFICATE           a "Developer ID Application" certificate with its key, .p12 in base64; without it the
-#                               files stay as they are (the linker's ad-hoc signature, which arm64 needs to run at all)
+#                               files stay as they are (tools/package.sh's ad-hoc signature, which arm64 needs to run at all)
 #   MACOS_CERTIFICATE_PASSWORD  its password
 #   MACOS_NOTARY_KEY, MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER
 #                               an App Store Connect API key (the text of the .p8), its id and its issuer; without them

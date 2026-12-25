@@ -584,17 +584,20 @@ braking_module = false
 # 0.7 ms) costs phase with friction, where the loop crosses over at 1.7 to 1.9 Hz: 32.4 degrees with motor.cogging_nm at
 # its high bound, 37.3 at 0.042. The turn's 0.033 with 10 ms: with friction 18.8 dB, without it (a cruise, where friction
 # adds no damping) 6.95 dB and 66.6 degrees at 23 Hz on the rotor in the gearbox's play, where 0.0443 left 4.0 dB.
-# 25.1 dB rigid at 0.0443. The shared 30 ms leaves the turn 1.4 mrad off for 0.15 s after it stops (the motor's friction,
-# 0.1 N m in a traverse, held by the integrator), and settling, which counts the turn's rad as m, fails at 0.75 mm. A
+# 25.1 dB rigid at 0.0443. The shared 30 ms left the turn 1.4 mrad off for 0.15 s after it stops (the motor's friction,
+# 0.1 N m in a traverse, held by the integrator; settling counted the turn's rad as m then and failed at 0.75 mm). A
 # gain of 0.08 or more (0.1: 8.1 dB) lets the elastic turn hammer from flank to flank of its play at 710 Hz at the
 # torque limit, set off when the ripple's 24 per turn of the rotor crosses the 473 Hz mode of rotor and tool in a
 # traverse, and kept up at a standstill (`sim-cli verdicts parallel-scara --set drive.4.velocity_kp_nm_s_rad=0.1`:
 # motor 4 at 1.58 of its peak torque); 0.06 does not, 0.0443 neither with the catalogue's 10 arcmin play.
 # Since 25 December 2026, with the winding derived from the catalogue and its current loop, both retuned over every bound,
 # friction on and off (`--bands`): Z 0.038 behind 0.6 ms (0.042 behind 0.5 ms left 5.5 dB at the screw's axial mode near
-# 800 Hz; 0.04 behind 0.7 ms 34.7 degrees), at least 36.5 degrees and 6.7 dB; the turn 0.025 with 40 ms (0.033 with
-# 10 ms left 27.3 degrees and 4.0 dB at the 481 Hz of rotor and tool; with 10 ms no gain keeps both margins), at least
-# 37.5 degrees and 6.5 dB. Settling 0.205 mm for 0.191, the turn's error in the dwell 0.34 mrad for 0.09.
+# 800 Hz; 0.04 behind 0.7 ms 34.7 degrees), at least 36.5 degrees and 6.7 dB; the turn 0.038 with 20 ms
+# behind a filter of its own, 1.2 ms: at least 36.3 degrees and 6.4 dB without friction, 4.2 Hz, up to 0.91 mrad off in
+# the second half of a dwell, where the filter's lag shows. Behind the shared 0.1 ms 0.033 with 10 ms left 27.3 degrees
+# and 4.0 dB at the 481 Hz of rotor and tool; 0.025 with 40 ms kept both, but followed to 2.6 Hz only and stood 0.5 mrad
+# off 0.3 s after a move. 0.033 with 13 ms behind 1.1 ms fell to 25.5 degrees with tool_turn.payload_inertia_kgm2 at its
+# high bound.
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
@@ -640,8 +643,9 @@ rated_speed_rad_s = 471.239
 no_load_speed_rad_s = 981.8 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
-velocity_kp_nm_s_rad = 0.025 # [chosen]
-velocity_tn_s = 0.04 # [chosen]
+velocity_kp_nm_s_rad = 0.038 # [chosen]
+velocity_filter_s = 1.2e-3 # [chosen]
+velocity_tn_s = 0.02 # [chosen]
 current_kp_v_a = 312.9 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 current_tn_s = 0.002668 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 back_emf_constant_v_s_rad = 0.6736 # [derived] with the winding
@@ -653,6 +657,8 @@ back_emf_constant_v_s_rad = 0.6736 # [derived] with the winding
 # [estimate] the positioning accuracy of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12); Codian's
 # 0.1 mm is the repeatability, which a constant sag does not spoil.
 settling_tolerance_m = 0.0005
+# The turn: [estimate] 5 mrad, inside the 0.4 degrees (7 mrad) ABB states for the IRB 360's axis 4 repeatability.
+settling_tolerance_rad = 0.005
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20 (catalog/wittenstein/gearbox_sp.csv): T2N 259 N m, the rated
 # torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-05-20 in
 # catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's

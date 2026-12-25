@@ -34,6 +34,8 @@ if [ "$step" = all ] || [ "$step" = build ]; then
     done
     for file in sim-app sim-cli sim-opcua $fmi; do
       lipo -create -output "$target/ship/$file"       "$target/aarch64-apple-darwin/ship/$file" "$target/x86_64-apple-darwin/ship/$file"
+      # The linker signs (ad hoc) for arm64 only: joined with an unsigned x86_64 half the file counts as not signed.
+      codesign --force --sign - "$target/ship/$file"
     done
   else
     # shellcheck disable=SC2086

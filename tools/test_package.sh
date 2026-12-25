@@ -86,7 +86,7 @@ case "$1" in
     tar -xzf "$2" -C "$folder"
     bin=$folder/$name/bin
     if [ "$(uname -s)" = Darwin ]; then
-      # On arm64 an unsigned program does not start: at least the linker's ad-hoc signature must have outlived lipo.
+      # On arm64 an unsigned program does not start: at least package.sh's ad-hoc signature must be there.
       codesign --verify --strict --verbose "$bin"/*
       if codesign --display --verbose=2 "$bin/sim-app" 2>&1 | grep -q '^Authority=Developer ID'; then
         ok "signed: $(codesign --display --verbose=2 "$bin/sim-app" 2>&1 | grep -m 1 '^Authority=')"
