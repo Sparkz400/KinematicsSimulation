@@ -5117,7 +5117,7 @@ fn the_belt_axis_two_mass_mode_has_the_hand_calculated_shape() {
 /// arms' mode it showed until 25 December 2026.
 #[test]
 fn the_mode_list_says_where_the_linearised_model_has_no_such_mode() {
-    let entry = sim_machines::find("delta-h4").unwrap();
+    let entry = MACHINES.iter().find(|m| m.config().bool("effects.amplifier_backlash").is_ok()).unwrap();
     let mut model = Model::new(entry, "en");
     model.find_modes();
     let table = model.modes_table().unwrap();

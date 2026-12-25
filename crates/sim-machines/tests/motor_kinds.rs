@@ -260,9 +260,10 @@ fn the_induction_axis_runs_its_cycle_on_v_f() {
 /// (`Sim::advance_with_windings`, one drive's pulses off while another's are on). Coasting, its magnets' detent acts as
 /// with the drives disabled: the drive's torque is -T_d sin(4 N (theta - theta_0)) at the rotor's angle (the iron's
 /// drag is nil on this motor), and the work on the shaft each step is the detent potential's fall over it, to 1e-6 of
-/// the 10.6 mJ it gave and took over the coast. Before 22 November the stepper coasted on the iron's drag alone, no work
-/// done. The books are as with the detent off, to a thousandth of the detent's work (5.1e-6 J apart): the 5.3 mJ they
-/// leave open either way (of 20.5 J lost) are the servos' OFF1 ramps', with X a servo too (and 2.8e-5 J without a trip).
+/// the 11.1 mJ it gave and took over the coast. Before 22 November the stepper coasted on the iron's drag alone, no work
+/// done. The books are as with the detent off, to a thousandth of the detent's work (1.5e-6 J apart): the 0.75 mJ
+/// they leave open either way (of 20.6 J lost) are the servos' OFF1 ramps'. Without the gearboxes' drag and lost motion and
+/// the shafts' stiction (`by_hand`), whose losses over whole base steps differ by more between the two runs.
 #[test]
 fn a_tripped_stepper_coasts_on_its_detent_while_the_others_ramp() {
     let (off_torque, off_work, moved, open) = tripped_stepper_on_the_portal(true);
@@ -277,7 +278,7 @@ fn a_tripped_stepper_coasts_on_its_detent_while_the_others_ramp() {
 fn tripped_stepper_on_the_portal(detent: bool) -> (f64, f64, f64, f64) {
     use sim_components::{Command, Sim};
     let entry = file("xyz-portal.toml");
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for off in ["dc_link", "holding_brake", "winding_heating"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }

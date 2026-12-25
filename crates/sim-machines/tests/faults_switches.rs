@@ -44,13 +44,14 @@ fn axis() -> (String, f64, f64) {
 }
 
 /// By hand: a scale that loses 0.2 mm of its lines over a dirty place at 0.2 m has the axis 0.2 mm too far beyond it, and right before it.
+/// Without the gearbox's play, in which an axis without losses knocks on without an end (some 4 um, another place on every platform).
 #[test]
 fn a_dirty_scale_sends_the_axis_past_its_target_beyond_the_dirt() {
     let dirt = fault("load_encoder", "dirt", ", position_m = 0.2");
-    let on = "effects.load_encoder = true";
+    let (on, tight) = ("effects.load_encoder = true", "effects.gearbox_backlash = false");
     for (to, by_hand) in [(0.15, 0.0), (0.3, 2e-4)] {
-        let off = sent(&mut lossless(&[on, &dirt]), to) - sent(&mut lossless(&[on]), to);
-        assert!((off - by_hand).abs() < 4e-6, "sent to {to}: {off} m, by hand {by_hand}");
+        let off = sent(&mut lossless(&[on, tight, &dirt]), to) - sent(&mut lossless(&[on, tight]), to);
+        assert!((off - by_hand).abs() < 1e-7, "sent to {to}: {off} m, by hand {by_hand}");
     }
 }
 

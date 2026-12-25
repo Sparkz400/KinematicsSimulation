@@ -1598,6 +1598,8 @@ impl Netlist {
         };
 
         let mut body_nodes = Vec::new();
+        // inside[o][i]: a body so far has rotary axis i inside o, straight or by way of others.
+        let mut inside = vec![vec![false; axis_nodes.len()]; axis_nodes.len()];
         for node in &bodies {
             let mass = number(cfg, node.required("mass_kg")?, &node.at("mass_kg"), &mut refs)?;
             let payload = node
@@ -1623,6 +1625,19 @@ impl Netlist {
             }
             if !moves.contains(&true) {
                 return Err(ConfigError::Missing(node.at("axes")));
+            }
+            for pair in rotaries.windows(2) {
+                let (outer, inner) = (pair[0], pair[1]);
+                if inside[inner][outer] {
+                    let why = "the rotary axes stand the other way round in another body";
+                    return Err(ConfigError::Invalid(format!("{} ({why})", node.at("axes"))));
+                }
+                let within: Vec<bool> = (0..inside.len()).map(|i| i == inner || inside[inner][i]).collect();
+                for o in 0..inside.len() {
+                    if o == outer || inside[o][outer] {
+                        inside[o].iter_mut().zip(&within).for_each(|(i, w)| *i |= w);
+                    }
+                }
             }
             let offset = node.point(cfg, "offset_m", &mut refs)?.unwrap_or_default();
             let clamp_at = node.point(cfg, "clamp_at_m", &mut refs)?.unwrap_or_default();
@@ -2277,6 +2292,20 @@ mod tests {
              stiffness_nm_rad = 1.0\ndamping_nm_s_rad = 1.0\ndrives = {}",
             "machine.gantry[g]",
         );
+    }
+
+    /// Two bodies that nest the same rotary axes the other way round are refused with the
+    /// key: no machine is built so, and drawing it called itself without an end.
+    #[test]
+    fn rotary_axes_nested_both_ways_are_refused() {
+        let with_body = |axes: &str| {
+            shipped("five-axis.toml", |t| {
+                format!("{t}\n[[machine.body]]\nid = \"extra\"\nmass_kg = 1.0\naxes = {axes}\n")
+            })
+        };
+        with_body(r#"["x", "y", "z", "c", "a"]"#).unwrap();
+        let refused = with_body(r#"["x", "y", "z", "a", "c"]"#);
+        assert!(refused.is_err_and(|e| format!("{e:?}").contains("machine.body[extra].axes")));
     }
 
     /// An axis listed twice in a body's `axes`, a body twice in a guide's `carries`, is refused with the key.

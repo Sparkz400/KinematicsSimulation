@@ -1602,11 +1602,11 @@ and brings it back level.
 
 ```text
 $ sim-cli verdicts hexapod-rotary
-settling,,0.0004595,0.001000,ok,m,estimate,
+settling,,0.0002550,0.001000,ok,m,estimate,
 singularity,,3.589,15.00,ok,1,estimate,
-gearbox-peak,3,136.4,347.0,ok,N m,catalogue,
-crank-dead-centre,1,0.4374,1.222,ok,rad,estimate,
-rod-buckling,4,724.4,3530,ok,N,estimate,
+gearbox-peak,3,132.4,347.0,ok,N m,catalogue,
+crank-dead-centre,1,0.4375,1.222,ok,rad,estimate,
+rod-buckling,4,698.1,3530,ok,N,estimate,
 platform-ball-joint,1,0.5733,0.6981,ok,rad,estimate,
 ...
 ```
@@ -1619,12 +1619,13 @@ angles. A target is refused where a rod cannot reach, a crank comes nearer its d
 `workspace.min_dead_centre_margin_deg`, a ball joint would leave its angle, two rods would come nearer than
 `workspace.min_rod_clearance_m`, or near a singularity. `crank.branch` picks the cranks' configuration (`"out"` or
 `"in"`) once for all legs.
-On its cycle the motors use at most 37 % of their torque curve, the gearboxes see at most 145 of their 347 N m (T2B; rated T2N 277 N m), the
-cranks keep at least 65° from their dead centres, the rods carry at most 767 N against the 3530 N their buckling allows,
-and the platform settles within 0.42 mm: much of it the gearboxes' twist and backlash under the seat's weight, which the
-motors' encoders do not see. The velocity loops' gain is 0.10 N m s/rad (46.8° and 11.1 dB at the
-level pose, 38.5° and 9.6 dB with the friction off, at least 38.0° over the poses the cycle stops at; 0.12 left 31.2°
-at the least of them, 28 November 2026).
+On its cycle the motors use at most 35 % of their torque curve, the gearboxes see at most 132 of their 347 N m (T2B; rated T2N 277 N m), the
+cranks keep at least 65° from their dead centres, the rods carry at most 698 N against the 3530 N their buckling allows,
+and the platform settles within 0.26 mm: much of it the gearboxes' twist and backlash under the seat's weight, which the
+motors' encoders do not see. The velocity loops' gain is 0.10 N m s/rad, their integral time
+50 ms (44.7° and 10.7 dB at the level pose, 36.6° and 9.1 dB with the friction and the gearboxes' drag off, at least 36.1°
+over the poses the cycle stops at; 0.12 left 31.4° at the least of them; with 30 ms the platform swung 0.51 mm on its
+cycle, not 0.43, 25 December 2026).
 
 `cable-planar` hangs a carriage of 3 kg (up to 2 kg on it) in a vertical plane from 4 cables, `cable-spatial` a platform
 of 4 kg (up to 4 kg) with six degrees of freedom from 8; each cable runs over a swivelling pulley onto a winch behind a

@@ -1637,11 +1637,11 @@ rollt, nickt und giert sie, jeweils aus der Lage davor, und bringt sie waagrecht
 
 ```text
 $ sim-cli verdicts hexapod-rotary
-settling,,0.0004595,0.001000,ok,m,estimate,
+settling,,0.0002550,0.001000,ok,m,estimate,
 singularity,,3.589,15.00,ok,1,estimate,
-gearbox-peak,3,136.4,347.0,ok,N m,catalogue,
-crank-dead-centre,1,0.4374,1.222,ok,rad,estimate,
-rod-buckling,4,724.4,3530,ok,N,estimate,
+gearbox-peak,3,132.4,347.0,ok,N m,catalogue,
+crank-dead-centre,1,0.4375,1.222,ok,rad,estimate,
+rod-buckling,4,698.1,3530,ok,N,estimate,
 platform-ball-joint,1,0.5733,0.6981,ok,rad,estimate,
 ...
 ```
@@ -1654,12 +1654,13 @@ Kugelgelenke. Ein Ziel wird abgelehnt, wo eine Stange nicht hinreicht, eine Kurb
 `workspace.min_dead_centre_margin_deg`, ein Kugelgelenk seinen Winkel verließe, zwei Stangen sich näher kämen als
 `workspace.min_rod_clearance_m` oder nahe einer Singularität. `crank.branch` wählt die Lage der Kurbeln (`"out"` oder
 `"in"`) einmal für alle Beine.
-Im Zyklus nutzen die Motoren höchstens 37 % ihrer Momentenkennlinie, die Getriebe sehen höchstens 145 ihrer 347 N m (T2B; Nennmoment T2N 277 N m),
-die Kurbeln bleiben mindestens 65° von ihren Totpunkten, die Stangen tragen höchstens 767 N gegen die 3530 N, die ihr
-Knicken erlaubt, und die Plattform beruhigt sich auf 0,42 mm: vieles davon ist die Verdrehung und das Spiel der Getriebe
+Im Zyklus nutzen die Motoren höchstens 35 % ihrer Momentenkennlinie, die Getriebe sehen höchstens 132 ihrer 347 N m (T2B; Nennmoment T2N 277 N m),
+die Kurbeln bleiben mindestens 65° von ihren Totpunkten, die Stangen tragen höchstens 698 N gegen die 3530 N, die ihr
+Knicken erlaubt, und die Plattform beruhigt sich auf 0,26 mm: vieles davon ist die Verdrehung und das Spiel der Getriebe
 unter dem Gewicht des Sitzes, die die Geber der Motoren nicht sehen. Die Drehzahlregler haben
-0,10 N m s/rad (46,8° und 11,1 dB in der waagrechten Lage, 38,5° und 9,6 dB ohne Reibung, mindestens 38,0° über die
-Lagen, an denen der Zyklus hält; 0,12 ließ an der ungünstigsten davon 31,2°, 28. November 2026).
+0,10 N m s/rad und 50 ms Nachstellzeit (44,7° und 10,7 dB in der waagrechten Lage, 36,6° und 9,1 dB ohne Reibung und ohne
+das Schleppmoment der Getriebe, mindestens 36,1° über die Lagen, an denen der Zyklus hält; 0,12 ließ an der ungünstigsten
+davon 31,4°; mit 30 ms schwang die Plattform im Zyklus 0,51 mm statt 0,43, 25. Dezember 2026).
 
 `cable-planar` hängt einen Schlitten von 3 kg (bis zu 2 kg darauf) in einer senkrechten Ebene an 4 Seile,
 `cable-spatial` eine Plattform von 4 kg (bis zu 4 kg) mit sechs Freiheitsgraden an 8; jedes Seil läuft über eine

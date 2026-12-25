@@ -554,7 +554,8 @@ fn every_machine_file_passes_the_standard_suite() {
         let shipped = file(name);
         let mut configs = Vec::new();
         for elastic in [true, false] {
-            let mut cfg = shipped.config();
+            // The gearboxes' drag and lost motion and the shafts' stiction lose energy as well.
+            let mut cfg = sim_core::testkit::by_hand(shipped.config());
             for effect in [
                 "belt_damping",
                 "guide_friction",
@@ -576,8 +577,11 @@ fn every_machine_file_passes_the_standard_suite() {
             // the backlash: with it the energy drifts by 0.17 % of the 7e-4 J the pulse puts in, over the 0.1 % allowed.
             // That is the gearbox's contact at this step size, not the netlist: the T-gantry crate with gravity off
             // drifts by 0.19 % the same way (2026-11-13).
-            // The CoreXY and the portal's X and Y lie flat the same way.
-            if ["h-bot.toml", "corexy.toml", "xyz-portal.toml"].contains(&name) {
+            // The CoreXY and the portal's X and Y lie flat the same way, and the single and the pneumatic axis's X (0.29 %
+            // of the pulse's 4.4e-4 J; the single axis's crate 0.16 %).
+            if ["h-bot.toml", "corexy.toml", "xyz-portal.toml", "single-axis.toml", "pneumatic-axis.toml"]
+                .contains(&name)
+            {
                 cfg.set_text("effects.gearbox_backlash = false").unwrap();
             }
             configs.push(cfg);

@@ -373,11 +373,13 @@ fn a_servo_pneumatic_axis_pushes_the_frame_that_carries_it() {
 
 /// Its pushes on a frame that gives way along x and z and tilts are in the energy budget: on a frame the machine feels
 /// (effects.base_reaction) with what they do to it, on one it does not feel, whose energy no row has, without. To 1e-6 of the
-/// supply: the row itself is 6e-6 of it, so one left out or taken twice shows.
+/// supply: the row itself is 6e-6 of it, so one left out or taken twice shows. Without the servo X's drag, lost motion and
+/// stiction (`by_hand`): their losses over whole base steps leave 2.1e-6 open, 1.8e-7 with `sim.step_tolerance = 0`, 1.1e-7
+/// without the lost motion alone.
 #[test]
 fn the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way() {
     let entry = file("servo-pneumatic-axis.toml");
-    let shipped = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let shipped = sim_core::testkit::by_hand(sim_components::catalog::resolve(entry, &entry.config()).unwrap());
     for felt in [false, true] {
         let mut cfg = shipped.clone();
         for change in [

@@ -1,11 +1,13 @@
 # The teeth of a gearbox have room: the load stands anywhere in it.
 machine = "single-axis"
+# The play alone, as the text says: friction leaves the carriage 25 um off target even without play.
+set = { "effects.guide_friction" = false, "effects.motor_friction" = false, "effects.motor_stiction" = false, "effects.gearbox_drag" = false, "effects.gearbox_lost_motion" = false, "effects.torque_ripple" = false, "effects.tooth_meshing" = false }
 
 [[step]]
 highlight = ["gearbox"]
 cycle = true
 set = { "effects.gearbox_backlash" = false }
-claim = [{ measure = "off-target", least = 5.0e-6, most = 5.0e-5 }]
+claim = [{ measure = "off-target", least = 0.0, most = 1.0e-6 }]
 show = ["off-target"]
 
 [[step]]
@@ -13,11 +15,11 @@ highlight = ["gearbox"]
 cycle = true
 set = { "gearbox.backlash_rad" = 0.004 }
 show = ["off-target"]
-claim = [{ measure = "off-target", against = 1, least = 2.7, most = 3.6 }]
+claim = [{ measure = "off-target", least = 3.6e-5, most = 4.4e-5 }]
 
 [[step]]
 highlight = ["gearbox"]
 cycle = true
 set = { "gearbox.backlash_rad" = 0.004 }
 show = ["off-target"]
-goal = { key = "gearbox.backlash_rad", label = "param-backlash_rad", unit = "", min = 1.0e-4, max = 5.0e-3, measure = "off-target", at_most = 3.5e-5, solution = 8.0e-4 }
+goal = { key = "gearbox.backlash_rad", label = "param-backlash_rad", unit = "", min = 1.0e-4, max = 5.0e-3, measure = "off-target", at_most = 1.0e-5, solution = 8.0e-4 }

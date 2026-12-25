@@ -318,7 +318,7 @@ fn same_mode(
         (lambda, full)
     };
     if shape.is_empty() {
-        // shortcut: a mode the machine gives no shape of (the winder's, the crane's) is known by its frequency alone;
+        // shortcut: a mode the machine gives no shape of (a web's, a crane's) is known by its frequency alone;
         // `Machine::mode_shapes` for it when two of them come to lie within `SAME_HZ`.
         let off = |(lambda, _): &(C, Vec<C>)| abs(sub(*lambda, shift));
         let near = models.iter().filter_map(|(a, of)| Some(whole(of, eigen_near(a, of.len(), shift)?))).filter(fits);

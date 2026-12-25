@@ -275,7 +275,9 @@ impl Cores {
         let [stiffness, damping] = self.spring;
         let pull = stiffness * (angle - rest);
         let held = pull.clamp(-most, most);
-        let damped = if held == pull { damping * rate } else { 0.0 };
+        // (A step that slid ends exactly at the limit: going further out from there is sliding on, which no damper holds.)
+        let sliding = held != pull || (pull.abs() >= most * (1.0 - 1e-9) && pull * rate > 0.0);
+        let damped = if sliding { 0.0 } else { damping * rate };
         [held + damped, 0.5 * held * held / stiffness, damped * rate]
     }
 

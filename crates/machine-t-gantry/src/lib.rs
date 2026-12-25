@@ -2159,9 +2159,12 @@ impl Machine for TGantry {
         if !self.elastic {
             return s[2..4].copy_from_slice(vel);
         }
-        s[V + X..V + X + 2].copy_from_slice(vel);
+        // On a sagging beam the Z axis takes up the slope the carriage rides along (`tool_state`).
+        let ride = if self.vertical().is_some() { 0.0 } else { self.sag(s[X]).1 * vel[0] };
+        let vel = [vel[0], vel[1] + ride];
+        s[V + X..V + X + 2].copy_from_slice(&vel);
         let mut rotors = [0.0; 2];
-        self.inverse(vel, &mut rotors);
+        self.inverse(&vel, &mut rotors);
         for k in 0..2 {
             (s[V + A + k], s[V + PA + k]) = (rotors[k] / self.gearbox.ratio, rotors[k]);
         }
