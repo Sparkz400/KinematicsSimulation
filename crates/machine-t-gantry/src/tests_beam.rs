@@ -521,7 +521,7 @@ fn the_beam_is_stressed_as_by_hand_and_judged() {
         assert_eq!(checks, [("beam-deflection", 1e-4), ("beam-stress", 6e7)]);
     }
     assert!((sim_components::beam::span_moment(15.0 * 9.80665, 0.0, 1.3, 0.65) - 47.807).abs() < 1e-3);
-    let mut bare = Config::parse(&ENTRY.default_config.replace("\nsection_modulus_m3 = 3.0e-5", "")).unwrap();
+    let mut bare = Config::parse(&ENTRY.default_config.replace("\nsection_modulus_m3 = 3.351e-5", "")).unwrap();
     assert!(bare.get("beam.section_modulus_m3").is_err());
     for line in ["effects.beam_sag = true", "ratings.beam_max_stress_pa = 6e7"] {
         sim_components::set_config_text(&ENTRY, &mut bare, line).unwrap();

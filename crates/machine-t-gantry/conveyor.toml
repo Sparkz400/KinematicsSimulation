@@ -378,8 +378,8 @@ carriage_at_zero_m = 0.15 # [chosen]
 bending_stiffness_nm2 = 93842.0
 # [catalogue] the same row's section modulus: that I over half the 80 mm.
 section_modulus_m3 = 3.351e-5
-# With effects.beam_vertical_mode. [estimate] the same profile's mass per metre, about 3.5 kg/m (a light 80 x 80 mm
-# aluminium profile): the first mode's modal mass is 17/35 of the beam's mass in the middle.
+# With effects.beam_vertical_mode. [catalogue] the same profile's mass per metre: the first mode's modal mass is 17/35 of
+# the beam's mass in the middle.
 mass_kg_m = 5.33
 # [estimate] the damping ratio of the first mode, 1 %: a bolted aluminium structure (0.5 to 3 %).
 damping_ratio = 0.01
@@ -836,8 +836,9 @@ tool_flex.lateral_stiffness_n_m = [1.0e7, 4.0e7]
 tool_flex.tilt_stiffness_nm_rad = [0.6e4, 2.4e4]
 tool_flex.damping_n_s_m = [40.0, 160.0]
 tool_flex.z_axis_bending_stiffness_nm2 = [0.7e4, 2.8e4]
-beam.bending_stiffness_nm2 = [4.2e4, 1.7e5]
-beam.section_modulus_m3 = [1.5e-5, 6.0e-5]
+# The profile is a known one: its walls' tolerance and E of 68 to 72 GPa are left.
+beam.bending_stiffness_nm2 = [8.4e4, 9.9e4]
+beam.section_modulus_m3 = [3.2e-5, 3.5e-5]
 beam.mass_kg_m = [4.8, 6.0]
 beam.damping_ratio = [0.003, 0.03]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]
