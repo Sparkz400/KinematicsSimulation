@@ -568,7 +568,7 @@ fn every_effect_switch_changes_the_traces() {
         // switch matters; a weak drive and a low bus voltage (100 V at the winding), so that the torque and
         // voltage limits matter; a via point, so that corner blending matters.
         let mut base = with_via_point(entry);
-        // The pretension where there is a belt. The weak drive keeps half as much again as holding the start pose takes
+        // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good). The weak drive keeps half as much again as holding the start pose takes
         // (0.3 N m on the gantries; the delta's arms need 0.52 N m held up, and with less they lie on their stops, where
         // no motor turns fast enough to meet the voltage limit), and at least 0.3 / 3.8 of its peak torque (0.3 N m on
         // the gantries' 3.8): enough to move an axis against its friction (a screw's preload drags with 0.34 N m).
@@ -590,10 +590,11 @@ fn every_effect_switch_changes_the_traces() {
         let low = 81.65 * f64::min(1.0, 30.0 / kt);
         let low = if sim_components::catalog::is_linear_motor(&base) { low.min(0.58 * kt) } else { low };
         let bus = format!("drive.bus_voltage_v = {:?}", low.min(base.f64("drive.bus_voltage_v").unwrap()));
-        for e in ["belt.pretension_n = 20.0", peak.as_str(), bus.as_str()] {
-            if base.get(e.split(' ').next().unwrap()).is_ok() {
-                base.set_text(e).unwrap();
-            }
+        for e in [peak.as_str(), bus.as_str()] {
+            base.set_text(e).unwrap();
+        }
+        if base.get("belt.pretension_n").is_ok() && !(entry.build)(&base).unwrap().belt_sections().is_empty() {
+            base.set_text("belt.pretension_n = 20.0").unwrap();
         }
         let traces = |cfg: &Config| {
             let mut sim = Sim::new(entry, cfg).unwrap();

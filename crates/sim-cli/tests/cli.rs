@@ -1179,7 +1179,13 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // Per axis four values; in the motors' coordinates four per motor, and no payload's factor without a payload; on
         // the SCARA and the arm then the links' values the trace tells apart.
         let (count, checked) = if per_axis {
-            (sim.machine.axes().len(), ["moved_mass_kg", "coulomb_friction_n"])
+            // An axis the trace moves for less than 0.2 s one way has none (a planar motor's lift of 1.5 mm, its idle tilt).
+            let fitted = sim.machine.axes().iter().zip(&measured.tool_rates).filter(|(axis, rates)| {
+                let top = rates[0].iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+                let way = |sign: f64| rates[0].iter().filter(|v| sign * **v > 0.05 * top).count();
+                way(1.0).min(way(-1.0)) >= 200 || fit.iter().any(|r| r[1] == axis.id)
+            });
+            (fitted.count(), ["moved_mass_kg", "coulomb_friction_n"])
         } else {
             // Every machine's cycle fits: the four-arm delta's 60 ms lifts too, since the fit smooths over its lowest
             // mode's period (23 ms) instead of 40 ms (`identify::smoothing_span`).
@@ -1205,7 +1211,16 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             // values of every machine: (fitted − config) / error 0.16 RMS, at most 0.89 (the planar cable-driven platform); before
             // the errors took the difference row by row 0.22 RMS without the cable-driven platforms, the SCARA at 2.07, the cable-driven
             // platforms at 4.0 and 5.8, which a 1 % allowance hid.
-            assert!(config > 0.0 && error > 0.0 && (fitted - config).abs() < 3.0 * error, "{}: {row:?}", entry.id);
+            // (A mover that floats has no Coulomb friction to be found, on its axes or in its motors.)
+            let contacts = 0..sim.machine.friction_contacts().len();
+            let floats = row[0].starts_with("coulomb")
+                && cfg.f64("motor.friction_coulomb_nm").is_ok_and(|c| c == 0.0)
+                && contacts.into_iter().all(|i| sim.machine.friction_curve(i, 1.0, 1.0)[0] == 0.0);
+            assert!(
+                (config > 0.0 || floats) && error > 0.0 && (fitted - config).abs() < 3.0 * error,
+                "{}: {row:?}",
+                entry.id
+            );
         }
 
         // A file that is no trace is refused, in the chosen language.

@@ -291,9 +291,9 @@ fn with_via_point(entry: &MachineEntry) -> Config {
 
 fn demanding(entry: &MachineEntry) -> Config {
     let mut cfg = with_via_point(entry);
-    // The pretension where there is a belt. The weak drive keeps half as much again as holding the start pose takes
+    // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good). The weak drive keeps half as much again as holding the start pose takes
     // (0.3 N m on the belt machines; the delta's arms need 0.52 N m held up, with less they lie on their stops).
-    if cfg.get("belt.pretension_n").is_ok() {
+    if cfg.get("belt.pretension_n").is_ok() && !(entry.build)(&cfg).unwrap().belt_sections().is_empty() {
         cfg.set_text("belt.pretension_n = 20.0").unwrap();
     }
     let hold = {
@@ -507,6 +507,8 @@ fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static Machi
     // from a snapshot of them (`Sim::restore`, bit for bit). Run anew for every switch they took most of the six-axis
     // arm's 10 minutes and more (15 November 2026).
     let mut warmed: Vec<(Vec<&String>, sim_components::Snapshot)> = Vec::new();
+    // Every switch without an effect, not the first alone.
+    let mut unchanged = Vec::new();
     for effect in effects {
         let mut base = base.clone();
         let settings: Vec<&String> = through.iter().filter(|(e, _)| *e == effect).flat_map(|(_, s)| s.iter()).collect();
@@ -541,21 +543,22 @@ fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static Machi
         runners[1].handle(Request::Reconfigure(flipped), &mut answer);
         assert!(matches!(answer[..], [Event::Configured(Ok(_))]), "{}: {effect} was refused: {answer:?}", entry.id);
 
-        let mut changed_after = None;
-        while changed_after.is_none() && runners[0].sim.time() < 0.5 + limit {
+        let mut changed = false;
+        while !changed && runners[0].sim.time() < 0.5 + limit {
             let mut step = [Vec::new(), Vec::new()];
             runners[0].advance(1e-3, &mut step[0]);
             runners[1].advance(1e-3, &mut step[1]);
-            if samples(&step[0]) != samples(&step[1]) {
-                changed_after = Some(runners[0].sim.time() - 0.5);
-            }
+            changed = samples(&step[0]) != samples(&step[1]);
         }
-        assert!(
-            changed_after.is_some(),
-            "{}: switching {effect} changed nothing within one cycle of {limit:.2} s",
-            entry.id
-        );
+        if !changed {
+            unchanged.push(effect);
+        }
     }
+    assert!(
+        unchanged.is_empty(),
+        "{}: switching {unchanged:?} changed nothing within one cycle of {limit:.2} s",
+        entry.id
+    );
 }
 per_machine!(switching_an_effect_changes_the_traces_within_one_cycle);
 
@@ -582,8 +585,10 @@ const UNREAD: [(usize, &str); 5] = [
 /// never down on the floor (crane.floor_height_m 0.5). On machine 30 a run with the voltage limit or field
 /// weakening off from its start is the same bit for bit; they passed here only because a reload set its coils' temperatures back to 0
 /// (22 December 2026). A belt conveyor's friction (35) stops it before its drive has to brake, and a planar motor's coils (36)
-/// take more to hold the mover up than its axes brake with, on one link: no braking resistor ever burns.
-const CANNOT_ACT: [(usize, &str); 15] = [
+/// take more to hold the mover up than its axes brake with, on one link: no braking resistor ever burns. As on the crane, its
+/// weak drive keeps 1.5 times what holds the mover up, 16.7 N, for its x and y too, which need 9.8 N.
+const CANNOT_ACT: [(usize, &str); 16] = [
+    (36, "effects.drive_current_limit"),
     (35, "effects.braking_resistor_heating"),
     (36, "effects.braking_resistor_heating"),
     (30, "effects.voltage_limit"),
@@ -2337,7 +2342,9 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
     model.command(Command::MoveTo(ends.clone()));
     // 4 s, or where an axis takes longer over its whole stroke at its limits (a crane's bridge: 9 m at 0.8 m/s), that.
     let stroke = axes.iter().map(|a| (a.max - a.min) / a.max_vel + a.max_vel / a.max_acc + a.max_acc / a.max_jerk);
-    let stroke = stroke.fold(4.0, f64::max);
+    // Half a second more, since a machine that starts at one end of its first axis needs all of it, and an input shaper's
+    // whole length behind the plan.
+    let stroke = stroke.fold(4.0, f64::max) + 0.5 + sim.control.shaper_delays(sim.machine.as_ref(), &ends).1;
     simulate(&mut model, stroke);
     // To 1 mm, or the machine's settling tolerance where that is wider: the palletiser's arms at full reach stand
     // 1.8 mm off with the twist of their gears, which the encoders do not see (its tolerance is 4 mm for that).
@@ -2630,8 +2637,17 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
     // Per axis four values; in the motors' coordinates four per motor (no payload's factor: the gripper is empty), and
     // on the SCARA and the arm the links' values the trace tells apart, by the link's name.
     let (owners, quantities, first) = if per_axis {
+        // An axis the trace moves for less than 0.2 s one way has no fit (a planar motor's lift of 1.5 mm, its idle tilt).
+        let ways = |rates: &[Vec<f64>; 2]| {
+            let top = rates[0].iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+            let way = |sign: f64| rates[0].iter().filter(|v| sign * **v > 0.05 * top).count();
+            way(1.0).min(way(-1.0))
+        };
+        let short = |i: usize| ways(&measured.tool_rates[i]) < 200;
+        let shown = |key: &str| fitted.iter().any(|r| r[0].starts_with(&format!("{} · ", model.tr.tr(key))));
+        let axes = model.session.axes.iter().enumerate();
         (
-            model.session.axes.iter().map(|a| a.key).collect::<Vec<_>>(),
+            axes.filter(|(i, a)| shown(a.key) || !short(*i)).map(|(_, a)| a.key).collect::<Vec<_>>(),
             ["Moved mass [kg]", "Coulomb friction [N]"],
             ("Moved mass, axis ", "Bewegte Masse, Achse "),
         )
@@ -2676,8 +2692,13 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
             let (config, fit, error) = (number(&cells[0]), number(&cells[1]), number(&cells[2]));
             // Within three standard errors, as on the command line
             // (`a_trace_from_run_replays_onto_itself_and_fits_its_own_config`).
+            // (A mover that floats has no Coulomb friction to be found, on its axes or in its motors.)
+            let contacts = 0..sim.machine.friction_contacts().len();
+            let floats = quantity.starts_with("Coulomb")
+                && cfg.f64("motor.friction_coulomb_nm").is_ok_and(|c| c == 0.0)
+                && contacts.into_iter().all(|i| sim.machine.friction_curve(i, 1.0, 1.0)[0] == 0.0);
             assert!(
-                config > 0.0 && (fit - config).abs() < 3.0 * error && error > 0.0,
+                (config > 0.0 || floats) && (fit - config).abs() < 3.0 * error && error > 0.0,
                 "{}: {quantity} {cells:?}",
                 entry.id
             );
