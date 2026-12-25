@@ -210,7 +210,8 @@ pub fn build(entry: &MachineEntry, config: &Config) -> Result<Box<dyn Machine>, 
 
 /// The modes the machine reports at `pose`, lowest first, each with a shape: the machine's own for the mode it gives one
 /// of, else that of the oscillation nearest the reported one of its linearised model with the motors free (`linearised`)
-/// or with the rotors held (`linearised_held`, as `Machine::modes` has them), a real eigenvalue never (`eigen_near`;
+/// or with the rotors held (`linearised_held`, as `Machine::modes` has them), its gears in contact and its friction off,
+/// as the reported modes have them, a real eigenvalue never (`eigen_near`;
 /// a held 694.28 Hz mode was paired with a roller friction pole, 101.8 Hz, until 21 November), scaled so
 /// that the tool moves by at most 1 m per unit (or, where it does not move, the largest entry is 1).
 pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result<Vec<ModeView>, ConfigError> {
@@ -221,8 +222,18 @@ pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result
         return Ok(Vec::new());
     }
     let n = machine.state_len();
-    let (rest, a) = linearised(machine.as_ref(), pose);
-    let (_, held, keep) = linearised_held(machine.as_ref(), pose);
+    // `Machine::modes` has the gears' springs in contact and no friction, so the linearisation its shapes come from too: at
+    // rest a gear with play passes nothing, one with lost motion next to nothing, and a stuck guide is a spring to ground.
+    // The H4's amplifier keeps its play: its `modes` leave it out of the arms' modes, as the play does.
+    let resolved = crate::catalog::resolve(entry, config)?;
+    let mut engaged = crate::linear::in_motion(&resolved)?;
+    if let Ok(on) = resolved.bool("effects.amplifier_backlash") {
+        engaged.set("effects.amplifier_backlash", on.into())?;
+    }
+    let engaged = Some((entry.build)(&engaged)?).filter(|m| m.state_len() == n);
+    let still = engaged.as_deref().unwrap_or(machine.as_ref());
+    let (rest, a) = linearised(still, pose);
+    let (_, held, keep) = linearised_held(still, pose);
     let own = machine.mode_shape(pose);
     let mut shares = shares(entry, config, pose, &stiffness_leaves(config), &modes).into_iter();
     // An oscillation only: a real eigenvalue (a friction's slope at rest, a free axis's drift) is no mode's partner.
@@ -244,7 +255,7 @@ pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result
             (Some((_, shape)), _) => {
                 ShownMode { pose: pose.to_vec(), hz: mode.hz, re: shape.clone(), im: vec![0.0; n] }
             }
-            (None, Some((lambda, x))) => scaled(machine.as_ref(), pose, &rest, x, as_mode(*lambda).hz),
+            (None, Some((lambda, x))) => scaled(still, pose, &rest, x, as_mode(*lambda).hz),
             (None, None) => ShownMode { pose: pose.to_vec(), hz: mode.hz, re: vec![0.0; n], im: vec![0.0; n] },
         };
         let stiffness = shares.next().unwrap_or_default();
