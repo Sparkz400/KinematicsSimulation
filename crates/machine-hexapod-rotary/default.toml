@@ -373,10 +373,11 @@ position_cycle_s = 1.0e-3 # [chosen]
 current_delay_cycles = 1 # [chosen]
 velocity_delay_cycles = 1 # [chosen]
 kv_1_s = 50.0 # [chosen]
-# [estimate] tuned with `sim-cli margins hexapod-rotary --bands`: at the start pose 176 Hz, 47.1 degrees and 11.1 dB, with
-# the motors' and cranks' friction off 38.7 degrees and 9.6 dB (0.12 left 34.2 degrees there).
+# [estimate] tuned with `sim-cli margins hexapod-rotary --bands`: at the start pose 181 Hz, 44.7 degrees and 10.7 dB, with
+# the motors' and cranks' friction, the gearboxes' drag and the stiction off 36.6 degrees and 9.1 dB; over the cycle 36.1 at
+# least. On its cycle the loaded platform swings by up to 0.43 mm along x (0.51 with Tn 0.03).
 velocity_kp_nm_s_rad = 0.10
-velocity_tn_s = 0.03
+velocity_tn_s = 0.05
 velocity_feedforward_factor = 1.0
 torque_feedforward_factor = 1.0
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia".
