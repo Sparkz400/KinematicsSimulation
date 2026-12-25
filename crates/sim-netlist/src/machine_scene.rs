@@ -158,8 +158,8 @@ impl ConfigMachine {
     }
 
     /// The guides: a beam under each axis nothing carries, a bar the slider rides on along each that others carry. Gives a
-    /// place on the back of the first beam, off its end where a drive sits, for the cables to end at.
-    fn guides(&self, q: &[f64], out: &mut Scene) -> Option<V3> {
+    /// place on the back of the first beam, off its end where a drive sits, for the cables to end at, and the beam's frame.
+    fn guides(&self, q: &[f64], out: &mut Scene) -> Option<(V3, M3)> {
         let mut edge = None;
         let mut beams: Vec<(V3, V3)> = Vec::new();
         for i in 0..self.stroke.len() {
@@ -190,7 +190,7 @@ impl ConfigMachine {
                 continue;
             }
             beams.push((at, e));
-            edge = edge.or(Some(put([0.15 - 0.5 * stroke, 0.122, -0.06])));
+            edge = edge.or(Some((put([0.15 - 0.5 * stroke, 0.11, -0.06]), frame)));
             if let Some(b) = self.beam.as_ref().filter(|b| b.axis == i) {
                 // Bent as under the carriage's weight alone (`BeamMode`), its drop there as the scene asks for it: a simple
                 // span's line under a load a from one end and c from the other, y(x) ~ c x (l^2 - c^2 - x^2) up to it.
@@ -264,7 +264,7 @@ impl ConfigMachine {
             out.parts.push(Part::new("tool", Shape::Segment { to, width: 0.015 }, from, [0.85, 0.2, 0.2]));
         }
         // The cables end in a box on the beam; without one beside the machine.
-        let edge = self.guides(q, out).unwrap_or([-0.2, 0.25, -0.12]);
+        let edge = self.guides(q, out).unwrap_or(([-0.2, 0.25, -0.12], UPRIGHT));
         self.struts(q, &mut out.parts);
         for (b, body) in self.bodies.iter().enumerate() {
             let (at, shade) = (self.body_scene_at(body, q), 0.2 + 0.1 * b as f32);
@@ -313,8 +313,10 @@ impl ConfigMachine {
             });
         }
         // Once every motor stands: they go round them all.
-        for (kk, housing) in housings {
-            self.cable(&housing, kk, edge, q, out);
+        for (row, (kk, housing)) in housings.into_iter().enumerate() {
+            // Side by side, each connector square on the beam: with its middle half its length off it.
+            let on = |out_by: f64| add(edge.0, apply(&edge.1, [-0.03 * row as f64, out_by, 0.0]));
+            self.cable(&housing, kk, [on(0.08), on(0.5 * sim_core::draw::PLUG[1])], q, out);
         }
         for (i, d) in self.idlers.iter().enumerate() {
             let w = Waypoint::Idler(i);
@@ -481,9 +483,9 @@ impl ConfigMachine {
         }
     }
 
-    /// The motor's cable from its plug to the machine's edge, hanging with slack enough for every pose where it rides
-    /// along.
-    fn cable(&self, housing: &Part, kk: usize, edge: V3, q: &[f64], out: &mut Scene) {
+    /// The motor's cable from its plug to before the machine's edge and on to it, hanging with slack enough for every pose where
+    /// it rides along.
+    fn cable(&self, housing: &Part, kk: usize, [edge, end]: [V3; 2], q: &[f64], out: &mut Scene) {
         let Shape::Box { size } = housing.shape else { return };
         let plug = |out_by: f64| add(housing.pos, apply(&housing.rot, [0.0, 0.36 * size[1], 0.5 * size[2] + out_by]));
         let (from, over) = (plug(0.0), plug(0.05));
@@ -505,6 +507,7 @@ impl ConfigMachine {
         let length = 1.08 * far(true).max(far(false)).max(sim_core::draw::norm(sub(over, edge)));
         let mut points = vec![from];
         points.extend(hanging(over, edge, length, 6));
+        points.push(end);
         motor_cable(&mut out.parts, &points);
     }
 

@@ -753,7 +753,13 @@ impl Mechanism for Movers {
                 out.parts.push(Part::new("rail", rail, beside(a, RAIL_OUT, -0.005), steel));
             }
             let middle = 0.5 * (start + end);
-            let way = [beside(middle, -0.018, 0.0), beside(middle, -0.05, 0.0), beside(middle, -0.06, -0.008)];
+            // Its cable goes down through the bed.
+            let way = [
+                beside(middle, -0.018, 0.0),
+                beside(middle, -0.045, 0.002),
+                beside(middle, -0.056, -0.004),
+                beside(middle, -0.056, -0.022),
+            ];
             draw::motor_cable(&mut out.parts, &way);
         }
         self.solids(q, rotors, rotor_speeds, out);

@@ -109,7 +109,9 @@ fn a_look_starts_where_the_section_does() {
 fn a_part_is_hidden_shown_alone_and_shown_again() {
     let mut d = Driver::new();
     // A straight beam: the sagging one's pieces push the carriage out of sight in the list of parts.
+    let sagging = d.state().drawn.parts.len();
     d.state_mut().model.set_param("effects.beam_sag", toml::Value::Boolean(false));
+    d.wait("the straight beam drawn", |d| d.state().drawn.parts.len() < sagging);
     d.settle();
     let index = d.state().drawn.parts.iter().position(|p| p.id == "payload").unwrap();
     let said = d.state().model.tr.tr_arg("ui-parts-hidden", "1");

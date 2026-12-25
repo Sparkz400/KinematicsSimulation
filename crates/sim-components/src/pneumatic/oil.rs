@@ -25,6 +25,8 @@
 //! Left out: the lines' own dynamics between valve and ports (their volume is in the dead volumes) and the oil's temperature.
 
 use super::*;
+use sim_core::draw::{M3, UPRIGHT, V3, add, facing, laid, line};
+use sim_core::{Part, Shape};
 
 /// The keys of an oil cylinder's table. docs/config-reference.md tells them.
 pub const TABLE: &str = r#"
@@ -153,6 +155,22 @@ pub struct Oil {
     buckling: f64,
 }
 
+/// A hydraulic hose of black rubber through `points`, `thick` outside; only to be seen.
+pub(super) fn rubber(out: &mut Vec<Part>, points: &[V3], thick: f64) {
+    strips(out, "hose", points, thick, [0.07, 0.07, 0.075]);
+}
+
+/// A bent steel pipe, the same.
+pub(super) fn pipework(out: &mut Vec<Part>, points: &[V3], thick: f64) {
+    strips(out, "pipe", points, thick, [0.75, 0.75, 0.78]);
+}
+
+fn strips(out: &mut Vec<Part>, id: &'static str, points: &[V3], thick: f64, color: [f32; 3]) {
+    let from = out.len();
+    line(out, id, points, thick, color);
+    out[from..].iter_mut().for_each(|p| p.visual = true);
+}
+
 /// The flows of one moment, m^3/s at ambient pressure: into each chamber, out of the supply through the valve, and the heat of
 /// the throttling, W.
 struct Through {
@@ -210,6 +228,105 @@ impl Oil {
             limits: limit,
             buckling: (std::f64::consts::PI / pos("buckling_length_m")?).powi(2) * STEEL_E * inertia,
         })
+    }
+
+    /// The power unit as it is drawn, its feet's middle at `at` and its long side along x: the tank, and on its lid the electric
+    /// motor with the pump, the accumulator, the valve block with relief valve and gauge, and the return filter. Only to be
+    /// seen. The accumulator holds the config's gas, the motor and the pump go by the config's flow and pressure; the rest
+    /// are proportions. Gives the ways the pressure line and the return take out of it: from their fittings to before the
+    /// tank's front, a hand's breadth over its lid.
+    pub(super) fn draw_unit(&self, at: V3, out: &mut Vec<Part>) -> [[V3; 3]; 2] {
+        let cube = |v: f64| v.cbrt();
+        // [estimate] from memory: a tank of three minutes of the pump's flow under 15 % of air, in the proportions 1.5 : 1 : 0.85.
+        let k = cube(self.pump * 60.0 * 3.0 * 1.15 / (1.5 * 0.85));
+        let (long, deep, high) = (1.5 * k, k, 0.85 * k);
+        // [estimate] from memory: an IEC motor of 7.5 kW is 260 mm thick and 400 mm long, a swash plate pump of 27 l/min 130 mm
+        // and 200 mm: both grow with the cube root of what they do.
+        let power = cube(self.pump * (self.set - self.ambient) / self.efficiency / 7.5e3).max(0.3);
+        let flow = cube(self.pump / (27.0 * L_MIN)).max(0.3);
+        let (motor, bell, pump) =
+            ([0.13 * power, 0.4 * power], [0.1 * power, 0.09 * power], [0.065 * flow, 0.2 * flow]);
+        let (paint, dark, steel) = ([0.2, 0.33, 0.42], [0.3, 0.32, 0.36], [0.75, 0.75, 0.78]);
+        let lid = 0.06 + high + 0.012;
+        let mut put = |id, shape: Shape, p: V3, color, rot: M3| {
+            out.push(Part::new(id, shape, add(at, p), color).facing(rot).seen());
+        };
+        let (lying, standing) = (facing([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), facing([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]));
+        let block = |size: V3| Shape::Box { size };
+        let round = |[radius, length]: [f64; 2]| Shape::Cylinder { radius, length };
+        for (x, y) in [(-0.45, -0.42), (0.45, -0.42), (-0.45, 0.42), (0.45, 0.42)] {
+            put("unit-foot", block([0.06, 0.06, 0.06]), [x * long, y * deep, 0.03], dark, UPRIGHT);
+        }
+        put("unit-tank", block([long, deep, high]), [0.0, 0.0, 0.06 + 0.5 * high], paint, UPRIGHT);
+        put("unit-lid-plate", block([long + 0.03, deep + 0.03, 0.012]), [0.0, 0.0, lid - 0.006], [0.6; 3], UPRIGHT);
+        put(
+            "unit-glass",
+            block([0.03, 0.012, 0.4 * high]),
+            [0.3 * long, -0.5 * deep, 0.06 + 0.6 * high],
+            [0.05; 3],
+            UPRIGHT,
+        );
+        // Motor, bell housing and pump in one line, on two rails.
+        let (y, axis) = (0.2 * deep, lid + 0.03 + motor[0]);
+        let mut x = 0.62 * long - (motor[1] + bell[1] + pump[1]);
+        for side in [-0.6, 0.6] {
+            let rail = block([motor[1] * 0.8, 0.04, 0.03 + 0.4 * motor[0]]);
+            let z = lid + 0.5 * (0.03 + 0.4 * motor[0]);
+            put("unit-mount", rail, [x + 0.5 * motor[1], y + side * motor[0], z], dark, UPRIGHT);
+        }
+        let line = [("unit-motor", motor, paint), ("unit-bell", bell, dark), ("unit-pump", pump, [0.12, 0.13, 0.14])];
+        for (id, size, color) in line {
+            put(id, round(size), [x + 0.5 * size[1], y, axis], color, lying);
+            x += size[1];
+        }
+        let outlet = add(at, [x - 0.5 * pump[1], y - pump[0], axis]);
+        // The valve block at the front of the lid, its gauge towards the front, the relief valve on its side.
+        let valves = [0.28 * long, -0.28 * deep, lid + 0.06];
+        let on = |x: f64, y: f64, z: f64| add(valves, [x, y, z]);
+        put("unit-block", block([0.18, 0.1, 0.12]), valves, steel, UPRIGHT);
+        put("unit-relief", round([0.018, 0.08]), on(-0.13, 0.0, 0.02), steel, lying);
+        put("unit-gauge", round([0.032, 0.025]), on(0.04, -0.06, 0.03), [0.12; 3], UPRIGHT);
+        put("unit-dial", round([0.028, 0.004]), on(0.04, -0.074, 0.03), [0.92; 3], UPRIGHT);
+        // The return filter's head on the lid.
+        let back = [-0.1 * long, -0.28 * deep, lid];
+        put("unit-filter", round([0.045, 0.09]), add(back, [0.0, 0.0, 0.045]), dark, standing);
+        // [estimate] a bladder accumulator takes half as much room again as its gas and is 2.65 times as long as thick.
+        let gas = self.accumulator[0];
+        if gas > 0.0 {
+            let radius = cube(1.5 * gas / (5.3 * std::f64::consts::PI));
+            let foot = [-0.38 * long, -0.25 * deep, lid];
+            let up = 0.05 + 2.65 * radius;
+            put(
+                "unit-accumulator",
+                round([radius, 5.3 * radius]),
+                add(foot, [0.0, 0.0, up]),
+                [0.45, 0.1, 0.09],
+                standing,
+            );
+            put("unit-neck", round([0.02, 0.05]), add(foot, [0.0, 0.0, 0.025]), steel, standing);
+            put("unit-clamp", block([2.3 * radius, 2.3 * radius, 0.025]), add(foot, [0.0, 0.0, up]), dark, UPRIGHT);
+            let post = block([0.04, 0.02, up + 0.04]);
+            put("unit-post", post, add(foot, [0.0, 1.15 * radius + 0.01, 0.5 * up + 0.02]), dark, UPRIGHT);
+            // Behind the filter to the block.
+            let pipe = [
+                add(foot, [0.02, 0.0, 0.03]),
+                add(foot, [0.05, 0.0, 0.03]),
+                [foot[0] + 0.09, valves[1] + 0.075, foot[2] + 0.03],
+                on(-0.15, 0.075, -0.03),
+                on(-0.12, 0.035, -0.03),
+                on(-0.09, 0.035, -0.03),
+            ];
+            pipework(out, &pipe.map(|p| add(at, p)), 0.012);
+        }
+        let from_pump =
+            [outlet, add(outlet, [0.0, -0.06, 0.0]), add(at, on(0.02, 0.06, 0.1)), add(at, on(0.02, 0.0, 0.06))];
+        rubber(out, &laid(&from_pump, 0.12, 5), 0.022);
+        let before = |x: f64| add(at, [x, -0.5 * deep - 0.07, lid + 0.1]);
+        let (pressure, back) = (on(0.09, 0.0, 0.02), add(back, [0.0, -0.045, 0.06]));
+        [
+            [add(at, pressure), add(at, add(pressure, [0.07, -0.02, 0.02])), before(pressure[0] + 0.07)],
+            [add(at, back), add(at, add(back, [0.0, -0.05, 0.02])), before(back[0])],
+        ]
     }
 
     /// What the liquid and what the air's bubbles take at `p` (from `LEAST` on).
@@ -461,6 +578,31 @@ mod tests {
         }
         let pure = cylinder(&["effects.cylinder_entrained_air = false"]).oil.unwrap();
         near(pure.stiffness(5e6), 1.6e9 * (1.0 - 4.898675e6 / 1.6e9), 1e-9, "E without air");
+    }
+
+    /// The power unit is as large as what the config gives it, by hand: three minutes of 27 l/min are 81 l, with 15 % of air a
+    /// tank of 0.09315 m3; 1 l of gas takes a bottle of 1.5 l, 2.65 times as long as thick: a radius of (1.5e-3 / (5.3 pi))^(1/3)
+    /// = 44.83 mm. Eight times the gas is twice as thick, and without an accumulator there is none.
+    #[test]
+    fn the_power_unit_is_drawn_as_large_as_the_config_s_flow_and_gas_ask_for() {
+        let drawn = |changes: &[&str]| {
+            let mut parts = Vec::new();
+            cylinder(changes).oil.unwrap().draw_unit([0.0; 3], &mut parts);
+            let of = |id: &str| parts.iter().find(|p| p.id == id).map(|p| p.shape.clone());
+            let Some(Shape::Box { size }) = of("unit-tank") else { panic!("no tank") };
+            let bottle = of("unit-accumulator").map(|s| match s {
+                Shape::Cylinder { radius, length } => [radius, length],
+                _ => panic!("no bottle"),
+            });
+            (size[0] * size[1] * size[2], bottle)
+        };
+        let (tank, bottle) = drawn(&[]);
+        near(tank, 0.09315, 1e-9, "the tank");
+        let [radius, length] = bottle.unwrap();
+        near(radius, 0.04483, 1e-3, "the bottle's radius");
+        near(length, 5.3 * 0.04483, 1e-3, "the bottle's length");
+        near(drawn(&["c.accumulator_volume_m3 = 8.0e-3"]).1.unwrap()[0], 2.0 * 0.04483, 1e-3, "of 8 l");
+        near(drawn(&["c.pump_flow_l_min = 54.0"]).0, 2.0 * 0.09315, 1e-9, "the tank of twice the flow");
     }
 
     /// A valve of 24 l/min at 35 bar per edge lets 24 sqrt(2) = 33.941 l/min through at 70 bar (the laminar 1 bar takes 5e-5 of it), as

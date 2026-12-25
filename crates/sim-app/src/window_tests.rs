@@ -2132,13 +2132,21 @@ fn the_views_aids_switch_on_from_its_controls() {
     assert_eq!(projection(&mut d), (false, true));
 }
 
-/// Bevy's shader is the one `look::keep_grain` knows, and works out a brushed metal's grain once the app has started.
+/// Bevy's shaders are the ones `look::mend_shaders` knows: once the app has started, one works out a brushed metal's grain and
+/// how rough it is by how it bends within a pixel; the one that smooths edges finds them by how the eye sees them.
 #[test]
-fn bevys_shader_is_given_the_metals_grain() {
-    let d = Driver::new();
+fn bevys_shaders_are_mended() {
+    let mut d = Driver::new();
+    // Bevy loads this one only where there is a graphics card.
+    let smaa: Handle<Shader> =
+        d.app.world().resource::<AssetServer>().load("embedded://bevy_anti_alias/smaa/smaa.wesl");
+    d.wait("the shader", |d| d.app.world().resource::<Assets<Shader>>().contains(&smaa));
+    d.frames(2);
     let shaders = d.app.world().resource::<Assets<Shader>>();
-    let (_, shader) = shaders.iter().find(|(_, s)| s.path.ends_with("pbr_fragment.wesl")).expect("Bevy's shader");
-    let source = shader.source.as_str();
+    let of = |name| shaders.iter().find(|(_, s)| s.path.ends_with(name)).expect("Bevy's shader").1.source.as_str();
+    assert_eq!(of("smaa.wesl").matches("= luma(textureSample(").count(), 7);
+    let source = of("pbr_fragment.wesl");
+    assert!(source.contains("let bends = "), "what bends within a pixel");
     assert!(source.contains("(LOAD_PREPASS_NORMALS && !STANDARD_MATERIAL_ANISOTROPY)"));
     assert!(!source.contains("PBR_ANISOTROPY_TEXTURE_SUPPORTED &&"));
 }

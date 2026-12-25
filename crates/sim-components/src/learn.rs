@@ -465,6 +465,11 @@ impl<'a> Ways<'a> {
         }
     }
 
+    /// Per axis what one of its units counts for beside the others: a turn beside a way is `TURN_LEVER_M`.
+    fn sizes(&self) -> Vec<f64> {
+        self.turning.iter().map(|turns| if *turns && !self.angle { TURN_LEVER_M } else { 1.0 }).collect()
+    }
+
     /// What learning goes by, m^2 (rad^2): the way's square and that of the turns, a rad as `TURN_LEVER_M`. A turn about the
     /// tool's own axis, or two joints that turn against each other, move no point and may still grow from pass to pass.
     fn square(&self, pose: &[f64], e: &[f64]) -> f64 {
@@ -609,8 +614,7 @@ pub fn learn(entry: &MachineEntry, cfg: &Config, settings: Settings) -> Result<L
             (all, inverse(&mean).unwrap_or(none))
         })
         .collect();
-    let size: Vec<f64> =
-        ways.turning.iter().map(|turns| if *turns && !ways.angle { TURN_LEVER_M } else { 1.0 }).collect();
+    let size = ways.sizes();
     let judged = |cutoff: f64| -> Vec<(f64, f64)> {
         let worst = |m: usize| {
             check_cancelled();
@@ -692,7 +696,7 @@ pub fn analysed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shapes::div;
+    use crate::shapes::{div, tests::Probe};
 
     /// A loop of first order, y+ = a y + (1 - a) r, that repeats a move of `N` values without end. By hand: with the loop
     /// J' = (1 - a) / (z - a), the error E = (1 - J') R - J' U and U+ = Q (U + g E / J), what one pass changed the next
@@ -765,6 +769,39 @@ mod tests {
         assert!(factor(0.0, 50.0, 1.0, &inverse(&real).unwrap(), &real, &[1.0, 1.0]) < 1e-12);
         // An axis that turns, a rad of it a tenth of a metre, drags ten times less.
         assert!((factor(0.0, 50.0, 1.0, &unit, &real, &[1.0, 0.1]) - 0.05).abs() < 1e-12);
+    }
+
+    /// Eight values one after the other of +1 and -1, on top of a mean of 2: bin 0 and bin 4, the highest there is, which is its
+    /// own mirror image and so counts once, as the mean does. The signal comes back as it was.
+    #[test]
+    fn a_signal_comes_back_from_its_spectrum() {
+        let x: Vec<f64> = (0..8).map(|k| if k % 2 == 0 { 3.0 } else { 1.0 }).collect();
+        for (back, x) in signal(&spectrum(&x, 5), 8).iter().zip(&x) {
+            assert!((back - x).abs() < 1e-12, "{back} {x}");
+        }
+    }
+
+    /// 3 mm along an axis and 0.04 rad about another, a rad counting as 0.1 m: 3^2 + 4^2 = 25 mm^2, and the way itself is
+    /// the 3 mm. Where the machine only turns, its error is in rad and counts as it is.
+    #[test]
+    fn a_way_and_a_turn_count_together() {
+        let axis = |unit| sim_core::AxisInfo {
+            id: "",
+            key: "",
+            unit,
+            min: -1.0,
+            max: 1.0,
+            max_vel: 1.0,
+            max_acc: 1.0,
+            max_jerk: 1.0,
+        };
+        let both = Probe(vec![axis("m"), axis("rad")], Vec::new());
+        let ways = Ways::new(&both, &[0.0; 2]);
+        assert_eq!((ways.of(&[0.0; 2], &[3e-3, 0.04]), ways.sizes()), (vec![3e-3, 0.0], vec![1.0, 0.1]));
+        assert!((ways.square(&[0.0; 2], &[3e-3, 0.04]) - 25e-6).abs() < 1e-15);
+        let turns = Probe(vec![axis("rad")], Vec::new());
+        let ways = Ways::new(&turns, &[0.0]);
+        assert!(ways.angle && ways.sizes() == [1.0] && (ways.square(&[0.0], &[0.04]) - 1.6e-3).abs() < 1e-15);
     }
 
     /// A pass of a table and what lies outside it.

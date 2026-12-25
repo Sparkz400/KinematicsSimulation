@@ -570,6 +570,39 @@ fn the_motors_cables_go_round_the_motors() {
     });
 }
 
+/// The hoses of a power unit go over the edge of its lid, never through its tank, wherever the cylinder rides.
+#[test]
+fn the_hoses_keep_out_of_the_tank() {
+    let units = std::sync::atomic::AtomicUsize::new(0);
+    over_all(|entry| {
+        let sim = Sim::new(entry, &entry.config()).unwrap();
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; sim.machine.motors().len()]);
+        let (axes, machine) = (sim.machine.axes().to_vec(), sim.machine);
+        let mut wrong = Vec::new();
+        for share in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let at: Vec<f64> = axes.iter().map(|a| a.min + share * (a.max - a.min)).collect();
+            if at.iter().any(|x| !x.is_finite()) {
+                continue;
+            }
+            machine.equilibrium(&at, &mut state, &mut torque);
+            let mut scene = Scene::default();
+            machine.scene(&state, &mut scene);
+            let Some(tank) = scene.parts.iter().find(|p| p.id == "unit-tank") else { break };
+            units.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            for hose in scene.parts.iter().filter(|p| p.id == "hose") {
+                let Shape::Segment { to, .. } = hose.shape else { panic!("{}", hose.id) };
+                let (from, way) = (hose.pos, sub(to, hose.pos));
+                let on = (0..=20).map(|k| add(from, scale(way, 0.05 * k as f64)));
+                if on.into_iter().any(|p| norm(sub(p, nearest(tank, p))) < 1e-9) {
+                    wrong.push(format!("a hose in the tank at {from:?}, the axes at {at:?}"));
+                }
+            }
+        }
+        wrong
+    });
+    assert_eq!(units.into_inner(), 5, "one machine has a power unit");
+}
+
 /// The holder on the floor holds every line that begins there, the gripper's hose too: by hand, n lines 10 mm apart and
 /// as much of it again outside the first and the last make it 10 (n + 1) mm wide.
 #[test]
@@ -579,9 +612,13 @@ fn an_arm_s_lines_all_begin_in_their_holder() {
         let parts = scene(&mut Sim::new(entry, &entry.config()).unwrap()).parts;
         let holder = parts.iter().find(|p| p.id == "bracket").unwrap();
         let Shape::Box { size } = holder.shape else { panic!("{id}") };
-        let here = |p: &&Part| ["motor-cable", "hose"].contains(&p.id) && norm(sub(p.pos, holder.pos)) < 0.1;
-        let begin = parts.iter().filter(here).filter(|p| (p.pos[0] - holder.pos[0]).abs() < 1e-9);
-        let lines: Vec<f64> = begin.map(|p| p.pos[1] - holder.pos[1]).collect();
+        // A motor's cable is drawn from the motor on and ends here.
+        let ends = parts.iter().filter(|p| ["motor-cable", "hose"].contains(&p.id)).flat_map(|p| match p.shape {
+            Shape::Segment { to, .. } => vec![p.pos, to],
+            _ => vec![p.pos],
+        });
+        let here = |p: &V3| norm(sub(*p, holder.pos)) < 0.1 && (p[0] - holder.pos[0]).abs() < 1e-9;
+        let lines: Vec<f64> = ends.filter(here).map(|p| p[1] - holder.pos[1]).collect();
         assert!(
             lines.len() > 2 && (size[1] - 0.01 * (lines.len() + 1) as f64).abs() < 1e-9,
             "{id}: {size:?} {lines:?}"
