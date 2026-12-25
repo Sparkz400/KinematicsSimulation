@@ -536,7 +536,9 @@ fn a_drive_s_trace_with_several_rows_a_cycle_replays_as_with_one() {
         let pick = |column: &mut Vec<f64>| *column = column.iter().skip(from).step_by(every).copied().collect();
         pick(&mut out.time);
         for m in &mut out.motors {
-            [&mut m.setpoint, &mut m.angle, &mut m.speed, &mut m.torque].map(pick);
+            for column in [&mut m.setpoint, &mut m.angle, &mut m.speed, &mut m.torque] {
+                pick(column);
+            }
         }
         out
     };
