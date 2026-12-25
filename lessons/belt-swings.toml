@@ -1,22 +1,24 @@
 # A belt is a spring: what hangs on it swings.
 machine = "single-axis"
+# A hard stop, and nothing that hides the swinging, as the text says: friction, and the ripple of motor and belt teeth.
+set = { "axis.x.max_jerk_m_s3" = 2000.0, "effects.guide_friction" = false, "effects.motor_friction" = false, "effects.motor_stiction" = false, "effects.gearbox_drag" = false, "effects.gearbox_lost_motion" = false, "effects.torque_ripple" = false, "effects.tooth_meshing" = false }
 
 [[step]]
 highlight = ["belt"]
 cycle = true
-claim = [{ measure = "swing", least = 1.0e-6, most = 1.0e-5 }]
+claim = [{ measure = "swing", least = 7.0e-5, most = 1.4e-4 }]
 show = ["frequency", "swing"]
 
 [[step]]
 highlight = ["belt"]
 cycle = true
-set = { "belt.stiffness_ea_n" = 1.25e5 }
+set = { "belt.stiffness_ea_n" = 1.128e5 }
 show = ["frequency", "swing"]
-claim = [{ measure = "frequency", against = 1, least = 0.48, most = 0.52 }, { measure = "swing", against = 1, least = 2.0, most = 3.5 }]
+claim = [{ measure = "frequency", against = 1, least = 0.48, most = 0.52 }, { measure = "swing", against = 1, least = 3.2, most = 4.0 }]
 
 [[step]]
 highlight = ["belt"]
 cycle = true
-set = { "belt.stiffness_ea_n" = 1.25e5 }
+set = { "belt.stiffness_ea_n" = 1.128e5 }
 show = ["frequency", "swing"]
 goal = { key = "belt.stiffness_ea_n", label = "param-stiffness_ea_n", unit = "", min = 1.0e5, max = 6.0e5, measure = "frequency", at_least = 80.0, solution = 4.0e5 }
