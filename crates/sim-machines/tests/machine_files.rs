@@ -767,12 +767,12 @@ fn the_belts_runs_keep_the_energy_and_give_the_moved_mass_by_hand() {
 }
 
 /// The portal by hand. Each axis has a belt and a motor of its own, so the motor angle is i q / r: X and Y with the
-/// shared gearbox (i 5), Z with its own ([gearbox.mz], i 10): at q = 0.1 m 25, 25 and 50 rad, and at 0.2 m/s 50, 50 and
-/// 100 rad/s. Its Z motor holds the slide (2.5 kg) and the payload (1 kg) against gravity: m g r / i = 3.5 * 9.80665 *
-/// 0.02 / 10 = 0.0686466 N m (rigid, without tooth meshing and ripple), and nothing for its belt: its loop's runs, 0.1 + z
+/// shared gearbox (i 5), Z with its own ([gearbox.mz], i 10): with r = 19.8944 mm (25 teeth of 5 mm) at q = 0.1 m 25.133,
+/// 25.133 and 50.265 rad, and at 0.2 m/s twice that in rad/s. Its Z motor holds the slide (2.5 kg) and the payload (1 kg) against gravity: m g r / i = 3.5 * 9.80665 *
+/// 0.0198944 / 10 = 0.0682841 N m (rigid, without tooth meshing and ripple), and nothing for its belt: its loop's runs, 0.1 + z
 /// and 0.4 - z up with the slide and 0.5 m down from the motor to the far idler, cancel (`runs_height` weighs them where
 /// the frame momentum has them; with the sections shared out, 0.1 m down, 0.4 m of the belt's 0.1 kg/m rose with the
-/// slide and it held 3.54 kg, 0.0694311 N m). X and Y lie flat and hold nothing. The Z motor's own
+/// slide and it held 3.54 kg, 0.0690645 N m). X and Y lie flat and hold nothing. The Z motor's own
 /// drive ([drive.mz]: rated torque 0.635 N m, the shared one 1.27) is the controller's, and its verdicts are judged
 /// against its own ratings ([ratings.mz]: drive current 1.5 A, gearbox 18 N m; the shared 3 A and the NRB120's 195 N m).
 #[test]
@@ -785,10 +785,12 @@ fn the_portal_moves_and_holds_as_worked_out_by_hand() {
     let machine = (entry.build)(&cfg).unwrap();
     let mut motors = [0.0; 3];
     machine.inverse(&[0.1, 0.1, 0.1], &mut motors);
-    assert_close("motor angles", &motors, &[25.0, 25.0, 50.0], 1e-12);
+    // Pulleys of 25 teeth of 5 mm: 0.1 m * 5 / 0.0198944 m, and 10 : 1 at Z.
+    let radius = 0.0198944;
+    assert_close("motor angles", &motors, &[0.5 / radius, 0.5 / radius, 1.0 / radius], 1e-12);
     let (mut state, mut held) = (Vec::new(), [0.0; 3]);
     machine.equilibrium(&[0.5, 0.25, 0.15], &mut state, &mut held);
-    assert_close("holding torque", &held, &[0.0, 0.0, 3.5 * 9.80665 * 0.02 / 10.0], 1e-12);
+    assert_close("holding torque", &held, &[0.0, 0.0, 3.5 * 9.80665 * radius / 10.0], 1e-12);
 
     // Elastic, the rotors turn at the speed the tool's sets.
     let elastic = (entry.build)(&entry.config()).unwrap();
@@ -797,7 +799,7 @@ fn the_portal_moves_and_holds_as_worked_out_by_hand() {
     elastic.set_tool_velocity(&mut state, &[0.2, 0.2, 0.2]);
     let (mut angle, mut speed) = ([0.0; 3], [0.0; 3]);
     elastic.motor_state(&state, &mut angle, &mut speed);
-    assert_close("motor speeds", &speed, &[50.0, 50.0, 100.0], 1e-12);
+    assert_close("motor speeds", &speed, &[1.0 / radius, 1.0 / radius, 2.0 / radius], 1e-12);
 
     let sim = Sim::new(entry, &entry.config()).unwrap();
     assert_eq!([0, 2].map(|k| sim.control.drive_params_of(k).rated_torque), [1.27, 0.635]);
