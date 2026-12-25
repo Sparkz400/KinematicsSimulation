@@ -662,6 +662,14 @@ The 3D view draws each belt section round its wheels, as the wrap sees them: fro
 of its route and round each wheel inside the route in the wheel's sense, and round each motor pulley between the
 section that ends there and the one that starts there (`geometry::contacts`, `geometry::arc`).
 
+**Axes that stand on each other in the 3D view.** A straight axis along x with one along y on it, and one up on that, are
+drawn as a machine is built, with plates between them: the beam along x 0.28 m before the bar across, the axis up 0.1 m
+beside that bar, and a head with rotary axes as far beside the axis up as it reaches when it turns [estimate]. On one
+line, as the places alone have them, the tool's motors would go through the beam. The tool, its path and a table under the workpiece
+(at `table_pivot_m`) are drawn where the model has them; the model does not know these distances. A rack's motor on the first axis
+has the bar across over it. Where one belt runs over several of the axes (a CoreXY, an H-bot) nothing is moved aside. A
+screw's motor stands at the end its fixed bearing is at (`fixed_bearing_at_m`), without one before the travel's start.
+
 **A leaning axis** (`effects.tool_flex`, elastic model): a `lean` node is a body that leans on its carriage along a
 horizontal axis, as the T-gantry's Z axis does on its X carriage. Its centre of mass moves sideways by w against the
 guide, which gives way sideways and in tilt: with h = `com_drop_m` less the `lever_axis`'s travel, the stiffness at the

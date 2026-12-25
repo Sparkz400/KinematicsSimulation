@@ -691,6 +691,15 @@ Die 3D-Ansicht zeichnet jeden Riemenabschnitt um seine Räder, wie die Umschling
 zwischen den Rädern seiner Route und um jedes Rad innerhalb der Route in dessen Sinn, und um jede Motorscheibe zwischen
 dem Abschnitt, der dort endet, und dem, der dort beginnt (`geometry::contacts`, `geometry::arc`).
 
+**Achsen, die in der 3D-Ansicht aufeinander stehen.** Eine gerade Achse längs x mit einer längs y darauf und einer nach
+oben auf dieser werden gezeichnet, wie man eine Maschine baut, mit Platten dazwischen: der Balken längs x 0,28 m vor der
+Querschiene, die Achse nach oben 0,1 m neben dieser Schiene und ein Kopf mit Drehachsen so weit neben der Achse nach oben, wie er beim
+Drehen reicht [estimate]. Auf einer Linie, wie die Orte allein sie haben, gingen die Motoren des Werkzeugs durch den Balken. Das
+Werkzeug, seine Bahn und ein Tisch unter dem Werkstück (an `table_pivot_m`) sind gezeichnet, wo das Modell sie hat; das Modell
+kennt diese Abstände nicht. Über dem Motor einer Zahnstange an der ersten Achse liegt die Querschiene. Wo ein Riemen über
+mehrere der Achsen läuft (CoreXY, H-Bot), ist nichts zur Seite gerückt. Der Motor einer Spindel steht an dem Ende, an dem
+ihr Festlager ist (`fixed_bearing_at_m`), ohne eines vor dem Anfang des Wegs.
+
 **Eine sich neigende Achse** (`effects.tool_flex`, elastisches Modell): ein `lean`-Knoten ist ein Körper, der sich an
 seinem Wagen entlang einer waagrechten Achse neigt, wie die Z-Achse des T-Portals an ihrem X-Wagen. Sein Schwerpunkt
 weicht gegen die Führung um w zur Seite aus; die Führung gibt seitlich und im Kippen nach: mit h = `com_drop_m` weniger
