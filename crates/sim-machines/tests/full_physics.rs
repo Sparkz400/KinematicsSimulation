@@ -75,6 +75,21 @@ fn what_a_result_leaves_out_is_named_with_its_size() {
     assert!(left_out(entry, &cfg).unwrap().iter().all(|l| l.effect != "beam_sag"));
 }
 
+/// A cylinder's axis stands where its valve holds it, not where the motors put the tool: the lost motion of the hydraulic axis's
+/// one gearbox, (1.454e-4 + 1.454e-4) / 2 rad on the pinion of 0.002 * 30 / (2 cos 19.5283 deg) = 31.8310 mm, moves the tool
+/// by 4.62823 um. (With the cylinder's 0.14 m of stroke counted as play it said 140000 um.)
+#[test]
+fn a_cylinders_stroke_is_no_lost_motion() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/hydraulic-axis.toml");
+    let entry = sim_machines::load_file(&file).unwrap_or_else(|e| panic!("{e}"));
+    let mut cfg = entry.config();
+    cfg.set_text("effects.gearbox_lost_motion = false").unwrap();
+    let found = left_out(entry, &cfg).unwrap();
+    let size = found.iter().find(|l| l.effect == "gearbox_lost_motion").and_then(|l| l.size);
+    let Some(Size::Tool(lost, _)) = size else { panic!("{found:?}") };
+    assert!((lost / 4.62823e-6 - 1.0).abs() < 1e-3, "{lost} m");
+}
+
 /// One motor on one belt: S is one number, so its peak and the margins of its one eigenvalue are the single loop's own,
 /// measured there with another set of frequencies.
 #[test]
