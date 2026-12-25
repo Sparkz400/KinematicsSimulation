@@ -49,8 +49,8 @@ Die Seite übersetzt das Modul einmal und lässt es in drei Web Workern laufen, 
 Analysen, eine nach der anderen. Jeder Worker hat seine eigene Instanz und damit seine eigenen Maschinendateien; die Seite
 gibt eine geöffnete Datei allen dreien. „Abbrechen“ beendet den Worker der Analysen, woran er auch rechnet, und startet
 einen neuen mit denselben Maschinendateien. Das Modul
-importiert zwei Funktionen: `env.now()`, die Uhr der Seite in Sekunden seit 1970 für das Datum im Nachweis eines
-Ergebnisses, und `env.progress(sekunden, läufe, von)`, das es während einer Anfrage aufruft, alle 0,5 s simulierter Maschinenzeit, mit der
+importiert drei Funktionen: `env.now()`, die Uhr der Seite in Sekunden seit 1970 für das Datum im Nachweis eines
+Ergebnisses, `env.early(ptr, len)`, was eine Anfrage vor ihrer Antwort zu sagen hat (JSON, siehe unten), und `env.progress(sekunden, läufe, von)`, das es während einer Anfrage aufruft, alle 0,5 s simulierter Maschinenzeit, mit der
 Zahl der fertigen und der geplanten Läufe (Suche, Fehlerbänder) (`sim_components::analysis::on_step` zählt die Grundschritte); der Worker schickt das an die Seite, die
 „Auslegung: bisher 12.0 s Maschinenzeit simuliert“ zeigt und danach dasselbe für die Scopes. Es ist simulierte Zeit,
 kein Anteil: Der Warmstart rechnet Durchläufe, bis die Erwärmungen stehen, die Gesamtzeit ist vorher nicht bekannt. Auf
@@ -82,7 +82,7 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 | --- | --- | --- |
 | 0 | Sprache | jede Maschine: `[{"id", "name", "file", "of"}]`, die eingebauten (mit `use`, `plain` und `what`: Gruppe, schlichter Name und Satz ihrer Karte in der einfachen Ansicht), dann die Maschinendateien unter ihrem eigenen `[machine]`-Namen (übersetzt, wo der Name ein Übersetzungsschlüssel ist, sonst wie die Datei ihn schreibt); `of` ist die eingebaute Maschine, deren Namen eine Datei trägt (die Seite schreibt „Dateiform der eingebauten Maschine“ dazu), sonst null |
 | 1 | Maschine | `{"config"}`: die Standardkonfiguration (einer Maschinendatei: die Datei) |
-| 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` (Prüfung, Beschriftung, Motor, Wert, Grenze, Reserve, ok) und bei einem Zyklus `simple`: das Ergebnis in den Worten der einfachen Ansicht (`light`, `sentences`, `estimates`, `figures`) |
+| 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` (Prüfung, Beschriftung, Motor, Wert, Grenze, Reserve, ok, `undecided`), `numerics` (null: nicht geprüft; mit der Option `numerics` die Zeilen von `sim-cli numerics`: `id`, `label`, `motor`, `unit`, `value`, `error`, `sampling_error`, `order`, `undecided`) und bei einem Zyklus `simple`: das Ergebnis in den Worten der einfachen Ansicht (`light`, `sentences`, `estimates`, `figures`). Vorab: `{"rough"}`, `simple` allein aus dem ersten Durchlauf, und mit `numerics` `{"run_s"}`, die vom eigenen Lauf simulierten Sekunden |
 | 3 | Maschine, Sprache und Optionen, Konfiguration | startet die 3D-Ansicht: `{"dt_s", "centre", "radius", "motors", "sample"}` |
 | 4 | Dateiname, Sprache, Maschinendatei (TOML, oder JSON nach der Endung `.json` des Namens) | `{"id", "name", "config"}`: die Datei geprüft wie von `sim-cli --machine-file` (ein Fehler nennt Datei und Zeile; eine JSON-Datei wird zuerst in TOML gewandelt wie von `sim_machines::load_file`) |
 | 5 | Maschine, Sprache und Optionen, Konfiguration | `{"motor", "amplitude_nm", "points": [[Frequenz Hz, Verstärkung rad/s je N m, Phase °]], "note"}` wie `sim-cli sweep`; `note` nennt die ausgelassenen Frequenzen (die Maschine ist dorthin gedriftet, wo ihr Modell keine Antwort hat, oder nie eingeschwungen), leer, wo keine war |
@@ -96,7 +96,7 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 | 13 | Maschine, Sprache und Optionen, Konfiguration | die Motoren des Katalogs am Zyklus der Konfiguration, gereiht wie von `sim-cli search`: `rows` (`motor`, `gearbox`, `drive`, `supply`, `mass`, `cost`, `ok`, `check` die knappste Prüfung oder warum nicht gerechnet wurde, `share` Wert durch Grenze, `set` die Zeilen, die die Teile mit Anfrage 9 in die Konfiguration schreiben) |
 | 14 | Maschine, Sprache und Optionen, Konfiguration | `{"pdf"}`: der Bericht von `sim-cli report` in base64 |
 | 15 | Maschine, Sprache, Konfiguration, `---`, eine Änderung oder nichts | was die einfache Ansicht von einer Konfiguration zeigt: `config` ihr Text, `dials` (`slider`, `label`, `hint`, `unit`, `value`, `min`, `max`, `decimals`), `faults` (`label`, `on`), `hidden` die Werte, die beide nicht zeigen. Die Änderung: `start` (eine Konfiguration, die noch die der Maschine ist, wird die, mit der diese Ansicht beginnt), `dial N WERT`, `fault N on` oder `off` |
-| 16 | Maschine, Sprache, Konfiguration | „Mach, dass es klappt“: `{"config", "lines"}`, eine Einstellung, die jede Prüfung besteht, und was dafür geändert wurde; `config` ist null, wo keine gefunden wurde, mit dem, was stattdessen zu ändern ist |
+| 16 | Maschine, Sprache, Konfiguration | „Mach, dass es klappt“: `{"config", "lines"}`, eine Einstellung, die jede Prüfung besteht, und was dafür geändert wurde; `config` ist null, wo keine gefunden wurde, mit dem, was stattdessen zu ändern ist. Vorab in derselben Form: die erste Einstellung, die klappt, während nach einer besseren gesucht wird |
 
 Optionen: `path` fährt den Pfad nach `---` (Format: `sim_components::path`, die Datei von `sim-cli --path`) ab der
 Startpose statt des Zyklus, in den Achsgrenzen oder mit `time-optimal` so schnell, wie die Motoren können (Anfragen 2
@@ -104,7 +104,8 @@ und 3); Anfrage 2 warnt wie `sim-cli`, wo der geplante Pfad von den gegebenen Ge
 `from=HZ`, `to=HZ`, `count=N`, `amplitude=NM` stellen den Frequenzgang wie bei `sim-cli sweep` ein (die Seite fragt 40
 Punkte statt 120 an: jeder ist ein eigener Lauf). `series=ANFANG` beschränkt Anfrage 13 auf Artikelnummern, die so
 beginnen, `supply=NAME` nimmt diese Einspeisung statt der der Konfiguration, `supply=all` jede. `bands` nimmt die
-Fehlerbänder in den Bericht auf (Anfrage 14).
+Fehlerbänder in den Bericht auf (Anfrage 14), `numerics` den numerischen Fehler jeder Größe und Prüfung in die
+Auslegungsprüfung und den Bericht (Anfragen 2 und 14).
 
 ## Was gerechnet wird
 
@@ -116,6 +117,17 @@ Zwischenkreis, Lebensdauern, Riemenspannung, Bahn- und Folgefehler, Änderung be
 gibt: `--breakdown` und `--budget` von `analyze` (die Effektansichten; die Seite rechnet ohne sie, wie `verdicts`), die
 Stichproben und die schlimmste Ecke von `verdicts` und die weiteren Optionen der Suche (Getriebereihen, Achsen, Preise,
 Lastgemische).
+
+Unter den Prüfurteilen sagt die Seite, dass der numerische Fehler nicht geprüft ist. Mit dem Haken bei „numerischer
+Fehler“ rechnet die Auslegungsprüfung den Zyklus oder den Pfad fünfmal mehr (mit dem Schritt, seiner Hälfte und seinem
+Viertel und einmal an jedem zweiten Schritt abgelesen:
+[wie weit die Numerik eine Größe falsch haben kann](modellreferenz.md#wie-weit-die-numerik-eine-größe-verfälscht-haben-kann)) und zeigt Fehler und Ordnung jeder Größe
+und Prüfung wie `sim-cli numerics`; eine Prüfung, die um weniger als ihren Fehler besteht, steht als unentschieden da, und
+die Zusammenfassung nennt sie nicht bestanden. Nacheinander ist das das 13- bis 26-Fache der Prozessorzeit der Prüfung
+allein (24. Dezember 2026, Node 24: 44 s zu 2,6 s am T-Portal, 4,6 zu 0,3 s an der Einzelachse, 7,7 zu 0,4 s am Delta, 14,5 zu
+1,1 s am SCARA, 33 zu 1,3 s an der CoreXY-Datei). Die Restzeit steht neben dem Knopf, aus dem bisher Gerechneten geschätzt,
+ein Lauf mit einem Viertel des Schritts wie vier mit dem ganzen gezählt; „Abbrechen“ beendet es und lässt das Ergebnis davor
+stehen.
 
 Eine Größe, deren Effekt aus ist, zeigt „–“ (null in der Antwort), nicht die 0, die die Analyse darin lässt: die
 Erwärmung des Gehäuses ohne `effects.motor_thermal_nodes`, die Überlast des Antriebs ohne `effects.drive_overload`,
@@ -159,9 +171,12 @@ eines Laufs gab die Prüfurteile der einen mit den Scopes der anderen Konfigurat
 
 Die einfache Ansicht der App nach denselben Regeln (`sim_components::simple`): die Maschinen nach ihrem Zweck, die
 Schieberegler und Fehler, die jede Maschine anbietet, und nach „Start“ die Ampel, das Ergebnis in einfachen Worten, Zeit,
-Teile je Stunde, Strom und Genauigkeit. „Mach, dass es klappt“ repariert, probiert stärkere Motoren, wo nur die Antriebe
-versagen und die Suche keine zwei Minuten brauchte, und verlangsamt sonst den Zyklus; der Browser rechnet einen Zyklus nach
-dem anderen, darum kommt es dort eher dazu als in der App. Die Änderung lässt sich rückgängig machen. Die Konfiguration
+Teile je Stunde, Strom und Genauigkeit. Zuerst steht dort ein grobes Ergebnis der ersten Runde, nie grün, bis der ganze
+Lauf beurteilt ist. „Mach, dass es klappt“ repariert und verlangsamt den Zyklus, bis jede Prüfung bestanden ist, und setzt
+diese Einstellung sofort ein; dann probiert es stärkere Motoren, wo nur die Antriebe versagen und die Suche keine zwei Minuten
+brauchte, sonst eine schnellere Einstellung, die an ihre Stelle tritt. „Abbrechen“ lässt die erste stehen. An der Einzelachse
+mit der schwersten Last bei der kürzesten Zeit war die erste Einstellung nach 1,3 s da, die bessere nach 11,7 s (kopfloses
+Chrome, 24. Dezember 2026). Die Änderung lässt sich rückgängig machen. Die Konfiguration
 dahinter ist dieselbe wie in der Expertenansicht.
 
 ## Scopes, das Formular und der Link zum Teilen
@@ -278,6 +293,15 @@ heraus, die Ampel, „Mach, dass es klappt“ an einer defekten Maschine; jeder 
 (`the_wasm_build_agrees_with_the_native_numbers`): Werte, Grenzen und Reserven der Prüfurteile, Zykluszeit und die
 Spitzen- und Effektivwerte der Scopes je Signal am T-Portal und an der CoreXY-Datei auf 1e-4 relativ; er besteht mit
 einem Hinweis, wo das Modul nicht gebaut ist oder Node fehlt (der CI-Job `wasm` baut das Modul vor seinen Tests).
+
+Der numerische Fehler Zeile für Zeile gegen `numerics::study`, am Zyklus und an einem Pfad; der erste Durchlauf vor der
+Antwort gemeldet und nie grün; die erste Einstellung, die klappt, vor der besseren gemeldet, beide bestehen.
+
+Der numerische Fehler, das grobe Ergebnis und „Mach, dass es klappt“ liefen am 24. Dezember 2026 im kopflosen Chrome: Am
+T-Portal dauerte die Prüfung 78 s auf einem ausgelasteten Rechner, die Restzeit zählte von 59 s herunter, „Abbrechen“ darin
+ließ die Prüfung davor stehen, und die nächste lief; an der Einzelachse stand die erste Einstellung in der Konfiguration,
+während weitergesucht wurde, wurde durch die bessere ersetzt, blieb nach „Abbrechen“ stehen, und „Änderung zurücknehmen“ gab in
+beiden Fällen die verlangte Konfiguration zurück.
 
 Die Seite wurde am 24. Dezember 2026 in Chrome 159 durchgespielt, am T-Portal, wo nichts anderes steht: Eine
 Konfiguration, geändert, während die Auslegungsprüfung lief, gab Prüfurteile und Scopes der Konfiguration vom Beginn, bis

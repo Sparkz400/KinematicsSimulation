@@ -232,6 +232,7 @@ dt_s = 62.5e-6
 # Three sub-steps of the integrator, not the belt machines' four. Two (as on the six-axis arm) diverge at the high bound
 # of gearbox.damping_nm_s_rad: 2 N m s/rad on joint 3, whose screw leaves little inertia behind the damper.
 substeps = 3
+step_tolerance = 3.0e-3
 
 [arm]
 payload_kg = 3.0

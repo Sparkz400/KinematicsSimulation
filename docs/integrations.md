@@ -194,6 +194,7 @@ is in here.
 | `cad` | "CAD file…" | `cad` | `export_cad` |
 | `line` | "A line of several machines" | `line` | `line_of_machines` |
 | `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
+| `numerics` | "Check the cycle", "numerical error" | `numerics` | `check_sizing` |
 | `sensitivity` | "Sensitivity" | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | "Measure step and frequency response" | `step` | `loop_response` |
 | `bode` | "Measure step and frequency response" | `bode` | `loop_response` |

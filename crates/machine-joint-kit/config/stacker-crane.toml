@@ -235,6 +235,7 @@ min_clearance_m = 0.0
 [sim]
 dt_s = 62.5e-6
 substeps = 2
+step_tolerance = 3.0e-3
 
 # [estimate] welded steel and aluminium for a 9 m miniload.
 [mass]

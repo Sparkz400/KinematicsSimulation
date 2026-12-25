@@ -438,19 +438,22 @@ pub enum Note {
     FailsWithinBounds,
     /// Only a run at a bound brought the check up; the config as it is has no such row.
     OnlyAtBounds,
+    /// Its room to the limit is smaller than the numerics may have it wrong (`numerics::study`).
+    WithinNumericalError,
     /// The machine's own words on the check, `check-note-<check>` (what its value is, where that is not plain).
     Check(String),
 }
 
 impl Note {
     /// The id the CSV, Python and JSON carry: "life-above-1e6-h", "link-full", "fails-within-bounds",
-    /// "only-at-bounds", or the check's note key.
+    /// "only-at-bounds", "within-numerical-error", or the check's note key.
     pub fn id(&self) -> String {
         match self {
             Note::LifeAboveCap => "life-above-1e6-h".into(),
             Note::LinkFull => "link-full".into(),
             Note::FailsWithinBounds => "fails-within-bounds".into(),
             Note::OnlyAtBounds => "only-at-bounds".into(),
+            Note::WithinNumericalError => "within-numerical-error".into(),
             Note::Check(key) => key.clone(),
         }
     }
@@ -471,6 +474,9 @@ pub fn notes(band: &Band, banded: bool, tr: &Translations) -> Vec<Note> {
         out.push(Note::OnlyAtBounds);
     } else if banded && v.ok && !band.ok {
         out.push(Note::FailsWithinBounds);
+    }
+    if band.numerical.is_some_and(|n| n.undecided) {
+        out.push(Note::WithinNumericalError);
     }
     if life_above_cap(v) {
         out.push(Note::LifeAboveCap);
@@ -697,6 +703,8 @@ pub struct Counts {
     pub fail_within_bounds: usize,
     pub fail: usize,
     pub not_judged: usize,
+    /// Rows that pass, but by less than the numerics may have them wrong (`numerics::study`, where it was asked for).
+    pub undecided: usize,
 }
 
 impl Counts {
@@ -706,6 +714,7 @@ impl Counts {
             match (b.nominal, b.verdict.ok, banded && !b.ok) {
                 (true, false, _) => out.fail += 1,
                 (_, _, true) => out.fail_within_bounds += 1,
+                (true, true, false) if b.numerical.is_some_and(|n| n.undecided) => out.undecided += 1,
                 (true, true, false) => out.pass += 1,
                 // Only a bound brought it up, and it passed there: no check of the config as it is.
                 (false, _, false) => {}
@@ -714,14 +723,15 @@ impl Counts {
         out
     }
 
-    /// Every check judged, and every one passed (within the bounds too, where they were run).
+    /// Every check judged, and every one passed (within the bounds too, and by more than the numerical error, where these
+    /// were run).
     pub fn clean(&self) -> bool {
-        self.fail == 0 && self.fail_within_bounds == 0 && self.not_judged == 0
+        self.fail + self.fail_within_bounds + self.not_judged + self.undecided == 0
     }
 
     /// "All 24 checks pass", "22 pass, 2 not judged", "3 of 24 fail, 1 not judged" and so on.
     pub fn text(&self, tr: &Translations) -> String {
-        let judged = self.pass + self.fail + self.fail_within_bounds;
+        let judged = self.pass + self.fail + self.fail_within_bounds + self.undecided;
         if self.clean() {
             return tr.tr_arg("verdicts-all-pass", &judged.to_string());
         }
@@ -733,6 +743,9 @@ impl Counts {
         }
         if self.fail_within_bounds > 0 {
             parts.push(tr.tr_arg("verdicts-count-within-bounds", &self.fail_within_bounds.to_string()));
+        }
+        if self.undecided > 0 {
+            parts.push(tr.tr_arg("verdicts-count-undecided", &self.undecided.to_string()));
         }
         if self.not_judged > 0 {
             parts.push(tr.tr_arg("verdicts-count-not-judged", &self.not_judged.to_string()));
