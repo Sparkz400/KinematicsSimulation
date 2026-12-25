@@ -2398,6 +2398,51 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             }
         }
     }
+    /// With other gear ratios alone the joints stay as they are and move, with the gears' twist, the passive joints' place (a
+    /// mast's lean) and the links' bend: only the rotors stand at the new ratio times their place at the joint. Else the tool's
+    /// pose and speed with all of that as at rest there.
+    fn adopt_state(&self, old: &dyn Machine, old_state: &[f64]) -> Vec<f64> {
+        if let Some(state) = sim_core::machine::adopt_as_it_is(self, old, old_state) {
+            return state;
+        }
+        let (n, axes) = (self.n(), self.axes.len());
+        let (mut pos, mut vel) = (vec![0.0; axes], vec![0.0; axes]);
+        old.tool_state(old_state, &mut pos, &mut vel);
+        if old_state.len() == self.state_len() && old.motors().len() == n {
+            let turned = |machine: &dyn Machine, pose: &[f64]| {
+                let mut angle = vec![0.0; n];
+                machine.inverse(pose, &mut angle);
+                angle
+            };
+            let (before, after) = (turned(old, &pos), turned(self, &pos));
+            // A motor at 0 shows its ratio a little way on.
+            let on: Vec<f64> = pos.iter().map(|p| p + 1e-3).collect();
+            let (before_on, after_on) = (turned(old, &on), turned(self, &on));
+            let mut state = old_state.to_vec();
+            if self.elastic {
+                for k in 0..n {
+                    let by = if before[k].abs() > 1e-3 {
+                        after[k] / before[k]
+                    } else {
+                        (after_on[k] - after[k]) / (before_on[k] - before[k])
+                    };
+                    state[2 * n + k] *= by;
+                    state[3 * n + k] *= by;
+                }
+            }
+            let (mut there, mut speed) = (vec![0.0; axes], vec![0.0; axes]);
+            self.tool_state(&state, &mut there, &mut speed);
+            let same = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
+            if state.iter().all(|x| x.is_finite()) && same(&there, &pos) && same(&speed, &vel) {
+                return state;
+            }
+        }
+        let mut state = Vec::new();
+        self.equilibrium(&pos, &mut state, &mut vec![0.0; n]);
+        self.set_tool_velocity(&mut state, &vel);
+        state
+    }
+
     /// `rotors`, written in place (called at every stage of the integration).
     fn motor_state(&self, s: &[f64], pos: &mut [f64], vel: &mut [f64]) {
         let n = self.n();
