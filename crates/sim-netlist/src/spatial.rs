@@ -2108,6 +2108,21 @@ impl Machine for Delta {
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         self.modes_at(tool_pose, false).into_iter().map(|(hz, damping, _)| Mode { hz, damping }).collect()
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let shape = |v: &[f64]| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[..3].copy_from_slice(&v[..3]);
+            if self.bending.is_some() {
+                for k in 0..3 {
+                    shape[self.bend_at() + k] = v[3 + k] - v[k];
+                    shape[self.bend_at() + 6 + k] = v[6 + k];
+                }
+            }
+            shape
+        };
+        let modes = self.modes_at(tool_pose, false).into_iter();
+        modes.map(|(hz, damping, v)| (Mode { hz, damping }, shape(&v))).collect()
+    }
 
     /// `modes` with the gearboxes' hysteresis stiffness added (K1 + sigma): the frequencies of a small ringing.
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<Mode> {

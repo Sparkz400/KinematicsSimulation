@@ -572,40 +572,50 @@ fn the_motors_cables_go_round_the_motors() {
 
 /// The machine files whose motors ride on axes or stand at a beam: no cable, chain, tray or bracket of theirs passes through a
 /// part, over all the travel of the straight axes (0, 1/6 .. 1 of each, all with all, the tables at rest) and each table's turn
-/// (the straight axes at their ends and middles). Where a line begins or ends it may be in what it plugs into. Not asked in the
-/// poses that the machine itself is in its beam or its bar across in, which some files allow: each file's number is how many
-/// poses are asked at least, of 343 with three straight axes, 532 with a table on them and 721 with two. And no cable of
-/// theirs hangs: none is lower than 6 cm under the lowest of its machine's other parts.
+/// (the straight axes at their ends and middles), and over the shipped cycle. Where a line begins or ends it may be in what it
+/// plugs into. No motor, gearbox, table or bracket of the machine is in its beam, in its bar across or in another drive in any of
+/// them, but those that always are, being bolted there. Each file's number is how many poses of the travel that is: all 343 with
+/// three straight axes, 532 with a table on them and 721 with two, but for `five-axis-table`, whose turned table asks for places
+/// beyond the straight axes' travel (`Machine::unreachable`) in 340 of the 721. And no cable of theirs hangs: none is lower than
+/// 6 cm under the lowest of its machine's other parts.
 #[test]
 fn the_gantries_cables_pass_through_nothing_over_the_travel() {
     const FILES: [(&str, usize); 10] = [
         ("corexy", 49),
         ("dual-gantry", 49),
-        ("five-axis", 240),
-        ("five-axis-table", 370),
-        ("gripper-portal", 240),
+        ("five-axis", 721),
+        ("five-axis-table", 381),
+        ("gripper-portal", 343),
         ("h-bot", 49),
-        ("portal-c", 175),
+        ("portal-c", 532),
         ("rack-gantry", 49),
-        ("screw-portal", 240),
-        ("xyz-portal", 240),
+        ("screw-portal", 343),
+        ("xyz-portal", 343),
     ];
     let asked = std::sync::Mutex::new(std::collections::BTreeMap::new());
     over_all(|entry| {
         if !FILES.iter().any(|f| f.0 == entry.id) {
             return Vec::new();
         }
-        let sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        // The shipped cycle as it is planned, 20 poses a second.
+        sim.command(Command::StartCycle).unwrap();
+        let mut cycle = vec![sim.control.planned_pos().to_vec()];
+        while sim.control.cycle_passes() < 2 && cycle.len() < 400 {
+            sim.run(0.05, |_| {});
+            cycle.push(sim.control.planned_pos().to_vec());
+        }
         let (axes, machine) = (sim.machine.axes().to_vec(), sim.machine);
         let straight = axes.iter().filter(|a| a.unit == "m").count();
-        let scene_at = |shares: &[f64]| {
-            let at: Vec<f64> = axes
-                .iter()
-                .enumerate()
-                .map(|(i, a)| shares.get(i).map_or(0f64.clamp(a.min, a.max), |s| a.min + s * (a.max - a.min)))
-                .collect();
+        let place = |shares: &[f64]| -> Vec<f64> {
+            let at = |(i, a): (usize, &sim_core::AxisInfo)| {
+                shares.get(i).map_or(0f64.clamp(a.min, a.max), |s| a.min + s * (a.max - a.min))
+            };
+            axes.iter().enumerate().map(at).collect()
+        };
+        let scene_at = |at: &[f64]| {
             let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
-            machine.equilibrium(&at, &mut state, &mut torque);
+            machine.equilibrium(at, &mut state, &mut torque);
             let mut scene = Scene::default();
             machine.scene(&state, &mut scene);
             scene.parts
@@ -630,6 +640,9 @@ fn the_gantries_cables_pass_through_nothing_over_the_travel() {
                 poses.push(pose);
             }
         }
+        let mut poses: Vec<Vec<f64>> = poses.iter().map(|shares| place(shares)).collect();
+        let set = poses.len();
+        poses.extend(cycle);
         // What of the machine is in its beam: what always is, is bolted there.
         let in_beam = |parts: &[Part]| -> std::collections::BTreeSet<(usize, usize)> {
             // The axis across starts in the slider along the beam too.
@@ -638,7 +651,12 @@ fn the_gantries_cables_pass_through_nothing_over_the_travel() {
             // What rides up and down does so along its own upright bar, the last one.
             let upright = parts.iter().rposition(|p| p.id == "guide").filter(|_| straight == 3);
             let level = of(&["beam", "guide"]).filter(|b| Some(b.0) != upright).collect::<Vec<_>>();
-            let drives = of(&["motor", "gearbox", "table"]).flat_map(|m| level.iter().map(move |b| (m, *b, 1e-3)));
+            let drive = |p: &Part| ["motor", "gearbox", "table"].contains(&p.id);
+            let drives = of(&["motor", "gearbox", "table", "bracket"]).flat_map(|m| {
+                // Nor is one drive in another.
+                let others = parts.iter().enumerate().filter(move |b| b.0 < m.0 && drive(m.1) && drive(b.1));
+                level.iter().copied().chain(others).map(move |b| (m, b, 1e-3))
+            });
             let bars = of(&["guide", "screw"]).flat_map(|m| {
                 parts.iter().enumerate().filter(|b| b.1.id == "beam" || Some(b.0) == slider).map(move |b| (m, b, 5e-3))
             });
@@ -670,22 +688,21 @@ fn the_gantries_cables_pass_through_nothing_over_the_travel() {
         let bolted = scenes[..grid].iter().zip(&within).filter(|(_, w)| w.is_subset(&always)).map(|(s, _)| touched(s));
         let bolted =
             bolted.reduce(|a, b| a.into_iter().filter(|(k, _)| b.contains_key(k)).collect()).unwrap_or_default();
-        // A turned table asks for other places of the straight axes (`machine.tcp`), some beyond their travel: the beam and the
-        // bar across reach 0.1 m and 0.09 m further than the sliders' middles.
-        let travels = |parts: &[Part]| {
-            let of = |id: &'static str, i: usize| parts.iter().filter(move |p| p.id == id).nth(i).unwrap();
-            let on = |slider: &Part, bar: &Part, j: usize, end: f64| {
-                (slider.pos[j] - bar.pos[j]).abs() <= bar.half_extent()[j] - end + 2e-3
-            };
-            straight < 3
-                || on(of("carriage", 0), of("beam", 0), 0, 0.1) && on(of("carriage", 1), of("guide", 0), 1, 0.09)
-        };
+        // A turned table asks for other places of the straight axes (`machine.tcp`), some beyond their travel.
+        let travels = |at: &[f64]| machine.unreachable(at, 2e-3).is_none();
         let mut wrong = std::collections::BTreeMap::new();
-        for ((shares, parts), within) in poses.iter().zip(&scenes).zip(&within) {
-            if !within.is_subset(&always) || !travels(parts) {
+        for (n, ((shares, parts), within)) in poses.iter().zip(&scenes).zip(&within).enumerate() {
+            let missed = if !within.is_subset(&always) { "cuts itself" } else { "goes beyond its travel" };
+            if !within.is_subset(&always) || !travels(shares) {
+                // Of its own cycle every pose is asked.
+                if n >= set {
+                    wrong.entry(format!("the machine {missed} in its cycle")).or_insert(format!("at {shares:.3?}"));
+                }
                 continue;
             }
-            *asked.lock().unwrap().entry(entry.id).or_insert(0) += 1;
+            if n < set {
+                *asked.lock().unwrap().entry(entry.id).or_insert(0) += 1;
+            }
             for ((held, met), (at, to)) in touched(parts) {
                 if !bolted.contains_key(&(held, met)) {
                     let id = parts.iter().filter(|p| !laid(p)).nth(met).unwrap().id;
@@ -746,6 +763,40 @@ fn the_gantries_cables_pass_through_nothing_over_the_travel() {
     });
     let asked = asked.into_inner().unwrap();
     assert!(FILES.iter().all(|(file, least)| asked.get(file).is_some_and(|n| n >= least)), "{asked:?}");
+}
+
+/// A gantry's axes are drawn beside each other, as plates hold them, but what a file says of places stays: at a pose the tool
+/// begins where the axes put it, by hand the view's [0, -0.03, 0.06] and x, y, z; the turning table's disc of `five-axis-table`
+/// is 35 mm under where its axes meet, [0.5, 0.25, -0.2] (`table_pivot_m`); and a screw's motor is at the end the file has the
+/// fixed bearing at, above the stroke (0.375 m of 0.3 m).
+#[test]
+fn a_gantrys_tool_table_and_screw_motor_are_drawn_where_its_file_has_them() {
+    let at = |id: &str, pose: &[f64]| {
+        let entry = subjects().into_iter().find(|e| e.id == id).unwrap();
+        let machine = Sim::new(entry, &entry.config()).unwrap().machine;
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+        machine.equilibrium(pose, &mut state, &mut torque);
+        let mut scene = Scene::default();
+        machine.scene(&state, &mut scene);
+        scene.parts
+    };
+    let near = |p: V3, by_hand: V3| assert!(norm(sub(p, by_hand)) < 1e-3, "{p:?} {by_hand:?}");
+    // Its tip at [0.4, 0.2, -0.1], the tool 0.2 m long and upright at A = C = 0: the axes at [0.4, 0.2, 0.1].
+    for id in ["five-axis", "five-axis-table"] {
+        let parts = at(id, &[0.4, 0.2, -0.1, 0.0, 0.0]);
+        let tool = parts.iter().find(|p| p.id == "tool").unwrap();
+        near(tool.pos, [0.4, 0.17, 0.16]);
+        let Shape::Segment { to, .. } = tool.shape else { panic!("{id}") };
+        near(to, [0.4, 0.17, -0.04]);
+        if id == "five-axis-table" {
+            let level = |p: &&Part| p.id == "table" && p.half_extent()[2] < 0.03;
+            near(parts.iter().find(level).unwrap().pos, [0.5, 0.22, -0.175]);
+        }
+    }
+    let parts = at("screw-portal", &[0.4, 0.2, 0.1]);
+    near(parts.iter().rfind(|p| p.id == "carriage").unwrap().pos, [0.4, 0.17, 0.16]);
+    let screw = parts.iter().find(|p| p.id == "screw").unwrap().pos;
+    assert!(parts.iter().any(|p| p.id == "motor" && (p.pos[0] - screw[0]).abs() < 1e-3 && p.pos[2] > screw[2] + 0.3));
 }
 
 /// The hoses of a power unit go over the edge of its lid, never through its tank, wherever the cylinder rides.

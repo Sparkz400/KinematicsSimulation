@@ -379,8 +379,8 @@ A config can describe a real machine with its values taken from the catalogue. [
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-a,2.048000,3.705369,1.476346,156.9802,0.2993,0.3209,256.46,555.12,1.1641,9.02,...
-b,2.048000,3.067700,1.408520,156.9688,0.2481,0.3062,256.46,555.12,1.1090,8.59,...
+a,2.048000,3.705295,1.476347,156.9801,0.2992,0.3209,256.46,555.12,1.1641,9.02,...
+b,2.048000,3.067708,1.408518,156.9688,0.2481,0.3062,256.46,555.12,1.1090,8.59,...
 ```
 
 Five values in this config are choices of the designer, made so that the checks pass in the worst case of the error bands ([below](#see-which-unknown-parameters-matter-and-judge-with-error-bands)): a belt pretension of 450 N, an X jerk limit of 150 m/s³, input shaping at a fixed 25 Hz with a second shaper at 17.5 Hz, and corner blending. The comments in the file give the reasons.
@@ -425,7 +425,7 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --moto
 motor-peak,a,0.3598,1.000,ok,1,derived,
 motor-thermal,a,12.36,100.0,ok,K,catalogue,
 ...
-settling,,0.00007542,0.0001000,ok,m,fixed,
+settling,,0.00005157,0.0001000,ok,m,fixed,
 belt-least-tension,,246.1,0,ok,N,chosen,
 ```
 
@@ -459,26 +459,26 @@ The app unfolds the same under the check picked in the top bar, the sizing repor
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
-Search time on 16: 29.1 s
+Search time on 16: 31.3 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4443,21.86
-,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5946,3.4443,25.70
-,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,settling,0.5026,3.4132,12.36
-,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5009,3.5243,14.30
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5984,3.4442,21.85
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5986,3.4442,25.70
+,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,7.00,ok,settling,0.5157,3.4132,12.36
+,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,7.50,ok,gearbox-radial-load,0.5009,3.5247,14.29
 ...
-,1FK2208-3AC,,6SL3210-5HE13-5UF0,siemens,400v,12.60,25.20,ok,motor-peak,0.5413,6.6864,8.95
+,1FK2208-3AC,,6SL3210-5HE13-5UF0,siemens,400v,12.60,25.20,ok,motor-peak,0.5414,6.6872,8.95
 ...
-,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1678,3.3010,11.46
-,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1502,3.1879,20.72
-,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2604,3.5469,103.91
+,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1476,3.3011,11.45
+,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1593,3.1876,20.71
+,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.4795,3.5595,103.87
 ...
-,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,2.32,FAIL,motor-thermal,inf,1.8513,inf
+,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,2.32,FAIL,motor-thermal,inf,1.8514,inf
 ,1FK2103-2AH,,6SL3210-5HE10-4UF0,siemens,400v,1.18,2.36,FAIL,motor-thermal,inf,1.9506,inf
-,1FK2210-4AB,,6SL3210-5HE15-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.6395,19.83
-,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3505,21.22
+,1FK2210-4AB,,6SL3210-5HE15-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.6264,19.81
+,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3212,21.34
 ```
 
-(The columns from `rank` on are left out here; see [which drive works best](#which-drive-works-best-rank-mix-sweep-and-compare).) On the EXCT-30 the lightest passing motor is the 1FK2204-5AF (2.90 kg): its tightest check is the dwell (0.59 of the tolerance), and its winding settles 21.9 K warm. The 1FK2204-6AF's is the dwell too (0.50), and for the others the belt's pull on a pulley shaft (1000 N of 2000 N), which hardly depends on the motor: compare them by `winding_rise_k` and `peak_torque_nm`. The pulley shaft bearings last about 325000 h, against 20000 h required. The 1FK2104 fail: the 6AF misses `settling` (0.12 mm against 0.1 mm: its low gain lets the carriage run past the stop, where the guide's friction turns round and the friction feedforward does not), the 5AF too (0.22 mm, see the retuned gain [above](#check-a-real-catalogue-machine)), the 4AF as well (0.73 mm), and its winding settles at 104 K where 100 K are allowed. Before 14 November the 1FK2208-3AC was ruled out without a simulation by the shared rated speed and peak torque (13 of the 28; see below), though it passes every verdict.
+(The columns from `rank` on are left out here; see [which drive works best](#which-drive-works-best-rank-mix-sweep-and-compare).) On the EXCT-30 the lightest passing motor is the 1FK2204-5AF (2.90 kg): its tightest check is the dwell (0.60 of the tolerance), and its winding settles 21.9 K warm. The 1FK2204-6AF's is the dwell too (0.52), and for the others the belt's pull on a pulley shaft (1000 N of 2000 N), which hardly depends on the motor: compare them by `winding_rise_k` and `peak_torque_nm`. The pulley shaft bearings last about 325000 h, against 20000 h required. The 1FK2104 fail: the 6AF misses `settling` (0.11 mm against 0.1 mm: its low gain lets the carriage run past the stop, where the guide's friction turns round and the friction feedforward does not), the 5AF too (0.22 mm, see the retuned gain [above](#check-a-real-catalogue-machine)), the 4AF as well (0.75 mm), and its winding settles at 104 K where 100 K are allowed. Before 14 November the 1FK2208-3AC was ruled out without a simulation by the shared rated speed and peak torque (13 of the 28; see below), though it passes every verdict.
 
 The search runs every motor of the catalogue that is offered at the supply on the config's cycle, each with the drive the catalogue pairs with it, on all processor cores. Passing motors come first, cheapest first. Failing ones follow, nearest to passing first. A candidate whose drives trip on DC link overvoltage comes after all of these, with `inf` as its `tightest_utilisation`: its figures end at the trip.
 
@@ -567,12 +567,12 @@ With gearboxes, on the single axis:
 $ sim-cli search single-axis --series 1FK2104 --gearboxes NRK070
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 35 candidates
 No gearbox of the series fits, so tried with the config's own gearbox (gearbox empty in the table): 0 candidates
-Search time on 16: 2.9 s
+Search time on 16: 1.8 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK2104-4AF,NRK070-04-10,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,gearbox-input-speed,0.7387,0.4600,1.30
-,1FK2104-4AF,NRK070-04-3,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.5242,0.7487,3.79
-,1FK2104-4AF,NRK070-04-4,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.5246,0.5989,2.45
-,1FK2104-4AF,NRK070-04-5,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.4783,0.5297,1.88
+,1FK2104-4AF,NRK070-04-10,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,gearbox-input-speed,0.7387,0.5595,3.77
+,1FK2104-4AF,NRK070-04-3,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.5277,0.7899,5.30
+,1FK2104-4AF,NRK070-04-4,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.5277,0.6519,4.02
+,1FK2104-4AF,NRK070-04-5,6SL3210-5HE10-4UF0,siemens,400v,3.45,3.45,ok,settling,0.4642,0.5909,3.54
 ...
 ```
 
@@ -581,13 +581,13 @@ The S120 motors on the EXCT-30:
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --supply s120 --series 1FK7
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 61 candidates
-Search time on 16: 41.4 s
+Search time on 16: 97.7 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-,1FK7040-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.20,6.40,ok,motor-s1,0.8338,3.4157,59.86
-,1FK7034-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.50,7.00,ok,settling,0.8958,3.4947,57.81
-,1FK7042-2AC7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4929,17.21
-,1FK7042-2AF7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4930,17.99
-,1FK7042-2AK7,,6SL3120-1TE15-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4928,18.87
+,1FK7040-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.20,6.40,ok,motor-s1,0.8337,3.4156,59.84
+,1FK7034-2AK7,,6SL3120-1TE13-0AD0,siemens,s120,3.50,7.00,ok,settling,0.8590,3.4944,57.77
+,1FK7042-2AC7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4928,17.21
+,1FK7042-2AF7,,6SL3120-1TE13-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4927,17.99
+,1FK7042-2AK7,,6SL3120-1TE15-0AD0,siemens,s120,4.60,9.20,ok,gearbox-radial-load,0.5009,3.4929,18.87
 ...
 ```
 
@@ -596,17 +596,17 @@ axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tig
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --axes
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 2 / 338 candidates
-Search time on 16: 268.0 s
+Search time on 16: 111.5 s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k
-ELZI-40,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,26.55,ok,dc-link-energy,0.7848,4.0670,14.52
-ELZI-40,1FT2205-2AC,,6SL3210-5HE10-8UF0,siemens,400v,3.80,26.65,ok,dc-link-energy,0.7409,4.0571,14.12
-ELZI-40,1FT2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.80,26.65,ok,dc-link-energy,0.7848,4.0670,14.52
+ELZI-40,1FK2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.75,26.55,ok,dc-link-energy,0.7848,4.0672,14.52
+ELZI-40,1FT2205-2AC,,6SL3210-5HE10-8UF0,siemens,400v,3.80,26.65,ok,dc-link-energy,0.7410,4.0573,14.12
+ELZI-40,1FT2205-2AF,,6SL3210-5HE11-0UF0,siemens,400v,3.80,26.65,ok,dc-link-energy,0.7848,4.0672,14.52
 ...
-EXCT-30,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,46.90,ok,settling,0.6072,3.4055,21.49
+EXCT-30,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,46.90,ok,settling,0.6086,3.4053,21.49
 ...
-EXCT-100,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,58.23,ok,settling,0.8987,5.0609,28.61
+EXCT-100,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,58.23,ok,settling,0.9238,5.0615,28.61
 ...
-ELZI-40,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,26.05,FAIL,settling,1.2255,4.1011,15.03
+ELZI-40,1FK2204-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.50,26.05,FAIL,settling,1.1903,4.1025,15.03
 ...
 ELZI-30,,,,,,NaN,NaN,FAIL,axis-speed,NaN,NaN,NaN
 EXCT-15,,,,,,NaN,NaN,FAIL,axis-stroke,NaN,NaN,NaN
@@ -650,31 +650,31 @@ The search above answers "which is the lightest motor that passes". The same sea
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2 --drives neighbours
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 77 candidates
-Search time on 16: 81.7 s
+Search time on 16: 47.4 s
 motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_s,energy_j,thermal_utilisation,drive_current_utilisation,inertia_ratio,estimated
-1FK2204-5AF,6SL3210-5HE10-4UF0,5.80,ok,drive-current,0.9921,1,true,2.0480,239.96,0.5264,0.9921,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
-1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,settling,0.5944,2,true,2.0480,239.96,0.5264,0.5176,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
-1FK2204-5AF,6SL3210-5HE11-0UF0,5.80,ok,settling,0.5944,3,false,2.0480,239.96,0.5264,0.3968,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
-1FK2204-5AK,6SL3210-5HE11-0UF0,5.80,ok,drive-current,0.7771,4,true,2.0480,236.04,1.4038,0.7771,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
+1FK2204-5AF,6SL3210-5HE10-4UF0,5.80,ok,drive-current,0.9920,1,true,2.0480,522.58,0.5264,0.9920,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
+1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,settling,0.5984,2,true,2.0480,571.73,0.5264,0.5176,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
+1FK2204-5AF,6SL3210-5HE11-0UF0,5.80,ok,settling,0.5984,3,false,2.0480,624.98,0.5264,0.3968,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
+1FK2204-5AK,6SL3210-5HE11-0UF0,5.80,ok,drive-current,0.7770,4,false,2.0480,621.06,1.4036,0.7770,16.507,motor-winding-derived;motor-pole-pairs;drive-base-load
 ...
 ```
 
 (Columns picked from the table.) The catalogue has no weight of a drive, so `cost_kg` leaves the drive out; the front and `--rank-by drive` count its size instead.
 
-**Duty mix.** A machine rarely runs one cycle only. Give each cycle as a config of its own, several `--config FILE`, and how often each runs with `--weights W1,W2,...` (1 each without): weight 3 against 1 is three cycles of the first to one of the second. Each candidate runs every cycle with the same parts and is judged on the worst result per check (a peak, a speed, a life) but on the heat over the mix, as the cycles take turns, each w times in a row, in the order given, over and over: the highest the winding's temperature model reaches in that periodic state (its one node, or two with `effects.motor_thermal_nodes`, its resistance rising with its temperature), driven by each cycle's heat; the drive's RMS current through the drive's thermal image (`ratings.drive_overload_time_constant_s`, with the chips where the config has `drive_chip_share`; without a time constant sqrt(Σ w I² t / Σ w t) of the cycles' RMS currents I); `motor-s1` and `thermal_utilisation` as each cycle's share of its limit squared into the motor's one node. Cycles far shorter than the time constants (minutes) give the heat of the mix's mean, cycles far longer the worst cycle's own. `energy_j` and `cycle_s` are the weighted mean per cycle. The parts and `--set` of the command line go into every config; the first config is the one the search is set up on. Each config may have its own path or timing. On the EXCT-30 with three cycles of an empty gripper to one with the 3 kg payload (`exct-30-empty.toml`, not in the repository: `exct-30.toml` with `effects.payload = false`), the 1FK2204-5AF's thermal utilisation drops from 0.53 to 0.47, and its tightest check stays the loaded cycle's dwell; the 1FK2104 fail `settling` on the loaded cycle, as alone (22 December 2026):
+**Duty mix.** A machine rarely runs one cycle only. Give each cycle as a config of its own, several `--config FILE`, and how often each runs with `--weights W1,W2,...` (1 each without): weight 3 against 1 is three cycles of the first to one of the second. Each candidate runs every cycle with the same parts and is judged on the worst result per check (a peak, a speed, a life) but on the heat over the mix, as the cycles take turns, each w times in a row, in the order given, over and over: the highest the winding's temperature model reaches in that periodic state (its one node, or two with `effects.motor_thermal_nodes`, its resistance rising with its temperature), driven by each cycle's heat; the drive's RMS current through the drive's thermal image (`ratings.drive_overload_time_constant_s`, with the chips where the config has `drive_chip_share`; without a time constant sqrt(Σ w I² t / Σ w t) of the cycles' RMS currents I); `motor-s1` and `thermal_utilisation` as each cycle's share of its limit squared into the motor's one node. Cycles far shorter than the time constants (minutes) give the heat of the mix's mean, cycles far longer the worst cycle's own. `energy_j` and `cycle_s` are the weighted mean per cycle. The parts and `--set` of the command line go into every config; the first config is the one the search is set up on. Each config may have its own path or timing. On the EXCT-30 with three cycles of an empty gripper to one with the 3 kg payload (`exct-30-empty.toml`, not in the repository: `exct-30.toml` with `effects.payload = false`), the 1FK2204-5AF's thermal utilisation drops from 0.53 to 0.47, and its tightest check stays the loaded cycle's dwell; the 1FK2104 fail `settling` on the loaded cycle, as alone (25 December 2026):
 
 ```text
 $ sim-cli search t-gantry --config crates/machine-t-gantry/exct-30.toml --config exct-30-empty.toml --weights 1,3 --series 1FK2 --rank-by cost=1,energy=1
 motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_s,energy_j,thermal_utilisation,drive_current_utilisation
-1FK2204-5AK,6SL3210-5HE11-5UF0,5.80,ok,settling,0.5946,1,true,2.0480,215.15,1.2477,0.4315
-1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,settling,0.5944,2,true,2.0480,218.83,0.4679,0.4791
-1FK2204-6AF,6SL3210-5HE11-0UF0,7.00,ok,settling,0.5026,3,true,2.0480,204.94,0.3579,0.3745
+1FK2204-5AF,6SL3210-5HE10-8UF0,5.80,ok,settling,0.5984,1,true,2.0480,550.61,0.4679,0.4791
+1FK2204-5AK,6SL3210-5HE11-5UF0,5.80,ok,settling,0.5986,2,false,2.0480,682.10,1.2477,0.4315
+1FK2204-6AF,6SL3210-5HE11-0UF0,7.00,ok,settling,0.5157,3,true,2.0480,589.98,0.3579,0.3745
 ...
 ```
 
 **Other parts than motors.** `search MACHINE --part KIND` tries every part of one kind instead of motors: `coupling`, `brake`, `pinion`, `rack`, `valve`, `cup`, `ejector`, `bearing`, `chain`, `scale`, `cable_chain`, `buffer`, `screw_bearing` or `rope`. The motor and all else stay as they are. One row per part: `part,part_number,maker,mass_kg,result,tightest_check,tightest_utilisation,refused,estimated`, the passing ones first and the lightest at the top. `refused` says why the machine does not take a part, `estimated` what the maker does not print. Cups are tried as many as the config names (`parts.cup = "...x4"`), one without a name. A part that no check judges passes on every cycle: read `tightest_check` to see whether the part is what limits. The options of the motor search (`--gearboxes`, `--vendor`, ...) do not go with `--part`. In the app it is "Other parts" on the search tab, in Python `search_parts(config, kind)`, for an assistant the tool `find_part`.
 
-**Robust ranking.** `--robust N` judges the first N passing candidates once more, each at the worst corner of the bounds of its own config (`verdicts --bands --worst`; the bounds follow a part put in, as for `verdicts`), and adds the columns `robust_rank`, `robust_result`, `robust_check` and `robust_utilisation`; the error stream says whether the order of the N changes (those that pass at the worst corner first). It costs a worst-corner search per candidate, a few hundred cycles on a config with many bounds: on the EXCT-30 four candidates took 50 minutes on 16 cores that other jobs shared (11 minutes on 17 November 2026). There all four fail at their worst corner, the first two on `settling` (utilisation 3.83 and 3.81), the others on `pulley-bearing-life` (2.01 both), and the order stays (24 December 2026; `search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2 --robust 4`). With a duty mix each config is judged at its own worst corner, and those verdicts are mixed as the search mixes the cycles (the heat over the mix).
+**Robust ranking.** `--robust N` judges the first N passing candidates once more, each at the worst corner of the bounds of its own config (`verdicts --bands --worst`; the bounds follow a part put in, as for `verdicts`), and adds the columns `robust_rank`, `robust_result`, `robust_check` and `robust_utilisation`; the error stream says whether the order of the N changes (those that pass at the worst corner first). It costs a worst-corner search per candidate, a few hundred cycles on a config with many bounds: on the EXCT-30 four candidates took 14 minutes on 16 threads. There all four fail at their worst corner, the first on `thermal-warm-start` (its warm start does not settle there), the second on `settling` (utilisation 3.82), the others on `pulley-bearing-life` (2.01 both), and the order stays (25 December 2026; `search t-gantry --config crates/machine-t-gantry/exct-30.toml --series 1FK2 --robust 4`). With a duty mix each config is judged at its own worst corner, and those verdicts are mixed as the search mixes the cycles (the heat over the mix).
 
 **Gear ratio and pulley radius.** `sim-cli transmission MACHINE` sweeps the gearbox ratio (`--key gearbox.ratio`, the default) or the pulley radius (`--key geometry.pulley_radius_m`) from `--from` to `--to` in `--count` values spaced evenly on a log scale (by default half to twice the config's, 9 values), each run on the cycle with the velocity gain retuned for it, and adds the classic optimum: the value at which the motors need the least torque per unit acceleration (for a pure inertia J_m i + J_L / i is least at i = sqrt(J_L / J_m)). A swept pulley radius takes the pulley's inertia `pulley.inertia_kgm2` with it as a disc of the same width and material, with r⁴. Each row has the torque per unit acceleration (of every axis in turn, summed), the inertia ratio, the cycle time and the result with its tightest check; the error stream says the classic optimum and the best value for the cycle (the passing row with the most margin). With `--gearboxes SERIES` and a motor (`--motor`, or the config's `[parts] motor`) the series' gearboxes that fit the motor within half to twice the best ratio are run as well, rows `catalogue`. The EXCT-30 is a direct drive (ratio 1):
 
@@ -682,13 +682,13 @@ motor,drive,cost_kg,result,tightest_check,tightest_utilisation,rank,front,cycle_
 $ sim-cli transmission t-gantry --config crates/machine-t-gantry/exct-30.toml --motor 1FK2104-5AF --from 1 --to 20 --count 7 --gearboxes NRK
 Classic optimum (least torque per unit acceleration) and best value for the cycle of gearbox.ratio: 5.1970, 2.7144
 kind,value,gearbox,torque_per_acceleration,inertia_ratio,cycle_s,result,tightest_check,tightest_utilisation,torque_unit
-sweep,1.000000,,0.394342,35.3729,2.0480,FAIL,settling,2.2100,N m
-sweep,1.647549,,0.254001,13.0315,2.0480,FAIL,settling,1.2936,N m
-sweep,2.714418,,0.178307,4.8008,2.0480,ok,settling,0.8745,N m
+sweep,1.000000,,0.394342,35.3729,2.0480,FAIL,settling,2.1593,N m
+sweep,1.647549,,0.254001,13.0315,2.0480,FAIL,settling,1.0519,N m
+sweep,2.714418,,0.178307,4.8008,2.0480,ok,settling,0.6164,N m
 sweep,4.472136,,0.147993,1.7686,2.0480,FAIL,motor-speed,1.0007,N m
 classic,5.197001,,0.146339,1.3097,2.0480,FAIL,motor-speed,1.1621,N m
 ...
-catalogue,3.000000,NRK070-04-3,0.183699,4.2785,2.0480,ok,settling,0.7711,N m
+catalogue,3.000000,NRK070-04-3,0.183699,4.2785,2.0480,ok,motor-speed,0.6710,N m
 catalogue,4.000000,NRK070-04-4,0.165260,2.4572,2.0480,ok,motor-speed,0.8954,N m
 ...
 ```
@@ -951,15 +951,15 @@ A part named in `[parts]` or by `--motor`, `--supply`, `--drive`, ... carries it
 ```text
 $ sim-cli sensitivity t-gantry --config crates/machine-t-gantry/exct-30.toml --group mass --group friction_x --group belt
 parameter,value,low,high,peak_torque_low,peak_torque_high,rms_torque_low,rms_torque_high,cycle_time_low,cycle_time_high,belt_tension_min_low_n,belt_tension_min_high_n
-friction_x.viscous_n_s_m,20.0,10.0,40.0,-0.0428,+0.0859,-0.0168,+0.0459,+0.0000,+0.0000,264.34,240.58
-mass.z_axis_kg,4.7,3.7600000000000002,5.64,-0.0641,+0.0646,-0.0669,+0.0683,+0.0000,+0.0000,267.37,245.37
-mass.carriage_kg,7.16,5.728000000000001,8.592,-0.0574,+0.0580,-0.0468,+0.0484,+0.0000,+0.0000,270.13,242.34
-mass.payload_kg,3.0,2.4000000000000004,3.5999999999999996,-0.0347,+0.0346,-0.0275,+0.0279,+0.0000,+0.0000,263.51,248.98
-friction_x.coulomb_n,20.0,12.0,26.0,-0.0209,+0.0158,-0.0092,+0.0078,+0.0000,+0.0000,261.87,252.42
+friction_x.viscous_n_s_m,20.0,10.0,40.0,-0.0429,+0.0857,-0.0168,+0.0458,+0.0000,+0.0000,264.34,240.58
+mass.z_axis_kg,4.7,3.7600000000000002,5.64,-0.0641,+0.0643,-0.0669,+0.0683,+0.0000,+0.0000,267.37,245.38
+mass.carriage_kg,7.16,5.728000000000001,8.592,-0.0575,+0.0578,-0.0468,+0.0484,+0.0000,+0.0000,270.13,242.35
+mass.payload_kg,3.0,2.4000000000000004,3.5999999999999996,-0.0347,+0.0346,-0.0275,+0.0279,+0.0000,+0.0000,263.52,248.99
+friction_x.coulomb_n,20.0,12.0,26.0,-0.0207,+0.0157,-0.0092,+0.0078,+0.0000,+0.0000,261.87,252.42
 ...
-belt.pretension_n,450.0,350.0,550.0,+0.0000,+0.0001,+0.0000,-0.0000,+0.0000,+0.0000,156.46,356.45
+belt.pretension_n,450.0,350.0,550.0,-0.0001,-0.0001,+0.0000,-0.0000,+0.0000,+0.0000,156.46,356.45
 ...
-belt.tooth_mesh_stiffness_n_m,5000000.0,2500000.0,10000000.0,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,256.45,256.45
+belt.tooth_mesh_stiffness_n_m,5000000.0,2500000.0,10000000.0,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,+0.0000,256.46,256.46
 ```
 
 | Column | Meaning |
@@ -985,30 +985,30 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (rows below without their last five columns)
-motor-peak,a,0.2993,1.000,ok,0.2884,0.3210,ok,1.000,1.000,1,derived,
+motor-peak,a,0.2992,1.000,ok,0.2884,0.3210,ok,1.000,1.000,1,derived,
 motor-thermal,a,9.020,100.0,ok,8.858,9.471,ok,100.0,100.0,K,catalogue,
 motor-s1,a,1.476,5.836,ok,1.452,1.544,ok,5.836,5.836,N m,catalogue,
 motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,628.3,628.3,rad/s,catalogue,
 drive-current,a,1.164,5.000,ok,1.144,1.219,ok,5.000,5.000,A,catalogue,
-drive-peak-current,a,2.938,19.00,ok,2.831,3.153,ok,19.00,19.00,A,catalogue,
-pulley-torque,a,3.172,12.50,ok,3.041,3.439,ok,12.50,12.50,N m,catalogue,
+drive-peak-current,a,2.937,19.00,ok,2.831,3.153,ok,19.00,19.00,A,catalogue,
+pulley-torque,a,3.172,12.50,ok,3.041,3.440,ok,12.50,12.50,N m,catalogue,
 gearbox-radial-load,a,984.0,2000,ok,784.0,1184,ok,1500,3000,N,estimate,
 pulley-bearing-life,a,325954,20000,ok,73196,1195457,ok,20000,20000,h,estimate,
 belt-tooth-load,a,0.3580,1.000,ok,0.2984,0.5115,ok,1.000,1.000,1,chosen,
 dc-link-energy,a,9.943,9.943,ok,4.971,24.95,ok,4.971,33.14,J,estimate,link-full
 braking-resistor-continuous,a,9.063,100.0,ok,5.058,13.92,ok,100.0,100.0,W,catalogue,
-braking-resistor-peak,a,216.1,5700,ok,162.7,234.6,ok,5700,5700,W,catalogue,
+braking-resistor-peak,a,216.1,5700,ok,162.7,234.5,ok,5700,5700,W,catalogue,
 dc-link-overvoltage,a,770.0,820.0,ok,720.0,790.0,ok,820.0,820.0,V,catalogue,
 ...
-settling,,0.00006780,0.0001000,ok,0.00005338,0.0001091,FAIL,0.0001000,0.0001000,m,fixed,fails-within-bounds
+settling,,0.00004048,0.0001000,ok,0.00003599,0.00004419,ok,0.0001000,0.0001000,m,fixed,
 belt-tension,,555.1,2140,ok,455.1,655.1,ok,2140,2140,N,estimate,
 belt-least-tension,,256.5,0,ok,156.5,356.5,ok,0,0,N,chosen,
-guide-load,,184.5,2000,ok,176.7,282.9,ok,1000,4000,N,estimate,
-guide-life,,3768626,20000,ok,471078,30149006,ok,20000,20000,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00007462,0.1000,ok,0.00003572,0.0001043,ok,0.1000,0.1000,K,fixed,
+guide-load,,184.6,2000,ok,176.7,282.9,ok,1000,4000,N,estimate,
+guide-life,,3768625,20000,ok,471078,30149000,ok,20000,20000,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008030,0.1000,ok,0.00003696,0.0001135,ok,0.1000,0.1000,K,fixed,
 ```
 
-`low` and `high` are the lowest and highest value the check took over all runs: the config as it is, and each bounded parameter at its low and at its high bound. `worst_case` is `ok` only if the check passed in every run. Here every check passes in every run: with the belt set to its low bound of 350 N the slackest section keeps 156 N, the tool is at most 0.041 mm off its target in the dwell, and the belt pulls a pulley shaft with at most 1202 N. The pulley shaft bearings last 324400 h as written and at least 72900 h, against 20000 h required (motor B's, the lower). Their load rating and the lubrication values behind a_ISO are estimates (Festo publishes none; see the config's comments). This run simulated 139 cycles (69 bounded values, 2 · 69 + 1, as the optimiser's error bands below count them) on all processor cores.
+`low` and `high` are the lowest and highest value the check took over all runs: the config as it is, and each bounded parameter at its low and at its high bound. `worst_case` is `ok` only if the check passed in every run. Here every check passes in every run: with the belt set to its low bound of 350 N the slackest section keeps 156 N, the tool is at most 0.044 mm off its target in the dwell, and the belt pulls a pulley shaft with at most 1202 N. The pulley shaft bearings last 324400 h as written and at least 72900 h, against 20000 h required (motor B's, the lower). Their load rating and the lubrication values behind a_ISO are estimates (Festo publishes none; see the config's comments). This run simulated 151 cycles (75 bounded values, 2 · 75 + 1, as the optimiser's error bands below count them) on all processor cores.
 
 `limit_low` and `limit_high` are the lowest and highest limit over the runs: a limit with bounds of its own (the DC
 link's room, a rating with `[bounds]`) moves too, and a worst case may fail on the limit alone (the mover track's
@@ -1017,7 +1017,7 @@ and the app say "ok, fails within bounds", and the app's summary turns amber). A
 up (the crane's `thermal-cycle-repeat`, where one bound's warm start did not converge; a braking resistor that only a
 bound needs) has empty `value`, `limit` and `result`, which are the config's as it is, and the note `only-at-bounds`.
 
-An earlier state of this config failed here: with 300 N of pretension a belt set to 200 N went slack, and with the frame at the soft end of its bounds the tool was 0.16 mm off in the dwell, against a tolerance of 0.1 mm (the tool position counts the frame's sway). The pretension was raised to 450 N, the X jerk limit lowered from 500 to 150 m/s³, and input shaping and corner blending were switched on; later a second shaper at 17.5 Hz was added for the worst corner (below). The cycle takes 2.048 s now, against 2.136 s before. `settling` still has the note `fails-within-bounds`: the tool position counts the X beam's sag too, and a beam of half the stiffness (`beam.bending_stiffness_nm2` at its low bound) puts the tool 0.109 mm off.
+An earlier state of this config failed here: with 300 N of pretension a belt set to 200 N went slack, and with the frame at the soft end of its bounds the tool was 0.16 mm off in the dwell, against a tolerance of 0.1 mm (the tool position counts the frame's sway). The pretension was raised to 450 N, the X jerk limit lowered from 500 to 150 m/s³, and input shaping and corner blending were switched on; later a second shaper at 17.5 Hz was added for the worst corner (below). The cycle takes 2.048 s now, against 2.136 s before. The tool position counts the X beam's sag too: with the beam's stiffness guessed at 8.4e4 N m² and half of it at the low bound the tool was 0.109 mm off; worked out from the outline in Festo's CAD model and the axis's weight it is 7.3e5 N m² (at least 4.7e5), and `settling` passes at every bound (24 December 2026).
 
 **All bounded values at once.** With `--samples N` the cycle is run N times, each time with all bounded values between their bounds:
 
@@ -1026,30 +1026,30 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,pass_share,limit_low,limit_high,unit,source,note
 (rows below without their last five columns)
-motor-peak,a,0.2992,1.000,ok,0.2840,0.3485,ok,1.000,1.000,1.000,1,derived,
-motor-thermal,a,9.020,100.0,ok,8.749,9.893,ok,1.000,100.0,100.0,K,catalogue,
-motor-s1,a,1.476,5.836,ok,1.435,1.611,ok,1.000,5.836,5.836,N m,catalogue,
+motor-peak,a,0.2992,1.000,ok,0.2835,0.3517,ok,1.000,1.000,1.000,1,derived,
+motor-thermal,a,9.020,100.0,ok,8.753,9.985,ok,1.000,100.0,100.0,K,catalogue,
+motor-s1,a,1.476,5.836,ok,1.430,1.630,ok,1.000,5.836,5.836,N m,catalogue,
 motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,1.000,628.3,628.3,rad/s,catalogue,
-drive-current,a,1.164,5.000,ok,1.130,1.268,ok,1.000,5.000,5.000,A,catalogue,
-drive-peak-current,a,2.937,19.00,ok,2.787,3.424,ok,1.000,19.00,19.00,A,catalogue,
-pulley-torque,a,3.172,12.50,ok,2.979,3.762,ok,1.000,12.50,12.50,N m,catalogue,
-gearbox-radial-load,a,984.0,2000,ok,780.0,1193,ok,1.000,1500,3000,N,estimate,
-pulley-bearing-life,a,325952,20000,ok,55691,5824462,ok,1.000,20000,20000,h,estimate,
-belt-tooth-load,a,0.3580,1.000,ok,0.2922,0.5604,ok,1.000,1.000,1.000,1,chosen,
-dc-link-energy,a,9.943,9.943,ok,4.968,33.18,ok,1.000,4.968,34.85,J,estimate,link-full
-braking-resistor-continuous,a,9.063,100.0,ok,0.01611,15.59,ok,1.000,100.0,100.0,W,catalogue,
-braking-resistor-peak,a,216.0,5700,ok,4.062,251.0,ok,1.000,5700,5700,W,catalogue,
-dc-link-overvoltage,a,770.0,820.0,ok,685.0,789.7,ok,1.000,820.0,820.0,V,catalogue,
+drive-current,a,1.164,5.000,ok,1.130,1.279,ok,1.000,5.000,5.000,A,catalogue,
+drive-peak-current,a,2.937,19.00,ok,2.783,3.456,ok,1.000,19.00,19.00,A,catalogue,
+pulley-torque,a,3.172,12.50,ok,2.960,3.781,ok,1.000,12.50,12.50,N m,catalogue,
+gearbox-radial-load,a,984.0,2000,ok,781.3,1184,ok,1.000,1506,2994,N,estimate,
+pulley-bearing-life,a,325954,20000,ok,54865,5101757,ok,1.000,20000,20000,h,estimate,
+belt-tooth-load,a,0.3580,1.000,ok,0.2972,0.5753,ok,1.000,1.000,1.000,1,chosen,
+dc-link-energy,a,9.943,9.943,ok,4.930,31.28,ok,1.000,4.930,35.44,J,estimate,link-full
+braking-resistor-continuous,a,9.063,100.0,ok,0.3296,14.09,ok,1.000,100.0,100.0,W,catalogue,
+braking-resistor-peak,a,216.1,5700,ok,26.18,245.5,ok,1.000,5700,5700,W,catalogue,
+dc-link-overvoltage,a,770.0,820.0,ok,676.9,790.0,ok,1.000,820.0,820.0,V,catalogue,
 ...
-settling,,0.00003681,0.0001000,ok,0.00002644,0.00004254,ok,1.000,0.0001000,0.0001000,m,fixed,
-belt-tension,,555.1,2140,ok,447.7,665.5,ok,1.000,2140,2140,N,estimate,
-belt-least-tension,,256.5,0,ok,139.8,357.6,ok,1.000,0,0,N,chosen,
-guide-load,,184.6,2000,ok,172.2,327.0,ok,1.000,1004,3985,N,estimate,
-guide-life,,3768647,20000,ok,186213,29595312,ok,1.000,20000,20000,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00008032,0.1000,ok,0.00003759,0.0003915,ok,1.000,0.1000,0.1000,K,fixed,
+settling,,0.00004048,0.0001000,ok,0.00002814,0.00004648,ok,1.000,0.0001000,0.0001000,m,fixed,
+belt-tension,,555.1,2140,ok,451.7,656.9,ok,1.000,2140,2140,N,estimate,
+belt-least-tension,,256.5,0,ok,139.9,360.3,ok,1.000,0,0,N,chosen,
+guide-load,,184.6,2000,ok,171.8,331.4,ok,1.000,1006,3996,N,estimate,
+guide-life,,3768625,20000,ok,289075,26341377,ok,1.000,20000,20000,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008030,0.1000,ok,0.00003168,0.0003486,ok,1.000,0.1000,0.1000,K,fixed,
 ```
 
-The values are drawn as a Latin hypercube: each value's range is cut into N equal parts, each part is used in exactly one run, and the order of the parts is random per value. The random numbers come from `--seed S` (default 1), so the same call gives the same table. `low`, `high` and `worst_case` are the envelope of these runs and the config as it is. `pass_share` is the share of the runs, the config as it is included, in which the check passed. Here the bands are wider than one at a time (140 N instead of 156 N in the slackest section, 0.043 mm instead of 0.041 mm off in the dwell, 1211 N on a pulley shaft), and every check passes in all 201 runs. The pulley shaft bearings last 55400 h at least.
+The values are drawn as a Latin hypercube: each value's range is cut into N equal parts, each part is used in exactly one run, and the order of the parts is random per value. The random numbers come from `--seed S` (default 1), so the same call gives the same table. `low`, `high` and `worst_case` are the envelope of these runs and the config as it is. `pass_share` is the share of the runs, the config as it is included, in which the check passed. Here the bands are wider than one at a time (140 N instead of 156 N in the slackest section, 0.046 mm instead of 0.044 mm off in the dwell, 1203 N on a pulley shaft), and every check passes in all 201 runs. The pulley shaft bearings last 54700 h at least.
 
 `--samples` without `--bands`, 0 samples, a fraction, and `--seed` without `--samples` are refused (exit code 2). The runs of both kinds use all processor cores.
 
@@ -1057,25 +1057,25 @@ The values are drawn as a Latin hypercube: each value's range is cut into N equa
 
 ```text
 $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --worst
-Cycles simulated in the search for the worst corners: 3199
+Cycles simulated in the search for the worst corners: 3412
 check,motor,worst,limit,worst_case,at_high_bound,at_low_bound,unit,source,note
-motor-peak,a,0.4076,1.000,ok,belt.damping_n_s_m;belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m,belt.pretension_n;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_x.stiction_n;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.inductance_h;tool_flex.damping_n_s_m;tool_flex.tilt_stiffness_nm_rad,1,derived,
+motor-peak,a,0.4079,1.000,ok,beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.mass_kg_m;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_breakaway_nm;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,beam.bending_stiffness_nm2;belt.damping_n_s_m;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_z.bristle_damping_n_s_m;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.friction_stribeck_rad_s;tool_flex.damping_n_s_m,1,derived,
 ...
-pulley-bearing-life,a,10044,20000,FAIL,belt.damping_n_s_m;belt.damping_time_s;belt.pretension_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.pole_pairs;process.force_x_n;process.force_z_n;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m;tool_flex.tilt_stiffness_nm_rad,belt.mass_kg_m;belt.tooth_force_n;frame.stiffness_n_m;friction_x.bristle_stiffness_n_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.z_com_drop_m;motor.friction_smoothing_rad_s;motor.inductance_h;motor.resistance_ohm;motor.ripple_fraction;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;tool_flex.lateral_stiffness_n_m,h,estimate,
+pulley-bearing-life,a,10044,20000,FAIL,beam.bending_stiffness_nm2;beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_n_s_m;belt.damping_time_s;belt.pretension_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.pole_pairs;process.force_x_n;process.force_z_n;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m;tool_flex.tilt_stiffness_nm_rad,belt.mass_kg_m;belt.tooth_force_n;frame.stiffness_n_m;friction_x.bristle_stiffness_n_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.z_com_drop_m;motor.friction_breakaway_nm;motor.friction_smoothing_rad_s;motor.friction_stribeck_rad_s;motor.inductance_h;motor.resistance_ohm;motor.ripple_fraction;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;tool_flex.lateral_stiffness_n_m,h,estimate,
 ...
-dc-link-energy,a,36.57,36.57,ok,belt.damping_time_s;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m;tool_flex.tilt_stiffness_nm_rad,belt.damping_n_s_m;belt.mass_kg_m;belt.pretension_n;frame.mass_kg;frame.stiffness_n_m;friction_x.coulomb_n;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.preload_n;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;motor.friction_coulomb_nm;motor.inductance_h;tool_flex.lateral_stiffness_n_m,J,estimate,link-full
+dc-link-energy,a,36.45,36.57,ok,beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_n_s_m;belt.damping_time_s;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.coulomb_n;gearbox.damping_nm_s_rad;geometry.guide_spacing_m;geometry.span_min_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.friction_smoothing_rad_s;motor.friction_stribeck_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m,beam.bending_stiffness_nm2;belt.mass_kg_m;belt.pretension_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.coulomb_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.preload_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.z_com_drop_m;motor.cogging_nm;motor.friction_breakaway_nm;motor.friction_coulomb_nm;motor.resistance_ohm;pulley.inertia_kgm2;tool_flex.tilt_stiffness_nm_rad,J,estimate,
 ...
-settling,,0.00006595,0.0001000,ok,belt.damping_n_s_m;belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.bristle_stiffness_n_m;friction_z.preload_n;gearbox.damping_nm_s_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.friction_smoothing_rad_s;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.pretension_n;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.cogging_nm;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;pulley.inertia_kgm2;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,m,fixed,
-belt-tension,,684.7,2140,ok,belt.damping_time_s;belt.mass_kg_m;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.coulomb_n;friction_x.viscous_n_s_m;friction_z.preload_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.stiffness_nm_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.damping_n_s_m;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;geometry.guide_spacing_m;motor.friction_smoothing_rad_s;pulley.inertia_kgm2;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,N,estimate,
-belt-least-tension,,87.08,0,ok,belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,belt.damping_n_s_m;belt.pretension_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.preload_n;gearbox.damping_nm_s_rad;geometry.guide_spacing_m;geometry.span_min_m;geometry.z_com_drop_m;pulley.inertia_kgm2;tool_flex.damping_n_s_m,N,chosen,
-guide-load,,388.5,1000,ok,belt.damping_time_s;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m,belt.damping_n_s_m;belt.mass_kg_m;belt.pretension_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.stiction_n;friction_z.stribeck_m_s;geometry.guide_spacing_m;geometry.span_min_m;motor.friction_smoothing_rad_s;motor.resistance_ohm;pulley.inertia_kgm2;ratings.guide_max_load_n;tool_flex.damping_n_s_m;tool_flex.tilt_stiffness_nm_rad,N,estimate,
-guide-life,,103928,20000,ok,belt.damping_time_s;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.damping_n_s_m;belt.mass_kg_m;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_z.bristle_damping_n_s_m;friction_z.preload_n;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.span_min_m;motor.friction_smoothing_rad_s;motor.inductance_h;motor.resistance_ohm;pulley.inertia_kgm2;ratings.guide_dynamic_load_rating_n;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,h,estimate,
-thermal-warm-start,,0.005169,0.1000,ok,belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.damping_n_s_m;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.bristle_stiffness_n_m;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_viscous_nm_s_rad;motor.pole_pairs;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,belt.damping_n_s_m;belt.pretension_n;frame.stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.coulomb_n;friction_z.preload_n;friction_z.viscous_n_s_m;geometry.guide_spacing_m;geometry.span_min_m;geometry.z_com_drop_m;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.inductance_h;motor.resistance_ohm;motor.ripple_fraction;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,K,fixed,
+settling,,0.00007058,0.0001000,ok,beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.bristle_stiffness_n_m;friction_z.preload_n;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.d_inductance_h;motor.friction_smoothing_rad_s;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,beam.bending_stiffness_nm2;belt.damping_n_s_m;belt.pretension_n;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;motor.cogging_nm;motor.friction_breakaway_nm;motor.friction_coulomb_nm;motor.friction_stribeck_rad_s;motor.friction_viscous_nm_s_rad;pulley.inertia_kgm2;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,m,fixed,
+belt-tension,,684.7,2140,ok,beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.mass_kg_m;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;friction_x.coulomb_n;friction_x.viscous_n_s_m;friction_z.preload_n;friction_z.stiction_n;friction_z.stribeck_m_s;gearbox.stiffness_nm_rad;geometry.span_min_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_breakaway_nm;motor.friction_coulomb_nm;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,beam.bending_stiffness_nm2;belt.damping_n_s_m;frame.damping_n_s_m;frame.mass_kg;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.bristle_stiffness_n_m;friction_x.preload_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;geometry.guide_spacing_m;motor.friction_smoothing_rad_s;motor.friction_stribeck_rad_s;pulley.inertia_kgm2;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,N,estimate,
+belt-least-tension,,87.08,0,ok,beam.bending_stiffness_nm2;beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.mass_kg_m;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;gearbox.stiffness_nm_rad;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_smoothing_rad_s;motor.friction_stribeck_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.resistance_ohm;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,belt.damping_n_s_m;belt.pretension_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.bristle_damping_n_s_m;friction_z.preload_n;gearbox.damping_nm_s_rad;geometry.guide_spacing_m;geometry.span_min_m;geometry.z_com_drop_m;motor.friction_breakaway_nm;pulley.inertia_kgm2;tool_flex.damping_n_s_m,N,chosen,
+guide-load,,388.5,1000,ok,beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.pretension_n;belt.tooth_force_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.viscous_n_s_m;friction_z.coulomb_n;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_stribeck_rad_s;motor.friction_viscous_nm_s_rad;motor.inductance_h;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_dynamic_load_rating_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.lateral_stiffness_n_m,beam.bending_stiffness_nm2;belt.damping_n_s_m;belt.mass_kg_m;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_x.stribeck_m_s;friction_z.bristle_damping_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.stiction_n;friction_z.stribeck_m_s;geometry.guide_spacing_m;geometry.span_min_m;motor.friction_breakaway_nm;motor.friction_smoothing_rad_s;motor.resistance_ohm;pulley.inertia_kgm2;ratings.guide_max_load_n;tool_flex.damping_n_s_m;tool_flex.tilt_stiffness_nm_rad,N,estimate,
+guide-life,,103930,20000,ok,beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.pretension_n;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;friction_z.viscous_n_s_m;geometry.z_com_drop_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_coulomb_nm;motor.friction_stribeck_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;motor.ripple_fraction;process.force_x_n;process.force_z_n;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n,beam.bending_stiffness_nm2;belt.damping_n_s_m;belt.mass_kg_m;belt.tooth_force_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_z.bristle_damping_n_s_m;friction_z.preload_n;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.span_min_m;motor.friction_breakaway_nm;motor.friction_smoothing_rad_s;motor.inductance_h;motor.resistance_ohm;pulley.inertia_kgm2;ratings.guide_dynamic_load_rating_n;tool_flex.damping_n_s_m;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,h,estimate,
+thermal-warm-start,,0.004944,0.1000,ok,beam.bending_stiffness_nm2;beam.damping_ratio;beam.mass_kg_m;beam.section_modulus_m3;belt.damping_time_s;belt.mass_kg_m;belt.tooth_mesh_stiffness_n_m;cable_chain.drag_n;cable_chain.length_at_zero_m;cable_chain.mass_kg_m;drive.current_noise_a;drive.encoder_noise_counts;frame.mass_kg;friction_x.bristle_damping_n_s_m;friction_x.preload_n;friction_z.bristle_stiffness_n_m;friction_z.coulomb_n;friction_z.stiction_n;friction_z.stribeck_m_s;geometry.span_min_m;geometry.z_tool_drop_m;hard_stop.damping_n_s_m;hard_stop.stiffness_n_m;idler.friction_nm;idler.inertia_kgm2;idler.radius_m;motor.brake_torque_nm;motor.cogging_nm;motor.d_inductance_h;motor.friction_smoothing_rad_s;motor.friction_viscous_nm_s_rad;motor.pole_pairs;process.force_x_n;process.force_z_n;pulley.inertia_kgm2;ratings.bearing_contamination_factor;ratings.bearing_lubricant_viscosity_mm2_s;ratings.belt_teeth_in_mesh;ratings.braking_resistor_rated_rise_k;ratings.braking_resistor_time_constant_s;ratings.guide_dynamic_load_rating_n;ratings.guide_max_load_n;ratings.line_module_efficiency;ratings.pulley_bearing_fatigue_limit_n;ratings.pulley_bearing_load_rating_n;ratings.pulley_bearing_mean_diameter_mm;ratings.shaft_max_radial_load_n;tool_flex.damping_n_s_m,belt.damping_n_s_m;belt.pretension_n;belt.tooth_force_n;frame.damping_n_s_m;frame.stiffness_n_m;friction_x.bristle_stiffness_n_m;friction_x.coulomb_n;friction_x.stiction_n;friction_x.stribeck_m_s;friction_x.viscous_n_s_m;friction_z.bristle_damping_n_s_m;friction_z.preload_n;friction_z.viscous_n_s_m;gearbox.damping_nm_s_rad;gearbox.stiffness_nm_rad;geometry.guide_spacing_m;geometry.z_com_drop_m;motor.friction_breakaway_nm;motor.friction_coulomb_nm;motor.friction_stribeck_rad_s;motor.inductance_h;motor.resistance_ohm;motor.ripple_fraction;ratings.braking_threshold_v;ratings.dc_link_capacitance_uf;tool_flex.lateral_stiffness_n_m;tool_flex.tilt_stiffness_nm_rad,K,fixed,
 ```
 
-It starts from the one-at-a-time runs: each check gets the corner where every bounded value is at the bound that made that check worse alone. Then, up to three times, each value that moved the check is flipped to its other bound, one at a time, and what made it worse is kept (all such flips together, or the best one alone, whichever is worse). The last two columns name the values at their high and at their low bound, separated by `;`. "Worse" is judged by the margin to the limit, because some limits are bounded themselves: in this config the DC link's capacitance and threshold, so the `limit` column shows the limit at that corner. `dc-link-energy` is judged by the energy instead: it fails only where the braking resistor is needed and has no rating, and with a resistor the link fills up to its room at every corner that brakes hard, so its margin says nothing (here all its 36.57 J of room on motor A, with the capacitance at its high bound; 9.94 J as configured). The one-at-a-time runs and the config as it is count as candidates too, so the worst is never better than the bands; where one of them is the worst, the values it leaves as configured are named in neither column. The search took 3101 cycles here.
+It starts from the one-at-a-time runs: each check gets the corner where every bounded value is at the bound that made that check worse alone. Then, up to three times, each value that moved the check is flipped to its other bound, one at a time, and what made it worse is kept (all such flips together, or the best one alone, whichever is worse). The last two columns name the values at their high and at their low bound, separated by `;`. "Worse" is judged by the margin to the limit, because some limits are bounded themselves: in this config the DC link's capacitance and threshold, so the `limit` column shows the limit at that corner. `dc-link-energy` is judged by the energy instead: it fails only where the braking resistor is needed and has no rating, and with a resistor the link fills up to its room at every corner that brakes hard, so its margin says nothing (here 36.45 J of its 36.57 J of room on motor A, with the capacitance at its high bound; 9.94 J as configured). The one-at-a-time runs and the config as it is count as candidates too, so the worst is never better than the bands; where one of them is the worst, the values it leaves as configured are named in neither column. The search took 3412 cycles here.
 
-On the EXCT-30 it found what neither band mode found: with the 25 Hz shaper alone and all values at their worst at once the tool was 0.115 mm off its target in the dwell, against 0.1 mm allowed (0.041 mm one at a time, 0.043 mm in 200 samples, both with the second shaper below). A second shaper at 17.5 Hz, the peak of the tool's response, brings it to 0.066 mm (the comment of `profile.shaper2_frequency_hz` in the file lists what else was tried). The belt keeps 87 N in its slackest section and the shafts carry 1231 N of their 1500 N at the lowest rating bound. The pulley shaft bearings fail at their worst corner, every bounded value against them at once: 9959 h of 20000 h. Their rating and lubrication values are estimates, so this is the part to ask Festo about, not proof that the axis wears out.
+On the EXCT-30 it found what neither band mode found: with the 25 Hz shaper alone and all values at their worst at once the tool was 0.115 mm off its target in the dwell, against 0.1 mm allowed (0.044 mm one at a time, 0.046 mm in 200 samples, both with the second shaper below). A second shaper at 17.5 Hz, the peak of the tool's response, brings it to 0.071 mm (the comment of `profile.shaper2_frequency_hz` in the file lists what else was tried). The belt keeps 87 N in its slackest section and the shafts carry 1231 N of their 1500 N at the lowest rating bound. The pulley shaft bearings fail at their worst corner, every bounded value against them at once: 9959 h of 20000 h. Their rating and lubrication values are estimates, so this is the part to ask Festo about, not proof that the axis wears out.
 
 `--worst` without `--bands`, or with `--samples` or `--seed`, is refused (exit code 2). The app has it as "worst corner" beside the error bands.
 
@@ -1083,13 +1083,13 @@ On the EXCT-30 it found what neither band mode found: with the 25 Hz shaper alon
 
 ```text
 $ sim-cli sensitivity t-gantry --method morris --samples 10
-Cycles simulated for the global sensitivity: 320
+Cycles simulated for the global sensitivity: 410
 Measure these first: motor-peak:a: gearbox.efficiency, motor.friction_coulomb_nm, friction_x.coulomb_n
 ...
 result,rank,parameter,mu_star,mu,sigma
-motor-thermal:a,1,motor.friction_coulomb_nm,0.2494,-0.2494,0.04283
-motor-thermal:a,2,friction_x.viscous_n_s_m,0.2253,-0.2253,0.02664
-motor-thermal:a,3,motor.friction_viscous_nm_s_rad,0.1682,-0.1682,0.02195
+motor-thermal:a,1,motor.friction_coulomb_nm,0.4410,-0.4410,0.04091
+motor-thermal:a,2,gearbox.no_load_torque_nm,0.4124,-0.4124,0.04971
+motor-thermal:a,3,friction_x.viscous_n_s_m,0.3606,-0.3606,0.04170
 ...
 ```
 
@@ -1173,13 +1173,13 @@ Commissioning; in Python and over MCP `full_physics`.
 $ sim-cli optimise t-gantry --config crates/machine-t-gantry/exct-30.toml
 setting,before,after
 cycle_s,2.0480,1.7560
-dwell_error_peak_m,3.681e-5,5.546e-5
+dwell_error_peak_m,4.048e-5,5.687e-5
 dwell_angle_error_peak_rad,0.000e0,0.000e0
 bands_fastest_cycle_s,,1.3900
 bands_fastest_fails,,belt-least-tension settling
 bands_steps_back,,4
 bands_excused,,
-Cycles simulated: search + error bands 40 + 834
+Cycles simulated: search + error bands 40 + 906
 axis.x.max_acceleration_m_s2,25.0,56.25
 axis.x.max_velocity_m_s,2.5,3.75
 axis.z.max_acceleration_m_s2,15.0,33.75
@@ -1191,13 +1191,13 @@ The optimiser tries corner blending and higher velocity, acceleration and jerk l
 
 **In the error bands.** The result also has to pass every check in the error bands of the config's `[bounds]` (one value at a time, as `verdicts --bands`), not only with the config as written. The search itself judges as written; then its fastest setting is judged in the bands, and where it fails there, the steps the search took are gone back, fastest first, until one passes (2n + 1 cycles per step judged, n the bounded values). A check that the cycle as configured fails in its bands already cannot be kept, so it is not judged: it is listed as `bands_excused`. The `bands_*` rows say how fast the search got on the config as written (`bands_fastest_cycle_s`), what that fails in the bands, and how many steps back the result is; the error stream says how many cycles the search and the bands took.
 
-The EXCT-30 config has corner blending and the shaper on already, so here the optimiser raises the limits and switches the shaper off (both shapers). On the config as written that gives 1.39 s, but with the values at their bounds the belt goes slack and the tool fails `settling` in the dwell. Four steps back, with the jerk as configured, passes: 2.05 s to 1.76 s, the tool 0.055 mm off in the dwell instead of 0.037 mm. The shipped config passes every check in its bands, so nothing is excused (`bands_excused` is empty). The bands took 834 cycles (six settings at 139 each, 69 bounded values), the search 40. The default T-gantry goes from 6.08 s to 3.25 s (3.24 s as written, which fails `settling` in the bands), with 189 cycles of bands.
+The EXCT-30 config has corner blending and the shaper on already, so here the optimiser raises the limits and switches the shaper off (both shapers). On the config as written that gives 1.39 s, but with the values at their bounds the belt goes slack and the tool fails `settling` in the dwell. Four steps back, with the jerk as configured, passes: 2.05 s to 1.76 s, the tool 0.057 mm off in the dwell instead of 0.040 mm. The shipped config passes every check in its bands, so nothing is excused (`bands_excused` is empty). The bands took 906 cycles (six settings at 151 each, 75 bounded values), the search 40. The default T-gantry goes from 6.08 s to 3.25 s, which passes in the bands at the first try, with 81 cycles of bands.
 
 `--nominal` judges the config as written alone, as before: on the EXCT-30 1.39 s. `--runs N` limits the number of cycles of the search (default 40); the bands come on top.
 
 **At the worst corner.** `--worst` judges the result at the worst corner of all bounds at once (as `verdicts --bands --worst`) instead of in the bands, rows `worst_*` in place of `bands_*`. A worst-corner search costs some 2000 cycles where the bands cost 2n + 1, so it is kept down three ways: the search stops at the first batch of runs that fails a check the result is judged on (a failing step costs about as much as its bands); the fastest step is judged first, and where it fails, the steps from the fastest down until one passes (until 17 November a bisection, which could end below a faster step that passes); and each search starts from the worst corners of the step judged before. All runs share the processors. A check the cycle as configured fails at its worst corner is excused, as in the bands; finding that out takes one whole search of the cycle as configured, where the fastest step fails. On the EXCT-30 no step the search took holds at the worst corner: the fastest, 1.390 s, fails `belt-least-tension` and `settling` there, so does every one of the eight steps, the cycle as configured fails `pulley-bearing-life` there already (excused), and the result is the cycle as configured, 2.048 s (`worst_steps_back,,8`): 40 cycles of search and 5371 of worst-corner search, 18 min on 4 threads (21 November 2026). The default T-gantry goes from 6.08 s to 3.38 s (3.25 s in the bands; the search's 3.244 s fails `settling` at the corner), four steps back: 40 cycles of search and 3769 of worst-corner search, 97 min on 16 threads while other jobs ran on the machine (26 November 2026). That is too long for every run, so it is not the default: run it on a result before you build it. In the app, tick "worst corner" beside "with error bands" before you run the optimiser.
 
-**Energy against cycle time.** `--pareto FILE` writes the settings that no other beats in cycle time, energy per cycle from the supply and peak motor utilisation at once, fastest first, as CSV: `cycle_s,energy_j,peak_utilisation,velocity_factor,acceleration_factor,jerk_factor,corner_blending,input_shaping` (the factors on the axes' limits as configured). They come from the settings the search ran anyway that pass every check as written, and six slower ones from the result (acceleration and jerk, and all three limits, at 0.8, 0.6 and 0.4 times). The energy is what the drives drew less what they fed back, plus what the braking resistor burned; with no resistor (no DC link simulated) braking energy counts as fed back. On the EXCT-30 the front runs from 1.39 s at 383 J and a peak utilisation of 0.58 to 2.66 s at 138 J and 0.22; the result's 1.76 s takes 243 J. A slower acceleration saves the kinetic energy a stop burns in the resistor, ½ m v² where the move does not reach its top speed (`a_lower_acceleration_takes_the_hand_calculated_braking_energy_less_from_the_supply`). The app draws the front below the optimiser's table.
+**Energy against cycle time.** `--pareto FILE` writes the settings that no other beats in cycle time, energy per cycle from the supply and peak motor utilisation at once, fastest first, as CSV: `cycle_s,energy_j,peak_utilisation,velocity_factor,acceleration_factor,jerk_factor,corner_blending,input_shaping` (the factors on the axes' limits as configured). They come from the settings the search ran anyway that pass every check as written, and six slower ones from the result (acceleration and jerk, and all three limits, at 0.8, 0.6 and 0.4 times). The energy is what the drives drew less what they fed back, plus what the braking resistor burned and what the drives' own electronics turn to heat; with no resistor (no DC link simulated) braking energy counts as fed back. On the EXCT-30 the front runs from 1.39 s at 770 J and a peak utilisation of 0.58 to 2.66 s at 766 J and 0.22; the least energy is 666 J at 1.85 s, as a slower cycle runs the electronics longer. The result's 1.76 s takes 684 J. A slower acceleration saves the kinetic energy a stop burns in the resistor, ½ m v² where the move does not reach its top speed (`a_lower_acceleration_takes_the_hand_calculated_braking_energy_less_from_the_supply`). The app draws the front below the optimiser's table.
 
 **Lift heights and rounded lifts.** The cycle's geometry is a variable too. A lift, traverse and lower (lift straight up from the pick, traverse at that height, lower straight down to the place; the default T-gantry has two) is tried first as low as `profile.min_clearance_m` allows: that far above the higher of pick and place, and where the config has `obstacles`, that far above the obstacles in the way of the traverse, measured from the machine's collision bodies (see below). The shipped T-gantry configs set it to the lifts they have, so nothing changes there. With an obstacle of 0.1 m:
 
@@ -1210,20 +1210,20 @@ cycle.segment[1-2-3].lift_m,0.3500,0.1500
 cycle.segment[4-5-0].lift_m,0.3500,0.1500
 ```
 
-With the other steps (higher limits, corner blending, input shaping) the cycle takes 2.34 s (2.26 s with `--nominal`, which fails `settling` in the bands; the bands took 189 cycles, the search 40). Lowering alone saves 2.000 s: four Z moves of 0.2 m less at 0.4 m/s (`the_optimiser_lowers_the_lifts_to_the_clearance_and_saves_the_hand_calculated_time`). Segments are counted from 0. Last, once nothing else helps, the optimiser also tries to round a lift's two corners: one segment that goes straight up, through a via point on a spline, and straight down (`via` in [`[[cycle.segment]]`](config-reference.md#cyclesegment)), timed by the path planner, as long as the path keeps the clearance; such a row reads `cycle.segment[1-2-3].via_m,,0.5000 0.3000`. On the default T-gantry it never won: an arch is slower than two stops with corner blending. In the app, "Apply" writes the new cycle into the config (saved, the file is then written without its comments).
+With the other steps (higher limits, corner blending, input shaping) the cycle takes 2.34 s (2.26 s with `--nominal`, which fails `settling` in the bands; the bands took 243 cycles, the search 40). Lowering alone saves 2.000 s: four Z moves of 0.2 m less at 0.4 m/s (`the_optimiser_lowers_the_lifts_to_the_clearance_and_saves_the_hand_calculated_time`). Segments are counted from 0. Last, once nothing else helps, the optimiser also tries to round a lift's two corners: one segment that goes straight up, through a via point on a spline, and straight down (`via` in [`[[cycle.segment]]`](config-reference.md#cyclesegment)), timed by the path planner, as long as the path keeps the clearance; such a row reads `cycle.segment[1-2-3].via_m,,0.5000 0.3000`. On the default T-gantry it never won: an arch is slower than two stops with corner blending. In the app, "Apply" writes the new cycle into the config (saved, the file is then written without its comments).
 
 **Over obstacles.** Where the config has `obstacles`, each lift is lowered no further than its traverse keeps `profile.min_clearance_m` to them with the machine's collision bodies (the T-gantry's Z axis, flange and payload), looked at every millimetre at rest. A box across the traverse puts the lift at its top plus the clearance plus how far the lowest body reaches below the tool. With a 0.1 m box under the middle of the default T-gantry's traverse:
 
 ```text
 $ sim-cli optimise t-gantry --set profile.min_clearance_m=0.05 --set 'obstacles=[{ name = "box", centre_m = [0.65, -0.05, -0.65], size_m = [0.1, 0.2, 0.1] }]'
 setting,before,after
-cycle_s,6.0800,3.0520
+cycle_s,6.0800,4.6000
 ...
 cycle.segment[1-2-3].lift_m,0.3500,0.2521
 cycle.segment[4-5-0].lift_m,0.3500,0.1521
 ```
 
-By hand: the box's top at -0.6 m in the view, the payload's bottom 0.802 m below the tool on the way there, the flange's 0.702 m on the way back: -0.6 + 0.05 + 0.802 = 0.252 m and 0.152 m (without the box both would go down to 0.1 m). The lifts end 0.1 mm higher: the run sways the payload 0.05 mm nearer than the plan at rest, and the bounds a little more, so the optimiser runs such a setting again with the lifts higher by what was missing (`the_optimiser_lifts_each_traverse_over_a_box_across_it_by_hand`). A lift that an obstacle raised is also tried rounded through a via point over the obstacle, its ends as low as pick and place allow; a via point whose planned path comes nearer to an obstacle than the clearance is not run.
+By hand: the box's top at -0.6 m in the view, the payload's bottom 0.802 m below the tool on the way there, the flange's 0.702 m on the way back: -0.6 + 0.05 + 0.802 = 0.252 m and 0.152 m (without the box both would go down to 0.1 m). That is the setting the search ends at, 3.05 s with corner blending and 1.5 times the speeds (`--nominal`). In the bands it fails `settling` and `collision`; two steps back only the lower lifts are left, 4.60 s. The lifts end 0.1 mm higher: the run sways the payload 0.05 mm nearer than the plan at rest, and the bounds a little more, so the optimiser runs such a setting again with the lifts higher by what was missing (`the_optimiser_lifts_each_traverse_over_a_box_across_it_by_hand`). A lift that an obstacle raised is also tried rounded through a via point over the obstacle, its ends as low as pick and place allow; a via point whose planned path comes nearer to an obstacle than the clearance is not run.
 
 **A way round an obstacle.** Where a move without via points (a segment with no `via` of its own) cannot keep `profile.min_clearance_m` on the straight line in axis space, `optimise` looks for one before it varies anything else: a rapidly-exploring random tree (RRT-connect, seeded, so the same config gives the same way) grows through the axis ranges, each edge and via point checked every 3 mm with the machine's collision bodies; the first way found is shortcut and tidied (each via point pulled toward the chord, axis by axis, so the free axes do not wander) and its ends squared (the move arrives at and leaves the pick and the place along the last axis, as a lift does: an oblique landing swings the payload and fails `settling`). Six seeds give up to six ways per blocked leg; they are ranked by planned duration, and the optimiser takes the fastest whose cycle, written as `via` and `corners_m` (straight lines through the points, corners rounded as far as the clearance and the machine's own parts allow, then half, a quarter, none), passes every verdict as configured; if it does not, the next set. The result is the row `cycle.segment[n].via_m` of the changes (`optimised-route` in the app's table). A pick or place that is itself nearer than the clearance to an obstacle is `error-route-end` (the route cannot start or end there: move the obstacle or lower the clearance); a way that does not exist, `error-route-none`; a cycle through a way that brings two parts of the machine nearer than the clearance, `error-route-own` (only for what the ways add: a cycle that kept its own parts too near as it was configured, such as the delta-h4's at 0.0345 m, gets its ways and is refused afterwards like any cycle that fails as configured, `ways_are_given_for_a_cycle_whose_own_parts_were_too_close_as_it_was`). The six seeds search on threads of their own, so a blocked move costs the time of one search. Tests: `a_box_across_a_straight_traverse_gets_a_way_over_it_that_keeps_the_clearance_by_hand` (the T-gantry, a hand route over the box keeps 48 mm), `a_post_across_the_portals_diagonal_gets_a_way_round_it_as_good_as_the_one_by_hand` (the xyz-portal, the post's hand detour keeps 81.6 mm), `the_optimiser_goes_on_from_the_way_the_router_gave_a_box_across_the_traverse`, `a_move_into_an_obstacle_or_behind_a_wall_is_refused_with_its_own_message`. The fastest way of each blocked move is then made quicker: its via points are moved one coordinate at a time (steps of 8 % and 2 % of the axis range, at most 36 trials) wherever the planner's time along it falls and the clearance holds; on the T-gantry box the first segment's two legs take about 4.1 s against 5.5 s for the hand route over the box, 5.5 s without that step (`a_box_across_a_straight_traverse_gets_a_way_over_it_that_keeps_the_clearance_by_hand`). Limits: the search is over straight lines in axis space and the polish only moves points a little (it stays on the side of the obstacle the search chose), so the way is quick, not time-optimal; obstacles are fixed boxes; a segment that has its own `via` is left as written.
 
@@ -1358,17 +1358,17 @@ Every check passes. With `--bands` one fails at a bound of an estimate: the pull
 
 ```text
 $ sim-cli verdicts delta-linear --set geometry.column_incline_deg=-20
-pulley-torque,1,4.519,5.000,ok,N m,estimate,
-belt-tooth-load,1,0.9022,1.000,ok,1,estimate,
-settling,,0.00004159,0.0005000,ok,m,catalogue,
-guide-load,1,32.63,3050,ok,N,catalogue,
+pulley-torque,1,4.274,5.000,ok,N m,estimate,
+belt-tooth-load,1,0.8533,1.000,ok,1,estimate,
+settling,,0.00003183,0.0005000,ok,m,catalogue,
+guide-load,1,33.04,3050,ok,N,catalogue,
 singularity,,3.715,5.000,ok,1,estimate,
 ...
 ```
 
-Leaning out, the columns run nearly along the rods: the guides carry less (32 N against 115 N upright), the condition number rises (3.72 against 3.28) and so do the motors' torques. Leaning in by 10° every check passes (guide 149 N); by 20° with `workspace.max_rod_angle_deg=65` too, but the pulley bearing of column 1 (16131 h against 20000 h; the guide carries 167 N).
+Leaning out, the columns run nearly along the rods: the guides carry less (33 N against 110 N upright), the condition number rises (3.72 against 3.28) and so does the peak torque of motor 1. Leaning in by 10° every check passes (guide 138 N); by 20° with `workspace.max_rod_angle_deg=65` too, but the pulley bearing of column 1 (16250 h against 20000 h; the guide carries 153 N).
 
-What the linear delta does not have: the rods' own rotational inertia, elastic frame, rods and joints, a fourth axis, the guides' moments, and warming belts and pulleys (its guides warm with `effects.part_heating`: 9.1 K on the cycle). Trace replay and fit take it, the fit in its motors' coordinates as on the D3. See the [model reference](model-reference.md#linear-delta).
+What the linear delta does not have: an elastic frame, elastic rods and joints, a fourth axis, the guides' moments, and warming belts and pulleys (its guides warm with `effects.part_heating`: 9.6 K on the cycle). Trace replay and fit take it, the fit in its motors' coordinates as on the D3. See the [model reference](model-reference.md#linear-delta).
 
 ### The parallel SCARA
 
@@ -1417,10 +1417,10 @@ next wafer and settle, lift it, draw it back to r = 0.05 m: 7.76 s.
 $ sim-cli verdicts wafer-handler
 motor-peak,1,0.06881,1.000,ok
 ...
-settling,,0.000006229,0.0001500,ok
-settling-angle,,0.00002241,0.0002000,ok
+settling,,0.000006230,0.0001500,ok
+settling-angle,,0.00002240,0.0002000,ok
 wafer-slip,,1.818,2.452,ok
-effector-direction,,0.000004766,0.0005000,ok
+effector-direction,,0.000004767,0.0005000,ok
 elbow-band-slack,,0.06434,0.5000,ok
 wrist-band-slack,,0.01162,0.5000,ok
 singularity,,1.226,4.000,ok
@@ -1936,10 +1936,10 @@ A spline can swing past its via points: between them the curve bulges outwards, 
 $ sim-cli analyze t-gantry --path corner.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,...
-a,2.128000,0.539364,...,1.386e-4,4.689e-5,1.861e-4,0.000e0,...
+a,2.128000,0.601310,...,1.632e-4,9.349e-5,1.918e-4,0.000e0,...
 
 $ sim-cli analyze t-gantry --path corner.path --time-optimal
-a,1.658000,0.705184,...,1.847e-4,5.436e-5,2.596e-4,0.000e0,...
+a,1.658000,0.801090,...,2.012e-4,9.642e-5,2.646e-4,0.000e0,...
 ```
 
 For a path, `cycle_s` is the planned duration plus 0.3 s of rest at the end, so that the settling of the tool counts.
@@ -1956,7 +1956,7 @@ Two planners time the path:
 | Where a spline meets a line or an arc | The curvature steps, so it slows down as from a line into an arc; with `profile.path_tolerance_m` the spline's end is eased to the curvature of its neighbour, and the junction is passed at speed (below) | The same |
 | Model used to plan | None, only the axis limits | The rigid model: no friction, no belt stretch |
 
-The time-optimal plan keeps every motor within its curve less the reserve and within its maximum speed, and every axis within its jerk limit at every planned pose. With the default jerk limit of 100 m/s³ the jerk decides nearly everywhere: the example's motors turn at up to 397 rad/s, below their limit of 420 rad/s less 1 %, and ask for at most 0.19 of the torque available at their speed (`utilisation`). A higher jerk limit makes it faster (0.69 s plus rest at 2000 m/s³).
+The time-optimal plan keeps every motor within its curve less the reserve and within its maximum speed, and every axis within its jerk limit at every planned pose. With the default jerk limit of 100 m/s³ the jerk decides nearly everywhere: the example's motors turn at up to 397 rad/s, below their limit of 420 rad/s less 1 %, and ask for at most 0.21 of the torque available at their speed (`utilisation`). A higher jerk limit makes it faster (0.69 s plus rest at 2000 m/s³).
 
 Reading the result:
 
@@ -1972,7 +1972,7 @@ $ sim-cli analyze t-gantry --path corner.path --set profile.path_tolerance_m=0.0
 The planned path is off the given lines and arcs by up to 0.1000 mm (transition curves, and arcs that end beside their stated end).
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,...
-a,1.890000,0.539299,...,8.534e-5,...
+a,1.890000,0.601296,...,1.225e-4,...
 ```
 
 1.89 s instead of 2.13 s, with every axis still within its velocity, acceleration and jerk limit. The rules:
@@ -2000,10 +2000,10 @@ line,0.55,0.05
 $ sim-cli analyze t-gantry --path curve.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,...
-a,2.101000,0.538214,...,1.494e-4,4.837e-5,1.862e-4,0.000e0,...
+a,2.101000,0.599321,...,1.676e-4,9.412e-5,1.919e-4,0.000e0,...
 
 $ sim-cli analyze t-gantry --path curve.path --time-optimal
-a,1.640000,0.590070,...,1.861e-4,6.735e-5,1.942e-4,0.000e0,...
+a,1.640000,0.661676,...,2.050e-4,1.040e-4,2.050e-4,0.000e0,...
 ```
 
 2.101 s within the axis limits and 1.640 s as fast as the motors allow, both with 0.3 s of rest. The curve leaves the first line horizontally and arrives on the last one going straight down, but with the curvature its via points ask for, so the path slows down at both junctions as into an arc. With `--set profile.path_tolerance_m=0.0001` the spline's ends are eased: near each junction the spline is bent so that its curvature there is that of the line (0), over a length l = sqrt(tolerance / (0.01728 dk)) for a step dk of the curvature, at most half the span, and only as long as the speed needs. The via points stay where they are; the spline moves by at most the tolerance. Here: 1.985 s within the axis limits and 1.521 s as fast as the motors allow. The eased part changes its curvature about nine times as fast as a clothoid of the same length would, so it is passed more slowly than a transition curve between a line and an arc (see the [model reference](model-reference.md#transition-curves-profilepath_tolerance_m)).
@@ -2035,12 +2035,12 @@ $ sim-cli run single-axis --move 0.9 --time 1.5 --out run.csv --set "effects.cra
     --set "effects.drive_monitoring=true" \
     --set 'obstacles=[{name="wall",centre_m=[0.75,-0.03,0.06],size_m=[0.1,0.2,0.2]}]'
 Planned path: least clearance to the obstacles -115.0 mm
-Planned path: first contact with an obstacle at the pose 0.4700
+Planned path: first contact with an obstacle at the pose 0.4705
 Run: least clearance to the obstacles -0.4 mm
 Run: first contact with an obstacle (name: time, speed of the tool, pose) wall: 0.4701 s, 1.0000 /s, 0.4700
-Run: largest contact force, contact force now and impact energy 9821.9 N, 0.0 N, 3.0596 J
-Run: the drives tripped (monitor: motor, time; fault reaction per motor) following error beyond its window: m, 0.4780 s; m: OFF3, the speed ramps down on the fast-stop ramp
-Run: stopping distance per axis from the trip (the machine stood at) 0.0001 (0.5009 s)
+Run: largest contact force, contact force now and impact energy 9967.6 N, 0.0 N, 3.0574 J
+Run: the drives tripped (monitor: motor, time; fault reaction per motor) following error beyond its window: m, 0.4790 s; m: OFF3, the speed ramps down on the fast-stop ramp
+Run: stopping distance per axis from the trip (the machine stood at) 0.0001 (0.5039 s)
 ```
 
 - `run` says before the run what the move, path or cycle keeps from the obstacles as planned, and after it the run's least clearance and its first contact: when, how fast the tool went and where; with the crash the largest contact force, the force now and the impact energy; and when the drives tripped, which monitor of which motor, how each drive stops and how far each axis went from the trip until the machine stood. Nothing is said without obstacles or a trip.
@@ -2251,7 +2251,7 @@ $ sim-cli run delta-d3 --path pick.mod --time-optimal
 A path file, a program or a drawing is read in the machine's coordinates, unless a frame says where its zero point lies:
 
 ```text
-$ sim-cli analyze delta-d3 --path pocket.nc --frame 0.05,0,-0.8,0,0,0.785
+$ sim-cli analyze delta-d3 --path pocket.nc --frame -0.25,-0.25,-1.05,0,0,0.785
 ```
 
 `--frame X,Y,Z[,RX,RY,RZ]` (m and rad) is `program.frame_origin_m` and `program.frame_turn_rad` of the config: the file's zero point in the machine's coordinates, and a turn about the machine's x, then y, then z axis. Arcs stay arcs, also where the frame tilts their plane; an arm's orientation turns with the frame, and so does a tool's axis `c` where the frame turns about z only. A gantry with the axes x and z takes a frame that keeps the path in its plane (a shift in x and z, a turn about y); any other is refused.
@@ -2420,7 +2420,7 @@ run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_fre
 ,m,178.1,60.0,11.61,1.598,253.5,,ok
 start.pose=[0.9] effects.payload=false,m,142.1,64.2,11.45,1.501,211.8,,ok
 belt.damping_n_s_m=50.0,m,184.3,51.7,11.66,1.633,231.7,,ok
-belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,,ok
+belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,9.71,ok
 ...
 ```
 
@@ -2513,13 +2513,13 @@ What it does on the EXCT-30 cycle. The config has the shaper on, at a fixed 25 H
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml --set effects.input_shaping=false
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,...,path_error_peak_m,...,dwell_error_peak_m
-a,1.852000,...,5.366e-4,...,8.226e-5
+a,1.852000,...,5.341e-4,...,6.422e-5
 
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
-a,2.048000,...,4.405e-4,...,6.780e-5
+a,2.048000,...,4.408e-4,...,4.048e-5
 ```
 
-With the shapers the tool is 0.037 mm off its target in the dwell instead of 0.063 mm, and the cycle takes 2.048 s instead of 1.852 s.
+With the shapers the tool is 0.040 mm off its target in the dwell instead of 0.064 mm, and the cycle takes 2.048 s instead of 1.852 s.
 
 The tool swing after a traverse is the signal `axis.x.tool_deflection` of `run`.
 
@@ -2649,7 +2649,7 @@ The app has it in the tab Design ("Learn the cycle"), Python as `learn`, MCP as 
 $ sim-cli run single-axis --cycle --time 2.5 --set effects.payload=false --set mass.carriage_kg=5.5 --out measured.csv
 $ sim-cli replay single-axis --trace measured.csv --set effects.payload=false --out overlay.csv
 motor,torque_rms_nm,torque_peak_nm,following_error_rms_rad,following_error_peak_rad
-m,2.250364e-2,6.565693e-2,4.450553e-4,3.214068e-3
+m,2.242268e-2,6.696095e-2,5.191880e-4,3.359738e-3
 ```
 
 The replay starts from the trace's own state, whatever the config's start pose: at rest at a pose before the first row, it runs up to the first row's position setpoint at the first row's measured speed (a smooth run-up of 0.25 s or more, within a quarter of each axis's acceleration limit), so a trace cut out of a longer motion replays without the jolt of a start from rest; behind the last row the motion carries on, it is not forced to rest. The setpoints of a trace are the drives': the config's input shaper and fieldbus, which lie before the drives, do not act on them a second time. The pose the run-up starts at has to be within the axes' ranges. Where the source records its setpoint in the same cycle as the position it is compared with (the simulator's trace holds the setpoint the drive worked with up to the row, the one of the cycle before), give the setpoint `time_offset_s` = one position cycle in the mapping, so that the following errors compare.
@@ -2665,18 +2665,18 @@ time,motor.m.torque_measured,motor.m.torque_simulated,motor.m.speed_measured,mot
 ```text
 $ sim-cli fit single-axis --trace measured.csv --set effects.payload=false
 quantity,of,config,fitted,standard_error,units
-moved_mass_kg,x,6.558209e0,8.076527e0,6.385e-3,kg
-viscous_friction_n_s_m,x,2.677421e1,2.607151e1,9.160e-2,N s/m
-coulomb_friction_n,x,2.135671e1,2.209061e1,8.209e-2,N
-constant_force_n,x,3.511466e-3,5.240430e-3,2.413e-2,N
-presliding_stiffness_n_m,x,6.240968e5,6.583902e5,1.200e5,
-Moved mass, axis x: +1.518 kg ± 0.006. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
-Viscous friction, axis x: × 0.974 ± 0.003. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Coulomb friction, axis x: × 1.034 ± 0.004. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Constant force, axis x: +0.002 N ± 0.024. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
+moved_mass_kg,x,6.527523e0,8.046991e0,6.278e-3,kg
+viscous_friction_n_s_m,x,4.928481e1,4.868112e1,8.593e-2,N s/m
+coulomb_friction_n,x,2.602738e1,2.666351e1,7.641e-2,N
+constant_force_n,x,1.159633e-2,1.240707e-2,2.386e-2,N
+presliding_stiffness_n_m,x,7.862113e5,7.982691e5,3.398e5,
+Moved mass, axis x: +1.519 kg ± 0.006. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
+Viscous friction, axis x: × 0.988 ± 0.002. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Coulomb friction, axis x: × 1.024 ± 0.003. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Constant force, axis x: +0.001 N ± 0.024. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
 ```
 
-Per axis, a least-squares fit of force = mass × acceleration + viscous × speed + Coulomb × sign(speed) + constant. The same estimate is run on the trace (`fitted`) and on the config's own simulation of the same setpoints (`config`). The difference between the two is what the config is off by: here +1.518 kg, for a true 1.5 kg. The last column names each row's unit (the axis's own: kg m², N m s/rad and N m on a rotary axis). The advice lines go to the error stream. No config is edited.
+Per axis, a least-squares fit of force = mass × acceleration + viscous × speed + Coulomb × sign(speed) + constant. The same estimate is run on the trace (`fitted`) and on the config's own simulation of the same setpoints (`config`). The difference between the two is what the config is off by: here +1.519 kg, for a true 1.5 kg. The last column names each row's unit (the axis's own: kg m², N m s/rad and N m on a rotary axis). The advice lines go to the error stream. No config is edited.
 
 Where the trace shows them, three rows of what the friction does beyond its sliding level follow, each estimated alike on the trace and on the replay: `held_force_n`, the force the axis holds at rest after its last motion (a friction smoothed through zero holds none, one that sticks holds what the loops wound up at the stop); `breakaway_force_n`, the friction at 1 to 5 % of the top speed while the speed falls towards a stop or a reversal, against the Coulomb value (above it where the friction rises towards rest); `presliding_stiffness_n_m`, from the travel over which the friction turns through zero at each reversal (Dahl's law: level · ln 2 / σ). They are compared, not advised: the guides' presliding state is `effects.slide_presliding` on the joint kit's slides, the LuGre bristles on the single axis and the gantries. The trace cannot tell the guides' friction from the motor's or a screw nut's: both act as a sign of the speed, so the fit gives their sum. A rigid fit needs the axis to move both ways (above). The three rows are there only where the trace tells them, in the CLI, in Python's `fit` and in the app alike: the held force after a stretch at rest of at least 0.1 s past its first 0.1 s that follows a motion; the breakaway force on at least ten windows (110 rows at 1 ms) of slow stretches towards a stop or reversal; the presliding stiffness from at least two reversals the trace resolves, and only where its standard error is below its value. On a machine whose friction has no presliding state (a Coulomb step smoothed over speed, LuGre bristles) the presliding row still reads, as a Dahl σ, how far the axis travels while its friction turns, the drive train's give and the loops' lag included: a value to compare with the replay's, not one to set. Not fitted in the motors' coordinates (the delta, the SCARA, the arm).
 
@@ -2686,19 +2686,19 @@ Where the trace shows them, three rows of what the friction does beyond its slid
 $ sim-cli run delta-d3 --trajectory swing.csv --time 8 --out swing-trace.csv --set mass.payload_kg=4 --set joint.friction_coulomb_nm=0.6 --set joint.friction_viscous_nm_s_rad=0.1
 $ sim-cli fit delta-d3 --trace swing-trace.csv
 quantity,of,config,fitted,standard_error,units
-payload_factor,payload,9.950890e-1,1.329952e0,2.678e-3,
-added_inertia_kg_m2,1,1.911730e-6,7.229015e-7,2.235e-6,
-viscous_friction_nm_s_rad,1,5.324047e-3,5.447034e-3,2.083e-5,
-coulomb_friction_nm,1,1.073096e-1,1.223851e-1,4.643e-4,
-constant_torque_nm,1,-1.529438e-3,-1.119261e-3,8.429e-4,
+payload_factor,payload,9.961719e-1,1.329729e0,2.878e-3,
+added_inertia_kg_m2,1,1.226858e-6,1.067072e-6,2.903e-6,
+viscous_friction_nm_s_rad,1,5.323148e-3,5.448180e-3,2.706e-5,
+coulomb_friction_nm,1,1.073013e-1,1.223228e-1,6.033e-4,
+constant_torque_nm,1,-1.192480e-3,-1.175025e-3,9.452e-4,
 ...
-Payload: × 1.337 ± 0.003. Scale the payload's mass by this factor.
+Payload: × 1.335 ± 0.003. Scale the payload's mass by this factor.
 ...
-Coulomb friction at motor 1: +0.0151 N m ± 0.0005. Add this, at the motor shaft, to the Coulomb friction of the motor and its joint; the trace cannot tell it from gearbox losses.
+Coulomb friction at motor 1: +0.0150 N m ± 0.0006. Add this, at the motor shaft, to the Coulomb friction of the motor and its joint; the trace cannot tell it from gearbox losses.
 ...
 ```
 
-The payload's factor is 1.330 / 0.995 = 1.337 for a true 4 / 3; the joints' Coulomb friction, doubled from 0.3 to 0.6 N m at the joint, is +0.015 N m at the motor behind the gearbox of 20 (0.3 / 20, the SP+ 100's teeth taken as loss-free with its no-load torque on), and comes out 0.0151 to 0.0152 ± 0.0005 on the three motors. (This trace has no noise; the test `the_delta_fit_finds_a_heavier_payload_and_more_joint_friction` fits the same motion with noise.) Pairs of values whose estimates correlate by more than 0.95 are named on the error stream (`Not told apart by this trace: ...`): only their sum is known. A factor on the rest of the rigid model (arms, platform) is not fitted: on the delta it was one with the motors' added inertias and constant torques. A rotor and its arm's own inertia about the joint are one added inertia. On strain wave gears (the SCARA's, efficiency 0.75) the losses grow with a heavier payload's torque and show as Coulomb friction on the joint that carries it.
+The payload's factor is 1.330 / 0.996 = 1.335 for a true 4 / 3; the joints' Coulomb friction, doubled from 0.3 to 0.6 N m at the joint, is +0.015 N m at the motor behind the gearbox of 20 (0.3 / 20, the SP+ 100's teeth taken as loss-free with its no-load torque on), and comes out 0.0150 to 0.0155 ± 0.0009 on the three motors. (This trace has no noise; the test `the_delta_fit_finds_a_heavier_payload_and_more_joint_friction` fits the same motion with noise.) Pairs of values whose estimates correlate by more than 0.95 are named on the error stream (`Not told apart by this trace: ...`): only their sum is known. A factor on the rest of the rigid model (arms, platform) is not fitted: on the delta it was one with the motors' added inertias and constant torques. A rotor and its arm's own inertia about the joint are one added inertia. On strain wave gears (the SCARA's, efficiency 0.75) the losses grow with a heavier payload's torque and show as Coulomb friction on the joint that carries it.
 
 **Links of an arm or a SCARA, and a payload that comes and goes.** On a machine built from a URDF chain the regressor also has per link the change of the rigid torques with its mass, first moment and inertia doubled (`link_mass_factor`) and with its first moment along x, y or z of its frame changed (`link_first_moment_x_kg_m`, ...), the link's other parameters kept; the torques are linear in each. Which of these a trace tells apart, the fit finds itself: it takes the payload's and the motors' values, then each link's, keeping a value only where no value's variance is then inflated by more than 100 (`identify::WEAK`) by the others'; every other one is folded into those before it and reported in what it combines (`fit-combined`), or as having no effect at all (`fit-no-effect`: a link's first moment along its own joint's axis). On the SCARA: arm 1's mass factor adds 0.3048 / 100² = 3.048e-5 kg m² to motor 1's inertia and nothing else; the quill's and the flange's enter the payload's with 1.5 / 3 and 1 / 3 (one mass on one axis). With arm 2 1.25 and the quill 1.5 times heavier than the config, the payload's value changes by + 0.445 ± 0.007, which those shares make 0.441. On the six-axis arm (gears rigid) link 2's mass factor is a value of its own: + 0.577 ± 0.013 for 1.2 times link 2 and 1.3 times link 3 (0.565 through the shares); with its gears elastic, as shipped, + 0.558 ± 0.025, the load put where each gear's twist holds it. With the shoulder held still it is folded, and named so. A payload picked or dropped during the trace is found in the torques and fitted before and after (`payload_step_s`): on the delta a pick at 3.5 s came out at 3.503 s, × −0.01 ± 0.01 before and × 0.99 ± 0.01 after; a pick at 2.5 s and a drop at 5.5 s in one trace at 2.489 and 5.502 s, × 0.006, 0.990, 0.007. On the fit per axis a step is the change of the payload's factor on each axis (`fit-axis-payload-step`). In the app's trace panel the links' rows carry the link's name, and the step its own row.
 
@@ -2708,12 +2708,12 @@ The payload's factor is 1.330 / 0.995 = 1.337 for a true 4 / 3; the joints' Coul
 $ sim-cli sweep single-axis --from 50 --to 130 --count 30 --amplitude 1.5 --set belt.stiffness_ea_n=3.5e5 --out sweep.csv
 $ sim-cli fit single-axis --sweep sweep.csv --amplitude 1.5
 quantity,of,config,fitted,standard_error,units
-resonance_hz,m,8.452246e1,7.242377e1,1.285e0,Hz
-resonance_damping,m,7.932269e-2,7.912026e-2,,
-Stiffness between motor and load: × 0.699 ± 0.029. Scale the belt stiffness by this factor. It holds only once the masses are right, so correct those first and sweep again.
+resonance_hz,m,8.465861e1,7.554560e1,1.328e0,Hz
+resonance_damping,m,5.625538e-2,5.947140e-2,,
+Stiffness between motor and load: × 0.776 ± 0.030. Scale the belt stiffness by this factor. It holds only once the masses are right, so correct those first and sweep again.
 ```
 
-The sweep file needs the columns `frequency_hz` and `gain_rad_s_per_nm` (motor torque to motor speed). `fit` runs the same sweep on the config, at the frequencies of the file, on motor `--sweep-motor N` (default 0) with `--amplitude NM` (default as for `sweep`), and compares where the dip is. Where the response has more than one dip (the T-gantry has three, near 22, 62 and 107 Hz), the one lowest in frequency is compared, in both. The "measured" belt here has 0.7 times the stiffness; the fit says 0.699 ± 0.029.
+The sweep file needs the columns `frequency_hz` and `gain_rad_s_per_nm` (motor torque to motor speed). `fit` runs the same sweep on the config, at the frequencies of the file, on motor `--sweep-motor N` (default 0) with `--amplitude NM` (default as for `sweep`), and compares where the dip is. Where the response has more than one dip (the T-gantry has three, near 22, 62 and 107 Hz), the one lowest in frequency is compared, in both. The "measured" belt here has 0.776 times the config's stiffness (350 000 N of 451 250 N); the fit says 0.776 ± 0.030.
 
 **Fit, stage 2 without a sweep: belt stiffness from the moves.**
 
@@ -2722,11 +2722,11 @@ $ sim-cli run single-axis --cycle --time 3 --out cycle.csv --set belt.stiffness_
 $ sim-cli fit single-axis --trace cycle.csv --stiffness --set effects.payload=false
 quantity,of,config,fitted,standard_error,units
 ...
-stiffness_factor,belt.stiffness_ea_n,1.000000e0,6.890983e-1,5.773e-3,
-ringing_rms_nm,belt.stiffness_ea_n,,5.843467e-3,,
-ringing_left_rms_nm,belt.stiffness_ea_n,,1.036157e-4,,
+stiffness_factor,belt.stiffness_ea_n,1.000000e0,7.746291e-1,7.816e-3,
+ringing_rms_nm,belt.stiffness_ea_n,,5.802563e-3,,
+ringing_left_rms_nm,belt.stiffness_ea_n,,3.569689e-4,,
 ...
-Stiffness between motor and load, from the moves: × 0.689 ± 0.006. ...
+Stiffness between motor and load, from the moves: × 0.775 ± 0.008. ...
 ```
 
 `--stiffness` replays the trace with the belts' stiffness (`belt.stiffness_ea_n`, or the key `--stiffness-key` names) times a factor and takes the factor whose motor torques ring as the trace's do: torques less their mean over ±10 ms, least squares over all motors and rows; nine replays from 0.25 to 4, then parabolas through seven replays twice (24 in all, about 1 s on the single axis). The replay has the config's loops, filters and friction, which damp the ringing as they do on the machine. The standard error comes from the curvature of the sum of squares and from how far the replays scatter about the parabola. The rows `ringing_rms_nm` and `ringing_left_rms_nm` are the ringing in the trace and what the fitted replay leaves of it. A trace whose moves do not ring the belt enough is refused, exit code 2: `No stiffness from this trace: its moves do not ring the load on its springs enough against the noise ...`, where the standard error is above a tenth of the factor or the best factor lies at an end of 0.25 to 4. On the single axis with noise a move of 2 mm at 1 m/s³ and 0.2 m/s² is refused; two moves of 0.8 m at the config's limits give 0.708 ± 0.015 for 0.7.
@@ -2749,8 +2749,8 @@ What the fit can and cannot recover:
 ```text
 $ sim-cli replay single-axis --trace measured.csv --set effects.payload=false --tolerance torque_rms_nm=0.005,torque_peak_nm=0.02
 motor,quantity,value,limit,result
-m,torque_rms_nm,2.250364e-2,5.000000e-3,FAIL
-m,torque_peak_nm,6.565693e-2,2.000000e-2,FAIL
+m,torque_rms_nm,2.242268e-2,5.000000e-3,FAIL
+m,torque_peak_nm,6.696095e-2,2.000000e-2,FAIL
 ```
 
 **Writing a fit back.** `fit ... --write FILE` writes the config (the file of `--config` with the `--set` values and parts of the command line, else the machine's default) to FILE with every fitted quantity that is exactly one key of it set to the fitted value, and `bounds.KEY = [value - K * error, value + K * error]` beside it, K from `--sigmas K` (2 by default: about 95 % of a normal error). A bound is pulled in where the machine would refuse it (a stiffness must stay above 0). Today that is the factor on the stiffness of `--stiffness` (value = the config's value times the factor, error likewise). The payload's factor of a joint fit (`payload_factor`) is not written: on a cycle that picks and places, the trace holds the payload part of the time and the factor is a share of that time as much as of the mass (the delta's cycle run with 4 kg against its 3 kg came out at 0.72 ± 0.28 times the config's). The other quantities are the trace's values of what several keys make up (the moved mass of an axis is carriage and payload and whatever else moves; a friction that the guide and the motor share), so no single key can take the difference without a guess of how it splits; each is listed on the error stream with that reason and not written. A key that a named part (`[parts]`) sets is not written either, because the part would overwrite it. Nothing is written where the fit failed or nothing can be written, and FILE is overwritten only where you name it (name the input config to update it in place). The comments of a written file are not kept, and its keys come in alphabetical order within their tables (the values are the same). `verdicts --bands` reads the written bounds like any others. Not for `fit --dataset`.
@@ -3036,7 +3036,7 @@ The signals:
 $ sim-cli run t-gantry --move 0.5,0.2 --time 1.5 --disable-at 0.5 --out disable.csv
 ```
 
-In that run the Z axis is at 0.2276 m at 0.498 s, moving, and rests at 0.2190 m at 1.498 s: a brake that engages at speed slips with its torque (`motor.brake_torque_nm`) and no more until the axis stands. With `--set effects.holding_brake=false` it falls to the lower hard stop (z = −0.00008 m at 1.498 s). A move or cycle under way is dropped, not resumed. While the drives are off their windings cool (with `effects.winding_heating`, by the factor e every `motor.thermal_time_constant_s`), and a DC link above the bus level, after a trip, discharges through its bleeder with `ratings.dc_link_discharge_time_constant_s` (130 s, an estimate) down to the bus level.
+In that run the Z axis is at 0.2275 m at 0.498 s, moving, and rests at 0.2198 m at 1.498 s: a brake that engages at speed slips with its torque (`motor.brake_torque_nm`) and no more until the axis stands. With `--set effects.holding_brake=false` it falls to the lower hard stop (z = −0.00013 m at 1.498 s). A move or cycle under way is dropped, not resumed. While the drives are off their windings cool (with `effects.winding_heating`, by the factor e every `motor.thermal_time_constant_s`), and a DC link above the bus level, after a trip, discharges through its bleeder with `ratings.dc_link_discharge_time_constant_s` (130 s, an estimate) down to the bus level.
 
 ## Connect a PLC over OPC UA
 
@@ -3414,7 +3414,7 @@ recalculated by a test. A lesson is a file in `lessons/` with its texts in the a
 
 ### Modes, the coloured path, the workspace's quality and the error bands
 
-**Modes at the pose** (top of the Tuning tab). "Find the modes" asks the machine for its modes at the pose its setpoint stands at and lists them: the frequency and damping the machine reports (the ones the input shaper takes; most machines take the drive as holding the motor, so these are the modes with the pulley held), the mode of the linearised model the shape is of, where the shape comes from, and the kinds of stiffness that hold at least 5 % of its strain energy (belt, gearbox, guide, frame, base, link). Where the machine gives a shape of its own (`Machine::mode_shape`, the lowest mode on most), that one is shown; for every other mode the shape is the eigenvector of the small-motion problem of the elastic model at that pose: the machine's equations are differentiated by central differences at rest, their torques held, its gears in contact (no play, lost motion or hysteresis: at rest a gear stands in its play, joined to nothing) and without friction, as the reported modes have them, once with the motors free and once with the rotors held (the states that move a motor's angle or speed kept at rest, as the reported modes have them), and of the two the oscillation nearest the reported mode is taken, found by inverse iteration; a real eigenvalue (a friction's slope at rest, which damps without swinging) is never taken. Its own frequency and damping are in the column "Linearised"; they differ from the reported ones where the motors' being free matters. The stiffness shares come from the reported frequency: each kind's stiffnesses in the config are made 10 % stiffer and the share is twice the change of ln f over ln 1.1 (Rayleigh), so they add up to 1 where every stiffness the mode lives in is one of these kinds. "Show" swings that mode in the 3D view, at one swing a second and as large as the exaggeration slider says, with its frequency by the tool; "Show" again goes back to the machine's own mode. On the single belt axis the two-mass mode (carriage against pulley and rotor) comes out with the frequency and the motor-to-carriage amplitude of the hand calculation of three masses on two springs (`the_belt_axis_two_mass_mode_has_the_hand_calculated_shape`). The same as CSV: `sim-cli modes MACHINE --shapes` writes per mode the reported and linearised frequency and damping, the shape's source, the stiffness shares and the shape, per state its real and imaginary part.
+**Modes at the pose** (top of the Tuning tab). "Find the modes" asks the machine for its modes at the pose its setpoint stands at and lists them: the frequency and damping the machine reports (the ones the input shaper takes; most machines take the drive as holding the motor, so these are the modes with the pulley held), the same mode in the linearised model, where the shape comes from, and the kinds of stiffness that hold at least 5 % of its strain energy (belt, gearbox, guide, frame, base, link). Where the machine gives a shape of its own (`Machine::mode_shape`, the lowest mode on most), that one is shown; for every other mode the shape is the eigenvector of the small-motion problem of the elastic model at that pose: the machine's equations are differentiated by central differences at rest, their torques held, its gears in contact (no play, lost motion or hysteresis: at rest a gear stands in its play, joined to nothing), on their K1 (a gear wound up by a weight stands on K2 or K3: the six-axis arm's lowest mode would come out at 9.1 Hz for the reported 7.1) and without friction, as the reported modes have them, with the rotors held (the states that move a motor's angle or speed kept at rest) or, for a single joint's two masses, free. Which of its modes is the reported one is told by the shape, not by the frequency: inverse iteration starts from the shape the machine reckons with itself (`Machine::mode_shapes`), and the mode it finds counts where at least 90 % of its kinetic energy is in that shape (the modal assurance criterion weighted with the masses, over the coordinates both have; on the shipped machines at least 94 %), it swings at all (a friction's slope at rest only damps) and its frequency is within 5 % of the reported one. Its own frequency and damping are in the column "Linearised". "None within 5 %" there says that the linearised model has no such mode at that frequency; the shape shown is then the one the machine itself reckons with. On the shipped machines that is the H4's tool turning on its amplifier's spring (76.46 Hz), a mode of that part alone with the slide held, while in the model at rest the tool stands in the amplifier's play. The winder's and the overhead crane's modes are given without shapes; those alone are matched by frequency. The stiffness shares come from the reported frequency: each kind's stiffnesses in the config are made 10 % stiffer and the share is twice the change of ln f over ln 1.1 (Rayleigh), so they add up to 1 where every stiffness the mode lives in is one of these kinds. "Show" swings that mode in the 3D view, at one swing a second and as large as the exaggeration slider says, with its frequency by the tool; "Show" again goes back to the machine's own mode. On the single belt axis the two-mass mode (carriage against pulley and rotor) comes out with the frequency and the motor-to-carriage amplitude of the hand calculation of three masses on two springs (`the_belt_axis_two_mass_mode_has_the_hand_calculated_shape`). The same as CSV: `sim-cli modes MACHINE --shapes` writes per mode the reported and linearised frequency and damping, the shape's source (`machine`, `linearised` or `none`; the linearised frequency and damping are empty where that model has no such mode), the stiffness shares and the shape, per state its real and imaginary part.
 
 ![The mode list on the T-gantry, its second mode swinging](images/app-modes.png)
 

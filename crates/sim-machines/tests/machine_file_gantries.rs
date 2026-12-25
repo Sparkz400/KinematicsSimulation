@@ -350,7 +350,8 @@ fn the_gantry_and_rotary_files_pass_the_standard_suite() {
         let shipped = file(name);
         let mut configs = Vec::new();
         for elastic in [true, false] {
-            let mut cfg = shipped.config();
+            // The gearboxes' drag and lost motion and the shafts' stiction lose energy as well.
+            let mut cfg = sim_core::testkit::by_hand(shipped.config());
             for effect in [
                 "belt_damping",
                 "guide_friction",

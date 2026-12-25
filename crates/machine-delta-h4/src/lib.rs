@@ -2778,6 +2778,33 @@ impl Machine for H4 {
         self.modes_with(tool_pose, false)
     }
 
+    /// The arms' modes leave the tool out where it is on the amplifier's spring (`modes_at`), whose own mode holds the
+    /// slide (`amplifier_mode`).
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let mut out: Vec<(Mode, Vec<f64>)> = Vec::new();
+        for (hz, damping, v) in self.modes_at(tool_pose, false) {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[..4].copy_from_slice(&v[..4]);
+            if self.amplifier.is_some() {
+                shape[self.turn_at()] = f64::NAN;
+            }
+            if self.bending.is_some() {
+                for k in 0..4 {
+                    shape[self.bend_at() + k] = v[4 + k] - v[k];
+                    shape[self.bend_at() + 8 + k] = v[8 + k];
+                }
+            }
+            out.push((Mode { hz, damping }, shape));
+        }
+        out.extend(self.amplifier_mode().map(|mode| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[self.turn_at()] = 1.0;
+            (mode, shape)
+        }));
+        out.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+        out
+    }
+
     /// `modes` with the gearboxes' hysteresis stiffness added (K1 + sigma): the frequencies of a small ringing. The
     /// amplifier's spring has no hysteresis: its mode stays.
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<Mode> {

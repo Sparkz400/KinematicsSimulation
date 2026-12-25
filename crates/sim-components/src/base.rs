@@ -1601,6 +1601,22 @@ impl Machine for Based {
         modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         modes
     }
+    /// The machine's own say nothing of the base, the base's nothing of the machine's joints on it.
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let (n, len) = (self.n(), self.state_len());
+        let mut modes = self.inner.mode_shapes(tool_pose);
+        for (_, shape) in modes.iter_mut().filter(|(_, shape)| !shape.is_empty()) {
+            shape.resize(len, f64::NAN);
+        }
+        modes.extend(self.springs.modes.iter().map(|(mode, sway)| {
+            let mut shape = vec![f64::NAN; n];
+            shape.extend(sway);
+            shape.resize(len, 0.0);
+            (*mode, shape)
+        }));
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+        modes
+    }
     /// The machine's own with the base's, as `modes`.
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<Mode> {
         let mut modes = self.inner.modes_small_amplitude(tool_pose);

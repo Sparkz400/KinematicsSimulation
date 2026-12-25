@@ -783,19 +783,46 @@ fn a_controller_told_of_a_fouled_drum_holds_its_cable_with_the_larger_radius() {
     }
 }
 
-/// The mode shapes of a delta whose config breaks a rod later are the healthy one's: the platform still held is no loose one.
+/// The mode shapes of a delta whose config breaks a rod later are the healthy one's: the platform still held is no loose
+/// one. State by state by what they mean, real and imaginary part: the states of the platform set free
+/// (`Machine::loose_states`) are in the middle of the longer state, after the arms' and before the tool's turn, and stand
+/// still in every mode. Drawn, the two machines swing alike.
 #[test]
 fn a_break_to_come_leaves_the_mode_shapes_alone() {
     let entry = find("delta-d4").unwrap();
     let pose = entry.config().f64s("start.pose").unwrap();
-    let views =
-        |faults: &str| sim_components::shapes::mode_views(entry, &config("delta-d4", &[], faults), &pose).unwrap();
-    let (healthy, later) = (views(""), views(&fault("rod.1", "rod_break", 1.0, 5.0)));
-    assert_eq!(healthy.len(), later.len());
+    let of = |faults: &str| {
+        let cfg = config("delta-d4", &[], faults);
+        let views = sim_components::shapes::mode_views(entry, &cfg, &pose).unwrap();
+        (sim_components::shapes::build(entry, &cfg).unwrap(), views)
+    };
+    let ((whole, healthy), (breaks, later)) = (of(""), of(&fault("rod.1", "rod_break", 1.0, 5.0)));
+    assert_eq!((healthy.len(), later.len()), (4, 4));
+    let (loose, more) = (breaks.loose_states().unwrap(), breaks.state_len() - whole.state_len());
+    assert!(more > 0 && loose < whole.state_len(), "{more} at {loose}");
+    // The machine at rest and swung out by 10 mm of the tool along the real and along the imaginary part.
+    let drawn = |machine: &dyn sim_core::Machine, shape: &[f64]| {
+        let (mut state, mut torque, mut scene) = (Vec::new(), vec![0.0; machine.motors().len()], Scene::default());
+        machine.equilibrium(&pose, &mut state, &mut torque);
+        state.iter_mut().zip(shape).for_each(|(s, x)| *s += 0.01 * x);
+        machine.scene(&state, &mut scene);
+        scene.parts
+    };
     for (a, b) in healthy.iter().zip(&later) {
         assert!((a.hz - b.hz).abs() < 1e-6 * a.hz);
-        for (x, y) in a.shape.re.iter().zip(&b.shape.re) {
-            assert!((x - y).abs() < 1e-6, "{} Hz: {:?} and {:?}", a.hz, a.shape.re, b.shape.re);
+        for (x, y) in [(&a.shape.re, &b.shape.re), (&a.shape.im, &b.shape.im)] {
+            assert_eq!((x.len(), y.len()), (whole.state_len(), breaks.state_len()));
+            let mut held = y.clone();
+            let platform: Vec<f64> = held.drain(loose..loose + more).collect();
+            assert!(platform.iter().all(|v| *v == 0.0), "{} Hz: the platform's {platform:?}", a.hz);
+            let size = x.iter().fold(1.0, |size: f64, v| size.max(v.abs()));
+            assert!(x.iter().zip(&held).all(|(x, y)| (x - y).abs() < 1e-6 * size), "{} Hz: {x:?} and {held:?}", a.hz);
+            let (one, other) = (drawn(whole.as_ref(), x), drawn(breaks.as_ref(), y));
+            assert_eq!(one.len(), other.len());
+            for (p, q) in one.iter().zip(&other) {
+                let off = (0..3).map(|k| (p.pos[k] - q.pos[k]).abs()).fold((p.angle - q.angle).abs(), f64::max);
+                assert!(p.id == q.id && off < 1e-6, "{} Hz: {p:?} and {q:?}", a.hz);
+            }
         }
     }
 }

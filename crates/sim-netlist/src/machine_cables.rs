@@ -45,6 +45,24 @@ impl Edge {
     }
 }
 
+/// The bar of the axis across as `ConfigMachine::on_the_arm` lays on it: a frame that begins on it where its slider stands at
+/// 0, the first beam's, and in it where the axis up stands along that beam.
+#[derive(Clone, Copy)]
+struct Arm<'a> {
+    edge: &'a Edge,
+    bar: Edge,
+    column: f64,
+    before: f64,
+    rise: f64,
+}
+
+impl<'a> Arm<'a> {
+    fn new(stack: &Stack, edge: &'a Edge, x: f64) -> Self {
+        let bar = Edge { at: edge.put([x, stack.before, stack.rise]), ..*edge };
+        Self { edge, bar, column: stack.beside, before: stack.before, rise: stack.rise }
+    }
+}
+
 /// A motor's plug: where the cable comes out, and the way it does, in the beam's frame; and the motor's reach in it.
 struct Plug {
     motor: usize,
@@ -62,7 +80,7 @@ impl Plug {
 
 impl ConfigMachine {
     /// The axes that carry motor `kk`.
-    fn rides(&self, kk: usize) -> Vec<bool> {
+    pub(super) fn rides(&self, kk: usize) -> Vec<bool> {
         match &self.direct[kk] {
             Some(d) => {
                 let mut on = self.carriers(d.axis);
@@ -81,9 +99,13 @@ impl ConfigMachine {
             return self.hang(housings, q, edge, out);
         };
         let plugs: Vec<Plug> = housings.iter().filter_map(|(kk, h)| plug(*kk, h, &edge)).collect();
-        match order[..] {
-            [] => along(&plugs, &edge, out),
-            _ => self.chained(&plugs, &order, q, &edge, out),
+        match (&order[..], &self.stack) {
+            ([], _) => along(&plugs, &edge, out),
+            ([_], _) => self.chained(&plugs, &order, q, &edge, None, out),
+            (_, Some(stack)) if stack.before > 0.0 => {
+                self.chained(&plugs, &order, q, &edge, Some(Arm::new(stack, &edge, q[order[0]])), out);
+            }
+            _ => self.hang(housings, q, Some(edge), out),
         }
     }
 
@@ -102,14 +124,14 @@ impl ConfigMachine {
     }
 
     /// A chain for each of the axes `order`, and what is fixed led round the beam's end into the same box.
-    fn chained(&self, plugs: &[Plug], order: &[usize], q: &[f64], edge: &Edge, out: &mut Vec<Part>) {
+    fn chained(&self, plugs: &[Plug], order: &[usize], q: &[f64], edge: &Edge, arm: Option<Arm>, out: &mut Vec<Part>) {
         let x = q[order[0]];
         let count = |axis: usize| plugs.iter().filter(|p| self.rides(p.motor)[axis]).count();
         // Each cable has its lane, from the middle to either side.
         let lane = |k: usize, n: usize| LANE * (k as f64 - 0.5 * (n as f64 - 1.0));
         // Behind the beam and under the motor of a rack there; where something hangs down behind it, before it.
-        let front = order.len() > 1;
-        let (deep, top, bend, sign) = if front { (-0.21, -0.0465, 0.05, -1.0) } else { (0.16, -0.06, 0.04, 1.0) };
+        let front = arm.is_some();
+        let (deep, top, bend, sign) = if front { (-0.075, -0.0465, 0.05, -1.0) } else { (0.16, -0.06, 0.04, 1.0) };
         let low = top - 2.0 * bend;
         let (up, ahead) = (edge.way([0.0, 0.0, 1.0]), edge.way([1.0, 0.0, 0.0]));
         let half = 0.5 * edge.stroke;
@@ -131,7 +153,11 @@ impl ConfigMachine {
                 edge.block("chain-tray", [a, deep - 0.03, bed - 0.028], [a + 0.015, 0.1, bed - 0.004], out);
                 edge.block("chain-tray", [a, 0.05, bed - 0.004], [a + 0.015, 0.1, -0.105], out);
             }
-            edge.block("chain-arm", [x - 0.02, deep - 0.02, top + 0.0125], [x + 0.02, -0.1, top + 0.0205], out);
+            // Up to the end of the bar across, before the belt.
+            let foot = top + 0.0125;
+            let reach = arm.map_or(0.0, |a| a.rise) + 0.011;
+            edge.block("chain-arm", [x - 0.02, deep - 0.02, foot], [x + 0.02, -0.045, foot + 0.008], out);
+            edge.block("chain-arm", [x - 0.02, -0.053, foot + 0.008], [x + 0.02, -0.045, reach], out);
         } else {
             edge.block("chain-tray", [-0.1, 0.11, bed - 0.004], [end, 0.116, top], out);
             // At the side of the drive behind the beam: what runs along the bar across passes under and before it.
@@ -147,71 +173,25 @@ impl ConfigMachine {
             let d = deep + lane(k, on_x);
             [[x - 0.05, d, top + 0.004], [x, d, top]]
         };
-        // The chain of the axis across, beside its bar; clear of the tables that turn about its slider.
-        let turns = self.direct.iter().flatten().any(|d| {
-            matches!(d.kind, DirectKind::Rotary(_)) && order.get(1).is_some_and(|i| self.carriers(d.axis)[*i])
-        });
-        let beside = x + if turns { 0.18 } else { 0.085 };
-        let mut upper: Vec<V3> = Vec::new();
-        if let Some(&second) =
-            order.get(1).filter(|_| order.len() > 2 || plugs.iter().any(|p| self.rides(p.motor)[order[1]]))
-        {
-            let (y, half) = (q[second], 0.5 * self.stroke[second]);
-            let across = edge.way([0.0, 1.0, 0.0]);
-            let (under, over) = (0.032, 0.132);
-            let long = self.stroke[second];
-            let way = half + 0.04 + std::f64::consts::PI * 0.05;
-            cable_chain(out, edge.put([beside, half, under]), edge.put([beside, y, under]), across, up, 0.05, way);
-            edge.block("chain-tray", [beside - 0.02, 0.0, 0.0155], [beside + 0.02, long + 0.09, 0.0195], out);
-            edge.block("chain-tray", [x + 0.04, -0.02, 0.015], [beside + 0.02, 0.0, 0.0195], out);
-            // Held under the bar's end, below its belt.
-            let ends = [long + 0.082, long + 0.09];
-            edge.block("chain-tray", [x - 0.011, ends[0], -0.0149], [x + 0.011, ends[1], -0.011], out);
-            edge.block("chain-tray", [x + 0.011, ends[0], -0.0149], [beside + 0.02, ends[1], -0.0125], out);
-            edge.block("chain-tray", [beside - 0.02, ends[0], -0.0125], [beside + 0.02, ends[1], 0.0155], out);
-            // From the slider out beside what rides up and down, up there and over the chain.
-            let stands = x + if turns { 0.115 } else { 0.045 };
-            edge.block("chain-arm", [x + 0.025, y - 0.025, -0.002], [stands + 0.01, y + 0.025, 0.006], out);
-            edge.block("chain-arm", [stands, y - 0.025, 0.006], [stands + 0.01, y + 0.025, 0.11], out);
-            edge.block("chain-arm", [stands, y - 0.025, 0.11], [beside + 0.02, y + 0.025, 0.118], out);
-            upper = vec![[beside, y - 0.07, over + 0.004], [beside, y, over]];
-        }
-        // The one of the axis up, beyond the tables: it hangs from a post on the slider across.
-        let far = x - 0.32;
-        let mut lifted: Option<[V3; 2]> = None;
-        let mut arm = 0.0;
-        if let (Some(&second), Some(&third)) = (order.get(1), order.get(2)) {
-            let (y, z, half) = (q[second], q[third], 0.5 * self.stroke[third]);
-            let fixed = [far, y - 0.04, half + 0.1];
-            let moving = [far, y - 0.04, z + 0.1];
-            let way = half + 0.03 + std::f64::consts::PI * 0.04;
-            cable_chain(out, edge.put(fixed), edge.put(moving), scale(up, -1.0), edge.way([0.0, 1.0, 0.0]), 0.04, way);
-            // In two steps over the motor behind the beam's end and its cable, beside what rides up and down.
-            edge.block("chain-arm", [x - 0.055, y - 0.065, -0.008], [x - 0.025, y - 0.02, 0.0], out);
-            edge.block("chain-arm", [x - 0.055, y - 0.065, 0.0], [x - 0.045, y - 0.02, 0.054], out);
-            edge.block("chain-arm", [x - 0.088, y - 0.065, 0.046], [x - 0.055, y - 0.02, 0.054], out);
-            edge.block("chain-arm", [x - 0.088, y - 0.065, 0.054], [x - 0.082, y - 0.02, 0.123], out);
-            edge.block("chain-arm", [far - 0.02, y - 0.065, 0.115], [x - 0.088, y - 0.02, 0.123], out);
-            edge.block("chain-arm", [far - 0.02, y - 0.065, 0.123], [far + 0.02, y - 0.053, half + 0.1], out);
-            // From the motor under the table there, which nothing that turns comes to.
-            let under =
-                plugs.iter().filter(|p| self.rides(p.motor)[third]).min_by(|a, b| a.low[2].total_cmp(&b.low[2]));
-            if let Some(motor) = under {
-                let [low, high] = [0.02, 0.05].map(|by| motor.low[2] + by);
-                arm = 0.5 * (low + high);
-                let side = [y + 0.0525, y + 0.0625];
-                edge.block("chain-arm", [far - 0.02, side[0], low], [far + 0.02, side[1], z + 0.1], out);
-                edge.block("chain-arm", [far + 0.02, side[0], low], [x + 0.015, side[1], high], out);
-                edge.block("chain-arm", [x - 0.015, motor.high[1], low], [x + 0.015, side[0], high], out);
-            }
-            lifted = Some([fixed, [far, y + 0.04, z + 0.1]]);
-        }
+        let upper = arm.map(|a| self.on_the_arm(plugs, order, q, &a, out));
         // The box's face with the connectors in it, held under the tray.
         let under = bed - 0.035;
         let wide = 0.01 * (plugs.len() as f64 - 1.0) + 0.015;
         let face = [[-0.022, deep - wide, under - 0.007], [-0.018, deep + wide, bed - 0.004]];
         edge.block("chain-tray", face[0], face[1], out);
-        let (mut on_z, mut on_y, mut in_x) = (0, 0, 0);
+        // What stands off behind the beam (a table under the workpiece) stands on a bar from it, under all that rides over.
+        let off = plugs
+            .iter()
+            .find(|p| p.low[1] > 0.3 && !self.rides(p.motor)[order[0]] && self.hollow(p, plugs, q, edge).is_none());
+        let foot = off.map(|p| {
+            let [a, d] = [0, 1].map(|k| 0.5 * (p.low[k] + p.high[k]));
+            let (a, u) = (a.max(0.08), (p.low[2] - 0.01).min(-0.26));
+            edge.block("strut", [a - 0.02, 0.055, u - 0.04], [a + 0.02, d + 0.035, u], out);
+            edge.block("strut", [a - 0.02, 0.055, u], [a + 0.02, 0.095, -0.105], out);
+            edge.block("bracket", [a - 0.03, d - 0.035, u], [a + 0.03, d + 0.035, p.low[2]], out);
+            [a, d, u]
+        });
+        let mut in_x = 0;
         for (nth, p) in plugs.iter().enumerate() {
             let rides = self.rides(p.motor);
             let mut from = vec![p.off(0.0), p.off(0.05)];
@@ -219,95 +199,30 @@ impl ConfigMachine {
                 edge.cable(&way, out);
                 from = behind.to_vec();
             }
-            if let (Some([fixed, moving]), Some(true)) = (lifted, order.get(2).map(|i| rides[*i])) {
-                let k = lane(on_z, count(order[2]));
-                on_z += 1;
-                let [a, d, u] = moving;
-                if let [at, _, level] = from[1]
-                    && at > far + 0.1
-                {
-                    if at > x {
-                        // Round behind its own motor onto the chain's arm, along that one and over its end.
-                        let on = d + 0.034;
-                        from.extend([[at, on, level], [x + 0.02, on, arm], [far + 0.06, on, arm], [far, on, arm]]);
-                        from.extend([[far, on, arm + 0.06], [far, on, u + 0.03], [a + k, on - 0.01, u + 0.08]]);
-                    } else {
-                        from.push([far + 0.035, d, level]);
-                    }
-                }
-                from.extend([[a + k, d, u + 0.05], [a + k, d, u]]);
-                edge.cable(&from, out);
-                // Down the post, along the plate and before the slider to the next chain.
-                let y = d - 0.04;
-                from = vec![
-                    [a + k, fixed[1], fixed[2]],
-                    [a + k, fixed[1], fixed[2] + 0.04],
-                    [a + 0.05, y - 0.045 + k, fixed[2] + 0.02],
-                    [a + 0.05, y - 0.045 + k, 0.145],
-                    [x - 0.12, y - 0.09 + k, 0.13],
-                    [x - 0.075, y - 0.09 + k, 0.05],
-                    [x + 0.03, y - 0.09 + k, 0.03],
-                ];
-            }
-            if let (Some(&second), [before, end]) = (order.get(1), &upper[..])
-                && rides[second]
-            {
-                let (y, k) = (q[second], lane(on_y, count(second)));
-                on_y += 1;
-                if from.len() == 2 {
-                    let [a, d, u] = from[1];
-                    if a < x - 0.02 {
-                        // Round behind its own motor to the side the chain is on.
-                        from.push([a, y + 0.07, u]);
-                    }
-                    let d = if d < y { d } else { d.max(y + 0.07) };
-                    // Up first, as far as what rides on the axis up leaves room, then forward over the beam's edge.
-                    let lifts = plugs.iter().filter(|p| order.get(2).is_some_and(|i| self.rides(p.motor)[*i]));
-                    let room = lifts.map(|p| p.high[2]).fold(0.0, f64::min);
-                    let side = x + if turns { 0.14 } else { 0.053 };
-                    let under = u.max(room - 0.0095);
-                    from.extend([[side, d, u], [side, d, under], [side, d - 0.04, under], [side, y - 0.07, under]]);
-                    // Between the beam and the slider's bracket.
-                    from.push([side, y - 0.075, -0.0095]);
-                    from.push([side, y - 0.07, 0.1]);
-                }
-                from.extend([before, end].map(|p| [p[0] + k, p[1], p[2]]));
-                edge.cable(&from, out);
-                // From its other end over the belt along the beam and down before it.
-                let half = 0.5 * self.stroke[second];
-                let at = beside + k;
-                from = vec![
-                    [at, half, 0.032],
-                    [at, half - 0.06, 0.025],
-                    [at, 0.04, 0.025],
-                    [at, 0.0, 0.055],
-                    [at, -0.07, 0.055],
-                    [at - 0.03, -0.17, 0.04],
-                    [x - 0.03, -0.2, 0.01],
-                ];
+            if let (Some(on_it), true) = (&upper, rides[order[0]]) {
+                from.clone_from(&on_it[in_x]);
+                from.push([x - 0.07, deep, -0.01]);
             } else if rides[order[0]] {
                 let [_, d, u] = from[1];
                 let k = LANE * nth as f64;
-                if front {
-                    from.extend([[x - 0.055, d, u], [x - 0.055, -0.13, -0.12]]);
-                } else {
-                    let (side, before) = (x - 0.05, 0.03);
-                    let mut d = d;
-                    if d < -0.3 {
-                        // From the beam across: along under the bar.
-                        from.extend([[side, d + 0.02, u], [side, d + 0.05, -0.03], [x - k, d + 0.1, -0.028 - k]]);
-                        d = -0.1;
-                        from.extend([[x - k, d, -0.028 - k], [side, -0.075, -0.028]]);
-                    } else if d < 0.1 {
-                        from.extend([[side, d - 0.02, u], [side, -0.055, -0.04], [side, -0.055, 0.0]]);
-                    }
-                    if d < 0.1 {
-                        from.extend([[side, -0.055, before], [side, 0.0, before + 0.01], [side, 0.1, before]]);
-                    } else {
-                        from.push([side, d, u - 0.03]);
-                    }
-                    from.push([side, deep, -0.01]);
+                // Wider round the slider where the bar across leaves room over it.
+                let wide = if self.stack.is_some_and(|s| s.rise > 0.0) { 0.025 } else { 0.0 };
+                let (side, before) = (x - 0.05, 0.03 + wide);
+                let mut d = d;
+                if d < -0.3 {
+                    // From the beam across: along under the bar.
+                    from.extend([[side, d + 0.02, u], [side, d + 0.05, -0.03], [x - k, d + 0.1, -0.028 - k]]);
+                    d = -0.1;
+                    from.extend([[x - k, d, -0.028 - k], [side, -0.075, -0.028]]);
+                } else if d < 0.1 {
+                    from.extend([[side, d - 0.05, u], [side, -0.055 - wide, -0.04], [side, -0.055 - wide, 0.0]]);
                 }
+                if d < 0.1 {
+                    from.extend([[side, -0.055 - wide, before], [side, 0.0, before + 0.01], [side, 0.1, before]]);
+                } else {
+                    from.push([side, d, u - 0.03]);
+                }
+                from.push([side, deep, -0.01]);
             }
             // Along the tray to the beam's end and round it to the box under the tray.
             let across = deep + 0.02 * (nth as f64 - 0.5 * (plugs.len() as f64 - 1.0));
@@ -319,12 +234,157 @@ impl ConfigMachine {
                 from = vec![[half, d, low], [half - 0.06, d, bed + 0.005], [-0.1, d, bed + 0.005]];
                 from.push([-0.145, d, bed - 0.02]);
             } else {
-                let [_, d, u] = from[1];
+                let [a, d, u] = from[1];
+                if let Some(foot) = foot.filter(|_| d > 0.3) {
+                    // Down beside its motor, along the bar that carries it and under the beam.
+                    let (k, on) = (LANE * nth as f64 - 0.01, foot[2] + 0.005);
+                    from.extend([[a, d - 0.05, u], [a, d - 0.058, u - 0.09], [foot[0] + k, d - 0.09, on + 0.01]]);
+                    from.extend([
+                        [foot[0] + k, d - 0.13, on],
+                        [foot[0] + k, 0.14, on],
+                        [foot[0] + k, 0.107, on + 0.03],
+                    ]);
+                    from.extend([[foot[0] + k, 0.106, -0.15], [foot[0] - 0.03, 0.106, -0.116]]);
+                    from.push([foot[0] - 0.06, 0.09 - k, -0.111]);
+                    from.extend([[0.03, 0.08 - k, -0.111], [-0.04, 0.03, -0.15], [-0.07, -0.02, under]]);
+                    from.extend([[-0.073, across + 0.02, under], [-0.06, across, under], [-0.04, across, under]]);
+                    edge.cable(&from, out);
+                    continue;
+                }
                 from.extend([[-0.165, d, u], [-0.165, d - 0.03, -0.11], [-0.165, across - sign * 0.03, bed - 0.02]]);
             }
             from.extend([[-0.12, across, under], [-0.09, across, under], [-0.04, across, under]]);
             edge.cable(&from, out);
         }
+    }
+
+    /// The chains of the axis across and of the one up with their trays and brackets, and the cables of all that rides on the
+    /// first axis through them: each one's way from there on, as far as over the first slider, one after the other.
+    fn on_the_arm(&self, plugs: &[Plug], order: &[usize], q: &[f64], arm: &Arm, out: &mut Vec<Part>) -> Vec<Vec<V3>> {
+        let Arm { bar, column, .. } = arm;
+        let (second, third) = (order[1], order.get(2).copied());
+        let (y, long) = (q[second], self.stroke[second]);
+        let half = 0.5 * long;
+        let count = |axis: usize| plugs.iter().filter(|p| self.rides(p.motor)[axis]).count();
+        let lane = |k: usize, n: usize| LANE * (k as f64 - 0.5 * (n as f64 - 1.0));
+        let (up, ahead, across) = (bar.way([0.0, 0.0, 1.0]), [0.0, 0.0, -1.0], bar.way([0.0, 1.0, 0.0]));
+        // The chain of the axis across lies beside its bar, on a tray from its motor's gearbox to the bar's end.
+        const BESIDE: f64 = -0.066;
+        let (under, over) = (0.032, 0.132);
+        let way = half + 0.04 + std::f64::consts::PI * 0.05;
+        cable_chain(out, bar.put([BESIDE, half, under]), bar.put([BESIDE, y, under]), across, up, 0.05, way);
+        let mut block = |id: &'static str, a: V3, b: V3| bar.block(id, a, b, out);
+        let ends = [long + 0.082, long + 0.09];
+        let (near, wide) = (BESIDE + 0.02, BESIDE - 0.024);
+        block("chain-tray", [wide, -0.065, 0.0155], [near, ends[1], 0.0195]);
+        block("chain-tray", [wide, -0.065, -0.03], [-0.02, -0.04, -0.022]);
+        block("chain-tray", [wide, -0.065, -0.022], [wide + 0.004, -0.04, 0.0155]);
+        // Held under the bar's end, below its belt.
+        block("chain-tray", [near, ends[0], -0.0149], [0.011, ends[1], -0.011]);
+        block("chain-tray", [wide, ends[0], -0.0149], [near, ends[1], 0.0155]);
+        // And a plate on the bar over the beam.
+        block("chain-tray", [-0.046, 0.025 - arm.before, 0.011], [0.011, -0.165, 0.015]);
+        // From the slider up beside the bar and over it, to the chain on one side and the axis up on the other.
+        block("chain-arm", [-0.043, y - 0.025, -0.002], [-0.025, y + 0.025, 0.006]);
+        block("chain-arm", [-0.043, y - 0.025, 0.006], [-0.035, y + 0.025, 0.11]);
+        block("chain-arm", [BESIDE - 0.02, y - 0.025, 0.11], [(column - 0.037).max(near), y + 0.025, 0.118]);
+        let back = if third.is_some() { 0.17 } else { 0.1 };
+        block("chain-arm", [BESIDE - 0.02, y - back, 0.11], [near, y - 0.025, 0.118]);
+        // Up beside the slider for what hangs from it on the other side.
+        let hangs = |p: &&Plug| self.rides(p.motor)[second] && third.is_none_or(|i| !self.rides(p.motor)[i]);
+        let own = |p: V3| bar.own(arm.edge.put(p));
+        if plugs.iter().filter(hangs).any(|p| own(p.at)[2] < 0.1) {
+            block("chain-arm", [0.025, y + 0.04, -0.004], [0.053, y + 0.075, 0.004]);
+            block("chain-arm", [0.045, y + 0.04, 0.004], [0.053, y + 0.075, 0.11]);
+            block("chain-arm", [0.0, y + 0.025, 0.11], [0.053, y + 0.075, 0.118]);
+        }
+        // The chain of the axis up hangs behind that one, from a post on the slider across.
+        let post = third.map(|i| {
+            let (z, high) = (q[i], 0.5 * self.stroke[i] + 0.1);
+            let [a, b] = [column - 0.02, column + 0.02];
+            block("chain-arm", [0.025, y - 0.17, 0.0], [b, y - 0.05, 0.008]);
+            block("chain-arm", [a, y - 0.17, 0.008], [b, y - 0.1625, high]);
+            block("chain-arm", [near, y - 0.17, 0.11], [a, y - 0.15, 0.118]);
+            block("chain-arm", [a + 0.005, y - 0.0575, z + 0.05], [b - 0.005, y - 0.025, z + 0.08]);
+            block("chain-arm", [a, y - 0.0575, z + 0.05], [b, y - 0.05, z + 0.1]);
+            (z, high)
+        });
+        if let Some((z, high)) = post {
+            let way = 0.5 * self.stroke[order[2]] + 0.03 + std::f64::consts::PI * 0.04;
+            let [fixed, moving] = [high, z + 0.1].map(|u| bar.put([*column, y - 0.15, u]));
+            cable_chain(out, fixed, moving, ahead, across, 0.04, way);
+        }
+        let (mut on_z, mut on_y, mut ways) = (0, 0, Vec::new());
+        for p in plugs {
+            let rides = self.rides(p.motor);
+            if !rides[order[0]] {
+                continue;
+            }
+            let start = self.hollow(p, plugs, q, arm.edge).map_or_else(|| [p.off(0.0), p.off(0.05)], |(_, b)| b);
+            let mut from: Vec<V3> = start.map(own).to_vec();
+            if let (Some((z, high)), true) = (post, third.is_some_and(|i| rides[i])) {
+                let k = lane(on_z, count(order[2]));
+                on_z += 1;
+                let [a, d, u] = from[1];
+                let c = column + k;
+                // From the head over its arm to before the axis up.
+                if a > column + 0.05 {
+                    from.push([0.5 * (a + column + 0.05), 0.5 * (d + y) - 0.015 + k, 0.5 * (u + z + 0.17) + 0.01]);
+                }
+                from.extend([[column + 0.05, y - 0.05 + k, z + 0.18], [c, y - 0.07, z + 0.16]]);
+                from.extend([[c, y - 0.07, z + 0.13], [c, y - 0.07, z + 0.1]]);
+                bar.cable(&from, out);
+                // Down behind the post and along the plate to the next chain.
+                from = vec![[c, y - 0.15, high], [c, y - 0.15, high + 0.035], [c, y - 0.18, high + 0.035]];
+                from.extend([
+                    [c, y - 0.18, high - 0.02],
+                    [c - 0.01, y - 0.178, 0.17],
+                    [column - 0.05, y - 0.165, 0.126],
+                ]);
+                from.extend([[column - 0.09, y - 0.16 + k, 0.124], [near, y - 0.158 + k, 0.124]]);
+            }
+            let lanes = [-0.013 - LANE * ways.len() as f64, 0.021];
+            if rides[second] {
+                let k = lane(on_y, count(second));
+                on_y += 1;
+                let at = BESIDE + k;
+                if from.len() == 2 {
+                    let [_, d, u] = from[1];
+                    if u > 0.2 {
+                        // Down along the bar of the axis up.
+                        from = vec![from[0], own(p.off(0.02)), [column - 0.05, d, u - 0.05]];
+                        from.extend([[column - 0.046, y, u - 0.12], [column - 0.046, y, 0.16], [0.03, y, 0.126]]);
+                        from.extend([[-0.01, y - 0.01, 0.124], [-0.035, y - 0.05, 0.124]]);
+                    } else {
+                        from.extend([[0.08, d - 0.03, u + 0.01], [0.064, y + 0.07, 0.03], [0.064, y + 0.058, 0.08]]);
+                        from.extend([
+                            [0.066, y + 0.057, 0.135],
+                            [0.03, y + 0.052, 0.133],
+                            [0.0, y + 0.04, 0.126],
+                            [-0.03, y - 0.02, 0.124],
+                        ]);
+                    }
+                    from.push([at + 0.01, y - 0.09, 0.124]);
+                } else {
+                    from.push([at, y - 0.12, 0.124]);
+                }
+                from.extend([[at, y - 0.06, 0.128], [at, y, over]]);
+                bar.cable(&from, out);
+                from = vec![[at, half, under], [at, half - 0.06, 0.025], [at, 0.0, 0.025]];
+                from.extend([[at + 0.01, -0.05, 0.027], [lanes[0], -0.11, 0.028]]);
+            } else {
+                // The drive's of the axis across, which hangs under the bar behind the beam.
+                let [_, d, u] = from[1];
+                from.extend([[-0.055, d, u], [-0.055, d - 0.09, u + 0.03], [-0.048, -0.13, -0.11]]);
+                from.extend([[-0.042, -0.137, -0.04], [lanes[0], -0.145, 0.018]]);
+            }
+            // Along the plate over the beam, and over the first slider and the belt's clamp on it.
+            let slider = -arm.before;
+            from.extend([[lanes[0], -0.17, lanes[1]], [lanes[0], slider + 0.05, lanes[1]]]);
+            from.extend([[lanes[0], slider + 0.01, 0.045], [lanes[0], slider - 0.03, 0.048]]);
+            ways.push(from.into_iter().map(|p| arm.edge.own(bar.put(p))).collect());
+        }
+        ways
     }
 
     /// The cable of a motor that turns with a table goes through that one's hollow shaft: its way into the table's face,
@@ -335,19 +395,19 @@ impl ConfigMachine {
         let outer = &body.rotaries[..body.rotaries.iter().position(|r| *r == own)?];
         let (&table, before) = outer.split_last()?;
         let turner = plugs.iter().find(|p| self.direct[p.motor].as_ref().is_some_and(|d| d.axis == table))?;
-        let carried: Vec<bool> = (0..self.n()).map(|i| body.axes[i] && !body.rotaries.contains(&i)).collect();
-        let axis = self.turned_by(before, q, self.turn[table]);
-        let middle = self.scene_at(q, &carried);
-        // Beside its own motor onto the face, whose middle the table's axis goes through 15 mm before the pivot.
-        let past = cross(axis, self.turned_by(outer, q, self.turn[own]));
-        let near = add(edge.put(p.off(0.04)), scale(past, 0.075));
-        let up = dot(&sub(near, middle), &axis);
-        let aside = sub(sub(near, middle), scale(axis, up));
-        let aside = scale(aside, (0.12 / sim_core::draw::norm(aside).max(1e-9)).min(1.0));
-        let entry = add(add(middle, aside), scale(axis, -0.015));
-        let beside = cross(turner.out, edge.own(add(edge.at, axis)));
+        let turned = |v: V3| self.turned_by(outer, q, v);
+        // Out along the outer one's axis, along its own motor and past the arm between them, onto the flange's face.
+        let far = self.flange(table).off;
+        let away = turned(scale(self.turn[table], self.flange(table).side));
+        let along = turned(scale(self.turn[own], self.flange(own).side));
+        let past = cross(away, along);
+        let pivot = self.scene_at(q, &body.axes);
+        let at =
+            |a: f64, b: f64, c: f64| edge.own(add(pivot, add(add(scale(along, a), scale(past, b)), scale(away, c))));
+        let beside = cross(turner.out, edge.own(add(edge.at, self.turned_by(before, q, self.turn[table]))));
         let behind = [0.0, 0.05].map(|by| add(turner.off(by), scale(beside, 0.012)));
-        Some((vec![p.off(0.0), p.off(0.04), edge.own(near), edge.own(entry)], behind))
+        let way = [at(0.13, 0.05, far - 0.045), at(0.075, 0.06, far - 0.04), at(0.06, 0.06, far - 0.021)];
+        Some(([vec![p.off(0.0), p.off(0.035)], way.to_vec()].concat(), behind))
     }
 
     /// Each cable from its plug to before the edge and on to it, hanging with slack enough for every pose where it rides along.

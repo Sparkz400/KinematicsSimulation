@@ -781,9 +781,9 @@ pickers. See the [model reference](model-reference.md#hexapod-with-rotary-actuat
   `workspace.max_condition_number` (`error-rss-singularity`), a crank beyond its stops.
 - Dynamics by virtual work in the crank angles: the platform and payload as one rigid body with its centre of mass off
   the platform centre, each rod as a slender rod (a sixth of its mass at each end and two thirds at its middle: exact
-  for a uniform rod's mass, centre and inertia across, which the lumped split of the delta crates is not), each crank
-  with its inertia and weight, the rotors through the ratio; gravity; energy and frame momentum for the standard
-  suite and the compliant base.
+  for a uniform rod's mass, centre and inertia across, which the deltas' lumped split, `effects.forearm_inertia` off,
+  is not), each crank with its inertia and weight, the rotors through the ratio; gravity; energy and frame momentum
+  for the standard suite and the compliant base.
 - Verdicts beyond the motors': the gearboxes' torques (`gearbox-peak`, `gearbox-continuous`, `gearbox-input-speed`
   against the SP100's ratings), per leg `crank-dead-centre` (the rod's angle from the crank's tangent against 90° less
   `ratings.crank_dead_centre_margin_deg`, 20°), `rod-buckling` (the rod's compression against its Euler load π² E I /

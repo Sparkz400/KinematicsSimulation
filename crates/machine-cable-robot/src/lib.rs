@@ -2240,9 +2240,14 @@ impl Machine for CableRobot {
     }
     /// `natural_frequencies` with each mode's damping ratio from the cables' dampers (`cable_damping`).
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    /// The platform's moves, the first of the state.
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
         let (Some(k), Some(c)) = (self.stiffness(tool_pose), self.cable_damping(tool_pose)) else { return Vec::new() };
-        let mut modes = sim_components::chain::matrix_modes(&self.platform_mass(tool_pose), &k, &c, self.n());
-        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        let mut modes = sim_components::chain::matrix_shapes(&self.platform_mass(tool_pose), &k, &c, self.n());
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+        modes.iter_mut().for_each(|(_, shape)| shape.resize(self.state_len(), 0.0));
         modes
     }
 
