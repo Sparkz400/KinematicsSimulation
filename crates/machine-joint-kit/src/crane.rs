@@ -488,6 +488,15 @@ impl Mechanism for Crane {
         parts.push(Part::new("mast-top", bar([self.depth + 0.08, 0.2, 0.09]), head, dark));
         let (at, z) = (bent(q[1] + self.foot) + 0.5 * self.depth, q[1]);
         self.carried(q, at, parts);
+        // Its rollers on the mast's rails, and the braces that carry the platform: short, since the load slides past them at 0.21.
+        for (y, up) in [(-0.1, -0.1), (0.1, -0.1), (-0.1, 0.7), (0.1, 0.7)] {
+            let roller = Shape::Cylinder { radius: 0.03, length: 0.042 };
+            parts.push(Part::new("guide-roller", roller, [at + 0.05, 1.7 * y, z + up], steel).seen());
+        }
+        for y in [-0.2, 0.2] {
+            let brace = Shape::Segment { to: [at + 0.19, y, z - 0.09], width: 0.03 };
+            parts.push(Part::new("brace", brace, [at + 0.08, 0.7 * y, z + 0.15], dark).seen());
+        }
         // The lift carriage's cables: along a chain beside the mast from its middle, bent as it is, and from there down to the
         // cabinet.
         let (beside, radius) = (0.5 * self.depth + 0.045, 0.06);
@@ -618,15 +627,6 @@ impl Crane {
         let bar = |size: V3| Shape::Box { size };
         parts.push(Part::new("lift-frame", bar([0.06, 0.3, 0.9]), [at + 0.05, 0.0, z + 0.3], dark));
         parts.push(Part::new("lift-carriage", bar([0.66, 0.5, 0.08]), [at + 0.41, 0.0, z - 0.12], [0.85, 0.55, 0.1]));
-        // Its rollers on the mast's rails, and the braces that carry the platform: short, since the load slides past them at 0.21.
-        for (y, up) in [(-0.1, -0.1), (0.1, -0.1), (-0.1, 0.7), (0.1, 0.7)] {
-            let roller = Shape::Cylinder { radius: 0.03, length: 0.042 };
-            parts.push(Part::new("guide-roller", roller, [at + 0.05, 1.7 * y, z + up], steel).seen());
-        }
-        for y in [-0.2, 0.2] {
-            let brace = Shape::Segment { to: [at + 0.19, y, z - 0.09], width: 0.03 };
-            parts.push(Part::new("brace", brace, [at + 0.08, 0.7 * y, z + 0.15], dark).seen());
-        }
         // Narrower than the load: it stands on an angle on either side of the fork in the rack.
         let table = |thick: f64| bar([0.3, 0.48, thick]);
         parts.push(Part::new("fork-middle", table(0.045), [at + 0.41, 0.5 * y, z - 0.0575], dark).seen());
