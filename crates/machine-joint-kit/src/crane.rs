@@ -608,7 +608,7 @@ impl Crane {
         parts.push(Part::new("lift-carriage", bar([0.66, 0.5, 0.08]), [at + 0.41, 0.0, z - 0.12], [0.85, 0.55, 0.1]));
         // Its rollers on the mast's rails, and the braces that carry the platform: short, since the load slides past them at 0.21.
         for (y, up) in [(-0.1, -0.1), (0.1, -0.1), (-0.1, 0.7), (0.1, 0.7)] {
-            let roller = Shape::Cylinder { radius: 0.03, length: 0.03 };
+            let roller = Shape::Cylinder { radius: 0.03, length: 0.042 };
             parts.push(Part::new("guide-roller", roller, [at + 0.05, 1.7 * y, z + up], steel).seen());
         }
         for y in [-0.2, 0.2] {

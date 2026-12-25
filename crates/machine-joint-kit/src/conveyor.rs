@@ -438,7 +438,9 @@ impl Mechanism for Conveyor {
                 if x == tail {
                     let plate = flat([0.16, 0.008, 0.09]);
                     parts.push(Part::new("tension-plate", plate, at(0.004), dark).seen());
-                    let screw = Shape::Segment { to: add(at(0.02), [0.16, 0.0, 0.0]), width: 0.012 };
+                    let lug = flat([0.012, 0.032, 0.034]);
+                    parts.push(Part::new("tension-lug", lug, add(at(0.02), [0.07, 0.0, 0.0]), dark).seen());
+                    let screw = Shape::Segment { to: add(at(0.02), [0.08, 0.0, 0.0]), width: 0.012 };
                     parts.push(Part::new("tension-rod", screw, add(at(0.02), [0.03, 0.0, 0.0]), steel).seen());
                 }
                 let bearing = Shape::Cylinder { radius: 0.042, length: 0.024 };

@@ -233,8 +233,9 @@ impl Oil {
     /// The power unit as it is drawn, its feet's middle at `at` and its long side along x: the tank, and on its lid the electric
     /// motor with the pump, the accumulator, the valve block with relief valve and gauge, and the return filter. Only to be
     /// seen. The accumulator holds the config's gas, the motor and the pump go by the config's flow and pressure; the rest
-    /// are proportions. Gives where the pressure line and the return begin.
-    pub(super) fn draw_unit(&self, at: V3, out: &mut Vec<Part>) -> [V3; 2] {
+    /// are proportions. Gives the ways the pressure line and the return take out of it: from their fittings to before the
+    /// tank's front, a hand's breadth over its lid.
+    pub(super) fn draw_unit(&self, at: V3, out: &mut Vec<Part>) -> [[V3; 3]; 2] {
         let cube = |v: f64| v.cbrt();
         // [estimate] from memory: a tank of three minutes of the pump's flow under 15 % of air, in the proportions 1.5 : 1 : 0.85.
         let k = cube(self.pump * 60.0 * 3.0 * 1.15 / (1.5 * 0.85));
@@ -287,7 +288,7 @@ impl Oil {
         put("unit-gauge", round([0.032, 0.025]), on(0.04, -0.06, 0.03), [0.12; 3], UPRIGHT);
         put("unit-dial", round([0.028, 0.004]), on(0.04, -0.074, 0.03), [0.92; 3], UPRIGHT);
         // The return filter's head on the lid.
-        let back = [-0.02 * long, -0.28 * deep, lid];
+        let back = [-0.1 * long, -0.28 * deep, lid];
         put("unit-filter", round([0.045, 0.09]), add(back, [0.0, 0.0, 0.045]), dark, standing);
         // [estimate] a bladder accumulator takes half as much room again as its gas and is 2.65 times as long as thick.
         let gas = self.accumulator[0];
@@ -306,18 +307,26 @@ impl Oil {
             put("unit-clamp", block([2.3 * radius, 2.3 * radius, 0.025]), add(foot, [0.0, 0.0, up]), dark, UPRIGHT);
             let post = block([0.04, 0.02, up + 0.04]);
             put("unit-post", post, add(foot, [0.0, 1.15 * radius + 0.01, 0.5 * up + 0.02]), dark, UPRIGHT);
+            // Behind the filter to the block.
             let pipe = [
                 add(foot, [0.02, 0.0, 0.03]),
-                add(foot, [0.06, 0.0, 0.03]),
-                on(-0.14, 0.03, -0.03),
-                on(-0.09, 0.03, -0.03),
+                add(foot, [0.05, 0.0, 0.03]),
+                [foot[0] + 0.09, valves[1] + 0.075, foot[2] + 0.03],
+                on(-0.15, 0.075, -0.03),
+                on(-0.12, 0.035, -0.03),
+                on(-0.09, 0.035, -0.03),
             ];
             pipework(out, &pipe.map(|p| add(at, p)), 0.012);
         }
         let from_pump =
             [outlet, add(outlet, [0.0, -0.06, 0.0]), add(at, on(0.02, 0.06, 0.1)), add(at, on(0.02, 0.0, 0.06))];
         rubber(out, &laid(&from_pump, 0.12, 5), 0.022);
-        [add(at, on(0.09, 0.0, 0.02)), add(at, add(back, [0.045, 0.0, 0.06]))]
+        let before = |x: f64| add(at, [x, -0.5 * deep - 0.07, lid + 0.1]);
+        let (pressure, back) = (on(0.09, 0.0, 0.02), add(back, [0.0, -0.045, 0.06]));
+        [
+            [add(at, pressure), add(at, add(pressure, [0.07, -0.02, 0.02])), before(pressure[0] + 0.07)],
+            [add(at, back), add(at, add(back, [0.0, -0.05, 0.02])), before(back[0])],
+        ]
     }
 
     /// What the liquid and what the air's bubbles take at `p` (from `LEAST` on).

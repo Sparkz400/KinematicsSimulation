@@ -1060,7 +1060,7 @@ impl Pneumatic {
         self.cylinders.iter().any(|c| !c.ride.along.is_empty())
     }
     /// What a hydraulic cylinder has on it: its tie rods, the manifold with the proportional valve, and steel pipes to both
-    /// ends; and the power unit with its two hoses, which hang from over the carriage and lie on the floor where they are too long.
+    /// ends; and the power unit with its two hoses, which hang from over the carriage to before its tank and lie on the floor where they are too long.
     fn hydraulics(
         &self,
         k: usize,
@@ -1100,17 +1100,16 @@ impl Pneumatic {
             return;
         };
         let from = oil.draw_unit(unit, out);
-        for (from, side) in from.into_iter().zip([-1.0, 1.0]) {
+        for ([from, over_lid, before], side) in from.into_iter().zip([-1.0, 1.0]) {
             let start = at(side * 0.025, on + 0.02 * side, half + 0.0175);
             // Over the carriage to behind the machine; from there free.
             let over = add(tool, [0.12 + 0.02 * side, 0.12, 0.42]);
             let edge = [tool[0] + 0.05 * side, unit[1] - 0.4, tool[2] + 0.38];
-            let down = add(from, if side < 0.0 { [0.12, 0.0, 0.05] } else { [0.03, 0.06, 0.12] });
             let mut way = vec![start, at(side * 0.09, on + 0.02 * side, half + 0.03), over];
-            let mut free = hanging(edge, down, length, 9);
+            let mut free = hanging(edge, before, length, 9);
             free.iter_mut().for_each(|p| p[2] = p[2].max(unit[2] + 0.012));
             way.extend(free);
-            way.push(from);
+            way.extend([over_lid, from]);
             oil::rubber(out, &laid(&way, 0.1, 4), 0.02);
         }
     }
