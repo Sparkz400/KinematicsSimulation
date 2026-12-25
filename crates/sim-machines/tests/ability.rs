@@ -237,6 +237,6 @@ fn a_drives_own_speed_limit_counts() {
     let entry = find("single-axis").unwrap();
     let mut cfg = entry.config();
     cfg.set("drive.max_speed_rad_s", 300.0.into()).unwrap();
-    assert_eq!(cfg.f64("motor.no_load_speed_rad_s").unwrap(), 420.0);
+    assert_eq!(cfg.f64("drive.no_load_speed_rad_s").unwrap(), 420.0);
     assert_eq!(limits(&Sim::new(entry, &cfg).unwrap())[0].speed, 300.0);
 }

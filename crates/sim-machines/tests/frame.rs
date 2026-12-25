@@ -81,8 +81,8 @@ fn an_arc_away_from_the_origin_keeps_its_plane_and_its_sense() {
 /// The time of a move stays though the frame turns the tool. A quarter of 0.1 m radius is 0.15708 m long, while the tool turns
 /// 0.2 rad about x: sqrt(0.024674 + 0.04) = 0.25431 in the planner's units. In a frame turned a quarter about z the tool goes
 /// from (0, 0, 1.570796) to the vector of Rz(90) Rx(0.2): cos(a/2) = cos 45 cos 0.1 = 0.703574, so a = 1.580763 about
-/// (0.0993403, 0.0993403, 0.990090), (0.157033, 0.157033, 1.565097). Those lie sqrt(0.0493513) apart: sqrt(0.024674 +
-/// 0.0493513) = 0.272076, the cap 0.2 * 0.272076 / 0.25431 = 0.213971 m/s.
+/// (0.0993403, 0.0993403, 0.990082), (0.157032, 0.157032, 1.565086). Those lie sqrt(0.0493510) apart: sqrt(0.024674 +
+/// 0.0493510) = 0.272076, the cap 0.2 * 0.272076 / 0.25431 = 0.213971 m/s.
 #[test]
 fn an_arc_with_a_turning_tool_takes_as_long_in_the_frame() {
     let arc = Piece::Arc {
@@ -97,7 +97,7 @@ fn an_arc_with_a_turning_tool_takes_as_long_in_the_frame() {
 }
 
 /// An arm's tool turned 0.2 rad about x at (0.2, 0.1, 0), in a frame a quarter about z: the place goes to (-0.1, 0.2, 0), the turn
-/// to that of the test above, (0.157033, 0.157033, 1.565097), all of it by the rotation vector: none of its three
+/// to that of the test above, (0.157032, 0.157032, 1.565086), all of it by the rotation vector: none of its three
 /// numbers is an axis that turns about z on its own. A machine with such an axis, c, adds the quarter to it.
 #[test]
 fn a_pose_turns_with_the_frame() {
@@ -108,7 +108,7 @@ fn a_pose_turns_with_the_frame() {
         to
     };
     let arm = of(&["x", "y", "z", "rx", "ry", "rz"], vec![0.2, 0.1, 0.0, 0.2, 0.0, 0.0]);
-    let hand = [-0.1, 0.2, 0.0, 0.157033, 0.157033, 1.565097];
+    let hand = [-0.1, 0.2, 0.0, 0.157032, 0.157032, 1.565086];
     assert!(arm.iter().zip(hand).all(|(a, b)| (a - b).abs() < 2e-6), "{arm:?}");
     assert!(near(&of(&["x", "y", "z", "c"], vec![0.2, 0.1, 0.0, 0.3]), &[-0.1, 0.2, 0.0, 0.3 + FRAC_PI_2]));
 }
