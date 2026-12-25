@@ -440,7 +440,11 @@ fn a_changed_ratio_or_pulley_radius_does_not_tear_the_machine() {
                 // (its arms at full reach), 0.62 mm apart (0.4 mm was the limit in m, 14 Nov).
                 let drift = 0.01 * cfg.f64("drive.kv_1_s").unwrap() * 0.5;
                 for (k, a) in axes.iter().enumerate() {
-                    let limit = limit.max(drift * twist[k]);
+                    // A mover's tilt by what it moves its edge, 0.1 mm like a place: the drives take the new ratio at
+                    // speed with a push of some milliseconds, in proportion to the change, which the thrust under the
+                    // mass's centre passes on to the tilt (0.284 mrad at 2 m/s, 17 um at the edge; x 32 um).
+                    let edge = cfg.f64("mover.side_m").ok().filter(|_| a.unit == "rad").map_or(0.0, |side| 2e-4 / side);
+                    let limit = limit.max(drift * twist[k]).max(edge);
                     assert!(
                         tool_off[k] < limit,
                         "{what}: axis {} off by {}, limit {limit} (twist {})",

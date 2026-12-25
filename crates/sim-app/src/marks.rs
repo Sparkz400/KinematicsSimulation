@@ -27,8 +27,9 @@ pub fn torque_turn(torque: f32) -> f32 {
     std::f32::consts::TAU * (0.125 + 0.625 * ((torque.abs() / 0.1).max(1.0).log10() / 3.0).min(1.0))
 }
 
-/// Each turning motor's torque at the time shown: the motor's part among the scene's, N m. A linear motor's force and a
-/// torque too small to matter are left out.
+/// Each turning motor's torque at the time shown: the motor's part among the scene's, N m. A linear motor's force, the
+/// torque of coils without a shaft for an arrow to go round (a planar motor's, which turn its mover) and one too small to
+/// matter are left out.
 pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
     let session = &state.model.session;
     let history = &state.model.history;
@@ -39,12 +40,18 @@ pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
         .motors
         .iter()
         .zip(parts)
+        .filter(|(_, part)| on_a_shaft(scene, *part))
         .filter_map(|(motor, part)| {
             let id = format!("motor.{}.torque", motor.id);
             let k = session.signals.iter().position(|s| s.id == id && s.unit == TORQUE_UNIT)?;
             row.get(k).filter(|t| t.abs() >= 0.01).map(|t| (part, *t))
         })
         .collect()
+}
+
+/// Whether the motor whose housing is the scene's part `housing` has a rotor: its own bar is the first after its housing.
+fn on_a_shaft(scene: &Scene, housing: usize) -> bool {
+    scene.parts[housing..].iter().any(|p| p.id == "rotor-bar")
 }
 
 /// Where a motor's torque arrow goes: round its shaft at the flange, upright about its axis; and how far it reaches.
@@ -381,7 +388,10 @@ mod tests {
                     let (torque, speed) = (row[of("torque").unwrap()], row[of("speed").unwrap()]);
                     // Its own bar is the first one after its housing.
                     let Some(bar) = (housing..before.parts.len()).find(|&i| before.parts[i].id == "rotor-bar") else {
-                        assert!(!turns[k], "{}: motor {} has no bar", entry.id, motor.id);
+                        // Coils that turn a mover: no motor of the machine has a rotor, and the app draws no arrow.
+                        let coils = !before.parts.iter().any(|p| p.id == "rotor-bar");
+                        assert!(!turns[k] || coils, "{}: motor {} has no bar", entry.id, motor.id);
+                        assert!(!on_a_shaft(&before, housing));
                         continue;
                     };
                     if !turns[k] || torque * speed <= 0.0 || speed.abs() < 5.0 {

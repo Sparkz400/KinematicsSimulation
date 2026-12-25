@@ -2347,7 +2347,7 @@ impl Sim {
 
     /// The machine the controller plans with: the one built without the faults where there are faults it is not told of,
     /// else the machine itself (its feedforward, its limits, its plans, the kinematics it commands by).
-    fn planner(&self) -> &dyn Machine {
+    pub fn planner(&self) -> &dyn Machine {
         self.model.as_deref().unwrap_or(self.machine.as_ref())
     }
 
