@@ -75,7 +75,7 @@ tool_space = false
 # [chosen] each arm's own side and 0.1 m beyond the middle.
 [workspace]
 tool_min = [0.1, -0.1, 0.0, -3.0, 0.1, -0.8, 0.0, -3.0] # [chosen]
-tool_max = [0.6, 0.8, 0.2, 3.0, 0.6, 0.1, 0.2, 3.0] # [chosen]
+tool_max = [0.55, 0.8, 0.2, 3.0, 0.55, 0.1, 0.2, 3.0] # [chosen]
 max_condition_number = 25.0 # [estimate]
 
 [axis.x]

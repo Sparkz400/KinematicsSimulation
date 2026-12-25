@@ -317,8 +317,8 @@ impl Mechanism for Conveyor {
     fn passive_loss_row(&self) -> Option<(&'static str, &'static str)> {
         None
     }
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-        Some(("belt", "group-belt"))
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
+        Some(["belt", "group-belt", "quantity-friction-power"])
     }
     fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
         let [b, l] = self.slip(qd);

@@ -2282,8 +2282,8 @@ impl Mechanism for Arm {
     fn passive_loss_row(&self) -> Option<(&'static str, &'static str)> {
         self.swing.map(|_| ("payload_swing", "group-payload-swing"))
     }
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-        self.rocking.as_ref().map(|_| ("bar_rocking", "group-bar-rocking"))
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
+        self.rocking.as_ref().map(|_| ["bar_rocking", "group-bar-rocking", "quantity-damping-power"])
     }
     fn loss_power(&self, _q: &[f64], qd: &[f64]) -> f64 {
         let n = self.ratios.len();

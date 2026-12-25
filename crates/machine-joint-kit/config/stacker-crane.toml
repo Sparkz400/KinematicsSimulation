@@ -570,22 +570,22 @@ drive_max_current_time_s = 0.25
 pose = [0.0, 0.1, 0.0] # [chosen]
 
 [[cycle.segment]]
-target = [0, 0.1, -0.75]
+target = [0.0, 0.1, -0.75]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0, 0.18, -0.75]
+target = [0.0, 0.18, -0.75]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.18, 0]
+target = [0.0, 0.18, 0.0]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [4.0, 5.4133, 0]
+target = [4.0, 5.4133, 0.0]
 dwell_s = 0.1
 payload = true
 
@@ -600,12 +600,12 @@ dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [4.0, 5.3333, 0]
+target = [4.0, 5.3333, 0.0]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [13.3333, 1.6, 0]
+target = [13.3333, 1.6, 0.0]
 dwell_s = 0.1
 payload = false
 
@@ -620,27 +620,27 @@ dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [13.3333, 1.68, 0]
+target = [13.3333, 1.68, 0.0]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.18, 0]
+target = [0.0, 0.18, 0.0]
 dwell_s = 0.1
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.18, 0.75]
+target = [0.0, 0.18, 0.75]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0, 0.1, 0.75]
+target = [0.0, 0.1, 0.75]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0, 0.1, 0] # [chosen]
+target = [0.0, 0.1, 0.0] # [chosen]
 dwell_s = 0.0 # [chosen]
 payload = false
 

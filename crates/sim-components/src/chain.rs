@@ -660,8 +660,8 @@ pub trait Mechanism: Send {
         0
     }
     /// A loss row of the mechanism's own (a contact's damper, a guide's friction), booked beside the joints' and the
-    /// two-way modes': its id (`power.<id>`) and the owner's key; `None` (no row) by default.
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
+    /// two-way modes': its id (`power.<id>`), the owner's key and the quantity's; `None` (no row) by default.
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
         None
     }
     /// The power the row of `loss_row` takes out, W, at all joints' q and qd (passive ones included): 0 by default.
@@ -1900,8 +1900,8 @@ impl<M: Mechanism> JointMachine<M> {
                 "W",
             ));
         }
-        if let Some((id, owner)) = self.mechanism.loss_row() {
-            out.push(SignalInfo::new(format!("{LOSS_PREFIX}{id}"), owner, "quantity-damping-power", "W"));
+        if let Some([id, owner, quantity]) = self.mechanism.loss_row() {
+            out.push(SignalInfo::new(format!("{LOSS_PREFIX}{id}"), owner, quantity, "W"));
         }
         if self.balance.has_friction() {
             out.push(SignalInfo::new(

@@ -338,8 +338,8 @@ impl Mechanism for DiscCam {
         vec![-d]
     }
     /// The contact damper's and the guide's friction power, as a row of the loss budget.
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-        self.lift_off.map(|_| ("follower_contact", "group-follower"))
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
+        self.lift_off.map(|_| ["follower_contact", "group-follower", "quantity-damping-power"])
     }
     /// (F_c - c_s d) d' with d' = -g', and F_f v: the damper's (the clamp's included) and the guide's, W.
     fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
