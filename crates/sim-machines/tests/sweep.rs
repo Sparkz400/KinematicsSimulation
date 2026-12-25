@@ -7,16 +7,21 @@ use sim_core::Config;
 /// The default sweep (5 to 500 Hz, `SWEEP_POINTS` frequencies, `default_sweep_amplitude`) finds the load's
 /// lowest dip on every motor of every machine's default config and of the EXCT-30. With 0.05 N m and 60
 /// frequencies, the default before, stiction held the motors of both default machines and nothing was found.
-/// Measured: T-gantry 21.6 Hz on both motors, EXCT-30 20.8 Hz, single axis 89.2 Hz (84.3 Hz before the guides' bristle
-/// damping faded with the speed, `effects.bristle_damping_fade`, 13 December 2026: less damping at the guide moves the
-/// dip up); the T-gantry also has dips near 62 and 107 Hz (the one at 62 Hz about as deep), which are not the one reported.
+/// Measured: T-gantry 21.5 Hz on both motors, EXCT-30 20.9 Hz, single axis 84.4 Hz. That one was 89.2 Hz with the belt of
+/// EA 500 kN; the catalogue's of 451.25 kN (24 December 2026) makes it 89.2 sqrt(0.9025) = 84.7 Hz by hand. The gears' lost
+/// motion and drag and the shafts' breaking away, on since that day, hide nothing: they lower it by 0.6 Hz (85.05 Hz without
+/// them); the play by 3 Hz. The T-gantry also has dips near 62 and 107 Hz (the one at 62 Hz about as deep), which are not the one reported.
 #[test]
 fn the_default_sweep_finds_the_lowest_dip_on_every_config() {
     let gantry = sim_machines::find("t-gantry").unwrap();
     let configs = [
         (gantry, gantry.config(), 21.6),
         (gantry, Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap(), 20.8),
-        (sim_machines::find("single-axis").unwrap(), sim_machines::find("single-axis").unwrap().config(), 89.2),
+        (
+            sim_machines::find("single-axis").unwrap(),
+            sim_machines::find("single-axis").unwrap().config(),
+            89.2 * 0.9025f64.sqrt(),
+        ),
     ];
     let frequencies = log_spaced(5.0, 500.0, SWEEP_POINTS);
     for (entry, cfg, expected) in configs {
@@ -38,7 +43,7 @@ fn the_default_sweep_finds_the_lowest_dip_on_every_config() {
     }
 }
 
-/// Over the default sweep the measured lowest dip (21.6 Hz on the T-gantry, 20.7 Hz on the EXCT-30) is a mode the belt
+/// Over the default sweep the measured lowest dip (21.5 Hz on the T-gantry, 20.9 Hz on the EXCT-30) is a mode the belt
 /// hardly moves; the fit sets a measured dip against the config's dip of the same mode, not the lowest against the belt
 /// mode (before: × 0.103 and × 0.400 for a config swept against itself). "Measured" on the config itself and with the
 /// belt 1.5 times as stiff, the factor read is 1 and 1.5 within the standard error the fit states.
@@ -68,10 +73,10 @@ fn the_sweep_fit_compares_like_modes_over_the_default_sweep() {
 /// 2.5 times as stiff, it sets a belt mode of the config against the measured dip of the same mode, never the measured
 /// 60 Hz mode moved to 84 Hz (at 2.5) against the config's 102 Hz dip, which the nearest dip took before (factor 0.68).
 /// The factor is the one at which the config's dip is the measured one, found by sweeping the config at it: the mode
-/// moves as k^0.46 to k^0.504 here (k^0.37 to k^0.45 before the guides' bristle damping faded with the speed, when
+/// moves as k^0.45 to k^0.47 here (k^0.37 to k^0.45 before the guides' bristle damping faded with the speed, when
 /// the pure belt law (f_measured / f_config)^2 read 0.539, 1.58 and 1.98). Each true factor is recovered within the
-/// standard error the fit states. (The config's own dip at 61.84 Hz; 59.90 Hz before the guides' bristle damping faded
-/// with the speed, 13 December 2026; 59.91 Hz before the belt's vertical runs weighed on Z, 21 November.)
+/// standard error the fit states. (The config's own dip at 59.24 Hz; 61.84 Hz until 24 December 2026 with
+/// a belt of EA 500 kN: with the catalogue's 451.25 kN and the exponent 0.424 read here 61.84 x 0.9025^0.424 = 59.20 Hz by hand.)
 #[test]
 fn the_sweep_fit_tells_the_belt_mode_by_how_it_moves() {
     let entry = sim_machines::find("t-gantry").unwrap();
@@ -85,13 +90,13 @@ fn the_sweep_fit_tells_the_belt_mode_by_how_it_moves() {
         sim_components::identify::fit_sweep(entry, &cfg, 0, &measured, 1.5).unwrap().unwrap()
     };
     let own = fit(1.0);
-    assert!((own.config.frequency - 61.84).abs() < 0.01 && own.stiffness().0 == 1.0, "{own:?}");
+    assert!((own.config.frequency - 59.24).abs() < 0.01 && own.stiffness().0 == 1.0, "{own:?}");
     for factor in [0.5, 1.8, 2.5] {
         let found = fit(factor);
         let (read, error) = found.stiffness();
         eprintln!("belt x {factor}: {:?} -> x {read} +- {error}, exponent {}", found.fitted.frequency, found.exponent);
         // A belt mode of the config, the 60 Hz one or the 102 Hz one set against the measured dip of the same mode:
-        // both read the same factor (at 0.5 the 102 Hz one against 72.6 Hz, × 0.500).
+        // both read the same factor (at 0.5 the 59 Hz one against 43.5 Hz, the second dip too faint to be read: before, the 99 Hz one, × 0.204).
         assert!(found.config.frequency > 55.0, "x {factor}: {found:?}");
         assert!((read - factor).abs() < error && error < 0.1 * factor, "x {factor}: {read} +- {error}");
         assert!(found.exponent > 0.3 && found.exponent < 0.55, "x {factor}: {}", found.exponent);

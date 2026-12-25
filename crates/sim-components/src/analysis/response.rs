@@ -18,9 +18,8 @@ pub struct SweepPoint {
 pub const SWEEP_POINTS: usize = 120;
 
 /// The torque amplitude of a sweep unless told otherwise: 1.5 N m, or 40 % of the drive's peak torque where
-/// that is less. At 0.05 N m the stiction of the default machines holds the motors and there is no dip,
-/// and up to 1 N m friction still pulls the dip of the second default machine low (70 Hz at 0.5 N m, 81 at
-/// 1, 84 at 1.5); above 1.5 N m that machine shows a second, false dip (62 Hz at 2 N m) from its
+/// that is less. At 0.05 N m stiction and the gears' lost motion hold the dip of the second default machine low (62 Hz;
+/// 82.4 at 0.5 N m, 84.4 at 1 and 1.5); above 1.5 N m that machine shows a second, false dip (60 Hz at 2 N m) from its
 /// nonlinearities.
 /// The 40 % leave a small motor (0.56 N m peak) most of its torque to hold the axis with.
 pub fn default_sweep_amplitude(entry: &MachineEntry, cfg: &Config) -> Result<f64, ConfigError> {
