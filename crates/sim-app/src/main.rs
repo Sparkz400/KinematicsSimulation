@@ -3462,6 +3462,7 @@ fn developer_hooks(
     mut times: ResMut<frames::FrameTimes>,
     mut measured: Local<usize>,
     mut told: Local<Option<f64>>,
+    pictures: Query<(), With<Screenshot>>,
 ) {
     let Ok(path) = std::env::var("SIM_APP_SCREENSHOT") else { return };
     state.frame += 1;
@@ -3776,7 +3777,8 @@ fn developer_hooks(
         540 => {
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
         }
-        599 if state.recording.is_some() || !state.encodings.is_empty() => state.frame -= 1,
+        // A slow renderer needs longer for the picture than the frames up to here; it is gone once it is saved.
+        599 if state.recording.is_some() || !state.encodings.is_empty() || !pictures.is_empty() => state.frame -= 1,
         600 => {
             exit.write(AppExit::Success);
         }
