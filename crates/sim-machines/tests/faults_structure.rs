@@ -919,7 +919,9 @@ fn an_overloaded_link_goes_on_bending() {
 }
 
 /// The arm turned into a wall: link 2 has come out of the crash bent, and the flange is off by it ever after; the energy the kink took is
-/// booked. A strong link is as it was.
+/// booked. A strong link is as it was. By hand: the kink sits in link 2's middle, 0.3 m up it from joint 2 at x = 0.15 m, so the
+/// flange 0.9 m out sinks by the kink times 0.9 - 0.15 - 0.3 sin 0.4 = 0.633 m (1.37 mrad: 0.87 mm; 2.45 mrad and 1.8 mm without the
+/// gears' lost motion and drag, which take part of the knock).
 #[test]
 fn a_crash_bends_the_link_that_is_too_weak_for_it() {
     let wall = r#"obstacles = [{ name = "wall", centre_m = [0.9, 0.55, 1.0], size_m = [1.2, 0.2, 2.0] }]"#;
@@ -937,10 +939,15 @@ fn a_crash_bends_the_link_that_is_too_weak_for_it() {
             sim.run(1.2, |_| {});
         }
         let after = tool(&sim);
-        ((0..3).map(|k| (after[k] - before[k]).powi(2)).sum::<f64>().sqrt(), sim.fault_energy)
+        let off = (0..3).map(|k| (after[k] - before[k]).powi(2)).sum::<f64>().sqrt();
+        // Behind a flag per link whether it is cracked through: the kinks, link 2's the second (none, where nothing bent).
+        let kink = sim.machine.breakage().get(6 + 1).copied().unwrap_or(0.0);
+        (off, sim.fault_energy, kink, before[2] - after[2])
     };
     let (bent, strong) = (run(170.0), run(1e6));
     println!("bent {bent:?}, strong {strong:?}");
     assert!(strong.1 == 0.0 && strong.0 < 1e-3, "{strong:?}");
-    assert!(bent.0 > 2.0 * strong.0 && bent.0 > 1e-3 && bent.1 != 0.0, "{bent:?}");
+    let by_hand = bent.2 * (0.9 - 0.15 - 0.3 * 0.4f64.sin());
+    assert!(bent.0 > 2.0 * strong.0 && bent.2 > 1e-3 && bent.1 < 0.0, "{bent:?}");
+    assert!((bent.3 / by_hand - 1.0).abs() < 0.03, "{bent:?}, sunk {by_hand} m by hand");
 }
