@@ -1,25 +1,35 @@
-# Open after the 1.2.0 round
+# Open in the round for 1.2.1
 
 What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chosen or left out, with its size, is in
-[estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left after the round that
-finished the physics audit of 21 and 22 November 2026, the round for 1.2.0 and the survey of 59 points (state of
-24 December 2026).
+[estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left to run or decide (state of
+25 December 2026). What the round did is in the last section of [PROGRESS.md](PROGRESS.md).
 
-## Open from the round for 1.2.0
+## Before 1.2.1 is released
 
-Details are in [PROGRESS.md](PROGRESS.md), in the sections of 22 December 2026.
+- The slow tests as a whole (`cargo nextest run --profile full`, or the label `full-tests`): each package ran its own.
+- "Packages" (`packages.yml`) on every platform; one GitHub gives no runner for is named as not tested.
+- The section [Unreleased] of the changelog under its version.
 
-- Margins: the T-gantry's two configs fall under 35 degrees at the lower bound of the belt's damping at poses no sweep
-  judges; the hexapod's reserve is 0.06 dB; the search can miss a resonance damped below about 0.05 %.
-- Faults: every row of the [catalogue](fault-catalogue.md) says how it is simulated, or why it is not.
+## Open from this round and the one for 1.2.0
+
+- Margins: with the friction off and the belt's damping at its lower bound, the T-gantry's default and conveyor configs
+  keep 31.7 and 34.6 degrees at [0.1, 0.05], under the 35 the loops are tuned for; no sweep judges poses beside the
+  start's across the bounds. The hexapod keeps 6.10 dB (57.6 degrees) at the lower bound of its screws' damping, where 6 dB
+  are asked.
+- The loop measurement can miss a resonance damped below about 0.05 %.
 - Diagnosis: its thresholds were tuned on the twelve machines it was judged on.
-- Time-optimal: no test guards the 2 % reserve.
-- Simple mode: the slowest machines take minutes to a first result; "Make it work" was not timed to its end on the
-  palletiser, the planar cable robot and the hexapod.
+- Time-optimal: the 2 % reserve a slow cycle is judged with is held by a test of the search
+  (`the_budgets_are_found_in_a_few_plans`), not by a simulated cycle.
+- Simple mode: a rough first result comes within a second, on the slowest machines after about four. "Make it work" was
+  not timed to its end on the palletiser, the planar cable robot and the hexapod.
+- The stacker crane does not reach real time on a busy computer (2.3 s for 2 s simulated).
+- Ray tracing while the machine moves is experimental; smoothing over several pictures is off at first, as it makes thin
+  moving ropes paler.
 
 ## Data and verification (no code can close these)
 
-- Section 1 of the open-items list: measured traces of the project's own machines, unpublished motor data.
+- Section 1 of the open-items list: measured traces of the project's own machines, unpublished motor data, the texts of
+  ISO 13849-1:2023, ISO 13855:2024 and FEM 9.851, how loud a machine is.
 - Section 7: the catalogue rows whose vendor document could not be had on 22 December 2026: Kollmorgen AKM / AKM2G / AKD
   (bot check on kollmorgen.com), Rexroth MS2N (behind a sign-in), THK (site down). Harmonic Drive CSF / CSG: check against
   TI-26108 once harmonicdrive.net serves it again (and settle the hysteresis loss at ratio 50).

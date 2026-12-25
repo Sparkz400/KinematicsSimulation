@@ -6871,3 +6871,61 @@ Shipped machines, defaults (20 % dip for 20 ms; outage at the worst of the cycle
 All run on through the dip; the tool leaves its path only on the overhead crane (0.03 mm), as the other motors have voltage to spare. None has a 24 V supply that lasts until it stands: the check `hold_up_24v` fails; with `supply_24v.buffer_s` = 1 s it passes on the single axis (tested).
 
 Limits: means over milliseconds, no switching spikes, no EMC. The app's new texts and curves were not looked at on a screen.
+
+## The round for 1.2.1 (perfekt, 24 and 25 December 2026)
+
+Seven packages on branches of their own, merged into `perfekt` (`git log 807883b2..perfekt`). `path.rs`, `analysis.rs`
+and the app's `model.rs`, named in the sections above, are the folders `path/`, `analysis/` and `model/` since 25
+December. All hand calculations are in [validation](../validation.md), what is left open in [TODO](TODO.md) and
+[ROADMAP](../../ROADMAP.md).
+
+- **Checks** (`crates/sim-machines/tests/mujoco.rs`, `strength.rs`, `safety.rs`, `performance.rs`, `analysis/loops.rs`).
+  The hexapod, tripod, parallel SCARA and cable robots against MuJoCo 4.0.1: inverse dynamics along the cycle, and let
+  go under constant torques. Found: the parallel SCARA's forearms were lumped, 0.153 of 6.50 N m off; they are rods now
+  (`effects.forearm_inertia`). Struts buckle by EN 1993-1-1 and EN 1999-1-1, aluminium fatigues by EN 1999-1-3,
+  performance levels follow ISO 13849-1:2023. Every result names what its switched-off effects leave out. A category 1
+  stop brakes with the whole torque. The margin across a gear's play is a time run: the five-bar's tool turn begins to
+  hammer at 0.0457 N m s/rad, where the describing function said 0.049. Limits: the standards were read through articles
+  and reprints; friction, losses and elasticity are not in the MuJoCo comparison.
+- **Values** (`crates/machine-*`, `machines/`, `catalog/`). Every number of a shipped config says where it comes from,
+  and a test refuses one that does not. The windings of the 1FK2 and 1FT2 are worked out of Siemens' braking table,
+  proved on 40 motors 1FK7 with a printed resistance (-9 to +17 %). Belts, pulleys, guides, screws, racks and beams are
+  catalogue parts; the deltas' and the five-bar's arms are a tube and a hub (0.922 kg for 1.2 kg on the five-bar). Five
+  families are new in the catalogue: linear encoders, cable chains, shock absorbers, screw bearings, wire ropes. The
+  gearboxes' drag and lost motion, the shaft's breaking away and the beam's sag are on where the data give them.
+- **What the values moved** (`sim-cli verdicts` on 807883b2 and on this state, every file both have): no check changed
+  from ok to FAIL or back; the crane alone fails, its sway unshaped. Lightly loaded motors warm more, as their gearbox's
+  drag now counts: URDF arm motor 6 0.19 -> 3.2 K, its S1 torque 0.12 -> 0.51 of 2.4 N m; single axis 1.8 -> 3.5 K. The
+  deltas' arms are lighter: H4 4.9 -> 4.1 K. The linear motor axis has the AL8043's data: 19.5 -> 10.6 K. The belt
+  machines' guide lives are up to some 200 times as long with the guides' real load ratings. T-gantry settling 0.044 ->
+  0.071 mm of 0.1 mm, palletiser 2.18 -> 2.70 mm of 4 mm.
+- **Planning** (`control/cycle.rs`, `numerics.rs`, `simple.rs`, `sim-app`). The time-optimal cycle and path keep the
+  lives of guides, screws and bearings and the warmth of gearboxes and guides: by hand the single axis' line takes
+  1.0334 s under a guide's life of 20 000 h and 0.904 s under a gearbox's rise of 0.5 K. `sim-cli numerics` and
+  `--numerics` tell how far the step may have each figure wrong; a check closer than that is "undecided". The simple
+  mode shows a rough first result. Limits: a prediction from the rigid model with reserves of 5 to 12 %; no settling, no
+  wafer slip, no check of the crane's brake.
+- **Speed** (`sim.step_tolerance`, `sim-machines/tests/whole_steps.rs`, `work.rs`). A base step is taken whole where its
+  error allows it; RMS torque, current and following error stay within 0.5 % of a run with eight times the sub-steps.
+  The counted work of a simulated second halves on most machines (T-gantry 237 -> 97 million regions, hexapod 929 ->
+  379, H4 851 -> 322). The T-gantry's budget is held to 1e-3; the planar motor needs six sub-steps.
+- **Machines** (`machine-joint-kit/src/`: `crane.rs`, `conveyor.rs`, `planar.rs`, `dual.rs`;
+  `machines/hydraulic-axis.toml`, `pneumatic/`). Stacker crane, belt conveyor, planar motor, two-arm SCARA and a
+  hydraulic axis (oil as a cylinder's medium, with pump, accumulator and valve). By hand: the crane's mast 3.3245 Hz,
+  the belt's pull 271.95 N, the mover's coil loss 24.56 W, the hydraulic natural frequency 120.5 Hz. Limits: none has
+  been measured, and the planar motor's coils are published by no maker.
+- **Render and looks** (`crates/sim-app/src/`). Cables and hoses as continuous lines, chains with links, welded frames,
+  a hall, cabinet, guard fence and person; metals from measured reflectances; stress and warmth from point to point;
+  motion blur, ray tracing while the machine moves (experimental), the machine's sound; the maker's CAD file by order
+  number. The pictures of every machine come from `SIM_PICTURES`, without a window. Limits: smoothing over several
+  pictures (TAA) is off at first because it makes thin moving ropes paler; the sound's levels are estimates; the stress
+  is a beam's: the peaks at joints, bolts and notches are not in it.
+- **Interfaces** (`crates/sim-py`, `sim-opcua`, `sim-wasm`, CI). The MCP server runs a user's own machine file; the PLC
+  server plans beside its loop, ends with Bad values and has a watchdog; async-opcua 0.20.1 with rsa 0.10.0 closes
+  RUSTSEC-2023-0071; the browser page has the motor search, bands, the report and Cancel. CI names a platform without a
+  runner as not tested and tries it again every hour; the mutation run takes the tests that cover each file.
+- **What broke on the way.** The hand calculations stood on the shipped values and went red as those moved; they now set
+  their own (`hand_config`, `testkit::by_hand`). Replaying a trace in whole encoder counts starts where the machine
+  stands at rest: the synthetic belt axis' worst torque error fell from 5.2 to 2.7 % and its data set was recorded anew.
+- **Not done:** the slow tests as a whole, "Packages" on every platform, a comparison with any machine beyond the ISW
+  bench.
