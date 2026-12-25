@@ -577,7 +577,7 @@ fn the_hoses_keep_out_of_the_tank() {
     over_all(|entry| {
         let sim = Sim::new(entry, &entry.config()).unwrap();
         let (mut state, mut torque) = (Vec::new(), vec![0.0; sim.machine.motors().len()]);
-        let (axes, mut machine) = (sim.machine.axes().to_vec(), sim.machine);
+        let (axes, machine) = (sim.machine.axes().to_vec(), sim.machine);
         let mut wrong = Vec::new();
         for share in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let at: Vec<f64> = axes.iter().map(|a| a.min + share * (a.max - a.min)).collect();
