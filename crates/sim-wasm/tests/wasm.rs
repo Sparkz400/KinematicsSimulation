@@ -274,7 +274,7 @@ fn machine_files_are_listed_handed_in_and_run() {
     assert_eq!(figures("upload:mine.toml\nen\n"), shipped);
     assert!(handle(3, "upload:mine.toml\nen\n").unwrap().contains("\"radius\":"));
     // A misspelt key in the file: refused, by file, line and key.
-    let broken = text.replacen("[sim]\n", "[sim]\nno_such_key = 1\n", 1);
+    let broken = text.replacen("\n[sim]", "\n[sim]\nno_such_key = 1\n", 1);
     let line = broken.lines().position(|l| l.starts_with("no_such_key")).unwrap() + 1;
     let error = handle(4, &format!("broken.toml\nen\n{broken}")).unwrap_err();
     assert!(error.contains(&format!("broken.toml:{line}")) && error.contains("no_such_key"), "{error}");

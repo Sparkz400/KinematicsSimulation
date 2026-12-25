@@ -16,9 +16,11 @@ fn subjects() -> Vec<(String, &'static MachineEntry)> {
     let known: Vec<sim_core::Config> = sim_machines::MACHINES.iter().map(|m| m.config()).collect();
     let load = |f: &std::path::PathBuf| {
         let text = std::fs::read_to_string(f).unwrap().replace("\r\n", "\n");
-        let rotary = |a: &str| text.contains(&format!("\n[axis.{a}]\n"));
+        let rotary = |a: &str| text.contains(&format!("\n[axis.{a}]"));
         let forces: String = ["a", "c"].iter().filter(|a| rotary(a)).map(|a| format!("force_{a}_n = 0.0\n")).collect();
-        let text = text.replace("\n[process]\n", &format!("\n[process]\n{forces}"));
+        // Behind the header's line, which may end in a comment.
+        let at = text.find("\n[process]").and_then(|h| Some(h + 1 + text[h + 1..].find('\n')? + 1));
+        let text = at.map_or(text.clone(), |at| format!("{}{forces}{}", &text[..at], &text[at..]));
         sim_netlist::from_text(&text, true, "base-frame", &known, sim_machines::build_arm).unwrap()
     };
     let files = files.iter().map(|f| (named(f), load(f)));

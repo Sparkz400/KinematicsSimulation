@@ -19,8 +19,8 @@ fn entry() -> &'static MachineEntry {
 }
 
 /// The friction feedforward of the servo X passes through the cylinders' wrapper (which gave 0). By hand at 1 m/s with the
-/// 0.5 kg part held: the guide (15 N x (200 + 6 g) / (200 + 5.5 g) + 20 N s/m x 1 m/s) x 0.02 m / (5 x 0.95) = 0.148588 N m,
-/// the motor shaft at 250 rad/s 0.02 + 1e-4 x 250 = 0.045 N m.
+/// 0.5 kg part held: the guide (15 N x (200 + 6 g) / (200 + 5.5 g) + 20 N s/m x 1 m/s) x 19.8944 mm / (5 x 0.95) = 0.147804 N m,
+/// the motor shaft at 251.327 rad/s 0.02 + 1e-4 x 251.327 = 0.045133 N m.
 #[test]
 fn the_servo_x_s_friction_passes_through() {
     let machine = (entry().build)(&sim_core::testkit::by_hand(entry().config())).unwrap();
@@ -28,7 +28,7 @@ fn the_servo_x_s_friction_passes_through() {
     machine.steady_friction(&[0.5], &[1.0], &mut steady);
     machine.planned_friction(&[0.5], &[1.0], &[0.0], 1e-3, &mut Vec::new(), &mut planned);
     for torque in [steady[0], planned[0]] {
-        assert!((torque - 0.193588).abs() < 1e-6, "{steady:?} {planned:?}");
+        assert!((torque - 0.192936).abs() < 1e-6, "{steady:?} {planned:?}");
     }
 }
 
@@ -170,9 +170,9 @@ fn a_cylinder_too_stiff_for_the_step_is_refused_in_a_file() {
 
 /// The cylinder laid along X (0 degrees), free of friction and of the part, the drives off and the brake open: what it
 /// pushes forwards the carriage gives way backwards. Along X the belt axis is rigid here (effects.belt_stretch off) and
-/// heavy: 5.5 kg of carriage (the 0.5 kg the rod moves among them), 0.26 kg of belt (2.6 m), and the rotor's 0.3e-4 kg
-/// m^2 through 5^2 and the pulley's 1e-4 kg m^2 over (0.02 m)^2 = 2.125 kg: 7.885 kg. The momentum stays 0, so when the
-/// rod has gone its 100 mm out the carriage has gone 100 * 0.5 / 7.885 = 6.341 mm back (in proportion to the 0.9 mm
+/// heavy: 5.5 kg of carriage (the 0.5 kg the rod moves among them), 0.208 kg of belt (2.6 m), and the rotor's 0.3e-4 kg
+/// m^2 through 5^2 and the pulley's 1e-4 kg m^2 over (19.8944 mm)^2 = 2.148 kg: 7.856 kg. The momentum stays 0, so when the
+/// rod has gone its 100 mm out the carriage has gone 100 * 0.5 / 7.856 = 6.365 mm back (in proportion to the 0.9 mm
 /// more that the end stops give way); without effects.cylinder_reaction it stands.
 #[test]
 fn a_cylinder_along_its_carriage_pushes_it_back() {
@@ -207,7 +207,7 @@ fn a_cylinder_along_its_carriage_pushes_it_back() {
     };
     let (back, rod) = moved(true);
     println!("{back} m, rod {rod} m");
-    assert!((rod - 0.1).abs() < 2e-3 && (back / (-rod * 0.5 / 7.885) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
+    assert!((rod - 0.1).abs() < 2e-3 && (back / (-rod * 0.5 / 7.856) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
     assert!(moved(false).0.abs() < 1e-9);
 }
 

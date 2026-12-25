@@ -63,7 +63,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 26] = [
+const COMMON: [&str; 31] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -84,6 +84,11 @@ const COMMON: [&str; 26] = [
     "--ejector",
     "--bearing",
     "--chain",
+    "--scale",
+    "--cable-chain",
+    "--buffer",
+    "--screw-bearing",
+    "--rope",
     "--set",
     "--resize",
     "--fault",
@@ -115,7 +120,7 @@ const FLAGS: [&str; 18] = [
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
 const MOST: usize = 1_000_000_000;
 /// The parts of `[parts]` and the option that names each.
-const PART_OPTIONS: [(&str, &str); 16] = [
+const PART_OPTIONS: [(&str, &str); 21] = [
     ("motor", "--motor"),
     ("motor_supply", "--supply"),
     ("gearbox", "--gearbox"),
@@ -132,6 +137,11 @@ const PART_OPTIONS: [(&str, &str); 16] = [
     ("ejector", "--ejector"),
     ("bearing", "--bearing"),
     ("chain", "--chain"),
+    ("scale", "--scale"),
+    ("cable_chain", "--cable-chain"),
+    ("buffer", "--buffer"),
+    ("screw_bearing", "--screw-bearing"),
+    ("rope", "--rope"),
 ];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];

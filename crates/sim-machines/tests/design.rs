@@ -22,10 +22,11 @@ fn sized(values: &[(&str, f64)]) -> Result<Config, ConfigError> {
 /// to 0.06 m (r = 1.2), by hand from the shipped values:
 ///
 /// ```text
-/// arm      0.9 r = 1.125 kg, centre 0.2 r = 0.25 m, inertia 0.048 r^3 = 0.09375 kg m^2 (= 1.125 0.5^2 / 3)
+/// arm      0.531 (0.648 + 0.352 r) = 0.577728 kg (the hub 0.344 stays, the tube 0.187 r), centre 0.0704 r^1.65 =
+///          0.101738 m, inertia 0.0103 (0.034 + 0.966 r^3) = 0.0197834 kg m^2
 ///          65000 / r = 52000 N m/rad, 400000 / r^3 = 204800 N/m
 ///          5 r^0.5 = 5.590170 N m s/rad, 15 r^-1.5 = 10.733126 N s/m
-/// forearm  0.2 + 0.3 r = 0.56 kg the pair, spin 1.3e-5 r = 1.56e-5 kg m^2
+/// forearm  0.5 (0.49 + 0.51 r) = 0.551 kg the pair, spin 1.1e-5 r = 1.32e-5 kg m^2
 /// platform 1.2 (0.82 + 0.18 r^2) = 1.29504 kg
 /// ```
 #[test]
@@ -35,15 +36,15 @@ fn a_resized_delta_weighs_and_bends_by_the_hand_laws() {
             .unwrap();
     for (key, by_hand) in [
         ("geometry.upper_arm_m", 0.5),
-        ("mass.upper_arm_kg", 1.125),
-        ("mass.upper_arm_cg_m", 0.25),
-        ("mass.upper_arm_inertia_kgm2", 0.09375),
+        ("mass.upper_arm_kg", 0.577728),
+        ("mass.upper_arm_cg_m", 0.0704 * 1.25_f64.powf(1.65)),
+        ("mass.upper_arm_inertia_kgm2", 0.0197834),
         ("upper_arm.bending_stiffness_nm_rad", 52000.0),
         ("upper_arm.lateral_stiffness_n_m", 204800.0),
         ("upper_arm.bending_damping_nm_s_rad", 5.590170),
         ("upper_arm.lateral_damping_n_s_m", 10.733126),
-        ("mass.forearm_pair_kg", 0.56),
-        ("mass.forearm_rod_spin_inertia_kgm2", 1.56e-5),
+        ("mass.forearm_pair_kg", 0.551),
+        ("mass.forearm_rod_spin_inertia_kgm2", 1.32e-5),
         ("mass.platform_kg", 1.29504),
         // What hangs on no dimension stays.
         ("mass.elbow_kg", 0.3),
@@ -54,9 +55,9 @@ fn a_resized_delta_weighs_and_bends_by_the_hand_laws() {
         sim_core::testkit::record_check(key, by_hand, got, 1e-6 * by_hand);
         assert!((got - by_hand).abs() <= 1e-6 * by_hand, "{key}: {got} against {by_hand}");
     }
-    // The estimate's bounds go along: the arm's mass from [0.6, 1.2] kg to 1.25 times that.
+    // The estimate's bounds go along: the arm's mass from [0.4, 0.7] kg to 1.088 times that.
     let bounds = cfg.f64s("bounds.mass.upper_arm_kg").unwrap();
-    assert!((bounds[0] - 0.75).abs() < 1e-12 && (bounds[1] - 1.5).abs() < 1e-12, "{bounds:?}");
+    assert!((bounds[0] - 0.4352).abs() < 1e-12 && (bounds[1] - 0.7616).abs() < 1e-12, "{bounds:?}");
 }
 
 /// A size the machine already has changes nothing, to the bit; two steps come to the same as one.
@@ -174,7 +175,7 @@ fn every_machine_file_keeps_its_belts_closed_in_another_size() {
 #[test]
 fn a_resized_gantry_keeps_its_beam_on_its_posts() {
     let entry = find("t-gantry").unwrap();
-    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let cfg = sim_components::catalog::resolve(entry, &machine_t_gantry::hand_config()).unwrap();
     let values = [("geometry.stroke_x_m".to_string(), 2.0), ("geometry.stroke_z_m".to_string(), 0.75)];
     let cfg = resize(entry, &cfg, &values).unwrap();
     for (key, by_hand) in [

@@ -337,8 +337,10 @@ fn warming(entry: &MachineEntry, extra: &[String]) -> Sim {
 #[test]
 fn fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_same_factor() {
     let entry = find("single-axis").unwrap();
-    let mut healthy = warming(entry, &[]);
-    let mut fouled = warming(entry, &[fault("cooling", "fouling", 0.5)]);
+    let hand = machine_single_axis::HAND_VALUES.map(String::from);
+    let warming = |extra: &[String]| warming(entry, &[&hand[..], extra].concat());
+    let mut healthy = warming(&[]);
+    let mut fouled = warming(&[fault("cooling", "fouling", 0.5)]);
     healthy.step();
     fouled.step();
     for (h, f) in healthy.heated.iter().zip(&fouled.heated) {
@@ -351,7 +353,7 @@ fn fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_sam
     }
     assert!(fouled.heated.iter().any(|f| f.loss_power > 0.0));
     // Far on, the settled rise is R P: 1.25 times the healthy one for the same loss.
-    let (mut a, mut b) = (warming(entry, &[]), warming(entry, &[fault("cooling", "fouling", 1.0)]));
+    let (mut a, mut b) = (warming(&[]), warming(&[fault("cooling", "fouling", 1.0)]));
     for _ in 0..200 {
         a.step();
         b.step();
@@ -684,11 +686,11 @@ fn a_forced_tooth_skip_slips_the_belt_one_pitch_and_books_the_strain_it_puts_in(
         texts.push(extra.to_string());
         texts
     };
-    let mut healthy = Sim::new(entry, &with(entry, &entry.config(), &texts("fault = []"))).unwrap();
+    let mut healthy = Sim::new(entry, &with(entry, &machine_single_axis::hand_config(), &texts("fault = []"))).unwrap();
     healthy.run(0.2, |_| {});
     assert_eq!(signal(&healthy, "pulley.m.tooth_jumps"), 0.0);
     let skip = r#"fault = [{ part = "belt", kind = "tooth_skip", severity = 1.0, start_s = 0.01 }]"#;
-    let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts(skip))).unwrap();
+    let mut sim = Sim::new(entry, &with(entry, &machine_single_axis::hand_config(), &texts(skip))).unwrap();
     sim.run(0.0099, |_| {});
     assert_eq!((signal(&sim, "pulley.m.tooth_jumps"), sim.fault_energy), (0.0, 0.0));
     while signal(&sim, "pulley.m.tooth_jumps") == 0.0 {

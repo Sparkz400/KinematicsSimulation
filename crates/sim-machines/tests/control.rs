@@ -91,11 +91,17 @@ fn with_via_point(entry: &MachineEntry) -> Config {
     Config::parse(&format!("{}{segment}", entry.default_config)).unwrap()
 }
 
-/// A long move of the first axis, the others staying where they start.
+/// A long move of the first axis, the others staying where they start: to 90 % of its range, or where the arm reaches no
+/// further there (the first of two SCARA arms) to the farthest tenth it does.
 fn long_move(sim: &Sim) -> Vec<f64> {
     let axis = &sim.machine.axes()[0];
     let mut target = sim.control.set_pos.clone();
-    target[0] = axis.min + 0.9 * (axis.max - axis.min);
+    for tenths in (1..=9).rev() {
+        target[0] = axis.min + 0.1 * f64::from(tenths) * (axis.max - axis.min);
+        if sim.machine.unreachable(&target, 0.0).is_none() {
+            break;
+        }
+    }
     target
 }
 
@@ -425,11 +431,12 @@ fn bad_commands_are_refused() {
     }
 }
 
-/// External setpoints are interpolated over the setpoint interval, so they never arrive as a step.
+/// External setpoints are interpolated over the setpoint interval, so they never arrive as a step (without the shaper,
+/// with which the stacker crane ships: it spreads them over half a period of the mast's sway).
 #[test]
 fn external_setpoints_are_interpolated() {
     for entry in MACHINES {
-        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut sim = Sim::new(entry, &config(entry, &["effects.input_shaping = false"])).unwrap();
         let start = sim.control.set_pos.clone();
         let mut target = start.clone();
         target[0] += 0.002;
@@ -441,7 +448,8 @@ fn external_setpoints_are_interpolated() {
         });
         // 2 mm over 10 ms at a 1 ms profile cycle: ten steps of 0.2 mm.
         assert!((biggest_jump - 0.0002).abs() < 1e-9, "{}: setpoint jumped by {biggest_jump} m", entry.id);
-        assert!((sim.control.set_pos[0] - target[0]).abs() < 1e-12 && !sim.control.busy());
+        let left = (sim.control.set_pos[0] - target[0]).abs();
+        assert!(left < 1e-12 && !sim.control.busy(), "{}: {left} m left", entry.id);
     }
 }
 
@@ -1086,8 +1094,15 @@ fn a_cycle_of_one_segment_is_analysed() {
 [[cycle.segment]]",
                 )
                 .unwrap();
-        let cfg = Config::parse(&text[..second]).unwrap();
-        let dwell = cfg.array("cycle.segment").unwrap()[0]["dwell_s"].as_float().unwrap();
+        let mut cfg = Config::parse(&text[..second]).unwrap();
+        // A pass of one segment is its dwell: 0.1 s where the machine only passes through its first place.
+        let mut segments = cfg.array("cycle.segment").unwrap().clone();
+        let dwell = segments[0]["dwell_s"].as_float().unwrap();
+        let dwell = if dwell > 0.0 { dwell } else { 0.1 };
+        segments[0]["dwell_s"] = dwell.into();
+        cfg.set("cycle.segment", segments.into()).unwrap();
+        // The stacker crane's shaper would run out behind the setpoint first.
+        cfg.set_text("effects.input_shaping = false").unwrap();
         let mut sim = Sim::new(entry, &cfg).unwrap();
         let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
         assert!(
@@ -1402,7 +1417,7 @@ fn a_few_points_give_the_margins_of_the_belt_axis() {
 fn a_few_points_give_the_margins_of_a_loop_that_crosses_over_below_the_band() {
     let axis = sim_machines::find("single-axis").unwrap();
     let slow = ["drive.velocity_kp_nm_s_rad = 0.003", "drive.velocity_tn_s = 0.2", "drive.kv_1_s = 3.0"];
-    let cfg = config_of(&config_of(&axis.config(), &FRICTIONLESS), &slow);
+    let cfg = config_of(&config_of(&machine_single_axis::hand_config(), &FRICTIONLESS), &slow);
     a_few_points_give_the_margins_of_all(axis, cfg, &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
 }
 
@@ -1453,7 +1468,8 @@ fn a_few_points_give_the_margins_of_the_gantry_at_a_pose_of_its_cycle() {
 /// 20.98 dB (run, 16 November 2026), what `velocity_loop_margins` reports. Since 17 November the crane's Kv is 10 1/s for
 /// 30 (its position loop inside the travels' velocity loops of some 5 Hz, tuned for the elastic drives), which lags the
 /// hoist's loop less at its crossover: 48.44 Hz, 87.48 degrees, 21.273 dB, and with its own amplitude 50.5 Hz, 77.6
-/// degrees, 20.95 dB.
+/// degrees, 20.95 dB. Since 24 December 2026, with the hoist motor's own winding (1FK2105-6AF) and the current loop on it:
+/// 48.72 Hz, 88.16 degrees, 21.164 dB, and 50.97 Hz, 78.23 degrees, 20.824 dB.
 #[test]
 fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficiency_fade() {
     use sim_components::analysis::{
@@ -1478,9 +1494,9 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
         );
     };
     let old = loop_margins(&velocity_loop_response(entry, &cfg, 2, &loop_frequencies(&cfg).unwrap(), 0.32).unwrap());
-    near(&old, 48.44, 87.48, 21.273);
+    near(&old, 48.72, 88.16, 21.164);
     let margins = &velocity_loop_margins(entry, &cfg, &[]).unwrap()[0].1;
-    near(margins.last().unwrap(), 50.5, 77.6, 20.95);
+    near(margins.last().unwrap(), 50.97, 78.23, 20.824);
 }
 
 /// The loop is measured without the encoder's rounding (`Controller::unrounded_encoders`): the linear motor axis's 30 N
@@ -1489,7 +1505,8 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
 /// lie within 0.2 dB of the loop with counts 1e5 times finer, the speed still their difference per cycle (run, 25
 /// November 2026: 22.10 dB all three). An ideal encoder, the true speed without the difference's half-cycle lag, would
 /// read all three alike too, but 15.2 dB: hence the figure. Those at the velocity gain of 8000 N s/m; at the shipped
-/// 6500 since 26 November the margin is 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998).
+/// 6500 since 26 November the margin was 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998). Since 24
+/// December 2026 the motor is one maker's, its current loop 0.25 ms fast for 0.625 (Kp = L / T): 15.83 dB.
 #[test]
 fn the_loop_margins_do_not_read_the_encoder_counts() {
     use sim_components::analysis::velocity_loop_margins;
@@ -1497,7 +1514,7 @@ fn the_loop_margins_do_not_read_the_encoder_counts() {
     let margin =
         |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
     let fine = margin(&["drive.encoder_counts_per_rev = 6.2831853e11"]);
-    assert!((fine - 23.90).abs() < 0.02, "{fine} dB");
+    assert!((fine - 15.83).abs() < 0.02, "{fine} dB");
     for edit in [&[][..], &["effects.torque_ripple = false"]] {
         let found = margin(edit);
         assert!((found - fine).abs() < 0.2, "{edit:?}: {found} dB against {fine} dB with the finer counts");
@@ -1620,7 +1637,10 @@ fn the_time_optimal_deviation_refuses_what_the_plan_refuses() {
 #[test]
 fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &["drive.torque_feedforward_model = \"inertia\""]);
+    let cfg = config(
+        entry,
+        &[&machine_single_axis::HAND_VALUES[..], &["drive.torque_feedforward_model = \"inertia\""]].concat(),
+    );
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let j = sim_components::control::rigid_inertias(sim.machine.as_ref(), &cfg.f64s("start.pose").unwrap())[0];
     let carried = if sim.control.payload_attached { 3.2e-5 } else { 0.0 };
@@ -1641,7 +1661,11 @@ fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
 #[test]
 fn a_load_side_encoder_measures_the_following_error_at_the_load() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]);
+    let cfg = config(
+        entry,
+        &[&machine_single_axis::HAND_VALUES[..], &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]]
+            .concat(),
+    );
     let n_position = (cfg.f64("drive.position_cycle_s").unwrap() / cfg.f64("sim.dt_s").unwrap()).round() as u64;
     let mut sim = Sim::new(entry, &cfg).unwrap();
     sim.command(Command::MoveTo(long_move(&sim))).unwrap();

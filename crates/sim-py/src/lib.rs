@@ -637,8 +637,8 @@ fn path_instead(
 /// "at_high_bound" and "at_low_bound" (per row the parameters at that bound there), and "runs", the cycles simulated.
 /// With `path` (and `path_file`, `time_optimal`, see `path_instead`) the path's run is judged in place of the cycle.
 ///
-/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad",
-/// "fixed", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
+/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad", "derived",
+/// "fixed", "chosen", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
 /// above 1e6 h, a full DC link, a pass that fails within the bounds, ...; `marks::Note`). With `bands=True` also
 /// "nominal" (False: only a run at a bound brought the check up; its "value" and "limit" are NaN and its "ok" says
 /// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). With `numerics=True` also how far the
@@ -1019,7 +1019,8 @@ fn sizing(
     Ok(out.unbind())
 }
 
-/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing" or "chain")
+/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain",
+/// "scale", "cable_chain", "buffer", "screw_bearing" or "rope")
 /// in place of the config's on its cycle, all else as it is, as `sim-cli search --part` tries them: the passing ones first,
 /// the lightest at the top. Columns "part_number" (the name for `parts.<kind>`), "maker", "mass_kg", "passes",
 /// "tightest_check", "tightest_utilisation", "refused" (why the machine does not take the part or cannot run with it, else

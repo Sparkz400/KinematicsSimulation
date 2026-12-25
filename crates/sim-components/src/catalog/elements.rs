@@ -1,10 +1,10 @@
 //! The machine elements of the catalogue that one name in `[parts]` puts into a config beside the motor, the gearbox and
-//! the belt: couplings, holding brakes, pinions and racks, pneumatic valves, suction cups and ejectors, bearings and
-//! roller chains. A part for which the config has no place is refused, with the key that says so.
+//! the belt: couplings, holding brakes, pinions and racks, pneumatic valves, suction cups and ejectors, bearings,
+//! roller chains, linear encoders, cable chains, shock absorbers, screw bearings and wire ropes. A part for which the config has no place is refused, with the key that says so.
 
 use super::mechanics::tables_with;
 use super::{Row, in_unit, number, own, rows, set, set_if_present, set_or_add, table, table_names, unknown};
-use sim_core::{Config, ConfigError};
+use sim_core::{Config, ConfigError, Machine, MachineEntry};
 use std::f64::consts::PI;
 
 /// A kind of element: its key in `[parts]`, how the files of its tables begin, and whether each motor can have one of its
@@ -20,7 +20,7 @@ const fn element(key: &'static str, begins: &'static str, per_motor: bool) -> El
 }
 
 /// The kinds, in the order they go into a config.
-pub const ELEMENTS: [Element; 9] = [
+pub const ELEMENTS: [Element; 14] = [
     element("coupling", "couplings", true),
     element("brake", "holding_brakes", true),
     element("pinion", "pinions_", false),
@@ -30,6 +30,11 @@ pub const ELEMENTS: [Element; 9] = [
     element("ejector", "vacuum_generators", false),
     element("bearing", "deep_groove_bearings", false),
     element("chain", "roller_chains", false),
+    element("scale", "linear_encoders", false),
+    element("cable_chain", "cable_chains", false),
+    element("buffer", "shock_absorbers", false),
+    element("screw_bearing", "screw_bearings", false),
+    element("rope", "wire_ropes", false),
 ];
 
 /// The keys that tell the table of a rack from the others, and that of a pneumatic cylinder.
@@ -40,6 +45,17 @@ pub(super) const VALVE_KEYS: [&str; 3] = ["valve_c_dm3_s_bar", "valve_b", "valve
 /// overlap as a share of the spool's travel, read from the curve of flow over set value that Festo prints for the series
 /// MPYE (catalogue 2021/08, p. 6: next to no flow until 0.35 to 0.55 V off the 5 V of the centre, of 5 V of travel).
 const SPOOL_ESTIMATES: [(&str, f64); 2] = [("valve_damping_ratio", 0.7), ("valve_overlap", 0.1)];
+
+/// The modulus of a steel wire rope over its metallic area, Pa, with a steel and with a fibre core [estimate]: no maker of
+/// `wire_ropes` prints one; round-strand ropes lie at some 100 and 80 kN/mm2 (the order Eurocode 3 part 1-11 gives them),
+/// a new rope lower until it has bedded in.
+const ROPE_MODULUS_PA: [f64; 2] = [100e9, 80e9];
+
+/// Where a machine has a rope: its stiffness EA, mass per metre and least breaking load.
+const ROPES: [[&str; 3]; 2] = [
+    ["rope.ea_n", "rope.mass_per_m_kg_m", "rope.breaking_load_n"],
+    ["cable.ea_n", "cable.mass_per_m_kg", "cable.breaking_load_n"],
+];
 
 /// Ambient pressure an ejector's vacuum, printed as a share of it, is taken of, Pa.
 const AMBIENT_PA: f64 = 101_325.0;
@@ -102,6 +118,11 @@ pub fn estimated_element_data(kind: &str, name: &str) -> Vec<&'static str> {
         "ejector" if lacks("max_vacuum") => out.push("ejector-vacuum"),
         "bearing" if lacks("fatigue_load_limit_n") => out.push("bearing-fatigue-limit"),
         "chain" => out.extend(["chain-stiffness", "chain-tension"]),
+        "scale" => out.push("scale-mounting"),
+        "cable_chain" => out.push("cable-chain-fill"),
+        "buffer" => out.push("buffer-damping"),
+        "screw_bearing" => out.push("screw-bearing-seat"),
+        "rope" => out.extend(["rope-modulus", "rope-damping"]),
         _ => {}
     }
     out
@@ -116,12 +137,51 @@ pub fn has_place(cfg: &Config, kind: &str) -> bool {
         "valve" => !tables_with(cfg, &VALVE_KEYS).is_empty(),
         "cup" | "ejector" => cfg.get("gripper.kind").ok().and_then(|v| v.as_str()) == Some("vacuum"),
         "bearing" | "chain" => cfg.get("belt.stiffness_ea_n").is_ok(),
+        "scale" => carriage(cfg),
+        "cable_chain" => cfg.get("cable_chain.mass_kg_m").is_ok(),
+        "buffer" => cfg.get("hard_stop.stiffness_n_m").is_ok(),
+        "screw_bearing" => cfg.get("screw.bearing_stiffness_n_m").is_ok(),
+        "rope" => ROPES.iter().any(|keys| cfg.get(keys[0]).is_ok()),
         _ => false,
     }
 }
 
-/// Puts an element into a config; "" names none.
-pub(super) fn apply(cfg: &mut Config, kind: &'static str, name: &str) -> Result<(), ConfigError> {
+/// Whether an axis of the machine is a carriage a linear encoder can be put beside: behind a belt, a screw or a rack, or
+/// on a linear motor.
+fn carriage(cfg: &Config) -> bool {
+    let driven = ["belt.stiffness_ea_n", "screw.lead_m", "linear_motor.attraction_force_n"];
+    cfg.get("drive.load_encoder_step").is_ok()
+        && (driven.iter().any(|key| cfg.get(key).is_ok()) || !rack_tables(cfg).is_empty())
+}
+
+/// The first tool axis in m that the motors do not follow in proportion, as a SCARA's or a delta's x: there is no carriage
+/// that runs along it, and so no place for its scale.
+fn bent_axis(machine: &dyn Machine, start: &[f64]) -> Option<&'static str> {
+    let motors = machine.motors().len();
+    machine.axes().iter().enumerate().filter(|(_, a)| a.unit == "m").find_map(|(k, a)| {
+        let step = 0.01 * (a.max - a.min) * if start[k] > 0.5 * (a.min + a.max) { -1.0 } else { 1.0 };
+        let at = |steps: f64| {
+            let (mut pose, mut out) = (start.to_vec(), vec![0.0; motors]);
+            pose[k] += steps * step;
+            machine.inverse(&pose, &mut out);
+            out
+        };
+        let (from, middle, to) = (at(0.0), at(1.0), at(2.0));
+        let bent = |m: usize| {
+            let (one, two) = (middle[m] - from[m], to[m] - middle[m]);
+            (two - one).abs() > 1e-6 * one.abs().max(two.abs())
+        };
+        (0..motors).any(bent).then_some(a.id)
+    })
+}
+
+/// Puts an element into a config; "" names none. With the machine the part is also held against its axes.
+pub(super) fn apply(
+    cfg: &mut Config,
+    kind: &'static str,
+    name: &str,
+    entry: Option<&MachineEntry>,
+) -> Result<(), ConfigError> {
     if name.is_empty() {
         return Ok(());
     }
@@ -137,7 +197,12 @@ pub(super) fn apply(cfg: &mut Config, kind: &'static str, name: &str) -> Result<
         "cup" => cup(cfg, count, &need, &refuse),
         "ejector" => ejector(cfg, &row, &need, &refuse),
         "bearing" => bearing(cfg, &row, &need, &refuse),
-        _ => chain(cfg, &need, &refuse),
+        "chain" => chain(cfg, &need, &refuse),
+        "scale" => scale(cfg, &need, &refuse, entry),
+        "cable_chain" => cable_chain(cfg, &need, &refuse, entry),
+        "buffer" => buffer(cfg, &need, &refuse),
+        "screw_bearing" => screw_bearing(cfg, &need, &refuse),
+        _ => rope(cfg, &row, &need, &refuse),
     }
 }
 
@@ -347,4 +412,128 @@ fn chain(cfg: &mut Config, need: Need, refuse: Refuse) -> Result<(), ConfigError
     super::set_curve(cfg, "ratings", ["belt_tooth_load_rpm", "belt_tooth_load_n_cm"], &[])?;
     set(cfg, "belt.mass_kg_m", need("mass_kg_m")?)?;
     set(cfg, "belt.tooth_pitch_m", need("pitch_m")?)
+}
+
+/// Switches an effect on, which a config may lack.
+fn switch_on(cfg: &mut Config, effect: &str) -> Result<(), ConfigError> {
+    let path = format!("effects.{effect}");
+    if cfg.get(&path).is_ok() {
+        return cfg.set(&path, true.into());
+    }
+    cfg.set_text_within(&format!("{path} = true"), &cfg.clone(), &[&path])
+}
+
+/// A linear encoder beside the carriages: the position loops close on it (effects.load_encoder) at its measuring step, and
+/// the positioning test (`accuracy`) has its accuracy grade and its interpolation error (effects.scale_error). With the
+/// machine, one whose longest version is shorter than an axis's travel is refused.
+fn scale(cfg: &mut Config, need: Need, refuse: Refuse, entry: Option<&MachineEntry>) -> Result<(), ConfigError> {
+    if !carriage(cfg) {
+        return Err(refuse("drive.load_encoder_step, [belt], [screw], [rack]".into()));
+    }
+    let longest = need("max_measuring_length_m")?;
+    if let Some(machine) = entry.and_then(|entry| (entry.build)(cfg).ok()) {
+        let long = machine.axes().iter().find(|a| a.unit == "m" && a.max - a.min > longest);
+        if let Some(a) = long {
+            return Err(refuse(format!("{}: {:.3} m, {longest} m", a.id, a.max - a.min)));
+        }
+        if let Some(a) = bent_axis(machine.as_ref(), &cfg.f64s("start.pose")?) {
+            return Err(refuse(format!("{a}: tool axis, not a carriage")));
+        }
+    }
+    switch_on(cfg, "load_encoder")?;
+    switch_on(cfg, "scale_error")?;
+    set(cfg, "drive.load_encoder_step", need("measuring_step_m")?)?;
+    for (key, column) in [
+        ("scale_error_m", "accuracy_m"),
+        ("scale_error_length_m", "accuracy_length_m"),
+        ("scale_interpolation_error_m", "interpolation_error_m"),
+    ] {
+        set_or_add(cfg, &format!("accuracy.{key}"), need(column)?)?;
+    }
+    Ok(())
+}
+
+/// A cable chain (effects.cable_chain): its own mass per metre with the cables in it, `cable_chain.cables_kg_m` where the
+/// config has them, else the filling the maker's unsupported length is stated for [estimate]. The run that moves with the
+/// carriage is at least half the bend, pi R / 2. A bend tighter than the cables bear (`cable_chain.min_bend_radius_m`) is
+/// refused, and with the machine one no axis drags.
+fn cable_chain(cfg: &mut Config, need: Need, refuse: Refuse, entry: Option<&MachineEntry>) -> Result<(), ConfigError> {
+    if cfg.get("cable_chain.mass_kg_m").is_err() {
+        return Err(refuse("[cable_chain]".into()));
+    }
+    let radius = need("bend_radius_m")?;
+    if let Some(least) = cfg.f64("cable_chain.min_bend_radius_m").ok().filter(|least| radius < *least) {
+        return Err(refuse(format!("cable_chain.min_bend_radius_m = {least}, {radius} m")));
+    }
+    let cables = if cfg.get("cable_chain.cables_kg_m").is_ok() {
+        cfg.non_negative("cable_chain.cables_kg_m")?
+    } else {
+        need("clearance_fill_kg_m")?
+    };
+    let before = cfg.clone();
+    switch_on(cfg, "cable_chain")?;
+    set(cfg, "cable_chain.mass_kg_m", in_unit(need("mass_kg_m")? + cables, 1.0))?;
+    let run = cfg.non_negative("cable_chain.length_at_zero_m")?.max(in_unit(PI * radius / 2.0, 1.0));
+    set(cfg, "cable_chain.length_at_zero_m", run)?;
+    if let Some(entry) = entry {
+        let mut without = before;
+        without.set("effects.cable_chain", false.into())?;
+        let moved = |cfg: &Config| super::torque_per_acceleration(entry, cfg);
+        if moved(&without)? == moved(cfg)? {
+            return Err(refuse("cable_chain = true".into()));
+        }
+    }
+    Ok(())
+}
+
+/// A shock absorber ahead of every end stop (`mech::Buffer`): its stroke, the return spring that has its largest force at the
+/// end of it, a damping that stops the energy per stroke for every mass it is made for [estimate], and that energy and
+/// those masses as what the verdicts judge ("buffer-energy", "buffer-mass").
+fn buffer(cfg: &mut Config, need: Need, refuse: Refuse) -> Result<(), ConfigError> {
+    if cfg.get("hard_stop.stiffness_n_m").is_err() {
+        return Err(refuse("[hard_stop]".into()));
+    }
+    switch_on(cfg, "hard_stops")?;
+    let (stroke, energy) = (need("stroke_m")?, need("energy_per_stroke_j")?);
+    let mass = need("max_effective_mass_kg")?;
+    for (key, value) in [
+        ("stroke_m", stroke),
+        ("stiffness_n_m", need("return_force_max_n")? / stroke),
+        ("damping_n_s_m", crate::mech::Buffer::damping_for(energy, mass, stroke)),
+        ("energy_j", energy),
+        ("mass_min_kg", need("min_effective_mass_kg")?),
+        ("mass_max_kg", mass),
+    ] {
+        set_or_add(cfg, &format!("hard_stop.buffer_{key}"), in_unit(value, 1.0))?;
+    }
+    Ok(())
+}
+
+/// The bearing that takes a ball screw's thrust: its axial stiffness in the screw's chain of springs, and its ratings,
+/// preload and speed for the checks "screw-bearing-life", "-static" and "-speed" (`transmission::ThrustBearing`).
+fn screw_bearing(cfg: &mut Config, need: Need, refuse: Refuse) -> Result<(), ConfigError> {
+    if cfg.get("screw.bearing_stiffness_n_m").is_err() {
+        return Err(refuse("[screw]".into()));
+    }
+    set(cfg, "screw.bearing_stiffness_n_m", need("axial_stiffness_n_m")?)?;
+    for (key, column) in [
+        ("dynamic_load_rating_n", "dynamic_load_rating_n"),
+        ("static_load_rating_n", "static_load_rating_n"),
+        ("preload_n", "preload_n"),
+    ] {
+        set_or_add(cfg, &format!("screw.bearing_{key}"), need(column)?)?;
+    }
+    set_or_add(cfg, "screw.bearing_max_speed_rpm", in_unit(need("limiting_speed_rad_s")?, 30.0 / PI))
+}
+
+/// A steel wire rope: EA of its metallic area (`ROPE_MODULUS_PA`), its mass per metre and its least breaking load, which
+/// the rope's safety factor divides into the tension it may have.
+fn rope(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), ConfigError> {
+    let Some([ea, mass, breaking]) = ROPES.into_iter().find(|keys| cfg.get(keys[0]).is_ok()) else {
+        return Err(refuse("[rope], [cable]".into()));
+    };
+    let modulus = ROPE_MODULUS_PA[usize::from(row.get("core") == Some(&"fibre"))];
+    set(cfg, ea, in_unit(need("metallic_area_m2")? * modulus, 1.0))?;
+    set_or_add(cfg, mass, need("mass_kg_m")?)?;
+    set(cfg, breaking, need("min_breaking_force_n")?)
 }

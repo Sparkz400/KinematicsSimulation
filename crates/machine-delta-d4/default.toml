@@ -21,7 +21,7 @@ format_version = 1
 # or as [[obstacles]] tables at the end of the file. None by default.
 obstacles = []
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
 step_tolerance = 3.0e-3
@@ -200,22 +200,28 @@ max_condition_number = 10.0
 # [estimate] all: a carbon tube arm with an aluminium elbow block, carbon rods with ball cups, an aluminium platform
 # with the ISO 9409-1-63 flange. Autonox's 32 kg of mechanics are mostly base frame.
 [mass]
-upper_arm_kg = 0.9
-# Centre of mass of the arm's tube from the shoulder axis, and its inertia about the shoulder axis (uniform tube:
-# m L^2 / 3 = 0.048 kg m^2), without the elbow block.
-upper_arm_cg_m = 0.2
-upper_arm_inertia_kgm2 = 0.048
+# An upper arm without its elbow block: its tube from the shoulder axis to the elbow and the hub that clamps it on the
+# gearbox's flange. [estimate] the carbon tube 50 x 2 mm (301.6 mm^2, 1550 kg/m^3), 0.187 kg, and an aluminium disc
+# 90 x 20 mm, 0.344 kg. Until 24 December 2026 0.9 kg: a uniform tube some four times as heavy as its
+# section.
+upper_arm_kg = 0.531
+# Its centre of mass from the shoulder axis, 0.187 * 0.2 / 0.531 m, and its inertia about that axis, the tube's
+# m L^2 / 3 and the disc's m r^2 / 2: 0.187 * 0.4^2 / 3 + 3.5e-4 kg m^2.
+upper_arm_cg_m = 0.0704
+upper_arm_inertia_kgm2 = 0.0103
 elbow_kg = 0.3
 # With effects.arm_tube_inertia: the elbow block's inertia about the arm's normal through it, which turns as the arm
 # bends out of its plane. [estimate] an aluminium block of 0.3 kg and 0.1 m across: m w^2 / 12 = 2.5e-4 kg m^2.
 elbow_twist_inertia_kgm2 = 2.5e-4
+# [estimate] two rods of 0.128 kg (below) and four ball cups of 0.06 kg.
 forearm_pair_kg = 0.5
 # The share of a forearm pair's mass counted at the elbow (the rest at the platform): 2/3 matches the rod's inertia
 # about its end, m L^2 / 3 (Codourey 1998, Olsson 2009). Only with effects.forearm_inertia off (the lumped model).
 forearm_elbow_share = 0.6667
-# With effects.forearm_inertia: each rod's inertia about its own axis. [estimate] a carbon tube 20 x 1.5 mm of 0.15 kg,
-# m (r_o^2 + r_i^2) / 2 = 0.15 (0.01^2 + 0.0085^2) / 2 = 1.29e-5 kg m^2; the ball cups on the axis add little.
-forearm_rod_spin_inertia_kgm2 = 1.3e-5
+# With effects.forearm_inertia: each rod's inertia about its own axis. [estimate] a carbon tube 20 x 1.5 mm of 0.95 m and
+# 0.128 kg (87.2 mm^2, 1550 kg/m^3), m (r_o^2 + r_i^2) / 2 = 0.128 (0.01^2 + 0.0085^2) / 2 = 1.10e-5 kg m^2; the ball cups
+# on the axis add little.
+forearm_rod_spin_inertia_kgm2 = 1.1e-5
 platform_kg = 1.2
 # [catalogue] Autonox: rated payload 3 kg
 payload_kg = 3.0
@@ -265,13 +271,15 @@ cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
 torque_constant_nm_a = 1.07527
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 2.0
-inductance_h = 0.010
+# [derived] The 1FK2105-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 2.661
+inductance_h = 0.03489
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.01
+d_inductance_h = 0.03489
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
@@ -289,7 +297,7 @@ magnet_temperature_coefficient_1_k = -0.0012
 rated_current_a = 4.35
 thermal_time_constant_s = 2220.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
 # With effects.holding_brake: while the drives are disabled, a brake holds each motor shaft up to this torque.
@@ -349,13 +357,13 @@ stall_current_a = 1.19
 thermal_time_constant_s = 1980.0
 max_current_a = 4.2
 # With effects.field_weakening: its own d-axis inductance, that of its q axis (inductance_h), not the arms'.
-d_inductance_h = 0.03
+d_inductance_h = 0.137
 torque_constant_at_max_current_nm_a = 0.8928571
-# [estimate] Siemens publishes no winding resistance for the 1FK2: three times the arms' motor's, a winding of about the
-# same torque constant with a quarter of the copper; its inductance three times too, so the electrical time constant
-# L / R stays the arms' 5 ms (the current loop's gain drive.4.current_kp_v_a goes with L).
-resistance_ohm = 6.0
-inductance_h = 0.03
+# [derived] The 1FK2104-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 23.94
+inductance_h = 0.137
 # [estimate] the D 32 gives no brake torque: 2 N m, about half its maximum torque, as the arms' 8 N m of their 15.
 brake_torque_nm = 2.0
 # [estimate] the bearings' and seal's friction scaled with the motor, about 1.5 % of the static torque as the arms'
@@ -390,12 +398,12 @@ max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 50.0
 max_jerk_m_s3 = 2500.0
 
-[axis.y]
+[axis.y] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 50.0
 max_jerk_m_s3 = 2500.0
 
-[axis.z]
+[axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 50.0
 max_jerk_m_s3 = 2500.0
@@ -425,6 +433,11 @@ stiffness_nm_rad = 8250.592
 # [estimate] as the arms' gearboxes; with effects.shaft_torsion the shaft's damping takes its place.
 damping_nm_s_rad = 5.0
 inertia_at_input_kgm2 = 8.8e-6
+stiffness_k2_nm_rad = 8250.592
+stiffness_k3_nm_rad = 8250.592
+stiffness_t1_nm = 18.0
+stiffness_t2_nm = 18.0
+efficiency_torque_nm = 18.0
 
 # The tool on the platform: flange, gripper and the tool's shaft in its bearing.
 [tool]
@@ -454,13 +467,15 @@ min_length_m = 0.6
 max_length_m = 1.1
 # [estimate] precision cardan joints of delta pickers bend to about 45 degrees.
 max_cardan_angle_deg = 45.0
-# [estimate] an aluminium tube 30 x 3 mm (0.40 kg), a steel spline shaft 16 mm (0.70 kg), two joints of 0.15 kg: 1.4 kg.
+# [estimate] an aluminium tube 30 x 3 mm (0.40 kg), a hollow steel spline shaft 16 x 8 mm (0.71 kg), two
+# joints of 0.15 kg: 1.4 kg.
 # The platform carries the inner shaft and the lower joint (about half; the tube hangs from the upper joint).
 mass_kg = 1.4
 platform_share = 0.5
-# [estimate] the spin of tube, shaft and joints about the shaft's axis: 3.3e-5 + 2.2e-5 + 2.5e-5 kg m2.
-spin_inertia_kgm2 = 8.0e-5
-# [estimate] the steel shaft 16 mm over 0.55 m, G J_p / L = 80 GPa * 6434 mm4 / 0.55 m = 936 N m/rad, in series with the
+# [estimate] the spin of tube, shaft and joints about the shaft's axis, m (r_o^2 + r_i^2) / 2 each: 7.6e-5 + 2.8e-5 +
+# 2.5e-5 kg m2. (Until 24 December 2026 3.3e-5 for the tube, less than half of what its mass and section give.)
+spin_inertia_kgm2 = 1.29e-4
+# [estimate] the steel shaft 16 x 8 mm over 0.55 m, G J_p / L = 80 GPa * 6032 mm4 / 0.55 m = 877 N m/rad, in series with the
 # tube (aluminium 30 x 3 mm, 26 GPa * 4.1e4 mm4 / 0.55 m = 1940 N m/rad) and the spline's play: 500 N m/rad. With the
 # tool and the payload it rings at 41 Hz, without the payload at 76 Hz. The damping 2 % of critical at 41 Hz.
 torsional_stiffness_nm_rad = 500.0
@@ -472,25 +487,25 @@ slide_friction_smoothing_m_s = 0.005
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # Velocity loop gain, tuned with `sim-cli margins delta-d3 --bands` for a phase margin of at least 35 degrees and a gain
 # margin of at least 6 dB in every run, also with motor and joint friction off. The loop crosses over near 230 Hz, where
 # the rotor alone is left (above the gearboxes' resonance), so the filters below are 0.1 ms (0.2 ms on the belt
 # machines). Found: at least 41.7 degrees and 8.1 dB (friction off), 47.0 degrees and 8.6 dB (on), with the catalogue's
 # 9 arcmin backlash. 0.2 left 30.9 degrees.
-velocity_kp_nm_s_rad = 0.25
+velocity_kp_nm_s_rad = 0.25 # [chosen]
 # Tn 0.06 s, not 0.03 (14 November): the loop with the arms' load crosses over near 10 Hz, close to the position
 # loop's 8 Hz, and the integrator's lag there left x 1.535 mm behind in the cycle (1.344 mm now; 0.549 mm rigid, the
 # rest the gearboxes' springs). `sim-cli margins delta-d4`: 53.1 degrees and 9.29 dB as configured, 45.5 and 8.57
 # with friction off.
-velocity_tn_s = 0.06
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_tn_s = 0.06 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
 # moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
 # speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
@@ -504,28 +519,29 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 139.6 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.01311 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link (as catalog.rs puts it for a 400 V motor)
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.1807
 # [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
 peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.07527 N m/A
-no_load_speed_rad_s = 615.07
+# sqrt(3/2) * 540 V / 1.1807 V s/rad
+no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 615.07
+max_speed_rad_s = 560.1
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -563,7 +579,7 @@ braking_module = false
 
 # Motor 4's drive: its own values over [drive], the cycle times, filters, noise and DC link the shared ones.
 # [catalogue] the 1FK2104-4AF at 400 V (D 32): 3.75 N m maximum, 1.27 N m rated at 3000 r/min; no-load speed
-# sqrt(3/2) * 540 V / 1.0672269 N m/A. The current loop's gain for the winding's 30 mH, as the shared one for its 10 mH
+# sqrt(3/2) * 540 V / 1.2185 V s/rad. The current loop's gain for the winding's 137 mH, as the shared one for its 34.9 mH
 # (L over a 0.25 ms time constant).
 # The speed and position loops tuned with `sim-cli margins delta-d4 --bands` and `verdicts`. Retuned from the shared
 # 0.25 as `catalog::with_motor_part` retunes a gain (the square root of the ratio of the torque per tool acceleration
@@ -578,13 +594,15 @@ braking_module = false
 peak_torque_nm = 3.75
 rated_torque_nm = 1.27
 rated_speed_rad_s = 314.159
-no_load_speed_rad_s = 619.7016
+no_load_speed_rad_s = 542.7685 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # Its own highest speed, not the arms': the no-load speed, below the catalogue's 7200 r/min.
-max_speed_rad_s = 619.7016
-velocity_kp_nm_s_rad = 0.054
-velocity_tn_s = 0.02
-kv_1_s = 80.0
-current_kp_v_a = 120.0
+max_speed_rad_s = 542.7685 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
+velocity_kp_nm_s_rad = 0.054 # [chosen]
+velocity_tn_s = 0.02 # [chosen]
+kv_1_s = 80.0 # [chosen]
+current_kp_v_a = 547.8 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.00572 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+back_emf_constant_v_s_rad = 1.2185 # [derived] with the winding
 
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged.
 [ratings]
@@ -615,9 +633,9 @@ braking_resistor_rated_rise_k = 200.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last: a choice, no datum.
 required_life_h = 20000.0
 # [requirement] Reliability of the bearing lives, %: the life factor a1 of ISO 281 (see docs/config-reference.md).
@@ -660,7 +678,7 @@ drive_base_load_current_a = 1.02
 braking_resistor_continuous_w = 50.0
 braking_resistor_peak_w = 1200.0
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -742,7 +760,7 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see the other machines' configs).
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 base.mass_kg = [180.0, 480.0]
@@ -758,7 +776,7 @@ ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]
 ratings.braking_resistor_time_constant_s = [20.0, 300.0]
 ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
-motor.d_inductance_h = [0.008, 0.012]
+motor.d_inductance_h = [0.02791, 0.03663]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
@@ -768,8 +786,8 @@ geometry.base_radius_m = [0.18, 0.22]
 geometry.platform_radius_m = [0.04, 0.06]
 geometry.upper_arm_m = [0.38, 0.42]
 geometry.forearm_m = [0.92, 0.98]
-mass.upper_arm_kg = [0.6, 1.2]
-mass.upper_arm_inertia_kgm2 = [0.032, 0.064]
+mass.upper_arm_kg = [0.4, 0.7]
+mass.upper_arm_inertia_kgm2 = [0.0075, 0.014]
 mass.elbow_kg = [0.2, 0.45]
 mass.elbow_twist_inertia_kgm2 = [1.2e-4, 5.0e-4]
 mass.forearm_pair_kg = [0.35, 0.7]
@@ -786,7 +804,7 @@ motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
-motor.resistance_ohm = [1.5, 3.0]
+motor.resistance_ohm = [2.422, 3.114]
 gearbox.damping_nm_s_rad = [2.0, 10.0]
 gearbox.stiffness_nm_rad = [25000.0, 40000.0]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]
@@ -801,7 +819,7 @@ gearbox.4.backlash_rad = [1.454e-4, 5.818e-4]
 gearbox.4.damping_nm_s_rad = [2.0, 10.0]
 motor.4.friction_coulomb_nm = [0.01, 0.04]
 motor.4.friction_viscous_nm_s_rad = [4.0e-5, 1.6e-4]
-motor.4.resistance_ohm = [4.0, 9.0]
+motor.4.resistance_ohm = [21.79, 28.01]
 ratings.4.drive_base_load_current_a = [0.95, 1.08]
 tool.inertia_kgm2 = [1.0e-3, 4.0e-3]
 tool.payload_inertia_kgm2 = [2.5e-3, 1.0e-2]
@@ -815,7 +833,7 @@ shaft.max_length_m = [1.05, 1.2]
 shaft.max_cardan_angle_deg = [40.0, 50.0]
 shaft.mass_kg = [1.0, 2.0]
 shaft.platform_share = [0.35, 0.65]
-shaft.spin_inertia_kgm2 = [5.0e-5, 1.5e-4]
+shaft.spin_inertia_kgm2 = [9.0e-5, 1.8e-4]
 shaft.torsional_stiffness_nm_rad = [250.0, 1000.0]
 shaft.torsional_damping_nm_s_rad = [0.03, 0.2]
 shaft.slide_friction_n = [2.0, 10.0]
@@ -830,14 +848,14 @@ gearbox.lost_motion_band_rad = [0.0, 2.909e-4]
 gearbox.hysteresis_rad = [0.0, 2.909e-4]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
 [start]
-pose = [0.1525, 0.0, -0.75, 0.0]
+pose = [0.1525, 0.0, -0.75, 0.0] # [chosen] where the cycle starts
 
 # The Adept cycle 25/305/25 (Omron/Adept, ABB) with a turn of the tool by 90 degrees on each traverse (ABB's cycle
 # times for the four-axis IRB 360 are with a turn): up 25 mm, across 305 mm turning +90 degrees, down 25 mm, and back
 # turning -90 degrees. Each leg is a move of its own, stopping at the corners; at the bottom the gripper acts for 35 ms.
 # It lies on y = 0, across the centre, 100 mm below the top of the working range. "payload" is the state of the gripper
 # once the segment has arrived. One pass of the six segments is one Adept cycle: one place and one pick.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.1525, 0.0, -0.775, 0.0]
 dwell_s = 0.035
 payload = false

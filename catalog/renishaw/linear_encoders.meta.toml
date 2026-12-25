@@ -1,0 +1,19 @@
+schema_version = 1
+class = "linear_encoder"
+key = ["part_number"]
+default_source = "resolute_2026"
+notes = '''
+Read by: parts.scale (sim-components catalog/elements.rs); the check linear_encoders_are_plausible.
+The RESOLUTE read head on Renishaw's linear scales. part_number is the read head, the scale and, where the accuracy depends on it, the longest scale the value holds for:
+the RSLA30 is +-1.5 um up to 1 m, +-2.25 um up to 2 m, +-3 um up to 3 m and +-4 um up to 5 m, each over the whole length; the RTLA30 +-5 um per metre, the RELA30 +-1 um up to 1 m and per metre up to 1.7 m.
+interpolation_error_m is the sub-divisional error; the 1 nm step needs the 34 bit (DRIVE-CLiQ, up to 17.18 m) or 36 bit (BiSS) interface, 50 nm go to 13.42 m.
+'''
+
+[[sources]]
+id = "resolute_2026"
+document = 'Renishaw, RESOLUTE Functional Safety absolute optical encoder system, L-9518-0020-01-F'
+date = "2026-09"
+locator = 'pages 2 (sub-divisional error), 4 (scales) and 6 (scale lengths and speed)'
+method = "manual: read from the tables of the scales and of the lengths and speeds"
+url = "https://www.renishaw.com/media/pdf/en/8a82e17fae1b46118c029a0c0f9594f4.pdf"
+retrieved = "2026-12-24"

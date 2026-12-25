@@ -231,7 +231,7 @@ fn a_part_that_is_no_name_and_a_key_the_machine_does_not_know_are_refused() {
             entry.id
         );
         // Bounds have their own check, which names the bound.
-        let bound = entry.default_config.replacen("\n[bounds]\n", "\n[bounds]\nbelt.pretention_n = [1.0, 2.0]\n", 1);
+        let bound = entry.default_config.replacen("\n[bounds]", "\n[bounds]\nbelt.pretention_n = [1.0, 2.0]\n", 1);
         assert!(load_config(entry, &bound).is_ok());
         assert_eq!(
             sim_components::analysis::bounds(&Config::parse(&bound).unwrap()).err(),
@@ -614,7 +614,7 @@ fn a_cycle_that_trips_before_the_measured_pass_reports_the_run_up_to_the_trip() 
     assert_eq!(candidate.tightest(), Some(("dc-link-overvoltage", f64::INFINITY)));
     // A cycle that does not trip is measured as before over its second pass, and since 13 November, with
     // effects.thermal_warm_start, over the warm passes after it: the winding, the one rise here that acts back, settles
-    // at 100 / 1.39 (0.44604 / 2.822)^2 = 1.797 K, / (1 - 0.0039 * 1.797) = 1.810 K (0.4458 A and 1.808 K before the
+    // at 100 / 1.39 (0.44420 / 2.822)^2 = 1.782 K, / (1 - 0.0039 * 1.782) = 1.795 K (0.4458 A and 1.808 K before the
     // machine's friction was fed forward as shipped, 22 December 2026), which the cold pass, started a few mK
     // warm, misses by more than 0.1 K. One pass started there settles within 0.1 K (2e-6 K: the warmer winding asks for
     // more voltage, not more current), so the controller has begun its fourth pass.
@@ -622,7 +622,7 @@ fn a_cycle_that_trips_before_the_measured_pass_reports_the_run_up_to_the_trip() 
     let load = analyse_cycle(&mut sim).unwrap();
     let warm = load.warm_start.unwrap();
     assert!(
-        (load.motors[0].winding_rise - 1.810).abs() < 1e-3 && warm.passes == 1 && warm.converged(),
+        (load.motors[0].winding_rise - 1.795).abs() < 1e-3 && warm.passes == 1 && warm.converged(),
         "{:?}, {} K",
         load.warm_start,
         load.motors[0].winding_rise

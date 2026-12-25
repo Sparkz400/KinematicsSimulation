@@ -66,7 +66,7 @@ fn a_trace_of_the_config_itself_fits_to_its_own_stiffness() {
 #[test]
 fn the_belt_stiffness_is_fitted_to_a_moves_trace_and_a_tiny_move_is_refused() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = entry.config();
+    let cfg = machine_single_axis::hand_config();
     let mut truth = cfg.clone();
     truth.set_text("belt.stiffness_ea_n = 3.5e5").unwrap();
     let trace = move_trace(entry, &truth, &[0.9, 0.1], 1300, &mut Noise(1));

@@ -613,7 +613,8 @@ fn geometry_fed(
     let (mut out, mut shaped, mut moved, mut at) = (Vec::new(), Vec::new(), 0.0f64, 0);
     while at < geo.len() {
         let cap = caps[at];
-        let end = at + caps[at..].iter().take_while(|c| **c == cap).count();
+        // One feed, a rounding apart per block (its length over its time), is one cap; the infinite one is equal to itself.
+        let end = at + caps[at..].iter().take_while(|c| **c == cap || (*c - cap).abs() <= 1e-9 * cap).count();
         let (part, deviation) = shape(axes, start.len(), geo[at..end].to_vec(), tolerance, &|g| speed(g).min(cap));
         shaped.extend(part.iter().map(|_| cap));
         out.extend(part);

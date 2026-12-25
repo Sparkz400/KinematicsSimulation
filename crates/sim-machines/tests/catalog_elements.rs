@@ -201,6 +201,130 @@ fn a_bearing_and_a_chain_take_the_place_of_the_belts() {
     assert!(e.detail().contains("5000, 4400 N"), "{e:?}");
 }
 
+/// HEIDENHAIN LIC 4113, +-3 um over any metre, +-20 nm within a signal period, 1 nm steps, up to 3.04 m: beside the screw
+/// axis (0.8 m) the position loop closes on it, and its error runs from -3.02 um at 0 to +3.02 um at 0.8 m, 0 in the
+/// middle. The version of up to 1.04 m does not go beside the rack axis's 3 m, and the tool axes
+/// of a delta on rails are no carriages: x moves all three at once and not in proportion.
+#[test]
+fn a_linear_encoder_closes_the_loop_and_has_its_own_error() {
+    let entry = &machine_joint_kit::SCREW;
+    let cfg = resolved(entry, &[("scale", "LIC-4113-3UM")]);
+    has(&cfg, "drive.load_encoder_step", 1e-9);
+    assert!(cfg.bool("effects.load_encoder").unwrap() && cfg.bool("effects.scale_error").unwrap());
+    let errors = |cfg: &Config| sim_components::accuracy::axis_errors(cfg, &Sim::new(entry, cfg).unwrap()).unwrap();
+    let found = errors(&cfg);
+    assert_eq!(found.len(), 1);
+    for (x, error) in [(0.0, -3.02e-6), (0.4, 0.0), (0.8, 3.02e-6)] {
+        assert!((found[0].offset(x, 0.0) - error).abs() < 1e-12, "{x}: {}", found[0].offset(x, 0.0));
+    }
+    let mut ideal = cfg.clone();
+    ideal.set("effects.scale_error", false.into()).unwrap();
+    assert!(errors(&ideal).is_empty());
+    // Twice the metre the grade holds over: twice the grade.
+    let long = resolved(&machine_joint_kit::RACK, &[("scale", "LIC-4113-3UM")]);
+    let sim = Sim::new(&machine_joint_kit::RACK, &long).unwrap();
+    let e = sim_components::accuracy::axis_errors(&long, &sim).unwrap()[0].offset(3.0, 0.0);
+    assert!((e - 9.02e-6).abs() < 1e-12, "{e}");
+    let (key, why) = refusal(&machine_joint_kit::RACK, &[("scale", "LIC-4117-3UM")]);
+    assert!(key == "error-config-part-no-place" && why.contains("3.000 m, 1.04 m"), "{why}");
+    assert_eq!(refusal(&machine_delta_linear::ENTRY, &[("scale", "LIC-4113-3UM")]).0, "error-config-part-no-place");
+}
+
+/// igus 2400.02.250.0: 0.77 kg/m, filled with 1.5 kg/m for its unsupported length, bent at 250 mm. The run that moves with
+/// the carriage at 0 is at least half the bend, pi 0.25 / 2 = 0.392699 m (the gantry's config has 0.3). With cables of
+/// 0.5 kg/m 1.27 kg/m; cables that need 300 mm refuse it. No axis of the portal drags a chain.
+#[test]
+fn a_cable_chain_is_as_heavy_as_its_cables_make_it() {
+    let entry = file("t-gantry.toml");
+    let cfg = resolved(entry, &[("cable_chain", "2400.02.250.0")]);
+    has(&cfg, "cable_chain.mass_kg_m", 2.27);
+    has(&cfg, "cable_chain.length_at_zero_m", 0.125 * std::f64::consts::PI);
+    assert!(cfg.bool("effects.cable_chain").unwrap());
+    let mut own = named(entry, &[("cable_chain", "2400.02.250.0")]);
+    set_config_text(entry, &mut own, "cable_chain.cables_kg_m = 0.5").unwrap();
+    has(&resolve(entry, &own).unwrap(), "cable_chain.mass_kg_m", 1.27);
+    set_config_text(entry, &mut own, "cable_chain.min_bend_radius_m = 0.3").unwrap();
+    assert!(resolve(entry, &own).unwrap_err().detail().contains("min_bend_radius_m = 0.3, 0.25 m"));
+    let (_, why) = refusal(file("xyz-portal.toml"), &[("cable_chain", "2400.02.250.0")]);
+    assert!(why.contains("cable_chain = true"), "{why}");
+}
+
+/// ACE MC3325EUM-1: 23.2 mm, 155 J per stroke, 9 to 40 kg, 90 N of return force at its end: 3879.31 N/m, and c = 4799.8
+/// N s/m (`Buffer::damping_for`). 20 kg at 1.5 m/s pushed with 100 N bring 22.5 + 2.32 = 24.82 J, an effective mass
+/// 2 E / v^2 = 22.0622 kg: 0.551556 of the most, 9 kg being 0.40794 of it. 5 kg without a push are 9 / 5 = 1.8 times too light.
+/// The single axis's own mass: carriage and payload (its belt left out), the rotor and the gearbox over (r / i)^2 and the
+/// pulley over r^2.
+#[test]
+fn a_shock_absorber_is_judged_by_the_energy_and_the_mass_it_takes() {
+    let entry = file("single-axis.toml");
+    let mut cfg = resolved(entry, &[("buffer", "MC3325EUM-1")]);
+    has(&cfg, "hard_stop.buffer_stiffness_n_m", 3879.31);
+    has(&cfg, "hard_stop.buffer_damping_n_s_m", 4799.8);
+    for off in ["belt_mass", "cable_chain"] {
+        cfg.set(&format!("effects.{off}"), false.into()).unwrap();
+    }
+    let mut load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
+    let v = |key: &str| cfg.f64(key).unwrap();
+    let r = v("geometry.pulley_radius_m") / v("gearbox.ratio");
+    let turning = v("motor.rotor_inertia_kgm2") + v("gearbox.inertia_at_input_kgm2");
+    let wheel = v("geometry.pulley_radius_m");
+    let [mass, _, push] = load.impacts[0];
+    let by_hand =
+        v("mass.carriage_kg") + v("mass.payload_kg") + turning / (r * r) + v("pulley.inertia_kgm2") / (wheel * wheel);
+    assert!((mass / by_hand - 1.0).abs() < 2e-3, "{mass} kg, by hand {by_hand}");
+    assert!((push / (v("drive.peak_torque_nm") / r) - 1.0).abs() < 1e-6, "{push} N");
+    let mut judged = |impact: [f64; 3]| {
+        load.impacts = vec![impact];
+        let found = verdicts(&cfg, &load).unwrap();
+        ["buffer-energy", "buffer-mass"].map(|check| found.iter().find(|v| v.check == check).unwrap().clone())
+    };
+    let [energy, share] = judged([20.0, 1.5, 100.0]);
+    assert!(energy.ok && (energy.value - 24.82).abs() < 1e-9 && energy.limit == 155.0, "{energy:?}");
+    assert!(share.ok && (share.value - 0.551556).abs() < 1e-6, "{share:?}");
+    let [_, light] = judged([5.0, 1.5, 0.0]);
+    assert!(!light.ok && (light.value - 1.8).abs() < 1e-9, "{light:?}");
+    assert!(!judged([200.0, 1.5, 0.0])[0].ok);
+}
+
+/// SKF BEAS 020052-2RS: 650 N/um, C 26 kN, C0 46.5 kN, preload 1650 N, 3400 r/min. On the screw axis its three checks stand
+/// beside the nut's, C0 over the static safety 2 = 23 250 N.
+#[test]
+fn a_screw_bearing_brings_its_stiffness_and_its_ratings() {
+    let entry = &machine_joint_kit::SCREW;
+    let mut named_config = named(entry, &[("screw_bearing", "BEAS 020052-2RS")]);
+    named_config.set_text("ratings.required_life_h = 20000.0").unwrap();
+    let cfg = resolve(entry, &named_config).unwrap();
+    has(&cfg, "screw.bearing_stiffness_n_m", 6.5e8);
+    has(&cfg, "screw.bearing_preload_n", 1650.0);
+    has(&cfg, "screw.bearing_max_speed_rpm", 3400.0);
+    let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
+    let found = verdicts(&cfg, &load).unwrap();
+    let limit = |check: &str| found.iter().find(|v| v.check == check).unwrap_or_else(|| panic!("{check}")).limit;
+    assert_eq!(limit("screw-bearing-static"), 23_250.0);
+    assert!((limit("screw-bearing-speed") - 3400.0).abs() < 1e-6);
+    assert_eq!(limit("screw-bearing-life"), 20_000.0);
+    let part = parts_list(entry, &named_config, &cfg).unwrap();
+    assert_eq!(part.iter().find(|p| p.kind == "screw_bearing").unwrap().count, 1.0);
+}
+
+/// Certex 6 mm 6x19M-FC of 1770 N/mm2: 12.9 mm2 at the 80 kN/mm2 of a fibre core: EA 1.032 MN, 0.13 kg/m, 19.6 kN, over
+/// the crane's safety 4.5 4355.6 N. With a steel core (6x19M-WSC, 1960): 15 mm2 at 100 kN/mm2, 1.5 MN. The cable robot
+/// takes one too, the screw axis has none.
+#[test]
+fn a_wire_rope_brings_its_stiffness_weight_and_breaking_load() {
+    let entry = &machine_overhead_crane::ENTRY;
+    let cfg = resolved(entry, &[("rope", "S14-6-1770")]);
+    has(&cfg, "rope.ea_n", 1.032e6);
+    has(&cfg, "rope.mass_per_m_kg_m", 0.13);
+    let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
+    let tension = verdicts(&cfg, &load).unwrap().into_iter().find(|v| v.check == "rope-max-tension").unwrap();
+    assert!((tension.limit - 19_600.0 / 4.5).abs() < 1e-6 && tension.ok, "{tension:?}");
+    has(&resolved(entry, &[("rope", "S33-6-1960")]), "rope.ea_n", 1.5e6);
+    let robot = sim_machines::find("cable-planar").unwrap();
+    has(&resolved(robot, &[("rope", "SS-2-1570")]), "cable.breaking_load_n", 2440.0);
+    assert_eq!(refusal(&machine_joint_kit::SCREW, &[("rope", "S14-6-1770")]).0, "error-config-part-no-place");
+}
+
 /// Festo EMMT-ST-57-M: 1.12 N m held at 6.6 A: kt = 0.169697 N m/A; Ke 13.1 mV min per phase (RMS): sqrt(2) x 0.125096 =
 /// 0.176912 V s; 0.17 ohm, Lq 0.5 mH, 50 teeth, 48 V, 0.03e-3 kg m2; the drive at the rated 5.4 A. The detent torque is the
 /// config's share of the holding torque, 0.04 / (0.318 x 3.96) x 1.12 = 0.035576 N m.
@@ -448,6 +572,11 @@ fn every_name_of_every_kind_is_known() {
         ("ejector", 16),
         ("bearing", 302),
         ("chain", 47),
+        ("scale", 21),
+        ("cable_chain", 1387),
+        ("buffer", 40),
+        ("screw_bearing", 46),
+        ("rope", 87),
     ] {
         let mut names = element_names(kind);
         assert_eq!(names.len(), count, "{kind}");
@@ -462,9 +591,14 @@ fn every_name_of_every_kind_is_known() {
 #[test]
 fn what_a_part_brings_a_config_file_may_have() {
     let mut taken = Vec::new();
-    for entry in
-        [&machine_joint_kit::SCREW, &machine_joint_kit::RACK, file("pneumatic-axis.toml"), file("stepper-axis.toml")]
-    {
+    for entry in [
+        &machine_joint_kit::SCREW,
+        &machine_joint_kit::RACK,
+        file("pneumatic-axis.toml"),
+        file("stepper-axis.toml"),
+        file("t-gantry.toml"),
+        &machine_overhead_crane::ENTRY,
+    ] {
         let elements =
             ELEMENTS.iter().flat_map(|e| element_names(e.key).into_iter().take(60).map(|name| (e.key, name)));
         for (kind, name) in elements.chain([("gearbox", "SP100-05-20")]) {
@@ -476,5 +610,22 @@ fn what_a_part_brings_a_config_file_may_have() {
     }
     taken.sort_unstable();
     taken.dedup();
-    assert_eq!(taken, ["bearing", "brake", "chain", "coupling", "gearbox", "pinion", "rack", "valve"]);
+    assert_eq!(
+        taken,
+        [
+            "bearing",
+            "brake",
+            "buffer",
+            "cable_chain",
+            "chain",
+            "coupling",
+            "gearbox",
+            "pinion",
+            "rack",
+            "rope",
+            "scale",
+            "screw_bearing",
+            "valve"
+        ]
+    );
 }

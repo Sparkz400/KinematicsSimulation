@@ -13,7 +13,10 @@ fn root() -> PathBuf {
 }
 
 fn scara_text() -> String {
-    std::fs::read_to_string(root().join("machines/scara.toml")).unwrap()
+    let text = std::fs::read_to_string(root().join("machines/scara.toml")).unwrap();
+    // The tables' headers without the comments behind them, for the replacements below.
+    let bare = |l: &str| if l.starts_with('[') { l.split(" #").next().unwrap().to_string() } else { l.to_string() };
+    text.lines().map(|l| bare(l) + "\n").collect()
 }
 
 /// The same loads, joint by joint, over the cycle, and the same tool, to 1e-9 of each value.
@@ -88,7 +91,7 @@ fn every_urdf_file_becomes_a_machine_file() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 7);
     assert!(urdf_as_machine_file("<robot/>", "x").is_err());
 }
 
