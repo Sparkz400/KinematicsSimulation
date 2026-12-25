@@ -538,6 +538,9 @@ jobs:
       - name: The rule by which jobs without a runner start again
         if: ${{ !cancelled() }}
         run: python ../tools/rerun_without_runner.py test
+      - name: Which tests the mutation run takes for a file
+        if: ${{ !cancelled() }}
+        run: python ../tools/mutant_plan.py test
       # The German documents against the English ones: the same chapters, tables, code and numbers, and links that lead
       # somewhere.
       - name: German documents

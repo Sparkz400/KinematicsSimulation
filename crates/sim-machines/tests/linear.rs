@@ -91,6 +91,50 @@ fn an_id_with_a_line_break_or_a_quote_stays_inside_its_comment() {
     }
 }
 
+/// A mass on a spring and a damper by hand, x'' = -4 x - 2 x' + u1 + 3 u2, at 1 rad/s: x / u1 = 1 / (4 - 1 + 2j) = (3 - 2j) / 13,
+/// and x' = j x. So x' / u1 = (2 + 3j) / 13, and x / u2 = (9 - 6j) / 13, with 0.5 of u2 straight through on top. The file
+/// a controller is designed with holds these very matrices, row after row.
+#[test]
+fn the_response_and_the_files_are_those_of_the_matrices() {
+    let entry = find("single-axis").unwrap();
+    let mut l = linearise(entry, &entry.config(), None, Friction::None).unwrap();
+    let names = |of: [&str; 2]| of.map(String::from).to_vec();
+    (l.states, l.inputs, l.outputs) = (names(["x", "v"]), names(["u1", "u2"]), names(["y1", "y2"]));
+    (l.a, l.b) = (vec![0.0, 1.0, -4.0, -2.0], vec![0.0, 0.0, 1.0, 3.0]);
+    (l.c, l.d) = (vec![1.0, 0.0, 0.0, 1.0], vec![0.0, 0.5, 0.0, 0.0]);
+    let at = |output, input, re: f64, im: f64| {
+        let [r, i] = l.response(output, input, 1.0 / std::f64::consts::TAU).unwrap();
+        assert!((r - re).abs() < 1e-12 && (i - im).abs() < 1e-12, "{output} {input}: {r} {i}");
+    };
+    at(0, 0, 3.0 / 13.0, -2.0 / 13.0);
+    at(1, 0, 2.0 / 13.0, 3.0 / 13.0);
+    at(0, 1, 9.0 / 13.0 + 0.5, -6.0 / 13.0);
+    let tr = translations("en", entry);
+    let matlab = l.file("model.m", "m", &tr).unwrap();
+    for part in ["A = [\n  0e0 1e0\n  -4e0 -2e0\n];", "B = [\n  0e0 0e0\n  1e0 3e0\n];", "D = [\n  0e0 5e-1\n"] {
+        assert!(matlab.contains(part), "{part}\n{matlab}");
+    }
+    let python = l.file("model.py", "m", &tr).unwrap();
+    for part in ["A = np.array([\n    [0e0, 1e0],\n    [-4e0, -2e0],\n])", "C = np.array([\n    [1e0, 0e0],"] {
+        assert!(python.contains(part), "{part}\n{python}");
+    }
+    assert_eq!(l.file("model.xls", "m", &tr), None);
+}
+
+/// The belt axis without friction: the carriage, the pulley and the rotor, a place and a rate each; the seventh number the
+/// machine integrates, the guide's bristles, is joined to nothing and left out. Stuck it is there. The torque turns the
+/// rotor alone, B = 1 / 0.3e-4 kg m^2.
+#[test]
+fn a_state_joined_to_nothing_is_left_out() {
+    let entry = find("single-axis").unwrap();
+    let of = |friction| linearise(entry, &entry.config(), None, friction).unwrap();
+    let (free, stuck) = (of(Friction::None), of(Friction::Stuck));
+    let six = ["tool.x.place", "inner.2", "motor.m.angle", "tool.x.rate", "inner.5", "motor.m.speed"];
+    assert_eq!(free.states, six);
+    assert_eq!((&stuck.states[..6], &stuck.states[6..]), (&six.map(String::from)[..], &["inner.7".to_string()][..]));
+    assert!(free.b[..5].iter().all(|b| *b == 0.0) && (free.b[5] * 0.3e-4 - 1.0).abs() < 1e-6, "{:?}", free.b);
+}
+
 /// Every shipped machine gives a model of finite numbers whose widths fit and whose names are each there once.
 #[test]
 fn every_machine_has_a_linear_model() {
