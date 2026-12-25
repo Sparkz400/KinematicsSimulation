@@ -63,9 +63,15 @@ fn config(entry: &MachineEntry, edit: &[&str]) -> Config {
 /// goes to 400 degrees), the pass is halfway from the last segment's target to the first's instead: a stop that blending
 /// can leave out.
 fn with_via_point(entry: &MachineEntry) -> Config {
-    let cfg = entry.config();
+    // A cycle of more than ten moves is cut to its first four, as in the tests of effects: three passes of a stacker crane's
+    // double cycle take 105 s.
+    let mut cfg = entry.config();
+    let mut segments = cfg.array("cycle.segment").unwrap().clone();
+    if segments.len() > 10 {
+        segments.truncate(4);
+        cfg.set("cycle.segment", toml::Value::Array(segments.clone())).unwrap();
+    }
     let machine = (entry.build)(&cfg).unwrap();
-    let segments = cfg.array("cycle.segment").unwrap();
     let target = |k: usize| -> Vec<f64> {
         segments[k]["target"].as_array().unwrap().iter().map(|v| v.as_float().unwrap()).collect()
     };
@@ -84,11 +90,13 @@ fn with_via_point(entry: &MachineEntry) -> Config {
     if (0..segments.len()).any(|k| at(&target(k))) || !between {
         middle = first.iter().zip(&last).map(|(f, l)| 0.5 * (f + l)).collect();
     }
-    let middle: Vec<String> = middle.iter().map(|m| format!("{m:?}")).collect();
-    let gripper = segments.last().unwrap().get("payload").unwrap().as_bool().unwrap();
-    let segment =
-        format!("\n[[cycle.segment]]\ntarget = [{}]\ndwell_s = 0.0\npayload = {gripper}\n", middle.join(", "));
-    Config::parse(&format!("{}{segment}", entry.default_config)).unwrap()
+    let mut pass = segments.last().unwrap().as_table().unwrap().clone();
+    pass.retain(|key, _| key == "payload");
+    pass.insert("target".into(), toml::Value::Array(middle.into_iter().map(toml::Value::Float).collect()));
+    pass.insert("dwell_s".into(), toml::Value::Float(0.0));
+    segments.push(toml::Value::Table(pass));
+    cfg.set("cycle.segment", toml::Value::Array(segments)).unwrap();
+    cfg
 }
 
 /// A long move of the first axis, the others staying where they start: to 90 % of its range, or where the arm reaches no
