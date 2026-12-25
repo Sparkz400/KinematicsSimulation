@@ -2438,6 +2438,11 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             self.tool_state(&state, &mut there, &mut speed);
             let same = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
             if state.iter().all(|x| x.is_finite()) && same(&there, &pos) && same(&speed, &vel) {
+                // What the mechanism keeps between the steps is of its joints too (a conveyor belt's grip on its drum).
+                let (was, own) = (old.memory(), self.mechanism.memory().len());
+                if was.len() == self.memory().len() {
+                    self.mechanism.set_memory(&was[..own]);
+                }
                 return state;
             }
         }
