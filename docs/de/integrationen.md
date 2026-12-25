@@ -13,12 +13,16 @@ englische Fassung ist [../integrations.md](../integrations.md).
 
 ## Woher ein Wert kommt
 
-Jeder Wert einer Konfiguration kann in einem Kommentar direkt darüber sagen, woher er kommt:
+Jeder Wert einer Konfiguration kann in einem Kommentar direkt darüber sagen, woher er kommt. Jede Zahl einer
+mitgelieferten Konfiguration tut es (der Test `every_number_says_where_it_comes_from`):
 
-- `# [catalogue] …` aus einem Herstellerdokument gelesen oder abgeleitet;
+- `# [catalogue] …` aus einem Herstellerdokument gelesen;
+- `# [derived] …` aus gedruckten Werten berechnet, mit der im Kommentar genannten Formel, etwa die Wicklung eines 1FK2;
 - `# [estimate] …` nicht veröffentlicht, unsere Schätzung (mit unterem und oberem Wert in `[bounds]`);
 - `# [cad] <Quelle>: m=…, COM=(…) m, I_com=[[…]] kg m2` von den Werkzeugen unten aus einem CAD-Modell berechnet;
-- `# [requirement] …` eine Wahl und keine Angabe, etwa `ratings.required_life_h`: ein Urteil darauf heißt `fixed`.
+- `# [chosen] …` eine Entscheidung der Konstruktion: Geometrie, Aufgabe, Grenzen und Verstärkungen der Maschine;
+- `# [requirement] …` was von der Maschine verlangt wird, etwa `ratings.required_life_h`: ein Urteil darauf heißt `fixed`;
+- das Wort „placeholder“ im Kommentar: ein Platzhalter, bis das Teil gewählt ist.
 
 Eine Markierung gilt für die Schlüssel direkt darunter, bis zu einer Leerzeile oder dem nächsten Kommentar, so dass
 eine Gruppe von Werten eine Markierung teilt; eine `[cad]`-Zeile, die die CAD-Werkzeuge je Schlüssel schreiben, gilt
@@ -26,8 +30,10 @@ nur für den Schlüssel darunter. Eine Markierung im Kommentar am Ende der Zeile
 Markierung direkt über oder hinter einer Tabellenüberschrift (`[mass]`) gilt für jeden Schlüssel der Tabelle ohne
 eigene. Stehen in einem Kommentarblock Markierungen auf mehreren Zeilen, zählt die dem Schlüssel nächste Zeile; nennt
 eine Zeile zwei („[catalogue] … its efficiency [estimate]“), werden beide angegeben, und ihr Wortlaut sagt, welcher
-Wert welcher ist. Ein Wert in einer Inline-Tabelle (`mass = { … }`) bekommt keine Markierung. Der Auslegungsbericht
-führt jede Eingabe mit ihrer Quelle auf.
+Wert welcher ist. Ein Wert in einer Inline-Tabelle (`mass = { … }`) bekommt keine Markierung. Eine
+Liste hat eine Markierung, eine Liste von Tabellen (`[[cycle.segment]]`) je Schlüssel alle, die er in der Liste
+hat. Der Auslegungsbericht führt jede Eingabe mit ihrer Quelle auf und zählt, wie viele Zahlen der
+Konfiguration welche haben (`counts`); neben einem Ergebnis stehen die Anzahlen je Quelle in `<Datei>.source.toml`.
 
 ## Rollen: welches Teil wohin gehört
 
@@ -168,7 +174,7 @@ Inhalt:
    negativ heißt überschritten. Die Werte sind die, die `sim-cli verdicts` ausgibt.
 4. **Fehlerbänder** (mit `--bands`): je Prüfung der niedrigste und höchste Wert mit jedem begrenzten Parameter auf
    seinen Grenzen und ob der ungünstigste Fall besteht.
-5. **Eingaben und ihre Quellen**: jeder Wert des Laufs mit `[catalogue]`, `[estimate]` oder `[cad]` aus den
+5. **Eingaben und ihre Quellen**: jeder Wert des Laufs mit seiner Markierung aus den
    Kommentaren, „Teil in [parts]“, wo ein aus dem Katalog benanntes Teil ihn gebracht hat, „für diesen Lauf gesetzt“, wo
    er von der Datei abweicht (`--set`, ein Teilename auf der Kommandozeile, eine Änderung in der App), „nicht
    angegeben“, wo die Datei nichts sagt.

@@ -1,0 +1,19 @@
+schema_version = 1
+class = "cable_chain"
+key = ["part_number"]
+default_source = "e2_2025"
+notes = '''
+Read by: parts.cable_chain (sim-components catalog/elements.rs); the check igus_chains_are_plausible.
+E-chains of the series E2 micro, E2 mini and E2/000, one row per chain and bend radius: 04.10.028.0 is the 04.10.R.0 with R = 28 mm. Snap-open lids, colours and the reverse bend versions have the same values and no row.
+mass_kg_m is the empty chain. clearance_fill_kg_m is the weight of the cables the clearance height H_F is printed for; the fill a chain carries over its unsupported length is a diagram and not here.
+Kept as printed: the inner width of the B07.40, 64 mm, where its outer width is 47 mm (the 06.40 of the same size has 40 mm), and the outer width of the 08.50, 48.2 mm, below its inner width of 50 mm.
+'''
+
+[[sources]]
+id = "e2_2025"
+document = 'igus, E2 Micro, E2 Mini and E2/000 e-chains (catalogue extract)'
+date = "2025-08"
+locator = 'the "Product range" page of each series'
+method = "script:tools/extract_igus_chains.py"
+url = "https://blog.igus.ca/wp-content/uploads/2025/08/E2-Micro_Mini_E2000-2025.pdf"
+retrieved = "2026-12-24"

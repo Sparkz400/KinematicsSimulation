@@ -116,12 +116,8 @@ fn assemble(cfg: &Config) -> Result<(Conveyor, RotaryJoint), ConfigError> {
     let pretension = cfg.positive("belt.pretension_n")?;
     let wrap = (cfg.positive("drum.friction_coefficient")? * cfg.positive("drum.wrap_deg")?.to_radians()).exp();
     let run = cfg.positive("belt.run_m")?;
-    let mut joint = RotaryJoint::with(
-        cfg,
-        ShaftFriction { smoothing: 1.0, ..ShaftFriction::NONE },
-        HardStop { stiffness: 0.0, damping: 0.0 },
-        (0.0, run),
-    )?;
+    let mut joint =
+        RotaryJoint::with(cfg, ShaftFriction { smoothing: 1.0, ..ShaftFriction::NONE }, HardStop::NONE, (0.0, run))?;
     Converter {
         lever: radius,
         stiffness: cfg.positive("drum.coupling_stiffness_nm_rad")? / (radius * radius),

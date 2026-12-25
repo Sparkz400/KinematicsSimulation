@@ -1,0 +1,21 @@
+schema_version = 1
+class = "linear_encoder"
+key = ["part_number"]
+default_source = "exposed_2025"
+notes = '''
+Read by: parts.scale (sim-components catalog/elements.rs); the check linear_encoders_are_plausible.
+Exposed linear encoders with the EnDat 2.2 interface. part_number is the model and the accuracy grade ordered with it (both are chosen when ordering):
+LIC-4113-3UM is the LIC 4113 of +-3 um. The accuracy grade holds over any section of up to one metre (brochure, "Measuring accuracy"), so accuracy_length_m is 1.
+measuring_step_m is the finest one with EnDat 2.2: the LIC 41 also come with 5 and 10 nm, the LIC 21 with 100 nm.
+max_measuring_length_m is that of the grade: the LIC 4113 of +-1 um up to 1640 mm, the LIC 4117 of +-3 um up to 1040 mm. The LIP 211 of +-1 um is printed "up to a measuring length of 1020 mm or 1040 mm": 1.02.
+The LIC of +-15 um are +-5 um after the error is compensated in the control; the grade without it is kept. The interpolation error of the LIP 211 is that with HEIDENHAIN's interface electronics.
+'''
+
+[[sources]]
+id = "exposed_2025"
+document = 'HEIDENHAIN, Exposed Linear Encoders, 208960-2L'
+date = "2025-02"
+locator = 'selection guide pages 4 to 6, the models on pages 24 to 43'
+method = "manual: read from the selection guide and the specifications of each model"
+url = "https://www.heidenhain.com/fileadmin/pdf/en/01_Products/Prospekte/PR_Exposed_Linear_Encoders_ID208960_en.pdf"
+retrieved = "2026-12-24"

@@ -6,7 +6,7 @@
 //! the load it holds, guide and frame compliance, the encoder's step, sensor noise, and friction where the axis comes to
 //! rest. Two more effects move the axis's real position against what its motor encoder reads (`AxisErrors`):
 //! effects.thermal_growth, the screw or belt grown with its temperature, and effects.lead_error, a lead (pitch) error
-//! table. Both are a map from the position the controller holds to the real one, applied to the tool pose the
+//! table; and with the position loops on a linear encoder effects.scale_error, the encoder's own error. They are a map from the position the controller holds to the real one, applied to the tool pose the
 //! simulation reports; they are not fed back into the dynamics (a change of lead of a few 1e-5 changes the inertia the
 //! motor sees by as little), and the run's axis signals do not carry them.
 
@@ -82,15 +82,18 @@ fn switch(cfg: &Config, name: &str) -> Result<bool, ConfigError> {
 }
 
 /// The axes of `[[accuracy.axes]]` that grow or have a lead error, for `sim` (its axes and heated parts), with the
-/// effects that are off left out: none at all with both off, or with effects.load_encoder, whose scale reads the
-/// carriage itself (its own expansion is not modelled). Each entry has `axis` (a tool axis's id) and may have
+/// effects that are off left out: none at all with both off. With effects.load_encoder the scale reads the carriage itself:
+/// then only its own error is left (`scale_errors`; its expansion is not modelled). Each entry has `axis` (a tool axis's id) and may have
 /// `drive` ("screw", the default, or "belt": which of `accuracy.screw_expansion_per_k` and
 /// `accuracy.belt_expansion_per_k` it takes, else `STEEL_EXPANSION_PER_K` and `BELT_EXPANSION_PER_K`), `fixed_end`
 /// (0), `rise_k` (0), `heated_part` (the id of one of the machine's `thermal_parts`) and `lead_error` (rows
 /// [position, error], positions rising).
 pub fn axis_errors(cfg: &Config, sim: &Sim) -> Result<Vec<AxisErrors>, ConfigError> {
     let (growth, lead) = (switch(cfg, "thermal_growth")?, switch(cfg, "lead_error")?);
-    if !(growth || lead) || switch(cfg, "load_encoder")? {
+    if switch(cfg, "load_encoder")? {
+        return if switch(cfg, "scale_error")? { scale_errors(cfg, sim) } else { Ok(Vec::new()) };
+    }
+    if !(growth || lead) {
         return Ok(Vec::new());
     }
     let Ok(entries) = cfg.array("accuracy.axes") else { return Ok(Vec::new()) };
@@ -145,6 +148,24 @@ pub fn axis_errors(cfg: &Config, sim: &Sim) -> Result<Vec<AxisErrors>, ConfigErr
         });
     }
     Ok(out)
+}
+
+/// The error of a linear encoder on each axis in metres. Its accuracy grade `accuracy.scale_error_m` a says that the error
+/// over any section of `accuracy.scale_error_length_m` stays within +-a (HEIDENHAIN, linear encoders for NC-controlled
+/// machine tools), and `accuracy.scale_interpolation_error_m` comes on top within a signal period. Taken at its worst: a
+/// straight line from -e at one end of the travel L to +e at the other, e = a max(1, L / section) + the interpolation's.
+fn scale_errors(cfg: &Config, sim: &Sim) -> Result<Vec<AxisErrors>, ConfigError> {
+    let (grade, section) =
+        (cfg.non_negative("accuracy.scale_error_m")?, cfg.positive("accuracy.scale_error_length_m")?);
+    let interpolation = cfg.non_negative("accuracy.scale_interpolation_error_m")?;
+    let axes = sim.machine.axes().iter().enumerate().filter(|(_, a)| a.unit == "m");
+    Ok(axes
+        .map(|(axis, a)| {
+            let e = grade * ((a.max - a.min) / section).max(1.0) + interpolation;
+            let table = vec![(a.min, -e), (a.max, e)];
+            AxisErrors { axis, expansion: 0.0, fixed_end: 0.0, rise: 0.0, part: None, table }
+        })
+        .collect())
 }
 
 /// ISO 230-2 on one tool axis, in its unit: the targets and, per target, the mean deviation (real less target) and its

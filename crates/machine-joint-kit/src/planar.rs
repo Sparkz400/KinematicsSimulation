@@ -134,9 +134,10 @@ fn assemble(cfg: &Config) -> Result<Assembled, ConfigError> {
                 HardStop {
                     stiffness: lever * cfg.positive("mover.stop_stiffness_n_m")?,
                     damping: lever * cfg.non_negative("mover.stop_damping_n_s_m")?,
+                    ..HardStop::NONE
                 }
             } else {
-                HardStop { stiffness: 0.0, damping: 0.0 }
+                HardStop::NONE
             },
         );
         joints.push((RotaryJoint::with(&own, friction, stop, stops[k])?, None, if k < 3 { "m" } else { "rad" }));

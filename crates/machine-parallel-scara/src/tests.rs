@@ -5,7 +5,7 @@ use super::*;
 use sim_components::Sim;
 
 fn scara(edits: &[&str]) -> ParallelScara {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -331,8 +331,9 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
+        cfg.set_text("effects.gearbox_drag = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
         let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

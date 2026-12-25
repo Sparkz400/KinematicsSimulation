@@ -13,15 +13,15 @@ stays = [
 ]
 
 # A longer arm of the same tube: the machine works its stiffness out of the tube (`[upper_arm]`), so only the mass and the
-# dampings hang on it here.
+# dampings hang on it here. The tube is 0.350 of the arm's 0.992 kg, the hub stays (the three-arm delta's file says how).
 [[dimension]]
 key = "geometry.upper_arm_m"
 min = 0.25
 max = 1.0
 scales = [
-    { key = "mass.upper_arm_kg", power = 1.0 },
-    { key = "mass.upper_arm_cg_m", power = 1.0 },
-    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+    { key = "mass.upper_arm_kg", power = 1.0, share = 0.353 },
+    { key = "mass.upper_arm_cg_m", power = 1.65 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0, share = 0.968 },
     { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
     { key = "upper_arm.lateral_damping_n_s_m", power = -1.5 },
 ]
@@ -33,8 +33,9 @@ key = "upper_arm.tube_outer_diameter_m"
 min = 0.04
 max = 0.12
 scales = [
-    { key = "mass.upper_arm_kg", power = 1.0 },
-    { key = "mass.upper_arm_inertia_kgm2", power = 1.0 },
+    { key = "mass.upper_arm_kg", power = 1.0, share = 0.353 },
+    { key = "mass.upper_arm_cg_m", power = 0.65 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 1.0, share = 0.968 },
     { key = "upper_arm.bending_damping_nm_s_rad", power = 1.5 },
     { key = "upper_arm.lateral_damping_n_s_m", power = 1.5 },
 ]
@@ -45,19 +46,20 @@ key = "upper_arm.tube_wall_m"
 min = 0.0015
 max = 0.005
 scales = [
-    { key = "mass.upper_arm_kg", power = 1.0 },
-    { key = "mass.upper_arm_inertia_kgm2", power = 1.0 },
+    { key = "mass.upper_arm_kg", power = 1.0, share = 0.353 },
+    { key = "mass.upper_arm_cg_m", power = 0.65 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 1.0, share = 0.968 },
     { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
     { key = "upper_arm.lateral_damping_n_s_m", power = 0.5 },
 ]
 
-# Of the forearm pair's 0.7 kg the two tubes are 0.34 kg (0.17 kg each, default.toml): a share of 0.49.
+# Of the forearm pair's 0.7 kg the two tubes are 0.33 kg (0.165 kg each, default.toml): a share of 0.47.
 [[dimension]]
 key = "geometry.forearm_m"
 min = 0.55
 max = 1.7
 scales = [
-    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.49 },
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.47 },
     { key = "mass.forearm_rod_spin_inertia_kgm2", power = 1.0 },
 ]
 

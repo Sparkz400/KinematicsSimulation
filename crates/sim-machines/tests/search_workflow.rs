@@ -12,7 +12,7 @@ use sim_machines::find;
 /// The single axis without its cable chain: a rigid machine whose feedforward is (m + J / r^2) a r / i, J = J_p + J_belt
 /// + i^2 J_m, the whole belt's mass lumped on the pulley (it runs at carriage speed): J_belt = m' (4 s + 2 L) r^2.
 fn single_axis() -> Config {
-    let mut cfg = find("single-axis").unwrap().config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("effects.cable_chain = false").unwrap();
     cfg
 }
@@ -87,7 +87,7 @@ fn the_next_drive_sizes_are_chosen_by_rated_current() {
 }
 
 /// A search with `Drives::Neighbours` tries each motor with up to three drives, and says what the motor and drive leave
-/// to the config's estimates: a 1FK2 on an S210 has no winding data or pole pairs in the catalogue, and the S210 no base
+/// to the config's estimates: a 1FK2 on an S210 has a winding derived, not printed, and no pole pairs in the catalogue, and the S210 no base
 /// load current.
 #[test]
 fn a_search_tries_the_neighbouring_drives_and_names_what_is_estimated() {
@@ -98,7 +98,7 @@ fn a_search_tries_the_neighbouring_drives_and_names_what_is_estimated() {
     drives.sort();
     assert_eq!(drives, drive_neighbours("1FK2104-6AF", "400v"));
     let figures = found[0].figures.as_ref().unwrap();
-    assert_eq!(figures.estimated, ["motor-winding", "motor-pole-pairs", "drive-base-load"]);
+    assert_eq!(figures.estimated, ["motor-winding-derived", "motor-pole-pairs", "drive-base-load"]);
     assert!(figures.inertia_ratio.is_finite() && figures.checks.iter().any(|(c, _)| *c == "motor-peak"));
 }
 

@@ -34,7 +34,7 @@ fn tool(sim: &Sim) -> Vec<f64> {
 
 fn rests(id: &str, edits: &[&str], faults: &str) -> Vec<f64> {
     let mut sim = sim(id, edits, faults);
-    sim.run(1.0, |_| {});
+    sim.run(3.0, |_| {});
     tool(&sim)
 }
 

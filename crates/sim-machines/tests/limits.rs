@@ -38,7 +38,7 @@ fn plan_across(sim: &Sim, axis: usize) -> Vec<(f64, Vec<f64>)> {
 #[test]
 fn the_time_optimal_plan_keeps_a_motor_within_its_maximum_speed() {
     let entry = &machine_single_axis::ENTRY;
-    let mut cfg = entry.config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("drive.max_speed_rad_s = 200.0").unwrap();
     let sim = Sim::new(entry, &cfg).unwrap();
     let peak = peak_speed(&plan_across(&sim, 0), 0);
@@ -62,23 +62,25 @@ fn the_time_optimal_plan_turns_a_motor_above_its_rated_speed_along_its_curve() {
 }
 
 /// The XYZ portal's Z motor has its own drive table: given a maximum speed of 100 rad/s there, a Z move cruises at
-/// 100 rad/s through r / i = 2 mm (0.2 m/s, less the 1 % kept back: 0.198 m/s), while X and Y keep the shared drive. Before, the plan read the shared
-/// `[drive]` for every motor and cruised Z at the rated 314 rad/s, 0.628 m/s.
+/// 100 rad/s through r / i = 1.98944 mm (0.198944 m/s, less the 1 % kept back: 0.196955 m/s), while X and Y keep the shared drive. Before, the plan read the shared
+/// `[drive]` for every motor and cruised Z at the rated 314 rad/s, 0.625 m/s.
 #[test]
 fn the_time_optimal_plan_holds_each_motor_to_its_own_drive() {
     let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap();
-    assert!(text.contains("\n[drive.mz]\n"));
+    // Behind the header's line, which ends in a comment.
+    let header = text.find("\n[drive.mz]").unwrap() + 1;
+    let at = header + text[header..].find('\n').unwrap() + 1;
     let dir = std::env::temp_dir().join(format!("limits-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xyz-portal-z-slow.toml");
-    std::fs::write(&path, text.replace("\n[drive.mz]\n", "\n[drive.mz]\nmax_speed_rad_s = 100.0\n")).unwrap();
+    std::fs::write(&path, format!("{}max_speed_rad_s = 100.0\n{}", &text[..at], &text[at..])).unwrap();
     let entry = load_file(&path).unwrap_or_else(|e| panic!("{e}"));
     let sim = Sim::new(entry, &entry.config()).unwrap();
     assert_eq!((sim.control.drive_params_of(2).max_speed, sim.control.drive_params_of(0).max_speed), (100.0, 420.0));
     let z = sim.machine.axes().iter().position(|a| a.id == "z").unwrap();
     let peak = peak_speed(&plan_across(&sim, z), z);
-    assert!(peak <= 0.198 * (1.0 + 1e-6) && peak > 0.198 * (1.0 - 1e-3), "{peak} m/s");
-    // X keeps the shared maximum: faster than the Z motor's 100 rad/s, 0.2 m/s through its 2 mm, would allow.
+    assert!(peak <= 0.196955 * (1.0 + 1e-5) && peak > 0.196955 * (1.0 - 1e-3), "{peak} m/s");
+    // X keeps the shared maximum: faster than the Z motor's 100 rad/s, 0.199 m/s through its 1.99 mm, would allow.
     let x = sim.machine.axes().iter().position(|a| a.id == "x").unwrap();
     assert!(peak_speed(&plan_across(&sim, x), x) > 0.5);
     std::fs::remove_dir_all(&dir).ok();

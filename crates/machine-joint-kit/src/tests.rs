@@ -456,7 +456,7 @@ fn the_screw_life_verdict_combines_the_nut_halves_means_over_the_measured_pass()
 /// that force over 0.97 (the peak comes while accelerating, where the pinion drives).
 #[test]
 fn the_gearbox_and_the_rack_carry_the_rack_losses() {
-    let mut cfg = RACK.config();
+    let mut cfg = hand_config(&RACK);
     cfg.set_text("effects.joint_elasticity = false").unwrap();
     let (_, force) = inertial_peak(&RACK, &cfg, 0.0, 0.0, "joint.1.force");
     let (_, torque) = inertial_peak(&RACK, &cfg, 0.0, 0.0, "gearbox.1.output_torque");
@@ -1309,7 +1309,7 @@ fn the_arms_have_their_own_motor_per_joint() {
     let wrist = sim_components::catalog::motor_config(&URDF_ARM.config(), "5").unwrap();
     assert_eq!(wrist.f64("motor.rotor_inertia_kgm2").unwrap(), 5.6e-5);
     assert_eq!(wrist.f64("ratings.drive_rated_current_a").unwrap(), 2.3);
-    assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 40.0);
+    assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 34.0);
     let sim = Sim::new(&SCARA, &SCARA.config()).unwrap();
     assert_eq!(sim.control.drive_params_of(1).peak_torque, 15.0);
     assert_eq!(sim.control.drive_params_of(2).peak_torque, 7.5);
@@ -2019,7 +2019,7 @@ fn a_machine_built_at_rest_stays_there() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = SCREW.config();
+        let mut cfg = hand_config(&SCREW);
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -2710,7 +2710,9 @@ fn the_guide_verdicts_judge_the_track_at_their_limits() {
 /// at poses along the whole track; the flange held while only the track moves needs the arm to move back by as much.
 #[test]
 fn the_track_is_a_given_axis_beside_the_tool_pose() {
-    let m = (ARM_ON_TRACK.build)(&tool_config(&ARM_ON_TRACK, ARM_ON_TRACK_TOOL_CONFIG)).unwrap();
+    let mut cfg = tool_config(&ARM_ON_TRACK, ARM_ON_TRACK_TOOL_CONFIG);
+    hand_values(&ARM_ON_TRACK).iter().for_each(|v| cfg.set_text(v).unwrap());
+    let m = (ARM_ON_TRACK.build)(&cfg).unwrap();
     let down = std::f64::consts::FRAC_PI_2;
     let (mut q, mut back) = ([0.0; 7], [0.0; 7]);
     for track in [0.3, 1.5, 2.8, 3.7] {

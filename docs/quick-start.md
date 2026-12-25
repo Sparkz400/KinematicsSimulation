@@ -69,7 +69,7 @@ The exit code is 1. The motor would have to turn at 500 rad/s; it is rated for 4
   while the value stays on the right side of its limit.
 - **Margin** (browser): what is left of the limit. 0.1 means 10 % left. The page marks less than 10 % in red.
 - **Estimate marks:** some limits rest on values the makers do not publish. The motor search names them in its column
-  `estimated` (for example `motor-winding;motor-pole-pairs;drive-base-load`). Treat a check that rests on an estimate
+  `estimated` (for example `motor-winding-derived;motor-pole-pairs;drive-base-load`). Treat a check that rests on an estimate
   with more care than one on catalogue data.
 - **Error bands:** `--bands` runs the check again with every uncertain value at its low and its high bound:
 

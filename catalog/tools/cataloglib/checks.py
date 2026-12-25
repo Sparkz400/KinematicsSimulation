@@ -373,6 +373,28 @@ def siemens_1fk2_dynamic_braking_fits_the_motors(tables):
     return errors
 
 
+def the_braking_table_gives_the_printed_resistances(tables):
+    """The derivation of a winding from its braking row (winding.py): on the 1FK7, whose manual prints both, it gives the
+    printed resistance within the bounds the derived 1FK2 and 1FT2 rows carry, and those rows are what it gives now."""
+    if not have(tables, "siemens/dynamic_braking_1fk7.csv", "siemens/dynamic_braking_1fk2.csv", "siemens/winding_derived.csv", "siemens/motors_1fk2_s120.csv"):
+        return []
+    from derive_siemens_winding import rows as derived
+    from .winding import HIGHEST, LOWEST, fit
+    errors, shares = [], []
+    for row in tables["siemens/dynamic_braking_1fk7.csv"]:
+        share = need(row, "phase_resistance_20c_ohm") / fit(row, need(row, "rated_speed_rad_s"), coarse=False)[0]
+        shares.append(share)
+        if not LOWEST <= share <= HIGHEST:
+            errors.append(f"{row['part_number']}: the printed resistance is {share:.2f} of the derived one")
+    if len(shares) != 40 or not 0.97 < sorted(shares)[20] < 1.04:
+        errors.append(f"{len(shares)} motors, median {sorted(shares)[len(shares) // 2]:.3f}")
+    for row, now in zip(tables["siemens/winding_derived.csv"], derived(tables)):
+        errors += [f"{row['part_number']}: {c} {row[c]}, the braking table gives {v}" for c, v in now.items() if row[c] != v]
+    if len(tables["siemens/winding_derived.csv"]) != 2 * len(tables["siemens/dynamic_braking_1fk2.csv"]):
+        errors.append("winding_derived.csv: not one row for each braking row of 1FK2 and 1FT2")
+    return errors
+
+
 def siemens_s120_line_modules_are_plausible(tables):
     """S120 Line Modules: power = DC link voltage x current, bigger ones have more capacitance, chopper power = U^2 / R."""
     if not have(tables, "siemens/line_modules_s120.csv"):
@@ -936,6 +958,7 @@ CHECKS = [
     siemens_1fk2_data_agrees_between_the_s120_manual_and_the_s210_catalogue,
     siemens_1ft2_data_agrees_between_the_s120_manual_and_the_s210_catalogue,
     siemens_1fk2_dynamic_braking_fits_the_motors,
+    the_braking_table_gives_the_printed_resistances,
     siemens_s210_operating_instructions_agree_with_the_catalogue_and_the_manual,
     siemens_s120_line_modules_are_plausible,
     siemens_s120_dc_link_trip_is_that_of_active_line_modules,

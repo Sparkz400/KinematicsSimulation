@@ -968,7 +968,7 @@ const NOTES: [&str; 33] = [
     "ui-analysis-figure",
 ];
 /// The names of `[parts]`; a motor of the search goes into the first three, its drive and axis into two more.
-pub const PARTS: [&str; 16] = sim_components::catalog::PART_KEYS;
+pub const PARTS: [&str; 21] = sim_components::catalog::PART_KEYS;
 const SENSITIVITY_KEYS: [&str; 6] = [
     "ui-analysis-parameter",
     "ui-analysis-low",
@@ -979,11 +979,13 @@ const SENSITIVITY_KEYS: [&str; 6] = [
 ];
 const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 99] = [
+pub const CHECKS: [&str; 104] = [
     "balancer-stroke",
     "balancer-rope",
     "brake-holds-alone",
     "brake-reserve",
+    "buffer-energy",
+    "buffer-mass",
     "beam-deflection",
     "beam-stress",
     "stand-first-mode",
@@ -1044,6 +1046,9 @@ pub const CHECKS: [&str; 99] = [
     "screw-buckling",
     "screw-static",
     "screw-life",
+    "screw-bearing-static",
+    "screw-bearing-speed",
+    "screw-bearing-life",
     "rack-feed-force",
     "strain-wave-life",
     "gantry-sync",

@@ -3499,6 +3499,7 @@ fn developer_hooks(
                 frames: has("frames"),
                 turntable: has("turntable"),
                 around: hall::Surroundings::named(&overlays),
+                steady: state.overlays.steady,
                 quality: asked("SIM_APP_QUALITY")
                     .and_then(|id| Quality::from_id(&id))
                     .unwrap_or(state.overlays.quality),

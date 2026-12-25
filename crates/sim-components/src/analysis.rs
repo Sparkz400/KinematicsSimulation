@@ -239,6 +239,9 @@ pub struct CycleLoad {
     /// The torque gravity asks of each motor at rest, N m, at the worst pose found (`torque_at_rest`), with the payload: what
     /// its holding brake has to hold.
     pub held: Vec<f64>,
+    /// Per tool axis in metres what may run into an end stop: the mass it moves (kg, the motors' rotors with it), its
+    /// highest speed (m/s) and the most its drives push it with (N).
+    pub impacts: Vec<[f64; 3]>,
     pub path_angle_error_peak: f64,
     pub path_angle_error_rms: f64,
     pub tracking_angle_error_peak: f64,
@@ -1481,6 +1484,7 @@ impl Tally {
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
             held_alone: Vec::new(),
             held: Vec::new(),
+            impacts: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),
             radial_load_peak: (!self.radial.is_empty()).then_some(self.radial_peak),
             condition_peak: self.condition.map(|_| self.condition_peak),
@@ -1730,6 +1734,30 @@ fn held_alone(sim: &mut Sim) -> Vec<f64> {
     worst
 }
 
+/// `CycleLoad::impacts`, at the middle of the travel: the mass from the power the rigid machine takes, m a v = the sum of
+/// M_k w_k, with the motors' torques M_k at the acceleration a and their speeds w_k at v.
+fn impacts(sim: &Sim) -> Vec<[f64; 3]> {
+    let machine = &*sim.machine;
+    let pose = sim_core::testkit::mid_pose(machine);
+    let (axes, motors) = (machine.axes(), machine.motors().len());
+    let rates = crate::catalog::motor_rates(machine, &pose);
+    let torque = |acc: &[f64]| {
+        let mut out = vec![0.0; motors];
+        machine.feedforward_torque(&pose, acc, &mut out);
+        out
+    };
+    let still = torque(&vec![0.0; axes.len()]);
+    let of = |axis: usize| {
+        let mut acc = vec![0.0; axes.len()];
+        acc[axis] = 1.0;
+        let moving = torque(&acc);
+        let mass: f64 = (0..motors).map(|k| (moving[k] - still[k]) * rates[axis][k]).sum();
+        let push = (0..motors).map(|k| rates[axis][k].abs() * sim.control.drive_params_of(k).peak_torque).sum();
+        [mass, axes[axis].max_vel, push]
+    };
+    (0..axes.len()).filter(|&i| axes[i].unit == "m").map(of).collect()
+}
+
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
@@ -1749,9 +1777,12 @@ pub fn analyse_cycle_telling(
     check_cancelled();
     let held_alone = held_alone(sim);
     let held = torque_at_rest(&*sim.machine);
-    let first = &mut |load| first(CycleLoad { held_alone: held_alone.clone(), held: held.clone(), ..load });
+    let impacts = impacts(sim);
+    let first = &mut |load| {
+        first(CycleLoad { held_alone: held_alone.clone(), held: held.clone(), impacts: impacts.clone(), ..load })
+    };
     let load = cycle_load(sim, views, first);
-    load.map(|load| CycleLoad { held_alone, held, ..load })
+    load.map(|load| CycleLoad { held_alone, held, impacts, ..load })
 }
 
 /// How long a run waits for the cycle to repeat, simulated s: a cycle that takes longer is refused, never cut.
@@ -2334,6 +2365,25 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "parts.ejector",
     "parts.bearing",
     "parts.chain",
+    "parts.scale",
+    "parts.cable_chain",
+    "parts.buffer",
+    "parts.screw_bearing",
+    "parts.rope",
+    // What the last four bring: the shock absorber ahead of an end stop, what the cables in a chain weigh and how tight
+    // they bend, and the ratings of the bearing that takes a screw's thrust.
+    "hard_stop.buffer_stroke_m",
+    "hard_stop.buffer_stiffness_n_m",
+    "hard_stop.buffer_damping_n_s_m",
+    "hard_stop.buffer_energy_j",
+    "hard_stop.buffer_mass_min_kg",
+    "hard_stop.buffer_mass_max_kg",
+    "cable_chain.cables_kg_m",
+    "cable_chain.min_bend_radius_m",
+    "screw.bearing_dynamic_load_rating_n",
+    "screw.bearing_static_load_rating_n",
+    "screw.bearing_preload_n",
+    "screw.bearing_max_speed_rpm",
     "motor.pull_out_speed_rad_s",
     "motor.pull_out_torque_nm",
     "motor.kind",
@@ -2359,6 +2409,10 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     // The positioning accuracy test (`accuracy::study`): its two effects, the axes they act on, and its ratings.
     "effects.thermal_growth",
     "effects.lead_error",
+    "effects.scale_error",
+    "accuracy.scale_error_m",
+    "accuracy.scale_error_length_m",
+    "accuracy.scale_interpolation_error_m",
     "accuracy",
     "accuracy.axes",
     "accuracy.screw_expansion_per_k",
@@ -2649,7 +2703,7 @@ pub(crate) fn brake_limit(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigE
 
 /// The checks whose value has to stay at or above its limit ("belt-least-tension": above); every other check's value has to
 /// stay at or below it.
-pub const AT_LEAST: [&str; 15] = [
+pub const AT_LEAST: [&str; 16] = [
     "belt-least-tension",
     "pulley-bearing-life",
     "gearbox-life",
@@ -2658,6 +2712,7 @@ pub const AT_LEAST: [&str; 15] = [
     "guide-life",
     "belt-span-resonance",
     "screw-life",
+    "screw-bearing-life",
     "strain-wave-life",
     "collision",
     "self-collision",
@@ -2982,6 +3037,19 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         if let Some(limit) = brake_limit(shared, id)?.filter(|limit| torque > 1e-3 * limit) {
             out.push(at_most("brake-reserve", Some(k), torque, limit));
         }
+    }
+    // A shock absorber ahead of the end stops (`mech::Buffer`), for an axis that runs into one at its highest speed with
+    // its drives pushing on: E = m v^2 / 2 + F s against the energy it takes per stroke, and the effective mass
+    // 2 E / v^2 within what it is made for (the larger of its shares of the most, and the least's of it, at most 1).
+    if let Some(stroke) = shared.f64("hard_stop.buffer_stroke_m").ok().filter(|_| !load.impacts.is_empty()) {
+        let key = |name: &str| shared.positive(&format!("hard_stop.buffer_{name}"));
+        let (energy, least, most) = (key("energy_j")?, key("mass_min_kg")?, key("mass_max_kg")?);
+        let taken = |i: &[f64; 3]| 0.5 * i[0] * i[1] * i[1] + i[2] * stroke;
+        let worst = load.impacts.iter().map(taken).fold(0.0, f64::max);
+        let masses = load.impacts.iter().map(|i| 2.0 * taken(i) / (i[1] * i[1]));
+        let share = masses.map(|m| (m / most).max(least / m)).fold(0.0, f64::max);
+        out.push(at_most("buffer-energy", None, worst, energy));
+        out.push(at_most("buffer-mass", None, share, 1.0));
     }
     // The machine on its stand against what the stand should sway at least at: a property of the two, not of the cycle.
     if let (Some(limit), Some(stand)) = (rating("stand_min_frequency_hz"), crate::stand::Stand::of(cfg, [0.0; 3])?) {
@@ -7668,6 +7736,7 @@ line_module_efficiency = 0.9
             belt_span_detuning: None,
             held_alone: Vec::new(),
             held: Vec::new(),
+            impacts: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,
             space_margin: None,

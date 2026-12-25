@@ -7,19 +7,19 @@
 # and a machine has at most seven.
 
 [sim]
-dt_s = 62.5e-6
+dt_s = 62.5e-6 # [chosen]
 # Three sub-steps of the integrator, not the belt machines' four. Two (as on the six-axis arm) diverge at the high bound
 # of gearbox.damping_nm_s_rad: 2 N m s/rad on joint 3, whose screw leaves little inertia behind the damper.
-substeps = 3
-step_tolerance = 5.0e-3
+substeps = 3 # [chosen]
+step_tolerance = 5.0e-3 # [chosen]
 
 [arm]
 urdf_file = "builtin:dual-scara"
 # Of each arm; joint 3: the coupling before the screw.
-gear_ratios = [100.0, 80.0, 1.0]
+gear_ratios = [100.0, 80.0, 1.0] # [chosen]
 # What a gripper carries: the first arm's while a segment's payload is true, the second's while it is false.
-payload_kg = 2.0
-payload_offset_m = [0.0, 0.0, 0.0]
+payload_kg = 2.0 # [chosen]
+payload_offset_m = [0.0, 0.0, 0.0] # [chosen]
 # About its centre in the flange frame: xx, yy, zz, xy, xz, yz. [estimate] a 2 kg cylinder of 0.1 m diameter and 0.1 m
 # height about the flange's axis: m r^2 / 2 = 0.0025 about z, m (3 r^2 + h^2) / 12 = 0.0029167 across.
 payload_inertia_kgm2 = [0.0029167, 0.0029167, 0.0025, 0.0, 0.0, 0.0]
@@ -48,23 +48,23 @@ bars_axial_damping_n_s_m = []
 # four_bar_crank_pin_m, in the plane square to four_bar_normal (the ground's frame); the coupler (crank point to the
 # loop's point) and the follower (pivot to it) four_bar_lengths_m long, four_bar_masses_kg heavy (uniform rods), the
 # loop's point on the side four_bar_branch (+1: normal x (crank - pivot)) of the line from the pivot to the crank.
-four_bar_ground_on = 0
-four_bar_ground_pin_m = [0.0, 0.0, 0.0]
-four_bar_crank_on = 0
-four_bar_crank_pin_m = [0.0, 0.0, 0.0]
-four_bar_normal = [0.0, 0.0, 1.0]
-four_bar_lengths_m = [0.0, 0.0]
-four_bar_masses_kg = [0.0, 0.0]
-four_bar_branch = 1.0
+four_bar_ground_on = 0 # [chosen]
+four_bar_ground_pin_m = [0.0, 0.0, 0.0] # [chosen]
+four_bar_crank_on = 0 # [chosen]
+four_bar_crank_pin_m = [0.0, 0.0, 0.0] # [chosen]
+four_bar_normal = [0.0, 0.0, 1.0] # [chosen]
+four_bar_lengths_m = [0.0, 0.0] # [chosen]
+four_bar_masses_kg = [0.0, 0.0] # [chosen]
+four_bar_branch = 1.0 # [chosen]
 # With effects.payload_swing: the payload on a pivot payload_offset_m below the flange (it needs a length there), with
 # this spring and damper per axis. [estimate]
 payload_swing_stiffness_nm_rad = 20.0
 payload_swing_damping_nm_s_rad = 0.5
 
-# How the two stand: their first joints' axes on the base, spacing_m apart in y. [design choice] so that both reach the
+# How the two stand: their first joints' axes on the base, spacing_m apart in y. [chosen] so that both reach the
 # middle and their upper arms cannot meet when both point forwards.
 [arms]
-spacing_m = 0.5
+spacing_m = 0.5 # [chosen]
 
 # The arms' own tool space is off: the machine's is both flanges' x, y, z (dual.rs), by the SCARA's closed form with the
 # elbows outwards.
@@ -73,89 +73,89 @@ tool_space = false
 
 # The range of x, y, z and x2, y2, z2 (m); poses in it out of an arm's reach (600 mm) or beyond a joint's stop are
 # refused, and those where the condition number of an arm's Jacobian in the plane is above max_condition_number.
-# [design choice] each arm's own side and 0.1 m beyond the middle.
+# [chosen] each arm's own side and 0.1 m beyond the middle.
 [workspace]
-tool_min = [0.1, -0.1, 0.0, 0.1, -0.8, 0.0]
-tool_max = [0.6, 0.8, 0.2, 0.6, 0.1, 0.2]
-max_condition_number = 25.0
+tool_min = [0.1, -0.1, 0.0, 0.1, -0.8, 0.0] # [chosen]
+tool_max = [0.6, 0.8, 0.2, 0.6, 0.1, 0.2] # [chosen]
+max_condition_number = 25.0 # [estimate]
 
 [axis.x]
-max_velocity_m_s = 1.0
-max_acceleration_m_s2 = 5.0
-max_jerk_m_s3 = 200.0
+max_velocity_m_s = 1.0 # [chosen]
+max_acceleration_m_s2 = 5.0 # [estimate]
+max_jerk_m_s3 = 200.0 # [estimate]
 
 [axis.y]
-max_velocity_m_s = 1.0
-max_acceleration_m_s2 = 5.0
-max_jerk_m_s3 = 200.0
+max_velocity_m_s = 1.0 # [chosen]
+max_acceleration_m_s2 = 5.0 # [chosen]
+max_jerk_m_s3 = 200.0 # [chosen]
 
 [axis.z]
-max_velocity_m_s = 0.8
-max_acceleration_m_s2 = 8.0
-max_jerk_m_s3 = 400.0
+max_velocity_m_s = 0.8 # [chosen]
+max_acceleration_m_s2 = 8.0 # [chosen]
+max_jerk_m_s3 = 400.0 # [chosen]
 
 [axis.x2]
-max_velocity_m_s = 1.0
-max_acceleration_m_s2 = 5.0
-max_jerk_m_s3 = 200.0
+max_velocity_m_s = 1.0 # [chosen]
+max_acceleration_m_s2 = 5.0 # [chosen]
+max_jerk_m_s3 = 200.0 # [chosen]
 
 [axis.y2]
-max_velocity_m_s = 1.0
-max_acceleration_m_s2 = 5.0
-max_jerk_m_s3 = 200.0
+max_velocity_m_s = 1.0 # [chosen]
+max_acceleration_m_s2 = 5.0 # [chosen]
+max_jerk_m_s3 = 200.0 # [chosen]
 
 [axis.z2]
-max_velocity_m_s = 0.8
-max_acceleration_m_s2 = 8.0
-max_jerk_m_s3 = 400.0
+max_velocity_m_s = 0.8 # [chosen]
+max_acceleration_m_s2 = 8.0 # [chosen]
+max_jerk_m_s3 = 400.0 # [chosen]
 
 [axis.j1]
-max_velocity_rad_s = 3.0
-max_acceleration_rad_s2 = 15.0
-max_jerk_rad_s3 = 300.0
+max_velocity_rad_s = 3.0 # [estimate]
+max_acceleration_rad_s2 = 15.0 # [estimate]
+max_jerk_rad_s3 = 300.0 # [estimate]
 
 [axis.j2]
-max_velocity_rad_s = 3.5
-max_acceleration_rad_s2 = 20.0
-max_jerk_rad_s3 = 400.0
+max_velocity_rad_s = 3.5 # [chosen]
+max_acceleration_rad_s2 = 20.0 # [chosen]
+max_jerk_rad_s3 = 400.0 # [chosen]
 
 [axis.j3]
-max_velocity_m_s = 0.8
-max_acceleration_m_s2 = 8.0
-max_jerk_m_s3 = 400.0
+max_velocity_m_s = 0.8 # [chosen]
+max_acceleration_m_s2 = 8.0 # [chosen]
+max_jerk_m_s3 = 400.0 # [chosen]
 
 [axis.j4]
-max_velocity_rad_s = 3.0
-max_acceleration_rad_s2 = 15.0
-max_jerk_rad_s3 = 300.0
+max_velocity_rad_s = 3.0 # [chosen]
+max_acceleration_rad_s2 = 15.0 # [chosen]
+max_jerk_rad_s3 = 300.0 # [chosen]
 
 [axis.j5]
-max_velocity_rad_s = 3.5
-max_acceleration_rad_s2 = 20.0
-max_jerk_rad_s3 = 400.0
+max_velocity_rad_s = 3.5 # [chosen]
+max_acceleration_rad_s2 = 20.0 # [chosen]
+max_jerk_rad_s3 = 400.0 # [chosen]
 
 [axis.j6]
-max_velocity_m_s = 0.8
-max_acceleration_m_s2 = 8.0
-max_jerk_m_s3 = 400.0
+max_velocity_m_s = 0.8 # [chosen]
+max_acceleration_m_s2 = 8.0 # [chosen]
+max_jerk_m_s3 = 400.0 # [chosen]
 
 [joint]
-friction_coulomb_nm = 0.5
-friction_viscous_nm_s_rad = 0.2
-friction_smoothing_rad_s = 0.01
+friction_coulomb_nm = 0.5 # [estimate]
+friction_viscous_nm_s_rad = 0.2 # [estimate]
+friction_smoothing_rad_s = 0.01 # [estimate]
 # Where the URDF gives no limits (a continuous joint), and for the table.
-min_angle_deg = -360.0
-max_angle_deg = 360.0
-stop_stiffness_nm_rad = 100000.0
-stop_damping_nm_s_rad = 50.0
+min_angle_deg = -360.0 # [chosen]
+max_angle_deg = 360.0 # [chosen]
+stop_stiffness_nm_rad = 100000.0 # [estimate]
+stop_damping_nm_s_rad = 50.0 # [estimate]
 
 # The quill's guide (a ball spline) and its stops; the stroke comes from the URDF.
 [slide]
-stroke_m = 0.2
-incline_deg = 90.0
-friction_coulomb_n = 10.0
-friction_viscous_n_s_m = 20.0
-friction_smoothing_m_s = 0.002
+stroke_m = 0.2 # [chosen]
+incline_deg = 90.0 # [chosen]
+friction_coulomb_n = 10.0 # [estimate]
+friction_viscous_n_s_m = 20.0 # [estimate]
+friction_smoothing_m_s = 0.002 # [estimate]
 # With effects.slide_presliding [estimate]: the guides' breakaway force, 1.5 times their Coulomb level (as the motor
 # shafts'), the speed over which it falls to that level, and the presliding stiffness: Dahl's sigma, the guides
 # turning over within a few micrometres of travel at a reversal.
@@ -227,9 +227,9 @@ stiffness_k2_nm_rad = 50000.0
 stiffness_k3_nm_rad = 57000.0
 
 [strain_wave]
-rated_torque_nm = 67.0
-rated_input_speed_rpm = 2000.0
-rated_life_h = 10000.0
+rated_torque_nm = 67.0 # [estimate]
+rated_input_speed_rpm = 2000.0 # [estimate]
+rated_life_h = 7000.0 # [catalogue] CSF-25-100
 
 [motor]
 # [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
@@ -248,13 +248,15 @@ cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
 torque_constant_nm_a = 1.07527
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 2.0
-inductance_h = 0.010
+# [derived] The 1FK2105-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 2.661
+inductance_h = 0.03489
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.01
+d_inductance_h = 0.03489
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
@@ -279,12 +281,12 @@ brake_torque_nm = 8.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # [estimate] scaled from the delta picker's 0.25 by the inertia at the motors.
 velocity_kp_nm_s_rad = 0.12
 velocity_tn_s = 0.03
@@ -303,28 +305,29 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 139.6 # [derived] [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.01311 # [derived] [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.1807 # [derived]
 # [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
 peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.07527 N m/A
-no_load_speed_rad_s = 615.07
+# sqrt(3/2) * 540 V / 1.1807 V s/rad
+no_load_speed_rad_s = 560.1 # [derived] [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 615.07
+max_speed_rad_s = 560.1
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -371,35 +374,35 @@ motor = "1FK2104-5AF"
 drive = "6SL3210-5HE10-8UF0"
 
 [motor.3]
-brake_torque_nm = 3.2
+brake_torque_nm = 3.2 # [estimate]
 
 [motor.6]
-brake_torque_nm = 3.2
+brake_torque_nm = 3.2 # [estimate]
 
 [drive.3]
-velocity_kp_nm_s_rad = 0.04
+velocity_kp_nm_s_rad = 0.04 # [chosen]
 
 [drive.6]
-velocity_kp_nm_s_rad = 0.04
+velocity_kp_nm_s_rad = 0.04 # [chosen]
 
 # The joints' ratios where they are not the shared [gearbox]'s, as arm.gear_ratios has them (the gearbox
 # life, its drag and the drives' tuning read the gearbox's own; a screw sits on its motor without one).
 [gearbox.2]
-ratio = 80.0
+ratio = 80.0 # [chosen]
 
 [gearbox.5]
-ratio = 80.0
+ratio = 80.0 # [chosen]
 
 # With effects.gearbox_stiffness_curve: one stiffness, K2 = K3 = K1, their screws' coupling's.
 [gearbox.3]
-ratio = 1.0
-stiffness_k2_nm_rad = 40000.0
-stiffness_k3_nm_rad = 40000.0
+ratio = 1.0 # [chosen]
+stiffness_k2_nm_rad = 40000.0 # [estimate]
+stiffness_k3_nm_rad = 40000.0 # [estimate]
 
 [gearbox.6]
-ratio = 1.0
-stiffness_k2_nm_rad = 40000.0
-stiffness_k3_nm_rad = 40000.0
+ratio = 1.0 # [chosen]
+stiffness_k2_nm_rad = 40000.0 # [estimate]
+stiffness_k3_nm_rad = 40000.0 # [estimate]
 
 [ratings]
 # [estimate] 0.5 mm of each flange.
@@ -446,7 +449,7 @@ drive_max_current_time_s = 0.25
 # then both go down, set down or pick up, and up again. Both ways are straight and mirrored, so that the flanges are never
 # nearer than on their way past each other (checked: self-collision, profile.min_clearance_m).
 [start]
-pose = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15]
+pose = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15] # [chosen]
 
 [[cycle.segment]]
 target = [0.35, 0.5, 0.05, 0.45, 0.0, 0.05]
@@ -474,8 +477,8 @@ dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15]
-dwell_s = 0.0
+target = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15] # [chosen]
+dwell_s = 0.0 # [chosen]
 payload = false
 
 # The arms' tubes as they are drawn and checked for collisions, per joint (0: as the arm's size has it). [estimate]
@@ -517,40 +520,40 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
-screw.friction_coefficient = [0.002, 0.01]
-brake.engage_delay_s = [0.01, 0.06]
-brake.release_delay_s = [0.03, 0.15]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
+screw.friction_coefficient = [0.002, 0.01] # [estimate]
+brake.engage_delay_s = [0.01, 0.06] # [estimate]
+brake.release_delay_s = [0.03, 0.15] # [estimate]
 base.mass_kg = [144.0, 384.0]
 base.tilt_stiffness_x_nm_rad = [8.4e5, 5.25e6]
 base.inertia_x_kgm2 = [36.0, 96.0]
-base.damping_ratio_rx = [0.01, 0.05]
+base.damping_ratio_rx = [0.01, 0.05] # [estimate]
 base.tilt_stiffness_y_nm_rad = [8.4e5, 5.25e6]
 base.inertia_y_kgm2 = [36.0, 96.0]
-base.damping_ratio_ry = [0.01, 0.05]
+base.damping_ratio_ry = [0.01, 0.05] # [estimate]
 base.tilt_stiffness_z_nm_rad = [6.4e5, 4.0e6]
 base.inertia_z_kgm2 = [15.0, 40.0]
-base.damping_ratio_rz = [0.01, 0.05]
-motor.pole_pairs = [3.0, 5.0]
-motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
-ratings.drive_chip_share = [0.0, 0.5]
-ratings.drive_chip_time_constant_s = [0.1, 5.0]
-ratings.braking_resistor_time_constant_s = [20.0, 300.0]
-ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
-motor.d_inductance_h = [0.008, 0.012]
-motor.winding_resistance_share = [0.2, 0.5]
-motor.winding_time_constant_s = [20.0, 120.0]
-ratings.drive_base_load_current_a = [4.0, 4.5]
-ratings.drive_overload_time_constant_s = [2.0, 60.0]
-ratings.drive_max_current_time_s = [0.1, 1.0]
-joint.friction_coulomb_nm = [0.25, 1.0]
-joint.friction_viscous_nm_s_rad = [0.1, 0.4]
-slide.friction_coulomb_n = [5.0, 20.0]
-slide.friction_breakaway_n = [10.0, 20.0]
-slide.friction_stribeck_m_s = [0.0002, 0.005]
-slide.presliding_stiffness_n_m = [2.0e6, 5.0e7]
-gearbox.efficiency = [0.65, 0.85]
-gearbox.stiffness_nm_rad = [30000.0, 50000.0]
+base.damping_ratio_rz = [0.01, 0.05] # [estimate]
+motor.pole_pairs = [3.0, 5.0] # [estimate]
+motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009] # [estimate]
+ratings.drive_chip_share = [0.0, 0.5] # [estimate]
+ratings.drive_chip_time_constant_s = [0.1, 5.0] # [estimate]
+ratings.braking_resistor_time_constant_s = [20.0, 300.0] # [estimate]
+ratings.braking_resistor_rated_rise_k = [100.0, 300.0] # [estimate]
+motor.d_inductance_h = [0.02791, 0.03663] # [estimate]
+motor.winding_resistance_share = [0.2, 0.5] # [estimate]
+motor.winding_time_constant_s = [20.0, 120.0] # [estimate]
+ratings.drive_base_load_current_a = [4.0, 4.5] # [estimate]
+ratings.drive_overload_time_constant_s = [2.0, 60.0] # [estimate]
+ratings.drive_max_current_time_s = [0.1, 1.0] # [estimate]
+joint.friction_coulomb_nm = [0.25, 1.0] # [estimate]
+joint.friction_viscous_nm_s_rad = [0.1, 0.4] # [estimate]
+slide.friction_coulomb_n = [5.0, 20.0] # [estimate]
+slide.friction_breakaway_n = [10.0, 20.0] # [estimate]
+slide.friction_stribeck_m_s = [0.0002, 0.005] # [estimate]
+slide.presliding_stiffness_n_m = [2.0e6, 5.0e7] # [estimate]
+gearbox.efficiency = [0.65, 0.85] # [estimate]
+gearbox.stiffness_nm_rad = [30000.0, 50000.0] # [estimate]
 # The catalogue's K2 and K3 are reference values, the least about 80 % of them
 # (catalog/harmonicdrive/gearbox_csf.meta.toml); [estimate] as far above.
 gearbox.stiffness_k2_nm_rad = [40000.0, 60000.0]
@@ -561,8 +564,8 @@ motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
-motor.resistance_ohm = [1.5, 3.0]
-motor.inductance_h = [0.008, 0.012]
+motor.resistance_ohm = [2.422, 3.114]
+motor.inductance_h = [0.02791, 0.03663]
 strain_wave.rated_torque_nm = [60.0, 75.0]
 screw.preload_n = [100.0, 300.0]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]

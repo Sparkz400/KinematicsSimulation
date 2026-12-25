@@ -106,6 +106,7 @@ fn drive(cfg: &Config, k: usize, table: &str, lever: f64, low: bool, mass: f64) 
     let stops = HardStop {
         stiffness: on("effects.hard_stops", key("stop_stiffness_n_m"))?,
         damping: on("effects.hard_stops", key("stop_damping_n_s_m"))?,
+        ..HardStop::NONE
     };
     let stroke = cfg.positive(&key("stroke_m"))?;
     let mut joint = RotaryJoint::with(&own, friction, stops, (if low { -stroke } else { 0.0 }, stroke))?;
