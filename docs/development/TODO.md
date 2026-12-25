@@ -22,7 +22,7 @@ What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chose
   (`the_budgets_are_found_in_a_few_plans`), not by a simulated cycle.
 - Simple mode: a rough first result comes within a second, on the slowest machines after about four. "Make it work" was
   not timed to its end on the palletiser, the planar cable robot and the hexapod.
-- The stacker crane does not reach real time on a busy computer (2.3 s for 2 s simulated).
+- The stacker crane has little room to real time (1.5 s of processor time for 2 s simulated on a busy Ryzen 7 9800X3D).
 - Ray tracing while the machine moves is experimental; smoothing over several pictures is off at first, as it makes thin
   moving ropes paler.
 

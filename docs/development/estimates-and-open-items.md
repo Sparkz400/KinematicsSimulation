@@ -272,10 +272,11 @@ Effects that add states are behind a switch. Those of the table are off in every
 
 On in the shipped files since 24 December 2026: the gearboxes' drag (`gearbox_drag`) and lost motion
 (`gearbox_lost_motion`), the motor shaft's breaking away (`motor_stiction`), the gantries' beam sag (`beam_sag`), the
-parallel SCARA's and deltas' forearms as rods (`forearm_inertia`) and whole base steps where the error allows them
-(`sim.step_tolerance`). Lost motion and drag stay off where a file has no gearbox or no figure for it, and lost motion in
-the crank and cam family. On in one or a few files only: `gripper_dynamics` (gripper portal), `shaft_torsion` and
-`telescope_friction` (D4), `input_shaping` (EXCT-30, stacker crane), `gearbox_stiffness_curve` (strain wave gears).
+parallel SCARA's and deltas' forearms as rods (`forearm_inertia`, the linear delta's `rod_inertia`) and whole base steps
+where the error allows them (`sim.step_tolerance`). Lost motion and drag stay off where a file has no gearbox or no
+figure for it, and lost motion in the crank and cam family. On in one or a few files only: `gripper_dynamics` (gripper
+portal), `shaft_torsion` and `telescope_friction` (D4), `input_shaping` (EXCT-30, stacker crane),
+`gearbox_stiffness_curve` (strain wave gears), `shared_dc_link` (planar motor, mover track).
 
 | Switch | Machine | State |
 | --- | --- | --- |

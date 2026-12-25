@@ -51,7 +51,7 @@ Other limits that matter:
 - The browser's numbers agree with the command line's to four or five significant digits, not bit for bit ([docs/web.md](web.md)).
 - The app's window is tested by synthetic mouse, keyboard and resize input and its pictures were read; its file dialogs were not tested, how the motion looks over time was not watched, and at 1280 x 720 the view's controls cover much of the machine ([validation](validation.md#what-is-not-validated)).
 - Trace import and the fit were tested on traces the simulator made and on the one bench's recordings, converted to CSV by a script; no drive's own export (Startdrive, TwinCAT, CODESYS) has been read.
-- The stacker crane does not reach real time on a busy computer (2.3 s of processor time for 2 s simulated, `sim-cli run stacker-crane --cycle`); the palletiser, the belt conveyor, the spatial cable robot and the six-axis arm run 2.1 to 2.5 times faster than real time, the hexapods 3.6 times. On a slow or busy computer they can fall behind.
+- The stacker crane runs 1.3 times faster than real time on a busy computer (1.5 s of processor time for 2 s simulated, `sim-cli run stacker-crane --cycle`), the two SCARA arms 1.7 times; the palletiser, the arm on a track, the spatial cable robot and the six-axis arm 2.2 to 2.9 times, the hexapods 4 times. On a slower computer they can fall behind.
 
 What is not built yet: [ROADMAP.md](../ROADMAP.md).
 

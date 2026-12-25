@@ -51,7 +51,7 @@ Weitere Grenzen, die zählen:
 - Die Zahlen im Browser stimmen mit denen der Befehlszeile auf vier bis fünf signifikante Stellen überein, nicht Bit für Bit ([Auslegung im Browser](web.md)).
 - Das Fenster der App wird mit künstlichen Maus-, Tastatur- und Größenereignissen getestet, und seine Bilder wurden gelesen; die Dateidialoge sind nicht getestet, wie die Bewegung über die Zeit aussieht, hat niemand angesehen, und bei 1280 x 720 verdecken die Bedienelemente der Ansicht einen großen Teil der Maschine ([validation.md](validierung.md#was-nicht-validiert-ist)).
 - Das Einlesen von Antriebsaufzeichnungen und die Parameteranpassung wurden an Aufzeichnungen geprüft, die der Simulator selbst erzeugt hat, und an denen des einen Prüfstands, mit einem Skript in CSV umgewandelt; der eigene Export eines Antriebs (Startdrive, TwinCAT, CODESYS) wurde noch nicht gelesen.
-- Das Regalbediengerät erreicht auf einem ausgelasteten Rechner die Echtzeit nicht (2,3 s Prozessorzeit für 2 s Simulation, `sim-cli run stacker-crane --cycle`); Palettierer, Gurtförderer, räumlicher Seilroboter und Sechsachsarm rechnen 2,1- bis 2,5-mal schneller als Echtzeit, die Hexapods 3,6-mal. Auf einem langsamen oder ausgelasteten Rechner können sie zurückfallen.
+- Das Regalbediengerät rechnet auf einem ausgelasteten Rechner 1,3-mal schneller als Echtzeit (1,5 s Prozessorzeit für 2 s Simulation, `sim-cli run stacker-crane --cycle`), die beiden SCARA-Arme 1,7-mal; Palettierer, Arm auf der Schiene, räumlicher Seilroboter und Sechsachsarm 2,2- bis 2,9-mal, die Hexapods 4-mal. Auf einem langsameren Rechner können sie zurückfallen.
 
 Was noch nicht gebaut ist: [ROADMAP.md](../../ROADMAP.md) (englisch).
 

@@ -82,8 +82,8 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   bending links.
 - Speed: since 24 December 2026 a base step is taken whole where its error allows it (`sim.step_tolerance`), which makes the
   machines two to four times faster. Processor time of `sim-cli run <machine> --cycle` for 2 s simulated, on a busy Ryzen 7
-  9800X3D: hexapod 0.55 s, hexapod on cranks 0.56 s, spatial cable robot 0.83 s, six-axis arm 0.79 s, belt conveyor 0.89 s,
-  palletiser 0.95 s, stacker crane 2.3 s. The stacker crane is the slowest and does not reach real time then. The CI job
+  9800X3D: hexapod 0.47 s, hexapod on cranks 0.50 s, six-axis arm 0.70 s, spatial cable robot 0.73 s, palletiser 0.88 s, arm
+  on a track 0.92 s, two SCARA arms 1.2 s, stacker crane 1.5 s, the slowest. The CI job
   `work` counts the work of a simulated second and fails when it grows by a tenth.
 - Life estimates: no belt life (no maker publishes a method); the gearbox's gearing by Palmgren-Miner on Siemens'
   two torque figures, not Siemens' own damage method.

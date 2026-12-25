@@ -6881,12 +6881,13 @@ December. All hand calculations are in [validation](../validation.md), what is l
 
 - **Checks** (`crates/sim-machines/tests/mujoco.rs`, `strength.rs`, `safety.rs`, `performance.rs`, `analysis/loops.rs`).
   The hexapod, tripod, parallel SCARA and cable robots against MuJoCo 4.0.1: inverse dynamics along the cycle, and let
-  go under constant torques. Found: the parallel SCARA's forearms were lumped, 0.153 of 6.50 N m off; they are rods now
-  (`effects.forearm_inertia`). Struts buckle by EN 1993-1-1 and EN 1999-1-1, aluminium fatigues by EN 1999-1-3,
-  performance levels follow ISO 13849-1:2023. Every result names what its switched-off effects leave out. A category 1
-  stop brakes with the whole torque. The margin across a gear's play is a time run: the five-bar's tool turn begins to
-  hammer at 0.0457 N m s/rad, where the describing function said 0.049. Limits: the standards were read through articles
-  and reprints; friction, losses and elasticity are not in the MuJoCo comparison.
+  go under constant torques. Found: the parallel SCARA's forearms were lumped, 0.153 of 6.50 N m off; they are rods now,
+  and so are the planar and the linear delta's (`effects.forearm_inertia`, `effects.rod_inertia`). Struts buckle by EN
+  1993-1-1 and EN 1999-1-1, aluminium fatigues by EN 1999-1-3, performance levels follow ISO 13849-1:2023. Every result
+  names what its switched-off effects leave out. A category 1 stop brakes with the whole torque. The margin across a
+  gear's play is a time run: the five-bar's tool turn begins to hammer at 0.0457 N m s/rad, where the describing
+  function said 0.049. Limits: the standards were read through articles and reprints; friction, losses and elasticity
+  are not in the MuJoCo comparison.
 - **Values** (`crates/machine-*`, `machines/`, `catalog/`). Every number of a shipped config says where it comes from,
   and a test refuses one that does not. The windings of the 1FK2 and 1FT2 are worked out of Siemens' braking table,
   proved on 40 motors 1FK7 with a printed resistance (-9 to +17 %). Belts, pulleys, guides, screws, racks and beams are
@@ -6908,12 +6909,12 @@ December. All hand calculations are in [validation](../validation.md), what is l
 - **Speed** (`sim.step_tolerance`, `sim-machines/tests/whole_steps.rs`, `work.rs`). A base step is taken whole where its
   error allows it; RMS torque, current and following error stay within 0.5 % of a run with eight times the sub-steps.
   The counted work of a simulated second halves on most machines (T-gantry 237 -> 97 million regions, hexapod 929 ->
-  379, H4 851 -> 322). The T-gantry's budget is held to 1e-3; the planar motor needs six sub-steps.
+  380, H4 851 -> 323). The T-gantry's budget is held to 1e-3; the planar motor needs six sub-steps.
 - **Machines** (`machine-joint-kit/src/`: `crane.rs`, `conveyor.rs`, `planar.rs`, `dual.rs`;
-  `machines/hydraulic-axis.toml`, `pneumatic/`). Stacker crane, belt conveyor, planar motor, two-arm SCARA and a
-  hydraulic axis (oil as a cylinder's medium, with pump, accumulator and valve). By hand: the crane's mast 3.3245 Hz,
-  the belt's pull 271.95 N, the mover's coil loss 24.56 W, the hydraulic natural frequency 120.5 Hz. Limits: none has
-  been measured, and the planar motor's coils are published by no maker.
+  `machines/hydraulic-axis.toml`, `pneumatic/`). Stacker crane, belt conveyor, planar motor, a two-arm SCARA of eight
+  motors and a hydraulic axis (oil as a cylinder's medium, with pump, accumulator and valve). By hand: the crane's mast
+  3.3245 Hz, the belt's pull 271.95 N, the mover's coil loss 24.56 W, the hydraulic natural frequency 120.5 Hz. Limits:
+  none has been measured, and the planar motor's coils are published by no maker.
 - **Render and looks** (`crates/sim-app/src/`). Cables and hoses as continuous lines, chains with links, welded frames,
   a hall, cabinet, guard fence and person; metals from measured reflectances; stress and warmth from point to point;
   motion blur, ray tracing while the machine moves (experimental), the machine's sound; the maker's CAD file by order
