@@ -3441,7 +3441,7 @@ A drive that trips on DC link overvoltage is reported under Messages, once per t
 
 What the running machine does with a change:
 
-- A changed `gearbox.ratio` or `geometry.pulley_radius_m` rebuilds the machine's state at the tool's pose and speed, with belts and gears as they are at rest there. The belt tensions stay within some percent of what they were. The linear delta keeps its belts' stretch, its couplings' torque and its guides' friction as they were instead: at speed its belts carry 34 N more than at rest.
+- A changed `gearbox.ratio` or `geometry.pulley_radius_m` rebuilds the machine's state at the tool's pose and speed, with belts and gears as they are at rest there. The belt tensions stay within some percent of what they were. The linear delta keeps its belts' stretch, its couplings' torque and its guides' friction as they were instead: at speed its belts carry 34 N more than at rest. So do, on a changed ratio, the arms, the slides and the other machines of driven joints: their gears' twist, a mast's lean and the links' bend stay as they are, and only the motors take on the new angle (the stacker crane's mast, set upright on the way, swung anew by 0.43 mm).
 - A change to the input shaper (its switch, frequency, damping, or following the pose) is taken when the planned motion next stands still, so the setpoint does not jump. A cycle without a dwell and without a gripper action never stands still; there the change waits for Stop.
 - A cycle that loses segments while it runs goes on within the segments it has.
 
