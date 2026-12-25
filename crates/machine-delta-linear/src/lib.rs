@@ -1273,6 +1273,12 @@ const ROD_WIDTH: f64 = 0.012;
 /// The pieces a column's belt is drawn with: three straight runs and the arcs round its two pulleys.
 const BELT_PIECES: usize = 2 * sim_core::draw::ARC + 3;
 
+/// The share of a guide's life used per hour at the carriage's speed `v` (m/s) under `load` (N): the catalogue's L10 =
+/// (C / P)^3 50 km of travel, C the dynamic load rating `rating`.
+fn guide_damage_rate(v: f64, load: f64, rating: f64) -> f64 {
+    3600.0 * v.abs() * (load / rating).powi(3) / 50e3
+}
+
 impl Machine for LinearDelta {
     fn own_legs(&self) -> bool {
         true
@@ -1550,6 +1556,20 @@ impl Machine for LinearDelta {
                 (self.joint_moments(k, u.map(|x| rest[k] * x)).0, self.joint_moments(k, more).0);
             let size = norm(extra) + moment_extra;
             out.push([norm(at_rest) + moment_rest, if dot(extra, at_rest) < 0.0 { -size } else { size }]);
+        }
+    }
+
+    /// The guides' damage rates (`guide_damage_rate`) at the loads of `rigid_guide_loads`, for the limits over a whole
+    /// cycle; those loads themselves (NaN here) the plan keeps by them.
+    fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
+        let mut loads = Vec::new();
+        self.rigid_guide_loads(pos, acc, &mut loads);
+        let p = [pos[0], pos[1], pos[2]];
+        let (_, j) = self.pose(self.legs.inverse(p).unwrap_or([f64::NAN; 3]));
+        let v = mul(&inverse(&j).unwrap_or([[f64::NAN; 3]; 3]), [vel[0], vel[1], vel[2]]);
+        for check in self.rating_checks() {
+            let rate = |(k, rating): (usize, f64)| guide_damage_rate(v[k], loads[k][0] + loads[k][1].abs(), rating);
+            out.push(check.motor.zip(self.guide_rating).filter(|_| check.life).map_or(f64::NAN, rate));
         }
     }
 
@@ -1846,7 +1866,7 @@ impl Machine for LinearDelta {
         out.push(if loose { f64::INFINITY } else { condition_number(&self.pose(h).1) });
         out.push(if self.elastic { s[24] } else { 0.0 });
         if let Some(c) = self.guide_rating {
-            out.extend((0..3).map(|k| 3600.0 * v[k].abs() * (guides[k] / c).powi(3) / 50e3));
+            out.extend((0..3).map(|k| guide_damage_rate(v[k], guides[k], c)));
         }
         if self.joint_offset != [0.0; 3] {
             out.extend(parts.iter().flat_map(|(_, moments)| *moments));

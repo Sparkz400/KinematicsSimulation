@@ -7,7 +7,6 @@ use sim_components::task::{Task, task_config};
 use sim_components::why::standing;
 use sim_core::{Config, MachineEntry};
 use sim_machines::find;
-use std::sync::Mutex;
 
 fn found(task: &Task, entry: &'static MachineEntry, cfg: &Config, motors: &[&str], effort: Effort) -> Design {
     let parts = Parts {
@@ -16,7 +15,7 @@ fn found(task: &Task, entry: &'static MachineEntry, cfg: &Config, motors: &[&str
         gearboxes: None,
         prices: None,
     };
-    design(task, &[(entry, cfg.clone())], &parts, effort, &Mutex::default()).unwrap()
+    design(task, &[(entry, cfg.clone())], &parts, effort, &|_| {}).unwrap()
 }
 
 /// The best pulley of a belt axis: for a move that takes its time, the motor's torque is a (r m + J / r) with the

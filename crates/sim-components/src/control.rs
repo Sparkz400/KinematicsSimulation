@@ -112,6 +112,16 @@ impl Segment {
     fn contact_error(&self) -> Option<f64> {
         self.stop.as_ref().and_then(|s| s.contact_error)
     }
+
+    /// Whether something happens at its target, for which the tool has to be there: a dwell, the gripper (the payload is
+    /// `attached` now or not), a press, a valve's command or a wait for its sensors.
+    fn acts(&self, attached: bool) -> bool {
+        self.dwell_ticks > 0
+            || self.payload != attached
+            || self.press.is_some()
+            || !self.valves.is_empty()
+            || !self.wait.is_empty()
+    }
 }
 
 /// One mode an input shaper cancels: its impulses (`shaper::impulses`, times in half damped periods), half its damped
@@ -1364,8 +1374,9 @@ impl Controller {
             Command::Disable | Command::Halt(StopCategory::Zero) => self.disable(),
             Command::Halt(StopCategory::One) => {
                 (self.motion, self.cycle, self.stopping) = (Motion::Idle, None, false);
+                // The whole torque brakes, also on the way to a fixed stop (`press::Stop`), as after a trip (`react`).
                 let ramps = self.drives.iter_mut().map(|d| {
-                    d.pulses_off = false;
+                    (d.pulses_off, d.torque_window) = (false, None);
                     Some(d.measured_speed())
                 });
                 self.reacting = Some(ramps.collect());
@@ -2075,8 +2086,9 @@ impl Controller {
     /// How far a dwell of the cycle has run, from 0 to 1; `None` outside a dwell.
     pub fn dwell_progress(&self) -> Option<f64> {
         let (Motion::Dwell { until_tick }, Some(_)) = (&self.motion, self.cycle) else { return None };
-        let total = self.dwell_ticks;
-        (total > 0).then(|| 1.0 - until_tick.saturating_sub(self.tick) as f64 / total as f64)
+        let (total, left) = (self.dwell_ticks, until_tick.saturating_sub(self.tick));
+        // (Waiting for a sensor, `arrived`, it has not begun.)
+        (total > 0).then(|| (1.0 - left as f64 / total as f64).max(0.0))
     }
 
     /// Segment `i` has arrived at `tick`: the dwell starts. Where the gripper changes its state, with
@@ -2381,7 +2393,6 @@ impl Controller {
         }
     }
 
-    /// Each motor's own drive and motor data (`drive_params_of`), in the order of `Machine::motors`.
     /// Sets drive `k`'s fault `kind` to `severity` (0 to 1) of its `full` effect (`inject::drive_parts`): the share of the
     /// flux lost, the share of the torque limit that is left, the encoder's error in rad; `false` for a kind it does not
     /// have. The drive's parameters stay as built, so that the controller does not know.
@@ -2493,6 +2504,7 @@ impl Controller {
         }
     }
 
+    /// Each motor's own drive and motor data (`drive_params_of`), in the order of `Machine::motors`.
     pub fn motor_drives(&self, machine: &dyn Machine) -> Vec<&DriveParams> {
         (0..machine.motors().len()).map(|k| self.drive_params_of(k)).collect()
     }
@@ -2779,12 +2791,9 @@ impl Controller {
                 if old.is_some_and(|(old, t_old)| t_old >= old.duration()) {
                     tail = None;
                 }
-                // With input shaping the setpoint arrives after the plan. Where the gripper acts or the cycle
-                // dwells, both wait for the setpoint: the tool is not there before.
-                let waits = self.cycle.is_some_and(|i| {
-                    let s = &self.segments[i];
-                    s.dwell_ticks > 0 || s.payload != self.payload_attached || s.press.is_some()
-                });
+                // With input shaping the setpoint arrives after the plan. Where the segment acts (`Segment::acts`),
+                // it waits for the setpoint: the tool is not there before.
+                let waits = self.cycle.is_some_and(|i| self.segments[i].acts(self.payload_attached));
                 // The shaper's oldest copy is its whole length old, read between two stored cycles.
                 let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                 let arrival = mv.duration() + lag * dt;
@@ -2898,8 +2907,7 @@ impl Controller {
                     // A cycle segment's path arrives as a move does (see above): the gripper acts and the dwell starts
                     // once the shaped setpoint is there, where the segment waits for it.
                     if let Some(i) = self.cycle {
-                        let s = &self.segments[i];
-                        let waits = s.dwell_ticks > 0 || s.payload != self.payload_attached || s.press.is_some();
+                        let waits = self.segments[i].acts(self.payload_attached);
                         let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                         self.motion = if t >= points[last].0 + lag * dt && !self.kept_back() {
                             self.arrive(i, tick)
@@ -3425,7 +3433,7 @@ impl Controller {
     /// Corner blending: the next cycle segment, if it should start now, while `current` still has
     /// time `t` behind it and its braking ahead. The corner is rounded instead of stopped at.
     ///
-    /// Only where the machine does not have to stop anyway (no dwell, no gripper action), where no
+    /// Only where the machine does not have to stop anyway (`Segment::acts`), where no
     /// axis reverses, and only while both moves are on their ramps, so the speeds add up to no
     /// more than either cruise speed.
     fn blend_into_next(
@@ -3440,9 +3448,7 @@ impl Controller {
         if self.blend_time <= 0.0
             || self.stopping
             || blending_already
-            || segment.dwell_ticks > 0
-            || segment.payload != self.payload_attached
-            || segment.press.is_some()
+            || segment.acts(self.payload_attached)
             || segment.stop.is_some()
         {
             return None;

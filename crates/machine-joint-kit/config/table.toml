@@ -6,6 +6,7 @@
 [sim]
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 [table]
 inertia_kgm2 = 3.0

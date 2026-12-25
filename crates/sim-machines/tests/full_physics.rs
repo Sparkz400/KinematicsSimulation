@@ -137,7 +137,8 @@ fn what_stays_off_stays_off_for_the_reason_told() {
 }
 
 /// The study's two columns are the verdicts of the config and of the full one, run here on their own; the effects come
-/// ranked; a value that is missing is named, and what is a choice stays as it was.
+/// ranked; a value that is missing is named, and what is a choice stays as it was. A verdict that turned is marked, one that
+/// did not is not.
 #[test]
 fn the_study_sets_the_cycle_against_the_full_one() {
     let entry = find("single-axis").unwrap();
@@ -147,14 +148,28 @@ fn the_study_sets_the_cycle_against_the_full_one() {
     let judged = |cfg: &Config| {
         let mut sim = Sim::new(entry, cfg).unwrap();
         let load = analyse_cycle(&mut sim).unwrap();
-        verdicts(cfg, &load).unwrap()
+        (verdicts(cfg, &load).unwrap(), [load.duration, load.path_error_rms, load.motors[0].rms_torque])
     };
-    let (before, after) = (judged(&cfg), judged(&all.config));
+    let ((before, was), (after, now)) = (judged(&cfg), judged(&all.config));
+    let motor = (entry.build)(&cfg).unwrap().motors()[0].id;
+    let figures = [("full_cycle_time", ""), ("full_path_error_rms", ""), ("full_rms_torque", motor)];
+    for (((quantity, of), was), now) in figures.into_iter().zip(was).zip(now) {
+        let row = found.get(quantity, of).unwrap();
+        assert_eq!((row.before, row.value), (Some(was), now), "{quantity}");
+    }
     assert!(before.iter().zip(&after).any(|(a, b)| a.value != b.value));
     for v in &after {
         let row = found.rows.iter().find(|r| r.check && r.quantity == v.check).unwrap();
         assert!(row.value == v.value && row.ok == Some(v.ok), "{}", v.check);
-        assert_eq!(row.before, before.iter().find(|b| b.check == v.check).map(|b| b.value), "{}", v.check);
+        let was = before.iter().find(|b| b.check == v.check);
+        assert_eq!(row.before, was.map(|b| b.value), "{}", v.check);
+        let turned = match was.map(|b| b.ok) {
+            None => "full-new",
+            Some(was) if was == v.ok => "",
+            Some(true) => "full-fails-now",
+            Some(false) => "full-passes-now",
+        };
+        assert_eq!(row.note, turned, "{}", v.check);
     }
     let shares: Vec<f64> = found.rows.iter().filter(|r| r.quantity == "full_effect_share").map(|r| r.value).collect();
     assert_eq!(shares.len(), all.on.len());

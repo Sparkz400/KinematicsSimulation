@@ -146,6 +146,7 @@ fn halving_the_step_leaves_the_stroke_time() {
     let times = |substeps: u32| {
         let mut cfg = entry().config();
         cfg.set_text(&format!("sim.substeps = {substeps}")).unwrap();
+        cfg.set_text("sim.step_tolerance = 0.0").unwrap();
         let rows = run(&cfg, 3.0, &["cylinder.z.stroke_time_extend", "cylinder.z.stroke_time_retract"]);
         rows.last().unwrap().clone()
     };
@@ -208,6 +209,36 @@ fn a_cylinder_along_its_carriage_pushes_it_back() {
     println!("{back} m, rod {rod} m");
     assert!((rod - 0.1).abs() < 2e-3 && (back / (-rod * 0.5 / 7.885) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
     assert!(moved(false).0.abs() < 1e-9);
+}
+
+/// A segment that gives a valve its command or waits for a sensor is arrived at, also with corner blending on and
+/// no dwell: blended over, the cylinder never got its command. The cylinder is out before the carriage leaves 0.3 m.
+#[test]
+fn a_segment_that_commands_a_valve_is_not_blended_over() {
+    for (given, way) in [("0.0", "blending"), ("0.05", "a dwell of 50 ms")] {
+        let mut cfg = entry().config();
+        cfg.set_text("effects.corner_blending = true").unwrap();
+        cfg.set_text(&format!(
+            "cycle.segment = [\
+             {{ target = [0.3], dwell_s = {given}, payload = true, valves = {{ z = 'extend' }}, wait = ['z.extended'] }}, \
+             {{ target = [0.9], dwell_s = 0.05, payload = true }}, \
+             {{ target = [0.1], dwell_s = 0.05, payload = true, valves = {{ z = 'retract' }}, wait = ['z.retracted'] }}]"
+        ))
+        .unwrap();
+        let mut sim = Sim::new(entry(), &cfg).unwrap();
+        let at = |id: &str| sim.signal_index(id).unwrap();
+        let (x, rod) = (at("axis.x.position"), at("cylinder.z.position"));
+        sim.command(Command::StartCycle).unwrap();
+        let (mut row, mut out) = (Vec::new(), None);
+        while sim.time() < 4.0 && out.is_none() {
+            sim.step();
+            assert!(sim.control.dwell_progress().is_none_or(|done| (0.0..=1.0).contains(&done)));
+            row.clear();
+            sim.sample(&mut row);
+            out = (row[x] > 0.35).then_some(row[rod]);
+        }
+        assert!(out.is_some_and(|out| out > 0.09), "with {way} the rod is {out:?} m out past the segment");
+    }
 }
 
 /// What the cylinder's pushes take out of the carriage is a row of its energy budget, which closes with them.

@@ -368,12 +368,20 @@ fn figures(ui: &mut Ui, model: &Model, panels: PanelState, figures: Figures, act
     }
 }
 
-/// A result in words: the light with its sentences, the way out where something fails, and the figures.
-fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, actions: &mut Vec<Action>) {
+/// A result in words: the light with its sentences, the way out where something fails, and the figures. A `rough` one says
+/// that it is, and leaves what builds on the result to the final one.
+fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, rough: bool, actions: &mut Vec<Action>) {
+    if rough {
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-rough")).color(ink(measured()))).wrap());
+        ui.horizontal(|ui| job_bar(ui, model, JobRef::Analysis(Analysis::Cycle), 120.0, actions));
+        ui.add_space(4.0);
+    }
+    let nothing_wrong = [model.tr.tr("simple-rough-ok").to_string()];
+    let sentences = if rough && found.light != Light::Red { &nothing_wrong[..] } else { &found.sentences };
     ui.horizontal_top(|ui| {
         lamps(ui, model, Some(found.light));
         ui.vertical(|ui| {
-            for (i, sentence) in found.sentences.iter().enumerate() {
+            for (i, sentence) in sentences.iter().enumerate() {
                 let text =
                     if i == 0 { RichText::new(sentence).size(sized(16.0)).strong() } else { RichText::new(sentence) };
                 let mut lines = explained(&model.tr, sentence);
@@ -387,7 +395,7 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
             }
         });
     });
-    if found.light == Light::Red && model.job_progress(JobRef::Fix).is_none() {
+    if found.light == Light::Red && !rough && model.job_progress(JobRef::Fix).is_none() {
         let button = egui::Button::new(RichText::new(model.tr.tr("simple-fix")).size(sized(15.0)));
         let button = wide(ui, button.stroke(Stroke::new(1.0, measured())), 32.0);
         if button.on_hover_text(model.tr.tr("simple-fix-hint")).clicked() {
@@ -408,6 +416,9 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
         return;
     };
     figures(ui, model, panels, shown, actions);
+    if rough {
+        return;
+    }
     let why = sim_app::search_views::ViewJob::Why;
     if model.views.running(why) {
         ui.horizontal(|ui| job_bar(ui, model, JobRef::View(why), 180.0, actions));
@@ -455,12 +466,16 @@ fn result(ui: &mut Ui, model: &Model, panels: PanelState, outcome: &Outcome, act
         ui.add_space(4.0);
     }
     if fixing {
-        ui.add(Label::new(tr("simple-fixing")).wrap());
+        ui.add(Label::new(tr(if model.refining() { "simple-refining" } else { "simple-fixing" })).wrap());
         ui.horizontal(|ui| job_bar(ui, model, JobRef::Fix, 180.0, actions));
-        return;
+        if !model.refining() {
+            return;
+        }
+        ui.add_space(4.0);
     }
     let waiting = match outcome {
-        Outcome::Done(found) => return verdict(ui, model, panels, found, actions),
+        Outcome::Done(found) => return verdict(ui, model, panels, found, false, actions),
+        Outcome::Rough(found) => return verdict(ui, model, panels, found, true, actions),
         Outcome::Running => "simple-running",
         Outcome::None => "simple-no-result",
         Outcome::Changed => "simple-changed",

@@ -362,7 +362,7 @@ mod tests {
         let (entry, offer) = (slide(), Offer::of(slide()));
         let broken = faulty(&entry.config(), &offer.faults[0], 1.0);
         assert!(!passes(&judge(entry, &broken)), "a torn belt does not pass");
-        let fix = make_it_work(entry, &broken, &offer, &|| 0.0).unwrap();
+        let fix = make_it_work(entry, &broken, &offer, &|| 0.0, &|_| {}).unwrap();
         assert_eq!(fix.steps, [Step::Repaired(vec![offer.faults[0].clone()])]);
         assert_eq!(offer.hidden(entry, &fix.config), Vec::<String>::new(), "only the fault went");
 
@@ -372,11 +372,17 @@ mod tests {
         let time = dial(&offer, entry, &heavy, "time");
         let heavy = offer.set(entry, &heavy, time.slider, time.min).unwrap();
         assert!(!passes(&judge(entry, &heavy)), "the heaviest part at the fastest is beyond the shipped drives");
-        let fix = make_it_work(entry, &heavy, &offer, &|| 0.0).unwrap();
+        let firsts = std::cell::RefCell::new(Vec::new());
+        let fix = make_it_work(entry, &heavy, &offer, &|| 0.0, &|fix| firsts.borrow_mut().push(fix)).unwrap();
         assert!(!fix.steps.is_empty());
         assert!(passes(&judge(entry, &fix.config)), "{:?}", fix.steps);
         assert_eq!(fix.config.f64("mass.payload_kg").unwrap(), weight.max);
         assert_eq!(span(&fix.config, 0), span(&heavy, 0));
+        // A setting that works was told before the better one was found: slower, and passing as well.
+        let [first] = &firsts.borrow()[..] else { panic!("{firsts:?}") };
+        assert!(matches!(first.steps[..], [Step::Time(..)]), "{:?}", first.steps);
+        assert!(passes(&judge(entry, &first.config)));
+        assert_ne!(first.config, fix.config);
     }
 
     /// An offer that does not read is refused with what is wrong with it.

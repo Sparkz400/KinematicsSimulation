@@ -653,6 +653,9 @@ pub struct Views {
     pub elements: Option<(Config, &'static str, Vec<catalog::ElementCandidate>)>,
     /// What the design search under way has simulated so far, and its task: a cancelled one is judged by it.
     pub seen: Arc<Mutex<Vec<Proposal>>>,
+    /// Its result on the way (`design::design`), and whether `design` is that one.
+    first: Arc<Mutex<Option<Designed>>>,
+    pub design_so_far: bool,
     task: Option<Task>,
     jobs: Vec<(ViewJob, Config, Job<Done>)>,
 }
@@ -680,8 +683,9 @@ impl Views {
         if kind == ViewJob::Design {
             // An earlier search's thread may still be putting into the old list.
             (self.seen, self.task) = (Arc::default(), inputs.task.task().ok());
+            (self.first, self.design_so_far) = (Arc::default(), false);
         }
-        let seen = self.seen.clone();
+        let (seen, first) = (self.seen.clone(), self.first.clone());
         let job = Job::spawn(move |progress| match kind {
             ViewJob::Sweep => ratio_sweep(entry, &config, &inputs.search).map(Done::Sweep),
             ViewJob::Kinematics => compare(entry, &config, &inputs).map(Done::Kinematics),
@@ -723,7 +727,7 @@ impl Views {
             ViewJob::Line => line::count(&inputs.line).map(|found| Done::Line(Box::new(found))),
             ViewJob::LineSize => line::size(&inputs.line).map(Done::LineSize),
             ViewJob::LineRecord => line::record(&inputs.line, progress).map(|r| Done::LineRecord(Box::new(r))),
-            ViewJob::Design => crate::design::design(&inputs, &seen).map(|found| Done::Design(Box::new(found))),
+            ViewJob::Design => crate::design::design(&inputs, &seen, &first).map(|found| Done::Design(Box::new(found))),
         });
         self.jobs.push((kind, started, job));
     }
@@ -764,6 +768,11 @@ impl Views {
     pub fn poll(&mut self) -> Vec<Message> {
         let mut said = Vec::new();
         let mut done = Vec::new();
+        if self.running(ViewJob::Design)
+            && let Some(found) = self.first.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            (self.design, self.design_so_far) = (Some(found), true);
+        }
         self.jobs.retain(|(kind, config, job)| {
             let Some(answer) = crate::model::answer(job) else { return true };
             done.push((*kind, config.clone(), answer));
@@ -806,13 +815,14 @@ impl Views {
                 Ok(Done::Line(found)) => self.line = Some(*found),
                 Ok(Done::LineSize(found)) => self.line_size = Some(found),
                 Ok(Done::LineRecord(found)) => (self.recorded, self.line_shown) = (Some(*found), true),
-                Ok(Done::Design(found)) => self.design = Some(*found),
+                Ok(Done::Design(found)) => (self.design, self.design_so_far) = (Some(*found), false),
                 Err(message) => {
                     said.push(message);
                     // Stopped: the best of what it had simulated.
                     let seen = std::mem::take(&mut *self.seen.lock().unwrap_or_else(|e| e.into_inner()));
                     if let (ViewJob::Design, Some(task), false) = (kind, self.task.take(), seen.is_empty()) {
-                        self.design = Some(Designed { found: judge(&task, seen, false), task });
+                        let found = judge(&task, seen, false);
+                        (self.design, self.design_so_far) = (Some(Designed { found, task }), false);
                     }
                 }
             }

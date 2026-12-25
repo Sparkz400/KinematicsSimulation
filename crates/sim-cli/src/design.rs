@@ -12,7 +12,6 @@ use sim_core::upgrade::Kind;
 use sim_core::{Config, MachineEntry, Translations};
 use sim_machines::{MACHINES, find};
 use std::io::Write;
-use std::sync::Mutex;
 
 fn standing_columns(s: &Standing) -> String {
     let (check, used) = s.tightest.unwrap_or(("", 0.0));
@@ -219,7 +218,7 @@ pub(super) fn design(args: &Args) -> Result<(), Failure> {
         gearboxes: args.option("--gearboxes"),
         prices: prices.as_ref(),
     };
-    let found = find_design(&task, &machines, &parts, effort, &Mutex::default())?;
+    let found = find_design(&task, &machines, &parts, effort, &|_| {})?;
     table(args, &found, &task)?;
     // The dimensions and the reasons are the machines' own words.
     let mut words = super::texts(args.option("--lang").unwrap_or("en"), MACHINES[0]);

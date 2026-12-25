@@ -87,6 +87,7 @@
     <div class="row"><button id="start" disabled data-t="simple-start" data-th="simple-start-hint">Start</button> <span id="startstatus" class="muted" role="status"></span></div>
     <h2 data-t="simple-step-result"></h2>
     <div id="fixlines"></div>
+    <div id="roughresult" role="status"></div>
     <div id="simpleresult"></div>
     <div class="row"><button id="fix" hidden data-t="simple-fix" data-th="simple-fix-hint"></button> <span id="fixstatus" class="muted" role="status"></span></div>
   </div>
@@ -138,7 +139,9 @@ line,0.5,-0.4</textarea>
   </div>
   <div id="error" role="alert"></div>
   <div class="expert">
-  <div class="row"><button id="run" disabled data-t="web-run">Run sizing check</button> <span id="runstatus" class="muted" role="status"></span></div>
+  <div class="row"><button id="run" disabled data-t="web-run">Run sizing check</button>
+    <label data-th="report-numerics-text"><input type="checkbox" id="numerics"> <span data-t="ui-analysis-numerics">numerical error</span></label> <span id="runstatus" class="muted" role="status"></span></div>
+  <p class="muted" data-t="web-numerics-help"></p>
   </div>
   <p id="stale-sizing" class="stalenote" role="status" hidden data-t="web-stale"></p>
   <div class="expert">
@@ -167,7 +170,8 @@ line,0.5,-0.4</textarea>
   <h2 data-t="web-report">Report</h2>
   <p class="muted" data-t="web-report-help"></p>
   <div class="row"><button id="report" disabled data-t="web-report-run">Save report as PDF</button>
-    <label><input type="checkbox" id="reportbands"> <span data-t="ui-analysis-bands">with error bands</span></label> <span id="reportstatus" class="muted" role="status"></span></div>
+    <label><input type="checkbox" id="reportbands"> <span data-t="ui-analysis-bands">with error bands</span></label>
+    <label data-th="report-numerics-text"><input type="checkbox" id="reportnumerics"> <span data-t="ui-analysis-numerics">numerical error</span></label> <span id="reportstatus" class="muted" role="status"></span></div>
   <h2 data-t="web-sweep">Frequency response</h2>
   <div class="row"><select id="sweepmotor"></select> <button id="sweep" disabled data-t="web-sweep-run">Run sweep</button> <span id="sweepstatus" class="muted" role="status"></span></div>
   <p id="stale-sweep" class="stalenote" role="status" hidden data-t="web-stale"></p>
@@ -194,8 +198,10 @@ line,0.5,-0.4</textarea>
 "use strict";
 let wasm, current;
 // The module calls env.progress with the seconds simulated so far in a request; the page hears it while the request runs.
-const imports = { env: { progress: (...told) => postMessage({ id: current, progress: told }), now: () => Date.now() / 1000 } };
-const answer = () => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.out_ptr(), wasm.out_len()));
+// env.early hands over what it can say before its answer (lib.rs).
+const textAt = (ptr, len) => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+const imports = { env: { progress: (...told) => postMessage({ id: current, progress: told }), early: (ptr, len) => postMessage({ id: current, early: textAt(ptr, len) }), now: () => Date.now() / 1000 } };
+const answer = () => textAt(wasm.out_ptr(), wasm.out_len());
 function request(kind, text) {
   const bytes = new TextEncoder().encode(text);
   const ptr = wasm.alloc(bytes.length);
@@ -235,14 +241,15 @@ function worker() {
   let next = 0;
   w.onmessage = ({ data }) => {
     if (data.progress !== undefined) { waiting.get(data.id)?.[2]?.(...data.progress); return; }
+    if (data.early !== undefined) { waiting.get(data.id)?.[3]?.(JSON.parse(data.early)); return; }
     const [resolve, reject] = waiting.get(data.id);
     waiting.delete(data.id);
     if (data.error !== undefined) reject(new Error(data.error));
     else resolve(data.frame ?? JSON.parse(data.json));
   };
-  const send = (message, transfer, progress) => new Promise((resolve, reject) => {
+  const send = (message, transfer, progress, early) => new Promise((resolve, reject) => {
     const id = next++;
-    waiting.set(id, [resolve, reject, progress]);
+    waiting.set(id, [resolve, reject, progress, early]);
     w.postMessage({ ...message, id }, transfer ?? []);
   });
   // Ends the worker with what it is at; whoever waits for it hears that it was cancelled.
@@ -251,8 +258,9 @@ function worker() {
     for (const [, reject] of waiting.values()) reject(Object.assign(new Error("cancelled"), { cancelled: true }));
     waiting.clear();
   };
-  // progress(seconds, runs, of): the seconds simulated so far and the runs done, while the request runs.
-  return { call: (kind, text, progress) => send({ kind, text }, [], progress), frame: (seconds) => send({ frame: seconds }), load: (module) => send({ module }), stop };
+  // progress(seconds, runs, of): the seconds simulated so far and the runs done, while the request runs; early(json): what it
+  // says before its answer.
+  return { call: (kind, text, progress, early) => send({ kind, text }, [], progress, early), frame: (seconds) => send({ frame: seconds }), load: (module) => send({ module }), stop };
 }
 const viewer = worker(), desk = worker();
 let analyst = worker();
@@ -277,11 +285,11 @@ function body(at, extra = "") {
 
 // ---- The results on the page and the inputs each was worked out from. One whose inputs are no longer the page's is
 // dimmed and says so, until the page is back at them or it is run again. The path counts for those with `true`.
-const RESULTS = { view: [true], sizing: [true, "verdicts", "scopes-box", "result", "simpleresult"], bands: [false, "bandsresult"], search: [false, "searchresult"], sweep: [false, "sweepresult"], fit: [false, "fitresult"] };
+const RESULTS = { view: [true], sizing: [true, "verdicts", "scopes-box", "result", "simpleresult", "roughresult"], bands: [false, "bandsresult"], search: [false, "searchresult"], sweep: [false, "sweepresult"], fit: [false, "fitresult"] };
 const workedOut = {};
 function markStale() {
   for (const [name, [motion, ...boxes]] of Object.entries(RESULTS)) {
-    const at = workedOut[name], now = inputs(motion);
+    const at = name === "sizing" && rough ? rough.at : workedOut[name], now = inputs(motion);
     const stale = !!at && ["machine", "config", "path", "optimal"].some((k) => at[k] !== now[k]);
     $(`stale-${name}`).hidden = !stale;
     for (const box of boxes) $(box).classList.toggle("stale", stale);
@@ -308,9 +316,10 @@ const APP_TEXTS = ["simple-mode", "simple-mode-hint", "simple-mode-expert", "sim
   "simple-light-red", "simple-light-amber", "simple-light-green", "simple-estimates", "simple-estimates-hint", "simple-figures-red", "simple-details",
   "simple-figure-time", "simple-figure-time-hint", "simple-figure-parts", "simple-figure-parts-hint", "simple-figure-cycles", "simple-figure-cycles-hint",
   "simple-figure-energy", "simple-figure-energy-hint", "simple-figure-accuracy", "simple-figure-accuracy-hint", "simple-figure-cost", "simple-figure-cost-hint",
-  "simple-price", "simple-price-hint", "simple-unit-price", "simple-hours", "simple-fix", "simple-fix-hint", "simple-fixed", "simple-fix-undo", "simple-fix-undo-hint", "simple-fix-stale",
+  "simple-rough", "simple-rough-ok", "simple-refining", "simple-price", "simple-price-hint", "simple-unit-price", "simple-hours", "simple-fix", "simple-fix-hint", "simple-fixed", "simple-fix-undo", "simple-fix-undo-hint", "simple-fix-stale",
   "ui-search-supply", "ui-search-series", "ui-search-series-hint", "ui-search-run", "ui-search-use", "ui-search-gearbox", "ui-search-mass", "ui-search-cost", "ui-search-tightest", "ui-search-share",
-  "ui-search-ranked", "ui-analysis-bands", "ui-analysis-band-low", "ui-analysis-band-high", "ui-analysis-band-limit", "ui-analysis-band-worst", "ui-analysis-band-share"];
+  "ui-search-ranked", "ui-analysis-bands", "ui-analysis-band-low", "ui-analysis-band-high", "ui-analysis-band-limit", "ui-analysis-band-worst", "ui-analysis-band-share",
+  "ui-analysis-numerics", "ui-analysis-numerics-unchecked", "report-numerics", "report-numerics-text", "report-numerical-error", "report-order", "report-undecided"];
 const simpleMode = () => document.body.classList.contains("simple");
 let machines = [];
 async function loadMachines(select) {
@@ -823,7 +832,8 @@ function showBusy() {
   for (const id of STARTERS) $(id).disabled = !!busy || !wasmModule || (id === "sweep" && !view.fit);
   $("cancel").hidden = !busy;
 }
-// Runs `work(told)`, where `told(key)` is a request's progress as the text `key`; false where it did not get to its end.
+// Runs `work(told)`, where `told(key)` is a request's progress as the text `key`, with `left` the seconds it still takes by
+// `left(seconds, runs)` where that knows them; false where it did not get to its end.
 async function analysis(status, work) {
   if (busy) return false;
   const started = performance.now();
@@ -832,8 +842,9 @@ async function analysis(status, work) {
   status.after($("cancel"));
   busy = status; showBusy();
   try {
-    const note = await work((key) => (seconds, runs, of) => {
-      status.textContent = tr(key, seconds.toFixed(1)) + (of > 1 ? ` · ${tr("web-runs", `${runs} / ${of}`)}` : "");
+    const note = await work((key, left) => (seconds, runs, of) => {
+      const more = left?.(seconds, runs);
+      status.textContent = tr(key, seconds.toFixed(1)) + (of > 1 ? ` · ${tr("web-runs", `${runs} / ${of}`)}` : "") + (more ? ` · ${tr("web-time-left", Math.ceil(more))}` : "");
     });
     status.textContent = [tr("web-done", ((performance.now() - started) / 1000).toFixed(1)), note].filter(Boolean).join(" ");
     return true;
@@ -861,16 +872,36 @@ const MACHINE_COLUMNS = ["belt_tension_min_n", "belt_tension_max_n", "path_error
   "path_angle_error_peak_rad", "path_angle_error_rms_rad", "tracking_angle_error_peak_rad", "dwell_angle_error_peak_rad",
   "belt_slack_time_s", "radial_load_peak_n", "guide_load_peak_n", "guide_life_km", "guide_life_h", "warm_start_change_k"];
 let lastSizing = null;
-const run = (status = $("runstatus")) => analysis(status, async (told) => {
-  const at = inputs(true);
-  lastSizing = await analyst.call(2, body(at), told("web-progress-sizing"));
-  showSizing(); showSimple();
-  scope.data = null; showScopes();
-  belongsTo("sizing", at);
-  if (simpleMode()) return; // which shows no scopes
-  // The scopes record the cycle, or the path's run (lib.rs `scopes`).
-  scope.data = await analyst.call(10, body(at), told("web-progress-scopes")); scope.t0 = 0; scope.t1 = scope.data.time.at(-1) || 1; showScopes();
-});
+let rough = null; // the simple mode's result of the first pass, while the run goes on: { at, simple }
+// The runs of the numerical study (sim-components `numerics`) in their order here, by what one takes: a quarter of the
+// step, half of it, the step, and two as configured, with whole steps where the error allows them (0.3 to 0.9 measured).
+const STUDY = [4, 2, 1, 0.5, 0.5];
+async function run(status = $("runstatus")) {
+  const done = await analysis(status, async (told) => {
+    const at = inputs(true);
+    let study = null; // from when on the study runs, and the seconds each of its runs simulates
+    const left = (seconds, runs) => {
+      if (!study || !(runs < STUDY.length)) return null;
+      const share = Math.min(Math.max(seconds / study.run_s - 1 - runs, 0), 1);
+      const behind = STUDY.slice(0, runs).reduce((a, b) => a + b, 0) + STUDY[runs] * share;
+      return behind && (performance.now() - study.from) / 1000 * (STUDY.reduce((a, b) => a + b) / behind - 1);
+    };
+    const early = (says) => {
+      if (says.run_s) study = { from: performance.now(), run_s: says.run_s };
+      else if (simpleMode()) { rough = { at, simple: says.rough }; showSimple(); markStale(); }
+    };
+    lastSizing = await analyst.call(2, body(at, !simpleMode() && $("numerics").checked ? " numerics" : ""), told("web-progress-sizing", left), early);
+    rough = null;
+    showSizing(); showSimple();
+    scope.data = null; showScopes();
+    belongsTo("sizing", at);
+    if (simpleMode()) return; // which shows no scopes
+    // The scopes record the cycle, or the path's run (lib.rs `scopes`).
+    scope.data = await analyst.call(10, body(at), told("web-progress-scopes")); scope.t0 = 0; scope.t1 = scope.data.time.at(-1) || 1; showScopes();
+  });
+  if (rough) { rough = null; showSimple(); markStale(); } // cancelled or refused: the last whole result again
+  return done;
+}
 
 // The error bands, the search and the report are of the config's cycle, also where a path is chosen.
 let lastBands = null, lastSearch = null;
@@ -909,7 +940,7 @@ async function useMotor(e) {
 }
 const runReport = () => analysis($("reportstatus"), async (told) => {
   const at = inputs(false);
-  const { pdf } = await analyst.call(14, body(at, $("reportbands").checked ? " bands" : ""), told("web-progress"));
+  const { pdf } = await analyst.call(14, body(at, ($("reportbands").checked ? " bands" : "") + ($("reportnumerics").checked ? " numerics" : "")), told("web-progress"));
   save(`${fileName(at.machine)}-report.pdf`, Uint8Array.from(atob(pdf), (c) => c.charCodeAt(0)), "application/pdf");
 });
 function showSizing() {
@@ -918,18 +949,24 @@ function showSizing() {
   const failed = r.verdicts.filter((v) => !v.ok).length;
   // Never "every check passes" where one was not judged: the summary says so (`marks::Counts`).
   const summary = failed ? tr("web-checks-fail", failed) : r.all_pass ? tr("web-all-pass") : r.summary;
-  let html = `<p><b class="${failed ? "fail" : "ok"}">${esc(summary)}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
+  let html = `<p><b class="${failed ? "fail" : r.all_pass ? "ok" : ""}">${esc(summary)}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
   if (r.warnings.length) html += `<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
   html += `<div class="row"><h2>${esc(tr("web-verdicts"))}</h2> <button id="verdictcsv">${esc(tr("web-verdicts-csv"))}</button> <button id="verdictsource">${esc(tr("web-verdicts-source"))}</button></div>`;
   html += `<table><thead><tr>${["web-check", "web-motor", "web-value", "web-limit", "web-margin", "web-result", "web-source", "web-note"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
   // A life above 1e6 h is shown as such, not as a figure (`marks::LIFE_CAP_H`); the CSV keeps the number.
   for (const v of r.verdicts) html += `<tr><td>${esc(v.label)}</td><td>${esc(v.motor ?? "")}</td><td class=n>${v.capped ? "&gt; 1e6" : significant(v.value)}</td><td class=n>${significant(v.limit)}</td>` +
-    `<td class="n${v.margin !== null && v.margin < 0.1 ? " margin-low" : ""}">${v.capped ? "–" : margin(v.margin)}</td><td class="${v.ok ? "ok" : "fail"}">${esc(tr(v.ok ? "web-ok" : "web-fail"))}</td>` +
+    `<td class="n${v.margin !== null && v.margin < 0.1 ? " margin-low" : ""}">${v.capped ? "–" : margin(v.margin)}</td>${v.undecided ? `<td class="margin-low">${esc(tr("report-undecided"))}</td>` : verdictCell(v.ok)}` +
     `<td>${esc(v.source_label)}</td><td>${esc(v.notes.join("; "))}</td></tr>`;
   for (const n of r.not_judged) html += `<tr><td>${esc(n.label)}</td><td>${esc(n.motor ?? "")}</td><td></td><td></td><td></td><td class="muted">${esc(n.reason)}</td><td></td><td></td></tr>`;
-  $("verdicts").innerHTML = html + "</tbody></table>";
+  html += "</tbody></table>";
+  if (r.numerics) {
+    const heads = [tr("web-quantity"), tr("web-motor"), tr("web-value"), tr("report-numerical-error"), tr("report-order")];
+    html += `<h2>${esc(tr("report-numerics"))}</h2><p class="muted">${esc(tr("report-numerics-text"))}</p>` + table(heads, r.numerics.map((n) =>
+      `<tr><td>${esc(n.label)}</td><td>${esc(n.motor ?? "")}</td><td class=n>${significant(n.value)}</td><td class=n>± ${n.error === null ? "∞" : n.error.toExponential(1)}</td><td class=n>${n.order === null ? "–" : n.order.toFixed(1)}</td></tr>`));
+  } else html += `<p class="muted">${esc(tr("ui-analysis-numerics-unchecked"))}</p>`;
+  $("verdicts").innerHTML = html;
   $("verdictcsv").addEventListener("click", () => save(`${r.machine}-verdicts.csv`, "check,motor,value,limit,result,unit,source,note\n" +
-    r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.ok ? "ok" : "FAIL"},${v.unit},${v.source},${v.note_ids}\n`).join("")));
+    r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.undecided ? "undecided" : v.ok ? "ok" : "FAIL"},${v.unit},${v.source},${v.note_ids}\n`).join("")));
   $("verdictsource").addEventListener("click", () => save(`${r.machine}-verdicts.csv.source.toml`, r.made_with));
   html = `<h2>${esc(tr("web-load"))}</h2><table><thead><tr><th></th>${r.motors.map((m) => `<th>${esc(m.name)}</th>`).join("")}</tr></thead><tbody>`;
   for (const c of MOTOR_COLUMNS) html += `<tr><td>${esc(tr("web-col-" + c))}</td>${r.motors.map((m) => `<td class=n>${fmt(m[c])}</td>`).join("")}</tr>`;
@@ -1150,13 +1187,19 @@ async function startSimple() {
   if (!(await run($("startstatus"))) && $("error").textContent) $("simpleresult").innerHTML = `<p>${esc(tr("simple-failed"))}</p>`;
 }
 const cost = { price: 0.2, hours: 4000 }; // as the app starts with
+const figure = (id, text) => `<div title="${esc(tr(`simple-figure-${id}-hint`))}">${esc(tr("simple-figure-" + id))}<b${id === "cost" ? ' id="figure-cost"' : ""}>${esc(text)}</b></div>`;
+const lightLines = (light, lines) => `<p class="light ${light}">${esc(tr("simple-light-" + light))}</p>${lines.map((t) => `<p>${esc(t)}</p>`).join("")}`;
 function showSimple() {
   const s = lastSizing?.simple;
-  $("fix").hidden = s?.light !== "red";
+  $("fix").hidden = !!rough || s?.light !== "red";
   $("start").textContent = tr(s ? "simple-start-again" : "simple-start");
+  // The first pass's result stands in for the last one, which it is not: from cold, and without what builds on a result.
+  const first = rough?.simple;
+  $("simpleresult").hidden = !!first;
+  $("roughresult").innerHTML = first ? `<p>${esc(tr("simple-rough"))}</p>` + lightLines(first.light, first.light === "red" ? first.sentences : [tr("simple-rough-ok")]) +
+    (first.figures ? `<div class="figures">${first.figures.shown.map(([id, text]) => figure(id, text)).join("")}</div>` : "") : "";
   if (!s) { $("simpleresult").innerHTML = `<p class="muted">${esc(tr("simple-no-result"))}</p>`; return; }
-  const figure = (id, text) => `<div title="${esc(tr(`simple-figure-${id}-hint`))}">${esc(tr("simple-figure-" + id))}<b id="figure-${id}">${esc(text)}</b></div>`;
-  $("simpleresult").innerHTML = `<p class="light ${s.light}">${esc(tr("simple-light-" + s.light))}</p>${s.sentences.map((t) => `<p>${esc(t)}</p>`).join("")}` +
+  $("simpleresult").innerHTML = lightLines(s.light, s.sentences) +
     (s.figures ? `<div class="figures">${s.figures.shown.map(([id, text]) => figure(id, text)).join("")}${figure("cost", "")}</div>` +
       `<div class="row" title="${esc(tr("simple-price-hint"))}">${esc(tr("simple-price"))} <input type="number" id="price" min="0" step="any" value="${cost.price}"> ${esc(tr("simple-unit-price"))} <input type="number" id="hours" min="0" max="8760" step="any" value="${cost.hours}"> ${esc(tr("simple-hours"))}</div>`
       : `<p class="muted">${esc(tr("simple-figures-red"))}</p>`) +
@@ -1173,16 +1216,33 @@ function showSimple() {
 }
 async function makeItWork() {
   const at = inputs(false);
-  let r;
-  if (!(await analysis($("fixstatus"), async (told) => { r = await analyst.call(16, body(at), told("web-progress")); }))) return;
-  if ($("config").value !== at.config) { $("fixlines").innerHTML = `<p>${esc(tr("simple-fix-stale"))}</p>`; return; }
+  const lines = (r) => (r.config ? `<b>${esc(tr("simple-fixed"))}</b>` : "") + r.lines.map((l) => `<p>${esc(l)}</p>`).join("");
+  // The first setting that works goes in at once and stays if the search is stopped; a better one takes its place, and both
+  // are one step to undo.
+  let r, first = null, placed;
+  const early = (fix) => {
+    if ($("config").value !== at.config) return;
+    [first, before] = [fix, at.config];
+    showFix(lines(fix) + `<p>${esc(tr("simple-refining"))}</p>`);
+    placed = put(fix.config, false);
+  };
+  const done = await analysis($("fixstatus"), async (told) => { r = await analyst.call(16, body(at), told("web-progress"), early); await placed; });
+  await placed;
+  const mine = $("machine").value === at.machine && $("config").value === (first?.config ?? at.config);
+  if (first && !(done && mine)) {
+    if (before !== null) showFix(lines(first));
+    if (mine) await startSimple();
+    return;
+  }
+  if (!done) return;
+  if (!mine) { $("fixlines").innerHTML = `<p>${esc(tr("simple-fix-stale"))}</p>`; return; }
   before = r.config && at.config;
-  showFix((r.config ? `<b>${esc(tr("simple-fixed"))}</b>` : "") + r.lines.map((l) => `<p>${esc(l)}</p>`).join(""));
+  showFix(lines(r));
   if (r.config) await put(r.config);
 }
 function showFix(html = "") {
   $("fixlines").innerHTML = html + (before === null ? "" : `<button id="undofix" title="${esc(tr("simple-fix-undo-hint"))}">${esc(tr("simple-fix-undo"))}</button>`);
-  $("undofix")?.addEventListener("click", () => { const config = before; before = null; showFix(); put(config); });
+  $("undofix")?.addEventListener("click", () => { const config = before; before = null; if (busy === $("fixstatus")) cancel(); showFix(); put(config); });
 }
 // What a run said is in the language it ran in: its status goes, and the simple mode, all words, runs again.
 async function languageChanged() {
@@ -1192,12 +1252,12 @@ async function languageChanged() {
   showFix(); showKeys(); showSizing(); showSimple(); showBands(); showSearch(); showScopes();
   if (simpleMode() && lastSizing && !busy) startSimple(); else startView();
 }
-// Another config in the page's place, started at once.
-async function put(config) {
+// Another config in the page's place, started at once; without `judge` in the 3D view alone, as the analyst is at work.
+async function put(config, judge = true) {
   $("config").value = config;
   await applyConfig([], true);
   await renderAll();
-  await startSimple();
+  if (judge) await startSimple(); else startView();
 }
 // The simple mode or the expert's page over the same config; a config still the machine's own starts as the app's does.
 async function setMode(on) {

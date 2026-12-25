@@ -989,14 +989,14 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
         let count = |key: &str, n: usize| {
             if n == 1 { model.tr.tr(&format!("{key}-one")).to_string() } else { model.tr.tr_arg(key, &n.to_string()) }
         };
-        // Never "all pass" where a check was not judged or fails within the bounds (`marks::Counts`): those are said,
-        // the second in amber.
+        // Never "all pass" where a check was not judged, fails within the bounds or passes by less than the numerical
+        // error (`marks::Counts`): those are said, the last two in amber.
         let (summary, color) = match model.cycle_marks.as_ref().map(|m| m.counts) {
             Some(c) if !c.clean() => (
                 c.text(&model.tr),
                 if c.fail > 0 {
                     over_limit()
-                } else if c.fail_within_bounds > 0 {
+                } else if c.fail_within_bounds + c.undecided > 0 {
                     noted()
                 } else {
                     passing()
@@ -2623,6 +2623,7 @@ fn analysis(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
         ui.label(tr("ui-analysis-samples"));
         ui.add_enabled(inputs.bands, Checkbox::new(&mut inputs.worst, tr("ui-analysis-worst")))
             .on_hover_text(tr("ui-analysis-worst-hint"));
+        ui.checkbox(&mut inputs.numerics, tr("ui-analysis-numerics")).on_hover_text(tr("report-numerics-text"));
         run_button(ui, model, "ui-analysis-run-sensitivity", Analysis::Sensitivity, actions);
         run_button(ui, model, "ui-analysis-run-optimise", Analysis::Optimise, actions);
         if (!tables.is_empty() || ranking.is_some() || optimised.is_some()) && ui.button(tr("ui-clear")).clicked() {
@@ -2637,6 +2638,12 @@ fn analysis(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<A
     if let Some(rows) = model.worst_table() {
         heading(ui, model, "ui-analysis-worst-corners", Analysis::Cycle);
         table(ui, model, "ui-analysis-worst-corners", &rows, None);
+    }
+    if let Some(rows) = model.numerics_table() {
+        heading(ui, model, "report-numerics", Analysis::Cycle);
+        table(ui, model, "report-numerics", &rows, None);
+    } else if !tables.is_empty() {
+        ui.weak(tr("ui-analysis-numerics-unchecked"));
     }
     if model.bands.is_some() || model.insight.band_runs.is_some() || model.bands_tracing() {
         crate::views::band_plots(ui, model, actions);

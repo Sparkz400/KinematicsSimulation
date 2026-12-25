@@ -274,7 +274,8 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate(entry: &Machine
 
 per_machine!(the_regenerative_supply_feeds_back_what_the_motors_regenerate);
 
-/// Step-size convergence of the supply: the cycle with twice the integrator's sub-steps (`sim.substeps`, the base step
+/// Step-size convergence of the supply: the cycle with twice the integrator's sub-steps (`sim.substeps`, all taken:
+/// `sim.step_tolerance` 0; the base step
 /// and so the controller unchanged) draws the same energy to within 0.5 %, on every config, the loss-free ones
 /// included. Measured: at most 0.06 % (single axis, loss-free elastic, level: 0.4687 J against 0.4684 J).
 ///
@@ -289,9 +290,11 @@ per_machine!(the_regenerative_supply_feeds_back_what_the_motors_regenerate);
 fn the_supply_converges_with_the_integration_step_on_every_config(entry: &MachineEntry) {
     // From cold: the warm start would run each cycle once more and change nothing the step does. At 16 sub-steps only
     // the config compared there: run on every config, they took more than those at 4 and 8 together.
-    let (cold, chaotic) = ("effects.thermal_warm_start = false", "single-axis loss-free 3");
-    let (coarse, fine) = (analysed(entry, &["sim.substeps = 4", cold]), analysed(entry, &["sim.substeps = 8", cold]));
-    let finer = analysed_where(entry, &["sim.substeps = 16", cold], |name| name == chaotic);
+    let (cold, fixed) = ("effects.thermal_warm_start = false", "sim.step_tolerance = 0.0");
+    let chaotic = "single-axis loss-free 3";
+    let coarse = analysed(entry, &["sim.substeps = 4", cold, fixed]);
+    let fine = analysed(entry, &["sim.substeps = 8", cold, fixed]);
+    let finer = analysed_where(entry, &["sim.substeps = 16", cold, fixed], |name| name == chaotic);
     assert_eq!(finer.len(), usize::from(entry.id == "single-axis"));
     let mut saturated = Vec::new();
     for ((name, a), (_, b)) in coarse.iter().zip(&fine) {

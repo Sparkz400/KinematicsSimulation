@@ -1970,6 +1970,68 @@ fn a_time_optimal_line_under_an_rms_limit_takes_the_hand_calculated_least_loss_t
     assert!(planned(&cfg, "line,0.9").1 < 0.8 * by_hand);
 }
 
+/// The guide's life as a limit over the cycle: the carriage's weight, F = 4 kg * 9.80665 m/s^2 = 39.227 N, rests on it
+/// all the way, so its life, (C / F)^3 * 50 km of travel (ball guides), is one of distance alone. At C = 373.6 N that is
+/// 9.5241^3 * 50 km = 43 197 km, and 20 000 h of it allow a mean speed of 43 197 000 m / 72 000 000 s = 0.59995 m/s: 0.8 m
+/// of line and its 0.3 s of rest take 1.3334 s, the line 1.0334 s. The plan aims 1 % below the limit (`cycle::AIM`): at
+/// most 2 % of the period slower, never quicker. Without the limit it takes under 0.8 s.
+#[test]
+fn a_time_optimal_line_under_a_guides_life_takes_the_hand_calculated_time() {
+    let mut cfg = ideal_rigid_quick();
+    cfg.set_text("ratings.guide_dynamic_load_rating_n = 373.6").unwrap();
+    let mean = (373.6 / (4.0 * 9.80665f64)).powi(3) * 50e3 / (20000.0 * 3600.0);
+    let by_hand = 0.8 / mean - 0.3;
+    assert!((by_hand - 1.0334).abs() < 1e-4, "{by_hand}");
+    let (points, time) = planned(&cfg, "line,0.9");
+    assert!(time > by_hand - 1e-3 && time < by_hand + 0.02 * (by_hand + 0.3), "{time} s, by hand {by_hand} s");
+    // The run keeps the life the plan was made for.
+    let load = sim_components::analysis::analyse_trajectory(&mut Sim::new(&ENTRY, &cfg).unwrap(), points).unwrap();
+    let life = sim_components::analysis::guide_life_h(&cfg, &load).unwrap();
+    assert!(life > 20000.0 && life < 20800.0, "{life} h");
+    cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+    assert!(planned(&cfg, "line,0.9").1 < 0.8);
+}
+
+/// The gearbox's rise as a limit over the cycle. Behind the gearbox m = 4 kg + 1e-4 kg m^2 / (0.02 m)^2 = 4.25 kg speed up
+/// to v and brake again: at the efficiency 0.9 the teeth take 1/0.9 - 1 of the kinetic energy m v^2 / 2 on the way in and
+/// 1 - 0.9 of it on the way out, together 0.21111 of it. Through 1.5 K/W a rise D allows m v^2 / 2 * 0.21111 per period
+/// T + 0.3 s at D / 1.5 W. The least time for a top speed v is that of the trapezoid at the motor's full acceleration a,
+/// T = d / v + v / a. At D = 0.5 K and a = 0.8 * 0.5 N m * 5 / 0.02 m / 6.125 kg = 16.33 m/s^2: v = 0.946 m/s and
+/// T = 0.904 s. The plan keeps 5 % of the heat back (`cycle::TORQUE_KEPT`) and aims 1 % below.
+#[test]
+fn a_time_optimal_line_under_a_gearboxs_rise_takes_the_hand_calculated_time() {
+    let mut cfg = ideal_rigid_quick();
+    for e in [
+        "effects.part_heating = true",
+        "effects.gearbox_efficiency = true",
+        "drive.peak_torque_nm = 0.5",
+        "gearbox.efficiency = 0.9",
+        "thermal.gearbox_resistance_k_w = 1.5",
+        "thermal.gearbox_max_rise_k = 0.5",
+    ] {
+        cfg.set_text(e).unwrap();
+    }
+    let a = 0.8 * cfg.f64("drive.peak_torque_nm").unwrap() * 5.0 / 0.02 / 6.125;
+    let time_at = |v: f64| 0.8 / v + v / a;
+    // The top speed at which the heat is used up, by halving.
+    let top = |allowed: f64| {
+        let over = |v: f64| 1.5 * 0.5 * 4.25 * v * v * (1.0 / 0.9 - 0.9) > allowed * (time_at(v) + 0.3);
+        let (mut low, mut high) = (0.01, TOP);
+        for _ in 0..60 {
+            let v = 0.5 * (low + high);
+            if over(v) { high = v } else { low = v }
+        }
+        low
+    };
+    assert!(top(0.5) < 0.95 * TOP, "{} m/s", top(0.5));
+    let (least, kept) = (time_at(top(0.5)), time_at(top(0.5 * 0.99 / 1.05)));
+    let (points, time) = planned(&cfg, "line,0.9");
+    assert!(time > least && (time - kept).abs() < 0.015 * kept, "{time} s, by hand {kept} s ({least} s at the limit)");
+    let load = sim_components::analysis::analyse_trajectory(&mut Sim::new(&ENTRY, &cfg).unwrap(), points).unwrap();
+    let rise = load.part_rises[0].1;
+    assert!(rise < 0.5 && rise > 0.45, "{rise} K");
+}
+
 /// The shipped cycle timed time-optimal with the drive rated 0.16 A, too little for it at full speed: it runs slower,
 /// says so with the time at full speed (that of the plan without the limits), and keeps the rating. With the shipped
 /// rating nothing is slowed and nothing said. A path in place of the cycle alike. Without dwells it passes as well. A

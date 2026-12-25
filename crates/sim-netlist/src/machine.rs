@@ -683,19 +683,12 @@ impl ConfigMachine {
         &self,
         pos: &[f64],
         vel: &[f64],
-        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
         out: &mut [f64],
     ) {
         let (q, v, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
-        let n = self.n();
-        let mut force = vec![0.0; n];
-        for (i, (g, scale)) in self.guides.iter().zip(self.load_scales_at(&q, &vec![0.0; self.n()])).enumerate() {
-            force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
-        }
-        let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
-        let friction: Vec<f64> =
-            (0..n).map(|i| force[i] - idlers[i] + drag[i] + self.balance.drag(i, q[i], v[i])).collect();
-        let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
+        let (friction, gravity) = (self.axis_friction(&q, &v, guide), self.gravity(&q));
+        let held: Vec<f64> = friction.iter().zip(&gravity).map(|(f, g)| f - g).collect();
         let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
         for (kk, out) in out.iter_mut().enumerate() {
             let pulley = self.pulley_angle(kk, &v);
@@ -704,6 +697,48 @@ impl ConfigMachine {
             // (-weight) is not friction, so it comes off again.
             *out = self.shafts[kk].torque(self.ratio[kk] * pulley) + passed[kk] * rotor / output + weight[kk];
         }
+    }
+
+    /// The friction of the guides (`guide`, see `friction_torques`), idlers and cable chains as forces on the axes at the
+    /// joints' places `q` and rates `v`.
+    fn axis_friction(&self, q: &[f64], v: &[f64], mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64) -> Vec<f64> {
+        let n = self.n();
+        let mut force = vec![0.0; n];
+        for (i, (g, scale)) in self.guides.iter().zip(self.load_scales_at(q, &vec![0.0; n])).enumerate() {
+            force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
+        }
+        let ((idlers, _), drag) = (self.idler_friction(v), self.chain_drag(v));
+        (0..n).map(|i| force[i] - idlers[i] + drag[i] + self.balance.drag(i, q[i], v[i])).collect()
+    }
+
+    /// The signals of the screws, racks and strain wave gears under the forces `forces` on the axes at the rates `dq`.
+    fn passed_signals(&self, forces: &[f64], dq: &[f64]) -> Vec<(String, f64)> {
+        let passed = self.to_motors(forces);
+        let mut known: Vec<(String, f64)> = Vec::new();
+        for (kk, d) in self.direct.iter().enumerate() {
+            let Some(d) = d else { continue };
+            let motor = &self.motors[kk];
+            let (force, speed) = (self.ratio[kk] * passed[kk], self.pulley_angle(kk, dq));
+            known.push((format!("joint.{}.force", motor.id), force));
+            match &d.kind {
+                DirectKind::Screw(screw) => {
+                    let mut values = Vec::new();
+                    screw.signals(speed, force, &mut values);
+                    known.extend(screw.signal_infos(motor.id, motor.key).into_iter().map(|s| s.id).zip(values));
+                }
+                DirectKind::Rack(rack) => {
+                    let teeth = RackPinion::feed_force(force, speed, self.extra_efficiency[kk]);
+                    known.push((rack.signal_info(motor.id, motor.key).id, teeth));
+                    known.push((format!("rack.{}.radial_load", motor.id), rack.radial_load(teeth)));
+                }
+                DirectKind::Rotary(Some(gear)) => {
+                    let rate = gear.signal(force, speed * self.ratio[kk]);
+                    known.push((gear.signal_info(motor.id, motor.key).id, rate));
+                }
+                _ => {}
+            }
+        }
+        known
     }
 
     pub fn new(cfg: &Config, net: &Netlist) -> Result<Self, ConfigError> {
@@ -4667,6 +4702,26 @@ impl Machine for ConfigMachine {
         out
     }
 
+    /// The screws', racks' and strain wave gears' values (`base_signals`) under the force the axes' masses take without
+    /// pulleys and rotors; NaN for the others.
+    fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
+        let checks = self.rating_checks();
+        if checks.is_empty() {
+            return;
+        }
+        let (q, dq, ddq) = self.joint_motion(pos, vel, acc);
+        let (mass, gravity, inertial) = (self.axis_mass(&q), self.gravity(&q), self.inertial(&q, &dq));
+        let friction = self.axis_friction(&q, &dq, |_, guide, v, scale| guide.steady(v, scale).iter().sum());
+        let rigid: Vec<f64> = (0..self.n()).map(|i| dot(&mass[i], &ddq) - gravity[i] - inertial[i]).collect();
+        let rubbed: Vec<f64> = rigid.iter().zip(&friction).map(|(f, r)| f + r).collect();
+        let (known, worn) = (self.passed_signals(&rigid, &dq), self.passed_signals(&rubbed, &dq));
+        let value = |c: &RatingCheck, signal: &str| {
+            let of = if c.life { &worn } else { &known };
+            of.iter().find(|(id, _)| id == signal).map_or(f64::NAN, |(_, v)| *v)
+        };
+        out.extend(checks.iter().map(|c| value(c, &c.signal) + c.pair.as_deref().map_or(0.0, |pair| value(c, pair))));
+    }
+
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.guides.iter().map(|g| FrictionContact { id: g.contact, owner_key: self.axes[g.axis].key }).collect()
     }
@@ -4749,6 +4804,10 @@ impl Machine for ConfigMachine {
             });
         }
         parts
+    }
+
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.extra_efficiency[motor]
     }
 
     /// The rigid model has no belt stretch: it reports pretension, zero stretch and no slack. A section is taken to

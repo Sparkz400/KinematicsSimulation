@@ -117,6 +117,41 @@ fn a_failing_verdict_exits_with_1_and_a_diverged_result_is_named() {
     assert_eq!(cli(&["verdicts", entry.id, "--no-such-option"]).status.code(), Some(2));
 }
 
+/// `verdicts --numerics` gives every check its numerical error, `numerics` every figure's too, and a pass by less than
+/// that (half a thousandth, where an encoder's count alone may be worth one) is "undecided": exit code 1. Without it the
+/// error stream says that nobody looked.
+#[test]
+fn a_pass_by_less_than_its_numerical_error_is_undecided_and_exits_with_1() {
+    let entry = fewest_bounds();
+    let unchecked = cli(&["verdicts", entry.id]);
+    assert!(text(&unchecked.stderr).contains("Numerical error: not checked"), "{}", text(&unchecked.stderr));
+    let checked = cli(&["verdicts", entry.id, "--numerics"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+    assert!(!text(&checked.stderr).contains("not checked"), "{}", text(&checked.stderr));
+    let out = text(&checked.stdout);
+    let head = "check,motor,value,limit,result,numerical_error,numerical_order,unit,source,note";
+    assert_eq!(out.lines().next().unwrap(), head);
+    let rows: Vec<Vec<&str>> = out.lines().skip(1).map(|l| l.split(',').collect()).collect();
+    assert!(rows.iter().all(|r| r.len() == 10 && r[4] == "ok" && r[5].parse::<f64>().unwrap() >= 0.0), "{out}");
+    let settling: f64 = rows.iter().find(|r| r[0] == "settling").unwrap()[2].parse().unwrap();
+    let close = format!("ratings.settling_tolerance_m={}", 1.0005 * settling);
+    let plain = cli(&["verdicts", entry.id, "--set", &close]);
+    assert_eq!(plain.status.code(), Some(0), "without the study it passes");
+    for command in
+        [&["verdicts", entry.id, "--numerics", "--set", &close][..], &["numerics", entry.id, "--set", &close]]
+    {
+        let run = cli(command);
+        assert_eq!(run.status.code(), Some(1), "{command:?}: {}", text(&run.stderr));
+        let out = text(&run.stdout);
+        let row = out.lines().find(|l| l.starts_with("settling,")).unwrap();
+        assert!(row.contains(",undecided,") && !out.contains(",FAIL"), "{out}");
+        // The figures come before the checks: a motor's RMS torque, a linear one's force.
+        let unit = out.lines().find(|l| l.starts_with("rms_torque_nm,")).map(|l| l.rsplit(',').next().unwrap());
+        assert_eq!(unit.is_some_and(|u| ["N m", "N"].contains(&u)), command[0] == "numerics", "{out}");
+    }
+    assert_eq!(cli(&["verdicts", entry.id, "--worst", "--bands", "--numerics"]).status.code(), Some(2));
+}
+
 /// A cycle that fails as configured (motors held to 0.5 m/s): the optimiser's refusal names the failing check by its
 /// label, once though every motor fails it, in the unit of a linear motor; in German too.
 #[test]
@@ -2389,7 +2424,7 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
         // its histogram where the machine has one (three plots before).
         let cfg = entry.config();
         let tr = sim_machines::translations("en", entry);
-        let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, false, &tr).unwrap();
+        let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, [false; 2], &tr).unwrap();
         let plots = made.blocks.iter().filter(|b| matches!(b, sim_components::report::Block::Plot(_))).count();
         let motors = sim_components::Sim::new(entry, &cfg).unwrap().machine.motors().len();
         assert!(plots >= 2 + motors && html.matches("<svg").count() == plots, "{}: {plots} plots", entry.id);

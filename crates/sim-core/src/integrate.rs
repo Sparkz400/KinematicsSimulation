@@ -11,7 +11,13 @@ pub struct Rk4 {
     tmp: Vec<f64>,
     /// Per relaxing entry e^(-rate h / 2), F(h / 2) and F(h) (`step_relaxing`).
     gone: Vec<[f64; 3]>,
+    /// Per entry the largest size it has had (`seen`), which a run taken up again goes on from.
+    pub most: Vec<f64>,
 }
+
+/// An entry of the state that never was larger than this (m, rad, their rates, J) is rounding, not motion: `Rk4::error`
+/// takes its share of this.
+const NOTHING: f64 = 1e-9;
 
 /// An entry of the state that relaxes: y' = -rate y + N(t, y), the rate (above 0) held over the step, whatever else acts on
 /// it in N. A winding's current: rate R / L (`Rk4::step_relaxing`).
@@ -23,7 +29,7 @@ pub struct Relaxing {
 
 impl Rk4 {
     pub fn new(n: usize) -> Self {
-        Self { k: std::array::from_fn(|_| vec![0.0; n]), tmp: vec![0.0; n], gone: Vec::new() }
+        Self { k: std::array::from_fn(|_| vec![0.0; n]), tmp: vec![0.0; n], gone: Vec::new(), most: vec![0.0; n] }
     }
 
     pub fn step(&mut self, f: impl FnMut(&[f64], &mut [f64]), y: &mut [f64], h: f64) {
@@ -44,7 +50,7 @@ impl Rk4 {
         h: f64,
         relaxing: &[Relaxing],
     ) {
-        let Self { k: [k1, k2, k3, k4], tmp, gone } = self;
+        let Self { k: [k1, k2, k3, k4], tmp, gone, .. } = self;
         gone.clear();
         gone.extend(relaxing.iter().map(|r| {
             let half = (-0.5 * h * r.rate).exp_m1();
@@ -87,6 +93,32 @@ impl Rk4 {
         for i in 0..y.len() {
             y[i] += h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
         }
+    }
+
+    /// How far the last step (of `h`, ended at `y`, its `relaxing` entries) is from the midpoint rule's, which its second
+    /// stage gives for nothing: h / 6 (k_1 - 4 k_2 + 2 k_3 + k_4), an error of the third power of h where the step's own is of
+    /// the fifth. The largest over the entries, each as a share of the largest size that entry has had; not a number where
+    /// the step is none. Under a stiff rate r it grows with (r h)^3: it finds a step the fastest rate does not allow
+    /// before it diverges.
+    pub fn error(&mut self, y: &[f64], h: f64, relaxing: &[Relaxing]) -> f64 {
+        let Self { k: [k1, k2, k3, k4], most, .. } = self;
+        // (`step_relaxing` left in their k_1 what both rules take alike.)
+        relaxing.iter().for_each(|r| k1[r.entry] = 0.0);
+        let mut worst = 0.0f64;
+        for i in 0..y.len() {
+            let off = (h / 6.0 * (k1[i] - 4.0 * k2[i] + 2.0 * k3[i] + k4[i])).abs();
+            let share = off / most[i].max(y[i].abs()).max(NOTHING);
+            if !share.is_finite() {
+                return f64::INFINITY;
+            }
+            worst = worst.max(share);
+        }
+        worst
+    }
+
+    /// Takes `y` for the entries' sizes (`error`): a step that is kept.
+    pub fn seen(&mut self, y: &[f64]) {
+        self.most.iter_mut().zip(y).for_each(|(most, y)| *most = most.max(y.abs()));
     }
 }
 
@@ -155,6 +187,25 @@ mod tests {
         };
         let ratio = err(10) / err(20);
         assert!(ratio > 14.0 && ratio < 18.0, "ratio {ratio}");
+    }
+
+    /// y' = -y from 1 over h: k_1 = -1, k_2 = -(1 - h/2), k_3 = -(1 - h/2 + h^2/4), k_4 = -(1 - h + h^2/2 - h^3/4), so that
+    /// h/6 (k_1 - 4 k_2 + 2 k_3 + k_4) = h/6 (-h^2 + h^3/4) = -h^3/6 + h^4/24, the terms the midpoint rule lacks. As a
+    /// share of 1, the largest it has been: at h = 0.1 1.625e-4, at 0.05 2.0573e-5. A rate of 1e5 1/s in a step of
+    /// 62.5 us, r h = 6.25, which RK4 blows up (its bound is 2.785), reads 6.25^3/6 - 6.25^4/24 = -22.9 of the 1 it
+    /// started at, over the 37.2 it blew up to: 0.62, which no tolerance takes.
+    #[test]
+    fn the_error_of_a_step_is_what_the_midpoint_rule_lacks() {
+        let error = |rate: f64, h: f64| {
+            let (mut rk, mut y) = (Rk4::new(1), [1.0]);
+            rk.seen(&y);
+            rk.step(|y, dy| dy[0] = -rate * y[0], &mut y, h);
+            rk.error(&y, h, &[])
+        };
+        assert!((error(1.0, 0.1) - 1.625e-4).abs() < 1e-12);
+        assert!((error(1.0, 0.05) - (0.05f64.powi(3) / 6.0 - 0.05f64.powi(4) / 24.0)).abs() < 1e-12);
+        assert!(error(1e5, 62.5e-6) > 0.5);
+        assert_eq!(error(1e200, 1.0), f64::INFINITY);
     }
 
     /// A winding at a constant voltage and speed, i' = (u - e - R i) / L, u = 324 V against a back-EMF e = 300 V, R = 2 ohm,
