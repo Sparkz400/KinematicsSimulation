@@ -715,6 +715,9 @@ pub trait Mechanism: Send {
     {
         None
     }
+    /// Ends a step at all joints' q and qd (passive ones included): a friction of the mechanism's own that sticks takes its anchor
+    /// on (as `ShaftFriction::commit`); it belongs to `memory`. Told only where there are passive joints. Nothing by default.
+    fn after_step(&mut self, _q: &[f64], _qd: &[f64]) {}
     /// What `inverse` carries from one call to the next (a numerical inverse's last solution, which the next starts
     /// from), as a fixed count of numbers, for `Machine::memory`. None by default.
     fn memory(&self) -> Vec<f64> {
@@ -2598,6 +2601,10 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         // The joints' positions and speeds lead the state in both models (`arms`).
         for k in 0..n {
             self.joints[k].drive.friction.commit(s[k], s[n + k]);
+        }
+        if !self.passive.is_empty() {
+            let (q, qd) = self.all_joints(s);
+            self.mechanism.after_step(&q, &qd);
         }
     }
     fn loose(&self) -> Vec<(usize, &sim_core::Loose)> {

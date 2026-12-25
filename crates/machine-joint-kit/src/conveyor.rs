@@ -18,9 +18,12 @@
 //!   coefficient of friction, C the factor for the secondary resistances. The held goods add mu_h m_h g cos(delta).
 //! - Drum: the strands pull with T1 + T2 = 2 T0, as the belt's length is fixed; the drum passes on at most
 //!   F_max = 2 T0 (e^(mu a) - 1) / (e^(mu a) + 1) (Euler and Eytelwein, T1 / T2 = e^(mu a)) and, below it, the belt
-//!   creeps on it elastically by F / EA of its speed: F = F_max tanh(EA dv / (v F_max)), v the drum's speed, at least
-//!   `drum.creep_speed_m_s`.
-//! - Goods: the belt takes them along with at most mu m_l g cos(delta), smoothed over `load.friction_smoothing_m_s`.
+//!   creeps on it elastically by F / EA of its speed, F = F_max tanh(EA dv / (v F_max)), v the drum's speed. That is where the
+//!   pull settles, over a turn by the arc of contact: the belt on the arc is a spring K = EA / (R a) that the drum's turning lets
+//!   go of, F' = K (dv - |v| (F_max / EA) atanh(F / F_max)) (LuGre's bristles). A drum that stands lets go of nothing: it holds
+//!   the belt.
+//! - Goods: the belt takes them along with at most mu m_l g cos(delta), smoothed over `load.friction_smoothing_m_s`, and below that
+//!   they stick: a presliding friction (`ShaftFriction::presliding_force`, Dahl) of `load.presliding_stiffness_n_m`.
 //!
 //! Checks: the grip the drum uses of F_max, the tight strand's tension against the belt's permissible one, the sag
 //! between two rollers, q g a / (8 T) of their distance a, under the goods with the slack strand's tension, and the grip
@@ -44,6 +47,9 @@ use std::f64::consts::{PI, TAU};
 
 /// The most of a slip's time constant a sub-step may take: well within what the integrator (RK4, 2.78) stands.
 const STEP: f64 = 1.5;
+/// The most of F_max the drum passes on. shortcut: a step takes the creep of its start, which runs away beyond; an implicit step if a
+/// thousandth of the grip ever matters.
+const FULL_GRIP: f64 = 0.999;
 
 struct Conveyor {
     /// Drive drum's inertia and the belt's with all it turns, at the belt.
@@ -64,13 +70,16 @@ struct Conveyor {
     /// C f, 0 without friction.
     resistance: f64,
     smoothing: f64,
-    /// The pretension of each strand, F_max, EA and the least speed of the creep law.
+    /// The pretension of each strand, F_max, EA, and the stiffness and damping of the belt on the arc of contact.
     pretension: f64,
     grip: f64,
     stiffness: f64,
-    creep_speed: f64,
+    arc: f64,
+    arc_damping: f64,
     load_friction: f64,
     load_smoothing: f64,
+    load_stiffness: f64,
+    stuck: std::cell::Cell<Stuck>,
     slips: [bool; 2],
     g: f64,
     incline: f64,
@@ -80,6 +89,14 @@ struct Conveyor {
     radius: f64,
     run: f64,
     cycle: Option<(Cam, CamMaster, f64)>,
+}
+
+/// Where the last step left the slips that stick: the belt's slip on the drum, the drum's travel and the force between them; the
+/// goods' slip on the belt and its force. NaN before the first step: they then hold what weighs on them.
+#[derive(Clone, Copy)]
+struct Stuck {
+    belt: [f64; 3],
+    goods: [f64; 2],
 }
 
 struct Limits {
@@ -131,9 +148,12 @@ fn assemble(cfg: &Config) -> Result<(Conveyor, RotaryJoint), ConfigError> {
         damping_ratio: cfg.non_negative("drum.coupling_damping_ratio")?,
     }
     .apply_to(cfg, &mut joint, drum)?;
+    let belt = belt_mass + rollers + cfg.positive("drum.tail_inertia_kgm2")? / (radius * radius);
+    let stiffness = cfg.positive("belt.stiffness_n")?;
+    let arc = stiffness / (radius * cfg.positive("drum.wrap_deg")?.to_radians());
     let conveyor = Conveyor {
         drum,
-        belt: belt_mass + rollers + cfg.positive("drum.tail_inertia_kgm2")? / (radius * radius),
+        belt,
         belt_mass,
         rollers,
         per_metre,
@@ -147,10 +167,13 @@ fn assemble(cfg: &Config) -> Result<(Conveyor, RotaryJoint), ConfigError> {
         smoothing: cfg.positive("rollers.friction_smoothing_m_s")?,
         pretension,
         grip: 2.0 * pretension * (wrap - 1.0) / (wrap + 1.0),
-        stiffness: cfg.positive("belt.stiffness_n")?,
-        creep_speed: cfg.positive("drum.creep_speed_m_s")?,
+        stiffness,
+        arc,
+        arc_damping: 2.0 * cfg.positive("drum.grip_damping_ratio")? * (arc / (1.0 / drum + 1.0 / belt)).sqrt(),
         load_friction: cfg.positive("load.friction_coefficient")?,
         load_smoothing: cfg.positive("load.friction_smoothing_m_s")?,
+        load_stiffness: cfg.positive("load.presliding_stiffness_n_m")?,
+        stuck: std::cell::Cell::new(Stuck { belt: [f64::NAN; 3], goods: [f64::NAN; 2] }),
         slips: [cfg.bool("effects.belt_slip")?, cfg.bool("effects.load_slip")?],
         g,
         incline: incline.to_radians(),
@@ -205,15 +228,45 @@ impl Conveyor {
         self.resistance * weight * (belt_speed / self.smoothing).tanh()
             + self.held_drag * (belt_speed / self.load_smoothing).tanh()
     }
-    /// What the drum pulls the belt back with where that runs ahead of it by `rate`, the drum at the speed `v`.
-    fn hold(&self, rate: f64, v: f64) -> f64 {
-        self.grip * (self.stiffness * rate / (v.abs().max(self.creep_speed) * self.grip)).tanh()
+    /// What the goods weigh down the slope.
+    fn pull(&self) -> f64 {
+        self.load() * self.g * self.incline.sin()
+    }
+    /// The force of the belt on the arc of contact, without its damping: from where the last step ended on by the slip `b` less what
+    /// the drum's travel `s` lets go of; and the slip per travel it lets go of.
+    fn grip_at(&self, b: f64, s: f64) -> (f64, f64) {
+        let ([b0, s0, f0], most) = (self.stuck.get().belt, FULL_GRIP * self.grip);
+        let f0 = (if f0.is_nan() { -self.pull() } else { f0 }).clamp(-most, most);
+        let creep = self.grip / self.stiffness * (f0 / self.grip).atanh();
+        let on = if b0.is_nan() { 0.0 } else { self.arc * (b - b0 - (s - s0).abs() * creep) };
+        ((f0 + on).clamp(-most, most), creep)
+    }
+    /// What the drum pulls the belt back with where that runs ahead of it, at all joints' `q` and `qd`.
+    fn hold(&self, q: &[f64], qd: &[f64]) -> f64 {
+        let ((force, creep), most) = (self.grip_at(self.slip(q)[0], q[0]), FULL_GRIP * self.grip);
+        (force + self.arc_damping * (self.slip(qd)[0] - qd[0].abs() * creep)).clamp(-most, most)
     }
     fn load_grip(&self) -> f64 {
         self.load_friction * self.load() * self.g * self.incline.cos()
     }
-    fn hold_load(&self, rate: f64) -> f64 {
-        self.load_grip() * (rate / self.load_smoothing).tanh()
+    /// The goods' friction at the slip `l`, without its damping.
+    fn stick_at(&self, l: f64, rate: f64) -> f64 {
+        let ([l0, z0], level) = (self.stuck.get().goods, self.load_grip());
+        if l0.is_nan() {
+            return (-self.pull()).clamp(-level, level);
+        }
+        let friction = ShaftFriction {
+            coulomb: level,
+            stiction: level,
+            presliding: self.load_stiffness,
+            anchor: [l0, z0],
+            ..ShaftFriction::NONE
+        };
+        friction.presliding_force(l, rate).clamp(-level, level)
+    }
+    fn hold_load(&self, l: f64, rate: f64) -> f64 {
+        let level = self.load_grip();
+        (self.stick_at(l, rate) + level * (rate / self.load_smoothing).tanh()).clamp(-level, level)
     }
     /// What the drum passes on to the belt, from the force the gearbox gives the drum.
     fn passed_on(&self, qdd: &[f64], force: &[f64]) -> f64 {
@@ -231,7 +284,7 @@ impl Mechanism for Conveyor {
         // Which coordinates move the belt and the goods.
         let goods = self.slips[1].then_some(n - 1);
         let moves_belt = |i: usize| Some(i) != goods;
-        let pull = load * self.g * self.incline.sin();
+        let pull = self.pull();
         let drag = self.drag(qd[0] + drum_slip);
         for r in 0..n {
             for c in 0..n {
@@ -241,10 +294,10 @@ impl Mechanism for Conveyor {
         }
         mass[0] += self.drum;
         if self.slips[0] {
-            bias[1] += self.hold(drum_slip, qd[0]);
+            bias[1] += self.hold(q, qd);
         }
         if let Some(l) = goods {
-            bias[l] += self.hold_load(load_slip);
+            bias[l] += self.hold_load(q[l], load_slip);
             if load == 0.0 {
                 mass[l * n + l] = GONE[0];
                 bias[l] = GONE[1] * load_slip;
@@ -271,19 +324,35 @@ impl Mechanism for Conveyor {
     fn loss_row(&self) -> Option<(&'static str, &'static str)> {
         Some(("belt", "group-belt"))
     }
-    fn loss_power(&self, _q: &[f64], qd: &[f64]) -> f64 {
+    fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
         let [b, l] = self.slip(qd);
-        let gone = if self.load() == 0.0 { GONE[1] * l * l } else { self.hold_load(l) * l };
-        let creep = if self.slips[0] { self.hold(b, qd[0]) * b } else { 0.0 };
+        let gone = if self.load() == 0.0 { GONE[1] * l * l } else { self.hold_load(self.slip(q)[1], l) * l };
+        let creep = if self.slips[0] { self.hold(q, qd) * b } else { 0.0 };
         self.drag(qd[0] + b) * (qd[0] + b) + creep + gone
     }
-    /// The creep holds belt and drum together the stiffer the slower it runs.
-    fn substeps_wanted(&self, _q: &[f64], qd: &[f64], dt: f64) -> u32 {
+    /// The arc of contact holds belt and drum together stiffly and well damped.
+    fn substeps_wanted(&self, _q: &[f64], _qd: &[f64], dt: f64) -> u32 {
         if !self.slips[0] {
             return 1;
         }
-        let rate = self.stiffness / qd[0].abs().max(self.creep_speed) * (1.0 / self.drum + 1.0 / self.belt);
+        let light = 1.0 / self.drum + 1.0 / self.belt;
+        let rate = (self.arc_damping * light).max((self.arc * light).sqrt());
         (rate * dt / STEP).ceil().clamp(1.0, 64.0) as u32
+    }
+    fn after_step(&mut self, q: &[f64], qd: &[f64]) {
+        let ([b, l], rate) = (self.slip(q), self.slip(qd)[1]);
+        let belt = [b, q[0], self.grip_at(b, q[0]).0];
+        // The next goods stick where they are put.
+        let goods = if self.load() > 0.0 { [l, self.stick_at(l, rate)] } else { [f64::NAN; 2] };
+        self.stuck.set(Stuck { belt, goods });
+    }
+    fn memory(&self) -> Vec<f64> {
+        let Stuck { belt, goods } = self.stuck.get();
+        [&belt[..], &goods[..]].concat()
+    }
+    fn set_memory(&self, memory: &[f64]) {
+        let [b, s, f, l, z] = memory.try_into().unwrap_or([f64::NAN; 5]);
+        self.stuck.set(Stuck { belt: [b, s, f], goods: [l, z] });
     }
     fn set_payload_attached(&mut self, attached: bool) {
         self.payload_share = if attached { 1.0 } else { 0.0 };

@@ -1970,12 +1970,13 @@ the models in the [model reference](model-reference.md#stacker-crane-belt-convey
 | `belt.incline_deg`, `run_m` | deg, m | The slope, up along s, and how far the goods run | 0, 5.6 |
 | `drum.radius_m`, `inertia_kgm2`, `tail_inertia_kgm2` | m, kg m² | The drums, alike in radius | 0.08, 0.087 (bounds 0.06 to 0.12), 0.087 (bounds 0.06 to 0.12) |
 | `drum.wrap_deg`, `friction_coefficient` | deg, – | The arc of contact α and the friction μ of the belt on the drum | 180, 0.35 (bounds 0.3 to 0.45) |
-| `drum.creep_speed_m_s` | m/s | The least drum speed the creep is reckoned with | 0.2 |
+| `drum.grip_damping_ratio` | – | The damping ratio of the belt on its elastic grip on the drum | 1.0 (bounds 0.3 to 2.0) |
 | `drum.max_grip_share` | – | `drum-grip` | 0.77 |
 | `drum.coupling_stiffness_nm_rad`, `coupling_damping_ratio` | N m/rad, – | The coupling between gearbox and drum | 20000 (bounds 10000 to 40000), 0.05 (bounds 0.02 to 0.1) |
 | `rollers.mass_kg`, `pitch_m`, `return_pitch_m` | kg, m, m | A roller's turning part; the rollers' distance on the carrying side and under the returning strand | 2.5 (bounds 1.8 to 3.2), 0.25, 1.5 |
 | `rollers.friction_coefficient`, `secondary_factor`, `friction_smoothing_m_s` | –, –, m/s | DIN 22101's f and C | 0.02 (bounds 0.016 to 0.027), 4.5 (bounds 3.5 to 5.5), 0.005 |
 | `load.length_m`, `friction_coefficient`, `friction_smoothing_m_s` | m, –, m/s | How much of the belt the goods lie on, and their friction on it | 1.8, 0.4 (bounds 0.3 to 0.6), 0.002 |
+| `load.presliding_stiffness_n_m` | N/m | How stiffly the goods stick to the belt before they slip | 500000 (bounds 100000 to 2000000) |
 | `load.max_grip_share` | – | `load-grip` | 0.8 |
 | `accumulation.held_kg`, `friction_coefficient` | kg, – | The goods at the stop and their sliding friction | 40, 0.3 (bounds 0.2 to 0.4) |
 | `cam.run`, `ramp_s`, `pitch_m`, `period_s`, `motion_share`, `law` | –, s, m, s, –, – | With `run` the belt goes one way, a pitch per period, instead of `[[cycle.segment]]` | false, 0.5, 1.8, 5.6, 0.75, 4-5-6-7 |

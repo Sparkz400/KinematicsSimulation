@@ -2112,12 +2112,13 @@ passive Schlupfwege: b des Gurts auf der Trommel, l der Ware auf dem Gurt. Der G
 ```text
 W = C f g (m_R + (m_Gurt + m_l) cos δ) + μ_h m_h g cos δ         gegen die Bewegung des Gurts (DIN 22101; m_h am Anschlag gehalten)
 T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
-F = F_max tanh(EA Δv/(v F_max))                                  Kriechen F/EA der Trommelgeschwindigkeit, Schlupf bei F_max
-Ware:  μ m_l g cos δ tanh(l̇/v_s),   Durchhang zwischen zwei Rollen  q g a/(8 T2)
+Ḟ = K (Δv − |v| F_max/EA · artanh(F/F_max)),   K = EA/(R α)      Kriechen F/EA der Trommelgeschwindigkeit v, Schlupf bei F_max
+Ware:  F_l = σ l_el, l_el der elastische Teil von l (Dahl), höchstens μ m_l g cos δ,   Durchhang zwischen zwei Rollen  q g a/(8 T2)
 ```
 
-v ist mindestens `drum.creep_speed_m_s`: Eine stehende Trommel hält den Gurt wie ein Dämpfer, nicht wie eine Sperre; eine beladene
-Steigung kriecht im Stillstand. Nicht abgebildet: Wellen längs des (kurzen) Gurts, sein Geradlauf, seine Biegung über C hinaus.
+Der Gurt haftet elastisch über den Umschlingungsbogen R α an der Trommel (bei stetiger Geschwindigkeit F = F_max tanh(EA Δv/(v F_max));
+Dämpfung `drum.grip_damping_ratio`), die Ware mit `load.presliding_stiffness_n_m` σ am Gurt. An einer gebremsten Trommel steht eine
+beladene Steigung also still und rutscht erst, wo sie steiler ist als die Reibung. Nicht abgebildet: Wellen längs des (kurzen) Gurts, sein Geradlauf, seine Biegung über C hinaus.
 
 **Planarmotor** ([`planar.rs`](../../crates/machine-joint-kit/src/planar.rs)). Gelenke x, y, z, rx, ry, rz in der Mitte p der
 Magnetunterseite, je ein Direktantrieb. Vier Magnetfelder im Windrad bei (±d, ±d), d = a/4, je mit einer Kraft nach oben und einer längs

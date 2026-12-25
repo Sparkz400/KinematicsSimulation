@@ -925,6 +925,7 @@ Tests in [`crane_tests.rs`](../crates/machine-joint-kit/src/crane_tests.rs), [`c
 | The mast's ringing after a travel at the top | shaped, under a third of the unshaped and under 0.5 mm | as stated | `the_shaped_travel_leaves_the_mast_at_rest` |
 | Belt at a steady 1 m/s: pull, strands, grip, sag, creep | 154.2664 + 117.6798 = 271.9462 N; 1635.97 and 1364.03 N; 0.181207; 0.778105 %; 0.687472 mm/s | 1e-3 to 5e-3 | `a_steady_belt_takes_the_hand_calculated_pull_tensions_and_creep` |
 | A belt pretensioned with 300 N only | slips at 600 · (e^(0.35π) − 1)/(e^(0.35π) + 1) = 300.150 N | 2e-3 | `a_slack_belt_slips_at_eulers_and_eytelweins_limit` |
+| A belt of 5° loaded with 60 kg behind a braked drum | stands still for 2 s; at 25°, steeper than the friction of 0.4, the goods slide g (sin δ − μ cos δ) t²/2 = 73.67 mm in 0.5 s | as stated | `a_loaded_incline_stands_still_behind_a_braked_drum` |
 | Goods on a belt started at 6 m/s² | speed up at 0.4 g = 3.92266 m/s² | 5e-3 | `goods_slip_where_the_belt_starts_faster_than_their_friction` |
 | The floating mover with its payload: coil loss at 1 and 2.5 mm, gap tilted | 1.8 Ω · 3.693838² = 24.5600 W; · e^(4π 1.5/30) = 46.0367 W; 2.5 − 59 sin 0.02 = 1.320079 mm | 2e-3 | `the_floating_mover_takes_the_hand_calculated_power` |
 | The six drives against the four arrays | A Aᵀ of the eight forces is diagonal with the drives' constants squared | 1e-12 | `six_drives_lose_what_the_four_arrays_coils_lose` |

@@ -884,6 +884,7 @@ Tests in [`crane_tests.rs`](../../crates/machine-joint-kit/src/crane_tests.rs), 
 | Das Nachschwingen des Masts nach einer Fahrt oben | mit Shaper unter einem Drittel des ungeformten und unter 0,5 mm | wie angegeben | `the_shaped_travel_leaves_the_mast_at_rest` |
 | Gurt bei stetigen 1 m/s: Zug, Trume, Reibschluss, Durchhang, Kriechen | 154,2664 + 117,6798 = 271,9462 N; 1635,97 und 1364,03 N; 0,181207; 0,778105 %; 0,687472 mm/s | 1e-3 bis 5e-3 | `a_steady_belt_takes_the_hand_calculated_pull_tensions_and_creep` |
 | Ein Gurt mit nur 300 N Vorspannung | rutscht bei 600 · (e^(0,35π) − 1)/(e^(0,35π) + 1) = 300,150 N | 2e-3 | `a_slack_belt_slips_at_eulers_and_eytelweins_limit` |
+| Ein Gurt von 5°, mit 60 kg beladen, an gebremster Trommel | steht 2 s lang still; bei 25°, steiler als die Reibung von 0,4, rutscht die Ware g (sin δ − μ cos δ) t²/2 = 73,67 mm in 0,5 s | wie genannt | `a_loaded_incline_stands_still_behind_a_braked_drum` |
 | Ware auf einem mit 6 m/s² angefahrenen Gurt | beschleunigt mit 0,4 g = 3,92266 m/s² | 5e-3 | `goods_slip_where_the_belt_starts_faster_than_their_friction` |
 | Der schwebende Mover mit Nutzlast: Spulenverlust bei 1 und 2,5 mm, Spalt geneigt | 1,8 Ω · 3,693838² = 24,5600 W; · e^(4π 1,5/30) = 46,0367 W; 2,5 − 59 sin 0,02 = 1,320079 mm | 2e-3 | `the_floating_mover_takes_the_hand_calculated_power` |
 | Die sechs Antriebe gegen die vier Magnetfelder | A Aᵀ der acht Kräfte ist diagonal mit den Quadraten der Antriebskonstanten | 1e-12 | `six_drives_lose_what_the_four_arrays_coils_lose` |

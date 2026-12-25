@@ -2106,8 +2106,8 @@ passive slips: b of the belt on the drum, l of the goods on the belt. The belt r
 ```text
 W = C f g (m_R + (m_belt + m_l) cos δ) + μ_h m_h g cos δ         against the belt's motion (DIN 22101; m_h held at the stop)
 T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
-F = F_max tanh(EA Δv/(v F_max))                                  creep F/EA of the drum's speed, slip at F_max
-goods:  μ m_l g cos δ tanh(l̇/v_s),   sag between two rollers  q g a/(8 T2)
+Ḟ = K (Δv − |v| F_max/EA · artanh(F/F_max)),   K = EA/(R α)      creep F/EA of the drum's speed v, slip at F_max
+goods:  F_l = σ l_el, l_el the elastic part of l (Dahl), at most μ m_l g cos δ,   sag between two rollers  q g a/(8 T2)
 ```
 
 The belt grips the drum elastically over the arc of contact R α (at a steady speed F = F_max tanh(EA Δv/(v F_max)); damping
