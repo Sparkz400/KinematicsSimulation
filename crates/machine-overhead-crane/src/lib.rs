@@ -1685,6 +1685,10 @@ impl Machine for Crane {
             .collect()
     }
 
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.drives[motor].extra_efficiency
+    }
+
     /// The runway's rails on their columns, the bridge on the wheels of its end carriages, under its girder's lower flange the
     /// trolley with its hoist, the rope off the drum's rim through its guide, coloured by its tension against the load's weight,
     /// the hook block and the load on its sling. A skew turns the bridge with all that hangs on it.

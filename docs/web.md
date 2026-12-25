@@ -47,8 +47,9 @@ the catalogue built in; the page compiles it once for its three workers).
 The page compiles the module once and runs it in three Web Workers, so that it stays responsive: one steps the 3D view, one
 answers what the page asks as it is used (the texts, the form, the sliders), one runs the analyses, one at a time. Each
 worker has its own instance and so its own machine files; the page hands an opened file to all three. "Cancel" ends the
-analyses' worker, whatever it is at, and starts another with the same machine files. The module imports two
-functions: `env.now()`, the page's clock in seconds since 1970 for the date in a result's origin, and, while a request
+analyses' worker, whatever it is at, and starts another with the same machine files. The module imports three
+functions: `env.now()`, the page's clock in seconds since 1970 for the date in a result's origin, `env.early(ptr, len)`,
+what a request has to say before its answer (JSON, below), and, while a request
 runs, `env.progress(seconds, runs, of)`, called every 0.5 s of machine time simulated in it with how many of its runs are
 done, of how many (a search, error bands) (`sim_components::analysis::on_step`
 counts the base steps); the worker posts that to the page, which shows "Sizing check: 12.0 s of machine time simulated
@@ -79,7 +80,7 @@ handed in (`upload:<file name>`).
 | --- | --- | --- |
 | 0 | language | every machine: `[{"id", "name", "file", "of"}]`, the registered ones (with `use`, `plain` and `what`: the group, the plain name and the sentence of its card in the simple mode), then the machine files by their own `[machine]` name (translated where the name is a translation key, else as the file writes it); `of` is the registered machine whose name a file takes (the page marks it "file form of the built-in machine"), null for the others |
 | 1 | machine | `{"config"}`: the default config (of a machine file: the file) |
-| 2 | machine, language and options, config | the sizing check: `machine`, `cycle_s`, `tripped`, `warnings`, the machine-wide columns of `sim-cli analyze`, `motors` (every per-motor column of `sim-cli analyze` under its name, `points` the operating points, `curve` the peak torque-speed outline, `s1` the continuous rating), `verdicts` (check, label, motor, value, limit, margin, ok), and for a cycle `simple`: the result in the simple mode's words (`light`, `sentences`, `estimates`, `figures`) |
+| 2 | machine, language and options, config | the sizing check: `machine`, `cycle_s`, `tripped`, `warnings`, the machine-wide columns of `sim-cli analyze`, `motors` (every per-motor column of `sim-cli analyze` under its name, `points` the operating points, `curve` the peak torque-speed outline, `s1` the continuous rating), `verdicts` (check, label, motor, value, limit, margin, ok, `undecided`), `numerics` (null: not checked; with the option `numerics` the rows of `sim-cli numerics`: `id`, `label`, `motor`, `unit`, `value`, `error`, `sampling_error`, `order`, `undecided`), and for a cycle `simple`: the result in the simple mode's words (`light`, `sentences`, `estimates`, `figures`). Early: `{"rough"}`, `simple` of the first pass alone, and with `numerics` `{"run_s"}`, the seconds its own run simulated |
 | 3 | machine, language and options, config | starts the 3D view: `{"dt_s", "centre", "radius", "motors", "sample"}` |
 | 4 | file name, language, machine file (TOML, or JSON by the name's extension `.json`) | `{"id", "name", "config"}`: the file checked as `sim-cli --machine-file` checks it (an error names the file and the line; a JSON file is converted to TOML first, as `sim_machines::load_file` does) |
 | 5 | machine, language and options, config | `{"motor", "amplitude_nm", "points": [[frequency Hz, gain rad/s per N m, phase °]], "note"}` as `sim-cli sweep`; `note` names the frequencies left out (the machine drifted to where its model has no answer, or never settled), empty where none was |
@@ -93,14 +94,15 @@ handed in (`upload:<file name>`).
 | 13 | machine, language and options, config | the catalogue's motors on the config's cycle, ranked as `sim-cli search`: `rows` (`motor`, `gearbox`, `drive`, `supply`, `mass`, `cost`, `ok`, `check` the tightest or why it was not run, `share` value over limit, `set` the lines that put the parts into the config with request 9) |
 | 14 | machine, language and options, config | `{"pdf"}`: the report of `sim-cli report` in base64 |
 | 15 | machine, language, config, `---`, a change or nothing | the simple mode's view of a config: `config` its text, `dials` (`slider`, `label`, `hint`, `unit`, `value`, `min`, `max`, `decimals`), `faults` (`label`, `on`), `hidden` the values neither shows. The change: `start` (a config still the machine's own becomes the one this mode starts with), `dial N VALUE`, `fault N on` or `off` |
-| 16 | machine, language, config | "Make it work": `{"config", "lines"}`, a setting that passes every check and what was changed for it; `config` null where none was found, with what to change instead |
+| 16 | machine, language, config | "Make it work": `{"config", "lines"}`, a setting that passes every check and what was changed for it; `config` null where none was found, with what to change instead. Early, in the same form: the first setting that works, while a better one is looked for |
 
 Options: `path` runs the path after `---` (format: `sim_components::path`, the file `sim-cli --path` reads) from the
 start pose instead of the cycle, timed within the axis limits or with `time-optimal` as fast as the motors allow
 (kinds 2 and 3); kind 2 warns, as `sim-cli` does, where the planned path is off the given lines and arcs. `motor=K`,
 `from=HZ`, `to=HZ`, `count=N`, `amplitude=NM` set the sweep as `sim-cli sweep` takes them (the page asks for 40 points
 instead of 120: each is a run of its own). `series=PREFIX` keeps kind 13 to the articles that start so, `supply=NAME` tries
-that supply in place of the config's, `supply=all` every one. `bands` puts the error bands into the report (kind 14).
+that supply in place of the config's, `supply=all` every one. `bands` puts the error bands into the report (kind 14), `numerics` the numerical
+error of every figure and check into the sizing check and the report (kinds 2 and 14).
 
 ## What it computes
 
@@ -111,6 +113,16 @@ current, the energies, DC link, lives, belt tension, path and tracking errors, t
 does not give: `analyze`'s `--breakdown` and `--budget` (the effect views; the page runs without them, as `verdicts`
 does), the sampled runs and the worst corner of `verdicts`, and the search's further options (gearbox series, axes,
 prices, duty mixes).
+
+Under the verdicts the page says that the numerical error was not checked. With "numerical error" ticked the sizing check
+runs the cycle, or the path, five times more (at the step, half and a quarter of it, and once read at every second
+step: [how far the numerics may have a figure wrong](model-reference.md#how-far-the-numerics-may-have-a-figure-wrong))
+and shows each figure's and check's error and order as `sim-cli numerics` does; a check that passes by less than its error
+stands as undecided, and the summary does not call it passed. One after another that is 13 to 26 times the check's own
+processor time (24 December 2026, Node 24: 44 s for 2.6 s on the T-gantry, 4.6 for 0.3 s on the single axis, 7.7 for 0.4 s
+on the delta, 14.5 for 1.1 s on the SCARA, 33 for 1.3 s on the CoreXY file). The time left stands beside the button, from
+what the study has done so far, a run at a quarter of the step counted as four at the step; "Cancel" ends it and leaves the
+result before it.
 
 A figure whose effect is off shows "–" (null in the answer), not the 0 the analysis leaves in it: the housing rise
 without `effects.motor_thermal_nodes`, the drive overload without `effects.drive_overload`, the braking resistor's energy
@@ -149,8 +161,11 @@ a change during a run gave the verdicts of one config with the scopes of the oth
 
 The app's simple mode by the same rules (`sim_components::simple`): the machines by what they are for, the sliders and the
 faults each machine offers, and after "Start" the light, the result in plain words, and time, parts an hour, electricity
-and accuracy. "Make it work" repairs, tries stronger motors where only the drives fail and the search would take less than
-two minutes, else slows the cycle; the browser runs one cycle after another, so it comes to that sooner than the app.
+and accuracy. A rough result of the first round stands there first, never green, until the whole run is judged.
+"Make it work" repairs and slows the cycle until every check passes, and puts that setting in at once; then it tries
+stronger motors where only the drives fail and the search would take less than two minutes, else a quicker setting,
+which takes its place. "Cancel" leaves the first one. On the single axis with its heaviest load at its quickest the first
+setting was in after 1.3 s and the better one after 11.7 s (headless Chrome, 24 December 2026).
 "Undo this change" goes back. The config behind it is the same as the expert view's.
 
 ## Scopes, the form and the share link
@@ -254,6 +269,14 @@ the built `sim_wasm.wasm` run in Node against the native numbers (`the_wasm_buil
 verdicts' values, limits and margins, cycle time and the scopes' peak and RMS per signal of the T-gantry and the CoreXY
 file to 1e-4 relative; it passes with a note where the module is not built or Node is missing (CI's `wasm` job builds
 the module before its tests).
+
+The numerical study row for row against `numerics::study`, of the cycle and of a path; the first pass told before the
+answer and never green; the first setting that works told before the better one, both passing.
+
+The study, the rough result and "Make it work" were driven in headless Chrome on 24 December 2026: on the T-gantry the study
+took 78 s on a loaded machine with the time left counting down from 59 s, Cancel in it left the check before it, and the next
+one ran; on the single axis the first setting stood in the config while the search went on, was replaced by the better one,
+stayed after Cancel, and "Undo this change" gave the config asked for back in both cases.
 
 The page was driven through in Chrome 159 on 24 December 2026, on the T-gantry unless named: a config changed while the
 sizing check ran gave verdicts and scopes of the config it began with, to the last digit, and stood marked (on the page

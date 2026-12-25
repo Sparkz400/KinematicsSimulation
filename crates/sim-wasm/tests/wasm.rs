@@ -808,7 +808,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     let script = [
         "const [file, kind, text] = process.argv.slice(1);",
         // The page's import: the last seconds simulated it was told go to stderr.
-        "let told = 0; const env = { progress: (s) => { told = s; }, now: () => 86400 * 366 };",
+        "let told = 0; const env = { progress: (s) => { told = s; }, early: () => {}, now: () => 86400 * 366 };",
         "WebAssembly.instantiate(require('fs').readFileSync(file), { env }).then(({ instance: { exports: w } }) => {",
         "const bytes = new TextEncoder().encode(text), ptr = w.alloc(bytes.length);",
         "new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);",
@@ -861,6 +861,10 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
             let (wm, nm) = (w["margin"].as_f64().unwrap_or(0.0), n["margin"].as_f64().unwrap_or(0.0));
             assert!((wm - nm).abs() <= 1e-3, "{what} margin: wasm {wm}, native {nm}");
         }
+        // A machine that passes as it is ends "Make it work" at its first run: the others stop without an unwind, which the
+        // module cannot do.
+        let fixed = in_wasm(16, &request).unwrap();
+        assert!(fixed["config"].is_string(), "{fixed}");
         let (wasm, native) = (in_wasm(10, &request).unwrap(), json(&handle(10, &request).unwrap()));
         for (wm, nm) in wasm["motors"].as_array().unwrap().iter().zip(native["motors"].as_array().unwrap()) {
             for (i, name) in sim_wasm::SCOPE_SIGNALS.iter().enumerate() {
@@ -967,15 +971,103 @@ fn the_report_is_a_pdf_in_base64() {
     assert!(pdf.len() > 10_000);
 }
 
+/// The numerical study in the sizing check: row for row `numerics::study`, of the cycle and of a path, with how long its own
+/// run was told before; without it the answer says that nothing was checked.
+#[test]
+fn the_numerical_study_is_the_command_lines() {
+    let entry = quickest(|_| true);
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    assert!(json(&handle(2, &format!("{}\nen\n", entry.id)).unwrap())["numerics"].is_null());
+    let start = cfg.f64s("start.pose").unwrap();
+    let to: Vec<String> = start.iter().map(|x| format!("{:?}", x + 0.05)).collect();
+    let path = format!("line,{}", to.join(","));
+    let on_path = sim_components::sim::with_path(&cfg, "", &path, false).unwrap();
+    for (options, cfg) in [("", &cfg), (" path", &on_path)] {
+        sim_wasm::told_early();
+        let answer = json(&handle(2, &format!("{}\nen numerics{options}\n\n---\n{path}", entry.id)).unwrap());
+        let native = sim_components::numerics::study(entry, cfg).unwrap();
+        let rows = answer["numerics"].as_array().unwrap();
+        assert_eq!(rows.len(), native.figures.len() + native.checks.len());
+        let figures = native.figures.iter().map(|f| (f.id, f.value, f.numerical));
+        let checks = native.checks.iter().map(|(v, n)| (v.check, v.value, *n));
+        for (row, (id, value, n)) in rows.iter().zip(figures.chain(checks)) {
+            assert_eq!(row["id"], id);
+            assert!(!row["label"].as_str().unwrap().starts_with("figure-"), "{row}");
+            let finite = |x: f64| Some(x).filter(|x| x.is_finite());
+            assert_eq!((row["value"].as_f64(), row["error"].as_f64()), (finite(value), finite(n.error)), "{id}");
+            assert_eq!((row["order"].as_f64(), row["undecided"].as_bool()), (n.order, Some(n.undecided)), "{id}");
+        }
+        for v in answer["verdicts"].as_array().unwrap() {
+            let of = native.checks.iter().find(|(c, _)| v["check"] == c.check).unwrap();
+            assert!(v["undecided"] == false || of.1.undecided, "{v}");
+        }
+        let told: Vec<_> = sim_wasm::told_early().iter().map(|t| json(t)).collect();
+        assert!(told.last().unwrap()["run_s"].is_number(), "{told:?}");
+    }
+}
+
+/// The simple mode hears of the first pass before the answer: the same words for it, never green, with a cycle time near
+/// the final one.
+#[test]
+fn the_first_pass_is_told_before_the_answer() {
+    let entry = quickest(|_| true);
+    sim_wasm::told_early();
+    let answer = json(&handle(2, &format!("{}\nen\n", entry.id)).unwrap());
+    let told = sim_wasm::told_early();
+    let [rough] = &told[..] else { panic!("{told:?}") };
+    let rough = &json(rough)["rough"];
+    assert_ne!(rough["light"], "green");
+    let time = |of: &serde_json::Value| -> f64 {
+        let shown = of["figures"]["shown"][0][1].as_str().unwrap();
+        shown.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let (first, last) = (time(rough), time(&answer["simple"]));
+    assert!((first - last).abs() <= 0.02 * last + 0.01, "{first} {last}");
+}
+
+/// "Make it work" tells the first setting that works before it has looked for a better one: a config that passes, and what
+/// was changed.
+#[test]
+fn the_first_setting_that_works_is_told_before_the_answer() {
+    let entry = one_motor_with_faults();
+    let mut config = String::new();
+    for kind in ["weight", "time"] {
+        let ask = |change: &str| {
+            json(&handle(15, &format!("{}\nen\n{config}\n---\n{change}", entry.id)).unwrap())["config"].clone()
+        };
+        let dials = sim_components::simple::Offer::of(entry).dials(entry, &entry.config());
+        let d = dials.iter().find(|d| d.kind == kind).unwrap();
+        config =
+            ask(&format!("dial {} {}", d.slider, if kind == "time" { d.min } else { d.max })).as_str().unwrap().into();
+    }
+    sim_wasm::told_early();
+    let last = json(&handle(16, &format!("{}\nen\n{config}", entry.id)).unwrap());
+    let told = sim_wasm::told_early();
+    let [first] = &told[..] else { panic!("{told:?}") };
+    let first = json(first);
+    assert!(!first["lines"].as_array().unwrap().is_empty());
+    assert_ne!(first["config"], config.as_str());
+    assert_ne!(first["config"], last["config"]);
+    for found in [&first, &last] {
+        let request = format!("{}\nen\n{}", entry.id, found["config"].as_str().unwrap());
+        assert_ne!(json(&handle(2, &request).unwrap())["simple"]["light"], "red", "{}", found["lines"]);
+    }
+}
+
+/// A machine of one motor with a fault to try in the simple mode: the quickest to judge many times.
+fn one_motor_with_faults() -> &'static sim_core::MachineEntry {
+    sim_machines::MACHINES
+        .iter()
+        .filter(|m| (m.build)(&m.config()).is_ok_and(|built| built.motors().len() == 1))
+        .find(|m| !sim_components::simple::Offer::of(m).faults.is_empty())
+        .expect("a machine with a fault to try")
+}
+
 /// The simple mode: a slider moved writes its value, a fault goes in and comes out again, the light follows, and "Make it
 /// work" gives a config that passes. A slider is kept within its range.
 #[test]
 fn the_simple_mode_sets_breaks_judges_and_repairs() {
-    let entry = sim_machines::MACHINES
-        .iter()
-        .filter(|m| (m.build)(&m.config()).is_ok_and(|built| built.motors().len() == 1))
-        .find(|m| !sim_components::simple::Offer::of(m).faults.is_empty())
-        .expect("a machine with a fault to try");
+    let entry = one_motor_with_faults();
     let ask =
         |config: &str, change: &str| json(&handle(15, &format!("{}\nen\n{config}\n---\n{change}", entry.id)).unwrap());
     let started = ask("", "start");

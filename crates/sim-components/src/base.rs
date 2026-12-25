@@ -1809,6 +1809,9 @@ impl Machine for Based {
     fn thermal_values(&self, id: &str) -> Option<(f64, f64)> {
         self.inner.thermal_values(id)
     }
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.inner.behind_gearbox_efficiency(motor)
+    }
 }
 
 #[cfg(test)]

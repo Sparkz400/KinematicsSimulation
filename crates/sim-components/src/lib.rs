@@ -61,6 +61,7 @@ pub mod mimo;
 pub mod motor_faults;
 pub mod motor_fit;
 pub mod networks;
+pub mod numerics;
 pub mod order;
 pub mod parameters;
 pub mod parts;

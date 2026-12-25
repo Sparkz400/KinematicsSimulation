@@ -529,8 +529,10 @@ pub trait Machine: Send {
 
     /// What limits the time-optimal plan among the machine's own parts: per check of `rating_checks` (in its order) the
     /// value of its signal in the loss-free rigid model at a tool pose, speed and acceleration (a screw's speed, its
-    /// force, a rack's feed force), or NaN where the rigid model does not give it (a life, a sync error). The plan keeps
-    /// each value within its check's limit. Appends nothing where the machine does not tell (no row is planned).
+    /// force, a rack's feed force), or NaN where the rigid model does not give it (a sync error). A life's value is its
+    /// damage rate, 1/h, with the steady friction in the load, that of two halves (`RatingCheck::pair`) the sum of theirs.
+    /// The plan keeps each value within its
+    /// check's limit, a life over the whole cycle. Appends nothing where the machine does not tell (no row is planned).
     fn rigid_checks(&self, _tool_pos: &[f64], _tool_vel: &[f64], _tool_acc: &[f64], _out: &mut Vec<f64>) {}
     /// Kinetic plus potential energy, for the conservation check.
     fn energy(&self, state: &[f64]) -> f64;
@@ -922,6 +924,12 @@ pub trait Machine: Send {
     /// and `thermal.<kind>_time_constant_s`; `None`: the config's.
     fn thermal_values(&self, _id: &str) -> Option<(f64, f64)> {
         None
+    }
+
+    /// What a rack, screw or worm behind motor `motor`'s gearbox passes on of what the gearbox gives it, where its loss is in
+    /// the gearbox's row of `loss_powers` (and so warms its part): 1 without one.
+    fn behind_gearbox_efficiency(&self, _motor: usize) -> f64 {
+        1.0
     }
 
     /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), and after them its rods', on

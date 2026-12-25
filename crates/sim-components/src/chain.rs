@@ -2419,13 +2419,20 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let mut values = Vec::new();
         self.mechanism.signals(&q, &qd, &qdd, &force, &mut values);
         let infos = self.mechanism.signal_infos();
-        // A life's value is its damage rate, for the limits over the cycle (`control::cycle`).
+        // A life's value is its damage rate, for the limits over the cycle (`control::cycle`), with the joint's friction in
+        // what the screw or gear passes; a pair's the sum of the two.
+        let rubbed: Vec<f64> =
+            (0..n).map(|k| force[k] + self.joints[k].drive.friction_split(qd[k]).iter().sum::<f64>()).collect();
+        let mut worn = Vec::new();
+        self.mechanism.signals(&q, &qd, &qdd, &rubbed, &mut worn);
         for check in self.mechanism.rating_checks() {
             let signal = check.signal.strip_prefix("plan.").unwrap_or(&check.signal);
             let joint = (0..n).find(|&k| signal == format!("joint.{}.force", self.joints[k].id));
+            let values = if check.life { &worn } else { &values };
+            let named = |signal: &str| infos.iter().position(|s| s.id == signal).map_or(f64::NAN, |i| values[i]);
             let value = match joint {
                 Some(k) => force[k],
-                None => infos.iter().position(|s| s.id == signal).map_or(f64::NAN, |i| values[i]),
+                None => named(signal) + check.pair.as_ref().map_or(0.0, |pair| named(pair)),
             };
             out.push(value);
         }
@@ -2887,6 +2894,10 @@ impl<M: Mechanism> Machine for JointMachine<M> {
                 scene_index: k,
             })
             .collect()
+    }
+
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.joints[motor].drive.extra_efficiency
     }
 
     fn scene(&self, s: &[f64], out: &mut Scene) {

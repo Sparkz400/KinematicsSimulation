@@ -121,8 +121,14 @@ pub struct Designed {
     pub found: Design,
 }
 
-/// The design search of the form, with the search tab's motors (supply, maker, series, gearboxes).
-pub fn design(inputs: &Inputs, seen: &Mutex<Vec<Proposal>>) -> Result<Designed, Message> {
+/// The design search of the form, with the search tab's motors (supply, maker, series, gearboxes). What it has simulated
+/// goes into `seen`, and `first` has a result on the way: at the first machine that does the task, and again whenever
+/// twice as many were simulated.
+pub fn design(
+    inputs: &Inputs,
+    seen: &Mutex<Vec<Proposal>>,
+    first: &Mutex<Option<Designed>>,
+) -> Result<Designed, Message> {
     let form = &inputs.task;
     let task = form.task()?;
     let machines: Vec<_> = designable()
@@ -141,7 +147,20 @@ pub fn design(inputs: &Inputs, seen: &Mutex<Vec<Proposal>>) -> Result<Designed, 
         prices: None,
     };
     let effort = if form.thorough { Effort::default() } else { Effort::quick() };
-    let found = synthesis::design(&task, &machines, &parts, effort, seen).map_err(refused)?;
+    let judged = std::cell::Cell::new(0);
+    let tell = |more: &[Proposal]| {
+        let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.extend_from_slice(more);
+        if seen.len() < 2 * judged.get() || !seen.iter().any(|p| p.meets(&task)) {
+            return;
+        }
+        judged.set(seen.len());
+        let all = seen.clone();
+        drop(seen);
+        let found = synthesis::judge(&task, all, false);
+        *first.lock().unwrap_or_else(|e| e.into_inner()) = Some(Designed { task: task.clone(), found });
+    };
+    let found = synthesis::design(&task, &machines, &parts, effort, &tell).map_err(refused)?;
     Ok(Designed { task, found })
 }
 

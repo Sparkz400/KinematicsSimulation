@@ -722,6 +722,9 @@ pub struct Tally {
     pos: Vec<f64>,
     speed: Vec<f64>,
     steps: u64,
+    /// The steps since the last one taken, of `Sim::tally_stride`, and the time from one taken to the next, s.
+    passed: u64,
+    dt: f64,
     /// Steps per millisecond: belt tensions, operating points and the path are sampled that often.
     every: u64,
     /// Per motor with effects.drive_overload: its drive's thermal image when the pass began, and (time, image) once per
@@ -1057,6 +1060,8 @@ impl Tally {
             },
             speed: vec![0.0; motors],
             steps: 0,
+            passed: 0,
+            dt: sim.dt * sim.tally_stride as f64,
             every: (1e-3 / sim.dt).round().max(1.0) as u64,
             overload: sim.control.drives.iter().map(|d| (d.overload_nodes(), Vec::new())).collect(),
             tensions,
@@ -1112,6 +1117,10 @@ impl Tally {
 
     /// Adds the step the simulation has just made.
     pub fn step(&mut self, sim: &Sim) {
+        self.passed += 1;
+        if self.passed % sim.tally_stride != 1 % sim.tally_stride {
+            return;
+        }
         sim.machine.motor_state(&sim.state, &mut self.pos, &mut self.speed);
         if let Some((conveyor, Some(pass))) = sim.control.conveyor()
             && let Some(part) = conveyor.gripping(pass, sim.time())
@@ -1203,13 +1212,13 @@ impl Tally {
             }
             let held = sim.control.payload_attached && !sim.control.gripper_acting();
             if let Some(liquid) = &mut self.liquid {
-                liquid.sample(&tool, &rate, held, self.every as f64 * sim.dt);
+                liquid.sample(&tool, &rate, held, self.every as f64 * self.dt);
             }
             if let Some(grasp) = sim.grasp.as_ref().filter(|_| held) {
                 let [slip, placed] = self.grip.unwrap_or_default();
                 self.grip = Some([slip.max(grasp.slipped()), placed.max(grasp.placed())]);
             }
-            if let Some(sample) = self.held_motion.sample(&tool, &rate, held, self.every as f64 * sim.dt) {
+            if let Some(sample) = self.held_motion.sample(&tool, &rate, held, self.every as f64 * self.dt) {
                 match &mut self.worst_hold {
                     None => self.held.push(sample),
                     // As the verdicts ask it, so the samples kept are the ones whose demand they take.
@@ -1285,29 +1294,29 @@ impl Tally {
         if self.steps >= self.budget_skip {
             for (k, (&i, lost)) in self.losses.iter().zip(&mut self.lost).enumerate() {
                 let finer = sim.step_losses.get(k).filter(|_| self.sudden[k]);
-                *lost += finer.unwrap_or(&self.machine_signals[i]) * sim.dt;
+                *lost += finer.unwrap_or(&self.machine_signals[i]) * self.dt;
             }
             // `Sim::step` has worked out the parts' losses of this step already.
             for (part, heat) in sim.heated.iter().zip(&mut self.heat) {
-                *heat += part.loss_power * sim.dt;
+                *heat += part.loss_power * self.dt;
             }
             let drives = &sim.control.drives;
-            self.supply += drives.iter().map(|d| d.power).sum::<f64>() * sim.dt;
-            self.work += drives.iter().map(|d| d.shaft_power).sum::<f64>() * sim.dt;
+            self.supply += drives.iter().map(|d| d.power).sum::<f64>() * self.dt;
+            self.work += drives.iter().map(|d| d.shaft_power).sum::<f64>() * self.dt;
             for ((copper, emf), d) in self.copper.iter_mut().zip(&mut self.emf).zip(drives) {
-                *copper += d.copper_loss * sim.dt;
-                *emf += d.emf_loss * sim.dt;
+                *copper += d.copper_loss * self.dt;
+                *emf += d.emf_loss * self.dt;
             }
             // A shared DC link has one resistor, rectifier and line module, which every drive reports as its own.
             let shared = sim.control.drive_params().shared_dc_link;
             let link = |power: fn(&crate::drive::Drive) -> f64| -> f64 {
                 let total: f64 =
                     if shared { drives.first().map_or(0.0, power) } else { drives.iter().map(power).sum() };
-                total * sim.dt
+                total * self.dt
             };
             self.resistor += link(|d| d.resistor_power);
             // Each drive discharges its own share of a shared link (`Drive::disabled_step`), so these add up.
-            self.discharge += drives.iter().map(|d| d.discharge_power).sum::<f64>() * sim.dt;
+            self.discharge += drives.iter().map(|d| d.discharge_power).sum::<f64>() * self.dt;
             self.drawn += link(|d| d.rectifier_power);
             self.mains += link(|d| d.mains_power);
             self.line_loss += link(|d| d.line_loss);
@@ -1342,7 +1351,7 @@ impl Tally {
                 load.peak_current = load.peak_current.max(own.current_for(sim.control.drives[k].torque_demand).abs());
             }
             // The running stretch: energy fed back (positive) or drawn (negative), pushed as one event when the sign turns.
-            let fed = -power * sim.dt;
+            let fed = -power * self.dt;
             if self.braking[k] * fed < 0.0 {
                 if let Some(account) = &mut load.dc_link_account {
                     account.push(self.braking[k]);
@@ -1351,9 +1360,9 @@ impl Tally {
             }
             self.braking[k] += fed;
             if power >= 0.0 {
-                load.energy_in += power * sim.dt;
+                load.energy_in += power * self.dt;
             } else {
-                load.energy_regenerated -= power * sim.dt;
+                load.energy_regenerated -= power * self.dt;
                 load.peak_regenerated_power = load.peak_regenerated_power.max(-power);
                 load.largest_regeneration = load.largest_regeneration.max(self.braking[k]);
             }
@@ -1363,16 +1372,16 @@ impl Tally {
                 (self.cubic[k].0 + torque.abs().powi(3) * self.speed[k].abs(), self.cubic[k].1 + self.speed[k].abs());
             self.heat_sums[k] += self.speed[k].abs().powf(5.0 / 3.0);
             let drive = &sim.control.drives[k];
-            load.resistor_energy += drive.resistor_power * sim.dt;
-            load.discharge_energy += drive.discharge_power * sim.dt;
+            load.resistor_energy += drive.resistor_power * self.dt;
+            load.discharge_energy += drive.discharge_power * self.dt;
             load.peak_resistor_power = load.peak_resistor_power.max(drive.resistor_power);
             load.peak_dc_link_voltage = load.peak_dc_link_voltage.max(drive.dc_voltage);
             // The line module's load either way, on the DC link's side: drawn into it (the line gives 1 / efficiency of
             // that, `rectifier_power`), or fed back as the DC link gives it (before its losses).
             let efficiency = sim.control.drive_params_of(k).line_efficiency;
             let through = efficiency * drive.rectifier_power + drive.mains_power / efficiency;
-            load.mains_energy += drive.mains_power * sim.dt;
-            load.line_module_energy += through * sim.dt;
+            load.mains_energy += drive.mains_power * self.dt;
+            load.line_module_energy += through * self.dt;
             load.peak_line_module_power = load.peak_line_module_power.max(through);
             load.peak_speed = load.peak_speed.max(self.speed[k].abs());
             // What the velocity loop asks for, not what the drive delivers: a drive on its torque limit
@@ -1387,7 +1396,7 @@ impl Tally {
             if sampled {
                 self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));
                 if sim.control.drive_params_of(k).overload.is_some() {
-                    self.overload[k].1.push(((self.steps + 1) as f64 * sim.dt, drive.overload_nodes()));
+                    self.overload[k].1.push(((self.steps + 1) as f64 * self.dt, drive.overload_nodes()));
                 }
             }
         }
@@ -1431,7 +1440,7 @@ impl Tally {
             }
             if let Some(o) = &p.overload {
                 let (start, samples) = &self.overload[k];
-                let end = (self.steps as f64 * sim.dt, sim.control.drives[k].overload_nodes());
+                let end = (self.steps as f64 * self.dt, sim.control.drives[k].overload_nodes());
                 load.drive_overload = repeating_peak(o, *start, samples, end);
             }
             load.thermal_utilisation = load.rms_torque / sim.control.drive_params_of(k).rated_torque;
@@ -1528,10 +1537,10 @@ impl Tally {
                     picks_per_minute: 60.0 / duration,
                     tracking_peak: self.pick_tracking,
                     missed,
-                    missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, sim.dt),
+                    missed_per_minute: missed_per_minute(missed, c.offered_per_minute(), duration, self.dt),
                 }
             }),
-            liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * sim.dt)),
+            liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * self.dt)),
             grip: self.grip,
             held_accelerations: match self.worst_hold {
                 Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
@@ -1724,18 +1733,31 @@ fn held_alone(sim: &mut Sim) -> Vec<f64> {
 /// `analyse_cycle`, with the effect views (`MotorLoad::torque_parts`, `CycleLoad::budget`) only where `views` asks
 /// for them: they cost one more evaluation of the machine per step, and no verdict needs them.
 pub fn analyse_cycle_with(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
+    analyse_cycle_telling(sim, views, &mut |_| {})
+}
+
+/// `analyse_cycle_with`, which gives `first` the first pass's load as soon as that has run: a rough result after a third
+/// of the time or less, of a pass from the start pose and from cold, before the machine has settled into its cycle. A
+/// path (`sim::with_path`), which has no passes, gives none.
+pub fn analyse_cycle_telling(
+    sim: &mut Sim,
+    views: bool,
+    first: &mut dyn FnMut(CycleLoad),
+) -> Result<CycleLoad, CommandError> {
     heavy("analyse_cycle");
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
     let held_alone = held_alone(sim);
     let held = torque_at_rest(&*sim.machine);
-    cycle_load(sim, views).map(|load| CycleLoad { held_alone, held, ..load })
+    let first = &mut |load| first(CycleLoad { held_alone: held_alone.clone(), held: held.clone(), ..load });
+    let load = cycle_load(sim, views, first);
+    load.map(|load| CycleLoad { held_alone, held, ..load })
 }
 
 /// How long a run waits for the cycle to repeat, simulated s: a cycle that takes longer is refused, never cut.
 pub(crate) const LONGEST_RUN_S: f64 = 3600.0;
 
-fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
+fn cycle_load(sim: &mut Sim, views: bool, first: &mut dyn FnMut(CycleLoad)) -> Result<CycleLoad, CommandError> {
     if let Some(points) = sim.plan_configured_path() {
         let points = points?;
         let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
@@ -1795,7 +1817,11 @@ fn cycle_load(sim: &mut Sim, views: bool) -> Result<CycleLoad, CommandError> {
                 started_at = fed_back_rises(sim);
                 // The measured pass begins: what was added up on the way here goes. The energy budget starts from
                 // the state after this step, so it leaves the step out.
-                (start, tally) = (sim.time(), Tally::new(sim, views));
+                let before = std::mem::replace(&mut tally, Tally::new(sim, views));
+                if passes == 2 {
+                    first(before.finish(sim, sim.time() - start));
+                }
+                start = sim.time();
                 tally.budget_skip = 1;
             } else if passes == 3 {
                 break;
@@ -3759,13 +3785,25 @@ pub struct Band {
     /// The share of the runs in which the check passed, the config as it is among them. A run in which the
     /// check did not come up has passed it.
     pub share: f64,
+    /// What the numerics may have wrong in the verdict of the config as it is; `None`: not checked (`numerics::study`).
+    pub numerical: Option<crate::numerics::Numerical>,
 }
 
 impl Band {
     /// The band of one run's verdict: no bounds, the config as it is.
     pub fn of(verdict: Verdict) -> Self {
         let (value, limit, ok) = (verdict.value, verdict.limit, verdict.ok);
-        Band { low: value, high: value, nominal: true, limit_low: limit, limit_high: limit, ok, share: 1.0, verdict }
+        Band {
+            low: value,
+            high: value,
+            nominal: true,
+            limit_low: limit,
+            limit_high: limit,
+            ok,
+            share: 1.0,
+            numerical: None,
+            verdict,
+        }
     }
 
     /// `share` for showing with this many decimals: cut off, not rounded, so that a share below 1 never
@@ -3975,7 +4013,7 @@ pub fn in_per_cent<T>(whole: f64, work: impl FnOnce() -> T) -> T {
 /// Ends the current job at once (an unwind to `with_progress`) where it was cancelled; does nothing outside a job. For
 /// the long loops that do not go through `on_all_cores`.
 pub fn check_cancelled() {
-    if current_job().is_some_and(|job| job.cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+    if current_job().is_some_and(|job| job.stopped()) {
         std::panic::resume_unwind(Box::new(Cancelled));
     }
 }
@@ -3998,11 +4036,10 @@ pub(crate) fn step_done() {
 /// job (`with_progress`) the runs are counted, no new run starts once the job is cancelled, and the call then ends the
 /// job with the `Cancelled` unwind.
 pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    use std::sync::atomic::Ordering::Relaxed;
     heavy("on_all_cores");
     let job = current_job();
     plan_steps(count);
-    let cancelled = || job.as_ref().is_some_and(|job| job.cancel.load(Relaxed));
+    let cancelled = || job.as_ref().is_some_and(|job| job.stopped());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let worker = || -> Vec<(usize, T)> {
         // A nested `on_all_cores` in a run sees the job from this worker thread, too.
@@ -4012,7 +4049,7 @@ pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sy
             if cancelled() {
                 return done;
             }
-            let run = next.fetch_add(1, Relaxed);
+            let run = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if run >= count {
                 return done;
             }
@@ -4051,6 +4088,29 @@ pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sy
     runs.into_iter().map(|(_, run)| run).collect()
 }
 
+/// `on_all_cores` up to the first run whose result is `enough`: the runs after it are stopped where they are and have no
+/// result. Those before it run to their end, so the first one that is enough is the same however the runs fall.
+pub fn on_all_cores_until<T: Send>(
+    count: usize,
+    work: impl Fn(usize) -> T + Sync,
+    enough: impl Fn(&T) -> bool + Sync,
+) -> Vec<Option<T>> {
+    let within = current_job();
+    let part = |_| std::sync::Arc::new(Progress { within: within.clone(), ..Progress::default() });
+    let parts: Vec<_> = (0..count).map(part).collect();
+    on_all_cores(count, |run| {
+        // Asked, not unwound: on one thread a run is stopped before it starts, and WebAssembly cannot unwind.
+        if parts[run].stopped() {
+            return None;
+        }
+        let found = with_progress(&parts[run], || work(run)).ok()?;
+        if enough(&found) {
+            parts[run + 1..].iter().for_each(|later| later.cancel.store(true, std::sync::atomic::Ordering::Relaxed));
+        }
+        Some(found)
+    })
+}
+
 /// The bands of the cycle of `cfg` (already with its parts in) and of the configs `changed(0..count)` makes of
 /// it. The runs are independent, so they share the processors; the bands come out the same in any case.
 fn envelope(
@@ -4086,6 +4146,7 @@ fn bands_of(runs: Vec<Result<Vec<Verdict>, ConfigError>>) -> Result<Vec<Band>, C
                         limit_high: v.limit,
                         ok: v.ok,
                         share: 1.0,
+                        numerical: None,
                         verdict: v,
                     });
                     failed.push(fails);
@@ -6322,6 +6383,15 @@ pub struct Progress {
     pub done: std::sync::atomic::AtomicUsize,
     pub total: std::sync::atomic::AtomicUsize,
     pub cancel: std::sync::atomic::AtomicBool,
+    /// The job this one is a part of: stopping that stops this one.
+    within: Option<std::sync::Arc<Progress>>,
+}
+
+impl Progress {
+    /// Whether this job, or the one it is a part of, was stopped.
+    fn stopped(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed) || self.within.as_ref().is_some_and(|job| job.stopped())
+    }
 }
 
 /// The key of the error a cancelled measurement answers with (`ConfigError::Invalid`).
@@ -7247,6 +7317,32 @@ mod tests {
         progress.cancel.store(true, Relaxed);
         assert_eq!(with_progress(&progress, check_cancelled), Err(Cancelled));
         check_cancelled();
+    }
+
+    /// The first run that is enough is the first in order, not in time, and those after it are stopped where they are; a
+    /// stopped job stops them all.
+    #[test]
+    fn the_runs_after_the_first_that_is_enough_are_stopped() {
+        let endless = || loop {
+            check_cancelled();
+            std::thread::yield_now();
+        };
+        let work = |run: usize| match run {
+            0 => 0,
+            // Slower than the third, which is enough, too.
+            1 => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                1
+            }
+            2 => 2,
+            _ => endless(),
+        };
+        assert_eq!(on_all_cores_until(4, work, |n| *n > 0), [Some(0), Some(1), Some(2), None]);
+        let progress = job();
+        let stop = progress.clone();
+        std::thread::spawn(move || stop.cancel.store(true, Relaxed));
+        let stopped = with_progress(&progress, || on_all_cores_until(2, |_| -> usize { endless() }, |_| true));
+        assert_eq!(stopped, Err(Cancelled));
     }
 
     /// Sequential work plans and counts its steps in the job.

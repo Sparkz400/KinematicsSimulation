@@ -18,9 +18,9 @@ use sim_components::analysis::{
     left_out, log_spaced, modes_along, step_response,
 };
 use sim_components::analysis::{
-    Worst, analyse_cycle, analyse_trajectory, belt_tooth_utilisation, bounds, gearbox_gearing_life_h, gearbox_life_h,
-    guide_life_h, guide_life_km, motor_bearing_life_h, optimise_cycle_with, pulley_bearing_life_h, record_cycle,
-    sensitivity, verdict_bands, verdict_bands_sampled, verdict_worst_and_bands, verdicts,
+    Worst, analyse_cycle_telling, analyse_trajectory, belt_tooth_utilisation, bounds, gearbox_gearing_life_h,
+    gearbox_life_h, guide_life_h, guide_life_km, motor_bearing_life_h, optimise_cycle_with, pulley_bearing_life_h,
+    record_cycle, sensitivity, verdict_bands, verdict_bands_sampled, verdict_worst_and_bands, verdicts,
 };
 use sim_components::catalog::Candidate;
 use sim_components::identify::{
@@ -29,6 +29,7 @@ use sim_components::identify::{
 };
 use sim_components::import::{Mapping, decode, import};
 use sim_components::motor_fit::{Identified, QUANTITIES};
+use sim_components::numerics::Study;
 use sim_components::parameters::{Family, Row as DriveParameter};
 use sim_components::stand::{Table as StandTable, with_profile};
 use sim_components::trace::{Trace, TraceError, differences, overlay_csv, per_axis_fit, replay};
@@ -161,6 +162,8 @@ pub struct Inputs {
     pub samples: usize,
     /// With the error bands: also search per check for the worst corner of the bounds (`verdict_worst`).
     pub worst: bool,
+    /// The cycle analysis also checks how far the numerics may have its figures wrong (`numerics::study`).
+    pub numerics: bool,
     /// Motor search: a supply of `supplies`, how the article numbers start, a gearbox series or nothing, and whether
     /// every axis of the catalogue of the machine's kind is tried too (`search_axes`).
     pub supply: String,
@@ -246,6 +249,7 @@ impl Default for Inputs {
             bands: false,
             samples: 0,
             worst: false,
+            numerics: false,
             supply: supplies()[1].into(),
             series: String::new(),
             gearboxes: String::new(),
@@ -527,6 +531,8 @@ const BAND_KEYS: [&str; 7] = [
     "ui-analysis-band-share",
     "ui-analysis-band-limit",
 ];
+const NUMERICS_KEYS: [&str; 5] =
+    ["ui-analysis-figure", "ui-analysis-motor", "ui-analysis-value", "report-numerical-error", "report-order"];
 const WORST_KEYS: [&str; 7] = [
     "ui-analysis-check",
     "ui-analysis-motor",
@@ -801,17 +807,19 @@ fn judged_run(
 }
 
 /// The configured cycle of `config`: its load, its checks and the two as a judged run (its samples as the analysis
-/// measures it, with the path error the analysis found). `refused` words a config the cycle refuses.
+/// measures it, with the path error the analysis found). `refused` words a config the cycle refuses; `rough` is given
+/// the load of the first pass on the way (`analyse_cycle_telling`).
 fn judged_cycle(
     entry: &'static MachineEntry,
     config: &Config,
     tr: &Translations,
     refused: &dyn Fn(ConfigError) -> Message,
+    rough: &mut dyn FnMut(CycleLoad),
 ) -> Result<(CycleLoad, Vec<Verdict>, Run), Message> {
     let mut sim = Sim::new(entry, config).map_err(refused)?;
     let (load, rows) = std::thread::scope(|scope| {
         let rows = scope.spawn(|| record_cycle(entry, config));
-        (analyse_cycle(&mut sim), rows.join().unwrap_or_else(|_| Ok(Vec::new())))
+        (analyse_cycle_telling(&mut sim, true, rough), rows.join().unwrap_or_else(|_| Ok(Vec::new())))
     });
     let (load, rows) = (load.map_err(|e| (e.key, String::new()))?, rows.map_err(refused)?);
     let verdicts = verdicts(config, &load).map_err(refused)?;
@@ -822,7 +830,7 @@ fn judged_cycle(
 
 /// The configured cycle of `config` as a judged run, the two runs side by side.
 fn cycle_run(entry: &'static MachineEntry, config: &Config, tr: &Translations) -> Result<Run, Message> {
-    judged_cycle(entry, config, tr, &|e| (e.key(), e.detail().to_string())).map(|(_, _, run)| run)
+    judged_cycle(entry, config, tr, &|e| (e.key(), e.detail().to_string()), &mut |_| {}).map(|(_, _, run)| run)
 }
 
 /// Whether a file is a machine file: any `.json`, or a TOML text with a `[machine]` table (see docs/machine-files.md).
@@ -1307,6 +1315,8 @@ pub struct CycleMarks {
     pub explained: Vec<Option<(sim_components::explain::Explained, String)>>,
     pub not_judged: Vec<sim_components::marks::NotJudged>,
     pub counts: sim_components::marks::Counts,
+    /// How far the numerics may have the figures and checks wrong; `None`: not checked.
+    pub numerics: Option<Study>,
     /// The effects of the real machine the config has off, in words (`full_physics::left_out_lines`).
     pub left_out: Vec<String>,
 }
@@ -1319,6 +1329,7 @@ impl CycleMarks {
         load: &CycleLoad,
         verdicts: &[Verdict],
         bands: Option<&[Band]>,
+        numerics: Option<Study>,
         tr: &Translations,
     ) -> Option<Self> {
         use sim_components::explain::explain;
@@ -1326,16 +1337,17 @@ impl CycleMarks {
         let machine = (entry.build)(resolved).ok()?;
         let origins = Origins::new(entry, config_text, config, resolved).ok()?;
         let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
-        let band = |v: &Verdict| {
-            bands
-                .and_then(|b| b.iter().find(|b| b.verdict.check == v.check && b.verdict.motor == v.motor))
-                .cloned()
-                .unwrap_or_else(|| Band::of(v.clone()))
-        };
         let not_judged = not_judged(entry, resolved, verdicts.iter().map(|v| (v.check, v.motor))).ok()?;
-        let all: Vec<Band> = match bands {
+        let mut all: Vec<Band> = match bands {
             Some(b) => b.to_vec(),
             None => verdicts.iter().cloned().map(Band::of).collect(),
+        };
+        if let Some(study) = &numerics {
+            study.mark(&mut all);
+        }
+        let band = |v: &Verdict| {
+            let of = all.iter().find(|b| b.verdict.check == v.check && b.verdict.motor == v.motor);
+            of.cloned().unwrap_or_else(|| Band::of(v.clone()))
         };
         use sim_components::full_physics::{left_out, left_out_lines};
         Some(CycleMarks {
@@ -1345,6 +1357,7 @@ impl CycleMarks {
             explained: verdicts.iter().map(|v| Some((explain(resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
             counts: Counts::of(&all, bands.is_some(), not_judged.len()),
             not_judged,
+            numerics,
         })
     }
 }
@@ -3182,16 +3195,16 @@ impl Model {
     }
 
     /// Writes the sizing report of the config as it is now (`sim_components::report`) to `path`, as PDF for a name
-    /// ending in .pdf and as HTML otherwise, with the error bands where the analysis panel asks for them. In the
-    /// background: the cycle and the bands take a while.
+    /// ending in .pdf and as HTML otherwise, with the error bands and the numerical error where the analysis panel asks
+    /// for them. In the background: the runs take a while.
     pub fn export_report(&mut self, path: &str) {
         let (entry, config, text, lang, tr) =
             (self.entry, self.config.clone(), self.config_text.clone(), self.lang, self.tr.clone());
         let source = if self.file.is_empty() { tr.tr("report-default-config").to_string() } else { self.file.clone() };
-        let (bands, path) = (self.inputs.bands, path.to_string());
+        let (more, path) = ([self.inputs.bands, self.inputs.numerics], path.to_string());
         self.report_job = Some(Job::spawn(move |_| {
             let write = || -> Result<Message, Message> {
-                let report = sim_components::report::make(entry, &text, &source, &config, &config, bands, &tr)
+                let report = sim_components::report::make(entry, &text, &source, &config, &config, more, &tr)
                     .map_err(|e| (e.key(), e.detail().to_string()))?;
                 let bytes = report.file(&path, lang).map_err(|e| (e.key(), e.detail().to_string()))?;
                 sim_core::files::write_atomic(std::path::Path::new(&path), bytes)
@@ -3328,6 +3341,10 @@ impl Model {
         let (standing, motors, tr) = (self.standing(), self.session.motors.clone(), self.tr.clone());
         let linear = self.session.motor_linear.first().copied().unwrap_or(false);
         let (started, asked, config_text) = (self.config.clone(), self.config.clone(), self.config_text.clone());
+        let rough = simple::Rough::default();
+        if kind == Analysis::Cycle {
+            self.simple.rough = rough.clone();
+        }
         let job = Job::spawn(move |_| {
             // The failing checks of `error-cycle-fails-already` come as ids: said by their labels.
             let refused = |e: ConfigError| match e.key() {
@@ -3348,10 +3365,18 @@ impl Model {
             let run = || -> Result<Report, Message> {
                 Ok(match kind {
                     Analysis::Cycle => {
-                        let judge = || judged_cycle(entry, &config, &tr, &refused);
+                        let judge = || {
+                            let tell = &mut |load| {
+                                if let (Ok(judged), Ok(mut slot)) = (verdicts(&config, &load), rough.lock()) {
+                                    *slot = Some((load, judged));
+                                }
+                            };
+                            judged_cycle(entry, &config, &tr, &refused, tell)
+                        };
                         // The bands' runs are counted; one cycle alone, a minute on some machines, by its time: two
                         // passes to settle, the measured one and with a warm start mostly one more.
-                        let planned = crate::simple::planned(entry, &config).filter(|_| !inputs.bands);
+                        let planned =
+                            crate::simple::planned(entry, &config).filter(|_| !inputs.bands && !inputs.numerics);
                         let passes = if config.bool("effects.thermal_warm_start").unwrap_or(false) { 4.0 } else { 3.0 };
                         let (load, verdicts, run) = match planned {
                             Some(time) => in_per_cent(passes * time, judge)?,
@@ -3385,9 +3410,11 @@ impl Model {
                                 None,
                             )
                         };
+                        let numerics = inputs.numerics.then(|| sim_components::numerics::study(entry, &config));
+                        let numerics = numerics.transpose().map_err(refused)?;
                         let marks = sim_components::catalog::resolve(entry, &config).ok().and_then(|resolved| {
                             let of = (&config, config_text.as_str(), &resolved);
-                            CycleMarks::new(entry, of, &load, &verdicts, bands.as_deref(), &tr)
+                            CycleMarks::new(entry, of, &load, &verdicts, bands.as_deref(), numerics, &tr)
                         });
                         Report::Cycle(load, verdicts, bands, inputs.samples, run.torque_speed(), worst, run, marks)
                     }
@@ -3911,7 +3938,14 @@ impl Model {
             }
             let notes = marks.and_then(|m| m.notes.get(i)).map_or(&[][..], Vec::as_slice);
             let within = notes.contains(&sim_components::marks::Note::FailsWithinBounds);
-            let result = if within { tr("ui-analysis-ok-fails-within-bounds") } else { self.result(v.ok) };
+            let undecided = v.ok && notes.contains(&sim_components::marks::Note::WithinNumericalError);
+            let result = if within {
+                tr("ui-analysis-ok-fails-within-bounds")
+            } else if undecided {
+                tr("report-undecided")
+            } else {
+                self.result(v.ok)
+            };
             let source = marks.and_then(|m| m.sources.get(i)).map_or(String::new(), |s| tr(&s.key()));
             let notes = notes.iter().map(|n| n.text(&self.tr)).collect::<Vec<_>>().join("; ");
             [named(v), vec![value, limit, result, source, notes]].concat()
@@ -3952,6 +3986,25 @@ impl Model {
     pub fn cycle_tables(&self) -> Vec<Table> {
         let Some((load, verdicts, _)) = &self.cycle_report else { return Vec::new() };
         self.load_tables(Analysis::Cycle, load, verdicts, self.bands.as_deref(), self.cycle_marks.as_ref(), None)
+    }
+
+    /// How far the numerics may have every figure and check of the analysed cycle wrong, where that was asked for: its
+    /// value, the error in the same unit and the order it closed in with.
+    pub fn numerics_table(&self) -> Option<Table> {
+        let study = self.cycle_marks.as_ref()?.numerics.as_ref()?;
+        let tr = |key: &str| self.tr.tr(key).to_string();
+        let linear = |k: Option<usize>| k.is_some_and(|k| self.session.motor_linear.get(k).copied().unwrap_or(false));
+        let motor = |k: Option<usize>| k.map_or(String::new(), |k| tr(self.session.motors[k].key));
+        let row = |name: String, k: Option<usize>, value: f64, n: &sim_components::numerics::Numerical| {
+            let order = n.order.map_or("–".into(), |p| format!("{p:.1}"));
+            vec![name, motor(k), short(value), format!("± {:.1e}", n.error), order]
+        };
+        let figures = study
+            .figures
+            .iter()
+            .map(|f| row(format!("{} [{}]", tr(&f.key()), f.unit(linear(f.motor))), f.motor, f.value, &f.numerical));
+        let checks = study.checks.iter().map(|(v, n)| row(tr(&self.check_key(v.check, v.motor)), v.motor, v.value, n));
+        Some([self.header(&NUMERICS_KEYS)].into_iter().chain(figures).chain(checks).collect())
     }
 
     /// The worst corners of the bounds, where the cycle was analysed with that search: per check and motor the worst
@@ -5175,6 +5228,7 @@ impl Model {
             &VERDICT_KEYS,
             &BAND_KEYS,
             &WORST_KEYS,
+            &NUMERICS_KEYS,
             &SENSITIVITY_KEYS,
             &OPTIMISED_KEYS,
             &SEARCH_KEYS,

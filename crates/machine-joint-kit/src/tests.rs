@@ -2070,9 +2070,10 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
     use sim_components::{Command, Sim};
     // The ring after the move, from 0.5 s after it (when the move's own transient has passed) over 3 s, and the held
     // mode at the move's end and start. Without the gears' mesh friction, which sticks the turret to its housing more
-    // and more as the ring dies away and so raises its frequency (5.60 Hz over the 3 s with it at Kp 0.4, Kv 50).
+    // and more as the ring dies away and so raises its frequency (5.60 Hz over the 3 s with it at Kp 0.4, Kv 50), nor the
+    // shaft's breaking away and the gear's drag, which hold the rotor as shipped (`by_hand`; 7.21 Hz over the 3 s).
     let ring = |edits: &[&str]| {
-        let mut cfg = PALLETISER.config();
+        let mut cfg = sim_core::testkit::by_hand(PALLETISER.config());
         cfg.set_text("effects.gearbox_mesh_friction = false").unwrap();
         for e in edits {
             cfg.set_text(e).unwrap();

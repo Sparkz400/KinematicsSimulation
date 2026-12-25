@@ -12,7 +12,7 @@ use sim_machines::MACHINES;
 /// braking resistor; from "motor-thermal" on those over the whole cycle (`profile.time_optimal_cycle_limits`), whose load
 /// the plan predicts from the rigid model with 5 % of the torque kept back. Besides them the machine's own checks that
 /// the rigid model gives (`Machine::rigid_checks`), the lives by their damage rates.
-const KEPT: [&str; 18] = [
+const KEPT: [&str; 23] = [
     "motor-peak",
     "motor-speed",
     "drive-peak-current",
@@ -31,6 +31,11 @@ const KEPT: [&str; 18] = [
     "gearbox-gearing-life",
     "gearbox-thermal-speed",
     "braking-resistor-continuous",
+    "guide-life",
+    "pulley-bearing-life",
+    "motor-bearing-life",
+    "gearbox-thermal",
+    "guide-thermal",
 ];
 
 /// The machine's cycle, each segment timed as fast as the motors allow, run and judged: every verdict the plan keeps
@@ -58,6 +63,47 @@ fn keeps_its_verdicts(entry: &'static MachineEntry) {
         .collect();
     eprintln!("{}: cycle {:.4} s", entry.id, load.duration);
     assert!(failed.is_empty(), "{}: {failed:?}", entry.id);
+}
+
+/// Asked for 1.3 times the hours its shortest-lived guide, screw, pulley bearing or gear lasts at full speed, a cycle runs
+/// slower and lasts them in the simulation: the plan's prediction of the lives, against the run it is made for. On the
+/// linear delta (belts and guides), the platform on screws, the screw axis and the arm on strain wave gears. The belt
+/// gantry's pulley bearings last the longer the faster it runs, 1.11e6 h at full speed and 0.47e6 h at the axes' limits,
+/// for their film grows with the speed (ISO 281's a_ISO): asked for more, 1.3 times the 1.01e6 h of its guides at full
+/// speed, no slower cycle has it and it is refused.
+#[test]
+fn a_cycle_is_slowed_to_the_life_asked_for() {
+    let mut left = Vec::new();
+    for id in ["delta-linear", "hexapod", "screw-axis", "scara", "t-gantry"] {
+        let entry = sim_machines::find(id).unwrap();
+        let mut cfg = entry.config();
+        for e in ["profile.cycle_timing = \"time_optimal\"", "effects.part_heating = true"] {
+            cfg.set_text(e).unwrap();
+        }
+        let run = |cfg: &Config| {
+            let load = analyse_cycle_with(&mut Sim::new(entry, cfg).unwrap(), false).unwrap();
+            let lives = verdicts(cfg, &load).unwrap().into_iter().filter(|v| v.check.ends_with("-life"));
+            let shortest = lives.min_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
+            (load.duration, shortest)
+        };
+        let (quick, at_full) = run(&cfg);
+        let asked = 1.3 * at_full.value;
+        cfg.set_text(&format!("ratings.required_life_h = {asked:?}")).unwrap();
+        if id == "t-gantry" {
+            assert!(asked > 1.2e6 && Sim::new(entry, &cfg).is_err());
+            continue;
+        }
+        let (slowed, life) = run(&cfg);
+        println!(
+            "{id}: {} {:.0} h in {quick:.3} s, {} {:.0} h of {asked:.0} in {slowed:.3} s",
+            at_full.check, at_full.value, life.check, life.value
+        );
+        // (Slower than it has to be by the shares kept back, not by much more.)
+        if !(life.ok && slowed > quick && life.value < 1.5 * asked) {
+            left.push(format!("{id}: {life:?}, {quick} s to {slowed} s"));
+        }
+    }
+    assert!(left.is_empty(), "{left:#?}");
 }
 
 /// One test per machine of `MACHINES` by its place in the list, as in the command line's tests.
