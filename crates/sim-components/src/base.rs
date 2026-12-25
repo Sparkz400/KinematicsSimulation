@@ -1765,6 +1765,9 @@ impl Machine for Based {
             out[from..].iter_mut().for_each(|a| a.pos = mover(a.pos));
         }
     }
+    fn stresses(&self, state: &[f64], torque: &[f64], parts: &mut [sim_core::Part]) {
+        self.inner.stresses(&state[..self.n()], torque, parts);
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(tool_pose)
     }

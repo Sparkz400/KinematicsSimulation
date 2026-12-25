@@ -377,6 +377,16 @@ payload = true
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn links carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] the links' steel shanks of 40 mm: 1.5 kg of their 2 kg over the 0.15 m, the rest their eyes.
+[[section]]
+part = "upper-link"
+round_mm = [40.0, 0.0]
+
+[[section]]
+part = "lower-link"
+round_mm = [40.0, 0.0]
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]

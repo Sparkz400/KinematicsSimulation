@@ -2178,6 +2178,8 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     // The machine's beam (`beam::BeamRatings`), its profile, and the stand under the machine (`stand::Stand`).
     "parts.beam",
     "beam.section_modulus_m3",
+    // What the drawn rods and ropes carry their force over (`carried::Sections`).
+    "section",
     "ratings.beam_max_deflection_m",
     "ratings.beam_max_stress_pa",
     "stand",

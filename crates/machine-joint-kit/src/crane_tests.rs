@@ -91,3 +91,23 @@ fn the_shaped_travel_leaves_the_mast_at_rest() {
     let (shaped, plain) = (rings(true), rings(false));
     assert!(shaped < plain / 3.0 && shaped < 0.5e-3, "shaped {shaped} m, plain {plain} m");
 }
+
+/// The mast's stress drawn along it: with its top 3.81039 mm forwards 3 E u e / H^2 = 3 x 2.1e11 x 3.81039e-3 x 0.15 / 81 =
+/// 4.44546 MPa at its foot, falling in a straight line to none at the top, pressed on the side it leans to.
+#[test]
+fn the_masts_stress_is_drawn_along_it() {
+    let c = crane();
+    let q = [2.0, 4.0, 0.0, 3.81039e-3];
+    let mut scene = Scene::default();
+    c.scene(&q, &[0.0; 3], &[0.0; 3], &mut scene);
+    c.stresses(Moving { q: &q, qd: &[0.0; 4], qdd: &[0.0; 4], force: &[0.0; 4], push: [0.0; 3] }, &mut scene.parts);
+    let mast: Vec<_> = scene.parts.iter().filter(|p| p.id == "mast").collect();
+    for (i, part) in mast.iter().enumerate() {
+        let Shape::Segment { to, .. } = part.shape else { panic!() };
+        let forwards = part.strip(to).0[2][0];
+        for (end, s) in part.stress.as_ref().unwrap().ends.iter().zip([i, i + 1]) {
+            let by_hand = -4.445_46e6 * (1.0 - s as f64 / mast.len() as f64);
+            assert!((end[2] * forwards - by_hand).abs() < 1e3, "{end:?} {by_hand}");
+        }
+    }
+}

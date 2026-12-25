@@ -355,6 +355,12 @@ payload = true
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn cables carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] 0.8 of the 4 mm rope's 12.6 mm2 are fibre, as for cable.mass_per_m_kg.
+[[section]]
+part = "cable"
+area_mm2 = 10.1
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]

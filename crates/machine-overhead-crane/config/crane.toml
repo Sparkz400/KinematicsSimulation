@@ -650,6 +650,12 @@ payload = true
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn rope carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] the 6 mm wire rope's metal, as for rope.ea_n.
+[[section]]
+part = "rope"
+area_mm2 = 14.0
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]

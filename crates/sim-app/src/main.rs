@@ -1419,6 +1419,9 @@ fn sync_scene(
         state.panels.part = None;
     }
     state.drawn = picture(state);
+    if state.overlays.field == Field::Settled {
+        state.model.settle(&mut state.drawn);
+    }
     let scene = &state.drawn;
     let ids: Vec<&'static str> = scene.parts.iter().map(|p| p.id).collect();
     // Nothing is drawn before the panels have been laid out once: the camera is fitted to the view they leave.
@@ -1581,8 +1584,8 @@ fn sync_scene(
                 Some(cad) => part_transform(part).with_scale(Vec3::ONE) * cad.1,
                 None => look::place(part),
             };
-            // Drawn by what goes on inside it.
-            if let Some(drawn) = drawn.filter(|_| field.varies(part)) {
+            // Drawn by what goes on inside it; a rope's strips are drawn as one line, each in its one colour (`lines`).
+            if let Some(drawn) = drawn.filter(|d| d.design != Design::Line && field.varies(part)) {
                 let mesh = if drawn.design == Design::Field { bodies.get(*entity).ok() } else { None };
                 let mut mesh = mesh.and_then(|Mesh3d(mesh)| meshes.get_mut(mesh));
                 let made = field::draw(field, part, state.overlays.field_top, eye, mesh.as_deref_mut());
@@ -3512,6 +3515,7 @@ fn developer_hooks(
                 frames: has("frames"),
                 turntable: has("turntable"),
                 around: hall::Surroundings::named(&overlays),
+                steady: state.overlays.steady,
                 quality: asked("SIM_APP_QUALITY")
                     .and_then(|id| Quality::from_id(&id))
                     .unwrap_or(state.overlays.quality),

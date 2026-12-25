@@ -4621,6 +4621,26 @@ impl Model {
         self.trace(i).points.iter().map(|[t, v]| [*t, v * scale]).collect()
     }
 
+    /// Gives the motors and the heated parts of a scene the rises the analysed cycle settles them at (`Part::warmth`), and
+    /// every other part none; none at all without an analysis.
+    pub fn settle(&self, scene: &mut Scene) {
+        scene.parts.iter_mut().for_each(|p| p.warmth = None);
+        let Some((load, ..)) = &self.cycle_report else { return };
+        let mut warm = |id: &str, index: usize, rises: [f64; 2]| {
+            if let Some(part) = scene.parts.iter_mut().filter(|p| p.id == id).nth(index) {
+                part.warmth = Some(rises.map(|r| r as f32));
+            }
+        };
+        for (k, m) in load.motors.iter().enumerate() {
+            // Without the two thermal nodes the motor has one temperature.
+            let housing = if m.housing_rise > 0.0 { m.housing_rise } else { m.winding_rise };
+            warm(sim_core::scene::MOTOR_PART, k, [m.winding_rise, housing]);
+        }
+        for (part, rise) in &load.part_rises {
+            warm(part.scene_part, part.scene_index, [*rise; 2]);
+        }
+    }
+
     /// The thermal view (see `ThermalView`). The windings are rated for `motor.rated_temperature_rise_k`, the parts
     /// for `thermal.<kind>_max_rise_k`; a part settles at its thermal resistance times its mean loss over the analysed
     /// cycle (`CycleLoad::part_rises`), a winding at `MotorLoad::winding_rise`. The share of the rating is that of the
@@ -5514,6 +5534,34 @@ mod tests {
         model.set_param("no.such_value", Value::Float(1.0));
         model.poll();
         assert_eq!(reports(&model), 1, "{:?}", model.messages);
+    }
+
+    /// The view "warmth, settled": each motor of the scene has its winding's and its housing's rise from the analysis, one
+    /// temperature where the model has one, a heated part its own, and nothing has any before an analysis.
+    #[test]
+    fn a_scene_takes_the_settled_temperatures_of_the_analysis() {
+        let mut model = Model::new(MACHINES[0], "en");
+        let motor = || {
+            sim_core::Part::new(
+                sim_core::scene::MOTOR_PART,
+                sim_core::Shape::Box { size: [0.1; 3] },
+                [0.0; 3],
+                [0.5; 3],
+            )
+        };
+        let mut now = motor();
+        now.warmth = Some([1.0, 1.0]);
+        let mut scene = Scene { parts: vec![now, motor()], ..Scene::default() };
+        model.settle(&mut scene);
+        assert!(scene.parts.iter().all(|p| p.warmth.is_none()));
+        let rises = [(60.0, 45.0), (50.0, 0.0)];
+        let motors =
+            rises.map(|(winding_rise, housing_rise)| MotorLoad { winding_rise, housing_rise, ..MotorLoad::default() });
+        let load = CycleLoad { duration: 1.0, motors: motors.to_vec(), ..CycleLoad::default() };
+        model.cycle_report = Some((load, Vec::new(), Vec::new()));
+        model.settle(&mut scene);
+        let shown: Vec<_> = scene.parts.iter().map(|p| p.warmth.unwrap()).collect();
+        assert_eq!(shown, [[60.0, 45.0], [50.0, 50.0]]);
     }
 
     #[test]

@@ -2694,13 +2694,12 @@ fn the_base_feels_the_t_gantry_in_the_tool_poses_frame() {
     near(belt(0.2) - belt(0.0), 0.16 * 0.2, 1e-9, "kg m more at z = 0.2 m");
 }
 
-/// The stress drawn over the X beam: at x = 0.35 m the carriage hangs 0.5 m from the left post of a span of 1.3 m. With F on it and q = 3.5 x 9.80665
+/// The stress drawn over the X beam: at x = 0.35 m the carriage hangs 0.5 m from the left post of a span of 1.3 m. With F on it and q = 5.33 x 9.80665
 /// N/m of its own, M(x) = F x 0.8 / 1.3 + q x (1.3 - x) / 2 before it and F 0.5 (1.3 - x) / 1.3 + ... behind it: the
 /// highest under the carriage, what `beam.stress` says; nothing at the posts; the upper edge pressed, and so the lower pulled.
 #[test]
 fn the_beams_stress_is_drawn_along_it_as_its_moment_by_hand() {
-    let text = ENTRY.default_config.replace("\nspan_m = 1.3", "\nspan_m = 1.3\nsection_modulus_m3 = 3.0e-5");
-    let m = machine(Config::parse(&text).unwrap(), &["effects.beam_sag = true"]);
+    let m = machine(ENTRY.config(), &["beam.section_modulus_m3 = 3.0e-5", "effects.beam_sag = true"]);
     let (mut s, mut hold) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&[0.35, 0.1], &mut s, &mut hold);
     let mut values = Vec::new();
@@ -2709,7 +2708,7 @@ fn the_beams_stress_is_drawn_along_it_as_its_moment_by_hand() {
     let force = m.on_beam_weight();
     let by_hand = |x: f64| {
         let load = if x < 0.5 { x * 0.8 } else { 0.5 * (1.3 - x) } * force / 1.3;
-        (load + 0.5 * 3.5 * 9.80665 * x * (1.3 - x)) / 3.0e-5
+        (load + 0.5 * 5.33 * 9.80665 * x * (1.3 - x)) / 3.0e-5
     };
     let mut scene = Scene::default();
     m.scene(&s, &mut scene);

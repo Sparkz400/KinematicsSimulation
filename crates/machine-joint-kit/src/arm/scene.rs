@@ -2,6 +2,7 @@
 //! on the link before, the parallelogram's bars, the flange and what it carries.
 
 use super::*;
+use sim_components::chain::Moving;
 use sim_core::draw::{self, Motor, apply, compose, mix, scale, unit};
 use sim_core::scene::Stress;
 
@@ -376,6 +377,66 @@ impl Arm {
             if a.iter().chain(&b).all(|v| v.is_finite()) {
                 out.parts.push(Part::new("rod", Shape::Segment { to: b, width: 0.035 }, a, [0.75, 0.75, 0.78]));
             }
+        }
+    }
+
+    /// The stress in the drawn `links` whose tubes `link_bending` names: at both ends
+    /// what holds the bodies behind that place against their weight, moves them and stands against what pushes on the tool
+    /// (force and moment, Newton-Euler), over the tube's section; a straight line between, as if the link's own weight sat at
+    /// its end. With `effects.link_bending` the links' own swinging has set it (`draw`). Not for an arm whose bars share the
+    /// links' load, nor a broken one.
+    pub(crate) fn link_stresses(&self, moving: Moving, links: &mut dyn Iterator<Item = &mut Part>) {
+        if !self.bending.is_empty() || !self.bars.is_empty() || self.cut().is_some() {
+            return;
+        }
+        let Moving { q, qd, qdd, push, .. } = moving;
+        const STEP: f64 = 1e-5;
+        let at = |t: f64| {
+            let place: Vec<f64> = (0..q.len()).map(|k| q[k] + t * qd[k] + 0.5 * t * t * qdd[k]).collect();
+            let speed: Vec<f64> = (0..q.len()).map(|k| qd[k] + t * qdd[k]).collect();
+            // The payload an arm has gripped is part of its last body.
+            self.bodies(&place, &speed)
+        };
+        let (before, now, after) = (at(-STEP), at(0.0), at(STEP));
+        let spun = |b: &BodyState| {
+            mul(&b.rot, mul(&b.inertial.inertia, mul(&sim_components::rigid::transpose(&b.rot), b.spin)))
+        };
+        // Per body its centre, and the force and the moment about it that move and hold it.
+        let needs: Vec<[V3; 3]> = (0..now.len())
+            .map(|i| {
+                let rate = |a: V3, b: V3| scale(sub(b, a), 0.5 / STEP);
+                let lift = add(rate(before[i].velocity, after[i].velocity), [0.0, 0.0, self.g]);
+                [now[i].com, scale(lift, now[i].inertial.mass), rate(spun(&before[i]), spun(&after[i]))]
+            })
+            .collect();
+        let (full, first) = (self.full(q), usize::from(self.track.is_some()));
+        let (tool, places) = (self.chain.tip(&full).1, self.link_ends(&full));
+        for ((i, [from, to]), part) in places.into_iter().enumerate().skip(first).zip(links) {
+            let Some(body) = i.checked_sub(1) else { continue };
+            let [outer, wall] = [&self.tubes, &self.walls].map(|v| v.get(body).copied().unwrap_or(0.0));
+            let ([x, y, z], length) = Part::new("link", Shape::Segment { to, width: outer }, from, LINK).strip(to);
+            if outer <= 0.0 || wall <= 0.0 || length < 1e-6 {
+                continue;
+            }
+            let inner = (outer - 2.0 * wall).max(0.0);
+            let area = 0.25 * std::f64::consts::PI * (outer * outer - inner * inner);
+            let modulus = 2.0 * sim_components::beam::tube_second_moment(outer, wall) / outer;
+            // At `place` with the bodies from the `first` on behind it.
+            let load = |place: V3, first: usize| {
+                let start = (scale(push, -1.0), cross(sub(tool, place), scale(push, -1.0)));
+                let (force, moment) = needs[first..].iter().fold(start, |(f, m), [com, force, turn]| {
+                    (add(f, *force), add(m, add(cross(sub(*com, place), *force), *turn)))
+                });
+                // The side towards the arm's foot gives the other `force` and `moment`: pulled where they point back at it.
+                [
+                    -dot(force, x) / area,
+                    dot(moment, z) / modulus,
+                    -dot(moment, y) / modulus,
+                    0.5 * dot(moment, x) / modulus,
+                ]
+            };
+            let ends = [load(from, body), load(to, body + 1)];
+            part.stress = Some(Box::new(Stress { size: [outer; 2], round: true, ends }));
         }
     }
 

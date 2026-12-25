@@ -257,6 +257,8 @@ pub struct Sim {
     rebuild: Option<Rebuild>,
     /// The config without its faults (`sound`), to tell a fault set from any other change (`reconfigure`).
     sound: Config,
+    /// What the drawn rods and ropes carry their force over.
+    sections: crate::carried::Sections,
     /// With faults and a controller that does not know of them: the machine built without them, which the controller
     /// plans with (feedforward, friction it expects, the torque it watches). Never stepped: it is given what the machine
     /// keeps between steps (`mirror_model`).
@@ -948,6 +950,7 @@ impl Sim {
             fault_energy: 0.0,
             rebuild,
             sound: sound(cfg),
+            sections: crate::carried::Sections::new(cfg)?,
             model,
             pick_refused: None,
             limit_violations,
@@ -2712,7 +2715,10 @@ impl Sim {
         out.tool = None;
         self.machine.scene(&self.state, out);
         let torque: Vec<f64> = self.control.drives.iter().map(|d| d.torque).collect();
+        self.machine.stresses(&self.state, &torque, &mut out.parts);
+        let own = out.arrows.len();
         self.machine.forces(&self.state, &torque, &mut out.arrows);
+        self.sections.stress(&out.arrows[own..], &mut out.parts);
         out.time = self.time();
         // Where the machine draws it, with its deflections as large as the parts'; else where it is.
         out.tool = out.tool.or_else(|| self.tool_point());

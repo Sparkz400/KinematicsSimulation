@@ -846,6 +846,9 @@ pub trait Machine: Send {
     /// or a guide pulls or pushes a part with, where it does. Those on the tool's body add up to its mass times what its
     /// acceleration has over gravity's.
     fn forces(&self, _state: &[f64], _torque: &[f64], _out: &mut Vec<crate::Arrow>) {}
+    /// Gives the scene's `parts` of `state` the stress in them (`Part::stress`) that follows from what moves and holds them
+    /// with the motors at `torque`, where `scene` alone, which knows no torque, could not.
+    fn stresses(&self, _state: &[f64], _torque: &[f64], _parts: &mut [crate::Part]) {}
     /// Where the scene draws the tool when it is at `tool_pose`, in scene coordinates, so that a front end can
     /// draw a path of the tool into the scene. `None` for a machine that has no such mapping.
     fn scene_point(&self, _tool_pose: &[f64]) -> Option<[f64; 3]> {

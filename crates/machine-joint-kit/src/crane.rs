@@ -35,6 +35,7 @@ use sim_components::mech::{HardStop, ShaftFriction};
 use sim_components::rigid::V3;
 use sim_components::transmission::Converter;
 use sim_core::draw::{self, Motor, add};
+use sim_core::scene::Stress;
 use sim_core::{Config, ConfigError, FrameMomentum, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 use std::f64::consts::{PI, TAU};
 
@@ -381,6 +382,16 @@ impl Mechanism for Crane {
         ]
     }
 
+    /// The mast's bending along it as at its foot (`mast.stress`) times phi'' / 3: over its depth, the side it leans to pressed.
+    fn stresses(&self, moving: Moving, parts: &mut [Part]) {
+        let foot = self.stress * self.deflection(moving.q);
+        let pieces = parts.iter().filter(|p| p.id == "mast").count() as f64;
+        for (i, part) in parts.iter_mut().filter(|p| p.id == "mast").enumerate() {
+            // The strip's own z points back along the aisle.
+            let ends = [i, i + 1].map(|k| [0.0, 0.0, foot * shape(k as f64 / pieces)[2] / 3.0, 0.0]);
+            part.stress = Some(Box::new(Stress { size: [self.depth; 2], round: false, ends }));
+        }
+    }
     /// What the driven wheel pushes the crane with, the rail carries it with, the belts hold the lift carriage and the pinion
     /// pushes the fork's upper table with.
     fn forces(&self, moving: Moving, out: &mut Vec<sim_core::Arrow>) {

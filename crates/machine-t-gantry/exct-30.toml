@@ -407,6 +407,8 @@ carriage_at_zero_m = 0.177 # [estimate] the stroke in the middle
 # belt_axes.csv), about 3.9 of them [estimate] for the steel rails, belt and cable chain: 10.9 kg/m of aluminium are
 # 4037 mm^2, I = 4037 mm^2 x (50.8 mm)^2 = 1.04e-5 m^4, with E = 70 GPa.
 bending_stiffness_nm2 = 7.3e5
+# [derived] its section modulus: that I over the 86.3 mm to the edge, 1.04e-5 / 0.0863.
+section_modulus_m3 = 1.2e-4
 # With effects.beam_vertical_mode. [derived] the profile with its rails, without the belt and the chain: the first mode's
 # modal mass is 17/35 of the beam's mass in the middle.
 mass_kg_m = 13.5
@@ -918,6 +920,7 @@ tool_flex.z_axis_bending_stiffness_nm2 = [0.7e4, 2.8e4]
 # Low: 7 kg/m of aluminium at the filled outline's radius of gyration. High: all 14.8 kg/m in a thin wall along the outline
 # (a box of 150 x 171 mm: a radius of gyration of 68.7 mm).
 beam.bending_stiffness_nm2 = [4.7e5, 1.8e6]
+beam.section_modulus_m3 = [7.8e-5, 3.0e-4]
 beam.mass_kg_m = [11.0, 14.8]
 beam.damping_ratio = [0.003, 0.03]
 idler.inertia_kgm2 = [1.0e-6, 4.0e-6]

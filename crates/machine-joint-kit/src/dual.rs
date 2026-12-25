@@ -258,6 +258,15 @@ impl Mechanism for Dual {
             out[start..].iter_mut().for_each(|a| a.pos = add(a.pos, *at));
         }
     }
+    fn stresses(&self, moving: Moving, parts: &mut [Part]) {
+        let count = parts.iter().filter(|p| p.id == "link").count() / 2;
+        let mut links = parts.iter_mut().filter(|p| p.id == "link");
+        for (k, ((arm, ..), q)) in self.each(moving.q).enumerate() {
+            let push = if k == 0 { moving.push } else { [0.0; 3] };
+            let [qd, qdd, force] = [moving.qd, moving.qdd, moving.force].map(|v| &v[k * N..(k + 1) * N]);
+            arm.link_stresses(Moving { q, qd, qdd, force, push }, &mut links.by_ref().take(count));
+        }
+    }
     fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
         self.draw(&self.order(), q, &[], &[], out);
     }

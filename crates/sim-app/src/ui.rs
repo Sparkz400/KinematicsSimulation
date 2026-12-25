@@ -374,6 +374,12 @@ pub struct Overlays {
 }
 
 impl Overlays {
+    /// Whether the edges can be smoothed over time: the motion of every pixel is worked out from the picture, for which low
+    /// quality spares nothing and which goes without parallel lines of sight.
+    pub fn can_steady(&self) -> bool {
+        !self.ortho && self.quality != Quality::Low
+    }
+
     /// The machine alone, without what is written and drawn around it.
     pub fn unmarked(self) -> Self {
         Self {
@@ -1143,7 +1149,14 @@ pub fn view_controls(
             ui.label(tr("ui-view-field")).on_hover_text(tr("ui-view-field-hint"));
             for field in Field::ALL {
                 let id = field.id();
-                let one = ui.radio_value(&mut shown.field, field, tr(&format!("ui-view-field-{id}")));
+                // Before a cycle is analysed there are no settled temperatures.
+                let there = field != Field::Settled || model.cycle_report.is_some() || shown.field == field;
+                let one = egui::RadioButton::new(shown.field == field, tr(&format!("ui-view-field-{id}")));
+                let one = ui.add_enabled(there, one);
+                if one.clicked() {
+                    shown.field = field;
+                }
+                let one = one.on_disabled_hover_text(tr("ui-legend-settled-none"));
                 if field != Field::Off {
                     one.on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
                 }
@@ -1189,7 +1202,7 @@ pub fn view_controls(
             ui.checkbox(&mut shown.travel, tr("ui-view-travel")).on_hover_text(tr("ui-view-travel-hint"));
             ui.checkbox(&mut shown.ortho, tr("ui-view-ortho")).on_hover_text(tr("ui-view-ortho-hint"));
             ui.checkbox(&mut shown.blur, tr("ui-view-blur")).on_hover_text(tr("ui-view-blur-hint"));
-            let steady = ui.add_enabled(!shown.ortho, Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
+            let steady = ui.add_enabled(shown.can_steady(), Checkbox::new(&mut shown.steady, tr("ui-view-steady")));
             steady.on_hover_text(tr("ui-view-steady-hint")).on_disabled_hover_text(tr("ui-view-steady-ortho"));
             let against = crate::live::why_not(view.can_trace, &shown);
             let rays = ui.add_enabled(against.is_none(), Checkbox::new(&mut shown.rays, tr("ui-view-rays")));

@@ -423,11 +423,12 @@ pub fn fit_picture(
     let most = 8192.0;
     let size = Vec2::new(right - left, bottom - top);
     // A picture's edges are smooth already.
-    let oversize = if state.posed.is_some() || state.overlays.steady || live::on(&state) {
-        1.0
-    } else {
-        state.overlays.quality.oversize()
-    };
+    let oversize =
+        if state.posed.is_some() || (state.overlays.steady && state.overlays.can_steady()) || live::on(&state) {
+            1.0
+        } else {
+            state.overlays.quality.oversize()
+        };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
         picture.scale_factor = scale;
@@ -558,7 +559,7 @@ pub fn light_stage(
         ortho,
         // A picture averaged of many has its own (`shoot`).
         blur: state.overlays.blur && state.posed.is_none(),
-        steady: state.overlays.steady && !ortho && state.posed.is_none(),
+        steady: state.overlays.steady && state.overlays.can_steady() && state.posed.is_none(),
         live: live::on(&state),
         reach: (shadows.max(0.1).ln() / 1.25f32.ln()).ceil() as i32,
         // In the hall the floor goes on to its walls and beyond.

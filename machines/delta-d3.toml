@@ -593,6 +593,12 @@ vertical_axis = ""
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn forearms carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] the carbon tube 20 x 1.5 mm of mass.forearm_rod_spin_inertia_kgm2.
+[[section]]
+part = "forearm"
+round_mm = [20.0, 17.0]
+
 [bounds] # [estimate] the range each value may lie in; a line of its own says more
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
