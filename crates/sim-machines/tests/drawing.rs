@@ -570,6 +570,184 @@ fn the_motors_cables_go_round_the_motors() {
     });
 }
 
+/// The machine files whose motors ride on axes or stand at a beam: no cable, chain, tray or bracket of theirs passes through a
+/// part, over all the travel of the straight axes (0, 1/6 .. 1 of each, all with all, the tables at rest) and each table's turn
+/// (the straight axes at their ends and middles). Where a line begins or ends it may be in what it plugs into. Not asked in the
+/// poses that the machine itself is in its beam or its bar across in, which some files allow: each file's number is how many
+/// poses are asked at least, of 343 with three straight axes, 532 with a table on them and 721 with two. And no cable of
+/// theirs hangs: none is lower than 6 cm under the lowest of its machine's other parts.
+#[test]
+fn the_gantries_cables_pass_through_nothing_over_the_travel() {
+    const FILES: [(&str, usize); 10] = [
+        ("corexy", 49),
+        ("dual-gantry", 49),
+        ("five-axis", 240),
+        ("five-axis-table", 370),
+        ("gripper-portal", 240),
+        ("h-bot", 49),
+        ("portal-c", 175),
+        ("rack-gantry", 49),
+        ("screw-portal", 240),
+        ("xyz-portal", 240),
+    ];
+    let asked = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    over_all(|entry| {
+        if !FILES.iter().any(|f| f.0 == entry.id) {
+            return Vec::new();
+        }
+        let sim = Sim::new(entry, &entry.config()).unwrap();
+        let (axes, machine) = (sim.machine.axes().to_vec(), sim.machine);
+        let straight = axes.iter().filter(|a| a.unit == "m").count();
+        let scene_at = |shares: &[f64]| {
+            let at: Vec<f64> = axes
+                .iter()
+                .enumerate()
+                .map(|(i, a)| shares.get(i).map_or(0f64.clamp(a.min, a.max), |s| a.min + s * (a.max - a.min)))
+                .collect();
+            let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+            machine.equilibrium(&at, &mut state, &mut torque);
+            let mut scene = Scene::default();
+            machine.scene(&state, &mut scene);
+            scene.parts
+        };
+        let laid = |p: &Part| ["motor-cable", "cable-chain", "cable-plug", "chain-tray", "chain-arm"].contains(&p.id);
+        const STEPS: usize = 6;
+        let mut poses: Vec<Vec<f64>> = (0..(STEPS + 1).pow(straight as u32))
+            .map(|n| {
+                (0..straight).map(|i| (n / (STEPS + 1).pow(i as u32) % (STEPS + 1)) as f64 / STEPS as f64).collect()
+            })
+            .collect();
+        let grid = poses.len();
+        // Each table over its turn, the straight axes at their ends and middles.
+        let rest: Vec<f64> = axes.iter().map(|a| (0f64.clamp(a.min, a.max) - a.min) / (a.max - a.min)).collect();
+        for turning in straight..axes.len() {
+            for n in 0..3usize.pow(straight as u32) * (STEPS + 1) {
+                let mut pose = rest.clone();
+                for (i, share) in pose.iter_mut().enumerate().take(straight) {
+                    *share = (n / 3usize.pow(i as u32) % 3) as f64 / 2.0;
+                }
+                pose[turning] = (n / 3usize.pow(straight as u32)) as f64 / STEPS as f64;
+                poses.push(pose);
+            }
+        }
+        // What of the machine is in its beam: what always is, is bolted there.
+        let in_beam = |parts: &[Part]| -> std::collections::BTreeSet<(usize, usize)> {
+            // The axis across starts in the slider along the beam too.
+            let slider = parts.iter().position(|p| p.id == "carriage");
+            let of = |ids: &'static [&'static str]| parts.iter().enumerate().filter(move |(_, p)| ids.contains(&p.id));
+            // What rides up and down does so along its own upright bar, the last one.
+            let upright = parts.iter().rposition(|p| p.id == "guide").filter(|_| straight == 3);
+            let level = of(&["beam", "guide"]).filter(|b| Some(b.0) != upright).collect::<Vec<_>>();
+            let drives = of(&["motor", "gearbox", "table"]).flat_map(|m| level.iter().map(move |b| (m, *b, 1e-3)));
+            let bars = of(&["guide", "screw"]).flat_map(|m| {
+                parts.iter().enumerate().filter(|b| b.1.id == "beam" || Some(b.0) == slider).map(move |b| (m, b, 5e-3))
+            });
+            // 5 mm: a bar flush with its slider is on it, however the machine sags.
+            drives.chain(bars).filter(|(m, b, near)| gap(m.1, b.1, 0.0) < *near).map(|(m, b, _)| (m.0, b.0)).collect()
+        };
+        let scenes: Vec<Vec<Part>> = poses.iter().map(|p| scene_at(p)).collect();
+        let within: Vec<_> = scenes.iter().map(|s| in_beam(s)).collect();
+        let always = within[1..grid].iter().fold(within[0].clone(), |a, b| &a & b);
+        // What each tray and bracket (they are drawn in one order) touches in every pose it is bolted to.
+        let touched = |parts: &[Part]| -> std::collections::BTreeMap<(usize, usize), (V3, V3)> {
+            let (held, machine): (Vec<&Part>, Vec<&Part>) =
+                parts.iter().filter(|p| !laid(p) || ["chain-tray", "chain-arm"].contains(&p.id)).partition(|p| laid(p));
+            // 1 mm less on every side: a joint's faces lie on each other.
+            let slim = |p: &Part| {
+                let Shape::Box { size } = p.shape else { return p.clone() };
+                Part { shape: Shape::Box { size: size.map(|s| s - 0.002) }, ..p.clone() }
+            };
+            let held: Vec<Part> = held.into_iter().map(slim).collect();
+            // A tool that dips through its own table (`five-axis`) is the machine's own matter.
+            let tables: Vec<&&Part> = machine.iter().filter(|p| p.id == "table").collect();
+            let dips = |p: &Part| p.id == "tool" && tables.iter().any(|t| gap(p, t, 0.0) < 1e-3);
+            let pairs = held.iter().enumerate().flat_map(|a| machine.iter().enumerate().map(move |b| (a, b)));
+            pairs
+                .filter(|(a, b)| gap(a.1, b.1, 0.0) < 1e-4 && !dips(b.1))
+                .map(|(a, b)| ((a.0, b.0), (a.1.pos, b.1.pos)))
+                .collect()
+        };
+        let bolted = scenes[..grid].iter().zip(&within).filter(|(_, w)| w.is_subset(&always)).map(|(s, _)| touched(s));
+        let bolted =
+            bolted.reduce(|a, b| a.into_iter().filter(|(k, _)| b.contains_key(k)).collect()).unwrap_or_default();
+        // A turned table asks for other places of the straight axes (`machine.tcp`), some beyond their travel: the beam and the
+        // bar across reach 0.1 m and 0.09 m further than the sliders' middles.
+        let travels = |parts: &[Part]| {
+            let of = |id: &'static str, i: usize| parts.iter().filter(move |p| p.id == id).nth(i).unwrap();
+            let on = |slider: &Part, bar: &Part, j: usize, end: f64| {
+                (slider.pos[j] - bar.pos[j]).abs() <= bar.half_extent()[j] - end + 2e-3
+            };
+            straight < 3
+                || on(of("carriage", 0), of("beam", 0), 0, 0.1) && on(of("carriage", 1), of("guide", 0), 1, 0.09)
+        };
+        let mut wrong = std::collections::BTreeMap::new();
+        for ((shares, parts), within) in poses.iter().zip(&scenes).zip(&within) {
+            if !within.is_subset(&always) || !travels(parts) {
+                continue;
+            }
+            *asked.lock().unwrap().entry(entry.id).or_insert(0) += 1;
+            for ((held, met), (at, to)) in touched(parts) {
+                if !bolted.contains_key(&(held, met)) {
+                    let id = parts.iter().filter(|p| !laid(p)).nth(met).unwrap().id;
+                    let what = format!("bracket {held} in a {id}");
+                    wrong.entry(what).or_insert(format!("at {at:.3?}, the axes at {shares:.2?}, the part at {to:.3?}"));
+                }
+            }
+            let lowest = |cable: bool| {
+                let some = parts.iter().filter(|p| (p.id == "motor-cable") == cable);
+                some.map(|p| p.pos[2] - p.half_extent()[2]).fold(f64::INFINITY, f64::min)
+            };
+            if lowest(true) < lowest(false) - 0.06 {
+                wrong.entry("a cable hangs".to_owned()).or_insert(format!("{shares:?}"));
+            }
+            let plugs: Vec<V3> = parts.iter().filter(|p| p.id == "cable-plug").map(|p| p.pos).collect();
+            let before = |i: usize| {
+                i == 0 || parts[i - 1].id != "motor-cable" || {
+                    let Shape::Segment { to, .. } = parts[i - 1].shape else { return true };
+                    norm(sub(to, parts[i].pos)) > 1e-6
+                }
+            };
+            let begins: Vec<V3> =
+                (0..parts.len()).filter(|&i| parts[i].id == "motor-cable" && before(i)).map(|i| parts[i].pos).collect();
+            // Where the axis up runs right through a table (`portal-c`), the cable beside that axis is in the table too, and in
+            // the slider that turns with it: there, within 8 cm of the screw, not asked.
+            let screws: Vec<&Part> = parts.iter().filter(|p| p.id == "screw").collect();
+            let pierced = |p: &Part| p.id == "table" && screws.iter().any(|s| gap(s, p, 0.0) < 1e-3);
+            let on_it = parts.iter().rposition(|p| p.id == "carriage").filter(|_| parts.iter().any(pierced));
+            let beside = |p: &V3| screws.iter().any(|s| (p[0] - s.pos[0]).hypot(p[1] - s.pos[1]) < 0.08);
+            for line in parts.iter().filter(|p| ["motor-cable", "cable-chain"].contains(&p.id)) {
+                let on: Vec<V3> = match line.shape {
+                    Shape::Segment { to, .. } => {
+                        (0..=8).map(|k| add(line.pos, scale(sub(to, line.pos), k as f64 / 8.0))).collect()
+                    }
+                    _ => vec![line.pos],
+                };
+                for (i, other) in parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| !laid(p) || (p.id.starts_with("chain") && line.id == "motor-cable"))
+                {
+                    let holed = pierced(other) || Some(i) == on_it || on_it.is_some() && other.id == "index-mark";
+                    let inside = |p: &&V3| {
+                        norm(sub(**p, nearest(other, **p))) < 1e-9
+                            && !(holed && beside(p))
+                            && !plugs.iter().chain(&begins).any(|e| norm(sub(**p, *e)) < 0.04)
+                    };
+                    if let Some(p) = on.iter().find(inside) {
+                        let what = format!("a {} in a {} {:.2?}", line.id, other.id, other.color);
+                        wrong
+                            .entry(what)
+                            .or_insert(format!("at {p:.3?}, the axes at {shares:.2?}, the part at {:.3?}", other.pos));
+                    }
+                }
+            }
+        }
+        wrong.into_iter().map(|(what, first)| format!("{what} {first}")).collect()
+    });
+    let asked = asked.into_inner().unwrap();
+    assert!(FILES.iter().all(|(file, least)| asked.get(file).is_some_and(|n| n >= least)), "{asked:?}");
+}
+
 /// The hoses of a power unit go over the edge of its lid, never through its tank, wherever the cylinder rides.
 #[test]
 fn the_hoses_keep_out_of_the_tank() {
