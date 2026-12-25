@@ -836,11 +836,18 @@ fn sensitivity(entry: &'static sim_core::MachineEntry) {
         // The table that holds the payload: [mass], the rotary table's [table] or a platform's [platform]. An arm's
         // [arm] has one number beside its lists and its URDF (the palletiser's two more of its payload's swing, an effect
         // that is off), and the crank and cam machines' [mass] the payload alone: there the joints' [joint] comes along,
-        // or the screw press's [ram], whose joint is the nut.
+        // or the screw press's [ram], whose joint is the nut, or the belt conveyor's [belt].
         let cfg = entry.config();
         let group = payload_key(&cfg).split('.').next().unwrap();
         let numbers = cfg.leaves().iter().filter(|(p, v)| p.starts_with(&format!("{group}.")) && v.is_float()).count();
-        let other = if cfg.leaves().iter().any(|(p, _)| p.starts_with("joint.")) { "joint" } else { "ram" };
+        let has = |table: &str| cfg.leaves().iter().any(|(p, _)| p.starts_with(table));
+        let other = if has("joint.") {
+            "joint"
+        } else if has("ram.") {
+            "ram"
+        } else {
+            "belt"
+        };
         let groups: &[&str] = if group == "arm" || numbers < 2 { &[group, other] } else { &[group] };
         // From cold: the ranking and the bounds are judged here, nothing thermal, and the warm start runs every cycle once more.
         let cold = ["--set", "effects.thermal_warm_start=false"];
@@ -2484,12 +2491,12 @@ fn analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why() {
 }
 
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
-/// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 5e5 N, l the
-/// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 5e5) (as the machine's own
-/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.539537e6 N/m,
-/// sqrt(k / m) / (2 pi) = 122.2412 Hz; at x = 0.5 m, k = 1.026256e6 N/m, 65.8222 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
-/// k = 7.800780e5 N/m, 57.3870 Hz. Damping ratio 200 N s/m / (2 m w): 0.021700, 0.040299, 0.046223. (EA / L of the
-/// stretched length gave 122.2046, 65.8025 and 57.3698 Hz.)
+/// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 451250 N, l the
+/// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 451250) (as the machine's own
+/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.194639e6 N/m,
+/// sqrt(k / m) / (2 pi) = 116.1329 Hz; at x = 0.5 m, k = 9.262564e5 N/m, 62.5331 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
+/// k = 7.040660e5 N/m, 54.5194 Hz. Damping ratio 200 N s/m / (2 m w): 0.022841, 0.042419, 0.048654. (EA / L of the
+/// stretched length gives 116.0943, 62.5123 and 54.5013 Hz.)
 #[test]
 fn modes_write_the_resonances_over_the_stroke() {
     for entry in MACHINES {
@@ -2502,7 +2509,7 @@ fn modes_write_the_resonances_over_the_stroke() {
     let rows: Vec<Vec<f64>> =
         text(&out.stdout).lines().skip(1).map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect();
     for (row, by_hand) in
-        rows.iter().zip([[0.0, 122.2412, 0.021700], [0.5, 65.8222, 0.040299], [1.0, 57.3870, 0.046223]])
+        rows.iter().zip([[0.0, 116.1329, 0.022841], [0.5, 62.5331, 0.042419], [1.0, 54.5194, 0.048654]])
     {
         // To the table's rounding: 4 decimals in Hz, 5 in the damping ratio.
         assert!(

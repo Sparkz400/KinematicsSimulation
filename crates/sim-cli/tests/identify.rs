@@ -44,9 +44,10 @@ fn identify_reads_the_example_dataset_and_writes_an_overlay() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let rows = table(&text(&out.stdout), 2);
     let get = |q: &str| rows.iter().find(|r| r.0 == q).unwrap_or_else(|| panic!("{q} missing: {rows:?}")).clone();
-    // The one-motor machine at the motor: rotor 0.3e-4 kg m² plus pulleys, belt and carriage reflected.
+    // The one-motor machine at the motor: the moved mass 6.520 kg (its rotor and pulleys in it) on the pulley of
+    // 19.8944 mm behind a gearbox of 5: 6.520 · 0.0198944² / 25 = 1.032e-4 kg m². The trace's own noise reads 1.031e-4.
     let inertia = get("inertia_kg_m2");
-    assert!((inertia.1 - 1.049e-4).abs() < 0.01e-4 && inertia.2 < 0.01 * inertia.1, "{inertia:?}");
+    assert!((inertia.1 - 1.031e-4).abs() < 0.01e-4 && inertia.2 < 0.01 * inertia.1, "{inertia:?}");
     assert!(get("friction_model_fit_percent").1 > 95.0);
     assert!(get("current_loop_gain").1 > 0.99);
     let header = std::fs::read_to_string(&overlay).unwrap().lines().next().unwrap().to_string();

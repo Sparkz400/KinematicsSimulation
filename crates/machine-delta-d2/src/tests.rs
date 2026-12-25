@@ -9,7 +9,7 @@ const G: f64 = 9.80665;
 use sim_components::{Command, Sim};
 
 fn delta(edits: &[&str]) -> Delta2 {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -500,14 +500,14 @@ fn the_collision_bodies_are_the_plate_and_the_payload_at_the_tool() {
 /// feedforward they carry the friction.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
-    let m = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let m = (ENTRY.build)(&hand_config()).unwrap();
     let mut out = [0.0; 2];
     m.steady_friction(&[0.0, -0.6], &[0.0, -0.5], &mut out);
     for f in out {
         assert!((f - 0.223461).abs() < 1e-5, "{out:?}");
     }
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

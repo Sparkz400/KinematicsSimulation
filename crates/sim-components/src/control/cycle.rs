@@ -102,7 +102,8 @@ const READ_MOST: usize = 256;
 type Knob = (usize, Option<usize>);
 
 /// The load on the motors along planned poses, by the rigid model (`Machine::rigid_motor_torque`) with the machine's own
-/// friction (`Machine::steady_friction`) and the gearbox losses the plan itself counts with (`PlanLimits::gearbox`).
+/// friction (`Machine::steady_friction`), the process (`Machine::process_motor_torque`) and the gearbox losses the plan
+/// itself counts with (`PlanLimits::gearbox`).
 struct Tally<'a> {
     drives: Vec<&'a DriveParams>,
     limits: &'a PlanLimits,
@@ -252,6 +253,7 @@ impl<'a> Tally<'a> {
         let [vel, acc] = rates(poses);
         let mut torque = vec![0.0; n];
         machine.rigid_motor_torque(&angles[1], &w, &alpha, &mut torque);
+        machine.process_motor_torque(&angles[1], &w, &mut torque);
         let mut steady = vec![0.0; n];
         if w.iter().any(|w| *w != 0.0) {
             machine.steady_friction(poses[1], &vel, &mut steady);
@@ -315,7 +317,9 @@ impl<'a> Tally<'a> {
             let shaft = inertia * alpha[m] + through + steady[m];
             let (current, heating) = p.steady_currents(kept * (shaft + p.iron_drag(w[m])), w[m]);
             let loss = p.resistance_at(p.rated_rise) * (heating / kept).powi(2);
-            power[m] = (shaft + p.iron_drag(w[m])) * w[m] + loss;
+            // The winding takes and feeds back at its own back-EMF constant, as the run's does (`Drive::winding_stepped`).
+            let emf = if p.ke > 0.0 { p.ke / p.kt } else { 1.0 };
+            power[m] = emf * (shaft + p.iron_drag(w[m])) * w[m] + loss;
             let sums = &mut self.motors[m];
             sums.torque2 += count * (kept * shaft).powi(2);
             sums.current2 += count * current * current;

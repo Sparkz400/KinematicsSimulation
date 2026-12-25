@@ -793,9 +793,9 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
 }
 
 /// The fit's twist of a train (`Machine::twist_at`) behind a screw whose stiffness follows the nut is the spring's where
-/// the nut is, the rotor's angle over the ratio: the screw axis (fixed-supported, fixed bearing at -0.1 m, root 21.2
-/// mm, E A = 2.06e11 pi 0.0212^2 / 4 = 7.2716e7 N) with 1 N m at the motor and the nut 0.1 and 0.3 m along twists more at
-/// 0.3 by i^2 T 0.2 / (E A) = 314.159^2 0.2 / 7.2716e7 = 2.7146e-4 rad, i = 2 pi / 0.02 m the motor's rad per metre.
+/// the nut is, the rotor's angle over the ratio: the screw axis (fixed-supported, fixed bearing at -0.1 m, root
+/// 21.744 mm, E A = 2.06e11 pi 0.021744^2 / 4 = 7.6496e7 N) with 1 N m at the motor and the nut 0.1 and 0.3 m along twists more at
+/// 0.3 by i^2 T 0.2 / (E A) = 314.159^2 0.2 / 7.6496e7 = 2.5804e-4 rad, i = 2 pi / 0.02 m the motor's rad per metre.
 /// The far end's spring (`twist`) has none of it.
 #[test]
 fn the_fits_twist_behind_a_screw_is_the_springs_at_the_nut() {
@@ -813,9 +813,9 @@ fn the_fits_twist_behind_a_screw_is_the_springs_at_the_nut() {
     };
     let ((ratio, near), (_, far)) = (twist(0.1), twist(0.3));
     assert!((ratio - std::f64::consts::TAU / 0.02).abs() < 1e-9 * ratio, "{ratio}");
-    let ea = 2.06e11 * std::f64::consts::PI * 0.0212f64.powi(2) / 4.0;
+    let ea = 2.06e11 * std::f64::consts::PI * 0.021744f64.powi(2) / 4.0;
     let by_hand = ratio * ratio * 0.2 / ea;
-    assert!((by_hand - 2.7146e-4).abs() < 1e-8, "{by_hand}");
+    assert!((by_hand - 2.5804e-4).abs() < 1e-8, "{by_hand}");
     assert!(((far - near) / by_hand - 1.0).abs() < 1e-6, "{} against {by_hand} by hand", far - near);
     let mut held = [0.0];
     m.twist(&[1.0], &[0.0], &mut held);

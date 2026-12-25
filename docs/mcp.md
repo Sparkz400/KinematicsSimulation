@@ -77,7 +77,7 @@ environment) and no `args` does the same.
 | `get_config` | Values by dotted path, every value under a prefix (`motor.`), or the whole config as TOML |
 | `set_config_values` | Values by dotted path, all or nothing; a misspelt key is refused with the keys it may have meant |
 | `config_diff` | What differs from the machine's default, or from another session |
-| `check_sizing` | Pass or fail per check and motor: value, limit, `margin_share` (share of the limit left, negative where exceeded) and a one-line meaning, the `unit`, the limit's `source` (catalogue, estimate, placeholder, not-stated, ...) and `note`; tightest first. `not_judged` lists the checks asked for but not judged, with why; `on_estimates` the checks whose limit is an estimate, a placeholder or not stated; `left_out` the effects of the real machine that are switched off, with their size where it can be worked out at rest. `passed` is true only where no check failed, none was left unjudged and, with `bands=true`, none failed in its worst case (until 14 December 2026 it ignored the last two). `bands=true` adds the range with each estimate alone at its bounds and `worst_ok` |
+| `check_sizing` | Pass or fail per check and motor: value, limit, `margin_share` (share of the limit left, negative where exceeded) and a one-line meaning, the `unit`, the limit's `source` (catalogue, derived, chosen, estimate, placeholder, not-stated, ...) and `note`; tightest first. `not_judged` lists the checks asked for but not judged, with why; `on_estimates` the checks whose limit is an estimate, a placeholder or not stated; `left_out` the effects of the real machine that are switched off, with their size where it can be worked out at rest. `passed` is true only where no check failed, none was left unjudged and, with `bands=true`, none failed in its worst case (until 14 December 2026 it ignored the last two). `bands=true` adds the range with each estimate alone at its bounds and `worst_ok` |
 | `analyze_cycle` | Per motor peak and RMS torque, peak speed, utilisation of the torque-speed curve, thermal utilisation, winding rise, RMS current, energy in and regenerated; more columns on request |
 | `run_path` | A path given inline (lines, arcs, splines; the format of a [path file](user-guide.md#run-a-path-and-read-path-error)): duration, path error, tracking error, load per motor |
 | `find_motor` | The catalogue search: the top N motors with drive and gearbox, passing and cheapest first, with what each fails and which of its values are estimates |
@@ -196,10 +196,10 @@ mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
 It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavier"}`:
 
 ```json
-{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6296, "rms_torque_nm": 0.1885,
-             "peak_speed_rad_s": 200.6, "utilisation": 0.1662, "thermal_utilisation": 0.1484,
-             "winding_rise_k": 1.60, "rms_current_a": 0.4191, "energy_in_j": 96.0, "energy_regenerated_j": 12.9},
-            {"motor": "b", "peak_torque_nm": 0.4666, "thermal_utilisation": 0.1327, "...": "..."}],
+{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6213, "rms_torque_nm": 0.1871,
+             "peak_speed_rad_s": 201.6, "utilisation": 0.1640, "thermal_utilisation": 0.1473,
+             "winding_rise_k": 1.57, "rms_current_a": 0.4161, "energy_in_j": 95.9, "energy_regenerated_j": 12.5},
+            {"motor": "b", "peak_torque_nm": 0.4592, "thermal_utilisation": 0.1319, "...": "..."}],
  "notes": "utilisation and thermal_utilisation above 1 fail. ... Only one machine (a ball screw bench) was measured; ..."}
 ```
 
@@ -212,7 +212,7 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
            "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
            "unit": "J", "source": "placeholder", "note": "link-full", "margin_share": 0.0},
           {"check": "dc-link-overvoltage", "motor": "a", "meaning": "Highest DC link voltage [V]",
-           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "not-stated",
+           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "estimate",
            "margin_share": 0.1277, "...": "..."}],
  "row_count": 40, "rows_left_out": 37,
  "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
@@ -296,41 +296,43 @@ delta-d3	Delta picker (3 arms)
 
 $ sim-cli verdicts t-gantry
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1469,1.000,ok,1,not-stated,
-motor-thermal,a,1.272,100.0,ok,K,not-stated,
-motor-s1,a,0.1684,1.270,ok,N m,estimate,
+motor-peak,a,0.1633,1.000,ok,1,estimate,
+motor-thermal,a,2.015,100.0,ok,K,estimate,
+motor-s1,a,0.2115,1.270,ok,N m,estimate,
 ...                                      (40 rows)
 
 $ sim-cli verdicts t-gantry --set mass.payload_kg=40 | grep FAIL
-braking-resistor-continuous,b,27.05,20.00,FAIL,W,placeholder,
-settling,,0.0003550,0.0001000,FAIL,m,not-stated,
-belt-least-tension,,0,0,FAIL,N,not-stated,
+braking-resistor-continuous,b,26.97,20.00,FAIL,W,placeholder,
+settling,,0.0003804,0.0001000,FAIL,m,fixed,
+brake-reserve,a,0.8804,0.6154,FAIL,N m,estimate,
+brake-reserve,b,0.8804,0.6154,FAIL,N m,estimate,
+belt-least-tension,,0,0,FAIL,N,chosen,
 
 $ sim-cli verdicts t-gantry --bands
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (rows below without their last five columns)
-motor-peak,a,0.1469,1.000,ok,0.1431,0.1542,ok
-motor-thermal,a,1.272,100.0,ok,1.198,1.446,ok
+motor-peak,a,0.1633,1.000,ok,0.1595,0.1706,ok
+motor-thermal,a,2.015,100.0,ok,1.831,2.302,ok
 ...
 
 $ sim-cli analyze t-gantry --set mass.payload_kg=3.5 --out load.csv
 $ cut -d, -f1-7,11 load.csv
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,winding_rise_k
-a,6.080000,0.629550,0.188476,200.5643,0.1662,0.1484,1.60
-b,6.080000,0.466639,0.168570,200.5542,0.1229,0.1327,1.27
+a,6.080000,0.621348,0.187122,201.6437,0.1640,0.1473,1.57
+b,6.080000,0.459164,0.167545,201.5951,0.1209,0.1319,1.26
 
 $ sim-cli search t-gantry --series 1FK2 --out search.csv
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
 $ cut -d, -f2,4,7,9-11 search.csv | head -3
 motor,drive,mass_kg,result,tightest_check,tightest_utilisation
-1FK2203-2AK,6SL3210-5HE10-4UF0,1.16,ok,gearbox-radial-load,0.4301
-1FK2103-2AH,6SL3210-5HE10-4UF0,1.18,ok,gearbox-radial-load,0.4303
+1FK2203-2AK,6SL3210-5HE10-4UF0,1.16,ok,settling,0.5090
+1FK2103-2AH,6SL3210-5HE10-4UF0,1.18,ok,settling,0.5532
 
 $ sim-cli optimise t-gantry --runs 8
 setting,before,after
 cycle_s,6.0800,3.6220
-dwell_error_peak_m,4.296e-5,4.672e-5
-dwell_angle_error_peak_rad,-0.000e0,-0.000e0
+dwell_error_peak_m,4.965e-5,5.738e-5
+dwell_angle_error_peak_rad,0.000e0,0.000e0
 bands_fastest_cycle_s,,3.6220
 bands_fastest_fails,,
 bands_steps_back,,0
@@ -342,27 +344,27 @@ effects.corner_blending,false,true
 
 $ sim-cli margins t-gantry
 run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_frequency_hz,play_margin_db,result
-,a,178.1,57.7,9.93,1.773,277.3,,ok
-,b,170.5,56.1,9.84,1.768,277.3,,ok
+,a,180.1,53.0,9.54,1.826,277.3,,ok
+,b,167.9,56.4,9.98,1.743,277.3,,ok
 
 $ sim-cli accuracy t-gantry --points 3 --repeats 2 --out acc.csv
-Accuracy along ISO 230-2, axis x [m]: B 2.618e-5, R 2.621e-5, E 5.072e-5, M 3.724e-5, A 5.073e-5 (...)
-Accuracy at the tool along ISO 9283, over the axes in metres: AP 5.625e-5, RP 1.565e-7, vAP 2.618e-5 (...)
+Accuracy along ISO 230-2, axis x [m]: B 2.319e-5, R 2.320e-5, E 5.032e-5, M 3.733e-5, A 5.034e-5 (...)
+Accuracy at the tool along ISO 9283, over the axes in metres: AP 6.128e-5, RP 4.185e-7, vAP 2.319e-5 (...)
 
 $ sim-cli sensitivity single-axis | cut -d, -f1-8 | head -3
 parameter,value,low,high,peak_torque_low,peak_torque_high,rms_torque_low,rms_torque_high
-friction_x.viscous_n_s_m,20.0,10.0,40.0,-0.0443,+0.0883,-0.1381,+0.3016
-gearbox.ratio,5.0,4.0,6.0,+0.1650,-0.0906,+0.1631,-0.0982
+friction_x.viscous_n_s_m,20.0,10.0,40.0,-0.0425,+0.0860,-0.1386,+0.3021
+gearbox.ratio,5.0,4.0,6.0,+0.1551,-0.0981,+0.1568,-0.0943
 
 $ sim-cli analyze t-gantry --path corner.path --out path.csv
 $ cut -d, -f1-3,16-18 path.csv
 motor,cycle_s,peak_torque_nm,path_error_peak_m,path_error_rms_m,tracking_error_peak_m
-a,2.128000,0.542380,1.299e-4,4.397e-5,1.771e-4
-b,2.128000,0.302509,1.299e-4,4.397e-5,1.771e-4
+a,2.128000,0.539364,1.386e-4,4.689e-5,1.861e-4
+b,2.128000,0.300413,1.386e-4,4.689e-5,1.861e-4
 
 $ sim-cli fmu t-gantry --out t.fmu --binary target/release/sim_fmi.dll
 ```
 
 `corner.path` is [`examples/corner.path`](../examples/corner.path) (a line, an arc and a line). In `sensitivity` the
-`_low` and `_high` columns are relative changes (`+0.0883`: 8.8 % more); in `accuracy` the figures are in metres.
+`_low` and `_high` columns are relative changes (`+0.0860`: 8.6 % more); in `accuracy` the figures are in metres.
 Every column is explained in the [user guide](user-guide.md).

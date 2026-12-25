@@ -69,7 +69,7 @@ Der Exit-Code ist 1. Der Motor müsste 500 rad/s drehen; zulässig sind 420.
   `limit`, was das Teil erlaubt. Die Prüfung besteht, solange der Wert auf der richtigen Seite der Grenze bleibt.
 - **Reserve** (Browser): was von der Grenze übrig ist. 0,1 heißt 10 % übrig. Unter 10 % markiert die Seite rot.
 - **Schätzwerte:** Manche Grenzen beruhen auf Werten, die die Hersteller nicht veröffentlichen. Die Motorsuche nennt
-  sie in ihrer Spalte `estimated` (zum Beispiel `motor-winding;motor-pole-pairs;drive-base-load`). Eine Prüfung auf
+  sie in ihrer Spalte `estimated` (zum Beispiel `motor-winding-derived;motor-pole-pairs;drive-base-load`). Eine Prüfung auf
   einem Schätzwert verdient mehr Vorsicht als eine auf Katalogdaten.
 - **Fehlerbänder:** `--bands` prüft noch einmal mit jedem unsicheren Wert an seiner unteren und oberen Grenze:
 

@@ -354,9 +354,9 @@ fn the_linkage_inverse_kinematics_at_a_pose_is_the_hand_calculation() {
 /// Static hold at the centre, 100 mm below the top, as the crate's test works it out: the arm angle from
 /// (e + L_a cos t)^2 + (z + L_a sin t)^2 = L_b^2 by halving, dz/dt per arm = (-L_a cos t + (e + L_a cos t) L_a sin t /
 /// (z + L_a sin t)) / 2. The weight splits each forearm pair (0.6 kg) a half to the elbow and a half to the plate,
-/// however the inertia is split: m_nt = 1.0 + 5 + 2 (1/2) 0.6 = 6.6 kg, m_LG = 1.2 * 0.2 + 0.4 (0.4 + 0.5 * 0.6) =
-/// 0.520 kg m. Each gearbox holds -(g m_LG cos t) + m_nt g dz/dt = -5.098 - 13.270 = -18.368 N m at t = 1.4290 deg
-/// (negative: the arm is held up), the motor that over 20: -0.91840 N m.
+/// however the inertia is split: m_nt = 1.0 + 5 + 2 (1/2) 0.6 = 6.6 kg, m_LG = 0.922 * 0.0607 + 0.4 (0.4 + 0.5 * 0.6)
+/// = 0.33597 kg m. Each gearbox holds -(g m_LG cos t) + m_nt g dz/dt = -3.294 - 13.270 = -16.564 N m at t = 1.4290 deg
+/// (negative: the arm is held up), the motor that over 20: -0.82819 N m.
 #[test]
 fn the_linkage_holds_the_plate_at_the_centre_with_the_hand_calculated_torque() {
     let mut cfg = file().config();
@@ -371,9 +371,9 @@ fn the_linkage_holds_the_plate_at_the_centre_with_the_hand_calculated_torque() {
     }
     let t = 0.5 * (lo + hi);
     let dz = (-la * t.cos() + (e + la * t.cos()) * la * t.sin() / (z + la * t.sin())) / 2.0;
-    let (m_nt, m_lg) = (1.0 + 5.0 + 2.0 * 0.5 * 0.6, 1.2 * 0.2 + 0.4 * (0.4 + 0.5 * 0.6));
+    let (m_nt, m_lg) = (1.0 + 5.0 + 2.0 * 0.5 * 0.6, 0.922 * 0.0607 + 0.4 * (0.4 + 0.5 * 0.6));
     let by_hand = -G * m_lg * t.cos() + m_nt * G * dz;
-    assert!((t.to_degrees() - 1.4290).abs() < 1e-3 && (by_hand + 18.368).abs() < 0.002, "{by_hand} N m");
+    assert!((t.to_degrees() - 1.4290).abs() < 1e-3 && (by_hand + 16.564).abs() < 0.002, "{by_hand} N m");
     let (mut state, mut torque) = (Vec::new(), [0.0; 2]);
     machine.equilibrium(&[0.0, z], &mut state, &mut torque);
     for k in 0..2 {

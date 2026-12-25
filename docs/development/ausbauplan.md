@@ -275,6 +275,8 @@ auf 1e-8 des größten Moments.
 
 **Entwurfsentscheidung: Verhältnisse statt neuer Schlüssel.** Jeder abhängige Wert wird mit dem Verhältnis neu zu alt
 multipliziert. Unveränderte Maße lassen die Konfiguration damit Bit für Bit gleich, und keine ausgelieferte Zahl verschiebt sich.
+(Die Zahlen der Tabelle sind die vom 22. Dezember 2026; seit dem 24. Dezember ist der Arm ein Rohr mit Naben, `[design]` der
+Konfiguration trennt beide Anteile.)
 
 | Wert am 3-Arm-Delta | Gesetz mit λ = L′/L | 0,4 m → 0,5 m |
 | --- | --- | --- |

@@ -28,7 +28,7 @@ choice = [
 ]
 
 # Read by the positioning accuracy test alone (`sim-cli accuracy`): in no cycle.
-not_in_a_cycle = ["lead_error", "thermal_growth"]
+not_in_a_cycle = ["lead_error", "scale_error", "thermal_growth"]
 
 # Each with the values it alone brings in, by the start of their keys: what a result with it on rests on.
 [physics]

@@ -151,6 +151,11 @@ web-part-cup = Suction cup (catalogue)
 web-part-ejector = Ejector (catalogue)
 web-part-bearing = Pulley bearing (catalogue)
 web-part-chain = Roller chain (catalogue)
+web-part-scale = Linear encoder (catalogue)
+web-part-cable_chain = Cable chain (catalogue)
+web-part-buffer = Shock absorber (catalogue)
+web-part-screw_bearing = Screw bearing (catalogue)
+web-part-rope = Wire rope (catalogue)
 # The analyses beside the sizing check, what belongs to an earlier config, and Cancel.
 web-stale = The config or the motion has changed since: this is the result of the earlier one. Run it again.
 web-stale-view = The 3D view and its plots run the config as it was before your change. Restart takes the new one.

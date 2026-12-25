@@ -67,7 +67,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `verdicts(cfg, bands=False, samples=None, seed=1, worst=False, path=None, path_file=None, time_optimal=False, numerics=False)` | the checks; with `bands` their lowest and highest value over the `[bounds]` and whether the worst case passes; with `samples` N runs drawn between the bounds and the share that passed; with `bands=True, worst=True` the worst corner per check: `worst`, `limit`, `worst_ok`, `at_high_bound` and `at_low_bound` (lists of parameters), and `runs`; with `path` (the text of a path file or robot CSV, or with `path_file` a program by that name's extension) the path's run is judged in place of the cycle; with `numerics` also `numerical_error`, `numerical_order` and `undecided` | `sim-cli verdicts [--bands] [--samples N --seed S] [--worst] [--path FILE [--time-optimal]]` |
 | `numerics(cfg, path=None, path_file=None, time_optimal=False)` | how far the numerics may have every figure and check wrong: `figure`, `motor`, `value`, `limit`, `ok`, `undecided` (its room to the limit is smaller than the error), `error`, `sampling_error`, `order`, `unit` | `sim-cli numerics` |
 | `sizing(cfg, supply=None, vendor=None, series="", gearboxes=None, axes=False, motor_id=None, drives="paired", rank_by="cost", duties=None, path=None, path_file=None, time_optimal=False)` | every catalogue motor on the config's cycle, passing and cheapest first; `supply` one of the catalogue's (`"400v"` when left out), `vendor` a maker's supplies or `"all"` makers', with the columns `vendor` and `supply`; `drives` `"paired"`, `"neighbours"` or `"all"`, `rank_by` as `--rank-by` (`"energy"`, `"cost=1,energy=0.5"`, ...), `duties` a duty mix as a list of `(Config, weight)`, the first the config searched on. The columns of the wide table: `rank`, `front`, `cycle_s`, `energy_j`, `thermal_utilisation`, `drive_current_utilisation`, `following_error_m`, `settling_error_m`, `inertia_ratio`, `failing` and `estimated` (lists), `u_<check>` per check (NaN where a candidate has none), `torque_unit` (of `peak_torque_nm`: `"N"` on a machine of linear motors, else `"N m"`, the CLI's trailing column); with `path` each candidate runs the path in place of the cycle | `sim-cli search [--drives] [--rank-by] [--config --config --weights] [--path FILE [--time-optimal]]` |
-| `search_parts(cfg, kind)` | every catalogue part of one kind (`coupling`, `brake`, `pinion`, `rack`, `valve`, `cup`, `ejector`, `bearing`, `chain`) on this cycle, passing first | `sim-cli search --part` |
+| `search_parts(cfg, kind)` | every catalogue part of one kind (`coupling`, `brake`, `pinion`, `rack`, `valve`, `cup`, `ejector`, `bearing`, `chain`, `scale`, `cable_chain`, `buffer`, `screw_bearing` or `rope`) on this cycle, passing first | `sim-cli search --part` |
 | `why(cfg, lang="en")` | where the cycle's time goes (`shares`: `cause`, `segment`, `axis`, `seconds`), how it stands (`base`), the single changes that help (`levers`, each with what the cycle then is and its `config`), and `sentences` | `sim-cli why` |
 | `explain(cfg, lang="en")` | each verdict's formulas with this cycle's numbers: `check`, `motor`, `value`, `limit`, `formula` and `limit_formula` (`text`, `numbers`, `terms`), `section`, `lines` | `sim-cli verdicts --explain` |
 | `stand(cfg, table=[1.4, 0.6, 0.8], profile="8 80x80")`, `profile_choices(cfg, what="stand")` | the stand's `members` as columns, `weight_kg`, `first_modes_hz` and its `config`; every catalogue profile there or as the beam, lightest first | `sim-cli stand` |
@@ -199,10 +199,11 @@ the cycle: peak and RMS torque, thermal utilisation, winding rise, energy and th
 still while you drive: judge the following of your own setpoints yourself.
 
 `crates/sim-py/examples/own_controller.py` is a worked example: it measures the inertia at the motor with two torques
-(1.344e-4 kg m^2 on the belt axis, by hand 6 kg (0.02/5)^2 + 0.26 kg of belt (0.02/5)^2 + 1e-4/25 + 0.3e-4), tunes a
+(1.452e-4 kg m^2 on the belt axis; by hand 6.208 kg with the belt (0.0198944/5)^2 + 1e-4/25 + 0.3e-4 = 1.323e-4, which
+it reads with friction, losses and belt stretch off: the viscous friction differs between the two runs), tunes a
 PD on the motor angle for 20 Hz, runs it at 1 kHz on the move the built-in cascade runs, and prints both runs' load and
-failing checks. The PD needs about the RMS torque of the cascade (0.172 against 0.174 N m) and, having no integrator,
-stops 0.05 rad short against the guides' friction.
+failing checks. The PD needs about the RMS torque of the cascade (0.166 against 0.172 N m) and, having no integrator,
+stops 0.016 rad short against the guides' friction.
 
 ## Parameter sweeps
 

@@ -151,6 +151,11 @@ web-part-cup = Sauger (Katalog)
 web-part-ejector = Ejektor (Katalog)
 web-part-bearing = Lager der Riemenscheibe (Katalog)
 web-part-chain = Rollenkette (Katalog)
+web-part-scale = Längenmessgerät (Katalog)
+web-part-cable_chain = Energiekette (Katalog)
+web-part-buffer = Stoßdämpfer (Katalog)
+web-part-screw_bearing = Spindellager (Katalog)
+web-part-rope = Drahtseil (Katalog)
 # The analyses beside the sizing check, what belongs to an earlier config, and Cancel.
 web-stale = Die Konfiguration oder die Bewegung wurde seither geändert: Dies ist das Ergebnis der früheren. Bitte neu starten.
 web-stale-view = Die 3D-Ansicht und ihre Diagramme laufen mit der Konfiguration vor Ihrer Änderung. „Neustart“ nimmt die neue.

@@ -461,7 +461,11 @@ impl Cylinder {
             // The cushion's bleed screw sits behind the port's meter-out throttle, so that is in series too.
             bleed: throttles.map(|t| Flow::series(&[valve, tube, bleed, t])),
             cushion,
-            stops: HardStop { stiffness: pos("stop_stiffness_n_m")?, damping: nonneg("stop_damping_n_s_m")? },
+            stops: HardStop {
+                stiffness: pos("stop_stiffness_n_m")?,
+                damping: nonneg("stop_damping_n_s_m")?,
+                ..HardStop::NONE
+            },
             seal,
             load: cfg.f64(&at("load_force_n"))?,
             sensor_band: pos("sensor_band_m")?,
@@ -1209,6 +1213,9 @@ impl Machine for Pneumatic {
     }
     fn rigid_motor_torque(&self, angle: &[f64], speed: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.rigid_motor_torque(angle, speed, acc, out)
+    }
+    fn process_motor_torque(&self, angle: &[f64], speed: &[f64], out: &mut [f64]) {
+        self.inner.process_motor_torque(angle, speed, out)
     }
     fn rigid_tensions(&self, tool_pos: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
         self.inner.rigid_tensions(self.own(tool_pos), self.own(tool_acc), out)

@@ -16,9 +16,14 @@ pub enum Source {
     Catalogue,
     /// Measured from the CAD model (`[cad]`).
     Cad,
+    /// Worked out of values with a stated source by a stated calculation (`[derived]`); one an estimate goes into is an
+    /// estimate.
+    Derived,
     /// Fixed by what the check is (a share of 1 of a curve, no tooth jump, the stepper's pull-out angle), or a
     /// requirement the config sets (`[requirement]`: the required life), a choice and no datum that could be wrong.
     Fixed,
+    /// A decision of the design (`[chosen]`: a dimension, the task, a gain), and no datum that could be wrong.
+    Chosen,
     /// Set for this run (`--set`, an edit in the app) on top of the file.
     Set,
     /// No tag says.
@@ -30,12 +35,15 @@ pub enum Source {
 }
 
 impl Source {
-    /// The id the CSV, Python and JSON carry: "catalogue", "cad", "fixed", "set", "not-stated", "estimate", "placeholder".
+    /// The id the CSV, Python and JSON carry: "catalogue", "cad", "derived", "fixed", "chosen", "set", "not-stated",
+    /// "estimate", "placeholder".
     pub fn id(self) -> &'static str {
         match self {
             Source::Catalogue => "catalogue",
             Source::Cad => "cad",
+            Source::Derived => "derived",
             Source::Fixed => "fixed",
+            Source::Chosen => "chosen",
             Source::Set => "set",
             Source::NotStated => "not-stated",
             Source::Estimate => "estimate",
@@ -59,7 +67,9 @@ impl Source {
         [
             ("[placeholder]", Source::Placeholder),
             ("[estimate]", Source::Estimate),
+            ("[chosen]", Source::Chosen),
             ("[requirement]", Source::Fixed),
+            ("[derived]", Source::Derived),
             ("[cad]", Source::Cad),
             ("[catalogue]", Source::Catalogue),
         ]
@@ -147,20 +157,32 @@ impl Origins {
         } else if !parts && brought != before {
             Origin::Parts
         } else {
-            self.tags.get(path).map_or(Origin::None, |t| Origin::Tag(t.clone()))
+            crate::report::mark(&self.tags, path).map_or(Origin::None, |t| Origin::Tag(t.clone()))
         }
     }
 
     pub fn source(&self, path: &str) -> Source {
         match self.of(path) {
             Origin::Set => Source::Set,
-            Origin::Parts => Source::Catalogue,
+            Origin::Parts => self.brought(path, None),
             // A rating no catalogue gearbox brought, kept from the file: whatever its tag, it was not printed for the
             // gearbox named.
             _ if self.gearbox_named && KEPT_GEARBOX_RATINGS.contains(&path) => Source::Estimate,
             Origin::Tag(tag) => Source::of_tag(&tag),
             Origin::None => Source::NotStated,
         }
+    }
+
+    /// The source of a value a part named in `[parts]`, or in motor `id`'s own `[parts.<id>]`, brings.
+    fn brought(&self, path: &str, id: Option<&str>) -> Source {
+        let name = |key: &str| {
+            let of = |path: String| {
+                self.named.get(&path).ok().and_then(|v| v.as_str()).filter(|name| !name.is_empty()).map(String::from)
+            };
+            id.and_then(|id| of(format!("parts.{id}.{key}"))).or_else(|| of(format!("parts.{key}"))).unwrap_or_default()
+        };
+        let derived = crate::catalog::is_worked_out(path, &name("motor"), &name("motor_supply"));
+        if derived { Source::Derived } else { Source::Catalogue }
     }
 
     /// The source of `path` as motor `motor` (its id) sees it: its own `[<table>.<id>]` value where it has one, a value
@@ -173,7 +195,7 @@ impl Origins {
             }
             let seen = crate::catalog::motor_config(&self.resolved, id).ok()?;
             if seen.get(path).ok() != self.resolved.get(path).ok() {
-                return seen.get(path).is_ok().then_some(Source::Catalogue);
+                return seen.get(path).is_ok().then(|| self.brought(path, Some(id)));
             }
         }
         self.resolved.get(path).is_ok().then(|| self.source(path))
@@ -211,6 +233,8 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ),
     ("motor-speed", &["drive.max_speed_rad_s"]),
     ("drive-current", &["ratings.drive_rated_current_a"]),
+    ("buffer-energy", &["hard_stop.buffer_energy_j"]),
+    ("buffer-mass", &["hard_stop.buffer_mass_min_kg", "hard_stop.buffer_mass_max_kg"]),
     ("drive-peak-current", &["ratings.drive_max_current_a"]),
     ("drive-overload", &["ratings.drive_base_load_current_a", "ratings.drive_max_current_a"]),
     ("pulley-torque", &["ratings.pulley_max_torque_nm"]),
@@ -327,6 +351,8 @@ pub const UNITS: &[(&str, &str)] = &[
     ("motor-s1", "N m"),
     ("motor-speed", "rad/s"),
     ("drive-current", "A"),
+    ("buffer-energy", "J"),
+    ("buffer-mass", "1"),
     ("drive-peak-current", "A"),
     ("drive-overload", "1"),
     ("pulley-torque", "N m"),
@@ -845,6 +871,10 @@ mod tests {
         assert_eq!(Source::of_tag("[cad]"), Source::Cad);
         assert_eq!(Source::of_tag("[requirement]"), Source::Fixed);
         assert_eq!(Source::of_tag("[requirement] / [estimate]"), Source::Estimate);
+        assert_eq!(Source::of_tag("[derived]"), Source::Derived);
+        assert_eq!(Source::of_tag("[chosen] / [catalogue]"), Source::Chosen);
+        assert_eq!(Source::of_tag("[derived] / [estimate]"), Source::Estimate);
+        assert!(!Source::Derived.uncertain() && !Source::Chosen.uncertain());
         assert!(Source::Placeholder > Source::Estimate && Source::Estimate > Source::NotStated);
         assert!(!Source::Catalogue.uncertain() && Source::NotStated.uncertain());
     }

@@ -78,6 +78,11 @@ pub fn canonical(cfg: &Config) -> Vec<(String, Value)> {
     out
 }
 
+/// A path of `canonical` without the places in its lists: a list has one mark for all of it (`report::sources`).
+pub fn marked_path(path: &str) -> String {
+    path.split('[').map(|part| part.split_once(']').map_or(part, |(_, rest)| rest)).collect()
+}
+
 /// The hash of a config's values (`canonical`).
 pub fn config_hash(cfg: &Config) -> String {
     let text: String = canonical(cfg).iter().map(|(path, value)| format!("{path} = {value}\n")).collect();
@@ -101,6 +106,8 @@ pub struct Provenance {
     pub config_sha256: String,
     /// The files the config names: the key, the name and the hash of what is in it, or why there is none (`file_hash`).
     pub files: Vec<(String, String, Result<String, &'static str>)>,
+    /// How many of the config's numbers have which source, the surest first.
+    pub counts: Vec<(Source, usize)>,
     /// The values that rest on an estimate or a placeholder, with which of the two: path, value, source.
     pub assumed: Vec<(String, String, Source)>,
     /// The values of which the config does not say where they are from.
@@ -118,6 +125,7 @@ impl Provenance {
             machine: entry.id.to_string(),
             config_sha256: config_hash(resolved),
             files: Vec::new(),
+            counts: Vec::new(),
             assumed: Vec::new(),
             not_stated: Vec::new(),
             effects_off: Vec::new(),
@@ -127,29 +135,40 @@ impl Provenance {
             out.files.push((key, name, hash));
         }
         let mut seen = std::collections::BTreeSet::new();
+        let mut counts = std::collections::BTreeMap::new();
         for (path, value) in canonical(resolved) {
-            // A list has one mark for all of it.
-            let path = path.split('[').next().unwrap_or_default().to_string();
+            let list = path.split('[').next().unwrap_or_default().to_string();
+            let path = marked_path(&path);
             if let Some(effect) = path.strip_prefix("effects.") {
                 if value == Value::Boolean(false) {
                     out.effects_off.push(effect.to_string());
                 }
                 continue;
             }
-            let words = value.is_str() || path == "format_version" || path.starts_with("bounds.");
+            let words = value.is_str() || value.is_bool() || path == "format_version" || path.starts_with("bounds.");
             if words || !seen.insert(path.clone()) {
                 continue;
             }
-            match origins.source(&path) {
+            // A list of tables is set as a whole.
+            let source = if origins.source(&list) == Source::Set { Source::Set } else { origins.source(&path) };
+            *counts.entry(source).or_insert(0) += 1;
+            match source {
                 source @ (Source::Estimate | Source::Placeholder) => {
-                    let value = resolved.get(&path).map_or(String::new(), Value::to_string);
+                    let value = resolved.get(&path).unwrap_or(&value).to_string();
                     out.assumed.push((path, value, source));
                 }
                 Source::NotStated => out.not_stated.push(path),
                 _ => {}
             }
         }
+        out.counts = counts.into_iter().collect();
         Ok(out)
+    }
+
+    /// "catalogue 41, derived 6, ...": how many of the config's numbers have which source.
+    pub fn counts_text(&self, tr: &Translations) -> String {
+        let one = |(source, count): &(Source, usize)| format!("{} {count}", tr.tr(&source.key()));
+        self.counts.iter().map(one).collect::<Vec<_>>().join(", ")
     }
 
     /// What a report says of it, as rows of a table: the config's hash and the assumptions in short.
@@ -161,6 +180,7 @@ impl Provenance {
             let hash = hash.clone().unwrap_or_else(|why| t(&format!("provenance-{why}")));
             rows.push(vec![format!("{} {key}", t("provenance-file")), format!("{name}: {hash}")]);
         }
+        rows.push(vec![t("provenance-counts"), self.counts_text(tr)]);
         let estimates = self.assumed.iter().map(|(path, value, _)| format!("{path} = {value}")).collect();
         rows.push(vec![t("provenance-assumed"), some(estimates)]);
         rows.push(vec![t("provenance-not-stated"), some(self.not_stated.clone())]);
@@ -197,6 +217,8 @@ pub fn table(of: Option<&Provenance>, command: &[String]) -> Table {
     let Some(p) = of else { return out };
     out.insert("machine".into(), text(&p.machine));
     out.insert("config_sha256".into(), text(&p.config_sha256));
+    let counts = p.counts.iter().map(|(source, n)| (source.id().to_string(), Value::Integer(*n as i64)));
+    out.insert("sources".into(), Value::Table(counts.collect()));
     out.insert("effects_off".into(), list(&p.effects_off));
     out.insert("not_stated".into(), list(&p.not_stated));
     let table = |rows: Vec<(String, Value)>| Value::Table(rows.into_iter().collect());
@@ -230,6 +252,12 @@ mod tests {
         assert_eq!(one, hash("format_version = 1\na = { y = [2.0], x = 1.0 }\nb = true\n"));
         assert_eq!(one, sha256([b"a.x = 1.0\na.y[0] = 2.0\nb = true\nformat_version = 1\n".as_slice()]));
         assert_ne!(one, hash("format_version = 1\nb = true\n[a]\nx = 1.0\ny = [2.1]\n"));
+    }
+
+    #[test]
+    fn a_list_has_one_mark_for_all_of_it() {
+        assert_eq!(marked_path("cycle.segment[12].target[0]"), "cycle.segment.target");
+        assert_eq!(marked_path("motor.x.resistance_ohm"), "motor.x.resistance_ohm");
     }
 
     /// A file of exactly the largest size is hashed, one byte more is said to be too large; a folder is no file, and one

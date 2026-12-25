@@ -199,45 +199,45 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 
 ```
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.09854,1.000,ok,1,not-stated,
-motor-thermal,a,0.4402,100.0,ok,K,not-stated,
-motor-s1,a,0.09923,1.270,ok,N m,estimate,
-motor-speed,a,200.4,420.0,ok,rad/s,estimate,
-drive-current,a,0.2206,3.000,ok,A,placeholder,
-drive-peak-current,a,0.8329,10.90,ok,A,placeholder,
-gearbox-radial-load,a,632.2,3800,ok,N,catalogue,
-gearbox-continuous,a,0.3775,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
-gearbox-peak,a,1.323,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476230,20000,ok,h,catalogue,
-gearbox-life,a,66496983836226,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1161,1.000,ok,1,placeholder,
-dc-link-energy,a,1.154,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,170.2,257.6,ok,V,not-stated,
-motor-peak,b,0.09335,1.000,ok,1,not-stated,
-motor-thermal,b,0.4622,100.0,ok,K,not-stated,
-motor-s1,b,0.1017,1.270,ok,N m,estimate,
-motor-speed,b,200.5,420.0,ok,rad/s,estimate,
-drive-current,b,0.2260,3.000,ok,A,placeholder,
-drive-peak-current,b,0.7889,10.90,ok,A,placeholder,
-gearbox-radial-load,b,637.5,3800,ok,N,catalogue,
-gearbox-continuous,b,0.3902,195.0,ok,N m,catalogue,
-gearbox-input-speed,b,1914,6500,ok,rpm,catalogue,
-gearbox-peak,b,1.224,312.0,ok,N m,catalogue,
-pulley-bearing-life,b,474956,20000,ok,h,catalogue,
-gearbox-life,b,60798241145371,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,b,0.1074,1.000,ok,1,placeholder,
-dc-link-energy,b,1.139,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,170.0,257.6,ok,V,not-stated,
-settling,,0.00001352,0.0001000,ok,m,not-stated,
-belt-tension,,347.0,1500,ok,N,placeholder,
-belt-least-tension,,228.6,0,ok,N,not-stated,
-guide-load,,107.9,2000,ok,N,placeholder,
-guide-life,,6789221,20000,ok,h,placeholder,life-above-1e6-h
-thermal-warm-start,,0.000006330,0.1000,ok,K,fixed,
+motor-peak,a,0.1012,1.000,ok,1,estimate,
+motor-thermal,a,0.4478,100.0,ok,K,estimate,
+motor-s1,a,0.1001,1.270,ok,N m,estimate,
+motor-speed,a,201.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.2224,3.000,ok,A,placeholder,
+drive-peak-current,a,0.8558,10.90,ok,A,placeholder,
+gearbox-radial-load,a,632.1,3800,ok,N,catalogue,
+gearbox-continuous,a,0.3850,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1924,6500,ok,rpm,catalogue,
+gearbox-peak,a,1.367,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,479237,20000,ok,h,catalogue,
+gearbox-life,a,61911468414193,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1207,1.000,ok,1,placeholder,
+dc-link-energy,a,1.081,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,169.3,257.6,ok,V,estimate,
+motor-peak,b,0.08992,1.000,ok,1,estimate,
+motor-thermal,b,0.4481,100.0,ok,K,estimate,
+motor-s1,b,0.1001,1.270,ok,N m,estimate,
+motor-speed,b,201.5,420.0,ok,rad/s,estimate,
+drive-current,b,0.2225,3.000,ok,A,placeholder,
+drive-peak-current,b,0.7599,10.90,ok,A,placeholder,
+gearbox-radial-load,b,637.6,3800,ok,N,catalogue,
+gearbox-continuous,b,0.3812,195.0,ok,N m,catalogue,
+gearbox-input-speed,b,1924,6500,ok,rpm,catalogue,
+gearbox-peak,b,1.177,312.0,ok,N m,catalogue,
+pulley-bearing-life,b,478439,20000,ok,h,catalogue,
+gearbox-life,b,65345153957059,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1042,1.000,ok,1,placeholder,
+dc-link-energy,b,1.186,6.205,ok,J,placeholder,
+dc-link-overvoltage,b,170.6,257.6,ok,V,estimate,
+settling,,0.00001540,0.0001000,ok,m,fixed,
+belt-tension,,345.2,1805,ok,N,catalogue,
+belt-least-tension,,227.7,0,ok,N,chosen,
+guide-load,,107.9,23470,ok,N,catalogue,
+guide-life,,1380271965,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.000006646,0.1000,ok,K,fixed,
 ```
 
-Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 0.45 against its 1.28): nothing has to
+Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 0.45 against its 1.27): nothing has to
 be held up against gravity. Signals follow the ids: `axis.y.position`, `motor.a.torque`, `belt.2.tension`, `power.guide_y`, ...
 
 ## The nodes
@@ -702,8 +702,8 @@ and damping, energy and modes follow from the lengths (the crate's `lean_offset`
 the belt's runs ride on the beam's mode w as in the crate (`belt_on_beam`): a run that moves along the vertical axis
 goes down with the carriage whole, one whose length changes with the beam's axis alone tilts from its post's pulley,
 a third of its mass in the kinetic energy and half in the weight, the first moment and the momentum; their weight sags
-the beam and their inertia is in its damping. The T-gantry file: its beam mode in the middle 58.776 Hz (59.32 Hz before
-21 November), its rest sag 60.33 um (58.78), the hand values of `machine_file_lean_beam.rs`; the riding runs must keep
+the beam and their inertia is in its damping. The T-gantry file: its beam mode in the middle 59.717 Hz,
+its rest sag 53.72 um, the hand values of `machine_file_lean_beam.rs`; the riding runs must keep
 their length together (a file whose do not is refused). Both are their crate to 1e-9, alone and together
 (`the_effects_of_a_machine_file_are_its_crates`, `the_file_and_the_crate_agree_with_the_beam_mode_at_a_leaning_state`,
 with the offset on and off, and the modes, `the_t_gantry_file_tells_its_crates_modes`).

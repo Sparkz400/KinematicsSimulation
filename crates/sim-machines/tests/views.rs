@@ -153,7 +153,7 @@ fn belt_sections_have_the_pretension_at_rest_and_carry_the_weight_in_a_static_ho
             continue;
         }
         assert!(sections.len() >= 2, "{}", entry.id);
-        let (p, ea) = (300.0, 5.0e5);
+        let (p, ea) = (300.0, 451250.0);
         for section in &sections {
             assert_eq!(section.pretension, p);
             let tension = signal(&sim, &format!("{}.tension", section.id));
@@ -180,9 +180,9 @@ fn belt_sections_have_the_pretension_at_rest_and_carry_the_weight_in_a_static_ho
             let weight = 6.0 * g * 0.5;
             assert!((t[1] - t[0] - weight).abs() < 1e-6, "{}: {t:?} against {weight} N", entry.id);
         } else {
-            // Z axis and payload, 5 + 2 kg, and the belt's vertical runs, 0.1 kg/m (4 * 0.15 + 2 * 0.5) m = 0.16 kg:
-            // 70.2156 N.
-            let weight = 7.16 * g;
+            // Z axis and payload, 5 + 2 kg, and the belt's vertical runs, 0.08 kg/m (4 * 0.15 + 2 * 0.5) m = 0.128 kg:
+            // 69.9018 N.
+            let weight = 7.128 * g;
             assert!(
                 (2.0 * t[1] - t[0] - t[2] - weight).abs() < 1e-6 && (t[0] - t[2]).abs() < 1e-6,
                 "{}: {t:?} against {weight} N",

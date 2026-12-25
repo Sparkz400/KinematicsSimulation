@@ -15,7 +15,7 @@ fn study(settings: &[&str], drive: &str) -> Result<Findings, ConfigError> {
     settings.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
     let mut named = cfg.clone();
     named.set("parts.drive", drive.into()).unwrap();
-    electrics::study(entry, &named, &cfg)
+    electrics::study(entry, &named, &sim_components::catalog::resolve(entry, &named)?)
 }
 
 fn row<'a>(found: &'a Findings, quantity: &str) -> &'a Finding {
@@ -89,15 +89,16 @@ fn a_cabinet_too_warm_needs_a_fan_or_a_cooler() {
     let hot = study(&["cabinet.other_heat_w = 500.0", "cabinet.ambient_c = 45.0"], "").unwrap();
     assert!((row(&hot, "cooling_power").value - (heat + 54.89)).abs() < 1e-6, "{}", hot.csv());
     assert!(hot.rows.iter().all(|r| r.quantity != "fan_airflow"));
-    // With the braking resistor in it, its heat comes on top; a small DC link leaves it some.
-    let small = "ratings.dc_link_capacitance_uf = 47.0";
-    let braking = study(&["cabinet.other_heat_w = 500.0", "cabinet.resistor_inside = true", small], "").unwrap();
-    let resistor = row(&braking, "resistor_heat").value;
-    assert!(
-        resistor > 0.1 && (row(&braking, "cabinet_heat").value - heat - resistor).abs() < 0.05 * resistor,
-        "{}",
-        braking.csv()
-    );
+    // With the braking resistor in it, its heat comes on top; a small DC link leaves it some where the gear's drag and the
+    // stiction do not take the braking energy first.
+    let of = |inside: &str| {
+        let free = ["effects.gearbox_drag = false", "effects.motor_stiction = false"];
+        study(&[free[0], free[1], "ratings.dc_link_capacitance_uf = 47.0", inside], "").unwrap()
+    };
+    let (outside, inside) = (of("cabinet.resistor_inside = false"), of("cabinet.resistor_inside = true"));
+    let resistor = row(&inside, "resistor_heat").value;
+    let more = row(&inside, "cabinet_heat").value - row(&outside, "cabinet_heat").value;
+    assert!(resistor > 0.1 && near(more, resistor, 1e-9), "{more}\n{}", inside.csv());
     // A cool one needs neither.
     let cool = study(&["cabinet.other_heat_w = 0.0"], "").unwrap();
     assert!(cool.rows.iter().all(|r| r.quantity != "cooling_power"), "{}", cool.csv());
@@ -148,7 +149,8 @@ fn cables_beyond_the_tables_are_refused_by_their_key() {
 /// the bimetal switches off within an hour, and 1.30 times 500 A: never.
 #[test]
 fn a_breaker_s_bimetal_at_its_limits() {
-    assert_eq!(electrics::breaker(11.0, 20.0, 14.4 * 14.4, 1.0), 13.0);
+    // In a cabinet at 40 °C it keeps 0.94 of its rated current: 13.8 A are too few, the next size's 17.0 A are enough.
+    assert_eq!([1.0, 0.94].map(|keeps| electrics::breaker(11.0, 20.0, 14.4 * 14.4, keeps)), [13.0, 16.0]);
     let feed = electrics::Feed { to_earth_v: 230.0, short_circuit_a: 1e4, length_m: 20.0, let_through_a2s: 55e3 };
     assert_eq!([300.0, 500.0].map(|rated| feed.off_after(2.5, rated)), [3600.0, f64::INFINITY]);
 }

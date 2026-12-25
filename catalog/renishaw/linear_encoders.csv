@@ -1,0 +1,7 @@
+part_number,vendor,kind,accuracy_m,accuracy_length_m,interpolation_error_m,measuring_step_m,max_measuring_length_m,max_speed_m_s
+RESOLUTE-RTLA30,renishaw,absolute,0.000005,1,0.00000004,0.000000001,21,100
+RESOLUTE-RELA30,renishaw,absolute,0.000001,1,0.00000004,0.000000001,1.7,100
+RESOLUTE-RSLA30-1M,renishaw,absolute,0.0000015,1,0.00000004,0.000000001,1,100
+RESOLUTE-RSLA30-2M,renishaw,absolute,0.00000225,2,0.00000004,0.000000001,2,100
+RESOLUTE-RSLA30-3M,renishaw,absolute,0.000003,3,0.00000004,0.000000001,3,100
+RESOLUTE-RSLA30-5M,renishaw,absolute,0.000004,5,0.00000004,0.000000001,5,100

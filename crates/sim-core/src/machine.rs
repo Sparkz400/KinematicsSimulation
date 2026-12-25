@@ -431,6 +431,9 @@ pub trait Machine: Send {
     fn feedforward_torque_moving(&self, tool_pos: &[f64], _tool_vel: &[f64], tool_acc: &[f64], out: &mut [f64]) {
         self.feedforward_torque(tool_pos, tool_acc, out);
     }
+    /// Adds what the motors give against the process (a cut, a press force) at motor angles and speeds, which
+    /// `rigid_motor_torque` leaves out as a drive does not know it: for the plan that judges the cycle's load.
+    fn process_motor_torque(&self, _angle: &[f64], _speed: &[f64], _out: &mut [f64]) {}
     /// The motor torques of the same rigid, loss-free model at motor angles, speeds and accelerations: what fitting a
     /// trace in the motors' own coordinates needs (`identify::fit_joints`). By default through the tool: its pose by
     /// `forward`, its speed and acceleration by central differences along the motors' motion over ±0.1 ms, then

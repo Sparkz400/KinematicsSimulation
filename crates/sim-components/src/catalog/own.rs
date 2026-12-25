@@ -26,9 +26,9 @@ struct Kind {
 }
 
 /// How many of `KINDS`, the first ones, a maker the catalogue does not have can bring.
-const NEW_KINDS: usize = 19;
+const NEW_KINDS: usize = 24;
 
-const KINDS: [Kind; 23] = [
+const KINDS: [Kind; 28] = [
     Kind {
         begins: "motors_",
         like: "beckhoff/motors_am8000.csv",
@@ -145,6 +145,41 @@ const KINDS: [Kind; 23] = [
         begins: "roller_chains.csv",
         like: "iwis/roller_chains.csv",
         schema: schema!("roller_chain"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "linear_encoders.csv",
+        like: "heidenhain/linear_encoders.csv",
+        schema: schema!("linear_encoder"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "cable_chains.csv",
+        like: "igus/cable_chains.csv",
+        schema: schema!("cable_chain"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "shock_absorbers.csv",
+        like: "ace/shock_absorbers.csv",
+        schema: schema!("shock_absorber"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "screw_bearings.csv",
+        like: "skf/screw_bearings.csv",
+        schema: schema!("bearing"),
+        part: Some("screw"),
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "wire_ropes.csv",
+        like: "certex/wire_ropes.csv",
+        schema: schema!("wire_rope"),
         part: None,
         key: &["part_number"],
     },
@@ -470,6 +505,46 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
             need("pitch_m")?;
             need("mass_kg_m")?;
             need("min_tensile_strength_n")?;
+        }
+        "linear_encoders.csv" => {
+            let (grade, step) = (need("accuracy_m")?, need("measuring_step_m")?);
+            say(step < grade, format!("measuring_step_m = {step}, accuracy_m = {grade}"))?;
+            need("accuracy_length_m")?;
+            need("interpolation_error_m")?;
+            need("max_measuring_length_m")?;
+        }
+        "cable_chains.csv" => {
+            let (inner, outer) = (need("inner_width_m")?, need("outer_width_m")?);
+            say(inner < outer, format!("inner_width_m = {inner}, outer_width_m = {outer}"))?;
+            need("bend_radius_m")?;
+            need("mass_kg_m")?;
+            need("clearance_fill_kg_m")?;
+        }
+        "shock_absorbers.csv" => {
+            need("stroke_m")?;
+            need("energy_per_stroke_j")?;
+            need("return_force_max_n")?;
+            let (least, most) = (need("min_effective_mass_kg")?, need("max_effective_mass_kg")?);
+            say(least < most, format!("min_effective_mass_kg = {least}, max_effective_mass_kg = {most}"))?;
+        }
+        "screw_bearings.csv" => {
+            let (d, outer) = (need("bore_m")?, need("outside_diameter_m")?);
+            say(d < outer, format!("bore_m = {d}, outside_diameter_m = {outer}"))?;
+            for column in [
+                "dynamic_load_rating_n",
+                "static_load_rating_n",
+                "axial_stiffness_n_m",
+                "preload_n",
+                "limiting_speed_rad_s",
+            ] {
+                need(column)?;
+            }
+        }
+        "wire_ropes.csv" => {
+            let (area, force) = (need("metallic_area_m2")?, need("min_breaking_force_n")?);
+            let most = area * need("rope_grade_pa")?;
+            say(force <= most, format!("min_breaking_force_n = {force}, A R = {most:.0}"))?;
+            need("mass_kg_m")?;
         }
         "stepper_motors.csv" => {
             for column in ["phase_resistance_ohm", "phase_inductance_h", "rotor_inertia_kgm2", "pole_pairs"] {

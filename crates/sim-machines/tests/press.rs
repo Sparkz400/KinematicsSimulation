@@ -111,7 +111,7 @@ fn the_force_swings_on_where_its_margin_ends() {
     assert!(dies < 1e-9 && grows > 1e-5, "{dies} {grows}");
 }
 
-/// 20 % of the motor's 3.8 N m through the ratio 5 on the pulley of 20 mm radius: 0.76 * 5 / 0.02 = 190 N at the stop.
+/// 20 % of the motor's 3.8 N m through the ratio 5 on the pulley of 19.8944 mm radius: 0.76 * 5 / 0.0198944 = 191.01 N at the stop.
 /// Without the limit the same way presses with what the motor has.
 #[test]
 fn at_the_stop_the_axis_pushes_with_its_limited_torque() {
@@ -128,7 +128,7 @@ fn at_the_stop_the_axis_pushes_with_its_limited_torque() {
     }
     let p = sim.control.pressed()[0].clone();
     assert!(p.found && p.travel < 0.11, "{p:?}");
-    assert!(!held.is_empty() && (held[held.len() - 1] - 190.0).abs() < 1.0, "{:?}", held.last());
+    assert!(!held.is_empty() && (held[held.len() - 1] - 191.01).abs() < 1.0, "{:?}", held.last());
     // On its way back it leaves the stop and reaches its target.
     sim.run(0.4, |_| ());
     assert!(sim.workpiece_force == 0.0, "{}", sim.workpiece_force);

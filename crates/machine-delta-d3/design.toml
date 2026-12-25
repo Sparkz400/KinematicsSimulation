@@ -14,26 +14,28 @@ stays = [
     "mass.payload_kg",
 ]
 
-# A longer arm of the same tube (round, uniform). Its mass and centre go with L, its inertia about the shoulder m L^2 / 3
-# with L^3. Its stiffnesses are a cantilever's: 3 E I / L as a turn about the shoulder, 3 E I / L^3 as a move across.
+# A longer arm of the same tube (round, uniform). Of its 0.531 kg the tube is 0.187 kg (a share of 0.352)
+# and goes with L, the hub stays; of its inertia about the shoulder the tube's m L^2 / 3 is a share of 0.966 and goes with
+# L^3. Its centre is the tube's moment over both masses, near the shipped size L^(2 - 0.352) (within 6 % from half to twice
+# the length). Its stiffnesses are a cantilever's: 3 E I / L as a turn about the shoulder, 3 E I / L^3 as a move across.
 # The dampings keep the damping ratio, 2 zeta sqrt(k m), with what vibrates mostly the elbow block and the forearms' share
-# on it (0.38 kg against 33 / 140 of the tube, 0.21 kg), which stay as they are: across, sqrt(L^-3); in the plane, that mass's
+# on it (0.38 kg against 33 / 140 of the tube, 0.04 kg), which stay as they are: across, sqrt(L^-3); in the plane, that mass's
 # inertia about the shoulder goes with L^2, so sqrt(L^-1 L^2).
 [[dimension]]
 key = "geometry.upper_arm_m"
 min = 0.2
 max = 0.8
 scales = [
-    { key = "mass.upper_arm_kg", power = 1.0 },
-    { key = "mass.upper_arm_cg_m", power = 1.0 },
-    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+    { key = "mass.upper_arm_kg", power = 1.0, share = 0.352 },
+    { key = "mass.upper_arm_cg_m", power = 1.65 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0, share = 0.966 },
     { key = "upper_arm.bending_stiffness_nm_rad", power = -1.0 },
     { key = "upper_arm.lateral_stiffness_n_m", power = -3.0 },
     { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
     { key = "upper_arm.lateral_damping_n_s_m", power = -1.5 },
 ]
 
-# Longer forearms of the same tube. Of the pair's 0.5 kg the two tubes are 0.3 kg (0.15 kg each, default.toml), the ball
+# Longer forearms of the same tube. Of the pair's 0.5 kg the two tubes are 0.26 kg (0.128 kg each, default.toml), the ball
 # cups the rest. The longest is set by buckling, which no check looks at: Euler's pi^2 E I / L^2 of the 20 x 1.5 mm tube,
 # E 100 GPa and I = pi (20^4 - 17^4) / 64 = 3754 mm^4, is 4105 N at 0.95 m and 1647 N at 1.5 m. With the rated payload at
 # 50 m/s^2 along all three axes at once a rod carries at most 390 N in the shipped size and 660 N in the sizes this file
@@ -43,7 +45,7 @@ key = "geometry.forearm_m"
 min = 0.475
 max = 1.5
 scales = [
-    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.6 },
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.51 },
     { key = "mass.forearm_rod_spin_inertia_kgm2", power = 1.0 },
 ]
 

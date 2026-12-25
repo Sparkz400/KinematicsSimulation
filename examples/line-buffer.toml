@@ -5,7 +5,7 @@ seed = 1
 time_s = 36000.0
 repeats = 8
 
-[[belt]]
+[[belt]] # [chosen] the line
 name = "in"
 length_m = 2.0
 speed_m_s = 0.3
@@ -13,17 +13,17 @@ parts_per_min = 50.0
 arrival = "random"
 min_spacing_m = 0.08
 
-[[machine]]
+[[machine]] # [estimate] no field data behind it
 name = "picker"
 machine = "delta-d3"
 config = "../crates/machine-delta-d3/conveyor.toml"
 belt = "in"
-at_m = 0.5
+at_m = 0.5 # [chosen] how the parts are wired and where they sit
 into = "rack"             # it places into this buffer, and waits where the buffer is full
 mtbf_s = 3600.0           # on average it runs this long between two breakdowns, and a repair takes this long
 mttr_s = 180.0
 
-[[buffer]]
+[[buffer]] # [chosen] the line
 name = "rack"
 capacity = 100            # parts
 at_m = [2.5, 0.0, 0.0]    # where the machines after it take their parts

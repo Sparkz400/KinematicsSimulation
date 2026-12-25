@@ -84,9 +84,27 @@ pub const LOSSY_EFFECTS: [&str; 7] = [
 const AXIS_IDS: [&str; 6] = ["x", "y", "z", "rx", "ry", "rz"];
 const AXIS_KEYS: [&str; 6] = ["axis-x", "axis-y", "axis-z", "axis-rx", "axis-ry", "axis-rz"];
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 6] = [
+    "screw.root_diameter_m = 0.0212",
+    "screw.nut_stiffness_n_m = 4.0e+08",
+    "screw.preload_n = 600.0",
+    "screw.dynamic_load_rating_n = 13000.0",
+    "screw.static_load_rating_n = 26000.0",
+    "screw.max_dn = 70000.0",
+];
+
+/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
+pub fn hand_config() -> Config {
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -380,9 +398,10 @@ impl Hexapod {
             HardStop {
                 stiffness: cfg.positive("leg.stop_stiffness_n_m")?,
                 damping: cfg.non_negative("leg.stop_damping_n_s_m")?,
+                ..HardStop::NONE
             }
         } else {
-            HardStop { stiffness: 0.0, damping: 0.0 }
+            HardStop::NONE
         };
         let mut joint = RotaryJoint::with(cfg, friction, stops, (0.0, geo.stroke))?;
         // The mesh friction's bristle capped by the lighter of the rotor and what the nut moves at least: the platform

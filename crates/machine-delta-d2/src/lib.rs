@@ -66,9 +66,21 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(Delta2::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 3] =
+    ["mass.upper_arm_kg = 1.2", "mass.upper_arm_cg_m = 0.2", "mass.upper_arm_inertia_kgm2 = 0.064"];
+
+/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
+pub fn hand_config() -> Config {
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

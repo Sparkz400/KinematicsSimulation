@@ -2442,6 +2442,14 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         self.rigid_split_torque(angle, speed, acc, acc, out);
     }
 
+    fn process_motor_torque(&self, angle: &[f64], speed: &[f64], out: &mut [f64]) {
+        let ratio = |k: usize| self.joints[k].drive.ratio();
+        let joint = |x: &[f64]| -> Vec<f64> { (0..self.n()).map(|k| x[k] / ratio(k)).collect() };
+        for (k, torque) in self.process(&joint(angle), &joint(speed)).iter().enumerate() {
+            out[k] -= torque / ratio(k);
+        }
+    }
+
     /// Elastic: the gearbox's static twist under what reaches it, (torque − J_rotor acc) i at the joint (ripple, motor
     /// friction and the gearbox's losses and damping left out), times the ratio. Zeros where the joints are rigid.
     /// Behind a screw whose stiffness follows the nut, the far end's: `twist_at` has the nut's place.

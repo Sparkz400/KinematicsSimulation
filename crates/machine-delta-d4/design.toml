@@ -24,9 +24,9 @@ key = "geometry.upper_arm_m"
 min = 0.2
 max = 0.8
 scales = [
-    { key = "mass.upper_arm_kg", power = 1.0 },
-    { key = "mass.upper_arm_cg_m", power = 1.0 },
-    { key = "mass.upper_arm_inertia_kgm2", power = 3.0 },
+    { key = "mass.upper_arm_kg", power = 1.0, share = 0.352 },
+    { key = "mass.upper_arm_cg_m", power = 1.65 },
+    { key = "mass.upper_arm_inertia_kgm2", power = 3.0, share = 0.966 },
     { key = "upper_arm.bending_stiffness_nm_rad", power = -1.0 },
     { key = "upper_arm.lateral_stiffness_n_m", power = -3.0 },
     { key = "upper_arm.bending_damping_nm_s_rad", power = 0.5 },
@@ -44,7 +44,7 @@ key = "geometry.forearm_m"
 min = 0.475
 max = 1.5
 scales = [
-    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.6 },
+    { key = "mass.forearm_pair_kg", power = 1.0, share = 0.51 },
     { key = "mass.forearm_rod_spin_inertia_kgm2", power = 1.0 },
     { key = "shaft.min_length_m", power = 1.0, share = 0.704 },
     { key = "shaft.max_length_m", power = 1.0, share = 0.704 },

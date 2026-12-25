@@ -1,0 +1,53 @@
+schema_version = 1
+class = "wire_rope"
+key = ["part_number"]
+notes = '''
+Read by: parts.rope (sim-components catalog/elements.rs); the check certex_ropes_are_plausible.
+Ropes to EN 12385-4. part_number is the series, the diameter in mm and the rope grade in N/mm2: S33-6-1960. order_code is Certex' own number of the right-hand lay (sZ); the left-hand one has the same values.
+min_breaking_force_n is the least breaking force of the rope, metallic_area_m2 the steel in its section. No modulus of elasticity is printed: the simulator's estimate is in docs/catalogue.md.
+'''
+
+[[sources]]
+id = "certex_525706"
+document = 'Certex, product sheet Ropetex S14, 6x19M-FC'
+date = "2026-12"
+locator = 'productpage 525706, table "Technical data"'
+method = "script:tools/extract_certex_ropes.py"
+url = "https://www.certex.de/en_GB/download/productpage/525706"
+retrieved = "2026-12-24"
+
+[[sources]]
+id = "certex_525757"
+document = 'Certex, product sheet Ropetex S33, 6x19M-WSC'
+date = "2026-12"
+locator = 'productpage 525757, table "Technical data"'
+method = "script:tools/extract_certex_ropes.py"
+url = "https://www.certex.de/en_GB/download/productpage/525757"
+retrieved = "2026-12-24"
+
+[[sources]]
+id = "certex_525727"
+document = 'Certex, product sheet Ropetex S16, 6x36WS-FC'
+date = "2026-12"
+locator = 'productpage 525727, table "Technical data"'
+method = "script:tools/extract_certex_ropes.py"
+url = "https://www.certex.de/en_GB/download/productpage/525727"
+retrieved = "2026-12-24"
+
+[[sources]]
+id = "certex_542196"
+document = 'Certex, product sheet Ropetex S65, 6x36WS-IWRC'
+date = "2026-12"
+locator = 'productpage 542196, table "Technical data"'
+method = "script:tools/extract_certex_ropes.py"
+url = "https://www.certex.de/en_GB/download/productpage/542196"
+retrieved = "2026-12-24"
+
+[[sources]]
+id = "certex_592008"
+document = 'Certex, product sheet Stainless Steel Wire Rope SS 6x7-WSC'
+date = "2026-12"
+locator = 'productpage 592008, table "Technical data"'
+method = "script:tools/extract_certex_ropes.py"
+url = "https://www.certex.de/en_GB/download/productpage/592008"
+retrieved = "2026-12-24"

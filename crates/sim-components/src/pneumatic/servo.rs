@@ -469,9 +469,9 @@ impl Cylinder {
     pub(super) fn servo_signals(&self, s: &[f64], out: &mut Vec<f64>) {
         let Some(servo) = &self.servo else { return };
         let k = &servo.kept;
-        let both = servo.margins.get_or_init(|| {
-            [0.0, 1.0].map(|share| Self { payload_share: share, ..self.clone() }.loop_margins(servo))
-        });
+        let both = servo
+            .margins
+            .get_or_init(|| [0.0, 1.0].map(|share| Self { payload_share: share, ..self.clone() }.loop_margins(servo)));
         let margins = both[(self.payload_share > 0.0) as usize];
         let hz = self.spring(s[X], self.gas(s)[0]).max(0.0).sqrt() / TAU;
         out.extend([k.set[0], k.error, k.rest_error, k.command, k.asked.abs(), hz]);

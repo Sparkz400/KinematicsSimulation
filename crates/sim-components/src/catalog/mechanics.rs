@@ -308,6 +308,8 @@ fn apply_screw(cfg: &mut Config, r: &Row) -> Result<(), ConfigError> {
         if number(r, "max_length_m").is_some_and(|max| cfg.f64(&format!("{t}.length_m")).is_ok_and(|l| l > max)) {
             return Err(ConfigError::Invalid(format!("{t}.length_m")));
         }
+        let own = |key: &str| cfg.f64(&format!("{t}.{key}")).ok().filter(|v| *v > 0.0);
+        let share = own("preload_n").zip(own("dynamic_load_rating_n")).map(|(p, c)| p / c);
         for (key, column) in [
             ("lead_m", "lead_m"),
             ("nominal_diameter_m", "nominal_diameter_m"),
@@ -317,12 +319,18 @@ fn apply_screw(cfg: &mut Config, r: &Row) -> Result<(), ConfigError> {
         ] {
             set(cfg, &format!("{t}.{key}"), need(column)?)?;
         }
-        for (key, column) in [
-            ("nut_stiffness_n_m", "axial_stiffness_n_m"),
-            ("preload_n", "preload_n"),
-            ("efficiency", "efficiency"),
-            ("max_dn", "max_dn"),
-        ] {
+        let (stiffness, preload) = (number(r, "axial_stiffness_n_m"), number(r, "preload_n"));
+        if let (Some(k), Some(at)) = (stiffness, preload) {
+            // The preload is the design's choice, as a share of C: the named nut has the config's share, up to the
+            // preload its stiffness is printed at.
+            let p = share.map_or(at, |s| (s * need("dynamic_load_rating_n").unwrap_or(0.0)).min(at));
+            let k = if p < 0.999 * at { 0.8 * k * (p / at).cbrt() } else { k };
+            set_if_present(cfg, &format!("{t}.nut_stiffness_n_m"), k)?;
+            set_if_present(cfg, &format!("{t}.preload_n"), p)?;
+        } else if let Some(k) = stiffness {
+            set_if_present(cfg, &format!("{t}.nut_stiffness_n_m"), k)?;
+        }
+        for (key, column) in [("efficiency", "efficiency"), ("max_dn", "max_dn")] {
             if let Some(value) = number(r, column) {
                 set_if_present(cfg, &format!("{t}.{key}"), value)?;
             }
