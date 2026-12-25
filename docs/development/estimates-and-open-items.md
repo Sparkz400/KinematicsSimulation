@@ -1,10 +1,9 @@
 # What is estimated, chosen, left out or unverified
 
-State: 17 November 2026, after the physics audit (about 95 findings), its fixes, and the stage that
-modelled the effects the code had only named in `shortcut:` comments (133 comments, 24 left). This file
-lists everything that is **not taken from reality or not derived**: values without a source, rules
-somebody chose, what the models still leave out and how large that is, and what no run has checked.
-It replaces the list of 16 November.
+State: 25 December 2026, the round for 1.2.1 (branch `perfekt`). First written on 17 November 2026 after the physics
+audit; dates in the text say when a figure was taken. This file lists everything that is **not taken from reality or not
+derived**: values without a source, rules somebody chose, what the models still leave out and how large that is, and
+what no run has checked. Sections 9 and 10 and the lists headed "Fixed" are history.
 
 Words used: **estimate** (a value with no source, chosen to be plausible), **chosen** (a rule that is
 defensible but not derived from physics or a standard), **left out** (the model knowingly omits it;
@@ -23,7 +22,7 @@ These need data that no vendor publishes, or a measurement on hardware.
 | S3 duty line in the torque-speed chart | `charts.rs` | No catalogue the simulator reads prints S3 data. |
 | Standstill values of Yaskawa and Mitsubishi motors, rated torque of SEW CMP | `catalog.rs` | The makers print only one of the two; the other stands in (overstates what the motor carries at speed by a few per cent). |
 | Winding resistance of motors whose maker prints none; base-load current of drives | `catalog.rs` | The 1FK2 and 1FT2's is worked out of the braking table (`winding_derived.csv`, within -9 / +17 %); for other makers' motors without one the config's stays, and the S210's share of the rated current stands in for the base load. |
-| Winding resistance and inductance of the Siemens 1FK2 / 1FT2 in the shipped configs | shipped configs | Siemens prints them nowhere; the configs and a motor by name have the same values worked out of the braking table (2.66 Ω and 34.9 mH for the 1FK2105-4AF). Closing it: the per-motor data sheet from Siemens' data-sheet service. |
+| Winding resistance and inductance of the Siemens 1FK2 / 1FT2 | `siemens/winding_derived.csv` | Siemens prints them nowhere; the configs and a motor by name have the same values worked out of the braking table (2.66 Ω and 34.9 mH for the 1FK2105-4AF). Closing it: the per-motor data sheet from Siemens' data-sheet service. |
 | The split of a motor's iron loss into eddy and hysteresis parts (one exponent 1.5 for both) | `drive.rs` | No maker prints iron loss over speed. |
 | The magnets' temperature (eddy heating of the rotor) | `drive.rs` | No maker gives the rotor's loss. |
 | The shape of a gear's hysteresis loop at a reversal, its presliding stiffness | `mech.rs` | Not published; both default to the gear's stiffness K1 (keys `gearbox.hysteresis_stiffness_factor`, `gearbox.mesh_stiffness_factor`). |
@@ -31,34 +30,37 @@ These need data that no vendor publishes, or a measurement on hardware.
 | Bearing life factor below κ = 0.1 | `analysis/life.rs` | ISO 281 gives no factor there; 0.1 is taken. |
 | The Beckhoff XTS mover's centre of mass | `machine-mover-track` (`mass.centre_offset_m` = 0) | Not published; needs the vendor's CAD or load diagrams. Mass 651 g is sourced. |
 | A planar motor's coils: force constant 3 N/A, 1.8 Ω, field over the gap e^(−2πz/30 mm) | `planar-motor.toml` (`[coils]`, `[motor]`) | No maker publishes them. Scaled from one figure, the 54 W Beckhoff names for a standing XPlanar mover of 155 mm. |
-| FEM 9.851's reference points of the double command (P1 and P2) | `stacker-crane.toml` (`[[cycle.segment]]`) | Written from memory: the rule was not at hand. |
 | What a drive does with its setpoint on a late fieldbus frame | `control.rs` | No primary text found (SINAMICS documents only the tolerated number of missed sign-of-life counts). The model extrapolates the old frame. |
-| Fanuc's feed rule for a block with rotary axes; a stepper's current convention | `program.rs`, `stepper.rs` | No primary source found; the catalogue has no stepper vendor. |
+| Fanuc's feed rule for a block with rotary axes | `program.rs` | No primary source found. |
+| Whether Festo's stepper currents are amplitudes or RMS | `festo/stepper_motors.meta.toml` | Festo's documents do not say; its own voltage constant and torque fit amplitudes, which is what the model takes. |
+| How loud a machine is | the app's sound | Frequencies come from speeds, teeth, pole pairs and the pulse frequency; the levels are estimates. |
+| The text of ISO 13849-1:2023, the 2024 edition of ISO 13855, FEM 9.851 | `safety`, `performance`, `stacker-crane.toml` | Not at hand; taken from public articles and reprints, FEM from memory. |
 | The 1FT7085-7WF7's data sheet (the measured dataset's motor) | `datasets/isw-ball-screw-axis` | Siemens' service did not answer on 17 November; the values rest on the repository's earlier fetch and an independent data sheet copy of the same motor size. |
 | RAPID's `v_ori` in speeddata and KRL's `$VEL.ORI1` | `program.rs` | Not read; the config key `program.orientation_speed_rad_s` (500 °/s, ABB's default) is used for every move. |
 
 ## 2. Estimates in the shipped files
 
 Every shipped machine is a generic machine: its proportions are made up unless a part is named from the
-catalogue. The configs mark each such value with `# [estimate]` (about 2,400 marks). The ones that
-matter most, and the ones added in November 2026:
+catalogue. Since 24 December 2026 every number of a shipped config says where it comes from (`[catalogue]`, `[cad]`,
+`[derived]`, `[requirement]`, `[chosen]`, `[estimate]`) and a test refuses one that does not; about 4,600 marks in 126
+files are `[estimate]`. The ones that matter most:
 
 | What | Value | From |
 | --- | --- | --- |
-| Placeholder motor in the single axis, the T-gantry default and conveyor configs and 12 machine files | 0.45 N m/A | No maker's motor; marked in the config comment. |
+| Made-up motor in the single axis, the T-gantry default and conveyor configs and 14 machine files | 0.45 N m/A | No maker's motor; marked in the config comment. |
 | Spatial cable robot's settling tolerance for turns | 2 mrad (0.28 mm at the platform's corners) | A requirement, not physics. The backlash floor is about 0.25 to 0.6 mrad; the default rule's 0.2 mrad cannot be held with this gearbox. |
 | Cable mass per metre | 3 g/m (planar), 10 g/m (spatial) | Rope diameters 2 mm and 4 mm. |
 | Stacker crane: masses, mast section, hoist belts, wheel adhesion 0.3 | `stacker-crane.toml` | Sized to the speeds of makers' miniload cranes; no maker's article. |
 | Belt conveyor: DIN 22101's f 0.02 and C 4.5 at 8 m, lagging friction 0.35, belt 400 kN | `belt-conveyor.toml` | Typical values; C is far below the length DIN 22101 tabulates it for. |
 | Hexapod and tripod leg parts (mass, centre, inertia) | rod 0.35 m bar, body 0.5 m bar, m l²/12 | Bar model of the actuator and tube sizes in the config. |
-| H4 upper-arm tube | carbon 60 × 2.5 mm, 100 GPa; bending damping 2 % of critical; elbow twist inertia 2.9e-4 kg m² | The D3's tube scaled; the H4 config had no tube. |
+| H4 upper arm | carbon tube 60 × 2.5 mm, 100 GPa, with a hub 110 × 25 mm: 0.992 kg (1.4 kg until 24 December 2026); bending damping 2 % of critical; elbow twist inertia 2.9e-4 kg m² | The D3's tube scaled; no maker publishes one. |
 | D4 tool gearbox output inertia | 1e-4 kg m² | Steel disc 50 × 15 mm (7.2e-5) plus the carrier's share. |
-| Five-bar arm tube | 1.2 kg, centre 0.2 m | The uniform tube with the config's inertia. |
-| Crane's gains: velocity gain 0.15 N m s/rad for bridge and trolley, integral time 0.1 s, position gain 10 1/s on all three drives | — | Chosen from measured sweeps so the loops are stable with the elastic drives on and off: the bridge's rotor drives 38 times its own inertia through the gearbox, and the old gain of 2.0 crossed at about 2.4 kHz on the rotor alone and ran away. Lowest phase margin across the bounds without friction 45.7° (40.3° at a position gain of 15, 28° at 30). The rigid bridge loop now crosses at 4.5 Hz; settling is 0.57 mm (was 0.036) against a 50 mm limit. |
-| Five-bar tool turn's velocity gain | 0.033 N m s/rad | Chosen for the loop's margin with the rotor inside the gear's play and no friction: 6.95 dB and 66.6° (18.8 dB with friction). At 0.0443 the margin without friction was 4.0 dB; 0.08 hammers across the play (`sim-cli margins` says so since 21 November 2026: 650 Hz, 0.77 N m). |
+| Five-bar arm | carbon tube 60 × 2.5 mm and hub: 0.922 kg, centre 0.0607 m (1.2 kg and 0.2 m until 24 December 2026) | Tube 0.280 kg, aluminium disc 110 × 25 mm 0.642 kg. |
+| Crane's gains: velocity gain 0.15 N m s/rad for bridge and trolley, integral time 0.1 s, position gain 10 1/s on all three drives | — | Chosen from measured sweeps so the loops are stable with the elastic drives on and off: the bridge's rotor drives 38 times its own inertia through the gearbox, and the old gain of 2.0 crossed at about 2.4 kHz on the rotor alone and ran away. In November 2026 the lowest phase margin across the bounds without friction was 45.7° (40.3° at a position gain of 15, 28° at 30). The rigid bridge loop now crosses at 4.5 Hz; settling is 0.57 mm (was 0.036) against a 50 mm limit. |
+| Five-bar tool turn's velocity gain | 0.033 N m s/rad | Chosen for the loop's margin: 67.0° and 12.5 dB as shipped, 2.82 dB across the play. 0.08 hammers across the play (690 Hz, 1.63 N m; `sim-cli margins`); the onset without friction is 0.0457 by a time run. |
 | Linear delta belt | 1500 J/(kg K), 15 W/(m² K), 60 K allowed rise | Polyurethane with steel cords; a moving belt in still air. |
 | Linear delta rod-joint offsets from the slide | 0 | The ball studs' standoff is not in the sources; given one, the guide moments are judged against Festo's ratings (shipped since 23 December, My and Mz at the lower end of the data sheet's 97 to 228 N m). |
-| T-gantry beam | 3.5 kg/m, damping 1 % | A light 80 × 80 mm aluminium profile, a bolted structure. |
+| T-gantry beam | 1 % damping | A bolted structure. Stiffness, section and mass are item's profile 8 80x80 light since 24 December 2026; the EXCT-30's are worked out of Festo's outline and mass per metre. |
 | Cam indexer's cam radius | 0.10 m | Gives a pressure angle of 35° at the fastest point (peak contact force +2.1 %). |
 | Disc cam follower: roller width, contact damping, guide friction | 14 mm, 0.5, 5 N | A KR 30 track roller. |
 | Crane: hook block, sling, gauge, wheelbase, wheel lateral stiffness, skew damping, floor friction, floor height | 15 kg, 1 m, 5.6 m, 2 m, 2e6 N/m, 5 %, 0.3, 0.5 m | A crane of this load class. Rope mass 0.126 kg/m is sourced (EN 12385-4 tables: 0.125 to 0.129 at 6 mm). |
@@ -105,12 +107,17 @@ matter most, and the ones added in November 2026:
 
 ## 4. What the models still leave out
 
-Sizes are measured by a run where it says so, otherwise worked out by hand.
+What each result leaves out because its switch is off is named with the result itself, with its size where it can be
+worked out (`sim-cli analyze`, `verdicts`; since 24 December 2026). Sizes here are measured by a run where it says so, otherwise worked out by hand.
 
 | Left out | Machine | Size |
 | --- | --- | --- |
 | The sag model is a shallow parabola | cable robots | 8.7e-5 to 1.7e-4 N from the exact catenary (measured). The exact catenary is not worth its cost: a Newton solve with sinh/asinh per cable and evaluation, likely above 10 % of a cycle, for 1e-4 N (judged 25 November). |
 | An obstacle does not rub: its push is square to the face it touches, without friction along it. Since 23 December the push acts at the part that touches on every machine (`every_part_is_pushed_at_its_own_speed`), and a compliant base is two-way wherever an obstacle can push | obstacle contact | A sliding contact's force along the face, up to some 0.1 to 0.3 of the push, is left out. Contact needs a load above c·h/2.79 (about 56 g) to stay stable. |
+| Waves along a belt conveyor's belt, its tracking and flexing beyond C | belt conveyor | Not sized; the shipped belt is short (8 m). |
+| Force ripple over the tiles' seams, single coils' currents, the drives' voltage over the height, several movers | planar motor | Not sized; no maker publishes the coils. |
+| Bending across the aisle, the mast's second shape, the belts' pull on the mast's top, the top guide's play | stacker crane | Not sized. |
+| Buckling beyond single members (a frame's sway) and an imperfection measured on the part | `sim-cli strength` | Members buckle by the curves of EN 1993-1-1 and EN 1999-1-1, whose imperfection is the standard's. |
 
 Fixed since (22 November), each was a row of the table above:
 - Joint kit, the bend-mode overestimate (1.2 to 2.6 % with tip masses, measured now up to 15.7 % with a tip inertia):
@@ -236,38 +243,50 @@ Fixed since (22 November), each was a row of the table above:
   the turn of the bodies beyond a bent link it spans, in the joints' plane; the palletiser's upper arm by hand
   53.626 Hz, the exact beam 52.980 Hz, 35.17 Hz without the bars. Left: the row above.
 
-## 5. The 26 `shortcut:` comments still in the code
+## 5. The 36 `shortcut:` comments still in the code
 
-`git grep "shortcut:"` lists them (23 in the Rust crates, 3 in the Python tools). None is an effect that could be modelled with data at hand.
+`git grep -n "shortcut:" -- crates catalog/tools tools` lists them (32 in the Rust crates, 4 in Python); the
+[model reference](../model-reference.md#known-shortcuts) has each with when to upgrade.
 
-- **Need data (section 1):** standstill values, winding resistance, base-load current, adapter plates
-  (`catalog.rs`, `catalog/mechanics.rs`); the S3 line (`charts.rs`); the rotor's temperature
-  (`drive.rs`); the bearing factor below κ 0.1 (`analysis/life.rs`).
-- **Limits of the fixed-step solver:** bristles faster than the step (`mech.rs`); the last 0.5 % of
-  the pneumatic flow law (`pneumatic.rs`); the speed curve's sweeps to 1e-7 (`path/by_motors.rs`); a chain's
-  drag on an axis without a guide below 1 cm/s (`sim-netlist`).
-- **Conservative or without effect on a figure:** the thermal image after it tripped (the verdict
-  fails anyway); an unstable open loop's crossing (`analysis/loops.rs`); the swing joints' unit inertia
-  without a payload (`machine-joint-kit`); the shared cycle times and DC link of per-motor parts
-  (`catalog.rs`).
-- **App and tooling:** the CAD mesh's size after an edit, three display heuristics (`sim-app`); bold
-  text widths in the report; the PDF reader's limits; a hand-kept summary and the GIL in the Python
-  package; loss-free configs for machine files in the test suite.
+- **Need data (section 1):** standstill values, base-load current, adapter plates (`catalog.rs`, `catalog/mechanics.rs`);
+  the S3 line (`charts.rs`); the rotor's temperature (`drive.rs`); the bearing factor below κ 0.1 (`analysis/life.rs`); a
+  self-compensating shock absorber's force over its stroke (`mech.rs`).
+- **Limits of the fixed-step solver:** bristles faster than the step (`mech.rs`); the last 0.5 % of the pneumatic flow
+  law (`pneumatic.rs`); the last 0.1 % of a conveyor drum's grip (`conveyor.rs`); the speed curve's sweeps to 1e-7
+  (`path/by_motors.rs`); a chain's drag on an axis without a guide below 1 cm/s (`sim-netlist`).
+- **Small, conservative or without effect on a figure:** the thermal image after it tripped (`analysis/tally.rs`, the
+  verdict fails anyway); the swing joints' unit inertia without a payload and the planar mover's one landing tilt
+  (`machine-joint-kit`); a balancer spring's rate in the held modes (`chain.rs`) and a counterweight's frame momentum
+  (`sim-core/src/balance.rs`); a torn belt section's mass (`machine-t-gantry`); a tall part's own inertia (`gripper.rs`);
+  the shared cycle times and DC link of per-motor parts (`catalog.rs`); neighbours in a line looked at every 5 ms
+  (`line.rs`); an axis of no range in the router (`route.rs`).
+- **App, memory and tooling:** three display heuristics and an untried schematic node (`sim-app`); what a liquid felt kept
+  per millisecond (`liquid.rs`); 20,000 edges in a drawing (`dxf.rs`); bold text widths (`report.rs`); a machine file's
+  text kept for the life of the process and no loss-free configs for the suite (`sim-netlist`); the GIL and a hand-kept
+  summary (`sim-py`); the PDF reader, the Onshape helper and the validation dashboard.
 
 ## 6. New effects and their switches
 
-Effects that add states are behind a switch, off in the shipped configs. "Fit" means the reviewer
-verified the model by hand values and runs and found it ready to switch on.
+Effects that add states are behind a switch. Those of the table are off in every shipped file (checked on 25 December
+2026). "Fit" means the reviewer verified the model by hand values and runs and found it ready to switch on.
+
+On in the shipped files since 24 December 2026: the gearboxes' drag (`gearbox_drag`) and lost motion
+(`gearbox_lost_motion`), the motor shaft's breaking away (`motor_stiction`), the gantries' beam sag (`beam_sag`), the
+parallel SCARA's and deltas' forearms as rods (`forearm_inertia`, the linear delta's `rod_inertia`) and whole base steps
+where the error allows them (`sim.step_tolerance`). Lost motion and drag stay off where a file has no gearbox or no
+figure for it, and lost motion in the crank and cam family. On in one or a few files only: `gripper_dynamics` (gripper
+portal), `shaft_torsion` and `telescope_friction` (D4), `input_shaping` (EXCT-30, stacker crane),
+`gearbox_stiffness_curve` (strain wave gears), `shared_dc_link` (planar motor, mover track).
 
 | Switch | Machine | State |
 | --- | --- | --- |
 | `effects.tool_gearbox_body` | D4 | Fit (tool mode 41.07 Hz, a second overdamped motion). |
-| `effects.arm_bending`, `effects.arm_tube_inertia` | H4 (and the corrected tube model on the D3) | Fit; gearbox modes 899 to 919 Hz at the centre with the tube on (`sim-cli modes delta-h4 --set effects.arm_tube_inertia=true --set effects.arm_bending=true`, 14 December 2026, with the SP+ 100; 834 to 853 Hz with the NRB120 before; since 22 November in the static shape, whose root keeps 0.0190 m L² against the exact mode's 0.0145: about 945 Hz before that). |
+| `effects.arm_bending`, `effects.arm_tube_inertia` | H4 (and the corrected tube model on the D3) | Fit; gearbox modes 1800 to 1812 Hz at the centre with the tube on (`sim-cli modes delta-h4 --set effects.arm_tube_inertia=true --set effects.arm_bending=true`, 25 December 2026, with the arm as tube and hub; 899 to 919 Hz with the heavier arm before). |
 | `effects.table_twist` | cam and Geneva indexers | Fit. |
 | `effects.follower_lift_off` | disc cam | Fit; adds 5 N of guide friction that the model without it does not have. |
-| `effects.beam_vertical_mode` | T-gantry, its machine file | Fit; the beam's mass and stiffness are estimates. Since 21 November the belt rides on it in the crate and the file (58.776 Hz in the middle). |
+| `effects.beam_vertical_mode` | T-gantry, its machine file | Fit; the beam's damping is an estimate. Since 21 November the belt rides on it in the crate and the file (58.776 Hz in the middle). |
 | `effects.belt_run_offset` | T-gantry and its machine file (`machine.lean`'s `belt_offset_m`) | Verified by its hand test, energy and budget (21 November); off: it lowers the lean's mode by some 6 % (18.75 to 17.55 Hz at x = 0.9, z = 0.05 m), so the shipped shaper tunings and the tests with recorded lean modes would move. The offset `tool_flex.belt_offset_m` is an estimate. |
-| `effects.rope_mass`, `effects.hook_block`, `effects.joint_elasticity`, `effects.bridge_skew`, `effects.floor_contact` | crane | Verified by their own tests; see section 4 for what was not run. `effects.joint_elasticity` is fit to switch on since the gains of section 2 (bridge 177 Hz, 51.7°, 9.7 dB; trolley 183 Hz, 51.0°, 9.9 dB; hoist 49.5 Hz, 78.2°, 20.7 dB), and its cycle verdicts match the rigid ones. |
+| `effects.rope_mass`, `effects.hook_block`, `effects.joint_elasticity`, `effects.bridge_skew`, `effects.floor_contact` | crane | Verified by their own tests. `effects.joint_elasticity` is fit to switch on since the gains of section 2 (least over the cycle's poses, 25 December 2026: bridge 48.2° and 9.0 dB, trolley 47.5° and 9.2 dB, hoist 78.0° and 19.5 dB), and its cycle verdicts match the rigid ones. |
 | `drive.overmodulation` | every drive | Off; verified. |
 | `effects.rotor_gyroscopic` | hexapod | Verified by its hand test against the frame's momentum (22 November); off as shipped: on, the default cycle's peak torques move by up to 0.078 % (motor 2). |
 | `effects.bar_elasticity` | palletiser (joint kit) | Verified by its hand test (22 November); off as shipped: motor 3's train -0.52 %. The rod's stiffness is an estimate. |
@@ -283,6 +302,12 @@ commanded acceleration.
 
 ## 7. The catalogue against the vendors' documents
 
+- **New on 24 December 2026, each read by its script and checked by the catalogue's own rules, not by a second reader:**
+  linear encoders of HEIDENHAIN (15 rows) and Renishaw (6), cable chains of igus (1387), shock absorbers of ACE (40),
+  screw bearings of SKF (46), wire ropes (Certex, EN 12385-4, 87), Siemens' dynamic braking table of the 1FK7 (40).
+  `siemens/winding_derived.csv` (66 rows) is worked out, not printed: the method gives the resistance of 40 motors 1FK7
+  that have it printed, and a printed torque curve, within -9 and +17 %.
+- **HIWIN's ball screws** carry since 24 December 2026 the preload at which their stiffness is printed.
 - **Checked row by row against the PDF, none wrong:** Bahr 23 rows, Festo DSBC 7, Harmonic Drive SHG
   44, Rexroth CKR 11, Siemens S210 8 (shaft height 40). The Rexroth extraction script reproduces the
   CSV from the vendor's PDF.
@@ -334,9 +359,20 @@ commanded acceleration.
   The catalogue code takes the data sheet's.
 - **Harmonic Drive efficiency:** read off the vendor's graphs (0.699 to 0.800), about 1 point of
   reading error.
-- **43 shipped motor blocks** are tested against their catalogue rows.
+- **The shipped motor blocks** are tested against their catalogue rows (`shipped_motor_blocks_have_their_catalogue_motors_values`).
 
 ## 8. Verification state
+
+- **The round for 1.2.1** (24 and 25 December 2026): each package ran its own crates' tests; the ones red on the merged
+  state were settled one by one. The slow tests (`--profile full`, label `full-tests`) have not run as a whole on it, nor
+  has "Packages". Before the release both must.
+- **Verdicts of every shipped file on it** (25 December 2026, 79 runs of `sim-cli verdicts`): all pass but the crane, whose
+  residual sway (0.339 m against 0.05 m) is what it ships to show without input shaping.
+- **No platform without a runner** is tested: GitHub does not always give one, the run then names it. The macOS programs
+  run on GitHub's runner only, the macOS FMU nowhere.
+- **Mutation runs** (`mutants.yml`) are made by hand for the files named; no run covers the whole workspace.
+
+The state of November 2026:
 
 - The audit's fixes: one full run of the suite on 17 November (2,265 tests; 2,255 passed at once, the
   other ten fixed or passing alone), plus format, clippy, doc tests, the web view's and the Python
@@ -363,10 +399,6 @@ commanded acceleration.
   S-profile RMS stays 0.368 N m. Since the damping in series it is 3.65 N m again (section 10).
 - The synthetic belt dataset was recorded by an older model (its stiffness fitted as 1.027 ± 0.006
   of the config's) and was regenerated; a test now checks a fresh trace fits its own config.
-- Verdicts of every shipped machine: all machine files pass; of the default configs only the crane
-  fails (residual sway 0.300 against 0.05 on 21 November 2026, 0.323 on 17 November, with the gains of
-  section 2; its warm start converges now, 0.019 K), which is what it ships to show
-  without input shaping.
 
 ## 9. Documents: what was regenerated and what was not
 
@@ -494,14 +526,13 @@ Fixed (after the second audit, 21 November):
   (`the_cranes_second_shaper_is_its_upper_swing_not_the_bounce`).
 - A margin figure for a loop across a backlash (was in section 4): `sim-cli margins` prints the describing function's
   margin across the play (`play_margin_db`, model reference, hammering across a backlash), with the rotor's friction
-  faded. Five-bar's tool turn: +3.92 dB at the shipped 0.033 (onset 0.052); a time run with the
-  friction off hammers from 0.046, with it on from 0.062: the friction still damps the swing, which the
-  figure leaves out on the safe side. Told, not judged (the time run stays the verdict); each run is measured once more
-  with the play closed (margins of the five-bar 20.5 to 23.8 s). Since 25 December 2026 it is a time run (onset 0.0457; the
-  describing function was 5 to 8 % too kind, its flanks could pull). Since 21 November (review fix) the
+  faded. Since 25 December 2026 it is a time run, as the describing function was 5 to 8 % too kind (its flanks could
+  pull). Five-bar's tool turn: +2.82 dB at the shipped 0.033 (onset 0.0457 without friction, between 0.06 and 0.07 with
+  it: the friction still damps the swing, which the figure leaves out on the safe side). Told, not judged (the run at the
+  shipped gain stays the verdict). Since 21 November (review fix) the
   margins, the margin across the play and the kicks run at every pose the cycle stops at (`margin_poses`; model
   reference, hammering across a backlash), the bounds at the start pose only. The five-bar's tool turn at 0.1 hammers
-  hardest over the pick (2.63 N m); its margin across the play is least at the start pose (3.92 dB). The T-gantry's
+  hardest over the pick (2.63 N m); its margin across the play is least at the start pose (2.82 dB). The T-gantry's
   motor A has its least margins at [0.1, 0.05]: 46.4° and 8.44 dB (54.9° and 9.19 dB at the start). `sim-cli margins`
   on 4 cores: five-bar 26.8 to 99.4 s, T-gantry 8.6 to 31.8 s. Each pose is measured in the payload state the cycle has there
   (`margin_payloads`, since 25 November: `effects.payload` off where the cycle has released it; a pose reached in both
