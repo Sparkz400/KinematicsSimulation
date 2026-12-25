@@ -3,9 +3,12 @@
 
 use super::*;
 use sim_core::draw::{
-    M3, Motor, UPRIGHT, V3, about, add, apply, columns, compose, facing, hanging, mix, motor, motor_cable, scale, sub,
-    transpose,
+    M3, Motor, UPRIGHT, V3, about, add, apply, columns, compose, facing, mix, motor, scale, sub, transpose,
 };
+
+#[path = "machine_cables.rs"]
+mod machine_cables;
+use machine_cables::Edge;
 
 const MOTOR_COLOR: [f32; 3] = [0.9, 0.45, 0.1];
 const STEEL: [f32; 3] = [0.75, 0.75, 0.78];
@@ -157,9 +160,9 @@ impl ConfigMachine {
         }
     }
 
-    /// The guides: a beam under each axis nothing carries, a bar the slider rides on along each that others carry. Gives a
-    /// place on the back of the first beam, off its end where a drive sits, for the cables to end at, and the beam's frame.
-    fn guides(&self, q: &[f64], out: &mut Scene) -> Option<(V3, M3)> {
+    /// The guides: a beam under each axis nothing carries, a bar the slider rides on along each that others carry. Gives the
+    /// beam the cables end at: the first, of a gantry on two rails the one its bridge reaches out to.
+    fn guides(&self, q: &[f64], out: &mut Scene) -> Option<Edge> {
         let mut edge = None;
         let mut beams: Vec<(V3, V3)> = Vec::new();
         for i in 0..self.stroke.len() {
@@ -169,19 +172,29 @@ impl ConfigMachine {
                 continue;
             }
             let carried = self.carriers(i);
-            let mut at = self.scene_at(q, &carried);
-            if let Some(d) = self.direct.iter().flatten().find(|d| d.axis == i && d.side != 0.0)
-                && let Some((g, a)) = self.gantry.as_ref().and_then(|g| Some((g, g.across?)))
-            {
-                at = add(at, scale(self.dirs[a], d.side - g.shift));
-            }
+            let middle = self.scene_at(q, &carried);
             let (frame, stroke) = (running(e), self.stroke[i]);
+            // Of a gantry one beam under each drive, the far one last.
+            let across = self.gantry.as_ref().and_then(|g| Some((g, g.across?)));
+            let mut sides: Vec<f64> = across.map_or(Vec::new(), |(g, _)| {
+                let sides = self.direct.iter().flatten().filter(|d| d.side != 0.0 && d.axis == g.axis);
+                sides.map(|d| d.side - g.shift).collect()
+            });
+            sides.sort_by(f64::total_cmp);
+            let far = sides.last().copied();
+            let aside = |side: f64| across.map_or(middle, |(_, a)| add(middle, scale(self.dirs[a], side)));
+            if !self.direct.iter().flatten().any(|d| d.axis == i && d.side != 0.0) {
+                sides.clear();
+            }
+            let at = sides.first().map_or(middle, |side| aside(*side));
             let put = |off: V3| add(add(at, scale(e, 0.5 * stroke)), apply(&frame, off));
             if carried.iter().any(|c| *c) {
                 // Beside the screw where one runs through the slider.
                 let screwed = self.direct.iter().flatten().any(|d| d.axis == i);
-                let bar = Shape::Box { size: [stroke + 0.18, 0.022, 0.022] };
-                let off = [0.0, 0.0, if screwed { 0.026 } else { 0.0 }];
+                // A bridge's reaches as far as its second beam.
+                let end = far.filter(|_| across.is_some_and(|(_, a)| a == i)).map_or(stroke + 0.09, |far| far + 0.015);
+                let bar = Shape::Box { size: [end + 0.09, 0.022, 0.022] };
+                let off = [0.5 * (end - 0.09 - stroke), 0.0, if screwed { 0.026 } else { 0.0 }];
                 out.parts.push(Part::new("guide", bar, put(off), [0.62, 0.64, 0.68]).facing(frame));
                 continue;
             }
@@ -190,7 +203,7 @@ impl ConfigMachine {
                 continue;
             }
             beams.push((at, e));
-            edge = edge.or(Some((put([0.15 - 0.5 * stroke, 0.11, -0.06]), frame)));
+            edge = edge.or(Some(Edge { at: sides.last().map_or(at, |side| aside(*side)), frame, stroke }));
             if let Some(b) = self.beam.as_ref().filter(|b| b.axis == i) {
                 // Bent as under the carriage's weight alone (`BeamMode`), its drop there as the scene asks for it: a simple
                 // span's line under a load a from one end and c from the other, y(x) ~ c x (l^2 - c^2 - x^2) up to it.
@@ -215,10 +228,15 @@ impl ConfigMachine {
                 }
                 continue;
             }
-            let bar = Shape::Box { size: [stroke + 0.2, 0.07, 0.09] };
-            out.parts.push(Part::new("beam", bar, put([0.0, 0.075, -0.06]), [0.62, 0.64, 0.68]).facing(frame));
-            let rail = Shape::Box { size: [stroke + 0.2, 0.018, 0.02] };
-            out.parts.push(Part::new("rail", rail, put([0.0, 0.032, -0.022]), STEEL).facing(frame).seen());
+            for side in if sides.is_empty() { vec![0.0] } else { sides.iter().map(|side| side - sides[0]).collect() } {
+                let off = across.map_or([0.0; 3], |(_, a)| scale(self.dirs[a], side));
+                let bar = Shape::Box { size: [stroke + 0.2, 0.07, 0.09] };
+                let at = add(off, put([0.0, 0.075, -0.06]));
+                out.parts.push(Part::new("beam", bar, at, [0.62, 0.64, 0.68]).facing(frame));
+                let rail = Shape::Box { size: [stroke + 0.2, 0.018, 0.02] };
+                let at = add(off, put([0.0, 0.032, -0.022]));
+                out.parts.push(Part::new("rail", rail, at, STEEL).facing(frame).seen());
+            }
         }
         edge
     }
@@ -263,8 +281,7 @@ impl ConfigMachine {
             let to = add(from, self.turned_by(&t.rotaries, q, t.tool));
             out.parts.push(Part::new("tool", Shape::Segment { to, width: 0.015 }, from, [0.85, 0.2, 0.2]));
         }
-        // The cables end in a box on the beam; without one beside the machine.
-        let edge = self.guides(q, out).unwrap_or(([-0.2, 0.25, -0.12], UPRIGHT));
+        let edge = self.guides(q, out);
         self.struts(q, &mut out.parts);
         for (b, body) in self.bodies.iter().enumerate() {
             let (at, shade) = (self.body_scene_at(body, q), 0.2 + 0.1 * b as f32);
@@ -313,11 +330,7 @@ impl ConfigMachine {
             });
         }
         // Once every motor stands: they go round them all.
-        for (row, (kk, housing)) in housings.into_iter().enumerate() {
-            // Side by side, each connector square on the beam: with its middle half its length off it.
-            let on = |out_by: f64| add(edge.0, apply(&edge.1, [-0.03 * row as f64, out_by, 0.0]));
-            self.cable(&housing, kk, [on(0.08), on(0.5 * sim_core::draw::PLUG[1])], q, out);
-        }
+        self.cables(&housings, q, edge, &mut out.parts);
         for (i, d) in self.idlers.iter().enumerate() {
             let w = Waypoint::Idler(i);
             let mut parts = Vec::new();
@@ -481,34 +494,6 @@ impl ConfigMachine {
             let m = self.body_mass(body);
             put(self.body_scene_at(body, q), scale(add(a, [0.0, 0.0, up]), m), "force-moved");
         }
-    }
-
-    /// The motor's cable from its plug to before the machine's edge and on to it, hanging with slack enough for every pose where
-    /// it rides along.
-    fn cable(&self, housing: &Part, kk: usize, [edge, end]: [V3; 2], q: &[f64], out: &mut Scene) {
-        let Shape::Box { size } = housing.shape else { return };
-        let plug = |out_by: f64| add(housing.pos, apply(&housing.rot, [0.0, 0.36 * size[1], 0.5 * size[2] + out_by]));
-        let (from, over) = (plug(0.0), plug(0.05));
-        // How much further from the edge it gets than it is now: over the travel of the axes it rides on.
-        let rides: Vec<bool> = match &self.direct[kk] {
-            Some(d) => {
-                let mut on = self.carriers(d.axis);
-                on[d.axis] |= matches!(d.kind, DirectKind::Rack(_) | DirectKind::Linear { .. });
-                on
-            }
-            None => self.pulley_body[kk].map_or_else(|| vec![false; self.n()], |b| self.bodies[b].axes.clone()),
-        };
-        let far = |to_end: bool| {
-            let travel = |i: usize| if to_end { self.stroke[i] - q[i] } else { -q[i] };
-            let there =
-                (0..self.stroke.len()).filter(|&i| rides[i]).fold(over, |p, i| add(p, scale(self.dirs[i], travel(i))));
-            sim_core::draw::norm(sub(there, edge))
-        };
-        let length = 1.08 * far(true).max(far(false)).max(sim_core::draw::norm(sub(over, edge)));
-        let mut points = vec![from];
-        points.extend(hanging(over, edge, length, 6));
-        points.push(end);
-        motor_cable(&mut out.parts, &points);
     }
 
     /// The axes' places, one on a screw, rack or rotary drive off where its motor holds it `k` times as far as it is
