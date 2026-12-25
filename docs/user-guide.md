@@ -1249,30 +1249,30 @@ The tool is the platform's centre, x, y and z in metres, z up from the plane of 
 $ sim-cli analyze delta-d3
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.003 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...,rms_current_a,winding_rise_k,...
-1,0.720000,6.790815,2.382896,118.0650,0.4534,0.5180,,,2.2515,18.82,...
-2,0.720000,3.732787,1.416670,64.6758,0.2493,0.3080,,,1.3221,6.27,...
-3,0.720000,3.732787,1.416670,64.6758,0.2493,0.3080,,,1.3221,6.27,...
+1,0.720000,6.741961,2.383018,118.2357,0.4497,0.5180,,,2.2517,18.83,...
+2,0.720000,3.733434,1.416356,64.6943,0.2493,0.3079,,,1.3218,6.27,...
+3,0.720000,3.733434,1.416356,64.6943,0.2493,0.3079,,,1.3218,6.27,...
 ```
 
 The cycle lies along x, so arm 1 (pointing along +x) works hardest, and arms 2 and 3 alike. Its 0.720 s are the S-curves by hand (traverse d/v + v/a + a/j = 0.1817 s, a 25 mm lift 4 (d / 2j)^(1/3) = 0.0684 s, 0.7069 s with the dwells) on the controller's 1 ms profile cycle (`the_adept_cycle_takes_the_hand_calculated_time`). The makers' figures for the same cycle are shorter (ABB IRB 360-3/1130: 0.40 s at 1 kg, 0.52 s at 3 kg): they round the corners instead of stopping, and run faster than the 3 m/s and 50 m/s² this config allows each axis. `sim-cli optimise delta-d3` rounds the corners through via points (splines on three axes) and raises the limits as far as every check allows.
 
 ```text
 $ sim-cli verdicts delta-d3
-motor-peak,1,0.4534,1.000,ok,1,derived,
-motor-thermal,1,18.82,100.0,ok,K,catalogue,
+motor-peak,1,0.4497,1.000,ok,1,derived,
+motor-thermal,1,18.83,100.0,ok,K,catalogue,
 drive-current,1,2.252,5.000,ok,A,catalogue,
-gearbox-continuous,1,59.70,259.0,ok,N m,catalogue,
-gearbox-peak,1,121.1,347.0,ok,N m,catalogue,
-gearbox-life,1,19891873,20000,ok,h,catalogue,life-above-1e6-h
+gearbox-continuous,1,59.77,259.0,ok,N m,catalogue,
+gearbox-peak,1,120.4,347.0,ok,N m,catalogue,
+gearbox-life,1,19809287,20000,ok,h,catalogue,life-above-1e6-h
 ...
-settling,,0.0001744,0.0005000,ok,m,estimate,
+settling,,0.0001701,0.0005000,ok,m,estimate,
 singularity,,2.072,5.000,ok,1,estimate,
-thermal-warm-start,,0.003206,0.1000,ok,K,fixed,
+thermal-warm-start,,0.003473,0.1000,ok,K,fixed,
 ```
 
-Every check passes, with `--bands` too, at both bounds of every estimate (peak gearbox torque 112 to 130 N m, settling 0.13 to 0.22 mm); the search for the worst corner of all the estimates at once (`--bands --worst`, 1301 cycles) passes too, settling 0.36 mm of 0.5 mm (24 December 2026). What to read from them:
+Every check passes, with `--bands` too, at both bounds of every estimate (peak gearbox torque 112 to 129 N m, settling 0.12 to 0.22 mm); the search for the worst corner of all the estimates at once (`--bands --worst`, 1301 cycles) passes too, settling 0.39 mm of 0.5 mm (25 December 2026). What to read from them:
 
-- **Gearbox.** The arm's gearbox, Siemens' SP100 precision planetary (the SP+ 100 of WITTENSTEIN alpha), carries up to 121 N m of its maximum acceleration torque T2B of 347 N m; the cubic mean, 60 N m, is what its rated torque T2N of 259 N m is for, and below that the gearing takes no damage. Its planet bearings last 19.9 million h, by Siemens' reference speed of 59 r/min with the rated torque Siemens states it at, 347 N m (`gearbox_life_reference_torque_nm`; 6.4 million h with 259 N m beside it, the two sheets' figures mixed, until 14 December 2026). (Until 13 December 2026 the config judged against Siemens' printing of the same gearbox, 347 N m as the rated torque and the geared motor's 278 N m as the maximum.) Its no-load torque (0.93 N m at the motor at 3000 r/min and 20 °C), the motor's breakaway and the flanks' lost motion with a hysteresis of half an arcmin are on (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, see the [model reference](model-reference.md#gearbox)); the drag's heat warms the gearbox. Until 14 November 2026 the config had the economy NRB080 (192 N m maximum, 120 N m rated): its peaks above 120 N m wore its gearing to about 11600 h of the 20000 h required.
+- **Gearbox.** The arm's gearbox, Siemens' SP100 precision planetary (the SP+ 100 of WITTENSTEIN alpha), carries up to 120 N m of its maximum acceleration torque T2B of 347 N m; the cubic mean, 60 N m, is what its rated torque T2N of 259 N m is for, and below that the gearing takes no damage. Its planet bearings last 19.8 million h, by Siemens' reference speed of 59 r/min with the rated torque Siemens states it at, 347 N m (`gearbox_life_reference_torque_nm`; 6.4 million h with 259 N m beside it, the two sheets' figures mixed, until 14 December 2026). (Until 13 December 2026 the config judged against Siemens' printing of the same gearbox, 347 N m as the rated torque and the geared motor's 278 N m as the maximum.) Its no-load torque (0.93 N m at the motor at 3000 r/min and 20 °C), the motor's breakaway and the flanks' lost motion with a hysteresis of half an arcmin are on (`effects.gearbox_drag`, `motor_stiction`, `gearbox_lost_motion`, see the [model reference](model-reference.md#gearbox)); the drag's heat warms the gearbox. Until 14 November 2026 the config had the economy NRB080 (192 N m maximum, 120 N m rated): its peaks above 120 N m wore its gearing to about 11600 h of the 20000 h required.
 - **Settling: a sizing finding, settled by the gearbox.** It is judged against 0.5 mm, an estimate of the positioning accuracy of the class (Festo EXPT: ±0.5 mm), not the 0.1 mm repeatability the makers state. The gearboxes' twist and backlash under the platform's weight leave the tool off where the motors' encoders put it, the same every pass, which repeatability does not see. With the economy NRB080's 9 arcmin the cycle failed: 0.64 mm at pick and place at rest, 0.68 mm in the dwell, up to 2.09 mm at the rim's lower edge; every economy gearbox of this size and ratio (NRB, NRK, NLC) has 7 to 9 arcmin. So the config takes the precision SP100 with the reduced-backlash option: at most 3 arcmin (a typical 2.25 taken, bounds 1.5 to 3) and three times as stiff (31 N m/arcmin). Siemens fits it to 1FT2 motors only, so the motor is the 1FT2105-4AF, whose torque, current and inertia in D 32 are the 1FK2105-4AF's Autonox names. 0.17 mm in the dwell, up to 0.66 mm at the rim's lower edge at rest (that with the heavier arms before 24 December 2026).
 - **Singularity**: the highest condition number of the Jacobian in the cycle, against `ratings.max_condition_number` (5). Near a singularity a little motor angle moves the platform a lot and the motor torques for a force grow without bound; the working range has up to 3.6, the cycle 2.07.
 - **No belt, pulley or guide checks**: the delta has none.
@@ -2294,13 +2294,13 @@ $ sim-cli optimise t-gantry --path corner.path --runs 20
 ```text
 $ sim-cli analyze delta-d3 --config crates/machine-delta-d3/conveyor.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.006 K
-Conveyor: picks, tracking error during the grip along the belt, parts missed 60.00 / min, 0.091 mm, 0.00 / min
+Conveyor: picks, tracking error during the grip along the belt, parts missed 60.00 / min, 0.101 mm, 0.00 / min
 $ sim-cli verdicts delta-d3 --config crates/machine-delta-d3/conveyor.toml
 ...
-pick-tracking,,0.00009071,0.001000,ok,m,chosen,
+pick-tracking,,0.0001009,0.001000,ok,m,chosen,
 parts-missed,,0,0,ok,1/min,fixed,
 $ sim-cli analyze delta-d3 --config crates/machine-delta-d3/conveyor.toml --set conveyor.pitch_s=0.5
-Conveyor: picks, tracking error during the grip along the belt, parts missed 63.63 / min, 0.084 mm, 63.63 / min
+Conveyor: picks, tracking error during the grip along the belt, parts missed 63.63 / min, 0.092 mm, 63.63 / min
 ```
 
 - The delta's own pass takes 0.94 s; at a part a second it waits for each part to reach the window, and picks 60 a minute, all the belt brings. At a part every 0.5 s it cannot keep up: the parts that leave the window unpicked are missed, and `parts-missed` fails.
