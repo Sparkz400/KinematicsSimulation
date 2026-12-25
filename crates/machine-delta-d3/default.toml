@@ -386,7 +386,10 @@ kv_1_s = 50.0 # [chosen]
 # machines). Found: at least 41.7 degrees and 8.1 dB (friction off), 47.0 degrees and 8.6 dB (on), with the NRB080's
 # 9 arcmin backlash; 0.2 left 30.9 degrees. With the SP+ 100 (14 November 2026) it crosses over near 260 Hz: at least
 # 35.2 degrees and 8.4 dB with motor and joint friction and the gearbox's drag off, 47.4 degrees and 9.8 dB on.
-velocity_kp_nm_s_rad = 0.25 # [chosen]
+# 25 December 2026, 0.22 for 0.25: with the winding derived from the catalogue and the lighter arms the friction-free
+# loop held 34.9 degrees with gearbox.damping_nm_s_rad at its low bound, now 37.6 degrees and 9.5 dB over every bound
+# (43.1 and 10.1 with friction); 0.27 left 33.1. Following error 1.13 mm for 1.10, settling 0.170 mm for 0.174.
+velocity_kp_nm_s_rad = 0.22 # [chosen]
 velocity_tn_s = 0.03 # [chosen]
 velocity_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_factor = 1.0 # [chosen]

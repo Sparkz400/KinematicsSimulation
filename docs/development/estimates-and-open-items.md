@@ -33,6 +33,7 @@ These need data that no vendor publishes, or a measurement on hardware.
 | What a drive does with its setpoint on a late fieldbus frame | `control.rs` | No primary text found (SINAMICS documents only the tolerated number of missed sign-of-life counts). The model extrapolates the old frame. |
 | Fanuc's feed rule for a block with rotary axes | `program.rs` | No primary source found. |
 | Whether Festo's stepper currents are amplitudes or RMS | `festo/stepper_motors.meta.toml` | Festo's documents do not say; its own voltage constant and torque fit amplitudes, which is what the model takes. |
+| What an S210 or a Motor Module loses at part load and at rest | `electrics::drive_losses` | Siemens' catalogue prints one loss, at the rated current, and the data sheet of the 6SL3210-5HE11-5UF0 none at the operating points of IEC 61800-9-2 (looked up on 25 December 2026; the operating instructions were not read). A named drive therefore counts with its rated loss whatever the load, in the energy too: 3 x 114 W on a D3 with its drives named, most of a light cycle's energy. |
 | How loud a machine is | the app's sound | Frequencies come from speeds, teeth, pole pairs and the pulse frequency; the levels are estimates. |
 | The text of ISO 13849-1:2023, the 2024 edition of ISO 13855, FEM 9.851 | `safety`, `performance`, `stacker-crane.toml` | Not at hand; taken from public articles and reprints, FEM from memory. |
 | The 1FT7085-7WF7's data sheet (the measured dataset's motor) | `datasets/isw-ball-screw-axis` | Siemens' service did not answer on 17 November; the values rest on the repository's earlier fetch and an independent data sheet copy of the same motor size. |
@@ -57,7 +58,7 @@ files are `[estimate]`. The ones that matter most:
 | D4 tool gearbox output inertia | 1e-4 kg m² | Steel disc 50 × 15 mm (7.2e-5) plus the carrier's share. |
 | Five-bar arm | carbon tube 60 × 2.5 mm and hub: 0.922 kg, centre 0.0607 m (1.2 kg and 0.2 m until 24 December 2026) | Tube 0.280 kg, aluminium disc 110 × 25 mm 0.642 kg. |
 | Crane's gains: velocity gain 0.15 N m s/rad for bridge and trolley, integral time 0.1 s, position gain 10 1/s on all three drives | — | Chosen from measured sweeps so the loops are stable with the elastic drives on and off: the bridge's rotor drives 38 times its own inertia through the gearbox, and the old gain of 2.0 crossed at about 2.4 kHz on the rotor alone and ran away. In November 2026 the lowest phase margin across the bounds without friction was 45.7° (40.3° at a position gain of 15, 28° at 30). The rigid bridge loop now crosses at 4.5 Hz; settling is 0.57 mm (was 0.036) against a 50 mm limit. |
-| Five-bar tool turn's velocity gain | 0.033 N m s/rad | Chosen for the loop's margin: 67.0° and 12.5 dB as shipped, 2.82 dB across the play. 0.08 hammers across the play (690 Hz, 1.63 N m; `sim-cli margins`); the onset without friction is 0.0457 by a time run. |
+| Five-bar tool turn's velocity gain | 0.025 N m s/rad, Tn 40 ms | Chosen for the loop's margin: 60.3° and 15.3 dB as shipped, 5.31 dB across the play. 0.08 hammers across the play (690 Hz, 1.38 N m; `sim-cli margins`); the onset without friction is 0.047 by a time run. |
 | Linear delta belt | 1500 J/(kg K), 15 W/(m² K), 60 K allowed rise | Polyurethane with steel cords; a moving belt in still air. |
 | Linear delta rod-joint offsets from the slide | 0 | The ball studs' standoff is not in the sources; given one, the guide moments are judged against Festo's ratings (shipped since 23 December, My and Mz at the lower end of the data sheet's 97 to 228 N m). |
 | T-gantry beam | 1 % damping | A bolted structure. Stiffness, section and mass are item's profile 8 80x80 light since 24 December 2026; the EXCT-30's are worked out of Festo's outline and mass per metre. |
@@ -527,12 +528,12 @@ Fixed (after the second audit, 21 November):
 - A margin figure for a loop across a backlash (was in section 4): `sim-cli margins` prints the describing function's
   margin across the play (`play_margin_db`, model reference, hammering across a backlash), with the rotor's friction
   faded. Since 25 December 2026 it is a time run, as the describing function was 5 to 8 % too kind (its flanks could
-  pull). Five-bar's tool turn: +2.82 dB at the shipped 0.033 (onset 0.0457 without friction, between 0.06 and 0.07 with
+  pull). Five-bar's tool turn: +5.31 dB at the shipped 0.025 (onset 0.047 without friction, between 0.06 and 0.07 with
   it: the friction still damps the swing, which the figure leaves out on the safe side). Told, not judged (the run at the
   shipped gain stays the verdict). Since 21 November (review fix) the
   margins, the margin across the play and the kicks run at every pose the cycle stops at (`margin_poses`; model
   reference, hammering across a backlash), the bounds at the start pose only. The five-bar's tool turn at 0.1 hammers
-  hardest over the pick (2.63 N m); its margin across the play is least at the start pose (2.82 dB). The T-gantry's
+  hardest with the payload on (2.4 N m); its margin across the play is least at the start pose (5.31 dB). The T-gantry's
   motor A has its least margins at [0.1, 0.05]: 46.4° and 8.44 dB (54.9° and 9.19 dB at the start). `sim-cli margins`
   on 4 cores: five-bar 26.8 to 99.4 s, T-gantry 8.6 to 31.8 s. Each pose is measured in the payload state the cycle has there
   (`margin_payloads`, since 25 November: `effects.payload` off where the cycle has released it; a pose reached in both

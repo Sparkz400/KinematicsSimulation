@@ -1318,60 +1318,59 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
 /// where both change alike: the SCARA's gearbox peak twice, 41.4 and 83.5 N m, and its motor's use 1.84 times, 0.0710 and
 /// 0.1308, 582.5 against 638.6.) One pass of the cycle, without the passes to the warm state: a machine the named parts cannot
 /// carry falls onto its stops, and is then slow to simulate (the platform on cranks 95 s a pass, over 10 min with them).
-#[test]
-fn parts_are_named_on_the_command_line() {
-    for entry in MACHINES {
-        // A machine without a rated gearbox (a screw's or a linear motor's coupling of ratio 1) has no gearbox to exchange
-        // and no `gearbox-peak`: there the motor alone is named, and the use of its curve changes.
-        let geared = has_gearbox_ratings(&entry.config());
-        let used = |extra: &[&str]| -> [f64; 2] {
-            let warm = entry.config().get("effects.thermal_warm_start").is_ok();
-            let cold: &[&str] = if warm { &["--set", "effects.thermal_warm_start=false"] } else { &[] };
-            let out = cli(&[&["verdicts", entry.id], extra, cold].concat());
-            assert_judged(&out);
-            let table = text(&out.stdout);
-            // Of the first motor the named parts reach: one with parts of its own (`[parts.<id>]`, the arm on a
-            // track's motor 1) keeps them.
-            let first = {
-                let cfg = entry.config();
-                let ids: Vec<&str> = (entry.build)(&cfg).unwrap().motors().iter().map(|m| m.id).collect();
-                let own = ids.iter().position(|id| cfg.get(&format!("parts.{id}")).is_err());
-                ids[own.unwrap_or(0)]
-            };
-            let value = |check: &str, column: usize| {
-                let row = table.lines().find(|l| l.starts_with(&format!("{check},{first},")));
-                let row = row.or_else(|| table.lines().find(|l| l.starts_with(check))).unwrap();
-                row.split(',').nth(column).unwrap().parse::<f64>().unwrap()
-            };
-            [value("motor-peak", 2), if geared { value("gearbox-peak", 3) } else { 0.0 }]
+fn named_parts_change_the_verdicts(entry: &sim_core::MachineEntry) {
+    // A machine without a rated gearbox (a screw's or a linear motor's coupling of ratio 1) has no gearbox to exchange
+    // and no `gearbox-peak`: there the motor alone is named, and the use of its curve changes.
+    let geared = has_gearbox_ratings(&entry.config());
+    let used = |extra: &[&str]| -> [f64; 2] {
+        let warm = entry.config().get("effects.thermal_warm_start").is_ok();
+        let cold: &[&str] = if warm { &["--set", "effects.thermal_warm_start=false"] } else { &[] };
+        let out = cli(&[&["verdicts", entry.id], extra, cold].concat());
+        assert_judged(&out);
+        let table = text(&out.stdout);
+        // Of the first motor the named parts reach: one with parts of its own (`[parts.<id>]`, the arm on a
+        // track's motor 1) keeps them.
+        let first = {
+            let cfg = entry.config();
+            let ids: Vec<&str> = (entry.build)(&cfg).unwrap().motors().iter().map(|m| m.id).collect();
+            let own = ids.iter().position(|id| cfg.get(&format!("parts.{id}")).is_err());
+            ids[own.unwrap_or(0)]
         };
-        // A linear motor machine (`[linear_motor]`, a track's movers) takes a linear motor, here Beckhoff's at its supply:
-        // the AL8042-0E, 460 N peak, on a mover twice as heavy with its 1.5 kg coil (2.55 against 1.25 kg), uses 0.199 of
-        // its peak where the own coil set uses 0.445 of 104.5 N (by hand 46.5 N x 2.04 / 460 N = 0.206). The AL8021-0E's
-        // 120 N are used 0.480, too close to the own 0.445 to tell the part from the noise.
-        let linear = sim_components::catalog::is_linear_motor(&entry.config());
-        let parts: &[&str] = if linear {
-            &["--motor", "AL8042-0E", "--supply", "beckhoff-400v"]
-        } else if geared {
-            &["--motor", "1FK2104-5AK", "--gearbox", "NRK070-04-7"]
-        } else {
-            &["--motor", "1FK2104-5AK"]
+        let value = |check: &str, column: usize| {
+            let row = table.lines().find(|l| l.starts_with(&format!("{check},{first},")));
+            let row = row.or_else(|| table.lines().find(|l| l.starts_with(check))).unwrap();
+            row.split(',').nth(column).unwrap().parse::<f64>().unwrap()
         };
-        let (own, named) = (used(&[]), used(parts));
-        let changed = |k: usize| named[k] > 0.0 && (named[k] / own[k] - 1.0).abs() > 0.1;
-        assert!(changed(0) && (!geared || changed(1)), "{}: {own:?} and {named:?}", entry.id);
-        let (en, de) = (
-            cli(&["run", entry.id, "--motor", "1FK9999-0AA"]),
-            cli(&["run", entry.id, "--motor", "1FK9999-0AA", "--lang", "de"]),
-        );
-        assert_eq!(en.status.code(), Some(2));
-        assert!(
-            text(&en.stderr).contains("1FK9999-0AA")
-                && text(&de.stderr).contains("1FK9999-0AA")
-                && text(&en.stderr) != text(&de.stderr)
-        );
-    }
+        [value("motor-peak", 2), if geared { value("gearbox-peak", 3) } else { 0.0 }]
+    };
+    // A linear motor machine (`[linear_motor]`, a track's movers) takes a linear motor, here Beckhoff's at its supply:
+    // the AL8042-0E, 460 N peak, on a mover twice as heavy with its 1.5 kg coil (2.55 against 1.25 kg), uses 0.199 of
+    // its peak where the own coil set uses 0.445 of 104.5 N (by hand 46.5 N x 2.04 / 460 N = 0.206). The AL8021-0E's
+    // 120 N are used 0.480, too close to the own 0.445 to tell the part from the noise.
+    let linear = sim_components::catalog::is_linear_motor(&entry.config());
+    let parts: &[&str] = if linear {
+        &["--motor", "AL8042-0E", "--supply", "beckhoff-400v"]
+    } else if geared {
+        &["--motor", "1FK2104-5AK", "--gearbox", "NRK070-04-7"]
+    } else {
+        &["--motor", "1FK2104-5AK"]
+    };
+    let (own, named) = (used(&[]), used(parts));
+    let changed = |k: usize| named[k] > 0.0 && (named[k] / own[k] - 1.0).abs() > 0.1;
+    assert!(changed(0) && (!geared || changed(1)), "{}: {own:?} and {named:?}", entry.id);
+    let (en, de) = (
+        cli(&["run", entry.id, "--motor", "1FK9999-0AA"]),
+        cli(&["run", entry.id, "--motor", "1FK9999-0AA", "--lang", "de"]),
+    );
+    assert_eq!(en.status.code(), Some(2));
+    assert!(
+        text(&en.stderr).contains("1FK9999-0AA")
+            && text(&de.stderr).contains("1FK9999-0AA")
+            && text(&en.stderr) != text(&de.stderr)
+    );
 }
+
+per_machine!(parts_are_named_on_the_command_line, named_parts_change_the_verdicts);
 
 /// `run --disable-at` switches the drives off on the way: from then on no motor has current (a coasting rotor keeps its iron drag) and the axes do
 /// not go where the same run with the drives on takes them. A machine with holding brakes stands still when
