@@ -677,6 +677,8 @@ Fixed (after the second audit, 21 November):
   5 % (`every_listed_mode_has_its_own_shape_or_none`). Open: with the amplifier's play off the H4's `modes` still leave
   the tool out of the arms' modes, and its engaged linearised model has 36.24, 37.26, 58.17 and 174.4 Hz where they
   report 35.82, 36.41, 58.10, 65.58 and the tool's 76.46 Hz: four of the five rows then say they have none.
+  The belt conveyor's 64.09 Hz has none either: `modes` fixes the belt to the drum, the linearised belt creeps on it
+  (72.4 Hz at a damping ratio of 0.23; with `belt_slip` off 64.11 Hz).
 - The mover track and the indexers (Geneva, cam) had no frame momentum (`Machine::frame_momentum` None), so no
   compliant base: they have it, as the joint kit's slide and the knife (`the_frame_momentum_is_the_hand_calculated_one`
   in both crates; the standard suite's first-moment check now judges them). Both are level, so

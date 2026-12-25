@@ -881,7 +881,9 @@ fn the_mode_list_shows_the_belt_axis_with_its_gear_in_contact() {
 /// pair has two shapes); a row without one shows the machine's own shape at the row's frequency. Until 25 December 2026
 /// the oscillation nearest in frequency stood there: beside the H4's tool on its amplifier's spring (76.46 Hz) an arm's
 /// mode of 65.59 Hz, beside the URDF arm's 7.14 and 42.18 Hz 9.11 and 53.12 Hz (its gears wound up by the weight, on K2),
-/// beside the hexapod's pair of 176.81 Hz one shape twice.
+/// beside the hexapod's pair of 176.81 Hz one shape twice. Two rows have none: the H4's tool on its amplifier alone,
+/// sqrt(k / I) / 2 pi with the slide held, and the belt conveyor's gear, reported with the belt fixed to the drum while the
+/// linearised belt creeps on it (72.4 Hz at a damping ratio of 0.23); with `belt_slip` off it has its partner.
 #[test]
 fn every_listed_mode_has_its_own_shape_or_none() {
     let with = |id: &str, on: &[&str]| {
@@ -898,6 +900,9 @@ fn every_listed_mode_has_its_own_shape_or_none() {
         with("delta-h4", &["arm_bending"]),
         with("overhead-crane", &["hook_block", "joint_elasticity"]),
     ];
+    let (conveyor, mut fixed) = with("belt-conveyor", &[]);
+    fixed.set("effects.belt_slip", false.into()).unwrap();
+    let more = more.into_iter().chain([(conveyor, fixed)]);
     for (entry, cfg) in shipped.chain(more) {
         let views = sim_components::shapes::mode_views(entry, &cfg, &cfg.f64s("start.pose").unwrap()).unwrap();
         let mut without = Vec::new();
@@ -920,13 +925,13 @@ fn every_listed_mode_has_its_own_shape_or_none() {
                 assert!(same < 0.999, "{what} shows the shape of {:.3} Hz ({same})", other.hz);
             }
         }
-        // The H4's tool on its amplifier alone: sqrt(k / I) / 2 pi with the slide held.
-        assert!(
-            if entry.id == "delta-h4" { without.len() == 1 } else { without.is_empty() },
-            "{}: {without:?}",
-            entry.id
-        );
-        assert!(without.iter().all(|hz| (hz - 76.456).abs() < 0.01), "{without:?}");
+        let none: &[f64] = match entry.id {
+            "delta-h4" => &[76.456],
+            "belt-conveyor" if cfg.bool("effects.belt_slip").unwrap() => &[64.092],
+            _ => &[],
+        };
+        let as_told = without.len() == none.len() && without.iter().zip(none).all(|(a, b)| (a - b).abs() < 0.01);
+        assert!(as_told, "{}: {without:?}", entry.id);
     }
 }
 
