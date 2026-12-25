@@ -18,6 +18,10 @@
 //!           m_LG = m_arm l_cg + L_a (m_elbow + r m_fb),   m_nt = plate + payload + 2 (1 - r) m_fb
 //! ```
 //!
+//! With effects.forearm_inertia (on in the shipped planar delta, off where a file does not name it) each forearm pair is the
+//! slender rod it is, of the kinetic energy m_fb (v_e^2 + v_e . v_p + v_p^2) / 6: a third of its mass at each end instead of
+//! r and 1 - r, and the ends' coupling (`load`).
+//!
 //! Each arm's joint is a `RotaryJoint` read from its motor's own config (`catalog::motor_config`: `[motor]`,
 //! `[gearbox]` with `[motor.<id>]`, `[gearbox.<id>]` over them) and the shared `[joint]` (bearing friction, stops),
 //! elastic or rigid with effects.joint_elasticity. The machine is the crate's, line for line, so that the file
@@ -526,10 +530,11 @@ pub struct LinkageMachine {
     /// half to the elbow and half to the plate whatever share their inertia is split by.
     weight_moment: f64,
     weight_platform: f64,
-    /// Each forearm pair's mass and the share of it the inertia puts at the elbow, for the frame momentum (the rods'
-    /// own, `frame_momentum`).
+    /// Each forearm pair's mass, the shares of it the inertia puts at the elbow and at the plate, and the mass that
+    /// couples the two (effects.forearm_inertia: a sixth of the pair's; 0 lumped).
     m_forearms: f64,
-    forearm_share: f64,
+    forearm_shares: V2,
+    m_coupled: f64,
     m_payload: f64,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
@@ -614,7 +619,10 @@ impl LinkageMachine {
             n.positive("mass.upper_arm_inertia_kgm2")?,
         );
         let (m_elbow, m_fb) = (n.non_negative("mass.elbow_kg")?, n.non_negative("mass.forearm_pair_kg")?);
-        let elbow = m_elbow + share * m_fb;
+        // A slender rod's kinetic energy m (v_e^2 + v_e . v_p + v_p^2) / 6: a third of it at each end and a coupling.
+        let rods = cfg.get("effects.forearm_inertia").is_ok() && cfg.bool("effects.forearm_inertia")?;
+        let (shares, m_coupled) = if rods { ([1.0 / 3.0; 2], m_fb / 6.0) } else { ([share, 1.0 - share], 0.0) };
+        let elbow = m_elbow + shares[0] * m_fb;
         let (half_width, top) = (n.positive("workspace.half_width_m")?, n.number("workspace.top_z_m")?);
         let (edge, centre) = (n.positive("workspace.height_edge_m")?, n.positive("workspace.height_centre_m")?);
         if centre < edge {
@@ -638,11 +646,12 @@ impl LinkageMachine {
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
             arm_inertia: i_arm + la * la * elbow,
             arm_moment: m_arm * cg + la * elbow,
-            m_platform: n.positive("mass.platform_kg")? + 2.0 * (1.0 - share) * m_fb,
+            m_platform: n.positive("mass.platform_kg")? + 2.0 * shares[1] * m_fb,
             weight_moment: m_arm * cg + la * (m_elbow + 0.5 * m_fb),
             weight_platform: n.positive("mass.platform_kg")? + m_fb,
             m_forearms: m_fb,
-            forearm_share: share,
+            forearm_shares: shares,
+            m_coupled,
             m_payload: if cfg.bool("effects.payload")? { n.non_negative("mass.payload_kg")? } else { 0.0 },
             payload_share: 1.0,
             brake_engaged: false,
@@ -752,16 +761,26 @@ impl LinkageMachine {
     }
 
     /// The load's mass matrix M, the velocity term m_nt J^T J' theta', and the generalised gravity Q_g at arm angles t
-    /// and speeds w.
+    /// and speeds w; the rods' coupling m_c v_e . v_p adds m_c (E^T J + J^T E) and m_c (E^T J' theta' + J^T sum c_i'' theta_i'^2),
+    /// E's columns c_i'.
     fn load(&self, t: V2, w: V2) -> (M2, V2, V2) {
         let (p, j) = self.pose(t);
         let jt = transpose(&j);
-        let m = self.m_nt();
+        let (m, mc) = (self.m_nt(), self.m_coupled);
+        let [e0, e1] = [0, 1].map(|i| self.legs.elbow(i, t[i]));
+        let e = [e0[1], e1[1]];
         let mass: M2 = std::array::from_fn(|r| {
-            std::array::from_fn(|c| m * dot(jt[r], jt[c]) + if r == c { self.arm_inertia } else { 0.0 })
+            std::array::from_fn(|c| {
+                m * dot(jt[r], jt[c])
+                    + mc * (dot(e[r], jt[c]) + dot(jt[r], e[c]))
+                    + if r == c { self.arm_inertia } else { 0.0 }
+            })
         });
         let pv = mul(&j, w);
-        let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| mul(&jt, a.map(|v| m * v)));
+        let turned: V2 = std::array::from_fn(|i| e0[2][i] * w[0] * w[0] + e1[2][i] * w[1] * w[1]);
+        let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| {
+            std::array::from_fn(|r| m * dot(jt[r], a) + mc * (dot(e[r], a) + dot(jt[r], turned)))
+        });
         let mw = self.weight_platform + self.payload_share * self.m_payload;
         let gravity: V2 = std::array::from_fn(|k| self.g * self.weight_moment * t[k].cos() - mw * self.g * j[1][k]);
         (mass, velocity, gravity)
@@ -999,8 +1018,9 @@ impl Machine for LinkageMachine {
         let (p, j) = self.pose(t);
         let pv = mul(&j, w);
         let (la, m_fb) = (self.legs.la, self.m_forearms);
-        // What the lumped split puts at the elbow and at the plate beyond a rod's sixth at each end.
-        let (at_elbow, at_plate) = ((self.forearm_share - 1.0 / 6.0) * m_fb, (5.0 / 6.0 - self.forearm_share) * m_fb);
+        // What the inertia puts at the elbow and at the plate beyond a rod's sixth at each end.
+        let (at_elbow, at_plate) =
+            ((self.forearm_shares[0] - 1.0 / 6.0) * m_fb, (self.forearm_shares[1] - 1.0 / 6.0) * m_fb);
         add_point(&mut f, self.m_nt() - 2.0 * at_plate, [p[0], 0.0, p[1]], [pv[0], 0.0, pv[1]]);
         let rotor_speed = self.rotors(s).1;
         for i in 0..2 {
@@ -1151,22 +1171,22 @@ impl Machine for LinkageMachine {
         }
     }
 
-    /// With the speed: theta' = J^-1 p', theta'' = J^-1 (p'' - J_x^-1 w), and at the arm I_b theta'' + m_nt J^T p'' -
-    /// Q_g, over the ratio, plus the rotor's own J_rotor i theta''.
+    /// With the speed: theta' = J^-1 p', theta'' = J^-1 (p'' - J_x^-1 w), and at the arm M theta'' and the
+    /// velocity term (`load`) - Q_g, over the ratio, plus the rotor's own J_rotor i theta''.
     fn feedforward_torque_moving(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut [f64]) {
         let p = [pos[0], pos[1]];
         let t = self.legs.inverse(p).unwrap_or([f64::NAN; 2]);
-        let (_, _, gravity) = self.load(t, [0.0; 2]);
         let (_, j) = self.pose(t);
         let inv = inverse(&j).unwrap_or([[f64::NAN; 2]; 2]);
         let (pv, pa) = ([vel[0], vel[1]], [acc[0], acc[1]]);
         let w = mul(&inv, pv);
         let bend = self.legs.velocity_term(t, p, w, pv).unwrap_or([f64::NAN; 2]);
         let arm_acc = mul(&inv, [pa[0] - bend[0], pa[1] - bend[1]]);
-        let force = transpose(&j).map(|column| self.m_nt() * dot(column, pa));
+        let (mass, velocity, gravity) = self.load(t, w);
+        let at_arm = mul(&mass, arm_acc);
         for k in 0..2 {
             let joint = &self.joints[k];
-            out[k] = (self.arm_inertia * arm_acc[k] + force[k] - gravity[k]) / joint.ratio()
+            out[k] = (at_arm[k] + velocity[k] - gravity[k]) / joint.ratio()
                 + joint.rotor_inertia * joint.ratio() * arm_acc[k];
         }
     }
@@ -1175,7 +1195,7 @@ impl Machine for LinkageMachine {
     /// as `rigid_solve` takes it, f / (i loss), plus the motor shaft's friction (with the gearbox's drag) at i theta'.
     /// The loss factor is the one of what the gearbox passes at rest, f - Q_g, as in `rigid_solve`; the weight's lossless torque
     /// is the rigid feedforward's, so the loss on the weight is part of what this returns; so is the loss on the speed's
-    /// own torque at the arm, I_b theta'' at p'' = 0 with theta'' = -J^-1 J_x^-1 w (the feedforward's, loss-free). The
+    /// own torque at the arm, M theta'' and the velocity term at p'' = 0 with theta'' = -J^-1 J_x^-1 w (the feedforward's, loss-free). The
     /// brake is released and the stops are not touched in a move.
     fn steady_friction(&self, pos: &[f64], vel: &[f64], out: &mut [f64]) {
         let p = [pos[0], pos[1]];
@@ -1186,10 +1206,11 @@ impl Machine for LinkageMachine {
         let w = mul(&inv, pv);
         let bend = self.legs.velocity_term(t, p, w, pv).unwrap_or([f64::NAN; 2]);
         let arm_acc = mul(&inv, bend.map(|b| -b));
-        let gravity = self.load(t, [0.0; 2]).2;
+        let (mass, velocity, gravity) = self.load(t, w);
+        let at_arm = mul(&mass, arm_acc);
         for k in 0..2 {
             let joint = &self.joints[k];
-            let moving = self.arm_inertia * arm_acc[k];
+            let moving = at_arm[k] + velocity[k];
             let passed = moving + joint.friction.torque(w[k]) - gravity[k];
             let loss = steady_loss(&joint.gearbox, passed, w[k]);
             // The loss acts on the weight and the speed's torque too: what it adds over their lossless torques (the

@@ -3137,7 +3137,7 @@ impl Controller {
     /// modes of `profile.shaper_modes` keep theirs).
     fn mode_halves(&self, machine: &dyn Machine, pose: &[f64]) -> Option<Vec<f64>> {
         let modes = self.shaper.as_ref()?;
-        let following = modes.iter().any(|m| m.follows.is_some());
+        let following = modes.iter().any(|m| m.half > 0.0 && m.follows.is_some_and(|(k, _)| k > 0));
         let reported = if following { machine.sway_modes(pose) } else { Vec::new() };
         Some(
             modes

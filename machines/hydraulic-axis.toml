@@ -60,15 +60,14 @@ motor_friction = true
 gearbox_backlash = true
 gearbox_efficiency = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
-gearbox_lost_motion = false
+gearbox_lost_motion = true
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false
@@ -421,8 +420,8 @@ inertia_at_input_kgm2 = 1.38e-4 # [catalogue]
 # The torque at which `efficiency` holds: [catalogue] the rated torque, where the makers give "efficiency at full load".
 efficiency_torque_nm = 95.0
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC (thermal_feedback
-# .reference_c). [catalogue] Neugart PLE060, one stage (the NRB060): 0.10 to 0.15 N m, the middle.
-no_load_torque_nm = 0.125
+# .reference_c). [estimate] for the NRB120, some 2.2 times the 0.275 N m of Neugart's PLE080.
+no_load_torque_nm = 0.6
 no_load_speed_rpm = 3000.0
 # With effects.gearbox_lost_motion [estimate]: the band beyond the backlash over which the flanks' stiffness rises from
 # 0 to stiffness_nm_rad, and the hysteresis loop's width at zero torque (twice the flanks' friction torque over the
@@ -882,7 +881,7 @@ thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
 motor.friction_breakaway_nm = [0.05, 0.1]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
-gearbox.no_load_torque_nm = [0.10, 0.15]
+gearbox.no_load_torque_nm = [0.3, 0.9]
 gearbox.lost_motion_band_rad = [0.0, 2.909e-4]
 gearbox.hysteresis_rad = [0.0, 2.909e-4]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]

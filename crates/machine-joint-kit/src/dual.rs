@@ -1,8 +1,8 @@
-//! Two SCARA arms on one base (`dual-scara`): each is an `arm::Arm` of three joints (shoulder, elbow, quill) from the same
-//! URDF file, the first of the motors 1 to 3 at y = +`arms.spacing_m` / 2, the second of the motors 4 to 6 at the
+//! Two SCARA arms on one base (`dual-scara`): each is an `arm::Arm` of four joints (shoulder, elbow, quill, flange) from the
+//! same URDF file, the first of the motors 1 to 4 at y = +`arms.spacing_m` / 2, the second of the motors 5 to 8 at the
 //! other side. Both point along x at zero joints, their elbows outwards, so that the middle belongs to both.
 //!
-//! The tool is both flanges, (x, y, z, x2, y2, z2); each arm's kinematics is the SCARA's closed form
+//! The tool is both flanges, (x, y, z, c, x2, y2, z2, c2); each arm's kinematics is the SCARA's closed form
 //! (`tool::Scara`). On a base that stands the arms do not feel each other: M is block diagonal, h each arm's own; on one
 //! that gives way (`effects.base_compliance`) they meet in its momentum. The grippers take turns: the cycle's `payload`
 //! is the first arm's, and the second carries while the first does not.
@@ -20,9 +20,17 @@ use sim_components::rigid::{IDENTITY, V3, add};
 use sim_core::{Config, ConfigError, FrameMomentum, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
 
 /// The joints of one arm.
-const N: usize = 3;
-const AXES: [(&str, &str); 2 * N] =
-    [("x", "axis-x"), ("y", "axis-y"), ("z", "axis-z"), ("x2", "axis-x2"), ("y2", "axis-y2"), ("z2", "axis-z2")];
+const N: usize = 4;
+const AXES: [(&str, &str, &str); 2 * N] = [
+    ("x", "axis-x", "m"),
+    ("y", "axis-y", "m"),
+    ("z", "axis-z", "m"),
+    ("c", "axis-tool-c", "rad"),
+    ("x2", "axis-x2", "m"),
+    ("y2", "axis-y2", "m"),
+    ("z2", "axis-z2", "m"),
+    ("c2", "axis-c2", "rad"),
+];
 
 #[derive(Clone)]
 struct Dual {
@@ -39,7 +47,7 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     let axes = AXES
         .iter()
         .enumerate()
-        .map(|(k, (id, key))| axis(cfg, id, key, "m", (min[k], max[k])))
+        .map(|(k, (id, key, unit))| axis(cfg, id, key, unit, (min[k], max[k])))
         .collect::<Result<_, _>>()?;
     machine(cfg, dual, joints, axes)
 }
@@ -62,7 +70,7 @@ fn assemble(cfg: &Config) -> Result<(Dual, Joints), ConfigError> {
         joints.extend(own);
         Ok((
             arm,
-            scara.ok_or_else(|| ConfigError::Invalid("arm.urdf_file (a SCARA of three joints)".into()))?,
+            scara.ok_or_else(|| ConfigError::Invalid("arm.urdf_file (a SCARA of four joints)".into()))?,
             [0.0, y, 0.0],
         ))
     };
@@ -195,7 +203,7 @@ impl Mechanism for Dual {
     }
     fn inverse(&self, tool: &[f64], q: &mut [f64]) -> bool {
         self.each(tool).zip(q.chunks_mut(N)).all(|(((_, scara, at), tool), q)| {
-            let local: [f64; N] = std::array::from_fn(|k| tool[k] - at[k]);
+            let local: [f64; N] = std::array::from_fn(|k| tool[k] - at.get(k).unwrap_or(&0.0));
             scara.inverse(&local, q)
         })
     }
@@ -220,7 +228,8 @@ impl Mechanism for Dual {
     fn base_shift(&self, tool: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) -> bool {
         for (r, out) in tool.chunks(N).zip(out.chunks_mut(N)) {
             let moved = foot_motion(shift, std::array::from_fn(|k| r[k] - pivot[k]));
-            out.copy_from_slice(&moved[..N]);
+            let [x, y, z, _, _, c] = moved;
+            out.copy_from_slice(&[x, y, z, c]);
         }
         true
     }

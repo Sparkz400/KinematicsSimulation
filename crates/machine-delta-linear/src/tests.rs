@@ -19,9 +19,10 @@ fn close(a: f64, b: f64, tolerance: f64, what: &str) {
 }
 
 impl LinearDelta {
-    /// Each guide's equivalent load with the plate at the pose of `h`, accelerating at `acc`.
+    /// Each guide's equivalent load with the plate at the pose of `h`, accelerating at `acc` from rest.
     fn guide_loads(&self, h: V3, acc: V3) -> V3 {
-        self.guide_loads_at(h, self.pose(h).0, acc).map(|(load, _)| load)
+        let (p, j) = self.pose(h);
+        self.guide_loads_at(h, p, acc, mul(&inverse(&j).unwrap(), acc)).map(|(load, _)| load)
     }
 }
 
@@ -33,12 +34,12 @@ fn the_guides_load_split_by_the_pull_is_the_whole_one() {
     for lean in ["geometry.column_incline_deg = 0.0", "geometry.column_incline_deg = 10.0"] {
         let mut d = delta(&[offsets[0], offsets[1], lean]);
         d.guide_moment_max = [Some(90.0); 3];
-        assert!(d.joint_moments(0, [0.0, 0.0, 1.0], 100.0).0 > 0.0);
+        assert!(d.joint_moments(0, [0.0, 0.0, 100.0]).0 > 0.0);
         let h = d.legs.inverse([0.05, -0.1, -1.2]).unwrap();
         let p = d.pose(h).0;
         let loads = d.guide_loads_of(h, p);
         for acc in [[0.0; 3], [30.0, -12.0, 8.0], [-5.0, 40.0, -9.80665]] {
-            let (whole, split) = (d.guide_loads(h, acc), loads(acc));
+            let (whole, split) = (d.guide_loads(h, acc), loads(acc, mul(&inverse(&d.pose(h).1).unwrap(), acc)));
             for k in 0..3 {
                 assert!((whole[k] - split[k]).abs() < 1e-12 * whole[k], "{acc:?}: {whole:?} {split:?}");
             }
@@ -101,10 +102,10 @@ fn the_kinematics_round_trip_and_the_jacobian_is_the_derivative_of_the_forward_k
 /// The guides' loads the time-optimal plan reads (`Machine::rigid_guide_loads`): at rest those of `guide_loads`, the
 /// rods' pull holding the plate times the reach; accelerating the plate straight up at a takes m (g + a) through the same
 /// rods, so each guide's moving part is its load at rest times a / g (2 / 9.80665 = 0.20394 for 2 m/s^2), with the sign
-/// of its pull.
+/// of its pull (the rods lumped; as rods: `a_sideways_acceleration_takes_the_rods_inertia_worked_out_by_hand`).
 #[test]
 fn the_guide_loads_of_the_plan_grow_with_the_plates_upward_acceleration_by_hand() {
-    let m = delta(&["effects.belt_stretch = false"]);
+    let m = delta(&["effects.belt_stretch = false", "effects.rod_inertia = false"]);
     let pose = [0.1, 0.05, -1.13];
     let h = m.legs.inverse(pose).unwrap();
     let (rest, mut loads) = (m.guide_loads(h, [0.0; 3]), Vec::new());
@@ -122,8 +123,9 @@ fn the_belts_hold_the_carriages_and_the_plates_weight_through_the_jacobian() {
     let rigid = delta(&["effects.torque_ripple = false", "effects.belt_stretch = false"]);
     let elastic = delta(&["effects.torque_ripple = false"]);
     let (m_c, m_nt) = (1.3 + 0.35 / 2.0, 0.8 + 3.0 * 0.35 / 2.0 + 1.0);
-    close(rigid.m_carriage(), m_c, 1e-12, "m_c");
-    close(rigid.m_nt(), m_nt, 1e-12, "m_nt");
+    let weights = rigid.weights();
+    close(weights[0], m_c, 1e-12, "m_c");
+    close(weights[1], m_nt, 1e-12, "m_nt");
     let centre = G * (m_c + m_nt / 3.0);
     assert!((centre - 22.0650).abs() < 1e-4 && (centre * 0.014324 - 0.31606).abs() < 1e-5, "{centre}");
     let off = [0.3, 0.1, -1.17];
@@ -249,17 +251,24 @@ fn the_feedforward_gives_the_asked_acceleration() {
 /// At 3 m/s along y and no tool acceleration the carriages still accelerate (h'' = -J^-1 J_x^-1 w): the carriage part of
 /// T1 - T2 = m_c h'' + m_nt J^T p'' - Q_g changes against rest by m_c h'' = (-12.182, -17.920, -17.920) N at (0.3, 0,
 /// -1.17) (by hand: h'' a second difference over 0.1 ms of the heights h(p + v t) from the rods' constraint
-/// |p - c_i - h_i e_z| = L, times m_c = 1.475 kg); `rigid_tensions` without the speed misses it.
+/// |p - c_i - h_i e_z| = L, times m_c = 1.475 kg); `rigid_tensions` without the speed misses it. That is with the rods lumped, half at
+/// the carriage. As rods it is 1.3 + 0.35 / 3 = 1.41667 kg of the same h'' = (-8.2590, -12.1492, -12.1492) m/s^2, -11.7002 and -17.2113
+/// N, and the coupling 0.35 / 6 = 0.058333 kg times their sum, -1.89918 N, holds on the plate, shared by its height per
+/// metre of each carriage: rod 1 stands 0.15 m aside and 1.089725 m high, rods 2 and 3 0.525 m along x and 0.884590 m high, so
+/// dz/dh_1 = 1.089725 / (1.089725 + 0.15 x 0.884590 / 0.525) = 0.811727 and the others half the rest, 0.094136: (-13.2418, -17.3901,
+/// -17.3901) N.
 #[test]
 fn the_rigid_tensions_have_the_speed_term_of_the_carriage_acceleration() {
-    let d = delta(&[]);
-    let (p, v) = ([0.3, 0.0, -1.17], [0.0, 3.0, 0.0]);
-    let (mut moving, mut rest) = (Vec::new(), Vec::new());
-    d.rigid_tensions_moving(&p, &v, &[0.0; 3], &mut moving);
-    d.rigid_tensions(&p, &[0.0; 3], &mut rest);
-    for (k, want) in [-12.182, -17.920, -17.920].into_iter().enumerate() {
-        let diff = (moving[2 * k] - moving[2 * k + 1]) - (rest[2 * k] - rest[2 * k + 1]);
-        close(diff, want, 1e-4, "m_c h'' in T1 - T2");
+    for (rods, hand) in [(false, [-12.182, -17.920, -17.920]), (true, [-13.2418, -17.3901, -17.3901])] {
+        let d = delta(&[&format!("effects.rod_inertia = {rods}")]);
+        let (p, v) = ([0.3, 0.0, -1.17], [0.0, 3.0, 0.0]);
+        let (mut moving, mut rest) = (Vec::new(), Vec::new());
+        d.rigid_tensions_moving(&p, &v, &[0.0; 3], &mut moving);
+        d.rigid_tensions(&p, &[0.0; 3], &mut rest);
+        for (k, want) in hand.into_iter().enumerate() {
+            let diff = (moving[2 * k] - moving[2 * k + 1]) - (rest[2 * k] - rest[2 * k + 1]);
+            close(diff, want, 1e-4, "m_c h'' in T1 - T2");
+        }
     }
 }
 
@@ -591,6 +600,35 @@ fn the_plans_guide_load_at_rest_holds_the_carriages_weight_on_an_inclined_column
     }
 }
 
+/// The plate at rest on the axis at (0, 0, -1.17) starting sideways at a = 10 m/s^2, the rod pairs (0.35 kg) as the slender
+/// rods they are. Each rod is e = 0.45 m aside and H = 1.003743 m down, and keeps its length: carriage k goes up at
+/// h''_k = e a cos(phi_k) / H = 4.483219 cos(phi_k). The plate moves by (2/3) (H / e) cos(phi_k) sideways and 1/3 up per metre of
+/// carriage k. A rod's kinetic energy puts a third of it at each end, 1.3 + 0.35/3 = 1.416667 kg and 1.8 + 0.35 = 2.15 kg, and
+/// m/6 = 0.058333 kg couples the ends: through the sum of h'' (0) and the plate's upward acceleration (0), so not here. Carriage 1:
+/// 1.416667 x 4.483219 + 2.15 x 14.870267 = 38.32230 N (lumped half and half 1.475 and 2.325 kg: 41.18612 N, 7.5 % more).
+/// Across the column its guide takes at rest 2.325 g / 3 x e / H = 3.40732 N; moving, the rods' pull holds 21.5 N sideways, 21.5 / 1.5 =
+/// 14.33333 N of it from rod 1, and the rod's coupling 0.058333 x 10 on top: 14.91667 N (lumped 15.5). The Lagrangian's torques over
+/// random states: `linear_delta_inverse_dynamics_matches_the_lagrangian`.
+#[test]
+fn a_sideways_acceleration_takes_the_rods_inertia_worked_out_by_hand() {
+    for (rods, belt, guide) in [(true, 38.32230, 14.91667), (false, 41.18612, 15.5)] {
+        let mut cfg = lossless_config();
+        cfg.set_text("effects.belt_stretch = false").unwrap();
+        cfg.set_text(&format!("effects.rod_inertia = {rods}")).unwrap();
+        let m = LinearDelta::new(&cfg).unwrap();
+        let (p, acc) = ([0.0, 0.0, -1.17], [10.0, 0.0, 0.0]);
+        let (mut moving, mut still, mut loads) = ([0.0; 3], [0.0; 3], Vec::new());
+        m.feedforward_torque(&p, &acc, &mut moving);
+        m.feedforward_torque(&p, &[0.0; 3], &mut still);
+        let spun = (m.j_pulley + m.gearbox.ratio.powi(2) * m.j_rotor) / (m.r * m.r) * 4.483219;
+        close((moving[0] - still[0]) * m.gearbox.ratio / m.r - spun, belt, 1e-6, "carriage 1's force");
+        m.rigid_guide_loads(&p, &acc, &mut loads);
+        close(loads[0][0], 3.40732, 1e-5, "guide 1 at rest");
+        close(loads[0][1].abs(), guide, 1e-6, "guide 1, the acceleration's part");
+        close(m.guide_loads(m.legs.inverse(p).unwrap(), acc)[0], 3.40732 + guide, 1e-5, "guide 1");
+    }
+}
+
 /// The carriages move along their (inclined) columns: with p = (0.1, -0.05, -1.17), p' = (1, 0.5, 0.8) and 20 degrees
 /// the linear momentum is m_nt p' + m_c sum h'_i d_i = (1.875, 0.856, 5.693) N s (the carriages at the column radius
 /// moving straight up gave (2.325, 1.163, 5.939)); by hand h' by central differences of the heights from the rods'
@@ -620,8 +658,8 @@ fn the_guides_moments_from_the_joints_offset_add_to_its_equivalent_load() {
     let h = plain.legs.inverse([0.1, 0.05, -1.0]).unwrap();
     let across = plain.guide_loads(h, [0.0; 3]);
     let p = m.pose(h).0;
-    let pull = m.legs.rod_pull(h, p, m.m_nt(), m.g, [0.0; 3]).unwrap();
-    let parts = m.guide_loads_at(h, p, [0.0; 3]);
+    let pull = m.legs.rod_pull(h, p, m.weights()[1], m.g, [0.0; 3]).unwrap();
+    let parts = m.guide_loads_at(h, p, [0.0; 3], [0.0; 3]);
     for k in 0..3 {
         let (load, moments) = parts[k];
         let (u, d) = (sub(p, m.legs.joint(k, h[k])), m.legs.dir[k]);
@@ -777,13 +815,14 @@ fn the_carriages_meet_their_stops_with_the_energy_at_the_integrators_level() {
 /// loads the guide with rho and, its joint t off the guide's centre tangentially, with F_max t (rho / Mx_max + H /
 /// Mz_max), over the preload P0: gain = F m / (3 m_c + m) (rho + F_max t (rho / Mx_max + H / Mz_max)) / (H P0). With other
 /// ways to go it is more, by the same factor for every t (the arm is the same).  A joint 1 m off, with a gain beyond 1, is refused by its key (the run gave
-/// signals that are not finite); 0.1 m off the machine is built.
+/// signals that are not finite); 0.1 m off the machine is built. (The rods lumped, which moving with the plate alike makes no
+/// difference to the carriages.)
 #[test]
 fn a_guide_that_jams_under_its_own_friction_is_refused() {
     let set = |t: f64| format!("geometry.rod_joint_tangent_m = {t}");
     let mut ratio = f64::NAN;
     for t in [0.0, 0.05, 0.1] {
-        let d = delta(&["workspace.radius_m = 1e-6", &set(t)]);
+        let d = delta(&["workspace.radius_m = 1e-6", "effects.rod_inertia = false", &set(t)]);
         let (l, rho) = (d.legs.l, d.column_radius - d.plate_radius);
         let high = (l * l - rho * rho).sqrt();
         let (f, m) = (&d.friction[0], d.m_nt());

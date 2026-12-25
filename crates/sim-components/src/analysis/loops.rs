@@ -772,8 +772,10 @@ fn after_a_sweep(sim: &mut Sim, motor: usize, amplitude: f64) -> [(f64, usize, f
 /// after the sweep, the torque it asks for still swings by more in RMS than the margin measurement's test torque
 /// (`loop_amplitude`, beyond which `loop_point` says a loop moves on its own) and has not fallen to half from the
 /// one window to the next, and where the same run with `effects.gearbox_backlash` off is quiet (otherwise the play is
-/// not the cause). On the measurement's config (`lossless`), at each pose of `margin_poses`: where it hammers at
-/// several, the one with the largest peak of the torque. `None` without the play.
+/// not the cause). A swing below the sweep's 10 Hz is none: a window holds less than a period of it, which tells no
+/// decay (a belt conveyor without friction, its belt at its softest, rings down at 6 Hz by a sixth a period). On the
+/// measurement's config (`lossless`), at each pose of `margin_poses`: where it hammers at several, the one with the
+/// largest peak of the torque. `None` without the play.
 pub fn backlash_hammering(entry: &MachineEntry, cfg: &Config, motor: usize) -> Result<Option<Hammering>, ConfigError> {
     let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
     let found = on_all_cores(poses.len(), |k| hammering_at(entry, &at_pose(cfg, &poses[k], payloads[k])?, motor));
@@ -807,8 +809,9 @@ fn hammering_from(
     let run = |sim: &mut Sim, cfg: &Config| -> Result<_, ConfigError> {
         let id = sim.machine.motors().get(motor).ok_or_else(|| ConfigError::Invalid("motor".into()))?.id;
         let rated = 10.0 * loop_amplitude(entry, cfg, id)?;
-        let [_, early, late] = after_a_sweep(sim, motor, rated);
-        Ok((early.0 > 0.1 * rated && late.0 > 0.1 * rated && late.0 > 0.5 * early.0).then_some(late))
+        let windows @ [_, early, late] = after_a_sweep(sim, motor, rated);
+        let fast = windows.iter().map(|w| w.1).sum::<usize>() as f64 >= 2.0 * 10.0 * 3.0 * HAMMER_WINDOW_S;
+        Ok((fast && early.0 > 0.1 * rated && late.0 > 0.1 * rated && late.0 > 0.5 * early.0).then_some(late))
     };
     let Some((_, crossings, peak)) = run(sim, cfg)? else { return Ok(None) };
     let mut without = cfg.clone();

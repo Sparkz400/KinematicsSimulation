@@ -354,7 +354,7 @@ fn the_linkage_inverse_kinematics_at_a_pose_is_the_hand_calculation() {
 /// Static hold at the centre, 100 mm below the top, as the crate's test works it out: the arm angle from
 /// (e + L_a cos t)^2 + (z + L_a sin t)^2 = L_b^2 by halving, dz/dt per arm = (-L_a cos t + (e + L_a cos t) L_a sin t /
 /// (z + L_a sin t)) / 2. The weight splits each forearm pair (0.6 kg) a half to the elbow and a half to the plate,
-/// whatever the inertia share (0.6667): m_nt = 1.0 + 5 + 2 (1/2) 0.6 = 6.6 kg, m_LG = 0.922 * 0.0607 + 0.4 (0.4 + 0.5 * 0.6)
+/// however the inertia is split: m_nt = 1.0 + 5 + 2 (1/2) 0.6 = 6.6 kg, m_LG = 0.922 * 0.0607 + 0.4 (0.4 + 0.5 * 0.6)
 /// = 0.33597 kg m. Each gearbox holds -(g m_LG cos t) + m_nt g dz/dt = -3.294 - 13.270 = -16.564 N m at t = 1.4290 deg
 /// (negative: the arm is held up), the motor that over 20: -0.82819 N m.
 #[test]

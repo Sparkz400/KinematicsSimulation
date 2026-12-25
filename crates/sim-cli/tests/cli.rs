@@ -502,7 +502,9 @@ per_machine!(step_bode_and_tuning_write_csv_for_every_machine, step_bode_and_tun
 
 fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
     let gear_held = {
-        let axes = sim_components::Sim::new(entry, &entry.config()).unwrap().machine.axes().len();
+        let machine = sim_components::Sim::new(entry, &entry.config()).unwrap().machine;
+        let axes = machine.axes().len();
+        let first_mode = entry.config().f64s("start.pose").ok().and_then(|p| machine.modes(&p).first().map(|m| m.hz));
         let table = |args: &[&str]| {
             let out = cli(args);
             assert!(out.status.success(), "{}", text(&out.stderr));
@@ -563,6 +565,27 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
             // Kv / 2π: the linear motor axis's Kv 100 1/s (15.9 Hz) on its slower velocity loop of 6500 N s/m peaks a
             // little and reads 20.58 Hz with 1.2 % overshoot (19.66 Hz at 8000 N s/m, 28 November 2026).
             let highest = (1.4 * kv / std::f64::consts::TAU).clamp(20.0, 40.0);
+            // The tool on its gear's spring lifts the gain again before the gear's own resonance f1 (the motors held):
+            // |G| = 1 / (sqrt(1 + (f / fk)^2) (1 - (f / f1)^2)), fk = Kv / 2π. Where that never falls below -3 dB on the
+            // way up, the band ends above f1: with fk = 7.96 Hz and f1 = 22.3 Hz (the dual SCARA's second arm) the gain is
+            // 0.77 at its least, at 11 Hz, and passes 0.707 at 1.19 f1 = 26.5 Hz. (Measured 23.2 Hz.)
+            let (fk, f1) = (kv / std::f64::consts::TAU, first_mode.unwrap_or(f64::INFINITY));
+            let lifted = f1.is_finite()
+                && (1..100)
+                    .map(|i| f64::from(i) / 100.0)
+                    .all(|r| (1.0 + (r * f1 / fk).powi(2)).sqrt() * (1.0 - r * r) < std::f64::consts::SQRT_2);
+            let highest = if lifted { highest.max(1.2 * f1) } else { highest };
+            // A belt conveyor on its bed: the 0.5 mm sine at Kv 50 1/s asks 25 mm/s, 6.25 rad/s of its motor (0.08 m, i =
+            // 20), for which 0.15 N m s/rad give 0.94 N m; its bed and the goods held on the running belt take 1.2 N m. Only
+            // the integrator breaks it away, in what is left of the period: 1.8 Hz, and 8.8 Hz without the friction, which
+            // tells the loops' band there.
+            let friction = "effects.joint_friction=false";
+            let band = if band <= lowest && entry.config().bool("effects.joint_friction") == Ok(true) {
+                let free = table(&["tuning", entry.id, "--set", friction]);
+                free.lines().nth(i).unwrap().split(',').nth(4).unwrap().parse().unwrap()
+            } else {
+                band
+            };
             assert!(band > lowest && band < highest, "{}: {row}", entry.id);
         }
         // The margins of the config as it is: one row per motor and pose the cycle stops at (`margin_poses`), each loop
@@ -777,6 +800,10 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
             let kept = judged(true);
             let failed: Vec<_> = kept.iter().filter(over_the_cycle).filter(|v| !v.ok).collect();
             assert!(failed.is_empty(), "{}: the faster plan fails {failed:?}", entry.id);
+        } else if within.iter().any(|v| v.check == "belt-sag" && v.value > reserve * v.limit) {
+            // A belt conveyor's sag likewise: 0.89 % of the 1 % allowed within the axis limits, the faster plan keeps 0.8 % in
+            // its rigid model (5.99 s against 5.15 s; 3.30 s with 1.25 % allowed).
+            assert!(judged(true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
         } else if gears_bind {
             assert!(
                 fast < slow || hard < gentle,
@@ -1102,7 +1129,15 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // a trace does not say when a payload comes and goes. And the encoders count without steps: their quantisation noise
         // is not replayed sample by sample (the linear motor's 1 um scale under its stiff velocity loop makes some 10 N of it).
         let no_payload = ["--set", "effects.payload=false", "--set", "effects.encoder_resolution=false"];
-        table(&[&["run", entry.id, "--cycle", "--time", "6.2", "--out", &trace], &no_payload[..]].concat());
+        // 6.2 s, or one pass where that is longer: the fit needs every axis in both directions (a belt conveyor's way back).
+        let mut pass = sim_components::Sim::new(entry, &empty).unwrap();
+        pass.command(sim_components::Command::StartCycle).unwrap();
+        while pass.control.cycle_passes() < 2 && pass.time() < 60.0 {
+            pass.step();
+        }
+        let time = f64::max(6.2, (pass.time() * 1e3).ceil() / 1e3);
+        let seconds = format!("{time:.3}");
+        table(&[&["run", entry.id, "--cycle", "--time", &seconds, "--out", &trace], &no_payload[..]].concat());
 
         let summary = table(&[&["replay", entry.id, "--trace", &trace, "--out", &overlay], &no_payload[..]].concat());
         // The overlay file is `overlay_csv`, which the app exports too.
@@ -1126,7 +1161,7 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             .skip(1)
             .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
             .collect();
-        assert_eq!((summary.len(), rows.len()), (sim.machine.motors().len(), 6201));
+        assert_eq!((summary.len(), rows.len()), (sim.machine.motors().len(), (time * 1e3).round() as usize + 1));
         for (k, motor) in summary.iter().enumerate() {
             // Per motor the overlay has measured and simulated torque, speed and following error.
             let largest = |column: usize| rows.iter().map(|r| r[1 + 6 * k + column].abs()).fold(0.0, f64::max);
@@ -1144,7 +1179,14 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // Per axis four values; in the motors' coordinates four per motor, and no payload's factor without a payload; on
         // the SCARA and the arm then the links' values the trace tells apart.
         let (count, checked) = if per_axis {
-            (sim.machine.axes().len(), ["moved_mass_kg", "coulomb_friction_n"])
+            // An axis whose every move one way is over within the fit's window of twice 40 ms, or that stands, has none
+            // (a planar motor's lift of 1.5 mm in 73 ms, its idle tilt).
+            let fitted = sim.machine.axes().iter().zip(&measured.tool_rates).filter(|(axis, rates)| {
+                let slow = 0.05 * axis.max_vel;
+                let way = |sign: f64| rates[0].windows(80).any(|w| w.iter().all(|v| sign * v > slow));
+                way(1.0) && way(-1.0) || fit.iter().any(|r| r[1] == axis.id)
+            });
+            (fitted.count(), ["moved_mass_kg", "coulomb_friction_n"])
         } else {
             // Every machine's cycle fits: the four-arm delta's 60 ms lifts too, since the fit smooths over its lowest
             // mode's period (23 ms) instead of 40 ms (`identify::smoothing_span`).
@@ -1170,7 +1212,16 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             // values of every machine: (fitted − config) / error 0.16 RMS, at most 0.89 (the planar cable-driven platform); before
             // the errors took the difference row by row 0.22 RMS without the cable-driven platforms, the SCARA at 2.07, the cable-driven
             // platforms at 4.0 and 5.8, which a 1 % allowance hid.
-            assert!(config > 0.0 && error > 0.0 && (fitted - config).abs() < 3.0 * error, "{}: {row:?}", entry.id);
+            // (A mover that floats has no Coulomb friction to be found, on its axes or in its motors.)
+            let contacts = 0..sim.machine.friction_contacts().len();
+            let floats = row[0].starts_with("coulomb")
+                && cfg.f64("motor.friction_coulomb_nm").is_ok_and(|c| c == 0.0)
+                && contacts.into_iter().all(|i| sim.machine.friction_curve(i, 1.0, 1.0)[0] == 0.0);
+            assert!(
+                (config > 0.0 || floats) && error > 0.0 && (fitted - config).abs() < 3.0 * error,
+                "{}: {row:?}",
+                entry.id
+            );
         }
 
         // A file that is no trace is refused, in the chosen language.
@@ -1197,18 +1248,23 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         } else {
             &[]
         };
-        let frequencies = sim_components::analysis::log_spaced(50.0, 130.0, 30);
-        if sim_components::identify::resonance(
-            &sim_components::analysis::frequency_sweep(entry, &cfg, 0, &frequencies, 1.5).unwrap(),
-        )
-        .is_none()
-        {
+        let dip = |from: f64, count: usize| {
+            let frequencies = sim_components::analysis::log_spaced(from, 130.0, count);
+            sim_components::identify::resonance(
+                &sim_components::analysis::frequency_sweep(entry, &cfg, 0, &frequencies, 1.5).unwrap(),
+            )
+        };
+        if dip(50.0, 30).is_none() {
             return;
         }
+        // From 15 Hz where the machine's own resonance is lower (the four-arm delta's 27.4 Hz, since its arms are tube and
+        // hub and its gearboxes have one stiffness curve): the dip above 50 Hz is a nick of 1.4 times, no resonance.
+        let (from, count) = if dip(15.0, 50).is_some_and(|r| r.frequency < 50.0) { (15.0, 50) } else { (50.0, 30) };
+        let (first, points) = (from.to_string(), count.to_string());
         let sweep = file("sweep");
         let large = [&["--amplitude", "1.5"][..], linear].concat();
         table(
-            &[&["sweep", entry.id, "--from", "50", "--to", "130", "--count", "30", "--out", &sweep], &large[..]]
+            &[&["sweep", entry.id, "--from", &first, "--to", "130", "--count", &points, "--out", &sweep], &large[..]]
                 .concat(),
         );
         let fit = table(&[&["fit", entry.id, "--sweep", &sweep], &large[..]].concat());
@@ -1219,7 +1275,7 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             entry.id
         );
         let (config, fitted): (f64, f64) = (fit[0][2].parse().unwrap(), fit[0][3].parse().unwrap());
-        assert!(config > 50.0 && config < 130.0 && (fitted / config - 1.0).abs() < 1e-3, "{}: {fit:?}", entry.id);
+        assert!(config > from && config < 130.0 && (fitted / config - 1.0).abs() < 1e-3, "{}: {fit:?}", entry.id);
         // The numbers of `fit_sweep`, which the app shows too.
         let measured = sim_components::identify::parse_sweep(&std::fs::read_to_string(&sweep).unwrap()).unwrap();
         let shared = sim_components::identify::fit_sweep(entry, &cfg, 0, &measured, 1.5).unwrap().unwrap();

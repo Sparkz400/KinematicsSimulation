@@ -269,6 +269,7 @@ impl Runner {
             Request::Command(command) => {
                 // A path the machine takes starts the travelled path anew, a cycle ends it; refused, neither.
                 let (path, cycle) = (matches!(command, Command::Trajectory(_)), matches!(command, Command::StartCycle));
+                let running = self.sim.control.busy();
                 match self.sim.command(command) {
                     Err(e) => events.push(Event::Refused(e.key, String::new())),
                     Ok(()) if path || cycle => {
@@ -276,7 +277,7 @@ impl Runner {
                     }
                     // Another command ends the path only if it ends the trajectory (drives off). A stop after the
                     // segment or an enable is taken while it runs and leaves it running.
-                    Ok(()) => self.recording &= self.sim.control.busy(),
+                    Ok(()) => self.recording &= running && self.sim.control.busy(),
                 }
             }
             Request::Reconfigure(cfg) => self.reconfigure(&mut vec![cfg], events),
@@ -401,8 +402,8 @@ impl Runner {
                 self.trail_points.push(point);
                 self.trail = Some(tool);
             }
-            // The trajectory is through: the path ends with it.
-            self.recording &= self.sim.control.busy();
+            // The trajectory is through, and what an input shaper still holds back of it: the path ends with it.
+            self.recording &= self.sim.control.busy() || self.sim.control.set_vel.iter().any(|v| *v != 0.0);
             if self.sim.step.is_multiple_of(self.sample_every) {
                 let mut sample = Vec::new();
                 self.sim.sample(&mut sample);

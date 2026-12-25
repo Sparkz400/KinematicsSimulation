@@ -796,7 +796,7 @@ fn changes_keep_the_comments_and_make_the_share_link() {
 /// The module built for the browser against the native numbers (WebAssembly's libm against the platform's maths library,
 /// amplified by the simulation). Since the simulation takes whole steps where its error allows and shafts break away from
 /// rest (25 December 2026), rounding alone decides now and then for a step more or less, on one platform too: with 1e-10 to 1e-6 kg
-/// more or less payload the CoreXY's peak following error lies between 9.208 and 9.220 mrad, and the T-gantry's warm
+/// more or less payload the CoreXY's peak following error lies between 9.208 and 9.220 mrad, and a belt gantry's warm
 /// start leaves 0.03 to 0.26 mK. So: the cycle time to 1e-4; the scopes' RMS to 3e-4, their peaks, one base step's
 /// value, to 3e-3; a check's value to 1e-3 of it or of its limit, the warm start's to 5e-3 of its 0.1 K; a margin to
 /// 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and passes. CI's job

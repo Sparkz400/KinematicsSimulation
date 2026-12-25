@@ -147,8 +147,8 @@ fn check(name: &str, entry: &'static MachineEntry, machine_file: bool, text: &st
     let mut tally = Tally::default();
     try_config(entry, machine_file, false, &doc, &format!("{name} as shipped"), &mut tally);
     assert_eq!((tally.ran, tally.refused), (1, 0), "{name}: the config as shipped does not run: {:?}", tally.defects);
+    let mut cases: Vec<(&[Seg], String, Option<Value>)> = Vec::new();
     for (path, value) in &all {
-        let p = show(path);
         if beside && at(&default, path) == Some(value) {
             continue;
         }
@@ -167,18 +167,29 @@ fn check(name: &str, entry: &'static MachineEntry, machine_file: bool, text: &st
             Value::Table(_) => {}
             _ => damage.push(("= {}".into(), Some(Value::Table(Table::new())))),
         }
-        for (how, new) in damage {
-            let bounds_only = matches!(&path[0], Seg::Key(k) if k == "bounds");
-            try_config(
-                entry,
-                machine_file,
-                bounds_only,
-                &edited(&doc, path, new),
-                &format!("{name}: {p} {how}"),
-                &mut tally,
-            );
-        }
+        cases.extend(damage.into_iter().map(|(how, new)| (path.as_slice(), how, new)));
     }
+    // Shared among the processors: a case of an arm whose joints name parts of their own takes 0.2 s, as each of them has
+    // its gain worked out on some ten builds of the machine (`catalog::retuned_per_motor`), and there are up to 4500.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let work = || {
+            let mut own = Tally::default();
+            while let Some((path, how, new)) = cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                let bounds_only = matches!(&path[0], Seg::Key(k) if k == "bounds");
+                let what = format!("{name}: {} {how}", show(path));
+                try_config(entry, machine_file, bounds_only, &edited(&doc, path, new.clone()), &what, &mut own);
+            }
+            own
+        };
+        let workers: Vec<_> =
+            (0..std::thread::available_parallelism().map_or(4, usize::from)).map(|_| scope.spawn(work)).collect();
+        for own in workers.into_iter().map(|w| w.join().unwrap()) {
+            tally.refused += own.refused;
+            tally.ran += own.ran;
+            tally.defects.extend(own.defects);
+        }
+    });
     let _ = std::panic::take_hook();
     eprintln!(
         "{name}: {} refused, {} ran, {} defects in {:.1} s",

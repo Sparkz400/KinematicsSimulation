@@ -1230,13 +1230,17 @@ elbow       c_i(θ) = (s_i (e + L_a cos θ), −L_a sin θ)
 inverse     x′ = s_i x,  A = −2 L_a (x′ − e),  B = 2 L_a z,  C = (x′ − e)² + z² + L_a² − L_b²,  θ = 2 atan((−B − sqrt(A² + B² − C²)) / (C − A))
 forward     the lower of the two points at L_b from both elbows (two circles)
 Jacobian    2 × 2: J_x rows u_i = p − c_i, J_q = diag(u_i · ∂c_i/∂θ_i), J = J_x⁻¹ J_q; condition number from the eigenvalues of JᵀJ in closed form
-dynamics    m_nt = m_plate + m_payload + 2 (1 − s) m_fb,  M = I_b · 1 + m_nt JᵀJ   (I_b as on the D3)
+dynamics    m_nt = m_plate + m_payload + 2 (1 − s) m_fb,  M = I_b · 1 + m_nt JᵀJ + m_e (EᵀJ + JᵀE)   (I_b as on the D3)
+            v = (m_nt Jᵀ + m_e Eᵀ) J_x⁻¹ w + m_e Jᵀ Σ_i ∂²c_i/∂θ² θ̇_i²,   E's columns ∂c_i/∂θ_i
+            rods (effects.forearm_inertia): s at the elbow and 1 − s at the plate both 1/3, m_e = m_fb/6; lumped: m_e = 0
             weight: Q_g,i = g m_LG,w cos θ_i − m_w g J_zi,  m_LG,w = m_arm l_cg + L_a (m_elbow + m_fb / 2),  m_w = m_plate + m_payload + m_fb
 ```
 
 The joints, the elastic and rigid models (10 and 6 states), the feedforward, the signals (`arm.1/2.angle`, `gearbox.1/2.output_torque`, `kinematics.condition`), the effect views, part heating and the refusals (`error-delta-*`) are the D3's. **Working range**: the band |x| ≤ `workspace.half_width_m` below `top_z_m`, its bottom an arc through both edges at `height_edge_m` and the centre at `height_centre_m` below the top. **Static hold, and stability**: held by constant motor torques the plate's vertical mode is unstable in the upper part of the range, −3.778 N m/rad at the middle of the default range (638.5 mm below the shoulders), +7.428 N m/rad at 788.5 mm; the sideways mode is stable (13.714 and 19.125 N m/rad; the forearms' weight a half at each end). The standard suite's loss-free configs put range, start and cycle 150 mm lower. `Machine::setpoint_slack` is `rest_sag` over 41 columns of the range: 0.340 mm with the shipped SP+ 100 and its 2.25 arcmin backlash (at most 0.287 mm found at rest in the simulation at six poses, `the_setpoint_slack_covers_the_sag_at_rest`). The D2 reports no modes.
 
-The model takes the plate as kept level. The 3D view draws each forearm pair as two rods apart along y, as on the D3; in the plane, a plate on two legs needs a parallelogram in the x-z plane (or a third link) to keep it from turning about y, which real D2s have. The scene: a base beam, per arm a motor and gearbox box with the rotor bar, the arm, the two rods, the plate and the payload; the collision bodies are the plate and the payload. Not modelled: the forearms' rotational inertia (the D3's rods carry it, `effects.forearm_inertia`), elastic links, friction in the ball joints, collisions between links.
+The model takes the plate as kept level. The 3D view draws each forearm pair as two rods apart along y, as on the D3; in the plane, a plate on two legs needs a parallelogram in the x-z plane (or a third link) to keep it from turning about y, which real D2s have. The scene: a base beam, per arm a motor and gearbox box with the rotor bar, the arm, the two rods, the plate and the payload; the collision bodies are the plate and the payload. **Forearm inertia** (`effects.forearm_inertia`, on in the shipped configs since 24 December 2026): each forearm pair is a slender rod with the kinetic energy (m_fb/6)(|ċ|² + ċ·ṗ + |ṗ|²), as on the D3; its weight is at its middle either way. Lumped, 2/3 at the elbow and 1/3 at the plate, a sideways 10 m/s² at the centre took 1.00138 N m of each motor against the rods' 0.96257 N m (`a_sideways_acceleration_at_the_centre_takes_the_rods_inertia_worked_out_by_hand`).
+
+Not modelled: elastic links, friction in the ball joints, collisions between links.
 
 ## Linear delta
 
@@ -1264,19 +1268,22 @@ Upright, raising all three carriages alike lifts the plate alike: the z row of J
 
 ### Dynamics
 
-Each rod pair's mass m_rod is split: a share s (`mass.rod_carriage_share`, default 1/2) moves with its carriage, the rest with the plate. The rods' rotational inertia is left out. Then
+**Rod inertia** (`effects.rod_inertia`, on in the shipped configs since 24 December 2026): each rod pair of mass m_rod is a slender rod between its carriage (velocity ḣ_i d_i) and the plate (ṗ), of the kinetic energy (m_rod/6)(ḣ_i² + ḣ_i d_i·ṗ + |ṗ|²): a third of it at each end and m_e = m_rod/6 between them. Its weight is at its middle, half at each end. With D the columns' directions d_i as columns,
 
 ```text
-m_c  = m_carriage + s m_rod,   m_nt = m_plate + m_payload + 3 (1 − s) m_rod
-M(h) ḧ = F_belt + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop
-M = m_c · 1 + m_nt JᵀJ,   Q_g,i = −g m_c cos α − m_nt g J_zi
+m_c  = m_carriage + m_rod/3,   m_nt = m_plate + m_payload + m_rod,   m_e = m_rod/6
+m_cw = m_carriage + m_rod/2,   m_w  = m_plate + m_payload + 3 m_rod/2          (what weighs)
+M(h) ḧ = F_belt + Q_g − (m_nt Jᵀ + m_e Dᵀ) J_x⁻¹ w − F_guide + F_stop
+M = m_c · 1 + m_nt JᵀJ + m_e (DᵀJ + JᵀD),   Q_g,i = −g m_cw cos α − m_w g J_zi
 ```
 
-exact for the lumped model as on the D3 (V = g (m_nt z + m_c cos α Σ h_i)): the carriage's weight acts on its belt with m_c g cos α, the rest, m_c g sin α, on its guide. Each column is a belt axis as on the [single axis](#single-axis), upright with its motor at the top: section 1 runs from the motor pulley straight down to the carriage (length span + stroke − x), section 2 from the motor pulley down round an idler and up to the carriage (3 span + stroke + x); the belt pulls the carriage up with T₁ − T₂ and turns the pulley with r (m₂ − m₁), the material forces of the [belt sections](#belt-sections). The guide of each carriage is a [LuGre contact](#guide-friction-lugre). Its load across the rail is what the rods' pull and the carriage's weight have at right angles to the column:
+Off, the lumped model: a share s (`mass.rod_carriage_share`, default 1/2) of m_rod moves with its carriage and the rest with the plate, m_c = m_carriage + s m_rod, m_nt = m_plate + m_payload + 3 (1 − s) m_rod, m_e = 0. Raised level both give the same; sideways from rest at the centre a 10 m/s² takes 38.322 N of carriage 1 against 41.186 N lumped (`a_sideways_acceleration_takes_the_rods_inertia_worked_out_by_hand`).
+
+V = g (m_w z + m_cw cos α Σ h_i): the carriage's weight acts on its belt with m_cw g cos α, the rest, m_cw g sin α, on its guide. Each column is a belt axis as on the [single axis](#single-axis), upright with its motor at the top: section 1 runs from the motor pulley straight down to the carriage (length span + stroke − x), section 2 from the motor pulley down round an idler and up to the carriage (3 span + stroke + x); the belt pulls the carriage up with T₁ − T₂ and turns the pulley with r (m₂ − m₁), the material forces of the [belt sections](#belt-sections). The guide of each carriage is a [LuGre contact](#guide-friction-lugre). Its load across the rail is what the rods' pull and the carriage's weight have at right angles to the column:
 
 ```text
-plate        m_nt p̈ = −m_nt g e_z − J_xᵀ λ        (force of rod pair i on its carriage: λ_i u_i)
-guide load   G_i = |f_i − (f_i · d_i) d_i|,   f_i = λ_i u_i − m_c g e_z
+plate        m_nt p̈ + m_e D ḧ = −m_w g e_z − J_xᵀ λ        (force of rod pair i on its carriage: λ_i u_i − m_e p̈)
+guide load   G_i = |f_i − (f_i · d_i) d_i|,   f_i = λ_i u_i − m_e p̈ − m_cw g e_z
 ```
 
 with p̈ = J ḧ + J_x⁻¹ w from the carriages' acceleration in the state (`carriage.<i>.guide_load`, so that the verdicts judge the cycle's highest load). The carriage moves along its column only: its own acceleration loads the belt, not the guide. Upright at rest G_i = |λ_i| ρ_i.
@@ -1294,10 +1301,10 @@ over the moments that have a rating. P_i is the guide load and the friction's lo
 **Elastic model** (`effects.belt_stretch`), 25 states: h, pulley angles, rotor angles, their speeds, the guides' friction states, the brakes and the time a belt section has spent without tension (`belt.slack_time`, as on the single axis). The pulley: J_pulley ä = τ_gear,out + r (m₂ − m₁); the rotor as on the single axis, behind the coupling (or gearbox). **Rigid model**, 12 states (h, ḣ, friction, brakes): x = r a, rotor = i a, and
 
 ```text
-(M + diag(J_pulley / r² + λ_i i² J_rotor / r²)) ḧ = λ ⊙ d + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop,   d_i = i (ripple(τ_i) − τ_shaft − τ_brake) / r
+(M + diag(J_pulley / r² + λ_i i² J_rotor / r²)) ḧ = λ ⊙ d + Q_g − (m_nt Jᵀ + m_e Dᵀ) J_x⁻¹ w − F_guide + F_stop,   d_i = i (ripple(τ_i) − τ_shaft − τ_brake) / r
 ```
 
-λ_i the gearbox loss factor, taken at its fixed point (`mech::settled_loss`) as on the other machines. Feedforward: the rigid, loss-free model, τ_k = ((m_c + J_pulley / r²) ḧ_k + m_nt (Jᵀ p̈)_k − Q_g,k) r / i + J_rotor i ḧ_k / r with ḧ = J⁻¹ (p̈ − J_x⁻¹ w) (`feedforward_torque_moving`). `rigid_tensions` shares each carriage's force F = m_c ḧ_k + m_nt (Jᵀ p̈)_k − Q_g,k between its two sections so that the belt keeps its length: T₁ = P + F L₂ / (L₁ + L₂), T₂ = P − F L₁ / (L₁ + L₂).
+λ_i the gearbox loss factor, taken at its fixed point (`mech::settled_loss`) as on the other machines. Feedforward: the rigid, loss-free model, τ_k = (F_k + J_pulley / r² ḧ_k) r / i + J_rotor i ḧ_k / r with F = M ḧ + (m_nt Jᵀ + m_e Dᵀ) J_x⁻¹ w − Q_g and ḧ = J⁻¹ (p̈ − J_x⁻¹ w) (`feedforward_torque_moving`). `rigid_tensions` shares each carriage's force F_k between its two sections so that the belt keeps its length: T₁ = P + F L₂ / (L₁ + L₂), T₂ = P − F L₁ / (L₁ + L₂).
 
 **Static hold.** At rest each belt holds −Q_g,i: at the centre the carriage's weight and a third of the plate's, 22.07 N with the default masses (`the_belts_hold_the_carriages_and_the_plates_weight_through_the_jacobian`). Held by constant motor torques the hanging plate is stable sideways (it rises to second order when two carriages move apart) and neutral in the vertical mode, so the standard suite's loss-free configs keep the default range. The belts' stretch and the couplings' twist put the motors' pose 0.01 to 0.02 mm off the tool at rest; `setpoint_slack` is worked out over a grid of the range as on the D3 (`rest_sag`) and stays at the default 0.1 mm.
 
@@ -1311,7 +1318,7 @@ Per column k: `carriage.<k>.height` (m), `belt.<2k−1>.tension` and `belt.<2k>.
 
 `Machine::scene_point` is the plate's centre. The scene: a frame plate, per column a column, its belt loop with motor, pulley and idler (drawn in the plane parallel to x–z through the column), the carriage and the two rods of its pair, the plate and the payload under it. An inclined column's belt loop is drawn upright in its x-z plane with z the travel along the column, then sheared onto the column, (x, y, z) → (x, y, 0) + z d_i: pulleys, belt, carriage and label follow the column, the pulleys' axes stay along y; the column is a strip from its foot to its head. The collision bodies (plate, payload) follow the plate.
 
-Not modelled: the rods' rotational inertia; elasticity of frame, columns, rods and ball joints; friction in the ball joints; collisions between the links; a fourth axis; the warming of pulleys and the heat from belt to pulley; tooth meshing, tooth jump and belt-span vibration.
+Not modelled: elasticity of frame, columns, rods and ball joints; friction in the ball joints; collisions between the links; a fourth axis; the warming of pulleys and the heat from belt to pulley; tooth meshing, tooth jump and belt-span vibration.
 
 ## Delta picker D4
 
@@ -2140,12 +2147,13 @@ passive slips: b of the belt on the drum, l of the goods on the belt. The belt r
 ```text
 W = C f g (m_R + (m_belt + m_l) cos δ) + μ_h m_h g cos δ         against the belt's motion (DIN 22101; m_h held at the stop)
 T1 + T2 = 2 T0,   F = T1 − T2 ≤ F_max = 2 T0 (e^(μα) − 1)/(e^(μα) + 1)            (Euler, Eytelwein)
-F = F_max tanh(EA Δv/(v F_max))                                  creep F/EA of the drum's speed, slip at F_max
-goods:  μ m_l g cos δ tanh(l̇/v_s),   sag between two rollers  q g a/(8 T2)
+Ḟ = K (Δv − |v| F_max/EA · artanh(F/F_max)),   K = EA/(R α)      creep F/EA of the drum's speed v, slip at F_max
+goods:  F_l = σ l_el, l_el the elastic part of l (Dahl), at most μ m_l g cos δ,   sag between two rollers  q g a/(8 T2)
 ```
 
-v is at least `drum.creep_speed_m_s`, so a standing drum holds the belt like a damper, not like a lock: a loaded incline creeps
-at standstill. Not modelled: waves along the belt (a short one), its tracking, its flexing beyond C.
+The belt grips the drum elastically over the arc of contact R α (at a steady speed F = F_max tanh(EA Δv/(v F_max)); damping
+`drum.grip_damping_ratio`), and the goods stick to the belt with `load.presliding_stiffness_n_m` σ. So on a braked drum a loaded
+incline stands still, and slides only where its slope is steeper than the friction. Not modelled: waves along the belt (a short one), its tracking, its flexing beyond C.
 
 **Planar motor** ([`planar.rs`](../crates/machine-joint-kit/src/planar.rs)). Joints x, y, z, rx, ry, rz at the middle p of the
 magnets' underside, each a direct drive. Four arrays in a pinwheel at (±d, ±d), d = a/4, each with a force upwards and one along the
@@ -2342,32 +2350,32 @@ A screw turns against the way its nut goes. All screws are taken as right-handed
 
 The T-gantry's belt runs stand where their lengths have them: the clamp `geometry.span_min_m` above the Z axis's place, the bottom idler `span_min_m` and the Z stroke, 0.65 m, under it; X at 2 m/s with Z at 0 gives the belt −0.0620 N m s about y, taken about the carriage's level (`the_belt_hangs_as_deep_as_its_runs_are_long`). In the first moment and the inertia each run is at its middle too.
 
-The cycles of the default configs with the shipped estimates (`[base]` of each config): base off → on one-way → on two-way (`base_reaction`), tracking error peak and dwell error peak (what the settling verdict judges), m (rad where the tool is a turn or the joints). Every row but the crank and cam machines' measured on 24 December 2026, with the turning base's terms; before, on 15 November 2026, re-run 17 November; after the model changes of November 2026 spot-checked on the D3 (off, one-way), the T-gantry (off) and the single axis (off, two-way), which agree to the third digit, and on 21 November 2026 the T-gantry, screw axis, rack axis, parallel SCARA and hexapod rows (after the screw and rack damping, the screw stiffness at the nut and the T-gantry's belt runs' weight), and every row but the six-axis arm and the palletiser again on 26 November 2026 (the figures above; those two on 28 November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, with `--set effects.base_compliance=true` and then `--set effects.base_reaction=true`); the H4 (its SP+ 100 gearbox), rotary table, SCARA and six-axis arm (the joint kit's strain wave curve on) again on 14 December 2026; the two-way runs took 3 to 10 times as long as the one-way ones (the H4 161 s against 17 s, the SCARA 301 s against 34 s).
+The cycles of the default configs with the shipped estimates (`[base]` of each config): base off → on one-way → on two-way (`base_reaction`), tracking error peak and dwell error peak (what the settling verdict judges), m (rad where the tool is a turn or the joints). Every row measured on 25 December 2026, with the gearboxes' drag and lost motion, the motors' stiction and the rods of the D2 and the linear delta as rods; before, with the turning base's terms, on 24 December, and before that on 15 November 2026, re-run 17 November; after the model changes of November 2026 spot-checked on the D3 (off, one-way), the T-gantry (off) and the single axis (off, two-way), which agree to the third digit, and on 21 November 2026 the T-gantry, screw axis, rack axis, parallel SCARA and hexapod rows (after the screw and rack damping, the screw stiffness at the nut and the T-gantry's belt runs' weight), and every row but the six-axis arm and the palletiser again on 26 November 2026 (the figures above; those two on 28 November) (`sim-cli analyze ID --set effects.friction_feedforward=false`, with `--set effects.base_compliance=true` and then `--set effects.base_reaction=true`); the H4 (its SP+ 100 gearbox), rotary table, SCARA and six-axis arm (the joint kit's strain wave curve on) again on 14 December 2026; the two-way runs took 3 to 10 times as long as the one-way ones (the H4 161 s against 17 s, the SCARA 301 s against 34 s).
 
 | Machine | Base | Tracking peak off → one-way → two-way | Dwell peak off → one-way → two-way |
 | --- | --- | --- | --- |
-| D2 | 300 kg, 15/15/40 Hz | 1.061e-3 → 1.270e-3 → 1.273e-3 | 3.696e-4 → 3.714e-4 → 3.573e-4 |
+| D2 | 300 kg, 15/15/40 Hz | 1.044e-3 → 1.250e-3 → 1.252e-3 | 3.694e-4 → 3.712e-4 → 3.572e-4 |
 | D3 | 300 kg, 15/15/40 Hz | 1.460e-3 → 1.601e-3 → 1.622e-3 | 3.052e-4 → 3.177e-4 → 3.017e-4 |
-| D4 | 300 kg, 15/15/40 Hz | 3.655e-3 → 3.806e-3 → 3.841e-3 | 3.879e-4 → 3.463e-4 → 3.709e-4 |
+| D4 | 300 kg, 15/15/40 Hz | 3.330e-3 → 3.484e-3 → 3.528e-3 | 4.089e-4 → 3.719e-4 → 4.084e-4 |
 | H4 | 300 kg, 15/15/40 Hz | 1.913e-3 → 2.196e-3 → 2.218e-3 | 3.636e-4 → 3.686e-4 → 3.428e-4 |
 | H4, its turn c (rad) | | 1.761e-2 → 1.761e-2 → 1.697e-2 | 3.272e-3 → 3.272e-3 → 3.387e-3 |
-| Linear delta | 300 kg, 15/15/40 Hz | 6.613e-4 → 6.790e-4 → 6.418e-4 | 6.332e-5 → 9.257e-5 → 6.752e-5 |
-| Parallel SCARA | 300 kg, 15/15/40 Hz | 1.018e-3 → 1.231e-3 → 1.353e-3 | 3.215e-4 → 5.893e-4 → 3.193e-4 |
-| T-gantry | 150 kg, 20/20/50 Hz | 1.984e-4 → 2.708e-4 → 2.337e-4 | 4.933e-5 → 5.092e-5 → 5.557e-5 |
-| Single axis | 100 kg, 25 Hz along x | 1.936e-4 → 2.044e-4 → 2.013e-4 | 1.918e-5 → 2.369e-5 → 2.361e-5 |
-| Screw axis | 100 kg, 25 Hz along x | 6.552e-5 → 1.614e-4 → 1.755e-4 | 4.019e-5 → 1.120e-4 → 9.437e-5 |
-| Rack axis | 100 kg, 25 Hz along x | 1.184e-4 → 4.012e-4 → 3.644e-4 | 6.167e-5 → 1.634e-4 → 8.540e-5 |
+| Linear delta | 300 kg, 15/15/40 Hz | 6.310e-4 → 6.485e-4 → 6.123e-4 | 4.994e-5 → 8.050e-5 → 5.798e-5 |
+| Parallel SCARA | 300 kg, 15/15/40 Hz | 1.004e-3 → 1.218e-3 → 1.322e-3 | 3.191e-4 → 5.882e-4 → 3.350e-4 |
+| T-gantry | 150 kg, 20/20/50 Hz | 2.201e-4 → 2.923e-4 → 2.561e-4 | 7.948e-5 → 8.115e-5 → 7.997e-5 |
+| Single axis | 100 kg, 25 Hz along x | 1.835e-4 → 1.945e-4 → 1.923e-4 | 8.875e-6 → 1.322e-5 → 1.361e-5 |
+| Screw axis | 100 kg, 25 Hz along x | 6.681e-5 → 1.622e-4 → 1.761e-4 | 3.948e-5 → 1.119e-4 → 9.439e-5 |
+| Rack axis | 100 kg, 25 Hz along x | 1.121e-4 → 3.894e-4 → 3.567e-4 | 7.277e-5 → 1.694e-4 → 9.587e-5 |
 | Linear motor axis | 100 kg, 25 Hz along x | 5.652e-5 → 2.538e-4 → 3.198e-4 | 2.954e-5 → 1.324e-4 → 1.418e-4 |
-| Rotary table (rad) | 20 kg m², 30 Hz twist | 1.813e-3 → 2.026e-3 → 2.035e-3 | 3.406e-5 → 4.038e-5 → 4.634e-5 |
-| SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.504e-3 → 1.504e-3 → 1.539e-3 | 2.705e-4 → 2.705e-4 → 2.724e-4 |
-| Six-axis arm (rad, joints) | 100 kg m² tilts, 12 twist | 2.796e-3 → 2.796e-3 → 2.831e-3 | 1.533e-3 → 1.533e-3 → 1.536e-3 |
-| Palletiser (m) | 260 kg m² tilts, 80 twist | 5.794e-3 → 6.084e-3 → 6.078e-3 | 2.185e-3 → 2.311e-3 → 2.345e-3 |
-| Slider-crank, rotary knife, flying saw, disc cam | 20 kg m², 30 Hz twist about z | unchanged (4.444e-3 rad, 11.15e-3 rad, 3.814e-4 m, 3.190e-4 rad off; one-way and two-way equal them, 26 November) | unchanged |
-| Hexapod | 150 kg, 20/20/50 Hz | 2.830e-5 → 1.505e-4 → 1.558e-4 | 1.746e-5 → 4.196e-5 → 4.571e-5 |
-| Planar cable robot | 20 kg m², 30 Hz twist about z | 7.142e-4, unchanged | 1.577e-4, unchanged |
-| Spatial cable robot, its turn (rad) | as the planar | 1.441e-3, unchanged (place 2.977e-4 m unchanged) | 7.217e-4 → 7.205e-4 → 7.143e-4 (place 3.674e-5 → 3.680e-5 → 3.700e-5 m) |
+| Rotary table (rad) | 20 kg m², 30 Hz twist | 1.233e-3 → 1.462e-3 → 1.430e-3 | 4.396e-5 → 6.137e-5 → 5.031e-5 |
+| SCARA (rad, joints) | 30 kg m² tilts, 5 twist | 1.002e-3 → 1.002e-3 → 1.032e-3 | 4.398e-4 → 4.398e-4 → 4.439e-4 |
+| Six-axis arm (rad, joints) | 100 kg m² tilts, 12 twist | 3.209e-3 → 3.209e-3 → 3.272e-3 | 1.473e-3 → 1.473e-3 → 1.472e-3 |
+| Palletiser (m) | 260 kg m² tilts, 80 twist | 3.894e-3 → 4.144e-3 → 4.180e-3 | 2.700e-3 → 2.828e-3 → 2.826e-3 |
+| Slider-crank, rotary knife, flying saw, disc cam | 20 kg m², 30 Hz twist about z | unchanged (4.319e-3 rad, 10.87e-3 rad, 3.869e-4 m, 3.634e-4 rad off; one-way and two-way equal them) | unchanged |
+| Hexapod | 150 kg, 20/20/50 Hz | 2.845e-5 → 1.507e-4 → 1.563e-4 | 1.811e-5 → 4.261e-5 → 4.653e-5 |
+| Planar cable robot | 20 kg m², 30 Hz twist about z | 7.190e-4, unchanged | 1.571e-4, unchanged |
+| Spatial cable robot, its turn (rad) | as the planar | 1.437e-3 → 1.437e-3 → 1.439e-3 (place 2.822e-4 m unchanged) | 7.211e-4 → 7.203e-4 → 7.147e-4 (place 3.346e-5 → 3.347e-5 → 3.357e-5 m) |
 
-The deltas' dwell error is their own settling, which the base's 0.1 mm sway shifts in phase; the T-gantry's tracking error grows by 36 % one-way, its traverse pushing the stand along x, and by 18 % two-way, where the drives hold the carriage against the stand's sway, but its dwell error is 13 % higher. The axes on their bed (25 Hz) feel it most: one-way the bed's sway is all in the tool's error, two-way the rack axis's dwell error is 48 % lower, as its drive holds the carriage still over the moving bed. Where the tool is the joints (SCARA, six-axis arm) the one-way base moves nothing (`base_shift`) and only the two-way base shows, in the motors. The six-axis arm and the palletiser were refused two-way until 23 December, their pedestal's configured inertia being less than the arm's own; on the raised one the base moves their errors by 1 to 7 %. The crank and cam machines' base turns about z only, and their motion is in the x-z plane: it does not move. The hexapod's two-way cycle (elastic legs), stopped after 20 minutes on 15 November, ran on 17 November.
+The deltas' dwell error is their own settling, which the base's 0.1 mm sway shifts in phase; the T-gantry's tracking error grows by 33 % one-way, its traverse pushing the stand along x, and by 16 % two-way, where the drives hold the carriage against the stand's sway. The axes on their bed (25 Hz) feel it most: one-way the bed's sway is all in the tool's error, two-way the rack axis's dwell error is 43 % lower, as its drive holds the carriage still over the moving bed. Where the tool is the joints (SCARA, six-axis arm) the one-way base moves nothing (`base_shift`) and only the two-way base shows, in the motors. The six-axis arm and the palletiser were refused two-way until 23 December, their pedestal's configured inertia being less than the arm's own; on the raised one the base moves their errors by up to 7 %. The crank and cam machines' base turns about z only, and their motion is in the x-z plane: it does not move. The hexapod's two-way cycle (elastic legs), stopped after 20 minutes on 15 November, ran on 17 November.
 
 ## Motion controller
 

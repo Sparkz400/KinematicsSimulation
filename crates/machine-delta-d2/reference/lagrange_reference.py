@@ -1,5 +1,5 @@
 """Independent reference for the D2's rigid, loss-free inverse dynamics: the model of docs/model-reference.md
-("Delta picker D2": the D3's lumped dynamics with two legs in the x-z plane) written again as the D3's reference is
+("Delta picker D2": two legs in the x-z plane, the forearms slender rods, effects.forearm_inertia) written again as the D3's reference is
 (the script of the same name beside the three-arm delta's crate): the arm angles and the plate's position (x, z) are the
 coordinates, SymPy differentiates the Lagrangian, the legs' constraints |P_i - E_i|^2 = L_b^2 enter with Lagrange
 multipliers. The crate eliminates the plate through its Jacobian instead.
@@ -26,14 +26,14 @@ HERE = Path(__file__).parent
 cfg = tomllib.loads((HERE.parent / "default.toml").read_text(encoding="utf-8"))
 effects = cfg["effects"]
 assert effects["gravity"] and effects["payload"], "this reference has gravity and the payload on"
-assert "forearm_inertia" not in effects, "the D2 has forearms as rods now: this reference lumps them"
+assert effects["forearm_inertia"], "this reference has the forearms as rods"
 
 G = 9.80665
 geo, mass, joint = cfg["geometry"], cfg["mass"], cfg["joint"]
 R, r, La, Lb = geo["base_radius_m"], geo["platform_radius_m"], geo["upper_arm_m"], geo["forearm_m"]
 ratio = cfg["gearbox"]["ratio"]
 j_rotor = cfg["motor"]["rotor_inertia_kgm2"] + cfg["gearbox"]["inertia_at_input_kgm2"]
-m_fb, share = mass["forearm_pair_kg"], mass["forearm_elbow_share"]
+m_fb = mass["forearm_pair_kg"]
 SIDE = [1.0, -1.0]
 STOPS = (math.radians(joint["min_angle_deg"]), math.radians(joint["max_angle_deg"]))
 
@@ -46,12 +46,15 @@ rate = lambda e: e.jacobian(q) * qd
 # horizontal); the forearm pair joins it to P_i = (x + s_i r, z) on the plate, which keeps its orientation.
 legs = [(sp.Matrix([s * (R + La * sp.cos(th[i])), -La * sp.sin(th[i])]), sp.Matrix([x + s * r, z])) for i, s in enumerate(SIDE)]
 
-T = (mass["platform_kg"] + mass["payload_kg"] + 2 * (1 - share) * m_fb) * (xd**2 + zd**2) / 2
-# The weight, unlike the inertia, splits a forearm half to the elbow and half to the plate (a rod's mass is at its middle).
+vp = sp.Matrix([xd, zd])
+T = (mass["platform_kg"] + mass["payload_kg"]) * vp.dot(vp) / 2
+# A forearm's weight is at its middle: half at the elbow and half at the plate.
 V = (mass["platform_kg"] + mass["payload_kg"] + m_fb) * G * z
 for i, (elbow, _) in enumerate(legs):
     ve = rate(elbow)
-    T += (mass["upper_arm_inertia_kgm2"] + j_rotor * ratio**2) * thd[i] ** 2 / 2 + (mass["elbow_kg"] + share * m_fb) * ve.dot(ve) / 2
+    T += (mass["upper_arm_inertia_kgm2"] + j_rotor * ratio**2) * thd[i] ** 2 / 2 + mass["elbow_kg"] * ve.dot(ve) / 2
+    # The integral of the speed squared along a slender rod whose ends move at ve and vp.
+    T += m_fb * (ve.dot(ve) + ve.dot(vp) + vp.dot(vp)) / 6
     V += -G * mass["upper_arm_kg"] * mass["upper_arm_cg_m"] * sp.sin(th[i]) + (mass["elbow_kg"] + 0.5 * m_fb) * G * elbow[1]
 
 T = sp.Matrix([T])
