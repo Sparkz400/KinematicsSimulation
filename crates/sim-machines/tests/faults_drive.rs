@@ -134,7 +134,8 @@ fn magnet_loss_on_a_stepper_is_refused() {
     assert!(matches!(error, sim_core::ConfigError::Part("error-fault-not-this-motor", _)), "{error:?}");
 }
 
-/// The vertical induction lift (machines/induction-lift.toml, field-oriented) with phase a open from 0.4 s into a 0.3 m move.
+/// The vertical induction lift (machines/induction-lift.toml, field-oriented) with phase a open from 0.42 s into a 0.3 m
+/// move, where its current is near a crest (at 0.4 s, near a zero, 1.3 mJ leave the winding).
 fn open_phase_lift(open: bool) -> (Sim, sim_components::analysis::CycleLoad) {
     let entry = sim_machines::load_file(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/induction-lift.toml"),
@@ -142,7 +143,7 @@ fn open_phase_lift(open: bool) -> (Sim, sim_components::analysis::CycleLoad) {
     .unwrap();
     let mut cfg = entry.config();
     if open {
-        sim_components::set_config_text(entry, &mut cfg, &format!("fault = [{}]", fault_at("phase_open", 1.0, 0.4)))
+        sim_components::set_config_text(entry, &mut cfg, &format!("fault = [{}]", fault_at("phase_open", 1.0, 0.42)))
             .unwrap();
     }
     let mut sim = Sim::new(entry, &cfg).unwrap();
@@ -154,8 +155,8 @@ fn open_phase_lift(open: bool) -> (Sim, sim_components::analysis::CycleLoad) {
 
 /// An induction motor with a phase open cannot carry its payload up: the drive (no phase-loss monitoring) goes on, and the
 /// carriage ends well short of its target while the healthy one is within a millimetre; the interrupted phase's current is the
-/// energy that leaves the winding at the onset, in the budget's row `fault` (about 0.14 J of 186 J supplied), and the budget
-/// closes to 2e-5 J, where the 0.14 J, left out, would show.
+/// energy that leaves the winding at the onset, in the budget's row `fault` (about 0.17 J of 205 J supplied), and the budget
+/// closes to 3e-4 J, where the 0.17 J, left out, would show.
 #[test]
 fn an_induction_lift_with_an_open_phase_falls_short_and_books_the_interrupted_current() {
     let reach = |sim: &Sim| position(sim) - 0.1;
