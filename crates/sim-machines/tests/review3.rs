@@ -130,6 +130,11 @@ fn a_stream_of_setpoints_at_the_speed_limit_is_followed() {
             if jitter > 0 && cfg.get("effects.dc_link").is_ok() {
                 cfg.set_text("effects.dc_link = false").unwrap();
             }
+            // The input shaper (on in the stacker crane) turns the stream's start into its impulses' steps, 0.645, 1.894 and
+            // 2.5 m/s over the mast's half swings, as it should: not the timing asked here.
+            if cfg.get("effects.input_shaping").is_ok() {
+                cfg.set_text("effects.input_shaping = false").unwrap();
+            }
             let mut sim = Sim::new(entry, &cfg).unwrap();
             let axis = sim.machine.axes()[0].clone();
             // From near the low end of the axis, 5 % of it in (on the gantries 50 mm from their start at 0.1 m).
@@ -161,6 +166,14 @@ fn a_stream_of_setpoints_at_the_speed_limit_is_followed() {
                     }
                 }
             }
+            // Twice as far as the axis may go in one interval is still refused, back the way it came (ahead an arm may be out
+            // of its reach, the dual SCARA is, and that is refused by another name). Asked while the stream runs: where it breaks
+            // off the plan stands within an interval, and the drive brakes from full speed as hard as it can, which charged
+            // the rack axis's DC link (0.95 m/s, 5.7 kW of braking resistor) to its trip at 820 V within 8 ms.
+            let mut jump = target.clone();
+            jump[0] -= 2.0 * axis.max_vel * interval;
+            let refused = sim.command(Command::Setpoint(jump)).err().map(|e| e.key);
+            assert_eq!(refused, Some("error-setpoint-too-far"), "{}", entry.id);
             sim.run(2.0 * interval, |_| {});
             assert_eq!(sim.control.planned_pos()[0], target[0], "{}: the stream ends elsewhere", entry.id);
             if jitter == 0 {
@@ -171,14 +184,6 @@ fn a_stream_of_setpoints_at_the_speed_limit_is_followed() {
                     entry.id
                 );
             }
-            // Twice as far as the axis may go in one interval is still refused.
-            target[0] += 2.0 * axis.max_vel * interval;
-            assert_eq!(
-                sim.command(Command::Setpoint(target)).err().map(|e| e.key),
-                Some("error-setpoint-too-far"),
-                "{}",
-                entry.id
-            );
         }
     }
 }

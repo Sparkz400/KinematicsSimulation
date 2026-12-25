@@ -1321,19 +1321,24 @@ pub struct Resonance {
 /// near 22, 62 and 107 Hz); this is the lowest in frequency, the load swinging on the whole drive train, so that the config's
 /// sweep and the measured one are compared at the same dip. The points may come in any order.
 pub fn resonance(sweep: &[SweepPoint]) -> Option<Resonance> {
-    dips(sweep).into_iter().next()
+    dips(sweep, std::f64::consts::SQRT_2).into_iter().next()
 }
 
-/// Every dip of a sweep with both its flanks (as `resonance` reads one), rising in frequency.
-fn dips(sweep: &[SweepPoint]) -> Vec<Resonance> {
+/// How far the response has to rise on both sides of a faint dip, in gain (1.5 dB): one that a stiffness may put a mode on
+/// (`fit_sweep`), not one that is read.
+const FAINT: f64 = 1.189;
+
+/// Every dip of a sweep with both its flanks (as `resonance` reads one, where the response has risen by the factor `rise`),
+/// rising in frequency.
+fn dips(sweep: &[SweepPoint], rise: f64) -> Vec<Resonance> {
     let mut sweep = sweep.to_vec();
     sweep.sort_by(|a, b| a.frequency.total_cmp(&b.frequency));
     // Gain times frequency is level for a pure inertia, so the dip is not hidden in the 1 / f slope.
     let level: Vec<f64> = sweep.iter().map(|p| p.gain * p.frequency).collect();
-    // The flanks, where the response has twice the power of the lowest point, are steep: noise moves
+    // The flanks, where the response has twice the power of the lowest point (`rise` √2), are steep: noise moves
     // them little, where it can move the lowest point by a whole step.
     let flanks = |lowest: usize| {
-        let limit = level[lowest] * std::f64::consts::SQRT_2;
+        let limit = level[lowest] * rise;
         let below = (0..lowest).rev().find(|&i| level[i] > limit)?;
         let above = (lowest + 1..level.len()).find(|&i| level[i] > limit)?;
         // Not a dip of its own where a deeper point lies between its flanks.
@@ -1413,8 +1418,9 @@ impl SweepFit {
 /// mode the belt carries alone, less for one it shares, 0 for one it does not carry. Each dip with s of at least 1/4 is
 /// tried as each of the measured sweep's dips: the stiffness that puts it there moves every dip by its own exponent, and the
 /// pair is taken whose moved dips meet the measured sweep's dips best (the sum of the log distances, each measured dip to
-/// the nearest moved one and each moved one inside the measured range to the nearest measured one; of equal sums the
-/// nearer). Before, the measured sweep's lowest dip was the one: on the T-shaped belt gantry swept from 5 to 500 Hz that is
+/// the nearest moved one and each moved one inside the measured range to the nearest measured one, faint ones (`FAINT`)
+/// too; of equal sums the nearer). (Without the faint ones a belt half as stiff read × 0.204 ± 0.009 there, 25 December 2026:
+/// its second mode's dip, 70 Hz, rises by only 1.33 to the peak below it, and so spoke against the right pair.) Before, the measured sweep's lowest dip was the one: on the T-shaped belt gantry swept from 5 to 500 Hz that is
 /// a 22 Hz mode the belt hardly moves, and it was set against the config's 60 Hz belt mode (× 0.103 for 1). With no
 /// such dip, or no key `BELT_STIFFNESS_KEY` in the config, the nearest dip of all. The cost is a second sweep of the
 /// config. On the T-shaped belt gantry swept from 30 to 200 Hz this takes the 60 Hz dip for a belt from half to 2.5
@@ -1428,7 +1434,8 @@ pub fn fit_sweep(
     measured: &[SweepPoint],
     amplitude: f64,
 ) -> Result<Option<SweepFit>, ConfigError> {
-    let measured_dips = dips(measured);
+    let rise = std::f64::consts::SQRT_2;
+    let (measured_dips, faint) = (dips(measured, rise), dips(measured, FAINT));
     let Some(&lowest) = measured_dips.first() else { return Ok(None) };
     let mut frequencies: Vec<f64> = measured.iter().map(|p| p.frequency).collect();
     frequencies.sort_by(f64::total_cmp);
@@ -1450,7 +1457,7 @@ pub fn fit_sweep(
     }
     let config = crate::analysis::frequency_sweep(entry, cfg, motor, &wider, amplitude)?;
     let apart = |r: &Resonance, m: &Resonance| (r.frequency / m.frequency).ln().abs();
-    let all = dips(&config);
+    let all = dips(&config, rise);
     let nearest = || all.iter().copied().min_by(|a, b| apart(a, &lowest).total_cmp(&apart(b, &lowest)));
     let belt_law = |config: Resonance| SweepFit {
         config,
@@ -1463,7 +1470,7 @@ pub fn fit_sweep(
     };
     let mut stiffer = cfg.clone();
     stiffer.set_text(&format!("{BELT_STIFFNESS_KEY} = {:?}", base * STIFFNESS_PROBE))?;
-    let probe = dips(&crate::analysis::frequency_sweep(entry, &stiffer, motor, &wider, amplitude)?);
+    let probe = dips(&crate::analysis::frequency_sweep(entry, &stiffer, motor, &wider, amplitude)?, rise);
     // Each dip's exponent s of f ~ k^s: by how far the probe's dip of the same mode (the nearest, taken only within a
     // factor 1.2) lies from it; 0 where the probe has none there.
     let exponent = |r: &Resonance| {
@@ -1488,7 +1495,7 @@ pub fn fit_sweep(
         let to_measured: f64 = moved
             .iter()
             .filter(|f| (low..=high).contains(*f))
-            .map(|f| log_gap(*f, &mut measured_dips.iter().map(|m| m.frequency)))
+            .map(|f| log_gap(*f, &mut faint.iter().map(|m| m.frequency)))
             .sum();
         to_moved + to_measured
     };
@@ -1521,7 +1528,7 @@ pub fn fit_sweep(
         let mut at = cfg.clone();
         at.set_text(&format!("{BELT_STIFFNESS_KEY} = {:?}", base * k.exp()))?;
         let expected = fb + slope * (k - kb);
-        let Some(f) = dips(&crate::analysis::frequency_sweep(entry, &at, motor, &wider, amplitude)?)
+        let Some(f) = dips(&crate::analysis::frequency_sweep(entry, &at, motor, &wider, amplitude)?, rise)
             .iter()
             .map(|q| q.frequency.ln())
             .filter(|f| (f - expected).abs() < 1.2f64.ln())
