@@ -450,6 +450,8 @@ impl Arm {
                 way.pop();
             }
             way.extend([*out_of, *plug]);
+            // From the motor on, its connector then lies at the foot.
+            way.reverse();
             draw::motor_cable(out, &way);
         }
         if hose {

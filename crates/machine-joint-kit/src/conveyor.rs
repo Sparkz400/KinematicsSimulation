@@ -36,7 +36,7 @@ use sim_components::joint::RotaryJoint;
 use sim_components::mech::{HardStop, ShaftFriction};
 use sim_components::rigid::V3;
 use sim_components::transmission::Converter;
-use sim_core::draw::{self, Motor};
+use sim_core::draw::{self, Motor, add};
 use sim_core::{
     CamMaster, Config, ConfigError, FrameMomentum, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo,
 };
@@ -387,8 +387,9 @@ impl Mechanism for Conveyor {
         self.goods(q, &mut parts);
         self.tilt(parts, out);
     }
-    /// The frame with its legs, the two drums and the rollers, the belt round them with marks that run with it, the goods on it, the
-    /// held ones at their stop and the motor beside the drive drum.
+    /// The frame on its legs, the two drums in their bearings and the rollers, the belt round them with marks that run with it,
+    /// the guides beside the goods, the goods, the held ones at their stop, and the geared motor beside the drive drum with its
+    /// cable down the last leg.
     fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
         let (grey, steel, rubber) = ([0.62, 0.64, 0.68], [0.75, 0.75, 0.78], [0.13, 0.15, 0.17]);
         let (l, w, r) = (self.length, self.width, self.radius);
@@ -397,17 +398,50 @@ impl Mechanism for Conveyor {
         let belt_at = q[0] + self.slip(q)[0];
         let mut parts = Vec::new();
         let flat = |size: V3| Shape::Box { size };
+        let (dark, floor) = ([0.3, 0.32, 0.36], -r - 0.66);
+        let legs: [f64; 4] = std::array::from_fn(|i| tail + 0.3 + (l - 0.6) * i as f64 / 3.0);
         for side in [-1.0, 1.0] {
             let y = side * (0.5 * w + 0.05);
             parts.push(Part::new("frame", flat([l + 0.1, 0.03, 0.12]), [tail + 0.5 * l, y, -r], grey));
-            for i in 0..4 {
-                let x = tail + 0.3 + (l - 0.6) * i as f64 / 3.0;
-                parts.push(Part::new("frame", flat([0.06, 0.04, 0.6]), [x, y, -r - 0.36], grey));
+            for x in legs {
+                let tall = 0.6 - draw::FOOT;
+                parts.push(Part::new("frame", flat([0.06, 0.04, tall]), [x, y, -r - 0.06 - 0.5 * tall], grey));
+                draw::levelling_foot(&mut parts, [x, y, floor]);
             }
+            // The guides that keep the goods on the belt, a hand's breadth over it, held from the frame every metre.
+            let guide = side * (0.35 * w + 0.036);
+            parts.push(Part::new("guide", flat([l - 0.5, 0.012, 0.05]), [tail + 0.5 * l, guide, 0.1], steel).seen());
+            let holders = (l - 0.8).ceil().max(1.0) as usize;
+            for i in 0..=holders {
+                let x = tail + 0.4 + (l - 0.8) * i as f64 / holders as f64;
+                let post = side * (0.5 * w + 0.071);
+                let up = flat([0.03, 0.012, 0.2 + r]);
+                parts.push(Part::new("guide-holder", up, [x, post, 0.5 * (0.12 - r) - 0.02], dark).seen());
+                let arm = Shape::Segment { to: [x, post, 0.1], width: 0.012 };
+                parts.push(Part::new("guide-arm", arm, [x, guide, 0.1], steel).seen());
+            }
+        }
+        for x in legs {
+            let across = flat([0.04, w + 0.06, 0.04]);
+            parts.push(Part::new("frame", across, [x, 0.0, floor + 0.2], grey));
         }
         for (x, turned) in [(tail, belt_at), (head, q[0])] {
             let drum = Shape::Cylinder { radius: r - 0.003, length: w + 0.07 };
             parts.push(Part::new("drum", drum, [x, 0.0, -r - 0.003], steel).turned(-turned / r));
+            // Its shaft's flange bearings outside the frame; at the tail in a plate whose screw tensions the belt.
+            for side in [-1.0, 1.0] {
+                let at = |out: f64| [x, side * (0.5 * w + 0.065 + out), -r - 0.003];
+                if x == tail {
+                    let plate = flat([0.16, 0.008, 0.09]);
+                    parts.push(Part::new("tension-plate", plate, at(0.004), dark).seen());
+                    let lug = flat([0.012, 0.032, 0.034]);
+                    parts.push(Part::new("tension-lug", lug, add(at(0.02), [0.07, 0.0, 0.0]), dark).seen());
+                    let screw = Shape::Segment { to: add(at(0.02), [0.08, 0.0, 0.0]), width: 0.012 };
+                    parts.push(Part::new("tension-rod", screw, add(at(0.02), [0.03, 0.0, 0.0]), steel).seen());
+                }
+                let bearing = Shape::Cylinder { radius: 0.042, length: 0.024 };
+                parts.push(Part::new("bearing", bearing, at(0.012), dark).seen());
+            }
         }
         let roller = |z: f64, x: f64, way: f64| {
             let shape = Shape::Cylinder { radius: ROLLER, length: w + 0.07 };
@@ -457,6 +491,18 @@ impl Mechanism for Conveyor {
         let unit = Motor { size: [0.09, 0.16, 0.09], gearbox: geared, rotor: rotors[0], reversed: true, color };
         let at = [head, 0.5 * w + 0.065, -r - 0.003];
         draw::motor(&mut parts, unit, &draw::UPRIGHT, at);
+        // Its cable goes back along the frame and down the last leg to the floor.
+        let ([plug, out_of], leg, beside) = (unit.plug(&draw::UPRIGHT, at), legs[3], 0.5 * w + 0.085);
+        let way = [
+            plug,
+            out_of,
+            [leg + 0.02, beside + 0.03, -r - 0.09],
+            [leg, beside, -r - 0.2],
+            [leg, beside, floor + 0.1],
+            [leg - 0.06, beside + 0.02, floor + 0.01],
+            [leg - 0.2, beside + 0.04, floor + 0.01],
+        ];
+        draw::motor_cable(&mut parts, &way);
         self.tilt(parts, out);
         let tilt = draw::inclined(self.incline);
         out.tool = Some(draw::apply(&tilt, [self.goods_at(q), 0.0, 0.0]));

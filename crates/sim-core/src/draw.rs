@@ -590,6 +590,20 @@ pub fn limit_stop(out: &mut Vec<Part>, at: V3, towards: V3, foot: V3) {
     );
 }
 
+/// How high a `levelling_foot` is, m.
+pub const FOOT: f64 = 0.055;
+
+/// The levelling foot of a leg, its plate on the floor at `at` and its spindle up into the leg, which ends `FOOT` higher; only
+/// to be seen.
+pub fn levelling_foot(out: &mut Vec<Part>, at: V3) {
+    let up = facing([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    for (id, radius, low, high) in [("foot", 0.035, 0.0, 0.014), ("foot-spindle", 0.008, 0.014, FOOT + 0.01)] {
+        let shape = Shape::Cylinder { radius, length: high - low };
+        let part = Part::new(id, shape, add(at, [0.0, 0.0, 0.5 * (low + high)]), [0.1; 3]);
+        out.push(part.facing(up).seen());
+    }
+}
+
 /// A bearing block for a screw or shaft of `radius` that runs along the own y of `rot` through `at`; only to be seen.
 pub fn bearing_block(out: &mut Vec<Part>, rot: &M3, at: V3, radius: f64) {
     let size = [4.0 * radius, (1.6 * radius).max(0.012), 4.0 * radius];

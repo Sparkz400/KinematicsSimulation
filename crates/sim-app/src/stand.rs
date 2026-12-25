@@ -4,7 +4,7 @@
 
 use crate::extent;
 use crate::frame::{self, Bar, Body};
-use crate::look::is;
+use crate::look::{Design, design, is, place};
 use crate::solid::{Solid, anchor, bead, bevelled, hollow, mitred};
 use bevy::prelude::*;
 use sim_core::{Part, Shape};
@@ -15,23 +15,25 @@ pub type Beam = (Vec3, Vec3);
 /// The least and the greatest corner of a part.
 pub type Room = (Vec3, Vec3);
 
-/// Whether a machine can stand on a part: not on its drives, on what is soft or on what it handles.
+/// Whether a machine can stand on a part: not on its drives, on what is soft, on what it handles or on the power unit beside it.
 fn holds(part: &Part) -> bool {
-    let not = ["motor", "rotor", "gearbox", "belt", "rope", "web", "payload", "material"];
+    let not = ["motor", "rotor", "gearbox", "belt", "rope", "web", "payload", "material", "unit"];
     !is(part, &not) && !loose(part)
 }
 
 /// Cables, hoses and chains that are only to be seen: they hold nothing up and stand in nobody's way.
 fn loose(part: &Part) -> bool {
-    part.visual && is(part, &["cable", "plug", "hose"])
+    part.visual && is(part, &["cable", "plug", "hose", "pipe"])
 }
 
 /// The parts of `parts` no axis moves on which the machine can stand, and where all of them go, from `reach`: the same
 /// parts again and again, with the axes elsewhere. None where the two do not match part by part.
 pub fn fixed(parts: &[Part], reach: &[Part]) -> Option<(Vec<usize>, Vec<Room>)> {
-    // A belt's teeth go from one run to the other as it moves, so that its pieces do not match.
-    let own: Vec<usize> = (0..parts.len()).filter(|&i| !is(&parts[i], &["belt"])).collect();
-    let (all, reach): (_, Vec<&Part>) = (reach, reach.iter().filter(|p| !is(p, &["belt"])).collect());
+    // A belt's teeth go from one run to the other as it moves, and a cable goes through fewer points where an arm is folded,
+    // so that their pieces do not match.
+    let same = |p: &Part| !is(p, &["belt"]) && !loose(p);
+    let own: Vec<usize> = (0..parts.len()).filter(|&i| same(&parts[i])).collect();
+    let (all, reach): (_, Vec<&Part>) = (reach, reach.iter().filter(|p| same(p)).collect());
     // The live scene may hold a payload the resting poses do not, or the other way round: matched from the front.
     // One pose alone would tell nothing of what moves.
     let len = (1..reach.len()).find(|n| {
@@ -272,6 +274,132 @@ pub fn whole(beams: &[Beam], held: &[Part], rooms: &[Room], floor: f32) -> Solid
     all
 }
 
+/// How near a connector has to lie over what a junction box stands on, m: the floor, or a level face of the machine's own.
+const LIES: f32 = 0.06;
+/// A junction box's length and width for one cable, and its height, m.
+const BOX: [f32; 2] = [0.09, 0.07];
+/// How far from a fixed part a cable's end may be for a box on that part to reach it, m.
+const REACHES: f32 = 0.1;
+
+/// A junction box: the place of its middle, its size, and whether it stands on feet or is fixed to the machine's side.
+pub struct Junction {
+    pub place: Transform,
+    pub size: Vec3,
+    stands: bool,
+}
+
+/// The junction boxes the machine's cables end in, where those stay and nothing else is or comes: on the floor, or on the
+/// fixed part their connectors lie on, one for those side by side; and on the side of the fixed part a connector hangs at.
+pub fn junctions(parts: &[Part], reach: &[Part], floor: f32) -> Vec<Junction> {
+    let Some((still, rooms)) = fixed(parts, reach) else { return Vec::new() };
+    let plugs =
+        |of: &[Part]| -> Vec<Transform> { of.iter().filter(|p| design(p, &[]) == Design::Plug).map(place).collect() };
+    let everywhere = plugs(reach);
+    let here = plugs(parts);
+    // Where it is in every pose.
+    let stays = |p: &Transform| {
+        let there = everywhere.iter().filter(|e| e.translation.distance(p.translation) < 5e-3).count();
+        there * here.len() >= everywhere.len()
+    };
+    let held: Vec<Room> = still.iter().map(|&i| extent(&parts[i])).collect();
+    let inside = |(l, h): &Room, p: Vec3| l.cmplt(p).all() && h.cmpgt(p).all();
+    // Whether nothing is or comes where a box is; one fixed to the machine's side may stand in what stays there.
+    let free = |(l, h): &Room, stands: bool| {
+        let own = |r: &Room| held.iter().any(|on| r.0.distance(on.0).max(r.1.distance(on.1)) < 5e-3);
+        !rooms.iter().filter(|r| stands || !own(r)).any(|r| (l + 2e-3).cmplt(r.1).all() && (h - 2e-3).cmpgt(r.0).all())
+    };
+    // Those that end in one box: on what they lie, and each connector with where in the box it ends.
+    let mut groups: Vec<(f32, Vec<(Transform, Vec3)>)> = Vec::new();
+    let level = |plug: &Transform| (plug.rotation * Vec3::NEG_Z).with_y(0.0);
+    let mut up = Vec::new();
+    for plug in here.iter().copied().filter(stays) {
+        let at = plug.translation + (0.02 + BOX[0] / 2.0) * level(&plug);
+        // What is under it: the highest of the floor and the fixed parts' tops.
+        let below =
+            held.iter().filter(|(l, h)| inside(&(l.with_y(at.y - 1.0), h.with_y(at.y + 1.0)), at) && h.y < at.y);
+        let on = below.map(|(_, h)| h.y).fold(floor, f32::max);
+        if plug.translation.y - on > LIES {
+            up.push(plug);
+            continue;
+        }
+        let near = |g: &&mut (f32, Vec<(Transform, Vec3)>)| g.0 == on && g.1.iter().any(|(_, a)| a.distance(at) < 0.2);
+        match groups.iter_mut().find(near) {
+            Some((_, all)) => all.push((plug, at)),
+            None => groups.push((on, vec![(plug, at)])),
+        }
+    }
+    let mut out: Vec<Junction> = Vec::new();
+    for (on, all) in groups {
+        // One from above goes in through the lid.
+        let along = all.iter().map(|a| level(&a.0)).find(|w| w.length() > 0.5).unwrap_or(Vec3::Z).normalize();
+        let turn = Quat::from_mat3(&Mat3::from_cols(along.cross(Vec3::Y), Vec3::Y, -along));
+        let own = all.iter().map(|(_, p)| turn.inverse() * *p);
+        let (low, high) = own.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
+        let size = (high - low + BOX[0]).with_y(BOX[1]);
+        let middle = (turn * ((low + high) / 2.0)).with_y(on + BOX[1] / 2.0);
+        let turned = Mat3::from_quat(turn);
+        let half = (turned.x_axis.abs() * size.x + turned.z_axis.abs() * size.z + Vec3::Y * size.y) / 2.0;
+        if free(&(middle - half, middle + half), true) {
+            let place = Transform::from_translation(middle).with_rotation(turn);
+            out.push(Junction { place, size, stands: true });
+        } else {
+            up.extend(all.into_iter().map(|a| a.0));
+        }
+    }
+    // Up on the machine, or where no box can stand: one from the connector's tip to the nearest fixed part; those that would
+    // stand in one another are one.
+    let mut fixed: Vec<Room> = Vec::new();
+    for plug in up {
+        let mut at = plug.translation + (0.02 + BOX[1] / 2.0) * (plug.rotation * Vec3::NEG_Z);
+        let gap = |r: &&Room| at.distance(at.clamp(r.0, r.1));
+        let Some(on) = held.iter().min_by(|a, b| gap(a).total_cmp(&gap(b))).filter(|r| gap(r) < REACHES) else {
+            continue;
+        };
+        if gap(&on) == 0.0 {
+            // It points into the part it lies at: out of the face it lies before, by a little less than half the box.
+            let from = plug.translation;
+            let out = (from - on.1).max(on.0 - from);
+            let k = out.max_position();
+            if out[k] < 0.0 {
+                continue; // It is in the part already.
+            }
+            let less = BOX[1] / 2.0 - 0.01;
+            at[k] = if from[k] > on.1[k] { on.1[k] + less } else { on.0[k] - less };
+        }
+        let touches = at.clamp(on.0, on.1);
+        let mut room = ((at - BOX[1] / 2.0).min(touches), (at + BOX[1] / 2.0).max(touches));
+        if !free(&room, false) {
+            continue;
+        }
+        while let Some(k) = fixed.iter().position(|r| r.0.cmplt(room.1).all() && r.1.cmpgt(room.0).all()) {
+            let other = fixed.swap_remove(k);
+            room = (room.0.min(other.0), room.1.max(other.1));
+        }
+        fixed.push(room);
+    }
+    out.extend(fixed.into_iter().map(|(low, high)| {
+        let place = Transform::from_translation((low + high) / 2.0);
+        Junction { place, size: high - low, stands: false }
+    }));
+    out
+}
+
+/// The junction boxes as they are drawn: a housing under a lid that stands over it, on two feet where it stands.
+pub fn boxes(at: &[Junction]) -> Solid {
+    let mut all = Solid::new(Vec3::Y);
+    for Junction { place, size, stands } in at {
+        let mut put = |size: Vec3, up: f32| {
+            all.add(&bevelled(size, 0.002), *place * Transform::from_translation(Vec3::Y * up));
+        };
+        put(Vec3::new(size.x, 0.84 * size.y, size.z), -0.08 * size.y);
+        put(Vec3::new(size.x + 0.008, 0.16 * size.y, size.z + 0.008), 0.42 * size.y);
+        if *stands {
+            put(Vec3::new(size.x + 0.04, 0.06 * size.y, 0.4 * size.z), -0.47 * size.y);
+        }
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +503,51 @@ mod tests {
             }
         }
         assert!(loose_ends.is_empty(), "{}", loose_ends.join("\n"));
+    }
+
+    /// A connector that stays 3 cm over the floor gets a box round it with its cable's way in at a face: 0.02 + 0.09 / 2 =
+    /// 65 mm on from it, 90 mm wide, on the floor; also where its cable goes through more points in one pose than in another. One 50 mm beside it goes into the same box, 140 mm wide; one on a plate gets its own, on the
+    /// plate; one that ends 80 mm beside the plate, 95 mm up, gets one from the plate's edge at 0.2 to 35 mm beyond it at
+    /// 0.28, its middle 20 + 35 mm on from it; none is for one 0.3 m up, nor for one that moves.
+    #[test]
+    fn a_cable_on_the_floor_ends_in_a_junction_box() {
+        use sim_core::draw::motor_cable;
+        let scene = |ends: &[[f64; 3]]| {
+            let mut parts = vec![Part::new("base", Shape::Box { size: [0.4, 0.4, 0.1] }, [0.0, 0.0, 0.05], [0.5; 3])];
+            for &[x, y, z] in ends {
+                motor_cable(&mut parts, &[[x, y - 0.3, z], [x, y - 0.15, z], [x, y, z]]);
+            }
+            parts
+        };
+        let boxes = |start: &[[f64; 3]], end: &[[f64; 3]]| {
+            junctions(&scene(start), &[scene(start), scene(end), scene(start)].concat(), 0.0)
+        };
+        let still = |ends: &[[f64; 3]]| boxes(ends, ends);
+        let near = |a: Vec3, b: [f32; 3]| assert!(a.distance(b.into()) < 5e-3, "{a} for {b:?}");
+        let one = still(&[[1.0, 1.0, 0.03]]);
+        assert_eq!(one.len(), 1);
+        near(one[0].place.translation, [1.0, 0.035, -1.065]);
+        near(one[0].size, [0.09, 0.07, 0.09]);
+        let through = |points: &[[f64; 3]]| {
+            let mut parts = scene(&[]);
+            motor_cable(&mut parts, &[points, &[[1.0, 0.85, 0.03], [1.0, 1.0, 0.03]]].concat());
+            parts
+        };
+        let (short, long) = (through(&[[1.0, 0.6, 0.03]]), through(&[[0.8, 0.3, 0.3], [1.0, 0.6, 0.03]]));
+        assert_ne!(short.len(), long.len());
+        assert_eq!(junctions(&short, &[&short[..], &long, &long].concat(), 0.0).len(), 1);
+        let two = still(&[[1.0, 1.0, 0.03], [1.05, 1.0, 0.03]]);
+        assert_eq!(two.len(), 1);
+        near(two[0].size, [0.14, 0.07, 0.09]);
+        let on_plate = still(&[[0.0, 0.0, 0.13]]);
+        assert_eq!(on_plate.len(), 1);
+        near(on_plate[0].place.translation, [0.0, 0.135, -0.065]);
+        assert!(still(&[[1.0, 1.0, 0.3]]).is_empty(), "in the air");
+        let beside = still(&[[0.28, -0.1, 0.095]]);
+        assert_eq!(beside.len(), 1);
+        near(beside[0].place.translation, [0.2575, 0.095, 0.045]);
+        near(beside[0].size, [0.115, 0.07, 0.07]);
+        assert!(boxes(&[[1.0, 1.0, 0.03]], &[[1.2, 1.0, 0.03]]).is_empty(), "it moves");
     }
 
     /// A rod that breaks off falls to the floor the view draws, on every machine that knows that fault: the piece's floor is
