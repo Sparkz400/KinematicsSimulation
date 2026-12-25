@@ -4868,8 +4868,7 @@ fn belt_axis() -> &'static MachineEntry {
 /// w^4 - w^2 [k1 (1/m1 + 1/m2) + k2 (1/m2 + 1/m3)] + k1 k2 (m1 + m2 + m3) / (m1 m2 m3) = 0; the lower one, the two-mass
 /// mode of carriage against pulley and rotor. With the rotor held, as the reported mode has its motors, the chain is
 /// two masses on k1 and k2, and its lower mode, x1 = 1, x2 = 1 - m1 w^2 / k1, the rotor still, is the list's linearised
-/// partner since 21 November (the nearer of the two models' oscillations: `shapes::mode_views`; before, the motor-free
-/// one). The list reports the frequency `modes` reports, and its shape is the linearised model's; the belt holds most
+/// partner: the mode of the reported shape, the carriage's, in the model with the rotors held (`shapes::mode_views`). The list reports the frequency `modes` reports, and its shape is the linearised model's; the belt holds most
 /// of its strain energy.
 #[test]
 fn the_belt_axis_two_mass_mode_has_the_hand_calculated_shape() {
@@ -4919,7 +4918,7 @@ fn the_belt_axis_two_mass_mode_has_the_hand_calculated_shape() {
     let x2 = 1.0 - m1 * w2 / k1;
     let linear = mode.linear.expect("a linearised mode");
     let hand_hz = w2.sqrt() / std::f64::consts::TAU;
-    // Of the two the list takes the one nearer the reported mode: until 21 November the motor-free one.
+    // The reported mode holds the motor, so the list takes the held model's: until 21 November the motor-free one.
     assert!(
         (linear.hz / hand_hz - 1.0).abs() < 2e-3 && (hand_hz - reported[0].hz).abs() < (free - reported[0].hz).abs(),
         "{} Hz against {hand_hz} Hz by hand ({free} Hz motor-free, {} Hz reported)",
@@ -4960,6 +4959,24 @@ fn the_belt_axis_two_mass_mode_has_the_hand_calculated_shape() {
     assert!((out.abs() - 0.04).abs() < 2e-3, "{out}");
     model.set_language("de");
     assert_eq!(model.modes_table().unwrap()[1][4], "linearisiert");
+}
+
+/// The H4's tool on its amplifier's spring, the slide held, is a mode of that part alone (76.46 Hz): its row says that
+/// the linearised model has none, and shows the machine's own shape, the tool turning and nothing else, not the 65.59 Hz
+/// arms' mode it showed until 25 December 2026.
+#[test]
+fn the_mode_list_says_where_the_linearised_model_has_no_such_mode() {
+    let entry = sim_machines::find("delta-h4").unwrap();
+    let mut model = Model::new(entry, "en");
+    model.find_modes();
+    let table = model.modes_table().unwrap();
+    let row = table.last().unwrap();
+    assert!(row[1].starts_with("76.4") && row[row.len() - 3..][..2] == ["none within 5 %", "the machine's"], "{row:?}");
+    let last = model.insight.modes.as_ref().unwrap().1.last().unwrap();
+    let moves = |x: &[f64]| x.iter().filter(|x| **x != 0.0).count();
+    assert!(last.linear.is_none() && moves(&last.shape.re) == 1 && moves(&last.shape.im) == 0, "{:?}", last.shape);
+    model.set_language("de");
+    assert_eq!(model.modes_table().unwrap().last().unwrap()[row.len() - 3], "keine innerhalb 5 %");
 }
 
 /// The path that was run, coloured: the values along it are the analysis's (the distance to the path every millisecond,

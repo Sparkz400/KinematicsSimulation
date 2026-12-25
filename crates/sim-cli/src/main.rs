@@ -3014,8 +3014,8 @@ fn modes(args: &Args) -> Result<(), Failure> {
 }
 
 /// `modes <machine> --shapes`: the modes at the start pose as the app's mode list has them (`shapes::mode_views`): per
-/// mode its frequency and damping as the machine reports them, those of the linearised model's mode its shape is of,
-/// where the shape comes from (`machine` or `linearised`), the share of its strain energy per kind of stiffness, and
+/// mode its frequency and damping as the machine reports them, those of the same mode in the linearised model (empty where
+/// it has none), where the shape comes from (`machine`, `linearised` or `none`), the share of its strain energy per kind of stiffness, and
 /// the shape itself, per entry of the state its real and imaginary part.
 fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Result<(), Failure> {
     let views = sim_components::shapes::mode_views(entry, cfg, &cfg.f64s("start.pose")?)?;
@@ -3027,7 +3027,11 @@ fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Resul
         let linear = v.linear.map_or(",".into(), |l| format!("{:.4},{:.5}", l.hz, l.damping));
         let stiffness: Vec<String> = v.stiffness.iter().map(|(kind, share)| format!("{kind}={share:.4}")).collect();
         let shape: String = v.shape.re.iter().zip(&v.shape.im).map(|(re, im)| format!(",{re:.6e},{im:.6e}")).collect();
-        let source = if v.from_machine { "machine" } else { "linearised" };
+        let source = match v.from_machine {
+            _ if !v.has_shape() => "none",
+            true => "machine",
+            false => "linearised",
+        };
         writeln!(out, "{},{:.4},{:.5},{linear},{source},{}{shape}", i + 1, v.hz, v.damping, stiffness.join(";"))
             .map_err(io)?;
     }

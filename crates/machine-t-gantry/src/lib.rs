@@ -2273,6 +2273,9 @@ impl Machine for TGantry {
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         self.modal(tool_pose).into_iter().map(|(mode, _)| mode).collect()
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        self.modal(tool_pose)
+    }
 
     /// With effects.belt_wrap: the wrap at each motor pulley, from where `scene` puts the wheels next to it, the carriage
     /// idlers (`idler.radius_m`) beside the carriage (0.03 m either side of its middle) at the heights r + ri and

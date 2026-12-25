@@ -870,6 +870,23 @@ impl Machine for Delta4 {
         out.sort_by(|a, b| a.hz.total_cmp(&b.hz));
         out
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let mut out = self.arms.mode_shapes(&tool_pose[..3]);
+        out.iter_mut().filter(|(_, s)| !s.is_empty()).for_each(|(_, s)| s.resize(self.state_len(), 0.0));
+        let turns = self.tool_mode().into_iter().chain(self.body_modes().into_iter().skip(1));
+        out.extend(turns.map(|mode| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[self.n3] = 1.0;
+            if self.has_body() {
+                // phi of `body_modes`, the gearbox's output against the tool.
+                let l = (std::f64::consts::TAU * mode.hz).powi(2);
+                shape[self.n3 + 5] = (self.k_shaft - l * self.tool_inertia()) / self.k_shaft;
+            }
+            (mode, shape)
+        }));
+        out.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+        out
+    }
     /// The arms' (the D3's) and, with effects.joint_elasticity, the tool's gearbox spring between its rotor and the rest
     /// of its rigid inertia; the shaft's torsion is left out.
     fn trains(&self, tool_pose: &[f64]) -> Vec<Option<sim_core::Train>> {

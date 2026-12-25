@@ -1545,6 +1545,14 @@ impl Machine for WaferHandler {
     /// The lowest modes at a tool pose, with the motors held where they are: the bands' (beta, gamma) and, with elastic
     /// gearboxes, the column's and the upper arm's on their gearboxes' stiffness; the rigid model's joints held fast.
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let shape = |moves: &[(usize, f64)]| {
+            let mut shape = vec![0.0; self.state_len()];
+            moves.iter().for_each(|&(at, x)| shape[at] = x);
+            shape
+        };
         let phi = self.arm.phi(tool_pose[0]);
         let q = [tool_pose[1], phi, 0.0, 0.0];
         let (mass, _) = self.arm.dynamics(&q, &[0.0; 4], self.payload_share);
@@ -1568,7 +1576,8 @@ impl Machine for WaferHandler {
         let lift = (self.elastic && gear.stiffness.is_finite()).then(|| {
             let mass = self.lift.mass(self.payload_share);
             let w = (gear.stiffness / mass).sqrt();
-            Mode { hz: w / std::f64::consts::TAU, damping: gear.damping_at(w) / (2.0 * (gear.stiffness * mass).sqrt()) }
+            let damping = gear.damping_at(w) / (2.0 * (gear.stiffness * mass).sqrt());
+            (Mode { hz: w / std::f64::consts::TAU, damping }, shape(&[(self.planar_len(), 1.0)]))
         });
         if free.is_empty() {
             return lift.into_iter().collect();
@@ -1588,17 +1597,20 @@ impl Machine for WaferHandler {
         let n = free.len();
         // The eigenvalues of K v = lambda M v over the leading n coordinates, lowest first.
         let leading = |a: &Mat| a[..n].iter().flat_map(|row| row[..n].iter().copied()).collect::<Vec<_>>();
-        let mut modes: Vec<Mode> = generalized_eigen(&leading(&m), &leading(&kk), n).map_or(Vec::new(), |pairs| {
-            let mut values: Vec<f64> = pairs.into_iter().map(|(lambda, _)| lambda).collect();
-            values.sort_by(f64::total_cmp);
-            values
+        let mut modes: Vec<_> = generalized_eigen(&leading(&m), &leading(&kk), n).map_or(Vec::new(), |mut pairs| {
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            pairs
                 .into_iter()
-                .filter(|v| *v > 0.0)
-                .map(|v| Mode { hz: v.sqrt() / std::f64::consts::TAU, damping: modal_damping(&m, &kk, &cc, n, v) })
+                .filter(|(v, _)| *v > 0.0)
+                .map(|(v, x)| {
+                    let moves: Vec<(usize, f64)> = free.iter().copied().zip(x).collect();
+                    let damping = modal_damping(&m, &kk, &cc, n, v);
+                    (Mode { hz: v.sqrt() / std::f64::consts::TAU, damping }, shape(&moves))
+                })
                 .collect()
         });
         modes.extend(lift);
-        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
         modes
     }
 

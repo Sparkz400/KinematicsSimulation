@@ -869,6 +869,11 @@ impl Machine for SingleAxis {
         let (w, c) = ((k / m).sqrt(), 2.0 * self.belt.damping + self.belt.damping_time * k);
         vec![Mode { hz: w / std::f64::consts::TAU, damping: c / (2.0 * m * w) }]
     }
+    /// The carriage alone, on the belt round the held pulley.
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let shape: Vec<f64> = (0..self.state_len()).map(|i| f64::from(i == 0)).collect();
+        self.modes(tool_pose).into_iter().map(|mode| (mode, shape.clone())).collect()
+    }
 
     /// With effects.belt_wrap: the wrap at the motor pulley. The section to the carriage leaves its top for the clamp,
     /// which holds the belt at the pulley's height r (`scene`), the other its bottom for the idler at the far end, as

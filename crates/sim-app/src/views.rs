@@ -741,7 +741,8 @@ pub fn mode_list(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
         ui.end_row();
         for (i, row) in table[1..].iter().enumerate() {
             let picked = model.insight.picked == Some(i);
-            if ui.selectable_label(picked, tr("ui-modes-show")).clicked() {
+            let shape = model.insight.modes.as_ref().is_some_and(|(_, m)| m.get(i).is_some_and(|m| m.has_shape()));
+            if ui.add_enabled(shape, egui::Button::selectable(picked, tr("ui-modes-show"))).clicked() {
                 actions.push(Action::PickMode(if picked { None } else { Some(i) }));
             }
             for cell in row {

@@ -614,7 +614,7 @@ impl ParallelScara {
     /// lambda + k_1 k_2 = 0, w^2 = lambda, lowest first; each with its shape v from (K - lambda M) v = 0 and the damping
     /// ratio v'Cv / (2 w v'Mv), C = diag(c_1, c_2) (as `sim-netlist`'s spatial delta takes it). Empty in the rigid model
     /// or out of reach.
-    fn plane_modes(&self, tool: &[f64], small: bool) -> Vec<sim_core::Mode> {
+    fn plane_modes(&self, tool: &[f64], small: bool) -> Vec<(sim_core::Mode, V2)> {
         let Some(t) = self.legs.inverse([tool[0], tool[1]]).filter(|_| self.elastic) else { return Vec::new() };
         let (m, _) = self.load(t, [0.0; 2]);
         let k: V2 = std::array::from_fn(|i| spring(&self.joints[i].gearbox, small));
@@ -626,30 +626,37 @@ impl ParallelScara {
                 let v = mode_vector(k, &m, lambda);
                 let w = lambda.sqrt();
                 let damped: f64 = (0..2).map(|i| self.joints[i].gearbox.damping * v[i] * v[i]).sum();
-                sim_core::Mode { hz: w / std::f64::consts::TAU, damping: damped / (2.0 * w * dot(v, mul(&m, v))) }
+                let damping = damped / (2.0 * w * dot(v, mul(&m, v)));
+                (sim_core::Mode { hz: w / std::f64::consts::TAU, damping }, v)
             })
             .into_iter()
-            .filter(|mode| mode.hz.is_finite())
+            .filter(|(mode, _)| mode.hz.is_finite())
             .collect()
     }
 
     /// With elastic gearboxes: the plane's two (`plane_modes`), and the stroke's carriage on its screw and the tool on
     /// its turn gearbox, each with its rotor held, sqrt(K / m) / 2 pi, K the gearbox's stiffness at the joint (the
     /// screw's and the coupling's in series, N/m) and m what it moves, damping ratio c / (2 sqrt(K m)); lowest first.
-    /// `small`: with the hysteresis stiffness (`spring`).
-    fn modes_at(&self, tool: &[f64], small: bool) -> Vec<sim_core::Mode> {
-        let mut modes = self.plane_modes(tool, small);
+    /// `small`: with the hysteresis stiffness (`spring`). Each with its shape in the state.
+    fn modes_at(&self, tool: &[f64], small: bool) -> Vec<(sim_core::Mode, Vec<f64>)> {
+        let shape = |at: usize, moves: &[f64]| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[at..at + moves.len()].copy_from_slice(moves);
+            shape
+        };
+        let mut modes: Vec<_> = self.plane_modes(tool, small).into_iter().map(|(m, v)| (m, shape(0, &v))).collect();
         if self.elastic {
             modes.extend(self.extras.iter().enumerate().map(|(e, x)| {
                 let (k, m) = (spring(&x.joint.gearbox.at(tool[2 + e]), small), x.mass(self.payload_share));
-                sim_core::Mode {
+                let mode = sim_core::Mode {
                     hz: (k / m).sqrt() / std::f64::consts::TAU,
                     damping: x.joint.gearbox.at(tool[2 + e]).damping_at((k / m).sqrt()) / (2.0 * (k * m).sqrt()),
-                }
+                };
+                (mode, shape(self.planar_len() + self.extra_len() * e, &[1.0]))
             }));
         }
-        modes.retain(|mode| mode.hz.is_finite());
-        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        modes.retain(|(mode, _)| mode.hz.is_finite());
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
         modes
     }
 
@@ -1352,11 +1359,14 @@ impl Machine for ParallelScara {
 
     /// With elastic gearboxes, the motors held (`modes_at`), lowest first.
     fn modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(sim_core::Mode, Vec<f64>)> {
         self.modes_at(tool_pose, false)
     }
     /// `modes` with the gearboxes' hysteresis stiffness added (K1 + sigma): the frequencies of a small ringing.
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
-        self.modes_at(tool_pose, true)
+        self.modes_at(tool_pose, true).into_iter().map(|(mode, _)| mode).collect()
     }
     /// With effects.joint_elasticity: per arm its gearbox's spring between the rotor and the rest of the motor's rigid
     /// inertia at the pose (`RotaryJoint::train`); the stroke's and the turn's trains are left out.
@@ -1372,7 +1382,7 @@ impl Machine for ParallelScara {
 
     /// The plane's lowest mode, which an input shaper on the path is for; the stroke's and the turn's are in `modes`.
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
-        self.plane_modes(tool_pose, false).first().map(|m| m.hz)
+        self.plane_modes(tool_pose, false).first().map(|(m, _)| m.hz)
     }
 
     /// The mode of `resonance_hz` and its shape: the arms' angles along its eigenvector v of (K - lambda M) v = 0

@@ -484,9 +484,11 @@ impl Model {
         self.pick_mode(None);
     }
 
-    /// Shows mode `i` of the mode list swinging in the 3D view; `None`, the machine's own (`Machine::mode_shape`).
+    /// Shows mode `i` of the mode list swinging in the 3D view; `None`, and for a mode without a shape, the machine's own
+    /// (`Machine::mode_shape`).
     pub fn pick_mode(&mut self, i: Option<usize>) {
-        let shape = i.and_then(|i| Some(self.insight.modes.as_ref()?.1.get(i)?.shape.clone()));
+        let modes = self.insight.modes.as_ref().map(|(_, modes)| modes);
+        let shape = i.and_then(|i| modes?.get(i).filter(|m| m.has_shape()).map(|m| m.shape.clone()));
         self.insight.picked = i.filter(|_| shape.is_some());
         self.session.send(Request::ModeShape(shape));
     }
@@ -497,7 +499,7 @@ impl Model {
     }
 
     /// The mode list as a table: per mode its frequency and damping (in %) as the machine reports them, the mode of the
-    /// linearised model its shape is of where it is that one's, where the shape comes from, and the kinds of stiffness
+    /// linearised model that is the same one (or that it has none), where the shape comes from, and the kinds of stiffness
     /// that hold at least 5 % of its strain energy, largest first. `None` before the modes were asked for.
     pub fn modes_table(&self) -> Option<Table> {
         let (_, modes) = self.insight.modes.as_ref()?;
@@ -509,8 +511,13 @@ impl Model {
         keys.extend(["ui-modes-damping", "ui-modes-linear", "ui-modes-shape", "ui-modes-stiffness"]);
         let mut table = vec![self.header(&keys)];
         for (i, m) in modes.iter().enumerate() {
-            let linear = m.linear.map_or(String::new(), |l| format!("{} · {}", short(l.hz), short(100.0 * l.damping)));
-            let source = tr(if m.from_machine { "ui-modes-from-machine" } else { "ui-modes-from-linear" });
+            let linear = m.linear.map(|l| format!("{} · {}", short(l.hz), short(100.0 * l.damping)));
+            let linear = linear.unwrap_or_else(|| tr("ui-modes-no-linear"));
+            let source = tr(match m.from_machine {
+                _ if !m.has_shape() => "ui-modes-no-shape",
+                true => "ui-modes-from-machine",
+                false => "ui-modes-from-linear",
+            });
             let stiffness: Vec<String> = m
                 .stiffness
                 .iter()

@@ -1400,6 +1400,13 @@ impl Machine for MoverTrack {
         let w = (gear.stiffness / mass[0]).sqrt();
         vec![Mode { hz: w / TAU, damping: gear.damping_at(w) * w / (2.0 * gear.stiffness) }]
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        if self.movers().n() > 1 {
+            return self.inner.mode_shapes(tool_pose);
+        }
+        let body: Vec<f64> = (0..self.state_len()).map(|i| f64::from(i == 0)).collect();
+        self.modes(tool_pose).into_iter().map(|mode| (mode, body.clone())).collect()
+    }
     fn trains(&self, tool_pose: &[f64]) -> Vec<Option<sim_core::Train>> {
         self.inner.trains(tool_pose)
     }

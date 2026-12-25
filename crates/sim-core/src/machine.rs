@@ -753,6 +753,16 @@ pub trait Machine: Send {
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         self.resonance_hz(tool_pose).map(|hz| Mode { hz, damping: 0.0 }).into_iter().collect()
     }
+    /// `modes`, the same in the same order, each with its shape in the state as the machine's own problem has it:
+    /// positions only, in any scale, a rotor taken as held at zero. NaN for a coordinate that problem leaves out (a
+    /// link's bend beside the joints' modes): the shape says nothing of it. Empty for a mode the machine gives no shape
+    /// of, by default every one but `mode_shape`'s. For telling which mode of another model of the machine each one is
+    /// (`shapes::mode_views`).
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let own = self.mode_shape(tool_pose);
+        let shape = |m: &Mode| own.as_ref().filter(|(hz, _)| (hz - m.hz).abs() <= 1e-9 * m.hz);
+        self.modes(tool_pose).into_iter().map(|m| (m, shape(&m).map_or(Vec::new(), |(_, s)| s.clone()))).collect()
+    }
     /// The same modes as `modes` for small vibrations: where a joint's gearbox has hysteresis (`gearbox_lost_motion`),
     /// the stiffness it shows at a reversal is K1 + sigma, not the large-amplitude K1 `modes` uses. A shaper for the
     /// move's own swing takes `modes` (the twists of the move are far above the hysteresis loop); one for the residual

@@ -81,7 +81,11 @@ pub fn eigen_near(a: &[f64], n: usize, shift: [f64; 2]) -> Option<([f64; 2], Vec
         return None;
     }
     // A start with a part of every eigenvector: no entry zero, and not all in phase.
-    let start: Vec<C> = (0..n).map(|i| [1.0, 0.37 * (i as f64 + 1.0).sin()]).collect();
+    eigen_from(a, n, shift, (0..n).map(|i| [1.0, 0.37 * (i as f64 + 1.0).sin()]).collect())
+}
+
+/// `eigen_near` from the vector `start`: of eigenvectors that share the eigenvalue, the one `start` has most of.
+fn eigen_from(a: &[f64], n: usize, shift: C, start: Vec<C>) -> Option<(C, Vec<C>)> {
     let (lambda, x) = inverse_iteration(a, n, shift, start, 50)?;
     inverse_iteration(a, n, lambda, x, 10)
 }
@@ -98,9 +102,9 @@ fn inverse_iteration(a: &[f64], n: usize, shift: C, mut x: Vec<C>, count: usize)
             (0..n).for_each(|c| m.swap(k * n + c, p * n + c));
             order.swap(k, p);
         }
-        // A shift that is an eigenvalue exactly: the solve then gives that eigenvector at once.
+        // A shift that is an eigenvalue exactly: the solve then gives that eigenvector at once (1e-100: `div` squares it).
         if abs(m[k * n + k]) == 0.0 {
-            m[k * n + k] = [1e-300, 0.0];
+            m[k * n + k] = [1e-100, 0.0];
         }
         for i in k + 1..n {
             let f = div(m[i * n + k], m[k * n + k]);
@@ -190,10 +194,11 @@ pub struct ModeView {
     /// As the machine reports it (`Machine::modes`): Hz and damping ratio.
     pub hz: f64,
     pub damping: f64,
-    /// The oscillation of the linearised model nearest it, with the motors free or the rotors held (`mode_views`),
-    /// whose shape is shown where the machine gives none; `None` where the linearisation found none.
+    /// The same mode in the linearised model (`mode_views`), whose shape is shown where the machine gives none to show;
+    /// `None` where that model has no such mode.
     pub linear: Option<sim_core::Mode>,
-    /// The shape is the machine's own (`Machine::mode_shape`), not the linearised model's.
+    /// The shape is the machine's own (`Machine::mode_shape`, or without a mode in the linearised model that of
+    /// `Machine::mode_shapes`), not the linearised model's. Neither: there is no shape (`has_shape`).
     pub from_machine: bool,
     pub shape: ShownMode,
     /// The share of the mode's strain energy in each kind of stiffness (`STIFFNESS_KINDS`), largest first: twice the
@@ -203,30 +208,169 @@ pub struct ModeView {
     pub stiffness: Vec<(&'static str, f64)>,
 }
 
+impl ModeView {
+    /// There is a shape to show: the machine's own or the linearised model's.
+    pub fn has_shape(&self) -> bool {
+        self.from_machine || self.linear.is_some()
+    }
+}
+
 /// The machine `config` builds, with its parts in.
 pub fn build(entry: &MachineEntry, config: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     (entry.build)(&crate::catalog::resolve(entry, config)?)
 }
 
-/// The modes the machine reports at `pose`, lowest first, each with a shape: the machine's own for the mode it gives one
-/// of, else that of the oscillation nearest the reported one of its linearised model with the motors free (`linearised`)
-/// or with the rotors held (`linearised_held`, as `Machine::modes` has them), its gears in contact and its friction off,
-/// as the reported modes have them, a real eigenvalue never (`eigen_near`;
-/// a held 694.28 Hz mode was paired with a roller friction pole, 101.8 Hz, until 21 November), scaled so
-/// that the tool moves by at most 1 m per unit (or, where it does not move, the largest entry is 1).
+/// How far the frequency of a mode of the linearised model may lie from the reported one's it is, and how alike their
+/// shapes are at least (`Masses::likeness`): the belt axis, whose reported mode holds the pulley, is 3.7 % off.
+const SAME_HZ: f64 = 0.05;
+const SAME_SHAPE: f64 = 0.9;
+
+/// The mass matrix of a machine at rest over the states `of` (positions), row by row: of the kinetic energy v^T M v / 2
+/// that `Machine::energy` has at the speeds v of those positions, M_ij = (T(e_i + e_j) - T(e_i - e_j)) / 2. A position
+/// without a mass there (a link's one-way bend, which only follows) counts with 1.
+struct Masses {
+    of: Vec<usize>,
+    m: Vec<f64>,
+}
+
+impl Masses {
+    /// `a` is the small-motion matrix (`linearised`): the row of a position's rate has its speed's state alone.
+    fn new(machine: &dyn Machine, rest: &[f64], a: &[f64], of: Vec<usize>) -> Self {
+        let n = rest.len();
+        let speeds: Vec<Option<usize>> =
+            of.iter().map(|&i| (0..n).find(|&j| (a[i * n + j] - 1.0).abs() < 1e-6)).collect();
+        let energy = |moves: [(usize, f64); 2]| {
+            let mut s = rest.to_vec();
+            moves.iter().for_each(|&(k, v)| {
+                if let Some(at) = speeds[k] {
+                    s[at] += v;
+                }
+            });
+            machine.energy(&s)
+        };
+        let c = of.len();
+        let mut m: Vec<f64> = (0..c * c)
+            .map(|rc| (rc / c, rc % c))
+            .map(|(i, j)| (energy([(i, 1.0), (j, 1.0)]) - energy([(i, 1.0), (j, -1.0)])) / 2.0)
+            .collect();
+        let heaviest = (0..c).map(|i| m[i * c + i]).fold(0.0, f64::max);
+        for i in 0..c {
+            if !(m[i * c + i] > 1e-12 * heaviest) {
+                (0..c).for_each(|j| (m[i * c + j], m[j * c + i]) = (0.0, 0.0));
+                m[i * c + i] = 1.0;
+            }
+        }
+        Self { of, m }
+    }
+
+    /// u^T M x over the coordinates that `shape` tells of (no NaN); `u` real, `x` complex.
+    fn dot(&self, shape: &[f64], u: impl Fn(usize) -> f64, x: impl Fn(usize) -> C) -> C {
+        let c = self.of.len();
+        let told = |k: usize| shape[self.of[k]].is_finite();
+        (0..c * c).filter(|rc| told(rc / c) && told(rc % c)).fold([0.0; 2], |sum, rc| {
+            let (l, r) = (u(self.of[rc / c]) * self.m[rc], x(self.of[rc % c]));
+            [sum[0] + l * r[0], sum[1] + l * r[1]]
+        })
+    }
+
+    /// The modal assurance criterion of a machine's shape s and an eigenvector x weighted with the masses, |s^T M x|^2 /
+    /// (s^T M s x^T M x): the share of the kinetic energy of x that is of the shape, 1 for the same one in any scale and
+    /// phase, over the coordinates the shape tells of. (Unweighted, a wrist that weighs next to nothing counts as much
+    /// as the arm, and metres as radians.)
+    fn likeness(&self, shape: &[f64], x: &[C]) -> f64 {
+        let part = |k: usize| self.dot(shape, |i| x[i][k], |i| [x[i][k], 0.0])[0];
+        let (sx, ss) = (self.dot(shape, |i| shape[i], |i| x[i]), self.dot(shape, |i| shape[i], |i| [shape[i], 0.0])[0]);
+        let whole = ss * (part(0) + part(1));
+        if whole > 0.0 { (sx[0] * sx[0] + sx[1] * sx[1]) / whole } else { 0.0 }
+    }
+
+    /// The w^2 a shape swings with in the small-motion matrix `a` (n x n): from rest at positions s the accelerations are
+    /// the positions' rows of A A s; Rayleigh's quotient -s^T M (A A s) / s^T M s.
+    fn swings(&self, a: &[f64], shape: &[f64]) -> f64 {
+        let times = |v: &[f64]| -> Vec<f64> {
+            a.chunks(shape.len()).map(|row| row.iter().zip(v).map(|(a, v)| a * v).sum()).collect()
+        };
+        let told: Vec<f64> = shape.iter().map(|x| if x.is_finite() { *x } else { 0.0 }).collect();
+        let acc = times(&times(&told));
+        let with = |v: &[f64]| self.dot(shape, |i| told[i], |i| [v[i], 0.0])[0];
+        -with(&acc) / with(&told)
+    }
+}
+
+/// The same mode as `told[k]` (a mode reported, with its shape) in the linearised `models` (a matrix and the states it is
+/// over, the last one over all): see `mode_views`.
+fn same_mode(
+    told: &[crate::chain::Shaped],
+    k: usize,
+    masses: &Masses,
+    models: &[(&[f64], Vec<usize>)],
+) -> Option<(sim_core::Mode, Vec<C>)> {
+    let ((mode, shape), whole_model) = (&told[k], models.last()?);
+    let n = whole_model.1.len();
+    let shift = shift_of(mode.hz, mode.damping);
+    // An oscillation (a real eigenvalue is a friction's slope at rest or a free axis's drift) of the mode's frequency.
+    let fits = |(lambda, _): &(C, Vec<C>)| {
+        lambda[1].abs() > 1e-6 * abs(*lambda) && (as_mode(*lambda).hz / mode.hz - 1.0).abs() <= SAME_HZ
+    };
+    let whole = |states: &[usize], (lambda, x): (C, Vec<C>)| {
+        let mut full = vec![[0.0; 2]; n];
+        states.iter().zip(x).for_each(|(&i, v)| full[i] = v);
+        (lambda, full)
+    };
+    if shape.is_empty() {
+        // shortcut: a mode the machine gives no shape of (the winder's, the crane's) is known by its frequency alone;
+        // `Machine::mode_shapes` for it when two of them come to lie within `SAME_HZ`.
+        let off = |(lambda, _): &(C, Vec<C>)| abs(sub(*lambda, shift));
+        let near = models.iter().filter_map(|(a, of)| Some(whole(of, eigen_near(a, of.len(), shift)?))).filter(fits);
+        return near.min_by(|a, b| off(a).total_cmp(&off(b))).map(|(lambda, x)| (as_mode(lambda), x));
+    }
+    // The shapes of the modes reported at this very frequency (a symmetric machine's pair): any mix of them is a mode.
+    let same: Vec<&Vec<f64>> =
+        told.iter().filter(|(m, s)| (m.hz / mode.hz - 1.0).abs() < 1e-6 && !s.is_empty()).map(|(_, s)| s).collect();
+    let w2 = masses.swings(whole_model.0, shape);
+    let starts = [w2.max(0.0).sqrt() / std::f64::consts::TAU, mode.hz].map(|hz| shift_of(hz, mode.damping));
+    models.iter().find_map(|(a, states)| {
+        let start: Vec<C> = states.iter().map(|&i| [if shape[i].is_finite() { shape[i] } else { 0.0 }, 0.0]).collect();
+        if start.iter().all(|x| x[0] == 0.0) {
+            return None;
+        }
+        let found =
+            starts.iter().filter_map(|at| Some(whole(states, eigen_from(a, states.len(), *at, start.clone())?)));
+        let alike = |x: &[C]| same.iter().map(|s| masses.likeness(s, x)).sum::<f64>();
+        let found = found.filter(fits).map(|(lambda, x)| (alike(&x), lambda, x));
+        let found = found.filter(|(alike, ..)| *alike >= SAME_SHAPE).max_by(|a, b| a.0.total_cmp(&b.0));
+        found.map(|(_, lambda, x)| (as_mode(lambda), x))
+    })
+}
+
+/// The modes the machine reports at `pose`, lowest first, each with a shape where there is one: the machine's own for the
+/// mode it shows itself (`Machine::mode_shape`), else that of the same mode in its model linearised with the motors free
+/// (`linearised`) or the rotors held (`linearised_held`, as `Machine::modes` has them), its gears in contact on their K1
+/// and its friction off, as the reported modes have them. The same mode is the one of the reported shape
+/// (`Machine::mode_shapes`): inverse iteration starts from that shape, at the frequency it swings with in this model
+/// (`Masses::swings`) and at the reported one, and what it finds counts where it is an oscillation, its shape is alike
+/// (`Masses::likeness`, `SAME_SHAPE`) and its frequency within `SAME_HZ`. Where the model has none (the turn of the H4's tool on its
+/// amplifier's spring with the slide held, a mode of that part alone) the machine's own shape stands, without a
+/// linearised mode beside it, or none. Scaled so that the tool moves by at most 1 m per unit (or, where it does not
+/// move, the largest entry is 1).
 pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result<Vec<ModeView>, ConfigError> {
     crate::analysis::heavy("mode_views");
     let machine = build(entry, config)?;
-    let modes = machine.modes(pose);
-    if modes.is_empty() {
+    let told = machine.mode_shapes(pose);
+    if told.is_empty() {
         return Ok(Vec::new());
     }
+    let modes: Vec<sim_core::Mode> = told.iter().map(|(mode, _)| *mode).collect();
     let n = machine.state_len();
-    // `Machine::modes` has the gears' springs in contact and no friction, so the linearisation its shapes come from too: at
-    // rest a gear with play passes nothing, one with lost motion next to nothing, and a stuck guide is a spring to ground.
-    // The H4's amplifier keeps its play: its `modes` leave it out of the arms' modes, as the play does.
+    // `Machine::modes` has the gears' springs in contact, on K1, and no friction, so the linearisation its shapes come
+    // from too: at rest a gear with play passes nothing, one with lost motion next to nothing, one a weight has wound up
+    // is on K2 or K3 (the URDF arm's lowest mode at 9.1 Hz for 7.1), and a stuck guide is a spring to ground. The H4's
+    // amplifier keeps its play: its `modes` leave it out of the arms' modes, as the play does.
     let resolved = crate::catalog::resolve(entry, config)?;
     let mut engaged = crate::linear::in_motion(&resolved)?;
+    if resolved.bool("effects.gearbox_stiffness_curve").is_ok() {
+        engaged.set("effects.gearbox_stiffness_curve", false.into())?;
+    }
     if let Ok(on) = resolved.bool("effects.amplifier_backlash") {
         engaged.set("effects.amplifier_backlash", on.into())?;
     }
@@ -236,36 +380,34 @@ pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result
     let (_, held, keep) = linearised_held(still, pose);
     let own = machine.mode_shape(pose);
     let mut shares = shares(entry, config, pose, &stiffness_leaves(config), &modes).into_iter();
-    // An oscillation only: a real eigenvalue (a friction's slope at rest, a free axis's drift) is no mode's partner.
-    let oscillates = |(lambda, _): &(C, Vec<C>)| lambda[1].abs() > 1e-6 * abs(*lambda);
-    let views = modes.iter().map(|mode| {
-        // The partner: the nearest oscillation of the model with the motors free (a single joint's two-mass mode) or
-        // held (the modes of `Machine::modes`' convention), its held states at rest in the shape.
-        let shift = shift_of(mode.hz, mode.damping);
-        let free = eigen_near(&a, n, shift).filter(oscillates);
-        let held = eigen_near(&held, keep.len(), shift).filter(oscillates).map(|(lambda, x)| {
-            let mut full = vec![[0.0; 2]; n];
-            keep.iter().zip(x).for_each(|(&i, v)| full[i] = v);
-            (lambda, full)
-        });
-        let off = |found: &Option<(C, Vec<C>)>| found.as_ref().map_or(f64::INFINITY, |(l, _)| abs(sub(*l, shift)));
-        let found = if off(&held) < off(&free) { held } else { free };
+    // The coordinates the reported shapes are of: the held rotors and pulleys, which the model may move, are none.
+    let of =
+        (0..n).filter(|&i| told.iter().any(|(_, s)| s.get(i).is_some_and(|x| x.is_finite() && *x != 0.0))).collect();
+    let masses = Masses::new(still, &rest, &a, of);
+    // The matrix with the rotors held, as nearly every machine's modes have them, then with the motors free (a single
+    // joint's two masses); the states of each.
+    let models = [(held.as_slice(), keep), (a.as_slice(), (0..n).collect())];
+    let views = told.iter().enumerate().map(|(k, (mode, shape))| {
+        let found = same_mode(&told, k, &masses, &models);
         let own = own.as_ref().filter(|(hz, _)| (hz - mode.hz).abs() <= 1e-9 * mode.hz);
-        let shape = match (own, &found) {
+        let shown = match (own, &found) {
             (Some((_, shape)), _) => {
                 ShownMode { pose: pose.to_vec(), hz: mode.hz, re: shape.clone(), im: vec![0.0; n] }
             }
-            (None, Some((lambda, x))) => scaled(still, pose, &rest, x, as_mode(*lambda).hz),
-            (None, None) => ShownMode { pose: pose.to_vec(), hz: mode.hz, re: vec![0.0; n], im: vec![0.0; n] },
+            (None, Some((linear, x))) => scaled(still, pose, &rest, x, linear.hz),
+            (None, None) => {
+                let mut x = vec![[0.0; 2]; n];
+                x.iter_mut().zip(shape).filter(|(_, s)| s.is_finite()).for_each(|(x, s)| x[0] = *s);
+                scaled(still, pose, &rest, &x, mode.hz)
+            }
         };
-        let stiffness = shares.next().unwrap_or_default();
         ModeView {
             hz: mode.hz,
             damping: mode.damping,
-            linear: found.map(|(lambda, _)| as_mode(lambda)),
-            from_machine: own.is_some(),
-            shape,
-            stiffness,
+            from_machine: own.is_some() || found.is_none() && !shape.is_empty(),
+            linear: found.map(|(linear, _)| linear),
+            shape: shown,
+            stiffness: shares.next().unwrap_or_default(),
         }
     });
     Ok(views.collect())
@@ -554,6 +696,33 @@ pub(crate) mod tests {
         fn condition(&self, pose: &[f64]) -> Option<f64> {
             (1.0 - 1e-9..=1.8 + 1e-9).contains(&pose[0]).then(|| 1.0 + pose[0] + pose[3])
         }
+    }
+
+    /// Two masses side by side, m = diag(2, 1) kg, the state [x, y, x', y']. The model swings x at 10.4 Hz and y at
+    /// 10.1 Hz; the machine reports x at 10.0 and y at 10.3 Hz, so each one's nearest frequency is the other's. By their
+    /// shapes x is the 10.4 Hz mode and y the 10.1 Hz one. A shape no mode of the model has, (1, 1), is none's: its
+    /// likeness to x's is (s^T M x)^2 / (s^T M s x^T M x) = 2^2 / (3 x 2) = 2/3 (1/2 without the masses), and it swings
+    /// with w^2 = (2 w_x^2 + w_y^2) / 3.
+    #[test]
+    fn a_mode_is_known_by_its_shape_not_by_the_nearest_frequency() {
+        let w2 = |hz: f64| (std::f64::consts::TAU * hz).powi(2);
+        let mut a = vec![0.0; 16];
+        (a[2], a[7], a[8], a[13]) = (1.0, 1.0, -w2(10.4), -w2(10.1));
+        let masses = Masses { of: vec![0, 1], m: vec![2.0, 0.0, 0.0, 1.0] };
+        let mode = |hz: f64| sim_core::Mode { hz, damping: 0.0 };
+        let told = [
+            (mode(10.0), vec![1.0, 0.0, 0.0, 0.0]),
+            (mode(10.3), vec![0.0, 1.0, 0.0, 0.0]),
+            (mode(10.2), vec![1.0, 1.0, 0.0, 0.0]),
+        ];
+        let models = [(a.as_slice(), (0..4).collect())];
+        let found = |k: usize| same_mode(&told, k, &masses, &models).map(|(mode, _)| mode.hz);
+        assert!((found(0).unwrap() - 10.4).abs() < 1e-9 && (found(1).unwrap() - 10.1).abs() < 1e-9);
+        assert_eq!(found(2), None);
+        let x = [[1.0, 0.0], [0.0; 2], [0.0; 2], [0.0; 2]];
+        assert!((masses.likeness(&told[2].1, &x) - 2.0 / 3.0).abs() < 1e-12);
+        let by_hand = (2.0 * w2(10.4) + w2(10.1)) / 3.0;
+        assert!((masses.swings(&a, &told[2].1) / by_hand - 1.0).abs() < 1e-12);
     }
 
     /// The map's probe and its other axes are at the middle of each axis's range, the third at the slice's z: the

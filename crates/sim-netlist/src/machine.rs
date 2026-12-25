@@ -3171,6 +3171,22 @@ impl ConfigMachine {
         lowest_mode(&mass, &stiffness)
     }
 
+    /// A shape over the coordinates of `mode_matrices` as a direction in the state, pulleys and rotors still.
+    fn in_state(&self, x: &[f64]) -> Vec<f64> {
+        let mut shape = vec![0.0; self.state_len()];
+        shape[..self.n()].copy_from_slice(&x[..self.n()]);
+        if self.frame.is_some() {
+            shape[self.frame_at()] = x[self.n()];
+        }
+        if self.lean.is_some() {
+            shape[self.lean_at()] = x[self.lean_row()];
+        }
+        if self.beam.is_some() {
+            shape[self.beam_at()] = x[self.beam_row()];
+        }
+        shape
+    }
+
     /// The mass and stiffness matrices of the modes at a pose (`belt_mode`), over the axes, the yaw, the frame, the lean
     /// and the beam; `None` in the rigid model.
     fn mode_matrices(&self, pose: &[f64]) -> Option<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
@@ -4340,6 +4356,9 @@ impl Machine for ConfigMachine {
     /// frame's, the lean's and the beam's, with the pulleys and rotors held. Each mode's damping ratio is x^T C(w) x /
     /// (2 w), x its shape with x^T M x = 1 and C at its w (`mode_damping`), as the crates' `chain::matrix_modes` takes it.
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
         let mut q = self.joints(tool_pose);
         self.sag_at_rest(&mut q);
         let Some((mass, stiffness)) = self.mode_matrices(&q) else { return Vec::new() };
@@ -4349,7 +4368,7 @@ impl Machine for ConfigMachine {
                 let w = w2.sqrt();
                 let c = self.mode_damping(&q, w, x.len());
                 let cx: f64 = (0..x.len()).map(|i| (0..x.len()).map(|l| x[i] * c[i][l] * x[l]).sum::<f64>()).sum();
-                Mode { hz: w / std::f64::consts::TAU, damping: cx / (2.0 * w) }
+                (Mode { hz: w / std::f64::consts::TAU, damping: cx / (2.0 * w) }, self.in_state(&x))
             })
             .collect()
     }
@@ -4372,19 +4391,7 @@ impl Machine for ConfigMachine {
             tool[b.vertical] -= x[self.beam_row()];
         }
         let largest = tool.iter().copied().max_by(|a, b| a.abs().total_cmp(&b.abs())).filter(|t| t.abs() > 0.0)?;
-        let mut shape = vec![0.0; self.state_len()];
-        for i in 0..n {
-            shape[i] = x[i] / largest;
-        }
-        if self.frame.is_some() {
-            shape[self.frame_at()] = x[n] / largest;
-        }
-        if self.lean.is_some() {
-            shape[self.lean_at()] = x[self.lean_row()] / largest;
-        }
-        if self.beam.is_some() {
-            shape[self.beam_at()] = x[self.beam_row()] / largest;
-        }
+        let shape = self.in_state(&x.iter().map(|x| x / largest).collect::<Vec<_>>());
         Some((w2.sqrt() / std::f64::consts::TAU, shape))
     }
 
