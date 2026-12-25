@@ -2698,7 +2698,7 @@ In der App im Reiter Auslegung („Den Zyklus lernen“), in Python `learn`, üb
 | `motor.<id>.speed` | rad/s |
 | `motor.<id>.torque` | N m |
 
-`<id>` ist `a` und `b` am T-Portal und `m` an der Einzelachse. Eine Einheit in eckigen Klammern hinter einem Spaltennamen wird ignoriert (`time[s]`), weitere Spalten ebenso. Eine Datei, die `sim-cli run` geschrieben hat, ist also eine Aufzeichnung. Eine Zeile je Profiltakt (1 ms) gibt die Lagesollwerte exakt wieder. Mindestens vier Zeilen; eine kürzere Aufzeichnung wird abgelehnt.
+`<id>` ist `a` und `b` am T-Portal und `m` an der Einzelachse. Eine Einheit in eckigen Klammern hinter einem Spaltennamen wird ignoriert (`time[s]`), weitere Spalten ebenso. Eine Datei, die `sim-cli run` geschrieben hat, ist also eine Aufzeichnung. Eine Zeile je Profiltakt (1 ms) gibt die Lagesollwerte exakt wieder, mehrere ebenso: Von Zeilen, die denselben Sollwert bis zum nächsten Takt halten (bis 10 ms), zählt die erste. Mindestens vier Zeilen; eine kürzere Aufzeichnung wird abgelehnt.
 
 **Nachfahren.** Die Lagesollwerte der Aufzeichnung werden in Werkzeugposen umgerechnet und durch den Simulator gefahren:
 

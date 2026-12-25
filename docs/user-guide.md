@@ -2641,7 +2641,7 @@ The app has it in the tab Design ("Learn the cycle"), Python as `learn`, MCP as 
 | `motor.<id>.speed` | rad/s |
 | `motor.<id>.torque` | N m |
 
-`<id>` is `a` and `b` on the T-gantry and `m` on the single axis. A unit in brackets after a column name is ignored (`time[s]`), and so are other columns. So a file written by `sim-cli run` is a trace. One row per profile cycle (1 ms) reproduces the position setpoints exactly. At least four rows; a shorter trace is refused.
+`<id>` is `a` and `b` on the T-gantry and `m` on the single axis. A unit in brackets after a column name is ignored (`time[s]`), and so are other columns. So a file written by `sim-cli run` is a trace. One row per profile cycle (1 ms) reproduces the position setpoints exactly, and so do several: of rows that hold the same setpoint until the next cycle (up to 10 ms) the first counts. At least four rows; a shorter trace is refused.
 
 **Replay.** The position setpoints of the trace are turned into tool poses and run through the simulator:
 
