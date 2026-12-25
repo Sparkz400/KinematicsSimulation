@@ -94,7 +94,7 @@ impl Plc {
             .into_iter()
             .zip(names)
             .map(|(v, name)| {
-                assert!(v.status.is_none_or(|s| s.is_good()), "{name}: {:?}", v.status);
+                assert!(v.status.is_none_or(|s| s.is_good()), "{}: {name}: {:?}", self.id, v.status);
                 v.value.unwrap_or_else(|| panic!("{name} has no value"))
             })
             .collect()
