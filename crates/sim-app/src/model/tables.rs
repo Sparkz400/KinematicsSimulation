@@ -409,7 +409,12 @@ impl Model {
         let mut fitted = vec![self.header(&FIT_KEYS)];
         for (axis, fit) in self.session.axes.iter().zip(&fit.fits) {
             let Some(fit) = fit else { continue };
-            for (q, key) in FIT_QUANTITIES.iter().enumerate() {
+            let (values, details) = if axis.unit == "rad" {
+                (FIT_QUANTITIES_TURNING, FIT_DETAIL_KEYS_TURNING)
+            } else {
+                (FIT_QUANTITIES, FIT_DETAIL_KEYS)
+            };
+            for (q, key) in values.iter().enumerate() {
                 fitted.push(vec![
                     format!("{} · {}", tr(axis.key), tr(key)),
                     short(fit.config[q]),
@@ -419,8 +424,9 @@ impl Model {
             }
             // The friction beyond its sliding level, where the trace tells it (`identify::friction_details`).
             for d in &fit.details {
+                let q = sim_components::identify::FRICTION_DETAILS.iter().position(|q| *q == d.quantity);
                 fitted.push(vec![
-                    format!("{} · {}", tr(axis.key), tr(&format!("ui-trace-{}", d.quantity.replace('_', "-")))),
+                    format!("{} · {}", tr(axis.key), q.map_or(String::new(), |q| tr(details[q]))),
                     short(d.config),
                     short(d.fitted),
                     short(d.error),

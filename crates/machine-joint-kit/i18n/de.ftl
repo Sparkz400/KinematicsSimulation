@@ -46,6 +46,7 @@ group-axis-j4 = Gelenk 4
 group-axis-j5 = Gelenk 5
 group-axis-j6 = Gelenk 6
 group-axis-j7 = Gelenk 7
+group-axis-j8 = Gelenk 8
 group-kinematics = Kinematik
 param-tool_space = Achsen im Werkzeugraum (x, y, z, Orientierung) statt Gelenke
 param-elbow = Ellbogen: right (rechts) oder left (links)

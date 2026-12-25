@@ -107,8 +107,17 @@ pub(super) const TRACE_KEYS: [&str; 4] =
 pub(super) const FIT_KEYS: [&str; 4] = ["ui-trace-quantity", "ui-trace-config", "ui-trace-fitted", "ui-trace-error"];
 
 /// The labels of `identify::FRICTION_DETAILS`: `ui-trace-` and the quantity with dashes.
-const FIT_DETAIL_KEYS: [&str; 3] =
+pub(super) const FIT_DETAIL_KEYS: [&str; 3] =
     ["ui-trace-held-force-n", "ui-trace-breakaway-force-n", "ui-trace-presliding-stiffness-n-m"];
+/// Both of an axis that turns, in N m and kg m² (`identify::fit_units`).
+pub(super) const FIT_QUANTITIES_TURNING: [&str; 4] = [
+    "ui-trace-moved-inertia",
+    "ui-trace-viscous-friction-nm-s-rad",
+    "ui-trace-coulomb-friction-nm",
+    "ui-trace-constant-torque-nm",
+];
+pub(super) const FIT_DETAIL_KEYS_TURNING: [&str; 3] =
+    ["ui-trace-held-torque-nm", "ui-trace-breakaway-torque-nm", "ui-trace-presliding-stiffness-nm-rad"];
 
 /// The table of what the trace says per motor by itself.
 pub(super) const IDENTIFY_KEYS: [&str; 5] =
@@ -501,6 +510,8 @@ impl Model {
             &FIT_KEYS,
             &FIT_QUANTITIES,
             &FIT_DETAIL_KEYS,
+            &FIT_QUANTITIES_TURNING,
+            &FIT_DETAIL_KEYS_TURNING,
             &IDENTIFY_KEYS,
             &NOTES,
             &SWEEP_KEYS,

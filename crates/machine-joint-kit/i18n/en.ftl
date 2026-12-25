@@ -46,6 +46,7 @@ group-axis-j4 = Joint 4
 group-axis-j5 = Joint 5
 group-axis-j6 = Joint 6
 group-axis-j7 = Joint 7
+group-axis-j8 = Joint 8
 group-kinematics = Kinematics
 param-tool_space = Axes in tool space (x, y, z, orientation) instead of joints
 param-elbow = Elbow: right or left
