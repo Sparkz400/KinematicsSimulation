@@ -1,6 +1,6 @@
 //! Pressing on a workpiece with a force, and driving to a fixed stop at a limited torque (`sim_components::press`).
 
-use sim_components::{Command, Sim, analysis, load_config, set_config_text};
+use sim_components::{Command, Sim, StopCategory, analysis, load_config, set_config_text};
 use sim_core::Config;
 use sim_machines::find;
 
@@ -132,6 +132,42 @@ fn at_the_stop_the_axis_pushes_with_its_limited_torque() {
     // On its way back it leaves the stop and reaches its target.
     sim.run(0.4, |_| ());
     assert!(sim.workpiece_force == 0.0, "{}", sim.workpiece_force);
+}
+
+/// A stop by category 1 on the way to a fixed stop brakes with the motor's whole torque, as the ramp (OFF3) of a drive that
+/// trips does: the segment's limit was for the push at the stop. The axis runs as far on as without the limit.
+/// By hand, the speed v at 80 mm of the way and 5 % of the 3.8 N m: 0.19 * 5 / 0.02 = 47.5 N on some 8 kg is 6 m/s2,
+/// v^2 / 12 of way; the whole torque's 950 N would stop it in a twentieth of that.
+#[test]
+fn a_category_one_stop_brakes_with_the_whole_torque_also_on_the_way_to_a_stop() {
+    let runs_on = |limit: &str| {
+        let way = format!("{{ target = [0.6], dwell_s = 0.3, payload = true{limit} }}");
+        let mut cfg = axis(&FACE.replace("0.5", "1.0"), &way);
+        bare(&mut cfg);
+        let mut sim = started(&cfg);
+        let place = |sim: &Sim| {
+            let (mut at, mut speed) = ([0.0], [0.0]);
+            sim.machine.tool_state(&sim.state, &mut at, &mut speed);
+            (at[0], speed[0])
+        };
+        while place(&sim).0 < 0.48 {
+            sim.step();
+            assert!(sim.time() < 3.0, "{:?}", place(&sim));
+        }
+        let (from, speed) = place(&sim);
+        sim.command(Command::Halt(StopCategory::One)).unwrap();
+        let mut most = from;
+        while sim.control.enabled() && sim.time() < 6.0 {
+            sim.step();
+            most = most.max(place(&sim).0);
+        }
+        (most - from, speed)
+    };
+    let (free, limited) = (runs_on(""), runs_on(", torque_limit = 0.05"));
+    println!("{free:?} {limited:?}");
+    // (Up to here the limit slows the axis itself: the ways are compared by the speed they begin with.)
+    let per = |(way, speed): (f64, f64)| way / (speed * speed);
+    assert!(per(limited) < 1.5 * per(free), "{limited:?} m on and m/s, without the limit {free:?}");
 }
 
 /// The whole axis with its friction, belt and drive: the force is held within its tolerance, the checks pass, and the

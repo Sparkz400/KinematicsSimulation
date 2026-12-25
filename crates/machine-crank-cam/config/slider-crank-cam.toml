@@ -246,6 +246,7 @@ notch_filter = false
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate]
 [crank]

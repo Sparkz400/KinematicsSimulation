@@ -234,6 +234,7 @@ dt_s = 62.5e-6
 # 530 Hz, which RK4 resolves at 31 us. Measured on the default cycle: no verdict differs from 8 sub-steps by more than
 # 0.05 % (motor peak), at half the computing time.
 substeps = 2
+step_tolerance = 3.0e-3
 
 [arm] # [chosen]
 # A path to a URDF file (no xacro), or "builtin:six-axis" / "builtin:scara".

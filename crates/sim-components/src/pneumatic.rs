@@ -1543,6 +1543,9 @@ impl Machine for Pneumatic {
     fn thermal_values(&self, id: &str) -> Option<(f64, f64)> {
         self.inner.thermal_values(id)
     }
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.inner.behind_gearbox_efficiency(motor)
+    }
     fn motor_linear(&self, motor: usize) -> bool {
         self.inner.motor_linear(motor)
     }

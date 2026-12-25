@@ -16,6 +16,7 @@ obstacles = []
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 1.0e-3
 
 # Parts by name from the catalogue in catalog/: a motor by its article number, with the supply its data
 # is for ("230v" or "400v" for the S210 data, "s120" for the motor on a SINAMICS S120), and a gearbox as

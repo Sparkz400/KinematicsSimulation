@@ -63,14 +63,17 @@ Jahr und wie weit die Maschine beim Halten neben dem Ziel steht. Bei roter Ampel
 dort keine: Diese Teile bekommt niemand. Trage deinen eigenen Strompreis und deine Laufzeit ein: 0,20 € für die Kilowattstunde und
 4000 Stunden sind nur geschätzt. Gezählt wird, was die Motoren ziehen. Steuerung, Licht und Druckluft kommen dazu.
 
-Eine Runde zu prüfen dauert bei den meisten Maschinen Sekunden, bei den größten ein bis zwei Minuten; ein Balken zeigt, wie
-weit es ist.
+Sobald die erste Runde gelaufen ist, meist nach weniger als einer Sekunde und bei den langsamsten Maschinen nach etwa vier, erscheint ein **erstes, grobes Ergebnis** und sagt
+das auch: Die Maschine ist kalt gestartet und noch nicht in ihrem Takt, deshalb ist die Ampel dabei nie grün. Das endgültige
+Ergebnis kommt von selbst und tritt an seine Stelle; ein Balken zeigt, wie weit es ist.
 
 Ist die Ampel rot, drücke **Mach, dass es klappt**. Die App sucht eine Einstellung, die besteht: Sie repariert, was du
 kaputt gemacht hast, versucht dann stärkere Motoren und dann ein ruhigeres Tempo. Dein Gewicht, dein Weg und deine Pausen
 bleiben, wie sie sind. Danach sagt sie, was sie geändert hat, und **Änderung zurücknehmen** holt deine eigene Einstellung
-zurück. Das kann ein paar Minuten dauern; abbrechen kannst du jederzeit. Findet sie nichts, sagt sie, was auch
-beim ruhigsten Tempo nicht hält und welche Regler du ändern kannst.
+zurück. Die erste Einstellung, die klappt, wird sofort übernommen; die App sucht dann weiter nach einer besseren, einem
+stärkeren Motor oder einem schnelleren Tempo, und setzt sie an ihre Stelle, wenn es eine gibt. Abbrechen kannst du jederzeit
+und behältst, was da ist. Findet sie nichts, sagt sie, was auch beim ruhigsten Tempo nicht hält und welche Regler du ändern
+kannst.
 
 **Mach etwas kaputt.** Lass den Riemen reißen, mach einen Motor schwach, lass ein Teil klemmen: Ein Klick macht es kaputt,
 ein Klick repariert es. Das Ergebnis sagt dann zuerst, was das kaputte Teil bewirkt. Drücke **Neu starten** und sieh zu, was passiert. In echt geht dabei nichts zu Bruch.
@@ -163,8 +166,8 @@ Der Zyklus ist die Liste der `[[cycle.segment]]` in der Konfiguration: Zielpose,
 $ sim-cli analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,energy_in_j,energy_regenerated_j,peak_regenerated_power_w,largest_regeneration_j,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,path_angle_error_peak_rad,path_angle_error_rms_rad,tracking_angle_error_peak_rad,dwell_angle_error_peak_rad,cubic_mean_torque_nm,braking_resistor_energy_j,braking_resistor_mean_power_w,dc_link_peak_voltage_v,belt_slack_time_s,radial_load_peak_n,guide_load_peak_n,guide_life_km,mains_energy_j,guide_life_h,pulley_bearing_life_h,gearbox_life_h,belt_tooth_utilisation,gearbox_gearing_life_h,motor_bearing_life_h,housing_rise_k,drive_overload,torque_unit,speed_unit
-a,6.080000,0.618942,0.211542,201.5573,0.1633,0.1666,204.91,332.82,0.4704,2.01,134.795,3.626,20.68,2.074,1.226e-4,6.245e-5,1.883e-4,7.074e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.260240,0.000,0.000,181.36,0.0000e0,6.4428e2,1.8965e2,5.2105e8,0.000,5.4926e8,4.7611e5,5.5257e12,1.9298e-1,,,0.00,0.0000,N m,rad/s
-b,6.080000,0.521072,0.195759,201.5190,0.1372,0.1541,204.91,332.82,0.4353,1.72,117.737,3.097,27.78,1.924,1.226e-4,6.245e-5,1.883e-4,7.074e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.235188,0.000,0.000,183.40,0.0000e0,6.4428e2,1.8965e2,5.2105e8,0.000,5.4926e8,4.7497e5,8.4244e12,1.5471e-1,,,0.00,0.0000,N m,rad/s
+a,6.080000,0.618900,0.211544,201.5572,0.1633,0.1666,204.92,332.83,0.4704,2.01,134.799,3.625,20.68,2.074,1.226e-4,6.245e-5,1.883e-4,7.074e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.260245,0.000,0.000,181.35,0.0000e0,6.4428e2,1.8965e2,5.2105e8,0.000,5.4926e8,4.7611e5,5.5254e12,1.9297e-1,,,0.00,0.0000,N m,rad/s
+b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,204.92,332.83,0.4353,1.72,117.733,3.097,27.78,1.924,1.226e-4,6.245e-5,1.883e-4,7.074e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.235183,0.000,0.000,183.41,0.0000e0,6.4428e2,1.8965e2,5.2105e8,0.000,5.4926e8,4.7497e5,8.4247e12,1.5471e-1,,,0.00,0.0000,N m,rad/s
 ```
 
 Der Simulator startet den Zyklus, lässt den ersten Durchlauf verstreichen und misst den zweiten. Je Motor entsteht eine Zeile. Spalten, die die ganze Maschine beschreiben und nicht einen Motor, wiederholen sich in jeder Zeile.
@@ -227,8 +230,8 @@ gearbox-radial-load,a,636.9,3800,ok,N,catalogue,
 gearbox-continuous,a,0.8177,195.0,ok,N m,catalogue,
 gearbox-input-speed,a,1925,6500,ok,rpm,catalogue,
 gearbox-peak,a,2.189,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476113,20000,ok,h,catalogue,
-gearbox-life,a,5525714624028,20000,ok,h,catalogue,life-above-1e6-h
+pulley-bearing-life,a,476112,20000,ok,h,catalogue,
+gearbox-life,a,5525362177128,20000,ok,h,catalogue,life-above-1e6-h
 belt-tooth-load,a,0.1930,1.000,ok,1,placeholder,
 dc-link-energy,a,2.074,6.205,ok,J,placeholder,
 dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
@@ -236,9 +239,9 @@ dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
 settling,,0.00007074,0.0001000,ok,m,fixed,
 belt-tension,,332.8,1805,ok,N,catalogue,
 belt-least-tension,,204.9,0,ok,N,chosen,
-guide-load,,189.7,23470,ok,N,catalogue,
-guide-life,,549255961,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.00004874,0.1000,ok,K,fixed,
+guide-load,,189.6,23470,ok,N,catalogue,
+guide-life,,549255526,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
 self-collision: not judged: the machine has no two parts not joined at its start pose
 These checks rest on a limit that is an estimate, a placeholder or a value no tag names: motor-peak, motor-thermal, motor-s1, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds; a value without bounds in [bounds] is tested at its own value only.
 ```
@@ -263,7 +266,8 @@ eine Zeile beruht:
   in der CSV, sagt aber nur, dass das Teil auf diesem Zyklus nicht verschleißt: Die Formeln der Tragzahlen sind so weit
   draußen nicht angepasst, darum zeigen Bericht, App und Browser "> 1e6" und keine Reserve. `link-full`:
   `dc-link-energy` an seiner Grenze, mit einem Bremswiderstand, der den Rest nimmt; das ist kein Wert "an der Grenze".
-  `fails-within-bounds` und `only-at-bounds`: siehe die Fehlerbänder unten. `check-note-<check>`: die eigenen Worte der
+  `within-numerical-error`: siehe `--numerics` unten. `fails-within-bounds` und `only-at-bounds`: siehe die Fehlerbänder
+  unten. `check-note-<check>`: die eigenen Worte der
   Maschine, z. B. beim Kran `rope-min-tension`, dessen Wert der Fehlbetrag unter der kleinsten Seilkraft in N ist, nicht
   die Seilkraft.
 
@@ -390,8 +394,8 @@ Eine Konfiguration kann eine reale Maschine mit Werten aus dem Katalog beschreib
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-a,2.048000,3.704940,1.476346,156.9802,0.2992,0.3209,256.46,555.12,1.1641,9.02,...
-b,2.048000,3.067705,1.408520,156.9687,0.2481,0.3062,256.46,555.12,1.1090,8.59,...
+a,2.048000,3.705369,1.476346,156.9802,0.2993,0.3209,256.46,555.12,1.1641,9.02,...
+b,2.048000,3.067700,1.408520,156.9688,0.2481,0.3062,256.46,555.12,1.1090,8.59,...
 ```
 
 Fünf Werte dieser Konfiguration hat der Konstrukteur so gewählt, dass die Prüfungen auch im ungünstigsten Fall der Fehlerbänder besteht ([unten](#einfluss-unsicherer-parameter-erkennen-und-mit-fehlerbändern-beurteilen)): eine Vorspannung des Riemens von 450 N, einen Ruckgrenzwert in X von 150 m/s³, Input Shaping mit festen 25 Hz und einem zweiten Shaper bei 17,5 Hz und das Überschleifen. Die Gründe stehen in den Kommentaren der Datei.
@@ -436,7 +440,7 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --moto
 motor-peak,a,0.3598,1.000,ok,1,derived,
 motor-thermal,a,12.36,100.0,ok,K,catalogue,
 ...
-settling,,0.00007541,0.0001000,ok,m,fixed,
+settling,,0.00007542,0.0001000,ok,m,fixed,
 belt-least-tension,,246.1,0,ok,N,chosen,
 ```
 
@@ -940,6 +944,15 @@ Aufträge bewiesen, darüber durch Tauschen. `sim-cli place <maschine> --goal cy
 Aufgabe im Arbeitsraum und simuliert die besten Lagen; die Tabelle hat jede probierte Lage, für eine Karte. `--write DATEI`
 schreibt die Konfiguration mit dem Gefundenen.
 
+## Sehen, wie weit die Numerik daneben liegen kann
+
+```text
+sim-cli numerics delta-d3
+sim-cli verdicts delta-d3 --numerics
+```
+
+`numerics` fährt den Zyklus noch einmal mit der halben und der viertel Schrittweite der Integration und gibt für jede Größe (Spitzen- und Effektivmoment, Ströme, Temperaturen, der Fehler am Werkzeug, ...) und jede Prüfung an, wie weit der Wert daneben liegen kann: `error` in der Einheit des Werts, den Teil davon, der vom Ablesen nur an jedem Schritt kommt (`sampling_error`), und die Ordnung `order`, mit der er zulief (4 ist die des Verfahrens; leer, wo Kontakte oder Haftgleiten ihn nicht gleichmäßig zulaufen lassen). `verdicts --numerics` ergänzt seine Tabelle um `numerical_error` und `numerical_order`. Eine Prüfung, die um weniger als ihren Fehler besteht, ist `undecided` (unentschieden) und führt zu Code 1. `report --numerics` nimmt die Tabelle in den Bericht auf; in der App „numerischer Fehler“ neben „Zyklus prüfen“ ankreuzen, auf der [Seite im Browser](web.md) neben „Auslegung prüfen“. Ohne das sagt jede von ihnen, dass der numerische Fehler nicht geprüft wurde. [Wie er berechnet wird](modellreferenz.md#wie-weit-die-numerik-eine-größe-verfälscht-haben-kann).
+
 ## Einfluss unsicherer Parameter erkennen und mit Fehlerbändern beurteilen
 
 Eine Konfiguration gibt jedem unsicheren Wert eine untere und eine obere Grenze. Sie stehen in `[bounds]`, einer Tabelle, die die Konfiguration spiegelt:
@@ -991,27 +1004,27 @@ $ sim-cli verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml --band
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
 (Zeilen unten ohne ihre letzten fünf Spalten)
-motor-peak,a,0.2992,1.000,ok,0.2884,0.3210,ok,1.000,1.000,1,derived,
+motor-peak,a,0.2993,1.000,ok,0.2884,0.3210,ok,1.000,1.000,1,derived,
 motor-thermal,a,9.020,100.0,ok,8.858,9.471,ok,100.0,100.0,K,catalogue,
 motor-s1,a,1.476,5.836,ok,1.452,1.544,ok,5.836,5.836,N m,catalogue,
 motor-speed,a,157.0,628.3,ok,157.0,157.0,ok,628.3,628.3,rad/s,catalogue,
 drive-current,a,1.164,5.000,ok,1.144,1.219,ok,5.000,5.000,A,catalogue,
-drive-peak-current,a,2.937,19.00,ok,2.831,3.153,ok,19.00,19.00,A,catalogue,
+drive-peak-current,a,2.938,19.00,ok,2.831,3.153,ok,19.00,19.00,A,catalogue,
 pulley-torque,a,3.172,12.50,ok,3.041,3.439,ok,12.50,12.50,N m,catalogue,
 gearbox-radial-load,a,984.0,2000,ok,784.0,1184,ok,1500,3000,N,estimate,
-pulley-bearing-life,a,325954,20000,ok,73196,1195458,ok,20000,20000,h,estimate,
+pulley-bearing-life,a,325954,20000,ok,73196,1195457,ok,20000,20000,h,estimate,
 belt-tooth-load,a,0.3580,1.000,ok,0.2984,0.5115,ok,1.000,1.000,1,chosen,
 dc-link-energy,a,9.943,9.943,ok,4.971,24.95,ok,4.971,33.14,J,estimate,link-full
 braking-resistor-continuous,a,9.063,100.0,ok,5.058,13.92,ok,100.0,100.0,W,catalogue,
-braking-resistor-peak,a,216.1,5700,ok,162.7,234.5,ok,5700,5700,W,catalogue,
+braking-resistor-peak,a,216.1,5700,ok,162.7,234.6,ok,5700,5700,W,catalogue,
 dc-link-overvoltage,a,770.0,820.0,ok,720.0,790.0,ok,820.0,820.0,V,catalogue,
 ...
 settling,,0.00006780,0.0001000,ok,0.00005338,0.0001091,FAIL,0.0001000,0.0001000,m,fixed,fails-within-bounds
 belt-tension,,555.1,2140,ok,455.1,655.1,ok,2140,2140,N,estimate,
 belt-least-tension,,256.5,0,ok,156.5,356.5,ok,0,0,N,chosen,
-guide-load,,184.6,2000,ok,176.7,282.9,ok,1000,4000,N,estimate,
-guide-life,,3768626,20000,ok,471078,30149008,ok,20000,20000,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00007932,0.1000,ok,0.00004256,0.0001167,ok,0.1000,0.1000,K,fixed,
+guide-load,,184.5,2000,ok,176.7,282.9,ok,1000,4000,N,estimate,
+guide-life,,3768626,20000,ok,471078,30149006,ok,20000,20000,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00007462,0.1000,ok,0.00003572,0.0001043,ok,0.1000,0.1000,K,fixed,
 ```
 
 `low` und `high` sind der kleinste und der größte Wert, den die Prüfung über alle Läufe angenommen hat: die Konfiguration, wie sie ist, und jeder Parameter mit Grenzen an seiner unteren und an seiner oberen Grenze. `worst_case` ist nur dann `ok`, wenn die Prüfung in jedem Lauf bestanden wurde. Hier besteht jede Prüfung in jedem Lauf: Mit der Vorspannung an ihrer unteren Grenze von 350 N behält das schlaffste Trum 156 N Riemenkraft, das Werkzeug steht beim Verweilen höchstens 0,041 mm neben seinem Ziel, und der Riemen zieht mit höchstens 1202 N an einer Scheibenwelle. Die Lager der Scheibenwellen halten 324400 h wie geschrieben und mindestens 72900 h, bei 20000 h gefordert (die von Motor B, die kürzeren). Ihre Tragzahl und die Schmierwerte hinter a_ISO sind Schätzungen (Festo veröffentlicht keine; siehe die Kommentare in der Konfiguration). Dieser Lauf hat 139 Zyklen simuliert (69 Werte mit Grenzen, 2 · 69 + 1, wie die Fehlerbänder des Optimierers unten sie zählen), auf allen Prozessorkernen.
@@ -1245,7 +1258,7 @@ Grenzen bei dieser Aufgabe:
 - Ein Kandidat, dessen Achsgrenzwerte die Motorgrenzen überschreiten (die Warnung aus [Für alle Befehle gleich](#für-alle-befehle-gleich)), wird nicht angenommen.
 - Ohne `--worst` werden die Fehlerbänder einen Wert nach dem anderen beurteilt, nicht die Stichproben und nicht die ungünstigste Ecke. Lassen Sie `verdicts --bands --worst` über das Ergebnis laufen, oder optimieren Sie mit `--worst`. Das Ergebnis oben nimmt die Reserven zurück, die die Konfiguration für ihren ungünstigsten Fall bekommen hat: An der ungünstigsten Ecke (3289 Zyklen) fällt `settling` durch (0,21 mm gegen 0,1 mm; der Riemen behält 40 N), und `pulley-bearing-life` wie bei der mitgelieferten Konfiguration.
 
-**Überschleifen von Hand:** `--set effects.corner_blending=true`, mit `profile.blend_time_s` als längster Vorlaufzeit. Das nächste Segment beginnt, während das laufende noch bremst. Das gilt nur dort, wo die Maschine nicht anhalten muss: keine Verweilzeit, keine Greiferaktion, keine Achse mit Richtungsumkehr, und nur auf den Rampen. Bei Zyklen der Form Heben, Verfahren, Senken bleibt jede Achse innerhalb ihrer Grenzwerte; bei anderen Zyklusformen wird die Summe zweier Segmente auf einer Achse nicht gegen die Grenzwerte geprüft.
+**Überschleifen von Hand:** `--set effects.corner_blending=true`, mit `profile.blend_time_s` als längster Vorlaufzeit. Das nächste Segment beginnt, während das laufende noch bremst. Das gilt nur dort, wo die Maschine nicht anhalten muss: keine Verweilzeit, keine Greiferaktion, kein Ventil zu schalten, kein Sensor abzuwarten, keine Achse mit Richtungsumkehr, und nur auf den Rampen. Bei Zyklen der Form Heben, Verfahren, Senken bleibt jede Achse innerhalb ihrer Grenzwerte; bei anderen Zyklusformen wird die Summe zweier Segmente auf einer Achse nicht gegen die Grenzwerte geprüft.
 
 ## Einen Delta-Picker auslegen
 
@@ -1257,9 +1270,9 @@ Das Werkzeug ist die Mitte der Plattform, x, y und z in Metern, z nach oben ab d
 $ sim-cli analyze delta-d3
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.003 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...,rms_current_a,winding_rise_k,...
-1,0.720000,6.790969,2.382921,118.0651,0.4534,0.5180,,,2.2516,18.82,...
-2,0.720000,3.732788,1.416678,64.6752,0.2493,0.3080,,,1.3221,6.27,...
-3,0.720000,3.732788,1.416678,64.6752,0.2493,0.3080,,,1.3221,6.27,...
+1,0.720000,6.790815,2.382896,118.0650,0.4534,0.5180,,,2.2515,18.82,...
+2,0.720000,3.732787,1.416670,64.6758,0.2493,0.3080,,,1.3221,6.27,...
+3,0.720000,3.732787,1.416670,64.6758,0.2493,0.3080,,,1.3221,6.27,...
 ```
 
 Der Zyklus liegt entlang x, also arbeitet Arm 1 (in +x) am meisten, Arm 2 und 3 gleich. Seine 0,720 s sind die S-Kurven von Hand (Querfahrt d/v + v/a + a/j = 0,1817 s, ein Hub von 25 mm 4 (d / 2j)^(1/3) = 0,0684 s, mit den Verweilzeiten 0,7069 s) im 1-ms-Takt des Profilgenerators (`the_adept_cycle_takes_the_hand_calculated_time`). Die Herstellerangaben für denselben Zyklus sind kürzer (ABB IRB 360-3/1130: 0,40 s bei 1 kg, 0,52 s bei 3 kg): Sie verschleifen die Ecken statt anzuhalten und fahren schneller als die 3 m/s und 50 m/s², die diese Konfiguration je Achse erlaubt. `sim-cli optimise delta-d3` verschleift die Ecken über Stützpunkte (Splines auf drei Achsen) und hebt die Grenzwerte, soweit jede Prüfung es zulässt.
@@ -1271,11 +1284,11 @@ motor-thermal,1,18.82,100.0,ok,K,catalogue,
 drive-current,1,2.252,5.000,ok,A,catalogue,
 gearbox-continuous,1,59.70,259.0,ok,N m,catalogue,
 gearbox-peak,1,121.1,347.0,ok,N m,catalogue,
-gearbox-life,1,19891550,20000,ok,h,catalogue,life-above-1e6-h
+gearbox-life,1,19891873,20000,ok,h,catalogue,life-above-1e6-h
 ...
 settling,,0.0001744,0.0005000,ok,m,estimate,
 singularity,,2.072,5.000,ok,1,estimate,
-thermal-warm-start,,0.003325,0.1000,ok,K,fixed,
+thermal-warm-start,,0.003206,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht, auch mit `--bands` an beiden Grenzen jedes Schätzwerts (Getriebespitzenmoment 112 bis 130 N m, Einschwingen 0,13 bis 0,22 mm); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1301 Zyklen) besteht ebenfalls, Einschwingen 0,36 mm von 0,5 mm (24. Dezember 2026). Was sie sagen:
@@ -1313,7 +1326,7 @@ gearbox-peak,1,140.5,347.0,ok,N m,catalogue,
 ...
 settling,,0.0002106,0.0005000,ok,m,estimate,
 singularity,,1.135,5.000,ok,1,estimate,
-thermal-warm-start,,0.009157,0.1000,ok,K,fixed,
+thermal-warm-start,,0.009054,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht, auch mit `--bands` (Einschwingen 0,16 bis 0,26 mm, Getriebespitze bis 148 N m); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1226 Zyklen) besteht knapp, Einschwingen 0,481 mm von 0,5 mm (24. Dezember 2026). Zwei Arme tragen 5 kg, wo beim D3 drei Arme 3 kg tragen, also arbeitet das Getriebe näher an seiner Grenze: Die innerhalb der Achsgrenzen geplanten Geraden brachten es mit den schwereren Armen vor dem 24. Dezember 2026 auf 233 N m der 347 N m (T2B) des SP100 (das NRB080, das die Konfiguration bis zum 14. November 2026 hatte, auf 247 N m seiner 192 N m). Sein Spiel, das typische 2,25 Winkelminuten des spielreduzierten SP100, war vorher eine Schätzung von 1 Winkelminute: Mit den 9 Winkelminuten des NRB080 scheiterte das Einschwingen mit 0,85 mm, aus demselben Grund wie beim D3: Beide Arme halten die Platte immer oben und liegen an einer Seite ihres Spiels an. Das Modell hält die Platte waagerecht, wie es die Parallelogramme der echten Maschine tun.
@@ -1328,9 +1341,9 @@ Das Werkzeug ist die Mitte der Platte, x, y und z in Metern, z nach oben ab dem 
 $ sim-cli analyze delta-linear
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.015 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-1,0.720000,4.947248,2.022753,106.0710,0.4595,0.6743,149.91,529.94,1.6431,26.86,...
-2,0.720000,3.859317,1.354741,58.5984,0.3589,0.4516,149.91,529.94,1.0962,11.40,...
-3,0.720000,3.859363,1.354741,58.5984,0.3589,0.4516,149.91,529.94,1.0962,11.40,...
+1,0.720000,4.947248,2.022753,106.0709,0.4595,0.6743,149.91,529.94,1.6431,26.86,...
+2,0.720000,3.859350,1.354741,58.5982,0.3589,0.4516,149.91,529.94,1.0962,11.40,...
+3,0.720000,3.859318,1.354741,58.5982,0.3589,0.4516,149.91,529.94,1.0962,11.40,...
 ```
 
 Der Zyklus liegt entlang x, auf Säule 1 zu und von ihr weg, also arbeitet Säule 1 am meisten. Seine 0,720 s sind die des D3: derselbe Zyklus, dieselben Achsgrenzen. Festo gibt für den EXPT-95 bis zu 150 solcher Zyklen je Minute bei leichter Last an (je 0,4 s), mit verrundeten Ecken und bis zu 7 m/s und 110 m/s²; `sim-cli optimise delta-linear` verrundet die Ecken und hebt die Grenzen, so weit alle Prüfungen es zulassen.
@@ -1349,7 +1362,7 @@ settling,,0.00001944,0.0005000,ok,m,catalogue,
 belt-tension,,529.9,1000,ok,N,estimate,
 belt-least-tension,,149.9,0,ok,N,estimate,
 guide-load,1,115.8,3050,ok,N,catalogue,
-guide-life,1,474434347,20000,ok,h,derived,life-above-1e6-h
+guide-life,1,474433025,20000,ok,h,derived,life-above-1e6-h
 ...
 singularity,,3.278,5.000,ok,1,estimate,
 thermal-warm-start,,0.01472,0.1000,ok,K,fixed,
@@ -1367,7 +1380,7 @@ Jede Prüfung besteht. Mit `--bands` fallen zwei an einer Grenze einer Schätzun
 ```text
 $ sim-cli verdicts delta-linear --set geometry.column_incline_deg=-20
 pulley-torque,1,4.519,5.000,ok,N m,estimate,
-belt-tooth-load,1,0.9021,1.000,ok,1,estimate,
+belt-tooth-load,1,0.9022,1.000,ok,1,estimate,
 settling,,0.00004159,0.0005000,ok,m,catalogue,
 guide-load,1,32.63,3050,ok,N,catalogue,
 singularity,,3.715,5.000,ok,1,estimate,
@@ -1425,10 +1438,10 @@ zurückziehen: 7,76 s.
 
 ```text
 $ sim-cli verdicts wafer-handler
-motor-peak,1,0.06878,1.000,ok
+motor-peak,1,0.06881,1.000,ok
 ...
 settling,,0.000006229,0.0001500,ok
-settling-angle,,0.00002240,0.0002000,ok
+settling-angle,,0.00002241,0.0002000,ok
 wafer-slip,,1.818,2.452,ok
 effector-direction,,0.000004766,0.0005000,ok
 elbow-band-slack,,0.06434,0.5000,ok
@@ -1464,7 +1477,7 @@ gearbox-peak,4,2.268,29.00,ok,N m,estimate,
 settling,,0.0003007,0.0005000,ok,m,estimate,
 settling-angle,,0.0002856,0.005000,ok,rad,estimate,
 singularity,,2.072,5.000,ok,1,estimate,
-thermal-warm-start,,0.006725,0.1000,ok,K,fixed,
+thermal-warm-start,,0.006543,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Motor 1 trägt mehr als beim D3 (Spitze 0,534 gegen 0,453 seiner Grenze): die 0,7 kg der Welle an der Plattform und die Reibung des Teleskops, und der D4 behält das Getriebe NRB080, das der D3 bis zum 14. November 2026 hatte. Der vierte Motor hat eigenen Motor, eigenes Getriebe, eigenen Antrieb und eigene Grenzwerte (`[motor.4]`, `[gearbox.4]`, `[drive.4]`, `[ratings.4]` über den gemeinsamen Tabellen): ein 1FK2104-4AF bei 11 % seiner Spitze, sein Getriebe von den gemeinsamen `gearbox-*`-Prüfungen gegen seine eigenen 18 und 29 N m geprüft. Der noch kleinere 1FK2103-2AH hat das Moment und besteht den Zyklus, doch sein Rotor ist zu leicht für den Drehzahlregler hinter der weichen Welle: Auf das Einschwingen des Werkzeugs eingestellt, hielt sein Regelkreis an der oberen Grenze der Trägheit der Nutzlast nur 24° Phasenreserve. `sim-cli search delta-d4 --motor-id 4` legt ihn allein aus. Das Getriebespiel ist eine Schätzung von 3 Winkelminuten an den Armen und 1 Winkelminute am Werkzeug (spielreduzierte Präzisions-Planetengetriebe, wie beim D2): Mit den 9 und 10 Winkelminuten des Katalogs (`--set gearbox.backlash_rad=2.618e-3 --set gearbox.4.backlash_rad=2.909e-3`) scheitert das Einschwingen mit 0,67 mm, das Absacken der Arme in ihrem Spiel; das Werkzeug ruht 1,09 mrad daneben in seinem eigenen, was `settling-angle` getrennt prüft, gegen 5 mrad. Mit `--bands` ist das Einschwingen höchstens 0,35 mm; eine Prüfung scheitert dort, `self-collision`: Ausgeliefert ist der Abstand die verlangten 25 mm, an einer Grenze 15,3 mm. Eine Bahn mit Drehung schreibt man `line,x,y,z,c`; Kreisbögen und Splines nehmen drei Achsen und werden beim D4 abgelehnt. `sim-cli modes delta-d4` nennt die Torsion des Werkzeugs (41 Hz mit Nutzlast: die Teleskopwelle verdreht sich) neben den Moden der Arme.
@@ -1487,14 +1500,14 @@ sich das Werkzeug auf jeder Querfahrt um 90° dreht, 100 mm unter der Oberkante 
 
 ```text
 $ sim-cli verdicts delta-h4
-motor-peak,1,0.5155,1.000,ok,1,derived,
+motor-peak,1,0.5154,1.000,ok,1,derived,
 motor-thermal,1,27.80,100.0,ok,K,catalogue,
 gearbox-peak,1,226.0,347.0,ok,N m,catalogue,
 ...
 settling,,0.0003539,0.0005000,ok,m,estimate,
 self-collision,,0.02800,0.02500,ok,m,chosen,
 singularity,,2.028,5.000,ok,1,estimate,
-thermal-warm-start,,0.003573,0.1000,ok,K,fixed,
+thermal-warm-start,,0.003546,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht, das Einschwingen mit der kleinsten Reserve, ein Befund der Bauart: Die Drehung des Werkzeugs ist
@@ -1554,11 +1567,11 @@ voller Geschwindigkeit:
 ```text
 $ sim-cli analyze slider-crank --set cam.run=true          # 30 Hübe je Minute
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation
-1,2.000000,1.958285,0.805563,117.4286,0.1306,0.1751
+1,2.000000,1.958284,0.805563,117.4286,0.1306,0.1751
 $ sim-cli analyze rotary-knife --set cam.run=true          # Formate von 0,5 m bei 1 m/s
-1,0.500000,3.024593,0.908294,151.7653,0.2025,0.1975
+1,0.500000,3.024338,0.908293,151.7654,0.2025,0.1975
 $ sim-cli analyze flying-saw --set cam.run=true            # Längen von 1,5 m bei 1 m/s
-1,1.500000,4.203978,1.809852,176.4197,0.2806,0.3934
+1,1.500000,4.204009,1.809852,176.4197,0.2806,0.3934
 ```
 
 Alle drei bestehen jedes Urteil. Die höchste Motordrehzahl des Messers ist die der Handrechnung: zwischen den Schnitten
@@ -1602,11 +1615,11 @@ Kugelgewindetrieb 25 x 10 an einem eigenen Motor. Die Werkzeuglage ist x, y, z (
 ```text
 $ sim-cli analyze hexapod
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,...
-1,1.294000,1.012317,0.302250,109.8359,0.0676,...
-3,1.294000,1.129508,0.474869,160.9351,0.0756,...
+1,1.294000,1.012316,0.302250,109.8358,0.0676,...
+3,1.294000,1.129266,0.474869,160.9349,0.0755,...
 $ sim-cli verdicts hexapod
 settling,,0.000001273,0.00005000,ok,m,fixed,
-screw-buckling,3,391.3,206997,ok,N,estimate,
+screw-buckling,3,391.4,206997,ok,N,estimate,
 ...
 ```
 
@@ -1921,7 +1934,7 @@ check,motor,value,limit,result,unit,source,note
 ...
 web-tension,,102.6,250.0,ok,N,estimate,
 web-slack,,0.3106,1.000,ok,1,estimate,
-dancer-travel,,0.000008436,0.04000,ok,m,estimate,
+dancer-travel,,0.000008437,0.04000,ok,m,estimate,
 inertia-ratio,unwind,10.40,15.00,ok,1,estimate,
 torque-at-full-roll,unwind,4.091,18.00,ok,N m,catalogue,
 torque-at-core,unwind,1.206,18.00,ok,N m,catalogue,
@@ -2059,8 +2072,8 @@ Grenzen bei dieser Aufgabe:
 - Ohne zulässige Abweichung ist eine verrundete Ecke mit dem Standardplaner langsam: 0,07 m/s in einen Kreisbogen mit 0,1 m Radius bei 100 m/s³.
 - Splines: Ohne zulässige Abweichung springt die Krümmung, wo einer an eine Gerade oder einen Kreisbogen anschließt; die Bahn durchfährt diesen Übergang deshalb langsam, wie von einer Geraden in einen Kreisbogen. Mit einer zulässigen Abweichung wird der ausgeglichene Übergang zügig durchfahren, aber langsamer, als eine Klothoide bei gleicher Abweichung erlaubte. Ein Abschnitt hat einen Grenzwert, nach seiner engsten Stelle; ein Abschnitt mit einer engen Biegung ist also auf ganzer Länge langsam.
 - Übergangsbögen zwischen Geraden und Kreisbögen: keiner, wo zwei Kreisbögen in verschiedenen Ebenen in ihrer Richtung aufeinandertreffen (drei Achsen); dort fährt die Bahn langsam. Ein Stück, das zu kurz für seine Übergangsbögen ist, halbiert die Übergangsbögen der ganzen Bahn, nicht nur seine eigenen. Ihre Länge folgt den Geschwindigkeiten, die der Plan erlaubt: den Achsgrenzwerten oder bei `--time-optimal` den Motoren (das Beispiel braucht mit 0,1 mm zulässiger Abweichung 1,370 s, ohne 1,658 s).
-- Der zeitoptimale Plan kennt die Zuggrenzen des Riemens (`ratings.belt_max_tension_n`, `belt_min_tension_n`): Er zieht von beiden `profile.tension_margin_n` ab (31 N am voreingestellten T-Portal, die Führungsreibung, die der Riemen zieht) und hält die Zugkraft jedes Abschnitts im starren Modell innerhalb von `profile.tension_reserve` (0,5) des verbleibenden Spielraums, weil die Riemenschwingung noch einmal so viel aufschlagen kann wie die Zugänderung des starren Modells (siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)). Er hält außerdem jede andere Grenze ein, deren Urteil von der Bewegung an einer Stelle der Bahn abhängt: den Maximalstrom des Antriebs (`ratings.drive_max_current_a`, mit `effects.drive_current_limit` oder ohne, wie "drive-peak-current" ihn in beiden Fällen beurteilt), `profile.torque_reserve` der Momentgrenzen von Getriebe und Riemenscheibe am Abtrieb (`ratings.gearbox_max_torque_nm`, `pulley_max_torque_nm`, wo die Maschine das Abtriebsmoment des Getriebes meldet), die höchste Eintriebsdrehzahl des Getriebes (`ratings.gearbox_max_input_speed_rpm`), die Tragzahl der Führungen (`ratings.guide_max_load_n`), die Spitzenleistung des Bremswiderstands (`ratings.braking_resistor_peak_w`: ein Bremsen, das mehr zurückspeisen würde, steht nicht zur Verfügung) und die eigenen Teile der Maschine: Drehzahl, d n und Axialkraft einer Spindel, Vorschubkraft einer Zahnstange. Von Drehzahlgrenzen hält er 1 % für das Nachlaufen der Regelkreise zurück. Er kennt die Verluste des Getriebes (`gearbox.efficiency` mit `effects.gearbox_efficiency`: der Motor bringt sie zusätzlich auf), die Reibung von Motoren, Führungen und Gelenken und hält von der Tragzahl der Führungen `profile.torque_reserve` ein, wie von den Momenten der Motoren. `profile.time_optimal_margin` (1 in den mitgelieferten Konfigurationen) plant mit diesem Anteil jeder Grenze: 0,9 für 90 %. Ein zeitoptimaler Zyklus besteht im Lauf die eigenen Prüfungen des Plans an jeder mitgelieferten Maschine (ein Test je Maschine, `crates/sim-machines/tests/time_optimal.rs`). Das Einschwingen, das Rutschen des Wafers, das Restpendeln des Krans und die Lebensdauern von Lagern, Führungen und Spindeln kennt der Plan nicht: Lassen Sie `analyze` oder `verdicts` darüber laufen. Am Delta begrenzt das M2max der Getriebe, wo es unter dem liegt, was die Motoren durch die Übersetzung geben: Mit den 192 N m des NRB080, das er bis zum 14. November hatte, dauert eine Gerade quer durch seinen Bereich 0,434 s, mit den 278 N m des mitgelieferten SP+ 100 0,412 s, beide mit `profile.time_optimal_cycle_limits` auf false (sonst 0,449 s und 0,435 s, siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)).
-- Er hält auch Grenzen ein, die über den ganzen Zyklus beurteilt werden (`profile.time_optimal_cycle_limits`, an): die Temperatur der Wicklung, S1, den Effektivstrom, das mittlere Moment und die Lebensdauern des Getriebes und die mittlere Leistung des Bremswiderstands. Wo ein Motor zu warm würde, fährt er langsamer, mit den geringsten Verlusten für seine Zeit. Das kostet die Linearmotorachse 0,663 → 0,749 s, die fliegende Säge 0,834 → 0,976 s, die Zahnstangenachse 1,279 → 1,372 s, den Drehtisch 1,274 → 1,362 s, den URDF-Arm 1,827 → 1,872 s, den Vierarm-Delta 0,676 → 0,695 s, den Parallel-SCARA 0,782 → 0,786 s und den räumlichen Seilroboter 1,215 → 1,317 s; die anderen behalten ihre Zykluszeit. `search` zeigt beide Zeiten (`cycle_s`, `unslowed_cycle_s`). Ein Zyklus mit Kurvenscheibe oder Förderband wird so nicht beurteilt, weil die Kurve oder das Band seine Bewegung vorgibt: Lassen Sie `verdicts` darüber laufen. Ist keine Geschwindigkeit langsam genug, weil schon das Halten der Last zu viel ist, wird der Zyklus oder die Bahn abgelehnt (`error-cycle-limits`). Auf false gestellt ergibt sich die schnellste Bewegung ohne diese Grenzen, etwa für eine einzelne Fahrt, die sich nicht wiederholt: Eine Bahn wird beurteilt, als führe sie immer wieder, mit 0,3 s Pause. Ein Programm mit einem Vorschub an jeder Bewegung bleibt, wie es ist.
+- Der zeitoptimale Plan kennt die Zuggrenzen des Riemens (`ratings.belt_max_tension_n`, `belt_min_tension_n`): Er zieht von beiden `profile.tension_margin_n` ab (31 N am voreingestellten T-Portal, die Führungsreibung, die der Riemen zieht) und hält die Zugkraft jedes Abschnitts im starren Modell innerhalb von `profile.tension_reserve` (0,5) des verbleibenden Spielraums, weil die Riemenschwingung noch einmal so viel aufschlagen kann wie die Zugänderung des starren Modells (siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)). Er hält außerdem jede andere Grenze ein, deren Urteil von der Bewegung an einer Stelle der Bahn abhängt: den Maximalstrom des Antriebs (`ratings.drive_max_current_a`, mit `effects.drive_current_limit` oder ohne, wie "drive-peak-current" ihn in beiden Fällen beurteilt), `profile.torque_reserve` der Momentgrenzen von Getriebe und Riemenscheibe am Abtrieb (`ratings.gearbox_max_torque_nm`, `pulley_max_torque_nm`, wo die Maschine das Abtriebsmoment des Getriebes meldet), die höchste Eintriebsdrehzahl des Getriebes (`ratings.gearbox_max_input_speed_rpm`), die Tragzahl der Führungen (`ratings.guide_max_load_n`), die Spitzenleistung des Bremswiderstands (`ratings.braking_resistor_peak_w`: ein Bremsen, das mehr zurückspeisen würde, steht nicht zur Verfügung) und die eigenen Teile der Maschine: Drehzahl, d n und Axialkraft einer Spindel, Vorschubkraft einer Zahnstange. Von Drehzahlgrenzen hält er 1 % für das Nachlaufen der Regelkreise zurück. Er kennt die Verluste des Getriebes (`gearbox.efficiency` mit `effects.gearbox_efficiency`: der Motor bringt sie zusätzlich auf), die Reibung von Motoren, Führungen und Gelenken und hält von der Tragzahl der Führungen `profile.torque_reserve` ein, wie von den Momenten der Motoren. `profile.time_optimal_margin` (1 in den mitgelieferten Konfigurationen) plant mit diesem Anteil jeder Grenze: 0,9 für 90 %. Ein zeitoptimaler Zyklus besteht im Lauf die eigenen Prüfungen des Plans an jeder mitgelieferten Maschine (ein Test je Maschine, `crates/sim-machines/tests/time_optimal.rs`). Das Einschwingen, das Rutschen des Wafers und das Restpendeln des Krans kennt der Plan nicht: Lassen Sie `analyze` oder `verdicts` darüber laufen. Am Delta begrenzt das M2max der Getriebe, wo es unter dem liegt, was die Motoren durch die Übersetzung geben: Mit den 192 N m des NRB080, das er bis zum 14. November hatte, dauert eine Gerade quer durch seinen Bereich 0,434 s, mit den 278 N m des mitgelieferten SP+ 100 0,412 s, beide mit `profile.time_optimal_cycle_limits` auf false (sonst 0,449 s und 0,435 s, siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)).
+- Er hält auch Grenzen ein, die über den ganzen Zyklus beurteilt werden (`profile.time_optimal_cycle_limits`, an): die Temperatur der Wicklung, S1, den Effektivstrom, das mittlere Moment des Getriebes, die Lebensdauern von Getrieben, Führungen, Spindeln und Scheibenlagern (`ratings.required_life_h`), mit `effects.part_heating` die Erwärmung von Getrieben und Führungen und die mittlere Leistung des Bremswiderstands. Wo ein Motor zu warm würde oder ein Teil zu früh verschlisse, fährt er langsamer, mit den geringsten Verlusten für seine Zeit. Das kostet die Linearmotorachse 0,663 → 0,749 s, die fliegende Säge 0,836 → 0,976 s, die Zahnstangenachse 1,279 → 1,356 s, den Drehtisch 1,274 → 1,408 s, den URDF-Arm 1,827 → 1,945 s, den SCARA 1,110 → 1,151 s, den Vierarm-Delta 0,676 → 0,695 s und den Parallel-SCARA 0,781 → 0,784 s; die anderen behalten ihre Zykluszeit. `search` zeigt beide Zeiten (`cycle_s`, `unslowed_cycle_s`). Ein Zyklus mit Kurvenscheibe oder Förderband wird so nicht beurteilt, weil die Kurve oder das Band seine Bewegung vorgibt: Lassen Sie `verdicts` darüber laufen. Ist keine Geschwindigkeit langsam genug, weil schon das Halten der Last zu viel ist, wird der Zyklus oder die Bahn abgelehnt (`error-cycle-limits`). Auf false gestellt ergibt sich die schnellste Bewegung ohne diese Grenzen, etwa für eine einzelne Fahrt, die sich nicht wiederholt: Eine Bahn wird beurteilt, als führe sie immer wieder, mit 0,3 s Pause. Ein Programm mit einem Vorschub an jeder Bewegung bleibt, wie es ist.
 - Der zeitoptimale Plan liest die Grenzen der Motoren Punkt für Punkt (alle 2 mm) und folgt innerhalb eines Bahnstücks der höchsten Geschwindigkeit, die sie erlauben, auf und ab, ist aber nicht nachweislich der schnellste mögliche: Die Läufe von beiden Enden eines Bahnstücks treffen sich auf einer kurzen Konstantfahrt oder auf der Geschwindigkeitskurve, je nachdem, was schneller ist, und auf einer Kurve bekommen die Rampen 0,4 des Ruckgrenzwerts (siehe die [Modellreferenz](modellreferenz.md#so-schnell-wie-es-die-motoren-erlauben---time-optimal)). Die Auslegung dauert einige Millisekunden (2 bis 21 ms an den mitgelieferten Maschinen). Im vollständigen Modell können die Motoren die Drehzahl, die der Plan einhält, um das überschreiten, was die Regelkreise und die Verdrehung der Riemen hinzufügen; der Plan hält die Drehzahl dieser Verdrehung ebenfalls zurück, so erreichen die Motoren des Beispiels bei einem Ruckgrenzwert von 2000 m/s³ 414,6 und 417,8 rad/s, innerhalb der 420 des Antriebs (bevor der Plan die Verdrehung zurückhielt, 420,7 und 423,5 rad/s).
 - Eine Maschine, die am Ende eines Hubs steht, hat ihren Sollwert einige hundertstel Millimeter dahinter: Der Sollwert liegt dort, wo die Motoren stehen, unter Riemendehnung und Getriebeverdrehung. Eine Bahn von dort beginnt so weit außerhalb des Verfahrbereichs und wird gefahren. Nur nahe ihrem Anfang darf eine Bahn den Bereich verlassen: Eine Pose, die innerhalb des Spielraums der Maschine vom Anfang liegt (0,1 mm bei den Portalen, 2,3 mm beim Delta), darf so weit außerhalb liegen; jede andere Pose muss im Bereich liegen (auf einer Achse, deren Anfang jenseits eines Endes liegt, nicht weiter jenseits als der Anfang; Rundung um 1e-9 m ausgenommen). Andere Posen werden abgelehnt (`Die Bahn verlässt den Verfahrbereich. ...` bei einer Bahn aus Stücken, `Die zeitlich vorgegebene Bahn braucht mindestens zwei Punkte im Verfahrbereich, mit steigenden Zeiten ab 0.` bei Posen mit Zeiten).
 - Die Nutzlast ist so, wie die Maschine sie beim Planen hat (angehängt, am Start).
@@ -2106,11 +2119,11 @@ Den Zyklus (oder eine Bahn, `--path DATEI`) an vielen Zeitpunkten anhalten und s
 $ sim-cli stop t-gantry --category 1 --points 3
 moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
 grid,0.0000,0.000001,0.0000,true,0.188,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025598,0.0684,true,47.609,false,179.89,0.0000,false,0.025597,0.000144
-fastest_x,2.0800,0.026142,0.0691,true,48.296,false,179.97,0.0000,false,0.026141,0.000146
+grid,2.0263,0.025596,0.0684,true,47.570,false,179.89,0.0000,false,0.025596,0.000145
+fastest_x,2.0800,0.026142,0.0691,true,48.302,false,179.97,0.0000,false,0.026141,0.000146
 grid,4.0527,0.000237,0.0052,true,18.046,false,182.58,0.0000,false,0.000060,0.000236
-fastest_z,4.4120,0.006424,0.0311,true,32.391,false,156.20,0.0000,false,0.000114,0.006424
-worst,2.0800,0.026142,0.0691,true,48.296,false,179.97,0.0000,false,0.026141,0.000146
+fastest_z,4.4120,0.006424,0.0311,true,32.386,false,156.20,0.0000,false,0.000114,0.006424
+worst,2.0800,0.026142,0.0691,true,48.302,false,179.97,0.0000,false,0.026141,0.000146
 Ungünstigster Stopp: ausgelöst bei 2.0800 s (fastest_x)
 Bewertung des Stopps: stop-dc-link: 182.6 / 257.6 ok
 ```
@@ -2218,15 +2231,15 @@ Die Maschine fährt je Achse eine Reihe von Zielen an, wie bei einer Messung mit
 ```text
 $ sim-cli accuracy t-gantry --points 3 --repeats 2
 axis,unit,target,mean_up,mean_down,std_up,std_down,reversal
-x,m,0.100000,1.2116e-5,2.5517e-5,2.8513e-7,3.3200e-10,-1.3402e-5
-x,m,0.500000,-1.2023e-5,1.1970e-5,2.3745e-9,1.0417e-9,-2.3994e-5
-x,m,0.900000,-2.5542e-5,-1.2270e-5,7.2596e-9,3.9961e-9,-1.3273e-5
-Accuracy along ISO 230-2, axis x [m]: B 2.399e-5, R 2.400e-5, E 5.106e-5, M 3.772e-5, A 5.107e-5 (...)
-z,m,0.050000,-7.8282e-5,-6.4574e-5,3.6511e-8,5.0312e-10,-1.3708e-5
-z,m,0.250000,-8.0257e-5,-6.5822e-5,7.4343e-9,2.1388e-10,-1.4435e-5
-z,m,0.450000,-7.8611e-5,-6.4707e-5,2.1200e-9,5.8432e-10,-1.3904e-5
-Accuracy along ISO 230-2, axis z [m]: B 1.444e-5, R 1.445e-5, E 1.568e-5, M 1.612e-6, A 1.570e-5 (...)
-Accuracy at the tool along ISO 9283, over the axes in metres: AP 1.044e-4, RP 4.972e-7, vAP 2.399e-5 (...)
+x,m,0.100000,1.2108e-5,2.5515e-5,2.7548e-7,2.8696e-9,-1.3407e-5
+x,m,0.500000,-1.2031e-5,1.1970e-5,9.6331e-9,1.9641e-9,-2.4001e-5
+x,m,0.900000,-2.5538e-5,-1.2265e-5,1.9346e-8,5.2024e-9,-1.3273e-5
+Accuracy along ISO 230-2, axis x [m]: B 2.400e-5, R 2.402e-5, E 5.105e-5, M 3.771e-5, A 5.110e-5 (...)
+z,m,0.050000,-7.8282e-5,-6.4573e-5,3.6623e-8,4.3510e-10,-1.3709e-5
+z,m,0.250000,-8.0257e-5,-6.5822e-5,7.5085e-9,4.0798e-10,-1.4435e-5
+z,m,0.450000,-7.8611e-5,-6.4707e-5,2.2996e-9,4.3760e-10,-1.3904e-5
+Accuracy along ISO 230-2, axis z [m]: B 1.443e-5, R 1.445e-5, E 1.568e-5, M 1.612e-6, A 1.570e-5 (...)
+Accuracy at the tool along ISO 9283, over the axes in metres: AP 1.044e-4, RP 4.925e-7, vAP 2.400e-5 (...)
 ```
 
 - `--bands` nennt dazu den kleinsten und größten Wert jeder Größe aus Läufen, in denen alles Unsichere zwischen seinen Grenzen liegt (`--samples`, 20), `--report DATEI` schreibt sie als .pdf oder .html; beide geben eine Zeile je Größe. In der App: Reiter Inbetriebnahme.
@@ -2336,7 +2349,7 @@ Thermischer Start: warm, bei den Übertemperaturen, auf die der Zyklus einschwin
 Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 60.00 / min, 0.091 mm, 0.00 / min
 $ sim-cli verdicts delta-d3 --config crates/machine-delta-d3/conveyor.toml
 ...
-pick-tracking,,0.00009069,0.001000,ok,m,chosen,
+pick-tracking,,0.00009071,0.001000,ok,m,chosen,
 parts-missed,,0,0,ok,1/min,fixed,
 $ sim-cli analyze delta-d3 --config crates/machine-delta-d3/conveyor.toml --set conveyor.pitch_s=0.5 --lang de
 Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 63.63 / min, 0.084 mm, 63.63 / min
@@ -2458,10 +2471,10 @@ Motor B: least over the poses the cycle stops at: 50.02 deg start.pose=[0.9 0.05
 
 $ sim-cli margins single-axis --bands
 run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_frequency_hz,play_margin_db,result
-,m,178.0,60.1,11.61,1.598,253.5,,ok
-start.pose=[0.9] effects.payload=false,m,142.3,63.7,11.45,1.501,211.8,,ok
-belt.damping_n_s_m=50.0,m,184.3,51.8,11.66,1.623,231.7,,ok
-belt.damping_n_s_m=200.0,m,172.1,66.1,11.51,1.591,253.5,,ok
+,m,178.1,60.0,11.61,1.598,253.5,,ok
+start.pose=[0.9] effects.payload=false,m,142.1,64.2,11.45,1.501,211.8,,ok
+belt.damping_n_s_m=50.0,m,184.3,51.7,11.66,1.633,231.7,,ok
+belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,,ok
 ...
 ```
 
@@ -2486,8 +2499,8 @@ Die Drehzahlverstärkungen der Standardkonfigurationen wurden damit gewählt: mi
 $ sim-cli step t-gantry --axis-index 0
 time_s,setpoint,response
 0.000000,1.000000000e-3,0.000000000e0
-0.000250,1.000000000e-3,4.478811766e-10
-0.000500,1.000000000e-3,5.092421318e-9
+0.000250,1.000000000e-3,4.478811350e-10
+0.000500,1.000000000e-3,5.092421262e-9
 ...
 ```
 
@@ -2498,10 +2511,10 @@ time_s,setpoint,response
 ```text
 $ sim-cli bode t-gantry --axis-index 0 --count 8
 frequency_hz,gain,gain_db,phase_deg
-1.0000,9.825954e-1,-0.153,-11.730
-2.1317,9.704970e-1,-0.260,-21.366
-4.5440,8.762463e-1,-1.147,-39.975
-9.6863,6.828583e-1,-3.313,-68.702
+1.0000,9.825956e-1,-0.153,-11.730
+2.1317,9.704973e-1,-0.260,-21.366
+4.5440,8.762467e-1,-1.147,-39.975
+9.6863,6.828578e-1,-3.313,-68.702
 20.6478,6.844877e-1,-3.293,160.149
 ...
 ```
@@ -2515,7 +2528,7 @@ $ sim-cli sweep single-axis --from 20 --to 200 --count 12
 frequency_hz,gain_rad_s_per_nm,phase_deg
 20.0000,5.689816e1,-80.611
 ...
-131.5866,9.513392e1,-59.265
+24.6569,4.495429e1,-81.021
 ```
 
 Ein sinusförmiges Moment an einem Motor, zusätzlich zu den Haltemomenten, gemessen an der Drehzahl dieses Motors. Riemenresonanzen zeigen sich als Spitzen; die Last, die gegen den gehaltenen Motor schwingt, zeigt sich als Einbruch. Optionen: `--motor N` (Index, 0 ist der erste), `--from` (5), `--to` (500), `--count` (120), `--amplitude NM` (1,5 N m oder 40 % des Spitzenmoments des Antriebs, wo das weniger ist). Frequenzen müssen über null liegen: `--from 0` wird abgelehnt (`Konfigurationswert liegt außerhalb des gültigen Bereichs: frequency`). Bei eingeschalteter Reibung misst eine kleine Amplitude vor allem die Haftreibung: Bei 0,05 N m zeigt keine der Standardmaschinen einen Einbruch. Die voreingestellte Amplitude findet ihn an jedem Motor beider Standardkonfigurationen und von `exct-30.toml` (21,6 Hz am T-Portal, 20,7 Hz an der EXCT-30, 89,2 Hz an der Einzelachse; 84,3 Hz, bevor die Borstendämpfung der Führungen mit der Geschwindigkeit abklang, 13. Dezember 2026). Eine größere ist nicht besser: Bei 2 N m zeigt die Einzelachse einen zweiten, falschen Einbruch bei 61 Hz, den `fit --sweep` dann als den tiefsten nimmt. Die Zeilen dürfen in beliebiger Reihenfolge der Frequenz stehen, und `--from` darf über `--to` liegen. Jede Frequenz wird gemessen, wenn die Antwort eingeschwungen ist: Ein Fenster aus ganzen Perioden (mindestens 0,2 s und 5 Perioden) ist eingeschwungen, wenn seine beiden Teile (der erste aus einer geraden Zahl von Perioden, damit eine Antwort, die sich alle zwei Perioden wiederholt, wie es nichtlineare Gelenke geben, als eingeschwungen zählt) Verstärkung und Phase innerhalb von 10 % des Hubs der Drehzahl (ihrer Amplitude als Sinus) gleich ergeben: Eine eingeschwungene Antwort, linear oder nicht (die Oberschwingungen der Reibung fallen über ganze Perioden heraus), hat in jeder ganzen Zahl von Perioden dieselbe komplexe Verstärkung, und der Wert des Fensters liegt dann innerhalb von 5 % von dem jeder Hälfte. Gegen den Hub und nicht gegen die Antwort selbst, weil die Antwort an einem Einbruch fast null ist, während eine beim Start angeregte Mode noch mit ihrer eigenen Frequenz schwingt. Die voreingestellten Frequenzgänge von 16 Maschinen, darunter die Linearachsen, behalten jede Verstärkung, die sie hatten. Ein Fenster, das nicht eingeschwungen ist, zählt zum Einschwingen, und das nächste wird gemessen, bis zwei eingeschwungene Fenster nacheinander übereinstimmen (bis zu 10 Fenster). Vor dem 13. Dezember 2026 wurde das erste Fenster genommen, wie es war: Das Malteserkreuzgetriebe las bei 6,8 Hz 43 rad/s je N m, wo es bei 15 einschwingt. Die Prüfung fängt nicht alles: Die Kniehebelpresse liest bei 139 Hz in ihrem ersten Fenster noch 0,31, wo sie über die vierfache Zeit bei 2,36 einschwingt, da ihre große Anlaufbewegung die Hälften innerhalb von 10 % des Hubs übereinstimmen lässt. Nur von konstanten Momenten gehalten, kann eine Maschine bei manchen Frequenzen dorthin driften, wo ihr Modell keine Antwort hat (eine Parallelplattform, in eine singuläre Stellung gekippt: der voreingestellte Frequenzgang des Hexapods mit Drehantrieben zwischen 5 und 8,9 Hz), oder von Stellung zu Stellung wandern und nie einschwingen (derselbe Frequenzgang bis 14,2 Hz, wo eine Änderung der Frequenz um ein Millionstel ihrer selbst die Verstärkung von 83 auf 69 änderte: sein eigener Frequenzgang, gegen seine Konfiguration angepasst, las × 0,696 ± 0,115 statt × 1, jetzt × 1,000 ± 0,043). Diese Frequenzen fehlen in den Zeilen und werden auf dem Fehlerkanal genannt („Im Frequenzgang ausgelassen, ...: 5.00, 5.20 Hz“); fehlt jede Frequenz, wird der Frequenzgang abgelehnt. Die voreingestellten Frequenzgänge, die dadurch Zeilen verloren: der Hexapod mit Drehantrieben 106 auf 93, der ebene Seilroboter 120 auf 105, der Hexapod 120 auf 116, der Tripod 120 auf 119; die übrigen behalten alle 120. Die App nennt sie unter ihrer Tabelle, die Webseite neben ihrem Status; in der App hat ein Motor, bei dem jede Frequenz fehlt, keine Linie und wird dort genannt, und der Frequenzgang wird nur abgelehnt, wo das bei jedem Motor so ist, jeder Motor genannt.
@@ -2554,7 +2567,7 @@ Was es am Zyklus der EXCT-30 bewirkt. In der Konfiguration ist der Shaper einges
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml --set effects.input_shaping=false
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,...,path_error_peak_m,...,dwell_error_peak_m
-a,1.852000,...,5.366e-4,...,8.225e-5
+a,1.852000,...,5.366e-4,...,8.226e-5
 
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
 a,2.048000,...,4.405e-4,...,6.780e-5
@@ -3010,10 +3023,10 @@ Fehler: keine Antriebsüberwachung hat ausgelöst
 
 ```text
 $ sim-cli diagnose single-axis --fault bearing:inner_race --lang de
-Zeigt ihn am besten (Unterschied als Anteil der Spanne des gesunden Signals): motor.m.following_error (RMS: gesund 3.7473e-3 rad, mit Fehler 7.7953e-3 rad, Unterschied 6.7969e-3 rad; 30.0 %)
+Zeigt ihn am besten (Unterschied als Anteil der Spanne des gesunden Signals): motor.m.following_error (RMS: gesund 3.7473e-3 rad, mit Fehler 7.7950e-3 rad, Unterschied 6.7967e-3 rad; 30.0 %)
 In der Last dieses Motors nach einem Muster suchen, das je Umdrehung wiederkehrt (Ordnung, Frequenz bei der höchsten Drehzahl des Laufs, Höhe an der Motorwelle, Anteil an dem, was Drehzahl und Beschleunigung nicht erklären): 5.42 × m (217.1 Hz), 3.189e-1 N m, 50 %
 Die Geometrie in [fault_law] gibt diese Ordnung oder ein Vielfaches davon (vorgegeben ist ein Beispiel, nicht das Teil dieser Maschine: ein Lager 6205, eine Planetenstufe mit 18 Zähnen am Sonnenrad; die eigene eintragen): 5.415 × m (217.1 Hz)
-Danach: motor.m.torque (RMS: gesund 2.7960e-1 N m, mit Fehler 3.5005e-1 N m, Unterschied 8.9909e-2 N m; 8.7 %)
+Danach: motor.m.torque (RMS: gesund 2.7960e-1 N m, mit Fehler 3.5005e-1 N m, Unterschied 8.9908e-2 N m; 8.7 %)
 Danach: motor.m.current (RMS: gesund 6.2180e-1 A, mit Fehler 7.7875e-1 A, Unterschied 2.0021e-1 A; 8.7 %)
 ```
 
@@ -3232,13 +3245,31 @@ cargo run --release -p sim-app
 
 `sim-app --machine-file DATEI` startet mit einer Maschine aus einer Datei ([Maschinendateien](maschinendateien.md)), `sim-app --catalog VERZEICHNIS` liest den Katalog aus einem Verzeichnis statt des eingebauten. `sim-app --set pfad=wert` (mehrfach möglich) startet mit einem beliebigen Wert der Konfiguration geändert, über seinen Pfad mit Punkten und mit dem Wert in TOML-Schreibweise, wie `sim-cli --set` ihn nimmt: `cargo run --release -p sim-app -- --set mass.payload_kg=3.0`. Es gilt nach `--machine-file`; ein Schlüssel, den die Konfiguration nicht hat, ein Wert anderen Typs oder einer, den die Maschine ablehnt (außerhalb seines Bereichs), beendet den Start mit der Meldung der Befehlszeile. „Speichern“ schreibt den Wert dann an seine Stelle und behält Reihenfolge und Kommentare der Datei.
 
-Die App merkt sich Sprache, Farbschema, die Qualität der 3D-Ansicht und ob alle ihre Bedienelemente gezeigt werden, was um die Maschine steht, Ihren CAD-Ordner, die Schalter rpm und mm, die Geschwindigkeit und die zuletzt geöffnete (oder gespeicherte; auch eine JSON-Maschinendatei, über die „Speichern“ weiterhin nie TOML schreibt) Konfigurations- oder Maschinendatei mit ihrer Maschine, in `settings.toml` im Ordner `KinematicsSimulation` des Konfigurationsordners des Benutzers (`%APPDATA%` unter Windows, `$XDG_CONFIG_HOME` oder `~/.config` unter Linux, `~/Library/Application Support` unter macOS); `SIM_APP_SETTINGS=DATEI` nennt eine andere Datei. Umgebung und Kommandozeile gehen vor dem Gespeicherten: `SIM_APP_LANG`, `--machine-file`, `--set`. Ohne beides ist die Sprache die des Systems (`LC_ALL`, `LC_MESSAGES` oder `LANG` unter Linux und macOS; unter Windows Englisch). Eine Einstellungsdatei, die nicht lesbar oder von einer anderen Version ist, wird mit einer Meldung übergangen und bleibt, wie sie ist: In ihr wird nichts gespeichert, bis sie korrigiert oder gelöscht ist (gelöscht, beginnt der nächste Start neu und speichert eine neue); eine gespeicherte Konfigurationsdatei, die es nicht mehr gibt, ergibt eine Meldung und die Standardmaschine. Ein Lauf mit `SIM_APP_SCREENSHOT` liest und schreibt die Datei nicht, außer `SIM_APP_SETTINGS` ist gesetzt.
+Die App merkt sich Sprache, Farbschema, Qualität, Bewegungsunschärfe, Glättung, Raytracing und Teilefarben der 3D-Ansicht, den Klang und seine Lautstärke, ob alle ihre Bedienelemente gezeigt werden, was um die Maschine steht, Ihren CAD-Ordner, die Schalter rpm und mm, die Geschwindigkeit und die zuletzt geöffnete (oder gespeicherte; auch eine JSON-Maschinendatei, über die „Speichern“ weiterhin nie TOML schreibt) Konfigurations- oder Maschinendatei mit ihrer Maschine, in `settings.toml` im Ordner `KinematicsSimulation` des Konfigurationsordners des Benutzers (`%APPDATA%` unter Windows, `$XDG_CONFIG_HOME` oder `~/.config` unter Linux, `~/Library/Application Support` unter macOS); `SIM_APP_SETTINGS=DATEI` nennt eine andere Datei. Umgebung und Kommandozeile gehen vor dem Gespeicherten: `SIM_APP_LANG`, `--machine-file`, `--set`. Ohne beides ist die Sprache die des Systems (`LC_ALL`, `LC_MESSAGES` oder `LANG` unter Linux und macOS; unter Windows Englisch). Eine Einstellungsdatei, die nicht lesbar oder von einer anderen Version ist, wird mit einer Meldung übergangen und bleibt, wie sie ist: In ihr wird nichts gespeichert, bis sie korrigiert oder gelöscht ist (gelöscht, beginnt der nächste Start neu und speichert eine neue); eine gespeicherte Konfigurationsdatei, die es nicht mehr gibt, ergibt eine Meldung und die Standardmaschine. Ein Lauf mit `SIM_APP_SCREENSHOT` liest und schreibt die Datei nicht, außer `SIM_APP_SETTINGS` ist gesetzt.
 
 Das Fenster hat oben eine Leiste (Maschine, Sprache, Ablauf, Einheiten, Farbschema und die knappsten Prüfungen), in der Mitte die 3D-Ansicht, links die Einrichtung (Bewegung, Effekte, Parameter, Konfigurationsdatei), rechts die Werkzeuge (Analyse, Effekt-Ansichten, Suche, Bahn, Aufzeichnung, Frequenzgang, Reglereinstellung, Läufe, Moment & Fehler, Regelkreis) und unten die Oszilloskope. Die Tabellen unten gehen die Bedienelemente nach ihrer Wirkung durch; in welchem Feld eines steht, folgt aus dieser Aufteilung.
 
-**3D-Ansicht.** Jedes Teil wird in seiner wahren Größe als das gezeichnet, was seine id in der Szene sagt: Motoren mit Rippen, Flansch, Geberkappe und Stecker, Planetengetriebe, Zahnscheiben mit Bordscheiben, Aluminiumprofile mit T-Nuten und Endkappen, Führungsschienen, verschraubte Platten, Stäbe mit Kugelgelenken, geschlagene Seile, Motorkabel und Luftschläuche als eine glatte Linie mit Verschraubungen, Steckern und Anschlüssen, Energieketten Glied für Glied mit dem, was sie führen. Was an einem Gestell stillsteht, ist verbunden, wie man es bauen würde: Stahl geschweißt, mit Knotenblechen und am Boden auf Fußplatten mit Ankern, Profile mit verschraubten Winkeln. Ihre Werkstoffe (eloxiertes Aluminium, bearbeiteter und geschliffener Stahl, lackierter Guss, Gummi) spiegeln wie gemessene Metalle; das Studio, das sich in ihnen spiegelt, erzeugt die App selbst. Diese Einzelheiten sind gezeichnet, nicht konstruiert: Keine Naht, keine Schraube und kein Blech ist berechnet. An der Simulation ändert das nichts. Riemenscheiben, Motorwellen und Umlenkrollen drehen sich. Der Riemen ist ein gezahntes Band, das mit seinen Zähnen um sie läuft, in der Teilung, die die Konfiguration nennt (`belt.tooth_pitch_m`; 5 mm, wo sie keine nennt), und die Scheiben haben ebenso viele; die grauen Marken darauf, 40 mm auseinander, zeigen seinen Lauf von weitem. Riementrume färben sich oberhalb der Vorspannung rot und unterhalb blau. Beschriftungen zeigen die Drehzahl jedes Motors in 1/min und die Position jeder Achse. Wo sich Beschriftungen drängen, behält die eines Motors zuerst ihren Platz, dann die übrigen Werte der Maschine, dann Kräfte und Verfahrgrenzen. Eine Beschriftung steht neben der Maschine, wo Platz ist, nie über einer anderen, höchstens 165 Pixel von ihrem Punkt (eine dünne Linie verbindet sie), und bleibt dort, während die Maschine fährt. Höchstens acht werden ausgeschrieben, die zugeschalteten Kräfte und Verfahrgrenzen nicht mitgezählt: sind es mehr, nur die der Motoren, und die übrigen sind, wie eine ohne Platz, kleine dunkle Punkte an ihrem Ort, die die Beschriftung zeigen, solange der Zeiger darauf steht. Eine Maschine, deren feste Teile in der Luft hängen (die Grundplatte eines Deltas), steht auf einem schlichten grauen Gestell, eine knapp über dem Boden auf Füßen: Sie werden gezeichnet wie der Boden, gehören weder zur Maschine noch zu ihrem Modell und lassen sich nicht anklicken. Ziehen mit der linken Maustaste dreht die Ansicht, mit der rechten oder mittleren verschiebt sie, das Mausrad zoomt; die Kamera gleitet dorthin, wohin man sie schickt. Ein Doppelklick auf ein Teil bringt die Kamera zu ihm, einer ins Leere zeigt wieder die ganze Maschine. „Drehteller“ dreht die Kamera zum Vorführen langsam um die Maschine. Ein Ziehen, das auf einem Bedienfeld beginnt, lässt die Kamera in Ruhe, und solange Sie die Kamera nicht bewegt haben, nimmt sie die Maschine neu ins Bild, wenn sich Fenster, Bedienfeld oder Maschine ändern, mit allem, was deren Achsen erreichen. Ist eine Bahn geplant (der Teil „Bahn“ im rechten Bedienfeld), zeichnet die Ansicht die geplante Bahn als breite gelbe Linie dort, wo das Werkzeug fahren wird, und darüber als schmalere hellblaue Linie die Bahn, die die Werkzeugspitze wirklich fährt, sobald die Maschine sie abfährt. Die Bedienelemente der Ansicht färben diese gefahrene Bahn nach der Geschwindigkeit des Werkzeugs oder nach seinem Bahnfehler: seinem Abstand von der Bahn, die der Plan gezeichnet hat (die Sollwerte, denen die Antriebe folgen), derselbe Abstand, dessen Spitze die Analyse der Bahn als Bahnfehler angibt. Bis zum 14. November wurde er vom neuesten Sollwert des Plans gemessen, der sich einmal je Profilzyklus (1 ms) bewegt, während das Werkzeug weiterfährt, und las bis zu Geschwindigkeit mal Zyklus zu hoch (1,09 mm, wo die Analyse 0,76 mm angab, auf einem Quadrat des T-Portals). „Feste Skala“ setzt das obere Ende der Skala von Hand, damit zwei Läufe gleich zu lesen sind; beim Bahnfehler zeichnet „Toleranz“ weiter abliegende Punkte rot. Die Zeitleiste unter der Ansicht fährt durch die aufgezeichneten Szenen: Die gefahrene Bahn endet zur gezeigten Zeit, und der Vergleichslauf (der Geist) wird zur selben Zeit gezeigt. „Kräfte“ zeichnet die Kraftpfeile der Maschine in Rot und um die Achse jedes drehenden Motors sein Moment zur gezeigten Zeit in Violett, mit den Werten. „Plan“ zeichnet auch eine blasse Linie dort, wo der Plan das Werkzeug vorher hatte. Fährt die Maschine ihren Zyklus und keine Bahn, zeigt eine Linie den Weg des Werkzeugs über das Zeitfenster der Verläufe, am Ende verblassend und auf Wunsch nach der Geschwindigkeit gefärbt (nach dem Bahnfehler nur auf einer Bahn). Ein Teil, das ein Hindernis berührt, wird rot, und ein Teil, auf das ein Fehler der Konfiguration wirkt, färbt sich ab dessen Beginn rötlich, mit dem Fehler daneben (Fehler an etwas, das die Ansicht nicht zeigt, etwa der Versorgung, werden nicht markiert). Vier Schalter unter den Bedienelementen der Ansicht helfen beim Lesen: „Achsen“ zeichnet x (rot), y (grün) und z (blau) der Maschine, wie die Kamera sie sieht, in die linke untere Ecke; „Raster“ zeichnet ein Raster auf den Boden in Zellen von 1, 2 oder 5 mal einer Zehnerpotenz, deren Größe in mm daneben steht; „Verfahrweg“ zeichnet für jede Achse, die das Werkzeug in der Ansicht bewegt, die Linie von ihrer unteren bis zu ihrer oberen Grenze (die anderen Achsen dort, wo die Maschine gestartet ist), mit den Grenzen an ihren Enden; „Parallel“ zeichnet ohne Perspektive, so dass die Knöpfe Vorne, Seite und Oben maßgetreue Ansichten geben. Alle vier sind zuerst aus. „Qualität“ bestimmt, wie viel die Ansicht der Grafikkarte abverlangt: Niedrig zeichnet eine einfache Schattenkarte, für einen Laptop; Mittel, die Voreinstellung, kommt mit weichen Schatten, die weiter weg von dem, was sie wirft, breiter werden (wie unter einer Softbox), Abdunklung in Ecken und wo Teile sich berühren, einem Schimmer auf Glanzlichtern, und zeichnet durchscheinende Körper, die sich überdecken, in der richtigen Reihenfolge; Hoch hat glattere Schatten, die Maschine als Spiegelbild im Boden und glattere Kanten (vierfache Zahl der Bildpunkte). Auf einer RTX 5080 braucht die Grafikkarte dafür bei 2560 x 1440 etwa 0,5, 1,4 und 5 ms je Bild. Die Wahl bleibt mit den Einstellungen erhalten. Ein Rechner ohne eigene Grafikkarte (der mit dem Prozessor oder dessen eingebauter Grafik zeichnet) beginnt mit Niedrig, bis Sie etwas anderes wählen. Solange die Simulation pausiert und nichts berührt wird, zeichnet sich das Fenster nur etwa viermal je Sekunde neu (und sofort bei jeder Eingabe), so dass es kaum Prozessor- oder Grafikzeit braucht; es zeichnet jedes Bild, solange die Simulation läuft, die Zeitleiste abspielt, die Kamera gleitet oder sich dreht, die Ansicht aufgenommen wird oder ein Hintergrundauftrag läuft.
+**3D-Ansicht.** Jedes Teil wird in seiner wahren Größe als das gezeichnet, was seine id in der Szene sagt: Motoren mit Rippen, Flansch, Geberkappe und Stecker, Planetengetriebe, Zahnscheiben mit Bordscheiben, Aluminiumprofile mit T-Nuten und Endkappen, Führungsschienen, verschraubte Platten, Stäbe mit Kugelgelenken, geschlagene Seile, Motorkabel und Luftschläuche als eine glatte Linie mit Verschraubungen, Steckern und Anschlüssen, Energieketten Glied für Glied mit dem, was sie führen. Was an einem Gestell stillsteht, ist verbunden, wie man es bauen würde: Stahl geschweißt, mit Knotenblechen und am Boden auf Fußplatten mit Ankern, Profile mit verschraubten Winkeln. Ihre Werkstoffe (eloxiertes Aluminium, bearbeiteter und geschliffener Stahl, lackierter Guss, Gummi) spiegeln wie gemessene Metalle; das Studio, das sich in ihnen spiegelt, erzeugt die App selbst. Diese Einzelheiten sind gezeichnet, nicht konstruiert: Keine Naht, keine Schraube und kein Blech ist berechnet. An der Simulation ändert das nichts. Riemenscheiben, Motorwellen und Umlenkrollen drehen sich. Der Riemen ist ein gezahntes Band, das mit seinen Zähnen um sie läuft, in der Teilung, die die Konfiguration nennt (`belt.tooth_pitch_m`; 5 mm, wo sie keine nennt), und die Scheiben haben ebenso viele; die grauen Marken darauf, 40 mm auseinander, zeigen seinen Lauf von weitem. Riementrume färben sich oberhalb der Vorspannung rot und unterhalb blau. Beschriftungen zeigen die Drehzahl jedes Motors in 1/min und die Position jeder Achse. Wo sich Beschriftungen drängen, behält die eines Motors zuerst ihren Platz, dann die übrigen Werte der Maschine, dann Kräfte und Verfahrgrenzen. Eine Beschriftung steht neben der Maschine, wo Platz ist, nie über einer anderen, höchstens 165 Pixel von ihrem Punkt (eine dünne Linie verbindet sie), und bleibt dort, während die Maschine fährt. Höchstens acht werden ausgeschrieben, die zugeschalteten Kräfte und Verfahrgrenzen nicht mitgezählt: sind es mehr, nur die der Motoren, und die übrigen sind, wie eine ohne Platz, kleine dunkle Punkte an ihrem Ort, die die Beschriftung zeigen, solange der Zeiger darauf steht. Eine Maschine, deren feste Teile in der Luft hängen (die Grundplatte eines Deltas), steht auf einem schlichten grauen Gestell, eine knapp über dem Boden auf Füßen: Sie werden gezeichnet wie der Boden, gehören weder zur Maschine noch zu ihrem Modell und lassen sich nicht anklicken. Ziehen mit der linken Maustaste dreht die Ansicht, mit der rechten oder mittleren verschiebt sie, das Mausrad zoomt; die Kamera gleitet dorthin, wohin man sie schickt. Ein Doppelklick auf ein Teil bringt die Kamera zu ihm, einer ins Leere zeigt wieder die ganze Maschine. „Drehteller“ dreht die Kamera zum Vorführen langsam um die Maschine. Ein Ziehen, das auf einem Bedienfeld beginnt, lässt die Kamera in Ruhe, und solange Sie die Kamera nicht bewegt haben, nimmt sie die Maschine neu ins Bild, wenn sich Fenster, Bedienfeld oder Maschine ändern, mit allem, was deren Achsen erreichen. Ist eine Bahn geplant (der Teil „Bahn“ im rechten Bedienfeld), zeichnet die Ansicht die geplante Bahn als breite gelbe Linie dort, wo das Werkzeug fahren wird, und darüber als schmalere hellblaue Linie die Bahn, die die Werkzeugspitze wirklich fährt, sobald die Maschine sie abfährt. Die Bedienelemente der Ansicht färben diese gefahrene Bahn nach der Geschwindigkeit des Werkzeugs oder nach seinem Bahnfehler: seinem Abstand von der Bahn, die der Plan gezeichnet hat (die Sollwerte, denen die Antriebe folgen), derselbe Abstand, dessen Spitze die Analyse der Bahn als Bahnfehler angibt. Bis zum 14. November wurde er vom neuesten Sollwert des Plans gemessen, der sich einmal je Profilzyklus (1 ms) bewegt, während das Werkzeug weiterfährt, und las bis zu Geschwindigkeit mal Zyklus zu hoch (1,09 mm, wo die Analyse 0,76 mm angab, auf einem Quadrat des T-Portals). „Feste Skala“ setzt das obere Ende der Skala von Hand, damit zwei Läufe gleich zu lesen sind; beim Bahnfehler zeichnet „Toleranz“ weiter abliegende Punkte rot. Die Zeitleiste unter der Ansicht fährt durch die aufgezeichneten Szenen: Die gefahrene Bahn endet zur gezeigten Zeit, und der Vergleichslauf (der Geist) wird zur selben Zeit gezeigt. „Kräfte“ zeichnet die Kraftpfeile der Maschine in Rot und um die Achse jedes drehenden Motors sein Moment zur gezeigten Zeit in Violett, mit den Werten. „Plan“ zeichnet auch eine blasse Linie dort, wo der Plan das Werkzeug vorher hatte. Fährt die Maschine ihren Zyklus und keine Bahn, zeigt eine Linie den Weg des Werkzeugs über das Zeitfenster der Verläufe, am Ende verblassend und auf Wunsch nach der Geschwindigkeit gefärbt (nach dem Bahnfehler nur auf einer Bahn). Ein Teil, das ein Hindernis berührt, wird rot, und ein Teil, auf das ein Fehler der Konfiguration wirkt, färbt sich ab dessen Beginn rötlich, mit dem Fehler daneben (Fehler an etwas, das die Ansicht nicht zeigt, etwa der Versorgung, werden nicht markiert). Vier Schalter unter den Bedienelementen der Ansicht helfen beim Lesen: „Achsen“ zeichnet x (rot), y (grün) und z (blau) der Maschine, wie die Kamera sie sieht, in die linke untere Ecke; „Raster“ zeichnet ein Raster auf den Boden in Zellen von 1, 2 oder 5 mal einer Zehnerpotenz, deren Größe in mm daneben steht; „Verfahrweg“ zeichnet für jede Achse, die das Werkzeug in der Ansicht bewegt, die Linie von ihrer unteren bis zu ihrer oberen Grenze (die anderen Achsen dort, wo die Maschine gestartet ist), mit den Grenzen an ihren Enden; „Parallel“ zeichnet ohne Perspektive, so dass die Knöpfe Vorne, Seite und Oben maßgetreue Ansichten geben. Alle vier sind zuerst aus. „Qualität“ bestimmt, wie viel die Ansicht der Grafikkarte abverlangt: Niedrig zeichnet eine einfache Schattenkarte, für einen Laptop; Mittel, die Voreinstellung, kommt mit weichen Schatten, die weiter weg von dem, was sie wirft, breiter werden (wie unter einer Softbox), Abdunklung in Ecken und wo Teile sich berühren, einem Schimmer auf Glanzlichtern, und zeichnet durchscheinende Körper, die sich überdecken, in der richtigen Reihenfolge; Hoch hat glattere Schatten, die Maschine als Spiegelbild im Boden und glattere Kanten (2,25-fache Zahl der Bildpunkte). Auf einer RTX 5080 braucht die Grafikkarte dafür bei 2560 x 1440 etwa 0,5, 1,2 und 2,7 ms je Bild. Die Wahl bleibt mit den Einstellungen erhalten. Ein Rechner ohne eigene Grafikkarte (der mit dem Prozessor oder dessen eingebauter Grafik zeichnet) beginnt mit Niedrig, bis Sie etwas anderes wählen. Solange die Simulation pausiert und nichts berührt wird, zeichnet sich das Fenster nur etwa viermal je Sekunde neu (und sofort bei jeder Eingabe), so dass es kaum Prozessor- oder Grafikzeit braucht; es zeichnet jedes Bild, solange die Simulation läuft, die Zeitleiste abspielt, die Kamera gleitet oder sich dreht, die Ansicht aufgenommen wird oder ein Hintergrundauftrag läuft.
 
 **Was sich bewegt, und wie.** Jedes Teil steht und dreht sich so, wie es die Kinematik der Maschine verlangt: Motoren und Getriebe schwenken mit dem Arm, auf dem sie sitzen, Spindeln, Rollen, Trommeln und Riemenscheiben drehen sich mit ihrer Achse, und die Zähne des Riemens stehen in den Lücken der Scheiben. Die Ansicht zeichnet ein Bild zwischen den zwei Szenen der Simulation, die vor und nach ihrem Zeitpunkt liegen (die Simulation liefert alle 5 ms Laufzeit eine, in Zeitlupe genauso viele je Sekunde), eine Vierzigstelsekunde hinter der neuesten. So sieht eine Bewegung bei jeder Bildrate gleichmäßig aus. Die Zeitleiste und ihre Zeitlupe mischen die aufgezeichneten Szenen genauso: bis zu 1000 über das Zeitfenster der Oszilloskope, weniger bei einer Maschine mit sehr vielen Teilen (höchstens etwa 100 MB). Eine Marke auf einer Welle, die sich von einem Bild zum nächsten um mehr als eine Achtelumdrehung dreht, verblasst und ist bei einer Viertelumdrehung verschwunden: Sonst schiene sie zu stehen oder rückwärts zu laufen, wie ein Rad im Film.
+
+**Schnelle Bewegung.** Zwei Schalter unter den Bedienelementen der Ansicht, beide zuerst aus und mit den Einstellungen gemerkt, nur für die laufende Ansicht (ein Video hat seinen eigenen Verschluss). „Bewegungsunschärfe“ verwischt, was sich bewegt, wie eine Kamera, deren Verschluss die Hälfte jedes Bildes offen ist. Die Zähne einer Zahnscheibe oder eines Riemens und das Gewinde einer Spindel, die von einem Bild zum nächsten um mehr als ihre halbe Teilung weiterlaufen, werden dann als ihr Mittel über eine Umdrehung gezeichnet: ein glatter Körper mit einem Schleier darum, so dicht, wie die Zähne den Ring füllen, ein Riemen als glattes Band. In ihrem augenblicklichen Winkel gezeichnet schienen sie zu stehen oder rückwärts zu laufen. „Über die Zeit glätten“ glättet die Kanten über die letzten Bilder und nicht in einem: Dünne Linien flimmern weniger, und bei hoher Qualität zeichnet die Grafikkarte weniger als die Hälfte der Pixel. Riemen, gezeichnete Linien und durchsichtige Körper tragen keine eigene Bewegung und können etwas nachziehen.
+
+**Raytracing, während die Maschine läuft.** „Raytracing“ berechnet das Licht der Ansicht, indem die Grafikkarte Strahlen verfolgt: weiche Schatten einer breiten Lampe, Licht, das ein Teil auf das andere wirft, Teile und Boden, die sich ineinander spiegeln. Es braucht eine Karte und einen Treiber mit „Ray Queries“ (bei NVIDIA: RTX); sonst ist der Schalter grau, und sein Tooltip sagt, warum. Es baut auf `bevy_solari` von Bevy auf, das seine Autoren experimentell nennen. Wenige Lichtwege je Pixel sind körnig, daher mittelt die App sie über höchstens die letzten 20 Bilder und über benachbarte Pixel derselben Fläche: Ein schneller Schatten oder eine schnelle Spiegelung zieht etwas nach, und ein feines Muster in einer Spiegelung geht verloren. Durchsichtige Körper, die Farben der Riemen, Linien und Zeichen werden ohne dieses Licht gezeichnet oder nicht richtig gespiegelt. Die parallele Ansicht und ein Schnitt werden ohne es gezeichnet. Der Boden ist etwas heller als sonst, da er unter flachem Winkel mehr spiegelt. Für ein Standbild braucht *Bild mit Raytracing* im Export keine Grafikkarte und ist genauer.
+
+**Spannung und Wärme in den Teilen.** „Teile zeigen“ färbt jedes Teil nach dem, was in ihm vorgeht, von Blau (nichts) bis Rot (das obere Ende der Skala in der Legende der Ansicht; es wächst in runden Schritten und bleibt dann). Die Farben zeigen, was das Modell berechnet, und nicht mehr; ein Teil, von dem es nichts weiß, ist grau. Gezeigt wird nur etwas, wenn der Effekt an ist, der es berechnet:
+
+| Gezeigt | Wo | Braucht |
+|---|---|---|
+| Spannung: Biegung über Länge und Höhe des Balkens | X-Balken des T-Portals | `effects.beam_sag` oder seine Eigenform, und `beam.section_modulus_m3` |
+| Spannung: Zug und Biegung um beide Achsen | Stäbe eines Gestells | `[[stand.member]]`; ihre Verdrehung fehlt, wie im Nachweis des Gestells |
+| Spannung: Biegung und Verdrehung | Glieder eines Arms | `effects.link_bending`; ihr Zug fehlt, und entlang eines Glieds verläuft das Moment als Gerade, so dass sein Eigengewicht am Gelenk mit 5/12 von q L² erscheint, wo der genaue Balken 1/2 hat |
+| Temperatur: Wicklung, Nutisolation, Ständer und Gehäuse in einem aufgeschnitten gezeichneten Motor | jeder Motor | `effects.motor_thermal_nodes`; der Flansch hat die Temperatur des Gehäuses, das Modell hat keine eigene für ihn |
+| Eine Temperatur für das ganze Teil | Motoren ohne diese Knoten, erwärmte Getriebe und Führungen | `effects.winding_heating`, `effects.part_heating` |
+
+Die Spannung ist die Vergleichsspannung (von Mises) des Querschnitts als Balken. Die Spitzen an Gelenken, Schrauben und Kerben sind nicht darin. Biegung lässt die Mitte eines Balkens spannungsfrei, daher bleibt sie zwischen zwei farbigen Rändern blau.
+
+**Ton.** „Klang der Maschine“ in den Einstellungen macht hörbar, was sich dreht und schaltet; es ist zuerst aus, hat seine Lautstärke daneben und schweigt, solange die Simulation pausiert. Die Frequenzen sind berechnet: Momentenwelligkeit und Rasten des Motors aus ihren Ordnungen, die Pulsfrequenz des Umrichters mit ihren Seitenlinien im Abstand der elektrischen Frequenz und ihrem Doppelten, der Zahneingriff des Getriebes, die Zähne des Riemens auf der Zahnscheibe, die Kugeln in der Mutter einer Spindel und das Rauschen der Motorlager um die Frequenz, mit der die Kugeln den Außenring überrollen; eine Haltebremse und ein Ventil sind zu hören, wenn sie schalten. In Zeitlupe liegen sie um ebenso viel tiefer. Wie laut jeder Anteil ist, folgt nach einer Schätzung dem Strom und der Drehzahl (`crates/sim-app/sound.toml`): Der Ton sagt nichts über den Schalldruckpegel der Maschine.
 
 **Kraftpfeile.** „Kräfte“ zeigt an jeder Maschine, was ihr Modell berechnet, dort, wo die Kraft wirkt, und in ihrer Richtung: den Zug von Riemen, Seilen und Bahnen, die Kräfte in Stäben, Beinen und Gelenken, den Schub einer Spindel, einer Zahnstange oder eines Linearmotors, die Last der Führungen, den Kontakt einer Kurve, einer Presse oder eines Werkzeugs und das, was die Nutzlast hält. Ein Pfeil wird mit der Größenordnung der Kraft länger (0,03 m bei 10 N, 0,2 m bei 1000 N). Der violette Pfeil um die Welle eines Motors zeigt, in welche Richtung das Moment den Läufer beschleunigt. Ein Drehtisch hat keine Kraft zu zeigen, nur das Moment seines Motors.
 
@@ -3332,7 +3363,7 @@ Bei einem Motor oder Getriebe, das die Konfiguration aus dem Katalog nennt, zeig
 | Analyse: Empfindlichkeit | Die acht Parameter mit `[bounds]`, von denen der Zyklus am stärksten abhängt |
 | Analyse: Zyklus optimieren | Der Optimierer; mit angehakten „Fehlerbändern“ muss sein Ergebnis auch in den Bändern bestehen (die Zeilen unter den Einstellungen nennen, wie schnell er nach der Konfiguration, wie sie dasteht, wurde und woran das dort scheitert). Unter der Tabelle die Front der Energie je Zyklus über der Zykluszeit, das Ergebnis markiert. „Diese Einstellungen in die laufende Maschine übernehmen“ setzt sein Ergebnis in die Konfiguration ein |
 | Motorsuche | Netzspannung (230v, 400v, s120, s210new-230v/-400v oder die eines anderen Herstellers, z. B. beckhoff-400v), der Anfang der Artikelnummern (leer: jeder Motor des Katalogs) und wahlweise eine Getriebebaureihe wie `NRK` oder `NRK070`; angekreuzt probiert „Jede Achse des Katalogs“ jeden Motor zusätzlich auf jeder Achse des Katalogs, die zur Art der Maschine passt (`--axes`). „Suchen“ fährt jeden solchen Motor auf dem Zyklus und listet sie auf, bestandene zuerst, günstigste zuerst (die eingebaute Masse steht für den Preis), mit Getriebe, Achse, der Masse von Motor und Getriebe, der eingebauten Masse und der knappsten Prüfung oder dem Grund, aus dem ein Motor oder eine Achse nicht gefahren wurde. „Einsetzen“ in einer Zeile benennt diesen Motor, seine Netzspannung, sein Getriebe, seinen Antrieb und seine Achse in `[parts]` der laufenden Konfiguration. Dasselbe wie `sim-cli search` „Artikelnummer beginnt mit“ zeigt leer ein Beispiel; „Getriebebaureihe“ nimmt eine eingetippte Baureihe (auch einen Baugrößen-Anfang wie `NRK070`) oder eine aus der Liste daneben (die Hersteller des Katalogs und ihre Tabellen; leer behält das Getriebe der Konfiguration, die Liste des Übersetzungsdurchlaufs ebenso); „Rangfolge nach“ wählt ein Kriterium aus einer Liste, das Feld daneben nimmt eine gewichtete Mischung. |
-| Auslegung | „Warum dauert der Zyklus so lange?“, die beste Reihenfolge der Aufträge, die beste Lage der Aufgabe mit Karte, und eine Maschine für eine Aufgabe: die Aufgabe als Felder oder Aufgabendatei, die zu probierenden Maschinen und drei Vorschläge mit Maßen, Teilen und Prüfungen, die besten Kompromisse aus Gewicht und Zeit und „Als Maschine öffnen“. Abbrechen behält das Beste des schon Simulierten. Siehe [Von der Aufgabe zur Maschine](#von-der-aufgabe-zur-maschine-und-warum-ein-zyklus-so-lange-dauert) |
+| Auslegung | „Warum dauert der Zyklus so lange?“, die beste Reihenfolge der Aufträge, die beste Lage der Aufgabe mit Karte, und eine Maschine für eine Aufgabe: die Aufgabe als Felder oder Aufgabendatei, die zu probierenden Maschinen und drei Vorschläge mit Maßen, Teilen und Prüfungen, die besten Kompromisse aus Gewicht und Zeit und „Als Maschine öffnen“. Die ersten Maschinen, die die Aufgabe schaffen, stehen da, sobald es welche gibt, während die Suche weitergeht; Abbrechen behält das Beste des schon Simulierten. Siehe [Von der Aufgabe zur Maschine](#von-der-aufgabe-zur-maschine-und-warum-ein-zyklus-so-lange-dauert) |
 | Bahn | Ein Dateiname, eingetippt. „Geraden, Kreisbögen und Splines“ ist eine Bahndatei, geplant innerhalb der Achsgrenzwerte oder, angekreuzt, „So schnell, wie die Motoren es erlauben“; „Posen mit Zeiten“ ist eine Datei mit einer zeitlich vorgegebenen Bahn. „Planen, fahren und analysieren“ plant die Bahn von dort, wo der Sollwert der Maschine steht (ihre erste Pose ist der laufende Sollwert: Die eigene Simulation stellt ihr Werkzeug um eine Ruhedurchbiegung daneben, so dass ihr Sollwert dort steht), analysiert sie mit einer eigenen Simulation (Dauer, Abweichung durch Übergangsbögen, Bahnfehler, Lagefehler des Werkzeugs, Belastungen, Prüfungen), zeichnet die geplante Bahn als Diagramm im Bedienfeld und als Linie in der 3D-Ansicht und lässt die Maschine in der 3D-Ansicht sie fahren. Dasselbe wie `sim-cli analyze --path` oder `--trajectory`. Unter den Tabellen die Betriebspunkte der Bahn über den Drehmoment-Drehzahl-Kennlinien, wie beim Zyklus (`--points` mit `--path`). Beim Delta die Arbeitsraumkarte: ein waagerechter Schnitt in der Höhe, die der Schieberegler einstellt, vom Verfahrbereich bis eine halbe Breite darüber hinaus nach jeder Seite, jeder Punkt gefärbt nach der Konditionszahl der Jacobi-Matrix (1 dunkel, die zulässige `ratings.max_condition_number` hell, rot darüber); blass, wo die Arme hinreichen, die Maschine aber nicht hinfährt (außerhalb des Arbeitsraums, hinter einem Gelenkanschlag, über `workspace.max_condition_number`), leer außer Reichweite; der Rahmen ist der Verfahrbereich, und der Mauszeiger zeigt die Konditionszahl unter ihm |
 | Aufzeichnung, Zuordnung | Ein Dateiname, eingetippt, und für den Export eines Herstellerwerkzeugs seine Zuordnungsdatei (wie `--map` sie nimmt; leer für eine Aufzeichnung in den Spalten des Simulators). „Nachfahren und anpassen“ fährt die Antriebsaufzeichnung nach und zeigt je Motor, wie weit die Simulation von ihr abweicht (Moment und Schleppfehler, Effektivwert und Spitze), je Achse die angepasste Masse, Reibung und konstante Kraft neben den Werten der Konfiguration (bei Delta, SCARA und Arm den Faktor der Nutzlast und je Motor zusätzliche Trägheit, Reibung und konstantes Moment), mit dem, was in der Konfiguration zu ändern ist; angekreuzt fügt „Riemensteifigkeit aus den Bewegungen“ den Faktor auf die Riemensteifigkeit hinzu (`fit --stiffness`, rund zwanzig Nachläufe mehr); und je Motor, was die Aufzeichnung für sich sagt: Trägheit, Reibung, die Verzögerungen der Regelkreise, jeweils mit Standardfehler und 95-%-Intervall, und wie gut jedes Modell die Aufzeichnung trifft. Dasselbe wie `sim-cli replay`, `fit --trace` und `identify --trace`. Die Startpose der Konfiguration muss dort liegen, wo die Aufzeichnung beginnt. Darunter „Aufzeichnung gegen Simulation“: Motormoment, Motordrehzahl und Schleppfehler am Motor über der Zeit, die Aufzeichnung durchgezogen und die Simulation gestrichelt, eine Farbe je Motor. „CSV exportieren“ dort schreibt sie in eine Datei, die der Dateidialog des Systems erfragt (anfangs `replay-overlay-<Datum>_<Uhrzeit>.csv`), dieselbe Datei wie `sim-cli replay --out` Unter der Überlagerung das Residuum: gemessen weniger simuliert, je Motor für Moment und Schleppfehler, auf der Zeitachse und dem Cursor der Überlagerung. |
 | Frequenzgang der Mechanik | Von, bis, Frequenzen und Momentamplitude, wie `sim-cli sweep` sie nimmt (anfangs 5 bis 500 Hz, 120, und 1,5 N m oder 40 % des Spitzenmoments des Antriebs, wo das weniger ist). „Jeden Motor messen“ misst den Frequenzgang im offenen Kreis vom Moment jedes Motors zu seiner Drehzahl, wie `sim-cli sweep --motor N` für einen: Betrag in dB und Phase über der Frequenz, eine Linie je Motor, und je Motor den Einbruch, bei dem die Last am Riemen schwingt (Resonanz und Dämpfungsgrad des Einbruchs mit der niedrigsten Frequenz; leer, wo der Bereich keinen Einbruch mit beiden Flanken enthält). Die Voreinstellungen zeigen ihn an jedem Motor der Standardmaschinen. Vorher taten sie das nicht: Die Amplitude war 0,05 N m, bei der die Haftreibung die Motoren hält, nicht der Bereich. Ein Wechsel der Maschine oder das Öffnen einer Konfiguration setzt die Amplitude auf die Voreinstellung dieser Konfiguration, sofern keine andere eingetippt wurde |

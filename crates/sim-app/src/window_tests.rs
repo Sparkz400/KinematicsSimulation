@@ -2300,18 +2300,18 @@ fn the_views_quality_is_picked_kept_and_put_in_place() {
         d.wait(&format!("{label} picked"), |d| d.state().overlays.quality == quality);
         d.frames(3);
         assert_eq!(drawn(&mut d), expected, "{label}");
-        // On high the view is drawn at twice its size, and its lines twice as wide to look the same.
-        let twice = if quality == Quality::High { 2.0 } else { 1.0 };
+        // On high the view is drawn at one and a half times its size, and its lines as much wider to look the same.
+        let larger = if quality == Quality::High { 1.5 } else { 1.0 };
         let world = d.app.world_mut();
         let RenderTarget::Image(picture) =
             world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone()
         else {
             panic!("the view is drawn into the window")
         };
-        assert_eq!(world.resource::<GizmoConfigStore>().config::<PathGizmos>().0.line.width, 5.0 * twice, "{label}");
+        assert_eq!(world.resource::<GizmoConfigStore>().config::<PathGizmos>().0.line.width, 5.0 * larger, "{label}");
         let size = world.resource::<Assets<Image>>().get(&picture.handle).unwrap().size().as_vec2();
         let [left, top, right, bottom] = d.state().view_rect;
-        assert!((size - twice * Vec2::new(right - left, bottom - top)).abs().max_element() < 1.0, "{label}: {size}");
+        assert!((size - larger * Vec2::new(right - left, bottom - top)).abs().max_element() < 1.0, "{label}: {size}");
         assert_eq!(settings_of(d.state()).quality.as_deref(), Some(quality.id()));
     }
 }
@@ -3286,6 +3286,11 @@ fn a_task_gives_a_machine_to_open() {
     d.wait("the best of what was simulated", |d| d.state().model.views.design.is_some());
     assert!(!d.state().model.views.design.as_ref().unwrap().found.all.is_empty());
     d.button_of("ui-design-run");
+    // The first that does the task is shown while the search goes on.
+    d.wait_result("a result on the way", |d| d.state().model.views.design_so_far);
+    assert!(d.state().model.views.design.as_ref().unwrap().found.proposals.is_some());
+    let so_far = d.tr("ui-design-so-far");
+    d.find_where("that it is one", |w| w.value == so_far);
     d.wait_result("the proposals", |d| {
         !d.state().model.views.running(ViewJob::Design)
             && d.state().model.views.design.as_ref().is_some_and(|x| x.found.sets > 0)

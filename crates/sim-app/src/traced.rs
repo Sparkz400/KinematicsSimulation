@@ -203,8 +203,11 @@ fn add<'a>(mesh: &'a Mesh, place: &GlobalTransform, surface: u32, corners: &mut 
 /// A cubemap's light, so many times as bright.
 fn cube(image: &Image, bright: f32) -> tracer::Room {
     let size = image.width();
+    // Bevy looks a cubemap up mirrored in z, as every graphics card has it; the tracer takes its faces as they are.
     let texel = |i: u32| {
-        let color = image.get_color_at_3d(i % size, i / size % size, i / (size * size));
+        let (x, y, face) = (i % size, i / size % size, i / (size * size));
+        let (x, y) = if face == 2 || face == 3 { (x, size - 1 - y) } else { (size - 1 - x, y) };
+        let color = image.get_color_at_3d(x, y, if face > 3 { 9 - face } else { face });
         color.map_or(Vec3::ZERO, |c| c.to_linear().to_vec3() * bright)
     };
     tracer::Room::new(size as usize, (0..6 * size * size).map(texel).collect())
@@ -221,4 +224,26 @@ fn tones(table: &Image) -> Option<Tones> {
     let right = table.texture_descriptor.format == TextureFormat::Rgb9e5Ufloat;
     let colors: Vec<Vec3> = colors.take(size * size * size).collect();
     (right && colors.len() == size * size * size).then_some(Tones { size, colors })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The room lights a ray-traced picture from where it lights the 3D view: Bevy takes what lies towards -z from a
+    /// cubemap's fifth face, the graphics card's +z (`environment_map.wesl`: `sample_dir.z = -sample_dir.z`).
+    #[test]
+    fn the_room_stands_the_same_way_round_as_in_the_view() {
+        let mut image = stage::studio(false);
+        let size = image.width();
+        for i in 0..6 * size * size {
+            let (x, y, face) = (i % size, i / size % size, i / (size * size));
+            // The fifth face's right half: towards +x there.
+            let lit = if face == 4 && x >= size / 2 { 1.0 } else { 0.0 };
+            image.set_color_at_3d(x, y, face, Color::linear_rgb(lit, lit, lit)).unwrap();
+        }
+        let room = cube(&image, 1.0);
+        let seen = |x: f32, z: f32| room.seen(Vec3::new(x, 0.1, z).normalize()).x;
+        assert_eq!([seen(0.5, -1.0), seen(-0.5, -1.0), seen(0.5, 1.0), seen(1.0, 0.1)], [1.0, 0.0, 0.0, 0.0]);
+    }
 }

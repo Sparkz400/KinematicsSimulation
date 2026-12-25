@@ -211,6 +211,7 @@ min_clearance_m = 0.0
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # The track's centre line (the coils' middle): two straights of 250 mm modules and two 180 degree curves.
 #   [catalogue] Beckhoff XTS AT2000-0250 motor module, 250 mm; its 180 degree curve, a clothoid, 267 mm across at the

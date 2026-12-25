@@ -185,6 +185,7 @@ cycle_timing = "axis_limits"
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] The joints: the crank axes' centres in pairs at 120 k +- base_half_angle_deg, the platform joints in
 # pairs at 120 k +- (60 - platform_half_angle_deg), so that each leg runs from a base pair to the neighbouring platform

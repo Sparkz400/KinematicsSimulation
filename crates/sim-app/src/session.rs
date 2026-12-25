@@ -49,6 +49,16 @@ pub enum Event {
     Configured(Result<Vec<LimitViolation>, (&'static str, String)>),
     /// The answer to a `Request::Reconfigure` a newer one overtook: it was never applied.
     Superseded,
+    Switched(Switched),
+}
+
+/// What strikes in the machine and is heard (`sound` of the window).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switched {
+    /// The holding brakes closed or let go.
+    Brake,
+    /// A pneumatic valve was switched.
+    Valve,
 }
 
 /// Samples the interface may be behind by: ten seconds at real time. Beyond that the oldest are dropped.
@@ -225,6 +235,9 @@ pub struct Runner {
     drawn_at: f64,
     /// The pass and segment of the cycle last told (`Event::Segment`): with the pass, one segment alone changes too.
     segment: Option<(u64, usize)>,
+    /// The machine has holding brakes; whether they are closed, and what the valves were last told (`Event::Switched`).
+    brakes: bool,
+    switched: (bool, Vec<f64>),
 }
 
 impl Runner {
@@ -232,6 +245,8 @@ impl Runner {
         let sim = Sim::new(entry, cfg)?;
         let sample_every = (1e-3 / sim.dt).round().max(1.0) as u64;
         Ok(Self {
+            brakes: cfg.f64("motor.brake_torque_nm").is_ok_and(|torque| torque > 0.0),
+            switched: (sim.plant_brake(), sim.control.valves.clone()),
             sim,
             entry,
             sample_every,
@@ -360,6 +375,15 @@ impl Runner {
             if segment != self.segment {
                 self.segment = segment;
                 events.push(Event::Segment(segment.map(|s| s.1), self.sim.time()));
+            }
+            let closed = self.sim.plant_brake();
+            if closed != self.switched.0 && self.brakes {
+                events.push(Event::Switched(Switched::Brake));
+            }
+            self.switched.0 = closed;
+            if self.sim.control.valves != self.switched.1 {
+                self.switched.1.clone_from(&self.sim.control.valves);
+                events.push(Event::Switched(Switched::Valve));
             }
             // A new setpoint, for the time at the start of the step (the profile runs first in it).
             if self.recording && self.drawn.back() != Some(&self.sim.control.set_pos) {

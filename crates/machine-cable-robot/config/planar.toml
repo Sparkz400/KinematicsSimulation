@@ -8,6 +8,7 @@
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] The carriage is a point: the cables meet at its centre, so it does not turn.
 [platform]

@@ -2457,6 +2457,10 @@ impl Machine for CableRobot {
             .collect()
     }
 
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.winches[motor].extra_efficiency
+    }
+
     /// Per cable a post outside it, on it the winch and the pulley that swivels about the cable's way in: the cable runs from the
     /// drum's rim to the pulley, round it and on to the platform, coloured by its tension against the reference. It hangs through by
     /// its weight, or, slack, by what it is too long. The motor drives its drum about the winch's axis (`spin`).

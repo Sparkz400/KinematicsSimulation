@@ -236,7 +236,7 @@ mod tests {
     }
 
     /// The measurement on the first registered machine with one motor (a belt axis): a response per motor, refined
-    /// beyond the 60 points of `loop_frequencies`, the margins `sim-cli margins` prints for it (60.12 degrees, 11.61 dB
+    /// beyond the 60 points of `loop_frequencies`, the margins `sim-cli margins` prints for it (59.96 degrees, 11.61 dB
     /// with the parts named since 24 December 2026: a belt a tenth softer and a fifth lighter, and its pulley; 56.59 degrees,
     /// 11.54 dB before, with the guides' bristle damping fading since 13 December 2026; the gearbox's efficiency is left
     /// out by `velocity_loop_response`: its fade at standstill is a damper the small-signal loop does not have). With friction on,
@@ -250,7 +250,7 @@ mod tests {
         let response = measure(entry, &entry.config(), &progress).unwrap();
         assert_eq!(response.curves.len(), 1);
         let m = response.margins[0];
-        assert!((m.phase_margin_deg - 60.12).abs() < 0.1 && (m.gain_margin_db - 11.61).abs() < 0.01, "{m:?}");
+        assert!((m.phase_margin_deg - 59.96).abs() < 0.1 && (m.gain_margin_db - 11.61).abs() < 0.01, "{m:?}");
         assert_eq!(progress.done.load(Relaxed), progress.total.load(Relaxed));
         assert!(response.curves[0][0].plant[0] > 0.0, "{:?}", response.curves[0][0]);
         let mut cfg = entry.config();

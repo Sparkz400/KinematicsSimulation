@@ -236,6 +236,7 @@ min_clearance_m = 0.0 # [chosen]
 [sim]
 dt_s = 62.5e-6 # [chosen]
 substeps = 4 # [chosen]
+step_tolerance = 3.0e-3 # [chosen]
 
 [mass]
 # [chosen] three totes of 20 kg.

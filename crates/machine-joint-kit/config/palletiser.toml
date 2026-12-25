@@ -9,6 +9,7 @@
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 2
+step_tolerance = 1.0e-2
 
 [arm] # [chosen]
 urdf_file = "builtin:palletiser"

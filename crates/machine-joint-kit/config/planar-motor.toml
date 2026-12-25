@@ -233,7 +233,9 @@ min_clearance_m = 0.0 # [chosen]
 
 [sim]
 dt_s = 62.5e-6 # [chosen]
-substeps = 2 # [chosen]
+# Without any damping the energy budget of a cycle misses 4.9 % with 2 sub-steps, 0.27 % with 4 and 0.036 % with 6.
+substeps = 6 # [chosen]
+step_tolerance = 3.0e-3 # [chosen]
 
 # The mover without its magnets, whose mass is motor.rotor_inertia_kgm2 (the two together: [catalogue] 0.53 kg).
 [mass]

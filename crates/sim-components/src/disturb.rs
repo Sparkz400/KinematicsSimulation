@@ -220,13 +220,13 @@ pub(crate) fn of_motor(cfg: &Config, table: &str, motor: &str, key: &str) -> Opt
 }
 
 /// The highest speed `motor` turns at, rad/s, as its drive has it (`DriveParams::max_speed`).
-fn top_speed(cfg: &Config, motor: &str) -> Result<f64, ConfigError> {
+pub fn top_speed(cfg: &Config, motor: &str) -> Result<f64, ConfigError> {
     let own = crate::catalog::motor_config(cfg, motor)?;
     own.positive("drive.max_speed_rad_s").or_else(|_| own.positive("drive.no_load_speed_rad_s"))
 }
 
 /// How often `order` comes per revolution of `motor`, or the config key it lacks for that.
-fn order(cfg: &Config, order: Order, motor: &str, axis: Option<&str>) -> Result<Result<f64, String>, ConfigError> {
+pub fn order(cfg: &Config, order: Order, motor: &str, axis: Option<&str>) -> Result<Result<f64, String>, ConfigError> {
     let law = |name: &str| crate::inject::law(cfg, name);
     let ratio = of_motor(cfg, "gearbox", motor, "ratio").unwrap_or(1.0);
     // Ball bearing: balls, and ball over pitch diameter.

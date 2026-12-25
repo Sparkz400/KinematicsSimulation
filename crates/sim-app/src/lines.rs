@@ -168,7 +168,15 @@ pub fn sync_lines(
             wanted.push((run, Way { points, colours, radius, jacket }, fitted));
         }
         for run in chains(parts).into_iter().filter(own) {
-            wanted.extend(carried(parts, &run).map(|way| (run.clone(), way, [false; 2])));
+            // Where its links' colour means something, the cables' own would seem to as well.
+            let meant = run.iter().all(|&k| colour(&state, &materials, k).1);
+            let tint = meant.then(|| colour(&state, &materials, run[0]).0);
+            wanted.extend(carried(parts, &run).map(|mut way| {
+                if let Some(tint) = tint {
+                    (way.colours, way.jacket) = (vec![tint; way.colours.len()], Jacket::Meaning);
+                }
+                (run.clone(), way, [false; 2])
+            }));
         }
     }
     let kit = kit.get_or_insert_with(|| Kit::new(&textures, &mut meshes, &mut materials));

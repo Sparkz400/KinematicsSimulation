@@ -11,6 +11,7 @@
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] A platform 200 x 200 x 100 mm with the anchors at its corners (platform frame, m), its inertia about its
 # centre (x, y, z); the payload a point mass at the centre.

@@ -8,6 +8,7 @@
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 [mass]
 # Without the forcer, whose mass is motor.rotor_inertia_kgm2.

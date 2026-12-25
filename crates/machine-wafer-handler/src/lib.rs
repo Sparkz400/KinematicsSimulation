@@ -1371,20 +1371,23 @@ impl Machine for WaferHandler {
     }
 
     /// The rating checks' values in the rigid model at a tool pose, speed and acceleration (`rating_checks`' order):
-    /// the screw's speed, force and d n (its life NaN); "wafer-slip" NaN: the plan's rows are linear in the acceleration
-    /// and the speed squared along the path, and the size of the wafer's acceleration, a vector's length, is not (it
+    /// the screw's speed, force and d n, its life's damage rates with the friction (the two nut halves' summed);
+    /// "wafer-slip" NaN: the plan's rows are linear in the acceleration and the speed squared along the path, and the size of the wafer's acceleration, a vector's length, is not (it
     /// is judged, and `sim-cli optimise` keeps it, the cycle's axis limits are sized for it); "effector-direction" NaN
     /// (the rigid model has none); the bands' tension swings (`band_shares`), linear in the acceleration.
     fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
         let force = self.lift.mass(self.payload_share) * (acc[2] + self.g);
         let mut screw = Vec::new();
         self.lift.screw.signals(vel[2], force, &mut screw);
+        let mut worn = Vec::new();
+        self.lift.screw.signals(vel[2], force + self.lift.joint.friction.torque(vel[2]), &mut worn);
         for check in self.lift.screw.rating_checks("z", 2, self.required_life) {
             out.push(match check.check {
                 "screw-speed" | "screw-bearing-speed" => screw[0],
                 "screw-dn" => screw[1],
                 "screw-buckling" | "screw-static" => force,
                 "screw-bearing-static" => screw[4],
+                "screw-life" => worn[2] + worn[3],
                 _ => f64::NAN,
             });
         }

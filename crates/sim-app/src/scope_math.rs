@@ -79,6 +79,75 @@ impl Measure {
     }
 }
 
+/// The points of a line, in order of time, as a plot of `width` pixels needs them that shows `view` (from, to): of each
+/// column of pixels the lowest and the highest, and of what lies outside the view what its bounds and the lines into it
+/// need. Of these, those stay out that the line without them passes within `off` of. Drawn whole, ten thousands of
+/// points a frame took longer than all the rest of the window. The columns are counted from time 0 and not from the
+/// view's edge, so that a peak keeps its place while the view moves on.
+pub fn columns(points: &[[f64; 2]], view: [f64; 2], width: f64, off: f64) -> Vec<[f64; 2]> {
+    let pixel = (view[1] - view[0]) / width;
+    if points.len() as f64 <= 2.0 * width || !(pixel > 0.0 && pixel.is_finite()) {
+        return points.to_vec();
+    }
+    // A pixel or a little less, the same one for a view whose length varies by a sample.
+    let step = 2f64.powf((8.0 * pixel.log2()).floor() / 8.0);
+    let mut kept = Vec::with_capacity(3 * width as usize);
+    let mut at = 0;
+    while at < points.len() {
+        let time = points[at][0];
+        let (outside, until) = match time {
+            t if t < view[0] => (true, view[0]),
+            t if t > view[1] => (true, f64::INFINITY),
+            t => (false, ((t / step).floor() + 1.0) * step),
+        };
+        // Of equal ones the first counts, and NaN is no extreme (`peak_keeping`).
+        let (first, mut low, mut high) = (at, at, at);
+        at += 1;
+        while at < points.len() && points[at][0] < until {
+            let value = points[at][1];
+            if value < points[low][1] || points[low][1].is_nan() {
+                low = at;
+            }
+            if value > points[high][1] || points[high][1].is_nan() {
+                high = at;
+            }
+            at += 1;
+        }
+        let mut of = [low.min(high), low.max(high), first, at - 1];
+        let of = if outside { &mut of[..] } else { &mut of[..2] };
+        of.sort_unstable();
+        for (k, i) in of.iter().enumerate() {
+            if k == 0 || *i != of[k - 1] {
+                kept.push(points[*i]);
+            }
+        }
+    }
+    if off > 0.0 && off.is_finite() { straightened(&kept, off) } else { kept }
+}
+
+/// `points` without those that the line through the rest passes within `off` of (the "swinging door" of process data): as
+/// long as one line from the last point kept passes all that came since, only the newest of them is held.
+fn straightened(points: &[[f64; 2]], off: f64) -> Vec<[f64; 2]> {
+    let Some((&first, rest)) = points.split_first() else { return Vec::new() };
+    let mut kept = vec![first];
+    let (mut from, mut held) = (first, None::<[f64; 2]>);
+    // The slopes from `from` that pass all points since.
+    let mut door = [f64::NEG_INFINITY, f64::INFINITY];
+    for &p in rest {
+        let slope = |from: [f64; 2], by: f64| (p[1] + by - from[1]) / (p[0] - from[0]);
+        if let Some(last) = held
+            && !(door[0]..=door[1]).contains(&slope(from, 0.0))
+        {
+            kept.push(last);
+            (from, door) = (last, [f64::NEG_INFINITY, f64::INFINITY]);
+        }
+        door = [door[0].max(slope(from, -off)), door[1].min(slope(from, off))];
+        held = Some(p);
+    }
+    kept.extend(held);
+    kept
+}
+
 /// What is worked out, and for which samples: once for each.
 #[derive(Debug, Clone, PartialEq)]
 struct Ask {
@@ -189,6 +258,43 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By hand: 5 s at 1 kHz over 500 pixels are 10 samples a column, of which two stay; a single sample's peak stays with
+    /// its time and value, the ends stay, and a second later the peak is the same point. Zoomed to a tenth, the samples in
+    /// view are all there (500 for 500 pixels) and the ends outside too.
+    #[test]
+    fn a_line_has_two_points_for_a_pixel_and_keeps_its_peaks() {
+        let line = |from: usize| -> Vec<[f64; 2]> {
+            let value = |i: usize| if i == 3210 { 9.0 } else { (i as f64 * 0.01).sin() };
+            (from..from + 5000).map(|i| [i as f64 * 1e-3, value(i)]).collect()
+        };
+        for from in [0, 1000] {
+            let points = line(from);
+            let kept = columns(&points, [points[0][0], points[4999][0]], 500.0, 0.0);
+            assert!((900..=1110).contains(&kept.len()), "{}", kept.len());
+            assert!(kept.contains(&[3.21, 9.0]));
+            assert!(kept.is_sorted_by(|a, b| a[0] < b[0]));
+            assert!(kept[0][0] - points[0][0] <= 0.01 && points[4999][0] - kept[kept.len() - 1][0] <= 0.01);
+        }
+        let points = line(0);
+        let near = columns(&points, [3.0, 3.5], 500.0, 0.0);
+        assert!(points[3000..=3500].iter().all(|p| near.contains(p)));
+        assert_eq!((near[0], near[near.len() - 1]), (points[0], points[4999]));
+        assert!(near.len() <= 501 + 8, "{}", near.len());
+        // A sine of 1 over 5 s with 8 half waves, as a chord of a circle: within e of an arc of curvature k a chord is
+        // sqrt(8 e / k) long, at the crests (k = 100) 0.02 s for e = 0.005; so some 250 pieces at most, not 1000, with the peak.
+        let few = columns(&points, [0.0, 4.999], 500.0, 0.005);
+        assert!((60..=250).contains(&few.len()) && few.contains(&[3.21, 9.0]), "{}", few.len());
+        let line_at = |t: f64| {
+            let k = few.partition_point(|p| p[0] < t).clamp(1, few.len() - 1);
+            let ([a, u], [b, v]) = (few[k - 1], few[k]);
+            u + (v - u) * (t - a) / (b - a)
+        };
+        for p in columns(&points, [0.0, 4.999], 500.0, 0.0) {
+            assert!((line_at(p[0]) - p[1]).abs() <= 0.005 + 1e-9, "{p:?}");
+        }
+        assert_eq!(columns(&points, [0.0, 0.0], 500.0, 0.0), points, "a plot not laid out yet");
+    }
 
     #[test]
     fn the_cursors_measure_what_is_between_them() {

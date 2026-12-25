@@ -243,21 +243,26 @@ pub fn mark<'a>(sources: &'a BTreeMap<String, String>, path: &str) -> Option<&'a
 /// The report of a config: `text` is the config file as read (for its comments), `source` names where it came from,
 /// `named` is the file with the parts named for this run in `[parts]` and not yet resolved, and `cfg` the config the
 /// run uses (`named`, resolved or not, with whatever was set on top). With `bands`, the error bands of `verdict_bands`
-/// over the config's `[bounds]` too.
+/// over the config's `[bounds]` too; with `numerics`, the numerical error of every figure and check (`numerics::study`),
+/// without it the words that it was not checked.
 pub fn make(
     entry: &MachineEntry,
     text: &str,
     source: &str,
     named: &Config,
     cfg: &Config,
-    bands: bool,
+    [bands, numerics]: [bool; 2],
     tr: &Translations,
 ) -> Result<Report, ConfigError> {
     let resolved = catalog::resolve(entry, cfg)?;
     let sim = Sim::new(entry, &resolved)?;
     let motors = sim.machine.motors().to_vec();
     let signals = sim.signal_infos();
-    let judged = verdict_bands(entry, &resolved, &if bands { bounds(&resolved)? } else { Vec::new() })?;
+    let mut judged = verdict_bands(entry, &resolved, &if bands { bounds(&resolved)? } else { Vec::new() })?;
+    let numerics = if numerics { Some(crate::numerics::study(entry, &resolved)?) } else { None };
+    if let Some(study) = &numerics {
+        study.mark(&mut judged);
+    }
     let rows = record_cycle(entry, &resolved)?;
     let t = |key: &str| tr.tr(key).to_string();
     let motor_name =
@@ -266,7 +271,7 @@ pub fn make(
     let unjudged = crate::marks::not_judged(entry, &resolved, nominal.iter().map(|v| (v.check, v.motor)))?;
     let counts = crate::marks::Counts::of(&judged, bands, unjudged.len());
     // A check not judged is no failure: the report says so and which (exit code and sign-off as before).
-    let passed = counts.fail == 0 && counts.fail_within_bounds == 0;
+    let passed = counts.fail == 0 && counts.fail_within_bounds == 0 && counts.undecided == 0;
 
     let mut blocks = vec![Block::Heading(t("report-machine"))];
     let summary = counts.text(tr);
@@ -467,6 +472,7 @@ pub fn make(
     let verdict_rows = judged.iter().filter(|b| b.nominal).map(|b| {
         let v = &b.verdict;
         let within = bands && v.ok && !b.ok;
+        let undecided = v.ok && b.numerical.is_some_and(|n| n.undecided);
         let capped = crate::marks::life_above_cap(v);
         let notes = crate::marks::notes(b, bands, tr).iter().map(|n| n.text(tr)).collect::<Vec<_>>().join("; ");
         (
@@ -476,14 +482,38 @@ pub fn make(
                 if capped { format!("> {:e}", crate::marks::LIFE_CAP_H) } else { number(v.value) },
                 number(v.limit),
                 if capped { "–".into() } else { margin(1.0 - utilisation(v)) },
-                if within { t("report-ok-fails-within-bounds") } else { result(v.ok) },
+                match (within, undecided) {
+                    (true, _) => t("report-ok-fails-within-bounds"),
+                    (_, true) => t("report-undecided"),
+                    _ => result(v.ok),
+                },
                 tr.tr(&origins.verdict(v, &ids).key()).to_string(),
                 notes,
             ],
-            !v.ok || within,
+            !v.ok || within || undecided,
         )
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
+
+    blocks.push(Block::Heading(t("report-numerics")));
+    if let Some(study) = &numerics {
+        blocks.push(Block::Text(t("report-numerics-text")));
+        let order = |n: &crate::numerics::Numerical| n.order.map_or("–".into(), |p| format!("{p:.1}"));
+        let error = |n: &crate::numerics::Numerical| format!("± {:.1e}", n.error);
+        let figures = study.figures.iter().map(|f| {
+            let unit = f.unit(f.motor.is_some_and(|k| sim.machine.motor_linear(k)));
+            let name = format!("{} [{unit}]", tr.tr(&f.key()));
+            (vec![name, motor_name(f.motor), number(f.value), error(&f.numerical), order(&f.numerical)], false)
+        });
+        let checks = study.checks.iter().map(|(v, n)| {
+            let name = check(&Band::of(v.clone()));
+            (vec![name, motor_name(v.motor), number(v.value), error(n), order(n)], n.undecided)
+        });
+        let head = ["report-quantity", "report-motor", "report-value", "report-numerical-error", "report-order"];
+        blocks.push(Block::Table(head.map(t).to_vec(), figures.chain(checks).collect()));
+    } else {
+        blocks.push(Block::Text(t("report-numerics-unchecked")));
+    }
     // The formulas, of a run of their own: the verdicts' keeps no figures.
     let load = crate::analysis::configured_cycle(entry, &resolved);
     if let Ok(load) = load {

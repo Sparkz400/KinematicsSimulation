@@ -20,6 +20,7 @@ obstacles = []
 [sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # Parts by name from the catalogue in catalog/, as for every machine (see docs/config-reference.md). "" names none: the
 # numbers below are the parts' own, written out (motor 1FK2103-2AH at 400 V, converter 6SL3210-5HE10-4UF0).

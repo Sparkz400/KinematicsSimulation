@@ -1033,6 +1033,9 @@ impl Machine for MoverTrack {
     fn own_legs(&self) -> bool {
         self.inner.own_legs()
     }
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.inner.behind_gearbox_efficiency(motor)
+    }
     fn leg_lines(&self, tool_pose: &[f64]) -> Vec<sim_core::Leg> {
         self.inner.leg_lines(tool_pose)
     }

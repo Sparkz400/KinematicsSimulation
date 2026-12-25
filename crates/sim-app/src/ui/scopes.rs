@@ -5,7 +5,7 @@ use super::*;
 use egui::CursorIcon;
 use egui::text::{LayoutJob, TextFormat};
 use sim_app::formula::{FUNCTIONS, Formula, respelled};
-use sim_app::scope_math::LineOf;
+use sim_app::scope_math::{LineOf, columns};
 
 /// How near the pointer must be to a cursor to take hold of it, points.
 const GRIP: f32 = 6.0;
@@ -164,12 +164,31 @@ pub fn scopes(ui: &mut Ui, model: &Model, timeline: Timeline, panels: PanelState
             cursor_row(ui, model, cursors, &shown, actions);
         }
         for chunk in shown.chunks(per_row) {
+            // Of a row out of sight only the titles are there (for a screen reader), as high as it was last: its plots took
+            // as long as those seen.
+            let known = ui.id().with(("row", chunk[0].id, per_row));
+            let top = ui.cursor().top();
+            if let Some(height) = ui.data(|d| d.get_temp::<f32>(known)) {
+                let row = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + height);
+                if !ui.is_rect_visible(row) {
+                    ui.columns(per_row, |columns| {
+                        for (scope, ui) in chunk.iter().zip(columns.iter_mut()) {
+                            title(ui, scope);
+                        }
+                    });
+                    let left = row.bottom() - ui.cursor().top();
+                    ui.allocate_space(egui::vec2(row.width(), left.max(0.0)));
+                    continue;
+                }
+            }
             ui.columns(per_row, |columns| {
                 for (scope, ui) in chunk.iter().zip(columns.iter_mut()) {
                     one(ui, model, timeline, scope, actions);
                 }
             });
             ui.add_space(4.0);
+            let height = ui.cursor().top() - top - ui.spacing().item_spacing.y;
+            ui.data_mut(|d| d.insert_temp(known, height));
         }
     });
 }
@@ -184,9 +203,13 @@ pub fn scopes_apart(ui: &mut Ui, model: &Model, panels: PanelState, actions: &mu
     });
 }
 
+fn title(ui: &mut Ui, scope: &Shown) {
+    ui.label(RichText::new(&scope.title).strong());
+}
+
 fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
-    ui.label(RichText::new(&scope.title).strong());
+    title(ui, scope);
     let points =
         |line: &Drawn| -> Vec<[f64; 2]> { line.trace.points.iter().map(|[t, v]| [*t, v * scope.scale]).collect() };
     let cursors = model.math.cursors;
@@ -201,8 +224,12 @@ fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &
         .x_axis_label(tr("ui-time"))
         .allow_drag(held.is_none())
         .show(ui, |plot| {
+            let (seen, size) = (plot.plot_bounds(), plot.response().rect.size() * plot.ctx().pixels_per_point());
+            // A quarter of a pixel, in the lines' own unit.
+            let off = 0.25 * seen.height() / f64::from(size.y) / scope.scale;
             for line in &scope.lines {
-                let points = points(line);
+                let mut points = columns(&line.trace.points, [seen.min()[0], seen.max()[0]], size.x.into(), off);
+                points.iter_mut().for_each(|p| p[1] *= scope.scale);
                 shapes(plot, &points, line.color);
                 let drawn = Line::new(line.name.clone(), points).color(line.color);
                 plot.line(if line.reference {

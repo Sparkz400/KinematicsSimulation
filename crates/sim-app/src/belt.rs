@@ -101,6 +101,13 @@ fn mesh_turn(points: &[Vec3], pitch: f32, part: &Part) -> Option<Quat> {
     Some(Quat::from_rotation_y((turns - turns.round()) / teeth * std::f32::consts::TAU))
 }
 
+/// How many teeth, `pitch` apart, a belt went on by along itself between two pictures: its teeth are counted from where it
+/// begins.
+fn went(before: &[Vec3], now: &[Vec3], pitch: f32) -> f32 {
+    let along = (now[1] - now[0]).normalize_or_zero();
+    (now[0] - before[0]).dot(along).abs() / pitch
+}
+
 /// A cut belt: its longest strip, the lowest of those about as long, parted in the middle, with both ends hanging. (How
 /// they hang is drawn, not computed.) Its points and colours, and the strip between the two ends, where there is no belt.
 fn cut(points: &[Vec3], colours: &[Color]) -> (Vec<Vec3>, Vec<Color>, usize) {
@@ -126,8 +133,9 @@ fn cut(points: &[Vec3], colours: &[Color]) -> (Vec<Vec3>, Vec<Color>, usize) {
 }
 
 /// The band through `points` (Bevy's coordinates), `width` wide, each strip between two of them in its own colour, none
-/// on the strip `gap`; its teeth `pitch` apart.
-pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Option<usize>) -> Mesh {
+/// on the strip `gap`; its teeth `pitch` apart. A `fast` one has its teeth's mean, which fill half their height, in their
+/// place (`crate::motion`).
+pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Option<usize>, fast: bool) -> Mesh {
     let strips: Vec<(Vec3, f32)> =
         points.windows(2).map(|p| ((p[1] - p[0]).normalize_or(Vec3::X), p[0].distance(p[1]))).collect();
     // The belt runs in a plane: the sum of its turns' axes stands on it, on the side that says which way it goes round,
@@ -173,6 +181,14 @@ pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Opt
             index.extend([first, first + 2, first + 1, first + 1, first + 2, first + 3]);
         };
         let (out, root, tip) = (-BACK, 0.0, TOOTH);
+        if fast {
+            let mean = tip / 2.0;
+            face((out, -1.0), (out, 1.0), [-na, -nb], [TEETH_SOLID; 2]);
+            face((mean, 1.0), (mean, -1.0), [na, nb], [TEETH_SOLID; 2]);
+            face((out, 1.0), (mean, 1.0), [across; 2], [TEETH_SOLID; 2]);
+            face((mean, -1.0), (out, -1.0), [-across; 2], [TEETH_SOLID; 2]);
+            continue;
+        }
         face((out, -1.0), (out, 1.0), [-na, -nb], [TEETH_SOLID; 2]);
         face((root, 1.0), (root, -1.0), [na, nb], [TEETH_SOLID; 2]);
         face((tip, 1.0), (tip, -1.0), [na, nb], [TEETH_TOP; 2]);
@@ -193,6 +209,7 @@ pub struct Drawn {
     mesh: Handle<Mesh>,
     points: Vec<Vec3>,
     colours: Vec<Color>,
+    fast: bool,
 }
 
 /// Draws the belts of the scene shown, each where its strips are now, in their colours (tension, warmth, load).
@@ -253,19 +270,22 @@ pub fn sync_belts(
                     belt.set_if_neq(Belt(run));
                 }
                 // Only what moved or changed colour is sent to the graphics card again.
-                if (&old.points, &old.colours) != (&points, &colours) {
-                    let _ = meshes.insert(&old.mesh, band(&points, width, pitch, &colours, gap));
+                let fast = state.overlays.blur
+                    && state.posed.is_none()
+                    && crate::motion::belt(old.fast, went(&old.points, &points, pitch));
+                if (&old.points, &old.colours, old.fast) != (&points, &colours, fast) {
+                    let _ = meshes.insert(&old.mesh, band(&points, width, pitch, &colours, gap, fast));
                     // Its box moved with it, by which the camera decides what it sees.
                     commands.entity(old.entity).remove::<bevy::camera::primitives::Aabb>();
-                    (old.points, old.colours) = (points, colours);
+                    (old.points, old.colours, old.fast) = (points, colours, fast);
                 }
             }
             None => {
-                let mesh = meshes.add(band(&points, width, pitch, &colours, gap));
+                let mesh = meshes.add(band(&points, width, pitch, &colours, gap, false));
                 let entity = commands
                     .spawn((Belt(run), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default()))
                     .id();
-                drawn.push(Drawn { entity, mesh, points, colours });
+                drawn.push(Drawn { entity, mesh, points, colours, fast: false });
             }
         }
     }
@@ -320,16 +340,15 @@ mod tests {
         near(hung[gap], 0.65, -0.25);
         near(hung[gap + 1], 0.35, -0.25);
         assert_eq!((&hung[..3], &hung[hung.len() - 2..]), (&points[..3], &points[3..]));
-        let faces = |gap| band(&hung, 0.02, 0.005, &tints, gap).count_vertices();
+        let faces = |gap| band(&hung, 0.02, 0.005, &tints, gap, false).count_vertices();
         assert_eq!(faces(None) - faces(Some(gap)), 20, "five faces of four corners");
     }
 
     /// The teeth are as far apart as the config says, on the belt and on its pulleys: 8 mm here, not the 5 mm of old.
     #[test]
     fn the_teeth_have_the_configs_pitch() {
-        // The first machine with a toothed belt; no machine is named outside its crate.
-        let belted = |m: &sim_core::MachineEntry| m.config().f64("belt.tooth_pitch_m").is_ok();
-        let entry = sim_machines::MACHINES.iter().copied().find(belted).unwrap();
+        let entry =
+            sim_machines::MACHINES.iter().copied().find(|m| m.config().f64("belt.tooth_pitch_m").is_ok()).unwrap();
         let mut config = entry.config();
         config.set("belt.tooth_pitch_m", toml::Value::Float(0.008)).unwrap();
         let mut scene = Scene::default();
@@ -388,7 +407,7 @@ mod tests {
     #[test]
     fn a_belts_teeth_face_inwards_and_count_from_its_start() {
         let corners = [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]].map(|[x, y]: [f32; 2]| Vec3::new(x, y, 0.0));
-        let mesh = band(&corners, 0.02, 0.005, &[Color::BLACK; 3], None);
+        let mesh = band(&corners, 0.02, 0.005, &[Color::BLACK; 3], None, false);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
             panic!("no texture coordinates")
@@ -402,8 +421,29 @@ mod tests {
         assert!((last - 60.0).abs() < 1e-3, "{last}");
         // The other way round, the teeth change sides with the turn.
         let back: Vec<Vec3> = corners.iter().rev().copied().collect();
-        let mesh = band(&back, 0.02, 0.005, &[Color::BLACK; 3], None);
+        let mesh = band(&back, 0.02, 0.005, &[Color::BLACK; 3], None, false);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
         assert!(points.iter().all(|p| p[1] < 0.1 + BACK + 1e-6), "the back outside, the teeth inside");
+    }
+
+    /// By hand, 144 pictures a second: at 3 m/s a belt goes on by 20.8 mm, 4.2 teeth of 5 mm, so its mean is drawn: without
+    /// teeth, half as high (0.8 of 1.6 mm). At 0.3 m/s it goes 2.1 mm, 0.42 teeth: as it was; at 0.2 m/s 0.28: its teeth.
+    #[test]
+    fn a_belts_teeth_too_fast_to_follow_are_their_mean() {
+        let at = |x: f32| vec![Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 0.0, 0.0)];
+        let teeth = |speed: f32| went(&at(0.2), &at(0.2 - speed / 144.0), 0.005);
+        assert!((teeth(3.0) - 4.167).abs() < 1e-3);
+        // Its other motion, across, is none along itself.
+        assert_eq!(went(&at(0.2), &[Vec3::new(0.2, 0.1, 0.0), Vec3::new(1.2, 0.1, 0.0)], 0.005), 0.0);
+        for (speed, was, is) in [(3.0, false, true), (0.3, false, false), (0.3, true, true), (0.2, true, false)] {
+            assert_eq!(crate::motion::belt(was, teeth(speed)), is, "{speed} m/s");
+        }
+        let high = |fast| {
+            let mesh = band(&at(0.0), 0.02, 0.005, &[Color::BLACK], None, fast);
+            let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            points.iter().fold(f32::MIN, |h, p| h.max(p[1]))
+        };
+        assert!((high(false) - 0.0016).abs() < 1e-6 && (high(true) - 0.0008).abs() < 1e-6, "{}", high(true));
+        assert_eq!(band(&at(0.0), 0.02, 0.005, &[Color::BLACK], None, true).count_vertices(), 16);
     }
 }
