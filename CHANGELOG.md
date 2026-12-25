@@ -320,6 +320,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - T-gantry: a tool speed set on a sagging beam left out the slope of the beam.
 - Replaying a drive's trace with several rows per controller cycle threw axes against their stops.
 - PLC server: a start refused while a path is planned stays refused when the plan is there.
+- Braking near the voltage limit no longer exceeds the motor's peak torque: in an abrupt stop the rack axis, the arm on a track,
+  the winder and the stacker crane gave up to 1.9 times that.
 - Loops retuned across every bound of their machines, friction on and off: parallel SCARA, D3 delta, screw-driven toggle press, hexapod on cranks.
 
 ## [1.2.0] - 2026-12-22

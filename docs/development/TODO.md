@@ -16,6 +16,11 @@ What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chose
   keep 31.7 and 34.6 degrees at [0.1, 0.05], under the 35 the loops are tuned for; no sweep judges poses beside the
   start's across the bounds. The hexapod keeps 6.10 dB (57.6 degrees) at the lower bound of its screws' damping, where 6 dB
   are asked.
+- No check judges what a gearbox carries in a stop: `gearbox-peak` judges the cycle, `sim-cli stop` no torque. The rack
+  axis's gearbox gets 199 N m in an abrupt stop, 61 N m are allowed in the cycle. The makers' own emergency-stop torque is
+  in the catalogue (`emergency_stop_output_torque_nm`), read by nothing.
+- PLC server: a fault that rebuilds the machine may hold its loop once, as the slack at rest is worked out anew (not
+  tried).
 - The loop measurement can miss a resonance damped below about 0.05 %.
 - Diagnosis: its thresholds were tuned on the twelve machines it was judged on.
 - Time-optimal: the 2 % reserve a slow cycle is judged with is held by a test of the search
