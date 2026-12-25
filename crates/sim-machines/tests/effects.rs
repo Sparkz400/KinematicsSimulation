@@ -876,6 +876,65 @@ fn the_mode_list_shows_the_belt_axis_with_its_gear_in_contact() {
     assert!((rim - 0.0736).abs() < 5e-4 && re[2] == 0.0 && im[2] == 0.0, "{rim} at the rim, {re:?} {im:?}");
 }
 
+/// The app's mode list over every shipped machine and with the effects that add modes: a linearised mode beside a
+/// reported one is the same mode, within 5 % of its frequency, and no two rows show the same one (a symmetric machine's
+/// pair has two shapes); a row without one shows the machine's own shape at the row's frequency. Until 25 December 2026
+/// the oscillation nearest in frequency stood there: beside the H4's tool on its amplifier's spring (76.46 Hz) an arm's
+/// mode of 65.59 Hz, beside the URDF arm's 7.14 and 42.18 Hz 9.11 and 53.12 Hz (its gears wound up by the weight, on K2),
+/// beside the hexapod's pair of 176.81 Hz one shape twice. Two rows have none: the H4's tool on its amplifier alone,
+/// sqrt(k / I) / 2 pi with the slide held, and the belt conveyor's gear, reported with the belt fixed to the drum while the
+/// linearised belt creeps on it (72.4 Hz at a damping ratio of 0.23); with `belt_slip` off it has its partner.
+#[test]
+fn every_listed_mode_has_its_own_shape_or_none() {
+    let with = |id: &str, on: &[&str]| {
+        let entry = sim_machines::find(id).unwrap();
+        let mut cfg = entry.config();
+        on.iter().for_each(|on| cfg.set(&format!("effects.{on}"), true.into()).unwrap());
+        (entry, cfg)
+    };
+    let shipped = sim_machines::MACHINES.iter().map(|entry| (*entry, entry.config()));
+    let more = [
+        with("urdf-arm", &["link_bending"]),
+        with("urdf-arm", &["link_bending", "link_bending_reaction"]),
+        with("urdf-arm", &["base_compliance"]),
+        with("delta-h4", &["arm_bending"]),
+        with("overhead-crane", &["hook_block", "joint_elasticity"]),
+    ];
+    let (conveyor, mut fixed) = with("belt-conveyor", &[]);
+    fixed.set("effects.belt_slip", false.into()).unwrap();
+    let more = more.into_iter().chain([(conveyor, fixed)]);
+    for (entry, cfg) in shipped.chain(more) {
+        let views = sim_components::shapes::mode_views(entry, &cfg, &cfg.f64s("start.pose").unwrap()).unwrap();
+        let mut without = Vec::new();
+        for (i, v) in views.iter().enumerate() {
+            let what = format!("{}: {:.3} Hz, {:?}", entry.id, v.hz, v.linear);
+            assert!(v.has_shape() && v.shape.re.iter().any(|x| *x != 0.0), "{what}");
+            assert!((v.shape.hz / v.hz - 1.0).abs() <= 0.05, "{what}: a shape of {} Hz", v.shape.hz);
+            match v.linear {
+                Some(linear) => assert!((linear.hz / v.hz - 1.0).abs() <= 0.05, "{what}"),
+                None => without.push(v.hz),
+            }
+            // The cosine between two shapes, as complex vectors: 1 for one shape in any scale and phase.
+            let product = |a: &sim_components::shapes::ShownMode, b: &sim_components::shapes::ShownMode| {
+                let of = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+                (of(&a.re, &b.re) + of(&a.im, &b.im)).hypot(of(&a.re, &b.im) - of(&a.im, &b.re))
+            };
+            for other in &views[..i] {
+                let (a, b) = (&v.shape, &other.shape);
+                let same = product(a, b) / (product(a, a) * product(b, b)).sqrt();
+                assert!(same < 0.999, "{what} shows the shape of {:.3} Hz ({same})", other.hz);
+            }
+        }
+        let none: &[f64] = match entry.id {
+            "delta-h4" => &[76.456],
+            "belt-conveyor" if cfg.bool("effects.belt_slip").unwrap() => &[64.092],
+            _ => &[],
+        };
+        let as_told = without.len() == none.len() && without.iter().zip(none).all(|(a, b)| (a - b).abs() < 0.01);
+        assert!(as_told, "{}: {without:?}", entry.id);
+    }
+}
+
 /// The fit's twist of a train (`Machine::twist_at`) behind a screw whose stiffness follows the nut is the spring's where
 /// the nut is, the rotor's angle over the ratio: the screw axis (fixed-supported, fixed bearing at -0.1 m, root
 /// 21.744 mm, E A = 2.06e11 pi 0.021744^2 / 4 = 7.6496e7 N) with 1 N m at the motor and the nut 0.1 and 0.3 m along twists more at

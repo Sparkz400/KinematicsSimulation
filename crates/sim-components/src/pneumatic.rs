@@ -1490,6 +1490,13 @@ impl Machine for Pneumatic {
     fn modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
         self.inner.modes(self.own(tool_pose))
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(sim_core::Mode, Vec<f64>)> {
+        let mut modes = self.inner.mode_shapes(self.own(tool_pose));
+        for (_, shape) in modes.iter_mut().filter(|(_, shape)| !shape.is_empty()) {
+            shape.resize(self.state_len(), f64::NAN);
+        }
+        modes
+    }
     fn sway_modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
         self.inner.sway_modes(self.own(tool_pose))
     }
