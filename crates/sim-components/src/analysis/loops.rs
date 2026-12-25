@@ -154,9 +154,9 @@ pub struct LoopMargins {
     /// The loop hammers across its gearbox's play (`backlash_hammering`), which the response does not show; `None`
     /// from `loop_margins` alone, `velocity_loop_margins` runs the check.
     pub hammering: Option<Hammering>,
-    /// With a gearbox's play in the loop: by how much the gain may rise before the loop hammers across it, in dB, the
-    /// describing function's margin (`play_margin`). NaN without play acting on the loop and from `loop_margins` alone;
-    /// negative: the loop crosses -1 at some amplitude of the swing across the play.
+    /// With a gearbox's play in the loop: by how much the gain may rise before the loop, its friction faded, can
+    /// hammer across it, in dB (`play_margin`). NaN where the play does not limit the gain and from `loop_margins` alone;
+    /// negative: it can as it is, or only its friction keeps it quiet.
     pub play_margin_db: f64,
 }
 
@@ -506,7 +506,7 @@ pub fn velocity_loop_margins(
 }
 
 /// `velocity_loop_margins` without the margin across the play (`play_margin_db` NaN), which is told and not judged and
-/// takes a second response of each loop with a play, measured whole: for what judges `LoopMargins::stable` and the two
+/// takes time runs of a second or more of each loop with a play: for what judges `LoopMargins::stable` and the two
 /// margins alone.
 pub fn judged_loop_margins(
     entry: &MachineEntry,
@@ -538,18 +538,8 @@ fn margins_of(
             runs.push((format!("{path}={value:?}"), changed));
         }
     }
-    let mut configs: Vec<Config> = runs.iter().map(|(_, c)| c.clone()).collect();
-    // With the play: each run once more with the flanks held together, for the margin across the play.
-    let count = configs.len();
+    let configs: Vec<Config> = runs.iter().map(|(_, c)| c.clone()).collect();
     let play = cfg.bool("effects.gearbox_backlash").unwrap_or(false);
-    let told = told && play;
-    if told {
-        for run in 0..count {
-            let mut closed = configs[run].clone();
-            closed.set_text("effects.gearbox_backlash = false")?;
-            configs.push(closed);
-        }
-    }
     let first = &configs[0];
     let frequencies = loop_frequencies(first)?;
     let spacing = frequencies[1] / frequencies[0];
@@ -567,6 +557,8 @@ fn margins_of(
         settled: crate::sim::Snapshot,
         band: Vec<f64>,
         traces: Vec<Trace>,
+        /// For the margin across the play: the traces with the flanks held together, whose load the play hides.
+        held: Vec<Trace>,
         hammering: Vec<Option<Hammering>>,
         amplitudes: Vec<f64>,
     }
@@ -585,23 +577,35 @@ fn margins_of(
             check_cancelled();
             sim.restore(&settled)?;
             traces.push(Trace::record(&mut sim, motor, amplitude));
-            if play && c < count {
+            if play {
                 sim.restore(&settled)?;
                 hammering.push(hammering_from(&mut sim, entry, cfg, motor)?);
             }
         }
-        Ok(Start { settled, band, traces, hammering, amplitudes })
+        let mut held = Vec::new();
+        if told && play {
+            let mut closed = cfg.clone();
+            closed.set_text("effects.gearbox_backlash = false")?;
+            let (mut sim, _) = self::settled(entry, &closed, 0)?;
+            let settled = sim.snapshot();
+            for (motor, &amplitude) in amplitudes.iter().enumerate() {
+                sim.restore(&settled)?;
+                held.push(Trace::record(&mut sim, motor, amplitude));
+            }
+        }
+        Ok(Start { settled, band, traces, held, hammering, amplitudes })
     })
     .into_iter()
     .collect::<Result<Vec<_>, _>>()?;
     // Loops that answer alike are measured once: each (run, motor) with the first one like it.
     let motors = starts[0].traces.len();
     let same = |a: usize, b: usize| {
-        let of = |j: usize, c: usize| &starts[c + j / motors].traces[j % motors];
-        of(a, 0).same(of(b, 0)) && (!told || of(a, count).same(of(b, count)))
+        let (one, other) = (&starts[a / motors], &starts[b / motors]);
+        one.traces[a % motors].same(&other.traces[b % motors])
+            && (one.held.is_empty() || one.held[a % motors].same(&other.held[b % motors]))
     };
     let (mut distinct, mut as_measured): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
-    for j in 0..count * motors {
+    for j in 0..configs.len() * motors {
         as_measured.push(distinct.iter().position(|&d| same(d, j)).unwrap_or(distinct.len()));
         if as_measured[j] == distinct.len() {
             distinct.push(j);
@@ -613,27 +617,22 @@ fn margins_of(
         let known =
             known.get(as_measured[motor]).map(|points| (&starts[0].traces[distinct[as_measured[motor]]], &points[..]));
         let start = &starts[run];
-        let of = |c: usize| -> Result<Loop, ConfigError> {
-            Ok(Loop {
-                sim: Sim::new(entry, &configs[c])?,
-                start: &starts[c].settled,
-                motor,
-                amplitude: start.amplitudes[motor],
-                band: &starts[c].band,
-                spacing,
-                measured: Vec::new(),
-            })
+        let mut lp = Loop {
+            sim: Sim::new(entry, &configs[run])?,
+            start: &start.settled,
+            motor,
+            amplitude: start.amplitudes[motor],
+            band: &start.band,
+            spacing,
+            measured: Vec::new(),
         };
-        let mut lp = of(run)?;
-        let points = lp.response(&start.traces[motor], known)?;
-        let deciding = lp.measured.clone();
-        let play_margin_db = if told {
-            let held = &starts[count + run].traces[motor];
-            across_the_play(&mut lp, &mut of(count + run)?, [&start.traces[motor], held])?
+        let margins = loop_margins(&lp.response(&start.traces[motor], known)?);
+        let play_margin_db = if told && play && margins.valid {
+            play_margin(entry, &configs[run], motor, margins.gain_margin_db)?
         } else {
             f64::NAN
         };
-        Ok((LoopMargins { play_margin_db, ..loop_margins(&points) }, deciding))
+        Ok((LoopMargins { play_margin_db, ..margins }, lp.measured))
     };
     let own = distinct.partition_point(|&j| j < motors);
     let mut measured = on_all_cores(own, |d| measure(d, &[])).into_iter().collect::<Result<Vec<_>, _>>()?;
@@ -655,119 +654,59 @@ fn margins_of(
         .collect())
 }
 
-/// `play_margin` of a loop with the play (`play`, as far as its margins took it) and with the flanks held together
-/// (`closed`). Both are measured whole only where a few of the points or the sweep say that the play acts on the loop.
-fn across_the_play(play: &mut Loop, closed: &mut Loop, traces: [&Trace; 2]) -> Result<f64, ConfigError> {
-    const FEW: usize = 6;
-    let mut few = Vec::new();
-    for p in play.measured.iter().step_by(play.measured.len().div_ceil(FEW)) {
-        few.push(closed.measure(p.frequency)?);
-    }
-    if alike(&play.measured, &few) && traces[0].within(traces[1], 1e-3) {
+/// By how much the velocity gain of `motor` may rise before its loop can hammer across its gearbox's play, dB, with
+/// everything in the loop that the time run has (current loop, delays, sampling, the machine): from the gain at
+/// `gain_margin_db`, where the loop is unstable without any play, `backlash_hammering`'s kick starts the swing at the
+/// start pose of `cfg` (`lossless`), and the gain falls by `FALL_DB_S` until it dies (`swings_down_to`). A kick of
+/// another size may need a higher gain to start the swing, none a lower one to keep it. Its friction is off
+/// (`linear::in_motion`): a Coulomb force's first harmonic 4 F / (pi A w) fades as the swing grows, so what friction adds
+/// is not to be counted on. NaN where nothing swings at the first gain, or where the loop swings down to the same gain
+/// with the flanks held together: the play is then not what limits it.
+///
+/// The describing function would tell it from the small-signal response, but only within some 10 %. Taken as the dead
+/// band's kappa(A) on the gear's whole impedance (until 25 December 2026) it was too kind: at a hammering's frequency
+/// the gear's damper c w is larger than its spring k (the five-bar's tool turn at 500 Hz: 245 against 129 N m/rad at the
+/// rotor), and as flanks cannot pull (`Gearbox::torque`) it damps the closing half of each contact only. With that in
+/// the first harmonic the onset is too low instead, by what the 3rd to 7th harmonics add.
+pub fn play_margin(entry: &MachineEntry, cfg: &Config, motor: usize, gain_margin_db: f64) -> Result<f64, ConfigError> {
+    let mut free = crate::linear::in_motion(cfg)?;
+    let top = gain_margin_db.min(PLAY_ROOM_DB);
+    let held = swings_down_to(entry, &free, motor, top)?;
+    free.set_text("effects.gearbox_backlash = true")?;
+    let across = swings_down_to(entry, &free, motor, top)?;
+    Ok(if across.is_nan() || across > held - 4.0 * FALL_DB_S * FALL_WINDOW_S { f64::NAN } else { across })
+}
+
+/// How far from the gain as it is `play_margin` looks, how fast the gain falls, and the windows the swing is watched in.
+const PLAY_ROOM_DB: f64 = 20.0;
+const FALL_DB_S: f64 = 2.0;
+const FALL_WINDOW_S: f64 = 0.05;
+
+/// The gain over the config's, dB, down to which the loop of `motor` keeps swinging once `after_a_sweep`'s kick has
+/// started it at `top` dB: the torque it asks for swings by more in RMS than the margin measurement's test torque. NaN
+/// where it does not at `top`, or only rings out there; -`PLAY_ROOM_DB` where it still does there.
+fn swings_down_to(entry: &MachineEntry, cfg: &Config, motor: usize, top: f64) -> Result<f64, ConfigError> {
+    let step = FALL_DB_S * FALL_WINDOW_S;
+    let mut sim = settled(entry, cfg, 0)?.0;
+    let id = sim.machine.motors().get(motor).ok_or_else(|| ConfigError::Invalid("motor".into()))?.id;
+    let least = loop_amplitude(entry, cfg, id)?;
+    sim.control.scale_velocity_gain(motor, 10f64.powf(top / 20.0));
+    if !(after_a_sweep(&mut sim, motor, 10.0 * least)[2].0 > least) {
         return Ok(f64::NAN);
     }
-    let whole = play.full()?;
-    Ok(least_over_the_swing(&whole[whole.len() / 2..], &closed.full()?))
-}
-
-/// The describing function's gain margin of a velocity loop across its gearbox's play, dB, from the loop measured with
-/// the play (`play`: small signals, the rotor swinging inside it) and with the flanks held together (`closed`, the
-/// config with `effects.gearbox_backlash` off). Two things in the loop depend on the swing's amplitude A. Across the
-/// play the flanks pass their spring's and their damper's force only while in contact (`Gearbox::torque`): over a swing
-/// about it the first harmonic of both is kappa(A) = 1 - (2 / pi) (asin(b / A) + (b / A) sqrt(1 - (b / A)^2)) of the
-/// gear's impedance y (b the half play), 0 inside the play, 1 far beyond it. And the friction on the rotor (its seals,
-/// the gearbox's drag, the mesh), which damps the small-signal measurement (Re(1/P) some 0.2 N m s/rad on the five-bar's
-/// tool turn, three times its J w at 650 Hz), is a Coulomb force whose first harmonic, 4 F / (pi A w), fades as the
-/// swing grows. The margin is taken with it faded: the rotor alone, J_m s (J_m the median of Im(1/P) / w over the upper
-/// half of the play's band), on kappa y to the load J_L (J_m + J_L from the closed plant at its lowest frequency),
-/// 1 / P(kappa) = J_m s + kappa y J_L s / (kappa y + J_L s), y at each frequency from the closed plant (which so holds
-/// the friction's small-signal share, scaled with kappa), and the rest of the loop, C = L / P, from the closed
-/// measurement. The least gain margin (`loop_margins`) of L(kappa) = C P(kappa) over kappa from 1e-3 to 1 (301 values,
-/// log spaced), each on 3000 frequencies over the band (C's log gain and unwrapped phase and y interpolated in log f).
-/// A swing that the friction still damps is quieter: the five-bar's tool turn reads -3.07 dB at 0.08 N m s/rad, so it
-/// would hammer from 0.0562, where the time run (`backlash_hammering`, bisected) hammers from 0.0782 with its friction
-/// and from 0.0478 with it off (the impacts' harmonics and the damper that cannot pull, which the first harmonic leaves
-/// out). NaN where the play does not change the loop (none on that motor: the two measurements within 1e-3 at every
-/// common frequency), where a measurement is not valid, or the inertias do not come out positive.
-pub fn play_margin(play: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
-    if alike(play, closed) { f64::NAN } else { least_over_the_swing(&play[play.len() / 2..], closed) }
-}
-
-/// `play_margin` where the play acts, the rotor's inertia read from `upper`: the play's points in the upper half of the band.
-fn least_over_the_swing(upper: &[LoopPoint], closed: &[LoopPoint]) -> f64 {
-    type Cx = [f64; 2];
-    let mul = |a: Cx, b: Cx| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
-    let div = |a: Cx, b: Cx| {
-        let n = b[0] * b[0] + b[1] * b[1];
-        [(a[0] * b[0] + a[1] * b[1]) / n, (a[1] * b[0] - a[0] * b[1]) / n]
-    };
-    let add = |a: Cx, b: Cx| [a[0] + b[0], a[1] + b[1]];
-    let sub = |a: Cx, b: Cx| [a[0] - b[0], a[1] - b[1]];
-    let valid = |p: &LoopPoint| [p.re, p.im, p.plant[0], p.plant[1]].iter().all(|x| x.is_finite());
-    if upper.is_empty() || closed.len() < 2 || !upper.iter().chain(closed).all(valid) {
-        return f64::NAN;
+    let mut db = top;
+    while db > -PLAY_ROOM_DB {
+        check_cancelled();
+        let mut asked = Vec::new();
+        sim.run(FALL_WINDOW_S, |s| asked.push(s.control.drives[motor].torque_demand));
+        let mean = asked.iter().sum::<f64>() / asked.len() as f64;
+        if (asked.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / asked.len() as f64).sqrt() <= least {
+            break;
+        }
+        db -= step;
+        sim.control.scale_velocity_gain(motor, 10f64.powf(-step / 20.0));
     }
-    let tau = std::f64::consts::TAU;
-    let s = |f: f64| [0.0, tau * f];
-    // The impedance 1 / P = J s of an inertia: J = Im(1 / P) / w.
-    let inertia = |p: &LoopPoint| div([1.0, 0.0], p.plant)[1] / (tau * p.frequency);
-    let mut upper: Vec<f64> = upper.iter().map(inertia).collect();
-    upper.sort_by(f64::total_cmp);
-    let rotor = upper[upper.len() / 2];
-    let load = inertia(closed.iter().min_by(|a, b| a.frequency.total_cmp(&b.frequency)).unwrap()) - rotor;
-    if !(rotor > 0.0 && load > 0.0) {
-        return f64::NAN;
-    }
-    // Per measured frequency: ln f, C's ln gain and unwrapped phase, and y.
-    let mut rows: Vec<(f64, f64, f64, Cx)> = Vec::with_capacity(closed.len());
-    for p in closed {
-        let (sv, plant) = (s(p.frequency), p.plant);
-        let c = div([p.re, p.im], plant);
-        let ls = mul([load, 0.0], sv);
-        let load_side = sub(div([1.0, 0.0], plant), mul([rotor, 0.0], sv));
-        let y = div(mul(load_side, ls), sub(ls, load_side));
-        let raw = c[1].atan2(c[0]);
-        let phase = rows.last().map_or(raw, |r| raw + tau * ((r.2 - raw) / tau).round());
-        rows.push((p.frequency.ln(), c[0].hypot(c[1]).ln(), phase, y));
-    }
-    let (low, high) = (rows[0].0, rows[rows.len() - 1].0);
-    const FINE: usize = 3000;
-    let fine: Vec<(f64, Cx, Cx)> = (0..FINE)
-        .map(|i| {
-            let x = low + (high - low) * i as f64 / (FINE - 1) as f64;
-            let k = rows.partition_point(|r| r.0 <= x).clamp(1, rows.len() - 1);
-            let (a, b) = (&rows[k - 1], &rows[k]);
-            let t = if b.0 > a.0 { ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) } else { 0.0 };
-            let (gain, phase) = ((a.1 + (b.1 - a.1) * t).exp(), a.2 + (b.2 - a.2) * t);
-            (x.exp(), [gain * phase.cos(), gain * phase.sin()], add(a.3, mul([t, 0.0], sub(b.3, a.3))))
-        })
-        .collect();
-    (0..=300)
-        .map(|j| {
-            let kappa = 10f64.powf(-3.0 + 3.0 * j as f64 / 300.0);
-            let points: Vec<LoopPoint> = fine
-                .iter()
-                .map(|&(f, c, y)| {
-                    let (sv, ky) = (s(f), mul([kappa, 0.0], y));
-                    let ls = mul([load, 0.0], sv);
-                    let impedance = add(mul([rotor, 0.0], sv), div(mul(ky, ls), add(ky, ls)));
-                    let plant = div([1.0, 0.0], impedance);
-                    let l = mul(c, plant);
-                    LoopPoint { frequency: f, re: l[0], im: l[1], sensitivity: 1.0 / (1.0 + l[0]).hypot(l[1]), plant }
-                })
-                .collect();
-            loop_margins(&points).gain_margin_db
-        })
-        .fold(f64::INFINITY, f64::min)
-}
-
-/// The play does not change the loop: the two responses of `play_margin` within 1e-3 at every common frequency.
-fn alike(play: &[LoopPoint], closed: &[LoopPoint]) -> bool {
-    closed.iter().all(|c| {
-        play.iter()
-            .find(|p| p.frequency == c.frequency)
-            .is_none_or(|p| (p.re - c.re).hypot(p.im - c.im) <= 1e-3 * c.re.hypot(c.im))
-    })
+    Ok(if db == top { f64::NAN } else { db })
 }
 
 /// A velocity loop that keeps oscillating on its own across a gearbox's play after a kick at rest

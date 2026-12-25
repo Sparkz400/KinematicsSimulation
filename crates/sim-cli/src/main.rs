@@ -2859,8 +2859,8 @@ fn tuning(args: &Args) -> Result<(), Failure> {
 /// motor's least phase margin, gain margin and margin across the play over them is named on stderr with its pose. A row whose
 /// loop is unstable, whose measurement is not valid or that hammers across its gearbox's play (`LoopMargins::stable`)
 /// says FAIL; one that hammers is named on stderr with the frequency and the torque's peak. The column before it is the
-/// describing function's gain margin across the play (`LoopMargins::play_margin_db`, dB; empty where no play acts on the
-/// loop), told and not judged.
+/// margin across the play (`LoopMargins::play_margin_db`, dB; empty where the play is not what limits the gain), told
+/// and not judged.
 fn margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::analysis::{bounds, velocity_loop_margins};
     let (entry, cfg) = machine_and_config(args)?;

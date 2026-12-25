@@ -497,7 +497,8 @@ Fixed (after the second audit, 21 November):
   faded. Five-bar's tool turn: -4.18 dB at 0.08, +3.56 dB at the shipped 0.033 (onset 0.0497); a time run with the
   friction off hammers from 0.048 (within 4 %), with it on from 0.078: the friction still damps the swing, which the
   figure leaves out on the safe side. Told, not judged (the time run stays the verdict); each run is measured once more
-  with the play closed (margins of the five-bar 20.5 to 23.8 s). Since 21 November (review fix) the
+  with the play closed (margins of the five-bar 20.5 to 23.8 s). Since 25 December 2026 it is a time run (onset 0.0457; the
+  describing function was 5 to 8 % too kind, its flanks could pull). Since 21 November (review fix) the
   margins, the margin across the play and the kicks run at every pose the cycle stops at (`margin_poses`; model
   reference, hammering across a backlash), the bounds at the start pose only. The five-bar's tool turn at 0.1 hammers
   hardest over the pick (2.63 N m); its margin across the play is least at the start pose (3.56 dB). The T-gantry's

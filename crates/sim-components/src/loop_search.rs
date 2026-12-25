@@ -81,12 +81,7 @@ impl Trace {
 
     /// The loop answered this sweep as it did `other`'s: the same loop, whatever differs elsewhere in the machine.
     pub fn same(&self, other: &Trace) -> bool {
-        self.within(other, SAME)
-    }
-
-    /// The two torques never differ by more than `share` of the sweep's amplitude.
-    pub fn within(&self, other: &Trace, share: f64) -> bool {
-        let near = |a: f64, b: f64| (a - b).abs() <= share * self.amplitude;
+        let near = |a: f64, b: f64| (a - b).abs() <= SAME * self.amplitude;
         self.usable
             && other.usable
             && self.cycle == other.cycle

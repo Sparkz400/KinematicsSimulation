@@ -2383,6 +2383,12 @@ impl Controller {
         self.motor_params.get(k).unwrap_or(&self.params)
     }
 
+    /// Drive `k`'s velocity gain times `factor`, its integral time kept.
+    pub(crate) fn scale_velocity_gain(&mut self, k: usize, factor: f64) {
+        let p = &mut self.motor_params[k];
+        (p.kp, p.ki) = (p.kp * factor, p.ki * factor);
+    }
+
     /// Every motor encoder without its rounding to counts and its noise, the speed still their difference per cycle
     /// (`DriveParams::speed_from_positions`): for the small-signal loop measurement
     /// (`analysis::velocity_loop_response`), whose test swing at high frequencies is a fraction of a count (a mover's
