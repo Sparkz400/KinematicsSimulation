@@ -590,6 +590,11 @@ braking_module = false
 # torque limit, set off when the ripple's 24 per turn of the rotor crosses the 473 Hz mode of rotor and tool in a
 # traverse, and kept up at a standstill (`sim-cli verdicts parallel-scara --set drive.4.velocity_kp_nm_s_rad=0.1`:
 # motor 4 at 1.58 of its peak torque); 0.06 does not, 0.0443 neither with the catalogue's 10 arcmin play.
+# Since 25 December 2026, with the winding derived from the catalogue and its current loop, both retuned over every bound,
+# friction on and off (`--bands`): Z 0.038 behind 0.6 ms (0.042 behind 0.5 ms left 5.5 dB at the screw's axial mode near
+# 800 Hz; 0.04 behind 0.7 ms 34.7 degrees), at least 36.5 degrees and 6.7 dB; the turn 0.025 with 40 ms (0.033 with
+# 10 ms left 27.3 degrees and 4.0 dB at the 481 Hz of rotor and tool; with 10 ms no gain keeps both margins), at least
+# 37.5 degrees and 6.5 dB. Settling 0.205 mm for 0.191, the turn's error in the dwell 0.34 mrad for 0.09.
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
@@ -622,8 +627,8 @@ rated_speed_rad_s = 471.239
 no_load_speed_rad_s = 981.8 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
-velocity_kp_nm_s_rad = 0.042 # [chosen]
-velocity_filter_s = 0.5e-3 # [chosen]
+velocity_kp_nm_s_rad = 0.038 # [chosen]
+velocity_filter_s = 0.6e-3 # [chosen]
 current_kp_v_a = 312.9 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 current_tn_s = 0.002668 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 back_emf_constant_v_s_rad = 0.6736 # [derived] with the winding
@@ -635,8 +640,8 @@ rated_speed_rad_s = 471.239
 no_load_speed_rad_s = 981.8 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
-velocity_kp_nm_s_rad = 0.033 # [chosen]
-velocity_tn_s = 0.01 # [chosen]
+velocity_kp_nm_s_rad = 0.025 # [chosen]
+velocity_tn_s = 0.04 # [chosen]
 current_kp_v_a = 312.9 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 current_tn_s = 0.002668 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 back_emf_constant_v_s_rad = 0.6736 # [derived] with the winding
