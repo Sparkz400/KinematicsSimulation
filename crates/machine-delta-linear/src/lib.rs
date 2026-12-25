@@ -29,6 +29,10 @@
 //! Q_g,i = -g m_c cos alpha - m_nt g J_zi,   m_c = carriage + r m_rod
 //! ```
 //!
+//! With effects.rod_inertia (on as shipped) each pair is the slender rod it is, of the kinetic energy
+//! m_rod (v_c^2 + v_c . v_p + v_p^2) / 6: a third of its mass at each end and the ends' coupling (`load_at`). Its weight is at its
+//! middle, half at each end, either way.
+//!
 //! The carriage's weight acts on its belt with m_c g cos alpha; the rest, m_c g sin alpha, and what the rods' pull has
 //! across the column, the guide takes (`guide_loads_at`).
 //!
@@ -268,12 +272,14 @@ pub struct LinearDelta {
     cut: [bool; 6],
     elastic: bool,
     g: f64,
-    /// Carriage with its share of the rods; plate with the rest of them; payload.
+    /// Carriage with the rods' inertia at it; plate with theirs; payload.
     m_c: f64,
     m_plate: f64,
-    /// A rod pair, and its share at the carriage.
+    /// A rod pair, the shares of it the inertia puts at the carriage and at the plate, and the mass that couples the two
+    /// (effects.rod_inertia: a sixth of the pair's; 0 lumped).
     m_rods: f64,
-    rod_share: f64,
+    rod_shares: [f64; 2],
+    m_coupled: f64,
     m_payload: f64,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
@@ -397,6 +403,9 @@ impl LinearDelta {
             return Err(ConfigError::Invalid("mass.rod_carriage_share".into()));
         }
         let m_rod = cfg.non_negative("mass.rod_pair_kg")?;
+        // Off where a config written before 24 December 2026 does not name it.
+        let rods = cfg.get("effects.rod_inertia").is_ok() && cfg.bool("effects.rod_inertia")?;
+        let (shares, m_coupled) = if rods { ([1.0 / 3.0; 2], m_rod / 6.0) } else { ([share, 1.0 - share], 0.0) };
         let (radius, top, bottom) =
             (cfg.positive("workspace.radius_m")?, cfg.f64("workspace.top_z_m")?, cfg.f64("workspace.bottom_z_m")?);
         if bottom >= top {
@@ -436,10 +445,11 @@ impl LinearDelta {
             cut: [false; 6],
             elastic: cfg.bool("effects.belt_stretch")?,
             g: if cfg.bool("effects.gravity")? { G } else { 0.0 },
-            m_c: cfg.positive("mass.carriage_kg")? + share * m_rod,
-            m_plate: cfg.positive("mass.plate_kg")? + 3.0 * (1.0 - share) * m_rod,
+            m_c: cfg.positive("mass.carriage_kg")? + shares[0] * m_rod,
+            m_plate: cfg.positive("mass.plate_kg")? + 3.0 * shares[1] * m_rod,
             m_rods: m_rod,
-            rod_share: share,
+            rod_shares: shares,
+            m_coupled,
             m_payload: if cfg.bool("effects.payload")? { cfg.non_negative("mass.payload_kg")? } else { 0.0 },
             payload_share: 1.0,
             brake_engaged: false,
@@ -548,7 +558,8 @@ impl LinearDelta {
             let Some(inv) = inverse(&mass) else { continue };
             let loads = self.guide_loads_of(h, plate.0);
             let scales = |force: V3| -> V3 {
-                let loads = loads(mul(&plate.1, mul(&inv, force)));
+                let carriages = mul(&inv, force);
+                let loads = loads(mul(&plate.1, carriages), carriages);
                 std::array::from_fn(|k| self.friction[k].load_scale(loads[k], 0.0))
             };
             let rest = scales([0.0; 3]);
@@ -614,6 +625,22 @@ impl LinearDelta {
     /// A carriage with its share of the rods.
     pub fn m_carriage(&self) -> f64 {
         self.m_c
+    }
+
+    /// What weighs on a carriage and on the plate: half of each rod pair at each, whatever share their inertia is split by.
+    pub fn weights(&self) -> [f64; 2] {
+        let beyond = self.rod_shares.map(|share| (0.5 - share) * self.m_rods);
+        [self.m_c + beyond[0], self.m_nt() + 3.0 * beyond[1]]
+    }
+
+    /// The force the rods hold the plate with while it accelerates at `acc` and the carriages at `carriages` along their
+    /// columns, the rods' inertia at the plate included.
+    fn plate_force(&self, acc: V3, carriages: V3) -> V3 {
+        let (m, weight) = (self.m_nt(), self.weights()[1] * self.g);
+        std::array::from_fn(|i| {
+            let coupled: f64 = (0..3).map(|k| self.legs.dir[k][i] * carriages[k]).sum();
+            m * acc[i] + self.m_coupled * coupled + if i == 2 { weight } else { 0.0 }
+        })
     }
 
     fn h_min(&self) -> f64 {
@@ -693,54 +720,62 @@ impl LinearDelta {
         self.load_at(&self.plate_motion(h, v))
     }
 
-    /// `load` with the plate known (`plate_motion`).
+    /// `load` with the plate known (`plate_motion`). The rods' coupling m_c v_c . v_p adds m_c (D^T J + J^T D) to M and
+    /// m_c D^T J_x^-1 w to the velocity term, D's columns the columns' directions.
     fn load_at(&self, (_, j, bend): &(V3, M3, V3)) -> (M3, V3, V3) {
         let jt = transpose(j);
-        let m = self.m_nt();
+        let (m, mc, d) = (self.m_nt(), self.m_coupled, &self.legs.dir);
         let mass: M3 = std::array::from_fn(|r| {
-            std::array::from_fn(|c| m * dot(jt[r], jt[c]) + if r == c { self.m_c } else { 0.0 })
+            std::array::from_fn(|c| {
+                m * dot(jt[r], jt[c]) + mc * (dot(d[r], jt[c]) + dot(jt[r], d[c])) + if r == c { self.m_c } else { 0.0 }
+            })
         });
-        let velocity = mul(&jt, bend.map(|x| m * x));
+        let velocity = std::array::from_fn(|r| m * dot(jt[r], *bend) + mc * dot(d[r], *bend));
+        let [at_carriage, at_plate] = self.weights();
         // The carriage's weight along its column (cos alpha); the guide takes the rest.
-        let gravity: V3 = std::array::from_fn(|k| -self.g * self.m_c * self.legs.dir[k][2] - m * self.g * j[2][k]);
+        let gravity: V3 = std::array::from_fn(|k| -self.g * at_carriage * d[k][2] - at_plate * self.g * j[2][k]);
         (mass, velocity, gravity)
     }
 
     /// Each guide's equivalent load (`guide_loads_at`) and its moments Mx, My, Mz in N m, with the plate at p (the pose of
     /// h), or loose.
-    fn guide_loads_now(&self, s: &[f64], p: V3, acc: V3) -> [(f64, V3); 3] {
+    fn guide_loads_now(&self, s: &[f64], p: V3, acc: V3, carriages: V3) -> [(f64, V3); 3] {
         match self.loose_pose(s) {
             Some(pose) => self.loose_guide_loads(s, &pose),
-            None => self.guide_loads_at(self.heights(s).0, p, acc),
+            None => self.guide_loads_at(self.heights(s).0, p, acc, carriages),
         }
     }
 
-    /// Each guide's equivalent load while the plate accelerates at `acc`: what the rods' pull (`Legs::rod_pull`) and the
-    /// carriage's weight have at right angles to the column, F, plus the moments of the pull about the guide's centre.
+    /// Each guide's equivalent load while the plate accelerates at `acc` and the carriages at `carriages`: what the rods' pull
+    /// (`Legs::rod_force`), less what the coupling of the rods' inertia takes of it, m_c acc, and the carriage's weight have at
+    /// right angles to the column, F, plus the moments of the pull about the guide's centre.
     /// The carriage moves along its column only, so its own acceleration loads the belt, not the guide; the plate's
     /// reaches the guide through the rods.
     /// The joints stand at `joint_offset` = (a, b, c) along the column d, outward e_r and tangentially e_t from the
-    /// centre, so the pull f = pull u gives M = o x f, with Mx = M.d, My = M.e_t, Mz = M.e_r (Festo's axes). The
+    /// centre, so the pull f gives M = o x f, with Mx = M.d, My = M.e_t, Mz = M.e_r (Festo's axes). The
     /// catalogue's rows state the combination F / F_max + Mx / Mx_max + My / My_max + Mz / Mz_max <= 1 (F_max
     /// `ratings.guide_max_load_n`), so the equivalent load is P = F + F_max sum |M_i| / M_i,max over the moments with a
     /// rating, which is also the friction's load. The weight acts at the centre and gives no moment.
     /// With the moments, the plate at p (the pose of h).
-    fn guide_loads_at(&self, h: V3, p: V3, acc: V3) -> [(f64, V3); 3] {
-        let pull = self.legs.rod_pull(h, p, self.m_nt(), self.g, acc).unwrap_or([f64::NAN; 3]);
+    fn guide_loads_at(&self, h: V3, p: V3, acc: V3, carriages: V3) -> [(f64, V3); 3] {
+        let needed = self.plate_force(acc, carriages).map(|f| -f);
+        let pull = self.legs.rod_force(h, p, needed).unwrap_or([f64::NAN; 3]);
+        let weight = self.weights()[0] * self.g;
         std::array::from_fn(|k| {
             let (u, d) = (sub(p, self.legs.joint(k, h[k])), self.legs.dir[k]);
-            let f = [pull[k] * u[0], pull[k] * u[1], pull[k] * u[2] - self.m_c * self.g];
+            let rod: V3 = std::array::from_fn(|i| pull[k] * u[i] - self.m_coupled * acc[i]);
+            let f = [rod[0], rod[1], rod[2] - weight];
             let along = dot(f, d);
             let across = norm([f[0] - along * d[0], f[1] - along * d[1], f[2] - along * d[2]]);
-            let (extra, moments) = self.joint_moments(k, u, pull[k]);
+            let (extra, moments) = self.joint_moments(k, rod);
             (across + extra, moments)
         })
     }
 
-    /// `guide_loads_at` without the moments at one place of the plate, for many accelerations of it: there the rods' pull is
-    /// pull = -m J_x^-T (acc + g e_z), and guide k's load |pull_k a_k + b| + |pull_k| c_k, with a_k the rod vector across
-    /// the column, b the carriage's weight across it, and c_k what a unit of pull adds by its moments (`joint_moments`).
-    fn guide_loads_of(&self, h: V3, p: V3) -> impl Fn(V3) -> V3 {
+    /// `guide_loads_at` without the moments at one place of the plate, for many accelerations of it and the carriages: there the
+    /// rods' pull is pull = -J_x^-T `plate_force`, and guide k's load |pull_k a_k - m_c acc_across + b| and what the pull adds by its
+    /// moments (`joint_moments`), with a_k the rod vector across the column and b the carriage's weight across it.
+    fn guide_loads_of(&self, h: V3, p: V3) -> impl Fn(V3, V3) -> V3 + '_ {
         let (rods, _) = self.legs.constraint(h, p);
         let inv = inverse(&rods).unwrap_or([[f64::NAN; 3]; 3]);
         let across = |x: V3, d: V3| -> V3 {
@@ -749,21 +784,23 @@ impl LinearDelta {
         };
         let guide = std::array::from_fn::<_, 3, _>(|k| {
             let d = self.legs.dir[k];
-            (across(rods[k], d), across([0.0, 0.0, -self.m_c * self.g], d), self.joint_moments(k, rods[k], 1.0).0)
+            (across(rods[k], d), across([0.0, 0.0, -self.weights()[0] * self.g], d))
         });
-        let (m, g) = (self.m_nt(), self.g);
-        move |acc| {
-            let force = [-m * acc[0], -m * acc[1], -m * (acc[2] + g)];
+        move |acc, carriages| {
+            let force = self.plate_force(acc, carriages);
             std::array::from_fn(|k| {
-                let ((a, b, c), pull) = (guide[k], inv[0][k] * force[0] + inv[1][k] * force[1] + inv[2][k] * force[2]);
-                norm(std::array::from_fn(|i| pull * a[i] + b[i])) + c * pull.abs()
+                let ((a, b), mc) = (guide[k], self.m_coupled);
+                let pull = -(inv[0][k] * force[0] + inv[1][k] * force[1] + inv[2][k] * force[2]);
+                let coupled = if mc > 0.0 { across(acc, self.legs.dir[k]).map(|x| mc * x) } else { [0.0; 3] };
+                let extra = self.joint_moments(k, std::array::from_fn(|i| pull * rods[k][i] - mc * acc[i])).0;
+                norm(std::array::from_fn(|i| pull * a[i] - coupled[i] + b[i])) + extra
             })
         }
     }
 
-    /// The moments Mx, My, Mz of the pull `pull` of column k's rod pair (the pair's joint at `u` from the plate) about
-    /// the guide's centre, and the load they add to the equivalent load (`guide_loads_at`).
-    fn joint_moments(&self, k: usize, u: V3, pull: f64) -> (f64, V3) {
+    /// The moments Mx, My, Mz of the pull of column k's rod pair on its joint about the guide's centre, and the load they add to
+    /// the equivalent load (`guide_loads_at`).
+    fn joint_moments(&self, k: usize, pull: V3) -> (f64, V3) {
         if self.joint_offset == [0.0; 3] {
             return (0.0, [0.0; 3]);
         }
@@ -773,7 +810,7 @@ impl LinearDelta {
         let e_r = cross(e_t, d);
         let [a, b, t] = self.joint_offset;
         let o = std::array::from_fn(|i| a * d[i] + b * e_r[i] + t * e_t[i]);
-        let m = cross(o, u.map(|x| pull * x));
+        let m = cross(o, pull);
         let moments = [dot(m, d), dot(m, e_t), dot(m, e_r)];
         let reference = self.guide_max_load.unwrap_or(0.0);
         let extra: f64 = (0..3).filter_map(|i| self.guide_moment_max[i].map(|r| moments[i].abs() / r)).sum();
@@ -795,7 +832,7 @@ impl LinearDelta {
 
     /// The friction levels' factor per guide at rest: they are given for a guide under its preload alone.
     fn load_scales(&self, h: V3) -> V3 {
-        let loads = self.guide_loads_of(h, self.pose(h).0)([0.0; 3]);
+        let loads = self.guide_loads_of(h, self.pose(h).0)([0.0; 3], [0.0; 3]);
         std::array::from_fn(|k| self.friction[k].load_scale(loads[k], 0.0))
     }
 
@@ -825,12 +862,12 @@ impl LinearDelta {
         let balance = self.elastic.then(|| self.elastic_balance(s, self.load_at(&plate)));
         let ((p, j, bend), frictions) = (&plate, self.frictions(s));
         let loads = self.guide_loads_of(h, *p);
-        let scales_of = |acc: V3| {
-            let loads = loads(acc);
+        let scales_of = |acc: V3, carriages: V3| {
+            let loads = loads(acc, carriages);
             std::array::from_fn(|k| self.friction[k].load_scale(loads[k], 0.0))
         };
         // The levels are given for a guide under its preload alone: at rest it carries its share of the weight too.
-        let rest = scales_of([0.0; 3]);
+        let rest = scales_of([0.0; 3], [0.0; 3]);
         if self.friction.iter().all(|f| !(f.on && f.load_dependent)) {
             return (rest, balance);
         }
@@ -848,7 +885,7 @@ impl LinearDelta {
                 None => self.rigid_solve_with(s, torque, *scales).acc,
             };
             let along = mul(j, acc);
-            scales_of(std::array::from_fn(|i| along[i] + bend[i]))
+            scales_of(std::array::from_fn(|i| along[i] + bend[i]), acc)
         });
         (scales, balance)
     }
@@ -1025,7 +1062,8 @@ impl LinearDelta {
                 let (mass, ..) = self.load(h, v);
                 let (p, _) = self.pose(h);
                 // The joints stand at h cos alpha.
-                let height = self.m_nt() * p[2] + self.m_c * dot(h, self.legs.dir.map(|d| d[2]));
+                let [at_carriage, at_plate] = self.weights();
+                let height = at_plate * p[2] + at_carriage * dot(h, self.legs.dir.map(|d| d[2]));
                 [0.5 * dot(v, mul(&mass, v)), self.g * height, 0.0]
             }
         };
@@ -1261,8 +1299,9 @@ impl Machine for LinearDelta {
         };
         (0..3).map(leg).collect()
     }
-    /// The plate (with the payload and the rods' share) at the tool, the carriages (with theirs) on their columns, moving
-    /// along them, and each column's pulley and rotor at its top spinning about the horizontal across the column,
+    /// The plate (with the payload) at the tool, the carriages on their columns, moving along them, the rods as the rods they are,
+    /// whatever share of their inertia the dynamics lump (a sixth of each at each end, two thirds at its middle: a slender rod's
+    /// momentum, first moment and angular momentum), and each column's pulley and rotor at its top spinning about the horizontal across the column,
     /// positive as the carriage rises. What does not move is left out (see `FrameMomentum`).
     fn frame_momentum(&self, s: &[f64]) -> Option<sim_core::FrameMomentum> {
         use sim_components::base::{add_point, add_spin};
@@ -1272,8 +1311,20 @@ impl Machine for LinearDelta {
             Some(pose) => self.loose_momentum(s, &pose, &mut f),
             None => {
                 let (p, j) = self.pose(h);
-                add_point(&mut f, self.m_nt(), p, mul(&j, v));
-                self.m_c
+                let pv = mul(&j, v);
+                // What the inertia puts at the carriage and at the plate beyond a rod's sixth at each end.
+                let [at_carriage, at_plate] = self.rod_shares.map(|share| (share - 1.0 / 6.0) * self.m_rods);
+                add_point(&mut f, self.m_nt() - 3.0 * at_plate, p, pv);
+                for i in 0..3 {
+                    let (top, d) = (self.legs.joint(i, h[i]), self.legs.dir[i]);
+                    // The joints as they stand, the plate's radius out.
+                    let (c, sin) = self.legs.azimuth[i];
+                    let out = [self.plate_radius * c, self.plate_radius * sin, 0.0];
+                    let middle = std::array::from_fn(|k| 0.5 * (top[k] + p[k]) + out[k]);
+                    let speed = std::array::from_fn(|k| 0.5 * (d[k] * v[i] + pv[k]));
+                    add_point(&mut f, 2.0 / 3.0 * self.m_rods, middle, speed);
+                }
+                self.m_c - at_carriage
             }
         };
         let rotor_speed = self.rotors(s).1;
@@ -1407,22 +1458,22 @@ impl Machine for LinearDelta {
         self.feedforward_torque_moving(pos, &[0.0; 3], acc, out);
     }
 
-    /// With the speed: h' = J^-1 p', h'' = J^-1 (p'' - J_x^-1 w), and at the carriage m_c h'' + m_nt J^T p'' - Q_g (which
-    /// is M h'' + m_nt J^T J_x^-1 w - Q_g), plus pulley and rotor.
+    /// With the speed: h' = J^-1 p', h'' = J^-1 (p'' - J_x^-1 w), and at the carriage M h'' and the velocity
+    /// term (`load_at`) - Q_g, plus pulley and rotor.
     fn feedforward_torque_moving(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut [f64]) {
         let p = [pos[0], pos[1], pos[2]];
         let h = self.legs.inverse(p).unwrap_or([f64::NAN; 3]);
-        let (_, _, gravity) = self.load(h, [0.0; 3]);
         let (_, j) = self.pose(h);
         let inv = inverse(&j).unwrap_or([[f64::NAN; 3]; 3]);
         let (pv, pa) = ([vel[0], vel[1], vel[2]], [acc[0], acc[1], acc[2]]);
         let v = mul(&inv, pv);
         let bend = self.legs.velocity_term(h, p, v, pv).unwrap_or([f64::NAN; 3]);
         let carriage_acc = mul(&inv, std::array::from_fn(|i| pa[i] - bend[i]));
-        let force = transpose(&j).map(|column| self.m_nt() * dot(column, pa));
+        let (mass, velocity, gravity) = self.load(h, v);
+        let force = mul(&mass, carriage_acc);
         let (r, ratio) = (self.r, self.gearbox.ratio);
         for k in 0..3 {
-            let at_carriage = (self.m_c + self.j_pulley / (r * r)) * carriage_acc[k] + force[k] - gravity[k];
+            let at_carriage = self.j_pulley / (r * r) * carriage_acc[k] + force[k] + velocity[k] - gravity[k];
             out[k] = at_carriage * r / ratio + self.j_rotor * ratio * carriage_acc[k] / r;
         }
     }
@@ -1443,7 +1494,7 @@ impl Machine for LinearDelta {
         self.friction_torques(pos, vel, |i, guide, v, scale| guide.planned(v, &mut bristles[i], scale, dt), out);
     }
 
-    /// Per column, F = m_c h'' + m_nt (J^T p'')_k - Q_g,k on the carriage (without pulley and rotor), T1 - T2 = F, and the
+    /// Per column, F = (M h'')_k + the velocity term - Q_g,k on the carriage (without pulley and rotor), T1 - T2 = F, and the
     /// belt keeps its length: (T1 - P) L1 + (T2 - P) L2 = 0. So T1 = P + F L2 / (L1 + L2), T2 = P - F L1 / (L1 + L2).
     fn rigid_tensions(&self, pos: &[f64], acc: &[f64], out: &mut Vec<f64>) {
         self.rigid_tensions_moving(pos, &[0.0; 3], acc, out);
@@ -1453,16 +1504,17 @@ impl Machine for LinearDelta {
     fn rigid_tensions_moving(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
         let p = [pos[0], pos[1], pos[2]];
         let h = self.legs.inverse(p).unwrap_or([f64::NAN; 3]);
-        let (_, _, gravity) = self.load(h, [0.0; 3]);
         let (_, j) = self.pose(h);
         let inv = inverse(&j).unwrap_or([[f64::NAN; 3]; 3]);
         let (pv, pa) = ([vel[0], vel[1], vel[2]], [acc[0], acc[1], acc[2]]);
-        let bend = self.legs.velocity_term(h, p, mul(&inv, pv), pv).unwrap_or([f64::NAN; 3]);
+        let v = mul(&inv, pv);
+        let bend = self.legs.velocity_term(h, p, v, pv).unwrap_or([f64::NAN; 3]);
         let carriage_acc = mul(&inv, std::array::from_fn(|i| pa[i] - bend[i]));
-        let force = transpose(&j).map(|column| self.m_nt() * dot(column, pa));
+        let (mass, velocity, gravity) = self.load(h, v);
+        let force = mul(&mass, carriage_acc);
         let pre = self.belt.pretension;
         for k in 0..3 {
-            let f = self.m_c * carriage_acc[k] + force[k] - gravity[k];
+            let f = force[k] + velocity[k] - gravity[k];
             let [l1, l2] = self.geo(h[k] - self.h_min());
             out.extend([pre + f * l2 / (l1 + l2), pre - f * l1 / (l1 + l2)]);
         }
@@ -1470,16 +1522,19 @@ impl Machine for LinearDelta {
 
     /// Each carriage guide's load across its rail (`guide_loads_at`) at a tool pose and acceleration: the rods' pull and the
     /// carriage's weight at right angles to the column, at rest under the plate's weight and moving with what accelerating the plate (and payload) takes on
-    /// top, m a, through the same rods; the size of the sum is at most the rest's plus the moving part's.
+    /// top, m a, through the same rods (the carriages' acceleration J^-1 a, without the speed's part, for the rods'
+    /// coupling); the size of the sum is at most the rest's plus the moving part's.
     fn rigid_guide_loads(&self, pos: &[f64], acc: &[f64], out: &mut Vec<[f64; 2]>) {
         let p = [pos[0], pos[1], pos[2]];
         let h = self.legs.inverse(p).unwrap_or([f64::NAN; 3]);
-        let m = self.m_nt();
-        let pull = |a: V3| {
-            let force = [-m * a[0], -m * a[1], -m * (self.g + a[2])];
+        let acc = [acc[0], acc[1], acc[2]];
+        let carriages = inverse(&self.pose(h).1).map_or([f64::NAN; 3], |inv| mul(&inv, acc));
+        let pull = |a: V3, carriages: V3| {
+            let force = self.plate_force(a, carriages).map(|f| -f);
             self.legs.rod_force(h, p, force).unwrap_or([f64::NAN; 3])
         };
-        let (rest, moving) = (pull([0.0; 3]), pull([acc[0], acc[1], acc[2]]));
+        let (rest, moving) = (pull([0.0; 3], [0.0; 3]), pull(acc, carriages));
+        let weight = self.weights()[0] * self.g;
         for k in 0..3 {
             // As `guide_loads`: the part of the rod pull and the carriage's weight at right angles to the column.
             let (u, d) = (sub(p, self.legs.joint(k, h[k])), self.legs.dir[k]);
@@ -1487,11 +1542,12 @@ impl Machine for LinearDelta {
                 let along = dot(f, d);
                 std::array::from_fn::<f64, 3, _>(|i| f[i] - along * d[i])
             };
-            let at_rest = across([rest[k] * u[0], rest[k] * u[1], rest[k] * u[2] - self.m_c * self.g]);
-            let extra = across(u.map(|x| (moving[k] - rest[k]) * x));
+            let at_rest = across([rest[k] * u[0], rest[k] * u[1], rest[k] * u[2] - weight]);
+            let more: V3 = std::array::from_fn(|i| (moving[k] - rest[k]) * u[i] - self.m_coupled * acc[i]);
+            let extra = across(more);
             // The moments of the pull are linear in it, as are the force's parts: they add to both in the same way.
             let (moment_rest, moment_extra) =
-                (self.joint_moments(k, u, rest[k]).0, self.joint_moments(k, u, moving[k] - rest[k]).0);
+                (self.joint_moments(k, u.map(|x| rest[k] * x)).0, self.joint_moments(k, more).0);
             let size = norm(extra) + moment_extra;
             out.push([norm(at_rest) + moment_rest, if dot(extra, at_rest) < 0.0 { -size } else { size }]);
         }
@@ -1771,10 +1827,11 @@ impl Machine for LinearDelta {
     /// the sum of their tensions.
     fn base_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         let (h, v) = self.heights(s);
-        let plate = self.plate_acceleration(s, self.carriage_acceleration(s, torque));
+        let carriages = self.carriage_acceleration(s, torque);
+        let plate = self.plate_acceleration(s, carriages);
         let loose = self.loose_pose(s).is_some();
         // (A loose plate's guides do not ask where the carriages would put it.)
-        let parts = self.guide_loads_now(s, if loose { [0.0; 3] } else { self.pose(h).0 }, plate);
+        let parts = self.guide_loads_now(s, if loose { [0.0; 3] } else { self.pose(h).0 }, plate, carriages);
         let (tensions, gear, guides) = (self.tensions(s), self.gear_output(s, torque), parts.map(|(load, _)| load));
         for k in 0..3 {
             out.extend([
@@ -2001,8 +2058,8 @@ impl Machine for LinearDelta {
             return;
         }
         let h = self.heights(s).0;
-        let (acc, m) = (self.plate_acceleration(s, self.carriage_acceleration(s, torque)), self.m_nt());
-        let needed = std::array::from_fn(|i| m * (acc[i] + if i == 2 { self.g } else { 0.0 }) - self.push[i]);
+        let carriages = self.carriage_acceleration(s, torque);
+        let needed = sub(self.plate_force(self.plate_acceleration(s, carriages), carriages), self.push);
         let (tensions, rods) = (self.tensions(s), self.rod_lines(s));
         let pairs = sim_components::base::rod_pairs(&rods);
         sim_components::base::rod_arrows(&pairs, needed, out);

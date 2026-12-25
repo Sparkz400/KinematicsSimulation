@@ -12,7 +12,7 @@ const N: usize = 9;
 impl LinearDelta {
     pub(super) fn breakable(&self, cfg: &Config) -> Result<Option<Loose>, ConfigError> {
         let rods = (0..6).map(|r| Rod { on: self.joints(r).1, length: self.legs.l, mass: 0.5 * self.m_rods }).collect();
-        let plate = self.m_plate - 3.0 * (1.0 - self.rod_share) * self.m_rods;
+        let plate = self.m_plate - 3.0 * self.rod_shares[1] * self.m_rods;
         Loose::from_config(cfg, &["rod_break"], rods, plate, [0.5 * ROD_WIDTH, self.ground()])
     }
 
@@ -58,7 +58,7 @@ impl LinearDelta {
 
     /// A carriage without its share of the rods.
     fn bare_carriage(&self) -> f64 {
-        self.m_c - self.rod_share * self.m_rods
+        self.m_c - self.rod_shares[0] * self.m_rods
     }
 
     fn carried(&self) -> f64 {
@@ -122,7 +122,7 @@ impl LinearDelta {
         std::array::from_fn(|k| {
             let (d, f) = (self.legs.dir[k], [force[k][0], force[k][1], force[k][2] - self.bare_carriage() * self.g]);
             let along = dot(f, d);
-            let (extra, moments) = self.joint_moments(k, force[k], 1.0);
+            let (extra, moments) = self.joint_moments(k, force[k]);
             (norm(std::array::from_fn(|i| f[i] - along * d[i])) + extra, moments)
         })
     }

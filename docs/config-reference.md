@@ -1203,8 +1203,9 @@ The D2's config ([`machine-delta-d2/default.toml`](../crates/machine-delta-d2/de
 | `workspace.half_width_m` | m | Half the width of the working range; also the x axis range ±half width. In place of the D3's `radius_m` | 0.4, catalogue (Codian: 800 mm) |
 | `workspace.top_z_m` | m | Height of its top below the shoulder axes; the upper end of the z axis range | −0.4, estimate |
 | `workspace.height_edge_m`, `height_centre_m` | m | Its height at the edges and at the centre; the bottom is an arc through both | 0.25 estimate, 0.477 catalogue (Codian: 477 mm) |
-| `mass.upper_arm_kg`, `upper_arm_cg_m`, `upper_arm_inertia_kgm2`, `elbow_kg`, `forearm_pair_kg`, `forearm_elbow_share`, `platform_kg` | | As on the D3 | 1.2, 0.2, 0.064, 0.4, 0.6, 0.6667, 1.0, estimates |
+| `mass.upper_arm_kg`, `upper_arm_cg_m`, `upper_arm_inertia_kgm2`, `elbow_kg`, `forearm_pair_kg`, `forearm_elbow_share`, `platform_kg` | | As on the D3 (the share only with `effects.forearm_inertia` off) | 1.2, 0.2, 0.064, 0.4, 0.6, 0.6667, 1.0, estimates |
 | `mass.payload_kg` | kg | Payload | 5, catalogue (Codian D2-800-S020) |
+| `effects.forearm_inertia` | | Each forearm pair a rigid rod with its rotational inertia, exact for a slender rod in the plane; off (or not named), the lumped model (`mass.forearm_elbow_share`) | true |
 | `joint.min_angle_deg`, `max_angle_deg` | ° | The stops | −60, 85, estimates |
 | `gearbox.backlash_rad` | rad | Backlash of an arm's gearbox | 2.909e-4 (1 arcmin), estimate, bounded 0.5 to 2 arcmin: a reduced-backlash precision planetary. The NRB080-05-20, whose other values the config has (catalogue), has 9 arcmin, with which the cycle fails `settling` (0.85 mm against 0.5 mm) |
 
@@ -1251,7 +1252,7 @@ Without `effects.gravity` the Z motor holds nothing either.
 
 The linear delta's config ([`machine-delta-linear/default.toml`](../crates/machine-delta-linear/default.toml)) has the tables every machine has as T and S have them: `[sim]`, `[parts]`, `[motor]`, `[gearbox]` (here a coupling of ratio 1), `[pulley]`, `[hard_stop]`, `[temperature]`, `[thermal]`, `[thermal_feedback]`, `[drive]`, `[ratings]` (with the guide, pulley-bearing and tooth-load ratings of the EGC-80; no gearbox ratings), `[profile]`, `[bounds]`, `[start]`, `[[cycle.segment]]`, the belt's `[belt]` keys the [belt sections](model-reference.md#belt-sections) read (no tooth meshing or tooth jump), and the effects of the drives and the controller. It has no frame, idler, cable chain or process force. Its own keys:
 
-`[effects]`: `belt_stretch` (off: the rigid reference model), `belt_damping`, `belt_slack`, `belt_mass`, `belt_tooth_stiffness`, `belt_material_damping`, `guide_friction`, `load_dependent_friction` (the guides' levels follow their load across the rail at rest: the rods' pull and, on an inclined column, the carriage's weight across it), `part_heating` (the three guides warm with their loss, and the gearboxes where a config has some; off as shipped), `thermal_feedback` (each guide's viscous friction and each gearbox's efficiency follow its temperature; off as shipped), `belt_pulley_conduction` (with `part_heating`: each belt also gives heat to its two pulleys through the half wrap on each; on as shipped, which moves no figure while `part_heating` is off), `motor_friction`, `gearbox_backlash`, `gearbox_efficiency`, `torque_ripple`, `temperature`, `hard_stops` (the carriages' stroke ends), `holding_brake`, as on the single axis; the shipped values as there, `belt_tooth_stiffness`, `belt_material_damping` and `temperature` off.
+`[effects]`: `belt_stretch` (off: the rigid reference model), `rod_inertia` (each rod pair a rigid rod with its rotational inertia; off, `mass.rod_carriage_share`), `belt_damping`, `belt_slack`, `belt_mass`, `belt_tooth_stiffness`, `belt_material_damping`, `guide_friction`, `load_dependent_friction` (the guides' levels follow their load across the rail at rest: the rods' pull and, on an inclined column, the carriage's weight across it), `part_heating` (the three guides warm with their loss, and the gearboxes where a config has some; off as shipped), `thermal_feedback` (each guide's viscous friction and each gearbox's efficiency follow its temperature; off as shipped), `belt_pulley_conduction` (with `part_heating`: each belt also gives heat to its two pulleys through the half wrap on each; on as shipped, which moves no figure while `part_heating` is off), `motor_friction`, `gearbox_backlash`, `gearbox_efficiency`, `torque_ripple`, `temperature`, `hard_stops` (the carriages' stroke ends), `holding_brake`, as on the single axis; the shipped values as there, `belt_tooth_stiffness`, `belt_material_damping` and `temperature` off.
 
 `[geometry]` (estimates, bounded but the stroke and the stop)
 
@@ -1283,7 +1284,7 @@ The linear delta's config ([`machine-delta-linear/default.toml`](../crates/machi
 | --- | --- | --- | --- |
 | `carriage_kg` | kg | A carriage (EGC-80 slide) with its ball studs | 1.3 |
 | `rod_pair_kg` | kg | A pair of rods with their ball cups | 0.35 |
-| `rod_carriage_share` | share | The share of a pair's mass counted at its carriage, the rest at the plate (0 to 1) | 0.5 |
+| `rod_carriage_share` | share | The share of a pair's mass counted at its carriage, the rest at the plate (0 to 1), with `effects.rod_inertia` off (or not named) | 0.5 |
 | `plate_kg` | kg | The plate (front unit without rotary drive) | 0.8 |
 | `payload_kg` | kg | Payload, with `effects.payload` | 1.0, catalogue (EXPT rated load at the highest dynamics) |
 

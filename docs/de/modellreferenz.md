@@ -1190,13 +1190,17 @@ Ellbogen    c_i(θ) = (s_i (e + L_a cos θ), −L_a sin θ)
 invers      x′ = s_i x,  A = −2 L_a (x′ − e),  B = 2 L_a z,  C = (x′ − e)² + z² + L_a² − L_b²,  θ = 2 atan((−B − sqrt(A² + B² − C²)) / (C − A))
 direkt      der untere der beiden Punkte im Abstand L_b von beiden Ellbogen (zwei Kreise)
 Jacobi      2 × 2: J_x Zeilen u_i = p − c_i, J_q = diag(u_i · ∂c_i/∂θ_i), J = J_x⁻¹ J_q; Konditionszahl aus den Eigenwerten von JᵀJ in geschlossener Form
-Dynamik     m_nt = m_plate + m_payload + 2 (1 − s) m_fb,  M = I_b · 1 + m_nt JᵀJ   (I_b wie beim D3)
+Dynamik     m_nt = m_plate + m_payload + 2 (1 − s) m_fb,  M = I_b · 1 + m_nt JᵀJ + m_e (EᵀJ + JᵀE)   (I_b wie beim D3)
+            v = (m_nt Jᵀ + m_e Eᵀ) J_x⁻¹ w + m_e Jᵀ Σ_i ∂²c_i/∂θ² θ̇_i²,   die Spalten von E ∂c_i/∂θ_i
+            Stäbe (effects.forearm_inertia): s am Ellbogen und 1 − s an der Platte beide 1/3, m_e = m_fb/6; zusammengefasst: m_e = 0
             Gewicht: Q_g,i = g m_LG,w cos θ_i − m_w g J_zi,  m_LG,w = m_arm l_cg + L_a (m_elbow + m_fb / 2),  m_w = m_plate + m_payload + m_fb
 ```
 
 Die Gelenke, das elastische und das starre Modell (10 und 6 Zustände), die Vorsteuerung, die Signale (`arm.1/2.angle`, `gearbox.1/2.output_torque`, `kinematics.condition`), die Effektansichten, die Erwärmung der Bauteile und die Ablehnungen (`error-delta-*`) sind die des D3. **Arbeitsbereich**: das Band |x| ≤ `workspace.half_width_m` unter `top_z_m`, sein Boden ein Bogen durch beide Ränder `height_edge_m` und die Mitte `height_centre_m` unter der Oberkante. **Statisches Halten und Stabilität**: Von konstanten Motormomenten gehalten ist die senkrechte Form der Platte im oberen Teil des Bereichs instabil, −3,778 N m/rad in der Mitte des Standardbereichs (638,5 mm unter den Schultern), +7,428 N m/rad bei 788,5 mm; die seitliche Form ist stabil (13,714 und 19,125 N m/rad; das Gewicht der Unterarme zur Hälfte an jedem Ende). Die verlustfreien Konfigurationen der Standardprüfungen legen Bereich, Start und Zyklus 150 mm tiefer. `Machine::setpoint_slack` ist `rest_sag` über 41 Spalten des Bereichs: 0,340 mm mit dem mitgelieferten SP+ 100 und seinen 2,25 Winkelminuten Spiel (in der Simulation in Ruhe in sechs Lagen höchstens 0,287 mm gefunden, `the_setpoint_slack_covers_the_sag_at_rest`). Das D2 gibt keine Eigenformen an.
 
-Das Modell nimmt die Platte als waagerecht gehalten. Die 3D-Ansicht zeichnet jedes Unterarmpaar als zwei Stäbe im Abstand längs y, wie beim D3; in der Ebene braucht eine Platte auf zwei Beinen ein Parallelogramm in der x-z-Ebene (oder ein drittes Glied), das sie am Drehen um y hindert, was wirkliche D2 haben. Die Szene: ein Grundträger, je Arm ein Quader für Motor und Getriebe mit dem Rotorbalken, der Arm, die beiden Stäbe, die Platte und die Nutzlast; die Kollisionskörper sind die Platte und die Nutzlast. Nicht modelliert: die Drehträgheit der Unterarme (die Stäbe des D3 haben sie, `effects.forearm_inertia`), elastische Glieder, Reibung in den Kugelgelenken, Kollisionen zwischen den Gliedern.
+Das Modell nimmt die Platte als waagerecht gehalten. Die 3D-Ansicht zeichnet jedes Unterarmpaar als zwei Stäbe im Abstand längs y, wie beim D3; in der Ebene braucht eine Platte auf zwei Beinen ein Parallelogramm in der x-z-Ebene (oder ein drittes Glied), das sie am Drehen um y hindert, was wirkliche D2 haben. Die Szene: ein Grundträger, je Arm ein Quader für Motor und Getriebe mit dem Rotorbalken, der Arm, die beiden Stäbe, die Platte und die Nutzlast; die Kollisionskörper sind die Platte und die Nutzlast. **Trägheit der Unterarme** (`effects.forearm_inertia`, in den mitgelieferten Konfigurationen seit dem 24. Dezember 2026 an): Jedes Unterarmpaar ist ein schlanker Stab mit der kinetischen Energie (m_fb/6)(|ċ|² + ċ·ṗ + |ṗ|²), wie beim D3; sein Gewicht sitzt so oder so in seiner Mitte. Zusammengefasst, 2/3 am Ellbogen und 1/3 an der Platte, brauchten 10 m/s² zur Seite in der Mitte 1,00138 N m von jedem Motor gegen 0,96257 N m mit Stäben (`a_sideways_acceleration_at_the_centre_takes_the_rods_inertia_worked_out_by_hand`).
+
+Nicht modelliert: elastische Glieder, Reibung in den Kugelgelenken, Kollisionen zwischen den Gliedern.
 
 ## Linear-Delta
 
@@ -1224,19 +1228,22 @@ Aufrecht hebt das gleiche Heben aller drei Wagen die Platte ebenso: Die z-Zeile 
 
 ### Dynamik
 
-Die Masse m_rod jedes Stabpaars wird geteilt: Ein Anteil s (`mass.rod_carriage_share`, als Vorgabe 1/2) bewegt sich mit seinem Wagen, der Rest mit der Platte. Die Drehträgheit der Stäbe ist weggelassen. Dann ist
+**Trägheit der Stäbe** (`effects.rod_inertia`, in den mitgelieferten Konfigurationen seit dem 24. Dezember 2026 an): Jedes Stabpaar der Masse m_rod ist ein schlanker Stab zwischen seinem Wagen (Geschwindigkeit ḣ_i d_i) und der Platte (ṗ) mit der kinetischen Energie (m_rod/6)(ḣ_i² + ḣ_i d_i·ṗ + |ṗ|²): ein Drittel an jedem Ende und m_e = m_rod/6 zwischen ihnen. Sein Gewicht sitzt in seiner Mitte, zur Hälfte an jedem Ende. Mit D, dessen Spalten die Richtungen d_i der Säulen sind, ist
 
 ```text
-m_c  = m_carriage + s m_rod,   m_nt = m_plate + m_payload + 3 (1 − s) m_rod
-M(h) ḧ = F_belt + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop
-M = m_c · 1 + m_nt JᵀJ,   Q_g,i = −g m_c cos α − m_nt g J_zi
+m_c  = m_carriage + m_rod/3,   m_nt = m_plate + m_payload + m_rod,   m_e = m_rod/6
+m_cw = m_carriage + m_rod/2,   m_w  = m_plate + m_payload + 3 m_rod/2          (was wiegt)
+M(h) ḧ = F_belt + Q_g − (m_nt Jᵀ + m_e Dᵀ) J_x⁻¹ w − F_guide + F_stop
+M = m_c · 1 + m_nt JᵀJ + m_e (DᵀJ + JᵀD),   Q_g,i = −g m_cw cos α − m_w g J_zi
 ```
 
-exakt für das zusammengefasste Modell wie beim D3 (V = g (m_nt z + m_c cos α Σ h_i)): Das Gewicht des Wagens wirkt mit m_c g cos α auf seinen Riemen, der Rest, m_c g sin α, auf seine Führung. Jede Säule ist eine Riemenachse wie an der [Einzelachse](#einzelachse), aufrecht mit ihrem Motor oben: Abschnitt 1 läuft von der Motorscheibe gerade hinunter zum Wagen (Länge span + stroke − x), Abschnitt 2 von der Motorscheibe hinunter um eine Umlenkrolle und hinauf zum Wagen (3 span + stroke + x); der Riemen zieht den Wagen mit T₁ − T₂ hinauf und dreht die Scheibe mit r (m₂ − m₁), den Materialkräften der [Riemenabschnitte](#riemenabschnitte). Die Führung jedes Wagens ist ein [LuGre-Kontakt](#führungsreibung-lugre). Ihre Last quer zur Schiene ist, was der Zug der Stäbe und das Gewicht des Wagens rechtwinklig zur Säule haben:
+Aus gilt das zusammengefasste Modell: Ein Anteil s (`mass.rod_carriage_share`, als Vorgabe 1/2) von m_rod bewegt sich mit seinem Wagen, der Rest mit der Platte, m_c = m_carriage + s m_rod, m_nt = m_plate + m_payload + 3 (1 − s) m_rod, m_e = 0. Waagerecht gehoben geben beide dasselbe; zur Seite, aus der Ruhe in der Mitte, brauchen 10 m/s² 38,322 N von Wagen 1 gegen 41,186 N zusammengefasst (`a_sideways_acceleration_takes_the_rods_inertia_worked_out_by_hand`).
+
+V = g (m_w z + m_cw cos α Σ h_i): Das Gewicht des Wagens wirkt mit m_cw g cos α auf seinen Riemen, der Rest, m_cw g sin α, auf seine Führung. Jede Säule ist eine Riemenachse wie an der [Einzelachse](#einzelachse), aufrecht mit ihrem Motor oben: Abschnitt 1 läuft von der Motorscheibe gerade hinunter zum Wagen (Länge span + stroke − x), Abschnitt 2 von der Motorscheibe hinunter um eine Umlenkrolle und hinauf zum Wagen (3 span + stroke + x); der Riemen zieht den Wagen mit T₁ − T₂ hinauf und dreht die Scheibe mit r (m₂ − m₁), den Materialkräften der [Riemenabschnitte](#riemenabschnitte). Die Führung jedes Wagens ist ein [LuGre-Kontakt](#führungsreibung-lugre). Ihre Last quer zur Schiene ist, was der Zug der Stäbe und das Gewicht des Wagens rechtwinklig zur Säule haben:
 
 ```text
-Platte          m_nt p̈ = −m_nt g e_z − J_xᵀ λ        (Kraft des Stabpaars i auf seinen Wagen: λ_i u_i)
-Führungslast    G_i = |f_i − (f_i · d_i) d_i|,   f_i = λ_i u_i − m_c g e_z
+Platte          m_nt p̈ + m_e D ḧ = −m_w g e_z − J_xᵀ λ        (Kraft des Stabpaars i auf seinen Wagen: λ_i u_i − m_e p̈)
+Führungslast    G_i = |f_i − (f_i · d_i) d_i|,   f_i = λ_i u_i − m_e p̈ − m_cw g e_z
 ```
 
 mit p̈ = J ḧ + J_x⁻¹ w aus der Beschleunigung der Wagen im Zustand (`carriage.<i>.guide_load`, damit die Prüfurteile die höchste Last des Zyklus beurteilen). Der Wagen bewegt sich nur längs seiner Säule: Seine eigene Beschleunigung belastet den Riemen, nicht die Führung. Aufrecht in Ruhe ist G_i = |λ_i| ρ_i.
@@ -1254,10 +1261,10 @@ P_i = G_i + F_max Σ_j |M_j| / M_j,max          F_max = ratings.guide_max_load_n
 **Elastisches Modell** (`effects.belt_stretch`), 25 Zustände: h, Scheibenwinkel, Rotorwinkel, ihre Geschwindigkeiten, die Reibzustände der Führungen, die Bremsen und die Zeit, die ein Riemenabschnitt ohne Spannung war (`belt.slack_time`, wie an der Einzelachse). Die Scheibe: J_pulley ä = τ_gear,out + r (m₂ − m₁); der Rotor wie an der Einzelachse, hinter der Kupplung (oder dem Getriebe). **Starres Modell**, 12 Zustände (h, ḣ, Reibung, Bremsen): x = r a, Rotor = i a, und
 
 ```text
-(M + diag(J_pulley / r² + λ_i i² J_rotor / r²)) ḧ = λ ⊙ d + Q_g − m_nt Jᵀ J_x⁻¹ w − F_guide + F_stop,   d_i = i (ripple(τ_i) − τ_shaft − τ_brake) / r
+(M + diag(J_pulley / r² + λ_i i² J_rotor / r²)) ḧ = λ ⊙ d + Q_g − (m_nt Jᵀ + m_e Dᵀ) J_x⁻¹ w − F_guide + F_stop,   d_i = i (ripple(τ_i) − τ_shaft − τ_brake) / r
 ```
 
-λ_i der Verlustfaktor des Getriebes, wie an den anderen Maschinen an seinem Fixpunkt genommen (`mech::settled_loss`). Vorsteuerung: das starre, verlustfreie Modell, τ_k = ((m_c + J_pulley / r²) ḧ_k + m_nt (Jᵀ p̈)_k − Q_g,k) r / i + J_rotor i ḧ_k / r mit ḧ = J⁻¹ (p̈ − J_x⁻¹ w) (`feedforward_torque_moving`). `rigid_tensions` teilt die Kraft F = m_c ḧ_k + m_nt (Jᵀ p̈)_k − Q_g,k jedes Wagens so auf seine beiden Abschnitte auf, dass der Riemen seine Länge behält: T₁ = P + F L₂ / (L₁ + L₂), T₂ = P − F L₁ / (L₁ + L₂).
+λ_i der Verlustfaktor des Getriebes, wie an den anderen Maschinen an seinem Fixpunkt genommen (`mech::settled_loss`). Vorsteuerung: das starre, verlustfreie Modell, τ_k = (F_k + J_pulley / r² ḧ_k) r / i + J_rotor i ḧ_k / r mit F = M ḧ + (m_nt Jᵀ + m_e Dᵀ) J_x⁻¹ w − Q_g und ḧ = J⁻¹ (p̈ − J_x⁻¹ w) (`feedforward_torque_moving`). `rigid_tensions` teilt die Kraft F_k jedes Wagens so auf seine beiden Abschnitte auf, dass der Riemen seine Länge behält: T₁ = P + F L₂ / (L₁ + L₂), T₂ = P − F L₁ / (L₁ + L₂).
 
 **Statisches Halten.** In Ruhe hält jeder Riemen −Q_g,i: in der Mitte das Gewicht des Wagens und ein Drittel dessen der Platte, 22,07 N mit den Standardmassen (`the_belts_hold_the_carriages_and_the_plates_weight_through_the_jacobian`). Von konstanten Motormomenten gehalten ist die hängende Platte seitlich stabil (sie steigt in zweiter Ordnung, wenn sich zwei Wagen auseinanderbewegen) und in der senkrechten Form indifferent, die verlustfreien Konfigurationen der Standardprüfungen behalten also den Standardbereich. Die Dehnung der Riemen und die Verdrehung der Kupplungen legen die Lage der Motoren in Ruhe 0,01 bis 0,02 mm neben das Werkzeug; `setpoint_slack` wird wie beim D3 über ein Raster des Bereichs ausgerechnet (`rest_sag`) und bleibt bei der Vorgabe 0,1 mm.
 
@@ -1271,7 +1278,7 @@ Je Säule k: `carriage.<k>.height` (m), `belt.<2k−1>.tension` und `belt.<2k>.t
 
 `Machine::scene_point` ist die Mitte der Platte. Die Szene: eine Gestellplatte, je Säule eine Säule, ihre Riemenschleife mit Motor, Scheibe und Umlenkrolle (in der zu x–z parallelen Ebene durch die Säule gezeichnet), der Wagen und die beiden Stäbe seines Paars, die Platte und die Nutzlast darunter. Die Riemenschleife einer geneigten Säule wird in ihrer x-z-Ebene aufrecht gezeichnet, mit z als Weg längs der Säule, und dann auf die Säule geschert, (x, y, z) → (x, y, 0) + z d_i: Scheiben, Riemen, Wagen und Beschriftung folgen der Säule, die Achsen der Scheiben bleiben längs y; die Säule ist ein Streifen vom Fuß bis zum Kopf. Die Kollisionskörper (Platte, Nutzlast) folgen der Platte.
 
-Nicht modelliert: die Drehträgheit der Stäbe; die Elastizität von Gestell, Säulen, Stäben und Kugelgelenken; Reibung in den Kugelgelenken; Kollisionen zwischen den Gliedern; eine vierte Achse; das Erwärmen der Scheiben und die Wärme vom Riemen in die Scheibe hinein; Zahneingriff, Zahnsprung und Querschwingung der Riementrume.
+Nicht modelliert: die Elastizität von Gestell, Säulen, Stäben und Kugelgelenken; Reibung in den Kugelgelenken; Kollisionen zwischen den Gliedern; eine vierte Achse; das Erwärmen der Scheiben und die Wärme vom Riemen in die Scheibe hinein; Zahneingriff, Zahnsprung und Querschwingung der Riementrume.
 
 ## Delta-Picker D4
 
