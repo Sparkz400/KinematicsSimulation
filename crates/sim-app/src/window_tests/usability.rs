@@ -71,7 +71,7 @@ fn messages_tables_and_plots_are_copied_with_tabs() {
     d.on_window(|d| d.state_mut().model.run_analysis(Analysis::Cycle));
     d.wait_result("the cycle analysed", |d| d.state().model.cycle_report.is_some());
     d.settle();
-    d.button_of("ui-copy-table");
+    press(&mut d, "ui-copy-table");
     let copied = d.copied().concat();
     let rows: Vec<Vec<&str>> = copied.lines().map(|l| l.split('\t').collect()).collect();
     assert!(rows.len() > 1 && rows[0].len() > 1 && rows.iter().all(|r| r.len() == rows[0].len()), "{copied}");
@@ -82,7 +82,7 @@ fn messages_tables_and_plots_are_copied_with_tabs() {
     };
     assert!(decimal(&copied, '.') && !decimal(&copied, ','), "{copied}");
     d.state_mut().model.units.comma = true;
-    d.button_of("ui-copy-table");
+    press(&mut d, "ui-copy-table");
     let with = d.copied().concat();
     assert!(decimal(&with, ',') && !decimal(&with, '.') && with.lines().count() == rows.len(), "{with}");
     d.state_mut().model.units.comma = false;

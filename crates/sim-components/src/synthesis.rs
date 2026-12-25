@@ -358,6 +358,8 @@ impl Subject<'_> {
                         named.set_text(&format!("parts.{key} = {value:?}")).ok()?;
                     }
                 }
+                // With the drives' own losses, which come with the drive named.
+                let resolved = catalog::resolve(self.entry, &named).ok()?;
                 Some(Proposal {
                     machine: self.entry.id,
                     sizes: made.sizes.clone(),
@@ -367,7 +369,7 @@ impl Subject<'_> {
                     gearbox: c.gearbox,
                     drive: c.drive,
                     supply: c.supply,
-                    standing: Standing::of(&config, load, judged),
+                    standing: Standing::of(&resolved, load, judged),
                     weight: c.cost + own,
                     price: c.price,
                     parts: c.parts,
