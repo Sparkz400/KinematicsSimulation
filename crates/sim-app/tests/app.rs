@@ -959,6 +959,7 @@ fn fewest_bounds() -> &'static MachineEntry {
 /// in both languages. The numbers are those of the analysis functions.
 fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     let mut model = Model::new(entry, "en");
+    let cfg = with_few_moves(&mut model);
     assert!(model.cycle_tables().is_empty());
     model.run_analysis(Analysis::Cycle);
     assert!(model.analysis_running());
@@ -974,15 +975,15 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     // That seen, it stands for the rest (`the_app_optimises_the_cycle_and_applies_the_settings`).
     model.set_paused(true);
 
-    let mut sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+    let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
     let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
-    let verdicts = sim_components::analysis::verdicts(&entry.config(), &load).unwrap();
+    let verdicts = sim_components::analysis::verdicts(&cfg, &load).unwrap();
     let tables = model.cycle_tables();
     let [summary, motors, checks] = &tables[..] else { panic!("{} tables", tables.len()) };
     // One figure per row: cycle time, path error and dwell error in mm, lowest belt tension, and what
     // `sim-cli analyze` prints beside them: slack time, radial load, guide load and guide life.
     assert_eq!(summary[0], ["Figure", "Value"]);
-    let life = sim_components::analysis::guide_life_km(&entry.config(), &load);
+    let life = sim_components::analysis::guide_life_km(&cfg, &load);
     let expected = [
         ("Cycle time [s]", Some(load.duration)),
         ("Path error, peak [mm]", Some(load.path_error_peak * 1e3)),
@@ -992,7 +993,7 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
         ("Radial load on a pulley shaft, peak [N]", load.radial_load_peak),
         ("Highest guide load [N]", load.guide_load.map(|g| g.0)),
         ("Guide life by the catalogue formula [km]", life),
-        ("Guide life at the cycle's mean speed [h]", sim_components::analysis::guide_life_h(&entry.config(), &load)),
+        ("Guide life at the cycle's mean speed [h]", sim_components::analysis::guide_life_h(&cfg, &load)),
     ];
     // The belt machines have every belt figure, and the guide figures where their config rates the parts (guides,
     // pulley bearings, belt teeth: the gantries' do, the linear delta's EGC-80 axes are not in the catalogue, and it
@@ -1023,7 +1024,7 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
         expected.into_iter().chain(turned).filter(|(_, value)| value.is_some()).collect();
     assert!(expected.len() >= 3);
     // And below them, a row each, the effects of the real machine that are switched off.
-    let left = sim_components::full_physics::left_out(entry, &entry.config()).unwrap();
+    let left = sim_components::full_physics::left_out(entry, &cfg).unwrap();
     let left = sim_components::full_physics::left_out_lines(&left, &model.tr);
     assert_eq!(summary.len(), 1 + expected.len() + left.len(), "{}: {summary:?}", entry.id);
     assert!(summary[1 + expected.len()..].iter().map(|r| &r[1]).eq(&left), "{}: {summary:?}", entry.id);
@@ -1118,8 +1119,7 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     // One row per check: label, motor, value, limit, result, as the library judges it (every shipped config passes
     // since 14 November 2026; the D3 failed `settling` with its economy gearbox before).
     // Then a row per check the config asks for that was not judged (`marks::not_judged`), with its reason as result.
-    let unjudged =
-        sim_components::marks::not_judged(entry, &entry.config(), verdicts.iter().map(|v| (v.check, v.motor))).unwrap();
+    let unjudged = sim_components::marks::not_judged(entry, &cfg, verdicts.iter().map(|v| (v.check, v.motor))).unwrap();
     assert_eq!(checks.len(), 1 + verdicts.len() + unjudged.len());
     assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result", "Limit from", "Note"]);
     for (row, n) in checks[1 + verdicts.len()..].iter().zip(&unjudged) {
@@ -5179,10 +5179,14 @@ fn the_path_is_coloured_by_the_analysis_values_and_its_worst_point_is_their_maxi
 /// plate radius and rods of L, the plate at x = y = 0: each rod rises s = sqrt(L^2 - e^2), and the inverse Jacobian
 /// (carriage travel per plate motion) has the rows [(e / s) u_k, 1], u_k the column's direction outwards. Its J^T J is
 /// diag(1.5 (e/s)^2, 1.5 (e/s)^2, 3): the condition number is sqrt(3) / (sqrt(1.5) e / s) = sqrt(2) s / e. The motor
-/// torque for a plate acceleration a is (r / i) [M (e/s) u_k . a + M a_z + m_p ((2/3)(s/e) u_k . a + a_z / 3)] plus
-/// the weight (r / i)(m_c + m_p / 3) g, with M = m_c + (J_pulley + J_rotor i^2) / r^2 the carriage with its share of
-/// the rods, pulley and rotor, m_p the plate with its share of the rods and the payload. Its worst direction is along
-/// its row, so the largest acceleration in every direction is (T_peak - weight torque) / |row|.
+/// torque for a plate acceleration a is (r / i) [M (e/s) u_k . a + M a_z + m_p ((2/3)(s/e) u_k . a + a_z / 3) + m a_z / 3]
+/// plus the weight, with M = m_c + (J_pulley + J_rotor i^2) / r^2 the carriage with its share of the rods, pulley and
+/// rotor, m_p the plate with its share of the rods and the payload. A rod pair of m is a slender rod of kinetic energy
+/// m / 6 (v_c^2 + v_p^2 + v_c . v_p): a third of it at each end, and m / 6 times each end's acceleration upwards on the
+/// other, which is m a_z / 6 at the carriage and, of the three rods' on the plate a third each (their carriages' add up to
+/// 3 a_z), m a_z / 6 again. Its weight lies half on each end: (r / i) [carriage + m / 2 + (plate + payload + 3 m / 2) / 3] g.
+/// The worst direction is along the row, so the largest acceleration in every direction is
+/// (T_peak - weight torque) / |row|.
 #[test]
 fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre() {
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.column_incline_deg").is_ok()).unwrap();
@@ -5202,19 +5206,14 @@ fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_l
         "{:?} against {hand_condition}",
         slice.nodes[centre]
     );
-    let (r, ratio, share, rods) = (
-        get("geometry.pulley_radius_m"),
-        get("gearbox.ratio"),
-        get("mass.rod_carriage_share"),
-        get("mass.rod_pair_kg"),
-    );
-    let m_c = get("mass.carriage_kg") + share * rods;
-    let m_p = get("mass.plate_kg") + 3.0 * (1.0 - share) * rods + get("mass.payload_kg");
+    let (r, ratio, rods) = (get("geometry.pulley_radius_m"), get("gearbox.ratio"), get("mass.rod_pair_kg"));
+    let (carriage, plate) = (get("mass.carriage_kg"), get("mass.plate_kg") + get("mass.payload_kg"));
+    let (m_c, m_p) = (carriage + rods / 3.0, plate + rods);
     let rotor = get("motor.rotor_inertia_kgm2") + get("gearbox.inertia_at_input_kgm2");
     let big_m = m_c + (get("pulley.inertia_kgm2") + rotor * ratio * ratio) / (r * r);
     let across = big_m * e / s + 2.0 / 3.0 * m_p * s / e;
-    let row = r / ratio * across.hypot(big_m + m_p / 3.0);
-    let weight = r / ratio * (m_c + m_p / 3.0) * 9.80665;
+    let row = r / ratio * across.hypot(big_m + m_p / 3.0 + rods / 3.0);
+    let weight = r / ratio * (carriage + 0.5 * rods + (plate + 1.5 * rods) / 3.0) * 9.80665;
     let hand_acceleration = (get("drive.peak_torque_nm") - weight) / row;
     let shown = slice.acceleration[centre];
     assert!((shown / hand_acceleration - 1.0).abs() < 1e-6, "{shown} m/s2 against {hand_acceleration} by hand");
