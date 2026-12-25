@@ -12,7 +12,6 @@ use sim_components::why::{Change, Standing, answer as why_answer};
 use sim_core::upgrade::{self, Kind};
 use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::{LANGUAGES, MACHINES, translations};
-use std::sync::Mutex;
 
 /// A config this crate made, as Python has it: read from its own text, so that every value has its source there.
 pub(super) fn made(entry: &'static MachineEntry, cfg: &Config) -> PyResult<PyConfig> {
@@ -541,7 +540,7 @@ pub(super) fn design(
                 gearboxes,
                 prices: prices.as_ref(),
             };
-            synthesis::design(&task, &configs, &parts, effort, &Mutex::default())
+            synthesis::design(&task, &configs, &parts, effort, &|_| {})
         })
         .map_err(|e| config_error(entries.first().copied().unwrap_or(MACHINES[0]), e))?;
     let out = PyDict::new(py);

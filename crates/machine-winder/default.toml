@@ -107,6 +107,7 @@ drive_monitoring = false
 [sim]
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] a biaxially oriented PET film: 4 GPa, 1390 kg/m^3. tension_n is the setpoint at the rewind's core (2.5
 # N/cm), taper the share it falls by towards a large roll (T0 (1 - k (1 - r_core / r))); damping_time_s the film's

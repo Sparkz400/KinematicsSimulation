@@ -204,6 +204,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `cad` | „CAD-Datei…“ | `cad` | `export_cad` |
 | `line` | „Eine Linie aus mehreren Maschinen“ | `line` | `line_of_machines` |
 | `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
+| `numerics` | „Zyklus prüfen“, „numerischer Fehler“ | `numerics` | `check_sizing` |
 | `sensitivity` | „Empfindlichkeit“ | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | „Sprungantwort und Frequenzgang messen“ | `step` | `loop_response` |
 | `bode` | „Sprungantwort und Frequenzgang messen“ | `bode` | `loop_response` |

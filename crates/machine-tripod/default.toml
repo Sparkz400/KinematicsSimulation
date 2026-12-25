@@ -191,6 +191,7 @@ cycle_timing = "axis_limits"
 [sim]
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] The joints: base joints on a circle of base_radius_m at 0, 120 and 240 degrees, each a revolute joint
 # about the circle's tangent; platform joints (spherical) on a circle of platform_radius_m at the same angles.

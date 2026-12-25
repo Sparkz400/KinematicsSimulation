@@ -133,7 +133,8 @@ Others run by the clock or by hand only:
 
 - `fuzz.yml` (Mondays): cargo-fuzz on every reader of untrusted files, seeded from the repository's own.
 - `coverage.yml` (monthly): the lines the fast tests run, per crate in the summary, line by line in the artifact.
-- `mutants.yml` (by hand): changes the code of the files named and lists the changes no test notices.
+- `mutants.yml` (by hand): changes the code of the files named and lists the changes that none of their tests notices
+  (`tools/mutant_plan.py` finds which tests those are).
 - `packages.yml` (by hand, on the label `installers`, and in every release): builds the MSI, zip, .deb and tarballs,
   installs, upgrades, runs and removes them on clean systems.
 - `release.yml`: on main by hand the dry run of a release, on a tag the draft. How to release, and what must hold

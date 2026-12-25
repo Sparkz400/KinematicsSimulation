@@ -3294,6 +3294,11 @@ fn a_task_gives_a_machine_to_open() {
     d.wait("the best of what was simulated", |d| d.state().model.views.design.is_some());
     assert!(!d.state().model.views.design.as_ref().unwrap().found.all.is_empty());
     d.button_of("ui-design-run");
+    // The first that does the task is shown while the search goes on.
+    d.wait_result("a result on the way", |d| d.state().model.views.design_so_far);
+    assert!(d.state().model.views.design.as_ref().unwrap().found.proposals.is_some());
+    let so_far = d.tr("ui-design-so-far");
+    d.find_where("that it is one", |w| w.value == so_far);
     d.wait_result("the proposals", |d| {
         !d.state().model.views.running(ViewJob::Design)
             && d.state().model.views.design.as_ref().is_some_and(|x| x.found.sets > 0)

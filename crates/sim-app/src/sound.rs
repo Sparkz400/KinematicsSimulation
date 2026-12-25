@@ -324,20 +324,23 @@ pub fn play(mut state: ResMut<crate::State>, device: Option<NonSendMut<Device>>)
 mod tests {
     use super::*;
 
-    fn motor(id: &str) -> Motor {
-        let entry = sim_machines::find(id).unwrap();
-        let cfg = Config::parse(entry.default_config).unwrap();
-        let sim = sim_components::Sim::new(entry, &cfg).unwrap();
-        Motor::of(&cfg, sim.machine.motors()[0].id, sim.machine.motor_linear(0)).expect("every value is there")
+    /// The first motor of the first machine whose is `linear` or not.
+    fn motor(linear: bool) -> Motor {
+        let mut sims = sim_machines::MACHINES.iter().map(|entry| {
+            let cfg = Config::parse(entry.default_config).unwrap();
+            (sim_components::Sim::new(entry, &cfg).unwrap(), cfg)
+        });
+        let (sim, cfg) = sims.find(|(sim, _)| sim.machine.motor_linear(0) == linear).unwrap();
+        Motor::of(&cfg, sim.machine.motors()[0].id, linear).expect("every value is there")
     }
 
-    /// By hand, the T gantry's motor at 3000 rpm (50 turns a second, 100 pi rad/s): 24 ripples a turn are 1200 Hz; 4 pole pairs
+    /// By hand, the first machine's motor at 3000 rpm (50 turns a second, 100 pi rad/s): 24 ripples a turn are 1200 Hz; 4 pole pairs
     /// 200 Hz, so the 8 kHz of a 62.5 us current cycle have lines at 7800 and 8200 Hz; the gearbox of 5 with 18 teeth on the sun
     /// meshes 18 (1 - 1 / 5) = 14.4 times a turn, 720 Hz; the pulley of 20 mm radius on it has 2 pi 20 / 5 = 25.133 pitches a turn of
     /// its own, 50 / 5 x 25.133 = 251.3 Hz; 9 balls of 7.94 on 39.04 mm pass 4.5 (1 - 0.20338) = 3.5848 times, 179.2 Hz.
     #[test]
     fn a_motors_tones_are_its_orders_times_its_speed() {
-        let motor = motor("t-gantry");
+        let motor = motor(false);
         let (tones, noise) = motor.sounds(100.0 * std::f64::consts::PI, 2.822, true, 1.0);
         let by_hand = [1200.0, 1200.0, 720.0, 1440.0, 251.327, 0.0, 7800.0, 8200.0, 16000.0];
         for (tone, hz) in tones.iter().zip(by_hand) {
@@ -355,12 +358,12 @@ mod tests {
         assert!(motor.sounds(0.0, 0.0, false, 1.0).0.iter().all(|t| t.level == 0.0));
     }
 
-    /// By hand, a linear motor of 12 mm pole pitch (mover track) at 1.2 m/s: its current swings every 24 mm, 50 Hz, and it cogs every
-    /// 12 mm, 100 Hz. It has no gearbox, belt or turning bearing.
+    /// By hand, a linear motor of 24 mm pole pitch at 2.4 m/s: its current swings every 48 mm, 50 Hz, and it cogs every
+    /// 24 mm, 100 Hz. It has no gearbox, belt or turning bearing.
     #[test]
     fn a_linear_motor_sounds_by_its_pole_pitch() {
-        let motor = motor("mover-track");
-        let (tones, noise) = motor.sounds(1.2, 1.0, true, 1.0);
+        let motor = motor(true);
+        let (tones, noise) = motor.sounds(2.4, 1.0, true, 1.0);
         // The pulses' side lines are the current's 50 Hz off on either side.
         assert!((tones[1].hz - 100.0).abs() < 1e-3 && (tones[7].hz - tones[6].hz - 100.0).abs() < 1e-2, "{tones:?}");
         assert!(tones[2..6].iter().chain([&noise]).all(|t| t.level == 0.0));

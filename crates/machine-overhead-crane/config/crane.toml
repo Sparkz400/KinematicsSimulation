@@ -254,6 +254,7 @@ dt_s = 62.5e-6
 # The stiffest mode is the empty hook on the shortest rope, sqrt(1.44e6 / 15) / (2 pi) = 49 Hz, 0.02 rad of a step of
 # 62.5 us; four sub-steps as on every machine, for the holding brakes' slip (mech::HoldingBrake).
 substeps = 4
+step_tolerance = 3.0e-3
 
 [crane]
 # [estimate] Where the rope leaves the trolley's sheave, over the floor (m).

@@ -246,6 +246,7 @@ notch_filter = false
 [sim]
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] the cam (a steel globoid of 120 mm, about 6 kg: 0.012 kg m2) and the turret with its rollers (0.02 kg m2),
 # the rollers on the turret's pitch radius, and the play the preloaded rollers leave on the dwell ridge, 0.05 mrad
