@@ -110,8 +110,8 @@ A machine file is run like a registered machine: `sim-cli verdicts --machine-fil
 $ cargo run -q --release -p sim-cli -- analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...
-a,6.080000,0.556187,0.167870,201.5462,0.1468,0.1322,...
-b,6.080000,0.459410,0.155614,201.5148,0.1209,0.1225,...
+a,6.080000,0.618900,0.211544,201.5572,0.1633,0.1666,...
+b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,...
 ```
 
 **Verdicts.** The same cycle judged against the motor data and the `[ratings]` of the config:
@@ -120,28 +120,28 @@ b,6.080000,0.459410,0.155614,201.5148,0.1209,0.1225,...
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1468,1.000,ok,1,estimate,
-motor-thermal,a,1.265,100.0,ok,K,estimate,
-motor-s1,a,0.1679,1.270,ok,N m,estimate,
+motor-peak,a,0.1633,1.000,ok,1,estimate,
+motor-thermal,a,2.015,100.0,ok,K,estimate,
+motor-s1,a,0.2115,1.270,ok,N m,estimate,
 ...
-gearbox-peak,a,2.178,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476082,20000,ok,h,catalogue,
-gearbox-life,a,5631579929562,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1920,1.000,ok,1,placeholder,
-dc-link-energy,a,6.134,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,224.0,257.6,ok,V,estimate,
-motor-peak,b,0.1209,1.000,ok,1,estimate,
+gearbox-peak,a,2.189,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,476112,20000,ok,h,catalogue,
+gearbox-life,a,5525362177128,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1930,1.000,ok,1,placeholder,
+dc-link-energy,a,2.074,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
+motor-peak,b,0.1372,1.000,ok,1,estimate,
 ...
-dc-link-energy,b,6.205,6.205,ok,J,placeholder,link-full
+dc-link-energy,b,2.250,6.205,ok,J,placeholder,
 braking-resistor-continuous,b,1.065,20.00,ok,W,placeholder,
 braking-resistor-peak,b,35.73,500.0,ok,W,placeholder,
-dc-link-overvoltage,b,224.7,257.6,ok,V,estimate,
-settling,,0.00004965,0.0001000,ok,m,fixed,
-belt-tension,,332.7,1805,ok,N,catalogue,
-belt-least-tension,,205.3,0,ok,N,chosen,
-guide-load,,178.1,23470,ok,N,catalogue,
-guide-life,,774605681,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.00001057,0.1000,ok,K,fixed,
+dc-link-overvoltage,b,183.4,257.6,ok,V,estimate,
+settling,,0.00007074,0.0001000,ok,m,fixed,
+belt-tension,,332.8,1805,ok,N,catalogue,
+belt-least-tension,,204.9,0,ok,N,chosen,
+guide-load,,189.6,23470,ok,N,catalogue,
+guide-life,,549255526,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
 ```
 
 The three lives are in hours: the bearing that takes the belt's pull on each pulley shaft (ISO 281, with its a_ISO for lubrication and contamination), the gearbox's planet bearings (Siemens' formula) and the guide, each against the 20000 h of `ratings.required_life_h`. The cycle is judged warm: with the windings at the temperature rises they settle at when it repeats for long (the first line, on the error stream, and the row `thermal-warm-start`). `motor-s1` is the RMS torque at the mean speed against the motor's S1 curve. `belt-tooth-load` is the belt's tooth load over what its teeth allow at the pulley's speed (Megadyne's method): no belt maker publishes a life in hours.
@@ -159,22 +159,22 @@ motor-thermal,a,9.020,100.0,ok,K,catalogue,
 ...
 pulley-torque,a,3.172,12.50,ok,N m,catalogue,
 gearbox-radial-load,a,984.0,2000,ok,N,estimate,
-pulley-bearing-life,a,325952,20000,ok,h,estimate,
+pulley-bearing-life,a,325954,20000,ok,h,estimate,
 belt-tooth-load,a,0.3580,1.000,ok,1,chosen,
 dc-link-energy,a,9.943,9.943,ok,J,estimate,link-full
 braking-resistor-continuous,a,9.063,100.0,ok,W,catalogue,
-braking-resistor-peak,a,216.0,5700,ok,W,catalogue,
+braking-resistor-peak,a,216.1,5700,ok,W,catalogue,
 dc-link-overvoltage,a,770.0,820.0,ok,V,catalogue,
 ...
-settling,,0.00003681,0.0001000,ok,m,fixed,
+settling,,0.00004048,0.0001000,ok,m,fixed,
 belt-tension,,555.1,2140,ok,N,estimate,
 belt-least-tension,,256.5,0,ok,N,chosen,
 guide-load,,184.6,2000,ok,N,estimate,
-guide-life,,3768647,20000,ok,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00008032,0.1000,ok,K,fixed,
+guide-life,,3768625,20000,ok,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008030,0.1000,ok,K,fixed,
 ```
 
-The lowest belt tension in the cycle is 256 N. With `--bands` the same command runs the cycle with each bounded value at its low and at its high bound, one at a time: the slackest section keeps 156 N and the tool is at most 0.041 mm off in the dwell. With `--bands --samples 200` all bounded values lie between their bounds at once in 200 runs: 140 N and 0.043 mm at worst. With `--bands --worst` (a search for the worst corner of the bounds) it is 87 N and 0.066 mm against 0.1 mm. Every check passes in all three, but one: the pulley shaft bearings last 324400 h as written and pass in both band modes (at least 72900 h one at a time, 55400 h in the samples), but fail 20000 h at the worst corner (9959 h, every bounded value against them at once); Festo publishes no data on them, and their load rating and lubrication values are estimates. An earlier state of this config failed `belt-least-tension` and `settling` in the worst case. For that the belt pretension was raised from 300 N to 450 N, the X jerk limit lowered from 500 to 150 m/s³, input shaping and corner blending switched on, and a second input shaper at 17.5 Hz added; the comments in the file give the reasons.
+The lowest belt tension in the cycle is 256 N. With `--bands` the same command runs the cycle with each bounded value at its low and at its high bound, one at a time: the slackest section keeps 156 N and the tool is at most 0.044 mm off in the dwell. With `--bands --samples 200` all bounded values lie between their bounds at once in 200 runs: 140 N and 0.046 mm at worst. With `--bands --worst` (a search for the worst corner of the bounds) it is 87 N and 0.071 mm against 0.1 mm. Every check passes in all three, but one: the pulley shaft bearings last 324400 h as written and pass in both band modes (at least 72900 h one at a time, 54700 h in the samples), but fail 20000 h at the worst corner (9959 h, every bounded value against them at once); Festo publishes no data on them, and their load rating and lubrication values are estimates. An earlier state of this config failed `belt-least-tension` and `settling` in the worst case. For that the belt pretension was raised from 300 N to 450 N, the X jerk limit lowered from 500 to 150 m/s³, input shaping and corner blending switched on, and a second input shaper at 17.5 Hz added; the comments in the file give the reasons.
 
 **A motor by name.** `--motor ARTICLE` puts a motor of the Siemens S210 catalogue into any config:
 
@@ -182,11 +182,11 @@ The lowest belt tension in the cycle is 256 N. With `--bands` the same command r
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --motor 1FK2104-5AK
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1089,1.000,ok,1,derived,
-motor-thermal,a,4.568,100.0,ok,K,estimate,
+motor-peak,a,0.1200,1.000,ok,1,derived,
+motor-thermal,a,4.778,100.0,ok,K,estimate,
 ...
-dc-link-energy,a,7.467,75.18,ok,J,placeholder,
-dc-link-overvoltage,a,568.7,896.7,ok,V,catalogue,
+dc-link-energy,a,2.647,75.18,ok,J,placeholder,
+dc-link-overvoltage,a,550.3,896.7,ok,V,catalogue,
 ...
 ```
 
@@ -199,16 +199,16 @@ $ cargo run -q --release -p sim-cli -- search t-gantry --config crates/machine-t
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
 Search time on 16: ... s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k,...
-,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4443,21.86,...
-,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5947,3.4440,25.70,...
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5984,3.4442,21.85,...
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5986,3.4442,25.70,...
 ...
-,1FK2205-4AF,,6SL3210-5HE11-5UF0,siemens,400v,5.20,10.40,ok,gearbox-radial-load,0.5009,3.7048,9.02,...
+,1FK2205-4AF,,6SL3210-5HE11-5UF0,siemens,400v,5.20,10.40,ok,gearbox-radial-load,0.5009,3.7053,9.02,...
 ...
-,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1678,3.3010,11.46,...
-,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1502,3.1879,20.72,...
-,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2604,3.5469,103.91,...
+,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1476,3.3011,11.45,...
+,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1593,3.1876,20.71,...
+,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.4795,3.5595,103.87,...
 ...
-,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3505,21.22,...
+,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3212,21.34,...
 ```
 
 The lightest passing motors, the 1FK2204-5AF and -5AK (2.90 kg), are held by the dwell (0.59 of the tolerance), as is the 1FK2204-6AF (0.50), and from the 1FK2205-2AF on the tightest check is the belt's pull on a pulley shaft (1000 N of 2000 N), which the motor hardly changes; the 1FK2104 fail `settling` (0.12 mm the 6AF, 0.22 mm the 5AF, 0.73 mm the 4AF and 4AK, against 0.1 mm); `winding_rise_k` and `peak_torque_nm` tell those apart. `--supply s120` searches the S120 motors with their Motor Modules, `--gearboxes NRK` adds gearboxes on a machine that has one, and `--axes` tries every motor on every axis of the catalogue of the machine's kind as well (Festo EXCT and Bahr ELZI for this one: 338 candidates; the Bahr ELZI 40 comes out lighter than the EXCT-30). A drive, a belt or an axis can be named like a motor (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). The table goes on with rank, energy, thermal and drive utilisation, following error, inertia ratio, the failing checks, what the catalogue left to estimates and one column per check; `--rank-by energy` (or a weighted mix) ranks by what matters, `--drives neighbours` tries the next drive sizes, several `--config` with `--weights` judge a duty mix, `--robust N` ranks the best again at the worst corner of their bounds, `sim-cli transmission` sweeps the gear ratio or pulley radius for its optimum, and `sim-cli compare-kinematics TASK.toml --machines t-gantry,delta-d3,...` runs one pick-and-place task on several kinematics side by side ([which drive works best](user-guide.md#which-drive-works-best-rank-mix-sweep-and-compare)).
@@ -219,7 +219,7 @@ The lightest passing motors, the 1FK2204-5AF and -5AK (2.90 kg), are held by the
 $ cargo run -q --release -p sim-cli -- optimise t-gantry --config crates/machine-t-gantry/exct-30.toml
 setting,before,after
 cycle_s,2.0480,1.7560
-dwell_error_peak_m,3.681e-5,5.546e-5
+dwell_error_peak_m,4.048e-5,5.687e-5
 dwell_angle_error_peak_rad,0.000e0,0.000e0
 bands_fastest_cycle_s,,1.3900
 bands_fastest_fails,,belt-least-tension settling

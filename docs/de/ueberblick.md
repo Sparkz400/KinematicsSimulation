@@ -110,8 +110,8 @@ Eine Maschinendatei läuft wie eine eingebaute Maschine: `sim-cli verdicts --mac
 $ cargo run -q --release -p sim-cli -- analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...
-a,6.080000,0.556187,0.167870,201.5462,0.1468,0.1322,...
-b,6.080000,0.459410,0.155614,201.5148,0.1209,0.1225,...
+a,6.080000,0.618900,0.211544,201.5572,0.1633,0.1666,...
+b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,...
 ```
 
 **Prüfurteile.** Derselbe Zyklus, beurteilt gegen die Motordaten und die `[ratings]` der Konfiguration:
@@ -120,28 +120,28 @@ b,6.080000,0.459410,0.155614,201.5148,0.1209,0.1225,...
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1468,1.000,ok,1,estimate,
-motor-thermal,a,1.265,100.0,ok,K,estimate,
-motor-s1,a,0.1679,1.270,ok,N m,estimate,
+motor-peak,a,0.1633,1.000,ok,1,estimate,
+motor-thermal,a,2.015,100.0,ok,K,estimate,
+motor-s1,a,0.2115,1.270,ok,N m,estimate,
 ...
-gearbox-peak,a,2.178,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476082,20000,ok,h,catalogue,
-gearbox-life,a,5631579929562,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1920,1.000,ok,1,placeholder,
-dc-link-energy,a,6.134,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,224.0,257.6,ok,V,estimate,
-motor-peak,b,0.1209,1.000,ok,1,estimate,
+gearbox-peak,a,2.189,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,476112,20000,ok,h,catalogue,
+gearbox-life,a,5525362177128,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1930,1.000,ok,1,placeholder,
+dc-link-energy,a,2.074,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
+motor-peak,b,0.1372,1.000,ok,1,estimate,
 ...
-dc-link-energy,b,6.205,6.205,ok,J,placeholder,link-full
+dc-link-energy,b,2.250,6.205,ok,J,placeholder,
 braking-resistor-continuous,b,1.065,20.00,ok,W,placeholder,
 braking-resistor-peak,b,35.73,500.0,ok,W,placeholder,
-dc-link-overvoltage,b,224.7,257.6,ok,V,estimate,
-settling,,0.00004965,0.0001000,ok,m,fixed,
-belt-tension,,332.7,1805,ok,N,catalogue,
-belt-least-tension,,205.3,0,ok,N,chosen,
-guide-load,,178.1,23470,ok,N,catalogue,
-guide-life,,774605681,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.00001057,0.1000,ok,K,fixed,
+dc-link-overvoltage,b,183.4,257.6,ok,V,estimate,
+settling,,0.00007074,0.0001000,ok,m,fixed,
+belt-tension,,332.8,1805,ok,N,catalogue,
+belt-least-tension,,204.9,0,ok,N,chosen,
+guide-load,,189.6,23470,ok,N,catalogue,
+guide-life,,549255526,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
 ```
 
 Die drei Lebensdauern stehen in Stunden: das Lager, das den Riemenzug an jeder Scheibenwelle aufnimmt (ISO 281, mit ihrem a_ISO für Schmierung und Verunreinigung), die Planetenlager des Getriebes (Formel von Siemens) und die Führung, jede gegen die 20000 h aus `ratings.required_life_h`. Der Zyklus wird warm beurteilt: mit den Wicklungen bei den Übertemperaturen, auf die sie sich einstellen, wenn er lange wiederholt wird (die erste Zeile, auf dem Fehlerstrom, und die Zeile `thermal-warm-start`). `motor-s1` ist das Effektivmoment bei der mittleren Drehzahl gegen die S1-Kennlinie des Motors. `belt-tooth-load` ist die Zahnbelastung des Riemens bezogen auf das, was seine Zähne bei der Drehzahl der Scheibe zulassen (Verfahren von Megadyne): Kein Riemenhersteller veröffentlicht eine Lebensdauer in Stunden.
@@ -159,22 +159,22 @@ motor-thermal,a,9.020,100.0,ok,K,catalogue,
 ...
 pulley-torque,a,3.172,12.50,ok,N m,catalogue,
 gearbox-radial-load,a,984.0,2000,ok,N,estimate,
-pulley-bearing-life,a,325952,20000,ok,h,estimate,
+pulley-bearing-life,a,325954,20000,ok,h,estimate,
 belt-tooth-load,a,0.3580,1.000,ok,1,chosen,
 dc-link-energy,a,9.943,9.943,ok,J,estimate,link-full
 braking-resistor-continuous,a,9.063,100.0,ok,W,catalogue,
-braking-resistor-peak,a,216.0,5700,ok,W,catalogue,
+braking-resistor-peak,a,216.1,5700,ok,W,catalogue,
 dc-link-overvoltage,a,770.0,820.0,ok,V,catalogue,
 ...
-settling,,0.00003681,0.0001000,ok,m,fixed,
+settling,,0.00004048,0.0001000,ok,m,fixed,
 belt-tension,,555.1,2140,ok,N,estimate,
 belt-least-tension,,256.5,0,ok,N,chosen,
 guide-load,,184.6,2000,ok,N,estimate,
-guide-life,,3768647,20000,ok,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00008032,0.1000,ok,K,fixed,
+guide-life,,3768625,20000,ok,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008030,0.1000,ok,K,fixed,
 ```
 
-Die kleinste Riemenspannung im Zyklus beträgt 256 N. Mit `--bands` rechnet derselbe Befehl den Zyklus mit jedem Wert, der Grenzen hat, an seiner unteren und an seiner oberen Grenze, einen nach dem anderen: Der schlaffste Abschnitt behält 156 N, und das Werkzeug liegt im Verweilen höchstens 0,041 mm daneben. Mit `--bands --samples 200` liegen in 200 Läufen alle Werte mit Grenzen zugleich zwischen ihren Grenzen: im ungünstigsten Fall 140 N und 0,043 mm. Mit `--bands --worst` (einer Suche nach der ungünstigsten Ecke der Grenzen) sind es 87 N und 0,066 mm gegen 0,1 mm. In allen dreien besteht jede Prüfung bis auf eine: Die Lager der Scheibenwellen halten wie geschrieben 324400 h und bestehen in beiden Bandarten (mindestens 72900 h einzeln, 55400 h in den Stichproben), verfehlen die 20000 h aber an der ungünstigsten Ecke (9959 h, jeder Wert mit Grenzen zugleich gegen sie); Festo veröffentlicht zu ihnen keine Daten, und ihre Tragzahl und Schmierwerte sind Schätzungen. Ein früherer Stand dieser Konfiguration bestand `belt-least-tension` und `settling` im ungünstigsten Fall nicht. Dafür wurde die Riemenvorspannung von 300 N auf 450 N erhöht, die Ruckgrenze von X von 500 auf 150 m/s³ gesenkt, Input Shaping und Überschleifen eingeschaltet und ein zweiter Input Shaper bei 17,5 Hz hinzugefügt; die Kommentare in der Datei nennen die Gründe.
+Die kleinste Riemenspannung im Zyklus beträgt 256 N. Mit `--bands` rechnet derselbe Befehl den Zyklus mit jedem Wert, der Grenzen hat, an seiner unteren und an seiner oberen Grenze, einen nach dem anderen: Der schlaffste Abschnitt behält 156 N, und das Werkzeug liegt im Verweilen höchstens 0,044 mm daneben. Mit `--bands --samples 200` liegen in 200 Läufen alle Werte mit Grenzen zugleich zwischen ihren Grenzen: im ungünstigsten Fall 140 N und 0,046 mm. Mit `--bands --worst` (einer Suche nach der ungünstigsten Ecke der Grenzen) sind es 87 N und 0,071 mm gegen 0,1 mm. In allen dreien besteht jede Prüfung bis auf eine: Die Lager der Scheibenwellen halten wie geschrieben 324400 h und bestehen in beiden Bandarten (mindestens 72900 h einzeln, 54700 h in den Stichproben), verfehlen die 20000 h aber an der ungünstigsten Ecke (9959 h, jeder Wert mit Grenzen zugleich gegen sie); Festo veröffentlicht zu ihnen keine Daten, und ihre Tragzahl und Schmierwerte sind Schätzungen. Ein früherer Stand dieser Konfiguration bestand `belt-least-tension` und `settling` im ungünstigsten Fall nicht. Dafür wurde die Riemenvorspannung von 300 N auf 450 N erhöht, die Ruckgrenze von X von 500 auf 150 m/s³ gesenkt, Input Shaping und Überschleifen eingeschaltet und ein zweiter Input Shaper bei 17,5 Hz hinzugefügt; die Kommentare in der Datei nennen die Gründe.
 
 **Ein Motor mit Namen.** `--motor ARTIKEL` setzt einen Motor aus dem Siemens-Katalog S210 in jede Konfiguration ein:
 
@@ -182,11 +182,11 @@ Die kleinste Riemenspannung im Zyklus beträgt 256 N. Mit `--bands` rechnet ders
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --motor 1FK2104-5AK
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1089,1.000,ok,1,derived,
-motor-thermal,a,4.568,100.0,ok,K,estimate,
+motor-peak,a,0.1200,1.000,ok,1,derived,
+motor-thermal,a,4.778,100.0,ok,K,estimate,
 ...
-dc-link-energy,a,7.467,75.18,ok,J,placeholder,
-dc-link-overvoltage,a,568.7,896.7,ok,V,catalogue,
+dc-link-energy,a,2.647,75.18,ok,J,placeholder,
+dc-link-overvoltage,a,550.3,896.7,ok,V,catalogue,
 ...
 ```
 
@@ -199,16 +199,16 @@ $ cargo run -q --release -p sim-cli -- search t-gantry --config crates/machine-t
 Not simulated (a part the config cannot take, or a cycle that does not run; the reason is in the table): 0 / 28 candidates
 Search time on 16: ... s
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,winding_rise_k,...
-,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5944,3.4443,21.86,...
-,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5947,3.4440,25.70,...
+,1FK2204-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.90,5.80,ok,settling,0.5984,3.4442,21.85,...
+,1FK2204-5AK,,6SL3210-5HE11-5UF0,siemens,400v,2.90,5.80,ok,settling,0.5986,3.4442,25.70,...
 ...
-,1FK2205-4AF,,6SL3210-5HE11-5UF0,siemens,400v,5.20,10.40,ok,gearbox-radial-load,0.5009,3.7048,9.02,...
+,1FK2205-4AF,,6SL3210-5HE11-5UF0,siemens,400v,5.20,10.40,ok,gearbox-radial-load,0.5009,3.7053,9.02,...
 ...
-,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1678,3.3010,11.46,...
-,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1502,3.1879,20.72,...
-,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.2604,3.5469,103.91,...
+,1FK2104-6AF,,6SL3210-5HE11-0UF0,siemens,400v,3.40,6.80,FAIL,settling,1.1476,3.3011,11.45,...
+,1FK2104-5AF,,6SL3210-5HE10-8UF0,siemens,400v,2.85,5.70,FAIL,settling,2.1593,3.1876,20.71,...
+,1FK2104-4AF,,6SL3210-5HE10-4UF0,siemens,400v,2.05,4.10,FAIL,settling,7.4795,3.5595,103.87,...
 ...
-,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3505,21.22,...
+,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3212,21.34,...
 ```
 
 Die leichtesten Motoren, die bestehen, 1FK2204-5AF und -5AK (2,90 kg), begrenzt das Verweilen (0,59 der Toleranz), ebenso den 1FK2204-6AF (0,50), und ab dem 1FK2205-2AF ist die engste Prüfung der Riemenzug an einer Scheibenwelle (1000 N von 2000 N), den der Motor kaum ändert; die 1FK2104 bestehen `settling` nicht (0,12 mm der 6AF, 0,22 mm der 5AF, 0,73 mm der 4AF und der 4AK, gegen 0,1 mm); `winding_rise_k` und `peak_torque_nm` unterscheiden sie. `--supply s120` durchsucht die S120-Motoren mit ihren Motor Modules, `--gearboxes NRK` fügt Getriebe hinzu an einer Maschine, die eines hat, und `--axes` probiert jeden Motor auch auf jeder Katalogachse von der Art der Maschine (für diese hier Festo EXCT und Bahr ELZI: 338 Kandidaten; die Bahr ELZI 40 kommt leichter heraus als die EXCT-30). Ein Antrieb, ein Riemen oder eine Achse lässt sich wie ein Motor nennen (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). Die Tabelle geht weiter mit Rang, Energie, thermischer Auslastung und Auslastung des Antriebs, Schleppfehler, Trägheitsverhältnis, den nicht bestandenen Prüfungen, dem, was der Katalog den Schätzungen überließ, und einer Spalte je Prüfung; `--rank-by energy` (oder eine gewichtete Mischung) ordnet nach dem, worauf es ankommt, `--drives neighbours` probiert die benachbarten Antriebsgrößen, mehrere `--config` mit `--weights` beurteilen eine Mischung von Einsatzfällen, `--robust N` ordnet die besten noch einmal an der ungünstigsten Ecke ihrer Grenzen, `sim-cli transmission` fährt Übersetzung oder Scheibenradius auf der Suche nach dem Optimum durch, und `sim-cli compare-kinematics AUFGABE.toml --machines t-gantry,delta-d3,...` rechnet eine Pick-and-Place-Aufgabe auf mehreren Kinematiken nebeneinander ([welcher Antrieb passt am besten](benutzerhandbuch.md#welcher-antrieb-passt-am-besten-rangfolge-lastmix-übersetzung-und-kinematikvergleich)).
@@ -219,7 +219,7 @@ Die leichtesten Motoren, die bestehen, 1FK2204-5AF und -5AK (2,90 kg), begrenzt 
 $ cargo run -q --release -p sim-cli -- optimise t-gantry --config crates/machine-t-gantry/exct-30.toml
 setting,before,after
 cycle_s,2.0480,1.7560
-dwell_error_peak_m,3.681e-5,5.546e-5
+dwell_error_peak_m,4.048e-5,5.687e-5
 dwell_angle_error_peak_rad,0.000e0,0.000e0
 bands_fastest_cycle_s,,1.3900
 bands_fastest_fails,,belt-least-tension settling
