@@ -507,6 +507,29 @@ fn a_trace_in_encoder_counts_is_replayed_from_where_the_machine_stands() {
     assert!(worst < 0.01, "{worst} N m");
 }
 
+/// The setpoints of a trace are the drives', behind the input shaper and the fieldbus: the replay feeds them to the drives
+/// as they are. Shaped a second time (a ZVD shaper of 25 Hz delays by half a period, 20 ms on average) the SCARA's
+/// torque was off by 30 % of its largest, delayed a second time by 4 %, with jitter by 70 % (25 December 2026). Of the jitter
+/// some 7 % stays: a frame that comes twice stands for a cycle and then jumps, which rows a millisecond apart round off.
+#[test]
+fn a_trace_behind_a_shaper_or_a_fieldbus_replays_onto_itself() {
+    let entry = sim_machines::find("scara").unwrap();
+    for (effect, share) in [("input_shaping", 0.01), ("fieldbus_delay", 0.01), ("fieldbus_jitter", 0.1)] {
+        let mut cfg = entry.config();
+        for edit in ["payload = false", "encoder_resolution = false", &format!("{effect} = true")] {
+            cfg.set_text(&format!("effects.{edit}")).unwrap();
+        }
+        let trace = run_trace(entry, &cfg);
+        let replayed = sim_components::trace::replay(entry, &cfg, &trace).unwrap();
+        for (run, replay) in trace.motors.iter().zip(&replayed.motors) {
+            let largest = run.torque.iter().fold(0.0, |m: f64, t| m.max(t.abs()));
+            let worst = run.torque.iter().zip(&replay.torque).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            println!("{effect}: {worst} of {largest} N m");
+            assert!(worst < share * largest, "{effect}: {worst} of {largest} N m");
+        }
+    }
+}
+
 /// The disc cam without its payload is fitted per axis (`per_axis_fit`: its inertia varies by 4.1 % over the range, the
 /// follower's mass through the cam's slope), and its fitted moved mass is a mean over the trace's poses: its error holds
 /// how far the inertia strays from one constant over them (`AxisFit::mass_spread`, 2.49e-4 kg m², 0.6 % of the mass),

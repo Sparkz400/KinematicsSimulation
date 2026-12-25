@@ -233,6 +233,11 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
     // the rows before it, the last ones off by 4 N m of torque on a belt axis and 800 N m on a linear motor.
     let mut cfg = cfg.clone();
     cfg.set_text("profile.trajectory_spline = \"hermite\"")?;
+    // The rows are the drives' setpoints, behind the input shaper and the fieldbus: neither acts on them a second time.
+    let delayed = cfg.bool("effects.fieldbus_delay")?;
+    for effect in ["input_shaping", "fieldbus_delay", "fieldbus_jitter"] {
+        cfg.set_text(&format!("effects.{effect} = false"))?;
+    }
     let rows = trace.time.len();
     // The first row is the start, and carrying on behind the last one (below) takes three more.
     if rows < 4 {
@@ -306,7 +311,8 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
         let setpoint: Vec<f64> = trace.motors.iter().map(|m| m.setpoint[i]).collect();
         (offset + trace.time[i] - trace.time[1], pose_of(&setpoint))
     }));
-    let rated = trace.tool_rates.len() == from.len() && trace.tool_rates.iter().all(|r| r[0].len() == rows);
+    // The rate columns are the controller's: behind a fieldbus's delay the drives' positions come later.
+    let rated = !delayed && trace.tool_rates.len() == from.len() && trace.tool_rates.iter().all(|r| r[0].len() == rows);
     let rate = |d: usize, i: usize| trace.tool_rates.iter().map(|r| r[d][i]).collect::<Vec<f64>>();
     rates.extend((1..rows).map(|i| if rated { [rate(0, i), rate(1, i)] } else { Default::default() }));
     // A trajectory ends at rest, a trace may end in motion. Two more points, carrying on with the last
