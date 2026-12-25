@@ -224,6 +224,8 @@ pub struct Inputs {
     /// The effect comparison: the effect switched (its name in `[effects]`), and the quantity of the scope overlaid.
     pub compare_effect: String,
     pub compare_quantity: String,
+    /// The unit of the quantity compared, where a machine has it in two (linear and rotary motors): empty for the first.
+    pub compare_unit: String,
     /// The height of the workspace map's slice, in the unit of the third axis; `None`: the middle of its range.
     pub workspace_z: Option<f64>,
     /// What the workspace map is coloured by, and what the path in the 3D view is (`None`: planned and travelled
@@ -284,6 +286,7 @@ impl Default for Inputs {
             sweep_motor: 0,
             compare_effect: String::new(),
             compare_quantity: "quantity-torque".into(),
+            compare_unit: String::new(),
             workspace_z: None,
             workspace_by: Default::default(),
             path_colour: None,
@@ -4726,7 +4729,10 @@ impl Model {
     pub fn compare_view(&self) -> Option<CompareView> {
         let (effect, found) = self.comparison.as_ref()?;
         let tr = |key: &str| self.tr.tr(key).to_string();
-        let scope = scopes_for(&found.signals).into_iter().find(|s| s.quantity_key == self.inputs.compare_quantity)?;
+        let mut scopes = scopes_for(&found.signals);
+        scopes.retain(|s| s.quantity_key == self.inputs.compare_quantity);
+        let chosen = scopes.iter().position(|s| s.unit == self.inputs.compare_unit).unwrap_or(0);
+        let scope = scopes.into_iter().nth(chosen)?;
         let unit = |key: &str| format!("{} [{}]", tr(key), scope.unit);
         let mut table =
             vec![vec![tr("ui-effects-signal"), unit("ui-effects-difference-peak"), unit("ui-effects-difference-rms")]];
