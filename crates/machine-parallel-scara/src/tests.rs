@@ -333,6 +333,7 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
     let cruise = |model: bool| {
         let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
+        cfg.set_text("effects.gearbox_drag = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
         let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

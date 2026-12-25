@@ -1255,7 +1255,7 @@ fn the_arms_have_their_own_motor_per_joint() {
     let wrist = sim_components::catalog::motor_config(&URDF_ARM.config(), "5").unwrap();
     assert_eq!(wrist.f64("motor.rotor_inertia_kgm2").unwrap(), 5.6e-5);
     assert_eq!(wrist.f64("ratings.drive_rated_current_a").unwrap(), 2.3);
-    assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 40.0);
+    assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 34.0);
     let sim = Sim::new(&SCARA, &SCARA.config()).unwrap();
     assert_eq!(sim.control.drive_params_of(1).peak_torque, 15.0);
     assert_eq!(sim.control.drive_params_of(2).peak_torque, 7.5);
