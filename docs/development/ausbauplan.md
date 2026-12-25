@@ -484,7 +484,7 @@ Zwei Fragen, zwei Rechnungen:
 2. **Was hilft am meisten?** Eine Hebelliste je Maschine (die Maße aus B1, Last, Grenzen, Pausen, Übersetzung, nächstgrößerer Motor).
    Jeder Hebel wird einzeln um einen sinnvollen Schritt geändert, neu simuliert und nach Gewinn sortiert: „Last −10 %: Takt −4 %, Reserve +9 %“.
 
-- Baut auf `sensitivity` (`analysis.rs:4652`), aber über Hebel statt über Unsicherheiten, und mit den Maßgesetzen aus B1. Bei 15 Hebeln sind es rund 30
+- Baut auf `sensitivity` (`analysis/bands.rs`), aber über Hebel statt über Unsicherheiten, und mit den Maßgesetzen aus B1. Bei 15 Hebeln sind es rund 30
   Läufe, am Delta also wenige Sekunden.
 - Scheitert eine Prüfung, dreht sich die Frage: „Was macht sie grün?“
 - Antwort als Sätze plus „Übernehmen“ (rückgängig machbar). Steht im Expertenmodus, im einfachen Modus und im Bericht.

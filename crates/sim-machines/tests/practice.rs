@@ -483,13 +483,14 @@ fn a_holding_brake_has_a_reserve_over_gravity() {
 
 /// Two drives with a rectifier each: what one gives back while it brakes the other cannot use. Simulated without the DC
 /// link, the mean the line gives is that of each motor's own positive power, not of the two's sum; the check samples both
-/// itself over the study's pass. The T-gantry's two motors turn against each other in y alone.
+/// itself over the study's pass. The T-gantry's two motors turn against each other in y alone;
+/// without its gearboxes' drag, which takes up most of what the braking one gives back.
 #[test]
 fn a_rectifier_of_its_own_takes_nothing_back() {
     let entry = find("t-gantry").unwrap();
     let mut cfg = entry.config();
     // Without the runs that settle its warmth.
-    for effect in ["effects.dc_link", "effects.thermal_warm_start"] {
+    for effect in ["effects.dc_link", "effects.thermal_warm_start", "effects.gearbox_drag"] {
         cfg.set(effect, false.into()).unwrap();
     }
     let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();
