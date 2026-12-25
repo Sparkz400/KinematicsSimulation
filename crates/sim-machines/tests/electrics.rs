@@ -148,7 +148,7 @@ fn cables_beyond_the_tables_are_refused_by_their_key() {
 /// the bimetal switches off within an hour, and 1.30 times 500 A: never.
 #[test]
 fn a_breaker_s_bimetal_at_its_limits() {
-    assert_eq!(electrics::breaker(11.0, 20.0, 14.4 * 14.4), 13.0);
+    assert_eq!(electrics::breaker(11.0, 20.0, 14.4 * 14.4, 1.0), 13.0);
     let feed = electrics::Feed { to_earth_v: 230.0, short_circuit_a: 1e4, length_m: 20.0, let_through_a2s: 55e3 };
     assert_eq!([300.0, 500.0].map(|rated| feed.off_after(2.5, rated)), [3600.0, f64::INFINITY]);
 }
