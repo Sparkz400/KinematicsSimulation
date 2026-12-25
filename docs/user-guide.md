@@ -1290,16 +1290,16 @@ What the delta does not have: elastic rods and ball joints, the arms' bending ou
 
 ```text
 $ sim-cli verdicts delta-d2
-motor-peak,1,0.5599,1.000,ok,1,not-stated,
-gearbox-continuous,1,67.45,259.0,ok,N m,catalogue,
-gearbox-peak,1,150.1,347.0,ok,N m,catalogue,
+motor-peak,1,0.5499,1.000,ok,1,not-stated,
+gearbox-continuous,1,65.33,259.0,ok,N m,catalogue,
+gearbox-peak,1,147.2,347.0,ok,N m,catalogue,
 ...
-settling,,0.0002105,0.0005000,ok,m,estimate,
+settling,,0.0002104,0.0005000,ok,m,estimate,
 singularity,,1.135,5.000,ok,1,estimate,
-thermal-warm-start,,0.02321,0.1000,ok,K,fixed,
+thermal-warm-start,,0.02155,0.1000,ok,K,fixed,
 ```
 
-Every check passes, with `--bands` too (settling 0.16 to 0.26 mm, gearbox peak up to 157 N m); the search for the worst corner of all the estimates at once (`--bands --worst`, 1117 cycles) passes narrowly, settling 0.496 mm of 0.5 mm (21 November 2026; 0.74 mm, failing, before). Two arms carry the 5 kg where the D3's three carry 3 kg, so the gearbox works nearer its rating: the lines planned within the axis limits take it to 233 N m of the SP100's 278 N m (the NRB080 the config had until 14 November 2026 was taken to 247 N m of its 192 N m). Its backlash, the SP100's typical 2.25 arcmin with reduced backlash, was an estimate of 1 arcmin before: with the NRB080's 9 arcmin the cycle failed settling, 0.85 mm, for the D3's reason: both arms always hold the plate up and rest at one side of their backlash. The model keeps the plate level, as the real machine's parallelograms do (see the [model reference](model-reference.md#delta-picker-d2)).
+Every check passes, with `--bands` too (settling 0.16 to 0.26 mm, gearbox peak up to 155 N m); the search for the worst corner of all the estimates at once (`--bands --worst`, 1117 cycles) passes narrowly, settling 0.496 mm of 0.5 mm (21 November 2026; 0.74 mm, failing, before). Two arms carry the 5 kg where the D3's three carry 3 kg, so the gearbox works nearer its rating: the lines planned within the axis limits take it to 233 N m of the SP100's 278 N m (the NRB080 the config had until 14 November 2026 was taken to 247 N m of its 192 N m). Its backlash, the SP100's typical 2.25 arcmin with reduced backlash, was an estimate of 1 arcmin before: with the NRB080's 9 arcmin the cycle failed settling, 0.85 mm, for the D3's reason: both arms always hold the plate up and rest at one side of their backlash. The model keeps the plate level, as the real machine's parallelograms do (see the [model reference](model-reference.md#delta-picker-d2)).
 
 ## Size a linear delta
 
@@ -1309,39 +1309,39 @@ The tool is the plate's centre, x, y and z in metres, z up from the carriages' u
 
 ```text
 $ sim-cli analyze delta-linear
-Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.016 K
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.012 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-1,0.720000,4.951364,2.022798,106.0715,0.4599,0.6743,149.90,530.00,1.6431,26.86,...
-2,0.720000,3.858899,1.354697,58.5983,0.3590,0.4516,149.90,530.00,1.0961,11.40,...
-3,0.720000,3.858899,1.354697,58.5983,0.3590,0.4516,149.90,530.00,1.0961,11.40,...
+1,0.720000,4.719235,1.932664,106.0649,0.4384,0.6442,163.83,516.98,1.5691,24.41,...
+2,0.720000,3.861129,1.321272,58.6123,0.3592,0.4404,163.83,516.98,1.0691,10.86,...
+3,0.720000,3.861129,1.321271,58.6125,0.3592,0.4404,163.83,516.98,1.0691,10.86,...
 ```
 
 The cycle lies along x, towards column 1 and away from it, so column 1 works hardest. Its 0.720 s are the D3's: the same cycle and axis limits. Festo times the EXPT-95 at up to 150 of these cycles a minute at light loads (0.4 s each) with rounded corners and up to 7 m/s and 110 m/s²; `sim-cli optimise delta-linear` rounds the corners and raises the limits as far as every check allows.
 
 ```text
 $ sim-cli verdicts delta-linear
-motor-peak,1,0.4599,1.000,ok,1,not-stated,
-motor-thermal,1,26.86,100.0,ok,K,catalogue,
-drive-current,1,1.643,3.000,ok,A,catalogue,
-pulley-torque,1,4.065,5.000,ok,N m,estimate,
-gearbox-radial-load,1,784.7,1500,ok,N,estimate,
-pulley-bearing-life,1,23482,20000,ok,h,estimate,
-belt-tooth-load,1,0.8114,1.000,ok,1,estimate,
+motor-peak,1,0.4384,1.000,ok,1,not-stated,
+motor-thermal,1,24.41,100.0,ok,K,catalogue,
+drive-current,1,1.569,3.000,ok,A,catalogue,
+pulley-torque,1,3.832,5.000,ok,N m,estimate,
+gearbox-radial-load,1,774.8,1500,ok,N,estimate,
+pulley-bearing-life,1,23729,20000,ok,h,estimate,
+belt-tooth-load,1,0.7651,1.000,ok,1,estimate,
 ...
-settling,,0.00001744,0.0005000,ok,m,catalogue,
-belt-tension,,530.0,1000,ok,N,estimate,
-belt-least-tension,,149.9,0,ok,N,estimate,
-guide-load,1,115.9,3050,ok,N,catalogue,
-guide-life,1,474546591,20000,ok,h,not-stated,life-above-1e6-h
+settling,,0.00001883,0.0005000,ok,m,catalogue,
+belt-tension,,517.0,1000,ok,N,estimate,
+belt-least-tension,,163.8,0,ok,N,estimate,
+guide-load,1,110.4,3050,ok,N,catalogue,
+guide-life,1,550494133,20000,ok,h,not-stated,life-above-1e6-h
 ...
 singularity,,3.278,5.000,ok,1,estimate,
-thermal-warm-start,,0.01452,0.1000,ok,K,fixed,
+thermal-warm-start,,0.01220,0.1000,ok,K,fixed,
 ```
 
 Every check passes. With `--bands` two fail at a bound of an estimate: the pulley bearing's life (5068 h on column 1 with C at its low bound of 3000 N; Festo publishes no bearing for the EGC's drive shaft) and the belt's teeth (1.16 with a service factor of 1.4 on Festo's 350 N). What to read from them:
 
-- **Motor.** A Compact motor, for its rotor: the High Dynamic 1FK2104-5AF has the torque (its 7.5 N m against 4.9 N m needed), but 0.65 kg cm² of rotor against about 6 kg cm² of carriage, plate and pulley at its shaft: its velocity loop rang near 450 Hz above 0.1 N m s/rad and the cycle settled to 2.5 mm, not 0.5 mm. The 1FK2205-2AF's 4.0 kg cm² take a gain of 0.25 with at least 51.7° of phase margin over the bounds, 39.0° with the motors' and guides' friction off (21 November 2026), and an integral time of 0.012 s (0.01 s left 34°), short so that the integrator pushes the carriages through their guides' friction soon after a move.
-- **Belts.** Each column's belt carries the carriage's weight and its share of the plate's (22 N at the centre) and what accelerating them takes: 150 to 530 N in its two sections, against the pretension of 300 N.
+- **Motor.** A Compact motor, for its rotor: the High Dynamic 1FK2104-5AF has the torque (its 7.5 N m against 4.7 N m needed), but 0.65 kg cm² of rotor against about 6 kg cm² of carriage, plate and pulley at its shaft: its velocity loop rang near 450 Hz above 0.1 N m s/rad and the cycle settled to 2.5 mm, not 0.5 mm. The 1FK2205-2AF's 4.0 kg cm² take a gain of 0.25 with at least 51.7° of phase margin over the bounds, 39.0° with the motors' and guides' friction off (21 November 2026), and an integral time of 0.012 s (0.01 s left 34°), short so that the integrator pushes the carriages through their guides' friction soon after a move.
+- **Belts.** Each column's belt carries the carriage's weight and its share of the plate's (22 N at the centre) and what accelerating them takes: 164 to 517 N in its two sections, against the pretension of 300 N.
 - **Singularity.** The condition number is 3.15 already at the centre: a metre of carriage moves the plate further sideways than up. The range has up to 3.98, at its bottom rim opposite a column.
 - **Guides, pulley bearings, belt teeth.** The EGC-80's guide carries at most 115 N across column 1 (3050 N allowed for Festo's 5000 km): it holds the plate's weight at rest (3.4 N at the centre) and, through the rods, what accelerating the plate sideways at 50 m/s² takes. Its life is far beyond the 20000 h. The pulley shaft's bearing carries both belt sections' pull, up to 785 N, and lasts 23482 h on column 1 with an estimated C of 5000 N. The belt's teeth are at 0.81 of what gives Festo's 350 N of feed force, as the pulley torque is at 4.065 of 5 N m: Festo gives one figure for both. No gearbox checks: the axes have none.
 

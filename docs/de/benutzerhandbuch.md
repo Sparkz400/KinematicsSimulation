@@ -1310,16 +1310,16 @@ Was der Delta nicht hat: elastische Stäbe und Kugelgelenke, die Biegung der Arm
 
 ```text
 $ sim-cli verdicts delta-d2
-motor-peak,1,0.5599,1.000,ok,1,not-stated,
-gearbox-continuous,1,67.45,259.0,ok,N m,catalogue,
-gearbox-peak,1,150.1,347.0,ok,N m,catalogue,
+motor-peak,1,0.5499,1.000,ok,1,not-stated,
+gearbox-continuous,1,65.33,259.0,ok,N m,catalogue,
+gearbox-peak,1,147.2,347.0,ok,N m,catalogue,
 ...
-settling,,0.0002105,0.0005000,ok,m,estimate,
+settling,,0.0002104,0.0005000,ok,m,estimate,
 singularity,,1.135,5.000,ok,1,estimate,
-thermal-warm-start,,0.02321,0.1000,ok,K,fixed,
+thermal-warm-start,,0.02155,0.1000,ok,K,fixed,
 ```
 
-Jede Prüfung besteht, auch mit `--bands` (Einschwingen 0,16 bis 0,26 mm, Getriebespitze bis 157 N m); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1117 Zyklen) besteht knapp, Einschwingen 0,496 mm von 0,5 mm (21. November 2026; zuvor 0,74 mm, gescheitert). Zwei Arme tragen 5 kg, wo beim D3 drei Arme 3 kg tragen, also arbeitet das Getriebe näher an seiner Grenze: Die innerhalb der Achsgrenzen geplanten Geraden bringen es auf 233 N m der 278 N m des SP100 (das NRB080, das die Konfiguration bis zum 14. November 2026 hatte, auf 247 N m seiner 192 N m). Sein Spiel, das typische 2,25 Winkelminuten des spielreduzierten SP100, war vorher eine Schätzung von 1 Winkelminute: Mit den 9 Winkelminuten des NRB080 scheiterte das Einschwingen mit 0,85 mm, aus demselben Grund wie beim D3: Beide Arme halten die Platte immer oben und liegen an einer Seite ihres Spiels an. Das Modell hält die Platte waagerecht, wie es die Parallelogramme der echten Maschine tun.
+Jede Prüfung besteht, auch mit `--bands` (Einschwingen 0,16 bis 0,26 mm, Getriebespitze bis 155 N m); die Suche nach der ungünstigsten Ecke aller Schätzungen zugleich (`--bands --worst`, 1117 Zyklen) besteht knapp, Einschwingen 0,496 mm von 0,5 mm (21. November 2026; zuvor 0,74 mm, gescheitert). Zwei Arme tragen 5 kg, wo beim D3 drei Arme 3 kg tragen, also arbeitet das Getriebe näher an seiner Grenze: Die innerhalb der Achsgrenzen geplanten Geraden bringen es auf 233 N m der 278 N m des SP100 (das NRB080, das die Konfiguration bis zum 14. November 2026 hatte, auf 247 N m seiner 192 N m). Sein Spiel, das typische 2,25 Winkelminuten des spielreduzierten SP100, war vorher eine Schätzung von 1 Winkelminute: Mit den 9 Winkelminuten des NRB080 scheiterte das Einschwingen mit 0,85 mm, aus demselben Grund wie beim D3: Beide Arme halten die Platte immer oben und liegen an einer Seite ihres Spiels an. Das Modell hält die Platte waagerecht, wie es die Parallelogramme der echten Maschine tun.
 
 ## Einen Linear-Delta auslegen
 
@@ -1329,39 +1329,39 @@ Das Werkzeug ist die Mitte der Platte, x, y und z in Metern, z nach oben ab dem 
 
 ```text
 $ sim-cli analyze delta-linear
-Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.016 K
+Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.012 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-1,0.720000,4.951364,2.022798,106.0715,0.4599,0.6743,149.90,530.00,1.6431,26.86,...
-2,0.720000,3.858899,1.354697,58.5983,0.3590,0.4516,149.90,530.00,1.0961,11.40,...
-3,0.720000,3.858899,1.354697,58.5983,0.3590,0.4516,149.90,530.00,1.0961,11.40,...
+1,0.720000,4.719235,1.932664,106.0649,0.4384,0.6442,163.83,516.98,1.5691,24.41,...
+2,0.720000,3.861129,1.321272,58.6123,0.3592,0.4404,163.83,516.98,1.0691,10.86,...
+3,0.720000,3.861129,1.321271,58.6125,0.3592,0.4404,163.83,516.98,1.0691,10.86,...
 ```
 
 Der Zyklus liegt entlang x, auf Säule 1 zu und von ihr weg, also arbeitet Säule 1 am meisten. Seine 0,720 s sind die des D3: derselbe Zyklus, dieselben Achsgrenzen. Festo gibt für den EXPT-95 bis zu 150 solcher Zyklen je Minute bei leichter Last an (je 0,4 s), mit verrundeten Ecken und bis zu 7 m/s und 110 m/s²; `sim-cli optimise delta-linear` verrundet die Ecken und hebt die Grenzen, so weit alle Prüfungen es zulassen.
 
 ```text
 $ sim-cli verdicts delta-linear
-motor-peak,1,0.4599,1.000,ok,1,not-stated,
-motor-thermal,1,26.86,100.0,ok,K,catalogue,
-drive-current,1,1.643,3.000,ok,A,catalogue,
-pulley-torque,1,4.065,5.000,ok,N m,estimate,
-gearbox-radial-load,1,784.7,1500,ok,N,estimate,
-pulley-bearing-life,1,23482,20000,ok,h,estimate,
-belt-tooth-load,1,0.8114,1.000,ok,1,estimate,
+motor-peak,1,0.4384,1.000,ok,1,not-stated,
+motor-thermal,1,24.41,100.0,ok,K,catalogue,
+drive-current,1,1.569,3.000,ok,A,catalogue,
+pulley-torque,1,3.832,5.000,ok,N m,estimate,
+gearbox-radial-load,1,774.8,1500,ok,N,estimate,
+pulley-bearing-life,1,23729,20000,ok,h,estimate,
+belt-tooth-load,1,0.7651,1.000,ok,1,estimate,
 ...
-settling,,0.00001744,0.0005000,ok,m,catalogue,
-belt-tension,,530.0,1000,ok,N,estimate,
-belt-least-tension,,149.9,0,ok,N,estimate,
-guide-load,1,115.9,3050,ok,N,catalogue,
-guide-life,1,474546591,20000,ok,h,not-stated,life-above-1e6-h
+settling,,0.00001883,0.0005000,ok,m,catalogue,
+belt-tension,,517.0,1000,ok,N,estimate,
+belt-least-tension,,163.8,0,ok,N,estimate,
+guide-load,1,110.4,3050,ok,N,catalogue,
+guide-life,1,550494133,20000,ok,h,not-stated,life-above-1e6-h
 ...
 singularity,,3.278,5.000,ok,1,estimate,
-thermal-warm-start,,0.01452,0.1000,ok,K,fixed,
+thermal-warm-start,,0.01220,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Mit `--bands` fallen zwei an einer Grenze einer Schätzung durch: die Lebensdauer des Lagers der Riemenscheibe (5068 h an Säule 1 mit C an seiner unteren Grenze von 3000 N; Festo nennt kein Lager für die Antriebswelle der EGC) und die Riemenzähne (1,16 mit einem Betriebsfaktor von 1,4 auf Festos 350 N). Was man daraus liest:
 
-- **Motor.** Ein Compact-Motor, wegen seines Läufers: der High-Dynamic-Motor 1FK2104-5AF hätte das Moment (7,5 N m gegen 4,9 N m Bedarf), aber 0,65 kg cm² Läufer gegen etwa 6 kg cm² aus Schlitten, Platte und Riemenscheibe an seiner Welle: sein Drehzahlregler schwang oberhalb 0,1 N m s/rad bei etwa 450 Hz, und der Zyklus kam nur auf 2,5 mm statt 0,5 mm zur Ruhe. Die 4,0 kg cm² des 1FK2205-2AF vertragen eine Verstärkung von 0,25 mit mindestens 51,7° Phasenreserve über die Grenzen, 39,0° ohne die Reibung von Motoren und Führungen (21. November 2026), und eine Nachstellzeit von 0,012 s (0,01 s ließ 34°), kurz, damit der Integrator die Schlitten nach einer Bewegung bald durch die Reibung ihrer Führungen schiebt.
-- **Riemen.** Der Riemen jeder Säule trägt das Gewicht des Schlittens und seinen Anteil an dem der Platte (22 N in der Mitte) und was ihr Beschleunigen braucht: 150 bis 530 N in seinen beiden Abschnitten, bei 300 N Vorspannung.
+- **Motor.** Ein Compact-Motor, wegen seines Läufers: der High-Dynamic-Motor 1FK2104-5AF hätte das Moment (7,5 N m gegen 4,7 N m Bedarf), aber 0,65 kg cm² Läufer gegen etwa 6 kg cm² aus Schlitten, Platte und Riemenscheibe an seiner Welle: sein Drehzahlregler schwang oberhalb 0,1 N m s/rad bei etwa 450 Hz, und der Zyklus kam nur auf 2,5 mm statt 0,5 mm zur Ruhe. Die 4,0 kg cm² des 1FK2205-2AF vertragen eine Verstärkung von 0,25 mit mindestens 51,7° Phasenreserve über die Grenzen, 39,0° ohne die Reibung von Motoren und Führungen (21. November 2026), und eine Nachstellzeit von 0,012 s (0,01 s ließ 34°), kurz, damit der Integrator die Schlitten nach einer Bewegung bald durch die Reibung ihrer Führungen schiebt.
+- **Riemen.** Der Riemen jeder Säule trägt das Gewicht des Schlittens und seinen Anteil an dem der Platte (22 N in der Mitte) und was ihr Beschleunigen braucht: 164 bis 517 N in seinen beiden Abschnitten, bei 300 N Vorspannung.
 - **Singularität.** Die Konditionszahl ist schon in der Mitte 3,15: ein Meter Schlittenweg bewegt die Platte seitlich weiter als nach oben. Der Arbeitsraum hat bis zu 3,98, am unteren Rand gegenüber einer Säule.
 - **Führungen, Lager der Riemenscheiben, Riemenzähne.** Die Führung der EGC-80 trägt quer zu Säule 1 höchstens 115 N (3050 N zulässig für Festos 5000 km): Sie hält im Stillstand das Gewicht der Platte (3,4 N in der Mitte) und über die Stäbe, was das seitliche Beschleunigen der Platte mit 50 m/s² braucht. Ihre Lebensdauer liegt weit über den 20000 h. Das Lager der Riemenscheibenwelle trägt den Zug beider Riemenabschnitte, bis 785 N, und hält an Säule 1 23482 h mit einem geschätzten C von 5000 N. Die Riemenzähne stehen bei 0,81 dessen, was Festos 350 N Vorschubkraft ergibt, wie das Moment an der Riemenscheibe bei 4,065 von 5 N m: Festo gibt für beides eine Zahl. Keine Getriebeprüfungen: die Achsen haben keines.
 
