@@ -100,7 +100,11 @@ fn a_move_through_the_fmu_matches_a_plain_simulation_bit_for_bit() {
         let (step, direction) =
             (0.2 * axis.max_vel * interval, if target[0] < 0.5 * (axis.min + axis.max) { 1.0 } else { -1.0 });
         let steps = (interval / sim.dt).round() as u64;
-        for k in 0..40 {
+        // Held as long as an input shaper gives the last setpoint out, too: up to one and a half periods of its mode (a stacker
+        // crane's mast, 2.8 Hz, was 10 mm short of its ramp).
+        let shaped = cfg.bool("effects.input_shaping").unwrap_or(false);
+        let held = if shaped { 1.5 / cfg.f64("profile.shaper_frequency_hz").unwrap() } else { 0.0 };
+        for k in 0..40 + (held / interval).ceil() as usize {
             if k < 20 {
                 target[0] += direction * step;
             }
