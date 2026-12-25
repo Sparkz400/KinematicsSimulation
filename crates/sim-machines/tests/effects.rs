@@ -756,16 +756,27 @@ fn the_cranes_second_shaper_is_its_upper_swing_not_the_bounce() {
     }
 }
 
-/// The margin across a gearbox's play (`play_margin`, the describing function's) on the five-bar's tool turn, whose
-/// loop hammers across its 1 arcmin play at 0.08 N m s/rad (690 Hz): there it reads -4.28 dB, at the shipped 0.033
-/// +3.44 dB, both saying the loop hammers from 0.049 (the loop gain is kv times the rest). Both with the rotor's
-/// friction at its high bound, 0.1 N m: with the config's 0.05 the loop at 0.08 swings under the test torque already,
-/// and nothing is measured. That is the swing with the rotor's friction faded; the time run with the friction off
-/// (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at 1.05 times. With the
-/// config's friction it hammers between 0.06 and 0.07 (the friction still damps a swing of some rad/s at the rotor).
+/// The margin across a gearbox's play (`play_margin`) on the five-bar's tool turn, whose loop hammers across its 1 arcmin
+/// play at 0.08 N m s/rad: there it reads -4.86 dB, at the shipped 0.033 +2.82 dB, both saying the loop can hammer from
+/// 0.0457 (the loop gain is kv times the rest). Both with the rotor's friction at its high bound, 0.1 N m: with the
+/// config's 0.05 the loop at 0.08 swings under the test torque already, and nothing is measured. The time run from a kick
+/// with the friction off (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at
+/// 1.05 times. With the config's friction it hammers between 0.06 and 0.07 (the friction still damps a swing of some
+/// rad/s at the rotor). Until 25 December 2026 the margin was the describing function's kappa(A) on the gear's whole
+/// impedance, which put it at 0.049, and the loop hammered at 0.95 times that.
+///
+/// By hand, the first harmonic alone. At the rotor the gear is k = 8250.592 / 64 = 128.9 N m/rad with c = 5 / 64 =
+/// 0.0781 N m s/rad between J_m = 9.3e-6 + 6.7e-6 = 1.6e-5 and J_L = (2.0e-3 + 8.33e-3) / 64 = 1.614e-4 kg m2, the half
+/// play b = 8 * 1.4545e-4 = 1.164e-3 rad. Over a twist A sin t the flanks pass k (A sin t - b) + c w A cos t beyond b, as
+/// long as it pushes; its first harmonic over the twist's speed is the impedance N(A, w), and the loop reaches -1 at the
+/// gain g where 1 + g C / (J_m s + N J_L s / (N + J_L s)) = 0, C = L / P measured. The least g over A is 0.0413 at 490
+/// Hz, A = 1.4 b: at 500 Hz c w = 245 > k = 129, so the force has turned to a pull, and is cut, soon after the twist's
+/// peak, and the damper is lost over the closing half of the contact. (With the harmonics 3 to 7 of twist and force in
+/// the same balance the fold comes at 0.0436, 475 Hz: worked out beside this test, not in it.) Without the cut, N = kappa(A)
+/// (c + k / s), it is the 0.049 of before, the rotor alone at 426 Hz.
 #[test]
 fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
-    use sim_components::analysis::{backlash_hammering, velocity_loop_margins};
+    use sim_components::analysis::{backlash_hammering, velocity_loop_margins, velocity_loop_response};
     let entry = sim_machines::find("parallel-scara").unwrap();
     let at = |kv: f64, friction: bool| {
         let mut cfg = entry.config();
@@ -789,6 +800,78 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     assert!((onset / (0.08 * 10f64.powf(hammers / 20.0)) - 1.0).abs() < 0.01, "{onset}");
     assert_eq!(backlash_hammering(entry, &at(0.95 * onset, false), 3).unwrap(), None, "{onset}");
     assert!(backlash_hammering(entry, &at(1.05 * onset, false), 3).unwrap().is_some(), "{onset}");
+
+    type Cx = [f64; 2];
+    let mul = |a: Cx, b: Cx| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    let over = |a: Cx, b: Cx| {
+        let n = b[0] * b[0] + b[1] * b[1];
+        [(a[0] * b[0] + a[1] * b[1]) / n, (a[1] * b[0] - a[0] * b[1]) / n]
+    };
+    let (k, c, jm, jl): (f64, f64, f64, f64) = (8250.592 / 64.0, 5.0 / 64.0, 1.6e-5, 10.33e-3 / 64.0);
+    let mut closed = at(0.033, true);
+    closed.set_text("effects.gearbox_backlash = false").unwrap();
+    let band: Vec<f64> = (0..=40).map(|i| 380.0 + 8.0 * i as f64).collect();
+    let loop_ = velocity_loop_response(entry, &closed, 3, &band, 0.059).unwrap();
+    // The least gain at which L crosses the negative real axis at -1, over A / b, with the pull cut or not.
+    let first_harmonic = |cut: bool| {
+        let mut least = f64::INFINITY;
+        for step in 0..=100 {
+            let b = 1.0 - 0.75 * step as f64 / 100.0; // b / A
+            let at_gain: Vec<Cx> = loop_
+                .iter()
+                .map(|p| {
+                    let w = std::f64::consts::TAU * p.frequency;
+                    let (mut on_twist, mut on_speed) = (0.0, 0.0);
+                    for i in 0..720 {
+                        let (sin, cos) = (std::f64::consts::TAU * (i as f64 + 0.5) / 720.0).sin_cos();
+                        let beyond = (sin.abs() - b).max(0.0).copysign(sin);
+                        // Without the cut the damper's share is the spring's: c w kappa(A) on the speed.
+                        let force = k * beyond + if cut && beyond != 0.0 { c * w * cos } else { 0.0 };
+                        let force = if cut && force * sin < 0.0 { 0.0 } else { force };
+                        (on_twist, on_speed) = (on_twist + force * sin / 360.0, on_speed + force * cos / 360.0);
+                    }
+                    on_speed += if cut { 0.0 } else { on_twist / k * c * w };
+                    let n = [on_speed / w, -on_twist / w];
+                    let load = [0.0, jl * w];
+                    let gear = over(mul(n, load), [n[0], n[1] + load[1]]);
+                    over(over([p.re, p.im], p.plant), [gear[0], gear[1] + jm * w])
+                })
+                .collect();
+            for pair in at_gain.windows(2).filter(|l| l[0][1] < 0.0 && l[1][1] >= 0.0 && l[0][0] < 0.0) {
+                let share = pair[0][1] / (pair[0][1] - pair[1][1]);
+                least = least.min(-0.033 / (pair[0][0] + (pair[1][0] - pair[0][0]) * share));
+            }
+        }
+        least
+    };
+    let (cut, whole) = (first_harmonic(true), first_harmonic(false));
+    assert!((cut / 0.0413 - 1.0).abs() < 0.01 && (whole / 0.0495 - 1.0).abs() < 0.01, "{cut} and {whole} by hand");
+    assert!(cut < onset && onset < 1.12 * cut && onset < 0.95 * whole, "{onset} against {cut} and {whole} by hand");
+}
+
+/// The app's mode list and `modes --shapes` on the belt axis as shipped, its play, lost motion and guide friction on: list,
+/// shape and linearised resonance are of the gear in contact. By hand, the rotor held: the carriage m1 = 4 + 2 = 6 kg on
+/// the belt's two sections at x = 0.1 m, k1 = EA (1 + P / EA) (1 / 0.25 + 1 / 2.35) = 1.99835e6 N/m (EA 451250 N, P 300
+/// N), alone 91.850 Hz, what `modes` reports with the pulley held; the pulley with the belt's 0.08 kg/m on 2.6 m, m2 =
+/// 1e-4 / r_m^2 + 0.208 = 0.4610 kg (r_m = 0.0198944 / (1 + P / EA)), on the gearbox's k2 = 1e4 / r_m^2 = 2.52997e7 N/m.
+/// The lower root of m1 m2 w^4 - (k1 m2 + (k1 + k2) m1) w^2 + k1 k2 = 0 is 88.406 Hz, with the pulley moving x2 = 1 -
+/// m1 w^2 / k1 = 0.0736 m at its rim per metre of the carriage. Until 25 December 2026 the gear stood in its play and
+/// the guide's bristles held the carriage: 45.1 Hz at a damping ratio of 0.48.
+#[test]
+fn the_mode_list_shows_the_belt_axis_with_its_gear_in_contact() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    for on in ["gearbox_backlash", "gearbox_lost_motion", "guide_friction"] {
+        assert!(cfg.bool(&format!("effects.{on}")).unwrap(), "{on}");
+    }
+    let views = sim_components::shapes::mode_views(entry, &cfg, &[0.1]).unwrap();
+    let (mode, linear) = (&views[0], views[0].linear.unwrap());
+    assert!((mode.hz - 91.850).abs() < 0.01 && (linear.hz - 88.406).abs() < 0.02, "{} and {linear:?}", mode.hz);
+    let r_m = 0.0198944 / (1.0 + 300.0 / 451250.0);
+    // The state starts [x, pulley angle, motor angle]; the pulley's amplitude in the carriage's phase.
+    let (re, im) = (&mode.shape.re, &mode.shape.im);
+    let rim = r_m * (re[1] * re[0] + im[1] * im[0]) / (re[0] * re[0] + im[0] * im[0]);
+    assert!((rim - 0.0736).abs() < 5e-4 && re[2] == 0.0 && im[2] == 0.0, "{rim} at the rim, {re:?} {im:?}");
 }
 
 /// The fit's twist of a train (`Machine::twist_at`) behind a screw whose stiffness follows the nut is the spring's where
