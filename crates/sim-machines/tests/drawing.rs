@@ -574,7 +574,7 @@ fn the_motors_cables_go_round_the_motors() {
 /// part, over all the travel of the straight axes (0, 1/6 .. 1 of each, all with all, the tables at rest) and each table's turn
 /// (the straight axes at their ends and middles), and over the shipped cycle. Where a line begins or ends it may be in what it
 /// plugs into. No motor, gearbox, table or bracket of the machine is in its beam, in its bar across or in another drive in any of
-/// them, but those that always are, being bolted there. Each file's number is how many poses of the travel that is: all 343 with
+/// them, and no slider in a drive, but those that always are, being bolted there; and no motor is ever in a bar or slider. Each file's number is how many poses of the travel that is: all 343 with
 /// three straight axes, 532 with a table on them and 721 with two, but for `five-axis-table`, whose turned table asks for places
 /// beyond the straight axes' travel (`Machine::unreachable`) in 340 of the 721. And no cable of theirs hangs: none is lower than
 /// 6 cm under the lowest of its machine's other parts.
@@ -660,8 +660,18 @@ fn the_gantries_cables_pass_through_nothing_over_the_travel() {
             let bars = of(&["guide", "screw"]).flat_map(|m| {
                 parts.iter().enumerate().filter(|b| b.1.id == "beam" || Some(b.0) == slider).map(move |b| (m, b, 5e-3))
             });
+            // Nor does a slider run into a drive at an end of its travel, or into the slider under it.
+            let met = of(&["carriage", "slider"]).flat_map(|m| {
+                let others = of(&["motor", "gearbox", "pulley", "bearing-block", "carriage"]);
+                others.filter(move |b| b.0 != m.0).map(move |b| (m, b, 1e-3))
+            });
             // 5 mm: a bar flush with its slider is on it, however the machine sags.
-            drives.chain(bars).filter(|(m, b, near)| gap(m.1, b.1, 0.0) < *near).map(|(m, b, _)| (m.0, b.0)).collect()
+            drives
+                .chain(bars)
+                .chain(met)
+                .filter(|(m, b, near)| gap(m.1, b.1, 0.0) < *near)
+                .map(|(m, b, _)| (m.0, b.0))
+                .collect()
         };
         let scenes: Vec<Vec<Part>> = poses.iter().map(|p| scene_at(p)).collect();
         let within: Vec<_> = scenes.iter().map(|s| in_beam(s)).collect();
@@ -691,6 +701,13 @@ fn the_gantries_cables_pass_through_nothing_over_the_travel() {
         // A turned table asks for other places of the straight axes (`machine.tcp`), some beyond their travel.
         let travels = |at: &[f64]| machine.unreachable(at, 2e-3).is_none();
         let mut wrong = std::collections::BTreeMap::new();
+        // Bolted or not: no motor is inside a bar across or a slider.
+        for &(m, b) in &always {
+            let ids = [scenes[0][m].id, scenes[0][b].id];
+            if ids.contains(&"motor") && ids.iter().any(|id| ["guide", "carriage", "slider"].contains(id)) {
+                wrong.insert(format!("a {} in a {}", ids[0], ids[1]), "always".to_owned());
+            }
+        }
         for (n, ((shares, parts), within)) in poses.iter().zip(&scenes).zip(&within).enumerate() {
             let missed = if !within.is_subset(&always) { "cuts itself" } else { "goes beyond its travel" };
             if !within.is_subset(&always) || !travels(shares) {

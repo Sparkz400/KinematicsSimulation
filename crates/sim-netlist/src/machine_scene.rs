@@ -191,6 +191,15 @@ impl ConfigMachine {
         }
     }
 
+    /// The rails of a gantry on two of them, from where its axis across is 0, near and far; none for others.
+    fn rails(&self) -> Option<[f64; 2]> {
+        let g = self.gantry.as_ref().filter(|g| g.across.is_some())?;
+        let sides =
+            self.direct.iter().flatten().filter(|d| d.side != 0.0 && d.axis == g.axis).map(|d| d.side - g.shift);
+        let (near, far) = sides.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), s| (a.min(s), b.max(s)));
+        (near < far).then_some([near, far])
+    }
+
     /// What motor `kk` drives without a belt: its screw, its rack with the pinion that rides on it, its magnets with the
     /// forcer, or its table; and where the motor's label goes.
     fn direct_parts(&self, kk: usize, d: &Direct, q: &[f64], rotor: f64, out: &mut Scene) -> V3 {
@@ -245,14 +254,22 @@ impl ConfigMachine {
         let from = |p: V3, off: V3| add(p, apply(&frame, off));
         match d.kind {
             DirectKind::Rack(_) => {
-                // The rack stands with the guide, the pinion rolls on it with the carriage, the motor behind it.
+                // The rack stands with the guide, the pinion rolls on it with the carriage, the motor behind it: outside, of
+                // a gantry's two both, clear of the bridge.
                 let r = d.lever.unwrap_or(0.03).abs();
+                let shift = self.gantry.as_ref().map_or(0.0, |g| g.shift);
+                let near = d.side != 0.0 && self.rails().is_some_and(|[near, _]| d.side - shift == near);
+                let out_by = if near { -1.0 } else { 1.0 };
                 let bar = Shape::Box { size: [stroke + 0.2, 0.025, 0.02] };
-                out.parts.push(Part::new("rack", bar, from(at(0.5 * stroke), [0.0, 0.04, -0.01]), STEEL).facing(frame));
-                let centre = from(here, [0.0, 0.04, r]);
+                out.parts.push(
+                    Part::new("rack", bar, from(at(0.5 * stroke), [0.0, out_by * 0.04, -0.01]), STEEL).facing(frame),
+                );
+                let centre = from(here, [0.0, out_by * 0.04, r]);
                 let wheel = Shape::Cylinder { radius: r, length: 0.025 };
                 out.parts.push(Part::new("pinion-gear", wheel, centre, [0.55, 0.55, 0.6]).facing(frame).turned(-shaft));
-                motor(&mut out.parts, housing, &frame, from(centre, [0.0, 0.013, 0.0]));
+                let outward = frame.map(|[x, y, z]| [out_by * x, out_by * y, z]);
+                let unit = Motor { reversed: !near, ..housing };
+                motor(&mut out.parts, unit, &outward, from(centre, [0.0, out_by * 0.013, 0.0]));
                 centre
             }
             DirectKind::Linear { .. } => {
@@ -309,7 +326,6 @@ impl ConfigMachine {
                 sides.map(|d| d.side - g.shift).collect()
             });
             sides.sort_by(f64::total_cmp);
-            let far = sides.last().copied();
             let aside = |side: f64| across.map_or(middle, |(_, a)| add(middle, scale(self.dirs[a], side)));
             if !self.direct.iter().flatten().any(|d| d.axis == i && d.side != 0.0) {
                 sides.clear();
@@ -319,10 +335,12 @@ impl ConfigMachine {
             if carried.iter().any(|c| *c) {
                 // Beside the screw where one runs through the slider.
                 let screwed = self.direct.iter().flatten().any(|d| d.axis == i);
-                // A bridge's reaches as far as its second beam.
-                let end = far.filter(|_| across.is_some_and(|(_, a)| a == i)).map_or(stroke + 0.09, |far| far + 0.015);
+                // A bridge's reaches from its first beam to its second.
+                let rails = self.rails().filter(|_| across.is_some_and(|(_, a)| a == i));
+                let end = rails.map_or(stroke + 0.09, |[_, far]| far + 0.015);
                 // Across, from the slider it is bolted to; up, behind the belt.
-                let back = self.stack.filter(|s| s.before > 0.0 && on == 1).map_or(0.09, |s| s.before + 0.045);
+                let arm = self.stack.filter(|s| s.before > 0.0 && on == 1).map_or(0.09, |s| s.before + 0.045);
+                let back = rails.map_or(arm, |[near, _]| 0.015 - near);
                 let behind = if on == 2 && !screwed && self.stack.is_some() { -0.03 } else { 0.0 };
                 let bar = Shape::Box { size: [end + back, 0.022, 0.022] };
                 let off = [0.5 * (end - back - stroke), behind, if screwed { 0.026 } else { 0.0 }];
@@ -359,13 +377,16 @@ impl ConfigMachine {
                 }
                 continue;
             }
+            let two = sides.len() > 1;
             for side in if sides.is_empty() { vec![0.0] } else { sides.iter().map(|side| side - sides[0]).collect() } {
+                // Of two beams each stands outside its rail.
+                let out_by = if two && side == 0.0 { -1.0 } else { 1.0 };
                 let off = across.map_or([0.0; 3], |(_, a)| scale(self.dirs[a], side));
                 let bar = Shape::Box { size: [stroke + 0.2, 0.07, 0.09] };
-                let at = add(off, put([0.0, 0.075, -0.06]));
+                let at = add(off, put([0.0, out_by * 0.075, -0.06]));
                 out.parts.push(Part::new("beam", bar, at, [0.62, 0.64, 0.68]).facing(frame));
                 let rail = Shape::Box { size: [stroke + 0.2, 0.018, 0.02] };
-                let at = add(off, put([0.0, 0.032, -0.022]));
+                let at = add(off, put([0.0, out_by * 0.032, -0.022]));
                 out.parts.push(Part::new("rail", rail, at, STEEL).facing(frame).seen());
             }
         }
@@ -421,6 +442,7 @@ impl ConfigMachine {
         if screwed {
             block(across, [0.025, -0.03, -0.012], [s.beside - 0.037, 0.03, 0.012]);
         } else {
+            block(across, [0.025, -0.041, -0.012], [0.035, -0.01, 0.012]);
             block(across, [0.025, -0.053, -0.012], [s.beside + 0.011, -0.041, 0.012]);
         }
         // Over the slider's top, before the motor that may stand there, onto the gearbox of the head.
@@ -431,7 +453,7 @@ impl ConfigMachine {
             return block(up, [0.015, -0.03, -0.055], [s.head - 0.11, 0.03, -0.035]);
         }
         let high = outer.off + 0.045;
-        block(up, [0.015, -0.03, 0.045], [0.052, 0.03, 0.075]);
+        block(up, [0.015, -0.03, 0.02], [0.052, 0.03, 0.075]);
         if high > 0.09 {
             block(up, [0.04, -0.03, 0.075], [0.052, 0.03, high + 0.015]);
         }
@@ -490,13 +512,16 @@ impl ConfigMachine {
         self.struts(q, &mut out.parts);
         self.plates(q, &mut out.parts);
         for (b, body) in self.bodies.iter().enumerate() {
-            let (at, shade) = (self.body_scene_at(body, q), 0.2 + 0.1 * b as f32);
-            let slider = Shape::Box { size: [0.16, 0.05, 0.03] };
+            let (mut at, shade) = (self.body_scene_at(body, q), 0.2 + 0.1 * b as f32);
             let color = [shade, shade + 0.02, shade + 0.06];
             if self.tcp.is_some() && self.on_a_flange(body, q, color, &mut out.parts) {
                 continue;
             }
             let mut rot = self.stands(body, q);
+            // Short enough to stop before the drives, which stand 0.1 m beyond the stroke; across, where bodies are drawn
+            // 0.03 m nearer to them, shorter and clear of the gearbox under the pulley.
+            let [long, high] = if rot[1][0].abs() > 0.5 { [0.07, 0.027] } else { [0.12, 0.03] };
+            let slider = Shape::Box { size: [long, 0.05, high] };
             // What leans turns about the level axis square to the way its tip goes.
             if let Some(l) =
                 self.lean.as_ref().filter(|l| body.axes[l.axis] && l.lever_axis.is_none_or(|z| body.axes[z]))
@@ -504,7 +529,26 @@ impl ConfigMachine {
                 let angle = out.exaggeration * tip_slope(l, q)[0] * self.leaning(s).0;
                 rot = compose(&about(cross(self.dirs[l.axis], [0.0, 0.0, 1.0]), angle), &rot);
             }
-            out.parts.push(Part::new("carriage", slider, at, color).facing(rot));
+            // Under the bar across that it carries, so that the slider there goes over it.
+            let over = |o: &Body| o.axes != body.axes && (0..n).all(|i| o.axes[i] || !body.axes[i]);
+            let flat = |i: usize| body.axes[i] && self.is_straight(i) && self.dirs[i][2] == 0.0;
+            let coupled = self.stack.is_none() && self.gantry.is_none() && !self.routes.is_empty();
+            if coupled && (0..n).filter(|&i| flat(i)).count() == 1 && self.bodies.iter().any(over) {
+                let web =
+                    Part::new("bracket", Shape::Box { size: [0.016, 0.05, 0.008] }, sub(at, [0.0, 0.0, 0.015]), color);
+                out.parts.push(web.facing(rot).seen());
+                at[2] -= 0.032;
+            }
+            // A bridge rides on a slider on either rail.
+            let bridge = self.gantry.as_ref().and_then(|g| g.across).filter(|a| !body.axes[*a]).zip(self.rails());
+            let Some((across, rails)) = bridge else {
+                out.parts.push(Part::new("carriage", slider, at, color).facing(rot));
+                continue;
+            };
+            for (id, side) in ["carriage", "slider"].into_iter().zip(rails) {
+                let at = add(at, scale(self.dirs[across], side));
+                out.parts.push(Part::new(id, slider.clone(), at, color).facing(rot));
+            }
         }
         let mut housings = Vec::new();
         for kk in 0..m {

@@ -667,7 +667,8 @@ drawn as a machine is built, with plates between them: the beam along x 0.28 m b
 beside that bar, and a head with rotary axes as far beside the axis up as it reaches when it turns [estimate]. On one
 line, as the places alone have them, the tool's motors would go through the beam. The tool, its path and a table under the workpiece
 (at `table_pivot_m`) are drawn where the model has them; the model does not know these distances. A rack's motor on the first axis
-has the bar across over it. Where one belt runs over several of the axes (a CoreXY, an H-bot) nothing is moved aside. A
+has the bar across over it. Where one belt runs over several of the axes (a CoreXY, an H-bot) only the lower slider is, under the bar
+across. Of a gantry on two rails each beam and its rack's motor stand outside its rail, a slider of the bridge on either. A
 screw's motor stands at the end its fixed bearing is at (`fixed_bearing_at_m`), without one before the travel's start.
 
 **A leaning axis** (`effects.tool_flex`, elastic model): a `lean` node is a body that leans on its carriage along a

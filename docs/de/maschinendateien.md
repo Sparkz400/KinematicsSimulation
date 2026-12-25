@@ -697,7 +697,8 @@ Querschiene, die Achse nach oben 0,1 m neben dieser Schiene und ein Kopf mit Dre
 Drehen reicht [estimate]. Auf einer Linie, wie die Orte allein sie haben, gingen die Motoren des Werkzeugs durch den Balken. Das
 Werkzeug, seine Bahn und ein Tisch unter dem Werkstück (an `table_pivot_m`) sind gezeichnet, wo das Modell sie hat; das Modell
 kennt diese Abstände nicht. Über dem Motor einer Zahnstange an der ersten Achse liegt die Querschiene. Wo ein Riemen über
-mehrere der Achsen läuft (CoreXY, H-Bot), ist nichts zur Seite gerückt. Der Motor einer Spindel steht an dem Ende, an dem
+mehrere der Achsen läuft (CoreXY, H-Bot), ist nur der untere Schlitten versetzt, unter die Querschiene. Bei einem Portal auf
+zwei Schienen stehen jeder Balken und der Motor seiner Zahnstange außerhalb der Schiene, auf jeder ein Schlitten der Brücke. Der Motor einer Spindel steht an dem Ende, an dem
 ihr Festlager ist (`fixed_bearing_at_m`), ohne eines vor dem Anfang des Wegs.
 
 **Eine sich neigende Achse** (`effects.tool_flex`, elastisches Modell): ein `lean`-Knoten ist ein Körper, der sich an
