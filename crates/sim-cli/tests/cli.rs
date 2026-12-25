@@ -800,6 +800,10 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
             let kept = judged(true);
             let failed: Vec<_> = kept.iter().filter(over_the_cycle).filter(|v| !v.ok).collect();
             assert!(failed.is_empty(), "{}: the faster plan fails {failed:?}", entry.id);
+        } else if within.iter().any(|v| v.check == "belt-sag" && v.value > reserve * v.limit) {
+            // A belt conveyor's sag likewise: 0.89 % of the 1 % allowed within the axis limits, the faster plan keeps 0.8 % in
+            // its rigid model (5.99 s against 5.15 s; 3.30 s with 1.25 % allowed).
+            assert!(judged(true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
         } else if gears_bind {
             assert!(
                 fast < slow || hard < gentle,
@@ -1125,7 +1129,15 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // a trace does not say when a payload comes and goes. And the encoders count without steps: their quantisation noise
         // is not replayed sample by sample (the linear motor's 1 um scale under its stiff velocity loop makes some 10 N of it).
         let no_payload = ["--set", "effects.payload=false", "--set", "effects.encoder_resolution=false"];
-        table(&[&["run", entry.id, "--cycle", "--time", "6.2", "--out", &trace], &no_payload[..]].concat());
+        // 6.2 s, or one pass where that is longer: the fit needs every axis in both directions (a belt conveyor's way back).
+        let mut pass = sim_components::Sim::new(entry, &empty).unwrap();
+        pass.command(sim_components::Command::StartCycle).unwrap();
+        while pass.control.cycle_passes() < 2 && pass.time() < 60.0 {
+            pass.step();
+        }
+        let time = f64::max(6.2, (pass.time() * 1e3).ceil() / 1e3);
+        let seconds = format!("{time:.3}");
+        table(&[&["run", entry.id, "--cycle", "--time", &seconds, "--out", &trace], &no_payload[..]].concat());
 
         let summary = table(&[&["replay", entry.id, "--trace", &trace, "--out", &overlay], &no_payload[..]].concat());
         // The overlay file is `overlay_csv`, which the app exports too.
@@ -1149,7 +1161,7 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             .skip(1)
             .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
             .collect();
-        assert_eq!((summary.len(), rows.len()), (sim.machine.motors().len(), 6201));
+        assert_eq!((summary.len(), rows.len()), (sim.machine.motors().len(), (time * 1e3).round() as usize + 1));
         for (k, motor) in summary.iter().enumerate() {
             // Per motor the overlay has measured and simulated torque, speed and following error.
             let largest = |column: usize| rows.iter().map(|r| r[1 + 6 * k + column].abs()).fold(0.0, f64::max);

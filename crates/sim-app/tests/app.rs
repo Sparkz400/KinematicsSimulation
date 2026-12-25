@@ -422,7 +422,7 @@ fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static Machi
                 .all(|k| base.f64(k).unwrap() == base.f64("gearbox.stiffness_nm_rad").unwrap()),
             "effects.gravity" => unloaded,
             "effects.part_heating" | "effects.thermal_feedback" => cold,
-            "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending").is_err(),
+            "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending.wall_m").is_err(),
             // A press frame's stretch where the config gives no frame to stretch (a shared common file's switch).
             "effects.frame_stretch" => base.get("frame.stretch_stiffness_n_m").is_err(),
             // Two more such switches: a follower that may lift off its disc, a table that twists on its shaft. A machine
@@ -581,8 +581,11 @@ const UNREAD: [(usize, &str); 5] = [
 /// at 0.4 m/s2) asks some 0.6 N m of (16 November 2026). Its hook stays 2.85 m high or more in the cycle, its load
 /// never down on the floor (crane.floor_height_m 0.5). On machine 30 a run with the voltage limit or field
 /// weakening off from its start is the same bit for bit; they passed here only because a reload set its coils' temperatures back to 0
-/// (22 December 2026).
-const CANNOT_ACT: [(usize, &str); 13] = [
+/// (22 December 2026). A belt conveyor's friction (35) stops it before its drive has to brake, and a planar motor's coils (36)
+/// take more to hold the mover up than its axes brake with, on one link: no braking resistor ever burns.
+const CANNOT_ACT: [(usize, &str); 15] = [
+    (35, "effects.braking_resistor_heating"),
+    (36, "effects.braking_resistor_heating"),
     (30, "effects.voltage_limit"),
     (30, "effects.field_weakening"),
     (31, "effects.floor_contact"),
@@ -904,6 +907,20 @@ fn named_per_motor(cfg: &Config, part: &str) -> Vec<String> {
     cfg.leaves().into_iter().map(|(path, _)| path).filter(named).collect()
 }
 
+/// The machine's config, with a cycle of more than ten moves cut to its first four in the model and in it, for the tests
+/// that analyse it dozens of times: a stacker crane's double cycle takes 35 s, 30 s to compute, and the optimiser ran past its
+/// 15 minutes on it. As sim-machines' effect tests have it.
+fn with_few_moves(model: &mut Model) -> Config {
+    let mut cfg = model.entry.config();
+    let moves = cfg.array("cycle.segment").cloned().unwrap_or_default();
+    if moves.len() > 10 {
+        let few = toml::Value::Array(moves[..4].to_vec());
+        model.set_param("cycle.segment", few.clone());
+        cfg.set("cycle.segment", few).unwrap();
+    }
+    cfg
+}
+
 /// The machine with one motor and the fewest bounded values, so that a search over the bounds stays short: since 13
 /// November 2026 the platforms hung in cables have fewer (17 against the linear motor's 19), on four and eight motors
 /// whose cycle takes five to nine times as long to compute.
@@ -1154,9 +1171,16 @@ fn the_regenerative_supply_shows_in_the_apps_tables(entry: &'static MachineEntry
     let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap()).unwrap();
     let tables = model.cycle_tables();
     let (motors, checks) = (&tables[1], &tables[2]);
+    // On a shared link the motors that hold a floating mover up take what the others brake with (a planar motor's 25 W of
+    // copper loss against a few watts): nothing gets to the mains.
+    let copper = load.budget.as_ref().unwrap().rows.iter().filter(|r| r.id.starts_with("copper."));
+    let held: f64 = copper.map(|r| r.energy).sum::<f64>() / load.duration;
+    let braking: f64 = load.motors.iter().map(|m| m.peak_regenerated_power).sum();
+    let taken = cfg.bool("effects.shared_dc_link").unwrap() && braking < held;
     for (k, m) in load.motors.iter().enumerate() {
         assert!(
-            m.mains_energy > 0.0 && shows(&row(motors, "Fed back into the mains [J]")[k], m.mains_energy),
+            (m.mains_energy > 0.0 || taken && m.mains_energy == 0.0)
+                && shows(&row(motors, "Fed back into the mains [J]")[k], m.mains_energy),
             "{}: {motors:?}",
             entry.id
         );
@@ -1175,11 +1199,20 @@ fn the_regenerative_supply_shows_in_the_apps_tables(entry: &'static MachineEntry
         ("line_module", "Drive · Line module loss, drawing and feeding back"),
     ] {
         let energy = budget.rows.iter().find(|r| r.id == id).unwrap().energy;
+        if id == "mains" && taken {
+            assert!(
+                energy == 0.0 && shown.iter().all(|cells| cells[0] != label),
+                "{}: {energy} in {shown:?}",
+                entry.id
+            );
+            continue;
+        }
         assert!(energy > 0.0 && shows(&row(&shown, label)[0], energy), "{}: {label} {energy} in {shown:?}", entry.id);
     }
     model.set_language("de");
     assert!(row(&model.cycle_tables()[1], "Ins Netz zurückgespeist [J]").len() == load.motors.len());
-    assert!(model.budget_table().unwrap().iter().any(|cells| cells[0].ends_with("In das Netz zurückgespeist")));
+    let german = model.budget_table().unwrap();
+    assert!(german.iter().any(|cells| cells[0].ends_with("In das Netz zurückgespeist")) != taken);
 }
 per_machine!(the_regenerative_supply_shows_in_the_apps_tables);
 
@@ -1217,6 +1250,7 @@ per_machine!(a_dc_link_without_regeneration_shows_the_budget_rows_it_has);
 fn the_app_ranks_the_uncertain_parameters(entry: &'static MachineEntry) {
     let mut model = Model::new(entry, "en");
     assert!(model.sensitivity_table().is_none());
+    with_few_moves(&mut model);
     model.run_analysis(Analysis::Sensitivity);
     wait_for_analysis(&mut model);
     let bounds = sim_components::analysis::bounds(&model.config).unwrap();
@@ -1259,9 +1293,9 @@ fn the_app_optimises_the_cycle_and_applies_the_settings(entry: &'static MachineE
     // machines (14 November 2026) alone want more processors than there are, the slowest a whole one each.
     model.set_paused(true);
     model.set_param("effects.thermal_warm_start", toml::Value::Boolean(false));
+    let mut cfg = with_few_moves(&mut model);
     model.run_analysis(Analysis::Optimise);
     // The optimiser starts only from a cycle that passes every verdict (the D3's did not before 14 November 2026).
-    let mut cfg = entry.config();
     cfg.set_text("effects.thermal_warm_start = false").unwrap();
     let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap()).unwrap();
     let judged = sim_components::analysis::verdicts(&cfg, &load).unwrap();
@@ -1299,7 +1333,7 @@ fn the_app_optimises_the_cycle_and_applies_the_settings(entry: &'static MachineE
     assert_eq!(table[1][0], "Cycle time [s]");
     let (before, after) = (number(&table[1][1]), number(&table[1][2]));
     assert!(
-        after < shorter * before && (before - cycle_time(entry, &entry.config())).abs() < 2e-3,
+        after < shorter * before && (before - cycle_time(entry, &cfg)).abs() < 2e-3,
         "{}: {before} s to {after} s",
         entry.id
     );
@@ -1774,6 +1808,7 @@ fn banded_in_the_app(entry: &'static MachineEntry, library: bool) {
     // The machine in the app stands meanwhile (`the_app_optimises_the_cycle_and_applies_the_settings`).
     model.set_paused(true);
     model.set_param("effects.thermal_warm_start", toml::Value::Boolean(false));
+    let mut cfg = with_few_moves(&mut model);
     model.inputs.bands = true;
     model.run_analysis(Analysis::Cycle);
     assert!(
@@ -1781,7 +1816,6 @@ fn banded_in_the_app(entry: &'static MachineEntry, library: bool) {
     );
     wait_for_analysis(&mut model);
     assert!(model.has_result(Analysis::Cycle));
-    let mut cfg = entry.config();
     cfg.set_text("effects.thermal_warm_start = false").unwrap();
     let bands = if library {
         verdict_bands(entry, &cfg, &bounds(&cfg).unwrap()).unwrap()
@@ -1870,7 +1904,7 @@ fn the_app_searches_motors_and_names_one_in_the_config(entry: &'static MachineEn
     // From cold, in the app and in the library's search below: what is judged is how the motors are ranked, shown and
     // named, nothing thermal, and the warm start runs each candidate's cycle once more.
     model.set_param("effects.thermal_warm_start", toml::Value::Boolean(false));
-    let mut cold = entry.config();
+    let mut cold = with_few_moves(&mut model);
     cold.set_text("effects.thermal_warm_start = false").unwrap();
     assert!(model.search_table().is_none());
     model.inputs.supply = "110v".into();
@@ -2259,9 +2293,12 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
         // time-optimal plan keeps (profile.torque_reserve; a limit of that plan since 14 November): the planar delta's
         // lines within the axis limits take its gearbox 1 to 248 N m of its 192 N m, the plan keeps 0.8 * 192 = 153.6 N m
         // in its rigid model and takes 0.588 s against 0.581 s (sim-cli's test checks it is gentler then).
+        // And a belt conveyor's sag: its lines within the axis limits take it to 0.89 % of the 1 % allowed, the plan keeps
+        // 0.8 % (5.99 s against 5.15 s).
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
-        let gears_bind =
-            judged.iter().any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
+        let gears_bind = judged
+            .iter()
+            .any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque" | "belt-sag") && v.value > reserve * v.limit);
         // Or where the limits over the whole path (profile.time_optimal_cycle_limits, since 22 December 2026) slow it.
         let planned = |cfg: &Config| {
             sim_components::Sim::new(entry, cfg).unwrap().plan_path(&pieces, true).unwrap().last().unwrap().0
@@ -2525,10 +2562,10 @@ fn twist_in_scene(machine: &dyn sim_core::Machine, pose: &[f64]) -> f64 {
 /// that is no trace is refused with a message. Since 13 November also the delta, the SCARA and the arm, which are
 /// fitted in their motors' coordinates (`identify::fit_joints`).
 fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
-    // A trace as a run writes it: one pass of the cycle, a row per millisecond. The gripper stays
-    // empty, because a trace does not say when a payload comes and goes.
-    // And the encoders count without steps: their quantisation noise is not replayed sample by sample (the linear
-    // motor's 1 um scale under its stiff velocity loop makes some 10 N of it).
+    // A trace as a run writes it: 6.2 s of the cycle, a row per millisecond, or one pass where that is longer (a stacker
+    // crane drives back, a belt conveyor runs back only later: the fit needs both directions). The gripper stays empty,
+    // because a trace does not say when a payload comes and goes. And the encoders count without steps: their quantisation
+    // noise is not replayed sample by sample (the linear motor's 1 um scale under its stiff velocity loop makes some 10 N of it).
     let mut cfg = entry.config();
     cfg.set_text("effects.payload = false").unwrap();
     // Of the config fitted, without the payload, as the app asks it (the disc cam's inertia varies by 6.2 % with it, by
@@ -2539,11 +2576,16 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
     sim.command(Command::StartCycle).unwrap();
     let header: Vec<String> = sim.signal_infos().iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
     let (mut rows, mut sample, every) = (vec![header.join(",")], Vec::new(), (1e-3 / sim.dt).round() as u64);
-    for step in 0..=(6.2 / sim.dt).round() as u64 {
+    let least = (6.2 / sim.dt).round() as u64;
+    for step in 0.. {
         if step % every == 0 {
             sim.sample(&mut sample);
             rows.push(sample.iter().map(|v| format!("{v:.9e}")).collect::<Vec<_>>().join(","));
         }
+        if step >= least && sim.control.cycle_passes() > 1 {
+            break;
+        }
+        assert!(sim.time() < 60.0, "{}: the cycle does not repeat within a minute", entry.id);
         sim.step();
     }
     let file = temp_file(entry, "trace.csv");
@@ -2564,14 +2606,20 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
     // Per motor the difference between trace and replay: within 0.5 % (RMS) and 5 % (peak) of the largest torque.
     assert_eq!((replayed.len(), replayed[0][0].as_str(), replayed[0].len()), (5, "Figure", 1 + measured.motors.len()));
     // Every motor works on the trace: at least 0.05 N m. An arm that carries a part held by friction alone asks its
-    // reach motor for little (0.071 N m of a 1.95 N m motor, 15 November 2026), still far above the replay's error.
-    let floor = 0.05;
+    // reach motor for little (0.071 N m of a 1.95 N m motor, 15 November 2026), still far above the replay's error. A
+    // small motor half a percent of its peak (a planar motor's coils tilt the mover by 1.5 degrees with 0.010 of 1.33 N m),
+    // and one whose axis the cycle leaves alone any (its other tilt: 0.003 N m against what the others' moves do to it).
+    let floor = |k: usize| {
+        let setpoint = &measured.motors[k].setpoint;
+        let moved = setpoint.iter().any(|s| (s - setpoint[0]).abs() > 1e-6);
+        if moved { f64::min(0.05, 5e-3 * sim.control.drive_params_of(k).peak_torque) } else { 0.0 }
+    };
     for (k, motor) in measured.motors.iter().enumerate() {
         let largest = motor.torque.iter().fold(0.0, |a: f64, b| a.max(b.abs()));
         let (rms, peak) =
             (number(&row(replayed, "Torque, RMS [N m]")[k]), number(&row(replayed, "Torque, peak [N m]")[k]));
         assert!(
-            largest > floor && rms > 0.0 && rms < 0.005 * largest && peak < 0.05 * largest,
+            largest > floor(k) && rms > 0.0 && rms < 0.005 * largest && peak < 0.05 * largest,
             "{}: RMS {rms}, peak {peak} of {largest} N m",
             entry.id
         );
@@ -2693,12 +2741,21 @@ fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
     let run = until_a_trip(&mut runner, &mut events);
     if trips(&events) == 0 {
         // A belt conveyor's friction stops it before its motor has to: its drive feeds back a millijoule a cycle, and
-        // nothing lifts the link's voltage.
+        // nothing lifts the link's voltage. Nor where the drives share a link and hold a floating mover up on it: a planar
+        // motor's coils take more all the time (some 25 W) than its axes brake with (a few watts, 0.15 J a cycle).
         let load =
             sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &entry.config()).unwrap())
                 .unwrap();
         let fed_back: f64 = load.motors.iter().map(|m| m.energy_regenerated).sum();
-        assert!(load.duration < run && fed_back < 0.01, "{}: no trip, {fed_back} J fed back", entry.id);
+        let copper = load.budget.as_ref().unwrap().rows.iter().filter(|r| r.id.starts_with("copper."));
+        let held: f64 = copper.map(|r| r.energy).sum::<f64>() / load.duration;
+        let braking: f64 = load.motors.iter().map(|m| m.peak_regenerated_power).sum();
+        let taken = cfg.bool("effects.shared_dc_link").unwrap() && braking < held;
+        assert!(
+            load.duration < run && (fed_back < 0.01 || taken),
+            "{}: no trip, {fed_back} J fed back, at most {braking} W beside {held} W in the windings",
+            entry.id
+        );
         return;
     }
     assert!(trips(&events) == 1 && !runner.sim.control.enabled(), "{}: {} trips reported", entry.id, trips(&events));
@@ -3207,8 +3264,9 @@ fn the_replayed_trace_is_overlaid_and_exported_in_the_app(entry: &'static Machin
             );
         }
     }
-    // The replay is close to the trace, and not the same: the drawn lines are two.
-    assert!(overlay[0].1[0][0] != overlay[0].1[0][1]);
+    // The replay is close to the trace, and not the same: the drawn lines are two, of one motor at least (a stacker
+    // crane's travel motor stands through these 3 s).
+    assert!(overlay[0].1.iter().any(|[measured, simulated]| measured != simulated));
     let exported = temp_file(entry, "overlay.csv");
     model.export_overlay(std::path::Path::new(&exported));
     wait_for_exports(&mut model);
@@ -3255,8 +3313,13 @@ fn the_operating_points_are_shown_over_the_torque_speed_curve(entry: &'static Ma
         if linear { ["Motor speed [m/s]", "Motor force [N]"] } else { ["Motor speed [rad/s]", "Motor torque [N m]"] };
     assert_eq!(table[0], ["Motor", units[0], units[1]]);
     for (row, (k, (speed, torque))) in table[1..].iter().zip(&all) {
+        // A linear motor beside rotary ones (the planar motor) says its units beside its name.
+        let mut name = model.tr.tr(model.session.motors[*k].key).to_string();
+        if model.motor_is_linear(*k) != linear {
+            name += " [Motor speed [m/s]; Motor force [N]]";
+        }
         assert!(
-            row[0] == model.tr.tr(model.session.motors[*k].key) && shows(&row[1], *speed) && shows(&row[2], *torque),
+            row[0] == name && shows(&row[1], *speed) && shows(&row[2], *torque),
             "{}: {row:?} against {speed}, {torque}",
             entry.id
         );
@@ -3560,9 +3623,9 @@ fn the_effect_views_show_torque_parts_energy_budget_and_friction(entry: &'static
     simulate(&mut model, 1.0);
     let lines = model.breakdown_lines();
     assert_eq!(lines.len(), model.session.motors.len());
-    for ((title, parts), motor) in lines.iter().zip(&model.session.motors) {
+    for (k, ((title, parts), motor)) in lines.iter().zip(&model.session.motors).enumerate() {
         // N on a linear motor (the linear-motor axis, a track's movers).
-        let unit = if model.motors_linear() { "N" } else { "N m" };
+        let unit = if model.motor_is_linear(k) { "N" } else { "N m" };
         assert_eq!(title, &format!("{} [{unit}]", model.tr.tr(motor.key)));
         assert_eq!(
             parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(),
@@ -3959,31 +4022,47 @@ fn the_thermal_belt_and_comparison_views_show_the_simulation(entry: &'static Mac
     }
 
     // The comparison: one line per motor for the torque, on and off, and the difference of each.
-    let compare = model.compare_view().unwrap();
-    // N on a linear motor (the linear-motor axis, a track's movers).
-    let torque_unit = if model.motors_linear() { "N" } else { "N m" };
-    let (compared, label) = (effect, model.tr.tr(&format!("effect-{effect}")).to_string());
-    let (effect, found) = model.comparison.as_ref().unwrap();
-    assert!(
-        effect == compared
-            && compare.effect == label
-            && (compared != "guide_friction" || label == "Guide friction")
-            && compare.title == format!("Torque [{torque_unit}]"),
-        "{} {}",
-        compare.effect,
-        compare.title
-    );
-    assert_eq!(compare.lines.len(), model.session.motors.len());
-    assert_eq!(
-        compare.table[0],
-        ["Signal".to_string(), format!("Peak of on − off [{torque_unit}]"), format!("RMS of on − off [{torque_unit}]")]
-    );
-    for ((name, on, off), motor) in compare.lines.iter().zip(&model.session.motors) {
-        let i = found.signals.iter().position(|s| s.id == format!("motor.{}.torque", motor.id)).unwrap();
-        let (peak, rms) = found.difference(i);
-        let cells = row(&compare.table, name);
-        assert!(shows(&cells[0], peak) && shows(&cells[1], rms) && peak > 0.0 && on != off, "{cells:?}");
+    // N on a linear motor (the linear-motor axis, a track's movers); a machine with both kinds has a view of each (the
+    // planar motor's three forces and three torques).
+    let motors = model.session.motors.len();
+    let mut shown = 0;
+    for (linear, torque_unit) in [(true, "N"), (false, "N m")] {
+        let of_unit: Vec<usize> = (0..motors).filter(|&k| model.motor_is_linear(k) == linear).collect();
+        if of_unit.is_empty() {
+            continue;
+        }
+        model.inputs.compare_unit = torque_unit.into();
+        let compare = model.compare_view().unwrap();
+        let label = model.tr.tr(&format!("effect-{effect}")).to_string();
+        let (compared, found) = model.comparison.as_ref().unwrap();
+        assert!(
+            compared == effect
+                && compare.effect == label
+                && (compared != "guide_friction" || label == "Guide friction")
+                && compare.title == format!("Torque [{torque_unit}]"),
+            "{} {}",
+            compare.effect,
+            compare.title
+        );
+        assert_eq!(compare.lines.len(), of_unit.len());
+        assert_eq!(
+            compare.table[0],
+            [
+                "Signal".to_string(),
+                format!("Peak of on − off [{torque_unit}]"),
+                format!("RMS of on − off [{torque_unit}]")
+            ]
+        );
+        for ((name, on, off), k) in compare.lines.iter().zip(of_unit) {
+            let motor = &model.session.motors[k];
+            let i = found.signals.iter().position(|s| s.id == format!("motor.{}.torque", motor.id)).unwrap();
+            let (peak, rms) = found.difference(i);
+            let cells = row(&compare.table, name);
+            assert!(shows(&cells[0], peak) && shows(&cells[1], rms) && peak > 0.0 && on != off, "{cells:?}");
+            shown += 1;
+        }
     }
+    assert_eq!(shown, motors);
     model.set_language("de");
     assert_eq!(model.thermal_view().table[0][0], "Bauteil");
     if belted {
