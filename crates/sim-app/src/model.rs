@@ -568,6 +568,15 @@ const FIT_QUANTITIES: [&str; 4] = ["ui-trace-mass", "ui-trace-viscous", "ui-trac
 /// The labels of `identify::FRICTION_DETAILS`: `ui-trace-` and the quantity with dashes.
 const FIT_DETAIL_KEYS: [&str; 3] =
     ["ui-trace-held-force-n", "ui-trace-breakaway-force-n", "ui-trace-presliding-stiffness-n-m"];
+/// Both of an axis that turns, in N m and kg m² (`identify::fit_units`).
+const FIT_QUANTITIES_TURNING: [&str; 4] = [
+    "ui-trace-moved-inertia",
+    "ui-trace-viscous-friction-nm-s-rad",
+    "ui-trace-coulomb-friction-nm",
+    "ui-trace-constant-torque-nm",
+];
+const FIT_DETAIL_KEYS_TURNING: [&str; 3] =
+    ["ui-trace-held-torque-nm", "ui-trace-breakaway-torque-nm", "ui-trace-presliding-stiffness-nm-rad"];
 /// The table of what the trace says per motor by itself.
 const IDENTIFY_KEYS: [&str; 5] =
     ["ui-analysis-motor", "ui-trace-quantity", "ui-identify-value", "ui-trace-error", "ui-identify-interval"];
@@ -4132,7 +4141,12 @@ impl Model {
         let mut fitted = vec![self.header(&FIT_KEYS)];
         for (axis, fit) in self.session.axes.iter().zip(&fit.fits) {
             let Some(fit) = fit else { continue };
-            for (q, key) in FIT_QUANTITIES.iter().enumerate() {
+            let (values, details) = if axis.unit == "rad" {
+                (FIT_QUANTITIES_TURNING, FIT_DETAIL_KEYS_TURNING)
+            } else {
+                (FIT_QUANTITIES, FIT_DETAIL_KEYS)
+            };
+            for (q, key) in values.iter().enumerate() {
                 fitted.push(vec![
                     format!("{} · {}", tr(axis.key), tr(key)),
                     short(fit.config[q]),
@@ -4142,8 +4156,9 @@ impl Model {
             }
             // The friction beyond its sliding level, where the trace tells it (`identify::friction_details`).
             for d in &fit.details {
+                let q = sim_components::identify::FRICTION_DETAILS.iter().position(|q| *q == d.quantity);
                 fitted.push(vec![
-                    format!("{} · {}", tr(axis.key), tr(&format!("ui-trace-{}", d.quantity.replace('_', "-")))),
+                    format!("{} · {}", tr(axis.key), q.map_or(String::new(), |q| tr(details[q]))),
                     short(d.config),
                     short(d.fitted),
                     short(d.error),
@@ -5227,6 +5242,8 @@ impl Model {
             &FIT_KEYS,
             &FIT_QUANTITIES,
             &FIT_DETAIL_KEYS,
+            &FIT_QUANTITIES_TURNING,
+            &FIT_DETAIL_KEYS_TURNING,
             &IDENTIFY_KEYS,
             &NOTES,
             &SWEEP_KEYS,
