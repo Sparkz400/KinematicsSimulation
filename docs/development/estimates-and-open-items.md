@@ -525,14 +525,13 @@ Fixed (after the second audit, 21 November):
   (`the_cranes_second_shaper_is_its_upper_swing_not_the_bounce`).
 - A margin figure for a loop across a backlash (was in section 4): `sim-cli margins` prints the describing function's
   margin across the play (`play_margin_db`, model reference, hammering across a backlash), with the rotor's friction
-  faded. Five-bar's tool turn: +3.92 dB at the shipped 0.033 (onset 0.052); a time run with the
-  friction off hammers from 0.046, with it on from 0.062: the friction still damps the swing, which the
-  figure leaves out on the safe side. Told, not judged (the time run stays the verdict); each run is measured once more
-  with the play closed (margins of the five-bar 20.5 to 23.8 s). Since 25 December 2026 it is a time run (onset 0.0457; the
-  describing function was 5 to 8 % too kind, its flanks could pull). Since 21 November (review fix) the
+  faded. Since 25 December 2026 it is a time run, as the describing function was 5 to 8 % too kind (its flanks could
+  pull). Five-bar's tool turn: +2.82 dB at the shipped 0.033 (onset 0.0457 without friction, between 0.06 and 0.07 with
+  it: the friction still damps the swing, which the figure leaves out on the safe side). Told, not judged (the run at the
+  shipped gain stays the verdict). Since 21 November (review fix) the
   margins, the margin across the play and the kicks run at every pose the cycle stops at (`margin_poses`; model
   reference, hammering across a backlash), the bounds at the start pose only. The five-bar's tool turn at 0.1 hammers
-  hardest over the pick (2.63 N m); its margin across the play is least at the start pose (3.92 dB). The T-gantry's
+  hardest over the pick (2.63 N m); its margin across the play is least at the start pose (2.82 dB). The T-gantry's
   motor A has its least margins at [0.1, 0.05]: 46.4° and 8.44 dB (54.9° and 9.19 dB at the start). `sim-cli margins`
   on 4 cores: five-bar 26.8 to 99.4 s, T-gantry 8.6 to 31.8 s. Each pose is measured in the payload state the cycle has there
   (`margin_payloads`, since 25 November: `effects.payload` off where the cycle has released it; a pose reached in both

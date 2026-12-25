@@ -133,8 +133,6 @@ dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
 motor-peak,b,0.1372,1.000,ok,1,estimate,
 ...
 dc-link-energy,b,2.250,6.205,ok,J,placeholder,
-braking-resistor-continuous,b,1.065,20.00,ok,W,placeholder,
-braking-resistor-peak,b,35.73,500.0,ok,W,placeholder,
 dc-link-overvoltage,b,183.4,257.6,ok,V,estimate,
 settling,,0.00007074,0.0001000,ok,m,fixed,
 belt-tension,,332.8,1805,ok,N,catalogue,
@@ -146,7 +144,7 @@ thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
 
 The three lives are in hours: the bearing that takes the belt's pull on each pulley shaft (ISO 281, with its a_ISO for lubrication and contamination), the gearbox's planet bearings (Siemens' formula) and the guide, each against the 20000 h of `ratings.required_life_h`. The cycle is judged warm: with the windings at the temperature rises they settle at when it repeats for long (the first line, on the error stream, and the row `thermal-warm-start`). `motor-s1` is the RMS torque at the mean speed against the motor's S1 curve. `belt-tooth-load` is the belt's tooth load over what its teeth allow at the pulley's speed (Megadyne's method): no belt maker publishes a life in hours.
 
-The DC link is simulated (`effects.dc_link`). Motor B's braking fills the capacitors: 6.2 J of room between the DC link voltage of 155 V and the chopper's threshold of 224.65 V. That is `ok` because the config has a braking resistor, which burns the rest and is judged in the next two rows. Values are printed with four significant digits.
+The DC link is simulated (`effects.dc_link`). Motor B's braking puts 2.25 J into the capacitors, of the 6.2 J of room between the DC link voltage of 155 V and the chopper's threshold of 224.65 V: the link rises to 183.4 V and the braking resistor never works in this cycle. Where one does, two more rows judge it. Values are printed with four significant digits.
 
 **A catalogue machine.** [`exct-30.toml`](../crates/machine-t-gantry/exct-30.toml) is a Festo EXCT-30 with two Siemens 1FK2205-4AF motors:
 
@@ -211,7 +209,7 @@ axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tig
 ,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3212,21.34,...
 ```
 
-The lightest passing motors, the 1FK2204-5AF and -5AK (2.90 kg), are held by the dwell (0.59 of the tolerance), as is the 1FK2204-6AF (0.50), and from the 1FK2205-2AF on the tightest check is the belt's pull on a pulley shaft (1000 N of 2000 N), which the motor hardly changes; the 1FK2104 fail `settling` (0.12 mm the 6AF, 0.22 mm the 5AF, 0.73 mm the 4AF and 4AK, against 0.1 mm); `winding_rise_k` and `peak_torque_nm` tell those apart. `--supply s120` searches the S120 motors with their Motor Modules, `--gearboxes NRK` adds gearboxes on a machine that has one, and `--axes` tries every motor on every axis of the catalogue of the machine's kind as well (Festo EXCT and Bahr ELZI for this one: 338 candidates; the Bahr ELZI 40 comes out lighter than the EXCT-30). A drive, a belt or an axis can be named like a motor (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). The table goes on with rank, energy, thermal and drive utilisation, following error, inertia ratio, the failing checks, what the catalogue left to estimates and one column per check; `--rank-by energy` (or a weighted mix) ranks by what matters, `--drives neighbours` tries the next drive sizes, several `--config` with `--weights` judge a duty mix, `--robust N` ranks the best again at the worst corner of their bounds, `sim-cli transmission` sweeps the gear ratio or pulley radius for its optimum, and `sim-cli compare-kinematics TASK.toml --machines t-gantry,delta-d3,...` runs one pick-and-place task on several kinematics side by side ([which drive works best](user-guide.md#which-drive-works-best-rank-mix-sweep-and-compare)).
+The lightest passing motors, the 1FK2204-5AF and -5AK (2.90 kg), are held by the dwell (0.60 of the tolerance), as is the 1FK2204-6AF (0.52), and from the 1FK2205-2AF on the tightest check is the belt's pull on a pulley shaft (1000 N of 2000 N), which the motor hardly changes; the 1FK2104 fail `settling` (0.11 mm the 6AF, 0.22 mm the 5AF, 0.75 mm the 4AF and 4AK, against 0.1 mm); `winding_rise_k` and `peak_torque_nm` tell those apart. `--supply s120` searches the S120 motors with their Motor Modules, `--gearboxes NRK` adds gearboxes on a machine that has one, and `--axes` tries every motor on every axis of the catalogue of the machine's kind as well (Festo EXCT and Bahr ELZI for this one: 338 candidates; the Bahr ELZI 40 comes out lighter than the EXCT-30). A drive, a belt or an axis can be named like a motor (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). The table goes on with rank, energy, thermal and drive utilisation, following error, inertia ratio, the failing checks, what the catalogue left to estimates and one column per check; `--rank-by energy` (or a weighted mix) ranks by what matters, `--drives neighbours` tries the next drive sizes, several `--config` with `--weights` judge a duty mix, `--robust N` ranks the best again at the worst corner of their bounds, `sim-cli transmission` sweeps the gear ratio or pulley radius for its optimum, and `sim-cli compare-kinematics TASK.toml --machines t-gantry,delta-d3,...` runs one pick-and-place task on several kinematics side by side ([which drive works best](user-guide.md#which-drive-works-best-rank-mix-sweep-and-compare)).
 
 **The optimiser.** A shorter cycle that still passes every verdict, in the error bands too:
 
@@ -225,7 +223,7 @@ bands_fastest_cycle_s,,1.3900
 bands_fastest_fails,,belt-least-tension settling
 bands_steps_back,,4
 bands_excused,,
-Cycles simulated: search + error bands 40 + 834
+Cycles simulated: search + error bands 40 + 906
 axis.x.max_acceleration_m_s2,25.0,56.25
 axis.x.max_velocity_m_s,2.5,3.75
 axis.z.max_acceleration_m_s2,15.0,33.75
@@ -248,11 +246,11 @@ line,0.6,0.05
 $ cargo run -q --release -p sim-cli -- analyze t-gantry --path examples/corner.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,...
-a,2.128000,0.539364,...,1.386e-4,4.689e-5,1.861e-4,...
-b,2.128000,0.300413,...,1.386e-4,4.689e-5,1.861e-4,...
+a,2.128000,0.601310,...,1.632e-4,9.349e-5,1.918e-4,...
+b,2.128000,0.278519,...,1.632e-4,9.349e-5,1.918e-4,...
 ```
 
-With `--time-optimal` the same path takes 1.658 s instead of 2.128 s (both include 0.3 s of rest at the end), and the path error rises from 0.14 mm to 0.18 mm. That plan takes speed and acceleration from what the machine can give instead of from the axis limits, and keeps the jerk limits of the axes. It keeps, point by point along the path, every limit a verdict judges at a point: the motors' torque-speed curves and speeds, the drives' maximum current, the gearbox's torque and input speed, the pulley, the belt's tension, the guides, the braking resistor's peak power and the machine's own parts; not what is judged over the whole cycle (warming, S1, RMS current, the lives), which the analysis shows.
+With `--time-optimal` the same path takes 1.658 s instead of 2.128 s (both include 0.3 s of rest at the end), and the path error rises from 0.16 mm to 0.20 mm. That plan takes speed and acceleration from what the machine can give instead of from the axis limits, and keeps the jerk limits of the axes. It keeps, point by point along the path, every limit a verdict judges at a point: the motors' torque-speed curves and speeds, the drives' maximum current, the gearbox's torque and input speed, the pulley, the belt's tension, the guides, the braking resistor's peak power and the machine's own parts; not what is judged over the whole cycle (warming, S1, RMS current, the lives), which the analysis shows.
 
 Within the axis limits the path crawls into and out of the arc at 0.07 m/s, because the acceleration towards the centre steps there. `--set profile.path_tolerance_m=0.0001` lets the planner put transition curves at both ends of the arc: the path is then off the file's by up to 0.1 mm, enters the arc at 0.40 m/s and takes 1.890 s.
 
@@ -270,8 +268,8 @@ line,0.55,0.05
 $ cargo run -q --release -p sim-cli -- analyze t-gantry --path examples/curve.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,...
-a,2.101000,0.538214,...,1.494e-4,4.837e-5,1.862e-4,...
-b,2.101000,0.293235,...,1.494e-4,4.837e-5,1.862e-4,...
+a,2.101000,0.599321,...,1.676e-4,9.412e-5,1.919e-4,...
+b,2.101000,0.280415,...,1.676e-4,9.412e-5,1.919e-4,...
 ```
 
 The curve leaves the first line in its direction and ends in the direction of the last one. Where it joins a line the curvature steps, so the path is slow there, like a line into an arc.

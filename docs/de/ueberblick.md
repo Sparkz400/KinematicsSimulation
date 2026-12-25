@@ -133,8 +133,6 @@ dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
 motor-peak,b,0.1372,1.000,ok,1,estimate,
 ...
 dc-link-energy,b,2.250,6.205,ok,J,placeholder,
-braking-resistor-continuous,b,1.065,20.00,ok,W,placeholder,
-braking-resistor-peak,b,35.73,500.0,ok,W,placeholder,
 dc-link-overvoltage,b,183.4,257.6,ok,V,estimate,
 settling,,0.00007074,0.0001000,ok,m,fixed,
 belt-tension,,332.8,1805,ok,N,catalogue,
@@ -146,7 +144,7 @@ thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
 
 Die drei Lebensdauern stehen in Stunden: das Lager, das den Riemenzug an jeder Scheibenwelle aufnimmt (ISO 281, mit ihrem a_ISO für Schmierung und Verunreinigung), die Planetenlager des Getriebes (Formel von Siemens) und die Führung, jede gegen die 20000 h aus `ratings.required_life_h`. Der Zyklus wird warm beurteilt: mit den Wicklungen bei den Übertemperaturen, auf die sie sich einstellen, wenn er lange wiederholt wird (die erste Zeile, auf dem Fehlerstrom, und die Zeile `thermal-warm-start`). `motor-s1` ist das Effektivmoment bei der mittleren Drehzahl gegen die S1-Kennlinie des Motors. `belt-tooth-load` ist die Zahnbelastung des Riemens bezogen auf das, was seine Zähne bei der Drehzahl der Scheibe zulassen (Verfahren von Megadyne): Kein Riemenhersteller veröffentlicht eine Lebensdauer in Stunden.
 
-Der Zwischenkreis wird simuliert (`effects.dc_link`). Das Bremsen von Motor B füllt die Kondensatoren: 6,2 J Platz zwischen der Zwischenkreisspannung von 155 V und der Schaltschwelle des Bremschoppers von 224,65 V. Das ist `ok`, weil die Konfiguration einen Bremswiderstand hat, der den Rest verheizt und in den nächsten beiden Zeilen beurteilt wird. Werte werden mit vier signifikanten Stellen ausgegeben.
+Der Zwischenkreis wird simuliert (`effects.dc_link`). Das Bremsen von Motor B bringt 2,25 J in die Kondensatoren, von 6,2 J Platz zwischen der Zwischenkreisspannung von 155 V und der Schaltschwelle des Bremschoppers von 224,65 V: Der Zwischenkreis steigt auf 183,4 V, und der Bremswiderstand arbeitet in diesem Zyklus nie. Wo er arbeitet, beurteilen ihn zwei weitere Zeilen. Werte werden mit vier signifikanten Stellen ausgegeben.
 
 **Eine Katalogmaschine.** [`exct-30.toml`](../../crates/machine-t-gantry/exct-30.toml) ist eine Festo EXCT-30 mit zwei Siemens-Motoren 1FK2205-4AF:
 
@@ -211,7 +209,7 @@ axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tig
 ,1FK2210-4AC,,6SL3210-5HE17-0UF0,siemens,400v,27.00,54.00,FAIL,belt-least-tension,inf,13.3212,21.34,...
 ```
 
-Die leichtesten Motoren, die bestehen, 1FK2204-5AF und -5AK (2,90 kg), begrenzt das Verweilen (0,59 der Toleranz), ebenso den 1FK2204-6AF (0,50), und ab dem 1FK2205-2AF ist die engste Prüfung der Riemenzug an einer Scheibenwelle (1000 N von 2000 N), den der Motor kaum ändert; die 1FK2104 bestehen `settling` nicht (0,12 mm der 6AF, 0,22 mm der 5AF, 0,73 mm der 4AF und der 4AK, gegen 0,1 mm); `winding_rise_k` und `peak_torque_nm` unterscheiden sie. `--supply s120` durchsucht die S120-Motoren mit ihren Motor Modules, `--gearboxes NRK` fügt Getriebe hinzu an einer Maschine, die eines hat, und `--axes` probiert jeden Motor auch auf jeder Katalogachse von der Art der Maschine (für diese hier Festo EXCT und Bahr ELZI: 338 Kandidaten; die Bahr ELZI 40 kommt leichter heraus als die EXCT-30). Ein Antrieb, ein Riemen oder eine Achse lässt sich wie ein Motor nennen (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). Die Tabelle geht weiter mit Rang, Energie, thermischer Auslastung und Auslastung des Antriebs, Schleppfehler, Trägheitsverhältnis, den nicht bestandenen Prüfungen, dem, was der Katalog den Schätzungen überließ, und einer Spalte je Prüfung; `--rank-by energy` (oder eine gewichtete Mischung) ordnet nach dem, worauf es ankommt, `--drives neighbours` probiert die benachbarten Antriebsgrößen, mehrere `--config` mit `--weights` beurteilen eine Mischung von Einsatzfällen, `--robust N` ordnet die besten noch einmal an der ungünstigsten Ecke ihrer Grenzen, `sim-cli transmission` fährt Übersetzung oder Scheibenradius auf der Suche nach dem Optimum durch, und `sim-cli compare-kinematics AUFGABE.toml --machines t-gantry,delta-d3,...` rechnet eine Pick-and-Place-Aufgabe auf mehreren Kinematiken nebeneinander ([welcher Antrieb passt am besten](benutzerhandbuch.md#welcher-antrieb-passt-am-besten-rangfolge-lastmix-übersetzung-und-kinematikvergleich)).
+Die leichtesten Motoren, die bestehen, 1FK2204-5AF und -5AK (2,90 kg), begrenzt das Verweilen (0,60 der Toleranz), ebenso den 1FK2204-6AF (0,52), und ab dem 1FK2205-2AF ist die engste Prüfung der Riemenzug an einer Scheibenwelle (1000 N von 2000 N), den der Motor kaum ändert; die 1FK2104 bestehen `settling` nicht (0,11 mm der 6AF, 0,22 mm der 5AF, 0,75 mm der 4AF und der 4AK, gegen 0,1 mm); `winding_rise_k` und `peak_torque_nm` unterscheiden sie. `--supply s120` durchsucht die S120-Motoren mit ihren Motor Modules, `--gearboxes NRK` fügt Getriebe hinzu an einer Maschine, die eines hat, und `--axes` probiert jeden Motor auch auf jeder Katalogachse von der Art der Maschine (für diese hier Festo EXCT und Bahr ELZI: 338 Kandidaten; die Bahr ELZI 40 kommt leichter heraus als die EXCT-30). Ein Antrieb, ein Riemen oder eine Achse lässt sich wie ein Motor nennen (`--drive`, `--belt AT5-25`, `--axis ELZI-40`). Die Tabelle geht weiter mit Rang, Energie, thermischer Auslastung und Auslastung des Antriebs, Schleppfehler, Trägheitsverhältnis, den nicht bestandenen Prüfungen, dem, was der Katalog den Schätzungen überließ, und einer Spalte je Prüfung; `--rank-by energy` (oder eine gewichtete Mischung) ordnet nach dem, worauf es ankommt, `--drives neighbours` probiert die benachbarten Antriebsgrößen, mehrere `--config` mit `--weights` beurteilen eine Mischung von Einsatzfällen, `--robust N` ordnet die besten noch einmal an der ungünstigsten Ecke ihrer Grenzen, `sim-cli transmission` fährt Übersetzung oder Scheibenradius auf der Suche nach dem Optimum durch, und `sim-cli compare-kinematics AUFGABE.toml --machines t-gantry,delta-d3,...` rechnet eine Pick-and-Place-Aufgabe auf mehreren Kinematiken nebeneinander ([welcher Antrieb passt am besten](benutzerhandbuch.md#welcher-antrieb-passt-am-besten-rangfolge-lastmix-übersetzung-und-kinematikvergleich)).
 
 **Der Optimierer.** Ein kürzerer Zyklus, der weiterhin jede Prüfung besteht, auch in den Fehlerbändern:
 
@@ -225,7 +223,7 @@ bands_fastest_cycle_s,,1.3900
 bands_fastest_fails,,belt-least-tension settling
 bands_steps_back,,4
 bands_excused,,
-Cycles simulated: search + error bands 40 + 834
+Cycles simulated: search + error bands 40 + 906
 axis.x.max_acceleration_m_s2,25.0,56.25
 axis.x.max_velocity_m_s,2.5,3.75
 axis.z.max_acceleration_m_s2,15.0,33.75
@@ -248,11 +246,11 @@ line,0.6,0.05
 $ cargo run -q --release -p sim-cli -- analyze t-gantry --path examples/corner.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,...
-a,2.128000,0.539364,...,1.386e-4,4.689e-5,1.861e-4,...
-b,2.128000,0.300413,...,1.386e-4,4.689e-5,1.861e-4,...
+a,2.128000,0.601310,...,1.632e-4,9.349e-5,1.918e-4,...
+b,2.128000,0.278519,...,1.632e-4,9.349e-5,1.918e-4,...
 ```
 
-Mit `--time-optimal` dauert derselbe Pfad 1,658 s statt 2,128 s (beide mit 0,3 s Ruhe am Ende), und der Bahnfehler steigt von 0,14 mm auf 0,18 mm. Dieser Plan nimmt Geschwindigkeit und Beschleunigung aus dem, was die Maschine hergibt, statt aus den Achsgrenzen, und hält die Ruckgrenzen der Achsen ein. Er hält Punkt für Punkt entlang des Pfads jede Grenze ein, die ein Prüfurteil an einem Punkt beurteilt: die Drehmoment-Drehzahl-Kennlinien und Drehzahlen der Motoren, den Höchststrom der Antriebe, Moment und Eintriebsdrehzahl des Getriebes, die Riemenscheibe, die Riemenspannung, die Führungen, die Spitzenleistung des Bremswiderstands und die eigenen Teile der Maschine; nicht, was über den ganzen Zyklus beurteilt wird (Erwärmung, S1, Effektivstrom, Lebensdauern), das zeigt die Analyse.
+Mit `--time-optimal` dauert derselbe Pfad 1,658 s statt 2,128 s (beide mit 0,3 s Ruhe am Ende), und der Bahnfehler steigt von 0,16 mm auf 0,20 mm. Dieser Plan nimmt Geschwindigkeit und Beschleunigung aus dem, was die Maschine hergibt, statt aus den Achsgrenzen, und hält die Ruckgrenzen der Achsen ein. Er hält Punkt für Punkt entlang des Pfads jede Grenze ein, die ein Prüfurteil an einem Punkt beurteilt: die Drehmoment-Drehzahl-Kennlinien und Drehzahlen der Motoren, den Höchststrom der Antriebe, Moment und Eintriebsdrehzahl des Getriebes, die Riemenscheibe, die Riemenspannung, die Führungen, die Spitzenleistung des Bremswiderstands und die eigenen Teile der Maschine; nicht, was über den ganzen Zyklus beurteilt wird (Erwärmung, S1, Effektivstrom, Lebensdauern), das zeigt die Analyse.
 
 In den Achsgrenzen kriecht der Pfad mit 0,07 m/s in den Bogen hinein und aus ihm heraus, weil dort die Beschleunigung zum Mittelpunkt springt. Mit `--set profile.path_tolerance_m=0.0001` darf der Planer an beiden Enden des Bogens Übergangskurven einlegen: Der Pfad weicht dann um bis zu 0,1 mm von dem der Datei ab, fährt mit 0,40 m/s in den Bogen und dauert 1,890 s.
 
@@ -270,8 +268,8 @@ line,0.55,0.05
 $ cargo run -q --release -p sim-cli -- analyze t-gantry --path examples/curve.path
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,...,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,...
-a,2.101000,0.538214,...,1.494e-4,4.837e-5,1.862e-4,...
-b,2.101000,0.293235,...,1.494e-4,4.837e-5,1.862e-4,...
+a,2.101000,0.599321,...,1.676e-4,9.412e-5,1.919e-4,...
+b,2.101000,0.280415,...,1.676e-4,9.412e-5,1.919e-4,...
 ```
 
 Die Kurve verlässt die erste Gerade in deren Richtung und endet in der Richtung der letzten. Wo sie an eine Gerade anschließt, springt die Krümmung, darum ist der Pfad dort langsam, wie eine Gerade in einen Bogen.
