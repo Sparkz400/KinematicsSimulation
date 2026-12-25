@@ -467,7 +467,9 @@ per_machine!(step_bode_and_tuning_write_csv_for_every_machine, step_bode_and_tun
 
 fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
     let gear_held = {
-        let axes = sim_components::Sim::new(entry, &entry.config()).unwrap().machine.axes().len();
+        let machine = sim_components::Sim::new(entry, &entry.config()).unwrap().machine;
+        let axes = machine.axes().len();
+        let first_mode = entry.config().f64s("start.pose").ok().and_then(|p| machine.modes(&p).first().map(|m| m.hz));
         let table = |args: &[&str]| {
             let out = cli(args);
             assert!(out.status.success(), "{}", text(&out.stderr));
@@ -528,6 +530,27 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
             // Kv / 2π: the linear motor axis's Kv 100 1/s (15.9 Hz) on its slower velocity loop of 6500 N s/m peaks a
             // little and reads 20.58 Hz with 1.2 % overshoot (19.66 Hz at 8000 N s/m, 28 November 2026).
             let highest = (1.4 * kv / std::f64::consts::TAU).clamp(20.0, 40.0);
+            // The tool on its gear's spring lifts the gain again before the gear's own resonance f1 (the motors held):
+            // |G| = 1 / (sqrt(1 + (f / fk)^2) (1 - (f / f1)^2)), fk = Kv / 2π. Where that never falls below -3 dB on the
+            // way up, the band ends above f1: with fk = 7.96 Hz and f1 = 22.3 Hz (the dual SCARA's second arm) the gain is
+            // 0.77 at its least, at 11 Hz, and passes 0.707 at 1.19 f1 = 26.5 Hz. (Measured 23.2 Hz.)
+            let (fk, f1) = (kv / std::f64::consts::TAU, first_mode.unwrap_or(f64::INFINITY));
+            let lifted = f1.is_finite()
+                && (1..100)
+                    .map(|i| f64::from(i) / 100.0)
+                    .all(|r| (1.0 + (r * f1 / fk).powi(2)).sqrt() * (1.0 - r * r) < std::f64::consts::SQRT_2);
+            let highest = if lifted { highest.max(1.2 * f1) } else { highest };
+            // A belt conveyor on its bed: the 0.5 mm sine at Kv 50 1/s asks 25 mm/s, 6.25 rad/s of its motor (0.08 m, i =
+            // 20), for which 0.15 N m s/rad give 0.94 N m; its bed and the goods held on the running belt take 1.2 N m. Only
+            // the integrator breaks it away, in what is left of the period: 1.8 Hz, and 8.8 Hz without the friction, which
+            // tells the loops' band there.
+            let friction = "effects.joint_friction=false";
+            let band = if band <= lowest && entry.config().bool("effects.joint_friction") == Ok(true) {
+                let free = table(&["tuning", entry.id, "--set", friction]);
+                free.lines().nth(i).unwrap().split(',').nth(4).unwrap().parse().unwrap()
+            } else {
+                band
+            };
             assert!(band > lowest && band < highest, "{}: {row}", entry.id);
         }
         // The margins of the config as it is: one row per motor and pose the cycle stops at (`margin_poses`), each loop

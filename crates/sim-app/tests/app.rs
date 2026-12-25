@@ -2158,11 +2158,16 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
         // A point per 0.1 mm of travel whatever the frame rate: no two further apart than that and one step.
         let widest = trail.windows(2).map(|w| apart(w[0], w[1])).fold(0.0, f64::max);
         assert!(widest < 3e-4, "{}: {widest} m between two points of the trail", entry.id);
+        // The trail keeps the last 10 m (`TRAIL` points of 0.1 mm): of a crane's longer way its beginning is gone. And a
+        // shaper on the travel alone holds it behind the other axes, by its mean delay at the highest speed at most.
+        let (lags, _) = sim.control.shaper_delays(sim.machine.as_ref(), &home);
+        let least = lags.iter().copied().fold(f64::INFINITY, f64::min);
+        let behind: f64 = axes.iter().zip(&lags).map(|(a, lag)| a.max_vel * (lag - least)).sum();
         assert!(
             trail.len() >= 3
-                && apart(trail[0], planned_start) < slack.max(1e-3) + twist
+                && (trail.len() == sim_app::session::TRAIL || apart(trail[0], planned_start) < slack.max(1e-3) + twist)
                 && apart(trail[trail.len() - 1], planned_end) < 2e-3 + twist
-                && off < 5e-3 + twist,
+                && off < 5e-3 + twist + behind,
             "{}: {} points, {off} m off the planned line, {} m from its start, {} m from its end",
             entry.id,
             trail.len(),
@@ -2680,16 +2685,29 @@ fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
     weak.iter().for_each(|(path, value)| cfg.set_text(&format!("{path} = {value:?}")).unwrap());
     let mut runner = Runner::new(entry, &cfg).unwrap();
     let mut events = Vec::new();
-    runner.handle(Request::Command(Command::StartCycle), &mut events);
-    runner.advance(5.0, &mut events);
+    // A stacker crane reaches its first hard braking, the end of its long travel, after some 10 s. Returns how long it ran.
+    let until_a_trip = |runner: &mut Runner, events: &mut Vec<Event>| {
+        runner.handle(Request::Command(Command::StartCycle), events);
+        (1..=4).find(|_| (runner.advance(5.0, events), trips(events) > 0).1).map_or(20.0, |n| 5.0 * f64::from(n))
+    };
+    let run = until_a_trip(&mut runner, &mut events);
+    if trips(&events) == 0 {
+        // A belt conveyor's friction stops it before its motor has to: its drive feeds back a millijoule a cycle, and
+        // nothing lifts the link's voltage.
+        let load =
+            sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &entry.config()).unwrap())
+                .unwrap();
+        let fed_back: f64 = load.motors.iter().map(|m| m.energy_regenerated).sum();
+        assert!(load.duration < run && fed_back < 0.01, "{}: no trip, {fed_back} J fed back", entry.id);
+        return;
+    }
     assert!(trips(&events) == 1 && !runner.sim.control.enabled(), "{}: {} trips reported", entry.id, trips(&events));
     // Enabled and sent off again, the next trip is a new one.
     events.clear();
     runner.handle(Request::Command(Command::Enable), &mut events);
     runner.advance(0.5, &mut events);
     assert!(trips(&events) == 0 && runner.sim.control.enabled(), "{}: {events:?}", entry.id);
-    runner.handle(Request::Command(Command::StartCycle), &mut events);
-    runner.advance(5.0, &mut events);
+    until_a_trip(&mut runner, &mut events);
     assert_eq!(trips(&events), 1, "{}", entry.id);
 
     let mut model = Model::new(entry, "en");
@@ -2712,7 +2730,7 @@ fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
     );
     model.set_speed(10.0);
     model.command(Command::StartCycle);
-    simulate(&mut model, 8.0);
+    simulate(&mut model, run + 3.0);
     assert_eq!(
         model.messages.iter().filter(|m| m.0 == "ui-drive-tripped").count(),
         1,
