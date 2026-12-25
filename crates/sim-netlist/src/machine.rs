@@ -317,6 +317,8 @@ struct Direct {
     axis: usize,
     /// Where it acts across a yawing gantry's bridge, from its centre (0 elsewhere): its output travels with the yaw too.
     side: f64,
+    /// A screw's motor stands beyond the stroke's end, where the file has the fixed bearing (`fixed_bearing_at_m`).
+    beyond: bool,
     kind: DirectKind,
     /// Travel per radian of the gearbox's own output (screw, rack): the torque there is the force times it.
     lever: Option<f64>,
@@ -546,6 +548,8 @@ pub struct ConfigMachine {
     /// view (zero for the others), and the axis a rotary turns them about (zero for the others).
     dirs: Vec<[f64; 3]>,
     turn: Vec<[f64; 3]>,
+    /// How far apart the 3D view builds axes that stand on each other (`machine_scene.rs`).
+    stack: Option<Stack>,
     /// Per axis the stroke of its joint, where its hard stops are (with a tcp the tool's range is wider).
     stroke: Vec<f64>,
     gantry: Option<Gantry>,
@@ -871,9 +875,13 @@ impl ConfigMachine {
                 (gearbox, rotor_inertia, shaft, ripple, brake);
             (coupled[kk], extra_efficiency[kk]) = (coupling, extra);
             let side = net.gantry.as_ref().and_then(|g| g.drives[kk]).unwrap_or(0.0);
+            // Read here too: the screw itself has it only while its stiffness follows the nut.
+            let beyond = matches!(&d.transmission, Transmission::Screw { values }
+                if cfg.f64(&format!("{values}.fixed_bearing_at_m")).is_ok_and(|at| at > 0.5 * stroke));
             direct.push(Some(Direct {
                 axis,
                 side,
+                beyond,
                 spin,
                 kind,
                 lever,
@@ -1306,6 +1314,7 @@ impl ConfigMachine {
             bodies,
             dirs,
             turn,
+            stack: None,
             stroke: net.axes.iter().map(|a| a.stroke).collect(),
             gantry,
             tcp: net.tcp.clone(),
@@ -1382,6 +1391,7 @@ impl ConfigMachine {
         };
         machine.planes = (0..machine.sections.len()).map(|s| machine.section_plane(s)).collect();
         machine.routes = (0..machine.sections.len()).map(|s| machine.section_route(s)).collect();
+        machine.stack = machine.stacking();
         if machine.run_mass > 0.0 {
             for (span, ends) in machine.spans.iter().zip(machine.run_ends(&vec![0.0; machine.n()])) {
                 if let (Some(_), Some([(_, a), (_, b)])) = (&span.velocity, ends) {
@@ -1997,8 +2007,8 @@ impl ConfigMachine {
         if !b.general {
             return self.scene_at(q, &b.axes);
         }
-        let p = self.body_point(b, q);
-        [p[0], p[1] - 0.03, p[2] + 0.06]
+        let (p, from, off) = (self.body_point(b, q), scene_origin(), self.level(&b.axes));
+        std::array::from_fn(|k| p[k] + from[k] + off[k])
     }
     /// The frame's sway and its rate; zero without it.
     fn sway(&self, s: &[f64]) -> (f64, f64) {
@@ -3340,8 +3350,13 @@ impl ConfigMachine {
         c
     }
 
-    /// Where the scene draws a pose: each axis runs from the origin along its incline in the x-z plane.
+    /// Where the 3D view draws what `moves` carry at the pose `q`: at `axes_at`, as far aside as its axis is built there.
     fn scene_at(&self, q: &[f64], moves: &[bool]) -> [f64; 3] {
+        let (p, off) = (self.axes_at(q, moves), self.level(moves));
+        std::array::from_fn(|k| p[k] + off[k])
+    }
+    /// Where the axes put a pose: each runs from the origin along its incline in the x-z plane.
+    fn axes_at(&self, q: &[f64], moves: &[bool]) -> [f64; 3] {
         let mut p = scene_origin();
         // Up by the incline, and across: the first axis along x, the others along y (`dirs`). A rotary axis turns
         // its table in place.
@@ -3363,7 +3378,7 @@ impl ConfigMachine {
     /// Where the scene draws the pulley of motor `kk` at the pose `q`: its `at_m` (from its body where it rides on one),
     /// else at the ends of the first axis, two by two further down.
     fn pulley_scene_at(&self, kk: usize, q: &[f64]) -> [f64; 3] {
-        self.pulley_place(kk, q, true)
+        self.mounted(self.pulley_body[kk], self.pulley_place(kk, q, true))
     }
 
     /// Where a motor's pulley stands: as the 3D view draws it (`drawn`), or as the wraps and the belt's runs have it. Without
@@ -3380,13 +3395,13 @@ impl ConfigMachine {
     }
 
     fn idler_scene_at(&self, d: &Idler, q: &[f64]) -> [f64; 3] {
-        self.seen_from(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q)
+        self.mounted(d.body, self.seen_from(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q))
     }
 
     /// A place given from the body it rides on, where it rides on one.
     fn seen_from(&self, body: Option<usize>, at: [f64; 3], q: &[f64]) -> [f64; 3] {
         body.map_or(at, |b| {
-            let body = self.scene_at(q, &self.bodies[b].axes);
+            let body = self.axes_at(q, &self.bodies[b].axes);
             std::array::from_fn(|k| body[k] + at[k])
         })
     }
@@ -3440,7 +3455,7 @@ impl ConfigMachine {
         let at = match w {
             Waypoint::Pulley(kk) => self.pulley_scene_at(kk, q),
             Waypoint::Idler(d) => self.idler_scene_at(&self.idlers[d], q),
-            Waypoint::Body(_) => at,
+            Waypoint::Body(b) => sim_core::draw::add(at, self.level(&self.bodies[b].axes)),
         };
         (Wheel { centre: [at[plane[0]], at[plane[1]]], ..wheel }, at)
     }
@@ -4946,6 +4961,7 @@ impl Machine for ConfigMachine {
 
 #[path = "machine_scene.rs"]
 mod machine_scene;
+use machine_scene::Stack;
 
 #[cfg(test)]
 #[path = "wheel_sense_tests.rs"]
