@@ -1308,18 +1308,23 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
 }
 
 /// `--motor` and `--gearbox` name parts for every command; a part the catalogue does not have is refused in
-/// the chosen language.
+/// the chosen language. Judged by what the named part itself brings: the gearbox's peak torque and the motor's use of its
+/// curve, each on its own. (Until 25 December 2026 by the ratio of the two values, which falls together with the own parts'
+/// where both change alike: the SCARA's gearbox peak twice, 41.4 and 83.5 N m, and its motor's use 1.84 times, 0.0710 and
+/// 0.1308, 582.5 against 638.6.) One pass of the cycle, without the passes to the warm state: a machine the named parts cannot
+/// carry falls onto its stops, and is then slow to simulate (the platform on cranks 95 s a pass, over 10 min with them).
 #[test]
 fn parts_are_named_on_the_command_line() {
     for entry in MACHINES {
         // A machine without a rated gearbox (a screw's or a linear motor's coupling of ratio 1) has no gearbox to exchange
         // and no `gearbox-peak`: there the motor alone is named, and the use of its curve changes.
         let geared = has_gearbox_ratings(&entry.config());
-        let ratio = |extra: &[&str]| -> f64 {
-            let out = cli(&[&["verdicts", entry.id], extra].concat());
+        let used = |extra: &[&str]| -> [f64; 2] {
+            let warm = entry.config().get("effects.thermal_warm_start").is_ok();
+            let cold: &[&str] = if warm { &["--set", "effects.thermal_warm_start=false"] } else { &[] };
+            let out = cli(&[&["verdicts", entry.id], extra, cold].concat());
             assert_judged(&out);
             let table = text(&out.stdout);
-            // The torque at the gearbox output over the use of the motor's curve: another motor or ratio changes it.
             // Of the first motor the named parts reach: one with parts of its own (`[parts.<id>]`, the arm on a
             // track's motor 1) keeps them.
             let first = {
@@ -1328,12 +1333,12 @@ fn parts_are_named_on_the_command_line() {
                 let own = ids.iter().position(|id| cfg.get(&format!("parts.{id}")).is_err());
                 ids[own.unwrap_or(0)]
             };
-            let value = |check: &str| {
+            let value = |check: &str, column: usize| {
                 let row = table.lines().find(|l| l.starts_with(&format!("{check},{first},")));
                 let row = row.or_else(|| table.lines().find(|l| l.starts_with(check))).unwrap();
-                row.split(',').nth(2).unwrap().parse::<f64>().unwrap()
+                row.split(',').nth(column).unwrap().parse::<f64>().unwrap()
             };
-            if geared { value("gearbox-peak") / value("motor-peak") } else { value("motor-peak") }
+            [value("motor-peak", 2), if geared { value("gearbox-peak", 3) } else { 0.0 }]
         };
         // A linear motor machine (`[linear_motor]`, a track's movers) takes a linear motor, here Beckhoff's at its supply:
         // the AL8042-0E, 460 N peak, on a mover twice as heavy with its 1.5 kg coil (2.55 against 1.25 kg), uses 0.199 of
@@ -1347,8 +1352,9 @@ fn parts_are_named_on_the_command_line() {
         } else {
             &["--motor", "1FK2104-5AK"]
         };
-        let (own, named) = (ratio(&[]), ratio(parts));
-        assert!(named > 0.0 && (named / own - 1.0).abs() > 0.1, "{}: {own} and {named}", entry.id);
+        let (own, named) = (used(&[]), used(parts));
+        let changed = |k: usize| named[k] > 0.0 && (named[k] / own[k] - 1.0).abs() > 0.1;
+        assert!(changed(0) && (!geared || changed(1)), "{}: {own:?} and {named:?}", entry.id);
         let (en, de) = (
             cli(&["run", entry.id, "--motor", "1FK9999-0AA"]),
             cli(&["run", entry.id, "--motor", "1FK9999-0AA", "--lang", "de"]),
@@ -3814,8 +3820,11 @@ fn an_older_file_runs_and_is_upgraded_and_a_newer_one_is_refused() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-/// All loops together, the buckling of a slender rod under the machine's force (Euler's load falls with the square of the
-/// length: four times the share at twice the length), and full physics.
+/// All loops together, the buckling of a slender rod under the machine's force, and full physics. The rod by hand, on
+/// buckling curve c (alpha 0.49, plateau 0.2) as a solid round is: relative slenderness l = 400 per metre (length over the
+/// radius of gyration, 2.5 mm) x sqrt(355 / 210000) / pi = 5.2349 at 1 m and 10.470 at 2 m; phi = (1 + 0.49 (l - 0.2) + l^2) / 2
+/// and chi = 1 / (phi + sqrt(phi^2 - l^2)) = 0.033381 and 0.0087187: 3.829 times the share at twice the length (4 by Euler,
+/// without the curve's crookedness).
 #[test]
 fn loops_strength_and_full_physics_are_judged() {
     let entry = one_motor();
@@ -3838,7 +3847,8 @@ fn loops_strength_and_full_physics_are_judged() {
         let row = table.lines().find(|l| l.starts_with("strut-buckling,rod,")).unwrap();
         row.split(',').nth(2).unwrap().parse::<f64>().unwrap()
     };
-    assert!((judged(2.0) / judged(1.0) / 4.0 - 1.0).abs() < 1e-3);
+    let times = judged(2.0) / judged(1.0);
+    assert!((times / 3.829 - 1.0).abs() < 1e-3, "{times}");
     assert_eq!(cli(&["strength", entry.id]).status.code(), Some(2));
 
     let full = cli(&["full-physics", entry.id]);
