@@ -756,6 +756,22 @@ async fn refusal(plc: &Plc, key: &str) -> Variant {
     }
 }
 
+/// Two starts of a path in one write: the first is planned beside the loop, the second refused with error-busy, which stays
+/// to be read when the plan is there and the path runs. Until 25 December 2026 the plan's arrival wiped it, as an accepted
+/// command of its kind: a PLC polling slower than the planning never saw its second start refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_while_a_path_is_planned_stays_refused_when_it_runs() {
+    let plc = connect(MACHINES[0], "refused-planning").await;
+    let axes = Sim::new(MACHINES[0], &MACHINES[0].config()).unwrap().machine.axes().to_vec();
+    let middle: Vec<String> = axes.iter().map(|a| format!("{}", 0.5 * (a.min + a.max))).collect();
+    let go = || ("command.run_path".to_string(), Variant::Boolean(true));
+    let path = Variant::from(format!("line,{}", middle.join(",")).as_str());
+    plc.write(vec![("command.path".into(), path), go(), go()]).await;
+    plc.carried_out(0.0).await;
+    let read = plc.read(&["status.refused".to_string(), "status.busy".to_string()]).await;
+    assert_eq!(read, [Variant::from("error-busy"), Variant::Boolean(true)]);
+}
+
 /// Paths over OPC UA: the PLC writes the text of a path file and starts it; the simulator plans it from where
 /// the machine stands, as `Sim::plan_path` does, and runs it in real time. The poses the PLC reads lie on the
 /// planned path within the path error the analysis gives for it, and the end is reached within the settling
