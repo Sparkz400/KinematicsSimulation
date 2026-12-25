@@ -10,6 +10,9 @@ every change would take days, so each file gets:
   fewest modules besides;
 - where there is neither: the same of the modules of its crate that use it. None there either: the plan says so.
 
+A job's `slow` says that some of its tests are left out of a pull request (.config/nextest.toml): what the others miss is
+tried again with them.
+
     python tools/mutant_plan.py FILE...    writes the plan as a table, and as `matrix=...` to $GITHUB_OUTPUT
     python tools/mutant_plan.py test
 """
@@ -106,9 +109,17 @@ def mutants(files):
     return Counter(Path(m["file"]).as_posix() for m in json.loads(listed))
 
 
+def slow(crate, args, config):
+    """Whether .config/nextest.toml leaves a test of these binaries out of the fast run."""
+    package = crate.replace("_", "-")
+    ids = [package if a == "--lib" else "sim-machines::" + a.removeprefix("--test=") for a in args]
+    return any(f"binary_id(={i})" in config for i in ids)
+
+
 def plan(files, per_job, count=mutants):
     rows, jobs, bare, crates = [], [], [], {}
     counts = count(files)
+    config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
     for file in files:
         crate, module = module_of(file)
         if crate not in crates:
@@ -128,7 +139,8 @@ def plan(files, per_job, count=mutants):
         packages = [package] + (["sim-machines"] if any(a.startswith("--test=") for a in args) else [])
         for k in range(shards):
             name = module + (f" {k + 1} of {shards}" if shards > 1 else "")
-            jobs.append({"name": name, "file": file, "shard": f"{k}/{shards}", "packages": ",".join(packages), "tests": " ".join(args)})
+            job = {"name": name, "file": file, "shard": f"{k}/{shards}", "packages": ",".join(packages)}
+            jobs.append(job | {"tests": " ".join(args), "slow": slow(crate, args, config)})
         rows.append((file, changes, shards, " ".join(args), remark))
     return rows, jobs, bare
 
@@ -145,6 +157,8 @@ def test():
     assert covering("c", sources, tests) == (["--lib"], "no test names it: those of b")
     assert covering("d", sources, {}) == ([], "")
     assert covering("f", sources, {}) == (["--lib"], "")
+    listed = "| (binary_id(=sim-machines::learn) & test(=x))\n| (binary_id(=sim-machines::line) & test(=y))"
+    assert [slow("sim_components", a, listed) for a in (["--lib", "--test=learn"], ["--test=lin"], ["--lib"])] == [True, False, False]
     # This repository's: ability has no unit test, frame's are in path.
     files = [f"crates/sim-components/src/{m}.rs" for m in ("ability", "frame")]
     rows, jobs, bare = plan(files, 100, lambda files: dict.fromkeys(files, 250))
@@ -153,7 +167,7 @@ def test():
 
 
 def main(files):
-    rows, jobs, bare = plan(files, int(os.environ.get("PER_JOB", "100")))
+    rows, jobs, bare = plan(files, int(os.environ.get("PER_JOB", "80")))
     print("| File | Changes | Jobs | Tests | |\n|---|---|---|---|---|")
     for row in rows:
         print("| " + " | ".join(map(str, row)) + " |")

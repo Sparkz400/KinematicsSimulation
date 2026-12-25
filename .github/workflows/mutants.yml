@@ -4,8 +4,9 @@ name: Mutation tests
 # runs the tests that cover the file: a change no test sees is "missed". Which tests those are, tools/mutant_plan.py finds: the
 # crate's own and the test files of sim-machines that name the module. (Until 24 December 2026 only the crate's own ran, and
 # modules tested in sim-machines were listed as if nothing tested them.) By hand, before a release or after new physics.
-# A change takes TIME, so a job takes 100 of them and a night, ten jobs at a time so that pull requests still find a
-# runner, some NIGHT: name the files with a risk, not all (sim-core and what is new since 1.2.0 were 18 077 changes). A job
+# [estimate] A change takes two to four minutes (a build of the crate and of its tests, then these), so a job of 80 takes up to
+# five hours; ten jobs run at a time, so that pull requests still find a runner. The nine files below are 2353 changes in 33
+# jobs, up to 20 hours: name the files with a risk, not all (sim-core and what is new since 1.2.0 were 18 077 changes). A job
 # that is not done in time says so. Finds nothing wrong by itself: read the list of the missed ones in the summary.
 on:
   workflow_dispatch:
@@ -74,19 +75,34 @@ jobs:
           SHARD: ${{ matrix.shard }}
           PACKAGES: ${{ matrix.packages }}
           TESTS: ${{ matrix.tests }}
+          SLOW: ${{ matrix.slow }}
         run: |
           # Only these tests are built, not the ninety files of sim-machines.
           args=()
           for test in $TESTS; do args+=("--cargo-arg=$test"); done
-          # The unchanged code first, by hand: cargo-mutants tries it with the tests of the changed crate alone.
           read -ra tests <<< "-p ${PACKAGES//,/ -p } $TESTS"
           cargo nextest run --cargo-profile quick --no-run "${tests[@]}"
-          SECONDS=0
-          cargo nextest run --cargo-profile quick --profile ci "${tests[@]}"
-          # Ends with 2 where a mutant was missed and 3 where one ran out of time: findings, not failures.
-          status=0
-          timeout 330m cargo mutants --in-place --file "$FILE" --shard "$SHARD" --test-package "$PACKAGES" --test-tool nextest \
-            --profile quick --baseline skip --timeout $((60 + 5 * SECONDS)) "${args[@]}" -- --profile ci || status=$?
+          end=$((SECONDS + 330 * 60))
+          # Tries the changes with the tests of a nextest profile. The unchanged code first, by hand: cargo-mutants would try
+          # it with the tests of the changed crate alone. Ends with 2 where a change was missed and 3 where one ran out of
+          # time: findings, not failures.
+          try() {
+            local from=$SECONDS
+            cargo nextest run --cargo-profile quick --profile "$1" "${tests[@]}"
+            local most=$((60 + 5 * (SECONDS - from)))
+            status=0
+            timeout $((end > SECONDS ? end - SECONDS : 1)) cargo mutants --in-place --file "$FILE" --test-package "$PACKAGES" --test-tool nextest \
+              --profile quick --baseline skip --timeout $most "${args[@]}" "${@:2}" -- --profile "$1" --fail-fast || status=$?
+          }
+          try ci --shard "$SHARD"
+          # What the fast tests missed once more, with those too slow for a pull request.
+          if [ "$SLOW" = true ] && { [ $status = 2 ] || [ $status = 3 ]; }; then
+            again=()
+            while IFS=: read -r file line column _; do
+              again+=(--re "$file:$line:$column:")
+            done < <(cat mutants.out/missed.txt mutants.out/timeout.txt)
+            try full --iterate "${again[@]}"
+          fi
           for list in missed timeout; do
             [ -s "mutants.out/$list.txt" ] || continue
             { echo "### $NAME, $list: $(wc -l < "mutants.out/$list.txt")"; echo '```'; cat "mutants.out/$list.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -100,5 +116,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: mutants-${{ strategy.job-index }}
-          path: mutants.out
+          path: |
+            mutants.out
+            mutants.out.old
           retention-days: 30

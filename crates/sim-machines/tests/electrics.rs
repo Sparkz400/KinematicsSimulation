@@ -52,6 +52,8 @@ fn the_supply_cable_is_the_first_that_holds_the_voltage_and_opens_the_breaker() 
     // To earth: 0.2475 + 0.0231 ohm; the breaker needs 230.9 / 800 = 0.2887.
     let earth = row(&long, "loop_impedance");
     assert!(near(earth.value, 0.2706, 1e-3) && near(earth.limit.unwrap(), 0.2887, 1e-3), "{earth:?}");
+    // All lines on each other, the copper cold: 200 / 58 / 50 = 0.06897 ohm across 0.02309, 0.07273 together.
+    assert!(near(value("short_circuit_current"), 3.175, 1e-3), "{}", long.csv());
     assert_eq!((value("disconnecting_time"), row(&long, "disconnecting_time").limit), (0.1, Some(5.0)));
 
     let short = of("wiring.supply_cable_length_m = 100.0", "wiring.max_voltage_drop = 0.01");
@@ -87,6 +89,15 @@ fn a_cabinet_too_warm_needs_a_fan_or_a_cooler() {
     let hot = study(&["cabinet.other_heat_w = 500.0", "cabinet.ambient_c = 45.0"], "").unwrap();
     assert!((row(&hot, "cooling_power").value - (heat + 54.89)).abs() < 1e-6, "{}", hot.csv());
     assert!(hot.rows.iter().all(|r| r.quantity != "fan_airflow"));
+    // With the braking resistor in it, its heat comes on top; a small DC link leaves it some.
+    let small = "ratings.dc_link_capacitance_uf = 47.0";
+    let braking = study(&["cabinet.other_heat_w = 500.0", "cabinet.resistor_inside = true", small], "").unwrap();
+    let resistor = row(&braking, "resistor_heat").value;
+    assert!(
+        resistor > 0.1 && (row(&braking, "cabinet_heat").value - heat - resistor).abs() < 0.05 * resistor,
+        "{}",
+        braking.csv()
+    );
     // A cool one needs neither.
     let cool = study(&["cabinet.other_heat_w = 0.0"], "").unwrap();
     assert!(cool.rows.iter().all(|r| r.quantity != "cooling_power"), "{}", cool.csv());
@@ -114,7 +125,8 @@ fn a_named_drive_is_judged_by_its_maker_s_figures() {
     assert!(near(air, row(&short, "torque_use_with_cable").value / 0.92, 1e-9), "{}", short.csv());
 }
 
-/// Air above 60 degC and more than 14 cables together are beyond the tables: refused by the key at fault.
+/// Air above 60 degC and more than 14 cables together are beyond the tables, a power factor above 1 is none: refused by the
+/// key at fault. No breaker holds the 220 A of 100 kW: the study says so, also where the cable is given.
 #[test]
 fn cables_beyond_the_tables_are_refused_by_their_key() {
     for (text, key) in [
@@ -122,10 +134,13 @@ fn cables_beyond_the_tables_are_refused_by_their_key() {
         ("wiring.cables_together = 15", "wiring.cables_together"),
         ("wiring.motor_ambient_c = 56.0", "wiring.motor_ambient_c"),
         ("wiring.altitude_m = 4001.0", "wiring.altitude_m"),
+        ("wiring.power_factor = 1.1", "wiring.power_factor"),
     ] {
         assert_eq!(study(&[text], "").unwrap_err().detail(), key);
     }
     assert!(study(&["wiring.ambient_c = 60.0", "wiring.cables_together = 14"], "").is_ok());
+    let beyond = study(&["wiring.other_power_w = 100000.0", "wiring.supply_cable_mm2 = 50.0"], "").unwrap();
+    assert!(row(&beyond, "fuse").value.is_nan() && beyond.notes.iter().any(|n| n.0 == "electrics-beyond-table"));
 }
 
 /// A breaker holds 1.13 times its rated current for ever: 14.69 A with 13 A, so a bimetal as warm as 14.4 A make it. The 651.4 A of
