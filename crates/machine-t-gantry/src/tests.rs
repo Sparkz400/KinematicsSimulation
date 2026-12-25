@@ -2104,23 +2104,26 @@ fn the_sagging_beam_equilibrium_is_at_rest_in_z() {
 
 /// effects.frame_compliance is a two-way base along X: the beam (frame.mass_kg, 30 kg) on its spring (7.4e5 N/m,
 /// 190 N s/m) with the carriage and the Z axis riding on it. The frame mode off and a coupled base along X instead
-/// (effects.base_reaction), of everything that sways along X, M = 30 + 4 + 5 + 2 + 0.42 = 41.42 kg (beam, carriage, Z
-/// axis, payload, belt), with the frame's stiffness and damping ratio 190 / (2 sqrt(7.4e5 x 41.42)) = 0.01716, are the
+/// (effects.base_reaction), of everything that sways along X, M = 30 + 4 + 5 + 2 + 0.336 = 41.336 kg (beam, carriage, Z
+/// axis, payload, belt), with the frame's stiffness and damping ratio 190 / (2 sqrt(7.4e5 x 41.336)) = 0.01718, are the
 /// same equations (the belt's vertical runs move with the carriage and the Z axis, and its momentum in X is theirs:
 /// `frame_momentum` has it as the frame mode's mass matrix does):
 /// the base's momentum balance is the beam's, its acceleration on carriage and Z axis the beam's. A move from the start
-/// (0.1, 0.35) to (0.9, 0.05) under the controller gives the same tool position and sway over 1.5 s: measured 6.3e-15 m
-/// apart against the sway's 0.154 mm (the order of the floating-point sums), asked within 1e-9 of it. One-way the base
-/// is 0.123 mm off the frame's sway.
+/// (0.1, 0.35) to (0.9, 0.05) under the controller gives the same tool position and sway over 1.5 s: measured 6.9e-15 m
+/// apart against the sway's 0.145 mm (the order of the floating-point sums), asked within 1e-9 of it. One-way the base
+/// is 0.123 mm off the frame's sway. The steps are the same in both (`sim.step_tolerance` 0): whether a base step is taken
+/// whole is judged by the state's error, and the two states are not laid out alike (1.5e-9 m apart with it). Without the gears' lost motion (`by_hand`): its soft
+/// band, knocked through again and again, lets the last bits grow to 2e-12 m.
 #[test]
 fn a_coupled_base_along_x_moves_as_the_frame_mode() {
-    let cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    cfg.set_text("sim.step_tolerance = 0.0").unwrap();
     let (k, c) = (cfg.f64("frame.stiffness_n_m").unwrap(), cfg.f64("frame.damping_n_s_m").unwrap());
     let parts = ["frame.mass_kg", "mass.carriage_kg", "mass.z_axis_kg", "mass.payload_kg"];
     let mass: f64 = parts.iter().map(|key| cfg.f64(key).unwrap()).sum();
     assert_eq!(mass, 41.0);
-    // The belt sways with the frame too (`belt_sway`): 0.1 kg/m on 8 x 0.15 + 2 x 1.0 + 2 x 0.5 = 4.2 m.
-    let mass = mass + 0.42;
+    // The belt sways with the frame too (`belt_sway`): 0.08 kg/m on 8 x 0.15 + 2 x 1.0 + 2 x 0.5 = 4.2 m.
+    let mass = mass + 0.336;
     let mut based = cfg.clone();
     for e in [
         "effects.frame_compliance = false".to_string(),
