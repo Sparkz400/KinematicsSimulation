@@ -186,23 +186,23 @@ seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
 [profile]
-cycle_s = 1.0e-3
-fieldbus_delay_cycles = 1
-fieldbus_jitter_cycles = 1
-setpoint_interval_s = 10.0e-3
-blend_time_s = 0.05
-shaper_frequency_hz = 25.0
-shaper_damping = 0.03
-shaper2_frequency_hz = 0.0
-shaper2_damping = 0.03
+cycle_s = 1.0e-3 # [chosen]
+fieldbus_delay_cycles = 1 # [chosen]
+fieldbus_jitter_cycles = 1 # [chosen]
+setpoint_interval_s = 10.0e-3 # [chosen]
+blend_time_s = 0.05 # [chosen]
+shaper_frequency_hz = 25.0 # [chosen]
+shaper_damping = 0.03 # [chosen]
+shaper2_frequency_hz = 0.0 # [chosen]
+shaper2_damping = 0.03 # [chosen]
 # The shape of moves (see docs/config-reference.md): "s-curve" (seven segments), "sin2" (Bestehorn), "poly345" or
 # "poly4567" (VDI 2143); a [[cycle.segment]] may name its own with shape = "...". Braking within deceleration_ratio of
 # the acceleration limits (1: as fast as speeding up). vertical_axis: the axis that lifts against gravity ("z", "-z"
 # where up is its minus direction, "" for none), which has up_acceleration_ratio of its acceleration limit upwards.
 shape = "s-curve"
-deceleration_ratio = 1.0
+deceleration_ratio = 1.0 # [chosen]
 vertical_axis = ""
-up_acceleration_ratio = 1.0
+up_acceleration_ratio = 1.0 # [chosen]
 # The curve a trajectory runs through its poses: "c2" (a cubic spline, the acceleration continuous) or "hermite" (the
 # slopes of the neighbours, as before 14 November 2026).
 trajectory_spline = "c2"
@@ -210,32 +210,32 @@ trajectory_spline = "c2"
 # shapers allow, the axes the first and the second shaper act on ([] for all), and further modes, each convolved:
 # { frequency_hz = 40.0, damping = 0.02, type = "ei", axes = ["z"] } (type and axes may be left out).
 shaper_type = "zvd"
-shaper_ei_tolerance = 0.05
+shaper_ei_tolerance = 0.05 # [chosen]
 shaper_axes = []
 shaper_modes = []
-torque_reserve = 0.8
+torque_reserve = 0.8 # [chosen]
 # Read but not used: no belt.
-tension_reserve = 0.8
-tension_margin_n = 0.0
+tension_reserve = 0.8 # [chosen]
+tension_margin_n = 0.0 # [chosen]
 # The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
-time_optimal_margin = 1.0
+time_optimal_margin = 1.0 # [chosen]
 # true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
 # current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
 time_optimal_cycle_limits = true
-path_tolerance_m = 0.0
+path_tolerance_m = 0.0 # [chosen]
 # How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's
 # G642 or a robot's zone): the corner curve starts and ends 16/3 of it from a right-angled corner. 0: stop.
-corner_tolerance_m = 0.0
+corner_tolerance_m = 0.0 # [chosen]
 # How the cycle's segments are timed: "axis_limits" (the S-curves within the axis limits above) or "time_optimal"
 # (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
 cycle_timing = "axis_limits"
-min_clearance_m = 0.0
+min_clearance_m = 0.0 # [chosen]
 
 [sim]
-dt_s = 62.5e-6
+dt_s = 62.5e-6 # [chosen]
 # Without any damping the energy budget of a cycle misses 4.9 % with 2 sub-steps, 0.27 % with 4 and 0.036 % with 6.
-substeps = 6
-step_tolerance = 3.0e-3
+substeps = 6 # [chosen]
+step_tolerance = 3.0e-3 # [chosen]
 
 # The mover without its magnets, whose mass is motor.rotor_inertia_kgm2 (the two together: [catalogue] 0.53 kg).
 [mass]
@@ -250,7 +250,7 @@ thickness_m = 0.00985
 # The least gap under a corner (check mover-gap) and the highest the mover floats at. [catalogue] Planar Motor 3-Series.
 min_gap_m = 0.0005
 max_gap_m = 0.004
-# How far it may tilt, where the gap allows it, and turn. [design choice] 2.3 of the 3.3 degrees; [catalogue] 8 degrees moving.
+# How far it may tilt, where the gap allows it, and turn. [chosen] 2.3 of the 3.3 degrees; [catalogue] 8 degrees moving.
 max_tilt_rad = 0.04
 max_turn_rad = 0.1396
 # [estimate] the eddy currents the magnets drag along in the tiles' cover and copper.
@@ -259,9 +259,9 @@ drag_n_s_m = 0.1
 stop_stiffness_n_m = 1.0e5
 stop_damping_n_s_m = 100.0
 
-# The payload, a box in the middle of the mover: its size along x, y, z. [design choice]
+# The payload, a box in the middle of the mover: its size along x, y, z. [chosen]
 [load]
-size_m = [0.1, 0.1, 0.06]
+size_m = [0.1, 0.1, 0.06] # [chosen]
 
 # The coils (see the head of this file). [estimate] throughout. The drives' force constants hold at the reference gap: k_z = 3 N/A
 # upwards ([motor.3]), k_z / sqrt 2 along x and y ([motor]), k_z a / 4 about the axes ([motor.4] to [motor.6]).
@@ -300,42 +300,42 @@ stiffness_k2_nm_rad = 2.0e7
 stiffness_k3_nm_rad = 2.0e7
 
 [gearbox.4]
-stiffness_nm_rad = 2.0e4
-stiffness_k2_nm_rad = 2.0e4
-stiffness_k3_nm_rad = 2.0e4
-damping_nm_s_rad = 0.05
+stiffness_nm_rad = 2.0e4 # [estimate]
+stiffness_k2_nm_rad = 2.0e4 # [estimate]
+stiffness_k3_nm_rad = 2.0e4 # [estimate]
+damping_nm_s_rad = 0.05 # [estimate]
 
 [gearbox.5]
-stiffness_nm_rad = 2.0e4
-stiffness_k2_nm_rad = 2.0e4
-stiffness_k3_nm_rad = 2.0e4
-damping_nm_s_rad = 0.05
+stiffness_nm_rad = 2.0e4 # [estimate]
+stiffness_k2_nm_rad = 2.0e4 # [estimate]
+stiffness_k3_nm_rad = 2.0e4 # [estimate]
+damping_nm_s_rad = 0.05 # [estimate]
 
 [gearbox.6]
-stiffness_nm_rad = 2.0e4
-stiffness_k2_nm_rad = 2.0e4
-stiffness_k3_nm_rad = 2.0e4
-damping_nm_s_rad = 0.05
+stiffness_nm_rad = 2.0e4 # [estimate]
+stiffness_k2_nm_rad = 2.0e4 # [estimate]
+stiffness_k3_nm_rad = 2.0e4 # [estimate]
+damping_nm_s_rad = 0.05 # [estimate]
 
 [motor]
 # The magnets' mass, kg.
-rotor_inertia_kgm2 = 0.3
-friction_coulomb_nm = 0.0
-friction_viscous_nm_s_rad = 0.0
-friction_smoothing_rad_s = 0.002
+rotor_inertia_kgm2 = 0.3 # [estimate]
+friction_coulomb_nm = 0.0 # [catalogue]
+friction_viscous_nm_s_rad = 0.0 # [catalogue]
+friction_smoothing_rad_s = 0.002 # [catalogue]
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
 friction_breakaway_nm = 0.0
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.01
 # Six per wavelength of 30 mm: 6 * 2 pi / 0.03 m.
-ripple_order = 1256.6
-cogging_nm = 0.0
-cogging_order = 418.9
+ripple_order = 1256.6 # [derived]
+cogging_nm = 0.0 # [estimate]
+cogging_order = 418.9 # [derived]
 # Along x and y at the reference gap, N/A.
-torque_constant_nm_a = 2.12132
-resistance_ohm = 1.8
-inductance_h = 0.0025
+torque_constant_nm_a = 2.12132 # [estimate]
+resistance_ohm = 1.8 # [estimate]
+inductance_h = 0.0025 # [estimate]
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
@@ -359,77 +359,77 @@ start_temperature_rise_k = 0.0
 max_current_a = 15.0
 torque_constant_at_max_current_nm_a = 2.12132
 # There is none (effects.holding_brake is off).
-brake_torque_nm = 300.0
+brake_torque_nm = 300.0 # [estimate]
 
 # Upwards, and about x, y and z: the magnets' plate of 0.3 kg turning.
 [motor.3]
-torque_constant_nm_a = 3.00000
-torque_constant_at_max_current_nm_a = 3.00000
+torque_constant_nm_a = 3.00000 # [estimate]
+torque_constant_at_max_current_nm_a = 3.00000 # [estimate]
 
 [motor.4]
-torque_constant_nm_a = 0.08850
-torque_constant_at_max_current_nm_a = 0.08850
-rotor_inertia_kgm2 = 3.505e-04
-ripple_fraction = 0.0
+torque_constant_nm_a = 0.08850 # [estimate]
+torque_constant_at_max_current_nm_a = 0.08850 # [estimate]
+rotor_inertia_kgm2 = 3.505e-04 # [estimate]
+ripple_fraction = 0.0 # [estimate]
 
 [motor.5]
-torque_constant_nm_a = 0.08850
-torque_constant_at_max_current_nm_a = 0.08850
-rotor_inertia_kgm2 = 3.505e-04
-ripple_fraction = 0.0
+torque_constant_nm_a = 0.08850 # [estimate]
+torque_constant_at_max_current_nm_a = 0.08850 # [estimate]
+rotor_inertia_kgm2 = 3.505e-04 # [estimate]
+ripple_fraction = 0.0 # [estimate]
 
 [motor.6]
-torque_constant_nm_a = 0.08850
-torque_constant_at_max_current_nm_a = 0.08850
-rotor_inertia_kgm2 = 6.962e-04
-ripple_fraction = 0.0
+torque_constant_nm_a = 0.08850 # [estimate]
+torque_constant_at_max_current_nm_a = 0.08850 # [estimate]
+rotor_inertia_kgm2 = 6.962e-04 # [estimate]
+ripple_fraction = 0.0 # [estimate]
 
-# [design choice] below the 3 m/s and 20 m/s2 the makers name: at 10 m/s2 with the payload up at 2.5 mm the coils would take 203 W,
+# [chosen] below the 3 m/s and 20 m/s2 the makers name: at 10 m/s2 with the payload up at 2.5 mm the coils would take 203 W,
 # and 280 W of their 250 with the estimates at their bounds.
 [axis.x]
-max_velocity_m_s = 2.0
-max_acceleration_m_s2 = 8.0
-max_jerk_m_s3 = 400.0
+max_velocity_m_s = 2.0 # [estimate]
+max_acceleration_m_s2 = 8.0 # [chosen]
+max_jerk_m_s3 = 400.0 # [chosen]
 
 [axis.y]
-max_velocity_m_s = 2.0
-max_acceleration_m_s2 = 8.0
-max_jerk_m_s3 = 400.0
+max_velocity_m_s = 2.0 # [chosen]
+max_acceleration_m_s2 = 8.0 # [chosen]
+max_jerk_m_s3 = 400.0 # [chosen]
 
 [axis.z]
-max_velocity_m_s = 0.05
-max_acceleration_m_s2 = 1.0
-max_jerk_m_s3 = 100.0
+max_velocity_m_s = 0.05 # [estimate]
+max_acceleration_m_s2 = 1.0 # [chosen]
+max_jerk_m_s3 = 100.0 # [chosen]
 
 [axis.rx]
-max_velocity_rad_s = 1.0
-max_acceleration_rad_s2 = 20.0
-max_jerk_rad_s3 = 2000.0
+max_velocity_rad_s = 1.0 # [chosen]
+max_acceleration_rad_s2 = 20.0 # [chosen]
+max_jerk_rad_s3 = 2000.0 # [chosen]
 
 [axis.ry]
-max_velocity_rad_s = 1.0
-max_acceleration_rad_s2 = 20.0
-max_jerk_rad_s3 = 2000.0
+max_velocity_rad_s = 1.0 # [chosen]
+max_acceleration_rad_s2 = 20.0 # [chosen]
+max_jerk_rad_s3 = 2000.0 # [chosen]
 
 [axis.rz]
-max_velocity_rad_s = 2.0
-max_acceleration_rad_s2 = 40.0
-max_jerk_rad_s3 = 2000.0
+max_velocity_rad_s = 2.0 # [chosen]
+max_acceleration_rad_s2 = 40.0 # [chosen]
+max_jerk_rad_s3 = 2000.0 # [chosen]
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 150.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 150.0 # [chosen]
 # Found with `velocity_loop_margins` at the poses the cycle stops at, with the payload and without: at least 40 degrees and
 # 12 dB (x, y, z), 46 degrees and 14 dB (about the axes, [drive.4] to [drive.6]).
-velocity_kp_nm_s_rad = 330.0
-velocity_tn_s = 0.03
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 330.0 # [chosen]
+velocity_tn_s = 0.03 # [estimate]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
 # moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
 # speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
@@ -443,18 +443,18 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 4.0
-current_tn_s = 1.4e-3
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 4.0 # [chosen]
+current_tn_s = 1.4e-3 # [chosen]
 # [estimate] the tiles' supply.
 bus_voltage_v = 48.0
 # The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+back_emf_constant_v_s_rad = 0.0 # [chosen]
 # Along x and y at 15 A and 5 A; sqrt(3/2) * 48 V over the force constant no-load. [catalogue] 3 m/s.
 peak_torque_nm = 31.820
 rated_torque_nm = 10.607
@@ -497,50 +497,50 @@ braking_module = false
 
 # Upwards, and about x, y and z.
 [drive.3]
-velocity_kp_nm_s_rad = 330.0
-peak_torque_nm = 45.0000
-rated_torque_nm = 15.0000
-rated_speed_rad_s = 3.0
-no_load_speed_rad_s = 19.596
-max_speed_rad_s = 3.0
+velocity_kp_nm_s_rad = 330.0 # [chosen]
+peak_torque_nm = 45.0000 # [estimate]
+rated_torque_nm = 15.0000 # [estimate]
+rated_speed_rad_s = 3.0 # [estimate]
+no_load_speed_rad_s = 19.596 # [estimate]
+max_speed_rad_s = 3.0 # [estimate]
 
 [drive.4]
-velocity_kp_nm_s_rad = 0.3
-peak_torque_nm = 1.3275
-rated_torque_nm = 0.4425
-rated_speed_rad_s = 20.0
-no_load_speed_rad_s = 664.268
-max_speed_rad_s = 20.0
-velocity_tn_s = 0.03
-kv_1_s = 60.0
-encoder_counts_per_rev = 741000.0
+velocity_kp_nm_s_rad = 0.3 # [chosen]
+peak_torque_nm = 1.3275 # [estimate]
+rated_torque_nm = 0.4425 # [estimate]
+rated_speed_rad_s = 20.0 # [estimate]
+no_load_speed_rad_s = 664.268 # [estimate]
+max_speed_rad_s = 20.0 # [estimate]
+velocity_tn_s = 0.03 # [chosen]
+kv_1_s = 60.0 # [chosen]
+encoder_counts_per_rev = 741000.0 # [estimate]
 
 [drive.5]
-velocity_kp_nm_s_rad = 0.3
-peak_torque_nm = 1.3275
-rated_torque_nm = 0.4425
-rated_speed_rad_s = 20.0
-no_load_speed_rad_s = 664.268
-max_speed_rad_s = 20.0
-velocity_tn_s = 0.03
-kv_1_s = 60.0
-encoder_counts_per_rev = 741000.0
+velocity_kp_nm_s_rad = 0.3 # [chosen]
+peak_torque_nm = 1.3275 # [estimate]
+rated_torque_nm = 0.4425 # [estimate]
+rated_speed_rad_s = 20.0 # [estimate]
+no_load_speed_rad_s = 664.268 # [estimate]
+max_speed_rad_s = 20.0 # [estimate]
+velocity_tn_s = 0.03 # [chosen]
+kv_1_s = 60.0 # [chosen]
+encoder_counts_per_rev = 741000.0 # [estimate]
 
 [drive.6]
-velocity_kp_nm_s_rad = 0.3
-peak_torque_nm = 1.3275
-rated_torque_nm = 0.4425
-rated_speed_rad_s = 20.0
-no_load_speed_rad_s = 664.268
-max_speed_rad_s = 20.0
-velocity_tn_s = 0.03
-kv_1_s = 60.0
-encoder_counts_per_rev = 741000.0
+velocity_kp_nm_s_rad = 0.3 # [chosen]
+peak_torque_nm = 1.3275 # [estimate]
+rated_torque_nm = 0.4425 # [estimate]
+rated_speed_rad_s = 20.0 # [estimate]
+no_load_speed_rad_s = 664.268 # [estimate]
+max_speed_rad_s = 20.0 # [estimate]
+velocity_tn_s = 0.03 # [chosen]
+kv_1_s = 60.0 # [chosen]
+encoder_counts_per_rev = 741000.0 # [estimate]
 
 [ratings]
-# [design choice] 10 um in x, y and z and 0.2 mrad about them in the second half of a stop.
-settling_tolerance_m = 0.00001
-settling_tolerance_rad = 0.0002
+# [chosen] 10 um in x, y and z and 0.2 mrad about them in the second half of a stop.
+settling_tolerance_m = 0.00001 # [requirement]
+settling_tolerance_rad = 0.0002 # [estimate]
 # The DC link of the S210 converter. [estimate] as for the delta picker.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0
@@ -578,7 +578,7 @@ drive_max_current_time_s = 0.25
 
 # Down to 1 mm to take the part, up to 2 mm and across, turned by 8 degrees and tilted by 1.5 on the way, down to hand it over; back at 1.5 mm.
 [start]
-pose = [0.12, 0.12, 0.001, 0.0, 0.0, 0.0]
+pose = [0.12, 0.12, 0.001, 0.0, 0.0, 0.0] # [chosen]
 
 [[cycle.segment]]
 target = [0.12, 0.12, 0.0025, 0.0, 0.0, 0.0]
@@ -611,8 +611,8 @@ dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0.12, 0.12, 0.001, 0.0, 0.0, 0.0]
-dwell_s = 0.1
+target = [0.12, 0.12, 0.001, 0.0, 0.0, 0.0] # [chosen]
+dwell_s = 0.1 # [chosen]
 payload = true
 
 # With effects.base_compliance [estimate]: the frame the tiles are bolted to, about 100 kg, swaying along
@@ -647,28 +647,28 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
-brake.engage_delay_s = [0.01, 0.06]
-brake.release_delay_s = [0.03, 0.15]
-base.mass_kg = [60.0, 160.0]
-base.stiffness_x_n_m = [1.0e6, 6.25e6]
-base.damping_ratio_x = [0.01, 0.05]
-motor.pole_pairs = [3.0, 5.0]
-motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
-ratings.drive_chip_share = [0.0, 0.5]
-ratings.drive_chip_time_constant_s = [0.1, 5.0]
-ratings.braking_resistor_time_constant_s = [20.0, 300.0]
-ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
-motor.winding_resistance_share = [0.2, 0.5]
-motor.winding_time_constant_s = [20.0, 120.0]
-ratings.drive_base_load_current_a = [4.0, 4.5]
-ratings.drive_overload_time_constant_s = [2.0, 60.0]
-ratings.drive_max_current_time_s = [0.1, 1.0]
-ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
-ratings.line_module_efficiency = [0.95, 0.99]
-thermal_feedback.ambient_c = [10.0, 40.0]
-thermal_feedback.viscosity_slope_k = [3470.0, 4730.0]
-thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
+brake.engage_delay_s = [0.01, 0.06] # [estimate]
+brake.release_delay_s = [0.03, 0.15] # [estimate]
+base.mass_kg = [60.0, 160.0] # [estimate]
+base.stiffness_x_n_m = [1.0e6, 6.25e6] # [estimate]
+base.damping_ratio_x = [0.01, 0.05] # [estimate]
+motor.pole_pairs = [3.0, 5.0] # [estimate]
+motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009] # [estimate]
+ratings.drive_chip_share = [0.0, 0.5] # [estimate]
+ratings.drive_chip_time_constant_s = [0.1, 5.0] # [estimate]
+ratings.braking_resistor_time_constant_s = [20.0, 300.0] # [estimate]
+ratings.braking_resistor_rated_rise_k = [100.0, 300.0] # [estimate]
+motor.winding_resistance_share = [0.2, 0.5] # [estimate]
+motor.winding_time_constant_s = [20.0, 120.0] # [estimate]
+ratings.drive_base_load_current_a = [4.0, 4.5] # [estimate]
+ratings.drive_overload_time_constant_s = [2.0, 60.0] # [estimate]
+ratings.drive_max_current_time_s = [0.1, 1.0] # [estimate]
+ratings.dc_link_discharge_time_constant_s = [30.0, 300.0] # [estimate]
+ratings.line_module_efficiency = [0.95, 0.99] # [estimate]
+thermal_feedback.ambient_c = [10.0, 40.0] # [estimate]
+thermal_feedback.viscosity_slope_k = [3470.0, 4730.0] # [estimate]
+thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75] # [estimate]
 mass.body_kg = [0.2, 0.26]
 mover.drag_n_s_m = [0.02, 0.5]
 mover.stop_stiffness_n_m = [3.0e4, 3.0e5]

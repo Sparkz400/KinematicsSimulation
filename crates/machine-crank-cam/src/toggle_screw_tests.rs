@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 const DEAD_CENTRE: f64 = 0.095;
 
 fn shipped(changes: &[&str]) -> Config {
-    let mut cfg = TOGGLE_PRESS_SCREW.config();
+    let mut cfg = crate::hand_config(&TOGGLE_PRESS_SCREW);
     for c in changes {
         cfg.set_text(c).unwrap();
     }

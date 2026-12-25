@@ -1166,8 +1166,8 @@ fn a_bound_on_the_moved_mass_gives_the_hand_calculated_band_and_fails_the_verdic
 
     // The bounds of a config are read from its [bounds]; one on a value the config does not have is refused.
     assert!(bounds(&ENTRY.config()).unwrap().contains(&("friction_x.coulomb_n".to_string(), 10.0, 20.0)));
-    let typo =
-        Config::parse(&ENTRY.default_config.replace("[bounds]\n", "[bounds]\nmass.cariage_kg = [3.0, 5.0]\n")).unwrap();
+    let typo = Config::parse(&ENTRY.default_config.replace("\n[bounds]", "\n[bounds]\nmass.cariage_kg = [3.0, 5.0]\n"))
+        .unwrap();
     assert_eq!(bounds(&typo).unwrap_err().detail(), "mass.cariage_kg");
 }
 
@@ -1188,7 +1188,7 @@ fn a_float_key_written_whole_is_not_a_count() {
     set_config_text(&ENTRY, &mut cfg, "mass.carriage_kg=4.5").unwrap();
     assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
     // Hand calculation: the band [3.5, 5] around 4 is a fraction, which a count would refuse; set_bounded keeps 3.5.
-    let banded = whole.replace("[bounds]\n", "[bounds]\nmass.carriage_kg = [3.5, 5]\n");
+    let banded = whole.replace("\n[bounds]", "\n[bounds]\nmass.carriage_kg = [3.5, 5]\n");
     let mut cfg = load_config(&ENTRY, &banded).unwrap();
     assert!(bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 3.5, 5.0)));
     set_bounded(&mut cfg, "mass.carriage_kg", 3.5).unwrap();
@@ -2598,7 +2598,7 @@ fn the_scene_point_of_a_tool_pose_is_where_the_scene_draws_the_carriage() {
 fn holding_the_vertical_axis_is_all_gravity() {
     let by_hand = 6.0 * G * 0.02 / 5.0;
     assert!((by_hand - 0.235360).abs() < 1e-6);
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for edit in ["geometry.incline_deg = 90.0", "effects.torque_ripple = false", "effects.tooth_meshing = false"] {
         cfg.set_text(edit).unwrap();
     }
@@ -2639,7 +2639,7 @@ fn the_friction_curve_is_the_formula() {
 /// The rigid model tells none.
 #[test]
 fn the_carriage_mode_is_the_hand_calculated_one_at_two_places() {
-    let m = machine(ENTRY.config(), &[]);
+    let m = machine(hand_config(), &[]);
     for (x, hz, damping) in [(0.5, 65.8222, 0.040299), (0.1, 96.6813, 0.027436)] {
         let modes = m.modes(&[x]);
         assert!(
@@ -2650,7 +2650,7 @@ fn the_carriage_mode_is_the_hand_calculated_one_at_two_places() {
     }
     assert!(rigid(&[]).modes(&[0.5]).is_empty());
     // The clamp holds the belt at the pulley's height, the idler at the far end is as large as the pulley: half a turn.
-    let wraps = machine(ENTRY.config(), &["effects.belt_wrap = true"]).belt_wraps(&[0.3]);
+    let wraps = machine(hand_config(), &["effects.belt_wrap = true"]).belt_wraps(&[0.3]);
     assert!(wraps.len() == 1 && (wraps[0] - std::f64::consts::PI).abs() < 1e-12, "{wraps:?}");
 }
 
@@ -2788,7 +2788,7 @@ fn a_held_force_moves_the_base_and_the_tool_by_force_over_stiffness() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -2823,7 +2823,7 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
 /// than without.
 #[test]
 fn the_friction_feedforward_holds_the_guide_at_the_end_of_a_move() {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.friction_feedforward = true").unwrap();
     cfg.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
     let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

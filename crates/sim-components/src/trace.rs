@@ -256,8 +256,10 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
     // replays onto itself to rounding, where the gear mesh sticks at rest too (an arm, a machine on cables).
     let at_rest = trace.motors.iter().all(|m| m.speed[0].abs() <= 1e-9);
     let own = Sim::new(entry, &cfg)?;
-    let same_start =
-        own.control.drives.iter().zip(&first).all(|(d, s)| (d.pos_set - s).abs() <= 1e-9 * s.abs().max(1.0));
+    // A drive writes its setpoint in whole encoder counts: one count off is the same place. Started elsewhere, the machine
+    // would stand on the other flank of its backlash once the run-up has taken the difference up.
+    let count = std::f64::consts::TAU / cfg.positive("drive.encoder_counts_per_rev")?;
+    let same_start = own.control.drives.iter().zip(&first).all(|(d, s)| (d.pos_set - s).abs() <= count);
     // Peak acceleration of the smootherstep: 15/8 of speed over time.
     let long =
         machine.axes().iter().zip(&speed).map(|(a, v)| 1.875 * v.abs() / (0.25 * a.max_acc)).fold(RUN_UP_S, f64::max);

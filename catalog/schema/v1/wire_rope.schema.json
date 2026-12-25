@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:wire_rope",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "wire_rope",
+  "description": "A steel wire rope.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "order_code": {
+      "type": "string"
+    },
+    "construction": {
+      "type": "string"
+    },
+    "core": {
+      "type": "string",
+      "description": "fibre or steel"
+    },
+    "finish": {
+      "type": "string"
+    },
+    "diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "rope_grade_pa": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "Pa",
+      "description": "The rope's nominal tensile strength."
+    },
+    "min_breaking_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N"
+    },
+    "metallic_area_m2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m2"
+    },
+    "mass_kg_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg/m"
+    },
+    "source": {
+      "type": "string"
+    }
+  }
+}

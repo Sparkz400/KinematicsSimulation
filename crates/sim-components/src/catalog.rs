@@ -38,7 +38,7 @@ macro_rules! tables {
 const TABLES: &[(&str, &str)] = &tables![
     "siemens/motors_s210.csv",
     "siemens/motors_s210_oi.csv",
-    "siemens/dynamic_braking_1fk2.csv",
+    "siemens/winding_derived.csv",
     "siemens/s1_curves_s210.csv",
     "siemens/encoders_1fk2_1ft2.csv",
     "siemens/dc_link_trip_s120.csv",
@@ -120,6 +120,12 @@ const TABLES: &[(&str, &str)] = &tables![
     "neugart/racks.csv",
     "schaeffler/deep_groove_bearings.csv",
     "iwis/roller_chains.csv",
+    "heidenhain/linear_encoders.csv",
+    "renishaw/linear_encoders.csv",
+    "igus/cable_chains.csv",
+    "ace/shock_absorbers.csv",
+    "skf/screw_bearings.csv",
+    "certex/wire_ropes.csv",
     "beckhoff/linear_motors_al8000.csv",
     "festo/belt_axes_egc.csv",
     "festo/belt_axes_elga.csv",
@@ -392,6 +398,11 @@ fn unknown(what: &str, name: &str) -> ConfigError {
         "ejector" => "error-config-part-ejector",
         "bearing" => "error-config-part-bearing",
         "chain" => "error-config-part-chain",
+        "scale" => "error-config-part-scale",
+        "cable_chain" => "error-config-part-cable-chain",
+        "buffer" => "error-config-part-buffer",
+        "screw_bearing" => "error-config-part-screw-bearing",
+        "rope" => "error-config-part-rope",
         _ => "error-config-part-axis",
     };
     ConfigError::Part(key, name.into())
@@ -505,6 +516,28 @@ struct MotorData {
     emf_constant: Option<f64>,
 }
 
+/// The row of `winding_derived.csv` of a 1FK2 or 1FT2: what its braking table says of its winding (see the file's notes).
+fn derived_winding(article: &str) -> Option<Row> {
+    rows(table("siemens/winding_derived.csv")).into_iter().find(|r| r["part_number"] == article)
+}
+
+/// Whether the motor `article` brings the config value `path` (as the shared tables have it) worked out of the maker's
+/// braking table (`winding_derived.csv`), not printed.
+pub(crate) fn is_worked_out(path: &str, article: &str, supply: &str) -> bool {
+    const OF_THE_WINDING: [&str; 7] = [
+        "motor.resistance_ohm",
+        "motor.inductance_h",
+        "motor.d_inductance_h",
+        "drive.current_kp_v_a",
+        "drive.current_tn_s",
+        "drive.back_emf_constant_v_s_rad",
+        "drive.no_load_speed_rad_s",
+    ];
+    OF_THE_WINDING.contains(&path)
+        && derived_winding(article).is_some()
+        && motor_data(article, supply).is_ok_and(|m| m.winding.is_none())
+}
+
 /// The one-winding back-EMF constant from a printed line-to-line RMS voltage constant. The two documented misprints
 /// (AKM64Q at 240 V, 1FT7044-1AF7; `VENDOR_MISPRINTS` in the checks) are not used; any other printed value is, however far
 /// from the torque constant (Beckhoff AM8000 up to 1.30 times it, Rexroth MS2N 1.18). `line` is the line voltage, 0 for
@@ -516,6 +549,8 @@ fn emf_constant(printed: Option<f64>, article: &str, line: f64) -> Option<f64> {
 
 fn motor_data(article: &str, supply: &str) -> Result<MotorData, ConfigError> {
     let missing = || unknown("motor", &format!("{article}, {supply}"));
+    let derived_emf =
+        || derived_winding(article).and_then(|r| emf_constant(number(&r, "voltage_constant_v_s_rad"), article, 0.0));
     // A linear motor (`mechanics::linear_rows`): forces for torques, the coil's mass for the rotor's inertia, m/s for rad/s.
     if let Some(m) = mechanics::linear_motor_row(article, supply) {
         let get = |column: &str| number(&m, column).ok_or_else(missing);
@@ -534,7 +569,8 @@ fn motor_data(article: &str, supply: &str) -> Result<MotorData, ConfigError> {
             max_speed,
             thermal_seconds: number(&m, "thermal_time_constant_s"),
             winding: number(&m, "phase_resistance_20c_ohm").zip(number(&m, "phase_inductance_h")),
-            pole_pairs: None,
+            // Electrical radians per metre: the pole pitch, north to north, is the electrical period.
+            pole_pairs: number(&m, "pole_pitch_m").map(|pitch| std::f64::consts::TAU / pitch),
             mass: get("coil_mass_kg")?,
             force_constant: number(&m, "force_constant_n_a"),
             linear: number(&m, "attraction_force_n").zip(number(&m, "pole_pitch_m")),
@@ -643,7 +679,7 @@ fn motor_data(article: &str, supply: &str) -> Result<MotorData, ConfigError> {
             mass: get("mass_kg")?,
             force_constant: None,
             linear: None,
-            emf_constant: None,
+            emf_constant: derived_emf(),
         });
     }
     let motor = rows(table("siemens/motors_s210.csv"))
@@ -677,7 +713,7 @@ fn motor_data(article: &str, supply: &str) -> Result<MotorData, ConfigError> {
         mass: get("mass_kg")?,
         force_constant: None,
         linear: None,
-        emf_constant: None,
+        emf_constant: derived_emf(),
     })
 }
 
@@ -724,7 +760,8 @@ pub fn motor_max_speed(article: &str, supply: &str) -> Option<f64> {
 /// were, those of a config written for a lower bus would lie below the new one.
 ///
 /// Winding resistance and inductance: Siemens publishes them only for the 1FK7 and 1FT7 (their data sheets, per
-/// phase). For those they are put in as the model's one winding has them, three times the phase values (its
+/// phase); for the 1FK2 and 1FT2 they are derived from the maker's braking table (`winding_derived.csv`). They are put
+/// in as the model's one winding has them, three times the phase values (its
 /// current is the RMS phase current and its voltage three times the phase voltage, see `drive`), and the current
 /// controller is retuned with them: Kp = L / T for the config's own current loop time constant T (its L over its
 /// Kp), Tn = L / R. For every other motor they stay as the config has them, and so do the current loop's gains.
@@ -801,23 +838,29 @@ pub fn apply_motor(cfg: &mut Config, article: &str, supply: &str) -> Result<(), 
     if let Some(pairs) = m.pole_pairs {
         set_if_present(cfg, "motor.pole_pairs", pairs)?;
     }
-    // A 1FK2 without a data sheet [estimate]: the inductance from Siemens' armature short-circuit braking table. Shorted,
-    // the winding brakes with R ke^2 w / (R^2 + (p w L)^2), at most ke^2 / (2 p L) where p w L = R: the table's maximum
-    // braking torque gives p L = kt^2 / (2 M_br,max) (the model's ke is its kt). The current controller is retuned as
-    // for a data sheet; the resistance stays the config's.
-    // shortcut: R stays an estimate, and the table's conditions (rated values, no saturation) hold for the peak alone.
+    // A 1FK2 or 1FT2, whose winding Siemens prints nowhere: resistance (with the bounds of its derivation) and inductance
+    // worked out of the maker's braking table (`winding_derived.csv`), the current controller retuned as for a data sheet.
     if m.winding.is_none()
-        && cfg.get("motor.pole_pairs").is_ok()
-        && let Some(peak) = rows(table("siemens/dynamic_braking_1fk2.csv"))
-            .into_iter()
-            .find(|r| r["part_number"] == article)
-            .and_then(|r| number(&r, "max_braking_torque_nm"))
+        && let Some(row) = derived_winding(article)
+        && let [Some(resistance), Some(low), Some(high), Some(inductance)] = [
+            "phase_resistance_20c_ohm",
+            "phase_resistance_low_ohm",
+            "phase_resistance_high_ohm",
+            "phase_inductance_times_pole_pairs_h",
+        ]
+        .map(|column| number(&row, column).map(|v| 3.0 * v))
+        // Without the config's pole pairs the table's p L gives no inductance.
+        && let Ok(pairs) = cfg.positive("motor.pole_pairs")
     {
         let time_constant = cfg.positive("motor.inductance_h")? / cfg.positive("drive.current_kp_v_a")?;
-        let inductance = kt * kt / (2.0 * cfg.positive("motor.pole_pairs")? * peak);
+        let inductance = inductance / pairs;
+        set(cfg, "motor.resistance_ohm", resistance)?;
+        if cfg.get("bounds.motor.resistance_ohm").is_ok() {
+            cfg.set_text(&format!("bounds.motor.resistance_ohm = [{low:?}, {high:?}]"))?;
+        }
         set(cfg, "motor.inductance_h", inductance)?;
         set(cfg, "drive.current_kp_v_a", inductance / time_constant)?;
-        set(cfg, "drive.current_tn_s", inductance / cfg.positive("motor.resistance_ohm")?)?;
+        set(cfg, "drive.current_tn_s", inductance / resistance)?;
         set_if_present(cfg, "motor.d_inductance_h", inductance)?;
     }
     if let Some((attraction, pitch)) = m.linear {
@@ -1087,7 +1130,8 @@ fn drives_tried(article: &str, supply: &str, drives: Drives) -> Vec<&'static str
 }
 
 /// What a motor and drive of the catalogue leave to the config's estimates, by name: "motor-winding" (no phase
-/// resistance and inductance: Siemens prints them for the 1FK7 and 1FT7 only), "motor-thermal-time" (no thermal time
+/// resistance and inductance: Siemens prints them for the 1FK7 and 1FT7 only), "motor-winding-derived" (not printed, but
+/// worked out of the maker's braking table, `winding_derived.csv`), "motor-thermal-time" (no thermal time
 /// constant), "motor-pole-pairs" (none printed), "drive-max-current" (the maker prints no peak current, the motor's
 /// stands for it), "drive-base-load" (no base load current: `S210_BASE_LOAD_SHARE` of the rated one), and for another
 /// maker's motor "motor-standstill" or "motor-rated" where it prints no standstill or no rated values (the other ones
@@ -1099,7 +1143,7 @@ pub fn estimated_data(article: &str, supply: &str, drive: &str) -> Vec<&'static 
     }
     if let Ok(m) = motor_data(article, supply) {
         if m.winding.is_none() {
-            out.push("motor-winding");
+            out.push(if derived_winding(article).is_some() { "motor-winding-derived" } else { "motor-winding" });
         }
         if m.thermal_seconds.is_none() {
             out.push("motor-thermal-time");
@@ -2167,9 +2211,14 @@ pub struct Parts<'a> {
 
 /// The keys of `[parts]`, in the order of `Parts`: the last ones are those of `ELEMENTS`.
 pub const PART_KEYS: [&str; 7 + ELEMENTS.len()] = {
-    let mut keys =
-        ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam", "", "", "", "", "", "", "", "", ""];
+    let mut keys = [""; 7 + ELEMENTS.len()];
+    let shared = ["motor", "motor_supply", "gearbox", "drive", "belt", "axis", "beam"];
     let mut i = 0;
+    while i < shared.len() {
+        keys[i] = shared[i];
+        i += 1;
+    }
+    i = 0;
     while i < ELEMENTS.len() {
         keys[7 + i] = ELEMENTS[i].key;
         i += 1;
@@ -2214,7 +2263,7 @@ impl<'a> Parts<'a> {
 
     /// Whether a named part changes what the machine moves, so that the velocity loop is retuned for it.
     fn moves(&self) -> bool {
-        let turns = ["coupling", "brake", "pinion", "chain"];
+        let turns = ["coupling", "brake", "pinion", "chain", "cable_chain"];
         !(self.motor.is_empty() && self.gearbox.is_empty() && self.belt.is_empty() && self.axis.is_empty())
             || turns.iter().any(|kind| !self.element(kind).is_empty())
     }
@@ -2244,7 +2293,7 @@ fn apply_parts(cfg: &mut Config, parts: &Parts, entry: Option<&MachineEntry>) ->
         profiles::apply_beam(cfg, parts.beam)?;
     }
     for (element, name) in ELEMENTS.iter().zip(parts.elements) {
-        elements::apply(cfg, element.key, name)?;
+        elements::apply(cfg, element.key, name, entry)?;
     }
     for key in PART_KEYS.into_iter().filter(|key| *key != "motor_supply") {
         let _ = cfg.set_text(&format!("parts.{key} = \"\""));
@@ -2516,7 +2565,7 @@ fn inertia_seen(entry: &MachineEntry, cfg: &Config) -> Result<f64, ConfigError> 
 
 /// The motor's angle per unit of each axis's travel at the middle of the travel, `[axis][motor]`, from `Machine::inverse`:
 /// a central difference of a step small against the travel, exact for a linear map, 1e-8 off for the rest.
-fn motor_rates(machine: &dyn Machine, pose: &[f64]) -> Vec<Vec<f64>> {
+pub(crate) fn motor_rates(machine: &dyn Machine, pose: &[f64]) -> Vec<Vec<f64>> {
     let angles = |pose: &[f64]| {
         let mut out = vec![0.0; machine.motors().len()];
         machine.inverse(pose, &mut out);

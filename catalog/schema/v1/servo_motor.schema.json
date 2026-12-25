@@ -386,12 +386,31 @@
           "minimum": 0,
           "unit": "ohm"
         },
+        "rated_speed_rad_s": {"type": "number", "minimum": 0, "unit": "rad/s", "description": "The speed the braking starts at, where the table's document prints it."},
+        "pole_pairs": {"type": "number", "minimum": 1, "unit": "1"},
+        "phase_resistance_20c_ohm": {"type": "number", "minimum": 0, "unit": "ohm", "description": "The same document's winding resistance of a phase at 20 degC."},
+        "phase_inductance_h": {"type": "number", "minimum": 0, "unit": "H", "description": "The same document's cyclic inductance of a phase."},
         "part_number": {
           "type": "string",
           "description": "The maker's part number (order number), as printed."
         }
       },
       "description": "Armature short-circuit braking of a motor: braking from the rated speed with an external inertia equal to the motor's own."
+    },
+    "winding_derived": {
+      "type": "object",
+      "required": ["part_number", "phase_resistance_20c_ohm"],
+      "additionalProperties": false,
+      "properties": {
+        "part_number": {"type": "string", "description": "The maker's part number (order number), as printed."},
+        "phase_resistance_20c_ohm": {"type": "number", "exclusiveMinimum": 0, "unit": "ohm"},
+        "phase_resistance_low_ohm": {"type": "number", "exclusiveMinimum": 0, "unit": "ohm", "description": "Lower bound of the derivation, as its proof scatters."},
+        "phase_resistance_high_ohm": {"type": "number", "exclusiveMinimum": 0, "unit": "ohm", "description": "Upper bound of the derivation, as its proof scatters."},
+        "phase_inductance_times_pole_pairs_h": {"type": "number", "exclusiveMinimum": 0, "unit": "H", "description": "Synchronous inductance of a phase times the pole pairs (the reactance over the shaft's speed)."},
+        "voltage_constant_v_s_rad": {"type": "number", "exclusiveMinimum": 0, "unit": "V s/rad", "description": "Line to line, RMS."},
+        "calculated_for_speed_rad_s": {"type": "number", "exclusiveMinimum": 0, "unit": "rad/s", "description": "The speed the row of the braking table was computed for."}
+      },
+      "description": "Winding values the maker prints nowhere, worked out of another table of theirs."
     },
     "bearing_radial_force": {
       "type": "object",

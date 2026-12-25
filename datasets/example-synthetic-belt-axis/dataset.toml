@@ -6,22 +6,21 @@ title = "Single belt axis, pick-and-place cycle (synthetic)"
 description = "The simulator's single-axis machine running its default cycle without payload, written as a drive would record it: positions as 20-bit encoder counts, speed in 1/min, torque with noise. It shows the format and is what the checker and the tests run on; it says nothing about a real machine."
 license = "CC0-1.0"
 contributor = "anonymous"
-recorded = "2026-11"
+recorded = "2026-12"
 synthetic = true
 
 [machine]
 # The simulator's machine the recordings are replayed on (`sim-cli fit --dataset`).
 simulator = "single-axis"
 # What the recording was made with beyond the default config (its notes below).
-# Recorded before the guides' bristle damping faded by default (13 December 2026): the trace has it constant; and before
-# the machine's friction was fed forward by default (22 December 2026): the trace has no friction feedforward; and before
-# the gearbox's drag and lost motion and the shaft's breaking away were on by default (24 December 2026): the trace has none.
-set = ["effects.payload = false", "effects.bristle_damping_fade = false", "effects.friction_feedforward = false",
-       "effects.gearbox_drag = false", "effects.gearbox_lost_motion = false", "effects.motor_stiction = false"]
+# Recorded before the gearbox's drag and lost motion and the shaft's breaking away were on by default (24 December 2026):
+# the trace has none.
+set = ["effects.payload = false", "effects.gearbox_drag = false", "effects.gearbox_lost_motion = false",
+       "effects.motor_stiction = false"]
 kind = "single belt axis"
-transmission = "toothed belt, pulley radius 0.02 m, planetary gearbox"
+transmission = "toothed belt, pulley radius 0.0199 m, planetary gearbox"
 mounting = "horizontal"
-travel_per_motor_rev_m = 0.1257
+travel_per_motor_rev_m = 0.025
 payload_kg = 0.0
 
 [drive]

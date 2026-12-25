@@ -551,6 +551,7 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        impacts: Vec::new(),
         held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
@@ -630,12 +631,14 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
 }
 
 /// The S120 motors: a 1FK7 brings its data sheet's winding as the model's one winding has it (three times the
-/// phase's resistance and inductance) and the current loop retuned for it (Kp = L / T with the config's T = 10 mH /
-/// 40 V/A = 0.25 ms, Tn = L / R); a 1FK2 on S120 its manual's rated values. The pairing: D 21.4's Motor Module for
+/// phase's resistance and inductance) and the current loop retuned for it (Kp = L / T with the config's T = 19.15
+/// mH / 76.59 V/A = 0.25 ms, Tn = L / R); a 1FK2 on S120 its manual's rated values. The pairing: D 21.4's Motor Module for
 /// the 1FK7, the smallest Single Motor Module carrying the stall current for the 1FK2 (1.06 A: the 3 A one).
 #[test]
 fn s120_motors_by_name_bring_winding_rated_values_and_their_motor_module() {
     let mut cfg = exct_30();
+    let time = cfg.f64("motor.inductance_h").unwrap() / cfg.f64("drive.current_kp_v_a").unwrap();
+    assert!(close(time, 2.5e-4, 1e-3), "{time} s");
     apply_motor(&mut cfg, "1FK7060-2AF7", "s120").unwrap();
     // 1FK7060-2AF7: 6 N m at 4.45 A stall, 7.7 kg cm2; data sheet 1.35 ohm and 15.2 mH per phase, 30 min, 18 N m at 15 A.
     for (path, want) in [
@@ -643,7 +646,7 @@ fn s120_motors_by_name_bring_winding_rated_values_and_their_motor_module() {
         ("motor.rotor_inertia_kgm2", 7.7e-4),
         ("motor.resistance_ohm", 3.0 * 1.35),
         ("motor.inductance_h", 3.0 * 15.2e-3),
-        ("drive.current_kp_v_a", 3.0 * 15.2e-3 / 2.5e-4),
+        ("drive.current_kp_v_a", 3.0 * 15.2e-3 / time),
         ("drive.current_tn_s", 15.2e-3 / 1.35),
         ("motor.thermal_time_constant_s", 1800.0),
         ("motor.max_current_a", 15.0),
@@ -681,9 +684,12 @@ fn s120_motors_by_name_bring_winding_rated_values_and_their_motor_module() {
 
 /// What a motor of the catalogue brings beyond its rated values, against the catalogue rows. The 1FK2205-4AF on 400 V
 /// (motors_s210.csv): 0.51 kg cm2 and 5.2 kg, with the holding brake 0.60 kg cm2 and 6.2 kg; its highest speed 6000 rpm
-/// = 628.32 rad/s; its stall current 4.7 A. Its inductance [estimate] from Siemens' short-circuit braking table
-/// (dynamic_braking_1fk2.csv: 13 N m at most) and the EXCT-30's 4 pole pairs: kt^2 / (2 p M) = (6 / 4.7)^2 / 104 =
-/// 15.670 mH, the current loop retuned for it with the config's T = 10 mH / 40 V/A = 0.25 ms: Kp = 62.68 V/A.
+/// = 628.32 rad/s; its stall current 4.7 A. Its winding is worked out of Siemens' short-circuit braking table
+/// (winding_derived.csv). By hand from the row of dynamic_braking_1fk2.csv: the mean braking torque without a resistor is
+/// 8 / 13 = 0.6154 of the greatest, x ln(1 + 1 / x^2) at x = R / X = 0.1753; the best resistor is 2.6 Ohm = (0.5050 -
+/// 0.1753) X, so a phase has X = 7.886 Ohm at 314.16 rad/s and R = 1.382 Ohm: three times that, 4.147 Ohm, and with the
+/// EXCT-30's 4 pole pairs 3 * 7.886 / (4 * 314.16) = 18.83 mH. The table's fit over all six numbers is within 5 % of it.
+/// The current loop is retuned for it with the config's T = L / Kp: Tn = L / R.
 /// The 1FK2102-0AG on 230 V has no S120 manual row; its thermal time constant, 14 min, comes from the S210 operating
 /// instructions (motors_s210_oi.csv). The encoder: 22 bit (4 194 304 counts) for a 1FK2, 26 bit (67 108 864) only for a
 /// 1FT2. An S120 Motor Module switches the shared DC link on and brings the Active Line Modules' trip, 820 V; an S210
@@ -693,8 +699,23 @@ fn a_motor_by_name_brings_its_brake_encoder_speed_and_winding_estimates() {
     use sim_components::catalog::{motor_mass_for, motor_max_speed};
     let value = |cfg: &Config, path: &str| cfg.f64(path).unwrap();
     let mut cfg = exct_30();
+    let time_constant = value(&cfg, "motor.inductance_h") / value(&cfg, "drive.current_kp_v_a");
     apply_motor(&mut cfg, "1FK2205-4AF", "400v").unwrap();
-    let inductance = (6.0f64 / 4.7).powi(2) / (2.0 * 4.0 * 13.0);
+    let share = 0.1753f64;
+    assert!(close(share * (1.0 + 1.0 / (share * share)).ln(), 8.0 / 13.0, 1e-3));
+    let reactance = 2.6 / (0.5050 - share);
+    let (resistance, inductance) = (3.0 * share * reactance, 3.0 * reactance / (4.0 * 314.16));
+    assert!(close(value(&cfg, "motor.resistance_ohm"), resistance, 0.05) && close(resistance, 4.147, 1e-3));
+    assert!(close(value(&cfg, "motor.inductance_h"), inductance, 0.05) && close(inductance, 18.83e-3, 1e-3));
+    let row = csv("siemens/winding_derived.csv").into_iter().find(|r| r["part_number"] == "1FK2205-4AF").unwrap();
+    let phase = |column: &str| row[column].parse::<f64>().unwrap();
+    let resistance = 3.0 * phase("phase_resistance_20c_ohm");
+    let inductance = 3.0 * phase("phase_inductance_times_pole_pairs_h") / 4.0;
+    assert_eq!(
+        cfg.f64s("bounds.motor.resistance_ohm").unwrap(),
+        [3.0 * phase("phase_resistance_low_ohm"), 3.0 * phase("phase_resistance_high_ohm")],
+        "the bounds of the derivation"
+    );
     for (path, want) in [
         ("motor.rotor_inertia_kgm2", 0.51e-4 * 10.0),
         ("drive.max_speed_rad_s", 6000.0 * std::f64::consts::PI / 30.0),
@@ -702,12 +723,13 @@ fn a_motor_by_name_brings_its_brake_encoder_speed_and_winding_estimates() {
         ("motor.thermal_time_constant_s", 1860.0),
         ("motor.inductance_h", inductance),
         ("motor.d_inductance_h", inductance),
-        ("drive.current_kp_v_a", inductance / 2.5e-4),
-        ("drive.current_tn_s", inductance / 2.0),
+        ("motor.resistance_ohm", resistance),
+        ("drive.current_kp_v_a", inductance / time_constant),
+        ("drive.current_tn_s", inductance / resistance),
+        ("drive.back_emf_constant_v_s_rad", 3.0f64.sqrt() * phase("voltage_constant_v_s_rad")),
     ] {
         assert!(close(value(&cfg, path), want, 1e-9), "{path}: {} against {want}", value(&cfg, path));
     }
-    assert!(close(inductance, 0.015670, 1e-4));
     assert_eq!(motor_max_speed("1FK2205-4AF", "400v"), Some(6000.0 * std::f64::consts::PI / 30.0));
     let mut braked = exct_30();
     braked.set_text("parts.motor_brake = true").unwrap();
@@ -735,6 +757,31 @@ fn a_motor_by_name_brings_its_brake_encoder_speed_and_winding_estimates() {
     assert!(!s120.bool("effects.shared_dc_link").unwrap());
 }
 
+/// The derived winding against a curve Siemens prints and the derivation never saw: the data sheet 1FK2105-4AF (05.2019)
+/// draws 7.56 N m at 6000 r/min behind a 400 V Smart Line Module (540 V DC), deep in field weakening, where the voltage
+/// circle alone sets the torque. By hand with R = 3 * 0.887 = 2.661 Ohm, X = 3 * 0.04652 H * 628.32 rad/s = 87.7 Ohm,
+/// ke = 1.1807 V s/rad (742 V at that speed) and U = sqrt(3/2) * 540 = 661.4 V: i_q = U / sqrt(R^2 + X^2) - R ke w /
+/// (R^2 + X^2) = 7.539 - 0.256 = 7.28 A, 7.5 N m with the torque constant of that current. The estimate shipped until
+/// 24 December 2026, 2 Ohm and 10 mH (X = 25.1 Ohm), left the full 15 N m there.
+#[test]
+fn a_derived_winding_gives_the_printed_torque_in_field_weakening() {
+    let text = "effects.field_weakening = true";
+    let mut cfg = machine_delta_d3::ENTRY.config();
+    cfg.set_text(text).unwrap();
+    apply_motor(&mut cfg, "1FK2105-4AF", "400v").unwrap();
+    let torque = |cfg: &Config| {
+        let drive = sim_components::drive::DriveParams::from_config(cfg, 1.0, 1.0).unwrap();
+        drive.voltage_limited_torque(6000.0 * std::f64::consts::PI / 30.0, 540.0).1
+    };
+    let derived = torque(&cfg);
+    assert!(close(derived, 7.56, 0.05), "{derived} N m against 7.56 N m printed");
+    let mut old = cfg.clone();
+    for text in ["motor.resistance_ohm = 2.0", "motor.inductance_h = 0.01", "motor.d_inductance_h = 0.01"] {
+        old.set_text(text).unwrap();
+    }
+    assert!(torque(&old) > 12.0, "{} N m", torque(&old));
+}
+
 /// Siemens' S1 check on the EXCT-30's 1FK2205-4AF at 400 V, which brings its S1 curve read off the D 32 graph
 /// (`s1_curves_s210.csv`): at a mean speed of 157.08 rad/s it lies between (144.878 rad/s, 5.5400 N m) and
 /// (219.6515 rad/s, 5.1919 N m), 5.54 - 0.3481 x 12.202 / 74.7735 = 5.4832 N m (the straight line from the static
@@ -760,6 +807,7 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            impacts: Vec::new(),
             held: Vec::new(),
             radial_load_peak: None,
             condition_peak: None,

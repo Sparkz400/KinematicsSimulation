@@ -14,13 +14,13 @@
 //! are smooth and 5.3e-4 behind the backlash (the braking resistor's power): each stage runs that way too, against a
 //! bound of its own.
 
-use machine_single_axis::ENTRY;
+use machine_single_axis::{ENTRY, hand_config};
 use sim_components::{Command, Sim};
 
 /// Runs the simulator as the reference file says, in fixed sub-steps or as shipped (`whole`), and returns the largest
 /// difference of each column over its peak.
 fn worst(reference: &str, whole: bool) -> Vec<(String, f64)> {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     let (mut target, mut seconds, mut every) = (None, None, None);
     for line in reference.lines().filter_map(|l| l.strip_prefix("# ")) {
         if let Some(set) = line.strip_prefix("set ") {

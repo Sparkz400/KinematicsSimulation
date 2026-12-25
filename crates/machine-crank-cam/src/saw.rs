@@ -244,12 +244,13 @@ impl Mechanism for FlyingSaw {
         let place = [x, y + 0.0125, 0.31 + radius];
         out.parts.push(Part::new("pinion-gear", pinion, place, [0.55, 0.55, 0.6]).turned(-x / radius));
         let at = [x, y + 0.026, 0.31 + radius];
-        out.parts.push(
-            block("bracket", [x - 0.06, 0.1, CARRIAGE_Z + 0.04], [x + 0.06, 0.2, CARRIAGE_Z + 0.05], DISC).seen(),
-        );
+        let gearbox = [0.045, 0.06];
+        // From the gearbox's top up, whatever the pinion's radius.
+        let under = at[2] + gearbox[0];
+        out.parts.push(block("bracket", [x - 0.06, 0.1, under], [x + 0.06, 0.2, CARRIAGE_Z + 0.05], DISC).seen());
         let m = sim_core::draw::Motor {
             size: [0.09, 0.13, 0.09],
-            gearbox: Some([0.045, 0.06]),
+            gearbox: Some(gearbox),
             rotor: rotors[0],
             reversed: true,
             color: [0.9, 0.45, 0.1],

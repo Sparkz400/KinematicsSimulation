@@ -525,6 +525,7 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "cam-speed"
         | "screw-speed"
         | "screw-dn"
+        | "screw-bearing-speed"
         | "gearbox-input-speed"
         | "gearbox-thermal-speed"
         | "speed-at-core"

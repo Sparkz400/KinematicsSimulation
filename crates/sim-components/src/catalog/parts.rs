@@ -133,6 +133,8 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
     }
     add("belt", shared.belt, 1.0, None, "");
     let motors = machine.motors().len() as f64;
+    let travels = || machine.axes().iter().filter(|a| a.unit == "m").map(|a| a.max - a.min);
+    let metres = |length: f64| (length * 1e3).round() / 1e3;
     for element in ELEMENTS.iter().filter(|e| !e.per_motor) {
         let Some((row, pieces, _)) = elements::find(element.key, shared.element(element.key)) else { continue };
         let racks = super::mechanics::tables_with(resolved, &elements::RACK_KEYS);
@@ -152,11 +154,32 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
             }
             "valve" => super::mechanics::tables_with(resolved, &elements::VALVE_KEYS).len() as f64,
             "bearing" => motors,
+            // One at each end of every axis in metres, and an encoder beside each.
+            "buffer" => 2.0 * travels().count() as f64,
+            "scale" => travels().count() as f64,
+            // Metres: half the travel and the bend, the chain fixed at the middle of its way; and the rope the drums hold.
+            "cable_chain" => {
+                let bend = std::f64::consts::PI * super::number(&row, "bend_radius_m").unwrap_or(0.0);
+                metres(travels().fold(0.0, f64::max) / 2.0 + bend)
+            }
+            "rope" => {
+                let hoist = resolved.f64("hoist.capacity_m").ok();
+                metres(hoist.or_else(|| Some(motors * resolved.f64("winch.capacity_m").ok()?)).unwrap_or(1.0))
+            }
+            "screw_bearing" => {
+                machine.signal_infos().iter().filter(|s| s.id.starts_with("screw.") && s.id.ends_with(".speed")).count()
+                    as f64
+            }
             _ => pieces,
         };
-        add(element.key, row["part_number"], count, elements::mass(&row).map(|mass| mass * count), "");
+        add(
+            element.key,
+            row["part_number"],
+            count,
+            elements::mass(&row).or_else(|| super::number(&row, "mass_kg_m")).map(|mass| mass * count),
+            "",
+        );
     }
-    let metres = |length: f64| (length * 1e3).round() / 1e3;
     if let Some(beam) = profile(shared.beam) {
         let span = resolved.positive("beam.span_m")?;
         add("beam", beam.name, metres(span), Some(beam.mass_per_m * span), "");

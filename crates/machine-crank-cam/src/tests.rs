@@ -356,11 +356,11 @@ fn the_disc_cam_s_pressure_angle_and_contact_force_at_mid_rise_match_the_hand_ca
 }
 
 /// The flying saw's friction characteristic (drive.friction_feedforward_*) is its friction at the motor, by hand: pinion
-/// radius r = m z / (2 cos(beta)) = 0.002 * 30 / (2 cos(19.5283 deg)) = 0.0318310 m (200 mm a turn), ratio 5, rack and
-/// gearbox 0.97 each (eta = 0.9409, the motor drives). Coulomb: 80 N * r / (5 eta) + the motor's 0.05 N m =
-/// 0.541287 + 0.05 = 0.591287 N m, from the guides' smoothing speed 2 mm/s = 0.002 * 5 / r = 0.314159 rad/s on.
-/// Viscous: 100 N s/m * r^2 / (25 eta) + the motor's 2e-4 = 0.00450743 N m s/rad, so at 1.2 m/s (188.495 rad/s)
-/// 0.591287 + 0.849649 = 1.440936 N m.
+/// radius r = m z / (2 cos(beta)) = 0.002 * 27 / (2 cos(19.5283 deg)) = 0.0286479 m (180 mm a turn), ratio 5, the rack
+/// 0.97 and the gearbox 0.98 (eta = 0.9506, the motor drives). Coulomb: 80 N * r / (5 eta) + the motor's 0.05 N m =
+/// 0.482186 + 0.05 = 0.532186 N m, from the guides' smoothing speed 2 mm/s = 0.002 * 5 / r = 0.349066 rad/s on.
+/// Viscous: 100 N s/m * r^2 / (25 eta) + the motor's 2e-4 = 0.00365343 N m s/rad, so at 1.2 m/s (209.439 rad/s)
+/// 0.532186 + 0.765168 = 1.297354 N m.
 #[test]
 fn the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor() {
     let cfg = FLYING_SAW.config();
@@ -368,22 +368,22 @@ fn the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor() {
     let speed = cfg.f64s("drive.friction_feedforward_speed_rad_s").unwrap();
     let torque = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
     assert_eq!(speed.len(), 2);
-    assert!((speed[0] - 0.314159).abs() < 1e-3 && (speed[1] - 188.495).abs() < 0.01, "{speed:?}");
-    assert!((torque[0] - 0.591287).abs() < 1e-3 && (torque[1] - 1.440936).abs() < 1e-3, "{torque:?}");
+    assert!((speed[0] - 0.349066).abs() < 1e-3 && (speed[1] - 209.439).abs() < 0.01, "{speed:?}");
+    assert!((torque[0] - 0.532186).abs() < 1e-3 && (torque[1] - 1.297354).abs() < 1e-3, "{torque:?}");
     // The hand calculation's inputs are the config's.
     let get = |k: &str| cfg.f64(k).unwrap();
     assert_eq!(
         [get("slide.friction_coulomb_n"), get("slide.friction_viscous_n_s_m"), get("slide.friction_smoothing_m_s")],
         [80.0, 100.0, 0.002]
     );
-    assert_eq!([get("rack.module_m"), get("rack.teeth"), get("rack.helix_angle_deg")], [0.002, 30.0, 19.5283]);
-    assert_eq!([get("gearbox.ratio"), get("gearbox.efficiency"), get("rack.efficiency")], [5.0, 0.97, 0.97]);
+    assert_eq!([get("rack.module_m"), get("rack.teeth"), get("rack.helix_angle_deg")], [0.002, 27.0, 19.5283]);
+    assert_eq!([get("gearbox.ratio"), get("gearbox.efficiency"), get("rack.efficiency")], [5.0, 0.98, 0.97]);
     assert_eq!([get("motor.friction_coulomb_nm"), get("motor.friction_viscous_nm_s_rad")], [0.05, 2.0e-4]);
     assert_eq!(get("axis.x.max_velocity_m_s"), 1.2);
 }
 
 /// Friction feedforward from the machine's own model, by hand, as the characteristic above
-/// (`the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor`, 1.440936 N m to its rounding): at 1.2 m/s
+/// (`the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor` with the 30 teeth and 0.97 of the hand values): at 1.2 m/s
 /// the guides slide at 80 N + 100 N s/m x 1.2 m/s = 200 N (tanh(1.2 / 0.002) = 1), through r / (i eta) = 0.0318310 /
 /// (5 x 0.9409): 1.353218 N m (the gearbox's power 240 W far beyond its fade, so eta whole); the shaft at 5 x 1.2 /
 /// 0.0318310 = 188.4956 rad/s: 0.05 tanh(377) + 2e-4 x 188.4956 = 0.0876991 N m. So 1.440917 N m, and backwards its
@@ -393,14 +393,14 @@ fn the_flying_saw_s_friction_characteristic_is_its_friction_at_the_motor() {
 #[test]
 fn the_flying_saw_s_machine_friction_feedforward_is_its_characteristic_and_the_integrator_carries_nothing() {
     let expected = 1.440917;
-    let saw = (FLYING_SAW.build)(&sim_core::testkit::by_hand(FLYING_SAW.config())).unwrap();
+    let saw = (FLYING_SAW.build)(&hand_config(&FLYING_SAW)).unwrap();
     let mut out = [0.0];
     for v in [1.2, -1.2] {
         saw.steady_friction(&[0.4], &[v], &mut out);
         assert!((out[0] - expected * v.signum()).abs() < 1e-5, "at {v} m/s: {} N m, by hand {expected}", out[0]);
     }
     let cruise = |model: bool| {
-        let mut cfg = sim_core::testkit::by_hand(FLYING_SAW.config());
+        let mut cfg = hand_config(&FLYING_SAW);
         cfg.set_text("effects.process_force = false").unwrap();
         cfg.set_text("drive.friction_feedforward_torque_nm = [0.0, 0.0]").unwrap();
         let source = if model { "machine" } else { "characteristic" };

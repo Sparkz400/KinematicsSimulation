@@ -5,7 +5,7 @@ use super::*;
 use sim_components::{Command, Sim};
 
 fn d4(edits: &[&str]) -> Delta4 {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -151,7 +151,7 @@ fn the_arms_hold_the_d3s_torques_plus_the_shafts_weight_share() {
     let z = -0.775;
     let edits = ["effects.torque_ripple = false"];
     let d3 = machine_delta_d3::Delta::new(&{
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text(edits[0]).unwrap();
         cfg
     })
@@ -309,8 +309,8 @@ fn the_default_cycle_turns_the_tool_and_passes_its_verdicts() {
 
 /// The tool's place and its turn are judged apart: metres and radians are not added. The default cycle turns the tool
 /// by 90 degrees on each traverse; with those turns taken out of the targets (the same cycle, c = 0 all along) the
-/// place's path, tracking and dwell errors are the same (the tool's own motor turns it, the arms see none of it: 1.53 mm
-/// of path error both ways, where the place and the turn's 3.3 mrad counted together gave 3.53 mm), and the turn's own
+/// place's path, tracking and dwell errors are the same (the tool's own motor turns it, the arms see none of it: 1.37 mm
+/// of path error both ways, where the place and the turn's 3.3 mrad counted together once gave 3.53 mm), and the turn's own
 /// errors, in rad, are there with the turn and nil without.
 #[test]
 fn the_tools_place_error_is_the_same_with_and_without_its_turn() {
@@ -367,7 +367,7 @@ fn the_tool_motors_own_tables_are_read() {
 /// left (27.5 degrees, 4.1 dB); the shipped 0.05 lies below it.
 #[test]
 fn the_tool_motors_values_are_the_catalogues() {
-    let shared = ENTRY.config();
+    let shared = hand_config();
     // The config with no tables of motor 4's own, as before it had them; then the catalogue's parts named for it.
     let mut all: toml::Table = shared.to_text().unwrap().parse().unwrap();
     for table in ["motor", "gearbox", "drive", "ratings"] {
@@ -469,7 +469,7 @@ fn the_motor_and_gearbox_above_the_base_are_collision_bodies() {
 /// feedforward takes its own size off the arms' integrators.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
-    let m = (ENTRY.build)(&sim_core::testkit::by_hand(ENTRY.config())).unwrap();
+    let m = (ENTRY.build)(&hand_config()).unwrap();
     let mut out = [0.0; 4];
     m.steady_friction(&[0.0, 0.0, -0.85, 0.0], &[0.0, 0.0, -0.5, 5.0], &mut out);
     let expected = [0.138415, 0.138415, 0.138415, 0.025778];
@@ -477,7 +477,7 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
         assert!((out[k] - expected[k]).abs() < 1e-5, "{out:?}, by hand {expected:?}");
     }
     let cruise = |model: bool| {
-        let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

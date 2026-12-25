@@ -41,10 +41,11 @@ fn every_switch_of_every_config_is_physics_or_a_choice() {
     assert!(seen > 1000, "{seen}");
 }
 
-/// What the T-gantry's results leave out, by hand, with its carriage in the middle of the beam: the sag 110.717 N * (1.3 m)^3 /
-/// (48 * 8.4e4 N m2) = 60.33 um (`the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei`), 60 % of the settling tolerance
+/// What the T-gantry's results leave out, by hand, with its carriage in the middle of the beam: the sag 110.148 N * (1.3 m)^3 /
+/// (48 * 93842 N m2) = 53.72 um (`the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei` with the shipped belt of 0.08 kg/m, 0.232
+/// kg of it hanging on the carriage, and the shipped profile), 54 % of the settling tolerance
 /// of 100 um; the drag 0.125 N m of 1.27 N m; the stiction 0.03 - 0.02 N m; the lost motion (1.454e-4 + 1.454e-4) / 2 rad at
-/// each of the two pulleys of 20 mm, which move the tool by r / sqrt(2) a rad each: 4.11 um. Switched on, an effect is no
+/// each of the two pulleys of 19.8944 mm, which move the tool by r / sqrt(2) a rad each: 4.09 um. Switched on, an effect is no
 /// longer named; one that is a choice never is.
 #[test]
 fn what_a_result_leaves_out_is_named_with_its_size() {
@@ -59,10 +60,10 @@ fn what_a_result_leaves_out_is_named_with_its_size() {
     let size = |name: &str| found.iter().find(|l| l.effect == name).and_then(|l| l.size);
     let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 1e-3, "{a} {b}");
     let Some(Size::Tool(sag, Some(share))) = size("beam_sag") else { panic!("{found:?}") };
-    near(sag, 60.329e-6);
-    near(share, 0.60329);
+    near(sag, 53.724e-6);
+    near(share, 0.53724);
     let Some(Size::Tool(lost, _)) = size("gearbox_lost_motion") else { panic!("{found:?}") };
-    near(lost, 2.0 * 1.454e-4 * 0.02 / 2f64.sqrt());
+    near(lost, 2.0 * 1.454e-4 * 0.0198944 / 2f64.sqrt());
     for (name, torque) in [("gearbox_drag", 0.125), ("motor_stiction", 0.01)] {
         let Some(Size::Torque(t, false, share)) = size(name) else { panic!("{found:?}") };
         near(t, torque);
@@ -70,7 +71,7 @@ fn what_a_result_leaves_out_is_named_with_its_size() {
     }
     assert!(found.iter().all(|l| kind(l.effect) == Some(Kind::Physics)));
     let tr = sim_machines::translations("en", entry);
-    assert!(left_out_lines(&found, &tr)[0].contains("60.33 µm at the tool at rest (60 % of the settling tolerance)"));
+    assert!(left_out_lines(&found, &tr)[0].contains("53.72 µm at the tool at rest (54 % of the settling tolerance)"));
     cfg.set_text("effects.beam_sag = true").unwrap();
     assert!(left_out(entry, &cfg).unwrap().iter().all(|l| l.effect != "beam_sag"));
 }

@@ -1,0 +1,29 @@
+schema_version = 1
+class = "servo_motor"
+table = "winding_derived"
+key = ["part_number"]
+default_source = "derived"
+notes = '''
+DERIVED, not printed: Siemens prints resistance, inductance and voltage constant of the 1FK2 and 1FT2 in no public document (looked for again
+  on 2026-12-24: the S120 configuration manuals, the data sheet collection 109775231 of 03.2019, the per-motor data sheets).
+Worked out of the armature short-circuit braking table (dynamic_braking_1fk2.csv; the 1FT2 manual A5E50645584B AC prints the same 33 rows as
+  its Table 5-2) by the short circuit's own equations, tools/cataloglib/winding.py. The method gives the printed resistance of the 40 1FK7 rows of
+  dynamic_braking_1fk7.csv within 0.86 to 1.09 (median 0.99); the bounds here are that scatter, rounded outwards: 0.91 to 1.17 of the value.
+  The inductance comes out 0.97 to 1.24 of the printed one there (median 1.06), the voltage constant within 2.5 %.
+Resistance: one phase at 20 degC. Inductance: a phase's synchronous inductance times the pole pairs, which Siemens does not print for these motors.
+Rows computed at another speed than the rated one, as their own numbers show: 1FK2104-4AK, 1FK2104-5AK and 1FK2204-5AK at 3000 instead of
+  6000 r/min; the 1FK2106 (3AF, 4AF, 6AF) at a speed that fits no printed one, so that their bounds span the readings at both speeds.
+A second proof, of the 1FK2 itself and with nothing fitted: the data sheet 1FK2105-4AF (Siemens, 05.2019, Index a) draws the maximum torque
+  at 6000 r/min, deep in field weakening, where the voltage, the voltage constant and the inductance alone set it: 7.56 N m at a 400 V Smart
+  Line Module (540 V DC), 8.86 N m at 480 V (648 V). This table's values in the voltage circle of drive.rs give 7.48 and 8.79 N m.
+The current with the resistor of the 1FK2306-2AC (a misprint, see dynamic_braking_1fk2.meta.toml) is left out.
+'''
+
+[[sources]]
+id = "derived"
+document = "Worked out of Siemens, 1FK2 Synchronous Motors for SINAMICS S120, Configuration Manual, A5E46927724B AD, and the 1FT2 manual A5E50645584B AC"
+date = "2022-02"
+locator = "Table 5-2 of both manuals"
+method = "script:tools/derive_siemens_winding.py"
+url = "https://cache.industry.siemens.com/dl/files/757/109769757/att_1102511/v1/1FK2_S120_config_man_0222_en-US.pdf"
+retrieved = "2026-12-24"
