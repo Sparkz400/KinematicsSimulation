@@ -36,5 +36,5 @@ toggle-press-screw 310.00 79.97
 dual-scara 409.98 439.75
 stacker-crane 2546.24 624.95
 belt-conveyor 1986.94 747.99
-planar-motor 160.08 156.89
+planar-motor 160.08 167.00
 scara-on-a-base 659.30 850.40
