@@ -38,7 +38,7 @@ The German version of this document is [de/mechanismen.md](de/mechanismen.md).
 | `scara` | SCARA arm, `urdf/scara.urdf` | strain wave gears; the quill on a ball screw | joints (rad, m, rad), or x, y, z, c in tool space | `strain-wave-life`, the screw's checks on joint 3 |
 | `palletiser` | four-axis palletiser, `urdf/palletiser.urdf`, a parallelogram keeping the flange level | gears of ratio 160, the flange's strain wave gear 50 | x, y, z, rz (shipped in tool space), or the four motors' joints | `strain-wave-life` per joint |
 | `arm-on-track` | the six-axis arm on an 80 kg carriage on a 4 m floor track, `urdf/arm-on-track.urdf` | the track: a pinion on a rack behind a planetary gearbox of ratio 10; the arm as `urdf-arm` | the track (m) and the six joints (rad), or the track beside x, y, z, rx, ry, rz in tool space | `rack-feed-force`, `gearbox-radial-load` on the track; `guide-load`, `guide-life` of its guide blocks; `strain-wave-life` per arm joint |
-| `dual-scara` | two SCARA arms of three joints on one base, their feet 0.5 m apart, `urdf/dual-scara.urdf` twice | strain wave gears of ratio 100 and 80; the quills on ball screws | both flanges, x, y, z, x2, y2, z2 (m) | `strain-wave-life`, the screw's checks on joints 3 and 6; `self-collision` between the arms |
+| `dual-scara` | two SCARA arms of four joints on one base, their feet 0.5 m apart, `urdf/scara.urdf` twice | strain wave gears of ratio 100, 80 and 50; the quills on ball screws | both flanges, x, y, z (m), c (rad), x2, y2, z2, c2 | `strain-wave-life`, the screw's checks on joints 3 and 7; `self-collision` between the arms |
 | `stacker-crane` | storage and retrieval machine: a chassis on a 20 m aisle, a bending mast of 9 m, a lift carriage, a telescopic fork to either side | a driven wheel, a belt drum and a fork pinion, each behind a planetary gearbox of ratio 10 | x along the aisle, z up, y of the fork (m) | `fork-sway`, `mast-stress`, `wheel-adhesion` |
 | `belt-conveyor` | belt of 8 m x 0.5 m between two drums, with goods on it and others held at a stop | a drum of 160 mm behind a planetary gearbox of ratio 20, by friction | s of the belt (m) | `drum-grip`, `conveyor-tension`, `belt-sag`, `load-grip` |
 | `planar-motor` | a mover of 118 x 118 mm that floats over a floor of coil tiles | none: the coils push the magnets | x, y, z (m), rx, ry, rz (rad) | `coil-power`, `mover-gap` |
@@ -1109,8 +1109,8 @@ two drives that can skew (`effects.bridge_skew`), the gearboxes' backlash and tw
 ## Two SCARA arms on one base (`dual-scara`)
 
 Two arms of the SCARA's kind side by side, mirrored, their elbows outwards: the middle, where both take and set down,
-belongs to both. Each arm has a shoulder, an elbow and a quill; the flanges do not turn, as a fourth joint each would make
-eight motors and a machine has at most seven. The tool pose is both flanges. On a rigid base the arms do not feel each
+belongs to both. Each arm has a shoulder, an elbow, a quill and a flange that turns: eight motors, the most a machine of
+this kit has (`chain::MOTOR_IDS`). The tool pose is both flanges. On a rigid base the arms do not feel each
 other; on one that gives way (`effects.base_compliance`) they meet in its momentum. `payload` of a segment is the first arm's
 gripper, and the second carries while the first does not.
 

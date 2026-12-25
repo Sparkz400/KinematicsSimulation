@@ -1,10 +1,9 @@
-# Two SCARA arms on one base, each two arms about vertical axes (325 and 275 mm) and a quill that moves 200 mm on a ball
-# screw, 2 kg payload; bodies from urdf/dual-scara.urdf. Joints 1, 2 (first arm) and 4, 5 (second) behind strain wave
-# gears, joints 3 and 6 coupled to their screws.
+# Two SCARA arms on one base, each the arm of config/scara.toml: two arms about vertical axes (325 and 275 mm), a quill
+# that moves 200 mm on a ball screw and a turning flange, 2 kg payload; bodies from urdf/scara.urdf. Joints 1, 2, 4
+# (first arm) and 5, 6, 8 (second) behind strain wave gears, joints 3 and 7 coupled to their screws.
 #   [estimate]   all but the motors and drives (as the SCARA's, config/scara.toml).
-# The tool pose is both flanges, m: x, y, z of the first arm (motors 1 to 3) and x2, y2, z2 of the second (motors 4 to
-# 6), x forwards and y across the base. The flanges do not turn on their quills: a fourth joint each would make eight motors,
-# and a machine has at most seven.
+# The tool pose is both flanges: x, y, z (m) and the turn c about the vertical (rad) of the first arm (motors 1 to 4),
+# x2, y2, z2 and c2 of the second (motors 5 to 8), x forwards and y across the base.
 
 [sim]
 dt_s = 62.5e-6
@@ -13,9 +12,9 @@ dt_s = 62.5e-6
 substeps = 3
 
 [arm]
-urdf_file = "builtin:dual-scara"
+urdf_file = "builtin:scara"
 # Of each arm; joint 3: the coupling before the screw.
-gear_ratios = [100.0, 80.0, 1.0]
+gear_ratios = [100.0, 80.0, 1.0, 50.0]
 # What a gripper carries: the first arm's while a segment's payload is true, the second's while it is false.
 payload_kg = 2.0
 payload_offset_m = [0.0, 0.0, 0.0]
@@ -65,17 +64,17 @@ payload_swing_damping_nm_s_rad = 0.5
 [arms]
 spacing_m = 0.5
 
-# The arms' own tool space is off: the machine's is both flanges' x, y, z (dual.rs), by the SCARA's closed form with the
-# elbows outwards.
+# The arms' own tool space is off: the machine's is both flanges' x, y, z, c (dual.rs), by the SCARA's closed form with
+# the elbows outwards.
 [kinematics]
 tool_space = false
 
-# The range of x, y, z and x2, y2, z2 (m); poses in it out of an arm's reach (600 mm) or beyond a joint's stop are
-# refused, and those where the condition number of an arm's Jacobian in the plane is above max_condition_number.
+# The range of x, y, z (m), c (rad) and x2, y2, z2, c2; poses in it out of an arm's reach (600 mm) or beyond a joint's
+# stop are refused, and those where the condition number of an arm's Jacobian in the plane is above max_condition_number.
 # [design choice] each arm's own side and 0.1 m beyond the middle.
 [workspace]
-tool_min = [0.1, -0.1, 0.0, 0.1, -0.8, 0.0]
-tool_max = [0.6, 0.8, 0.2, 0.6, 0.1, 0.2]
+tool_min = [0.1, -0.1, 0.0, -3.0, 0.1, -0.8, 0.0, -3.0]
+tool_max = [0.6, 0.8, 0.2, 3.0, 0.6, 0.1, 0.2, 3.0]
 max_condition_number = 25.0
 
 [axis.x]
@@ -93,6 +92,11 @@ max_velocity_m_s = 0.8
 max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
+[axis.c]
+max_velocity_rad_s = 4.0
+max_acceleration_rad_s2 = 30.0
+max_jerk_rad_s3 = 1000.0
+
 [axis.x2]
 max_velocity_m_s = 1.0
 max_acceleration_m_s2 = 5.0
@@ -107,6 +111,11 @@ max_jerk_m_s3 = 200.0
 max_velocity_m_s = 0.8
 max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
+
+[axis.c2]
+max_velocity_rad_s = 4.0
+max_acceleration_rad_s2 = 30.0
+max_jerk_rad_s3 = 1000.0
 
 [axis.j1]
 max_velocity_rad_s = 3.0
@@ -124,19 +133,29 @@ max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
 
 [axis.j4]
+max_velocity_rad_s = 6.0
+max_acceleration_rad_s2 = 60.0
+max_jerk_rad_s3 = 1500.0
+
+[axis.j5]
 max_velocity_rad_s = 3.0
 max_acceleration_rad_s2 = 15.0
 max_jerk_rad_s3 = 300.0
 
-[axis.j5]
+[axis.j6]
 max_velocity_rad_s = 3.5
 max_acceleration_rad_s2 = 20.0
 max_jerk_rad_s3 = 400.0
 
-[axis.j6]
+[axis.j7]
 max_velocity_m_s = 0.8
 max_acceleration_m_s2 = 8.0
 max_jerk_m_s3 = 400.0
+
+[axis.j8]
+max_velocity_rad_s = 6.0
+max_acceleration_rad_s2 = 60.0
+max_jerk_rad_s3 = 1500.0
 
 [joint]
 friction_coulomb_nm = 0.5
@@ -357,28 +376,48 @@ torque_band = 0.0
 # Off: each axis brakes into a resistor of its own (an S210); on: one S120 Braking Module for all.
 braking_module = false
 
-# The quill's and the flange's joints 3 and 4 have smaller motors than the arms' 1 and 2, as a real SCARA has (their own
-# tables over the shared ones above, catalog::motor_config). [catalogue] 1FK2104-5AF, 2.4 N m static, 7.5 N m maximum,
-# rotor 0.56 kg cm2, on an S210 6SL3210-5HE10-8UF0 (2.3 A rated, 7.6 A maximum). [estimate] the brake, the flange's
+# The quills' joints 3 and 7 and the flanges' 4 and 8 have smaller motors than the arms' 1, 2, 5 and 6, as a real SCARA
+# has (their own tables over the shared ones above, catalog::motor_config). [catalogue] 1FK2104-5AF, 2.4 N m static,
+# 7.5 N m maximum, rotor 0.56 kg cm2, on an S210 6SL3210-5HE10-8UF0 (2.3 A rated, 7.6 A maximum). [estimate] the brake, the flange's
 # strain wave gear of size 14 and the velocity gains scaled by the inertia at the motor.
 [parts.3]
 motor = "1FK2104-5AF"
 drive = "6SL3210-5HE10-8UF0"
 
-[parts.6]
+[parts.4]
+motor = "1FK2104-5AF"
+drive = "6SL3210-5HE10-8UF0"
+
+[parts.7]
+motor = "1FK2104-5AF"
+drive = "6SL3210-5HE10-8UF0"
+
+[parts.8]
 motor = "1FK2104-5AF"
 drive = "6SL3210-5HE10-8UF0"
 
 [motor.3]
 brake_torque_nm = 3.2
 
-[motor.6]
+[motor.4]
+brake_torque_nm = 3.2
+
+[motor.7]
+brake_torque_nm = 3.2
+
+[motor.8]
 brake_torque_nm = 3.2
 
 [drive.3]
 velocity_kp_nm_s_rad = 0.04
 
-[drive.6]
+[drive.4]
+velocity_kp_nm_s_rad = 0.04
+
+[drive.7]
+velocity_kp_nm_s_rad = 0.04
+
+[drive.8]
 velocity_kp_nm_s_rad = 0.04
 
 # The joints' ratios where they are not the shared [gearbox]'s, as arm.gear_ratios has them (the gearbox
@@ -386,23 +425,53 @@ velocity_kp_nm_s_rad = 0.04
 [gearbox.2]
 ratio = 80.0
 
-[gearbox.5]
+[gearbox.6]
 ratio = 80.0
 
-# With effects.gearbox_stiffness_curve: one stiffness, K2 = K3 = K1, their screws' coupling's.
+# With effects.gearbox_stiffness_curve: one stiffness each, K2 = K3 = K1: joints 3 and 7 their screws'
+# couplings', joints 4 and 8 (7000 N m/rad) an estimate of its own (Harmonic Drive's CSF-14 at ratio 50: K1 3.4e3, K2 4.7e3, K3 5.7e3).
 [gearbox.3]
 ratio = 1.0
 stiffness_k2_nm_rad = 40000.0
 stiffness_k3_nm_rad = 40000.0
 
-[gearbox.6]
+[gearbox.4]
+ratio = 50.0
+stiffness_nm_rad = 7000.0
+inertia_at_input_kgm2 = 3.3e-6
+stiffness_k2_nm_rad = 7000.0
+stiffness_k3_nm_rad = 7000.0
+
+[gearbox.7]
 ratio = 1.0
 stiffness_k2_nm_rad = 40000.0
 stiffness_k3_nm_rad = 40000.0
 
+[gearbox.8]
+ratio = 50.0
+stiffness_nm_rad = 7000.0
+inertia_at_input_kgm2 = 3.3e-6
+stiffness_k2_nm_rad = 7000.0
+stiffness_k3_nm_rad = 7000.0
+
+[strain_wave.4]
+rated_torque_nm = 7.8
+
+[ratings.4]
+gearbox_rated_torque_nm = 11.0
+gearbox_max_torque_nm = 23.0
+
+[strain_wave.8]
+rated_torque_nm = 7.8
+
+[ratings.8]
+gearbox_rated_torque_nm = 11.0
+gearbox_max_torque_nm = 23.0
+
 [ratings]
-# [estimate] 0.5 mm of each flange.
+# Each flange's place (m) and its turn (rad) apart. [estimate] 0.5 mm, and 2 mrad of the turn.
 settling_tolerance_m = 0.0005
+settling_tolerance_rad = 0.002
 gearbox_rated_torque_nm = 108.0
 gearbox_max_torque_nm = 172.0
 gearbox_max_input_speed_rpm = 7500.0
@@ -442,44 +511,45 @@ drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
 # The arms take turns in the middle: one carries its part there while the other goes back empty, past it on its own side;
-# then both go down, set down or pick up, and up again. Both ways are straight and mirrored, so that the flanges are never
-# nearer than on their way past each other (checked: self-collision, profile.min_clearance_m).
+# then both go down, set down or pick up, and up again. On the way in each flange turns its part by
+# 1.5 rad. Both ways are straight and mirrored, so that the flanges are never nearer than on their way past each other
+# (checked: self-collision, profile.min_clearance_m).
 [start]
-pose = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15]
+pose = [0.35, 0.5, 0.15, 0.0, 0.45, 0.0, 0.15, -1.5]
 
 [[cycle.segment]]
-target = [0.35, 0.5, 0.05, 0.45, 0.0, 0.05]
+target = [0.35, 0.5, 0.05, 0.0, 0.45, 0.0, 0.05, -1.5]
 dwell_s = 0.1
 payload = false
 
 [[cycle.segment]]
-target = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15]
+target = [0.35, 0.5, 0.15, 0.0, 0.45, 0.0, 0.15, -1.5]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0.45, 0.0, 0.15, 0.35, -0.5, 0.15]
+target = [0.45, 0.0, 0.15, 1.5, 0.35, -0.5, 0.15, 0.0]
 dwell_s = 0.0
 payload = true
 
 [[cycle.segment]]
-target = [0.45, 0.0, 0.05, 0.35, -0.5, 0.05]
+target = [0.45, 0.0, 0.05, 1.5, 0.35, -0.5, 0.05, 0.0]
 dwell_s = 0.1
 payload = true
 
 [[cycle.segment]]
-target = [0.45, 0.0, 0.15, 0.35, -0.5, 0.15]
+target = [0.45, 0.0, 0.15, 1.5, 0.35, -0.5, 0.15, 0.0]
 dwell_s = 0.0
 payload = false
 
 [[cycle.segment]]
-target = [0.35, 0.5, 0.15, 0.45, 0.0, 0.15]
+target = [0.35, 0.5, 0.15, 0.0, 0.45, 0.0, 0.15, -1.5]
 dwell_s = 0.0
 payload = false
 
 # The arms' tubes as they are drawn and checked for collisions, per joint (0: as the arm's size has it). [estimate]
 [link_bending]
-outer_diameter_m = [0.12, 0.1, 0.0]
+outer_diameter_m = [0.12, 0.1, 0.0, 0.0]
 
 # With effects.base_compliance [estimate]: the arms' common base and its table tilt about x and y at 30 Hz (60 kg m^2
 # about the floor, twice one arm's: k = 60 (2 pi 30)^2 = 2.1e6 N m/rad) and twist about z at 40 Hz (25 kg m^2: 11 of a

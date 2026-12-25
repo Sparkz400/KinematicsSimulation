@@ -3103,12 +3103,12 @@ impl<M: Mechanism> JointMachine<M> {
     }
 }
 
-/// Motor ids "1" to "7" and the ids of their gearboxes' loss powers, so that `ThermalPart` gets `&'static str`s.
-pub const MOTOR_IDS: [&str; 7] = ["1", "2", "3", "4", "5", "6", "7"];
-const GEARBOX_IDS: [&str; 7] =
-    ["gearbox_1", "gearbox_2", "gearbox_3", "gearbox_4", "gearbox_5", "gearbox_6", "gearbox_7"];
-/// Translation keys of motors 1 to 7 and of joints 1 to 7.
-pub const MOTOR_KEYS: [&str; 7] = [
+/// Motor ids "1" to "8" and the ids of their gearboxes' loss powers, so that `ThermalPart` gets `&'static str`s.
+pub const MOTOR_IDS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+const GEARBOX_IDS: [&str; 8] =
+    ["gearbox_1", "gearbox_2", "gearbox_3", "gearbox_4", "gearbox_5", "gearbox_6", "gearbox_7", "gearbox_8"];
+/// Translation keys of motors 1 to 8 and of joints 1 to 8.
+pub const MOTOR_KEYS: [&str; 8] = [
     "motor-joint-1",
     "motor-joint-2",
     "motor-joint-3",
@@ -3116,9 +3116,12 @@ pub const MOTOR_KEYS: [&str; 7] = [
     "motor-joint-5",
     "motor-joint-6",
     "motor-joint-7",
+    "motor-joint-8",
 ];
-pub const JOINT_KEYS: [&str; 7] = ["joint-1", "joint-2", "joint-3", "joint-4", "joint-5", "joint-6", "joint-7"];
-const JOINT_SIGNALS: [&str; 7] = ["joint.1", "joint.2", "joint.3", "joint.4", "joint.5", "joint.6", "joint.7"];
+pub const JOINT_KEYS: [&str; 8] =
+    ["joint-1", "joint-2", "joint-3", "joint-4", "joint-5", "joint-6", "joint-7", "joint-8"];
+const JOINT_SIGNALS: [&str; 8] =
+    ["joint.1", "joint.2", "joint.3", "joint.4", "joint.5", "joint.6", "joint.7", "joint.8"];
 
 impl JointSpec {
     /// "joint.<id>" for the friction contact, where the id is one of `MOTOR_IDS`.

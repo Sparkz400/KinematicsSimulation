@@ -7,14 +7,14 @@ use crate::{DUAL_SCARA, SCARA};
 #[test]
 fn the_arms_are_each_others_mirror_image() {
     let m = assemble(&DUAL_SCARA.config()).unwrap().0;
-    let tool: [f64; 6] = [0.35, 0.4, 0.1, 0.35, -0.4, 0.1];
-    let mut q = [0.0; 6];
+    let tool: [f64; 8] = [0.35, 0.4, 0.1, 0.7, 0.35, -0.4, 0.1, -0.7];
+    let mut q = [0.0; 8];
     assert!(m.inverse(&tool, &mut q));
-    for (a, b) in [(0, 3), (1, 4)] {
+    for (a, b) in [(0, 4), (1, 5), (3, 7)] {
         near(q[a], -q[b], 1e-12, "mirrored joints");
     }
-    near(q[2], q[5], 1e-12, "quills");
-    let mut back = [0.0; 6];
+    near(q[2], q[6], 1e-12, "quills");
+    let mut back = [0.0; 8];
     m.forward(&q, &mut back);
     tool.iter().zip(back).for_each(|(a, b)| assert!((a - b).abs() < 1e-12, "{a}, {b}"));
 }
@@ -31,22 +31,23 @@ fn each_arm_feels_the_scaras_own_mass_matrix() {
     let mut own = |loaded: bool| {
         arm.set_payload_attached(loaded);
         arm.set_payload_share(if loaded { 1.0 } else { 0.0 });
-        let (mut mass, mut bias) = ([0.0; 9], [0.0; 3]);
-        arm.dynamics(&[0.3, 0.8, 0.05], &[1.0, -2.0, 0.1], &mut mass, &mut bias);
+        let (mut mass, mut bias) = ([0.0; 16], [0.0; 4]);
+        arm.dynamics(&[0.3, 0.8, 0.05, 0.4], &[1.0, -2.0, 0.1, 3.0], &mut mass, &mut bias);
         (mass, bias)
     };
     let ((first, h1), (second, h2)) = (own(true), own(false));
-    let (mut both, mut h) = ([0.0; 36], [0.0; 6]);
-    dual.dynamics(&[0.3, 0.8, 0.05, 0.3, 0.8, 0.05], &[1.0, -2.0, 0.1, 1.0, -2.0, 0.1], &mut both, &mut h);
+    let (mut both, mut h) = ([0.0; 64], [0.0; 8]);
+    let (q, qd) = ([0.3, 0.8, 0.05, 0.4, 0.3, 0.8, 0.05, 0.4], [1.0, -2.0, 0.1, 3.0, 1.0, -2.0, 0.1, 3.0]);
+    dual.dynamics(&q, &qd, &mut both, &mut h);
     h.iter().zip(h1.iter().chain(&h2)).for_each(|(a, b)| assert!((a - b).abs() < 1e-9, "{a}, by one arm {b}"));
-    for r in 0..6 {
-        for c in 0..6 {
-            let own = match (r / 3, c / 3) {
-                (0, 0) => first[r * 3 + c],
-                (1, 1) => second[(r - 3) * 3 + c - 3],
+    for r in 0..8 {
+        for c in 0..8 {
+            let own = match (r / 4, c / 4) {
+                (0, 0) => first[r * 4 + c],
+                (1, 1) => second[(r - 4) * 4 + c - 4],
                 _ => 0.0,
             };
-            assert!((both[r * 6 + c] - own).abs() < 1e-9, "{r}, {c}: {}, by one arm {own}", both[r * 6 + c]);
+            assert!((both[r * 8 + c] - own).abs() < 1e-9, "{r}, {c}: {}, by one arm {own}", both[r * 8 + c]);
         }
     }
 }
@@ -61,8 +62,8 @@ fn arms_that_take_turns_keep_clear_and_arms_that_do_not_are_told() {
     assert!(shipped.iter().all(|v| v.ok));
     // Both to the middle, 0.10 m apart, where the flanges with their loads are wider.
     let mut both = cfg.clone();
-    let segments = "cycle.segment = [{ target = [0.45, 0.05, 0.1, 0.45, -0.05, 0.1], dwell_s = 0.1, payload = true }, \
-                    { target = [0.35, 0.5, 0.1, 0.35, -0.5, 0.1], dwell_s = 0.1, payload = true }]";
+    let segments = "cycle.segment = [{ target = [0.45, 0.05, 0.1, 0.0, 0.45, -0.05, 0.1, 0.0], dwell_s = 0.1, payload = true }, \
+                    { target = [0.35, 0.5, 0.1, 0.0, 0.35, -0.5, 0.1, 0.0], dwell_s = 0.1, payload = true }]";
     both.set_text(segments).unwrap();
     let (_, told) = judged(&DUAL_SCARA, &both);
     let check = told.iter().find(|v| v.check == "self-collision").unwrap();

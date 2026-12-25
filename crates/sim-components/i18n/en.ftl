@@ -555,7 +555,9 @@ motor-joint-5 = Motor joint 5
 joint-6 = Joint 6
 motor-joint-6 = Motor joint 6
 joint-7 = Joint 7
+joint-8 = Joint 8
 motor-joint-7 = Motor joint 7
+motor-joint-8 = Motor joint 8
 # A machine file's motor without a name of its own: by the axis it drives ("Motor X"), else by its id.
 motor-named = Motor { $arg }
 quantity-rack-feed-force = Force on the rack teeth

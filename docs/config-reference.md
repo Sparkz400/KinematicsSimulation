@@ -2003,7 +2003,7 @@ the models in the [model reference](model-reference.md#stacker-crane-belt-convey
 ### `dual-scara`
 
 [`machine-joint-kit/config/dual-scara.toml`](../crates/machine-joint-kit/config/dual-scara.toml) has the keys of the [arms](#arms-six-axis-arm-scara-palletiser-arm-on-a-track), `[arm]` for each of the two alike.
-`workspace.tool_min` and `tool_max` have six values, the first arm's x, y, z and the second's.
+`workspace.tool_min` and `tool_max` have eight values, the first arm's x, y, z, c and the second's; `[axis.x]` to `[axis.c]` are the first flange's limits, `[axis.x2]` to `[axis.c2]` the second's.
 
 | Key | Unit | Meaning | Shipped |
 | --- | --- | --- | --- |

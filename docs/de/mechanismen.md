@@ -40,7 +40,7 @@ Konfigurationsschlüssel sind englische Bezeichner und in beiden Sprachen gleich
 | `scara` | SCARA-Roboter, `urdf/scara.urdf` | Wellgetriebe; die Pinole auf einem Kugelgewindetrieb | Gelenke (rad, m, rad), oder x, y, z, c im Werkzeugraum | `strain-wave-life`, die Prüfungen der Spindel an Gelenk 3 |
 | `palletiser` | Vierachs-Palettierer, `urdf/palletiser.urdf`, ein Parallelogramm hält den Flansch waagerecht | Getriebe i = 160, das Wellgetriebe des Flanschs 50 | x, y, z, rz (ausgeliefert im Werkzeugraum), oder die vier Motorgelenke | `strain-wave-life` je Gelenk |
 | `arm-on-track` | der Sechsachsroboter auf einem Schlitten von 80 kg auf einer Bodenschiene von 4 m, `urdf/arm-on-track.urdf` | die Schiene: ein Ritzel auf einer Zahnstange hinter einem Planetengetriebe i = 10; der Arm wie `urdf-arm` | die Schiene (m) und die sechs Gelenke (rad), oder im Werkzeugraum die Schiene neben x, y, z, rx, ry, rz | `rack-feed-force`, `gearbox-radial-load` an der Schiene; `guide-load`, `guide-life` ihrer Führungswagen; `strain-wave-life` je Armgelenk |
-| `dual-scara` | zwei SCARA-Arme mit je drei Gelenken auf einem Gestell, ihre Füße 0,5 m auseinander, zweimal `urdf/dual-scara.urdf` | Wellgetriebe i = 100 und 80; die Pinolen auf Kugelgewindetrieben | beide Flansche, x, y, z, x2, y2, z2 (m) | `strain-wave-life`, die Prüfungen der Spindel an den Gelenken 3 und 6; `self-collision` zwischen den Armen |
+| `dual-scara` | zwei SCARA-Arme mit je vier Gelenken auf einem Gestell, ihre Füße 0,5 m auseinander, zweimal `urdf/scara.urdf` | Wellgetriebe i = 100, 80 und 50; die Pinolen auf Kugelgewindetrieben | beide Flansche, x, y, z (m), c (rad), x2, y2, z2, c2 | `strain-wave-life`, die Prüfungen der Spindel an den Gelenken 3 und 7; `self-collision` zwischen den Armen |
 | `stacker-crane` | Regalbediengerät: ein Fahrgestell in einer 20 m langen Gasse, ein biegsamer Mast von 9 m, ein Hubwagen, eine Teleskopgabel nach beiden Seiten | ein Antriebsrad, eine Riementrommel und ein Gabelritzel, je hinter einem Planetengetriebe i = 10 | x längs der Gasse, z nach oben, y der Gabel (m) | `fork-sway`, `mast-stress`, `wheel-adhesion` |
 | `belt-conveyor` | Gurt von 8 m x 0,5 m zwischen zwei Trommeln, mit Ware darauf und weiterer an einem Anschlag | eine Trommel von 160 mm hinter einem Planetengetriebe i = 20, durch Reibung | s des Gurts (m) | `drum-grip`, `conveyor-tension`, `belt-sag`, `load-grip` |
 | `planar-motor` | ein Mover von 118 x 118 mm, der über einem Boden aus Spulenkacheln schwebt | keine: Die Spulen schieben die Magnete | x, y, z (m), rx, ry, rz (rad) | `coil-power`, `mover-gap` |
@@ -1184,8 +1184,8 @@ schräg laufen kann (`effects.bridge_skew`), Spiel und Verdrehung der Getriebe (
 ## Zwei SCARA-Arme auf einem Gestell (`dual-scara`)
 
 Zwei Arme von der Art des SCARA nebeneinander, gespiegelt, die Ellbogen nach außen: Die Mitte, in der beide greifen und
-ablegen, gehört beiden. Jeder Arm hat Schulter, Ellbogen und Pinole; die Flansche drehen sich nicht, denn ein viertes
-Gelenk je Arm ergäbe acht Motoren, und eine Maschine hat höchstens sieben. Die Werkzeuglage sind beide Flansche. Auf einem
+ablegen, gehört beiden. Jeder Arm hat Schulter, Ellbogen, Pinole und einen drehenden Flansch: acht Motoren, so viele
+wie eine Maschine dieses Baukastens höchstens hat (`chain::MOTOR_IDS`). Die Werkzeuglage sind beide Flansche. Auf einem
 starren Gestell spüren die Arme einander nicht; auf einem nachgiebigen (`effects.base_compliance`) treffen sie sich in seinem
 Impuls. `payload` eines Segments ist der Greifer des ersten Arms, der zweite trägt, solange der erste es nicht tut.
 

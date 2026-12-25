@@ -555,7 +555,9 @@ motor-joint-5 = Motor Gelenk 5
 joint-6 = Gelenk 6
 motor-joint-6 = Motor Gelenk 6
 joint-7 = Gelenk 7
+joint-8 = Gelenk 8
 motor-joint-7 = Motor Gelenk 7
+motor-joint-8 = Motor Gelenk 8
 # A machine file's motor without a name of its own: by the axis it drives ("Motor X"), else by its id.
 motor-named = Motor { $arg }
 quantity-rack-feed-force = Kraft auf die Zähne der Zahnstange
