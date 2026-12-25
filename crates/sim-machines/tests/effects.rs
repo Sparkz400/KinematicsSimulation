@@ -77,6 +77,17 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
         !(["scara", "dual-scara", "hexapod", "tripod"].contains(&entry.id)
             && (name == "loss-free 2" || name == "loss-free 3"))
     });
+    // The planar motor's elastic configs keep a tenth of its magnets' shipped damping: its glued magnets on no damping at all
+    // are the same undamped mode, which the turn's velocity loop rang up (187 J of copper in place of 0.1), and 3 % of the
+    // supply went into the integration of it. With the tenth the budget closes to 3e-9 J of 83 J (25 December 2026).
+    if entry.id == "planar-motor" {
+        let shipped = entry.config();
+        for (_, cfg) in out.iter_mut().filter(|(name, _)| name == "loss-free 2" || name == "loss-free 3") {
+            for key in ["gearbox", "gearbox.4", "gearbox.5", "gearbox.6"].map(|g| format!("{g}.damping_nm_s_rad")) {
+                cfg.set(&key, toml::Value::Float(0.1 * shipped.f64(&key).unwrap())).unwrap();
+            }
+        }
+    }
     if entry.id == machine_t_gantry::ENTRY.id {
         out.push(("EXCT-30".into(), sim_components::load_config(entry, machine_t_gantry::EXCT_30_CONFIG).unwrap()));
     }
