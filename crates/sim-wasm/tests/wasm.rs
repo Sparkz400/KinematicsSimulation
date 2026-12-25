@@ -793,12 +793,14 @@ fn changes_keep_the_comments_and_make_the_share_link() {
     assert_eq!(answer["compact"], false, "{answer}");
 }
 
-/// The module built for the browser against the native numbers (WebAssembly's libm against the platform's maths
-/// library, amplified by the simulation): the cycle time and what sums over the pass (the scopes' RMS) to 4 significant
-/// digits, 1e-4; a peak, the highest of one base step, to 3, 1e-3 (measured 16 November 2026: up to 5.2e-4, the
-/// first machine's motor-peak of motor b, 0.12161 against 0.12154); a value near 0 to 1e-3 of its limit (the warm start's
-/// change, 1e-5 K against a limit of 0.1 K); a margin to 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and
-/// passes. CI's job `wasm` builds the module before the tests, so it runs there.
+/// The module built for the browser against the native numbers (WebAssembly's libm against the platform's maths library,
+/// amplified by the simulation). Since the simulation takes whole steps where its error allows and shafts break away from
+/// rest (25 December 2026), rounding alone decides now and then for a step more or less, on one platform too: with 1e-10 to 1e-6 kg
+/// more or less payload the CoreXY's peak following error lies between 9.208 and 9.220 mrad, and the T-gantry's warm
+/// start leaves 0.03 to 0.26 mK. So: the cycle time to 1e-4; the scopes' RMS to 3e-4, their peaks, one base step's
+/// value, to 3e-3; a check's value to 1e-3 of it or of its limit, the warm start's to 5e-3 of its 0.1 K; a margin to
+/// 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and passes. CI's job
+/// `wasm` builds the module before the tests, so it runs there.
 #[test]
 fn the_wasm_build_agrees_with_the_native_numbers() {
     let target =
@@ -836,8 +838,8 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
             }
         }
     };
-    let close = |a: f64, b: f64, scale: f64, digits: i32, what: &str| {
-        let tolerance = 10f64.powi(-digits) * a.abs().max(b.abs()).max(scale) + 1e-12;
+    let close = |a: f64, b: f64, scale: f64, share: f64, what: &str| {
+        let tolerance = share * a.abs().max(b.abs()).max(scale) + 1e-12;
         assert!((a - b).abs() <= tolerance, "{what}: wasm {a}, native {b}");
     };
     for id in [first(), "file:corexy.toml"] {
@@ -846,7 +848,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         // The page's clock: here 366 days after 1 January 1970.
         assert!(wasm["made_with"].as_str().unwrap().contains("1971-01-02T00:00:00Z"), "{}", wasm["made_with"]);
         let native = json(&handle(2, &request).unwrap());
-        close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 4, "cycle_s");
+        close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 1e-4, "cycle_s");
         // The page heard how far it got: at least the measured cycle, less the 0.5 s between two reports. (How many
         // passes run before it depends on the machine's warm start, so no more is asked.)
         let cycle = native["cycle_s"].as_f64().unwrap();
@@ -856,13 +858,16 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         for (w, n) in wv.iter().zip(nv) {
             assert_eq!(w["check"], n["check"]);
             let what = format!("{id} {} {}", w["check"], w["motor"]);
-            let limit = n["limit"].as_f64().unwrap_or(0.0).abs();
+            let near = if n["check"] == "thermal-warm-start" { 5.0 } else { 1.0 };
+            let limit = near * n["limit"].as_f64().unwrap_or(0.0).abs();
             for key in ["value", "limit"] {
-                let (a, b) = (w[key].as_f64().unwrap_or(0.0), n[key].as_f64().unwrap_or(0.0));
-                close(a, b, limit, 3, &format!("{what} {key}"));
+                // A life goes with the load to the power of 3 to 10, and beyond 1e6 h the results only say so.
+                let most = if n["check"].as_str().unwrap().ends_with("-life") { 1e6 } else { f64::INFINITY };
+                let [a, b] = [w, n].map(|v| v[key].as_f64().unwrap_or(0.0).min(most));
+                close(a, b, limit, 1e-3, &format!("{what} {key}"));
             }
             let (wm, nm) = (w["margin"].as_f64().unwrap_or(0.0), n["margin"].as_f64().unwrap_or(0.0));
-            assert!((wm - nm).abs() <= 1e-3, "{what} margin: wasm {wm}, native {nm}");
+            assert!((wm - nm).abs() <= near * 1e-3, "{what} margin: wasm {wm}, native {nm}");
         }
         // A machine that passes as it is ends "Make it work" at its first run: the others stop without an unwind, which the
         // module cannot do.
@@ -877,8 +882,8 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
                     (peak, (xs.iter().map(|x| x * x).sum::<f64>() / xs.len().max(1) as f64).sqrt())
                 };
                 let ((wp, wr), (np, nr)) = (stats(&wm["data"][i]), stats(&nm["data"][i]));
-                close(wp, np, 0.0, 3, &format!("{id} {} {name} peak", nm["id"]));
-                close(wr, nr, 0.0, 4, &format!("{id} {} {name} rms", nm["id"]));
+                close(wp, np, 0.0, 3e-3, &format!("{id} {} {name} peak", nm["id"]));
+                close(wr, nr, 0.0, 3e-4, &format!("{id} {} {name} rms", nm["id"]));
             }
         }
     }

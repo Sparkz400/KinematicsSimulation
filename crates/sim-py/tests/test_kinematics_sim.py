@@ -1036,11 +1036,13 @@ def test_all_loops_strength_and_full_physics_are_findings():
     force = next(i for i, unit in zip(signals["id"], signals["unit"]) if unit == "N")
     config["strength.strut"] = [
         {"id": "rod", "force": force, "length_m": 1.0, "round_mm": [20.0, 0.0], "young_modulus_pa": 73.1e9,
-         "yield_strength_pa": 324e6, "safety_factor": 1.0}
+         "yield_strength_pa": 324e6, "safety_factor": 1.0, "material": "aluminium"}
     ]
     judged = {r["quantity"]: r for r in ks.strength(config)["rows"]}
-    # Euler's load of that bar is 5666.4 N by hand (strength.rs); the force is the run's own highest.
+    # By hand: Euler's load is 5666.4 N, yielding 101788 N, so the slenderness is sqrt(17.963) = 4.2383; EN 1999-1-1 class B:
+    # phi = (1 + 0.32 * 4.2383 + 17.963) / 2 = 10.160, it bears 101788 / (10.160 + sqrt(10.160^2 - 17.963)) = 5249 N. The
+    # force is the run's own highest.
     peak = np.abs(ks.run(config, cycle=True)[force]).max()
-    assert math.isclose(judged["strut-buckling"]["value"], peak / 5666.4, rel_tol=0.02)
+    assert math.isclose(judged["strut-buckling"]["value"], peak / 5249, rel_tol=0.02)
     full = ks.full_physics(config)
     assert any(r["before"] is not None and r["before"] != r["value"] for r in full["rows"]) and full["notes"]

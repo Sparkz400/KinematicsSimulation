@@ -131,7 +131,7 @@ and mean power and the DC link's peak voltage without `effects.dc_link`, what is
 tool's place errors (in m) are "–" on a machine without an axis in m, its turn errors (in rad) on one without an axis
 in rad. A 0 that stays is measured: a braking resistor that never switched in, a belt that never went slack.
 
-The numbers agree with the command line's to four or five significant digits, not bit for bit: WebAssembly computes
+The numbers agree with the command line's to three or four significant digits, not bit for bit: WebAssembly computes
 `sin`, `exp` and the like with Rust's libm, the native build with the platform's maths library, and the simulation
 amplifies the differences in the last bit. One measured example: a peak torque of 0.4600761 N m in the browser against
 0.4601061 N m from `sim-cli`. A verdict close to its limit can therefore come out the other way. Parts named under
@@ -267,7 +267,7 @@ result in the sizing check, the report a PDF; the simple mode's sliders at their
 "Make it work" on a broken machine; every text the page uses in both languages. And
 the built `sim_wasm.wasm` run in Node against the native numbers (`the_wasm_build_agrees_with_the_native_numbers`):
 verdicts' values, limits and margins, cycle time and the scopes' peak and RMS per signal of the T-gantry and the CoreXY
-file to 1e-4 relative; it passes with a note where the module is not built or Node is missing (CI's `wasm` job builds
+file, sums and the cycle time to 3e-4, values and margins to 1e-3, peaks to 3e-3; it passes with a note where the module is not built or Node is missing (CI's `wasm` job builds
 the module before its tests).
 
 The numerical study row for row against `numerics::study`, of the cycle and of a path; the first pass told before the

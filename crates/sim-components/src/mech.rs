@@ -1814,8 +1814,9 @@ impl Gearbox {
     /// `torque_arm` of a gear whose springs are those of the nut's place already (`at`), without the place's own force.
     fn torque_here(&self, [rotor_angle, rotor_speed, out_angle, out_speed]: [f64; 4], arm: f64) -> GearTorque {
         let (twist, e) = self.beyond(rotor_angle, out_angle);
-        // In the backlash the flanks are apart; without play they touch at zero twist too, where the hysteresis holds.
-        if e == 0.0 && (self.has_play() || self.hysteresis == 0.0) {
+        // In the backlash the flanks are apart; without play they touch at zero twist too, where the damper
+        // and the hysteresis act.
+        if e == 0.0 && self.has_play() {
             return GearTorque { output: 0.0, rotor: 0.0 };
         }
         let rate = rotor_speed / self.ratio - out_speed;
@@ -2449,6 +2450,17 @@ preload_n = 200.0
         assert!((t.output - 1e4 * 1e-4).abs() < 1e-9 && (t.rotor - t.output / 5.0).abs() < 1e-12);
         assert!((g.static_twist(1.0) - (1e-4 + 4e-4)).abs() < 1e-15);
         assert!((g.torque(5.0 * g.static_twist(-2.0), 0.0, 0.0, 0.0).output + 2.0).abs() < 1e-9);
+    }
+
+    /// A gear without play passes its damper's torque at zero twist too: by hand c (w_r / i - w_o) = 0.2 (5 / 5 - 0.4) =
+    /// 0.12 N m at the output, 0.024 at the rotor. Until 25 December 2026 it was 0 at exactly that twist, where a gear
+    /// without load stands, and the linear model there had no damping from it. With play the flanks are apart.
+    #[test]
+    fn a_gear_without_play_damps_at_zero_twist() {
+        let g = Gearbox { damping: 0.2, half_backlash: 0.0, ..gearbox() };
+        let t = g.torque(0.0, 5.0, 0.0, 0.4);
+        assert!((t.output - 0.12).abs() < 1e-15 && (t.rotor - 0.024).abs() < 1e-15, "{} {}", t.output, t.rotor);
+        assert_eq!(Gearbox { half_backlash: 4e-4, ..g }.torque(0.0, 5.0, 0.0, 0.4).output, 0.0);
     }
 
     /// By hand: a strain wave gear that lets go at 0.4 N m at the motor, M = 2 N m at its output, turned on against a held output. Its spring

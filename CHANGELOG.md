@@ -258,6 +258,7 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Gearbox stiffness curves in six configs, and arm mass and stiffness of the deltas D3 and H4, described different parts.
 - The time-optimal plan judged squared losses by a wrong limit; stop category 1 used a wrong torque; a path was not blended over a valve's segment; a dwell showed no progress.
 - A replayed trace in whole encoder counts starts where the machine stands.
+- Gear play: the gain at which a machine hammers in its play is found by runs in time, not by an estimate about 10 % off; the app's list of modes shows shape and frequency of the engaged gears; gears without play had no damping at zero twist.
 - PLC server: planning no longer stops the real-time loop, and after a crash its values are marked bad instead of standing still.
 - PLC server: RUSTSEC-2023-0071 (see [docs/plc.md](docs/plc.md)).
 - Browser page: a run could mix two configs, and old results stayed after a change.
