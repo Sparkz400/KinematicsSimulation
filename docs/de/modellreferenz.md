@@ -2465,7 +2465,7 @@ Da beide Bewegungen auf ihren Rampen sind, addieren sich die Geschwindigkeiten b
 
 ## Bahnplaner
 
-Quelle: [`path.rs`](../../crates/sim-components/src/path.rs). Beide Planer machen aus Geraden, Bögen und Splines Lagen zu Zeiten, eine je Profiltakt, die dann als Trajektorie laufen. Eine *Ecke* ist ein Übergang, an dem die Richtung um mehr als 1 mrad dreht; beide Planer halten dort, es sei denn, `profile.corner_tolerance_m` verrundet sie (unten).
+Quelle: [`path.rs`](../../crates/sim-components/src/path.rs) und `path/`. Beide Planer machen aus Geraden, Bögen und Splines Lagen zu Zeiten, eine je Profiltakt, die dann als Trajektorie laufen. Eine *Ecke* ist ein Übergang, an dem die Richtung um mehr als 1 mrad dreht; beide Planer halten dort, es sei denn, `profile.corner_tolerance_m` verrundet sie (unten).
 
 **Eckenverrundung (`profile.corner_tolerance_m`, `round_corners`).** Eine Ecke zwischen zwei Geraden mit den Richtungen t_a und t_b wird durch eine Kurve von d vor der Ecke bis d dahinter ersetzt, ein Polynom in u von 0 bis 2d:
 
@@ -2679,7 +2679,7 @@ Das Folgen der Lage gilt für den ersten und den zweiten Shaper; die Eigenformen
 
 ## Größen der Analyse
 
-Quelle: [`analysis.rs`](../../crates/sim-components/src/analysis.rs).
+Quelle: [`analysis.rs`](../../crates/sim-components/src/analysis.rs) und `analysis/`.
 
 **Was gemessen wird.** Bei einem Zyklus: Die Simulation startet den Zyklus und misst seinen zweiten Durchlauf, von dem Augenblick, in dem der erste Abschnitt zum zweiten Mal beginnt, bis zu dem, in dem er zum dritten Mal beginnt. Schaltet ein Antrieb vorher wegen Überspannung im Zwischenkreis ab, sind die Antriebe aus, und der Zyklus kommt nie dorthin: Die Zahlen sind dann die des Laufs von seinem Start bis zum Abschalten, `duration` ist diese Zeit, und die Last ist als abgeschaltet gekennzeichnet. Bei einer Bahn oder Trajektorie: von ihrem Start bis 0,3 s nach ihrem geplanten Ende.
 
@@ -2729,7 +2729,7 @@ Hinweise:
 
 - Der Bahnfehler betrachtet nur die Sollwerte der letzten halben Sekunde: das Stück der Bahn, in dessen Nähe das Werkzeug sein kann.
 - Benutzt werden die Sollwerte der Steuerung (nach dem Shaper, vor der Feldbusverzögerung), eine Feldbusverzögerung zeigt sich also im Schleppfehler.
-- Die Lebensdauern (`pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h`, `guide_life_h` in `analysis.rs`):
+- Die Lebensdauern (`pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h`, `guide_life_h` in `analysis/life.rs`):
 
   | Lebensdauer | Formel | Quelle |
   | --- | --- | --- |
@@ -2746,7 +2746,7 @@ Hinweise:
 
 ## Prüfurteile
 
-Quelle: `verdicts` in [`analysis.rs`](../../crates/sim-components/src/analysis.rs). Jedes Prüfurteil ist ein Wert gegen eine Grenze; es besteht, wenn Wert ≤ Grenze, außer wo anders angegeben. Eine Bemessung, die die Konfiguration weglässt, gibt kein Prüfurteil.
+Quelle: `verdicts` in [`analysis/judge.rs`](../../crates/sim-components/src/analysis/judge.rs). Jedes Prüfurteil ist ein Wert gegen eine Grenze; es besteht, wenn Wert ≤ Grenze, außer wo anders angegeben. Eine Bemessung, die die Konfiguration weglässt, gibt kein Prüfurteil.
 
 Je Motor:
 
@@ -3427,7 +3427,7 @@ Vereinfachungen (im Code nicht gekennzeichnet): der Sprung der Beschleunigung an
 
 ## Effektansichten
 
-Quellen: `losses` und `view_signals` (`loss_powers` und `effect_signals` der Maschine) in der `lib.rs` jeder Maschine; `Lugre::steady`, `Lugre::split` und die Funktionen `loss_power` in [`mech.rs`](../../crates/sim-components/src/mech.rs); `EnergyBudget`, `Tally`, `Comparison` und `compare_effect` in [`analysis.rs`](../../crates/sim-components/src/analysis.rs); `HeatedPart` und `Sim::scene` in [`sim.rs`](../../crates/sim-components/src/sim.rs); die Vereinbarungen `TORQUE_PARTS`, `LOSS_PREFIX`, `ENERGY_PARTS`, `FRICTION_SIGNALS`, `THERMAL_KINDS`, `TEMPERATURE_PREFIX` und die Methoden `friction_contacts`, `friction_curve`, `belt_sections` und `thermal_parts` in [`machine.rs`](../../crates/sim-core/src/machine.rs).
+Quellen: `losses` und `view_signals` (`loss_powers` und `effect_signals` der Maschine) in der `lib.rs` jeder Maschine; `Lugre::steady`, `Lugre::split` und die Funktionen `loss_power` in [`mech.rs`](../../crates/sim-components/src/mech.rs); `EnergyBudget`, `Tally`, `Comparison` und `compare_effect` in [`analysis.rs`](../../crates/sim-components/src/analysis.rs) und `analysis/`; `HeatedPart` und `Sim::scene` in [`sim.rs`](../../crates/sim-components/src/sim.rs); die Vereinbarungen `TORQUE_PARTS`, `LOSS_PREFIX`, `ENERGY_PARTS`, `FRICTION_SIGNALS`, `THERMAL_KINDS`, `TEMPERATURE_PREFIX` und die Methoden `friction_contacts`, `friction_curve`, `belt_sections` und `thermal_parts` in [`machine.rs`](../../crates/sim-core/src/machine.rs).
 
 Eine Maschine sagt den Effektansichten, was sie weiß, über Signale mit festen Namen und vier Methoden mit Vorgaben; eine Maschine, die nichts davon hat, läuft trotzdem, und die Ansichten sagen nichts über sie. Oberflächen und Analyse finden die Signale allein an ihren Namen.
 
@@ -3565,7 +3565,7 @@ Tests: `the_temperature_laws_follow_their_formulas` (die Faktoren bei festen Tem
 
 ### Thermischer Warmstart
 
-Quelle: `analyse_cycle_with` und `analyse_trajectory_with` in [`analysis.rs`](../../crates/sim-components/src/analysis.rs); `effects.thermal_warm_start`, in den mitgelieferten Konfigurationen ein. Er ist kein physikalischer Effekt, sondern wie die Analyse beginnt; er steht unter den Effekten, weil es jeder Schalter eines Laufs tut, die App ihn dort zeigt und eine Konfiguration ohne ihn weiterhin kalt beginnt. Bei thermischen Zeitkonstanten von 20 Minuten bis zu einer Stunde sieht ein Zyklus von Sekunden, aus dem Kalten analysiert, jedes Teil bei der Temperatur, mit der es begann: den Widerstand der Wicklung bei Umgebungstemperatur und mit `effects.thermal_feedback` die Reibung der Führungen und die Verluste der Getriebe kalt. Eine Maschine, die eine Auslegung beurteilt, läuft schon eine Weile.
+Quelle: `analyse_cycle_with` und `analyse_trajectory_with` in [`analysis/cycle.rs`](../../crates/sim-components/src/analysis/cycle.rs); `effects.thermal_warm_start`, in den mitgelieferten Konfigurationen ein. Er ist kein physikalischer Effekt, sondern wie die Analyse beginnt; er steht unter den Effekten, weil es jeder Schalter eines Laufs tut, die App ihn dort zeigt und eine Konfiguration ohne ihn weiterhin kalt beginnt. Bei thermischen Zeitkonstanten von 20 Minuten bis zu einer Stunde sieht ein Zyklus von Sekunden, aus dem Kalten analysiert, jedes Teil bei der Temperatur, mit der es begann: den Widerstand der Wicklung bei Umgebungstemperatur und mit `effects.thermal_feedback` die Reibung der Führungen und die Verluste der Getriebe kalt. Eine Maschine, die eine Auslegung beurteilt, läuft schon eine Weile.
 
 Die Übertemperaturen, die auf den Lauf zurückwirken, sind die der Wicklungen (mit `effects.winding_heating`: ihr Widerstand) und die der Getriebe und Führungen (mit `effects.thermal_feedback`). Wo es solche gibt, wiederholt sich der Zyklus:
 
@@ -3845,9 +3845,9 @@ Jede Stelle, an der der Code einen Kommentar `shortcut:` trägt (`git grep -n "s
 | --- | --- | --- |
 | [`sim-components/src/pneumatic.rs`](../../crates/sim-components/src/pneumatic.rs), Modul | Die letzten 0,5 % des Druckverhältnisses vor 1 im Strömungsgesetz der ISO 6358 sind eine Gerade durch null (`LINEAR`), nicht die Wurzel. | der laminare Bereich der ISO 6358-3, wenn ein Test gegen Messdaten die letzten 0,5 % eines Drucks braucht |
 | [`sim-components/src/mech.rs`](../../crates/sim-components/src/mech.rs), `Lugre::eval` | Borsten, die sich schneller als `BRISTLE_RATE_MAX` einschwängen, schwingen sich mit dieser Rate ein, ihre Kraft so skaliert, dass das Gleiten weiterhin das Niveau nimmt | den Reibungszustand implizit rechnen, wenn je zählt, was Borsten innerhalb von 10 µs tun |
-| [`sim-components/src/path.rs`](../../crates/sim-components/src/path.rs), `smoothed` | Die Durchläufe der Geschwindigkeitskurve enden bei einer Änderung von 1e-7 ihres Höchstwerts oder nach `CURVE_SWEEPS`; eine scharfe Senke konvergiert um etwa 1 % je Durchlauf | die Biegungen direkt lösen (eine Parabel um jede Senke), wenn die Senken einer Maschine mehr brauchen |
-| [`sim-components/src/analysis.rs`](../../crates/sim-components/src/analysis.rs), `repeating_peak` | Wo das Überlastabbild des Antriebs im Durchlauf abschaltete, senkte der Antrieb seinen Strom, und das Abbild ist in seinem Anfang nicht mehr linear; die Spitze ist die des Durchlaufs, wie er lief, korrigiert, als wäre es das (sie liegt ohnehin auf oder über der Abschaltung) | — (das Prüfurteil fällt in beiden Fällen durch) |
-| [`sim-components/src/analysis.rs`](../../crates/sim-components/src/analysis.rs), `life_modification_factor` | κ unter 0,1, wo ISO 281 keinen Beiwert gibt, wird als 0,1 genommen (a_ISO 0,1); über 4 als 4, wie es die Norm sagt | wenn eine Maschine ihre Lager so langsam mit so dünnem Schmierstoff betreibt |
+| [`sim-components/src/path/by_motors.rs`](../../crates/sim-components/src/path/by_motors.rs), `smoothed` | Die Durchläufe der Geschwindigkeitskurve enden bei einer Änderung von 1e-7 ihres Höchstwerts oder nach `CURVE_SWEEPS`; eine scharfe Senke konvergiert um etwa 1 % je Durchlauf | die Biegungen direkt lösen (eine Parabel um jede Senke), wenn die Senken einer Maschine mehr brauchen |
+| [`sim-components/src/analysis/tally.rs`](../../crates/sim-components/src/analysis/tally.rs), `repeating_peak` | Wo das Überlastabbild des Antriebs im Durchlauf abschaltete, senkte der Antrieb seinen Strom, und das Abbild ist in seinem Anfang nicht mehr linear; die Spitze ist die des Durchlaufs, wie er lief, korrigiert, als wäre es das (sie liegt ohnehin auf oder über der Abschaltung) | — (das Prüfurteil fällt in beiden Fällen durch) |
+| [`sim-components/src/analysis/life.rs`](../../crates/sim-components/src/analysis/life.rs), `life_modification_factor` | κ unter 0,1, wo ISO 281 keinen Beiwert gibt, wird als 0,1 genommen (a_ISO 0,1); über 4 als 4, wie es die Norm sagt | wenn eine Maschine ihre Lager so langsam mit so dünnem Schmierstoff betreibt |
 | [`sim-components/src/chain.rs`](../../crates/sim-components/src/chain.rs), `add_balance` | Die eigene Federrate eines Gewichtsausgleichs steht nicht in den Eigenformen der gehaltenen Achsen (`coupled_modes`): einige N/mm neben den N/µm eines Antriebs | — |
 | [`sim-core/src/balance.rs`](../../crates/sim-core/src/balance.rs), `with_weights` | Kein Impuls des Gestells von hier, wo ein Gegengewicht mitfährt oder an einem Hebel sitzt: Nur die Maschine weiß, wo es im Raum ist | — |
 | [`sim-components/src/gripper.rs`](../../crates/sim-components/src/gripper.rs), Modul | Das Produkt, das kippen kann, hat kein eigenes Trägheitsmoment | es ergänzen, wenn hohe Teile schnell gedreht werden |

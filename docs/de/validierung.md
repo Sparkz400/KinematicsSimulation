@@ -13,7 +13,7 @@ Die Testdateien, in den Tabellen so abgekürzt (die Kurznamen sind die der Modul
 | Kurz | Datei |
 | --- | --- |
 | core, sim-core | [`crates/sim-core/src/`](../../crates/sim-core/src) (`integrate.rs`, `testkit.rs`, `config.rs`), [`crates/sim-core/tests/config_props.rs`](../../crates/sim-core/tests/config_props.rs) |
-| mech, drive, profile, path, identify, analysis, joint, base, fault, gripper, ... | [`crates/sim-components/src/`](../../crates/sim-components/src) mit `mech.rs`, `drive.rs`, `profile.rs`, `path.rs`, `identify.rs`, `analysis.rs`, `joint.rs`, `base.rs`, `fault.rs`, `gripper.rs`, `stepper.rs`, `induction.rs`, `pneumatic.rs`, `stop.rs` und den eigenen Tests der übrigen Module; [`crates/sim-components/tests/`](../../crates/sim-components/tests) |
+| mech, drive, profile, path, identify, analysis, joint, base, fault, gripper, ... | [`crates/sim-components/src/`](../../crates/sim-components/src) mit `mech.rs`, `drive.rs`, `profile.rs`, `path.rs` (`path/`), `identify.rs`, `analysis.rs` (`analysis/`), `joint.rs`, `base.rs`, `fault.rs`, `gripper.rs`, `stepper.rs`, `induction.rs`, `pneumatic.rs`, `stop.rs` und den eigenen Tests der übrigen Module; [`crates/sim-components/tests/`](../../crates/sim-components/tests) |
 | axis, single axis | [`crates/machine-single-axis/src/tests.rs`](../../crates/machine-single-axis/src/tests.rs) |
 | gantry | [`crates/machine-t-gantry/src/tests.rs`](../../crates/machine-t-gantry/src/tests.rs) |
 | delta | [`crates/machine-delta-d3/src/tests.rs`](../../crates/machine-delta-d3/src/tests.rs) |

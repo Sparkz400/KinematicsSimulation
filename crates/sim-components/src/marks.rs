@@ -882,7 +882,7 @@ mod tests {
     /// Every check `analysis::verdicts` makes has a unit and the values behind its limit listed.
     #[test]
     fn every_check_of_the_verdicts_has_a_unit_and_its_limit_keys() {
-        let source = include_str!("analysis.rs");
+        let source = include_str!("analysis/judge.rs");
         let made: Vec<&str> = source
             .split("at_most(\"")
             .chain(source.split("at_least(\""))

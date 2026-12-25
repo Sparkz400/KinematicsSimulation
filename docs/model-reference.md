@@ -2458,7 +2458,7 @@ Because both moves are on their ramps, the speeds add up to no more than either 
 
 ## Path planners
 
-Source: [`path.rs`](../crates/sim-components/src/path.rs). Both planners turn lines, arcs and splines into poses at times, one per profile cycle, which then run as a trajectory. A *corner* is a junction where the direction turns by more than 1 mrad; both planners stop there, unless `profile.corner_tolerance_m` rounds it (below).
+Source: [`path.rs`](../crates/sim-components/src/path.rs) and `path/`. Both planners turn lines, arcs and splines into poses at times, one per profile cycle, which then run as a trajectory. A *corner* is a junction where the direction turns by more than 1 mrad; both planners stop there, unless `profile.corner_tolerance_m` rounds it (below).
 
 **Corner rounding (`profile.corner_tolerance_m`, `round_corners`).** A corner between two lines with directions t_a and t_b is replaced by a curve from d before the corner to d after it, a polynomial in u from 0 to 2d:
 
@@ -2672,7 +2672,7 @@ Following the pose applies to the first and the second shaper; the modes of `sha
 
 ## Analysis quantities
 
-Source: [`analysis.rs`](../crates/sim-components/src/analysis.rs).
+Source: [`analysis.rs`](../crates/sim-components/src/analysis.rs) and `analysis/`.
 
 **What is measured.** For a cycle: the simulation starts the cycle and measures its second pass, from the moment the first segment starts for the second time to the moment it starts for the third time. If a drive trips on DC link overvoltage before that, the drives are off and the cycle never gets there: the figures are then those of the run from its start to the trip, `duration` is that time, and the load is marked as tripped. For a path or trajectory: from its start to 0.3 s after its planned end.
 
@@ -2722,7 +2722,7 @@ Notes:
 
 - Path error looks only at the setpoints of the last half second: the piece of the path the tool can be near.
 - The setpoints used are the controller's (after shaping, before the fieldbus delay), so a fieldbus delay shows in the tracking error.
-- The lives (`pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h`, `guide_life_h` in `analysis.rs`):
+- The lives (`pulley_bearing_life_h`, `gearbox_life_h`, `gearbox_gearing_life_h`, `motor_bearing_life_h`, `guide_life_h` in `analysis/life.rs`):
 
   | Life | Formula | Source |
   | --- | --- | --- |
@@ -2739,7 +2739,7 @@ Notes:
 
 ## Verdicts
 
-Source: `verdicts` in [`analysis.rs`](../crates/sim-components/src/analysis.rs). Each verdict is a value against a limit; it passes if value ≤ limit, except where noted. A rating that the config leaves out gives no verdict.
+Source: `verdicts` in [`analysis/judge.rs`](../crates/sim-components/src/analysis/judge.rs). Each verdict is a value against a limit; it passes if value ≤ limit, except where noted. A rating that the config leaves out gives no verdict.
 
 Per motor:
 
@@ -3420,7 +3420,7 @@ Simplifications (not marked in the code): the acceleration step at the grip's en
 
 ## Effect views
 
-Sources: `losses` and `view_signals` (the machine's `loss_powers` and `effect_signals`) in each machine's `lib.rs`; `Lugre::steady`, `Lugre::split` and the `loss_power` functions in [`mech.rs`](../crates/sim-components/src/mech.rs); `EnergyBudget`, `Tally`, `Comparison` and `compare_effect` in [`analysis.rs`](../crates/sim-components/src/analysis.rs); `HeatedPart` and `Sim::scene` in [`sim.rs`](../crates/sim-components/src/sim.rs); the conventions `TORQUE_PARTS`, `LOSS_PREFIX`, `ENERGY_PARTS`, `FRICTION_SIGNALS`, `THERMAL_KINDS`, `TEMPERATURE_PREFIX` and the methods `friction_contacts`, `friction_curve`, `belt_sections` and `thermal_parts` in [`machine.rs`](../crates/sim-core/src/machine.rs).
+Sources: `losses` and `view_signals` (the machine's `loss_powers` and `effect_signals`) in each machine's `lib.rs`; `Lugre::steady`, `Lugre::split` and the `loss_power` functions in [`mech.rs`](../crates/sim-components/src/mech.rs); `EnergyBudget`, `Tally`, `Comparison` and `compare_effect` in [`analysis.rs`](../crates/sim-components/src/analysis.rs) and `analysis/`; `HeatedPart` and `Sim::scene` in [`sim.rs`](../crates/sim-components/src/sim.rs); the conventions `TORQUE_PARTS`, `LOSS_PREFIX`, `ENERGY_PARTS`, `FRICTION_SIGNALS`, `THERMAL_KINDS`, `TEMPERATURE_PREFIX` and the methods `friction_contacts`, `friction_curve`, `belt_sections` and `thermal_parts` in [`machine.rs`](../crates/sim-core/src/machine.rs).
 
 A machine tells the effect views what it knows through signals with fixed names and four methods with defaults; a machine that has none of them still runs, and the views say nothing about it. Front ends and the analysis find the signals by their names only.
 
@@ -3558,7 +3558,7 @@ Tests: `the_temperature_laws_follow_their_formulas` (the factors at fixed temper
 
 ### Thermal warm start
 
-Source: `analyse_cycle_with` and `analyse_trajectory_with` in [`analysis.rs`](../crates/sim-components/src/analysis.rs); `effects.thermal_warm_start`, on in the shipped configs. It is not a physical effect but how the analysis starts; it sits among the effects because every switch of a run does, the app shows it there, and a config without it keeps starting cold. With thermal time constants of 20 minutes to an hour, a cycle of seconds analysed from cold sees every part at the temperature it started with: the winding's resistance at ambient, and with `effects.thermal_feedback` the guides' friction and the gearboxes' losses cold. A machine that sizing judges has run for a while.
+Source: `analyse_cycle_with` and `analyse_trajectory_with` in [`analysis/cycle.rs`](../crates/sim-components/src/analysis/cycle.rs); `effects.thermal_warm_start`, on in the shipped configs. It is not a physical effect but how the analysis starts; it sits among the effects because every switch of a run does, the app shows it there, and a config without it keeps starting cold. With thermal time constants of 20 minutes to an hour, a cycle of seconds analysed from cold sees every part at the temperature it started with: the winding's resistance at ambient, and with `effects.thermal_feedback` the guides' friction and the gearboxes' losses cold. A machine that sizing judges has run for a while.
 
 The rises that act back on the run are the windings' (with `effects.winding_heating`: their resistance) and the gearboxes' and guides' (with `effects.thermal_feedback`). Where there are such rises, the cycle repeats:
 
@@ -3836,9 +3836,9 @@ Every place where the code carries a `shortcut:` comment (`git grep -n "shortcut
 | --- | --- | --- |
 | [`sim-components/src/pneumatic.rs`](../crates/sim-components/src/pneumatic.rs), module | The ISO 6358 flow law's last 0.5 % of pressure ratio before 1 is a straight line through zero (`LINEAR`), not the root. | ISO 6358-3's laminar region, if a test against measured data needs the last 0.5 % of a pressure |
 | [`sim-components/src/mech.rs`](../crates/sim-components/src/mech.rs), `Lugre::eval` | Bristles that would settle faster than `BRISTLE_RATE_MAX` settle at that rate, their force scaled so that sliding still takes the level | Step the friction state implicitly, if what bristles do within 10 µs ever matters |
-| [`sim-components/src/path.rs`](../crates/sim-components/src/path.rs), `smoothed` | The speed curve's sweeps stop at a change of 1e-7 of its highest or after `CURVE_SWEEPS`; a sharp dip converges by about 1 % a sweep | Solve the bends directly (a parabola around each dip) if a machine's dips need more |
-| [`sim-components/src/analysis.rs`](../crates/sim-components/src/analysis.rs), `repeating_peak` | Where the drive's overload image tripped in the pass, the drive lowered its current and the image is no longer linear in its start; the peak is that of the pass as it ran, corrected as if it were (it is at or above the trip anyway) | — (the verdict fails either way) |
-| [`sim-components/src/analysis.rs`](../crates/sim-components/src/analysis.rs), `life_modification_factor` | κ below 0.1, where ISO 281 gives no factor, is taken as 0.1 (a_ISO 0.1); above 4 as 4, as the standard says | If a machine runs its bearings that slowly with that thin a lubricant |
+| [`sim-components/src/path/by_motors.rs`](../crates/sim-components/src/path/by_motors.rs), `smoothed` | The speed curve's sweeps stop at a change of 1e-7 of its highest or after `CURVE_SWEEPS`; a sharp dip converges by about 1 % a sweep | Solve the bends directly (a parabola around each dip) if a machine's dips need more |
+| [`sim-components/src/analysis/tally.rs`](../crates/sim-components/src/analysis/tally.rs), `repeating_peak` | Where the drive's overload image tripped in the pass, the drive lowered its current and the image is no longer linear in its start; the peak is that of the pass as it ran, corrected as if it were (it is at or above the trip anyway) | — (the verdict fails either way) |
+| [`sim-components/src/analysis/life.rs`](../crates/sim-components/src/analysis/life.rs), `life_modification_factor` | κ below 0.1, where ISO 281 gives no factor, is taken as 0.1 (a_ISO 0.1); above 4 as 4, as the standard says | If a machine runs its bearings that slowly with that thin a lubricant |
 | [`sim-components/src/chain.rs`](../crates/sim-components/src/chain.rs), `add_balance` | A balancer spring's own rate is not in the held modes (`coupled_modes`): some N/mm beside a drive's N/µm | — |
 | [`sim-core/src/balance.rs`](../crates/sim-core/src/balance.rs), `with_weights` | No frame momentum from here where a counterweight rides along or sits on a lever: only the machine knows where that is in space | — |
 | [`sim-components/src/gripper.rs`](../crates/sim-components/src/gripper.rs), module | The product that may tip has no moment of inertia of its own | Add it when tall parts are turned fast |
