@@ -757,12 +757,12 @@ fn the_cranes_second_shaper_is_its_upper_swing_not_the_bounce() {
 }
 
 /// The margin across a gearbox's play (`play_margin`, the describing function's) on the five-bar's tool turn, whose
-/// loop hammers across its 1 arcmin play at 0.08 N m s/rad (650 Hz): there it reads -4.18 dB, at the shipped 0.033
-/// +3.56 dB, both saying the loop hammers from 0.0494 to 0.0497 (the loop gain is kv times the rest). That is the
-/// swing with the rotor's friction faded; the time run with the friction off (`backlash_hammering`, bisected: quiet at
-/// 0.04758, hammering at 0.04797) hammers within 5 % of it, quiet at 0.95 times it and hammering at 1.05 times. With
-/// the friction on it hammers only from 0.078 (the friction still damps a swing of some rad/s at the rotor). The arms'
-/// loops, whose play hardly opens, read 7.46 and 7.68 dB.
+/// loop hammers across its 1 arcmin play at 0.08 N m s/rad (690 Hz): there it reads -4.28 dB, at the shipped 0.033
+/// +3.44 dB, both saying the loop hammers from 0.049 (the loop gain is kv times the rest). Both with the rotor's
+/// friction at its high bound, 0.1 N m: with the config's 0.05 the loop at 0.08 swings under the test torque already,
+/// and nothing is measured. That is the swing with the rotor's friction faded; the time run with the friction off
+/// (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at 1.05 times. With the
+/// config's friction it hammers between 0.06 and 0.07 (the friction still damps a swing of some rad/s at the rotor).
 #[test]
 fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     use sim_components::analysis::{backlash_hammering, velocity_loop_margins};
@@ -770,6 +770,7 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     let at = |kv: f64, friction: bool| {
         let mut cfg = entry.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
+        cfg.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
         if !friction {
             for key in ["joint_friction", "motor_friction", "gearbox_drag", "motor_stiction", "iron_loss"] {
                 cfg.set_text(&format!("effects.{key} = false")).unwrap();

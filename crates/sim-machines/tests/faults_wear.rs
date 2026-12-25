@@ -129,8 +129,14 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
         .collect();
     for entry in MACHINES.iter().copied().chain(files) {
         for rule in wear::rules() {
+            // Its named parts' values in and the names out, or they would write over the values scaled by hand.
+            let mut base = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+            for part in ["motor", "gearbox", "drive", "belt", "axis"] {
+                if base.get(&format!("parts.{part}")).is_ok() {
+                    base.set_text(&format!("parts.{part} = \"\"")).unwrap();
+                }
+            }
             // With the effects the rule needs on, where the machine has them (a few are off as shipped).
-            let mut base = entry.config();
             for effect in &rule.needs_any {
                 if base.bool(&format!("effects.{effect}")).is_ok() {
                     base.set_text(&format!("effects.{effect} = true")).unwrap();
