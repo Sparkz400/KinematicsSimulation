@@ -291,8 +291,13 @@ fn with_via_point(entry: &MachineEntry) -> Config {
 
 fn demanding(entry: &MachineEntry) -> Config {
     let mut cfg = with_via_point(entry);
-    // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good). The weak drive keeps half as much again as holding the start pose takes
-    // (0.3 N m on the belt machines; the delta's arms need 0.52 N m held up, with less they lie on their stops).
+    // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good).
+    // The weak drive keeps half as much again as holding the start pose takes (0.3 N m on the belt machines; the
+    // delta's arms need 0.52 N m held up, with less they lie on their stops), of the motors that take the common peak
+    // (a planar motor's lift has a peak of its own).
+    let own: Vec<bool> = (1..=(entry.build)(&cfg).unwrap().motors().len())
+        .map(|k| cfg.get(&format!("drive.{k}.peak_torque_nm")).is_ok())
+        .collect();
     if cfg.get("belt.pretension_n").is_ok() && !(entry.build)(&cfg).unwrap().belt_sections().is_empty() {
         cfg.set_text("belt.pretension_n = 20.0").unwrap();
     }
@@ -300,13 +305,14 @@ fn demanding(entry: &MachineEntry) -> Config {
         let machine = (entry.build)(&cfg).unwrap();
         let mut torque = vec![0.0; machine.motors().len()];
         machine.equilibrium(&cfg.f64s("start.pose").unwrap(), &mut Vec::new(), &mut torque);
-        torque.iter().fold(0.0f64, |m, t| m.max(t.abs()))
+        (0..torque.len()).filter(|&k| !own[k]).fold(0.0f64, |m, k| m.max(torque[k].abs()))
     };
     // And at least half the smallest motor peak of the default cycle, so that the drive still moves a machine whose
     // friction takes more than 0.3 N m (the screw's nut and guides) or whose motor values are in N (the linear motor).
     let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &entry.config()).unwrap())
         .unwrap();
-    let peak = load.motors.iter().map(|m| m.peak_torque).fold(f64::INFINITY, f64::min);
+    let peak = (0..load.motors.len()).filter(|&k| !own[k]).map(|k| load.motors[k].peak_torque);
+    let peak = peak.fold(f64::INFINITY, f64::min);
     cfg.set_text(&format!("drive.peak_torque_nm = {:?}", 0.3f64.max(1.5 * hold).max(0.5 * peak))).unwrap();
     // 100 V at the winding; or the DC link that gives three quarters of the back EMF at the cycle's top motor speed, where
     // 100 V would hold the motor far below it all the time (the screw's 251 rad/s need 220 V), so that no switch shows.
@@ -420,6 +426,14 @@ fn switching_an_effect_changes_the_traces_within_one_cycle(entry: &'static Machi
             "effects.gearbox_stiffness_curve" => ["gearbox.stiffness_k2_nm_rad", "gearbox.stiffness_k3_nm_rad"]
                 .iter()
                 .all(|k| base.f64(k).unwrap() == base.f64("gearbox.stiffness_nm_rad").unwrap()),
+            // Coils without iron: the torque constant at the highest current is the one at the rated current.
+            "effects.torque_saturation" => (0..=machine.motors().len()).all(|k| {
+                let of = |key: &str| base.f64(&if k == 0 { format!("motor.{key}") } else { format!("motor.{k}.{key}") });
+                match (of("torque_constant_nm_a"), of("torque_constant_at_max_current_nm_a")) {
+                    (Ok(rated), Ok(peak)) => rated == peak,
+                    _ => k > 0,
+                }
+            }),
             "effects.gravity" => unloaded,
             "effects.part_heating" | "effects.thermal_feedback" => cold,
             "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending.wall_m").is_err(),
@@ -585,10 +599,15 @@ const UNREAD: [(usize, &str); 5] = [
 /// never down on the floor (crane.floor_height_m 0.5). On machine 30 a run with the voltage limit or field
 /// weakening off from its start is the same bit for bit; they passed here only because a reload set its coils' temperatures back to 0
 /// (22 December 2026). A belt conveyor's friction (35) stops it before its drive has to brake, and a planar motor's coils (36)
-/// take more to hold the mover up than its axes brake with, on one link: no braking resistor ever burns. As on the crane, its
-/// weak drive keeps 1.5 times what holds the mover up, 16.7 N, for its x and y too, which need 9.8 N.
-const CANNOT_ACT: [(usize, &str); 16] = [
-    (36, "effects.drive_current_limit"),
+/// take more to hold the mover up than its axes brake with, on one link: no braking resistor ever burns. Nor does its 48 V
+/// link limit it: its coils of 1.8 ohm take 6.6 V to hold the mover up and some 5 V to push it along x with the weak drive.
+/// A wafer arm (23) keeps its cycle on the weak drive's 0.3 N m within the 100 V at its derived winding; on 0.6 N m or a 40 V
+/// link the voltage limit acts from its first 0.12 s (25 December 2026).
+const CANNOT_ACT: [(usize, &str); 19] = [
+    (23, "effects.voltage_limit"),
+    (23, "effects.field_weakening"),
+    (36, "effects.voltage_limit"),
+    (36, "effects.field_weakening"),
     (35, "effects.braking_resistor_heating"),
     (36, "effects.braking_resistor_heating"),
     (30, "effects.voltage_limit"),
@@ -1177,11 +1196,13 @@ fn the_regenerative_supply_shows_in_the_apps_tables(entry: &'static MachineEntry
     let tables = model.cycle_tables();
     let (motors, checks) = (&tables[1], &tables[2]);
     // On a shared link the motors that hold a floating mover up take what the others brake with (a planar motor's 25 W of
-    // copper loss against a few watts): nothing gets to the mains.
-    let copper = load.budget.as_ref().unwrap().rows.iter().filter(|r| r.id.starts_with("copper."));
+    // copper loss against a few watts): nothing gets to the mains, or a few mJ of a peak.
+    let rows = &load.budget.as_ref().unwrap().rows;
+    let copper = rows.iter().filter(|r| r.id.starts_with("copper."));
     let held: f64 = copper.map(|r| r.energy).sum::<f64>() / load.duration;
     let braking: f64 = load.motors.iter().map(|m| m.peak_regenerated_power).sum();
-    let taken = cfg.bool("effects.shared_dc_link").unwrap() && braking < held;
+    let none = rows.iter().all(|r| r.id != "mains" || r.energy == 0.0);
+    let taken = cfg.bool("effects.shared_dc_link").unwrap() && braking < held && none;
     for (k, m) in load.motors.iter().enumerate() {
         assert!(
             (m.mains_energy > 0.0 || taken && m.mains_energy == 0.0)
@@ -2637,13 +2658,13 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
     // Per axis four values; in the motors' coordinates four per motor (no payload's factor: the gripper is empty), and
     // on the SCARA and the arm the links' values the trace tells apart, by the link's name.
     let (owners, quantities, first) = if per_axis {
-        // An axis the trace moves for less than 0.2 s one way has no fit (a planar motor's lift of 1.5 mm, its idle tilt).
-        let ways = |rates: &[Vec<f64>; 2]| {
-            let top = rates[0].iter().fold(0.0, |m: f64, v| m.max(v.abs()));
-            let way = |sign: f64| rates[0].iter().filter(|v| sign * **v > 0.05 * top).count();
-            way(1.0).min(way(-1.0))
+        // An axis whose every move one way is over within the fit's window of twice 40 ms, or that stands, has no fit (a
+        // planar motor's lift of 1.5 mm in 73 ms, its idle tilt).
+        let short = |i: usize| {
+            let slow = 0.05 * model.session.axes[i].max_vel;
+            let way = |sign: f64| measured.tool_rates[i][0].windows(80).any(|w| w.iter().all(|v| sign * v > slow));
+            !(way(1.0) && way(-1.0))
         };
-        let short = |i: usize| ways(&measured.tool_rates[i]) < 200;
         let shown = |key: &str| fitted.iter().any(|r| r[0].starts_with(&format!("{} · ", model.tr.tr(key))));
         let axes = model.session.axes.iter().enumerate();
         (
@@ -2667,9 +2688,12 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
         .collect();
     // After an axis's four values the friction beyond its sliding level where the trace tells it, as on the command
     // line: each at most once per axis, a number and its error.
+    let turning = ["held-torque-nm", "breakaway-torque-nm", "presliding-stiffness-nm-rad"].map(String::from);
     let detail_labels: Vec<String> = sim_components::identify::FRICTION_DETAILS
         .iter()
-        .map(|q| model.tr.tr(&format!("ui-trace-{}", q.replace('_', "-"))).to_string())
+        .map(|q| q.replace('_', "-"))
+        .chain(turning)
+        .map(|q| model.tr.tr(&format!("ui-trace-{q}")).to_string())
         .collect();
     let is_detail = |r: &Vec<String>| detail_labels.iter().any(|l| r[0].ends_with(l.as_str()));
     for detail in fitted.iter().skip(1).filter(|r| is_detail(r)) {
@@ -2686,8 +2710,9 @@ fn a_trace_is_replayed_and_fitted_in_the_app(entry: &'static MachineEntry) {
         .filter(|r| !link_labels.iter().any(|l| r[0].ends_with(l.as_str())) && !is_detail(r))
         .count();
     assert_eq!(own_rows, 4 * owners.len(), "{}: {fitted:?}", entry.id);
+    let turns = |owner: &str| per_axis && model.session.axes.iter().any(|a| a.key == owner && a.unit == "rad");
     for owner in &owners {
-        for quantity in quantities {
+        for quantity in if turns(owner) { ["Moved inertia [kg m²]", "Coulomb friction [N m]"] } else { quantities } {
             let cells = row(fitted, &format!("{} · {quantity}", model.tr.tr(owner)));
             let (config, fit, error) = (number(&cells[0]), number(&cells[1]), number(&cells[2]));
             // Within three standard errors, as on the command line
@@ -4046,6 +4071,8 @@ fn the_thermal_belt_and_comparison_views_show_the_simulation(entry: &'static Mac
     // N on a linear motor (the linear-motor axis, a track's movers); a machine with both kinds has a view of each (the
     // planar motor's three forces and three torques).
     let motors = model.session.motors.len();
+    let machine = (entry.build)(&model.config).unwrap();
+    let contacts = machine.friction_contacts().len();
     let mut shown = 0;
     for (linear, torque_unit) in [(true, "N"), (false, "N m")] {
         let of_unit: Vec<usize> = (0..motors).filter(|&k| model.motor_is_linear(k) == linear).collect();
@@ -4079,7 +4106,13 @@ fn the_thermal_belt_and_comparison_views_show_the_simulation(entry: &'static Mac
             let i = found.signals.iter().position(|s| s.id == format!("motor.{}.torque", motor.id)).unwrap();
             let (peak, rms) = found.difference(i);
             let cells = row(&compare.table, name);
-            assert!(shows(&cells[0], peak) && shows(&cells[1], rms) && peak > 0.0 && on != off, "{cells:?}");
+            // A joint without friction (a mover's lift and its turns, in the air) has nothing to compare.
+            let floats = contacts == motors && machine.friction_curve(k, 1.0, 1.0) == [0.0; 3];
+            assert!(
+                shows(&cells[0], peak) && shows(&cells[1], rms) && (peak > 0.0 && on != off || floats),
+                "{}: {name} {cells:?}",
+                entry.id
+            );
             shown += 1;
         }
     }

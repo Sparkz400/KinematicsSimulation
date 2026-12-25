@@ -1179,11 +1179,12 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // Per axis four values; in the motors' coordinates four per motor, and no payload's factor without a payload; on
         // the SCARA and the arm then the links' values the trace tells apart.
         let (count, checked) = if per_axis {
-            // An axis the trace moves for less than 0.2 s one way has none (a planar motor's lift of 1.5 mm, its idle tilt).
+            // An axis whose every move one way is over within the fit's window of twice 40 ms, or that stands, has none
+            // (a planar motor's lift of 1.5 mm in 73 ms, its idle tilt).
             let fitted = sim.machine.axes().iter().zip(&measured.tool_rates).filter(|(axis, rates)| {
-                let top = rates[0].iter().fold(0.0, |m: f64, v| m.max(v.abs()));
-                let way = |sign: f64| rates[0].iter().filter(|v| sign * **v > 0.05 * top).count();
-                way(1.0).min(way(-1.0)) >= 200 || fit.iter().any(|r| r[1] == axis.id)
+                let slow = 0.05 * axis.max_vel;
+                let way = |sign: f64| rates[0].windows(80).any(|w| w.iter().all(|v| sign * v > slow));
+                way(1.0) && way(-1.0) || fit.iter().any(|r| r[1] == axis.id)
             });
             (fitted.count(), ["moved_mass_kg", "coulomb_friction_n"])
         } else {

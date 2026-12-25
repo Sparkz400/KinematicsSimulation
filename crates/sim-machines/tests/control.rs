@@ -568,15 +568,18 @@ fn every_effect_switch_changes_the_traces() {
         // switch matters; a weak drive and a low bus voltage (100 V at the winding), so that the torque and
         // voltage limits matter; a via point, so that corner blending matters.
         let mut base = with_via_point(entry);
-        // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good). The weak drive keeps half as much again as holding the start pose takes
-        // (0.3 N m on the gantries; the delta's arms need 0.52 N m held up, and with less they lie on their stops, where
-        // no motor turns fast enough to meet the voltage limit), and at least 0.3 / 3.8 of its peak torque (0.3 N m on
-        // the gantries' 3.8): enough to move an axis against its friction (a screw's preload drags with 0.34 N m).
+        // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good).
+        // The weak drive keeps half as much again as holding the start pose takes (0.3 N m on the gantries; the
+        // delta's arms need 0.52 N m held up, and with less they lie on their stops, where no motor turns fast enough
+        // to meet the voltage limit), and at least 0.3 / 3.8 of its peak torque (0.3 N m on the gantries' 3.8): enough
+        // to move an axis against its friction (a screw's preload drags with 0.34 N m).
         let hold = {
             let machine = (entry.build)(&base).unwrap();
             let mut torque = vec![0.0; machine.motors().len()];
             machine.equilibrium(&base.f64s("start.pose").unwrap(), &mut Vec::new(), &mut torque);
-            torque.iter().fold(0.0f64, |m, t| m.max(t.abs()))
+            // Of the motors that take the common peak (a planar motor's lift has a peak of its own).
+            let common = |k: &usize| base.get(&format!("drive.{}.peak_torque_nm", k + 1)).is_err();
+            (0..torque.len()).filter(common).fold(0.0f64, |m, k| m.max(torque[k].abs()))
         };
         let peak = format!(
             "drive.peak_torque_nm = {:?}",
@@ -713,6 +716,14 @@ fn every_effect_switch_changes_the_traces() {
             "effects.gearbox_stiffness_curve" => ["gearbox.stiffness_k2_nm_rad", "gearbox.stiffness_k3_nm_rad"]
                 .iter()
                 .all(|k| base.f64(k).unwrap() == base.f64("gearbox.stiffness_nm_rad").unwrap()),
+            // Coils without iron: the torque constant at the highest current is the one at the rated current.
+            "effects.torque_saturation" => (0..=hold(&base).len()).all(|k| {
+                let of = |key: &str| base.f64(&if k == 0 { format!("motor.{key}") } else { format!("motor.{k}.{key}") });
+                match (of("torque_constant_nm_a"), of("torque_constant_at_max_current_nm_a")) {
+                    (Ok(rated), Ok(peak)) => rated == peak,
+                    _ => k > 0,
+                }
+            }),
             "effects.gravity" => unloaded,
             "effects.part_heating" | "effects.thermal_feedback" => cold,
             // The links' bending on a machine without links (the joint kit's slides and table).
@@ -789,6 +800,8 @@ fn every_effect_switch_changes_the_traces() {
             ("effects.link_bending_reaction", &["effects.link_bending = true".into()]),
             ("effects.belt_pulley_conduction", &["effects.part_heating = true".into()]),
         ];
+        // Every switch without an effect, not the first alone.
+        let mut unchanged = Vec::new();
         for effect in effects {
             let (from, own);
             let reference = match through.iter().find(|(e, _)| *e == effect) {
@@ -804,8 +817,11 @@ fn every_effect_switch_changes_the_traces() {
             };
             let mut flipped = from.clone();
             flipped.set_text(&format!("{effect} = {}", !from.bool(&effect).unwrap())).unwrap();
-            assert!(differs(&flipped, reference), "{}: flipping {effect} changed nothing", entry.id);
+            if !differs(&flipped, reference) {
+                unchanged.push(effect);
+            }
         }
+        assert!(unchanged.is_empty(), "{}: flipping {unchanged:?} changed nothing", entry.id);
     });
 }
 
@@ -851,6 +867,9 @@ const UNREAD: &[(&str, &str)] = &[
 /// 540 V bus and drive currents replace the weak drive and the low bus: it uses 14 % of its torque and reaches 180 V of
 /// 661 V. The flying saw's 65 kg on the weak drive's 1.18 N m never get fast enough for the voltage limit: 72 V at most
 /// of 100 V. The disc cam's cycle takes 69 % of the weak drive's torque.
+/// A belt conveyor's friction stops it before its drive has to brake, and a planar motor's coils take more to hold the
+/// mover up than its axes brake with, on one link: no braking resistor ever burns. Nor does the planar motor's 48 V link
+/// limit it: its coils of 1.8 ohm take 6.6 V to hold the mover up and some 5 V to push it along x with the weak drive.
 const CANNOT_ACT: &[(&str, &str)] = &[
     // One reversing axis, and its pass takes 6 s: the segment with a via point comes after the test's 4 s.
     ("winder", "effects.corner_blending"),
@@ -861,6 +880,10 @@ const CANNOT_ACT: &[(&str, &str)] = &[
     ("flying-saw", "effects.voltage_limit"),
     ("flying-saw", "effects.field_weakening"),
     ("disc-cam", "effects.torque_limit"),
+    ("belt-conveyor", "effects.braking_resistor_heating"),
+    ("planar-motor", "effects.braking_resistor_heating"),
+    ("planar-motor", "effects.voltage_limit"),
+    ("planar-motor", "effects.field_weakening"),
 ];
 
 /// What one pass of the cycle looks like on the setpoint side.
