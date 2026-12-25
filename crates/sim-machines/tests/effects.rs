@@ -80,6 +80,15 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
     if entry.id == machine_t_gantry::ENTRY.id {
         out.push(("EXCT-30".into(), sim_components::load_config(entry, machine_t_gantry::EXCT_30_CONFIG).unwrap()));
     }
+    // A cycle of more than ten moves is cut to its first four: a stacker crane's double cycle takes 35 s, a dozen times over
+    // here, and its first four (reach out, lift, take in, travel and hoist together) load every drive as the rest do. Its
+    // whole cycle runs in its own verdicts.
+    for (_, cfg) in &mut out {
+        let moves = cfg.array("cycle.segment").cloned().unwrap_or_default();
+        if moves.len() > 10 {
+            cfg.set("cycle.segment", toml::Value::Array(moves[..4].to_vec())).unwrap();
+        }
+    }
     out
 }
 
@@ -226,9 +235,13 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate(entry: &Machine
         let efficiency = 0.98;
         let regenerated: f64 = load.motors.iter().map(|m| m.energy_regenerated).sum();
         if shared.contains(&name) {
+            // Nothing at all where the drives that hold a floating mover up take more than the others brake with: a planar
+            // motor of 1.13 kg stands on 11.1 N, some 25 W in its coils, and brakes with a few watts.
+            let copper: f64 = budget.rows.iter().filter(|r| r.id.starts_with("copper.")).map(|r| r.energy).sum();
+            let braking: f64 = load.motors.iter().map(|m| m.peak_regenerated_power).sum();
             assert!(
-                mains <= efficiency * regenerated + 1e-9 && mains > 0.0,
-                "{name}: {mains} J fed back of {regenerated} J"
+                mains <= efficiency * regenerated + 1e-9 && (mains > 0.0 || braking < copper / load.duration),
+                "{name}: {mains} J fed back of {regenerated} J, at most {braking} W beside {copper} J in the windings"
             );
         } else {
             // The budget starts a step later than the motors' figures (see `analyse_cycle`): to what one step at the line

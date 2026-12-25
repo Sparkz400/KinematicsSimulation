@@ -940,7 +940,6 @@ pub fn attach(
             }
             let axis = AxisInfo { min: 0.0, max: c.stroke, ..axis.clone() };
             c.servo = Some(Servo::from_config(cfg, &n.values)?);
-            c.servo_ready();
             axes.push(axis);
             driven.push(k);
         }

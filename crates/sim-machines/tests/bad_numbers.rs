@@ -88,6 +88,8 @@ struct Tally {
     refused: usize,
     ran: usize,
     defects: Vec<String>,
+    /// The case that took longest, s.
+    slowest: (f64, String),
 }
 
 /// One damaged config: refused, or `STEPS` steps of the cycle with finite signals; a panic is a defect. A damage to
@@ -101,6 +103,7 @@ fn try_config(
     tally: &mut Tally,
 ) {
     let text = toml::to_string(doc).expect("a TOML table is written as text");
+    let start = std::time::Instant::now();
     let outcome = std::panic::catch_unwind(|| {
         // A machine file is checked by its netlist when the simulation is built; a crate's config against its schema.
         let cfg = if machine_file { Config::parse(&text) } else { load_config(entry, &text) };
@@ -125,6 +128,10 @@ fn try_config(
         }
         Some(sim.state.iter().all(|v| v.is_finite()))
     });
+    let took = start.elapsed().as_secs_f64();
+    if took > tally.slowest.0 {
+        tally.slowest = (took, what.to_string());
+    }
     match outcome {
         Err(_) => tally.defects.push(format!("{what}: panics")),
         Ok(Some(false)) => tally.defects.push(format!("{what}: accepted, signals not finite")),
@@ -181,11 +188,12 @@ fn check(name: &str, entry: &'static MachineEntry, machine_file: bool, text: &st
     }
     let _ = std::panic::take_hook();
     eprintln!(
-        "{name}: {} refused, {} ran, {} defects in {:.1} s",
+        "{name}: {} refused, {} ran, {} defects in {:.1} s, the slowest {:?}",
         tally.refused,
         tally.ran,
         tally.defects.len(),
-        start.elapsed().as_secs_f64()
+        start.elapsed().as_secs_f64(),
+        tally.slowest
     );
     assert!(tally.defects.is_empty(), "{} defects:\n{}", tally.defects.len(), tally.defects.join("\n"));
 }
