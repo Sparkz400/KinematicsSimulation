@@ -379,8 +379,8 @@ braking_module = false
 
 # The quills' joints 3 and 7 and the flanges' 4 and 8 have smaller motors than the arms' 1, 2, 5 and 6, as a real SCARA
 # has (their own tables over the shared ones above, catalog::motor_config). [catalogue] 1FK2104-5AF, 2.4 N m static,
-# 7.5 N m maximum, rotor 0.56 kg cm2, on an S210 6SL3210-5HE10-8UF0 (2.3 A rated, 7.6 A maximum). [estimate] the brake, the flange's
-# strain wave gear of size 14 and the velocity gains scaled by the inertia at the motor.
+# 7.5 N m maximum, rotor 0.56 kg cm2, on an S210 6SL3210-5HE10-8UF0 (2.3 A rated, 7.6 A maximum). [estimate] the brake,
+# the flange's strain wave gear of size 14 and the velocity gains scaled by the inertia at the motor.
 [parts.3]
 motor = "1FK2104-5AF"
 drive = "6SL3210-5HE10-8UF0"
@@ -430,7 +430,8 @@ ratio = 80.0
 ratio = 80.0
 
 # With effects.gearbox_stiffness_curve: one stiffness each, K2 = K3 = K1: joints 3 and 7 their screws'
-# couplings', joints 4 and 8 (7000 N m/rad) an estimate of its own (Harmonic Drive's CSF-14 at ratio 50: K1 3.4e3, K2 4.7e3, K3 5.7e3).
+# couplings', joints 4 and 8 (7000 N m/rad) an estimate of its own (Harmonic Drive's CSF-14 at ratio 50: K1 3.4e3,
+# K2 4.7e3, K3 5.7e3).
 [gearbox.3]
 ratio = 1.0
 stiffness_k2_nm_rad = 40000.0
