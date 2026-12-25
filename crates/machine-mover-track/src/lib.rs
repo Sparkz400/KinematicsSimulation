@@ -720,8 +720,8 @@ impl Mechanism for Movers {
     /// From above: the motor segments along the centre line (`MoverTrack::scene` shades them by their warmth) and the rail
     /// outside them on the machine's bed; the movers on the rail as the motor parts (their coils' warmth shows on them), each on
     /// its rollers, its magnets along the segments, with its payload. A mover stands as its rollers do.
-    fn scene(&self, q: &[f64], _rotors: &[f64], _rotor_speeds: &[f64], out: &mut Scene) {
-        use sim_core::draw::{self, FLAT, about, add, apply};
+    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        use sim_core::draw;
         let t = &self.track;
         let at = |s: f64| {
             let p = t.point(s);
@@ -756,6 +756,12 @@ impl Mechanism for Movers {
             let way = [beside(middle, -0.018, 0.0), beside(middle, -0.05, 0.0), beside(middle, -0.06, -0.008)];
             draw::motor_cable(&mut out.parts, &way);
         }
+        self.solids(q, rotors, rotor_speeds, out);
+    }
+    /// The movers alone: the live check of the obstacles looks at them every step.
+    fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
+        use sim_core::draw::{FLAT, about, add, apply};
+        let steel = [0.7, 0.7, 0.74];
         let colours = [[0.85, 0.45, 0.1], [0.2, 0.5, 0.85], [0.25, 0.7, 0.3], [0.8, 0.25, 0.3], [0.6, 0.35, 0.75]];
         for (k, &s) in q.iter().enumerate().take(self.n()) {
             let (p, theta) = self.place(s);
