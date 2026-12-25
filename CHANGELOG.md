@@ -267,6 +267,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Measuring runs: a constant torque is added to the replayed one and reported with its error; it hid smaller errors and was never reported.
 - Error budget: the lever and the second way for the screw have the shaft in them; encoder steps and noise are no longer counted a second time in the swing at the stop.
 - A URDF link that moves and has no mass is refused; it weighed 0 without a word.
+- A machine file whose bodies nest the same rotary axes the other way round is refused; drawing it ended the program.
+- The 3D view: the portals' heads, motors and tables no longer go through their own beam; gantry cables run in energy chains.
+- The app's list of modes pairs shape and frequency by the shape, or says that there is none.
 - A STEP file without a length unit is still read as millimetres, but the command line, the app and Python say so.
 - One run of a line has no "± 0" any more, and runs that lost nothing give an upper bound.
 - `gripper-hold` is judged without `effects.gripper_time` too, or names what is missing.
