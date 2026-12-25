@@ -137,7 +137,7 @@ Verweilen auf einer Bahn (wie in der Tabelle der App). Die Fehler des Werkzeugor
 ohne Achse in m, die Fehler seiner Drehung (in rad) an einer ohne Achse in rad. Eine 0, die bleibt, ist gemessen: ein
 Bremswiderstand, der nie zuschaltete, ein Riemen, der nie durchhing.
 
-Die Zahlen stimmen mit denen der Kommandozeile auf vier bis fünf gültige Stellen überein, nicht bitgenau: WebAssembly
+Die Zahlen stimmen mit denen der Kommandozeile auf drei bis vier gültige Stellen überein, nicht bitgenau: WebAssembly
 rechnet `sin`, `exp` und Ähnliches mit Rusts libm, der native Build mit der Mathematikbibliothek der Plattform, und die
 Simulation verstärkt die Unterschiede im letzten Bit. Ein
 gemessenes Beispiel: 0,4600761 N m Spitzenmoment im Browser gegen 0,4601061 N m aus `sim-cli`. Ein Urteil nahe an seiner
@@ -291,7 +291,7 @@ Zeile gegen `verdict_bands` und `catalog::search`, die Zeilen eines gefundenen M
 Auslegungsprüfung, der Bericht ein PDF; die Schieberegler der einfachen Ansicht an ihren Enden, ein Fehler hinein und
 heraus, die Ampel, „Mach, dass es klappt“ an einer defekten Maschine; jeder Text der Seite in beiden Sprachen. Und das gebaute `sim_wasm.wasm` in Node gegen die nativen Zahlen gerechnet
 (`the_wasm_build_agrees_with_the_native_numbers`): Werte, Grenzen und Reserven der Prüfurteile, Zykluszeit und die
-Spitzen- und Effektivwerte der Scopes je Signal am T-Portal und an der CoreXY-Datei auf 1e-4 relativ; er besteht mit
+Spitzen- und Effektivwerte der Scopes je Signal am T-Portal und an der CoreXY-Datei, Effektivwerte und Zykluszeit auf 3e-4, Werte und Reserven auf 1e-3, Spitzen auf 3e-3; er besteht mit
 einem Hinweis, wo das Modul nicht gebaut ist oder Node fehlt (der CI-Job `wasm` baut das Modul vor seinen Tests).
 
 Der numerische Fehler Zeile für Zeile gegen `numerics::study`, am Zyklus und an einem Pfad; der erste Durchlauf vor der
