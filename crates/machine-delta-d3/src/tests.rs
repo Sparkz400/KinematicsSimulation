@@ -444,12 +444,13 @@ fn the_feedforward_with_the_speed_gives_the_asked_acceleration() {
 /// The setpoint at rest is where the motors stand; the platform's weight twists the gearboxes and sits them at a side
 /// of their backlash, so the tool is off it. `setpoint_slack` (`rest_sag`: twist and half the backlash either way at
 /// every arm, over the range) covers what the simulation shows after 0.5 s at rest at five poses, the rim's lower edge
-/// between two arms among them (0.66 mm there with the SP+ 100 and its typical 2.25 arcmin, against a slack of 0.73 mm;
+/// between two arms among them (0.65 mm there with the SP+ 100 and its typical 2.25 arcmin, against a slack of 0.72 mm;
 /// 2.09 mm with the NRB080's 9 arcmin before 14 November 2026, the most found over the rim in steps of 30 degrees), and
 /// is not far above it; without backlash and with stiff gearboxes it is the default 0.1 mm.
 #[test]
 fn the_setpoint_slack_covers_the_sag_at_rest() {
-    let slack = delta(&[]).setpoint_slack();
+    // The shipped machine at both ends.
+    let slack = Delta::new(&ENTRY.config()).unwrap().setpoint_slack();
     let mut most = 0f64;
     for pose in [[-0.6, 0.0, -0.7], [0.0, 0.0, -0.9], [0.3, 0.4, -0.8], [0.0, -0.55, -0.75], [0.29995, 0.51953, -0.874]]
     {
