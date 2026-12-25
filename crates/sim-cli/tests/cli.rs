@@ -1248,18 +1248,23 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         } else {
             &[]
         };
-        let frequencies = sim_components::analysis::log_spaced(50.0, 130.0, 30);
-        if sim_components::identify::resonance(
-            &sim_components::analysis::frequency_sweep(entry, &cfg, 0, &frequencies, 1.5).unwrap(),
-        )
-        .is_none()
-        {
+        let dip = |from: f64, count: usize| {
+            let frequencies = sim_components::analysis::log_spaced(from, 130.0, count);
+            sim_components::identify::resonance(
+                &sim_components::analysis::frequency_sweep(entry, &cfg, 0, &frequencies, 1.5).unwrap(),
+            )
+        };
+        if dip(50.0, 30).is_none() {
             return;
         }
+        // From 15 Hz where the machine's own resonance is lower (the four-arm delta's 27.4 Hz, since its arms are tube and
+        // hub and its gearboxes have one stiffness curve): the dip above 50 Hz is a nick of 1.4 times, no resonance.
+        let (from, count) = if dip(15.0, 50).is_some_and(|r| r.frequency < 50.0) { (15.0, 50) } else { (50.0, 30) };
+        let (first, points) = (from.to_string(), count.to_string());
         let sweep = file("sweep");
         let large = [&["--amplitude", "1.5"][..], linear].concat();
         table(
-            &[&["sweep", entry.id, "--from", "50", "--to", "130", "--count", "30", "--out", &sweep], &large[..]]
+            &[&["sweep", entry.id, "--from", &first, "--to", "130", "--count", &points, "--out", &sweep], &large[..]]
                 .concat(),
         );
         let fit = table(&[&["fit", entry.id, "--sweep", &sweep], &large[..]].concat());
@@ -1270,7 +1275,7 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             entry.id
         );
         let (config, fitted): (f64, f64) = (fit[0][2].parse().unwrap(), fit[0][3].parse().unwrap());
-        assert!(config > 50.0 && config < 130.0 && (fitted / config - 1.0).abs() < 1e-3, "{}: {fit:?}", entry.id);
+        assert!(config > from && config < 130.0 && (fitted / config - 1.0).abs() < 1e-3, "{}: {fit:?}", entry.id);
         // The numbers of `fit_sweep`, which the app shows too.
         let measured = sim_components::identify::parse_sweep(&std::fs::read_to_string(&sweep).unwrap()).unwrap();
         let shared = sim_components::identify::fit_sweep(entry, &cfg, 0, &measured, 1.5).unwrap().unwrap();
