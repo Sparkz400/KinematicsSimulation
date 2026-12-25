@@ -401,11 +401,15 @@ belt_offset_m = 0.0318
 # [CAD] the drive heads 1354 mm apart (as for geometry); the stroke in their middle [estimate].
 span_m = 1.354 # [cad] Festo's model
 carriage_at_zero_m = 0.177 # [estimate] the stroke in the middle
-# [catalogue] item profile 8 80x80 light (catalog/item/profiles.csv): I = 1.3406e-6 m^4, 5.33 kg/m, with E = 70 GPa.
-bending_stiffness_nm2 = 93842.0
-# With effects.beam_vertical_mode. [estimate] the same profile's mass per metre, about 3.5 kg/m (a light 80 x 80 mm
-# aluminium profile): the first mode's modal mass is 17/35 of the beam's mass in the middle.
-mass_kg_m = 5.33
+# [derived] Festo prints no second moment of area. Its CAD model gives the beam's outline, 157 x 171 mm: filled, 21364 mm^2
+# with I = 5.507e-5 m^4 about the lateral axis, so a radius of gyration of 50.8 mm. The hollow profile has its material
+# nearer to the edge, so this radius is on the soft side. The axis weighs 14.8 kg per metre of X stroke (catalog/festo/
+# belt_axes.csv), about 3.9 of them [estimate] for the steel rails, belt and cable chain: 10.9 kg/m of aluminium are
+# 4037 mm^2, I = 4037 mm^2 x (50.8 mm)^2 = 1.04e-5 m^4, with E = 70 GPa.
+bending_stiffness_nm2 = 7.3e5
+# With effects.beam_vertical_mode. [derived] the profile with its rails, without the belt and the chain: the first mode's
+# modal mass is 17/35 of the beam's mass in the middle.
+mass_kg_m = 13.5
 # [estimate] the damping ratio of the first mode, 1 %: a bolted aluminium structure (0.5 to 3 %).
 damping_ratio = 0.01
 
@@ -911,8 +915,10 @@ tool_flex.lateral_stiffness_n_m = [1.0e7, 4.0e7]
 tool_flex.tilt_stiffness_nm_rad = [0.6e4, 2.4e4]
 tool_flex.damping_n_s_m = [40.0, 160.0]
 tool_flex.z_axis_bending_stiffness_nm2 = [0.7e4, 2.8e4]
-beam.bending_stiffness_nm2 = [4.2e4, 1.7e5]
-beam.mass_kg_m = [4.8, 6.0]
+# Low: 7 kg/m of aluminium at the filled outline's radius of gyration. High: all 14.8 kg/m in a thin wall along the outline
+# (a box of 150 x 171 mm: a radius of gyration of 68.7 mm).
+beam.bending_stiffness_nm2 = [4.7e5, 1.8e6]
+beam.mass_kg_m = [11.0, 14.8]
 beam.damping_ratio = [0.003, 0.03]
 idler.inertia_kgm2 = [1.0e-6, 4.0e-6]
 idler.radius_m = [0.010, 0.015]
