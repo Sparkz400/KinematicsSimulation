@@ -645,6 +645,8 @@ pub async fn serve_secured(
     security: &Security,
 ) -> Result<Link, LinkError> {
     let sim = Sim::new(entry, cfg).map_err(|e| LinkError(e.key(), e.detail().into()))?;
+    // Worked out on first use, 0.6 s with two arms of four axes (0.63 to 0.76 s in the first path's tick): not in the loop.
+    sim.planner().setpoint_slack();
     // The PLCopen axes stream one setpoint per setpoint interval, counted in simulation steps.
     let interval = cfg.f64("profile.setpoint_interval_s").map_err(|e| LinkError(e.key(), e.detail().into()))?;
     let stream_steps = ((interval / sim.dt).round() as u64).max(1);
