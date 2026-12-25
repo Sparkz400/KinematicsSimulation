@@ -677,7 +677,12 @@ fn the_search_on_a_default_config_fails_motors_for_physical_reasons() {
             entry.id
         );
         let wanted = |article: &str| ["1FK2104-5AF", "1FK2205-4AF", "1FK2206-4AF", "1FK2208-3AC"].contains(&article);
-        let found = search_motors(entry, &entry.config(), "400v", &wanted, None);
+        // The motors' own settling: without the beam's sag, which no motor changes (19 um of the t-gantry's 70 to 73).
+        let mut stiff = entry.config();
+        if stiff.bool("effects.beam_sag") == Ok(true) {
+            stiff.set_text("effects.beam_sag = false").unwrap();
+        }
+        let found = search_motors(entry, &stiff, "400v", &wanted, None);
         assert_eq!(found.len(), 4, "{}", entry.id);
         for c in &found {
             // Every candidate is simulated. The 1FK2208-3AC, rated for 2000 r/min, was ruled out by its rated speed before
