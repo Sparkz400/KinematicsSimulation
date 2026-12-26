@@ -903,8 +903,8 @@ impl Sim {
     pub fn new(entry: &MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
         crate::analysis::heavy("Sim::new");
         // Parts the config names bring their catalogue values; the caller's config keeps the names.
-        let cfg = &crate::catalog::resolve(entry, cfg)?;
-        let mut machine = (entry.build)(cfg)?;
+        let (resolved, mut machine) = crate::catalog::build_resolved(entry, cfg)?;
+        let cfg = &resolved;
         let (injection, mut model) = injection_of(entry, cfg, machine.as_ref())?;
         let rebuild = rebuild_of(entry, cfg, &injection);
         let (dt, substeps, step_tolerance) = timing(cfg)?;
@@ -1081,8 +1081,8 @@ impl Sim {
 
     /// `reconfigure` with the machine's energy not booked; the drives' (`Controller::fault_jump`) is.
     fn take_over(&mut self, entry: &MachineEntry, cfg: &Config) -> Result<(), ConfigError> {
-        let cfg = &crate::catalog::resolve(entry, cfg)?;
-        let mut machine = (entry.build)(cfg)?;
+        let (resolved, mut machine) = crate::catalog::build_resolved(entry, cfg)?;
+        let cfg = &resolved;
         let (injection, model) = injection_of(entry, cfg, machine.as_ref())?;
         let (dt, substeps, step_tolerance) = timing(cfg)?;
         if dt != self.dt {
@@ -1114,7 +1114,10 @@ impl Sim {
         let strength = strength_of(cfg, spare.as_ref(), &at)?;
         let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, dt / f64::from(substeps))?;
         // Never reinterpret stored elastic energy as another attachment.
-        if self.sound.get("field_path").ok() != cfg.get("field_path").ok() {
+        // Routes bind to the signal layout and part order at construction.
+        if self.sound.get("field_path").ok() != cfg.get("field_path").ok()
+            || (!self.paths.is_empty() && self.sound != sound(cfg))
+        {
             return Err(ConfigError::Invalid("field_path".into()));
         }
         if !network.compatible(&self.coupling) {
@@ -2577,25 +2580,29 @@ impl Sim {
                                 &mut dwindings[range],
                             );
                         }
-                        push.fill(0.0);
                         let after = y[y.len() - STEP_ENTRIES];
-                        let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
                         let work = dwindings.len() - 1;
-                        let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, after, angle, speed, push);
-                        dwindings[work - 1] = at_motors;
-                        for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
-                            *stage += push;
+                        if pushes.is_empty() && loads.is_empty() && !on_tool {
+                            dwindings[work - 3..].copy_from_slice(&[1., 0., 0., 0.]);
+                        } else {
+                            push.fill(0.0);
+                            let (_, mut given) = push_torques(motor_pushes, push_from, angle, speed, after, push);
+                            let [at_motors, on_axes] = loads.stage(machine.as_mut(), mech, after, angle, speed, push);
+                            dwindings[work - 1] = at_motors;
+                            for (stage, push) in stage_torque.iter_mut().zip(push.iter()) {
+                                *stage += push;
+                            }
+                            dwindings[work] =
+                                -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
+                            dwindings[work - 1] += on_axes;
+                            if on_tool {
+                                let buffers = [&mut *pos, &mut *vel, &mut *force];
+                                let (taken, by) =
+                                    tool_push_stage(machine.as_mut(), pushes, push_from, mech, after, buffers);
+                                (dwindings[work], given) = (dwindings[work] + taken, given + by);
+                            }
+                            (dwindings[work - 3], dwindings[work - 2]) = (1.0, given);
                         }
-                        dwindings[work] =
-                            -push.iter().zip(speed.iter()).map(|(t, w)| t * w).sum::<f64>() - dwindings[work - 1];
-                        dwindings[work - 1] += on_axes;
-                        if on_tool {
-                            let buffers = [&mut *pos, &mut *vel, &mut *force];
-                            let (taken, by) =
-                                tool_push_stage(machine.as_mut(), pushes, push_from, mech, after, buffers);
-                            (dwindings[work], given) = (dwindings[work] + taken, given + by);
-                        }
-                        (dwindings[work - 3], dwindings[work - 2]) = (1.0, given);
                         if !coupling.empty() {
                             let at = WINDING_STATES * drives.len();
                             coupling.rates(
@@ -2833,7 +2840,11 @@ impl Sim {
     pub fn scene(&self, out: &mut Scene) {
         out.tool = None;
         self.machine.scene(&self.state, out);
-        let torque = self.machine_torque();
+        let torque = if self.coupling.empty() {
+            self.control.drives.iter().map(|d| d.torque).collect()
+        } else {
+            self.machine_torque()
+        };
         self.machine.stresses(&self.state, &torque, &mut out.parts);
         let own = out.arrows.len();
         self.machine.forces(&self.state, &torque, &mut out.arrows);

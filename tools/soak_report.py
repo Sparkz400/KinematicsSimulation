@@ -39,10 +39,15 @@ def summarize(rows, samples, rounds, machines):
         raise ValueError("duplicate machine")
     end = 0
     warm = []
+    counters = ["meshes", "images", "materials"]
+    if "cache_items" in rows[0] or "cache_bytes" in rows[0]:
+        counters += ["cache_items", "cache_bytes"]
+        if any(int(r["cache_bytes"]) > 64 * 1024**2 or int(r["cache_items"]) > 256 for r in rows):
+            raise ValueError("renderer cache exceeded retention budget")
     for i, row in enumerate(rows):
         if int(row["round"]) != 1 + i // machines or row["machine"] != order[i % machines]:
             raise ValueError("machine order or round changed")
-        if row["analysis"] not in ("true", "false") or any(int(row[k]) < 0 for k in ("meshes", "images", "materials")):
+        if row["analysis"] not in ("true", "false") or any(int(row[k]) < 0 for k in counters):
             raise ValueError("invalid analysis state or resource counter")
         if not math.isfinite(float(row["load_ms"])) or float(row["load_ms"]) < 0:
             raise ValueError("invalid load time")
@@ -58,12 +63,21 @@ def summarize(rows, samples, rounds, machines):
         if not window:
             raise ValueError("no second-half process samples. Reduce -SampleSeconds")
         if i >= machines:
-            warm.append({**{k: int(row[k]) for k in ("meshes", "images", "materials")},
+            warm.append({**{k: int(row[k]) for k in counters},
                          **{k: median(s[k] for s in window)
                             for k in ("private_bytes", "working_bytes", "handles", "threads")}})
     changes = {name: {k: last[k] - first[k] for k in first}
                for name, first, last in zip(order, warm[:machines], warm[-machines:], strict=True)}
+    # Repeated rises for the same machine and counter merit a longer
+    # run. A single warm interval cannot establish a trend.
+    trends = {}
+    if rounds >= 4:
+        for i, name in enumerate(order):
+            observations = warm[i::machines]
+            trends[name] = [k for k in observations[0]
+                            if all(a[k] < b[k] for a, b in zip(observations, observations[1:]))]
     return {
+        "rising_each_warm_round": trends,
         "elapsed_s": end / 1000, "frames": sum(int(r["frames"]) for r in rows),
         "rounds": rounds, "machines": machines,
         "analysis_incomplete": [[int(r["round"]), r["machine"]] for r in rows if r["analysis"] != "true"],

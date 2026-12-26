@@ -11,6 +11,8 @@ pub struct Rk4 {
     tmp: Vec<f64>,
     /// Per relaxing entry e^(-rate h / 2), F(h / 2) and F(h) (`step_relaxing`).
     gone: Vec<[f64; 3]>,
+    cached_h: f64,
+    cached_rates: Vec<f64>,
     /// Per entry the largest size it has had (`seen`), which a run taken up again goes on from.
     pub most: Vec<f64>,
 }
@@ -29,7 +31,14 @@ pub struct Relaxing {
 
 impl Rk4 {
     pub fn new(n: usize) -> Self {
-        Self { k: std::array::from_fn(|_| vec![0.0; n]), tmp: vec![0.0; n], gone: Vec::new(), most: vec![0.0; n] }
+        Self {
+            k: std::array::from_fn(|_| vec![0.0; n]),
+            tmp: vec![0.0; n],
+            gone: Vec::new(),
+            cached_h: 0.,
+            cached_rates: Vec::new(),
+            most: vec![0.0; n],
+        }
     }
 
     pub fn step(&mut self, f: impl FnMut(&[f64], &mut [f64]), y: &mut [f64], h: f64) {
@@ -50,12 +59,18 @@ impl Rk4 {
         h: f64,
         relaxing: &[Relaxing],
     ) {
-        let Self { k: [k1, k2, k3, k4], tmp, gone, .. } = self;
-        gone.clear();
-        gone.extend(relaxing.iter().map(|r| {
-            let half = (-0.5 * h * r.rate).exp_m1();
-            [1.0 + half, -half / r.rate, -half * (2.0 + half) / r.rate]
-        }));
+        let Self { k: [k1, k2, k3, k4], tmp, gone, cached_h, cached_rates, .. } = self;
+        // The factors only depend on interval and ordered rates, even if a drive changed slots.
+        if *cached_h != h || !cached_rates.iter().copied().eq(relaxing.iter().map(|r| r.rate)) {
+            *cached_h = h;
+            cached_rates.clear();
+            cached_rates.extend(relaxing.iter().map(|r| r.rate));
+            gone.clear();
+            gone.extend(relaxing.iter().map(|r| {
+                let half = (-0.5 * h * r.rate).exp_m1();
+                [1.0 + half, -half / r.rate, -half * (2.0 + half) / r.rate]
+            }));
+        }
         // n in place of the whole rate.
         let changed = |k: &mut [f64], k1: &[f64], at: &[f64], y: &[f64]| {
             relaxing.iter().for_each(|r| k[r.entry] += r.rate * (at[r.entry] - y[r.entry]) - k1[r.entry]);
@@ -156,6 +171,20 @@ pub fn advance_refined(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relaxation_reuses_only_identical_intervals_and_rates() {
+        let mut rk = Rk4::new(1);
+        let mut y = [1.0];
+        let mut exponent = 0.;
+        // y' = -a y, y(0)=1, hence y = exp(-sum a_i h_i).
+        // Allow 16 eps for repeated additions and library exp rounding.
+        for (rate, h) in [(2., 0.1), (2., 0.1), (3., 0.1), (3., 0.2)] {
+            rk.step_relaxing(|s, k| k[0] = -rate * s[0], &mut y, h, &[Relaxing { entry: 0, rate }]);
+            exponent -= rate * h;
+            assert!((y[0] - exponent.exp()).abs() < 16. * f64::EPSILON);
+        }
+    }
 
     #[test]
     fn harmonic_oscillator_matches_closed_form() {

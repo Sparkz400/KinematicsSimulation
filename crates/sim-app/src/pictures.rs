@@ -566,7 +566,7 @@ fn repeated_machine_changes_in_one_renderer() {
     let mut studio = Studio::of(Model::new(machines[0], "en"), false);
     let card = studio.0.world().resource::<RenderDevice>().clone();
     println!(
-        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis"
+        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis,cache_items,cache_bytes"
     );
     for round in 1..=repeat {
         for &entry in machines {
@@ -599,7 +599,7 @@ fn repeated_machine_changes_in_one_renderer() {
             let scene = model.scene.time;
             assert!(scene > 0. && scene.is_finite() && !model.history.is_empty(), "{}", entry.id);
             println!(
-                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{}",
+                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{},{},{}",
                 start.elapsed().as_secs_f64(),
                 entry.id,
                 took.len(),
@@ -608,7 +608,9 @@ fn repeated_machine_changes_in_one_renderer() {
                 world.resource::<Assets<Mesh>>().len(),
                 world.resource::<Assets<Image>>().len(),
                 world.resource::<Assets<StandardMaterial>>().len(),
-                model.cycle_report.is_some()
+                model.cycle_report.is_some(),
+                world.resource::<crate::look::Solids>().retained().0,
+                world.resource::<crate::look::Solids>().retained().1
             );
         }
     }

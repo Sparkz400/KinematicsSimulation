@@ -2853,6 +2853,22 @@ pub fn with_parts(
 
 /// The config with the parts of `parts` in it, retuned as `with_parts` says.
 pub fn with_named(entry: &MachineEntry, cfg: &Config, parts: &Parts) -> Result<Config, ConfigError> {
+    resolved(entry, cfg, parts).map(|(cfg, _)| cfg)
+}
+
+/// Reuse the validated machine unless retuning changed its input.
+pub(crate) fn build_resolved(entry: &MachineEntry, cfg: &Config) -> Result<(Config, Box<dyn Machine>), ConfigError> {
+    let (cfg, checked) = resolved(entry, cfg, &Parts::of(cfg)?)?;
+    let machine = match checked {
+        Some(machine) => machine,
+        None => (entry.build)(&cfg)?,
+    };
+    Ok((cfg, machine))
+}
+
+type Checked = (Config, Option<Box<dyn Machine>>);
+
+fn resolved(entry: &MachineEntry, cfg: &Config, parts: &Parts) -> Result<Checked, ConfigError> {
     // The shared brake's rotor is in the shared motor's inertia: a motor with a brake of its own needs its own motor too.
     if let Some(all) = cfg.get("parts").ok().and_then(|v| v.as_table()).filter(|_| !parts.element("brake").is_empty()) {
         for (id, own) in all.iter().filter_map(|(id, v)| Some((id, v.as_table()?))) {
@@ -2868,9 +2884,9 @@ pub fn with_named(entry: &MachineEntry, cfg: &Config, parts: &Parts) -> Result<C
     if parts.moves() {
         retuned(entry, cfg, &mut out)?;
     }
-    retuned_per_motor(entry, cfg, &mut out)?;
+    let checked = retuned_per_motor(entry, cfg, &mut out)?;
     crate::domain::check(&out)?;
-    Ok(out)
+    Ok((out, checked))
 }
 
 /// The velocity gain of each motor that `[parts.<id>]` names parts for, written to `drive.<id>.velocity_kp_nm_s_rad`
@@ -2878,15 +2894,24 @@ pub fn with_named(entry: &MachineEntry, cfg: &Config, parts: &Parts) -> Result<C
 /// rotor, `bounded_gain` on an elastic machine, a linear motor's by the whole mass), from the motor's gain in `cfg`
 /// without its own parts, and its `drive.<id>.kv_1_s` where its cascade needs it (`cascade`). A gain the config gives
 /// per motor stays.
-fn retuned_per_motor(entry: &MachineEntry, cfg: &Config, out: &mut Config) -> Result<(), ConfigError> {
+fn retuned_per_motor(
+    entry: &MachineEntry,
+    cfg: &Config,
+    out: &mut Config,
+) -> Result<Option<Box<dyn Machine>>, ConfigError> {
     let machine = (entry.build)(out)?;
+    if !cfg.get("parts").ok().and_then(|v| v.as_table()).is_some_and(|t| t.values().any(toml::Value::is_table)) {
+        return Ok(Some(machine));
+    }
     let ids: Vec<String> = machine.motors().iter().map(|m| m.id.to_string()).collect();
-    let elastic = machine.resonance_hz(&sim_core::testkit::mid_pose(machine.as_ref())).is_some();
+    let mut elastic = None;
     for (index, id) in ids.iter().enumerate() {
         let named = !id.is_empty() && cfg.get(&format!("parts.{id}")).ok().is_some_and(|v| v.is_table());
         if !named || cfg.get(&format!("drive.{id}.velocity_kp_nm_s_rad")).is_ok() {
             continue;
         }
+        let elastic = *elastic
+            .get_or_insert_with(|| machine.resonance_hz(&sim_core::testkit::mid_pose(machine.as_ref())).is_some());
         // The config as the file states it: without this motor's own parts.
         let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(|e| ConfigError::Parse(e.to_string()))?;
         if let Some(parts) = all.get_mut("parts").and_then(|p| p.as_table_mut()) {
@@ -2908,7 +2933,7 @@ fn retuned_per_motor(entry: &MachineEntry, cfg: &Config, out: &mut Config) -> Re
         *out = with_own_keys(out, "drive", id, &[("velocity_kp_nm_s_rad", toml::Value::Float(gain))])?;
         *out = with_cascade(entry, &bare, out, index, id)?;
     }
-    Ok(())
+    Ok(elastic.is_none().then_some(machine))
 }
 
 /// `cfg` with a key added to one of its tables, which is made where the config has none.
