@@ -33,10 +33,11 @@ pub fn check(cfg: &Config) -> Result<(), ConfigError> {
         use toml::Value;
         match value {
             Value::Table(t) => t.iter().try_for_each(|(k, v)| walk(k, v).map_err(|p| format!("{key}.{p}"))),
-            Value::Array(a) => a
-                .iter()
-                .enumerate()
-                .try_for_each(|(i, v)| walk(key, v).map_err(|p| format!("{key}[{i}]{}", &p[key.len()..]))),
+            // The editable key of a numeric vector is the entire vector (Config::f64s).
+            // An array of tables needs the occurrence as well to identify the field.
+            Value::Array(a) => a.iter().enumerate().try_for_each(|(i, v)| {
+                walk(key, v).map_err(|p| if v.is_table() { format!("{key}[{i}]{}", &p[key.len()..]) } else { p })
+            }),
             Value::Float(x) if !valid(key, *x) => Err(key.into()),
             Value::Integer(x) if !valid(key, *x as f64) => Err(key.into()),
             _ => Ok(()),

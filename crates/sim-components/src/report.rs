@@ -38,6 +38,8 @@ pub enum Block {
     Text(String),
     /// Column titles, and rows with whether the row reports a failed check.
     Table(Vec<String>, Vec<(Vec<String>, bool)>),
+    /// Input coverage. A highlighted row needs review and contributes no failed verdict.
+    Coverage(Vec<String>, Vec<(Vec<String>, bool)>),
     Plot(Plot),
     /// A company's logo, at most 60 points high.
     Picture(Picture),
@@ -302,14 +304,14 @@ pub fn make(
     blocks.push(Block::Heading(t("audit-title")));
     blocks.push(Block::Text(t("audit-method")));
     let coverage = [("audit-uncertain", uncertain), ("audit-outside", outside.len()), ("report-not-judged", missing)];
-    blocks.push(Block::Table(
+    blocks.push(Block::Coverage(
         vec![t("report-item"), t("audit-count")],
         coverage.into_iter().map(|(key, n)| (vec![t(key), n.to_string()], n > 0)).collect(),
     ));
-    for input in outside {
+    for input in &outside {
         blocks.push(Block::Text(format!("{} = {} ({})", input.path, input.value, t("audit-outside"))));
     }
-    if missing > 0 || uncertain > 0 || numerics.is_none() {
+    if missing > 0 || uncertain > 0 || !outside.is_empty() || numerics.is_none() {
         blocks.push(Block::Text(t("audit-open")));
     }
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
@@ -1026,7 +1028,7 @@ impl Report {
             "<!doctype html>\n<html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>{0}</title><style>\
              @page{{size:A4;margin:18mm}} body{{font:13px/1.45 Helvetica,Arial,sans-serif;color:#111;max-width:960px;margin:24px auto;padding:0 16px}}\
              h1{{font-size:22px}} h2{{font-size:16px;margin-top:28px;border-bottom:1px solid #999}} table{{border-collapse:collapse;width:100%;margin:8px 0}}\
-             th,td{{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}} th{{background:#eee}} tr.fail td{{background:#fbe3e3;color:#900}}\
+             th,td{{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}} th{{background:#eee}} tr.fail td{{background:#fbe3e3;color:#900}} tr.review td{{background:#fff1ce;color:#674100}}\
              svg{{width:100%;max-width:720px;display:block;margin:8px 0}} .sign{{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}}\
              .sign div{{border:1px solid #999;padding:8px}} .sign p{{margin:18px 0 0;border-bottom:1px solid #333;font-size:11px;color:#555}}\
              tr{{break-inside:avoid}} .sign,svg{{break-inside:avoid}}</style></head><body>\n<h1>{0}</h1>\n",
@@ -1036,12 +1038,17 @@ impl Report {
             match block {
                 Block::Heading(text) => _ = writeln!(out, "<h2>{}</h2>", escape(text)),
                 Block::Text(text) => _ = writeln!(out, "<p>{}</p>", escape(text)),
-                Block::Table(head, rows) => {
+                Block::Table(head, rows) | Block::Coverage(head, rows) => {
+                    let marked = if matches!(block, Block::Coverage(..)) {
+                        "<tr class=\"review\">"
+                    } else {
+                        "<tr class=\"fail\">"
+                    };
                     out += "<table><tr>";
                     head.iter().for_each(|h| _ = write!(out, "<th>{}</th>", escape(h)));
                     out += "</tr>\n";
-                    for (cells, fail) in rows {
-                        out += if *fail { "<tr class=\"fail\">" } else { "<tr>" };
+                    for (cells, highlight) in rows {
+                        out += if *highlight { marked } else { "<tr>" };
                         cells.iter().for_each(|c| _ = write!(out, "<td>{}</td>", escape(c)));
                         out += "</tr>\n";
                     }
@@ -1084,7 +1091,8 @@ impl Report {
                     }
                     pdf.y += 4.0;
                 }
-                Block::Table(head, rows) => pdf.table(head, rows),
+                Block::Table(head, rows) => pdf.table(head, rows, (0.98, 0.88, 0.88)),
+                Block::Coverage(head, rows) => pdf.table(head, rows, (1.0, 0.95, 0.81)),
                 Block::Picture(picture) => {
                     let Some((object, [w, h])) = picture.pdf() else { continue };
                     let scale = (60.0 / h).min(240.0 / w);
@@ -1278,7 +1286,7 @@ impl Pdf {
 
     /// A table across the page: columns as wide as their widest cell where all fit, the wide ones narrowed in
     /// proportion where not; cells wrap. The header repeats on each new page.
-    fn table(&mut self, head: &[String], rows: &[(Vec<String>, bool)]) {
+    fn table(&mut self, head: &[String], rows: &[(Vec<String>, bool)], highlight: (f64, f64, f64)) {
         let (size, pad) = (7.5, 3.0);
         let natural: Vec<f64> = (0..head.len())
             .map(|i| {
@@ -1318,12 +1326,12 @@ impl Pdf {
         };
         self.room(30.0);
         draw(self, head, true, Some((0.92, 0.92, 0.92)));
-        for (cells, fail) in rows {
+        for (cells, marked) in rows {
             if self.y + 20.0 > BOTTOM {
                 self.room(BOTTOM);
                 draw(self, head, true, Some((0.92, 0.92, 0.92)));
             }
-            draw(self, cells, false, fail.then_some((0.98, 0.88, 0.88)));
+            draw(self, cells, false, marked.then_some(highlight));
         }
         self.y += 6.0;
     }
@@ -1543,6 +1551,7 @@ i = 1
             title: "Größe – test".into(),
             blocks: vec![
                 Block::Heading("h".into()),
+                Block::Coverage(vec!["Count".into()], vec![(vec!["2".into()], true), (vec!["0".into()], false)]),
                 Block::Table(vec!["a".into(), "b".into()], rows),
                 Block::Plot(plot),
                 Block::SignOff(vec!["x".into()], vec!["Name".into()]),
@@ -1573,6 +1582,8 @@ i = 1
         assert!(pdf.windows(4).any(|w| w == b"Gr\xf6\xdf"), "German letters in WinAnsi");
         assert!(text.contains("\\(with brackets\\)"));
         let html = report.html("en");
-        assert!(html.contains("<tr class=\"fail\">") && html.contains("<svg") && html.contains("Größe"));
+        assert_eq!(html.matches("<tr class=\"review\">").count(), 1);
+        assert_eq!(html.matches("<tr class=\"fail\">").count(), 1);
+        assert!(html.contains("<svg") && html.contains("Größe"));
     }
 }

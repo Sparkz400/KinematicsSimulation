@@ -35,6 +35,17 @@ fn pair(id: &str, file_name: &str, changes: &[&str]) -> [(&'static MachineEntry,
 
 const PAIRS: [(&str, &str); 2] = [("single-axis", "single-axis.toml"), ("t-gantry", "t-gantry.toml")];
 
+/// A changed gain is a different controller even if a particular cycle happens to pass.
+#[test]
+fn the_netlists_ship_with_the_same_cascade_gains() {
+    for (id, name) in PAIRS {
+        let [(_, a), (_, b)] = pair(id, name, &[]);
+        for key in ["drive.kv_1_s", "drive.velocity_kp_nm_s_rad", "drive.velocity_tn_s"] {
+            assert_eq!(a.f64(key).unwrap(), b.f64(key).unwrap(), "{id}: {key}");
+        }
+    }
+}
+
 /// Variants the comparison runs on: the default, the rigid model, without losses, without gravity, and with the
 /// belt details and the payload off.
 const VARIANTS: [&[&str]; 5] = [
