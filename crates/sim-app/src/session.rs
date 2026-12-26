@@ -547,9 +547,10 @@ impl Driver {
         let mut due = 0.0;
         let mut last_mode = last_scene;
         let (mut batch, mut configs) = (Vec::new(), Vec::new());
+        let mut wake = None;
         loop {
             loop {
-                let request = inbox.try_recv();
+                let request = wake.take().map_or_else(|| inbox.try_recv(), Ok);
                 // Commands stay in their place among the configs.
                 if !configs.is_empty() && matches!(request, Ok(Request::Command(_)) | Err(TryRecvError::Empty)) {
                     runner.reconfigure(&mut configs, &mut batch);
@@ -591,7 +592,8 @@ impl Driver {
                 (due, last_scene) = (due + every, now);
             }
             runner.advance(until - runner.sim.time(), &mut batch);
-            if now - last_scene > Duration::from_millis(8) {
+            let still = if mode.is_some() { phase_seconds.is_some() } else { paused || speed == 0.0 };
+            if still || now - last_scene > Duration::from_millis(8) {
                 let swinging = mode.and_then(|since| {
                     mode_scene(
                         &runner.sim,
@@ -603,11 +605,14 @@ impl Driver {
                 batch.push(Event::Scene(swinging.unwrap_or_else(|| runner.scene(exaggeration))));
                 last_scene = now;
             }
-            if now - last_mode > Duration::from_millis(100) {
+            if still || now - last_mode > Duration::from_millis(100) {
                 last_mode = now;
+                // The eigenproblem can be expensive. Never hold the window's
+                // lock while solving it, especially on a multi-leg machine.
+                let has_mode =
+                    picked.is_some() || runner.sim.machine.mode_shape(runner.sim.control.planned_pos()).is_some();
                 if let Ok(mut news) = news.lock() {
-                    news.has_mode =
-                        picked.is_some() || runner.sim.machine.mode_shape(runner.sim.control.planned_pos()).is_some();
+                    news.has_mode = has_mode;
                 }
             }
             tell_news(&mut runner, &news);
@@ -615,9 +620,16 @@ impl Driver {
             let Ok(mut outbox) = outbox.lock() else { return };
             batch.drain(..).for_each(|event| outbox.push(event));
             drop(outbox);
-            // Paused and not swinging in a mode, nothing moves: look for requests less often, so that a paused
-            // machine in a window that idles (`update_mode` in main.rs) costs next to no processor time.
-            std::thread::sleep(Duration::from_millis(if paused && mode.is_none() { 20 } else { 1 }));
+            // The final scene and mode status are already delivered. An
+            // edit, unpause, phase change or Quit wakes us immediately.
+            // Never catch up the wall time spent paused.
+            if still {
+                let Ok(next) = inbox.recv() else { return };
+                wake = Some(next);
+                last = Instant::now();
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
     }
 
@@ -724,6 +736,38 @@ impl Drop for Session {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_paused_session_wakes_for_edits_without_repeating_the_scene() {
+        let entry = sim_machines::MACHINES[1];
+        let (session, driver) = Session::driven(entry, &entry.config()).unwrap();
+        // Queue before starting: the first scene is already at rest.
+        session.send(Request::Pause(true));
+        let thread = std::thread::spawn(move || driver.live());
+        let next = || {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                let events = session.drain();
+                if let Some(scene) =
+                    events.into_iter().find_map(|e| if let Event::Scene(s) = e { Some(s) } else { None })
+                {
+                    break scene;
+                }
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let first = next();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(session.drain().is_empty());
+        session.send(Request::Exaggeration(12.));
+        let edited = next();
+        assert_eq!((edited.time, edited.exaggeration), (first.time, 12.));
+        session.send(Request::Pause(false));
+        let _ = next();
+        session.send(Request::Quit);
+        thread.join().unwrap();
+    }
 
     /// A film's simulation goes to the moments asked for and no further, and between two steps the parts are between: at a
     /// hundredth of a step apart the tool goes on evenly. It is the run the machine makes

@@ -172,8 +172,14 @@ impl Study {
     pub fn mark(&self, bands: &mut [Band]) {
         for band in bands.iter_mut().filter(|b| b.nominal) {
             let v = &band.verdict;
-            let of = self.checks.iter().find(|(c, _)| c.check == v.check && c.motor == v.motor);
-            band.numerical = of.map(|(_, n)| *n);
+            let mut rows = self.checks.iter().filter(|(c, _)| c.check == v.check && c.motor == v.motor);
+            // None belongs to a run that did not request an error study.
+            // A missing or ambiguous observation after a study was actually
+            // requested gives no finite accuracy bound for this verdict.
+            band.numerical = Some(match (rows.next(), rows.next()) {
+                (Some((_, n)), None) => *n,
+                _ => Numerical { error: f64::INFINITY, sampling: f64::INFINITY, order: None, undecided: true },
+            });
         }
     }
 }
@@ -288,6 +294,19 @@ fn assess(cfg: &Config, order: [&Arc<CycleLoad>; 5]) -> Result<Study, ConfigErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_or_ambiguous_study_cannot_confirm_a_pass() {
+        let verdict = Verdict { check: "settling", motor: None, value: 1., limit: 2., ok: true };
+        let row = (verdict.clone(), Numerical { error: 0., sampling: 0., order: None, undecided: false });
+        for checks in [Vec::new(), vec![row.clone(), row.clone()]] {
+            let mut bands = [Band::of(verdict.clone())];
+            Study { figures: vec![], checks }.mark(&mut bands);
+            let error = bands[0].numerical.unwrap();
+            assert!(error.undecided && error.error.is_infinite());
+            assert!(!crate::marks::Counts::of(&bands, false, 0).clean());
+        }
+    }
 
     /// At 1 % a 2 N peak allows exactly 0.02 N. At zero there is no
     /// relative scale. A missing run cannot meet even a loose target.

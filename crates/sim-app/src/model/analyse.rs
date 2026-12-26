@@ -281,7 +281,7 @@ pub(super) enum Report {
         usize,
         Curves,
         Option<(Vec<Worst>, Vec<String>)>,
-        Run,
+        Option<Run>,
         Option<CycleMarks>,
     ),
     Sensitivity(CycleLoad, Vec<Sensitivity>),
@@ -435,7 +435,7 @@ fn judged_cycle(
     tr: &Translations,
     refused: &dyn Fn(ConfigError) -> Message,
     rough: &mut dyn FnMut(CycleLoad),
-) -> Result<(CycleLoad, Vec<Verdict>, Run), Message> {
+) -> Result<(CycleLoad, Vec<Verdict>, Option<Run>), Message> {
     let mut sim = Sim::new(entry, config).map_err(refused)?;
     let (load, rows) = std::thread::scope(|scope| {
         let rows = scope.spawn(|| record_cycle(entry, config));
@@ -444,16 +444,23 @@ fn judged_cycle(
             rows.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
         )
     });
-    let (load, rows) = (load.map_err(|e| (e.key, String::new()))?, rows.map_err(refused)?);
+    let load = load.map_err(|e| (e.key, String::new()))?;
     let verdicts = verdicts(config, &load).map_err(refused)?;
+    // A trip has diagnostic peaks and failed limits, but no complete
+    // cycle to save, compare, or draw as an operating envelope.
+    let rows = match rows {
+        Err(ConfigError::Part("error-drive-tripped", _)) if load.tripped => return Ok((load, verdicts, None)),
+        result => result.map_err(refused)?,
+    };
     let run = judged_run(RunKind::Cycle, &config_label(entry, config, tr), &mut sim, entry, &rows, &verdicts, tr);
     let run = Run { off_path: load.path_error_series.clone(), ..run };
-    Ok((load, verdicts, run))
+    Ok((load, verdicts, Some(run)))
 }
 
 /// The configured cycle of `config` as a judged run, the two runs side by side.
 pub(super) fn cycle_run(entry: &'static MachineEntry, config: &Config, tr: &Translations) -> Result<Run, Message> {
-    judged_cycle(entry, config, tr, &|e| (e.key(), e.detail().to_string()), &mut |_| {}).map(|(_, _, run)| run)
+    let (_, _, run) = judged_cycle(entry, config, tr, &|e| (e.key(), e.detail().to_string()), &mut |_| {})?;
+    run.ok_or_else(|| ("error-drive-tripped", String::new()))
 }
 
 /// A simulation of `config` whose planned setpoint stands at `pose` (a running machine's setpoint), and the config it
@@ -768,7 +775,8 @@ impl Model {
                             let of = (&config, config_text.as_str(), &resolved);
                             CycleMarks::new(entry, of, &load, &verdicts, bands.as_deref(), numerics, &tr)
                         });
-                        Report::Cycle(load, verdicts, bands, inputs.samples, run.torque_speed(), worst, run, marks)
+                        let curve = run.as_ref().map(Run::torque_speed).unwrap_or_default();
+                        Report::Cycle(load, verdicts, bands, inputs.samples, curve, worst, run, marks)
                     }
                     Analysis::Sensitivity => {
                         // The values the config calls uncertain: those it gives bounds. Two cycles each.

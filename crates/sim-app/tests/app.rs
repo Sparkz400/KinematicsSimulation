@@ -2818,6 +2818,7 @@ fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
     weak.iter().for_each(|(path, value)| model.set_param(path, toml::Value::Float(*value)));
     model.run_analysis(Analysis::Cycle);
     wait_for_jobs(&mut model);
+    assert!(model.runs.is_empty(), "{}: interrupted cycle was archived", entry.id);
     assert_eq!(
         model.messages.iter().filter(|m| m.0 == "ui-analysis-tripped").count(),
         1,
