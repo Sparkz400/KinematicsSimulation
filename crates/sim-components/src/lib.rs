@@ -29,6 +29,7 @@ pub mod dataset;
 pub mod design;
 pub mod diagnose;
 pub mod disturb;
+pub mod domain;
 pub mod drive;
 pub mod dxf;
 pub mod electrics;

@@ -44,6 +44,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 /// `[conveyor]` table (`conveyor::Conveyor`), whose cycle picks from a belt, the `[gripper]` table and the motor kinds'
 /// own keys (`drive::Motor`: a stepper's and an induction motor's).
 pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
+    "validity",
     // The strength of struts, welds, bolts and the stand (`strength`).
     "strength",
     "strength.strut",

@@ -2869,6 +2869,7 @@ pub fn with_named(entry: &MachineEntry, cfg: &Config, parts: &Parts) -> Result<C
         retuned(entry, cfg, &mut out)?;
     }
     retuned_per_motor(entry, cfg, &mut out)?;
+    crate::domain::check(&out)?;
     Ok(out)
 }
 

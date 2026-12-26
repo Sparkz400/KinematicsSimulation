@@ -23,7 +23,15 @@ const WRITES: &[(&str, &[&str])] = &[
     ("why", &["--responses"]),
 ];
 /// Commands that would write outside the bundle or run another one.
-const NOT_BUNDLED: [&str; 4] = ["bundle", "rerun", "upgrade", "project"];
+fn allowed(words: &[String]) -> bool {
+    match words.first().map(String::as_str) {
+        Some("project") => matches!(words.get(1).map(String::as_str), Some("check" | "history" | "offer")),
+        Some("bundle" | "rerun" | "upgrade") | None => false,
+        Some(command) => help::COMMANDS.contains(&command),
+    }
+}
+
+pub(super) const EPOCH: &str = "KINEMATICS_SIM_BUNDLE_EPOCH";
 /// The environment variable with the folder a run may not leave (`sim_core::files::confine`). Not an option: the words of
 /// a bundle's command could then say something about it.
 pub(super) const CONFINED: &str = "KINEMATICS_SIM_CONFINED";
@@ -56,10 +64,14 @@ impl Workplace {
     }
 
     /// Runs the command in `files`, held to this folder; its exit code.
-    fn run(&self, words: &[String]) -> Result<i32, Failure> {
+    fn run(&self, words: &[String], epoch: Option<i64>) -> Result<i32, Failure> {
         let program = std::env::current_exe().map_err(io)?;
         let mut command = std::process::Command::new(program);
         command.args(words).current_dir(self.0.join("files")).env(CONFINED, &self.0);
+        command.env_remove(EPOCH);
+        if let Some(epoch) = epoch {
+            command.env(EPOCH, epoch.to_string());
+        }
         let done = command.output().map_err(io)?;
         let code = done.status.code().unwrap_or(2);
         // 1 is a check that fails; a run that crashed ends with a number of the system's, below zero on Windows.
@@ -190,7 +202,7 @@ pub(super) fn bundle(args: &Args, tr: &Translations) -> Result<(), Failure> {
         return Err(Failure("cli-usage", String::new()));
     };
     let command = words.first().map_or("", String::as_str);
-    if out.starts_with("--") || !help::COMMANDS.contains(&command) || NOT_BUNDLED.contains(&command) {
+    if out.starts_with("--") || !allowed(words) {
         return Err(Failure("cli-usage", String::new()));
     }
     let zipped = out.to_ascii_lowercase().ends_with(".zip");
@@ -219,7 +231,12 @@ pub(super) fn bundle(args: &Args, tr: &Translations) -> Result<(), Failure> {
             told.push(word.clone());
         }
     }
-    let code = place.run(&told)?;
+    let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let inputs = below(&place.0.join("files"), tr)?
+        .into_iter()
+        .map(|(name, bytes)| (name, Value::from(provenance::sha256([bytes.as_slice()]))))
+        .collect();
+    let code = place.run(&told, Some(epoch))?;
 
     let given = Args(words.to_vec());
     super::choose_catalogue(&given)?;
@@ -233,6 +250,8 @@ pub(super) fn bundle(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let made = made.transpose()?;
     let mut table = provenance::table(made.as_ref().map(|m| &m.0), &told);
     table.insert("exit_code".into(), Value::Integer(code.into()));
+    table.insert("epoch_s".into(), epoch.into());
+    table.insert("input_sha256".into(), Value::Table(inputs));
     let keep = |name: &str, bytes: &[u8]| {
         let to = place.0.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(&place.0)).and_then(|()| std::fs::write(to, bytes)).map_err(io)
@@ -323,13 +342,30 @@ pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
         .and_then(|a| a.iter().map(|w| w.as_str().map(str::to_string)).collect())
         .ok_or_else(|| wrong("bundle.toml: command".into()))?;
     let command = words.first().map_or("", String::as_str);
-    if !help::COMMANDS.contains(&command) || NOT_BUNDLED.contains(&command) {
+    if !allowed(&words) {
         return Err(wrong(format!("bundle.toml: command {command}")));
     }
     if let Some(word) = words.iter().find(|w| leaves(w)) {
         return Err(wrong(format!("bundle.toml: command {word}")));
     }
-    let code = place.run(&words)?;
+    if let Some(expected) = table.get("input_sha256") {
+        let inputs = below(&place.0.join("files"), tr)?
+            .into_iter()
+            .map(|(name, bytes)| (name, Value::from(provenance::sha256([bytes.as_slice()]))))
+            .collect();
+        if expected != &Value::Table(inputs) {
+            return Err(wrong("bundle.toml: input_sha256".into()));
+        }
+    }
+    let epoch = table
+        .get("epoch_s")
+        .map(|v| {
+            v.as_integer()
+                .filter(|n| (1..=253402300799).contains(n))
+                .ok_or_else(|| wrong("bundle.toml: epoch_s".into()))
+        })
+        .transpose()?;
+    let code = place.run(&words, epoch)?;
 
     let was = |key: &str| table.get(key).map_or(String::new(), |v| v.as_str().map_or(v.to_string(), str::to_string));
     let (commit, modified) = provenance::commit();
@@ -352,10 +388,22 @@ pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let kept: Vec<(&str, &Vec<u8>)> =
         files.iter().filter_map(|(name, bytes)| Some((name.strip_prefix("results/")?, bytes))).collect();
     for (name, old) in kept.iter().filter(|(name, _)| *name != MESSAGES) {
-        let new = again.iter().find(|(n, _)| n == name).map_or(&[][..], |(_, bytes)| bytes);
+        let Some((_, new)) = again.iter().find(|(n, _)| n == name) else {
+            same = false;
+            writeln!(out, "{name},missing,,").map_err(io)?;
+            continue;
+        };
+        let new = new.as_slice();
         // Reports, and the file beside a result, carry the day they were made on.
-        let dated = [".html", ".pdf", ".source.toml"].iter().any(|end| name.to_ascii_lowercase().ends_with(end));
-        let (count, largest) = apart(old, new);
+        let dated = epoch.is_none()
+            && [".html", ".pdf", ".source.toml"].iter().any(|end| name.to_ascii_lowercase().ends_with(end));
+        let (count, largest) = if new == old.as_slice() {
+            (0, 0.0)
+        } else if std::str::from_utf8(old).is_err() || std::str::from_utf8(new).is_err() {
+            (1, f64::INFINITY)
+        } else {
+            apart(old, new)
+        };
         let result = match (dated, count) {
             (true, _) if new.is_empty() => "missing",
             (true, _) => "not-compared",
@@ -365,6 +413,12 @@ pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
         same &= ["same", "not-compared"].contains(&result);
         let figures = if dated { ",".to_string() } else { format!("{count},{largest:.3e}") };
         writeln!(out, "{name},{result},{figures}").map_err(io)?;
+    }
+    for (name, _) in &again {
+        if name != MESSAGES && !kept.iter().any(|(n, _)| name == n) {
+            same = false;
+            writeln!(out, "{name},unexpected,,").map_err(io)?;
+        }
     }
     out.flush().map_err(io)?;
     eprintln!("{}", tr.tr(if same { "cli-rerun-same" } else { "cli-rerun-different" }));

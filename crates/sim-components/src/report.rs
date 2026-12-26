@@ -599,13 +599,7 @@ pub fn make(
             let n = f.numerical;
             let missing = n.undecided || !n.error.is_finite();
             passed &= !missing;
-            let status = t(if missing {
-                "report-undecided"
-            } else if n.confirmed() {
-                "audit-richardson"
-            } else {
-                "audit-spread"
-            });
+            let status = t(&format!("resolution-{}", n.method()));
             (
                 vec![name, motor_name(f.motor), number(f.value), error(&f.numerical), order(&f.numerical), status],
                 missing,
@@ -800,15 +794,16 @@ pub fn base64(bytes: &[u8]) -> String {
 }
 
 /// Tells the time, s since 1970, where the system has no clock to ask: a WebAssembly module, in which `SystemTime::now`
-/// ends the program. Everywhere else the system's clock is asked all the same.
+/// ends the program. A confined rerun also sets this once to the archived clock.
 pub fn set_clock(seconds: u64) {
     CLOCK.store(seconds, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Seconds since 1970 (UTC).
 fn seconds() -> u64 {
-    if cfg!(target_family = "wasm") {
-        return CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+    let fixed = CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+    if cfg!(target_family = "wasm") || fixed != 0 {
+        return fixed;
     }
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

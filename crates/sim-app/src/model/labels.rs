@@ -76,8 +76,14 @@ pub(super) const BAND_KEYS: [&str; 7] = [
     "ui-analysis-band-limit",
 ];
 
-pub(super) const NUMERICS_KEYS: [&str; 5] =
-    ["ui-analysis-figure", "ui-analysis-motor", "ui-analysis-value", "report-numerical-error", "report-order"];
+pub(super) const NUMERICS_KEYS: [&str; 6] = [
+    "ui-analysis-figure",
+    "ui-analysis-motor",
+    "ui-analysis-value",
+    "report-numerical-error",
+    "report-order",
+    "report-result",
+];
 
 pub(super) const WORST_KEYS: [&str; 7] = [
     "ui-analysis-check",

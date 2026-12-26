@@ -152,6 +152,11 @@ fn evidence_keeps_a_failed_check_its_units_and_its_numerical_error_together() {
     assert!(report["date"].is_str());
     assert_eq!(report["empirical_validation"].as_str(), Some("not_evaluated"));
     assert_eq!(report["scope"].as_str(), Some("nominal"));
+    for row in report["figure"].as_array().unwrap().iter().chain(report["verdict"].as_array().unwrap()) {
+        assert!(row["numerical_method"].is_str());
+        assert_eq!(row["empirical_validation"].as_str(), Some("not_evaluated"));
+        assert_eq!(row["run_has_uncertain_inputs"].as_bool(), Some(true));
+    }
     assert!(report["not_judged"].is_array() && report["unbounded"].is_array());
     assert_eq!(report["config_sha256"].as_str().unwrap().len(), 64);
     let rows = report["verdict"].as_array().unwrap();
@@ -3804,6 +3809,34 @@ fn one_motor() -> &'static sim_core::MachineEntry {
         cfg.f64("mass.carriage_kg").is_ok() && cfg.f64s("start.pose").is_ok_and(|p| p.len() == 1)
     };
     MACHINES.iter().find(one).unwrap()
+}
+
+#[test]
+fn bundle_project_and_report_all_missing_inputs() {
+    let dir = own_folder("project-replay");
+    let file = |s: &str| dir.join(s).display().to_string();
+    std::fs::write(file("partial.toml"), "format_version = 1\n").unwrap();
+    let result = cli(&["inventory", one_motor().id, "--config", &file("partial.toml"), "--missing"]);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result.stderr));
+    for name in ["sim.dt_s", "sim.substeps", "start.pose"] {
+        assert!(text(&result.stdout).contains(name));
+    }
+    let project = file("project");
+    std::fs::create_dir(&project).unwrap();
+    // Portable projects keep their inputs inside the supplied directory.
+    std::fs::write(file("project/axis.toml"), one_motor().default_config).unwrap();
+    std::fs::write(
+        file("project/project.toml"),
+        format!("[project]\nname='test'\n[[variant]]\nname='A'\nmachine='{}'\nconfig='axis.toml'\n", one_motor().id),
+    )
+    .unwrap();
+    let made = cli(&["bundle", &file("archive"), "project", "history", &project]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let again = cli(&["rerun", &file("archive")]);
+    assert!(again.status.success(), "{}{}", text(&again.stderr), text(&again.stdout));
+    std::fs::write(file("archive/files/extra.csv"), "changed").unwrap();
+    assert_eq!(cli(&["rerun", &file("archive")]).status.code(), Some(2));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn own_folder(name: &str) -> std::path::PathBuf {

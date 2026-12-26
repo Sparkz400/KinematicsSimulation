@@ -27,6 +27,19 @@ pub struct Numerical {
 }
 
 impl Numerical {
+    /// Evidence of temporal resolution only. Equal runs can all be biased.
+    pub fn method(&self) -> &'static str {
+        if self.undecided || !self.error.is_finite() {
+            "unresolved"
+        } else if self.error == 0. {
+            "unchanged"
+        } else if self.confirmed() {
+            "richardson"
+        } else {
+            "spread"
+        }
+    }
+
     /// Relative to the result in its own unit. A zero needs zero absolute
     /// error. An identical infinite life means no damage in any run.
     pub fn within(&self, value: f64, relative: f64) -> bool {
@@ -111,7 +124,13 @@ pub(crate) fn figure_unit(id: &str, linear: bool) -> &'static str {
     match id.rsplit('_').next() {
         Some("nm") => ["N m", "N"][usize::from(linear)],
         Some("s") if id.ends_with("rad_s") => ["rad/s", "m/s"][usize::from(linear)],
+        Some("s") if id.ends_with("_m_s") => "m/s",
         Some("s") => "s",
+        Some("n") => "N",
+        Some("w") => "W",
+        Some("v") => "V",
+        Some("deg") => "°",
+        Some("count" | "ratio") => "1",
         Some("a") => "A",
         Some("k") => "K",
         Some("j") => "J",
@@ -138,7 +157,44 @@ pub(crate) fn figures(load: &CycleLoad) -> Vec<(&'static str, Option<usize>, f64
         let measured = errors.into_iter().filter(|(id, _)| !unmeasured && !(load.undwelt && id.starts_with("dwell")));
         out.extend(measured.map(|(id, value)| (id, None, value)));
     }
+    out.push(("braking_peak_w", None, load.braking_power_peak));
+    for (id, value) in [
+        ("belt_min_n", load.belt_tension.map(|p| p.0)),
+        ("belt_max_n", load.belt_tension.map(|p| p.1)),
+        ("slack_s", load.belt_slack_time),
+        ("tooth_jumps_count", load.belt_tooth_jumps),
+        ("span_detuning_ratio", load.belt_span_detuning),
+        ("shaft_peak_n", load.radial_load_peak),
+        ("condition_ratio", load.condition_peak),
+        ("guide_peak_n", load.guide_load.map(|p| p.0)),
+        ("guide_equivalent_n", load.guide_load.map(|p| p.1)),
+        ("guide_speed_m_s", load.guide_speed),
+        ("clearance_m", load.clearance),
+        ("self_clearance_m", load.own_clearance),
+        ("space_margin_m", load.space_margin),
+        ("press_margin_deg", load.press_margin),
+        ("wave_m", load.liquid_wave),
+        ("slip_m", load.grip.map(|p| p[0])),
+        ("placement_m", load.grip.map(|p| p[1])),
+    ] {
+        if let Some(value) = value {
+            out.push((id, None, value));
+        }
+    }
     for (k, m) in load.motors.iter().enumerate() {
+        for (id, value) in [
+            ("load_angle_rad", m.load_angle),
+            ("gearbox_peak_nm", m.gearbox_torque.map(|p| p.0)),
+            ("gearbox_cubic_nm", m.gearbox_torque.map(|p| p.1)),
+            ("gearbox_life_nm", m.gearbox_life_torque),
+            ("radial_equivalent_n", m.radial_load_equivalent),
+            ("radial_peak_n", m.radial_load_peak),
+            ("wrap_rad", m.belt_wrap),
+        ] {
+            if let Some(value) = value {
+                out.push((id, Some(k), value));
+            }
+        }
         let of = [
             ("peak_torque_nm", m.peak_torque),
             ("rms_torque_nm", m.rms_torque),
@@ -147,6 +203,27 @@ pub(crate) fn figures(load: &CycleLoad) -> Vec<(&'static str, Option<usize>, f64
             ("winding_rise_k", m.winding_rise),
             ("energy_in_j", m.energy_in),
             ("energy_regenerated_j", m.energy_regenerated),
+            ("cubic_torque_nm", m.cubic_mean_torque),
+            ("utilisation_ratio", m.utilisation),
+            ("demand_nm", m.hardest[0]),
+            ("available_nm", m.hardest[1]),
+            ("thermal_ratio", m.thermal_utilisation),
+            ("peak_current_a", m.peak_current),
+            ("thermal_current_a", m.thermal_current),
+            ("iron_loss_w", m.iron_loss),
+            ("housing_rise_k", m.housing_rise),
+            ("overload_ratio", m.drive_overload),
+            ("regenerated_peak_w", m.peak_regenerated_power),
+            ("regeneration_event_j", m.largest_regeneration),
+            ("resistor_j", m.resistor_energy),
+            ("resistor_peak_w", m.peak_resistor_power),
+            ("dc_link_peak_v", m.peak_dc_link_voltage),
+            ("mains_j", m.mains_energy),
+            ("line_module_j", m.line_module_energy),
+            ("line_module_peak_w", m.peak_line_module_power),
+            ("discharge_j", m.discharge_energy),
+            ("mean_speed_rad_s", m.mean_speed),
+            ("heat_speed_rad_s", m.heat_speed),
         ];
         out.extend(of.map(|(id, value)| (id, Some(k), value)));
     }
