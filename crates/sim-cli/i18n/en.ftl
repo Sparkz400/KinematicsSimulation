@@ -545,6 +545,11 @@ cli-help-uncertainty-2 = --sigma KEY=SD  Standard deviation of a continuous inpu
 cli-help-uncertainty-3 = --correlation KEY1,KEY2=R  -1 ≤ R ≤ 1
 cli-help-uncertainty-4 = Local linear approximation. Unspecified correlations are zero. slope_change and curvature show changes in slope and midpoint. This calculation cannot establish compliance.
 cli-uncertainty-note = Local linear approximation. Unspecified correlations are zero. slope_change and curvature show changes in slope and midpoint. This calculation cannot establish compliance.
+cli-help-brief-component = Computes component results from cycle values and specified material data.
+cli-help-component-1 = sim-cli component MACHINE --study FILE [OPTIONS]
+cli-help-component-2 = --study FILE  TOML with one or more [[case]] tables. Each requires id, model, source and all model inputs.
+cli-help-component-3 = These calculations do not alter the cycle. Peaks may occur at different times. The output cannot establish compliance.
+cli-error-component = Check the component input and its unit. { $arg }
 cli-help-brief-inventory = Lists each numerical input with its source and stated interval.
 cli-help-inventory-1 = sim-cli inventory MACHINE [OPTIONS]
 cli-help-inventory-2 = inside and outside compare the value with its uncertainty interval. unbounded marks uncertain inputs without an interval. Model validity requires a separate check.

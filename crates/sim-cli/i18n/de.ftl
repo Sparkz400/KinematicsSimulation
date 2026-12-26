@@ -545,6 +545,11 @@ cli-help-uncertainty-2 = --sigma KEY=SD  Standardabweichung eines stetigen Einga
 cli-help-uncertainty-3 = --correlation KEY1,KEY2=R  -1 ≤ R ≤ 1
 cli-help-uncertainty-4 = Lineare Näherung um den Arbeitspunkt. Nicht angegebene Korrelationen sind null. slope_change und curvature zeigen, wie stark sich Steigung und Mittelpunkt ändern. Kein Nachweis einer Grenzwerteinhaltung.
 cli-uncertainty-note = Lineare Näherung um den Arbeitspunkt. Nicht angegebene Korrelationen sind null. slope_change und curvature zeigen, wie stark sich Steigung und Mittelpunkt ändern. Kein Nachweis einer Grenzwerteinhaltung.
+cli-help-brief-component = Berechnet Bauteile aus Zykluswerten und angegebenen Materialdaten.
+cli-help-component-1 = sim-cli component MASCHINE --study DATEI [OPTIONEN]
+cli-help-component-2 = --study DATEI  TOML mit einer oder mehreren [[case]]-Tabellen. Jeder Fall braucht id, model, source und alle Eingangsgrößen.
+cli-help-component-3 = Die Zusatzrechnung ändert den Zyklus nicht. Spitzenwerte können zu verschiedenen Zeiten auftreten. Die Ausgabe enthält keine technische Freigabe.
+cli-error-component = Bitte Eingabe und Einheit der Bauteilrechnung prüfen. { $arg }
 cli-help-brief-inventory = Zeigt jeden eingesetzten Zahlenwert mit Herkunft und hinterlegtem Intervall.
 cli-help-inventory-1 = sim-cli inventory MACHINE [OPTIONS]
 cli-help-inventory-2 = inside und outside vergleichen den Wert mit dem Unsicherheitsintervall. unbounded kennzeichnet unsichere Angaben ohne Intervall. Die Modellgültigkeit muss gesondert geprüft werden.

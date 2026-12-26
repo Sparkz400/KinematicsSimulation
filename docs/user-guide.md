@@ -3525,3 +3525,36 @@ sim-cli margins t-gantry --corners belt.damping_n_s_m,belt.stiffness_ea_n,gearbo
 * `--balance` reports energy residuals, changes in momentum and angular momentum, and the impulse on the support derived from external forces and gravity. The frame origin defines the moments. A changing mass or compliant base prevents a fixed-frame support result. The first-moment residual compares ∫p dt with the change in ∑mr. Neither the support impulse nor a small residual independently validates a real machine.
 * `faults --campaign` runs each brake, selected encoder and sensor failures and bus faults separately, at full severity from startup. The intermittent PLC case alternates equal windows of slow and normal service. Frame jitter uses the configuration. The output retains refusals. `stop --gear-envelope` repeats all three stop categories at velocity and energy maxima and on the specified grid. Add `--bands` for individual bounds and `--corners` for simultaneous endpoints of two to six selected parameters. The largest observed torque and least reserve can occur in different runs. Missing emergency ratings remain undecided.
 * `margins --corners` includes the individual bounds, the named corners, all poses and payload states, with friction as configured and also off. `tune --bands` verifies and, if necessary, reduces gains after the nominal search. `tune --corners` adds the joint endpoints to that verification. The results only cover the evaluated states. For a reproducible archive use `bundle` and verify it with `rerun`. To limit automatic parallelism set `SIM_ANALYSIS_THREADS` to a positive integer before starting the process. The desktop app sets its own budget.
+
+### Component studies from a cycle
+
+`sim-cli component single-axis --study examples/component-study.toml --out parts.csv`
+runs the configured cycle, then the 14 component cases in the [worked example](../examples/component-study.toml).
+Copy the tables you need. Give each a distinct `id`, its `model`, a `source` naming the test, drawing or data sheet
+and all of that model's inputs in the indicated units. The example constants are chosen for hand calculation.
+The command rejects duplicate identifiers, missing fields, unknown fields, wrong signal units and non-finite results.
+
+A number can instead name a cycle quantity in quotes. Use `cycle.duration` (s), `belt.min`, `belt.max`, `bearing.peak`
+(N, where reported) and `motor.0.peak`, `motor.0.rms`, `motor.0.speed` (N m and rad/s, or N and m/s on a linear
+motor). Motors are numbered from zero. The same prefix takes `current` (RMS A), `winding_rise`, `housing_rise` (K),
+`energy_in` and `regenerated` (J). Check availability and the underlying model switches before interpreting a zero.
+Each CSV row carries the resolved inputs, source, SI unit, equation and status `unvalidated`. Use
+`sim-cli bundle result component single-axis --study examples/component-study.toml --out parts.csv` followed by
+`sim-cli rerun result` to archive and compare the numerical output.
+
+| Model | Scope |
+| --- | --- |
+| cantilever | Bare uniform beam under small deflections. Static tip load and torque, up to 32 clamped-free bending and circular-shaft torsion modes. Shape at the requested station relative to the tip. No tip inertia or shear deformation. |
+| span | Instantaneous tension and pinned span modes with distributed bending stiffness. The input line density is per current length. A slack span has no reported frequencies. |
+| rotor | Couple from precession of an axially spinning rigid rotor and the corresponding bearing force pair. |
+| friction, grip | Static threshold, Stribeck sliding force or slip following a step in load. Positive relative acceleration drives slip in the positive direction. Slip stops being tracked at the jaw edge. |
+| mesh | One harmonic of stiffness at a specified mesh phase, flank play, work rate from the change in stiffness and the loop area of a parallel spring-slider over a symmetric twist cycle. |
+| bearing, electric | Running loss terms at a specified operating point. Viscous drag uses a reference torque. Electrical loss uses equivalent resistances for the given current convention, fixed flux and energy per switching event. |
+| thermal_pair | Two insulated bodies with constant capacities and conductance. Linear modulus and expansion over the supplied temperature interval only. |
+| gas, oil | Closed polytropic gas and local hydraulic chamber dynamics with entrained gas and leakage. Absolute pressures. No results below the specified vapour pressure. |
+| stop | Constant approach acceleration up to contact, then free compression against a spring and damper. Separation at zero force. Rebound is unavailable if the stroke runs out. |
+| fit, wear | Worst radial fit with symmetric dimensional limits and tilt. Uniform Archard wear and one constant-amplitude damage fraction on the supplied power-law curve. |
+
+These are separate component calculations. They do not feed a second load into the machine solver. Combining
+independent cycle peaks does not establish that they occur together. The reported stress range, wear parameters,
+material law range and component identification need independent evidence.

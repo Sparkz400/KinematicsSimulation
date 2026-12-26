@@ -1,0 +1,192 @@
+# sim-cli component single-axis --study examples/component-study.toml
+# Hand calculations, SI. The literal values below are [chosen] for the
+# examples. Replace with identified material and geometry data before use.
+# A quoted signal name reads the indicated machine cycle, motors from zero.
+
+[[case]]
+id = "shaft"
+model = "cantilever"
+source = "Uniform circular test shaft, illustrative values"
+length_m = 2
+mass_kg = 2
+bending_nm2 = 16
+torsion_nm2 = 8
+polar_inertia_kgm2 = 0.25
+tip_force_n = 0.06
+tip_torque_nm = "motor.0.peak"
+station_m = 1
+modes = 4
+
+[[case]]
+id = "run"
+model = "span"
+source = "Cycle minimum, tension held at the selected instant"
+length_m = 2
+mass_kg_m = 0.25
+bending_nm2 = 0
+axial_n = 10000
+tension_n = "belt.min"
+extension_m = 0
+extension_rate_m_s = 0
+damping_n_s_m = 5
+modes = 4
+
+[[case]]
+id = "rotor"
+model = "rotor"
+source = "Cycle peak and a separately imposed precession"
+polar_inertia_kgm2 = 0.02
+spin_rad_s = "motor.0.speed"
+precession_x_rad_s = 3
+precession_y_rad_s = 4
+bearing_spacing_m = 0.1
+
+[[case]]
+id = "breakaway"
+model = "friction"
+source = "Dry sliding specimen at incipient motion"
+normal_n = 100
+static_coefficient = 0.4
+sliding_coefficient = 0.3
+stribeck_m_s = 0.01
+speed_m_s = 0
+applied_n = 40
+viscous_n_s_m = 1
+
+[[case]]
+id = "gear"
+model = "mesh"
+source = "One harmonic in mesh phase and a symmetric twist cycle"
+stiffness_nm_rad = 1000
+ripple = 0.2
+mesh_phase_rad = 0
+mesh_rate_rad_s = 20
+backlash_rad = 0.002
+twist_rad = 0.011
+cycle_amplitude_rad = 0.011
+slider_stiffness_nm_rad = 500
+slider_limit_nm = 2
+
+[[case]]
+id = "bearing"
+model = "bearing"
+source = "Constant viscosity and load test point"
+speed_rad_s = 80
+reference_rad_s = 10
+viscosity_pa_s = 0.1
+reference_pa_s = 0.1
+reference_drag_nm = 0.1
+radial_n = 1000
+rolling_coefficient = 0.002
+radius_m = 0.05
+seal_nm = 0.05
+
+[[case]]
+id = "pad"
+model = "wear"
+source = "Constant load, one stress range per cycle"
+normal_n = 100
+travel_m = 2
+hardness_pa = 1e9
+area_m2 = 0.01
+wear_coefficient = 1e-5
+cycles = 100000
+stress_range_pa = 50e6
+reference_range_pa = 100e6
+reference_cycles = 1e6
+slope = 3
+
+[[case]]
+id = "housing"
+model = "thermal_pair"
+source = "Two insulated test blocks"
+capacity_a_j_k = 200
+capacity_b_j_k = 200
+conductance_w_k = 100
+time_s = 0.6931471805599453
+temperature_a_k = 340
+temperature_b_k = 300
+reference_k = 300
+modulus_pa = 2e11
+modulus_slope_pa_k = -1e8
+expansion_1_k = 1e-5
+length_m = 2
+
+[[case]]
+id = "losses"
+model = "electric"
+source = "Cycle current and independently specified equivalent resistances and fixed flux"
+rms_current_a = "motor.0.current"
+equivalent_resistance_ohm = 2
+temperature_change_k = 25
+temperature_coefficient_1_k = 0.004
+electrical_hz = 100
+hysteresis_w_hz = 0.05
+eddy_w_hz2 = 0.0002
+equivalent_on_ohm = 0.1
+switch_energy_j = 0.0001
+events_s = 20000
+
+[[case]]
+id = "cushion"
+model = "gas"
+source = "Closed chamber, isothermal"
+pressure_abs_pa = 100000
+volume_m3 = 0.002
+area_m2 = 0.01
+compression_m = 0.1
+exponent = 1
+back_pressure_abs_pa = 100000
+
+[[case]]
+id = "chamber"
+model = "oil"
+source = "Instantaneous chamber state, absolute pressures"
+pressure_abs_pa = 2e6
+back_pressure_abs_pa = 1e6
+vapour_abs_pa = 3000
+volume_m3 = 0.001
+bulk_pa = 1e9
+gas_fraction = 0
+exponent = 1.4
+area_m2 = 0.01
+inflow_m3_s = 0.001
+speed_m_s = 0.08
+leak_m3_s_pa = 1e-10
+
+[[case]]
+id = "workpiece"
+model = "grip"
+source = "Load step, relative acceleration includes gravity projection"
+mass_kg = 2
+relative_acceleration_m_s2 = 10
+external_n = 0
+total_normal_n = 40
+static_coefficient = 0.4
+sliding_coefficient = 0.3
+duration_s = 0.1
+engagement_m = 0.02
+
+[[case]]
+id = "buffer"
+model = "stop"
+source = "Free approach, critical damping, no external forcing in contact"
+gap_m = 0.1
+closing_m_s = 1
+approach_m_s2 = 0
+stroke_m = 0.05
+effective_mass_kg = 2
+stiffness_n_m = 200
+damping_n_s_m = 40
+
+[[case]]
+id = "bore"
+model = "fit"
+source = "Worst aligned dimensional limits plus eccentricity"
+bore_m = 0.0201
+shaft_m = 0.0200
+bore_tolerance_m = 0.00001
+shaft_tolerance_m = 0.00002
+eccentricity_m = 0.00001
+tilt_rad = 0
+length_m = 0.05

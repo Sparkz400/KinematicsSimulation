@@ -3613,3 +3613,38 @@ sim-cli margins t-gantry --corners belt.damping_n_s_m,belt.stiffness_ea_n,gearbo
 * `--balance` zeigt Energiereste, Impuls- und Drehimpulsänderungen und den aus äußeren Kräften und Schwerkraft abgeleiteten Impuls auf das Auflager. Bezugspunkt ist der Maschinenursprung. Bei Massenaustausch oder nachgiebiger Basis entfällt die Auswertung für das feste Auflager. Der Rest des ersten Massenmoments vergleicht ∫p dt mit der Änderung von ∑mr. Weder der Auflagerimpuls noch ein kleiner Rest validiert die reale Maschine unabhängig.
 * `faults --campaign` simuliert Bremsen, ausgewählte Geber- und Sensorfehler sowie Busfehler einzeln mit voller Stärke ab Start. Die intermittierende SPS wechselt zwischen gleich langen Phasen mit langsamer und normaler Verarbeitung. Der Telegrammjitter folgt der Konfiguration. Die Ausgabe enthält auch abgewiesene Fälle. `stop --gear-envelope` prüft alle drei Stoppkategorien an Geschwindigkeits- und Energiemaxima sowie auf dem angegebenen Raster. `--bands` ergänzt Einzelgrenzen, `--corners` gemeinsame Eckpunkte von zwei bis sechs gewählten Parametern. Höchstes beobachtetes Drehmoment und kleinste Reserve können in verschiedenen Läufen auftreten. Fehlende Notfallgrenzen bleiben offen.
 * `margins --corners` prüft die Einzelgrenzen, gewählten Eckpunkte, Posen und Lastzustände mit konfigurierter und abgeschalteter Reibung. `tune --bands` prüft die Verstärkungen nach der nominellen Suche und senkt sie bei Bedarf. `tune --corners` ergänzt die gemeinsamen Eckpunkte. Die Aussage gilt für die untersuchten Zustände. Zum reproduzierbaren Archivieren `bundle` nutzen und das Archiv mit `rerun` prüfen. Für eine begrenzte automatische Parallelisierung vor dem Prozessstart `SIM_ANALYSIS_THREADS` auf eine positive ganze Zahl setzen. Die Desktop-App legt ihr eigenes Limit fest.
+
+### Bauteilrechnungen mit Zykluswerten
+
+`sim-cli component single-axis --study examples/component-study.toml --out parts.csv`
+berechnet den eingestellten Zyklus und anschließend die 14 Bauteilfälle im [Rechenbeispiel](../../examples/component-study.toml).
+Jede benötigte Tabelle lässt sich einzeln übernehmen. Sie braucht eine eindeutige `id`, das `model`, eine Angabe
+`source` zu Versuch, Zeichnung oder Datenblatt und alle Eingangsgrößen in den angegebenen Einheiten. Die Zahlen
+im Beispiel sind für Handrechnungen gewählt. Doppelte Kennungen, fehlende oder unbekannte Felder, falsche
+Signaleinheiten und nicht endliche Ergebnisse brechen die Rechnung ab.
+
+Anstelle einer Zahl kann in Anführungszeichen eine Zyklusgröße stehen. Verfügbar sind `cycle.duration` (s),
+`belt.min`, `belt.max`, `bearing.peak` (N, sofern ermittelt) und `motor.0.peak`, `motor.0.rms`, `motor.0.speed`
+(N m und rad/s, beim Linearmotor N und m/s). Die Motornummer beginnt bei null. Dazu kommen mit demselben Präfix
+`current` (Effektivwert in A), `winding_rise`, `housing_rise` (K), `energy_in` und `regenerated` (J).
+Bei Nullwerten die Verfügbarkeit und die aktiven Effekte prüfen. Jede CSV-Zeile nennt aufgelöste Eingaben, Quelle,
+SI-Einheit, Formel und den Status `unvalidated` für eine ausstehende Validierung.
+`sim-cli bundle result component single-axis --study examples/component-study.toml --out parts.csv` archiviert den
+Lauf. `sim-cli rerun result` wiederholt ihn und vergleicht die Zahlenwerte.
+
+| Modell | Gültigkeitsbereich |
+| --- | --- |
+| cantilever | Gleichförmiger Kragträger mit kleinen Verformungen. Statische Endkraft und Endmoment, bis zu 32 Biegemoden und Torsionsmoden einer Rundwelle. Eigenform am gewählten Ort relativ zum freien Ende. Ohne Endträgheit und Schubverformung. |
+| span | Momentane Spannung und Eigenfrequenzen eines gelenkig gelagerten Trums mit Biegesteifigkeit. Masse je aktueller Länge. Keine Frequenzangabe bei schlaffem Trum. |
+| rotor | Moment durch Präzession eines starren Rotors und entsprechendes Lagerkräftepaar. |
+| friction, grip | Haftgrenze, Gleitreibung mit Stribeck-Kennlinie oder Schlupf nach Lastsprung. Positive Relativbeschleunigung treibt in positive Richtung. Verfolgung bis zur Greiferkante. |
+| mesh | Harmonisch veränderliche Steifigkeit bei vorgegebener Eingriffsphase, Flankenspiel, Leistung durch Steifigkeitsänderung und Hysteresefläche eines parallelen Feder-Reibglieds bei symmetrischer Verdrehung. |
+| bearing, electric | Verlustanteile im angegebenen Betriebspunkt. Viskose Lagerreibung mit Referenzmoment. Elektrische Verluste mit Ersatzwiderständen für die gewählte Stromdefinition, konstantem Fluss und Energie je Schaltvorgang. |
+| thermal_pair | Zwei nach außen isolierte Körper mit konstanten Wärmekapazitäten und konstantem Leitwert. Linearer E-Modul und lineare Ausdehnung nur im angegebenen Temperaturintervall. |
+| gas, oil | Geschlossene polytrope Gasfüllung und lokale Dynamik einer Hydraulikkammer mit Gasanteil und Leckage. Absolutdrücke. Keine Ergebnisse unter dem angegebenen Dampfdruck. |
+| stop | Konstante Beschleunigung bis zum Aufprall, dann freie Kompression von Feder und Dämpfer. Trennung bei Kraft null. Keine Rückprallangabe bei ausgeschöpftem Hub. |
+| fit, wear | Ungünstigste radiale Passung mit symmetrischen Maßgrenzen und Verkippung. Gleichmäßiger Archard-Verschleiß und ein Schädigungsanteil bei konstanter Amplitude auf der eingegebenen Potenzkurve. |
+
+Die Zusatzrechnungen wirken nicht auf den Maschinenlauf zurück. Getrennt ermittelte Spitzenwerte müssen nicht
+gleichzeitig auftreten. Für Spannungsbereich, Verschleißparameter, Gültigkeit der Materialgesetze und Zuordnung der
+Bauteile werden unabhängige Nachweise benötigt.

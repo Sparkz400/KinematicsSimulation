@@ -453,6 +453,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal", "--explain", "--numerics"]
         }
         Some("numerics") => &["--path", "--time-optimal", "--converge"],
+        Some("component") => &["--study"],
         Some("uncertainty") => &["--sigma", "--correlation"],
         Some("sensitivity") => &["--delta", "--group", "--method", "--samples", "--seed", "--result"],
         Some("step") => &["--axis-index", "--size", "--time"],
@@ -546,6 +547,37 @@ fn choose_catalogue(args: &Args) -> Result<(), Failure> {
 /// named and the one with every option in it.
 type Configured = (&'static MachineEntry, String, Option<String>, Config, Config);
 
+fn component(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    use sim_components::study;
+    let path = args.option("--study").ok_or(Failure("cli-error-missing-value", "--study".into()))?;
+    let text = read(path)?;
+    let (entry, cfg) = machine_and_config(args)?;
+    let mut sim = Sim::new(entry, &cfg)?;
+    let load = analyse_cycle_with(&mut sim, false).map_err(|e| Failure(e.key, String::new()))?;
+    tell_faults(tr, &load.faults, sim.machine.motors());
+    let signals = study::signals(&load, |i| sim.machine.motor_linear(i));
+    let rows = study::calculate(&text, &signals).map_err(|why| Failure("cli-error-component", why))?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "case,model,quantity,value,unit,formula,source,inputs,status").map_err(io)?;
+    for r in rows {
+        use project::field;
+        writeln!(
+            out,
+            "{},{},{},{},{},{},{},{},unvalidated",
+            field(&r.id),
+            field(&r.model),
+            r.quantity,
+            r.value,
+            field(r.unit),
+            field(r.formula),
+            field(&r.source),
+            field(&r.inputs)
+        )
+        .map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
 fn inventory(args: &Args) -> Result<(), Failure> {
     let (entry, text, _, named, cfg) = text_and_configs(args)?;
     let origins = sim_components::marks::Origins::new(entry, &text, &named, &cfg)?;
@@ -612,6 +644,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("sensitivity") => sensitivity(args, tr),
         Some("verdicts") => verdicts(args, tr),
         Some("inventory") => inventory(args),
+        Some("component") => component(args, tr),
         Some("uncertainty") => precision::uncertainty(args, tr),
         Some("numerics") => numerics(args, tr),
         Some("search") => search(args, tr),

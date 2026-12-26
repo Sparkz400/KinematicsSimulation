@@ -97,6 +97,7 @@ pub mod stepper;
 mod stepper_foc;
 pub mod stop;
 pub mod strength;
+pub mod study;
 pub mod switches;
 pub mod synthesis;
 pub mod task;
