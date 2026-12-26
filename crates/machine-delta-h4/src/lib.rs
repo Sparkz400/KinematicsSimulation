@@ -1841,8 +1841,9 @@ impl H4 {
             let load = Shape::Box { size: [0.12, 0.12, 0.08] };
             let turned = sim_core::draw::about([0.0, 0.0, 1.0], c);
             let place = [p[0], p[1], at[2] - 0.1];
-            sim_core::draw::gripper(&mut parts, at, place, 0.025);
-            parts.push(Part::new("payload", load, place, [0.2, 0.7, 0.3]).facing(turned));
+            let load = Part::new("payload", load, place, [0.2, 0.7, 0.3]).facing(turned);
+            sim_core::draw::gripper(&mut parts, at, &load, 0.025);
+            parts.push(load);
         }
         parts
     }

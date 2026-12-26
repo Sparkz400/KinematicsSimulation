@@ -777,9 +777,10 @@ impl CableRobot {
         let mut parts = vec![body.facing(turned)];
         if self.payload_share > 0.0 && self.payload > 0.0 {
             let place = add(p, mul(&turned, [0.0, 0.0, -0.08]));
-            sim_core::draw::gripper(&mut parts, p, place, 0.03);
             let load = Part::new("payload", Shape::Box { size: [0.08, 0.08, 0.06] }, place, [0.2, 0.7, 0.3]);
-            parts.push(load.facing(turned));
+            let load = load.facing(turned);
+            sim_core::draw::gripper(&mut parts, add(p, mul(&turned, [0.0, 0.0, -0.5 * size])), &load, 0.03);
+            parts.push(load);
         }
         parts
     }

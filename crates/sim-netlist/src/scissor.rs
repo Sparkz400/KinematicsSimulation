@@ -756,7 +756,7 @@ impl Machine for ScissorMachine {
         let aside = |y: f64, z: f64| [plug[1][0], y, z];
         draw::motor_cable(
             &mut out.parts,
-            &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.07), aside(-0.3, -0.075)],
+            &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.065), aside(-0.3, -0.07)],
         );
         let (from, to) = (left - 0.1, 0.5 * width + 0.02);
         let screw = Shape::Screw { radius: 0.008, length: to - from, lead: std::f64::consts::TAU * lever };

@@ -1256,13 +1256,10 @@ impl LinearDelta {
         let size = 2.4 * self.plate_radius.max(0.03);
         let mut parts = vec![Part::new("plate", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.1, 0.1, 0.08] },
-                [p[0], p[1], p[2] - 0.06],
-                [0.2, 0.7, 0.3],
-            ));
-            sim_core::draw::gripper(&mut parts, p, [p[0], p[1], p[2] - 0.06], 0.04);
+            let load = Shape::Box { size: [0.1, 0.1, 0.08] };
+            let load = Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut parts, [p[0], p[1], p[2] - 0.015], &load, 0.04);
+            parts.push(load);
         }
         parts
     }

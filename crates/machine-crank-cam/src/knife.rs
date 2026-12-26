@@ -182,7 +182,12 @@ impl Mechanism for RotaryKnife {
         }
         out.parts.push(block("frame", [-1.2 * r, -0.22, -2.0 * r - 0.03], [1.2 * r, 0.22, -2.0 * r], GREY));
         let floor = -2.0 * r - 0.02;
-        motor_behind(&mut out.parts, [0.0, 0.22, r], rotors[0], &[[0.05, 0.45, 0.0], [0.05, 0.4, floor]]);
+        motor_behind(
+            &mut out.parts,
+            [0.0, 0.22, r],
+            rotors[0],
+            &[[0.05, 0.45, 0.0], [0.05, 0.4, floor + 0.5 * sim_core::draw::PLUG[1]]],
+        );
         out.labels.push(Label {
             pos: [0.0, 0.25, 2.2 * r],
             owner_key: "motor-joint-1",

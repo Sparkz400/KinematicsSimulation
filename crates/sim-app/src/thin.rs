@@ -45,6 +45,12 @@ pub fn see(
 }
 
 impl Seen {
+    /// An eye at `eye` that looks along -z, to which a pixel is `pixel` wide at 1 m.
+    #[cfg(test)]
+    pub fn from(eye: Vec3, pixel: f32) -> Self {
+        Self { eye, ahead: Vec3::NEG_Z, pixel, parallel: false }
+    }
+
     /// The nearest visible point sets the roundness for the entire sweep.
     /// For an inscribed n-gon the maximum silhouette error is r(1-cos(pi/n)).
     /// Limit that error to 0.2 px up to the close-up cap. Use a fine mesh
@@ -68,9 +74,14 @@ impl Seen {
         48
     }
 
+    /// How large a pixel is at `at`, m; 0 for a picture whose size the view does not know, and behind the eye.
+    pub fn pixel(&self, at: Vec3) -> f32 {
+        self.pixel * if self.parallel { 1.0 } else { (at - self.eye).dot(self.ahead).max(0.0) }
+    }
+
     /// The least width of a line at `at`, m.
     fn least(&self, at: Vec3) -> f32 {
-        let pixel = self.pixel * if self.parallel { 1.0 } else { (at - self.eye).dot(self.ahead).max(0.0) };
+        let pixel = self.pixel(at);
         if pixel > 0.0 { LEAST * STEP.powf(pixel.log(STEP).ceil()) } else { 0.0 }
     }
 

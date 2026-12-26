@@ -1097,12 +1097,10 @@ impl TGantry {
             ),
         ];
         if self.payload() > 0.0 {
-            hanging.push(part(
-                "payload",
-                Shape::Box { size: [0.1, 0.1, 0.1] },
-                [cx, y, bottom - half - 0.072],
-                [0.2, 0.7, 0.3],
-            ));
+            let load = Shape::Box { size: [0.1, 0.1, 0.1] };
+            let load = part("payload", load, [cx, y, bottom - half - 0.072], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut hanging, [cx, y, load.pos[2] + 0.06], &load, 0.03);
+            hanging.push(load);
         }
         let hose =
             [[cx + 0.012, y - 0.022, top + 0.02], [cx + 0.012, y - 0.022, bottom], [cx, y - 0.02, bottom - 0.035]];
@@ -2823,7 +2821,8 @@ impl Machine for TGantry {
             // Its cable, along the beam's back and down the post.
             let plug = motor.plug(&UPRIGHT, [ends[k][0], y + 0.015, ends[k][1]]);
             let post = if k == 0 { span } else { end - span };
-            let way = [plug[0], plug[1], [post, 0.1, 0.03], [post, 0.085, -0.15], [post, 0.085, floor]];
+            let way =
+                [plug[0], plug[1], [post, 0.1, 0.03], [post, 0.085, -0.15], [post, 0.085, floor + 0.5 * draw::PLUG[1]]];
             draw::motor_cable(&mut out.parts, &way);
         }
         // Carriage idlers turn the belt from the beam into the Z axis; the idler at the bottom of

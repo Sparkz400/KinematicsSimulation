@@ -360,7 +360,9 @@ impl ParallelScara {
             if self.payload_share > 0.0 && self.m_payload > 0.0 {
                 let load = Shape::Box { size: [0.12, 0.12, 0.1] };
                 let part = Part::new("payload", load, [p[0], p[1], flange - 0.07], [0.2, 0.7, 0.3]);
-                parts.push(part.facing(self.tool_attitude(tool)));
+                let part = part.facing(self.tool_attitude(tool));
+                sim_core::draw::gripper(&mut parts, [p[0], p[1], flange - 0.02], &part, 0.04);
+                parts.push(part);
             }
             parts
         }

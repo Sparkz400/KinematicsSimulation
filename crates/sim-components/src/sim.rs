@@ -2998,7 +2998,10 @@ impl Sim {
             }
         }
         if let Ok(pitch) = self.sound.f64("belt.tooth_pitch_m") {
-            out.parts.iter_mut().filter(|p| p.id == "belt" && p.pitch == 0.0).for_each(|p| p.pitch = pitch as f32);
+            out.parts
+                .iter_mut()
+                .filter(|p| matches!(p.id, "belt" | "belt-tooth") && p.pitch == 0.0)
+                .for_each(|p| p.pitch = pitch as f32);
         }
         self.conveyor_scene(out);
         out.paths.clear();

@@ -1587,6 +1587,8 @@ impl Machine for Winder {
         let (top, bottom) = (self.roll.full.max(idlers[0].max(idlers[1])) + 0.05, middle - 3.0 * self.stroke - 0.3);
         let size = [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom];
         out.parts.push(Part::new("frame", Shape::Box { size }, [0.0, wall, 0.5 * (top + bottom)], dark));
+        let (far, faces) = (0.5 * size[0] - 0.08, [wall - 0.01, wall + 0.01]);
+        draw::wall_feet(&mut out.parts, [-far, far], faces, bottom, [0.4, 0.25]);
         let seen = |id, size: [f64; 3], at: [f64; 3], color| Part::new(id, Shape::Box { size }, at, color).seen();
         for (k, centre) in [-x, x].into_iter().enumerate() {
             let turn = -phi[k];

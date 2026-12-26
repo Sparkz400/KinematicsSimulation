@@ -817,7 +817,7 @@ impl Mechanism for Hexapod {
             let foot = |f: f64, z: f64| [f * b[0], f * b[1], b[2] + z];
             draw::motor_cable(
                 &mut out.parts,
-                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.05), foot(2.0, -0.05)],
+                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.017), foot(2.0, -0.017)],
             );
             out.labels.push(Label {
                 pos: add(b, [0.0, 0.0, -0.1]),

@@ -174,7 +174,7 @@ impl Mechanism for Table {
         draw::motor(&mut out.parts, motor, &rot, at);
         let plug = motor.plug(&rot, at);
         let edge = 0.5 * side + 0.08;
-        let floor = [draw::add(plug[1], [0.1 * r, 0.0, -0.02]), [edge, 0.0, 0.04], [edge + 0.06, 0.02, 0.005]];
+        let floor = [draw::add(plug[1], [0.1 * r, 0.0, -0.02]), [edge, 0.0, 0.04], [edge + 0.06, 0.02, 0.01]];
         draw::motor_cable(&mut out.parts, &[&plug[..], &floor[..]].concat());
         out.labels.push(Label {
             pos: [edge + 0.05, 0.0, 0.1],

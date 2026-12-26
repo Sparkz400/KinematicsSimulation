@@ -556,8 +556,9 @@ impl Delta {
         let mut parts = vec![Part::new("platform", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
             let load = Shape::Box { size: [0.1, 0.1, 0.08] };
-            parts.push(Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]));
-            sim_core::draw::gripper(&mut parts, p, [p[0], p[1], p[2] - 0.06], 0.04);
+            let load = Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut parts, [p[0], p[1], p[2] - 0.015], &load, 0.04);
+            parts.push(load);
         }
         parts
     }

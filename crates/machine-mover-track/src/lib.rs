@@ -758,7 +758,7 @@ impl Mechanism for Movers {
                 beside(middle, -0.018, 0.0),
                 beside(middle, -0.045, 0.002),
                 beside(middle, -0.056, -0.004),
-                beside(middle, -0.056, -0.022),
+                beside(middle, -0.056, -0.0165),
             ];
             draw::motor_cable(&mut out.parts, &way);
         }

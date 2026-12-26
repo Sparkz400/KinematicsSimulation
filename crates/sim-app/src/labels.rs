@@ -139,6 +139,31 @@ mod tests {
         Wish { key: (0, n), at: pos2(x, y), size: vec2(width, 24.0) }
     }
 
+    /// What two parts hide, looked up a few points a frame, is in the end what one go finds: the first part after one frame,
+    /// the second after the next.
+    #[test]
+    fn a_cover_made_bit_by_bit_is_the_whole_one() {
+        use bevy::prelude::{Mat4, Transform, Vec2};
+        // Seen square on from 5 m, two units of the scene high and wide on the screen.
+        let part = |x: f32| Transform::from_xyz(x, 0.0, 0.5).with_scale(bevy::math::Vec3::splat(0.3));
+        let job = || crate::Covered {
+            places: vec![part(-0.5), part(0.5)],
+            seen: Mat4::IDENTITY,
+            away: Some(5.0),
+            ..crate::Covered::nothing(room())
+        };
+        let (corner, size) = (Vec2::new(276.0, 58.0), Vec2::new(888.0, 586.0));
+        let mut whole = job();
+        crate::cover_more(&mut whole, corner, size, usize::MAX);
+        let hidden = |job: &crate::Covered| job.cover.cells.iter().filter(|c| **c).count();
+        assert!(whole.done == 2 && hidden(&whole) > 0);
+        let mut bits = job();
+        crate::cover_more(&mut bits, corner, size, 1);
+        assert_eq!((bits.done, 2 * hidden(&bits)), (1, hidden(&whole)));
+        crate::cover_more(&mut bits, corner, size, 1);
+        assert!(bits.done == 2 && bits.cover.cells == whole.cover.cells);
+    }
+
     /// Four motors on a plate seen nearly edge-on, as a four-arm delta shows them at 1600 x 900: their points in one row,
     /// the view's controls over the left one. All four find a place, none over another, over the controls or over
     /// another's point; and the next frame, the points a few pixels on, they move with them and not elsewhere.

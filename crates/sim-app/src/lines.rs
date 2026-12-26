@@ -97,6 +97,8 @@ pub struct Drawn {
     way: Way,
     /// Where it stands (`frame`): the mesh is made about it.
     frame: Transform,
+    /// Whether it stands drawn out (`Drawn::stretched`) and so not as `way` has it.
+    out: bool,
 }
 
 /// The frame of a line: at its start, y towards its end, turned from `last` the shortest way. A line's mesh is made anew
@@ -161,12 +163,9 @@ impl Kit {
     }
 }
 
-/// The colour a line's strip `k` is drawn in, and whether it has a meaning: `sync_scene` has worked both out for the
-/// strip's own material.
-fn colour(state: &State, materials: &Assets<StandardMaterial>, k: usize) -> (Color, bool) {
-    let own = state.parts.get(k).and_then(|(_, material)| materials.get(material));
-    let meaning = own.is_some_and(|m| m.perceptual_roughness == look::MEANING.roughness);
-    (own.map_or(Color::WHITE, |m| m.base_color), meaning)
+/// The colour a line's strip `k` is drawn in, and whether it has a meaning: `sync_scene` has worked both out.
+fn colour(state: &State, k: usize) -> (Color, bool) {
+    state.tints.get(k).copied().unwrap_or((Color::WHITE, false))
 }
 
 /// Draws the lines of the scene shown, each where its strips are now, and the cables in its chains.
@@ -196,7 +195,7 @@ pub fn sync_lines(
                 Shape::Segment { to, .. } => Some(to_bevy(*to)),
                 _ => None,
             }));
-            let (colours, meant): (Vec<Color>, Vec<bool>) = run.iter().map(|&k| colour(&state, &materials, k)).unzip();
+            let (colours, meant): (Vec<Color>, Vec<bool>) = run.iter().map(|&k| colour(&state, k)).unzip();
             let jacket = match &parts[run[0]] {
                 _ if meant.contains(&true) => Jacket::Meaning,
                 part if is(part, &["hose"]) => Jacket::Hose,
@@ -212,8 +211,8 @@ pub fn sync_lines(
         }
         for run in chains(parts).into_iter().filter(own) {
             // Where its links' colour means something, the cables' own would seem to as well.
-            let meant = run.iter().all(|&k| colour(&state, &materials, k).1);
-            let tint = meant.then(|| colour(&state, &materials, run[0]).0);
+            let meant = run.iter().all(|&k| colour(&state, k).1);
+            let tint = meant.then(|| colour(&state, run[0]).0);
             wanted.extend(carried(parts, &run).map(|mut way| {
                 if let Some(tint) = tint {
                     (way.colours, way.jacket) = (vec![tint; way.colours.len()], Jacket::Meaning);
@@ -249,8 +248,16 @@ pub fn sync_lines(
         if let Ok(mut line) = lines.get_mut(old.entity) {
             line.set_if_neq(Belt(run));
         }
-        if old.way != way {
-            old.frame = frame(&way, old.frame.rotation);
+        if let Some(stretched) = old.stretched(&way) {
+            // A straight rope is its cylinder drawn out: nothing goes to the graphics card but where it is.
+            (old.frame, old.out) = (Transform { scale: Vec3::ONE, ..stretched }, true);
+            if let Ok(mut place) = places.get_mut(old.entity) {
+                place.set_if_neq(stretched);
+            }
+            continue;
+        }
+        if old.out || !old.way.seems(&way, &seen) {
+            (old.frame, old.out) = (frame(&way, old.frame.rotation), false);
             if let Ok(mut place) = places.get_mut(old.entity) {
                 *place = old.frame;
             }
@@ -267,6 +274,45 @@ pub fn sync_lines(
             }
             old.way = way;
         }
+    }
+}
+
+impl Way {
+    /// Its length where it is one straight round bar in one colour, whose skin shows no fittings' places.
+    fn straight(&self) -> Option<f32> {
+        let (start, end) = (self.points[0], self.points[self.points.len() - 1]);
+        let way = (end - start).try_normalize()?;
+        let on = |p: &Vec3| (*p - start).reject_from_normalized(way).length() < 0.02 * self.radius;
+        (self.jacket == Jacket::Rope
+            && self.colours.iter().all(|c| *c == self.colours[0])
+            && self.points.iter().all(on))
+        .then(|| start.distance(end))
+    }
+
+    /// Whether nobody could tell a line drawn as this one from `other`.
+    fn seems(&self, other: &Way, seen: &thin::Seen) -> bool {
+        let as_thick = |a: f32, b: f32| (a - b).abs() <= 0.01 * b;
+        (self.jacket, self.sides, self.radius) == (other.jacket, other.sides, other.radius)
+            && as_thick(self.drawn.0, other.drawn.0)
+            && as_thick(self.drawn.1, other.drawn.1)
+            && (self.drawn.1 < 1.0) == (other.drawn.1 < 1.0)
+            && crate::belt::alike(&self.colours, &other.colours)
+            && crate::belt::stayed(&self.points, &other.points, seen)
+    }
+}
+
+impl Drawn {
+    /// Where the line as it was made goes to be drawn as the straight line `way`: moved, and stretched along and across by no
+    /// more than leaves its strands as they were. None where it has to be made anew.
+    fn stretched(&self, way: &Way) -> Option<Transform> {
+        let made = &self.way;
+        let scale =
+            Vec3::new(way.drawn.0 / made.drawn.0, way.straight()? / made.straight()?, way.drawn.0 / made.drawn.0);
+        let near = scale.cmpge(Vec3::splat(0.8)).all() && scale.cmple(Vec3::splat(1.25)).all();
+        let as_faint = (way.drawn.1 - made.drawn.1).abs() < 0.02 && (way.drawn.1 < 1.0) == (made.drawn.1 < 1.0);
+        let alike = crate::belt::alike(&way.colours[..1], &made.colours[..1]);
+        (near && as_faint && alike && way.sides == made.sides && self.ends == [None; 2])
+            .then(|| frame(way, self.frame.rotation).with_scale(scale))
     }
 }
 
@@ -319,7 +365,7 @@ fn spawn(
             *end = Some(fitting);
         }
     }
-    Drawn { entity, mesh: handle, ends, way, frame }
+    Drawn { entity, mesh: handle, ends, way, frame, out: false }
 }
 
 /// What a chain carries, side by side in its links: two cables and a hose between them.
@@ -403,6 +449,38 @@ mod tests {
             let from = before.transform_point(back(&now).transform_point(*is));
             assert!(from.distance(*was) < 3e-4, "{is} from {from}, not {was}");
         }
+    }
+
+    /// A hoist's straight rope that goes from 1.0 to 1.1 m is the same mesh, 1.1 times as long and as thick as before, from
+    /// its drum to its hook; at 1.3 m, further than its strands may be drawn out, bent, or in another colour it is made anew.
+    #[test]
+    fn a_straight_rope_is_drawn_out_and_a_bent_one_is_not() {
+        let way = |points: &[Vec3], colour: Color| Way {
+            points: points.to_vec(),
+            colours: vec![colour; points.len() - 1],
+            radius: 0.003,
+            jacket: Jacket::Rope,
+            drawn: (0.003, 1.0),
+            sides: 14,
+        };
+        let hung = |length: f32| way(&[Vec3::Y, Vec3::Y * (1.0 - length)], Color::BLACK);
+        let made = hung(1.0);
+        let frame = frame(&made, Quat::IDENTITY);
+        let old = Drawn {
+            entity: Entity::PLACEHOLDER,
+            mesh: Handle::default(),
+            ends: [None; 2],
+            way: made,
+            frame,
+            out: false,
+        };
+        let longer = old.stretched(&hung(1.1)).unwrap();
+        assert!((longer.scale - Vec3::new(1.0, 1.1, 1.0)).length() < 1e-5, "{longer:?}");
+        // The hook's end of the mesh, 1 m along its frame.
+        assert!(longer.transform_point(Vec3::Y).distance(Vec3::Y * -0.1) < 1e-5);
+        assert!(old.stretched(&hung(1.3)).is_none());
+        assert!(old.stretched(&way(&[Vec3::Y, Vec3::new(0.01, 0.5, 0.0), Vec3::ZERO], Color::BLACK)).is_none());
+        assert!(old.stretched(&way(&[Vec3::Y, Vec3::ZERO], Color::WHITE)).is_none());
     }
 
     /// Two strips of different colours keep them up to where they meet, and a corner of 90 degrees stays one.

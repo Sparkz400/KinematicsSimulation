@@ -296,14 +296,15 @@ impl Mechanism for Slide {
         parts.extend(self.carriage(x));
         match self.drive {
             // The motor stands: its cable down to the floor beside it.
-            Drive::Screw(_) => {
-                draw::motor_cable(&mut parts, &[plug[0], plug[1], [-0.32, 0.1, 0.0], [-0.34, 0.14, -0.1]])
-            }
+            Drive::Screw(_) => draw::motor_cable(
+                &mut parts,
+                &[plug[0], plug[1], [-0.32, 0.1, 0.0], [-0.34, 0.13, -0.09], [-0.34, 0.2, -0.1]],
+            ),
             // It rides: over a cable chain beside the frame, as long as the travel asks for.
             _ => {
                 let (radius, y) = (0.0525, plug[1][1].max(0.0) + 0.06);
                 // Its lower run lies on the floor the bed stands on.
-                let fixed = [half, y, -0.105];
+                let fixed = [half, y, -0.094];
                 let length = half + std::f64::consts::PI * radius + 0.08;
                 let end = draw::cable_chain(
                     &mut parts,
@@ -315,10 +316,7 @@ impl Mechanism for Slide {
                     length,
                 );
                 draw::motor_cable(&mut parts, &[plug[0], plug[1], end]);
-                draw::motor_cable(
-                    &mut parts,
-                    &[fixed, [half - 0.08, y + 0.02, -0.11], [half - 0.12, y + 0.08, -0.108]],
-                );
+                draw::motor_cable(&mut parts, &[fixed, [half - 0.08, y + 0.02, -0.1], [half - 0.12, y + 0.08, -0.1]]);
             }
         }
         let tilt = draw::inclined(self.incline);

@@ -290,10 +290,9 @@ pub fn signs(state: &State, scene: &Scene) -> Vec<(Vec3, String)> {
     let mut signs = Vec::new();
     if state.overlays.load && !state.model.views.machine_hidden() {
         // One of a belt's many strips and teeth is enough.
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen = std::collections::HashMap::new();
         for part in &scene.parts {
-            let nth = seen.iter().filter(|id| **id == part.id).count();
-            seen.push(part.id);
+            let (_, nth) = occurrence(&mut seen, part.id);
             if (nth > 0 && part.id.starts_with("belt")) || part.id == "belt-tooth" {
                 continue;
             }

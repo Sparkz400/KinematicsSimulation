@@ -100,6 +100,8 @@ struct State {
     /// The entities drawing the scene's parts, in the scene's order, with the part ids they were made for.
     parts: Vec<(Entity, Handle<StandardMaterial>)>,
     part_ids: Vec<&'static str>,
+    /// The colour each part is drawn in and whether it has a meaning, by which belts and lines are coloured (`sync_scene`).
+    tints: Vec<(Color, bool)>,
     /// The floor under the machine, placed when the machine's first scene arrives: its entity, the middle of its
     /// top and how wide it is.
     floor: Option<(Entity, Vec3, f32)>,
@@ -710,6 +712,7 @@ fn add_app(app: &mut App, model: Model) {
             cad_folder: None,
             cad_files: Default::default(),
             part_ids: Vec::new(),
+            tints: Vec::new(),
             view_rect: [0.0; 4],
             frame: 0,
             scroll: None,
@@ -962,20 +965,24 @@ fn picture(state: &State) -> Scene {
     between.unwrap_or_else(|| state.model.scene.clone())
 }
 
-/// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
-fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
+/// How many parts of the same id come before each part of `scene`, by which the load view tells them apart; nothing where
+/// that view is off.
+fn load_order(state: &State, scene: &Scene) -> Vec<usize> {
+    let mut seen = std::collections::HashMap::new();
+    let parts = if state.overlays.load { &scene.parts[..] } else { &[] };
+    parts.iter().map(|p| occurrence(&mut seen, p.id).1).collect()
+}
+
+/// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on, with the
+/// scene's `load_order`.
+fn load_color(state: &State, scene: &Scene, order: &[usize], index: usize) -> Option<Color> {
     if state.model.views.machine_hidden() {
         return None;
     }
     if let Some(colour) = state.overlays.field.flat(&scene.parts[index], state.overlays.field_top) {
         return Some(colour);
     }
-    if !state.overlays.load {
-        return None;
-    }
-    let id = scene.parts[index].id;
-    let nth = scene.parts[..index].iter().filter(|p| p.id == id).count();
-    ui::load_color(&state.model, id, nth).map(palette)
+    ui::load_color(&state.model, scene.parts[index].id, *order.get(index)?).map(palette)
 }
 
 /// A CAD mesh's own material, kept while the part is painted in its scene colour.
@@ -992,13 +999,14 @@ fn paint_cad_parts(
     mut meshes: Query<(AnyOf<(&mut MeshMaterial3d<StandardMaterial>, &mut section::Halved)>, Option<&VendorMaterial>)>,
 ) {
     let scene = &state.drawn;
+    let order = load_order(&state, scene);
     for (root, CadPart(index, _)) in &cad_parts {
         let (Some(part), Some((_, ours))) = (scene.parts.get(*index), state.parts.get(*index)) else { continue };
         let coloured = part.heat.is_some()
             || part.highlight != 0.0
             || state.overlays.xray
             || state.model.lit(part.id)
-            || load_color(&state, scene, *index).is_some();
+            || load_color(&state, scene, &order, *index).is_some();
         for entity in children.iter_descendants(root) {
             // Cut by the section, its own material is kept aside.
             let Ok((of, vendor)) = meshes.get_mut(entity) else { continue };
@@ -1565,8 +1573,6 @@ fn sync_scene(
                 state.parts.push((entity, material));
                 continue;
             }
-            // The colour and finish are set by the move below, as the part is drawn.
-            let material = materials.add(StandardMaterial::default());
             // Its simple shape until the file is read, and where it cannot be.
             let count = counts[part.id];
             if let Some(mut found) = state.meshes.found(part.id, nth, count)
@@ -1579,12 +1585,16 @@ fn sync_scene(
                 found.place = lies;
                 let at = part_transform(part).with_scale(Vec3::ONE) * found.place;
                 let entity = commands.spawn((WorldAssetRoot(world), at, CadPart(index, found.place))).id();
-                state.parts.push((entity, material));
+                // The colour and finish are set by the move below, as the part is drawn.
+                state.parts.push((entity, materials.add(StandardMaterial::default())));
                 continue;
             }
             let made = look::size_of(part);
             let drawn = Drawn { design: look::design(part, &scene.parts), made };
             let mut entity = commands.spawn((look::place(part), Visibility::default()));
+            // A strip of a belt or a line has no solid of its own to paint (`belt`, `lines`).
+            let strip = matches!(drawn.design, Design::Belt | Design::Line);
+            let material = if strip { default() } else { materials.add(StandardMaterial::default()) };
             solids.dress(&mut entity, drawn, part, &material, &mut meshes, &textures);
             let entity = entity.id();
             state.parts.push((entity, material));
@@ -1605,6 +1615,8 @@ fn sync_scene(
             // What the machine could reach below its own floor is not framed.
             state.outline.iter_mut().for_each(|p| p.y = p.y.max(floor));
             let (near, far) = state.outline.iter().copied().fold((low, high), wider);
+            // A bare axis on its stand is higher over the floor than its lowest part.
+            let near = near.with_y(near.y.min(floor));
             state.bounds = Some((near, far));
             state.orbit.target = (near + far) / 2.0;
             if let Some(old) = state.stand.take() {
@@ -1695,7 +1707,11 @@ fn sync_scene(
         state.overlays.field_top = field.top(&scene.parts, high);
     }
     let eye = state.orbit.target + state.orbit.rotation() * Vec3::Z * state.orbit.distance;
+    let order = load_order(state, scene);
     let show_keys = (!state.shown.all()).then(|| shown::keys(&scene.parts));
+    let meshed = belt::meshed(&scene.parts);
+    let mut tints = state.tints.clone();
+    tints.resize(scene.parts.len(), (Color::WHITE, false));
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         // Visibility is synchronised separately. A restored part will take
         // its current pose and finish here on the same frame.
@@ -1736,7 +1752,10 @@ fn sync_scene(
                     Design::Field => look::design(part, &scene.parts),
                     design => motion::design(design, size, spin),
                 };
-                if matches!(design, Design::SpunPulley(_) | Design::SpunScrew(_)) {
+                if let (Design::Pulley(_) | Design::Pinion(_), Some(turn)) = (design, meshed.get(&index)) {
+                    stands.rotation *= *turn;
+                }
+                if matches!(design, Design::SpunPulley(_) | Design::SpunPinion(_) | Design::SpunScrew(_)) {
                     // Round, it need not turn: its motion vectors are those of its travel.
                     stands.rotation = look::place(&Part { angle: 0.0, ..part.clone() }).rotation;
                 }
@@ -1747,6 +1766,9 @@ fn sync_scene(
                 }
                 let (wider, seen) = seen_from.part(stands.translation, size);
                 (stands.scale, share) = (size / made * wider, seen);
+                if part.id == "belt-tooth" {
+                    stands.scale.y *= belt::mark(part);
+                }
             }
             // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
             let hidden = part.id == sim_app::cad::ROOM || (dressed.0 && !line && cad_view::STICKS.contains(&part.id));
@@ -1758,7 +1780,7 @@ fn sync_scene(
             (cad, design) = (file.is_some(), drawn.map(|d| d.design));
         }
         // The load view's colour in place of the part's own; x-ray: CAD parts see-through, to show the belt and pulleys they hide.
-        let load = load_color(state, scene, index);
+        let load = load_color(state, scene, &order, index);
         // Red: the part that touches an obstacle, and in part one a fault acts on.
         let bad = if touching == Some(index) {
             Some(palette(ui::over_limit()))
@@ -1775,6 +1797,10 @@ fn sync_scene(
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
         let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
+        tints[index] = (own, meaning.is_some());
+        if !cad && matches!(design, Some(Design::Belt | Design::Line)) {
+            continue;
+        }
         // Sight glass. Keep a measurement or alarm opaque on it.
         let opacity = if meaning.is_none() && look::is(part, &["glass"]) { 0.52 } else { 1.0 };
         let fades = fades.remove(&index).unwrap_or(1.0) * share * opacity;
@@ -1796,6 +1822,7 @@ fn sync_scene(
             finish.apply(&mut material, &textures);
         }
     }
+    state.tints = tints;
 }
 
 /// The faces of an obstacle of the config, as `fill_obstacles` draws them.
@@ -3491,20 +3518,28 @@ const LABEL: egui::Color32 = egui::Color32::from_rgb(36, 40, 45);
 struct Covered {
     places: Vec<Transform>,
     seen: Mat4,
+    eye: Vec3,
     away: Option<f32>,
     view: egui::Rect,
     cover: labels::Cover,
+    /// How many of the places are in the cover, and the next one on its way, a few places a frame.
+    done: usize,
+    next: Option<Box<Covered>>,
 }
 
 impl Covered {
     fn nothing(view: egui::Rect) -> Self {
         let cover = labels::Cover::new(view);
-        Self { places: Vec::new(), seen: Mat4::IDENTITY, away: None, view, cover }
+        Self { places: Vec::new(), seen: Mat4::IDENTITY, eye: Vec3::ZERO, away: None, view, cover, done: 0, next: None }
     }
 }
 
+/// How many points of the parts are looked at in a frame, a part's own aside: labels wait a few frames for what moved.
+const COVERED: usize = 6000;
+
 /// What the parts of `scene` cover of the view (`labels::Cover`): points spread over each part's box, a cell apart. The
-/// `last` stays where nothing has moved.
+/// `last` stays where nothing has moved, and while the next is being made, `COVERED` points a frame; a view or a machine that
+/// has none is looked at whole.
 fn covered(
     scene: &Scene,
     view: egui::Rect,
@@ -3516,17 +3551,36 @@ fn covered(
     // The parallel camera sees everything as from the orbit's distance.
     let away = state.overlays.ortho.then_some(state.orbit.distance);
     let seen = lens.clip_from_view() * seen_from.to_matrix().inverse();
-    let places: Vec<Transform> = scene.parts.iter().map(part_transform).collect();
-    if last.as_ref().is_some_and(|l| l.seen == seen && l.view == view && l.away == away && l.places == places) {
-        return;
+    let mut next = last.as_mut().and_then(|l| l.next.take()).filter(|n| n.view == view);
+    if next.is_none() {
+        let places: Vec<Transform> = scene.parts.iter().map(part_transform).collect();
+        if last.as_ref().is_some_and(|l| l.seen == seen && l.view == view && l.away == away && l.places == places) {
+            return;
+        }
+        next = Some(Box::new(Covered { places, seen, away, eye: seen_from.translation(), ..Covered::nothing(view) }));
     }
-    let mut cover = labels::Cover::new(view);
-    let tan = std::f32::consts::FRAC_PI_8.tan();
+    let Some(mut job) = next else { return };
+    let whole = last.as_ref().is_none_or(|l| l.view != view || l.places.len() != job.places.len());
     let [left, top, ..] = state.view_rect;
     let size = lens.logical_viewport_size().unwrap_or_default();
-    for place in &places {
-        let away = away.unwrap_or_else(|| place.translation.distance(seen_from.translation()));
-        let cells = view.height() / (2.0 * tan * away.max(0.1)) / labels::CELL;
+    cover_more(&mut job, Vec2::new(left, top), size, if whole { usize::MAX } else { COVERED });
+    match last {
+        Some(last) if job.done < job.places.len() => last.next = Some(job),
+        _ => *last = Some(*job),
+    }
+}
+
+/// Goes on with a cover part by part, until `most` points are looked at, in a view of `size` whose corner is at `corner`.
+fn cover_more(job: &mut Covered, corner: Vec2, size: Vec2, most: usize) {
+    let (seen, away, mut points) = (job.seen, job.away, 0);
+    let tan = std::f32::consts::FRAC_PI_8.tan();
+    for place in &job.places[job.done..] {
+        if points >= most {
+            break;
+        }
+        job.done += 1;
+        let away = away.unwrap_or_else(|| place.translation.distance(job.eye));
+        let cells = job.view.height() / (2.0 * tan * away.max(0.1)) / labels::CELL;
         // Along the part's shortest edge three points will do.
         let short = (0..3).fold(0, |s, i| if place.scale[i] < place.scale[s] { i } else { s });
         let counts: [usize; 3] = std::array::from_fn(|i| {
@@ -3534,6 +3588,7 @@ fn covered(
         });
         // As `on_screen`, with the camera's matrix taken once for all of the part's points.
         let to_clip = seen * place.to_matrix();
+        points += counts.iter().product::<usize>();
         for i in 0..counts.iter().product() {
             let at = [i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]];
             let share = Vec3::from_array(std::array::from_fn(|k| (at[k] as f32 + 0.5) / counts[k] as f32 - 0.5));
@@ -3542,11 +3597,10 @@ fn covered(
             // Behind the camera, or nearer or farther than it sees.
             if clip.w > 0.0 && (0.0..=1.0).contains(&ndc.z) {
                 let at = (Vec2::new(ndc.x, -ndc.y) + 1.0) / 2.0 * size;
-                cover.mark(egui::pos2(left + at.x, top + at.y));
+                job.cover.mark(egui::pos2(corner.x + at.x, corner.y + at.y));
             }
         }
     }
-    *last = Some(Covered { places, seen, away, view, cover });
 }
 
 /// How near the pointer has to come to the dot of a label the 3D view had no room for to show it, pixels.

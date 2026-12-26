@@ -1195,8 +1195,8 @@ impl Machine for SingleAxis {
                 [down - 0.02, behind + 0.03, foot[0][2] + 0.02],
                 [down, behind, foot[0][2] - 0.12],
                 [down, behind, floor + 0.08],
-                [down, behind + 0.1, floor + 0.005],
-                [down, behind + 0.3, floor + 0.005],
+                [down, behind + 0.1, floor + 0.01],
+                [down, behind + 0.3, floor + 0.01],
             ],
         );
         out.parts.extend(self.on_carriage(x));

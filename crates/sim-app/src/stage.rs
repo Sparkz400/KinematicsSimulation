@@ -98,9 +98,10 @@ pub fn suit_card(card: Option<Res<RenderAdapterInfo>>, mut state: ResMut<State>)
     }
 }
 
-/// The background's colour, which the floor fades into.
+/// The background's colour, which the floor fades into: a studio's plain grey without a tint, so that a part's colour is its
+/// own.
 pub fn backdrop(light: bool) -> Color {
-    if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(34, 45, 59) }
+    if light { Color::linear_rgb(1.0, 1.0, 0.99) } else { Color::srgb_u8(104, 105, 107) }
 }
 
 /// The floor's material: Bevy's own, with the machine's mirror image over it.
@@ -317,13 +318,27 @@ fn cubemap(size: u32, colour: impl Fn(Vec3) -> [f32; 3]) -> Image {
     image
 }
 
-/// The floor's colour as a share of its material's: ground concrete, a joint between its slabs and a fine line every
-/// tenth of one, which give the eye a scale. Two by two slabs.
+/// How sealed the floor is at a place, 0 to 1: broad clouds where the coat lies thicker, and trodden patches in them.
+fn sealed(u: f32, v: f32) -> f32 {
+    0.55 * smooth_noise(u, v, [5, 5], 11)
+        + 0.3 * smooth_noise(u, v, [13, 13], 14)
+        + 0.15 * smooth_noise(u, v, [41, 41], 12)
+}
+
+/// How rough the sealed floor is, as `look::Finish::apply` has its maps: smoother where the coat is thick.
+fn sealing() -> Image {
+    tiled(256, 1, false, |u, v| [1.0, 1.0 - 0.12 * sealed(u, v), 1.0, 1.0])
+}
+
+/// The floor's colour as a share of its material's: ground and sealed concrete, its grains, a joint between its slabs, each
+/// poured a shade of its own, and a fine line every tenth of one, which give the eye a scale. Two by two slabs.
 fn concrete() -> Image {
     tiled(1024, 1, true, |u, v| {
-        let cloud = 0.5 * smooth_noise(u, v, [5, 5], 11) + 0.3 * smooth_noise(u, v, [23, 23], 12);
         let speck = smooth_noise(u, v, [300, 300], 13);
-        let mut shade = 0.86 + 0.1 * cloud + 0.05 * speck;
+        // A few grains darker than the rest.
+        let grain = (smooth_noise(u, v, [170, 170], 15) - 0.82).max(0.0);
+        let poured = [0.0, 0.009, 0.012, 0.004][usize::from(u > 0.5) + 2 * usize::from(v > 0.5)];
+        let mut shade = 0.89 + 0.06 * sealed(u, v) + 0.045 * speck - 0.5 * grain - poured;
         // How far from the nearest line of a grid of `cells`, in shares of the texture.
         let line = |cells: f32| {
             let off = |t: f32| ((t * cells + 0.5).fract() - 0.5).abs() / cells;
@@ -331,7 +346,9 @@ fn concrete() -> Image {
         };
         shade *= 1.0 - 0.10 * (1.0 - line(20.0) / 0.0016).clamp(0.0, 1.0);
         shade *= 1.0 - 0.45 * (1.0 - line(2.0) / 0.0026).clamp(0.0, 1.0);
-        [shade, shade, shade, 1.0]
+        // The cement's own faint warmth where it is worn.
+        let warm = 0.012 * (1.0 - sealed(u, v));
+        [shade, shade * (1.0 - 0.4 * warm), shade * (1.0 - warm), 1.0]
     })
 }
 
@@ -356,7 +373,8 @@ impl Stage {
         ));
         let slabs = StandardMaterial {
             base_color_texture: Some(images.add(concrete())),
-            perceptual_roughness: 0.7,
+            metallic_roughness_texture: Some(images.add(sealing())),
+            perceptual_roughness: 0.9,
             reflectance: 0.2,
             uv_transform: Affine2::from_scale(Vec2::splat(2.0 * FLOOR / (2.0 * SLAB))),
             ..default()
@@ -616,7 +634,9 @@ pub fn light_stage(
         pool: if state.overlays.around.hall {
             [middle.x, middle.z, 0.8 * FLOOR, FLOOR]
         } else {
-            [middle.x, middle.z, 0.5 * size, 2.2 * size + 0.5]
+            // Over so long a way, and by the share of the picture's height it has gone (`floor.wesl`), that nobody sees where
+            // the floor ends.
+            [middle.x, middle.z, 0.4 * size, 4.5 * size + 1.0]
         },
     };
     if *last == Some(now) {
@@ -744,7 +764,7 @@ pub fn light_stage(
     }
     clear.0 = backdrop(light);
     if let Some(mut stand) = solids.get_mut(&stage.stand) {
-        stand.base_color = if light { Color::srgb(0.50, 0.53, 0.57) } else { Color::srgb(0.15, 0.17, 0.2) };
+        stand.base_color = if light { Color::srgb(0.52, 0.52, 0.52) } else { Color::srgb(0.17, 0.17, 0.175) };
     }
     if let Some(mut bare) = solids.get_mut(&stage.bare) {
         bare.base_color = floor_colour(light);
@@ -752,13 +772,12 @@ pub fn light_stage(
     if let Some(mut floor) = floors.get_mut(&stage.floor) {
         floor.base.base_color = floor_colour(light);
         (floor.extension.backdrop, floor.extension.pool) = (backdrop(light).to_linear().to_vec4(), now.pool.into());
-        floor.extension.strength =
-            if quality == Quality::High { Vec4::new(0.145, 0.009, 0.0, 0.0) } else { Vec4::ZERO };
+        floor.extension.strength = if quality == Quality::High { Vec4::new(0.11, 0.013, 0.0, 0.0) } else { Vec4::ZERO };
     }
 }
 
 fn floor_colour(light: bool) -> Color {
-    if light { Color::srgb(0.66, 0.68, 0.71) } else { Color::srgb(0.165, 0.192, 0.23) }
+    if light { Color::srgb(0.71, 0.70, 0.685) } else { Color::srgb(0.18, 0.178, 0.174) }
 }
 
 /// Sorts what is see-through pixel by pixel, where such bodies stand in one another: drawn one body after the other, the
@@ -808,6 +827,15 @@ fn layers(size: Vec2, most: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shader that does not parse has no imports for Bevy, and fails only on the graphics card, as a line in the log: a
+    /// variable called `from`, a reserved word, once took the light rays away.
+    #[test]
+    fn the_floors_shaders_parse() {
+        for (name, source) in [("floor.wesl", include_str!("floor.wesl")), ("live.wesl", include_str!("live.wesl"))] {
+            assert!(!Shader::from_wesl(source, name).imports.is_empty(), "{name}");
+        }
+    }
 
     #[test]
     fn a_quality_is_known_by_its_name() {

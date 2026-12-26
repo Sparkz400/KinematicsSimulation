@@ -889,9 +889,10 @@ impl RotaryPlatform {
         out.parts.push(Part::new("tool", plate, middle, [0.2, 0.22, 0.26]).facing(r));
         if self.payload_share > 0.0 && self.payload.mass > 0.0 {
             let at = scale(self.payload.moment, 1.0 / self.payload.mass);
-            draw::gripper(&mut out.parts, middle, add(p, mul(&r, at)), 0.08);
             let load = Shape::Box { size: [0.3, 0.3, 0.3] };
-            out.parts.push(Part::new("payload", load, add(p, mul(&r, at)), [0.2, 0.7, 0.3]).facing(r));
+            let load = Part::new("payload", load, add(p, mul(&r, at)), [0.2, 0.7, 0.3]).facing(r);
+            draw::gripper(&mut out.parts, middle, &load, 0.08);
+            out.parts.push(load);
         }
         out.labels.push(Label {
             pos: add(p, [0.0, 0.0, 0.5]),

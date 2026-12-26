@@ -536,7 +536,7 @@ impl TogglePress {
         let arm = Shape::Box { size: [r, 0.004, 0.2 * r] };
         out.parts.push(Part::new("crank-arm", arm, middle, BLACK).turned(turn));
         out.parts.push(shaft("crank-shaft", self.centre, [0.02, 0.1], 0.016, turn));
-        let edge = [[0.2, 0.28, bottom + 0.1], [0.2, 0.3, bottom - 0.02]];
+        let edge = [[0.2, 0.28, bottom + 0.1], [0.2, 0.3, bottom + 0.002]];
         motor_behind(&mut out.parts, [centre[0], 0.1, centre[2]], rotor, &edge);
         out.labels.push(Label {
             pos: [centre[0], 0.0, centre[2] + 1.25 * r + 0.08],
@@ -577,7 +577,7 @@ impl TogglePress {
         let motor = Motor { size: [0.09, 0.14, 0.09], gearbox: None, rotor, reversed: true, color: [0.9, 0.45, 0.1] };
         draw::motor(&mut out.parts, motor, &back, at(-0.085, 0.0));
         let x = self.centre[0] + 0.24;
-        let edge = [[x, 0.15, self.centre[1]], [x, 0.2, bottom + 0.1], [x, 0.22, bottom - 0.02]];
+        let edge = [[x, 0.15, self.centre[1]], [x, 0.2, bottom + 0.1], [x, 0.22, bottom + 0.002]];
         draw::motor_cable(&mut out.parts, &[&motor.plug(&back, at(-0.085, 0.0))[..], &edge].concat());
         out.labels.push(Label {
             pos: at(-0.12, 0.13),
