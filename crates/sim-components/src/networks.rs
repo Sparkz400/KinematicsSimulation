@@ -6,12 +6,13 @@
 //! Settings: `[mains]`, `[supply_24v]` and `[wiring]` (`practice`). Means over milliseconds: no EMC, no switching spikes.
 
 use crate::control::{Command, StopCategory};
+use crate::drive::COPPER;
 use crate::electrics::{self, Laid, METHODS, conductor};
 use crate::finding::{Finding, Findings};
 use crate::practice::{assumed, choice, keys_of, number, per_motor, positive, value};
 use crate::report::Plot;
 use crate::sim::{Sim, Snapshot};
-use crate::stop::{STANDING_S, Standstill, standstill, started};
+use crate::stop::{STANDING_S, Standstill, passed, passing, standstill, started};
 use crate::{catalog, fault};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::f64::consts::PI;
@@ -41,8 +42,6 @@ const DRIVE_BRIDGES_S: f64 = 0.003;
 const AFTER_DIP_S: f64 = 0.5;
 const LONGEST_RIDE_S: f64 = 2.0;
 const LONGEST_STOP_S: f64 = 10.0;
-/// The longest pass of a cycle, s.
-const LONGEST_PASS_S: f64 = 60.0;
 
 /// A 24 V supply, currents in A: rated, what it limits a lasting overload to, what it gives for 5 s and for 25 ms; how long
 /// it holds up at the rated current without mains, and the least share of the mains voltage it runs on.
@@ -91,7 +90,12 @@ pub fn at_coil(source: f64, ohm: f64, amps: f64) -> f64 {
     source / (1.0 + ohm * amps / 24.0)
 }
 
-/// How long a holding brake takes to open at `volts`, s. Its coil's current rises as 1 - e^(-t / tau) towards volts / R and
+/// How many times its cold resistance (20 °C, at which makers give its current) a brake's coil has at `warm_c`.
+pub fn warm_coil(warm_c: f64) -> f64 {
+    1.0 + COPPER * (warm_c - 20.0)
+}
+
+/// How long a holding brake takes to open at `volts`, s, its coil as warm as `release_s` and `pulls_in` hold for. Its coil's current rises as 1 - e^(-t / tau) towards volts / R and
 /// opens it once it is what `pulls_in` V would settle at; tau so that it takes the printed `release_s` at `least` V, the
 /// lowest voltage its data hold for. It never opens at `pulls_in` or below.
 pub fn opening_time(release_s: f64, least: f64, pulls_in: f64, volts: f64) -> f64 {
@@ -115,8 +119,10 @@ pub fn off_after(protection: usize, rated: f64, amps: f64) -> f64 {
     }
 }
 
-/// The smallest protection that holds `steady` A for long and `peak` A for less than a second.
-fn protect(protection: usize, steady: f64, peak: f64) -> f64 {
+/// The smallest protection that holds `steady` A for long and `peak` A for less than a second; a breaker's bimetal carries
+/// `keeps` of its rated current in a warm cabinet (`electrics::breaker_derating`), a module what it is set to.
+fn protect(protection: usize, steady: f64, peak: f64, keeps: f64) -> f64 {
+    let steady = if protection == 0 { steady } else { steady / keeps };
     let (sizes, times): (&[f64], f64) =
         if protection == 0 { (&SET_VALUES, LIMITED) } else { (&BREAKERS, [3.0, 5.0][protection - 1]) };
     sizes.iter().copied().find(|r| *r >= steady && times * r >= peak).unwrap_or(f64::NAN)
@@ -375,7 +381,6 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let mut plant = Plant::new(entry, &with, ohm, &braked)?;
     let axes = plant.sim.machine.axes().to_vec();
     let every = (1e-3 / plant.sim.dt).round().max(1.0) as u64;
-    let path = plant.sim.path.is_some();
     let shared = plant.sim.control.drive_params().shared_dc_link;
     let mut pass = Course { lowest: f64::INFINITY, ..Default::default() };
     let (mut line, mut drawn) = (Vec::new(), 0.0);
@@ -383,9 +388,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let mut powers = vec![(0.0, 0.0f64); n];
     // The value that chose a moment, and the step: each axis at its fastest, the largest energy, the highest power.
     let mut moments = vec![(f64::NEG_INFINITY, 0u64); axes.len() + 2];
-    while plant.sim.time() < LONGEST_PASS_S
-        && if path { plant.sim.control.busy() } else { plant.sim.control.cycle_passes() < 2 }
-    {
+    while passing(&plant.sim)? {
         drawn += plant.step(1.0);
         for (power, d) in powers.iter_mut().zip(&plant.sim.control.drives) {
             power.0 += d.power;
@@ -417,10 +420,8 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         gripped |= grips;
         let valves = plant.sim.machine.valves().iter().filter(|(_, command)| *command != 0.0).count();
         switched.push(valves + usize::from(grips));
-        if plant.sim.control.fault.is_some() || !plant.sim.control.enabled() {
-            break;
-        }
     }
+    let whole = passed(&plant.sim);
 
     // The 24 V network: its loads.
     let at = |key: &str| number(&cfg, &format!("supply_24v.{key}"), 0.0);
@@ -564,7 +565,9 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     // The mains' rows.
     let metre = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     let mut row = |finding: Finding| found.rows.push(finding);
-    row(Finding::new("link_lowest", "cycle", pass.lowest, "V").at_least(least_link));
+    let cycle = Finding::new("link_lowest", "cycle", pass.lowest, "V").at_least(least_link);
+    // What comes after the drives switched off was not looked at.
+    row(Finding { ok: cycle.ok.map(|ok| ok && whole), ..cycle });
     let together: f64 = powers.iter().map(|p| p.1).sum();
     let efficiency = plant.sim.control.drive_params().line_efficiency;
     let fuse = of_feed("fuse");
@@ -623,10 +626,14 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         together: number(&cfg, "wiring.cables_together", 1.0)?,
     };
     let protection = choice(&cfg, "supply_24v.protection", &PROTECTIONS)?;
+    // The cabinet's air, with a fan or a cooler at the most it may be.
+    let air =
+        feed.get("cabinet_temperature", "").map_or(f64::NAN, |r| r.limit.map_or(r.value, |most| r.value.min(most)));
+    let keeps = electrics::breaker_derating(&cfg, air)?;
     let bridges = at("controller_bridges_s")?;
     let loop_ohm = |length: f64, mm2: f64| 2.0 * conductor(length, mm2);
     for b in &branches {
-        let rated = protect(protection, b.steady, b.peak);
+        let rated = protect(protection, b.steady, b.peak, keeps);
         let at_end = |mm2: f64| {
             let ohm = loop_ohm(b.length, mm2);
             if b.coils { at_coil(lowest_source, ohm, b.at_end) } else { at_electronics(lowest_source, ohm, b.at_end) }
@@ -645,10 +652,14 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     }
     let mut late = 0.0f64;
     for k in (0..n).filter(|k| braked[*k]) {
-        let volts = at_coil(lowest_source, loop_ohm(lengths[k], brake_mm2), pull_in[k]);
-        row(Finding::new("brake_voltage", motors[k], volts, "V").at_least(brake_least));
+        // Cold it draws the most and leaves the least voltage; warm it draws less, and that has to open it.
+        let volts = |amps: f64| at_coil(lowest_source, loop_ohm(lengths[k], brake_mm2), amps);
+        row(Finding::new("brake_voltage", motors[k], volts(pull_in[k]), "V").at_least(brake_least));
         let release = with.f64("brake.release_delay_s").unwrap_or(0.0);
-        let opens = opening_time(release, brake_least, at("brake_pull_in_v")?, volts);
+        let (warm_a, opens_at) = (pull_in[k] / warm_coil(at("brake_coil_c")?), at("brake_pull_in_v")?);
+        let amps = |volts: f64| volts / 24.0 * warm_a;
+        row(Finding::new("brake_current_warm", motors[k], amps(volts(warm_a)), "A").at_least(amps(opens_at)));
+        let opens = opening_time(release, brake_least, opens_at, volts(warm_a));
         row(Finding::new("brake_opens_after", motors[k], opens, "s").at_most(release));
         late = late.max(opens - release);
     }
@@ -691,6 +702,9 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         found.plots.push(plot(title, "[%]", series));
     }
 
+    if !whole {
+        found.note("stop-pass-cut", "");
+    }
     if chosen.rated < steady || chosen.boost < peak {
         found.note("networks-no-supply", "");
     }
@@ -796,11 +810,29 @@ mod tests {
         assert_eq!(short(0, 6.0), [8.0, 0.0]);
     }
 
+    /// A coil of 24 V / 1.2 A = 20 ohm at 20 °C has 20 (1 + 0.0039 * 100) = 27.8 ohm at 120 °C. Behind 1.6504 ohm of cable and 24 V it
+    /// gets 24 / 29.4504 = 0.8149 A, where 16 V would open it with 0.5755 A; cold it draws 24 / 21.6504 = 1.1085 A.
+    #[test]
+    fn a_warm_brake_coil_draws_less() {
+        let ohm = 2.0 * conductor(30.0, 0.75);
+        let warm = 1.2 / warm_coil(120.0);
+        assert!((at_coil(24.0, ohm, warm) / 27.8 - 0.8149).abs() < 1e-4);
+        assert!((16.0 / 24.0 * warm - 0.5755).abs() < 1e-4);
+        assert!((at_coil(24.0, ohm, 1.2) / 20.0 - 1.1085).abs() < 1e-4);
+    }
+
+    /// A C breaker for 1.9 A for long: 2 A at 30 °C, 1.8 A of them left in a cabinet of 46.7 °C: 3 A or more; a module stays.
+    #[test]
+    fn a_warm_breaker_is_chosen_larger_and_a_module_is_not() {
+        assert_eq!([0, 2].map(|p| protect(p, 1.9, 1.9, 1.0)), [2.0, 2.0]);
+        assert_eq!((protect(0, 1.9, 1.9, 0.9), protect(2, 1.9, 1.9, 0.9) > 2.0), (2.0, true));
+    }
+
     /// 1.1 A for long with 3.5 A for a moment: a module set to 2.5 A (3.75 A), a B2 (6 A), a C2 (10 A).
     #[test]
     fn a_protection_holds_what_flows_as_the_brakes_open() {
-        assert_eq!([0, 1, 2].map(|p| protect(p, 1.1, 3.5)), [2.5, 2.0, 2.0]);
-        assert!(protect(0, 11.0, 11.0).is_nan());
+        assert_eq!([0, 1, 2].map(|p| protect(p, 1.1, 3.5, 1.0)), [2.5, 2.0, 2.0]);
+        assert!(protect(0, 11.0, 11.0, 1.0).is_nan());
     }
 
     /// By hand: 20 m of 2.5 mm^2 are 0.16504 ohm; 230.9 V over 10 kA are 23.09 mohm in front: 0.33008 + 0.95493 * 0.02309 =

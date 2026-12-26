@@ -98,9 +98,14 @@ pub fn span_compliance(ei: f64, span: f64, at: f64) -> f64 {
 /// The bending moment (N m) in a simply supported span under a load `force` at `at`, there, where it is highest, with the
 /// span's own weight `own` (N/m): F a b / L + q a b / 2, b = L - a.
 pub fn span_moment(force: f64, own: f64, span: f64, at: f64) -> f64 {
-    let a = at.clamp(0.0, span);
-    let ab = a * (span - a);
-    force.abs() * ab / span + 0.5 * own * ab
+    span_moment_at(force, own, span, at, at)
+}
+
+/// `span_moment` at the place `x` of the span (none beyond its supports): F x (L - a) / L before the load and
+/// F a (L - x) / L behind it, + q x (L - x) / 2.
+pub fn span_moment_at(force: f64, own: f64, span: f64, at: f64, x: f64) -> f64 {
+    let [a, x] = [at, x].map(|v| v.clamp(0.0, span));
+    force.abs() * a.min(x) * (span - a.max(x)) / span + 0.5 * own * x * (span - x)
 }
 
 /// What a machine's beam may bear: its section modulus (`beam.section_modulus_m3`, from which the stress is worked out;

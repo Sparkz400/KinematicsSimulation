@@ -90,12 +90,58 @@ entry!(CAM_INDEXER, "cam-indexer", "cam-indexer.toml", indexer::build_cam, INDEX
 const G: f64 = 9.80665;
 
 /// Effects that take energy out or put it in; the standard suite runs with them off.
-pub const LOSSY_EFFECTS: [&str; 6] =
-    ["joint_friction", "motor_friction", "gearbox_efficiency", "torque_ripple", "holding_brake", "process_force"];
+pub const LOSSY_EFFECTS: [&str; 8] = [
+    "joint_friction",
+    "motor_friction",
+    "gearbox_efficiency",
+    "gearbox_drag",
+    "gearbox_lost_motion",
+    "torque_ripple",
+    "holding_brake",
+    "process_force",
+];
+
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub fn hand_values(entry: &MachineEntry) -> &'static [&'static str] {
+    match entry.id {
+        "flying-saw" => &[
+            "rack.teeth = 30.0",
+            "rack.pinion_inertia_kgm2 = 1.0e-04",
+            "rack.rated_feed_force_n = 3000.0",
+            "gearbox.efficiency = 0.97",
+            "gearbox.stiffness_nm_rad = 35752.6",
+            "gearbox.inertia_at_input_kgm2 = 4.06e-5",
+            "gearbox.efficiency_torque_nm = 120.0",
+            "gearbox.stiffness_t1_nm = 120.0",
+            "gearbox.stiffness_t2_nm = 120.0",
+            "gearbox.stiffness_k2_nm_rad = 35752.6",
+            "gearbox.stiffness_k3_nm_rad = 35752.6",
+            "ratings.gearbox_rated_torque_nm = 120.0",
+            "ratings.gearbox_max_torque_nm = 192.0",
+        ],
+        "toggle-press-screw" => &[
+            "screw.root_diameter_m = 0.0212",
+            "screw.nut_stiffness_n_m = 3.5e+08",
+            "screw.preload_n = 390.0",
+            "screw.dynamic_load_rating_n = 13000.0",
+            "screw.static_load_rating_n = 26000.0",
+            "screw.max_dn = 70000.0",
+        ],
+        _ => &[],
+    }
+}
+
+/// The entry's shipped config with `hand_values`, without what `by_hand` leaves out.
+pub fn hand_config(entry: &MachineEntry) -> Config {
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
+    hand_values(entry).iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
 
 /// The default config with every loss switched off.
 pub fn lossless_config(entry: &MachineEntry) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = hand_config(entry);
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

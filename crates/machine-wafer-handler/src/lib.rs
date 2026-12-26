@@ -78,10 +78,30 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(WaferHandler::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 7] = [
+    "screw.nominal_diameter_m = 0.016",
+    "screw.root_diameter_m = 0.0135",
+    "screw.nut_stiffness_n_m = 2.0e+08",
+    "screw.preload_n = 200.0",
+    "screw.dynamic_load_rating_n = 7000.0",
+    "screw.static_load_rating_n = 12000.0",
+    "screw.max_dn = 70000.0",
+];
+
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off: the effects above, the dampers of the gearboxes, the stops and
 /// the bands.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -1352,19 +1372,23 @@ impl Machine for WaferHandler {
     }
 
     /// The rating checks' values in the rigid model at a tool pose, speed and acceleration (`rating_checks`' order):
-    /// the screw's speed, force and d n (its life NaN); "wafer-slip" NaN: the plan's rows are linear in the acceleration
-    /// and the speed squared along the path, and the size of the wafer's acceleration, a vector's length, is not (it
+    /// the screw's speed, force and d n, its life's damage rates with the friction (the two nut halves' summed);
+    /// "wafer-slip" NaN: the plan's rows are linear in the acceleration and the speed squared along the path, and the size of the wafer's acceleration, a vector's length, is not (it
     /// is judged, and `sim-cli optimise` keeps it, the cycle's axis limits are sized for it); "effector-direction" NaN
     /// (the rigid model has none); the bands' tension swings (`band_shares`), linear in the acceleration.
     fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
         let force = self.lift.mass(self.payload_share) * (acc[2] + self.g);
         let mut screw = Vec::new();
         self.lift.screw.signals(vel[2], force, &mut screw);
+        let mut worn = Vec::new();
+        self.lift.screw.signals(vel[2], force + self.lift.joint.friction.torque(vel[2]), &mut worn);
         for check in self.lift.screw.rating_checks("z", 2, self.required_life) {
             out.push(match check.check {
-                "screw-speed" => screw[0],
+                "screw-speed" | "screw-bearing-speed" => screw[0],
                 "screw-dn" => screw[1],
                 "screw-buckling" | "screw-static" => force,
+                "screw-bearing-static" => screw[4],
+                "screw-life" => worn[2] + worn[3],
                 _ => f64::NAN,
             });
         }
@@ -1521,6 +1545,14 @@ impl Machine for WaferHandler {
     /// The lowest modes at a tool pose, with the motors held where they are: the bands' (beta, gamma) and, with elastic
     /// gearboxes, the column's and the upper arm's on their gearboxes' stiffness; the rigid model's joints held fast.
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let shape = |moves: &[(usize, f64)]| {
+            let mut shape = vec![0.0; self.state_len()];
+            moves.iter().for_each(|&(at, x)| shape[at] = x);
+            shape
+        };
         let phi = self.arm.phi(tool_pose[0]);
         let q = [tool_pose[1], phi, 0.0, 0.0];
         let (mass, _) = self.arm.dynamics(&q, &[0.0; 4], self.payload_share);
@@ -1544,7 +1576,8 @@ impl Machine for WaferHandler {
         let lift = (self.elastic && gear.stiffness.is_finite()).then(|| {
             let mass = self.lift.mass(self.payload_share);
             let w = (gear.stiffness / mass).sqrt();
-            Mode { hz: w / std::f64::consts::TAU, damping: gear.damping_at(w) / (2.0 * (gear.stiffness * mass).sqrt()) }
+            let damping = gear.damping_at(w) / (2.0 * (gear.stiffness * mass).sqrt());
+            (Mode { hz: w / std::f64::consts::TAU, damping }, shape(&[(self.planar_len(), 1.0)]))
         });
         if free.is_empty() {
             return lift.into_iter().collect();
@@ -1564,17 +1597,20 @@ impl Machine for WaferHandler {
         let n = free.len();
         // The eigenvalues of K v = lambda M v over the leading n coordinates, lowest first.
         let leading = |a: &Mat| a[..n].iter().flat_map(|row| row[..n].iter().copied()).collect::<Vec<_>>();
-        let mut modes: Vec<Mode> = generalized_eigen(&leading(&m), &leading(&kk), n).map_or(Vec::new(), |pairs| {
-            let mut values: Vec<f64> = pairs.into_iter().map(|(lambda, _)| lambda).collect();
-            values.sort_by(f64::total_cmp);
-            values
+        let mut modes: Vec<_> = generalized_eigen(&leading(&m), &leading(&kk), n).map_or(Vec::new(), |mut pairs| {
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            pairs
                 .into_iter()
-                .filter(|v| *v > 0.0)
-                .map(|v| Mode { hz: v.sqrt() / std::f64::consts::TAU, damping: modal_damping(&m, &kk, &cc, n, v) })
+                .filter(|(v, _)| *v > 0.0)
+                .map(|(v, x)| {
+                    let moves: Vec<(usize, f64)> = free.iter().copied().zip(x).collect();
+                    let damping = modal_damping(&m, &kk, &cc, n, v);
+                    (Mode { hz: v.sqrt() / std::f64::consts::TAU, damping }, shape(&moves))
+                })
                 .collect()
         });
         modes.extend(lift);
-        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
         modes
     }
 

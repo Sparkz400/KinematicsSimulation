@@ -17,6 +17,10 @@ fn the_jacobian_undoes_every_machines_own_speeds() {
         if entry.id.starts_with("cable-") {
             cfg.set_text("effects.cable_stretch = false").unwrap();
         }
+        // The T-gantry's Z motor takes up the slope of its sagging beam, the forward kinematics is a straight one's.
+        if entry.id == "t-gantry" {
+            cfg.set_text("effects.beam_sag = false").unwrap();
+        }
         let m = (entry.build)(&cfg).unwrap();
         let (axes, motors) = (m.axes().len(), m.motors().len());
         let mut pose = sim_core::testkit::mid_pose(m.as_ref());

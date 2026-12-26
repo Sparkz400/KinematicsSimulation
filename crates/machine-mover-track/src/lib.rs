@@ -566,7 +566,7 @@ impl Movers {
 }
 
 impl Mechanism for Movers {
-    fn linear_motor(&self) -> bool {
+    fn linear_motor(&self, _: usize) -> bool {
         true
     }
     /// The mass centre runs at v (1 + e k(s)) with the centre line's speed v: T = m (1 + e k)^2 v^2 / 2, so the mass is
@@ -720,8 +720,8 @@ impl Mechanism for Movers {
     /// From above: the motor segments along the centre line (`MoverTrack::scene` shades them by their warmth) and the rail
     /// outside them on the machine's bed; the movers on the rail as the motor parts (their coils' warmth shows on them), each on
     /// its rollers, its magnets along the segments, with its payload. A mover stands as its rollers do.
-    fn scene(&self, q: &[f64], _rotors: &[f64], _rotor_speeds: &[f64], out: &mut Scene) {
-        use sim_core::draw::{self, FLAT, about, add, apply};
+    fn scene(&self, q: &[f64], rotors: &[f64], rotor_speeds: &[f64], out: &mut Scene) {
+        use sim_core::draw;
         let t = &self.track;
         let at = |s: f64| {
             let p = t.point(s);
@@ -753,9 +753,21 @@ impl Mechanism for Movers {
                 out.parts.push(Part::new("rail", rail, beside(a, RAIL_OUT, -0.005), steel));
             }
             let middle = 0.5 * (start + end);
-            let way = [beside(middle, -0.018, 0.0), beside(middle, -0.05, 0.0), beside(middle, -0.06, -0.008)];
+            // Its cable goes down through the bed.
+            let way = [
+                beside(middle, -0.018, 0.0),
+                beside(middle, -0.045, 0.002),
+                beside(middle, -0.056, -0.004),
+                beside(middle, -0.056, -0.022),
+            ];
             draw::motor_cable(&mut out.parts, &way);
         }
+        self.solids(q, rotors, rotor_speeds, out);
+    }
+    /// The movers alone: the live check of the obstacles looks at them every step.
+    fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
+        use sim_core::draw::{FLAT, about, add, apply};
+        let steel = [0.7, 0.7, 0.74];
         let colours = [[0.85, 0.45, 0.1], [0.2, 0.5, 0.85], [0.25, 0.7, 0.3], [0.8, 0.25, 0.3], [0.6, 0.35, 0.75]];
         for (k, &s) in q.iter().enumerate().take(self.n()) {
             let (p, theta) = self.place(s);
@@ -1027,6 +1039,9 @@ impl Machine for MoverTrack {
     fn own_legs(&self) -> bool {
         self.inner.own_legs()
     }
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.inner.behind_gearbox_efficiency(motor)
+    }
     fn leg_lines(&self, tool_pose: &[f64]) -> Vec<sim_core::Leg> {
         self.inner.leg_lines(tool_pose)
     }
@@ -1101,6 +1116,9 @@ impl Machine for MoverTrack {
     }
     fn rigid_motor_torque(&self, angle: &[f64], speed: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.rigid_motor_torque(angle, speed, acc, out)
+    }
+    fn process_motor_torque(&self, angle: &[f64], speed: &[f64], out: &mut [f64]) {
+        self.inner.process_motor_torque(angle, speed, out)
     }
     fn twist(&self, torque: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.twist(torque, acc, out)
@@ -1382,6 +1400,13 @@ impl Machine for MoverTrack {
         let w = (gear.stiffness / mass[0]).sqrt();
         vec![Mode { hz: w / TAU, damping: gear.damping_at(w) * w / (2.0 * gear.stiffness) }]
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        if self.movers().n() > 1 {
+            return self.inner.mode_shapes(tool_pose);
+        }
+        let body: Vec<f64> = (0..self.state_len()).map(|i| f64::from(i == 0)).collect();
+        self.modes(tool_pose).into_iter().map(|mode| (mode, body.clone())).collect()
+    }
     fn trains(&self, tool_pose: &[f64]) -> Vec<Option<sim_core::Train>> {
         self.inner.trains(tool_pose)
     }
@@ -1480,6 +1505,9 @@ impl Machine for MoverTrack {
     }
     fn forces(&self, state: &[f64], torque: &[f64], out: &mut Vec<sim_core::Arrow>) {
         self.inner.forces(state, torque, out);
+    }
+    fn stresses(&self, state: &[f64], torque: &[f64], parts: &mut [sim_core::Part]) {
+        self.inner.stresses(state, torque, parts);
     }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(tool_pose)

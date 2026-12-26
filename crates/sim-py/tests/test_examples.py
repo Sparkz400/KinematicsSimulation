@@ -32,13 +32,20 @@ def test_the_fmu_controller_example_follows_its_move(tmp_path):
     example = (ROOT / "examples" / "fmu_controller.py").read_text(encoding="utf-8")
     machine = re.search(r"sim-cli fmu (\S+) --out", example).group(1)
     fmu = tmp_path / f"{machine}.fmu"
-    subprocess.run([str(cli), "fmu", machine, "--out", str(fmu)], cwd=ROOT, check=True)
-    out = subprocess.run([sys.executable, str(ROOT / "examples" / "fmu_controller.py"), str(fmu)], cwd=ROOT,
-                         capture_output=True, text=True, check=True).stdout.splitlines()
-    # The inertia at the motor as docs/python.md works it out by hand: 6 kg (0.02/5)^2 + 0.26 kg (0.02/5)^2
-    # + 1e-4/25 + 0.3e-4 = 1.344e-4 kg m^2, measured from two torques within 0.5 % of it (1.346e-4 since the guides'
-    # bristle damping fades with the speed, 13 December 2026: the friction during the measurement moves it a little).
+
+    def example_run(*off):
+        sets = [a for e in off for a in ("--set", f"effects.{e}=false")]
+        subprocess.run([str(cli), "fmu", machine, "--out", str(fmu), *sets], cwd=ROOT, check=True)
+        return subprocess.run([sys.executable, str(ROOT / "examples" / "fmu_controller.py"), str(fmu)], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout.splitlines()
+
+    # The inertia at the motor as docs/python.md works it out by hand: (6 kg + 0.208 kg of belt) (0.0198944/5)^2
+    # + 1e-4/25 + 0.3e-4 = 1.323e-4 kg m^2, measured from two torques within 0.5 % of it on the rigid machine without
+    # losses. As shipped the two runs differ in speed, so what grows with it does not cancel, and the belt rings.
+    out = example_run("guide_friction", "motor_friction", "belt_stretch", "gearbox_efficiency", "torque_ripple",
+                      "tooth_meshing", "gearbox_drag", "motor_stiction", "gearbox_lost_motion")
     measured = float(re.search(r"inertia at the motor (\S+) ", out[0]).group(1))
-    assert abs(measured / 1.344e-4 - 1) < 5e-3, out[0]
-    # The 20 rad move is followed within 0.2 rad (the README shows 0.105 at the peak).
+    assert abs(measured / 1.323e-4 - 1) < 5e-3, out[0]
+    out = example_run()
+    # The 20 rad move is followed within 0.2 rad (the README shows 0.096 at the peak).
     assert float(out[-1].split()[-2]) < 0.2, out[-1]

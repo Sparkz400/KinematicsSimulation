@@ -16,9 +16,14 @@ pub enum Source {
     Catalogue,
     /// Measured from the CAD model (`[cad]`).
     Cad,
+    /// Worked out of values with a stated source by a stated calculation (`[derived]`); one an estimate goes into is an
+    /// estimate.
+    Derived,
     /// Fixed by what the check is (a share of 1 of a curve, no tooth jump, the stepper's pull-out angle), or a
     /// requirement the config sets (`[requirement]`: the required life), a choice and no datum that could be wrong.
     Fixed,
+    /// A decision of the design (`[chosen]`: a dimension, the task, a gain), and no datum that could be wrong.
+    Chosen,
     /// Set for this run (`--set`, an edit in the app) on top of the file.
     Set,
     /// No tag says.
@@ -30,12 +35,15 @@ pub enum Source {
 }
 
 impl Source {
-    /// The id the CSV, Python and JSON carry: "catalogue", "cad", "fixed", "set", "not-stated", "estimate", "placeholder".
+    /// The id the CSV, Python and JSON carry: "catalogue", "cad", "derived", "fixed", "chosen", "set", "not-stated",
+    /// "estimate", "placeholder".
     pub fn id(self) -> &'static str {
         match self {
             Source::Catalogue => "catalogue",
             Source::Cad => "cad",
+            Source::Derived => "derived",
             Source::Fixed => "fixed",
+            Source::Chosen => "chosen",
             Source::Set => "set",
             Source::NotStated => "not-stated",
             Source::Estimate => "estimate",
@@ -59,7 +67,9 @@ impl Source {
         [
             ("[placeholder]", Source::Placeholder),
             ("[estimate]", Source::Estimate),
+            ("[chosen]", Source::Chosen),
             ("[requirement]", Source::Fixed),
+            ("[derived]", Source::Derived),
             ("[cad]", Source::Cad),
             ("[catalogue]", Source::Catalogue),
         ]
@@ -147,20 +157,32 @@ impl Origins {
         } else if !parts && brought != before {
             Origin::Parts
         } else {
-            self.tags.get(path).map_or(Origin::None, |t| Origin::Tag(t.clone()))
+            crate::report::mark(&self.tags, path).map_or(Origin::None, |t| Origin::Tag(t.clone()))
         }
     }
 
     pub fn source(&self, path: &str) -> Source {
         match self.of(path) {
             Origin::Set => Source::Set,
-            Origin::Parts => Source::Catalogue,
+            Origin::Parts => self.brought(path, None),
             // A rating no catalogue gearbox brought, kept from the file: whatever its tag, it was not printed for the
             // gearbox named.
             _ if self.gearbox_named && KEPT_GEARBOX_RATINGS.contains(&path) => Source::Estimate,
             Origin::Tag(tag) => Source::of_tag(&tag),
             Origin::None => Source::NotStated,
         }
+    }
+
+    /// The source of a value a part named in `[parts]`, or in motor `id`'s own `[parts.<id>]`, brings.
+    fn brought(&self, path: &str, id: Option<&str>) -> Source {
+        let name = |key: &str| {
+            let of = |path: String| {
+                self.named.get(&path).ok().and_then(|v| v.as_str()).filter(|name| !name.is_empty()).map(String::from)
+            };
+            id.and_then(|id| of(format!("parts.{id}.{key}"))).or_else(|| of(format!("parts.{key}"))).unwrap_or_default()
+        };
+        let derived = crate::catalog::is_worked_out(path, &name("motor"), &name("motor_supply"));
+        if derived { Source::Derived } else { Source::Catalogue }
     }
 
     /// The source of `path` as motor `motor` (its id) sees it: its own `[<table>.<id>]` value where it has one, a value
@@ -173,7 +195,7 @@ impl Origins {
             }
             let seen = crate::catalog::motor_config(&self.resolved, id).ok()?;
             if seen.get(path).ok() != self.resolved.get(path).ok() {
-                return seen.get(path).is_ok().then_some(Source::Catalogue);
+                return seen.get(path).is_ok().then(|| self.brought(path, Some(id)));
             }
         }
         self.resolved.get(path).is_ok().then(|| self.source(path))
@@ -211,6 +233,8 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ),
     ("motor-speed", &["drive.max_speed_rad_s"]),
     ("drive-current", &["ratings.drive_rated_current_a"]),
+    ("buffer-energy", &["hard_stop.buffer_energy_j"]),
+    ("buffer-mass", &["hard_stop.buffer_mass_min_kg", "hard_stop.buffer_mass_max_kg"]),
     ("drive-peak-current", &["ratings.drive_max_current_a"]),
     ("drive-overload", &["ratings.drive_base_load_current_a", "ratings.drive_max_current_a"]),
     ("pulley-torque", &["ratings.pulley_max_torque_nm"]),
@@ -281,7 +305,14 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("bolt-fatigue", &["strength.bolt"]),
     ("stand-buckling", &["ratings.stand_min_buckling_factor"]),
     ("stand-lateral-buckling", &["ratings.stand_min_buckling_factor"]),
-    ("stand-fatigue", &["strength.stand_detail_category_pa", "strength.fatigue_safety_factor"]),
+    (
+        "stand-fatigue",
+        &[
+            "strength.stand_detail_category_pa",
+            "strength.stand_aluminium_category_pa",
+            "strength.fatigue_safety_factor",
+        ],
+    ),
     ("product-tip", &["payload.product.base_m", "payload.product.centre_height_m"]),
     ("product-slip", &["payload.product.friction_coefficient"]),
     ("liquid-spill", &["payload.liquid.freeboard_m"]),
@@ -320,6 +351,8 @@ pub const UNITS: &[(&str, &str)] = &[
     ("motor-s1", "N m"),
     ("motor-speed", "rad/s"),
     ("drive-current", "A"),
+    ("buffer-energy", "J"),
+    ("buffer-mass", "1"),
     ("drive-peak-current", "A"),
     ("drive-overload", "1"),
     ("pulley-torque", "N m"),
@@ -431,19 +464,22 @@ pub enum Note {
     FailsWithinBounds,
     /// Only a run at a bound brought the check up; the config as it is has no such row.
     OnlyAtBounds,
+    /// Its room to the limit is smaller than the numerics may have it wrong (`numerics::study`).
+    WithinNumericalError,
     /// The machine's own words on the check, `check-note-<check>` (what its value is, where that is not plain).
     Check(String),
 }
 
 impl Note {
     /// The id the CSV, Python and JSON carry: "life-above-1e6-h", "link-full", "fails-within-bounds",
-    /// "only-at-bounds", or the check's note key.
+    /// "only-at-bounds", "within-numerical-error", or the check's note key.
     pub fn id(&self) -> String {
         match self {
             Note::LifeAboveCap => "life-above-1e6-h".into(),
             Note::LinkFull => "link-full".into(),
             Note::FailsWithinBounds => "fails-within-bounds".into(),
             Note::OnlyAtBounds => "only-at-bounds".into(),
+            Note::WithinNumericalError => "within-numerical-error".into(),
             Note::Check(key) => key.clone(),
         }
     }
@@ -465,6 +501,9 @@ pub fn notes(band: &Band, banded: bool, tr: &Translations) -> Vec<Note> {
     } else if banded && v.ok && !band.ok {
         out.push(Note::FailsWithinBounds);
     }
+    if band.numerical.is_some_and(|n| n.undecided) {
+        out.push(Note::WithinNumericalError);
+    }
     if life_above_cap(v) {
         out.push(Note::LifeAboveCap);
     }
@@ -485,18 +524,18 @@ pub struct NotJudged {
     pub check: &'static str,
     pub motor: Option<usize>,
     /// Its label key, "not-judged-<reason>": "missing" (with the ratings missing in `detail`), "no-axis-m",
-    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts".
+    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts", "never-held".
     pub reason: &'static str,
     pub detail: String,
 }
 
 impl NotJudged {
-    /// Whether the check could be judged here and is not: a rating missing ("missing"), or a check `sim-cli stop` alone
-    /// judges ("stop-only"). Every other reason says the machine or its cycle has nothing the check could judge (no axis
-    /// of the kind, no dwell, no motion of the setpoint, no load across the guide, no two own parts): listed, but no gap
+    /// Whether the check could be judged here and is not: a rating missing ("missing"), a check `sim-cli stop` alone
+    /// judges ("stop-only"), or a pick that never held its part ("never-held"). Every other reason says the machine or
+    /// its cycle has nothing the check could judge (no axis of the kind, no dwell, no motion of the setpoint, no load across the guide, no two own parts): listed, but no gap
     /// in the sign-off (`report`'s count, the MCP `passed`).
     pub fn is_gap(&self) -> bool {
-        matches!(self.reason, "not-judged-missing" | "not-judged-stop-only")
+        matches!(self.reason, "not-judged-missing" | "not-judged-stop-only" | "not-judged-never-held")
     }
 
     pub fn text(&self, tr: &Translations) -> String {
@@ -541,6 +580,8 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 ///   not the gearbox life of a strain wave gear, which "strain-wave-life" judges);
 /// - "gripper-hold" where the config has a vacuum gripper or a product hanging under a cup, but not all the hold needs
 ///   (`gripper::hold_lacks`);
+/// - "gripper-hold", "product-tip" and "product-slip" where the cycle or the conveyor picks a part that the run never held
+///   (`gripper::asked_of_the_held`);
 /// - "part-slip" and "part-placed" where the gripper is simulated (effects.gripper_dynamics) without their tolerance;
 /// - "settling" and "tracking" (and their "-angle" twins) on a machine with no axis in m (in rad): nothing to judge, so
 ///   `analysis::verdicts` makes no row; nor for "settling" where the pass never dwelt (`CycleLoad::undwelt`: a conveyor's
@@ -591,6 +632,9 @@ pub fn not_judged<'a>(
     if !lacks.is_empty() && !has_row("gripper-hold", None) {
         let detail = lacks.join(", ");
         out.push(NotJudged { check: "gripper-hold", motor: None, reason: "not-judged-missing", detail });
+    }
+    for check in crate::gripper::asked_of_the_held(cfg)?.iter().copied().filter(|check| !has_row(check, None)) {
+        out.push(NotJudged { check, motor: None, reason: "not-judged-never-held", detail: String::new() });
     }
     for (check, key) in
         [("part-slip", "ratings.part_slip_tolerance_m"), ("part-placed", "ratings.part_place_tolerance_m")]
@@ -685,6 +729,8 @@ pub struct Counts {
     pub fail_within_bounds: usize,
     pub fail: usize,
     pub not_judged: usize,
+    /// Rows that pass, but by less than the numerics may have them wrong (`numerics::study`, where it was asked for).
+    pub undecided: usize,
 }
 
 impl Counts {
@@ -694,6 +740,7 @@ impl Counts {
             match (b.nominal, b.verdict.ok, banded && !b.ok) {
                 (true, false, _) => out.fail += 1,
                 (_, _, true) => out.fail_within_bounds += 1,
+                (true, true, false) if b.numerical.is_some_and(|n| n.undecided) => out.undecided += 1,
                 (true, true, false) => out.pass += 1,
                 // Only a bound brought it up, and it passed there: no check of the config as it is.
                 (false, _, false) => {}
@@ -702,14 +749,15 @@ impl Counts {
         out
     }
 
-    /// Every check judged, and every one passed (within the bounds too, where they were run).
+    /// Every check judged, and every one passed (within the bounds too, and by more than the numerical error, where these
+    /// were run).
     pub fn clean(&self) -> bool {
-        self.fail == 0 && self.fail_within_bounds == 0 && self.not_judged == 0
+        self.fail + self.fail_within_bounds + self.not_judged + self.undecided == 0
     }
 
     /// "All 24 checks pass", "22 pass, 2 not judged", "3 of 24 fail, 1 not judged" and so on.
     pub fn text(&self, tr: &Translations) -> String {
-        let judged = self.pass + self.fail + self.fail_within_bounds;
+        let judged = self.pass + self.fail + self.fail_within_bounds + self.undecided;
         if self.clean() {
             return tr.tr_arg("verdicts-all-pass", &judged.to_string());
         }
@@ -721,6 +769,9 @@ impl Counts {
         }
         if self.fail_within_bounds > 0 {
             parts.push(tr.tr_arg("verdicts-count-within-bounds", &self.fail_within_bounds.to_string()));
+        }
+        if self.undecided > 0 {
+            parts.push(tr.tr_arg("verdicts-count-undecided", &self.undecided.to_string()));
         }
         if self.not_judged > 0 {
             parts.push(tr.tr_arg("verdicts-count-not-judged", &self.not_judged.to_string()));
@@ -820,6 +871,10 @@ mod tests {
         assert_eq!(Source::of_tag("[cad]"), Source::Cad);
         assert_eq!(Source::of_tag("[requirement]"), Source::Fixed);
         assert_eq!(Source::of_tag("[requirement] / [estimate]"), Source::Estimate);
+        assert_eq!(Source::of_tag("[derived]"), Source::Derived);
+        assert_eq!(Source::of_tag("[chosen] / [catalogue]"), Source::Chosen);
+        assert_eq!(Source::of_tag("[derived] / [estimate]"), Source::Estimate);
+        assert!(!Source::Derived.uncertain() && !Source::Chosen.uncertain());
         assert!(Source::Placeholder > Source::Estimate && Source::Estimate > Source::NotStated);
         assert!(!Source::Catalogue.uncertain() && Source::NotStated.uncertain());
     }
@@ -827,7 +882,7 @@ mod tests {
     /// Every check `analysis::verdicts` makes has a unit and the values behind its limit listed.
     #[test]
     fn every_check_of_the_verdicts_has_a_unit_and_its_limit_keys() {
-        let source = include_str!("analysis.rs");
+        let source = include_str!("analysis/judge.rs");
         let made: Vec<&str> = source
             .split("at_most(\"")
             .chain(source.split("at_least(\""))

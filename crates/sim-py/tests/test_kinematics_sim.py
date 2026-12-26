@@ -190,6 +190,19 @@ def test_verdicts_and_bands_match_the_cli():
         ks.verdicts(cfg, samples=3)
 
 
+def test_a_pass_by_less_than_its_numerical_error_is_undecided():
+    cfg = ks.Config(FIRST)
+    checked = ks.verdicts(cfg, numerics=True)
+    assert "undecided" not in ks.verdicts(cfg)
+    assert np.all(np.array(checked["numerical_error"]) >= 0) and not any(checked["undecided"])
+    settling = checked["value"][checked["check"].index("settling")]
+    cfg["ratings.settling_tolerance_m"] = 1.0005 * float(settling)
+    study = ks.numerics(cfg)
+    row = study["figure"].index("settling")
+    assert study["ok"][row] and study["undecided"][row]
+    assert {"rms_torque_nm", "path_error_peak_m", "winding_rise_k"} <= set(study["figure"])
+
+
 def test_a_heavier_payload_raises_the_torque():
     light, heavy = ks.Config(FIRST), ks.Config(FIRST)
     key = next(k for k in light.leaves() if k.endswith("payload_kg"))
@@ -424,8 +437,8 @@ def test_modes_match_the_cli():
 
 
 def test_accuracy_matches_the_cli():
-    result = ks.accuracy(ks.Config(FIRST), points=2, repeats=1)
-    rows = cli("accuracy", FIRST, "--points", "2", "--repeats", "1")
+    result = ks.accuracy(ks.Config(FIRST), points=2, repeats=2)
+    rows = cli("accuracy", FIRST, "--points", "2", "--repeats", "2")
     assert result["axis"] == [r["axis"] for r in rows]
     # The CLI prints four decimals of the mantissa.
     for column in ("target", "mean_up", "mean_down"):
@@ -942,7 +955,7 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
         ks.stopping(config, category=3)
     levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}
     assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
-    rows = ks.accuracy(config, points=2, repeats=1, bands=2)["findings"]["rows"]
+    rows = ks.accuracy(config, points=2, repeats=2, bands=2)["findings"]["rows"]
     assert all(r["low"] <= r["value"] <= r["high"] for r in rows)
 
 
@@ -1023,11 +1036,13 @@ def test_all_loops_strength_and_full_physics_are_findings():
     force = next(i for i, unit in zip(signals["id"], signals["unit"]) if unit == "N")
     config["strength.strut"] = [
         {"id": "rod", "force": force, "length_m": 1.0, "round_mm": [20.0, 0.0], "young_modulus_pa": 73.1e9,
-         "yield_strength_pa": 324e6, "safety_factor": 1.0}
+         "yield_strength_pa": 324e6, "safety_factor": 1.0, "material": "aluminium"}
     ]
     judged = {r["quantity"]: r for r in ks.strength(config)["rows"]}
-    # Euler's load of that bar is 5666.4 N by hand (strength.rs); the force is the run's own highest.
+    # By hand: Euler's load is 5666.4 N, yielding 101788 N, so the slenderness is sqrt(17.963) = 4.2383; EN 1999-1-1 class B:
+    # phi = (1 + 0.32 * 4.2383 + 17.963) / 2 = 10.160, it bears 101788 / (10.160 + sqrt(10.160^2 - 17.963)) = 5249 N. The
+    # force is the run's own highest.
     peak = np.abs(ks.run(config, cycle=True)[force]).max()
-    assert math.isclose(judged["strut-buckling"]["value"], peak / 5666.4, rel_tol=0.02)
+    assert math.isclose(judged["strut-buckling"]["value"], peak / 5249, rel_tol=0.02)
     full = ks.full_physics(config)
     assert any(r["before"] is not None and r["before"] != r["value"] for r in full["rows"]) and full["notes"]

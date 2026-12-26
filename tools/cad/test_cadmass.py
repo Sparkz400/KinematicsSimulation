@@ -213,7 +213,8 @@ class PureTests(unittest.TestCase, Close):
         roles = {"carriage": body("carriage", 3.25), "arm": body("arm", 6.5), "payload": body("payload", 1.0)}
         new = cadmass.apply(old, "t-gantry", roles, "gantry.step")
         diff = [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---")]
-        self.assertEqual([l for l in diff if l.startswith("-")], ["-carriage_kg = 4.0", "-z_axis_kg = 5.0", "-payload_kg = 2.0"])
+        # Without the mark that says where the old value came from.
+        self.assertEqual([l.split(" #")[0] for l in diff if l.startswith("-")], ["-carriage_kg = 4.0", "-z_axis_kg = 5.0", "-payload_kg = 2.0"])
         added = [l for l in diff if l.startswith("+")]
         self.assertEqual([l for l in added if not l.startswith("+# [cad] gantry.step: ")],
                          ["+carriage_kg = 3.25", "+z_axis_kg = 6.5", "+payload_kg = 1.0"])
@@ -231,7 +232,7 @@ class PureTests(unittest.TestCase, Close):
         self.assertTrue(lines[i - 1].startswith("# [cad] arm.step: m=2.5 kg"))
         self.assertTrue(lines[i - 2].startswith("# [catalogue]"))
         self.assertIn("upper_arm_cg_m = 0.2", lines)
-        self.assertIn("mass.upper_arm_kg = [0.6, 1.2]", lines, "keys outside [mass] stay")
+        self.assertIn("mass.upper_arm_kg = [0.4, 0.7]", lines, "keys outside [mass] stay")
 
     def test_apply_errors(self):
         with self.assertRaises(ValueError):

@@ -485,6 +485,107 @@ fn a_run_s_trace_without_its_rate_columns_fits_its_config_within_two_standard_er
     }
 }
 
+/// A drive writes its position setpoint in whole encoder counts. The replay of such a trace that starts at rest starts
+/// where the config's machine stands, as with the run's own digits: half a count of 2 pi / 2^20 = 6e-6 rad is no other
+/// place. With a run-up in its place the motor began on the backlash's other flank and broke away differently: 0.023 N m
+/// off at the worst sample. What is left, 0.006 N m, is the rounding in the speeds and accelerations taken from the rows:
+/// half a count over (1 ms)^2 alone is 3 rad/s^2, up to 5.3 times that through the five rows' weights, on 1.03e-4 kg m^2
+/// 0.0016 N m of feedforward, and the speed loop's answer to it (24 December 2026).
+#[test]
+fn a_trace_in_encoder_counts_is_replayed_from_where_the_machine_stands() {
+    let entry = sim_machines::MACHINES.iter().find(|m| (m.build)(&m.config()).unwrap().motors().len() == 1).unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.payload = false").unwrap();
+    let run = run_trace(entry, &cfg);
+    let mut counted = run.clone();
+    counted.tool_rates.clear();
+    let count = std::f64::consts::TAU / cfg.f64("drive.encoder_counts_per_rev").unwrap();
+    counted.motors[0].setpoint.iter_mut().for_each(|a| *a = (*a / count).round() * count);
+    let replayed = sim_components::trace::replay(entry, &cfg, &counted).unwrap();
+    let worst = run.motors[0].torque.iter().zip(&replayed.motors[0].torque).map(|(a, b)| (a - b).abs());
+    let worst = worst.fold(0.0, f64::max);
+    assert!(worst < 0.01, "{worst} N m");
+}
+
+/// A drive's trace of four rows per controller cycle: each position setpoint stands for four rows and then steps. The
+/// first of the four says all four, so the replay is that of every fourth row alone, to rounding. Taken row by row, the
+/// steps' slopes (1 ms of travel within 0.25 ms, four times the speed, then none) were fed forward: 12.7 N m off on a motor
+/// that asks for 0.93, on other arms an axis thrown against its stops, 256 cuts a step (25 December 2026). Cut out of
+/// the motion two rows behind a new setpoint, the run-up meets the motion where it is by then, not where that setpoint was:
+/// a tenth of the torque error is left behind the jolt of the run-up's end (it lacks the motion's acceleration, some ms).
+#[test]
+fn a_drive_s_trace_with_several_rows_a_cycle_replays_as_with_one() {
+    let entry = sim_machines::find("scara").unwrap();
+    let mut cfg = entry.config();
+    for edit in ["payload = false", "encoder_resolution = false"] {
+        cfg.set_text(&format!("effects.{edit}")).unwrap();
+    }
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    assert_eq!(cfg.f64("profile.cycle_s").unwrap() / sim.dt, 16.0);
+    sim.command(Command::StartCycle).unwrap();
+    let mut run = Trace::default();
+    for step in 0..=(0.75 / sim.dt).round() as u64 {
+        if step % 4 == 0 {
+            run.record(&sim);
+        }
+        sim.step();
+    }
+    // The rows from `from` on, every `every`th.
+    let rows = |trace: &Trace, from: usize, every: usize| {
+        let mut out = trace.clone();
+        let pick = |column: &mut Vec<f64>| *column = column.iter().skip(from).step_by(every).copied().collect();
+        pick(&mut out.time);
+        for m in &mut out.motors {
+            for column in [&mut m.setpoint, &mut m.angle, &mut m.speed, &mut m.torque] {
+                pick(column);
+            }
+        }
+        out
+    };
+    let replay = |trace: &Trace| sim_components::trace::replay(entry, &cfg, trace).unwrap();
+    let (all, one) = (replay(&run), replay(&rows(&run, 0, 4)));
+    let [cut, cut_one] = [(2203, 1), (2204, 4)].map(|(from, every)| {
+        let trace = rows(&run, from, every);
+        (replay(&trace), trace)
+    });
+    for k in 0..run.motors.len() {
+        let off = |a: &Trace, b: &Trace| {
+            let apart = a.motors[k].torque.iter().zip(&b.motors[k].torque).map(|(a, b)| (a - b).abs());
+            apart.fold(0.0, f64::max) / run.motors[k].torque.iter().fold(0.0, |m: f64, t| m.max(t.abs()))
+        };
+        let several = off(&rows(&all, 0, 4), &one);
+        // Behind the run-up's end, 5 ms: 20 rows, 5 with one a cycle.
+        let settled = |(replayed, trace): &(Trace, Trace), from| off(&rows(replayed, from, 1), &rows(trace, from, 1));
+        let [short, short_one] = [settled(&cut, 20), settled(&cut_one, 5)];
+        println!("motor {k}: {several:.1e} of the largest torque; cut {short:.4}, with one row {short_one:.4}");
+        // Measured 0.35 at most, 0.28 with one row a cycle; 3.5 with the run-up ending at the old setpoint.
+        assert!(several < 1e-6 && short < 0.5, "motor {k}: {several}, cut {short} against {short_one}");
+    }
+}
+
+/// The setpoints of a trace are the drives', behind the input shaper and the fieldbus: the replay feeds them to the drives
+/// as they are. Shaped a second time (a ZVD shaper of 25 Hz delays by half a period, 20 ms on average) the SCARA's
+/// torque was off by 30 % of its largest, delayed a second time by 4 %, with jitter by 70 % (25 December 2026). Of the jitter
+/// some 7 % stays: a frame that comes twice stands for a cycle and then jumps, which rows a millisecond apart round off.
+#[test]
+fn a_trace_behind_a_shaper_or_a_fieldbus_replays_onto_itself() {
+    let entry = sim_machines::find("scara").unwrap();
+    for (effect, share) in [("input_shaping", 0.01), ("fieldbus_delay", 0.01), ("fieldbus_jitter", 0.1)] {
+        let mut cfg = entry.config();
+        for edit in ["payload = false", "encoder_resolution = false", &format!("{effect} = true")] {
+            cfg.set_text(&format!("effects.{edit}")).unwrap();
+        }
+        let trace = run_trace(entry, &cfg);
+        let replayed = sim_components::trace::replay(entry, &cfg, &trace).unwrap();
+        for (run, replay) in trace.motors.iter().zip(&replayed.motors) {
+            let largest = run.torque.iter().fold(0.0, |m: f64, t| m.max(t.abs()));
+            let worst = run.torque.iter().zip(&replay.torque).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            println!("{effect}: {worst} of {largest} N m");
+            assert!(worst < share * largest, "{effect}: {worst} of {largest} N m");
+        }
+    }
+}
+
 /// The disc cam without its payload is fitted per axis (`per_axis_fit`: its inertia varies by 4.1 % over the range, the
 /// follower's mass through the cam's slope), and its fitted moved mass is a mean over the trace's poses: its error holds
 /// how far the inertia strays from one constant over them (`AxisFit::mass_spread`, 2.49e-4 kg m², 0.6 % of the mass),

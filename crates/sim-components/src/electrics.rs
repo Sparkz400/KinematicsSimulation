@@ -147,10 +147,18 @@ pub fn bimetal(amps: &[f64], dt: f64) -> f64 {
 }
 
 /// The smallest breaker for a current whose RMS value is `rms`, whose instant trip lies above `peak` and whose bimetal takes
-/// `warmth` (`bimetal`), A; NaN above 125 A.
-pub fn breaker(rms: f64, peak: f64, warmth: f64) -> f64 {
-    let holds = |b: &f64| *b >= rms && TRIPS_AT_ONCE * b >= peak && (HELD * b).powi(2) >= warmth;
+/// `warmth` (`bimetal`), A; NaN above 125 A. In a warm cabinet the bimetal carries `keeps` of its rated current
+/// (`breaker_derating`), the magnetic trip stays.
+pub fn breaker(rms: f64, peak: f64, warmth: f64, keeps: f64) -> f64 {
+    let holds = |b: &f64| keeps * b >= rms && TRIPS_AT_ONCE * b >= peak && (HELD * keeps * b).powi(2) >= warmth;
     BREAKERS.into_iter().find(holds).unwrap_or(f64::NAN)
+}
+
+/// What a breaker of characteristic B or C keeps of its rated current at `air_c` around it: its bimetal is set at 30 °C and
+/// carries `cabinet.breaker_derating_1_k` less per kelvin above (ABB S 200 S, 2CDC002137D0201: about 6 % per 10 K). Below
+/// 30 °C nothing is counted.
+pub fn breaker_derating(cfg: &Config, air_c: f64) -> Result<f64, ConfigError> {
+    Ok((1.0 - number(cfg, "cabinet.breaker_derating_1_k", 0.0)? * (air_c - 30.0).max(0.0)).max(0.0))
 }
 
 /// The current distortion (THD, a share of the fundamental) of a rectifier with this power factor: the power factor is the
@@ -233,7 +241,26 @@ pub fn surface([w, h, d]: [f64; 3], on_wall: bool) -> f64 {
     if on_wall { 1.4 * w * (h + d) + 1.8 * d * h } else { 1.8 * h * (w + d) + 1.4 * w * d }
 }
 
-/// `named`: the config whose `[parts]` still name the drives, for their printed losses; `cfg` the same with its parts
+/// What the motors' drives turn to heat over a cycle, W: each what its maker prints at its rated current
+/// (`ratings.drive_power_loss_w`, which a catalogue drive brings; less at a smaller current, so on the safe side), else the
+/// estimate `cabinet.drive_loss_idle_w` plus `cabinet.drive_loss_w_per_a` by its RMS current: by the current, not the power,
+/// as an axis that holds a weight takes next to none and yet warms its drive. The mains give it on top of what goes
+/// through the DC links (`analysis::supply_energy`) and the cabinet has to get rid of it (`study`).
+pub fn drive_losses(cfg: &Config, motors: &[crate::analysis::MotorLoad]) -> Result<f64, ConfigError> {
+    let cfg = catalog::parts_applied(cfg)?;
+    let (idle, per_amp) =
+        (number(&cfg, "cabinet.drive_loss_idle_w", 0.0)?, number(&cfg, "cabinet.drive_loss_w_per_a", 0.0)?);
+    let of = |m: &crate::analysis::MotorLoad| Ok(printed_loss(&cfg, &m.id)?.unwrap_or(idle + per_amp * m.rms_current));
+    motors.iter().map(of).sum()
+}
+
+/// `ratings.drive_power_loss_w` of motor `id`; `None` where it is left out or 0.
+fn printed_loss(cfg: &Config, id: &str) -> Result<Option<f64>, ConfigError> {
+    let (own, key) = (catalog::motor_config(cfg, id)?, "ratings.drive_power_loss_w");
+    if own.get(key).is_err() { Ok(None) } else { Ok(Some(own.non_negative(key)?).filter(|loss| *loss > 0.0)) }
+}
+
+/// `named`: the config whose `[parts]` still name the drives, for what their makers print; `cfg` the same with its parts
 /// put in (`catalog::resolve`).
 pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findings, ConfigError> {
     let mut found = Findings::new("electrics-title");
@@ -321,16 +348,11 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     found.note("electrics-motor-derating", format!("{keeps:.2}"));
 
     // What the supply gives over a pass: the drives' power each millisecond, what they and the rest of the cabinet lose on top.
-    let drives: Vec<Option<(String, f64, f64)>> =
-        motors.iter().map(|id| catalog::drive_loss(named, id)).collect::<Result<_, _>>()?;
+    let drives: Vec<Option<(String, f64)>> =
+        motors.iter().map(|id| catalog::printed_drive(named, id)).collect::<Result<_, _>>()?;
     let supply = supply_powers(entry, &with_cables)?;
     let mean = supply.powers.iter().sum::<f64>() / supply.powers.len().max(1) as f64;
-    // By its current, not its power: an axis that holds a weight takes next to none and yet warms its drive.
-    let (idle, per_amp) =
-        (number(cfg, "cabinet.drive_loss_idle_w", 0.0)?, number(cfg, "cabinet.drive_loss_w_per_a", 0.0)?);
-    let losses = drives.iter().zip(&load.motors);
-    let drive_loss: f64 =
-        losses.map(|(d, m)| d.as_ref().map_or(idle + per_amp * m.rms_current, |printed| printed.1)).sum();
+    let drive_loss = drive_losses(&with_cables, &load.motors)?;
     let other = number(cfg, "wiring.other_power_w", 0.0)?;
     let volts = positive(cfg, "wiring.line_voltage_v")?;
     let phases = phases(cfg)? as f64;
@@ -343,8 +365,25 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let rectifiers = if supply.shared { 1.0 } else { n as f64 };
     let inrush = 2f64.sqrt() * volts * rectifiers / positive(cfg, "wiring.precharge_ohm")?;
     let warmth = bimetal(&amps, supply.dt);
+    // The cabinet: what turns to heat in it, and where its temperature settles.
+    let resistor: f64 = {
+        let shared = with_cables.bool("effects.shared_dc_link").unwrap_or(false);
+        load.motors.iter().take(if shared { 1 } else { n }).map(|m| m.resistor_energy).sum::<f64>() / load.duration
+    };
+    let inside = if switch(cfg, "cabinet.resistor_inside")? { resistor } else { 0.0 };
+    let module = crate::analysis::line_loss(&with_cables, &load) / load.duration;
+    let heat = drive_loss + module + inside + number(cfg, "cabinet.other_heat_w", 0.0)?;
+    let size =
+        [positive(cfg, "cabinet.width_m")?, positive(cfg, "cabinet.height_m")?, positive(cfg, "cabinet.depth_m")?];
+    let area = surface(size, choice(cfg, "cabinet.placement", &PLACEMENTS)? == 1);
+    let through = positive(cfg, "cabinet.heat_transfer_w_m2k")? * area;
+    let (outside, most) = (number(cfg, "cabinet.ambient_c", -50.0)?, number(cfg, "cabinet.max_inside_c", -50.0)?);
+    let settles = outside + heat / through;
+    // With a fan or a cooler the inside is held at the most it may be.
+    let air = settles.min(most).max(0.0);
+    let keeps_warm = breaker_derating(cfg, air)?;
     // The breaker's limits are RMS values.
-    let fuse = breaker(rms, peak.max(inrush / 2f64.sqrt()), warmth);
+    let fuse = breaker(rms, peak.max(inrush / 2f64.sqrt()), warmth, keeps_warm);
     let length = number(cfg, "wiring.supply_cable_length_m", 0.0)?;
     let most_drop = positive(cfg, "wiring.max_voltage_drop")?;
     // Out and back on one phase, sqrt(3) of a conductor's drop between two lines on three.
@@ -367,7 +406,8 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     found.rows.push(Finding::new("supply_current_peak", "", peak, "A"));
     found.rows.push(Finding::new("inrush_current", "", inrush, "A").at_most(2f64.sqrt() * TRIPS_AT_ONCE * fuse));
     found.rows.push(Finding::new("fuse", "", fuse, "A").at_most(laid.carries(supply_mm2)));
-    let warm = 100.0 * warmth / (HELD * fuse).powi(2);
+    found.rows.push(Finding::new("fuse_in_cabinet", "", keeps_warm * fuse, "A").at_least(rms));
+    let warm = 100.0 * warmth / (HELD * keeps_warm * fuse).powi(2);
     found.rows.push(Finding::new("fuse_warmth", "", warm, "%").at_most(100.0));
     found.rows.push(Finding::new("supply_cable_section", "", supply_mm2, "mm²").at_least(least_mm2));
     found.rows.push(Finding::new("supply_voltage_drop", "", 100.0 * drop(supply_mm2), "%").at_most(100.0 * most_drop));
@@ -390,24 +430,6 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         }
     }
 
-    // The cabinet: what turns to heat in it, and where its temperature settles.
-    let resistor: f64 = {
-        let shared = with_cables.bool("effects.shared_dc_link").unwrap_or(false);
-        load.motors.iter().take(if shared { 1 } else { n }).map(|m| m.resistor_energy).sum::<f64>() / load.duration
-    };
-    let inside = if switch(cfg, "cabinet.resistor_inside")? { resistor } else { 0.0 };
-    let module = if with_cables.bool("effects.dc_link").unwrap_or(false) {
-        (1.0 - with_cables.positive("ratings.line_module_efficiency").unwrap_or(1.0)) * mean.abs()
-    } else {
-        0.0
-    };
-    let heat = drive_loss + module + inside + number(cfg, "cabinet.other_heat_w", 0.0)?;
-    let size =
-        [positive(cfg, "cabinet.width_m")?, positive(cfg, "cabinet.height_m")?, positive(cfg, "cabinet.depth_m")?];
-    let area = surface(size, choice(cfg, "cabinet.placement", &PLACEMENTS)? == 1);
-    let through = positive(cfg, "cabinet.heat_transfer_w_m2k")? * area;
-    let (outside, most) = (number(cfg, "cabinet.ambient_c", -50.0)?, number(cfg, "cabinet.max_inside_c", -50.0)?);
-    let settles = outside + heat / through;
     found.rows.push(Finding::new("drive_loss", "", drive_loss, "W"));
     found.rows.push(Finding::new("resistor_heat", "", resistor, "W"));
     found.rows.push(Finding::new("cabinet_heat", "", heat, "W"));
@@ -422,13 +444,11 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         found.rows.push(Finding::new("cooling_power", "", heat - through * (most - outside), "W"));
         found.note("electrics-cabinet-too-warm", "");
     }
-    // With a fan or a cooler the inside is held at the most it may be.
-    let air = settles.min(most).max(0.0);
     let mut warm = cfg.clone();
     crate::set_config(entry, &mut warm, "ratings.drive_ambient_c", toml::Value::Float(air))?;
     for (k, drive) in drives.iter().enumerate() {
         // Only Siemens' rows say how their current falls with the temperature: the others are judged as printed.
-        let Some((article, _, rated)) = drive else { continue };
+        let Some((article, rated)) = drive else { continue };
         if let Ok(factor) = catalog::drive_derating(&warm, article) {
             let row = Finding::new("drive_current_in_cabinet", motors[k], load.motors[k].rms_current, "A");
             found.rows.push(row.at_most(factor * rated));
@@ -437,7 +457,10 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         }
     }
     found.rows.push(Finding::new("motor_cable_loss_total", "", cable_loss, "W"));
-    if drives.iter().any(Option::is_none) {
+    let printed = motors.iter().map(|id| printed_loss(&with_cables, id)).collect::<Result<Vec<_>, _>>()?;
+    if printed.contains(&None) {
+        let of = |key: &str| number(cfg, key, 0.0);
+        let (idle, per_amp) = (of("cabinet.drive_loss_idle_w")?, of("cabinet.drive_loss_w_per_a")?);
         found.note("electrics-loss-estimated", format!("{idle:.0} W + {per_amp:.1} W/A"));
     }
     if cables.iter().any(|c| c.1.is_nan()) || supply_mm2.is_nan() || fuse.is_nan() {
@@ -501,8 +524,11 @@ fn supply_powers(entry: &MachineEntry, cfg: &Config) -> Result<Supply, ConfigErr
     let (mut powers, mut sum, mut steps) = (Vec::new(), 0.0, 0);
     let p = sim.control.drive_params();
     let (link, shared, regenerative) = (p.dc_link, p.dc_link && p.shared_dc_link, p.regenerative);
-    // As `analysis::record_cycle`: the pass after the first, at most 600 s.
-    while sim.time() < 600.0 && sim.control.enabled() {
+    // As `analysis::record_cycle`: the pass after the first.
+    while sim.control.enabled() {
+        if sim.time() > crate::analysis::LONGEST_RUN_S {
+            return Err(refused(crate::CommandError { key: "error-cycle-timeout" }));
+        }
         let passes = sim.control.cycle_passes() - first;
         if if path { !sim.control.busy() } else { passes >= 3 } {
             break;
@@ -544,6 +570,18 @@ mod tests {
         assert_eq!((Laid { ambient_c: 65.0, ..cool }.factor(), Laid { together: 15.0, ..cool }.factor()), (0.0, 0.0));
     }
 
+    /// A 16 A breaker in a cabinet of 40 °C carries 16 (1 - 0.006 * 10) = 15.04 A (the maker's table: 15.1), at 55 °C 13.6 A: 14 A,
+    /// which it holds at 30 °C, take the 20 A one there (17 A). Below 30 °C it counts as printed.
+    #[test]
+    fn a_breaker_carries_less_in_a_warm_cabinet() {
+        let cfg = Config::parse("format_version = 1").unwrap();
+        let keeps = |air| breaker_derating(&cfg, air).unwrap();
+        assert!((16.0 * keeps(40.0) - 15.04).abs() < 1e-12 && (16.0 * keeps(55.0) - 13.6).abs() < 1e-12);
+        assert_eq!((keeps(30.0), keeps(10.0)), (1.0, 1.0));
+        assert_eq!(breaker(14.0, 14.0, 196.0, keeps(30.0)), 16.0);
+        assert_eq!(breaker(14.0, 14.0, 196.0, keeps(55.0)), 20.0);
+    }
+
     /// 11 A take a 13 A breaker; with peaks of 70 A, above 5 * 13 = 65 A, the 16 A one.
     /// A pass of 60 s with 40 A for 20 s and nothing for 40 s: RMS 40 / sqrt(3) = 23.1 A, peak below 5 * 25 A. After
     /// 20 s = 4.37 time constants the bimetal is at 1600 (1 - e^-4.37) = 1580 A^2 (what is left of the pass before, e^-13,
@@ -551,12 +589,12 @@ mod tests {
     /// The time constant: 2.55^2 (1 - e^(-1 / 4.574)) = 6.5025 * 0.19637 = 1.2769 = 1.13^2.
     #[test]
     fn a_breaker_holds_the_current_its_peaks_and_its_warmth() {
-        assert_eq!((breaker(11.0, 60.0, 121.0), breaker(11.0, 70.0, 121.0)), (13.0, 16.0));
-        assert!(breaker(130.0, 130.0, 1.0).is_nan());
+        assert_eq!((breaker(11.0, 60.0, 121.0, 1.0), breaker(11.0, 70.0, 121.0, 1.0)), (13.0, 16.0));
+        assert!(breaker(130.0, 130.0, 1.0, 1.0).is_nan());
         let pass: Vec<f64> = (0..60_000).map(|i| if i < 20_000 { 40.0 } else { 0.0 }).collect();
         let warmth = bimetal(&pass, 1e-3);
         assert!((warmth - 1580.0).abs() < 1.0, "{warmth}");
-        assert_eq!((breaker(23.1, 40.0, 23.1 * 23.1), breaker(23.1, 40.0, warmth)), (25.0, 40.0));
+        assert_eq!((breaker(23.1, 40.0, 23.1 * 23.1, 1.0), breaker(23.1, 40.0, warmth, 1.0)), (25.0, 40.0));
         assert!((2.55f64.powi(2) * (1.0 - (-1.0 / BIMETAL_S).exp()) - HELD * HELD).abs() < 1e-4);
         // A steady current warms it to its square.
         assert!((bimetal(&[10.0; 100], 1e-3) - 100.0).abs() < 1e-9);

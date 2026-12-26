@@ -81,12 +81,15 @@ fn an_unstable_gain_is_lowered_to_one_that_meets_the_targets() {
 }
 
 /// Where the gain margin stops the gain at a resonance (the flying saw without its hand-tuned notch: at the cycle's
-/// poses Kp 0.25 keeps 7.6 dB and 0.3 5.9 dB, the sensitivity peaking at 475 to 520 Hz above its gearbox's mode at
-/// 367.3 Hz, `sim-cli modes`), the notch is put on that mode, not on the peak (there it left 2.8 dB at 0.3), and the
-/// gain is higher than without a notch (`notch: false`) by at least `NOTCH_MIN_GAIN` (measured 0.524 against 0.295);
+/// poses Kp 0.25 keeps 7.4 dB and 0.3 5.7 dB, the sensitivity peaking at 475 Hz above its gearbox's mode at
+/// 350.94 Hz, `sim-cli modes`), the notch is put on that mode, not on the peak (there it left 2.8 dB at 0.3), and the
+/// gain is higher than without a notch (`notch: false`) by at least `NOTCH_MIN_GAIN` (measured 0.478 against 0.260);
 /// the result with it meets the targets in a measurement of its own. From 0.32, above the gain without a notch and
 /// below the one with it: the search without lowers Kv with the gain, the one with it raises the gain above the start
-/// again, and Kv is the config's own (it stayed lowered before 25 November 2026).
+/// again, and Kv is the config's own (it stayed lowered before 25 November 2026). The mode by hand, the rotor free against
+/// the carriage: pitch radius r = 27 x 2 mm / cos 19.5283 deg / 2 = 28.648 mm; rotor and gearbox (1.7e-4 + 4.23e-5) x 5^2 =
+/// 5.3075e-3 kg m2 and the pinion 1.89e-4 make 6.697 kg at the rack, against 65 kg 6.0714 kg; the gearbox's 34377.5 / r^2 =
+/// 4.1887e7 N/m behind the rack's 1e8 2.9522e7 N/m: 350.95 Hz. (367.3 Hz with 30 teeth, until 24 December 2026.)
 #[test]
 fn a_resonance_that_holds_the_gain_back_gets_a_notch_and_a_higher_gain() {
     let entry = entry("flying-saw");
@@ -103,7 +106,7 @@ fn a_resonance_that_holds_the_gain_back_gets_a_notch_and_a_higher_gain() {
     )[0]
     .1[0]
         .hz;
-    assert!((notch.frequency_hz / mode - 1.0).abs() < 1e-9 && (mode - 367.3).abs() < 0.1, "{notch:?} at {mode} Hz");
+    assert!((notch.frequency_hz / mode - 1.0).abs() < 1e-9 && (mode - 350.95).abs() < 0.1, "{notch:?} at {mode} Hz");
     let (tuned, before) = (&with_notch.motors[0], &without.motors[0].before);
     assert!(tuned.after.kp >= 1.15 * without.motors[0].after.kp, "{with_notch:?} {without:?}");
     assert!(tuned.after.kp > 0.32 && tuned.after.kv == before.kv, "{tuned:?}");

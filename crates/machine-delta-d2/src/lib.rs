@@ -16,7 +16,9 @@
 //!           J_x p'' = J_q theta'' + w, w_i = theta_i'^2 (u_i . c_i'') - |p' - c_i' theta_i'|^2
 //! ```
 //!
-//! Dynamics as on the D3 (Codourey 1998, Olsson 2009): each forearm pair's mass split, a share r at the elbow and
+//! Dynamics as on the D3. With effects.forearm_inertia (on as shipped) each forearm pair is the slender rod it is, of the kinetic
+//! energy m_fb (v_e^2 + v_e . v_p + v_p^2) / 6: a third of its mass at each end and the ends' coupling. Off, the lumped model
+//! (Codourey 1998, Olsson 2009): each forearm pair's mass split, a share r at the elbow and
 //! 1 - r at the plate; two arms about their joints plus a point mass at the plate, m_nt = plate + payload +
 //! 2 (1 - r) m_fb, and
 //!
@@ -64,9 +66,22 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(Delta2::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 3] =
+    ["mass.upper_arm_kg = 1.2", "mass.upper_arm_cg_m = 0.2", "mass.upper_arm_inertia_kgm2 = 0.064"];
+
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

@@ -109,9 +109,26 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(Delta4::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 5] = [
+    "mass.upper_arm_kg = 0.9",
+    "mass.upper_arm_cg_m = 0.2",
+    "mass.upper_arm_inertia_kgm2 = 0.048",
+    "mass.forearm_rod_spin_inertia_kgm2 = 1.3e-5",
+    "shaft.spin_inertia_kgm2 = 8e-5",
+];
+
+/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
+pub fn hand_config() -> Config {
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -324,7 +341,7 @@ impl Delta4 {
             return Err(ConfigError::Invalid("axis.c.max_angle_deg".into()));
         }
         // No stops: the turn is endless, the axis range is the controller's.
-        let mut tool = RotaryJoint::with(&tcfg, friction, HardStop { stiffness: 0.0, damping: 0.0 }, (min, max))?;
+        let mut tool = RotaryJoint::with(&tcfg, friction, HardStop::NONE, (min, max))?;
         tool.gearbox.loose.end = sim_core::LooseEnd::Telescope;
         let (k_shaft, c_shaft) =
             (cfg.positive("shaft.torsional_stiffness_nm_rad")?, cfg.non_negative("shaft.torsional_damping_nm_s_rad")?);
@@ -851,6 +868,23 @@ impl Machine for Delta4 {
         out.extend(self.tool_mode());
         out.extend(self.body_modes().into_iter().skip(1));
         out.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        out
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let mut out = self.arms.mode_shapes(&tool_pose[..3]);
+        out.iter_mut().filter(|(_, s)| !s.is_empty()).for_each(|(_, s)| s.resize(self.state_len(), 0.0));
+        let turns = self.tool_mode().into_iter().chain(self.body_modes().into_iter().skip(1));
+        out.extend(turns.map(|mode| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[self.n3] = 1.0;
+            if self.has_body() {
+                // phi of `body_modes`, the gearbox's output against the tool.
+                let l = (std::f64::consts::TAU * mode.hz).powi(2);
+                shape[self.n3 + 5] = (self.k_shaft - l * self.tool_inertia()) / self.k_shaft;
+            }
+            (mode, shape)
+        }));
+        out.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
         out
     }
     /// The arms' (the D3's) and, with effects.joint_elasticity, the tool's gearbox spring between its rotor and the rest

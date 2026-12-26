@@ -13,7 +13,9 @@ fn root() -> PathBuf {
 
 /// A file's config without losses (as `the_gantry_and_rotary_files_pass_the_standard_suite`), the yaw on.
 fn lossless(name: &str, elastic: bool) -> Config {
-    let mut cfg = load_file(&root().join("machines").join(name)).unwrap_or_else(|e| panic!("{e}")).config();
+    let shipped = load_file(&root().join("machines").join(name)).unwrap_or_else(|e| panic!("{e}"));
+    // The gearboxes' drag and lost motion and the shafts' stiction lose energy as well.
+    let mut cfg = sim_core::testkit::by_hand(shipped.config());
     for effect in [
         "belt_damping",
         "guide_friction",

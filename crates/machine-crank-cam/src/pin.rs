@@ -53,10 +53,12 @@ impl Pin {
         [-side * push, 0.5 * spring * depth, (push - spring) * inward]
     }
 
-    /// The parts a step of `dt` is cut into: where the slider knocks its damper takes hold at once.
+    /// The parts a step of `dt` is cut into: where the slider knocks its damper takes hold at once. Never 1, which would
+    /// allow a base step taken whole (`sim.step_tolerance`): between its knocks the loose slider rings on the pin, and whole
+    /// steps left up to 0.7 % of the energy unaccounted for (`the_budget_closes_with_worn_pins_and_cams`).
     pub fn cuts(&self, g: f64, rate: f64, dt: f64) -> u32 {
         let near = g.abs() + 2.0 * rate.abs() * dt > 0.5 * self.now;
-        if near && rate.abs() > STILL_M_S { KNOCK_CUTS } else { 1 }
+        if near && rate.abs() > STILL_M_S { KNOCK_CUTS } else { 2 }
     }
 }
 
@@ -84,8 +86,8 @@ macro_rules! pin_joint {
         fn passive_loss_row(&self) -> Option<(&'static str, &'static str)> {
             None
         }
-        fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-            self.pin.as_ref().map(|_| ("pin", $owner))
+        fn loss_row(&self) -> Option<[&'static str; 3]> {
+            self.pin.as_ref().map(|_| ["pin", $owner, "quantity-damping-power"])
         }
         fn loss_power(&self, q: &[f64], qd: &[f64]) -> f64 {
             let [g, gd, _] = crate::pin::gap(q, qd, &[]);

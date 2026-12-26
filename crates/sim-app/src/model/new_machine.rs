@@ -4,9 +4,11 @@
 //! follows. Every value the dialog does not ask stays the template's.
 
 use super::*;
+use sim_components::analysis::on_window;
 use sim_components::design::{dimensions, retuned_for, sized};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// One value the dialog asks: its config path, the range it accepts (in the path's unit), and whether it is a dimension
 /// of the template (what hangs on it follows). `also`: paths set to the same value (a delta's speed limit holds for x, y
@@ -39,7 +41,7 @@ const fn family(key: &'static str, template: &'static str) -> Family {
 }
 
 /// The families the dialog offers: every machine file of `machines/`.
-pub static FAMILIES: [Family; 21] = [
+pub static FAMILIES: [Family; 22] = [
     family("ui-new-family-axis", include_str!("../../../../machines/single-axis.toml")),
     family("ui-new-family-gantry", include_str!("../../../../machines/t-gantry.toml")),
     family("ui-new-family-delta", include_str!("../../../../machines/delta-d3.toml")),
@@ -60,6 +62,7 @@ pub static FAMILIES: [Family; 21] = [
     family("ui-new-family-stepper-servo", include_str!("../../../../machines/stepper-servo-axis.toml")),
     family("ui-new-family-pneumatic", include_str!("../../../../machines/pneumatic-axis.toml")),
     family("ui-new-family-servo-pneumatic", include_str!("../../../../machines/servo-pneumatic-axis.toml")),
+    family("ui-new-family-hydraulic", include_str!("../../../../machines/hydraulic-axis.toml")),
     family("ui-new-family-scara", include_str!("../../../../machines/scara.toml")),
 ];
 

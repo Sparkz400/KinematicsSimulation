@@ -14,6 +14,17 @@ pub struct Settings {
     pub light: Option<bool>,
     /// How much the 3D view asks of the graphics card: low, medium or high.
     pub quality: Option<String>,
+    /// Motion blur, and edges smoothed over time.
+    pub motion_blur: Option<bool>,
+    pub steady_edges: Option<bool>,
+    /// The 3D view ray traced as it runs (`live`).
+    pub ray_tracing: Option<bool>,
+    /// What the parts are coloured by (`field::Field::id`).
+    pub field: Option<String>,
+    /// The user's folder of makers' CAD files (`maker_cad`).
+    pub cad_folder: Option<String>,
+    /// What is shown round the machine (`hall::Surroundings`), by name, separated by commas.
+    pub surroundings: Option<String>,
     /// All rows of the 3D view's controls shown.
     pub view_controls: Option<bool>,
     pub rpm: Option<bool>,
@@ -24,6 +35,9 @@ pub struct Settings {
     /// How large the window's text is, 1 as made; and the colours that tell apart for the colour blind too.
     pub text_size: Option<f64>,
     pub distinct: Option<bool>,
+    /// The machine's sound is on, and how loud, 0 to 1.
+    pub sound: Option<bool>,
+    pub volume: Option<f64>,
     /// Where recordings, exports and reports go, in place of the system's own folders for them (`places`).
     pub folder: Option<String>,
     /// The ffmpeg that makes the films, where the user has chosen one (`film::find_ffmpeg`).
@@ -67,12 +81,20 @@ impl Settings {
             lang: text("language"),
             light: flag("light"),
             quality: text("quality"),
+            motion_blur: flag("motion_blur"),
+            steady_edges: flag("steady_edges"),
+            ray_tracing: flag("ray_tracing"),
+            field: text("part_colours"),
+            surroundings: text("surroundings"),
+            cad_folder: text("cad_folder"),
             view_controls: flag("view_controls"),
             rpm: flag("rpm"),
             mm: flag("mm"),
             comma: flag("decimal_comma"),
             text_size: number("text_size"),
             distinct: flag("distinct_colours"),
+            sound: flag("sound"),
+            volume: number("volume"),
             folder: text("folder").filter(|f| !f.trim().is_empty()),
             ffmpeg: text("ffmpeg").filter(|f| !f.trim().is_empty()),
             speed: table.get("speed").and_then(toml::Value::as_float).filter(|s| s.is_finite() && *s > 0.0),
@@ -98,6 +120,9 @@ impl Settings {
         let strings = [
             ("language", &self.lang),
             ("quality", &self.quality),
+            ("part_colours", &self.field),
+            ("surroundings", &self.surroundings),
+            ("cad_folder", &self.cad_folder),
             ("config_file", &self.config_file),
             ("machine", &self.machine),
             ("folder", &self.folder),
@@ -110,11 +135,15 @@ impl Settings {
         }
         let flags = [
             ("light", self.light),
+            ("motion_blur", self.motion_blur),
+            ("steady_edges", self.steady_edges),
+            ("ray_tracing", self.ray_tracing),
             ("view_controls", self.view_controls),
             ("rpm", self.rpm),
             ("mm", self.mm),
             ("decimal_comma", self.comma),
             ("distinct_colours", self.distinct),
+            ("sound", self.sound),
             ("simple", self.simple),
             ("hints_seen", self.hints_seen),
         ];
@@ -126,6 +155,7 @@ impl Settings {
         let numbers = [
             ("speed", self.speed),
             ("text_size", self.text_size),
+            ("volume", self.volume),
             ("kwh_price", self.kwh_price),
             ("hours_per_year", self.hours_per_year),
         ];
@@ -239,6 +269,12 @@ mod tests {
             lang: Some("de".into()),
             light: Some(true),
             quality: Some("high".into()),
+            motion_blur: Some(true),
+            steady_edges: Some(false),
+            ray_tracing: Some(true),
+            field: Some("stress".into()),
+            surroundings: Some("hall,person".into()),
+            cad_folder: Some("D:\\CAD \"new\"".into()),
             view_controls: Some(true),
             rpm: Some(true),
             mm: Some(false),
@@ -246,6 +282,8 @@ mod tests {
             speed: Some(0.25),
             text_size: Some(1.25),
             distinct: Some(true),
+            sound: Some(true),
+            volume: Some(0.25),
             folder: Some("my exports".into()),
             ffmpeg: Some("C:\\tools\\ffmpeg.exe".into()),
             formulas: Some(vec![Formula { name: "Power".into(), text: "1,5*motor.a.torque".into(), comma: true }]),

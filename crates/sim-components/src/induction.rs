@@ -503,7 +503,6 @@ impl Induction {
             is
         };
         let gain = d.current_gain();
-        d.iron_loss = 0.0;
         if !self.field_oriented {
             // Slip compensation from the torque the converter estimates from its own power: the air gap's, (3/2 u . i
             // less the stator's copper loss) over the frequency's synchronous speed.
@@ -514,6 +513,7 @@ impl Induction {
             let w_k = synchronous + compensation.copysign(synchronous);
             let u = self.vf_voltage(w_k).min(supply);
             ph.frame_speed = w_k;
+            d.iron_loss = self.iron_loss(p.iron_loss_rated, &d.phases);
             d.voltage = u;
             Self::output(d, [0.0, u], supply, dt);
             return;
@@ -527,6 +527,7 @@ impl Induction {
         let flux = ph.estimate.max(1e-3 * self.rated_flux);
         let w_r = self.pole_pairs * speed;
         ph.frame_speed = w_r + self.rotor_resistance * k * is[1] / flux;
+        let iron_loss = self.iron_loss(p.iron_loss_rated, ph);
         // Setpoints: the flux's d current (rated, weakened only where the voltage runs out at the torque asked for,
         // `control_flux`), the torque's q current, within the current limit (the drive's base load current while it is
         // overloaded) and the voltage circle at that flux, motoring and generating apart; at the curve's torque the flux
@@ -551,7 +552,7 @@ impl Induction {
                 ph.integral[n] += gain * p.current_ki * error[n] * dt;
             }
         }
-        d.voltage = ud.hypot(uq);
+        (d.voltage, d.iron_loss) = (ud.hypot(uq), iron_loss);
         Self::output(d, [ud, uq], supply, dt);
     }
 
@@ -597,13 +598,26 @@ impl Induction {
         (id.hypot(iq) / SQRT_2, (copper / resistance).sqrt())
     }
 
-    /// The copper loss at the rated point of the name plate, from the equivalent circuit at the rated voltage, frequency
-    /// and slip, with the stator at `resistance` (warm): what brings the motor to its rated rise.
-    pub fn rated_copper_loss(&self, resistance: f64) -> f64 {
+    /// The stator iron's loss, W, from `rated` at the rated voltage and frequency: with the square of the stator flux and the
+    /// frequency to the power 1.5, between hysteresis (1) and eddy currents (2), as a servo's (`DriveParams::iron_loss_at`).
+    /// The rotor's iron sees the slip frequency only: left out.
+    fn iron_loss(&self, rated: f64, ph: &Phases) -> f64 {
+        if rated == 0.0 {
+            return 0.0;
+        }
+        let flux = ph.x[0].hypot(ph.x[1]) / (self.rated_voltage / self.rated_frequency);
+        rated * flux * flux * (ph.frame_speed.abs() / self.rated_frequency).powf(1.5)
+    }
+
+    /// The copper losses of stator and rotor at the rated point of the name plate, from the equivalent circuit at the rated
+    /// voltage, frequency and slip, with the stator at `resistance` (warm): what, with the iron's, brings the motor to its
+    /// rated rise.
+    pub fn rated_copper_loss(&self, resistance: f64) -> [f64; 2] {
         let w = self.rated_frequency;
         let x = self.steady(resistance, [0.0, self.rated_voltage], w, w - self.rated_slip);
         let (is, ir) = self.currents(&x);
-        1.5 * (resistance * (is[0] * is[0] + is[1] * is[1]) + self.rotor_resistance * (ir[0] * ir[0] + ir[1] * ir[1]))
+        let of = |r: f64, i: [f64; 2]| 1.5 * r * (i[0] * i[0] + i[1] * i[1]);
+        [of(resistance, is), of(self.rotor_resistance, ir)]
     }
 }
 
@@ -708,6 +722,24 @@ mod tests {
         d.phases.frame_speed = m.rated_frequency;
         let trace = run(p, &mut d, f64::INFINITY, speed, |_| 0.0, |_, d| d.speed_command = 50.0 * TAU / 2.0, 0.5);
         trace.last().unwrap()[2]
+    }
+
+    /// effects.iron_loss by hand: 60 W at 400 V and 50 Hz. Without R_s the V/f motor's stator flux is U / w at every frequency, so
+    /// with the rotor at its synchronous speed it loses 60 W at 50 Hz and 60 * 0.5^1.5 = 21.21 W at 25 Hz; the converter feeds
+    /// it (its power is the iron's alone, nothing slips), and the budget's row has it.
+    #[test]
+    fn the_iron_loss_follows_flux_and_frequency_and_is_drawn_from_the_converter() {
+        let p = DriveParams { iron_loss_rated: 60.0, resistance: 0.0, ..params(false, 0.0) };
+        let m = motor(&p);
+        for (share, wanted) in [(1.0, 60.0), (0.5, 21.213)] {
+            let (w, u) = (share * m.rated_frequency, share * m.rated_voltage);
+            let mut d = Drive::at_rest(&p, 0.0, 0.0, 0.0);
+            d.phases.x = m.steady(0.0, [0.0, u], w, w);
+            d.phases.frame_speed = w;
+            run(&p, &mut d, f64::INFINITY, w / 2.0, |_| 0.0, |_, d| d.speed_command = w / 2.0, 0.01);
+            assert!((d.iron_loss - wanted).abs() < 1e-2, "{share}: {} W", d.iron_loss);
+            assert!((d.power - wanted).abs() < 0.05 && d.emf_loss == d.iron_loss, "{} W drawn", d.power);
+        }
     }
 
     /// The name plate by hand: 50 Hz on two pole pairs turn the field at 50 * 60 / 2 = 1500 rpm (157.08 rad/s); 1440 rpm

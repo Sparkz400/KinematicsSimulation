@@ -87,7 +87,12 @@ fn a_disabled_drives_dc_link_discharges_by_the_rc_exponential() {
         for shared in [false, true] {
             let cfg = with(
                 &entry.config(),
-                &["ratings.dc_link_discharge_time_constant_s = 0.2", &format!("effects.shared_dc_link = {shared}")],
+                // The planar motor ships without its DC link simulated.
+                &[
+                    "ratings.dc_link_discharge_time_constant_s = 0.2",
+                    "effects.dc_link = true",
+                    &format!("effects.shared_dc_link = {shared}"),
+                ],
             );
             let mut sim = Sim::new(entry, &cfg).unwrap();
             let bus = cfg.f64("drive.bus_voltage_v").unwrap();
@@ -125,7 +130,8 @@ fn a_disabled_drives_dc_link_discharges_by_the_rc_exponential() {
             );
         }
         let mut regenerative =
-            Sim::new(entry, &with(&entry.config(), &["effects.regenerative_supply = true"])).unwrap();
+            Sim::new(entry, &with(&entry.config(), &["effects.regenerative_supply = true", "effects.dc_link = true"]))
+                .unwrap();
         regenerative.command(Command::Disable).unwrap();
         let bus = entry.config().f64("drive.bus_voltage_v").unwrap();
         let start = 160.0 * bus / 155.13;
@@ -279,8 +285,10 @@ fn the_line_module_is_judged_against_its_ratings() {
 fn the_estimated_braking_resistor_power_is_not_below_the_simulated_one() {
     let entry = sim_machines::find("t-gantry").unwrap();
     let mean = |dc_link: bool| {
-        let cfg =
-            with(&entry.config(), &[&format!("effects.dc_link = {dc_link}"), "effects.thermal_warm_start = false"]);
+        let cfg = with(
+            &sim_core::testkit::by_hand(entry.config()),
+            &[&format!("effects.dc_link = {dc_link}"), "effects.thermal_warm_start = false"],
+        );
         let load = analyse_cycle_with(&mut Sim::new(entry, &cfg).unwrap(), false).unwrap();
         let all = verdicts(&cfg, &load).unwrap();
         let found = all.iter().find(|v| v.check == "braking-resistor-continuous" && v.motor == Some(1));

@@ -56,7 +56,7 @@ error bands of `[bounds]`, the sensitivity analysis, saving the config. A number
 by its path (`radius_m = "geometry.pulley_radius_m"`); then changing the value changes the machine. A plain number is
 fixed.
 
-Fourteen files ship in `machines/`:
+These files ship in `machines/`:
 
 | file | what it is |
 | ---- | ---------- |
@@ -69,12 +69,14 @@ Fourteen files ship in `machines/`:
 | `machines/rack-gantry.toml` | a two-axis gantry, X on a rack and pinion, Y on a belt |
 | `machines/planar-delta.toml` | the planar delta of `crates/machine-delta-d2` as a linkage of two arms ([below](#linkages-the-planar-and-the-spatial-delta)) |
 | `machines/delta-d3.toml` | the spatial delta of `crates/machine-delta-d3` as a linkage of three arms |
+| `machines/scara.toml` | the SCARA arm of `crates/machine-joint-kit` wired joint by joint (`joint` nodes), so that its lengths and masses are values |
 | `machines/scissor-lift.toml` | a two-stage scissor lift table on a ball screw ([below](#a-scissor-lift)) |
 | `machines/stepper-axis.toml` | the single axis's netlist with a stepper motor on an open-loop drive (`motor.kind = "stepper"`, [user guide](user-guide.md#size-a-stepper-or-an-induction-motor)) |
 | `machines/stepper-servo-axis.toml` | the same axis with a stepper motor under control on its encoder (`drive.stepper_control = "closed_loop"`), a Festo EMMT-ST by name |
 | `machines/induction-lift.toml` | the single axis's netlist as a vertical lift with an induction motor, field-oriented (`motor.kind = "induction"`) |
 | `machines/pneumatic-axis.toml` | the single axis carrying a pneumatic Z on a switching valve ([below](#the-nodes)) |
 | `machines/servo-pneumatic-axis.toml` | the same with a proportional valve and a position loop: Z is a tool axis that stops anywhere |
+| `machines/hydraulic-axis.toml` | a servo X on a rack with a hydraulic Z: a valve-controlled cylinder with pump, accumulator and relief valve, a tool axis (`medium = "oil"`) |
 | `machines/dual-gantry.toml` | a dual-drive gantry: a yawing bridge on two racks, its drives in plain, master/slave or cross-coupled synchronisation ([below](#a-gantry-that-yaws-and-tools-on-rotary-axes)) |
 | `machines/portal-c.toml` | the screw portal with a C axis turning a gripper, its tip the tool centre point |
 | `machines/gripper-portal.toml` | the XYZ portal with a gripper simulated as a moving body, the part on its give (`effects.gripper_dynamics`) |
@@ -197,45 +199,45 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 
 ```
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.09854,1.000,ok,1,not-stated,
-motor-thermal,a,0.4402,100.0,ok,K,not-stated,
-motor-s1,a,0.09923,1.270,ok,N m,estimate,
-motor-speed,a,200.4,420.0,ok,rad/s,estimate,
-drive-current,a,0.2206,3.000,ok,A,placeholder,
-drive-peak-current,a,0.8329,10.90,ok,A,placeholder,
-gearbox-radial-load,a,632.2,3800,ok,N,catalogue,
-gearbox-continuous,a,0.3775,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
-gearbox-peak,a,1.323,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476230,20000,ok,h,catalogue,
-gearbox-life,a,66496983836226,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1161,1.000,ok,1,placeholder,
-dc-link-energy,a,1.154,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,170.2,257.6,ok,V,not-stated,
-motor-peak,b,0.09335,1.000,ok,1,not-stated,
-motor-thermal,b,0.4622,100.0,ok,K,not-stated,
-motor-s1,b,0.1017,1.270,ok,N m,estimate,
-motor-speed,b,200.5,420.0,ok,rad/s,estimate,
-drive-current,b,0.2260,3.000,ok,A,placeholder,
-drive-peak-current,b,0.7889,10.90,ok,A,placeholder,
-gearbox-radial-load,b,637.5,3800,ok,N,catalogue,
-gearbox-continuous,b,0.3902,195.0,ok,N m,catalogue,
-gearbox-input-speed,b,1914,6500,ok,rpm,catalogue,
-gearbox-peak,b,1.224,312.0,ok,N m,catalogue,
-pulley-bearing-life,b,474956,20000,ok,h,catalogue,
-gearbox-life,b,60798241145371,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,b,0.1074,1.000,ok,1,placeholder,
-dc-link-energy,b,1.139,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,170.0,257.6,ok,V,not-stated,
-settling,,0.00001352,0.0001000,ok,m,not-stated,
-belt-tension,,347.0,1500,ok,N,placeholder,
-belt-least-tension,,228.6,0,ok,N,not-stated,
-guide-load,,107.9,2000,ok,N,placeholder,
-guide-life,,6789221,20000,ok,h,placeholder,life-above-1e6-h
-thermal-warm-start,,0.000006330,0.1000,ok,K,fixed,
+motor-peak,a,0.1012,1.000,ok,1,estimate,
+motor-thermal,a,0.4478,100.0,ok,K,estimate,
+motor-s1,a,0.1001,1.270,ok,N m,estimate,
+motor-speed,a,201.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.2224,3.000,ok,A,placeholder,
+drive-peak-current,a,0.8558,10.90,ok,A,placeholder,
+gearbox-radial-load,a,632.1,3800,ok,N,catalogue,
+gearbox-continuous,a,0.3850,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1924,6500,ok,rpm,catalogue,
+gearbox-peak,a,1.367,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,479237,20000,ok,h,catalogue,
+gearbox-life,a,61911468414193,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1207,1.000,ok,1,placeholder,
+dc-link-energy,a,1.081,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,169.3,257.6,ok,V,estimate,
+motor-peak,b,0.08992,1.000,ok,1,estimate,
+motor-thermal,b,0.4481,100.0,ok,K,estimate,
+motor-s1,b,0.1001,1.270,ok,N m,estimate,
+motor-speed,b,201.5,420.0,ok,rad/s,estimate,
+drive-current,b,0.2225,3.000,ok,A,placeholder,
+drive-peak-current,b,0.7599,10.90,ok,A,placeholder,
+gearbox-radial-load,b,637.6,3800,ok,N,catalogue,
+gearbox-continuous,b,0.3812,195.0,ok,N m,catalogue,
+gearbox-input-speed,b,1924,6500,ok,rpm,catalogue,
+gearbox-peak,b,1.177,312.0,ok,N m,catalogue,
+pulley-bearing-life,b,478439,20000,ok,h,catalogue,
+gearbox-life,b,65345153957059,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1042,1.000,ok,1,placeholder,
+dc-link-energy,b,1.186,6.205,ok,J,placeholder,
+dc-link-overvoltage,b,170.6,257.6,ok,V,estimate,
+settling,,0.00001540,0.0001000,ok,m,fixed,
+belt-tension,,345.2,1805,ok,N,catalogue,
+belt-least-tension,,227.7,0,ok,N,chosen,
+guide-load,,107.9,23470,ok,N,catalogue,
+guide-life,,1380271965,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.000006646,0.1000,ok,K,fixed,
 ```
 
-Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 0.45 against its 1.28): nothing has to
+Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 0.45 against its 1.27): nothing has to
 be held up against gravity. Signals follow the ids: `axis.y.position`, `motor.a.torque`, `belt.2.tension`, `power.guide_y`, ...
 
 ## The nodes
@@ -341,7 +343,7 @@ A cylinder sits at the tool (its weight belongs in the body of the axis that car
 valve: a `[[cycle.segment]]` with `valves = { <id> = "extend" }` (or `"retract"`, `"centre"`) switches it once the
 segment has arrived, and `wait = ["<id>.extended"]` holds the segment's dwell until the end-position sensor reports.
 It works beside any mechanism of a file whose carrying axes are linear. `machines/pneumatic-axis.toml` is a servo X with a
-pneumatic Z, `machines/servo-pneumatic-axis.toml` one whose Z is a tool axis; the model is "Pneumatic cylinder" and "Servo pneumatics" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
+pneumatic Z, `machines/servo-pneumatic-axis.toml` one whose Z is a tool axis, `machines/hydraulic-axis.toml` one with oil in it (`medium = "oil"` in its table); the model is "Pneumatic cylinder", "Servo pneumatics" and "Hydraulic cylinder" in [model-reference.md](model-reference.md), the example in [mechanisms.md](mechanisms.md).
 
 ## Motors that differ
 
@@ -488,9 +490,9 @@ planar delta's file names the crate's `[geometry]`, `[mass]` and `[workspace]`.
 
 The model is the crate's ([model reference](model-reference.md)): inverse kinematics elbow out, forward kinematics as
 the lower meeting point of two circles of the forearm's length round the elbows, the Jacobian J = J_x^-1 J_q of the
-leg constraints, and the dynamics of two arms about their joints plus a point mass at the plate (each forearm pair's
-mass split, the share r at the elbow): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint with
-M = I_b 1 + m_nt J^T J. Each arm's joint is a `RotaryJoint`, elastic or rigid (`effects.joint_elasticity`), its drive
+leg constraints, and the dynamics of two arms about their joints and the plate: with `effects.forearm_inertia` each
+forearm pair a slender rod between them, off (or not named) its mass split, the share r at the elbow, and then
+M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint with M = I_b 1 + m_nt J^T J. Each arm's joint is a `RotaryJoint`, elastic or rigid (`effects.joint_elasticity`), its drive
 train from its motor's own config ([above](#motors-that-differ)), its bearing friction and stops from `[joint]`. A
 target outside the working range, out of reach, beyond a joint's stop or above the condition number is refused with
 the crate's reasons, and the `singularity` verdict judges the cycle against `ratings.max_condition_number`. The signals
@@ -660,6 +662,15 @@ The 3D view draws each belt section round its wheels, as the wrap sees them: fro
 of its route and round each wheel inside the route in the wheel's sense, and round each motor pulley between the
 section that ends there and the one that starts there (`geometry::contacts`, `geometry::arc`).
 
+**Axes that stand on each other in the 3D view.** A straight axis along x with one along y on it, and one up on that, are
+drawn as a machine is built, with plates between them: the beam along x 0.28 m before the bar across, the axis up 0.1 m
+beside that bar, and a head with rotary axes as far beside the axis up as it reaches when it turns [estimate]. On one
+line, as the places alone have them, the tool's motors would go through the beam. The tool, its path and a table under the workpiece
+(at `table_pivot_m`) are drawn where the model has them; the model does not know these distances. A rack's motor on the first axis
+has the bar across over it. Where one belt runs over several of the axes (a CoreXY, an H-bot) only the lower slider is, under the bar
+across. Of a gantry on two rails each beam and its rack's motor stand outside its rail, a slider of the bridge on either. A
+screw's motor stands at the end its fixed bearing is at (`fixed_bearing_at_m`), without one before the travel's start.
+
 **A leaning axis** (`effects.tool_flex`, elastic model): a `lean` node is a body that leans on its carriage along a
 horizontal axis, as the T-gantry's Z axis does on its X carriage. Its centre of mass moves sideways by w against the
 guide, which gives way sideways and in tilt: with h = `com_drop_m` less the `lever_axis`'s travel, the stiffness at the
@@ -700,8 +711,8 @@ and damping, energy and modes follow from the lengths (the crate's `lean_offset`
 the belt's runs ride on the beam's mode w as in the crate (`belt_on_beam`): a run that moves along the vertical axis
 goes down with the carriage whole, one whose length changes with the beam's axis alone tilts from its post's pulley,
 a third of its mass in the kinetic energy and half in the weight, the first moment and the momentum; their weight sags
-the beam and their inertia is in its damping. The T-gantry file: its beam mode in the middle 58.776 Hz (59.32 Hz before
-21 November), its rest sag 60.33 um (58.78), the hand values of `machine_file_lean_beam.rs`; the riding runs must keep
+the beam and their inertia is in its damping. The T-gantry file: its beam mode in the middle 59.717 Hz,
+its rest sag 53.72 um, the hand values of `machine_file_lean_beam.rs`; the riding runs must keep
 their length together (a file whose do not is refused). Both are their crate to 1e-9, alone and together
 (`the_effects_of_a_machine_file_are_its_crates`, `the_file_and_the_crate_agree_with_the_beam_mode_at_a_leaning_state`,
 with the offset on and off, and the modes, `the_t_gantry_file_tells_its_crates_modes`).
@@ -897,6 +908,23 @@ nothing they name, and says in a message what it leaves out; the part then keeps
 - A file above 100 MB, and a `.glb` that would draw more than 4 million triangles, counted for each place a body is drawn
   at, or that has more than 100 000 nodes, nodes more than 64 deep in one another or more than 10 MB of text. A small file
   can name the same body many times over, so this is counted before anything is made ready.
+
+**The makers' own files.** A part that has none of these files, and that the config names from the catalogue (`parts.motor`,
+`parts.gearbox`, or a motor's own under `parts.<motor>`), is looked for in the user's CAD folder, which is set at a picked
+part and kept in the app's settings, not in the config. Read are `.glb`, `.step`, `.stp` and `.stl`, also in folders below,
+six deep and 20 000 at most; a `.zip` must be unpacked. A file fits by its name:
+
+- The order number stands in it whole; capitals and what stands between its letters do not count
+  (`1fk2104_4af00_0sb0.stp` for `1FK2104-4AF00-0SB0`).
+- An `x` in the name stands for any one letter or figure (`AM8052-xx0A.stp`).
+- The name may end earlier at one of the number's dashes, or go on after the number, from five letters and figures on
+  (`AM8052.step` for `AM8052-0F20`). Of several the one with the most letters in common is taken.
+
+A gearbox is looked for by its size (`PLN070`). A motor's file is laid by the `motor_shafts.csv` of its maker: the shaft's
+end, its thickness and the flange's edge are looked for in every direction (and, for STL, in mm, m and inches) and must be
+within 12 % of the catalogue; the flange's face then lies on the end of the drawn motor and the connectors stand up. A motor
+without a row there, and every gearbox, is centred and turned as it fits the drawn part best, and refused where it is twice
+as large or half as large; which end of a gearbox is its output cannot be told so, and "Choose a file …" sets it by hand.
 
 Vendor CAD files may usually not be passed on: keep the meshes beside your own config, not in a
 repository you publish. Where the keys are absent, the meshes in the app's own `assets/meshes/<config file name>/`

@@ -45,6 +45,16 @@
   .form input.changed { border-color: var(--accent); }
   canvas.scope { height: 170px; touch-action: pan-y; cursor: crosshair; }
   td.margin-low { color: var(--fail); }
+  .stale { opacity: .45; } .stalenote { color: var(--fail); margin: 8px 0; }
+  button.cancel { background: var(--fail); border-color: var(--fail); }
+  .button:has(input:disabled) { opacity: .5; cursor: default; }
+  body.simple .expert, body:not(.simple) .simple { display: none !important; }
+  .dials { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px 24px; margin: 8px 0 16px; }
+  .dials .row { flex-wrap: nowrap; margin: 0; } .dials input[type=range] { flex: 1; min-width: 0; padding: 0; }
+  .figures { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  .figures div { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; min-width: 150px; } .figures b { display: block; font-size: 1.25rem; }
+  .light { font-size: 1.1rem; font-weight: 600; } .light::before { content: "●"; margin-right: 8px; font-size: 1.4rem; vertical-align: -2px; }
+  .light.red::before { color: var(--fail); } .light.amber::before { color: #e0a100; } .light.green::before { color: var(--ok); }
   @media (max-width: 600px) { main { padding: 12px; } th, td { padding: 3px 4px; } }
 </style>
 </head>
@@ -52,25 +62,42 @@
 <main>
   <h1 data-t="web-title">Machine simulator</h1>
   <p class="lead" data-t="web-lead">The kinematics simulator, compiled to WebAssembly, runs the machine in this browser.</p>
+  <div class="row" role="group">
+    <button id="tosimple" data-t="simple-mode" data-th="simple-mode-hint">Simple</button> <button id="toexpert" data-t="simple-mode-expert" data-th="simple-mode-expert-hint">Expert</button>
+  </div>
+  <h2 class="simple" data-t="simple-step-machine"></h2>
   <div class="row">
     <label for="machine" data-t="web-machine">Machine</label> <select id="machine"></select>
     <label for="lang" data-t="web-language">Language</label> <select id="lang"><option value="en">English</option><option value="de">Deutsch</option></select>
     <label class="button"><span data-t="web-open-file">Open machine file…</span><input type="file" id="file" accept=".toml,.json,.urdf,text/plain"></label>
     <span id="status">Loading…</span>
   </div>
+  <p class="simple muted" id="what"></p>
   <div class="row">
     <label class="button"><span data-t="web-open-config">Open config…</span><input type="file" id="configfile" accept=".toml,text/plain"></label>
     <button id="saveconfig" data-t="web-save-config">Save config</button>
     <button id="share" data-t="web-share">Copy share link</button>
     <span id="sharestatus" class="muted"></span>
   </div>
-  <div class="row">
+  <div class="simple">
+    <h2 data-t="simple-step-task"></h2>
+    <p id="hiddenvalues" class="muted"></p>
+    <div class="dials" id="dials"></div>
+    <div id="breakbox"><h2 data-t="simple-break-title"></h2><p class="muted" data-t="simple-break-what"></p><div class="row" id="faults"></div></div>
+    <div class="row"><button id="start" disabled data-t="simple-start" data-th="simple-start-hint">Start</button> <span id="startstatus" class="muted" role="status"></span></div>
+    <h2 data-t="simple-step-result"></h2>
+    <div id="fixlines"></div>
+    <div id="roughresult" role="status"></div>
+    <div id="simpleresult"></div>
+    <div class="row"><button id="fix" hidden data-t="simple-fix" data-th="simple-fix-hint"></button> <span id="fixstatus" class="muted" role="status"></span></div>
+  </div>
+  <div class="row expert">
     <span data-t="web-motion">Motion</span>
     <label><input type="radio" name="mode" value="cycle" checked> <span data-t="web-mode-cycle">the config's cycle</span></label>
     <label><input type="radio" name="mode" value="path"> <span data-t="web-mode-path">a path</span></label>
     <label id="optimal-box" hidden><input type="checkbox" id="optimal"> <span data-t="web-time-optimal">time-optimal</span></label>
   </div>
-  <div id="path-box" hidden>
+  <div id="path-box" class="expert" hidden>
     <p class="muted" data-t="web-path-help"></p>
     <textarea id="path" spellcheck="false" aria-label="Path">line,0.3,-0.2
 arc,0.5,-0.2,0.4,-0.2,cw
@@ -80,9 +107,11 @@ line,0.5,-0.4</textarea>
     <button id="play" disabled data-t="web-pause">Pause</button> <button id="restart" disabled data-t="web-restart">Restart</button>
     <span id="viewnote" class="muted" data-t="web-view-help">Drag to turn, Ctrl + wheel to zoom.</span>
   </div>
+  <p id="stale-view" class="stalenote" role="status" hidden data-t="web-stale-view"></p>
   <div class="view"><canvas id="view" aria-label="The machine in 3D"></canvas><div id="legend"></div><div id="scale" title=""></div>
     <div id="viewtools"><button id="zin" data-ta="web-zoom-in">+</button><button id="zout" data-ta="web-zoom-out">−</button><button id="vfit" data-t="web-view-fit">Fit</button></div>
     <div id="viewhint" aria-hidden="true"></div></div>
+  <div class="expert">
   <div class="row">
     <label for="trailscale" data-t="web-trail-scale">Trail red at following error [mm]</label> <input type="number" id="trailscale" value="2" min="0.0001" step="any">
     <button id="cleartrail" data-t="web-clear-trail">Clear trail</button>
@@ -107,8 +136,15 @@ line,0.5,-0.4</textarea>
     <textarea id="config" spellcheck="false" aria-label="Config"></textarea>
     <div class="row"><button id="useeditor" data-t="web-use-editor">Use the editor as a machine file</button></div>
   </details>
-  <div class="row"><button id="run" disabled data-t="web-run">Run sizing check</button> <span id="runstatus" class="muted"></span></div>
+  </div>
   <div id="error" role="alert"></div>
+  <div class="expert">
+  <div class="row"><button id="run" disabled data-t="web-run">Run sizing check</button>
+    <label data-th="report-numerics-text"><input type="checkbox" id="numerics"> <span data-t="ui-analysis-numerics">numerical error</span></label> <span id="runstatus" class="muted" role="status"></span></div>
+  <p class="muted" data-t="web-numerics-help"></p>
+  </div>
+  <p id="stale-sizing" class="stalenote" role="status" hidden data-t="web-stale"></p>
+  <div class="expert">
   <div id="verdicts" class="scroll"></div>
   <div id="scopes-box" hidden>
     <h2 data-t="web-scopes">Scopes over one pass of the cycle</h2>
@@ -117,9 +153,29 @@ line,0.5,-0.4</textarea>
     <div id="scopes"></div>
   </div>
   <div id="result" class="scroll"></div>
+  <h2 data-t="web-bands">Error bands</h2>
+  <p class="muted" data-t="web-bands-help"></p>
+  <div class="row"><button id="bands" disabled data-t="web-bands-run">Run error bands</button> <span id="bandsstatus" class="muted" role="status"></span></div>
+  <p id="stale-bands" class="stalenote" role="status" hidden data-t="web-stale"></p>
+  <div id="bandsresult" class="scroll"></div>
+  <h2 data-t="web-search">Motor search</h2>
+  <p class="muted" data-t="web-search-help"></p>
+  <div class="row">
+    <label id="supply-box"><span data-t="ui-search-supply">Supply</span> <select id="supply"></select></label>
+    <label><span data-t="ui-search-series">Article number starts with</span> <input id="series" data-tp="ui-search-series-hint" spellcheck="false"></label>
+    <button id="search" disabled data-t="ui-search-run">Search</button> <span id="searchstatus" class="muted" role="status"></span>
+  </div>
+  <p id="stale-search" class="stalenote" role="status" hidden data-t="web-stale"></p>
+  <div id="searchresult" class="scroll"></div>
+  <h2 data-t="web-report">Report</h2>
+  <p class="muted" data-t="web-report-help"></p>
+  <div class="row"><button id="report" disabled data-t="web-report-run">Save report as PDF</button>
+    <label><input type="checkbox" id="reportbands"> <span data-t="ui-analysis-bands">with error bands</span></label>
+    <label data-th="report-numerics-text"><input type="checkbox" id="reportnumerics"> <span data-t="ui-analysis-numerics">numerical error</span></label> <span id="reportstatus" class="muted" role="status"></span></div>
   <h2 data-t="web-sweep">Frequency response</h2>
-  <div class="row"><select id="sweepmotor"></select> <button id="sweep" disabled data-t="web-sweep-run">Run sweep</button> <span id="sweepstatus" class="muted"></span></div>
-  <canvas class="plot" id="plot-gain" hidden></canvas><canvas class="plot" id="plot-phase" hidden></canvas>
+  <div class="row"><select id="sweepmotor"></select> <button id="sweep" disabled data-t="web-sweep-run">Run sweep</button> <span id="sweepstatus" class="muted" role="status"></span></div>
+  <p id="stale-sweep" class="stalenote" role="status" hidden data-t="web-stale"></p>
+  <div id="sweepresult"><canvas class="plot" id="plot-gain" hidden></canvas><canvas class="plot" id="plot-phase" hidden></canvas></div>
   <h2 data-t="web-fit">Fit to a trace</h2>
   <p class="muted" data-t="web-fit-help"></p>
   <div class="row">
@@ -129,27 +185,33 @@ line,0.5,-0.4</textarea>
     <label><input type="checkbox" id="fitstiffness"> <span data-t="web-fit-stiffness">Stiffness from the trace's moves</span></label>
     <span id="fitstatus" class="muted"></span>
   </div>
+  <p id="stale-fit" class="stalenote" role="status" hidden data-t="web-stale"></p>
   <div id="fitresult" class="scroll"></div>
+  </div>
+  <button id="cancel" class="cancel" hidden data-t="web-cancel">Cancel</button>
 </main>
 
-<!-- The module runs in Web Workers, so that the page stays responsive: one steps the 3D view, one runs the sizing
-     check, the sweep and the fit. Each has its own module and so its own machine files. -->
+<!-- The module runs in Web Workers, so that the page stays responsive: one steps the 3D view, one answers what the page
+     asks as it is used (texts, the form, the sliders), one runs the analyses and is ended where one is cancelled. Each has
+     its own instance and so its own machine files. -->
 <script type="text/plain" id="worker-src">
 "use strict";
 let wasm, current;
 // The module calls env.progress with the seconds simulated so far in a request; the page hears it while the request runs.
-const imports = { env: { progress: (seconds) => postMessage({ id: current, progress: seconds }), now: () => Date.now() / 1000 } };
-const answer = () => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.out_ptr(), wasm.out_len()));
+// env.early hands over what it can say before its answer (lib.rs).
+const textAt = (ptr, len) => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+const imports = { env: { progress: (...told) => postMessage({ id: current, progress: told }), early: (ptr, len) => postMessage({ id: current, early: textAt(ptr, len) }), now: () => Date.now() / 1000 } };
+const answer = () => textAt(wasm.out_ptr(), wasm.out_len());
 function request(kind, text) {
   const bytes = new TextEncoder().encode(text);
   const ptr = wasm.alloc(bytes.length);
   new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
   return [wasm.call(kind, ptr, bytes.length), answer()];
 }
-onmessage = async ({ data }) => {
-  if (data.url) {
-    try { wasm = (await WebAssembly.instantiateStreaming(fetch(data.url), imports)).instance.exports; postMessage({ id: data.id, json: "true" }); }
-    catch (e) { postMessage({ id: data.id, error: "Could not load sim_wasm.wasm: " + e.message }); }
+onmessage = ({ data }) => {
+  if (data.module) {
+    try { wasm = new WebAssembly.Instance(data.module, imports).exports; postMessage({ id: data.id, json: "true" }); }
+    catch (e) { postMessage({ id: data.id, error: "Could not start sim_wasm.wasm: " + e.message }); }
     return;
   }
   if (data.frame !== undefined) {
@@ -178,80 +240,139 @@ function worker() {
   const waiting = new Map();
   let next = 0;
   w.onmessage = ({ data }) => {
-    if (data.progress !== undefined) { waiting.get(data.id)?.[2]?.(data.progress); return; }
+    if (data.progress !== undefined) { waiting.get(data.id)?.[2]?.(...data.progress); return; }
+    if (data.early !== undefined) { waiting.get(data.id)?.[3]?.(JSON.parse(data.early)); return; }
     const [resolve, reject] = waiting.get(data.id);
     waiting.delete(data.id);
     if (data.error !== undefined) reject(new Error(data.error));
     else resolve(data.frame ?? JSON.parse(data.json));
   };
-  const send = (message, transfer, progress) => new Promise((resolve, reject) => {
+  const send = (message, transfer, progress, early) => new Promise((resolve, reject) => {
     const id = next++;
-    waiting.set(id, [resolve, reject, progress]);
+    waiting.set(id, [resolve, reject, progress, early]);
     w.postMessage({ ...message, id }, transfer ?? []);
   });
-  // progress(seconds): the seconds simulated so far, while the request runs.
-  return { call: (kind, text, progress) => send({ kind, text }, [], progress), frame: (seconds) => send({ frame: seconds }), load: (url) => send({ url }) };
+  // Ends the worker with what it is at; whoever waits for it hears that it was cancelled.
+  const stop = () => {
+    w.terminate();
+    for (const [, reject] of waiting.values()) reject(Object.assign(new Error("cancelled"), { cancelled: true }));
+    waiting.clear();
+  };
+  // progress(seconds, runs, of): the seconds simulated so far and the runs done, while the request runs; early(json): what it
+  // says before its answer.
+  return { call: (kind, text, progress, early) => send({ kind, text }, [], progress, early), frame: (seconds) => send({ frame: seconds }), load: (module) => send({ module }), stop };
 }
-const viewer = worker(), analyst = worker();
+const viewer = worker(), desk = worker();
+let analyst = worker();
+let wasmModule; // compiled once, for every worker
+const files = new Map(); // the machine files opened here, by name, for a new analyst
 
 const fmt = (v) => v === null || v === undefined ? "–" : Math.abs(v) >= 1000 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(3) : v.toFixed(3);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const lang = () => $("lang").value;
 const pathMode = () => document.querySelector("input[name=mode]:checked").value === "path";
+// What an analysis runs on, read once at its start: the machine, the config and, with `motion`, the path where one is
+// chosen. What it answers belongs to these, whatever the page shows by then.
+function inputs(motion) {
+  const at = { machine: $("machine").value, config: $("config").value, lang: lang() };
+  return motion && pathMode() ? { ...at, path: $("path").value, optimal: $("optimal").checked } : at;
+}
 // Line 1 machine, line 2 language and options, then the config, and the path after a line "---" (lib.rs).
-function body(extra) {
-  const options = pathMode() ? " path" + ($("optimal").checked ? " time-optimal" : "") : "";
-  return `${$("machine").value}\n${lang()}${options}${extra ?? ""}\n${$("config").value}` + (pathMode() ? `\n---\n${$("path").value}` : "");
+function body(at, extra = "") {
+  const path = at.path !== undefined;
+  return `${at.machine}\n${at.lang}${path ? " path" : ""}${at.optimal ? " time-optimal" : ""}${extra}\n${at.config}` + (path ? `\n---\n${at.path}` : "");
 }
 
+// ---- The results on the page and the inputs each was worked out from. One whose inputs are no longer the page's is
+// dimmed and says so, until the page is back at them or it is run again. The path counts for those with `true`.
+const RESULTS = { view: [true], sizing: [true, "verdicts", "scopes-box", "result", "simpleresult", "roughresult"], bands: [false, "bandsresult"], search: [false, "searchresult"], sweep: [false, "sweepresult"], fit: [false, "fitresult"] };
+const workedOut = {};
+function markStale() {
+  for (const [name, [motion, ...boxes]] of Object.entries(RESULTS)) {
+    const at = name === "sizing" && rough ? rough.at : workedOut[name], now = inputs(motion);
+    const stale = !!at && ["machine", "config", "path", "optimal"].some((k) => at[k] !== now[k]);
+    $(`stale-${name}`).hidden = !stale;
+    for (const box of boxes) $(box).classList.toggle("stale", stale);
+  }
+}
+function belongsTo(name, at) { workedOut[name] = at; markStale(); }
+
 async function loadTexts() {
-  const keys = ["quantity-torque", "quantity-torque-command", "quantity-speed", "quantity-speed-command", "quantity-following-error"];
-  T = await analyst.call(7, `${lang()}\n${keys.join("\n")}`);
+  const keys = ["quantity-torque", "quantity-torque-command", "quantity-speed", "quantity-speed-command", "quantity-following-error", ...APP_TEXTS];
+  T = await desk.call(7, `${lang()}\n${keys.join("\n")}`);
   document.documentElement.lang = lang();
   document.title = tr("web-title");
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = tr(el.dataset.t);
+  for (const el of document.querySelectorAll("[data-th]")) el.title = tr(el.dataset.th);
   for (const el of document.querySelectorAll("[data-tp]")) el.placeholder = tr(el.dataset.tp);
   for (const el of document.querySelectorAll("[data-ta]")) el.setAttribute("aria-label", el.title = tr(el.dataset.ta));
   $("play").textContent = tr(view.playing ? "web-pause" : "web-play");
 }
 
+// The app's texts the page uses beside its own (crates/sim-app/i18n).
+const APP_TEXTS = ["simple-mode", "simple-mode-hint", "simple-mode-expert", "simple-mode-expert-hint", "simple-step-machine", "simple-step-task", "simple-step-result",
+  "simple-use-move", "simple-use-pick", "simple-use-heavy", "simple-use-turn", "simple-use-process", "simple-machine-file-what", "simple-machine-file-for", "simple-no-sliders",
+  "simple-hidden", "simple-break-title", "simple-break-what", "simple-start", "simple-start-again", "simple-start-hint", "simple-no-result", "simple-failed",
+  "simple-light-red", "simple-light-amber", "simple-light-green", "simple-estimates", "simple-estimates-hint", "simple-figures-red", "simple-details",
+  "simple-figure-time", "simple-figure-time-hint", "simple-figure-parts", "simple-figure-parts-hint", "simple-figure-cycles", "simple-figure-cycles-hint",
+  "simple-figure-energy", "simple-figure-energy-hint", "simple-figure-accuracy", "simple-figure-accuracy-hint", "simple-figure-cost", "simple-figure-cost-hint",
+  "simple-rough", "simple-rough-ok", "simple-refining", "simple-price", "simple-price-hint", "simple-unit-price", "simple-hours", "simple-fix", "simple-fix-hint", "simple-fixed", "simple-fix-undo", "simple-fix-undo-hint", "simple-fix-stale",
+  "ui-search-supply", "ui-search-series", "ui-search-series-hint", "ui-search-run", "ui-search-use", "ui-search-gearbox", "ui-search-mass", "ui-search-cost", "ui-search-tightest", "ui-search-share",
+  "ui-search-ranked", "ui-analysis-bands", "ui-analysis-band-low", "ui-analysis-band-high", "ui-analysis-band-limit", "ui-analysis-band-worst", "ui-analysis-band-share",
+  "ui-analysis-numerics", "ui-analysis-numerics-unchecked", "report-numerics", "report-numerics-text", "report-numerical-error", "report-order", "report-undecided"];
+const simpleMode = () => document.body.classList.contains("simple");
+let machines = [];
 async function loadMachines(select) {
   const current = select ?? $("machine").value;
-  const list = await analyst.call(0, lang());
+  const list = machines = await desk.call(0, lang());
   const group = (file, label) => `<optgroup label="${esc(label)}">` + list.filter((m) => m.file === file)
     .map((m) => `<option value="${esc(m.id)}">${esc(m.of ? tr("web-file-form", m.name) : m.name)}</option>`).join("") + "</optgroup>";
-  $("machine").innerHTML = group(false, tr("web-group-machines")) + group(true, tr("web-group-files"));
+  // The simple mode has them by what they are for, under their plain names.
+  const uses = () => ["move", "pick", "heavy", "turn", "process"].map((use) => `<optgroup label="${esc(tr("simple-use-" + use))}">` +
+    list.filter((m) => m.use === use).map((m) => `<option value="${esc(m.id)}">${esc(m.plain)}</option>`).join("") + "</optgroup>").join("");
+  $("machine").innerHTML = (simpleMode() ? uses() : group(false, tr("web-group-machines"))) + group(true, tr("web-group-files"));
   if (current) $("machine").value = current;
 }
 
 async function loadConfig() {
-  $("config").value = (await analyst.call(1, $("machine").value)).config;
+  cancel();
+  $("config").value = (await desk.call(1, $("machine").value)).config;
   clearResults();
 }
 
-// A result belongs to the machine and config it was run on: with another machine it goes, also from what a change of
-// language draws again (the last sizing check stayed on screen under the next machine, 15 November 2026).
+const STATUS = ["bands", "search", "report", "sweep", "fit", "start", "fix"]; // the analyses' status lines
+// With another machine every result goes, also from what a change of language draws again (the last sizing check stayed
+// on screen under the next machine, 15 November 2026). With another config it stays, marked (`markStale`).
 function clearResults() {
-  lastSizing = null;
+  for (const name of Object.keys(workedOut)) delete workedOut[name];
+  markStale();
+  lastSizing = lastBands = lastSearch = before = null;
+  $("bandsresult").innerHTML = $("searchresult").innerHTML = $("fixlines").innerHTML = "";
+  $("plot-gain").hidden = $("plot-phase").hidden = true;
+  showSimple();
+  for (const id of STATUS) $(id + "status").textContent = "";
   scope.data = null; showScopes();
   $("result").innerHTML = $("fitresult").innerHTML = $("verdicts").innerHTML = "";
   $("runstatus").textContent = "";
 }
 
 // A file as this version reads it, and what was changed for that where it is an older one.
-const brought = (name, text) => analyst.call(11, `${name}\n${lang()}\n${text}`);
+const brought = (name, text) => desk.call(11, `${name}\n${lang()}\n${text}`);
 
-// A machine file (TOML) read by both workers; it then is a machine of the list.
+// A machine file (TOML) read by every worker; it then is a machine of the list.
 async function useFile(name, text) {
   $("error").textContent = "";
   try {
     const { notes } = name.endsWith(".json") ? { notes: "" } : await brought(name, text);
-    const [loaded] = await Promise.all([analyst.call(4, `${name}\n${lang()}\n${text}`), viewer.call(4, `${name}\n${lang()}\n${text}`)]);
+    const request = `${name}\n${lang()}\n${text}`;
+    const [loaded] = await Promise.all([desk.call(4, request), viewer.call(4, request)]);
+    files.set(name, text);
+    if (busy) cancel(); else await analyst.call(4, request);
     await loadMachines(loaded.id);
     $("config").value = loaded.config;
     clearResults();
     await applyConfig([], true);
-    await renderForm();
+    await renderAll("start");
     $("status").textContent = [tr("web-file-read", loaded.name), notes].filter(Boolean).join("\n");
     startView();
   } catch (e) { $("error").textContent = e.message; }
@@ -586,16 +707,17 @@ function fitView() { view.zoom = 1; view.pan = [0, 0, 0]; view.yaw = -0.9; view.
 // The machine of the selection, with the config in the editor and the cycle or the path, at its start pose; the
 // camera fitted to it, plots and trail cleared.
 async function startView() {
-  const run = ++view.run;
+  const run = ++view.run, at = inputs(true);
   view.fit = null; view.frame = null;
   $("error").textContent = "";
   try {
-    const fit = await viewer.call(3, body());
+    const fit = await viewer.call(3, body(at));
     if (run !== view.run) return;
+    belongsTo("view", at);
     view.fit = fit; view.zoom = 1; view.pan = [0, 0, 0]; view.owed = 0;
     resetStore(fit.sample);
     showKeys();
-    $("sweep").disabled = false;
+    showBusy();
   } catch (e) { if (run === view.run) $("error").textContent = e.message; }
 }
 
@@ -703,7 +825,45 @@ function drawView(now) {
     `${tr("web-tool")} x ${mm(tool[0])} y ${mm(tool[1])} z ${mm(tool[2])} mm`;
 }
 
-// ---- Sizing check, sweep and fit, in the analyst worker.
+// ---- The analyses, one at a time, in the analyst worker, which Cancel ends and replaces.
+let busy = null; // the status line of the one running
+const STARTERS = ["run", "bands", "search", "report", "sweep", "start", "fix", "trace", "tracemap", "tracesweep"];
+function showBusy() {
+  for (const id of STARTERS) $(id).disabled = !!busy || !wasmModule || (id === "sweep" && !view.fit);
+  $("cancel").hidden = !busy;
+}
+// Runs `work(told)`, where `told(key)` is a request's progress as the text `key`, with `left` the seconds it still takes by
+// `left(seconds, runs)` where that knows them; false where it did not get to its end.
+async function analysis(status, work) {
+  if (busy) return false;
+  const started = performance.now();
+  $("error").textContent = "";
+  status.textContent = tr("web-simulating");
+  status.after($("cancel"));
+  busy = status; showBusy();
+  try {
+    const note = await work((key, left) => (seconds, runs, of) => {
+      const more = left?.(seconds, runs);
+      status.textContent = tr(key, seconds.toFixed(1)) + (of > 1 ? ` · ${tr("web-runs", `${runs} / ${of}`)}` : "") + (more ? ` · ${tr("web-time-left", Math.ceil(more))}` : "");
+    });
+    status.textContent = [tr("web-done", ((performance.now() - started) / 1000).toFixed(1)), note].filter(Boolean).join(" ");
+    return true;
+  } catch (e) {
+    status.textContent = e.cancelled ? tr("web-cancelled") : "";
+    if (!e.cancelled) $("error").textContent = e.message;
+    return false;
+  } finally { busy = null; showBusy(); }
+}
+function cancel() {
+  if (!busy) return;
+  analyst.stop();
+  analyst = worker();
+  analyst.load(wasmModule).catch((e) => { $("error").textContent = e.message; });
+  for (const [name, text] of files) analyst.call(4, `${name}\n${lang()}\n${text}`).catch(() => {}); // each was read before
+}
+const table = (heads, rows) => `<table><thead><tr>${heads.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+const verdictCell = (ok) => `<td class="${ok ? "ok" : "fail"}">${esc(tr(ok ? "web-ok" : "web-fail"))}</td>`;
+
 const MOTOR_COLUMNS = ["peak_torque_nm", "rms_torque_nm", "peak_speed_rad_s", "utilisation", "thermal_utilisation", "rms_current_a", "peak_current_a",
   "winding_rise_k", "housing_rise_k", "drive_overload", "energy_in_j", "energy_regenerated_j", "peak_regenerated_power_w", "largest_regeneration_j",
   "cubic_mean_torque_nm", "braking_resistor_energy_j", "braking_resistor_mean_power_w", "dc_link_peak_voltage_v", "mains_energy_j",
@@ -712,43 +872,101 @@ const MACHINE_COLUMNS = ["belt_tension_min_n", "belt_tension_max_n", "path_error
   "path_angle_error_peak_rad", "path_angle_error_rms_rad", "tracking_angle_error_peak_rad", "dwell_angle_error_peak_rad",
   "belt_slack_time_s", "radial_load_peak_n", "guide_load_peak_n", "guide_life_km", "guide_life_h", "warm_start_change_k"];
 let lastSizing = null;
-async function run() {
-  $("error").textContent = "";
-  $("runstatus").textContent = tr("web-simulating");
-  $("run").disabled = true;
-  const started = performance.now();
-  try {
-    const told = (key) => (seconds) => { $("runstatus").textContent = tr(key, seconds.toFixed(1)); };
-    lastSizing = await analyst.call(2, body(), told("web-progress-sizing"));
-    showSizing();
+let rough = null; // the simple mode's result of the first pass, while the run goes on: { at, simple }
+// The runs of the numerical study (sim-components `numerics`) in their order here, by what one takes: a quarter of the
+// step, half of it, the step, and two as configured, with whole steps where the error allows them (0.3 to 0.9 measured).
+const STUDY = [4, 2, 1, 0.5, 0.5];
+async function run(status = $("runstatus")) {
+  const done = await analysis(status, async (told) => {
+    const at = inputs(true);
+    let study = null; // from when on the study runs, and the seconds each of its runs simulates
+    const left = (seconds, runs) => {
+      if (!study || !(runs < STUDY.length)) return null;
+      const share = Math.min(Math.max(seconds / study.run_s - 1 - runs, 0), 1);
+      const behind = STUDY.slice(0, runs).reduce((a, b) => a + b, 0) + STUDY[runs] * share;
+      return behind && (performance.now() - study.from) / 1000 * (STUDY.reduce((a, b) => a + b) / behind - 1);
+    };
+    const early = (says) => {
+      if (says.run_s) study = { from: performance.now(), run_s: says.run_s };
+      else if (simpleMode()) { rough = { at, simple: says.rough }; showSimple(); markStale(); }
+    };
+    lastSizing = await analyst.call(2, body(at, !simpleMode() && $("numerics").checked ? " numerics" : ""), told("web-progress-sizing", left), early);
+    rough = null;
+    showSizing(); showSimple();
     scope.data = null; showScopes();
+    belongsTo("sizing", at);
+    if (simpleMode()) return; // which shows no scopes
     // The scopes record the cycle, or the path's run (lib.rs `scopes`).
-    scope.data = await analyst.call(10, body(), told("web-progress-scopes")); scope.t0 = 0; scope.t1 = scope.data.time.at(-1) || 1; showScopes();
-    $("runstatus").textContent = tr("web-done", ((performance.now() - started) / 1000).toFixed(1));
-  } catch (e) {
-    $("error").textContent = e.message;
-    $("runstatus").textContent = "";
-  }
-  $("run").disabled = false;
+    scope.data = await analyst.call(10, body(at), told("web-progress-scopes")); scope.t0 = 0; scope.t1 = scope.data.time.at(-1) || 1; showScopes();
+  });
+  if (rough) { rough = null; showSimple(); markStale(); } // cancelled or refused: the last whole result again
+  return done;
 }
+
+// The error bands, the search and the report are of the config's cycle, also where a path is chosen.
+let lastBands = null, lastSearch = null;
+const runBands = () => analysis($("bandsstatus"), async (told) => {
+  const at = inputs(false);
+  lastBands = await analyst.call(12, body(at), told("web-progress"));
+  showBands();
+  belongsTo("bands", at);
+});
+function showBands() {
+  if (!lastBands) return;
+  const heads = [tr("web-check"), tr("web-motor"), ...["low", "high", "limit", "worst", "share"].map((k) => tr("ui-analysis-band-" + k))];
+  $("bandsresult").innerHTML = `<p><b class="${lastBands.all_pass ? "ok" : ""}">${esc(lastBands.summary)}</b></p>` + table(heads, lastBands.rows.map((b) =>
+    `<tr><td>${esc(b.label)}</td><td>${esc(b.motor ?? "")}</td><td class=n>${significant(b.low)}</td><td class=n>${significant(b.high)}</td>` +
+    `<td class=n>${b.limit[0] === b.limit[1] ? significant(b.limit[0]) : `${significant(b.limit[0])} … ${significant(b.limit[1])}`}</td>${verdictCell(b.ok)}<td class=n>${b.share.toFixed(1)}</td></tr>`));
+}
+const runSearch = () => analysis($("searchstatus"), async (told) => {
+  const at = inputs(false), series = $("series").value.replace(/\s/g, "");
+  lastSearch = await analyst.call(13, body(at, ($("supply").value && ` supply=${$("supply").value}`) + (series && ` series=${series}`)), told("web-progress"));
+  showSearch();
+  belongsTo("search", at);
+});
+function showSearch() {
+  if (!lastSearch) return;
+  const heads = [tr("web-motor"), tr("ui-search-gearbox"), tr("web-part-drive"), tr("ui-search-supply"), tr("ui-search-mass"), tr("ui-search-cost"), tr("web-result"), tr("ui-search-tightest"), tr("ui-search-share"), ""];
+  $("searchresult").innerHTML = `<p class="muted">${esc(tr("ui-search-ranked"))}</p>` + table(heads, lastSearch.rows.map((c, i) =>
+    `<tr><td>${esc(c.motor)}</td><td>${esc(c.gearbox)}</td><td>${esc(c.drive)}</td><td>${esc(c.supply)}</td><td class=n>${significant(c.mass)}</td><td class=n>${significant(c.cost)}</td>` +
+    `${verdictCell(c.ok)}<td>${esc(c.check)}</td><td class=n>${significant(c.share)}</td><td>${c.set.length ? `<button data-use="${i}">${esc(tr("ui-search-use"))}</button>` : ""}</td></tr>`));
+}
+async function useMotor(e) {
+  const at = e.target.dataset.use;
+  if (at === undefined) return;
+  $("error").textContent = "";
+  try { await applyConfig(lastSearch.rows[at].set); await renderAll(); }
+  catch (err) { $("error").textContent = err.message; }
+}
+const runReport = () => analysis($("reportstatus"), async (told) => {
+  const at = inputs(false);
+  const { pdf } = await analyst.call(14, body(at, ($("reportbands").checked ? " bands" : "") + ($("reportnumerics").checked ? " numerics" : "")), told("web-progress"));
+  save(`${fileName(at.machine)}-report.pdf`, Uint8Array.from(atob(pdf), (c) => c.charCodeAt(0)), "application/pdf");
+});
 function showSizing() {
   const r = lastSizing;
   if (!r) return;
   const failed = r.verdicts.filter((v) => !v.ok).length;
   // Never "every check passes" where one was not judged: the summary says so (`marks::Counts`).
   const summary = failed ? tr("web-checks-fail", failed) : r.all_pass ? tr("web-all-pass") : r.summary;
-  let html = `<p><b class="${failed ? "fail" : "ok"}">${esc(summary)}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
+  let html = `<p><b class="${failed ? "fail" : r.all_pass ? "ok" : ""}">${esc(summary)}</b> · ${esc(tr("web-cycle"))} ${fmt(r.cycle_s)} s${r.tripped ? ` · <b class=fail>${esc(tr("web-tripped"))}</b>` : ""}</p>`;
   if (r.warnings.length) html += `<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
   html += `<div class="row"><h2>${esc(tr("web-verdicts"))}</h2> <button id="verdictcsv">${esc(tr("web-verdicts-csv"))}</button> <button id="verdictsource">${esc(tr("web-verdicts-source"))}</button></div>`;
   html += `<table><thead><tr>${["web-check", "web-motor", "web-value", "web-limit", "web-margin", "web-result", "web-source", "web-note"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
   // A life above 1e6 h is shown as such, not as a figure (`marks::LIFE_CAP_H`); the CSV keeps the number.
   for (const v of r.verdicts) html += `<tr><td>${esc(v.label)}</td><td>${esc(v.motor ?? "")}</td><td class=n>${v.capped ? "&gt; 1e6" : significant(v.value)}</td><td class=n>${significant(v.limit)}</td>` +
-    `<td class="n${v.margin !== null && v.margin < 0.1 ? " margin-low" : ""}">${v.capped ? "–" : margin(v.margin)}</td><td class="${v.ok ? "ok" : "fail"}">${esc(tr(v.ok ? "web-ok" : "web-fail"))}</td>` +
+    `<td class="n${v.margin !== null && v.margin < 0.1 ? " margin-low" : ""}">${v.capped ? "–" : margin(v.margin)}</td>${v.undecided ? `<td class="margin-low">${esc(tr("report-undecided"))}</td>` : verdictCell(v.ok)}` +
     `<td>${esc(v.source_label)}</td><td>${esc(v.notes.join("; "))}</td></tr>`;
   for (const n of r.not_judged) html += `<tr><td>${esc(n.label)}</td><td>${esc(n.motor ?? "")}</td><td></td><td></td><td></td><td class="muted">${esc(n.reason)}</td><td></td><td></td></tr>`;
-  $("verdicts").innerHTML = html + "</tbody></table>";
+  html += "</tbody></table>";
+  if (r.numerics) {
+    const heads = [tr("web-quantity"), tr("web-motor"), tr("web-value"), tr("report-numerical-error"), tr("report-order")];
+    html += `<h2>${esc(tr("report-numerics"))}</h2><p class="muted">${esc(tr("report-numerics-text"))}</p>` + table(heads, r.numerics.map((n) =>
+      `<tr><td>${esc(n.label)}</td><td>${esc(n.motor ?? "")}</td><td class=n>${significant(n.value)}</td><td class=n>± ${n.error === null ? "∞" : n.error.toExponential(1)}</td><td class=n>${n.order === null ? "–" : n.order.toFixed(1)}</td></tr>`));
+  } else html += `<p class="muted">${esc(tr("ui-analysis-numerics-unchecked"))}</p>`;
+  $("verdicts").innerHTML = html;
   $("verdictcsv").addEventListener("click", () => save(`${r.machine}-verdicts.csv`, "check,motor,value,limit,result,unit,source,note\n" +
-    r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.ok ? "ok" : "FAIL"},${v.unit},${v.source},${v.note_ids}\n`).join("")));
+    r.verdicts.map((v) => `${v.check},${v.motor ?? ""},${significant(v.value)},${significant(v.limit)},${v.undecided ? "undecided" : v.ok ? "ok" : "FAIL"},${v.unit},${v.source},${v.note_ids}\n`).join("")));
   $("verdictsource").addEventListener("click", () => save(`${r.machine}-verdicts.csv.source.toml`, r.made_with));
   html = `<h2>${esc(tr("web-load"))}</h2><table><thead><tr><th></th>${r.motors.map((m) => `<th>${esc(m.name)}</th>`).join("")}</tr></thead><tbody>`;
   for (const c of MOTOR_COLUMNS) html += `<tr><td>${esc(tr("web-col-" + c))}</td>${r.motors.map((m) => `<td class=n>${fmt(m[c])}</td>`).join("")}</tr>`;
@@ -766,23 +984,17 @@ function showSizing() {
   });
 }
 
-async function sweep() {
-  $("error").textContent = "";
-  $("sweep").disabled = true;
-  $("sweepstatus").textContent = tr("web-simulating");
-  const started = performance.now();
-  try {
+const sweep = () => analysis($("sweepstatus"), async (told) => {
     // 40 frequencies instead of the command line's 120: each is a run of its own.
-    const r = await analyst.call(5, `${$("machine").value}\n${lang()} motor=${$("sweepmotor").value || 0} count=40\n${$("config").value}`,
-      (seconds) => { $("sweepstatus").textContent = tr("web-progress", seconds.toFixed(1)); });
+    const at = inputs(false);
+    const r = await analyst.call(5, body(at, ` motor=${$("sweepmotor").value || 0} count=40`), told("web-progress"));
     const f = r.points.map((p) => p[0]), x = [Math.min(...f), Math.max(...f)];
     for (const id of ["plot-gain", "plot-phase"]) $(id).hidden = false;
     plot($("plot-gain"), { x, log: "xy", xlabel: tr("web-frequency"), ylabel: tr("web-gain"), series: [{ colour: COLOURS[0], pts: r.points.map((p) => [p[0], p[1]]) }] });
     plot($("plot-phase"), { x, log: "x", xlabel: tr("web-frequency"), ylabel: tr("web-phase"), series: [{ colour: COLOURS[1], pts: r.points.map((p) => [p[0], p[2]]) }] });
-    $("sweepstatus").textContent = tr("web-done", ((performance.now() - started) / 1000).toFixed(1)) + (r.note ? ` ${r.note}` : "");
-  } catch (e) { $("error").textContent = e.message; $("sweepstatus").textContent = ""; }
-  $("sweep").disabled = false;
-}
+    belongsTo("sweep", at);
+    return r.note;
+});
 
 // The files of the fit (lib.rs `fit`): the trace, the mapping file of a vendor export, a measured sweep; each one opened
 // runs the fit with those opened so far (a mapping file alone waits for its trace).
@@ -796,16 +1008,16 @@ async function fitTrace(kind, file) {
   fitFiles[kind] = await fileText(file); fitFiles.names[kind] = file.name;
   $("error").textContent = "";
   if (!fitFiles.trace && !fitFiles.sweep) { $("fitstatus").textContent = Object.values(fitFiles.names).join(", "); return; }
-  $("fitstatus").textContent = tr("web-simulating");
-  try {
+  await analysis($("fitstatus"), async (told) => {
+    const at = inputs(false);
     const options = ($("fitstiffness").checked && fitFiles.trace ? " stiffness" : "") + ($("sweepmotor").value ? ` motor=${$("sweepmotor").value}` : "");
-    const r = await analyst.call(6, `${$("machine").value}\n${lang()}${options}\n${$("config").value}\n---\n${fitFiles.trace}\n%%%\n${fitFiles.map}\n%%%\n${fitFiles.sweep}`,
-      (seconds) => { $("fitstatus").textContent = tr("web-progress", seconds.toFixed(1)); });
+    const r = await analyst.call(6, `${body(at, options)}\n---\n${fitFiles.trace}\n%%%\n${fitFiles.map}\n%%%\n${fitFiles.sweep}`, told("web-progress"));
     let html = `<table><thead><tr>${["web-quantity", "web-of", "web-config-value", "web-fitted", "web-standard-error"].map((k) => `<th>${esc(tr(k))}</th>`).join("")}</tr></thead><tbody>`;
     for (const [q, of, config, fitted, error] of r.rows) html += `<tr><td>${esc(q)}</td><td>${esc(of)}</td><td class=n>${fmt(config)}</td><td class=n>${fmt(fitted)}</td><td class=n>${fmt(error)}</td></tr>`;
     $("fitresult").innerHTML = html + `</tbody></table><ul>${r.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>`;
-    $("fitstatus").textContent = Object.values(fitFiles.names).join(", ");
-  } catch (e) { $("error").textContent = e.message; $("fitstatus").textContent = ""; }
+    belongsTo("fit", at);
+    return Object.values(fitFiles.names).join(", ");
+  });
 }
 
 // ---- Numbers as sim-cli verdicts prints them: four significant digits, no exponent (sim-cli `significant`); the
@@ -816,9 +1028,10 @@ function significant(v) {
   return v.toFixed(Math.min(decimals, 100));
 }
 const margin = (m) => m === null || m === undefined ? "–" : `${m >= 0 ? "+" : ""}${(m * 100).toFixed(1)} %`;
-function save(name, text) {
+const fileName = (machine) => machine.replace(/^\w+:/, "").replace(/\.toml$/, "");
+function save(name, text, type = "text/plain") {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -902,7 +1115,7 @@ const field = (path, label, value, attr) =>
   `<label title="${esc(path)}"><span>${esc(label)}</span><input ${attr} value="${esc(value)}" spellcheck="false"></label>`;
 async function renderForm() {
   let f;
-  try { f = await analyst.call(8, `${$("machine").value}\n${lang()}\n${$("config").value}`); }
+  try { f = await desk.call(8, `${$("machine").value}\n${lang()}\n${$("config").value}`); }
   catch (e) { $("error").textContent = e.message; return; }
   const changed = new Set(shared.changed.map((c) => c.split(" = ")[0]));
   const cls = (path) => changed.has(path) ? ' class="changed"' : "";
@@ -913,6 +1126,16 @@ async function renderForm() {
   $("mainparams").innerHTML = f.params.filter((p) => MAIN.test(p.path)).map(param).join("");
   $("allparams").innerHTML = f.params.filter((p) => !MAIN.test(p.path)).map(param).join("");
   filterParams();
+  const supplies = f.parts.find((p) => p.key === "motor_supply")?.options ?? [], chosen = $("supply").value;
+  $("supply-box").hidden = !supplies.length;
+  $("supply").innerHTML = [["", tr("web-search-own-supply")], ...supplies.map((s) => [s, s]), ["all", tr("web-search-all-supplies")]]
+    .map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join("");
+  $("supply").value = supplies.includes(chosen) || chosen === "all" ? chosen : "";
+}
+// The simple mode's view of the config, after `change` (request 15), then the form over it.
+async function renderAll(change) {
+  if (simpleMode()) await renderSimple(change);
+  await renderForm();
 }
 function filterParams() {
   const words = $("filter").value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -920,18 +1143,139 @@ function filterParams() {
 }
 // Sets `assignments` ("path = value", TOML) in the config text; with none, only reads what differs from the default.
 async function applyConfig(assignments, quiet) {
-  const r = await analyst.call(9, `${$("machine").value}\n${lang()}\n${$("config").value}\n---\n${assignments.join("\n")}`);
+  const at = inputs(false);
+  const r = await desk.call(9, `${body(at)}\n---\n${assignments.join("\n")}`);
+  // Typed into while it was away: on what is there now.
+  if (assignments.length && $("config").value !== at.config) return applyConfig(assignments, quiet);
   if (assignments.length) $("config").value = r.config;
   shared = r;
+  markStale();
   $("sharestatus").textContent = r.changed.length ? tr("web-share-changed", r.changed.length) : "";
   await updateHash();
-  if (!quiet) { clearResults(); startView(); }
+  if (!quiet) startView();
+}
+
+// ---- The simple mode: the machine by what it is for, its task on a few sliders, faults to try, one light with plain
+// words, and a setting that works. The rules are the app's (sim-components `simple`), the config the same as the expert's.
+let before = null; // the config before "Make it work", for its undo
+async function renderSimple(change = "") {
+  const at = inputs(false);
+  let r;
+  try { r = await desk.call(15, `${body(at)}\n---\n${change}`); }
+  catch (e) { $("error").textContent = e.message; if (change) await renderSimple(); return; }
+  if (change && $("config").value !== at.config) return renderSimple(change);
+  if (r.config !== at.config) { $("config").value = r.config; await applyConfig([], true); }
+  const focus = document.activeElement?.id, now = machines.find((m) => m.id === at.machine);
+  $("what").textContent = now?.use ? now.what : `${tr("simple-machine-file-what")} ${tr("simple-machine-file-for")}`;
+  $("hiddenvalues").textContent = r.hidden.length ? tr("simple-hidden", r.hidden.join(", ")) : "";
+  $("dials").innerHTML = r.dials.map((d) => {
+    const range = `min="${d.min}" max="${d.max}" step="any" data-dial="${d.slider}" aria-label="${esc(d.label)}"`;
+    return `<div title="${esc(d.hint)}"><b>${esc(d.label)}</b><div class="row"><input type="range" id="dial-${d.slider}" value="${d.value}" ${range}>` +
+      `<input type="number" id="dialn-${d.slider}" value="${d.value.toFixed(d.decimals)}" ${range}> ${esc(d.unit)}</div><div class="muted">${esc(d.hint)}</div></div>`;
+  }).join("") || `<p>${esc(tr("simple-no-sliders"))}</p>`;
+  $("breakbox").hidden = !r.faults.length;
+  $("faults").innerHTML = r.faults.map((f, i) => `<label><input type="checkbox" id="fault-${i}" data-fault="${i}"${f.on ? " checked" : ""}> ${esc(f.label)}</label>`).join("");
+  if (focus && /^(dialn?|fault)-/.test(focus)) $(focus)?.focus();
+}
+async function taskChanged(e) {
+  const { dial, fault } = e.target.dataset;
+  $("error").textContent = "";
+  await renderAll(dial !== undefined ? `dial ${dial} ${e.target.value}` : `fault ${fault} ${e.target.checked ? "on" : "off"}`);
+}
+async function startSimple() {
+  startView();
+  if (!(await run($("startstatus"))) && $("error").textContent) $("simpleresult").innerHTML = `<p>${esc(tr("simple-failed"))}</p>`;
+}
+const cost = { price: 0.2, hours: 4000 }; // as the app starts with
+const figure = (id, text) => `<div title="${esc(tr(`simple-figure-${id}-hint`))}">${esc(tr("simple-figure-" + id))}<b${id === "cost" ? ' id="figure-cost"' : ""}>${esc(text)}</b></div>`;
+const lightLines = (light, lines) => `<p class="light ${light}">${esc(tr("simple-light-" + light))}</p>${lines.map((t) => `<p>${esc(t)}</p>`).join("")}`;
+function showSimple() {
+  const s = lastSizing?.simple;
+  $("fix").hidden = !!rough || s?.light !== "red";
+  $("start").textContent = tr(s ? "simple-start-again" : "simple-start");
+  // The first pass's result stands in for the last one, which it is not: from cold, and without what builds on a result.
+  const first = rough?.simple;
+  $("simpleresult").hidden = !!first;
+  $("roughresult").innerHTML = first ? `<p>${esc(tr("simple-rough"))}</p>` + lightLines(first.light, first.light === "red" ? first.sentences : [tr("simple-rough-ok")]) +
+    (first.figures ? `<div class="figures">${first.figures.shown.map(([id, text]) => figure(id, text)).join("")}</div>` : "") : "";
+  if (!s) { $("simpleresult").innerHTML = `<p class="muted">${esc(tr("simple-no-result"))}</p>`; return; }
+  $("simpleresult").innerHTML = lightLines(s.light, s.sentences) +
+    (s.figures ? `<div class="figures">${s.figures.shown.map(([id, text]) => figure(id, text)).join("")}${figure("cost", "")}</div>` +
+      `<div class="row" title="${esc(tr("simple-price-hint"))}">${esc(tr("simple-price"))} <input type="number" id="price" min="0" step="any" value="${cost.price}"> ${esc(tr("simple-unit-price"))} <input type="number" id="hours" min="0" max="8760" step="any" value="${cost.hours}"> ${esc(tr("simple-hours"))}</div>`
+      : `<p class="muted">${esc(tr("simple-figures-red"))}</p>`) +
+    (s.estimates ? `<p class="muted" title="${esc(tr("simple-estimates-hint"))}">${esc(tr("simple-estimates"))}</p>` : "") +
+    `<button id="details">${esc(tr("simple-details"))}</button>`;
+  $("details").addEventListener("click", () => setMode(false));
+  if (!s.figures) return;
+  const showCost = () => {
+    [cost.price, cost.hours] = [+$("price").value || 0, +$("hours").value || 0];
+    $("figure-cost").textContent = (s.figures.cost_h * cost.price * cost.hours).toLocaleString(lang(), { maximumFractionDigits: 0 }) + " €";
+  };
+  for (const id of ["price", "hours"]) $(id).addEventListener("input", showCost);
+  showCost();
+}
+async function makeItWork() {
+  const at = inputs(false);
+  const lines = (r) => (r.config ? `<b>${esc(tr("simple-fixed"))}</b>` : "") + r.lines.map((l) => `<p>${esc(l)}</p>`).join("");
+  // The first setting that works goes in at once and stays if the search is stopped; a better one takes its place, and both
+  // are one step to undo.
+  let r, first = null, placed;
+  const early = (fix) => {
+    if ($("config").value !== at.config) return;
+    [first, before] = [fix, at.config];
+    showFix(lines(fix) + `<p>${esc(tr("simple-refining"))}</p>`);
+    placed = put(fix.config, false);
+  };
+  const done = await analysis($("fixstatus"), async (told) => { r = await analyst.call(16, body(at), told("web-progress"), early); await placed; });
+  await placed;
+  const mine = $("machine").value === at.machine && $("config").value === (first?.config ?? at.config);
+  if (first && !(done && mine)) {
+    if (before !== null) showFix(lines(first));
+    if (mine) await startSimple();
+    return;
+  }
+  if (!done) return;
+  if (!mine) { $("fixlines").innerHTML = `<p>${esc(tr("simple-fix-stale"))}</p>`; return; }
+  before = r.config && at.config;
+  showFix(lines(r));
+  if (r.config) await put(r.config);
+}
+function showFix(html = "") {
+  $("fixlines").innerHTML = html + (before === null ? "" : `<button id="undofix" title="${esc(tr("simple-fix-undo-hint"))}">${esc(tr("simple-fix-undo"))}</button>`);
+  $("undofix")?.addEventListener("click", () => { const config = before; before = null; if (busy === $("fixstatus")) cancel(); showFix(); put(config); });
+}
+// What a run said is in the language it ran in: its status goes, and the simple mode, all words, runs again.
+async function languageChanged() {
+  await loadTexts(); await loadMachines(); await renderAll();
+  await applyConfig([], true).catch(() => {}); // a config that cannot be read: the form has said so
+  if (!busy) for (const id of STATUS) $(id + "status").textContent = "";
+  showFix(); showKeys(); showSizing(); showSimple(); showBands(); showSearch(); showScopes();
+  if (simpleMode() && lastSizing && !busy) startSimple(); else startView();
+}
+// Another config in the page's place, started at once; without `judge` in the 3D view alone, as the analyst is at work.
+async function put(config, judge = true) {
+  $("config").value = config;
+  await applyConfig([], true);
+  await renderAll();
+  if (judge) await startSimple(); else startView();
+}
+// The simple mode or the expert's page over the same config; a config still the machine's own starts as the app's does.
+async function setMode(on) {
+  document.body.classList.toggle("simple", on);
+  $("tosimple").disabled = on; $("toexpert").disabled = !on;
+  if (on && pathMode()) { document.querySelector("input[name=mode][value=cycle]").checked = true; $("path-box").hidden = $("optimal-box").hidden = true; }
+  await loadMachines();
+  await renderAll("start");
+  await updateHash();
+  markStale();
+  if (on && !$("stale-view").hidden) startView();
+  if (!on) { showSizing(); showScopes(); } // plots have no size while they are hidden
 }
 async function formChanged(e) {
   const input = e.target, path = input.dataset.path ?? `parts.${input.dataset.part}`;
   const value = input.dataset.part ? JSON.stringify(input.value.trim()) : input.value.trim();
   $("error").textContent = "";
-  try { await applyConfig([`${path} = ${value}`]); await renderForm(); }
+  try { await applyConfig([`${path} = ${value}`]); await renderAll(); }
   catch (err) { $("error").textContent = `${path}: ${err.message}`; }
 }
 
@@ -953,6 +1297,7 @@ async function updateHash() {
   if (shared.compact) for (const c of shared.changed) p.append("set", c);
   else p.set("toml", await deflate($("config").value));
   if (pathMode()) { p.set("path", $("path").value); if ($("optimal").checked) p.set("optimal", "1"); }
+  if (simpleMode()) p.set("simple", "1");
   history.replaceState(null, "", "#" + p.toString());
 }
 async function readHash() {
@@ -970,36 +1315,50 @@ async function readHash() {
   return true;
 }
 
-// ---- Start: both workers load the module; the texts in the browser's language.
+// ---- Start: the module compiled once, every worker with an instance of it; the texts in the browser's language.
 (async () => {
   try {
-    const url = new URL("sim_wasm.wasm", location.href).href;
-    await Promise.all([viewer.load(url), analyst.load(url)]);
+    try { wasmModule = await WebAssembly.compileStreaming(fetch("sim_wasm.wasm")); }
+    catch (e) { throw new Error("Could not load sim_wasm.wasm: " + e.message); }
+    await Promise.all([viewer, desk, analyst].map((w) => w.load(wasmModule)));
+    const simple = new URLSearchParams(location.hash.slice(1)).has("simple");
     if (navigator.language?.startsWith("de")) $("lang").value = "de";
     await loadTexts();
     await loadMachines();
     if (!(await readHash())) { await loadConfig(); await applyConfig([], true); }
-    await renderForm();
-    $("run").disabled = false;
+    await setMode(simple);
+    showSimple(); showBusy();
     $("status").textContent = "";
-    $("machine").addEventListener("change", async () => { await loadConfig(); await applyConfig([], true); await renderForm(); startView(); });
-    $("lang").addEventListener("change", async () => { await loadTexts(); await loadMachines(); await renderForm(); showKeys(); showSizing(); showScopes(); startView(); });
+    $("machine").addEventListener("change", async () => { $("status").textContent = ""; await loadConfig(); await applyConfig([], true); await renderAll("start"); startView(); });
+    $("lang").addEventListener("change", languageChanged);
+    $("tosimple").addEventListener("click", () => setMode(true));
+    $("toexpert").addEventListener("click", () => setMode(false));
+    $("dials").addEventListener("change", taskChanged);
+    $("faults").addEventListener("change", taskChanged);
+    $("start").addEventListener("click", startSimple);
+    $("fix").addEventListener("click", makeItWork);
+    $("bands").addEventListener("click", runBands);
+    $("search").addEventListener("click", runSearch);
+    $("searchresult").addEventListener("click", useMotor);
+    $("report").addEventListener("click", runReport);
+    $("cancel").addEventListener("click", cancel);
     for (const id of ["parts", "mainparams", "allparams"]) $(id).addEventListener("change", formChanged);
     $("filter").addEventListener("input", filterParams);
     // A config typed into the editor: the link follows it; the form when the editor is left.
     let typing;
-    $("config").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => applyConfig([], true).catch((e) => { $("sharestatus").textContent = e.message; }), 600); });
+    $("config").addEventListener("input", () => { markStale(); clearTimeout(typing); typing = setTimeout(() => applyConfig([], true).catch((e) => { $("sharestatus").textContent = e.message; }), 600); });
     $("config").addEventListener("change", renderForm);
+    $("path").addEventListener("input", markStale);
     $("path").addEventListener("change", updateHash);
-    $("optimal").addEventListener("change", updateHash);
-    $("saveconfig").addEventListener("click", () => save(`${$("machine").value.replace(/^\w+:/, "").replace(/\.toml$/, "")}.toml`, $("config").value));
+    $("optimal").addEventListener("change", () => { markStale(); updateHash(); });
+    $("saveconfig").addEventListener("click", () => save(`${fileName($("machine").value)}.toml`, $("config").value));
     $("configfile").addEventListener("change", async (e) => {
       const f = e.target.files[0]; e.target.value = "";
       if (!f) return;
       try {
         const { text, notes } = await brought(f.name, await f.text());
         $("config").value = text;
-        await applyConfig([]); await renderForm();
+        await applyConfig([]); await renderAll();
         if (notes) $("status").textContent = notes;
       } catch (err) { $("error").textContent = `${f.name}: ${err.message}`; }
     });
@@ -1011,12 +1370,12 @@ async function readHash() {
     });
     $("resetzoom").addEventListener("click", resetZoom);
     addEventListener("resize", drawScopes);
-    $("run").addEventListener("click", run);
+    $("run").addEventListener("click", () => run());
     $("sweep").addEventListener("click", sweep);
     $("file").addEventListener("change", async (e) => { const f = e.target.files[0]; if (f) await useFile(f.name, await f.text()); e.target.value = ""; });
     $("useeditor").addEventListener("click", () => useFile("pasted.toml", $("config").value));
     for (const kind of ["trace", "map", "sweep"]) $(kind === "trace" ? "trace" : "trace" + kind).addEventListener("change", async (e) => { const f = e.target.files[0]; if (f) await fitTrace(kind, f); e.target.value = ""; });
-    for (const radio of document.querySelectorAll("input[name=mode]")) radio.addEventListener("change", () => { $("path-box").hidden = $("optimal-box").hidden = !pathMode(); updateHash(); });
+    for (const radio of document.querySelectorAll("input[name=mode]")) radio.addEventListener("change", () => { $("path-box").hidden = $("optimal-box").hidden = !pathMode(); markStale(); updateHash(); });
     $("trailscale").addEventListener("input", () => { trail.dirty = true; });
     $("cleartrail").addEventListener("click", () => { trail.points = []; trail.dirty = true; });
     setupView();

@@ -107,6 +107,21 @@ class Catalogue(unittest.TestCase):
         self.assertTrue(any("needs 3.5 A" in e for e in found(rated_current_a="3.5", stall_current_a="", torque_constant_nm_a="")))
         self.assertTrue(any("L / R" in e for e in found(line_inductance_h="2")))
 
+    def test_a_winding_the_braking_table_does_not_give_is_named(self):
+        names = ["siemens/dynamic_braking_1fk7.csv", "siemens/dynamic_braking_1fk2.csv", "siemens/winding_derived.csv",
+                 "siemens/motors_1fk2_s120.csv", "siemens/motors_1ft2_s120.csv"]
+        tables = {t: read_rows(ROOT / t) for t in names}
+        check = checks.the_braking_table_gives_the_printed_resistances
+        self.assertEqual(check(tables), [])
+        # The 2.0 ohm (0.667 a phase) the simulator took for the 1FK2105-4AF until 24 December 2026.
+        rows = [dict(r) for r in tables["siemens/winding_derived.csv"]]
+        next(r for r in rows if r["part_number"] == "1FK2105-4AF")["phase_resistance_20c_ohm"] = "0.667"
+        self.assertTrue(any("1FK2105-4AF: phase_resistance" in e for e in check({**tables, "siemens/winding_derived.csv": rows})))
+        # A printed resistance between two terminals, twice a phase's, is no phase's.
+        printed = [dict(r) for r in tables["siemens/dynamic_braking_1fk7.csv"]]
+        printed[0]["phase_resistance_20c_ohm"] = str(2 * float(printed[0]["phase_resistance_20c_ohm"]))
+        self.assertTrue(any(printed[0]["part_number"] in e for e in check({**tables, "siemens/dynamic_braking_1fk7.csv": printed})))
+
     def test_bad_data_is_reported_not_a_traceback(self):
         # run_checks=True: a table that names no table of its class schema, and a CSV row with fewer fields than the
         # header (csv.DictReader fills the missing ones with None) are errors in the list, not exceptions.
@@ -134,7 +149,8 @@ class Catalogue(unittest.TestCase):
 
     def test_the_checks_of_the_part_kinds_find_a_wrong_value(self):
         # Each check of checks_parts.py passes on the tables as they are and names the value broken here.
-        tables = {t: read_rows(ROOT / t) for t in [*legacy.TABLES, "siemens/power_supplies_24v.csv"] if (ROOT / t).is_file()}
+        tables = {t: read_rows(ROOT / t) for t in [*legacy.TABLES, "siemens/power_supplies_24v.csv", *(f"{t}.csv" for t in (
+            "heidenhain/linear_encoders", "renishaw/linear_encoders", "igus/cable_chains", "ace/shock_absorbers", "skf/screw_bearings", "certex/wire_ropes"))] if (ROOT / t).is_file()}
 
         def broken(check, table, part, column, value, expected, **where):
             self.assertEqual(check(tables), [])
@@ -185,6 +201,19 @@ class Catalogue(unittest.TestCase):
         supplies = "siemens/power_supplies_24v.csv"
         broken(c.siemens_24v_supplies_are_plausible, supplies, "6EP1437-3BA10", "short_time_current_a", "60", "3 times")
         broken(c.siemens_24v_supplies_are_plausible, supplies, "6EP1437-3BA10", "overload_current_a", "4.4", "out of order")
+        broken(c.linear_encoders_are_plausible, "heidenhain/linear_encoders.csv", "LIC-4113-3UM", "accuracy_m", "0.000005", "by its name")
+        broken(c.linear_encoders_are_plausible, "renishaw/linear_encoders.csv", "RESOLUTE-RTLA30", "measuring_step_m", "0.000001", "out of order")
+        chains, absorbers, bearings = "igus/cable_chains.csv", "ace/shock_absorbers.csv", "skf/screw_bearings.csv"
+        broken(c.igus_chains_are_plausible, chains, "2400.02.250.0", "bend_radius_m", "0.2", "does not fit its number")
+        broken(c.igus_chains_are_plausible, chains, "2400.02.250.0", "mass_kg_m", "7.7", "another bend radius")
+        broken(c.ace_absorbers_are_plausible, absorbers, "MC3325EUM-1", "energy_per_stroke_j", "310", "same size")
+        broken(c.ace_absorbers_are_plausible, absorbers, "MC3325EUM-1", "min_effective_mass_kg", "12", "leave a gap")
+        # 26 000 N, C0 46 500 N; 650 N/um with 1650 N of preload.
+        broken(c.skf_screw_bearings_are_plausible, bearings, "BEAS 020052-2RS", "static_load_rating_n", "4650", "C0 is")
+        broken(c.skf_screw_bearings_are_plausible, bearings, "BEAS 020052-2RS", "axial_stiffness_n_m", "65000000", "fit the preload")
+        # 0.307 x 6^2 x 1770 = 19.56 kN, printed 19.6.
+        broken(c.certex_ropes_are_plausible, "certex/wire_ropes.csv", "S14-6-1770", "min_breaking_force_n", "21600", "K d^2 R")
+        broken(c.certex_ropes_are_plausible, "certex/wire_ropes.csv", "S14-6-1770", "mass_kg_m", "0.18", "times the metal's")
 
     def test_a_column_without_a_map_is_refused(self):
         with self.assertRaises(SystemExit):

@@ -8,7 +8,7 @@ const G: f64 = 9.80665;
 use sim_components::{Command, Sim};
 
 fn delta(edits: &[&str]) -> Delta {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -444,12 +444,13 @@ fn the_feedforward_with_the_speed_gives_the_asked_acceleration() {
 /// The setpoint at rest is where the motors stand; the platform's weight twists the gearboxes and sits them at a side
 /// of their backlash, so the tool is off it. `setpoint_slack` (`rest_sag`: twist and half the backlash either way at
 /// every arm, over the range) covers what the simulation shows after 0.5 s at rest at five poses, the rim's lower edge
-/// between two arms among them (0.66 mm there with the SP+ 100 and its typical 2.25 arcmin, against a slack of 0.73 mm;
+/// between two arms among them (0.65 mm there with the SP+ 100 and its typical 2.25 arcmin, against a slack of 0.72 mm;
 /// 2.09 mm with the NRB080's 9 arcmin before 14 November 2026, the most found over the rim in steps of 30 degrees), and
 /// is not far above it; without backlash and with stiff gearboxes it is the default 0.1 mm.
 #[test]
 fn the_setpoint_slack_covers_the_sag_at_rest() {
-    let slack = delta(&[]).setpoint_slack();
+    // The shipped machine at both ends.
+    let slack = Delta::new(&ENTRY.config()).unwrap().setpoint_slack();
     let mut most = 0f64;
     for pose in [[-0.6, 0.0, -0.7], [0.0, 0.0, -0.9], [0.3, 0.4, -0.8], [0.0, -0.55, -0.75], [0.29995, 0.51953, -0.874]]
     {
@@ -1122,7 +1123,7 @@ line,-0.5,0.0,-0.85",
 /// plus the twist, (2.5e-4 + 0.5 / 6 x 0.1^2 / 4) (1.5 / 0.4)^2 = 4.58333e-4 x 14.0625 = 6.4453e-3 kg: 0.601922 kg.
 #[test]
 fn the_arm_tube_and_the_elbow_twist_take_part_in_the_bending() {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.link_elasticity = true").unwrap();
     let plain = Delta::new(&cfg).unwrap();
     cfg.set_text("effects.arm_tube_inertia = true").unwrap();
@@ -1150,7 +1151,7 @@ fn the_arm_tube_and_the_elbow_twist_take_part_in_the_bending() {
 #[test]
 fn the_tubes_mode_and_sag_are_the_exact_cantilevers() {
     use sim_components::beam::cantilever_first_frequency;
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.link_elasticity = true").unwrap();
     let plain = Delta::new(&cfg).unwrap();
     cfg.set_text("effects.arm_tube_inertia = true").unwrap();
@@ -1180,14 +1181,14 @@ fn the_tubes_mode_and_sag_are_the_exact_cantilevers() {
 /// nothing; without the feedforward they carry the friction.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
-    let m = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let m = (ENTRY.build)(&hand_config()).unwrap();
     let mut out = [0.0; 3];
     m.steady_friction(&[0.0, 0.0, -0.85], &[0.0, 0.0, -0.5], &mut out);
     for f in out {
         assert!((f - 0.233030).abs() < 1e-5, "{out:?}");
     }
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

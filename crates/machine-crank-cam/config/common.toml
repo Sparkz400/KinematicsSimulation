@@ -19,7 +19,7 @@ axis = ""
 # "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
 motor_brake = false
 motor_encoder = ""
-[thermal]
+[thermal] # [estimate] see above
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
 gearbox_max_rise_k = 50.0
@@ -36,7 +36,7 @@ belt_stiffness_coefficient_1_k = 3.0e-4
 # friction_breakaway_nm) follows the gearbox's lubricant, (nu / nu_ref) to this power: a lip seal on its oil film.
 seal_viscosity_exponent = 0.33
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -82,7 +82,7 @@ trajectory_spline = "c2"
 up_acceleration_ratio = 1.0
 vertical_axis = ""
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02
@@ -196,11 +196,13 @@ base_compliance = false
 base_reaction = false
 braking_resistor_heating = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. A coupling
+# has none (no_load_torque_nm is 0).
+gearbox_drag = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
+# Off in this family: the hysteresis drops to nothing in one step where the flanks part at the play's edge, and the
+# press ram's acceleration, which needs the crank's jerk, jumps there.
 gearbox_lost_motion = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
@@ -220,7 +222,7 @@ link_bending_reaction = false
 magnet_temperature = false
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The drives watch their following error, their standstill and their torque limit ([drive] fault_reaction and the
 # keys after it); one that trips stops all, each by its fault reaction. Off by default, so that earlier results
 # stay as they were.

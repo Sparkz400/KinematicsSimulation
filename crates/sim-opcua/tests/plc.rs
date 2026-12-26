@@ -32,6 +32,19 @@ async fn connect(entry: &'static MachineEntry, name: &str) -> Plc {
     connect_with(entry, &entry.config(), name).await
 }
 
+/// The shipped config, a mover that floats started at nine tenths of its range of height: at its shipped 1 mm the tilts these
+/// tests ask for, a fifth of the range about both axes, would put its corners into the tiles (59 mm x 2 x 0.016 rad =
+/// 1.9 mm), which the machine refuses.
+fn with_room_to_tilt(entry: &MachineEntry) -> sim_core::Config {
+    let mut cfg = entry.config();
+    if let (Ok(low), Ok(high)) = (cfg.f64("mover.min_gap_m"), cfg.f64("mover.max_gap_m")) {
+        let mut pose = cfg.f64s("start.pose").unwrap();
+        pose[2] = low + 0.9 * (high - low);
+        cfg.set_text(&format!("start.pose = {pose:?}")).unwrap();
+    }
+    cfg
+}
+
 /// `connect` with the config `cfg`.
 async fn connect_with(entry: &'static MachineEntry, cfg: &sim_core::Config, name: &str) -> Plc {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -62,6 +75,13 @@ async fn connect_with(entry: &'static MachineEntry, cfg: &sim_core::Config, name
     Plc { session, namespace, _link: link, id: entry.id }
 }
 
+/// Ends the machine's server: a test over every machine would run them all beside the last.
+impl Drop for Plc {
+    fn drop(&mut self) {
+        self._link.handle.cancel();
+    }
+}
+
 impl Plc {
     fn node(&self, name: &str) -> NodeId {
         NodeId::new(self.namespace, name.to_string())
@@ -74,7 +94,7 @@ impl Plc {
             .into_iter()
             .zip(names)
             .map(|(v, name)| {
-                assert!(v.status.is_none_or(|s| s.is_good()), "{name}: {:?}", v.status);
+                assert!(v.status.is_none_or(|s| s.is_good()), "{}: {name}: {:?}", self.id, v.status);
                 v.value.unwrap_or_else(|| panic!("{name} has no value"))
             })
             .collect()
@@ -120,6 +140,10 @@ impl Plc {
         );
     }
 
+    async fn planning(&self) -> bool {
+        matches!(self.read(&["status.planning".to_string()]).await[0], Variant::Boolean(true))
+    }
+
     async fn busy(&self) -> bool {
         matches!(self.read(&["status.busy".to_string()]).await[0], Variant::Boolean(true))
     }
@@ -128,7 +152,7 @@ impl Plc {
     /// (`simulated`): two more ticks of its loop (`status.cycles`), as the first may have taken its commands before the
     /// write came. Waits in wall time ended before that on a loaded host, and on the machines the simulator runs no
     /// faster than real time (the six-legged platform, the platform on cables in space), whose ticks take 0.1 s of simulated time each and
-    /// longer than that.
+    /// longer than that. A path is carried out once it is planned, beside the loop.
     async fn carried_out(&self, seconds: f64) {
         let ticks = || async {
             match self.read(&["status.cycles".to_string()]).await[0] {
@@ -137,10 +161,10 @@ impl Plc {
             }
         };
         let (until, start) = (ticks().await + 2, std::time::Instant::now());
-        while ticks().await < until {
+        while ticks().await < until || self.planning().await {
             assert!(
                 start.elapsed() < Duration::from_secs(120),
-                "{}: the server did not tick twice within 120 s",
+                "{}: the server did not tick twice and plan the path within 120 s",
                 self.id
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -179,7 +203,7 @@ async fn a_plc_commanded_move_runs_and_reports_position_and_following_error() {
         // The process machines' cut and press forces are loads their loops take, outside the feedforward, as in the
         // cycle test of sim-machines: the rotary knife's move starts with the blade in the cut (7.76 mrad of following
         // error with the cut force, 0.31 without).
-        let mut cfg = entry.config();
+        let mut cfg = with_room_to_tilt(entry);
         if cfg.bool("effects.process_force").is_ok() {
             cfg.set_text("effects.process_force = false").unwrap();
         }
@@ -509,7 +533,11 @@ async fn a_refusal_stays_until_a_command_of_its_kind_is_accepted() {
             // clock came together in one of its ticks and were refused as a jump (`error-setpoint-too-far`).
             plc.carried_out(0.02).await;
         }
-        plc.carried_out(0.1).await;
+        // An input shaper gives the last setpoint out over one to one and a half periods of its mode (the crane's mast, 2.8 Hz).
+        let cfg = entry.config();
+        let shaped = cfg.bool("effects.input_shaping").unwrap_or(false);
+        let held = if shaped { 1.5 / cfg.f64("profile.shaper_frequency_hz").unwrap() } else { 0.0 };
+        plc.carried_out(0.1 + held).await;
         let position = plc.numbers(&[format!("signal.axis.{}.position", axis.id)]).await[0];
         assert!((position - before - 0.0025).abs() < 2e-4, "{}: the setpoints were not followed", entry.id);
         assert_eq!(
@@ -608,6 +636,47 @@ async fn run_path_written_before_the_path_runs_the_new_path() {
     }
 }
 
+/// While a path is planned the loop keeps its beat: a zigzag of 4000 lines, planned as fast as the motors allow, takes the
+/// planner far longer than a tick, and `status.cycles` counts on meanwhile (planned inside the tick, it stood still and
+/// `status.planning` was never seen). The machine counts as busy, a move is refused, and a disable drops the plan: no
+/// path runs after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_loop_keeps_its_beat_while_a_path_is_planned() {
+    let entry = MACHINES[0];
+    let plc = connect(entry, "plan-beside").await;
+    let axes = Sim::new(entry, &entry.config()).unwrap().machine.axes().to_vec();
+    let point =
+        |share: f64| axes.iter().map(|a| format!("{}", a.min + share * (a.max - a.min))).collect::<Vec<_>>().join(",");
+    let zigzag: String = (0..4000).map(|i| format!("line,{}\n", point(if i % 2 == 0 { 0.4 } else { 0.6 }))).collect();
+    let set = |name: &str| (name.to_string(), Variant::Boolean(true));
+    plc.write(vec![
+        ("command.path".into(), Variant::from(zigzag.as_str())),
+        set("command.path_time_optimal"),
+        set("command.run_path"),
+    ])
+    .await;
+    let names = ["status.planning", "status.busy", "status.cycles"].map(String::from);
+    let start = std::time::Instant::now();
+    let mut beats = Vec::new();
+    while beats.len() < 2 || beats[beats.len() - 1] < beats[0] + 20 {
+        assert!(start.elapsed() < Duration::from_secs(60), "20 beats while planning not seen: {beats:?}");
+        match plc.read(&names).await[..] {
+            [Variant::Boolean(true), Variant::Boolean(busy), Variant::UInt64(cycles)] => {
+                assert!(busy, "planning and not busy");
+                beats.push(cycles);
+            }
+            _ => assert!(beats.is_empty(), "planned within {} beats: too short a plan for this test", beats.len()),
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    plc.write(vec![set("command.move")]).await;
+    assert_eq!(refusal(&plc, "error-busy").await, Variant::from("error-busy"));
+    assert!(plc.planning().await, "the refused move ended the plan");
+    plc.write(vec![set("command.disable")]).await;
+    plc.carried_out(0.0).await;
+    assert!(start.elapsed() < Duration::from_secs(60) && !plc.busy().await, "the plan outlived the disable");
+}
+
 /// How far `pose` is from the polyline through `points`, over the axes `group`.
 fn off_path(points: &[(f64, Vec<f64>)], pose: &[f64], group: &[usize]) -> f64 {
     let segment = |a: &[f64], b: &[f64]| {
@@ -643,25 +712,31 @@ async fn run_path(plc: &Plc, text: &str, time_optimal: bool, planned: f64, posit
     ];
     // The time before the write: the path starts after it. Without it the first poll, late behind a slow write, was
     // taken for the start (the delta busy for 0.27 s of a 0.31 s plan).
-    let before = plc.numbers(&["signal.time".to_string()]).await[0];
+    let mut before = plc.numbers(&["signal.time".to_string()]).await[0];
     assert!(plc.write(writes).await.iter().all(|s| s.is_good()));
-    // Busy and the time in one read, so that a slow answer does not put time between them.
+    // Busy, planning and the time in one read, so that a slow answer does not put time between them.
     let mut names = position.to_vec();
-    names.extend(["signal.time".into(), "status.busy".into()]);
+    names.extend(["signal.time".into(), "status.busy".into(), "status.planning".into()]);
     let (mut poses, mut started, mut times, wall) = (Vec::new(), None, vec![before], std::time::Instant::now());
     loop {
         tokio::time::sleep(Duration::from_millis(10)).await;
         let mut values = plc.read(&names).await;
+        let planning = matches!(values.pop(), Some(Variant::Boolean(true)));
         let busy = matches!(values.pop(), Some(Variant::Boolean(true)));
         let mut read: Vec<f64> = values
             .into_iter()
             .map(|v| if let Variant::Double(x) = v { x } else { panic!("not a number: {v:?}") })
             .collect();
         let time = read.pop().unwrap();
+        // The machine stands, with the time going on, while the path is planned beside the loop: the path starts after it.
+        if planning {
+            (before, times) = (time, vec![time]);
+            assert!(wall.elapsed() < Duration::from_secs(120), "{}: still planning", plc.id);
+            continue;
+        }
         times.push(time);
         // The planned time and ten seconds of simulated time (a thousand polls of 10 ms of wall time ran out on a loaded
-        // host, where the tick that plans the path took seconds and the simulation runs slower than the wall clock); two minutes of wall time
-        // only against a hang.
+        // host, where the simulation runs slower than the wall clock); two minutes of wall time only against a hang.
         assert!(
             time - before < planned + 10.0 && wall.elapsed() < Duration::from_secs(120),
             "{}: the path planned for {planned} s did not start and finish within ten seconds more",
@@ -671,14 +746,9 @@ async fn run_path(plc: &Plc, text: &str, time_optimal: bool, planned: f64, posit
             (true, None) => started = Some(time),
             (false, Some(start)) => {
                 let steps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
-                // The polls while the tick that took the path planned it (the palletiser's, for seconds on a loaded
-                // host) read the time before it all along: their steps of zero, right before the first busy poll, are
-                // left out of the mean, which they made a third of the step the path was polled at.
-                let first_busy = times.len() - 1 - poses.len();
-                let stalled = times[..first_busy].iter().rev().take_while(|t| **t == times[first_busy - 1]).count() - 1;
                 let (largest_step, mean_step) = (
                     steps.iter().fold(0.0, |a: f64, b| a.max(*b)),
-                    (times[times.len() - 1] - times[0]) / (steps.len() - stalled) as f64,
+                    (times[times.len() - 1] - times[0]) / steps.len() as f64,
                 );
                 return Polled { poses, busy: time - start, largest_step, mean_step };
             }
@@ -703,6 +773,22 @@ async fn refusal(plc: &Plc, key: &str) -> Variant {
     }
 }
 
+/// Two starts of a path in one write: the first is planned beside the loop, the second refused with error-busy, which stays
+/// to be read when the plan is there and the path runs. Until 25 December 2026 the plan's arrival wiped it, as an accepted
+/// command of its kind: a PLC polling slower than the planning never saw its second start refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_while_a_path_is_planned_stays_refused_when_it_runs() {
+    let plc = connect(MACHINES[0], "refused-planning").await;
+    let axes = Sim::new(MACHINES[0], &MACHINES[0].config()).unwrap().machine.axes().to_vec();
+    let middle: Vec<String> = axes.iter().map(|a| format!("{}", 0.5 * (a.min + a.max))).collect();
+    let go = || ("command.run_path".to_string(), Variant::Boolean(true));
+    let path = Variant::from(format!("line,{}", middle.join(",")).as_str());
+    plc.write(vec![("command.path".into(), path), go(), go()]).await;
+    plc.carried_out(0.0).await;
+    let read = plc.read(&["status.refused".to_string(), "status.busy".to_string()]).await;
+    assert_eq!(read, [Variant::from("error-busy"), Variant::Boolean(true)]);
+}
+
 /// Paths over OPC UA: the PLC writes the text of a path file and starts it; the simulator plans it from where
 /// the machine stands, as `Sim::plan_path` does, and runs it in real time. The poses the PLC reads lie on the
 /// planned path within the path error the analysis gives for it, and the end is reached within the settling
@@ -710,8 +796,14 @@ async fn refusal(plc: &Plc, key: &str) -> Variant {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_from_the_plc_is_planned_and_run() {
     for entry in MACHINES.iter().copied() {
-        let plc = connect(entry, &format!("path-{}", entry.id)).await;
-        let cfg = entry.config();
+        // A mover that floats has nothing but its loops to hold it: at rest it hunts within a count of its position sensor (1 um,
+        // 8.5 urad: +-0.5 um and up to 6 urad; not at all without the counts), more than the 1e-6 a machine may move here on a
+        // refused path. It is run without the counts.
+        let mut cfg = entry.config();
+        if cfg.f64("mover.min_gap_m").is_ok() {
+            cfg.set_text("effects.encoder_resolution = false").unwrap();
+        }
+        let plc = connect_with(entry, &cfg, &format!("path-{}", entry.id)).await;
         let sim = Sim::new(entry, &cfg).unwrap();
         let axes = sim.machine.axes();
         let position: Vec<String> = axes.iter().map(|a| format!("signal.axis.{}.position", a.id)).collect();
@@ -806,8 +898,23 @@ async fn a_path_from_the_plc_is_planned_and_run() {
             entry.id,
             slow.mean_step
         );
+        // The path error is the tool's from its setpoints. An input shaper on some axes only bends their way off the planned
+        // lines, by design: the stacker crane's holds its travel back by the mast's period, not its lift (0.128 m off the
+        // planned line at 2.5 m/s, 25 December 2026). There the way is the setpoints', from the same path run here.
+        let bends = cfg.bool("effects.input_shaping").unwrap_or(false)
+            && cfg.array("profile.shaper_axes").is_ok_and(|shaped| !shaped.is_empty() && shaped.len() < axes.len());
+        let mut way = planned.clone();
+        if bends {
+            let mut run = Sim::new(entry, &cfg).unwrap();
+            run.command(sim_components::Command::Trajectory(planned.clone())).unwrap();
+            way.clear();
+            while run.control.busy() {
+                run.step();
+                way.push((run.time(), run.control.set_pos.clone()));
+            }
+        }
         for (group, path_error) in groups.iter().zip(path_error) {
-            let worst = slow.poses.iter().map(|p| off_path(&planned, p, group)).fold(0.0, f64::max);
+            let worst = slow.poses.iter().map(|p| off_path(&way, p, group)).fold(0.0, f64::max);
             assert!(
                 worst <= path_error,
                 "{}: axes {group:?} {worst} off the planned path, the analysis gives {path_error}",
@@ -895,14 +1002,15 @@ async fn a_path_from_the_plc_is_planned_and_run() {
         // Nor where the axis limits take a gearbox's or pulley's output torque above the share of its rating the
         // time-optimal plan keeps (profile.torque_reserve, a limit of that plan since 14 November): the delta's lines
         // here, planned in 0.310 s time-optimal against 0.313 s within the axis limits, which ask more of its gearboxes
-        // than 0.8 of their 192 N m.
+        // than 0.8 of their 192 N m. And a belt conveyor's sag, as in the tests of the app and the command line: within the
+        // axis limits 0.89 % of the 1 % allowed, the plan keeps 0.8 % in its rigid model (with 1.25 % allowed it is quicker).
         let floor = cfg.f64("ratings.belt_min_tension_n").unwrap_or(f64::NEG_INFINITY)
             + cfg.f64("profile.tension_margin_n").unwrap_or(0.0);
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
         let gears_bind = sim_components::analysis::verdicts(&cfg, &analysed)
             .unwrap()
             .iter()
-            .any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
+            .any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque" | "belt-sag") && v.value > reserve * v.limit);
         if !gears_bind && analysed.belt_tension.is_none_or(|(slackest, _)| slackest >= floor) {
             let lifted: Vec<_> = axes
                 .iter()
@@ -1138,8 +1246,9 @@ fn towards_middle(axis: &sim_core::AxisInfo, from: f64) -> f64 {
 #[tokio::test(flavor = "multi_thread")]
 async fn plcopen_power_home_and_moves_reach_their_targets() {
     for entry in MACHINES.iter().copied() {
-        let plc = connect(entry, &format!("plcopen-{}", entry.id)).await;
-        let sim = Sim::new(entry, &entry.config()).unwrap();
+        let cfg = with_room_to_tilt(entry);
+        let plc = connect_with(entry, &cfg, &format!("plcopen-{}", entry.id)).await;
+        let sim = Sim::new(entry, &cfg).unwrap();
         // The setpoint is the target to 1e-6 m; the tool is off it by what gearboxes and belts give way at the pose the
         // setpoints make (`at_rest_within`).
         let setpoints: Vec<String> =

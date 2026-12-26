@@ -50,12 +50,12 @@ screw_lead_efficiency = false
 # far end's for the whole stroke.
 screw_stiffness_with_position = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: nothing
+# is known of it, or a coupling has none (no_load_torque_nm is 0).
 gearbox_drag = false
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
-motor_stiction = false
+motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = false
@@ -138,7 +138,7 @@ drive_monitoring = false
 # over temperature (motor.magnet_temperature_coefficient_1_k).
 iron_loss = true
 magnet_temperature = false
-[thermal]
+[thermal] # [estimate] see above
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
 gearbox_max_rise_k = 50.0
@@ -155,7 +155,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -201,9 +201,10 @@ corner_tolerance_m = 0.0
 # (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
 cycle_timing = "axis_limits"
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] The joints: base pairs at 120 k +- base_half_angle_deg, platform pairs at 120 k +- (60 -
 # platform_half_angle_deg), so that each leg runs from a base pair to the neighbouring platform pair.
@@ -254,9 +255,11 @@ max_condition_number = 20.0
 # The ball screw in each leg (transmission::BallScrew). [estimate] a ground screw 25 x 10 with a preloaded nut, fixed
 # at the motor and supported at the rod end.
 [screw]
+# [catalogue] HIWIN's ball screw 25-10K3-FDC (catalog/hiwin/ball_screws.csv), a preloaded double nut: lead, diameters,
+# C, C0 and the d n of its ball return.
 lead_m = 0.01
 nominal_diameter_m = 0.025
-root_diameter_m = 0.0212
+root_diameter_m = 0.022324
 # Between the bearings: the stroke, the nut's length and the run-outs.
 length_m = 0.35
 mounting = "fixed-supported"
@@ -267,24 +270,27 @@ efficiency = 0.9
 # With effects.screw_lead_efficiency: the balls' rolling friction coefficient. [estimate] THK's general value for
 # ball screws, not this screw's.
 friction_coefficient = 0.003
-nut_stiffness_n_m = 4.0e8
+# [derived] The nut's printed 490.3 N/um, at a preload of 10 % of C, taken to the preload below by HIWIN's formula M38,
+# 0.8 K (P / 0.1 C)^(1/3).
+nut_stiffness_n_m = 3.113e8
 bearing_stiffness_n_m = 7.5e8
 # [estimate] The damping ratio of the mass behind the nut on the screw's axial spring (nut, bearings, guides; the
 # damper across the screw's spring alone, c = 2 zeta sqrt(k m)): 0.04, the axial mode of a ball screw drive
 # identified by Hosseinkhani (Control Methods for Improving Tracking Accuracy and Disturbance Rejection in Ball
 # Screw Feed Drives, PhD thesis, University of Waterloo, 2013, Table 3.5: 865 rad/s, zeta 0.04).
 axial_damping_ratio = 0.04
-# [estimate] The nut's preload and its load ratings Ca and C0a: no maker's nut.
-preload_n = 600.0
-dynamic_load_rating_n = 13000.0
-static_load_rating_n = 26000.0
+# [chosen] 5 % of C, HIWIN's light to medium preload (S99TE22-2009, page 38: light below 4 %, light to medium to 6 %).
+preload_n = 618.0
+# [catalogue] as above.
+dynamic_load_rating_n = 12356.0
+static_load_rating_n = 33048.0
 # fw: smooth running without shocks, 1.0 to 1.2 in the makers' tables.
 load_factor = 1.2
 static_safety_factor = 2.0
 critical_speed_factor = 0.8
 buckling_safety_factor = 2.0
-# d n allowed for the nut's ball return; 0 judges none.
-max_dn = 70000.0
+# [catalogue] d n allowed for the nut's ball return; 0 judges none.
+max_dn = 220000.0
 
 # No gearbox: the ratio 1 is the coupling between each motor and its screw. [estimate] a bellows coupling of this size.
 [gearbox]
@@ -323,13 +329,15 @@ cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
 torque_constant_nm_a = 1.07527
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 2.0
-inductance_h = 0.010
+# [derived] The 1FK2105-4AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 2.661
+inductance_h = 0.03489
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
 pole_pairs = 4.0
-d_inductance_h = 0.01
+d_inductance_h = 0.03489
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
 winding_resistance_share = 0.3
@@ -338,7 +346,7 @@ winding_time_constant_s = 60.0
 rated_current_a = 4.35
 thermal_time_constant_s = 2220.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
 # [estimate]
@@ -353,44 +361,44 @@ magnet_temperature_coefficient_1_k = -0.0012
 # rise, and the iron loss at the rated speed is the rest of that loss at the rated current; the S1 check ("motor-s1")
 # starts at kt times it.
 stall_current_a = 4.65
-[axis.x]
+[axis.x] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.2
 max_acceleration_m_s2 = 3.0
 max_jerk_m_s3 = 100.0
 
-[axis.y]
+[axis.y] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.2
 max_acceleration_m_s2 = 3.0
 max_jerk_m_s3 = 100.0
 
-[axis.z]
+[axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.2
 max_acceleration_m_s2 = 3.0
 max_jerk_m_s3 = 100.0
 
-[axis.rx]
+[axis.rx] # [chosen] what the task asks of the axis
 max_velocity_rad_s = 0.8
 max_acceleration_rad_s2 = 10.0
 max_jerk_rad_s3 = 400.0
 
-[axis.ry]
+[axis.ry] # [chosen] what the task asks of the axis
 max_velocity_rad_s = 0.8
 max_acceleration_rad_s2 = 10.0
 max_jerk_rad_s3 = 400.0
 
-[axis.rz]
+[axis.rz] # [chosen] what the task asks of the axis
 max_velocity_rad_s = 0.8
 max_acceleration_rad_s2 = 10.0
 max_jerk_rad_s3 = 400.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # [estimate] tuned with `sim-cli margins hexapod`: 145 Hz crossover, 89 degrees of phase and 10.6 dB of gain margin;
 # 0.1 (the delta picker's 0.25 scaled by the inertia at the motor) left the legs' friction holding the platform
 # 0.17 mm off at the dwells. 0.36, not 0.4 (22 December 2026): with screw.axial_damping_ratio at its low bound 0.4 kept
@@ -412,28 +420,29 @@ friction_feedforward_torque_nm = [0.0]
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 40.0
-current_tn_s = 5.0e-3
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 139.6 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.01311 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.1807
 # [catalogue] 1FK2105-4AF at 400 V: 15 N m maximum, 4.6 N m rated at 3000 r/min
 peak_torque_nm = 15.0
 rated_torque_nm = 4.6
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.07527 N m/A
-no_load_speed_rad_s = 615.07
+# sqrt(3/2) * 540 V / 1.1807 V s/rad
+no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 615.07
+max_speed_rad_s = 560.1
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -449,8 +458,8 @@ braking_module = false
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged. The
 # screws' own checks (speed, d n, buckling and static load under the leg's force, life) come from [screw] and
 # ratings.required_life_h, for each leg.
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
@@ -471,7 +480,7 @@ standstill_time_s = 1.0
 standstill_window_rad = 0.1
 torque_band = 0.0
 [ratings]
-settling_tolerance_m = 0.00005
+settling_tolerance_m = 0.00005 # [requirement] what the task allows
 # The DC link of the S210 converter. [estimate] as for the delta picker.
 dc_link_capacitance_uf = 66.0
 braking_threshold_v = 770.0
@@ -479,11 +488,11 @@ braking_threshold_v = 770.0
 braking_resistor_continuous_w = 100.0
 braking_resistor_peak_w = 5700.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
-dc_link_discharge_time_constant_s = 130.0
+dc_link_discharge_time_constant_s = 130.0 # [estimate] the 5 min a drive's manual has one wait, taken as 600 V falling to 60 V
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -507,9 +516,9 @@ braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
 
 [start]
-pose = [0.0, 0.0, 0.48, 0.0, 0.0, 0.0]
+pose = [0.0, 0.0, 0.48, 0.0, 0.0, 0.0] # [chosen] where the cycle starts
 
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.05, 0.0, 0.5, 0.0, 0.05, 0.0]
 dwell_s = 0.1
 payload = false
@@ -531,13 +540,19 @@ payload = true
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
+# What the drawn legs carry their force over, for the stress shown in them (no part of the physics).
+# [estimate] the ball screw's root (screw.root_diameter_m), the thinnest place of the leg.
+[[section]]
+part = "rod"
+round_mm = [21.2, 0.0]
+
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 screw.friction_coefficient = [0.002, 0.01]
 brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 motor.pole_pairs = [3.0, 5.0]
-motor.d_inductance_h = [0.008, 0.012]
+motor.d_inductance_h = [0.02791, 0.03663]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
@@ -553,18 +568,18 @@ leg.platform_part_inertia_kgm2 = [0.008, 0.017]
 leg.friction_coulomb_n = [10.0, 40.0]
 leg.friction_viscous_n_s_m = [30.0, 120.0]
 screw.efficiency = [0.85, 0.95]
-screw.nut_stiffness_n_m = [2.5e8, 6.0e8]
+screw.nut_stiffness_n_m = [2.34e8, 3.89e8]
 screw.axial_damping_ratio = [0.02, 0.06]
 screw.bearing_stiffness_n_m = [5.0e8, 1.0e9]
-screw.preload_n = [300.0, 900.0]
-screw.dynamic_load_rating_n = [11000.0, 15000.0]
+screw.preload_n = [433.0, 803.0]
+screw.dynamic_load_rating_n = [11121.0, 13592.0]
 gearbox.stiffness_nm_rad = [6000.0, 12000.0]
 gearbox.damping_nm_s_rad = [0.2, 1.0]
 motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
-motor.resistance_ohm = [1.5, 3.0]
+motor.resistance_ohm = [2.422, 3.114]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
 ratings.line_module_efficiency = [0.95, 0.99]
 thermal_feedback.ambient_c = [10.0, 40.0]
@@ -573,7 +588,7 @@ thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 motor.friction_breakaway_nm = [0.05, 0.1]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02

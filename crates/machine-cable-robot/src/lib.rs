@@ -588,9 +588,10 @@ impl CableRobot {
             HardStop {
                 stiffness: cfg.positive("winch.stop_stiffness_n_m")?,
                 damping: cfg.non_negative("winch.stop_damping_n_s_m")?,
+                ..HardStop::NONE
             }
         } else {
-            HardStop { stiffness: 0.0, damping: 0.0 }
+            HardStop::NONE
         };
         let mut winch = RotaryJoint::with(cfg, friction, stops, (0.0, cfg.positive("winch.capacity_m")?))?;
         let drum_mass = cfg.positive("winch.drum_inertia_kgm2")? / (drum_radius * drum_radius);
@@ -2239,9 +2240,14 @@ impl Machine for CableRobot {
     }
     /// `natural_frequencies` with each mode's damping ratio from the cables' dampers (`cable_damping`).
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    /// The platform's moves, the first of the state.
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
         let (Some(k), Some(c)) = (self.stiffness(tool_pose), self.cable_damping(tool_pose)) else { return Vec::new() };
-        let mut modes = sim_components::chain::matrix_modes(&self.platform_mass(tool_pose), &k, &c, self.n());
-        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        let mut modes = sim_components::chain::matrix_shapes(&self.platform_mass(tool_pose), &k, &c, self.n());
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+        modes.iter_mut().for_each(|(_, shape)| shape.resize(self.state_len(), 0.0));
         modes
     }
 
@@ -2454,6 +2460,10 @@ impl Machine for CableRobot {
                 scene_index: i,
             })
             .collect()
+    }
+
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.winches[motor].extra_efficiency
     }
 
     /// Per cable a post outside it, on it the winch and the pulley that swivels about the cable's way in: the cable runs from the

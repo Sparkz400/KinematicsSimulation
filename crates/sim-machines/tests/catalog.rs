@@ -106,9 +106,9 @@ fn a_motor_by_name_gives_the_values_of_the_hand_written_config() {
 }
 
 /// Every shipped config whose motor is written out by hand for a catalogue motor (the one its comment names) has that
-/// motor's printed values: naming it at 400 V puts back the same stall current, torque constant, currents, thermal time
-/// constant, rotor (with the holding brake where the config says so) and the drive's torques and speeds. Winding
-/// resistance and inductance are estimates (Siemens prints neither for the 1FK2 and 1FT2) and are not compared; the
+/// motor's values: naming it puts back the same stall current, torque constant, currents, thermal time constant, rotor
+/// (with the holding brake where the config says so), winding (for the 1FK2 and 1FT2 the derived one) with the current
+/// loop tuned for it, and the drive's torques and speeds. The linear motor's thermal time constant is not printed. The
 /// peak torque is the motor's, not capped at a pulley's rating (`pulley-torque` judges that). The EXCT-30, which names
 /// its motor, is `a_motor_by_name_gives_the_values_of_the_hand_written_config`'s.
 #[test]
@@ -143,6 +143,8 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "arm-on-track-tool",
         "arm5-tool",
         "arm7-tool",
+        "belt-conveyor",
+        "dual-scara",
         "palletiser",
         "rack",
         "scara",
@@ -181,12 +183,14 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         ("crates/machine-hexapod-rotary/default.toml", "", "1FT2104-5AF", false),
         ("crates/machine-overhead-crane/config/crane.toml", "", "1FK2104-6AF", true),
         ("crates/machine-overhead-crane/config/crane.toml", "hoist", "1FK2105-6AF", true),
+        ("crates/machine-joint-kit/config/stacker-crane.toml", "", "1FK2208-5AC", false),
         ("crates/machine-tripod/default.toml", "", "1FK2104-4AF", false),
         ("crates/machine-wafer-handler/default.toml", "", "1FK2103-2AH", false),
         ("crates/machine-winder/default.toml", "", "1FK2206-2AF", false),
     ] {
         blocks.push((file.to_string(), own, article, brake));
     }
+    blocks.push(("crates/machine-joint-kit/config/linear-motor.toml".into(), "", "AL8043-0G", false));
     let mut wrong = Vec::new();
     for (file, own, article, brake) in &blocks {
         let text = fs::read_to_string(root.join(file)).unwrap();
@@ -209,7 +213,8 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         cfg.insert("parts".into(), toml::Value::Table(parts));
         let by_hand = sim_core::Config::parse(&toml::to_string(&cfg).unwrap()).unwrap();
         let mut named = by_hand.clone();
-        sim_components::catalog::apply_motor(&mut named, article, "400v").unwrap();
+        let supply = if article.starts_with("AL") { "beckhoff-400v" } else { "400v" };
+        sim_components::catalog::apply_motor(&mut named, article, supply).unwrap();
         for path in [
             "motor.stall_current_a",
             "motor.torque_constant_nm_a",
@@ -222,6 +227,13 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
             "drive.rated_torque_nm",
             "drive.rated_speed_rad_s",
             "drive.no_load_speed_rad_s",
+            "drive.back_emf_constant_v_s_rad",
+            "motor.resistance_ohm",
+            "motor.inductance_h",
+            "motor.d_inductance_h",
+            "motor.pole_pairs",
+            "drive.current_kp_v_a",
+            "drive.current_tn_s",
         ] {
             let (hand, catalogue) = (by_hand.f64(path).unwrap(), named.f64(path).unwrap());
             if !close(hand, catalogue, 1e-3) {
@@ -665,7 +677,12 @@ fn the_search_on_a_default_config_fails_motors_for_physical_reasons() {
             entry.id
         );
         let wanted = |article: &str| ["1FK2104-5AF", "1FK2205-4AF", "1FK2206-4AF", "1FK2208-3AC"].contains(&article);
-        let found = search_motors(entry, &entry.config(), "400v", &wanted, None);
+        // The motors' own settling: without the beam's sag, which no motor changes (19 um of the t-gantry's 70 to 73).
+        let mut stiff = entry.config();
+        if stiff.bool("effects.beam_sag") == Ok(true) {
+            stiff.set_text("effects.beam_sag = false").unwrap();
+        }
+        let found = search_motors(entry, &stiff, "400v", &wanted, None);
         assert_eq!(found.len(), 4, "{}", entry.id);
         for c in &found {
             // Every candidate is simulated. The 1FK2208-3AC, rated for 2000 r/min, was ruled out by its rated speed before
@@ -695,14 +712,15 @@ fn the_search_on_a_default_config_fails_motors_for_physical_reasons() {
 }
 
 /// Every motor of the S210 catalogue reaches its rated speed at its rated torque inside the voltage limit
-/// that `apply_motor` gives it. The back-EMF there is the static torque constant times the rated speed (the
-/// catalogue has no winding resistance, so the few volts of R i are not counted). The winding gets
-/// sqrt(3/2) times the DC link voltage; with the DC link voltage itself as the limit, five rows (four
-/// motors of 2000 r/min and one of 1500 r/min at 400 V, back-EMF 554 V and 558 V against 540 V) could not.
+/// that `apply_motor` gives it. The back-EMF there is the winding's constant (`winding_derived.csv`, else the
+/// static torque constant) times the rated speed. The winding gets sqrt(3/2) times the DC link voltage; with
+/// the DC link voltage itself as the limit, seven rows (motors of 1500 and 2000 r/min at 400 V, back-EMF 559 V to
+/// 601 V against 540 V) could not.
 #[test]
 fn every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit() {
     use sim_components::drive::DriveParams;
     let (mut rows, mut beyond_the_dc_link, mut dragged, mut short) = (0, 0, 0, 0.0f64);
+    let mut weakened = Vec::new();
     for m in csv("siemens/motors_s210.csv") {
         for (supply, bus) in [("230v", 325.0), ("400v", 540.0)] {
             if m[&format!("rated_speed_{supply}_rad_s")].is_empty() {
@@ -721,10 +739,12 @@ fn every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit() {
             );
             // Without field weakening (i_d = 0) the rated current, or the current for the rated torque plus the iron's
             // drag and the friction where that is more, meets the back-EMF, R i and the winding's reactance p w L i (L from
-            // Siemens' short-circuit braking table, `apply_motor`; the config's 10 mH where it has no row) and R i (the
-            // config's estimate of 4 Ohm) inside the circle. The 1FK2106-6AF at 230 V: 12.504 A for 13.8 + 0.0357 N m with
-            // saturation, |(4 * 12.504 + 1.11888 * 157.08, 4 * 157.08 * 9.4841 mH * 12.504)| = 237.7 V of the 398.0 V; the
-            // tightest row, the 1FK2210-4AC at 400 V, 629.7 V of 661.4 V (0.952).
+            // Siemens' short-circuit braking table, `apply_motor`; the config's 10 mH where it has no row) and R i inside the
+            // circle, R and the back-EMF constant of the same derivation (`winding_derived.csv`). The 1FK2210-4AC at 400 V:
+            // |(0.67 * 11.8 + 2.870 * 209.44, 0.0804 * 209.44 * 11.8)| = 640.7 V of 661.4 V (0.969). One winding, sold as
+            // 1FK2210-3AB and 1FT2210-3AB, needs a weaker field for its rated point at 400 V:
+            // |(1.7 * 8.3 + 3.826 * 157.08, 0.1934 * 157.08 * 8.3)| = 664.5 V (1.005), within the 2.4 % the derived back-EMF
+            // is known to; the torque curve below, field weakening in it, has to reach the point for it as for all.
             let plain = DriveParams { field_weakening: None, ..p.clone() };
             // effects.iron_loss: at the rated current and speed the shaft gives the printed rated torque once the iron's
             // drag and the motor's own friction are off the air-gap torque (`DriveParams::iron_drag_rated`); where the
@@ -743,11 +763,9 @@ fn every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit() {
                 short = short.max(1.0 - p.torque_of(p.rated_current) / p.rated_torque);
             }
             let current = p.current_for(p.rated_torque + p.iron_drag(p.rated_speed) + friction).max(p.rated_current);
-            assert!(
-                plain.voltage_limited_current(p.rated_speed, p.max_voltage, true) >= current,
-                "{} at {supply}: {current} A beyond the voltage circle at the rated speed",
-                m["part_number"]
-            );
+            if plain.voltage_limited_current(p.rated_speed, p.max_voltage, true) < current {
+                weakened.push(format!("{} {supply}", m["part_number"]));
+            }
             // The torque-speed curve agrees: at least the rated torque at the rated speed, and none where the voltage is
             // used up. (With the config's field weakening the d-q curve falls below the peak torque before the rated
             // speed for most rows, the linear fade does not.) The motor's own curve: the single axis's 10.9 A drive
@@ -764,7 +782,8 @@ fn every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit() {
             beyond_the_dc_link += (back_emf > bus) as usize;
         }
     }
-    assert!(rows > 120 && beyond_the_dc_link == 5, "{rows} rows, {beyond_the_dc_link} beyond the DC link voltage");
+    assert_eq!(weakened, ["1FK2210-3AB 400v", "1FT2210-3AB 400v"], "beyond the voltage circle at the rated speed");
+    assert!(rows > 120 && beyond_the_dc_link == 7, "{rows} rows, {beyond_the_dc_link} beyond the DC link voltage");
     assert!(
         dragged == 97 && short < 0.0292,
         "{dragged} rows with an iron drag, the others' air gap {short} short of M_N"
@@ -835,6 +854,7 @@ fn the_tightest_check_leaves_out_a_dc_link_that_a_resistor_backs() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        impacts: Vec::new(),
         held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
@@ -969,6 +989,7 @@ fn the_tightest_check_of_a_one_motor_search_is_that_motors() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        impacts: Vec::new(),
         held: Vec::new(),
         radial_load_peak: None,
         condition_peak: None,
@@ -1204,7 +1225,7 @@ fn a_linear_motor_is_retuned_for_the_whole_moving_mass() {
 fn the_retuned_gain_follows_the_inertia_the_machine_turns_and_stays_below_the_resonance() {
     use sim_components::catalog::{Parts, inertia_ratios, with_named, with_value};
     let entry = &machine_single_axis::ENTRY;
-    let cfg = entry.config();
+    let cfg = machine_single_axis::hand_config();
     let kp = |c: &sim_core::Config| c.f64("drive.velocity_kp_nm_s_rad").unwrap();
     let turned = |c: &sim_core::Config| {
         let rotor = c.f64("motor.rotor_inertia_kgm2").unwrap() + c.f64("gearbox.inertia_at_input_kgm2").unwrap();
@@ -1418,12 +1439,12 @@ fn the_rated_point_settles_at_the_rated_rise_with_one_and_two_thermal_nodes() {
 /// machine's own friction in the feedforward it is left alone.
 #[test]
 fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
-    let mut cfg = machine_single_axis::ENTRY.config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
     sim_components::catalog::apply_axis(&mut cfg, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
     let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();
     assert!((torques[0] - 0.058_219_2).abs() < 1e-6 && (torques[1] - 0.114_970_4).abs() < 1e-6, "{torques:?} N m");
-    let mut machine = machine_single_axis::ENTRY.config();
+    let mut machine = machine_single_axis::hand_config();
     machine.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
     sim_components::catalog::apply_axis(&mut machine, "EGC-TB-KF-70", Some(&machine_single_axis::ENTRY)).unwrap();
     assert_eq!(machine.f64s("drive.friction_feedforward_torque_nm").unwrap(), [0.084, 0.192]);
@@ -1441,7 +1462,7 @@ fn a_catalogue_axis_moves_the_guide_share_of_the_friction_characteristic() {
 fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_its_ratio() {
     let entry = &machine_single_axis::ENTRY;
     let characteristic = |parts: &[&str]| {
-        let mut cfg = entry.config();
+        let mut cfg = machine_single_axis::hand_config();
         cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
         parts.iter().for_each(|part| cfg.set_text(part).unwrap());
         let resolved = sim_components::catalog::resolve(entry, &cfg).unwrap();
@@ -1458,7 +1479,7 @@ fn a_catalogue_gearbox_moves_the_guide_share_of_the_friction_characteristic_to_i
 /// 0.079158 N m more at every speed: 0.163158 and 0.271158 N m (until 14 December 2026 it stayed 0.084 and 0.192).
 #[test]
 fn a_catalogue_guide_set_moves_the_guide_share_of_the_friction_characteristic() {
-    let mut cfg = machine_single_axis::ENTRY.config();
+    let mut cfg = machine_single_axis::hand_config();
     cfg.set_text("drive.friction_feedforward_model = \"characteristic\"").unwrap();
     sim_components::catalog::apply_axis(&mut cfg, "HGH15CAx4", Some(&machine_single_axis::ENTRY)).unwrap();
     let torques = cfg.f64s("drive.friction_feedforward_torque_nm").unwrap();

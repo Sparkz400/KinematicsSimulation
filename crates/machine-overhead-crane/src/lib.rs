@@ -350,9 +350,10 @@ impl Crane {
                 HardStop {
                     stiffness: cfg.positive(&format!("{table}.stop_stiffness_n_m"))?,
                     damping: cfg.non_negative(&format!("{table}.stop_damping_n_s_m"))?,
+                    ..HardStop::NONE
                 }
             } else {
-                HardStop { stiffness: 0.0, damping: 0.0 }
+                HardStop::NONE
             })
         };
         let wheel_radii = [cfg.positive("crane.bridge_wheel_radius_m")?, cfg.positive("crane.trolley_wheel_radius_m")?];
@@ -1683,6 +1684,10 @@ impl Machine for Crane {
                 scene_index: i,
             })
             .collect()
+    }
+
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.drives[motor].extra_efficiency
     }
 
     /// The runway's rails on their columns, the bridge on the wheels of its end carriages, under its girder's lower flange the

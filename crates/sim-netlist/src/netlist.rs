@@ -710,15 +710,20 @@ pub const NODES: &[(&str, &str, &[Field])] = &[
     ),
     (
         "cylinder",
-        "A double-acting pneumatic cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
+        "A double-acting cylinder at the tool, moved by its directional valve and not by a drive (sim_components::pneumatic; checks cushion-energy, load-factor): pneumatic, or hydraulic where its table has medium = \"oil\" (pneumatic::oil; checks cylinder-pressure, -speed, -supply, -suction, -buckling). By default it is no tool axis: the cycle commands its valve (a segment's valves = { <id> = \"extend\" }) and waits for its end-position sensors (wait = [\"<id>.extended\"]). With tool_axis on a proportional valve it is one, behind the file's others. Its signals are cylinder.<id>.*; its weight belongs in the body of the axis that carries it.",
         &[
             ID,
-            field("key", Kind::Key, false, "Translation key of its name; default cylinder."),
+            field(
+                "key",
+                Kind::Key,
+                false,
+                "Translation key of its name; default cylinder, with oil hydraulic-cylinder.",
+            ),
             field(
                 "values",
                 Kind::Table,
                 true,
-                "The table of its values (bore, stroke, valve, throttles, cushions, seals; see docs/config-reference.md).",
+                "The table of its values (bore, stroke, valve, seals, and throttles and cushions or the oil and its supply; see docs/config-reference.md).",
             ),
             field(
                 "tool_axis",
@@ -823,7 +828,8 @@ pub fn cylinders(cfg: &Config) -> Result<Vec<sim_components::pneumatic::Cylinder
             if !cfg.get(values).is_ok_and(Value::is_table) {
                 return Err(ConfigError::Missing(format!("machine.cylinder[{id}].values = \"{values}\"")));
             }
-            let key = field("key").unwrap_or("cylinder");
+            let oil = cfg.get(&format!("{values}.medium")).is_ok_and(|m| m.as_str() == Some("oil"));
+            let key = field("key").unwrap_or(if oil { "hydraulic-cylinder" } else { "cylinder" });
             let limit = |what: &str| cfg.positive(&format!("axis.{id}.max_{what}"));
             let axis = match node.get("tool_axis").and_then(Value::as_bool) {
                 Some(true) => Some(sim_core::AxisInfo {
@@ -1592,6 +1598,8 @@ impl Netlist {
         };
 
         let mut body_nodes = Vec::new();
+        // inside[o][i]: a body so far has rotary axis i inside o, straight or by way of others.
+        let mut inside = vec![vec![false; axis_nodes.len()]; axis_nodes.len()];
         for node in &bodies {
             let mass = number(cfg, node.required("mass_kg")?, &node.at("mass_kg"), &mut refs)?;
             let payload = node
@@ -1617,6 +1625,19 @@ impl Netlist {
             }
             if !moves.contains(&true) {
                 return Err(ConfigError::Missing(node.at("axes")));
+            }
+            for pair in rotaries.windows(2) {
+                let (outer, inner) = (pair[0], pair[1]);
+                if inside[inner][outer] {
+                    let why = "the rotary axes stand the other way round in another body";
+                    return Err(ConfigError::Invalid(format!("{} ({why})", node.at("axes"))));
+                }
+                let within: Vec<bool> = (0..inside.len()).map(|i| i == inner || inside[inner][i]).collect();
+                for o in 0..inside.len() {
+                    if o == outer || inside[o][outer] {
+                        inside[o].iter_mut().zip(&within).for_each(|(i, w)| *i |= w);
+                    }
+                }
             }
             let offset = node.point(cfg, "offset_m", &mut refs)?.unwrap_or_default();
             let clamp_at = node.point(cfg, "clamp_at_m", &mut refs)?.unwrap_or_default();
@@ -2271,6 +2292,20 @@ mod tests {
              stiffness_nm_rad = 1.0\ndamping_nm_s_rad = 1.0\ndrives = {}",
             "machine.gantry[g]",
         );
+    }
+
+    /// Two bodies that nest the same rotary axes the other way round are refused with the
+    /// key: no machine is built so, and drawing it called itself without an end.
+    #[test]
+    fn rotary_axes_nested_both_ways_are_refused() {
+        let with_body = |axes: &str| {
+            shipped("five-axis.toml", |t| {
+                format!("{t}\n[[machine.body]]\nid = \"extra\"\nmass_kg = 1.0\naxes = {axes}\n")
+            })
+        };
+        with_body(r#"["x", "y", "z", "c", "a"]"#).unwrap();
+        let refused = with_body(r#"["x", "y", "z", "a", "c"]"#);
+        assert!(refused.is_err_and(|e| format!("{e:?}").contains("machine.body[extra].axes")));
     }
 
     /// An axis listed twice in a body's `axes`, a body twice in a guide's `carries`, is refused with the key.

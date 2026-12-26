@@ -50,15 +50,15 @@ Der Server bietet sieben Endpunkte, alle unter derselben URL `opc.tcp://HOST:POR
 | Aes128_Sha256_RsaOaep | Sign, SignAndEncrypt | Ja |
 | Aes256_Sha256_RsaPss | Sign, SignAndEncrypt | Ja |
 
-Basic256Sha256 bieten S7-1500, TwinCAT TF6100 und der CODESYS-OPC-UA-Client alle an; die beiden Aes-Richtlinien sind die neueren aus OPC UA 1.04 und später, für Clients, die sie haben. Das sind alle Richtlinien von async-opcua 0.19, die OPC UA nicht abkündigt: Basic128Rsa15 und Basic256 bleiben weg.
+Basic256Sha256 bieten S7-1500, TwinCAT TF6100 und der CODESYS-OPC-UA-Client alle an; die beiden Aes-Richtlinien sind die neueren aus OPC UA 1.04 und später, für Clients, die sie haben. Das sind alle Richtlinien von async-opcua 0.20, die OPC UA nicht abkündigt: Basic128Rsa15 und Basic256 bleiben weg.
 
-**Restrisiko: RSA-Zeitverhalten (RUSTSEC-2023-0071, „Marvin“).** async-opcua 0.19.0, die neueste Version (geprüft am 14. November 2026), verwendet die Crate `rsa` 0.9, deren RSA-Entschlüsselung nicht in konstanter Zeit läuft; `rsa` 0.10.0 (8. November 2026) behebt das, aber noch keine async-opcua-Version verwendet sie. Der Server entschlüsselt an jedem gesicherten Endpunkt mit seinem privaten Schlüssel: Die OpenSecureChannel-Anfrage ist immer verschlüsselt, bei Sign wie bei SignAndEncrypt, und async-opcua entschlüsselt sie, bevor es nachsieht, ob dem Zertifikat des Clients vertraut wird; ein verschlüsseltes Passwort wird ebenfalls entschlüsselt. Wer den Port erreicht, kann also Verbindungsaufbauten schicken und die Antwortzeiten messen und mit sehr vielen davon womöglich den privaten Schlüssel des Servers gewinnen, dann aufgezeichnete Sitzungen entschlüsseln oder sich als Server ausgeben. Weder nur Sign noch nur vertraute Client-Zertifikate schließen das. Was es begrenzt:
+**In einem Netz.** Die Kopplung ist ein Inbetriebnahmewerkzeug, kein Produktionsserver:
 
-- Die Kopplung lauscht auf 127.0.0.1, wenn `--host` keine andere Adresse nennt. `--host` nur eine Adresse in einem Inbetriebnahmenetz geben, das fremde Rechner nicht erreichen, nie eine aus dem Internet erreichbare; eine Firewallregel, die nur die Adresse der SPS zulässt, hält die anderen schon vom Verbindungsaufbau ab.
+- Sie lauscht auf 127.0.0.1, wenn `--host` keine andere Adresse nennt. `--host` nur eine Adresse in einem Inbetriebnahmenetz geben, das fremde Rechner nicht erreichen, nie eine aus dem Internet erreichbare; eine Firewallregel, die nur die Adresse der SPS zulässt, hält die anderen schon vom Verbindungsaufbau ab.
 - Der Schlüssel ist der eigene des Servers, auf diesem Rechner erzeugt und für nichts anderes verwendet: `--renew-certificate` ersetzt ihn, sobald ein Verdacht besteht, spätestens nach einem Jahr.
-- Der Simulator ist ein Inbetriebnahmewerkzeug, kein Produktionsserver: Ihn nicht unbeaufsichtigt in einem geteilten Netz laufen lassen.
+- Sie nicht unbeaufsichtigt in einem geteilten Netz laufen lassen.
 
-Die Ausnahme in `deny.toml` bleibt, bis eine async-opcua-Version `rsa` 0.10 verwendet.
+Bis Version 1.2.0 lief die RSA-Entschlüsselung des Servers nicht in konstanter Zeit (RUSTSEC-2023-0071, „Marvin“, in der Crate `rsa` 0.9 unter async-opcua 0.19): Mit sehr vielen gemessenen Verbindungsaufbauten hätte jemand, der den Port erreicht, womöglich den privaten Schlüssel des Servers gewinnen können. Seit 1.2.1 verwendet er async-opcua 0.20.1 mit `rsa` 0.10, das behebt es. Wo eine ältere Version in einem Netz lief, das andere erreichen, einmal mit `--renew-certificate` starten.
 
 **Das Zertifikat des Servers.** Beim ersten Start legt die Kopplung ihr Anwendungsinstanz-Zertifikat im pki-Ordner an (`--pki`, Standard `pki` im Arbeitsverzeichnis; `/pki` ignoriert git):
 
@@ -95,7 +95,7 @@ Jede Variable ist ein Skalar (ValueRank −1) im Namensraum `urn:kinematics-simu
 | `command.path` | String | STRING | lesen, schreiben |
 | `command.fault` | String | STRING | lesen, schreiben |
 | `command.stop_category` | Int32 | DINT | lesen, schreiben |
-| `status.busy` | Boolean | BOOL | lesen |
+| `status.busy`, `status.planning`, `status.behind` | Boolean | BOOL | lesen |
 | `status.refused` | String | STRING | lesen |
 | `status.overruns`, `status.cycles`, `status.steps`, `status.client_writes`, `status.client_reads` | UInt64 | ULINT | lesen |
 | `status.*` | Double | LREAL | lesen |
@@ -220,6 +220,19 @@ Die Kopplung misst die Zeit zwischen den Aufwachvorgängen seit dem Start oder s
 | `command.reset_pacing` | Boolean, schreiben | `true` beginnt die Messung neu |
 
 Unter Windows folgt der Timer der Laufzeitumgebung der Systemuhr von 15,6 ms. Bei einem Takt von 10 ms kommen die Aufwachvorgänge daher 0 bis 15,6 ms zu spät; das zeigt sich als Jitter von einigen Millisekunden, während die mittlere Periode und der Echtzeitfaktor genau bleiben. Ein eigener Thread mit dem hochauflösenden Sleep der Standardbibliothek wurde erprobt und war auf einem belasteten Rechner schlechter. Unter Linux hat der Timer eine Auflösung von etwa 1 ms. Keins von beiden ist ein Echtzeitsystem: Andere Last auf dem Rechner zeigt sich unmittelbar im Jitter.
+
+### Wenn die Schleife zurückbleibt oder steht
+
+Ein Client sieht den Werten selbst an, ob sie die der Maschine sind:
+
+| Was geschieht | Was der Client sieht |
+| --- | --- |
+| Eine Bahn wird geplant (`command.run_path`) | `status.planning` und `status.busy` sind `true`; die Schleife hält ihren Takt, denn ein eigener Thread plant an einer Kopie der Maschine. Eine neue Fahrt, ein Sollwert, der Zyklus oder eine Bahn wird solange mit `error-busy` abgelehnt; `command.disable` und `command.stop_category` verwerfen die Planung |
+| Die Schleife kommt nicht mit und lässt simulierte Zeit aus | `status.behind` ist `true`, bis eine Sekunde nach dem letzten Auslassen: Die Maschine läuft in Zeitlupe, und Zeiten, die die SPS misst, sind nicht die der Maschine |
+| Die Schleife ist seit 2 s nicht aufgewacht | Jeder Wert, den die Schleife schreibt, bekommt den Status `UncertainLastUsableValue` (16#40900000) und behält seinen letzten Wert und Zeitstempel; der nächste Takt macht sie wieder Good |
+| Die Simulation endet von selbst (ein Defekt) | Dieselben Werte werden `BadDeviceFailure` (16#808B0000), ohne Wert, und der Zustand des Servers `Failed`; Schreibzugriffe werden mit `BadShutdown` abgelehnt. Fünf Sekunden später endet der Server, und `sim-opcua` mit dem Exitcode 1 und dem Grund auf stderr |
+
+Ein SPS-Programm sollte deshalb den Statuscode jedes Lesens ansehen und kann `status.cycles`, das mit jedem Aufwachen hochzählt, als Lebenszeichen beobachten. Damit die Kopplung nach einem Ausfall wieder startet, sie unter einem Dienstverwalter laufen lassen, der bei einem Exitcode ungleich 0 neu startet, mit systemd etwa `Restart=on-failure`. Die Maschine beginnt dann neu mit ihrer Konfiguration.
 
 ### Der Takt des Clients
 

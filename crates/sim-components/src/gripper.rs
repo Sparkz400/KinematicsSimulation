@@ -99,6 +99,21 @@ pub fn hold_lacks(cfg: &Config) -> Result<Vec<&'static str>, ConfigError> {
     Ok(kind.into_iter().chain(keys).collect())
 }
 
+/// The checks of the held part that `cfg` asks for, where its cycle or conveyor picks one: they are judged only in a run that
+/// held it.
+pub fn asked_of_the_held(cfg: &Config) -> Result<&'static [&'static str], ConfigError> {
+    let takes = |s: &toml::Value| s.get("payload").and_then(toml::Value::as_bool) == Some(true);
+    let picks = cfg.array("cycle.segment").is_ok_and(|all| all.iter().any(takes)) || cfg.get("conveyor").is_ok();
+    let handling = Handling::from_config(cfg)?;
+    let stands = handling.product.is_some_and(|p| p.stands.is_some());
+    Ok(match () {
+        () if !picks => &[],
+        () if stands => &["product-tip", "product-slip"],
+        () if handling.cup.is_some() && cfg.get("ratings.gripper_safety_factor").is_ok() => &["gripper-hold"],
+        () => &[],
+    })
+}
+
 /// Gravity for the hold: g with effects.gravity, else 0.
 pub fn gravity(cfg: &Config) -> Result<f64, ConfigError> {
     Ok(if cfg.bool("effects.gravity")? { G } else { 0.0 })

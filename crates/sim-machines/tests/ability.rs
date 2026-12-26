@@ -1,8 +1,9 @@
 //! What the motors can do at the tool (`sim_components::ability`), by hand and against `worst_acceleration`.
 
 use sim_components::Sim;
-use sim_components::ability::{Body, Quantity, body, compared, limits};
+use sim_components::ability::{Body, Limit, Quantity, body, compared, limits};
 use sim_components::shapes::worst_acceleration;
+use sim_core::{AxisDrive, AxisInfo, Machine, MotorInfo, Scene, SignalInfo};
 use sim_machines::{MACHINES, find, load_file};
 use std::path::Path;
 
@@ -106,7 +107,7 @@ fn the_least_acceleration_is_the_worst_directions() {
     assert!(seen >= 10, "{seen} machines");
 }
 
-/// A carriage on a rack: the gearbox's stiffness on the pinion's radius (0.2 m a turn) in series with the teeth's.
+/// A carriage on a rack: the gearbox's stiffness on the pinion's radius (27 teeth, 0.18 m a turn) in series with the teeth's.
 #[test]
 fn a_racks_stiffness_by_hand() {
     let entry = find("rack-axis").unwrap();
@@ -114,9 +115,14 @@ fn a_racks_stiffness_by_hand() {
     let sim = Sim::new(entry, &cfg).unwrap();
     let stiff = at(&sim, &start(&sim), Quantity::Stiffness);
     let of = |key: &str| cfg.f64(key).unwrap();
-    let gear = of("gearbox.stiffness_nm_rad") / (0.2 / std::f64::consts::TAU).powi(2);
+    let gear = of("gearbox.stiffness_nm_rad") / (0.18 / std::f64::consts::TAU).powi(2);
     close(stiff.along[0], 1.0 / (1.0 / gear + 1.0 / of("rack.stiffness_n_m")), 1e-3);
-    assert!(stiff.line.is_some());
+    // As stiff to one side as to the other: the line's ends lie across from each other.
+    let [one, other] = stiff.line.unwrap();
+    assert!(
+        (one[0] + other[0]).abs() < 1e-6 && (one[0].abs() / stiff.along[0] - 1.0).abs() < 1e-9,
+        "{one:?} {other:?}"
+    );
 }
 
 /// Every machine whose tool has a place answers, with bodies that hold together.
@@ -134,5 +140,103 @@ fn every_machine_answers() {
         }
     }
     // Not those that only turn or stand at a dead centre; no force of the cables, no stiffness without a train told.
-    assert_eq!(seen, [25, 23, 23, 20]);
+    assert_eq!(seen, [28, 26, 26, 23]);
+}
+
+/// A table that two motors move along x and y, a metre a radian: they carry `hold` N m, and the trains give way by
+/// `compliance` m/N.
+struct Table {
+    axes: Vec<AxisInfo>,
+    motors: Vec<MotorInfo>,
+    hold: [f64; 2],
+    compliance: Option<[f64; 2]>,
+}
+
+impl Machine for Table {
+    fn axes(&self) -> &[AxisInfo] {
+        &self.axes
+    }
+    fn motors(&self) -> &[MotorInfo] {
+        &self.motors
+    }
+    fn inverse(&self, tool: &[f64], motors: &mut [f64]) {
+        motors.copy_from_slice(tool);
+    }
+    fn forward(&self, motors: &[f64], tool: &mut [f64]) {
+        tool.copy_from_slice(motors);
+    }
+    fn state_len(&self) -> usize {
+        0
+    }
+    fn equilibrium(&self, _: &[f64], _: &mut Vec<f64>, _: &mut [f64]) {}
+    fn derivatives(&self, _: &[f64], _: &[f64], _: &mut [f64]) {}
+    fn tool_state(&self, _: &[f64], _: &mut [f64], _: &mut [f64]) {}
+    fn set_tool_velocity(&self, _: &mut [f64], _: &[f64]) {}
+    fn motor_state(&self, _: &[f64], _: &mut [f64], _: &mut [f64]) {}
+    fn feedforward_torque(&self, _: &[f64], _: &[f64], out: &mut [f64]) {
+        out.copy_from_slice(&self.hold);
+    }
+    fn energy(&self, _: &[f64]) -> f64 {
+        0.0
+    }
+    fn set_payload_attached(&mut self, _: bool) {}
+    fn signal_infos(&self) -> Vec<SignalInfo> {
+        Vec::new()
+    }
+    fn base_signals(&self, _: &[f64], _: &[f64], _: &mut Vec<f64>) {}
+    fn scene(&self, _: &[f64], _: &mut Scene) {}
+    fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
+        Some([tool[0], tool[1], 0.0])
+    }
+    fn axis_drive(&self, _: &[f64]) -> Option<AxisDrive> {
+        let [x, y] = self.compliance?;
+        Some(AxisDrive { moves: vec![vec![1.0, 0.0], vec![0.0, 1.0]], compliance: vec![vec![x, 0.0], vec![0.0, y]] })
+    }
+}
+
+fn table(hold: [f64; 2], compliance: Option<[f64; 2]>) -> Body {
+    let axis = |id| AxisInfo { id, key: id, unit: "m", min: -1.0, max: 1.0, max_vel: 1.0, max_acc: 1.0, max_jerk: 1.0 };
+    let motor = |id| MotorInfo { id, key: id };
+    let table = Table { axes: vec![axis("x"), axis("y")], motors: vec![motor("x"), motor("y")], hold, compliance };
+    let quantity = if compliance.is_some() { Quantity::Stiffness } else { Quantity::Force };
+    body(&table, &[0.0; 2], &[Limit { speed: 1.0, torque: 10.0 }; 2], quantity).unwrap()
+}
+
+/// Motors of 10 N m, a metre a radian. The one along y carries 2 N m: it can push on with 8 N and back with 12 N; the
+/// one along x 10 N both ways. The body is that rectangle, and what it can do along y either way is 8 N.
+#[test]
+fn a_motor_that_carries_a_load_pushes_harder_with_it_than_against_it() {
+    let push = table([0.0, 2.0], None);
+    let ends = |k: usize| {
+        let of = push.faces[0].iter().map(|c| c[k]);
+        of.fold((0.0f64, 0.0f64), |(low, high), v| (low.min(v), high.max(v)))
+    };
+    let ((left, right), (down, up)) = (ends(0), ends(1));
+    for (value, hand) in [(left, -10.0), (right, 10.0), (down, -12.0), (up, 8.0), (push.along[1], 8.0)] {
+        assert!((value - hand).abs() < 1e-6, "{value}, by hand {hand}: {:?}", push.faces);
+    }
+}
+
+/// Trains that give 1 um/N along x and 4 um/N along y: 1e6 and 2.5e5 N/m; between the two, along (1, 1) / sqrt(2), they give
+/// (1 + 4) / 2 = 2.5 um/N, 4e5 N/m, so the outline goes through (+-2.8284e5, +-2.8284e5) in all four quarters.
+#[test]
+fn between_two_axes_the_stiffness_is_that_of_both_trains() {
+    let stiff = table([0.0; 2], Some([1e-6, 4e-6]));
+    close(stiff.along[0], 1e6, 1e-9);
+    close(stiff.along[1], 2.5e5, 1e-9);
+    for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let hand = 4e5 / 2f64.sqrt();
+        let near = |c: &[f64; 3]| (c[0] - x * hand).hypot(c[1] - y * hand) < 1.0;
+        assert!(stiff.faces[0].iter().any(near), "({x}, {y}): {:?}", stiff.faces[0]);
+    }
+}
+
+/// A drive told to stop short of what the motor could do turns no faster: 300 rad/s of its 420.
+#[test]
+fn a_drives_own_speed_limit_counts() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("drive.max_speed_rad_s", 300.0.into()).unwrap();
+    assert_eq!(cfg.f64("drive.no_load_speed_rad_s").unwrap(), 420.0);
+    assert_eq!(limits(&Sim::new(entry, &cfg).unwrap())[0].speed, 300.0);
 }

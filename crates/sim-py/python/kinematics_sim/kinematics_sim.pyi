@@ -11,7 +11,7 @@ __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "search_parts", "sweep", "optimise", "fit", "identify",
     "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
     "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
-    "path_notes", "not_judged", "faults", "fault_run",
+    "path_notes", "not_judged", "left_out", "faults", "fault_run",
     "accuracy", "__version__",
 ]
 
@@ -62,8 +62,9 @@ class Config:
         path: str | PathLike[str] | None = None,
         *,
         machine_file: str | PathLike[str] | None = None,
+        machine_text: str | None = None,
     ) -> Config:
-        """A registered machine by id, or a machine file (docs/machine-files.md); one of the two."""
+        """A registered machine by id, a machine file (docs/machine-files.md) or the text of one (TOML); one of the three."""
     @property
     def machine(self) -> str: ...
     def __getitem__(self, path: str, /) -> Any: ...
@@ -176,16 +177,29 @@ def verdicts(
     path: str | None = None,
     path_file: str | None = None,
     time_optimal: bool = False,
+    numerics: bool = False,
 ) -> dict[str, Any]:
-    """The checks of the cycle, one row per check and motor; with bands their low, high and worst case (and nominal,
+    """The checks of the cycle, one row per check and motor; with numerics how far the numerics may have each value wrong
+    (numerical_error, numerical_order) and undecided, a room to the limit smaller than that; with bands their low, high and worst case (and nominal,
     limit_low, limit_high); with bands and worst the worst corner of the bounds per check (worst, worst_ok,
     at_high_bound, at_low_bound, runs). Every table has unit, source (where the limit comes from: catalogue, cad,
     fixed, set, not-stated, estimate, placeholder) and note (ids joined by ";")."""
+
+def numerics(
+    config: Config, *, path: str | None = None, path_file: str | None = None, time_optimal: bool = False
+) -> dict[str, Any]:
+    """How far the numerics may have every figure and check of the cycle (or a path) wrong: figure, motor, value, limit,
+    ok, undecided, error, sampling_error, order (4 is the method's own; NaN: it did not close in evenly) and unit."""
 
 def not_judged(config: Config, judged: dict[str, Any], *, lang: Literal["en", "de"] = "en") -> dict[str, list[Any]]:
     """The checks the config asks for that `judged` (a `verdicts` result of the same config) has no row of: check,
     motor, reason and gap (True where it could be judged here and is not: a rating missing, or judged by the stop study
     alone; False where the machine or its cycle has nothing it could judge). No pass and no failure."""
+
+def left_out(config: Config, *, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
+    """The physical effects the config has off, so left out of every result with it: effect, size and unit (how far it
+    moves the tool at rest, or its torque at the motor; NaN where only `full_physics` tells), share (of the settling
+    tolerance or the motor's rated torque) and text. The largest share first."""
 
 def sizing(
     config: Config,
@@ -371,8 +385,9 @@ def accuracy(
     report: str | None = None, lang: Literal["en", "de"] = "en",
 ) -> dict[str, Any]:
     """Static positioning accuracy along ISO 230-2 and ISO 9283: per axis and target axis, target, mean_up, mean_down,
-    std_up, std_down; "summary" per axis (reversal, repeatability, systematic, mean_range, accuracy); tool_accuracy,
-    tool_repeatability, tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
+    std_up, std_down; "summary" per axis (reversal, repeatability and, 95 % sure, repeatability_low
+    and _high, systematic, mean_range, accuracy); tool_accuracy, tool_repeatability, tool_repeatability_interval,
+    tool_direction_variation; "verdicts" (check, value, limit, ok). With `bands` or `report` also
     "findings", the figures as rows as `safety` gives them."""
 
 def modes(config: Config, *, axis_index: int = 0, points: int = 21) -> dict[str, FloatArray]:
@@ -552,7 +567,7 @@ def supply_networks(
     [wiring]."""
 
 def performance_level(config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
-    """Performance level of the stop function (ISO 13849-1:2015): required and reached, findings as `safety` gives them, the
+    """Performance level of the stop function (ISO 13849-1:2023): required and reached, findings as `safety` gives them, the
     levels as numbers 1 (a) to 5 (e); settings in [stop_function], [stop_input], [stop_logic] and [stop_output]. An estimate
     for the layout, no proof."""
 
@@ -602,7 +617,14 @@ def from_cad(path: str | PathLike[str], plan: str, machine_file: str | PathLike[
 def urdf_as_machine_file(text: str, name: str) -> str:
     """A URDF file's text as a machine file's, its joints as [[machine.joint]] nodes."""
 
-def report(config: Config, path: str | PathLike[str], *, bands: bool = False, lang: Literal["en", "de"] = "en") -> bool:
+def report(
+    config: Config,
+    path: str | PathLike[str],
+    *,
+    bands: bool = False,
+    lang: Literal["en", "de"] = "en",
+    numerics: bool = False,
+) -> bool:
     """The sizing report as PDF (a path ending in .pdf) or HTML; True where no check failed. A check not judged is no
     failure, so True does not mean every check passed: `not_judged` lists those, as the report does."""
 

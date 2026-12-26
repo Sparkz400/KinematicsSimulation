@@ -129,8 +129,14 @@ fn every_wear_rule_makes_the_plant_of_the_config_with_its_values_scaled() {
         .collect();
     for entry in MACHINES.iter().copied().chain(files) {
         for rule in wear::rules() {
+            // Its named parts' values in and the names out, or they would write over the values scaled by hand.
+            let mut base = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+            for part in ["motor", "gearbox", "drive", "belt", "axis"] {
+                if base.get(&format!("parts.{part}")).is_ok() {
+                    base.set_text(&format!("parts.{part} = \"\"")).unwrap();
+                }
+            }
             // With the effects the rule needs on, where the machine has them (a few are off as shipped).
-            let mut base = entry.config();
             for effect in &rule.needs_any {
                 if base.bool(&format!("effects.{effect}")).is_ok() {
                     base.set_text(&format!("effects.{effect} = true")).unwrap();
@@ -337,8 +343,10 @@ fn warming(entry: &MachineEntry, extra: &[String]) -> Sim {
 #[test]
 fn fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_same_factor() {
     let entry = find("single-axis").unwrap();
-    let mut healthy = warming(entry, &[]);
-    let mut fouled = warming(entry, &[fault("cooling", "fouling", 0.5)]);
+    let hand = machine_single_axis::HAND_VALUES.map(String::from);
+    let warming = |extra: &[String]| warming(entry, &[&hand[..], extra].concat());
+    let mut healthy = warming(&[]);
+    let mut fouled = warming(&[fault("cooling", "fouling", 0.5)]);
     healthy.step();
     fouled.step();
     for (h, f) in healthy.heated.iter().zip(&fouled.heated) {
@@ -351,7 +359,7 @@ fn fouled_cooling_raises_the_thermal_resistance_and_slows_the_warming_by_the_sam
     }
     assert!(fouled.heated.iter().any(|f| f.loss_power > 0.0));
     // Far on, the settled rise is R P: 1.25 times the healthy one for the same loss.
-    let (mut a, mut b) = (warming(entry, &[]), warming(entry, &[fault("cooling", "fouling", 1.0)]));
+    let (mut a, mut b) = (warming(&[]), warming(&[fault("cooling", "fouling", 1.0)]));
     for _ in 0..200 {
         a.step();
         b.step();
@@ -642,24 +650,29 @@ fn worn_teeth_jump_at_the_pull_the_law_leaves_them() {
     assert_eq!(hold("tooth_shear", 9.786, 1.02), Some(-0.005));
 }
 
-/// A worn piston seal adds the law's 0.02 l/(s bar) to the cylinder's leak (add mode): the run with the fault is, bit for bit, the run of
-/// the config with `cylinder_z.seal_leak_c_dm3_s_bar = 0.02`, and not the tight cylinder's; a machine with no cylinder refuses it.
+/// A worn piston seal adds the law's 0.02 l/(s bar) (oil: 0.01 l/(min bar)) to the cylinder's leak (add mode): the run with the fault is,
+/// bit for bit, the run of the config with that leak, and not the tight cylinder's; a machine with no cylinder refuses it.
 #[test]
 fn a_worn_piston_seal_leaks_by_the_law() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/pneumatic-axis.toml");
+    seal_leaks("pneumatic-axis.toml", "seal_leak", "cylinder_z.seal_leak_c_dm3_s_bar = 0.02");
+    seal_leaks("hydraulic-axis.toml", "oil_seal_leak", "cylinder_z.seal_leak_l_min_bar = 0.01");
+}
+
+fn seal_leaks(file: &str, kind: &str, key: &str) {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines").join(file);
     let entry = sim_machines::load_file(&file).unwrap();
     let run = |texts: &[String]| {
         let mut sim = Sim::new(entry, &with(entry, &entry.config(), texts)).unwrap();
         sim.run(0.3, |_| {});
         sim.state.clone()
     };
-    let (tight, by_hand) = (run(&[]), run(&["cylinder_z.seal_leak_c_dm3_s_bar = 0.02".to_string()]));
-    let worn = run(&[fault("cylinder", "seal_leak", 1.0)]);
+    let (tight, by_hand) = (run(&[]), run(&[key.to_string()]));
+    let worn = run(&[fault("cylinder", kind, 1.0)]);
     assert!(tight != by_hand);
     assert_eq!(worn, by_hand);
     let single = find("single-axis").unwrap();
     let mut cfg = single.config();
-    sim_components::set_config_text(single, &mut cfg, &fault("cylinder", "seal_leak", 1.0)).unwrap();
+    sim_components::set_config_text(single, &mut cfg, &fault("cylinder", kind, 1.0)).unwrap();
     assert!(matches!(Sim::new(single, &cfg), Err(ConfigError::Part(..))));
 }
 
@@ -679,11 +692,11 @@ fn a_forced_tooth_skip_slips_the_belt_one_pitch_and_books_the_strain_it_puts_in(
         texts.push(extra.to_string());
         texts
     };
-    let mut healthy = Sim::new(entry, &with(entry, &entry.config(), &texts("fault = []"))).unwrap();
+    let mut healthy = Sim::new(entry, &with(entry, &machine_single_axis::hand_config(), &texts("fault = []"))).unwrap();
     healthy.run(0.2, |_| {});
     assert_eq!(signal(&healthy, "pulley.m.tooth_jumps"), 0.0);
     let skip = r#"fault = [{ part = "belt", kind = "tooth_skip", severity = 1.0, start_s = 0.01 }]"#;
-    let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts(skip))).unwrap();
+    let mut sim = Sim::new(entry, &with(entry, &machine_single_axis::hand_config(), &texts(skip))).unwrap();
     sim.run(0.0099, |_| {});
     assert_eq!((signal(&sim, "pulley.m.tooth_jumps"), sim.fault_energy), (0.0, 0.0));
     while signal(&sim, "pulley.m.tooth_jumps") == 0.0 {

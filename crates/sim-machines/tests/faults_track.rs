@@ -8,6 +8,8 @@ fn sim(faults: &str) -> Sim {
     let entry = find("mover-track").unwrap();
     let mut cfg = entry.config();
     sim_components::set_config_text(entry, &mut cfg, &format!("fault = [{faults}]")).unwrap();
+    // Compared bit for bit with a run without a fault, which would take its steps whole.
+    cfg.set_text("sim.step_tolerance = 0").unwrap();
     Sim::new(entry, &cfg).unwrap()
 }
 

@@ -273,7 +273,7 @@ fn the_dynamics_with_the_legs_parts_agree_with_the_lagrange_equations() {
 /// and 116.2065 / 628.3185 x (1 / 0.9 - 1) = 0.020550 N m: 0.274928 N m at every motor.
 #[test]
 fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
-    let machine = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let machine = (ENTRY.build)(&hand_config()).unwrap();
     let mut out = [0.0; 6];
     machine.steady_friction(&[0.0, 0.0, 0.48, 0.0, 0.0, 0.0], &[0.0, 0.0, 0.1, 0.0, 0.0, 0.0], &mut out);
     for (k, torque) in out.iter().enumerate() {
@@ -308,39 +308,42 @@ fn the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one() {
 /// than 0.03 %.
 /// Re-recorded on 22 December 2026 for the speed loop's gain (0.4 to 0.36) and the friction feedforward that holds the
 /// friction where the plan stops: with the old gain and the feedforward off every figure is the former one.
+/// Re-recorded on 24 December 2026 for the catalogue screw (HIWIN R25-10K3-FDC, 618 N of preload) and the winding worked out of
+/// Siemens' braking table (2.66 ohm for 2.0): the energies rise by 6 to 12 % (a third more copper loss), the torques by under
+/// 0.9 %, the path error falls by up to 3.3 %.
 #[test]
 fn the_default_cycle_keeps_its_figures() {
     const BEFORE: [f64; 30] = [
-        1.006238043948431,
-        0.30031447087853713,
-        11.33717612522618,
-        1.0494706266312777,
-        0.6664635264512708,
-        0.2459553031590512,
-        3.8024673599197967,
-        0.23580690252950004,
-        1.1245834764086475,
-        0.47223601368054474,
-        27.70621014724561,
-        3.952142303024445,
-        0.9688624618400249,
-        0.43298365915989995,
-        26.89927151068225,
-        3.0990438122548594,
-        0.8819073607070308,
-        0.34544512349785583,
-        18.323724316670912,
-        0.6383117076502782,
-        1.1051435126129443,
-        0.3564545081774406,
-        13.618493870363116,
-        0.9038016184465174,
-        8.719978205829495e-6,
-        2.173390774770614e-6,
-        1.1541906083231512e-5,
-        1.3633795828157458e-5,
-        3.874429889407771e-6,
-        2.472520372383372e-5,
+        1.0121662794254744,
+        0.3021305784556974,
+        12.662981418169597,
+        1.1164338789319415,
+        0.6708371160075973,
+        0.2481863017766437,
+        4.274444060664067,
+        0.24358692844265997,
+        1.1293812734076611,
+        0.4745957428593911,
+        30.86052601641272,
+        4.2774797712246295,
+        0.9742643936184991,
+        0.43556522057394215,
+        29.97387569651811,
+        3.3574997650775025,
+        0.8879477524445473,
+        0.3484964678514012,
+        20.44595579001912,
+        0.6828541981042403,
+        1.1086178041424701,
+        0.3590020323053826,
+        15.1992164625667,
+        0.9674239219091967,
+        8.484202019392561e-6,
+        2.101452637410639e-6,
+        1.1513985605774143e-5,
+        1.3257524119348054e-5,
+        3.8263980047527136e-6,
+        2.4858241773264025e-5,
     ];
     assert_figures("hexapod", &cycle_figures(&ENTRY), &BEFORE, 1e-3);
 }
@@ -348,7 +351,7 @@ fn the_default_cycle_keeps_its_figures() {
 /// The default cycle's key figures: per motor its peak and RMS torque and the energy it drew and fed back, then the
 /// tool's path error (peak, RMS), tracking error, and the same of its turn.
 fn cycle_figures(entry: &MachineEntry) -> Vec<f64> {
-    let cfg = entry.config();
+    let cfg = sim_core::testkit::by_hand(entry.config());
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let mut out: Vec<f64> =

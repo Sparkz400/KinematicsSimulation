@@ -22,18 +22,25 @@ pub enum Design {
     /// A motor in a cylinder, its shaft the same way.
     RoundMotor,
     Gearbox,
-    /// A toothed pulley with flanges, the teeth so many millimetres apart as those of the belt on it are drawn.
-    Pulley(u8),
+    /// A toothed pulley with flanges, the teeth so many metres apart as those of the belt on it.
+    Pulley(f32),
     /// A cylinder with bevelled rims: a roller, a drum, a table.
     Round,
     /// A screw whose thread climbs so many metres a turn.
     Screw(f32),
+    /// The mean of a pulley and of a screw over their turn (`motion`).
+    SpunPulley(f32),
+    SpunScrew(f32),
+    /// Coloured by what is known of its inside (`field`), which has its mesh.
+    Field,
     /// A plate of any outline: which one, as a number of its corners.
     Plate(u64),
     /// A thin tube with a ball joint at each end.
     Rod,
     /// An aluminium profile with T-slots along this axis of the box (0 x, 1 y, 2 z of Bevy's).
     Profile(usize),
+    /// A hollow section of steel along this axis of the box.
+    Hollow(usize),
     /// A guide rail along the longest edge.
     Rail,
     /// A plate or block bolted at its corners.
@@ -44,10 +51,16 @@ pub enum Design {
     Tube,
     Beam,
     ProfileBeam,
-    /// A rope or cable: round, and laid of strands.
-    Cable,
+    /// A strip of a rope, a cable or a hose, drawn with the whole line (`lines`).
+    Line,
+    /// The connector at a cable's end, along the part's own y.
+    Plug,
+    /// A link of a cable chain, along its x.
+    Link,
     /// A web of film or paper: a thin sheet.
     Sheet,
+    /// A stacking tote, in a rack with the angles it stands on.
+    Tote(bool),
     /// A strip of a toothed belt: drawn with the strips before and after it as one belt (`belt`).
     Belt,
 }
@@ -127,6 +140,18 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
             if is_mark(part) {
                 return Design::Block;
             }
+            if part.id.ends_with("cable-chain") {
+                return Design::Link;
+            }
+            // A cable's connector (`sim_core::draw::PLUG`); a box a cable comes out of is one.
+            if is(part, &["plug"]) && size.x < 0.05 && size.z > 1.5 * size.x {
+                return Design::Plug;
+            }
+            // What has a Euro container's footprint, 400 by 600 mm, and is no higher than one is made.
+            let foot = Vec2::new(size.x.min(size.z), size.x.max(size.z));
+            if is(part, &["payload", "tote"]) && foot.distance(Vec2::new(0.4, 0.6)) < 1e-3 && size.y < 0.42 {
+                return Design::Tote(!is(part, &["payload"]));
+            }
             // A flat motor (a linear motor's coil, a torque motor drawn as a plate) is a plate, and so is one that runs
             // on the track's segments itself.
             if is(part, &["motor"])
@@ -144,10 +169,24 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
             // Aluminium profiles are made up to some 160 mm wide: a stouter column is steel.
             let bar = thick <= 2.5 * thin && thick < 0.18 && size[long] >= 4.0 * thick;
             // Long, but ground, forged or cut, or no part at all but a mark.
-            let solid =
-                ["payload", "box", "workpiece", "quill", "follower", "blade", "window", "crank", "fixture", "rod"];
+            let solid = [
+                "payload",
+                "box",
+                "workpiece",
+                "quill",
+                "follower",
+                "blade",
+                "window",
+                "crank",
+                "fixture",
+                "rod",
+                "rack",
+            ];
             if bar && !is(part, &solid) {
                 Design::Profile(long)
+            } else if thick <= 2.5 * thin && size[long] >= 4.0 * thick && is(part, &["frame", "post", "column", "beam"])
+            {
+                Design::Hollow(long)
             } else if is(part, &["motor", "gearbox", "carriage", "slider", "trolley", "plate", "platform"])
                 || is(part, &["table", "flange", "bracket", "base", "bed", "fixture", "slide", "effector"])
             {
@@ -164,9 +203,10 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
     let size = size_of(part);
     match part.id {
         "belt" => Design::Belt,
+        // Before the motor: a "motor-cable" was drawn as a row of round motors, caps and all.
+        _ if is(part, &["cable", "rope", "sling", "hose", "pipe", "wire"]) => Design::Line,
         _ if is(part, &["motor"]) => Design::RoundMotor,
         _ if is(part, &["web", "film", "sheet"]) => Design::Sheet,
-        _ if is(part, &["cable", "rope", "sling", "hose", "wire"]) => Design::Cable,
         // A cylinder's rod slides into it: a plain round bar however far it is out.
         _ if is(part, &["rod", "forearm"])
             && size.y > 8.0 * size.x
@@ -177,13 +217,14 @@ fn design_of_strip(part: &Part, parts: &[Part]) -> Design {
         _ if is(part, &["cylinder", "rod", "forearm", "link", "lever", "arm", "shaft", "ram", "quill"]) => Design::Tube,
         _ if is(part, &["column", "gearbox"]) => Design::Tube,
         // Steel bars, solid: a rack, a crank, a linear motor's track.
-        _ if is(part, &["rack", "crank", "segment", "effector"]) => Design::Beam,
+        _ if is(part, &["rack", "rail", "brace", "crank", "segment", "effector"]) => Design::Beam,
         _ if grey(part) && size.y > 4.0 * size.x && size.x >= 0.02 => Design::ProfileBeam,
         _ => Design::Beam,
     }
 }
 
-/// The pieces a part of this design and size is put together from. `None`: nothing of its own (`Design::Belt`).
+/// The pieces a part of this design and size is put together from. `None`: nothing of its own (`Design::Belt`,
+/// `Design::Line`).
 pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
     let body = |solid: Solid| Some(vec![(Skin::Body, solid)]);
     let bevel = solid::bevel_of(size);
@@ -200,26 +241,41 @@ pub fn pieces(design: Design, size: Vec3, part: &Part) -> Option<Pieces> {
             ))
         }
         // A wheel, a drum, a table: bolted round its hub, so that its turn is seen.
-        Design::Round if size.x > 0.03 && !is(part, &["hub", "coupling", "roller", "core", "base", "bearing"]) => {
+        Design::Round
+            if size.x > 0.03
+                && !is(part, &["hub", "coupling", "roller", "core", "base", "bearing", "foot", "unit"]) =>
+        {
             Some(solid::bolted_disc(size.x / 2.0, size.y, bevel))
         }
         Design::Gearbox => Some(solid::gearbox(size.x / 2.0, size.y)),
-        Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch as f32 * 1e-3)),
+        Design::Pulley(pitch) => Some(solid::pulley(size.x / 2.0, size.y, pitch)),
+        // A pressure vessel's ends are domed.
+        Design::Round if is(part, &["accumulator"]) => body(solid::round_bar(size.x / 2.0, size.y, 0.33 * size.x)),
+        Design::Field => None,
+        Design::SpunPulley(_) => Some(crate::motion::spun_pulley(size.x / 2.0, size.y)),
+        Design::SpunScrew(lead) => Some(crate::motion::spun_screw(size.x / 2.0, size.y, lead)),
         Design::Round | Design::Tube => body(solid::round_bar(size.x / 2.0, size.y, bevel)),
         Design::Rod => Some(solid::jointed_rod(size.x / 2.0, size.y)),
-        Design::Profile(axis) => {
-            // The profile is made along y: turned to the box's long axis, its width and depth are the other two.
+        Design::Profile(axis) | Design::Hollow(axis) => {
+            // Made along y: turned to the box's long axis, its width and depth are the other two.
             let turn = solid::upright(Vec3::AXES[axis]);
             let own = (turn.inverse() * size).abs();
-            body(solid::profile(own.x, own.y, own.z).moved(Transform::from_rotation(turn)))
+            let made = match design {
+                Design::Hollow(_) => vec![(Skin::Body, solid::hollow(own.x, own.y, own.z))],
+                _ => solid::profile(own.x, own.y, own.z),
+            };
+            let turned = |(skin, solid): (Skin, Solid)| (skin, solid.moved(Transform::from_rotation(turn)));
+            Some(made.into_iter().map(turned).collect())
         }
         Design::Rail => Some(solid::rail(size)),
         Design::Bolted => Some(solid::bolted(size)),
         Design::Block | Design::Beam => body(solid::bevelled(size, bevel)),
-        Design::ProfileBeam => body(solid::profile(size.x, size.y, size.z)),
-        Design::Cable => body(solid::round_bar(size.x / 2.0, size.y, 0.0)),
+        Design::ProfileBeam => Some(solid::profile(size.x, size.y, size.z)),
+        Design::Plug => Some(solid::plug(size.x / 2.0, size.z)),
+        Design::Tote(angles) => Some(solid::tote(size, angles)),
+        Design::Link => body(solid::chain_link(size)),
         Design::Sheet => body(solid::bevelled(Vec3::new(0.0012, size.y, size.z), 0.0002)),
-        Design::Belt => None,
+        Design::Belt | Design::Line => None,
     }
 }
 
@@ -297,6 +353,8 @@ pub enum Grain {
     Cast,
     /// The strands of a rope.
     Laid,
+    /// The passes of a face mill, side by side, each with the arcs its cutter leaves.
+    Milled,
 }
 
 /// A part's material besides its colour.
@@ -306,31 +364,96 @@ pub struct Finish {
     pub roughness: f32,
     pub reflectance: f32,
     pub grain: Grain,
-    /// How far the part's grey is lifted towards bare metal's own brightness, 0 to 1: a metal reflects most of the light
-    /// that meets it, so a mid grey that reads as aluminium on paint reads as lead on metal.
-    pub lift: f32,
+    /// What a metal reflects of light that meets it head on, linear; its part's grey only says how dark it was made. None:
+    /// the part's own colour.
+    pub metal: Option<[f32; 3]>,
 }
 
-const PAINT: Finish = Finish { metallic: 0.0, roughness: 0.42, reflectance: 0.5, grain: Grain::Cast, lift: 0.0 };
+/// Measured, linear in sRGB's primaries: the materials "Aluminum", "Iron" and "Stainless Steel" of physicallybased.info
+/// (api.physicallybased.info/materials, read 2026-12-24).
+const ALUMINIUM: [f32; 3] = [0.916, 0.923, 0.924];
+const IRON: [f32; 3] = [0.53, 0.513, 0.494];
+const STAINLESS: [f32; 3] = [0.669, 0.639, 0.598];
+/// What the clear oxide on anodised aluminium leaves of its brightness [estimate].
+const OXIDE: f32 = 0.62;
+/// The scene's grey for a bare part, from which up it is as bright as its metal.
+const BARE: f32 = 0.62;
+
+/// What the grooves leave of a milled face's brightness [estimate].
+const MATT: f32 = 0.25;
+
+const PAINT: Finish = Finish { metallic: 0.0, roughness: 0.42, reflectance: 0.5, grain: Grain::Cast, metal: None };
 /// What a colour with a meaning (heat, load, tension) is drawn on: matt paint, so that it reads the same on a profile as
 /// on a motor and no reflection washes it out.
-pub const MEANING: Finish = Finish { metallic: 0.0, roughness: 0.6, reflectance: 0.35, grain: Grain::None, lift: 0.0 };
-const ANODISED: Finish = Finish { metallic: 1.0, roughness: 0.38, reflectance: 0.5, grain: Grain::Brushed, lift: 0.55 };
-const STEEL: Finish = Finish { metallic: 1.0, roughness: 0.24, reflectance: 0.5, grain: Grain::Brushed, lift: 0.35 };
-const RUBBER: Finish = Finish { metallic: 0.0, roughness: 0.82, reflectance: 0.3, grain: Grain::None, lift: 0.0 };
-const ROPE: Finish = Finish { metallic: 0.55, roughness: 0.5, reflectance: 0.5, grain: Grain::Laid, lift: 0.0 };
-const PLASTIC: Finish = Finish { metallic: 0.0, roughness: 0.5, reflectance: 0.45, grain: Grain::None, lift: 0.0 };
-const MIRROR: Finish = Finish { metallic: 1.0, roughness: 0.06, reflectance: 0.5, grain: Grain::None, lift: 0.2 };
+pub const MEANING: Finish =
+    Finish { metallic: 0.0, roughness: 0.6, reflectance: 0.35, grain: Grain::None, metal: None };
+/// Anodised aluminium, silk matt; bright machined steel; what is ground, hardened and polished: rails, shafts, rods.
+const ANODISED: Finish = Finish {
+    metallic: 1.0,
+    roughness: 0.52,
+    reflectance: 0.5,
+    grain: Grain::Brushed,
+    metal: Some([ALUMINIUM[0] * OXIDE, ALUMINIUM[1] * OXIDE, ALUMINIUM[2] * OXIDE]),
+};
+const STEEL: Finish =
+    Finish { metallic: 1.0, roughness: 0.4, reflectance: 0.5, grain: Grain::Brushed, metal: Some(IRON) };
+/// A plate or a bed's top as the face mill leaves it, in the grey of steel. Rough and dark enough that the softbox does not
+/// burn a face that mirrors it out to white: its highlight is F D / 4 with D = 1 / (pi 0.66^4), 0.42 of F, about what a grey
+/// paint of 0.18 gives everywhere.
+const MILLED: Finish = Finish {
+    roughness: 0.66,
+    grain: Grain::Milled,
+    metal: Some([IRON[0] * MATT, IRON[1] * MATT, IRON[2] * MATT]),
+    ..STEEL
+};
+const GROUND: Finish = Finish { roughness: 0.25, metal: Some(STAINLESS), ..STEEL };
+const RUBBER: Finish = Finish { metallic: 0.0, roughness: 0.82, reflectance: 0.3, grain: Grain::None, metal: None };
+pub const ROPE: Finish = Finish { metallic: 0.55, roughness: 0.62, reflectance: 0.5, grain: Grain::Laid, metal: None };
+/// A cable's sheath of matt polyurethane, and a hose of the same, smooth.
+pub const SHEATH: Finish =
+    Finish { metallic: 0.0, roughness: 0.55, reflectance: 0.45, grain: Grain::None, metal: None };
+pub const TUBING: Finish = Finish { metallic: 0.0, roughness: 0.22, reflectance: 0.5, grain: Grain::None, metal: None };
+/// A drawn steel pipe, zinc-plated.
+pub const PIPE: Finish = Finish { grain: Grain::None, ..STEEL };
+const PLASTIC: Finish = Finish { metallic: 0.0, roughness: 0.5, reflectance: 0.45, grain: Grain::None, metal: None };
+const MIRROR: Finish =
+    Finish { metallic: 1.0, roughness: 0.06, reflectance: 0.5, grain: Grain::None, metal: Some(STAINLESS) };
+
+/// Whether the part is a bare plate as large as a hand and more, which no profile, sheet or casting is: what a machine is
+/// built on, milled all over.
+fn plate(part: &Part, design: Design) -> bool {
+    let size = size_of(part);
+    let (least, most) = (size.min_element(), size.max_element());
+    let middle = size.element_sum() - least - most;
+    matches!(part.shape, Shape::Box { .. })
+        && matches!(design, Design::Block | Design::Bolted)
+        && grey(part)
+        && part.color[0] >= 0.5
+        && middle >= 0.12
+        && least < 0.4 * middle
+        && !is(part, &["payload", "tote", "goods", "conveyor", "cabinet", "carriage", "magnet", "material"])
+}
 
 /// The colour a part is drawn in: its own, but for the greys near black, which the scenes give a third of all parts and
 /// which against a dark hall are holes in the picture. They are lifted, by kind: what slides a cool slate, a gearbox a
-/// warm grey, the rest between them. And a belt's marks, near white in the scene, only a shade lighter than its rubber.
+/// warm grey, the rest between them. A painted bed or base in the scene's light grey is as dark as a machine tool's, or its
+/// large faces are white under the lamps, and a conveyor's belt is of dark rubber. And a belt's marks, near white in the scene, only a shade lighter than its rubber.
 pub fn color(part: &Part) -> [f32; 3] {
     if part.id == "belt-tooth" {
         return [0.21, 0.21, 0.22];
     }
     let [r, g, b] = part.color;
-    if !grey(part) || r.max(g).max(b) >= 0.35 || is_mark(part) || is(part, &["belt", "rope", "cable", "chain"]) {
+    if grey(part) && r.max(g).max(b) >= 0.5 && is(part, &["conveyor"]) {
+        return [0.17, 0.18, 0.19];
+    }
+    if grey(part) && r.max(g).max(b) >= 0.5 && is(part, &["base", "bed"]) && !plate(part, Design::Block) {
+        return part.color.map(|c| 0.55 * c);
+    }
+    if !grey(part)
+        || r.max(g).max(b) >= 0.35
+        || is_mark(part)
+        || is(part, &["belt", "rope", "cable", "chain", "hose", "tile", "magnets", "bumper", "foot"])
+    {
         return part.color;
     }
     match part {
@@ -346,22 +469,34 @@ pub fn finish(part: &Part, design: Design) -> Finish {
     let dark = r.max(g).max(b) < 0.35;
     match design {
         Design::Belt => RUBBER,
-        Design::Cable => ROPE,
+        Design::Line if is(part, &["hose"]) => TUBING,
+        Design::Line if is(part, &["cable"]) => SHEATH,
+        Design::Line if is(part, &["pipe"]) => PIPE,
+        Design::Line => ROPE,
+        Design::Plug => STEEL,
         Design::Sheet => Finish { roughness: 0.3, ..PLASTIC },
         Design::Motor | Design::RoundMotor => PAINT,
+        _ if plate(part, design) => MILLED,
         _ if part.id == "belt-tooth" || is(part, &["conveyor"]) => RUBBER,
-        _ if is(part, &["screw"]) => STEEL,
-        _ if is(part, &["chain", "payload", "box", "workpiece", "core", "material"]) => PLASTIC,
+        _ if is(part, &["screw"]) => GROUND,
+        // Matt: smooth, the links' narrow tops mirror the lamp from afar, a pixel here and a pixel there.
+        _ if is(part, &["chain"]) => Finish { roughness: 0.75, reflectance: 0.15, ..PLASTIC },
+        _ if is(part, &["payload", "tote", "box", "workpiece", "core"]) => PLASTIC,
+        _ if is(part, &["material"]) && !grey(part) => PLASTIC,
+        _ if is(part, &["tile", "magnets", "bumper", "foot"]) => PLASTIC,
         _ if is(part, &["roll"]) => Finish { roughness: 0.55, ..PLASTIC },
         _ if is(part, &["wafer"]) => MIRROR,
         // Large castings and welded frames are painted, whatever their colour.
         _ if !grey(part)
-            || is(part, &["base", "bed", "column", "gearbox"]) && !matches!(design, Design::Profile(_)) =>
+            || is(part, &["base", "bed", "column", "gearbox", "cabinet"])
+                && !matches!(design, Design::Profile(_) | Design::Round | Design::Tube) =>
         {
             PAINT
         }
-        Design::Rail | Design::Rod | Design::Tube | Design::Round if !dark => STEEL,
-        _ if dark => Finish { metallic: 0.85, roughness: 0.42, lift: 0.08, ..ANODISED },
+        Design::Rail => GROUND,
+        Design::Rod | Design::Tube | Design::Round if !dark => STEEL,
+        // Dyed as it was anodised, or blackened: the metal under it shines through its colour.
+        _ if dark => Finish { metallic: 0.85, metal: None, ..ANODISED },
         _ => ANODISED,
     }
 }
@@ -374,17 +509,90 @@ pub fn bare([r, g, b]: [f32; 3]) -> Finish {
     Finish { grain: Grain::None, ..if metal { ANODISED } else { PLASTIC } }
 }
 
+/// Mends two of Bevy 0.20.1's shaders as they are loaded (`with_surface`, `with_luma`).
+pub fn mend_shaders(mut added: MessageReader<AssetEvent<Shader>>, mut shaders: ResMut<Assets<Shader>>) {
+    type Mend = (&'static str, fn(&str) -> Option<String>, &'static str);
+    const MENDS: [Mend; 2] = [
+        (
+            "pbr_fragment.wesl",
+            with_surface,
+            "metal is drawn without its grain, thin rods glitter, see `look::with_surface`",
+        ),
+        ("smaa.wesl", with_luma, "edges in the dark stay jagged, see `look::with_luma`"),
+    ];
+    for event in added.read() {
+        let AssetEvent::Added { id } = event else { continue };
+        let Some(shader) = shaders.get(*id) else { continue };
+        let Some((_, mend, without)) = MENDS.iter().find(|m| shader.path.ends_with(m.0)) else { continue };
+        let Some(source) = mend(shader.source.as_str()) else {
+            warn!("Bevy's shader has changed: {without}");
+            continue;
+        };
+        if let Some(mut shader) = shaders.get_mut(*id) {
+            shader.source = bevy::shader::Source::Wesl(source.into());
+        }
+    }
+}
+
+/// The smoothing of edges with their contrast taken as the eye sees it. Its thresholds are for that, as its own notice says,
+/// but Bevy hands it the picture in linear light: there two greys shown as 0.20 and 0.35 are 0.07 apart, below the threshold of
+/// 0.1, and most edges of a dark picture were left as they are.
+fn with_luma(source: &str) -> Option<String> {
+    let (mark, read) = ("/// Luma Edge Detection", "= dot(textureSample(color_texture,");
+    let luma = "fn luma(color: vec3<f32>, weights: vec3<f32>) -> f32 {\n    \
+                return pow(max(dot(color, weights), 0.0), 1.0 / 2.2);\n}\n\n@if(SMAA_EDGE_DETECTION)\n";
+    (source.matches(read).count() == 7 && source.matches(mark).count() == 1)
+        .then(|| source.replace(read, "= luma(textureSample(color_texture,").replace(mark, &format!("{luma}\n{mark}")))
+}
+
+/// `with_grain`, `with_spread`.
+fn with_surface(source: &str) -> Option<String> {
+    with_spread(&with_grain(source)?)
+}
+
+/// The shader with a surface that bends within a pixel as rough as that makes it: on a rod three pixels thick the lamp's
+/// highlight is a line thinner than one, which came out as a row of dots that crawled as it moved. The spread of the normals
+/// in a pixel is added to the square of the roughness (Tokuyoshi and Kaplanyan 2019, "Improved Geometric Specular
+/// Antialiasing", with their variance of a quarter pixel). What is flat, or large on screen, stays as it is.
+fn with_spread(source: &str) -> Option<String> {
+    let set = "        pbr_input.material.perceptual_roughness = perceptual_roughness;";
+    let spread = "        let bends = vec2(length(dpdx(in.world_normal)), length(dpdy(in.world_normal)));
+        let as_rough = pow(perceptual_roughness, 4.0) + min(0.5 * dot(bends, bends), 0.5);
+        pbr_input.material.perceptual_roughness = pow(min(as_rough, 1.0), 0.25);";
+    (source.matches(set).count() == 1).then(|| source.replace(set, spread))
+}
+
+/// The shader with a metal's grain: with the direction worked out for every material that has a grain, and without the
+/// texture it might come from. Bevy works it out only where it is built with that texture (which brings its glTF reader into
+/// the lock file), and never where the surface's normal comes from the pass before, which the shade in corners needs: the
+/// direction stays zero, and a metal with a grain comes out white or black.
+fn with_grain(source: &str) -> Option<String> {
+    let (before, rest) = source.split_once("        // Adjust based on the anisotropy map if there is one.")?;
+    let (_, after) = rest.split_once("        pbr_input.anisotropy_strength = anisotropy_strength;")?;
+    let whole = format!("{before}        pbr_input.anisotropy_strength = anisotropy_strength;{after}");
+    let (texture, normals) = ("PBR_ANISOTROPY_TEXTURE_SUPPORTED && ", "LOAD_PREPASS_NORMALS");
+    (whole.contains(texture) && whole.contains(normals))
+        .then(|| whole.replace(texture, "").replace(normals, "(LOAD_PREPASS_NORMALS && !STANDARD_MATERIAL_ANISOTROPY)"))
+}
+
 impl Finish {
     /// The part's colour on this finish.
     pub fn tint(&self, color: [f32; 3]) -> Color {
-        let [r, g, b] = color.map(|c| c + (0.93 - c) * self.lift);
-        Color::srgb(r, g, b)
+        let [r, g, b] = color;
+        let Some(metal) = self.metal else { return Color::srgb(r, g, b) };
+        let shade = (r.max(g).max(b) / BARE).min(1.0);
+        let [r, g, b] = metal.map(|c| c * shade * shade);
+        Color::linear_rgb(r, g, b)
     }
 
     /// Sets this finish on a material, its colour and transparency aside.
     pub fn apply(&self, material: &mut StandardMaterial, textures: &Textures) {
         (material.metallic, material.perceptual_roughness, material.reflectance) =
             (self.metallic, self.roughness, self.reflectance);
+        // What is brushed, milled or turned is rougher across its grooves than along them: its lights are drawn out across.
+        // The meshes' tangents run along the grain.
+        (material.anisotropy_strength, material.anisotropy_rotation) =
+            if self.grain == Grain::Brushed && self.metallic > 0.5 { (0.5, 0.25 * TAU) } else { (0.0, 0.0) };
         let texture = textures.normal(self.grain);
         material.uv_transform = Affine2::from_scale(texture.as_ref().map_or(Vec2::ONE, |t| t.1));
         material.normal_map_texture = texture.map(|t| t.0);
@@ -397,8 +605,11 @@ pub struct Textures {
     brushed: Handle<Image>,
     cast: Handle<Image>,
     laid: Handle<Image>,
+    milled: Handle<Image>,
     /// A toothed belt's teeth, cut out (`belt`).
     pub teeth: Handle<Image>,
+    /// What a part coloured from point to point is drawn in (`field`).
+    pub field: Handle<StandardMaterial>,
     skins: HashMap<Skin, Handle<StandardMaterial>>,
 }
 
@@ -410,6 +621,8 @@ impl Textures {
             Grain::Brushed => Some((self.brushed.clone(), Vec2::new(5.0, 16.0))),
             Grain::Cast => Some((self.cast.clone(), Vec2::splat(12.0))),
             Grain::Laid => Some((self.laid.clone(), Vec2::splat(25.0))),
+            // Two passes of a cutter 50 mm wide a tile.
+            Grain::Milled => Some((self.milled.clone(), Vec2::splat(10.0))),
         }
     }
 
@@ -423,19 +636,25 @@ impl Textures {
             brushed: images.add(brushed()),
             cast: images.add(cast()),
             laid: images.add(laid()),
+            milled: images.add(milled()),
             teeth: images.add(teeth()),
+            field: materials.add(crate::field::material(images)),
             skins: HashMap::new(),
         };
         let skins = [
-            (Skin::Steel, [0.62, 0.63, 0.65], STEEL),
+            (Skin::Steel, [BARE; 3], STEEL),
             (Skin::Black, [0.045, 0.047, 0.05], PLASTIC),
-            (Skin::Bolt, [0.16, 0.16, 0.17], Finish { roughness: 0.35, grain: Grain::None, lift: 0.0, ..STEEL }),
+            (Skin::Bolt, [0.24, 0.24, 0.25], Finish { roughness: 0.35, grain: Grain::None, metal: None, ..STEEL }),
         ];
         for (skin, color, finish) in skins {
             let mut material = StandardMaterial { base_color: finish.tint(color), ..default() };
             finish.apply(&mut material, &textures);
             textures.skins.insert(skin, materials.add(material));
         }
+        let mut haze = StandardMaterial { alpha_mode: AlphaMode::Blend, ..default() };
+        STEEL.apply(&mut haze, &textures);
+        haze.base_color = STEEL.tint([0.62, 0.63, 0.65]).with_alpha(0.5);
+        textures.skins.insert(Skin::Haze, materials.add(haze));
         textures
     }
 }
@@ -527,6 +746,18 @@ fn laid() -> Image {
     bumps(128, |u, v| 0.05 * (TAU * (3.0 * u + 2.0 * v)).sin().abs())
 }
 
+/// Two passes of a face mill, there and back: arcs a thirtieth of the tile apart, and each pass leaning a hair the other way,
+/// as the spindle does, so that they can be told apart from where the arcs no longer can.
+fn milled() -> Image {
+    tiled(256, 1, false, |u, v| {
+        let (pass, across) = (if v < 0.5 { 1.0 } else { -1.0 }, 4.0 * v.rem_euclid(0.5) - 1.0);
+        let arc = u + pass * 0.18 * (1.0 - 0.8 * across * across).sqrt();
+        let wave = 0.05 * (TAU * 30.0 * arc).cos();
+        let n = Vec3::new(wave + 0.02 * pass, 0.4 * wave * across * pass, 1.0).normalize() * 0.5 + 0.5;
+        [n.x, n.y, n.z, 1.0]
+    })
+}
+
 /// How a belt's texture is laid out across it (v): solid rubber, the teeth seen from their side, and their tops.
 pub const TEETH_SOLID: f32 = 0.125;
 pub const TEETH_SIDE: [f32; 2] = [0.28, 0.72];
@@ -535,7 +766,8 @@ pub const TEETH_TOP: f32 = 0.875;
 /// One tooth of a belt along u: white where there is rubber, clear where there is none. From the side, the belt's back
 /// is solid from `TEETH_SIDE`'s start and the tooth narrows towards its end.
 fn teeth() -> Image {
-    tiled(64, 8, true, |u, v| {
+    // Down to one pixel: from afar the gaps between the teeth close, where a coarser pitch would lie about it.
+    tiled(256, 1, true, |u, v| {
         let from_middle = (u - 0.5).abs();
         let rubber = if v < 0.25 {
             true
@@ -571,12 +803,13 @@ mod tests {
         assert_eq!(bar([0.1, 0.1, 0.1]), Design::Block);
         assert_eq!(of("thing", Shape::Cylinder { radius: 0.04, length: 0.1 }), Design::Round);
         assert_eq!(of("gearbox", Shape::Cylinder { radius: 0.04, length: 0.07 }), Design::Gearbox);
-        assert_eq!(of("pulley", Shape::Cylinder { radius: 0.04, length: 0.03 }), Design::Pulley(5));
+        assert_eq!(of("pulley", Shape::Cylinder { radius: 0.04, length: 0.03 }), Design::Pulley(0.005));
         assert_eq!(of("rail", Shape::Box { size: [1.0, 0.02, 0.02] }), Design::Rail);
         assert_eq!(of("carriage", Shape::Box { size: [0.1, 0.1, 0.02] }), Design::Bolted);
         let strip = |width: f64| Shape::Segment { to: [1.0, 0.0, 0.0], width };
         assert_eq!(of("belt", strip(0.02)), Design::Belt);
-        assert_eq!(of("rope", strip(0.02)), Design::Cable);
+        assert_eq!(of("rope", strip(0.02)), Design::Line);
+        assert_eq!(of("motor-cable", strip(0.009)), Design::Line);
         assert_eq!(of("web", strip(0.3)), Design::Sheet);
         assert_eq!(of("rod", strip(0.02)), Design::Rod);
         assert_eq!(of("frame", strip(0.05)), Design::ProfileBeam);
@@ -597,7 +830,7 @@ mod tests {
             assert!(!matches!(bar(id), Design::Profile(_)), "{id}");
         }
         assert_eq!(bar("beam"), Design::Profile(1));
-        assert_eq!(design(&part("column", Shape::Box { size: [0.2, 0.2, 4.0] }), &[]), Design::Block);
+        assert_eq!(design(&part("column", Shape::Box { size: [0.2, 0.2, 4.0] }), &[]), Design::Hollow(1));
         let strip = |id, length| part(id, Shape::Segment { to: [length, 0.0, 0.0], width: 0.03 });
         for (id, expected) in [
             ("rack", Design::Beam),
@@ -640,16 +873,43 @@ mod tests {
         let bar = || Shape::Box { size: [1.4, 0.04, 0.04] };
         assert_eq!(finish_of("beam", bar(), [0.6, 0.62, 0.65]).metallic, 1.0);
         assert_eq!(finish_of("beam", bar(), [0.9, 0.45, 0.1]).metallic, 0.0);
+        // What a machine stands on: a plate is milled, a block that is none is a painted casting.
+        let base = |z| finish_of("base", Shape::Box { size: [0.4, 0.4, z] }, [0.62, 0.64, 0.68]);
+        assert_eq!((base(0.05).grain, base(0.05).metallic), (Grain::Milled, 1.0));
+        assert_eq!((base(0.3).grain, base(0.3).metallic), (Grain::Cast, 0.0));
         let belt = finish_of("belt", Shape::Segment { to: [1.0, 0.0, 0.0], width: 0.02 }, [0.08; 3]);
         assert!(belt.metallic == 0.0 && belt.roughness > 0.7);
         assert_eq!(MEANING.metallic, 0.0);
     }
 
-    /// A texture holds every smaller size of itself: 64 x 64 down to 8 x 8 is 4096 + 1024 + 256 + 64 pixels of 4 bytes.
+    /// What has a Euro container's footprint, 400 by 600 mm, is drawn as one, in a rack on its two angles; a load of 400 by
+    /// 500 mm or half a metre high is none.
+    #[test]
+    fn a_load_the_size_of_a_container_is_one() {
+        let of = |id, size| design(&Part::new(id, Shape::Box { size }, [0.0; 3], [0.5; 3]), &[]);
+        assert!(of("payload", [0.4, 0.6, 0.32]) == Design::Tote(false));
+        assert!(of("payload", [0.6, 0.4, 0.32]) == Design::Tote(false));
+        assert!(of("tote", [0.4, 0.6, 0.405]) == Design::Tote(true));
+        for size in [[0.4, 0.5, 0.32], [0.4, 0.6, 0.5]] {
+            assert!(!matches!(of("payload", size), Design::Tote(_)), "{size:?}");
+        }
+    }
+
+    /// Bare aluminium is as bright as its measured reflectance under the oxide, steel darker, and a part the scene gives half
+    /// the grey a quarter of it (both are squared: the scene's greys are for the screen). By hand: 0.916 * 0.62 = 0.568.
+    #[test]
+    fn a_metal_is_as_bright_as_measured() {
+        let red = |finish: Finish, grey: f32| finish.tint([grey; 3]).to_linear().red;
+        assert!((red(ANODISED, 0.7) - 0.568).abs() < 1e-3 && (red(ANODISED, 0.31) - 0.142).abs() < 1e-3);
+        assert!((red(STEEL, 0.7) - 0.53).abs() < 1e-3);
+        assert_eq!(PAINT.tint([0.9, 0.45, 0.1]), Color::srgb(0.9, 0.45, 0.1));
+    }
+
+    /// A texture holds every smaller size of itself: 256 x 256 down to 1 x 1 is (4^9 - 1) / 3 = 87381 pixels of 4 bytes.
     #[test]
     fn a_texture_brings_its_smaller_sizes() {
         let image = teeth();
-        assert_eq!(image.texture_descriptor.mip_level_count, 4);
-        assert_eq!(image.data.unwrap().len(), 4 * (4096 + 1024 + 256 + 64));
+        assert_eq!(image.texture_descriptor.mip_level_count, 9);
+        assert_eq!(image.data.unwrap().len(), 4 * 87381);
     }
 }

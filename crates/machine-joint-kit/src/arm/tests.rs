@@ -3,7 +3,7 @@
 use super::*;
 
 fn arm(cfg: &Config) -> Arm {
-    assemble(cfg, chain(cfg).unwrap(), cfg.f64s("arm.gear_ratios").unwrap()).unwrap().0
+    assemble(cfg, chain(cfg).unwrap(), cfg.f64s("arm.gear_ratios").unwrap(), 0).unwrap().0
 }
 
 fn edited(default: &str, edits: &[&str]) -> Config {
@@ -86,4 +86,41 @@ fn the_bars_share_of_the_dynamics_is_its_finite_differences() {
             }
         }
     }
+}
+
+/// The links' stress without `effects.link_bending`, from the forces that hold and move the bodies: at every joint the moment
+/// it stands for, over the section's modulus, has the joint's torque M q'' + h as its share about the joint's axis, on a
+/// six-axis arm that swings all its joints with its payload; and between the link's ends the pull and the bending are the
+/// tube's of `strength`'s section (`Section::of_round`: pi / 4 (D^2 - d^2), pi / 32 (D^4 - d^4) / D).
+#[test]
+fn a_links_stress_stands_for_the_joints_torque() {
+    let mut arm = arm(&edited(crate::URDF_ARM.default_config, &["effects.link_bending = false"]));
+    arm.set_payload_attached(true);
+    let (q, qd, qdd) =
+        ([0.3, -0.5, 0.9, 0.4, 0.7, -0.2], [1.0, -0.8, 1.2, 0.5, -1.5, 2.0], [3.0, 5.0, -4.0, 2.0, 6.0, -7.0]);
+    let (mut mass, mut torque) = (vec![0.0; 36], vec![0.0; 6]);
+    arm.dynamics(&q, &qd, &mut mass, &mut torque);
+    (0..6).for_each(|i| torque[i] += (0..6).map(|j| mass[6 * i + j] * qdd[j]).sum::<f64>());
+    let mut scene = Scene::default();
+    arm.scene(&q, &[0.0; 6], &[0.0; 6], &mut scene);
+    let moving = sim_components::chain::Moving { q: &q, qd: &qd, qdd: &qdd, force: &[0.0; 6], push: [0.0; 3] };
+    arm.stresses(moving, &mut scene.parts);
+    let frames = arm.chain.frames(&arm.full(&q));
+    let mut judged = 0;
+    for (body, part) in scene.parts.iter().filter(|p| p.id == "link").skip(1).enumerate() {
+        let (Some(stress), Shape::Segment { to, .. }) = (&part.stress, &part.shape) else { continue };
+        let (outer, wall) = (arm.tubes[body], arm.walls[body]);
+        let modulus = std::f64::consts::PI / 32.0 * (outer.powi(4) - (outer - 2.0 * wall).powi(4)) / outer;
+        let ([x, y, z], [_, bend_y, bend_z, twist]) = (part.strip(*to).0, stress.ends[0]);
+        let moment = add(add(draw_scale(x, 2.0 * twist), draw_scale(y, -bend_z)), draw_scale(z, bend_y));
+        let axis = mul(&frames[body].0, arm.chain.bodies[body].axis);
+        let about = modulus * dot(moment, axis);
+        assert!((about - torque[body]).abs() < 1e-3 * torque[body].abs().max(1.0), "{body}: {about} {}", torque[body]);
+        judged += 1;
+    }
+    assert_eq!(judged, 4);
+}
+
+fn draw_scale(v: V3, by: f64) -> V3 {
+    v.map(|v| v * by)
 }

@@ -55,7 +55,10 @@ const SEALS_LOAD_THE_GEAR_AT_ONCE: &[&str] = &["overhead-crane"];
 fn judge(entry: &'static MachineEntry, seals: bool) -> Option<(f64, f64, f64)> {
     let mut cfg = edited(entry, &["effects.part_heating = true", "effects.thermal_feedback = true"]);
     let friction = if seals { "effects.motor_friction = true" } else { "effects.motor_friction = false" };
-    for switch in ["effects.temperature = true", "effects.gearbox_drag = false", friction] {
+    // No input shaper: one that follows the pose cruises 6e-8 m/s off its speed while another axis moves (the crane's).
+    let switches =
+        ["effects.temperature = true", "effects.gearbox_drag = false", "effects.input_shaping = false", friction];
+    for switch in switches {
         if cfg.bool(switch.split(' ').next().unwrap()).is_ok() {
             cfg.set_text(switch).unwrap();
         }
@@ -134,8 +137,8 @@ fn judge(entry: &'static MachineEntry, seals: bool) -> Option<(f64, f64, f64)> {
     }
     let (id, cold) = (gearbox?, cold?);
     let warm = signal(&sim, &id);
-    // The gearbox's own shortfall 1 - g falls to 0.64088 of itself; a screw's or rack's behind it (efficiency e)
-    // stays. The loss is T w (1 - eta) with the torque into the gearbox set, T w (1 - eta) / eta with the torque
+    // The gearbox's own shortfall 1 - g falls to 0.64088 of itself; that of a screw, a rack or a crane's driven wheel behind
+    // it (efficiency e) stays: with the stacker crane's wheel of 98 % behind 96 % the ratio is 0.751 to 0.762. The loss is T w (1 - eta) with the torque into the gearbox set, T w (1 - eta) / eta with the torque
     // out of it set, eta = g e; the ratio warm to cold lies between the two (by hand 0.6409 and 0.6338 for a
     // gearbox of 97 %, 0.6409 and 0.5724 for a strain wave gear's 75 %).
     // The gearbox's own efficiency, `[gearbox.<motor>]` over `[gearbox]` where its motor has its own (an arm on a
@@ -147,12 +150,13 @@ fn judge(entry: &'static MachineEntry, seals: bool) -> Option<(f64, f64, f64)> {
     let slides = sim.signal_infos().iter().any(|s| s.id == format!("joint.{motor}.force") && s.unit == "N");
     // An arm's heated gearboxes are those of its turning joints, with nothing behind them, as the parallel
     // SCARA's first (its screw is the quill's) and the wafer handler's arm (its screw is the lift's).
-    let e =
-        if !slides && (cfg.get("arm.gear_ratios").is_ok() || ["parallel-scara", "wafer-handler"].contains(&entry.id)) {
-            1.0
-        } else {
-            ["rack.efficiency", "screw.efficiency"].iter().find_map(|k| cfg.f64(k).ok()).unwrap_or(1.0)
-        };
+    let e = if !slides
+        && (cfg.get("arm.gear_ratios").is_ok() || ["parallel-scara", "wafer-handler"].contains(&entry.id))
+    {
+        1.0
+    } else {
+        ["rack.efficiency", "screw.efficiency", "travel.efficiency"].iter().find_map(|k| cfg.f64(k).ok()).unwrap_or(1.0)
+    };
     let warm_eta = (1.0 - 0.64088 * (1.0 - g)) * e;
     let (input_set, output_set) =
         ((1.0 - warm_eta) / (1.0 - g * e), (1.0 - warm_eta) / warm_eta / ((1.0 - g * e) / (g * e)));
@@ -215,10 +219,17 @@ fn a_winding_started_warm_loses_the_hand_calculated_copper_power_at_its_settled_
         let cfg = edited(
             entry,
             &[
-                "motor.rated_current_a = 0.5",
-                "motor.stall_current_a = 0.5",
-                &format!("effects.thermal_warm_start = {warm}"),
-            ],
+                &machine_single_axis::HAND_VALUES[..],
+                &[
+                    "effects.gearbox_drag = false",
+                    "effects.gearbox_lost_motion = false",
+                    "effects.motor_stiction = false",
+                    "motor.rated_current_a = 0.5",
+                    "motor.stall_current_a = 0.5",
+                    &format!("effects.thermal_warm_start = {warm}"),
+                ],
+            ]
+            .concat(),
         );
         let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
         let copper =
@@ -417,20 +428,30 @@ fn jumping_teeth_fail_the_check_and_close_the_energy_budget() {
 #[test]
 fn a_span_vibrates_at_its_string_frequency_and_a_cruise_on_resonance_fails() {
     let entry = &machine_single_axis::ENTRY;
-    let sim = Sim::new(entry, &edited(entry, &["effects.belt_span_vibration = true"])).unwrap();
+    let sim = Sim::new(
+        entry,
+        &edited(entry, &[&machine_single_axis::HAND_VALUES[..], &["effects.belt_span_vibration = true"]].concat()),
+    )
+    .unwrap();
     for (i, by_hand) in [(1, 109.5445), (2, 21.06625), (3, 26.08203)] {
         let f = signal(&sim, &format!("belt.span.{i}.frequency"));
         assert!((f - by_hand).abs() < 1e-3, "span {i}: {f} Hz against {by_hand} Hz");
     }
     assert_eq!(signal(&sim, "belt.span_detuning"), 1.0);
     let gantry = &machine_t_gantry::ENTRY;
-    let cfg = edited(gantry, &["effects.belt_span_vibration = true"]);
+    let cfg = sim_core::testkit::by_hand(edited(
+        gantry,
+        &[&machine_t_gantry::HAND_VALUES[..], &["effects.belt_span_vibration = true"]].concat(),
+    ));
     let sim = Sim::new(gantry, &cfg).unwrap();
     let (z, t1) = (cfg.f64s("start.pose").unwrap()[1], signal(&sim, "belt.1.tension"));
     let by_hand = (t1 / 0.1f64).sqrt() / (2.0 * (0.15 + z));
     assert!((signal(&sim, "belt.span.1.frequency") - by_hand).abs() < 1e-9 * by_hand);
     let judged = |mass: &str| {
-        let cfg = edited(entry, &["effects.belt_span_vibration = true", mass]);
+        let cfg = edited(
+            entry,
+            &[&machine_single_axis::HAND_VALUES[..], &["effects.belt_span_vibration = true", mass]].concat(),
+        );
         let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
         verdicts(&cfg, &load).unwrap().into_iter().find(|v| v.check == "belt-span-resonance").unwrap()
     };

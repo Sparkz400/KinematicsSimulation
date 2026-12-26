@@ -275,6 +275,8 @@ auf 1e-8 des größten Moments.
 
 **Entwurfsentscheidung: Verhältnisse statt neuer Schlüssel.** Jeder abhängige Wert wird mit dem Verhältnis neu zu alt
 multipliziert. Unveränderte Maße lassen die Konfiguration damit Bit für Bit gleich, und keine ausgelieferte Zahl verschiebt sich.
+(Die Zahlen der Tabelle sind die vom 22. Dezember 2026; seit dem 24. Dezember ist der Arm ein Rohr mit Naben, `[design]` der
+Konfiguration trennt beide Anteile.)
 
 | Wert am 3-Arm-Delta | Gesetz mit λ = L′/L | 0,4 m → 0,5 m |
 | --- | --- | --- |
@@ -432,7 +434,7 @@ Alles liegt in Dateien auf dem Rechner der Firma. Kein Server, kein Konto, keine
 - Unter der 3D-Ansicht ein Balken je Segment, Länge aus `CyclePlan`, wo der `None` liefert aus dem letzten Lauf.
 - Bearbeiten: Ziel als Zahl, Pause durch Ziehen am Rand, Last ja/nein, Warten und Ventile, Reihenfolge durch Ziehen, Verdoppeln, Löschen. Heute
   gehen nur Ziele setzen, verschieben und löschen.
-- Alles schreibt über `write_segments` (`model.rs:1875`), damit Rückgängig und Speichern ohne Zusatz funktionieren.
+- Alles schreibt über `write_segments` (`model/edit.rs`), damit Rückgängig und Speichern ohne Zusatz funktionieren.
 - Zeiger läuft mit; Klick auf einen Balken zeigt das Segment in 3D. Farbe nach dem, was begrenzt (G1).
 - Greifen ohne Ablegen, Ablegen ohne Greifen und unerreichbare Ziele werden am Balken markiert, bevor der Zyklus startet.
 - Der veraltete Satz „The cycle itself cannot be edited in the app“ im Handbuch wird ersetzt.
@@ -482,7 +484,7 @@ Zwei Fragen, zwei Rechnungen:
 2. **Was hilft am meisten?** Eine Hebelliste je Maschine (die Maße aus B1, Last, Grenzen, Pausen, Übersetzung, nächstgrößerer Motor).
    Jeder Hebel wird einzeln um einen sinnvollen Schritt geändert, neu simuliert und nach Gewinn sortiert: „Last −10 %: Takt −4 %, Reserve +9 %“.
 
-- Baut auf `sensitivity` (`analysis.rs:4652`), aber über Hebel statt über Unsicherheiten, und mit den Maßgesetzen aus B1. Bei 15 Hebeln sind es rund 30
+- Baut auf `sensitivity` (`analysis/bands.rs`), aber über Hebel statt über Unsicherheiten, und mit den Maßgesetzen aus B1. Bei 15 Hebeln sind es rund 30
   Läufe, am Delta also wenige Sekunden.
 - Scheitert eine Prüfung, dreht sich die Frage: „Was macht sie grün?“
 - Antwort als Sätze plus „Übernehmen“ (rückgängig machbar). Steht im Expertenmodus, im einfachen Modus und im Bericht.

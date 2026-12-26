@@ -28,6 +28,9 @@
 //! I_b = I_arm + L_a^2 (m_elbow + r m_fb)
 //! ```
 //!
+//! With effects.forearm_inertia (on as shipped) each pair is the slender rod it is, of the kinetic energy
+//! m_fb (v_e^2 + v_e . v_p + v_p^2) / 6: a third of its mass at each end and the ends' coupling (`load`).
+//!
 //! Gravity acts along -z, out of the plane, on the joints' bearings: it gives the arms no torque. Each arm's joint is a
 //! `RotaryJoint`, elastic or rigid (effects.joint_elasticity). The Z stroke and the tool's turn are rigid
 //! `RotaryJoint`s from their motors' own config (`[motor.<id>]`, `[gearbox.<id>]`): the stroke's nut lifts the
@@ -77,9 +80,32 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(ParallelScara::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 10] = [
+    "mass.upper_arm_inertia_kgm2 = 0.064",
+    "mass.upper_arm_kg = 1.2",
+    "mass.upper_arm_cg_m = 0.2",
+    "screw.nominal_diameter_m = 0.016",
+    "screw.root_diameter_m = 0.0135",
+    "screw.nut_stiffness_n_m = 2.0e+08",
+    "screw.preload_n = 200.0",
+    "screw.dynamic_load_rating_n = 7000.0",
+    "screw.static_load_rating_n = 12000.0",
+    "screw.max_dn = 70000.0",
+];
+
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -275,10 +301,11 @@ pub struct ParallelScara {
     arm_moment: f64,
     g: f64,
     m_platform: f64,
-    /// Each forearm pair's mass and the share of it the inertia puts at the elbow, for the frame momentum (the rods'
-    /// own, `frame_momentum`).
+    /// Each forearm pair's mass, the shares of it the inertia puts at the elbow and at the plate, and the mass that
+    /// couples the two (effects.forearm_inertia: a sixth of the pair's; 0 lumped).
     m_forearms: f64,
-    forearm_share: f64,
+    forearm_shares: [f64; 2],
+    m_coupled: f64,
     m_payload: f64,
     /// The share of the payload carried (`Machine::set_payload_share`), 0 to 1.
     payload_share: f64,
@@ -421,7 +448,7 @@ impl ParallelScara {
         if range.0 >= range.1 {
             return Err(ConfigError::Invalid("axis.c.max_angle_deg".into()));
         }
-        let joint = RotaryJoint::with(&own, friction, HardStop { stiffness: 0.0, damping: 0.0 }, range)?;
+        let joint = RotaryJoint::with(&own, friction, HardStop::NONE, range)?;
         let extra = Extra {
             elastic: cfg.bool("effects.joint_elasticity")?,
             joint,
@@ -468,7 +495,11 @@ impl ParallelScara {
         }
         let i_arm = cfg.positive("mass.upper_arm_inertia_kgm2")?;
         let (m_elbow, m_fb) = (cfg.non_negative("mass.elbow_kg")?, cfg.non_negative("mass.forearm_pair_kg")?);
-        let elbow = m_elbow + share * m_fb;
+        // A slender rod's kinetic energy m (v_e^2 + v_e . v_p + v_p^2) / 6: a third of it at each end and a coupling.
+        // Off where a config written before 24 December 2026 does not name it.
+        let rods = cfg.get("effects.forearm_inertia").is_ok() && cfg.bool("effects.forearm_inertia")?;
+        let (shares, m_coupled) = if rods { ([1.0 / 3.0; 2], m_fb / 6.0) } else { ([share, 1.0 - share], 0.0) };
+        let elbow = m_elbow + shares[0] * m_fb;
         let (half_width, top) = (cfg.positive("workspace.half_width_m")?, cfg.f64("workspace.near_y_m")?);
         let (edge, centre) = (cfg.positive("workspace.depth_edge_m")?, cfg.positive("workspace.depth_centre_m")?);
         if centre < edge {
@@ -518,9 +549,10 @@ impl ParallelScara {
             // frame's momentum takes it.
             arm_moment: cfg.positive("mass.upper_arm_kg")? * cfg.non_negative("mass.upper_arm_cg_m")? + la * elbow,
             g,
-            m_platform: cfg.positive("mass.platform_kg")? + 2.0 * (1.0 - share) * m_fb + carried,
+            m_platform: cfg.positive("mass.platform_kg")? + 2.0 * shares[1] * m_fb + carried,
             m_forearms: m_fb,
-            forearm_share: share,
+            forearm_shares: shares,
+            m_coupled,
             m_payload,
             payload_share: 1.0,
             brake_engaged: false,
@@ -583,7 +615,7 @@ impl ParallelScara {
     /// lambda + k_1 k_2 = 0, w^2 = lambda, lowest first; each with its shape v from (K - lambda M) v = 0 and the damping
     /// ratio v'Cv / (2 w v'Mv), C = diag(c_1, c_2) (as `sim-netlist`'s spatial delta takes it). Empty in the rigid model
     /// or out of reach.
-    fn plane_modes(&self, tool: &[f64], small: bool) -> Vec<sim_core::Mode> {
+    fn plane_modes(&self, tool: &[f64], small: bool) -> Vec<(sim_core::Mode, V2)> {
         let Some(t) = self.legs.inverse([tool[0], tool[1]]).filter(|_| self.elastic) else { return Vec::new() };
         let (m, _) = self.load(t, [0.0; 2]);
         let k: V2 = std::array::from_fn(|i| spring(&self.joints[i].gearbox, small));
@@ -595,30 +627,37 @@ impl ParallelScara {
                 let v = mode_vector(k, &m, lambda);
                 let w = lambda.sqrt();
                 let damped: f64 = (0..2).map(|i| self.joints[i].gearbox.damping * v[i] * v[i]).sum();
-                sim_core::Mode { hz: w / std::f64::consts::TAU, damping: damped / (2.0 * w * dot(v, mul(&m, v))) }
+                let damping = damped / (2.0 * w * dot(v, mul(&m, v)));
+                (sim_core::Mode { hz: w / std::f64::consts::TAU, damping }, v)
             })
             .into_iter()
-            .filter(|mode| mode.hz.is_finite())
+            .filter(|(mode, _)| mode.hz.is_finite())
             .collect()
     }
 
     /// With elastic gearboxes: the plane's two (`plane_modes`), and the stroke's carriage on its screw and the tool on
     /// its turn gearbox, each with its rotor held, sqrt(K / m) / 2 pi, K the gearbox's stiffness at the joint (the
     /// screw's and the coupling's in series, N/m) and m what it moves, damping ratio c / (2 sqrt(K m)); lowest first.
-    /// `small`: with the hysteresis stiffness (`spring`).
-    fn modes_at(&self, tool: &[f64], small: bool) -> Vec<sim_core::Mode> {
-        let mut modes = self.plane_modes(tool, small);
+    /// `small`: with the hysteresis stiffness (`spring`). Each with its shape in the state.
+    fn modes_at(&self, tool: &[f64], small: bool) -> Vec<(sim_core::Mode, Vec<f64>)> {
+        let shape = |at: usize, moves: &[f64]| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[at..at + moves.len()].copy_from_slice(moves);
+            shape
+        };
+        let mut modes: Vec<_> = self.plane_modes(tool, small).into_iter().map(|(m, v)| (m, shape(0, &v))).collect();
         if self.elastic {
             modes.extend(self.extras.iter().enumerate().map(|(e, x)| {
                 let (k, m) = (spring(&x.joint.gearbox.at(tool[2 + e]), small), x.mass(self.payload_share));
-                sim_core::Mode {
+                let mode = sim_core::Mode {
                     hz: (k / m).sqrt() / std::f64::consts::TAU,
                     damping: x.joint.gearbox.at(tool[2 + e]).damping_at((k / m).sqrt()) / (2.0 * (k * m).sqrt()),
-                }
+                };
+                (mode, shape(self.planar_len() + self.extra_len() * e, &[1.0]))
             }));
         }
-        modes.retain(|mode| mode.hz.is_finite());
-        modes.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        modes.retain(|(mode, _)| mode.hz.is_finite());
+        modes.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
         modes
     }
 
@@ -668,16 +707,26 @@ impl ParallelScara {
             .unwrap_or(([f64::NAN; 2], [[f64::NAN; 2]; 2]))
     }
 
-    /// The load's mass matrix M and the velocity term m_nt J^T J' theta' at arm angles t and speeds w.
+    /// The load's mass matrix M and the velocity term m_nt J^T J' theta' at arm angles t and speeds w; the rods' coupling
+    /// m_c v_e . v_p adds m_c (E^T J + J^T E) and m_c (E^T J' theta' + J^T sum c_i'' theta_i'^2), E's columns c_i'.
     fn load(&self, t: V2, w: V2) -> (M2, V2) {
         let (p, j) = self.pose(t);
         let jt = transpose(&j);
-        let m = self.m_nt();
+        let (m, mc) = (self.m_nt(), self.m_coupled);
+        let [e0, e1] = [0, 1].map(|i| self.legs.elbow(i, t[i]));
+        let e = [e0[1], e1[1]];
         let mass: M2 = std::array::from_fn(|r| {
-            std::array::from_fn(|c| m * dot(jt[r], jt[c]) + if r == c { self.arm_inertia } else { 0.0 })
+            std::array::from_fn(|c| {
+                m * dot(jt[r], jt[c])
+                    + mc * (dot(e[r], jt[c]) + dot(jt[r], e[c]))
+                    + if r == c { self.arm_inertia } else { 0.0 }
+            })
         });
         let pv = mul(&j, w);
-        let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| mul(&jt, a.map(|v| m * v)));
+        let turned: V2 = std::array::from_fn(|i| e0[2][i] * w[0] * w[0] + e1[2][i] * w[1] * w[1]);
+        let velocity = self.legs.velocity_term(t, p, w, pv).map_or([f64::NAN; 2], |a| {
+            std::array::from_fn(|r| m * dot(jt[r], a) + mc * (dot(e[r], a) + dot(jt[r], turned)))
+        });
         (mass, velocity)
     }
 
@@ -959,7 +1008,8 @@ impl Machine for ParallelScara {
         // sixth at each end and two thirds at the middle give a rod's momentum, first moment and angular momentum. What
         // the split puts at the elbow and at the plate beyond those sixths:
         let (la, m_fb) = (self.legs.la, self.m_forearms);
-        let (at_elbow, at_plate) = ((self.forearm_share - 1.0 / 6.0) * m_fb, (5.0 / 6.0 - self.forearm_share) * m_fb);
+        let (at_elbow, at_plate) =
+            ((self.forearm_shares[0] - 1.0 / 6.0) * m_fb, (self.forearm_shares[1] - 1.0 / 6.0) * m_fb);
         add_point(&mut f, plate - 2.0 * at_plate, [p[0], p[1], plane], [pv[0], pv[1], 0.0]);
         for k in 0..2 {
             let (side, (sin, cos)) = (SIDE[k], t[k].sin_cos());
@@ -1196,7 +1246,7 @@ impl Machine for ParallelScara {
         }
     }
 
-    /// With the speed: θ̇ = J⁻¹ ṗ, θ̈ = J⁻¹ (p̈ − J_x⁻¹ w), and at the arm I_b θ̈ + m_nt Jᵀ p̈, over the ratio,
+    /// With the speed: θ̇ = J⁻¹ ṗ, θ̈ = J⁻¹ (p̈ − J_x⁻¹ w), and at the arm M θ̈ and the velocity term (`load`), over the ratio,
     /// plus the rotor's own J_rotor i θ̈.
     fn feedforward_torque_moving(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut [f64]) {
         let p = [pos[0], pos[1]];
@@ -1207,11 +1257,11 @@ impl Machine for ParallelScara {
         let w = mul(&inv, pv);
         let bend = self.legs.velocity_term(t, p, w, pv).unwrap_or([f64::NAN; 2]);
         let arm_acc = mul(&inv, [pa[0] - bend[0], pa[1] - bend[1]]);
-        let force = transpose(&j).map(|column| self.m_nt() * dot(column, pa));
+        let (mass, velocity) = self.load(t, w);
+        let at_arm = mul(&mass, arm_acc);
         for k in 0..2 {
             let joint = &self.joints[k];
-            out[k] = (self.arm_inertia * arm_acc[k] + force[k]) / joint.ratio()
-                + joint.rotor_inertia * joint.ratio() * arm_acc[k];
+            out[k] = (at_arm[k] + velocity[k]) / joint.ratio() + joint.rotor_inertia * joint.ratio() * arm_acc[k];
         }
         // The stroke and the turn are linear: nothing for the speed.
         for (e, x) in self.extras.iter().enumerate() {
@@ -1310,11 +1360,14 @@ impl Machine for ParallelScara {
 
     /// With elastic gearboxes, the motors held (`modes_at`), lowest first.
     fn modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(sim_core::Mode, Vec<f64>)> {
         self.modes_at(tool_pose, false)
     }
     /// `modes` with the gearboxes' hysteresis stiffness added (K1 + sigma): the frequencies of a small ringing.
     fn modes_small_amplitude(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
-        self.modes_at(tool_pose, true)
+        self.modes_at(tool_pose, true).into_iter().map(|(mode, _)| mode).collect()
     }
     /// With effects.joint_elasticity: per arm its gearbox's spring between the rotor and the rest of the motor's rigid
     /// inertia at the pose (`RotaryJoint::train`); the stroke's and the turn's trains are left out.
@@ -1330,7 +1383,7 @@ impl Machine for ParallelScara {
 
     /// The plane's lowest mode, which an input shaper on the path is for; the stroke's and the turn's are in `modes`.
     fn resonance_hz(&self, tool_pose: &[f64]) -> Option<f64> {
-        self.plane_modes(tool_pose, false).first().map(|m| m.hz)
+        self.plane_modes(tool_pose, false).first().map(|(m, _)| m.hz)
     }
 
     /// The mode of `resonance_hz` and its shape: the arms' angles along its eigenvector v of (K - lambda M) v = 0

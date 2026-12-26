@@ -30,13 +30,16 @@
 //! the machine's body that carries it. At right angles to the linear axes that carry it that is all of it; along one, or on a
 //! compliant base, the piston's momentum acts back on them and their acceleration on the piston (`servo::Ride`). On a
 //! rotary axis it is refused (`along_carrying_axis`): it would turn the cylinder, whose incline is fixed.
-//! `servo` has the proportional valve and the position loop that makes a cylinder a tool axis.
+//! `servo` has the proportional valve and the position loop that makes a cylinder a tool axis, `oil` the same cylinder with oil
+//! in place of the air (`medium = "oil"`): hydraulics.
 
 use crate::mech::HardStop;
 use sim_core::{AxisInfo, BeltSection, FrictionContact, MotorInfo, ThermalPart};
 use sim_core::{Config, ConfigError, Machine, RatingCheck, Scene, SignalInfo};
 
+pub mod oil;
 pub mod servo;
+use oil::Oil;
 use servo::{KEPT, Kept, RIDDEN, Ride, Servo, Spool};
 
 /// Gas constant of air, J/(kg K), and its ratio of specific heats.
@@ -319,6 +322,8 @@ pub struct Cylinder {
     /// A proportional valve in place of the one that switches, and the position loop on it.
     spool: Option<Spool>,
     servo: Option<Servo>,
+    /// Oil in the chambers in place of air, and its power unit.
+    oil: Option<Oil>,
     ride: Ride,
     track: Track,
     /// The valve's spool sticks (`valve.<id>/stuck`).
@@ -361,11 +366,24 @@ impl Cylinder {
         let at = |k: &str| format!("{path}.{k}");
         let pos = |k: &str| cfg.positive(&at(k));
         let nonneg = |k: &str| cfg.non_negative(&at(k));
+        let hydraulic = match cfg.get(&at("medium")) {
+            Err(_) => false,
+            Ok(_) => match text(cfg, &at("medium"))? {
+                "air" => false,
+                "oil" => true,
+                _ => return Err(ConfigError::Invalid(at("medium"))),
+            },
+        };
+        // What an oil cylinder's table does not have: its flows are `oil`'s.
+        let of_air = |k: &str| if hydraulic { Ok(0.0) } else { nonneg(k) };
         let ratio = |k: &str| -> Result<f64, ConfigError> {
             let b = cfg.non_negative(&at(k))?;
             if b < 0.95 { Ok(b) } else { Err(ConfigError::Invalid(at(k))) }
         };
-        let flow = |c: &str, b: &str| -> Result<Flow, ConfigError> { Ok(Flow::new(pos(c)?, ratio(b)?)) };
+        const OPEN: Flow = Flow { c: 1.0, b: 0.0 };
+        let flow = |c: &str, b: &str| -> Result<Flow, ConfigError> {
+            if hydraulic { Ok(OPEN) } else { Ok(Flow::new(pos(c)?, ratio(b)?)) }
+        };
         let (d, rod) = (pos("piston_diameter_m")?, pos("rod_diameter_m")?);
         if rod >= d {
             return Err(ConfigError::Invalid(at("rod_diameter_m")));
@@ -389,14 +407,12 @@ impl Cylinder {
             _ => return Err(ConfigError::Invalid(at("start"))),
         };
         let (valve, tube) = (flow("valve_c_dm3_s_bar", "valve_b")?, flow("tube_c_dm3_s_bar", "tube_b")?);
-        let throttle_b = ratio("throttle_b")?;
         // During the extend stroke the rod chamber exhausts: its throttle is the one that sets the extend speed.
-        let throttles = [
-            Flow::new(pos("throttle_retract_c_dm3_s_bar")?, throttle_b),
-            Flow::new(pos("throttle_extend_c_dm3_s_bar")?, throttle_b),
-        ];
+        let throttles =
+            [flow("throttle_retract_c_dm3_s_bar", "throttle_b")?, flow("throttle_extend_c_dm3_s_bar", "throttle_b")?];
         let bleed = flow("cushion_bleed_c_dm3_s_bar", "cushion_bleed_b")?;
-        let cushion = if cfg.bool("effects.cylinder_cushion")? { nonneg("cushion_length_m")? } else { 0.0 };
+        let cushion =
+            if !hydraulic && cfg.bool("effects.cylinder_cushion")? { nonneg("cushion_length_m")? } else { 0.0 };
         if cushion > 0.5 * stroke {
             return Err(ConfigError::Invalid(at("cushion_length_m")));
         }
@@ -415,6 +431,10 @@ impl Cylinder {
         let seal = cfg.bool("effects.cylinder_friction")?.then_some(seal);
         let temperature = pos("ambient_temperature_k")?;
         let proportional = text(cfg, &at("valve"))? == "proportional";
+        if hydraulic && !proportional {
+            return Err(ConfigError::Invalid(at("valve")));
+        }
+        let oil = hydraulic.then(|| Oil::from_config(cfg, path, ambient, supply)).transpose()?;
         let spool = proportional.then(|| Spool::from_config(cfg, path, [valve, tube, bleed], throttles)).transpose()?;
         let cylinder = Self {
             id: id.to_string(),
@@ -431,8 +451,8 @@ impl Cylinder {
             supply,
             ambient,
             temperature,
-            heat_transfer: nonneg("heat_transfer_w_k")?,
-            leak: nonneg("seal_leak_c_dm3_s_bar")? * DM3_S_BAR * RHO0,
+            heat_transfer: of_air("heat_transfer_w_k")?,
+            leak: of_air("seal_leak_c_dm3_s_bar")? * DM3_S_BAR * RHO0,
             closed_centre,
             // The spool of a proportional valve takes its own time.
             switch_time: if proportional { 0.0 } else { nonneg("valve_switch_time_s")? },
@@ -441,18 +461,23 @@ impl Cylinder {
             // The cushion's bleed screw sits behind the port's meter-out throttle, so that is in series too.
             bleed: throttles.map(|t| Flow::series(&[valve, tube, bleed, t])),
             cushion,
-            stops: HardStop { stiffness: pos("stop_stiffness_n_m")?, damping: nonneg("stop_damping_n_s_m")? },
+            stops: HardStop {
+                stiffness: pos("stop_stiffness_n_m")?,
+                damping: nonneg("stop_damping_n_s_m")?,
+                ..HardStop::NONE
+            },
             seal,
             load: cfg.f64(&at("load_force_n"))?,
             sensor_band: pos("sensor_band_m")?,
             sensor_delay: nonneg("sensor_delay_s")?,
             start_extended,
-            rated_cushion_energy: pos("rated_cushion_energy_j")?,
+            rated_cushion_energy: if hydraulic { f64::INFINITY } else { pos("rated_cushion_energy_j")? },
             load_factor_limit: pos("load_factor_limit")?,
             path: path.to_string(),
-            compressor_j_per_kg: nonneg("compressor_energy_kwh_m3")? * 3.6e6 / RHO0,
+            compressor_j_per_kg: of_air("compressor_energy_kwh_m3")? * 3.6e6 / RHO0,
             spool,
             servo: None,
+            oil,
             ride: Ride::default(),
             track: Track::default(),
             stuck: false,
@@ -499,17 +524,21 @@ impl Cylinder {
         let widest = self.inflow.c.max(self.outflow[0].c).max(self.outflow[1].c);
         let slope = [self.inflow, self.outflow[0], self.outflow[1]].iter().map(Flow::end_slope).fold(0.0, f64::max);
         let m = self.mass;
-        let mut out = vec![
-            ("flow", KAPPA * R * self.temperature * RHO0 * widest * slope / small),
-            (
-                "air spring",
-                (KAPPA * self.supply * (self.a1 * self.a1 / self.dead[0]).max(self.a2 * self.a2 / self.dead[1]) / m)
-                    .sqrt(),
-            ),
-            ("end stop", (self.stops.stiffness / m).sqrt().max(self.stops.damping / m)),
-            ("heat transfer", self.heat_transfer * (KAPPA - 1.0) * self.temperature / (self.ambient * small)),
-            ("seal leak", KAPPA * R * self.temperature * self.leak / small),
-        ];
+        let gas = || {
+            vec![
+                ("flow", KAPPA * R * self.temperature * RHO0 * widest * slope / small),
+                (
+                    "air spring",
+                    (KAPPA * self.supply * (self.a1 * self.a1 / self.dead[0]).max(self.a2 * self.a2 / self.dead[1])
+                        / m)
+                        .sqrt(),
+                ),
+                ("heat transfer", self.heat_transfer * (KAPPA - 1.0) * self.temperature / (self.ambient * small)),
+                ("seal leak", KAPPA * R * self.temperature * self.leak / small),
+            ]
+        };
+        let mut out = self.oil.as_ref().map_or_else(gas, |oil| self.oil_stiffest(oil));
+        out.push(("end stop", (self.stops.stiffness / m).sqrt().max(self.stops.damping / m)));
         if let Some(s) = &self.spool {
             out.push(("valve spool", s.omega()));
         }
@@ -526,6 +555,9 @@ impl Cylinder {
 
     /// Pressure and temperature of both chambers at state `s` (this cylinder's).
     pub fn gas(&self, s: &[f64]) -> [[f64; 2]; 2] {
+        if self.oil.is_some() {
+            return [[s[oil::P1], s[oil::P2]], [self.temperature; 2]];
+        }
         let v = self.volumes(s[X]);
         let p = [(KAPPA - 1.0) * s[U1] / v[0], (KAPPA - 1.0) * s[U2] / v[1]];
         [p, [p[0] * v[0] / (s[M1] * R), p[1] * v[1] / (s[M2] * R)]]
@@ -609,14 +641,24 @@ impl Cylinder {
     pub fn derivatives_with(&self, s: &[f64], command: f64, out: &mut [f64]) {
         let [p, t] = self.gas(s);
         let (x, v) = (s[X], s[V]);
-        let f = self.flows(s, if self.spool.is_some() { s[SPOOL] } else { command });
-        let dv = [self.a1 * v, -self.a2 * v];
-        let heat = [0, 1].map(|i| self.heat_transfer * (self.temperature - t[i]));
-        let enthalpy = f.enthalpy;
         let seal = self.seal_force(v, p);
         let stop = self.stops.force(x, v, self.stroke);
         out[X] = v;
         out[V] = (self.pressure_force(p) - seal + stop) / self.moved() - self.ride.felt();
+        out[LOSS] = seal * v + self.stops.loss_power(x, v, self.stroke);
+        [out[SPOOL], out[SPOOL_SPEED]] = match &self.spool {
+            // (A spool that sticks stays where it is, and what speed it had is gone.)
+            Some(v) if self.stuck => [0.0, -v.omega() * s[SPOOL_SPEED]],
+            Some(v) => v.rates(s[SPOOL], s[SPOOL_SPEED], command),
+            None => [0.0; 2],
+        };
+        if let Some(oil) = &self.oil {
+            return self.oil_rates(oil, s, out);
+        }
+        let f = self.flows(s, if self.spool.is_some() { s[SPOOL] } else { command });
+        let dv = [self.a1 * v, -self.a2 * v];
+        let heat = [0, 1].map(|i| self.heat_transfer * (self.temperature - t[i]));
+        let enthalpy = f.enthalpy;
         // Past the piston seal: air from the chamber of higher pressure to the other, at the temperature it leaves with.
         let past = self.leak * (p[0] - p[1]);
         let carried = CP * past * if past > 0.0 { t[0] } else { t[1] };
@@ -628,13 +670,6 @@ impl Cylinder {
         out[H_IN] = f.supply_enthalpy;
         out[H_OUT] = f.exhaust_enthalpy;
         out[HEAT] = heat[0] + heat[1];
-        out[LOSS] = seal * v + self.stops.loss_power(x, v, self.stroke);
-        [out[SPOOL], out[SPOOL_SPEED]] = match &self.spool {
-            // (A spool that sticks stays where it is, and what speed it had is gone.)
-            Some(v) if self.stuck => [0.0, -v.omega() * s[SPOOL_SPEED]],
-            Some(v) => v.rates(s[SPOOL], s[SPOOL_SPEED], command),
-            None => [0.0; 2],
-        };
     }
 
     /// At rest in the end the valve holds it at: the driven chamber at the supply pressure, the other at ambient, the
@@ -660,6 +695,11 @@ impl Cylinder {
         let v = self.volumes(x);
         let mut s = [0.0; STATES];
         s[X] = x;
+        if let Some(oil) = &self.oil {
+            self.oil_rest(oil, p, &mut s);
+            state.extend(s);
+            return;
+        }
         s[M1] = p[0] * v[0] / (R * self.temperature);
         s[U1] = p[0] * v[0] / (KAPPA - 1.0);
         s[M2] = p[1] * v[1] / (R * self.temperature);
@@ -767,6 +807,17 @@ impl Cylinder {
     }
 
     fn signals(&self, s: &[f64], out: &mut Vec<f64>) {
+        match &self.oil {
+            Some(oil) => self.oil_signals(oil, s, out),
+            None => self.air_signals(s, out),
+        }
+        self.servo_signals(s, out);
+        if !self.ride.along.is_empty() {
+            out.push(self.ride.force());
+        }
+    }
+
+    fn air_signals(&self, s: &[f64], out: &mut Vec<f64>) {
         let [p, t] = self.gas(s);
         let f = self.flows(s, self.valve_at(s));
         let tr = &self.track;
@@ -795,17 +846,14 @@ impl Cylinder {
             tr.settling,
             self.load_factor(),
         ]);
-        self.servo_signals(s, out);
-        if !self.ride.along.is_empty() {
-            out.push(self.ride.force());
-        }
     }
 
     /// Its signals' names and units.
     fn signal_names(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
         let servo = if self.servo.is_some() { &servo::SERVO_SIGNALS[..] } else { &[] };
         let reaction = (!self.ride.along.is_empty()).then_some(("reaction", "N"));
-        SIGNALS.into_iter().chain(servo.iter().copied()).chain(reaction)
+        let own = if self.oil.is_some() { &oil::SIGNALS[..] } else { &SIGNALS[..] };
+        own.iter().copied().chain(servo.iter().copied()).chain(reaction)
     }
 
     /// Its checks: name, signal, the key of its limit and the limit.
@@ -817,9 +865,13 @@ impl Cylinder {
                 let own = Self::SERVO_CHECKS.iter().zip(s.limits);
                 out.extend(own.map(|(&(check, signal, key), limit)| (check, signal, key, limit)));
             }
+            None if self.oil.is_some() => {}
             None => {
                 out.insert(0, ("cushion-energy", "impact_energy", "rated_cushion_energy_j", self.rated_cushion_energy))
             }
+        }
+        if let Some(oil) = &self.oil {
+            out.extend(self.oil_checks(oil));
         }
         out
     }
@@ -837,6 +889,8 @@ pub struct Pneumatic {
     push: Vec<f64>,
     /// The cylinders' own there, as the last step's end left them (`load`).
     carried: Vec<f64>,
+    /// Where the hydraulic power unit is drawn, and how long its hoses are, m.
+    unit: Option<([f64; 3], f64)>,
 }
 
 /// The signal of the power the cylinders' pistons take out of what carries them.
@@ -892,7 +946,6 @@ pub fn attach(
             }
             let axis = AxisInfo { min: 0.0, max: c.stroke, ..axis.clone() };
             c.servo = Some(Servo::from_config(cfg, &n.values)?);
-            c.servo_ready();
             axes.push(axis);
             driven.push(k);
         }
@@ -908,7 +961,34 @@ pub fn attach(
         cylinders[k].servo_at(*x);
     }
     let (inner_base_signals, carried) = (signals.len(), vec![0.0; push.len()]);
-    Ok(Box::new(Pneumatic { inner_base_signals, inner: machine, cylinders, axes, driven, push, carried }))
+    let unit = cylinders.iter().find(|c| c.oil.is_some()).and_then(|c| unit_place(machine.as_mut(), c));
+    Ok(Box::new(Pneumatic { inner_base_signals, inner: machine, cylinders, axes, driven, push, carried, unit }))
+}
+
+/// Where the power unit of the hydraulic cylinder `c` stands: behind the machine, in the middle of where its first axis takes
+/// the cylinder, its feet a little lower than anything goes, so that it stands on the floor; and hoses that reach it from
+/// everywhere there. None where the machine says no place for its tool.
+fn unit_place(machine: &mut dyn Machine, c: &Cylinder) -> Option<([f64; 3], f64)> {
+    let mut torque = vec![0.0; machine.motors().len()];
+    let axes: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
+    let (mut tools, mut low, mut behind) = (Vec::new(), f64::INFINITY, f64::NEG_INFINITY);
+    for end in [0, 1] {
+        let pose: Vec<f64> = axes.iter().enumerate().map(|(k, a)| a[if k == 0 { end } else { 0 }]).collect();
+        let (mut state, mut scene) = (Vec::new(), Scene::default());
+        machine.equilibrium(&pose, &mut state, &mut torque);
+        machine.scene(&state, &mut scene);
+        let tool = scene.tool.or_else(|| machine.scene_point(&pose))?;
+        for part in &scene.parts {
+            let half = part.half_extent();
+            (low, behind) = (low.min(part.pos[2] - half[2]), behind.max(part.pos[1] + half[1]));
+        }
+        low = low.min(tool[2] + (c.stroke + 0.05) * c.direction()[2]);
+        tools.push(tool);
+    }
+    let middle = sim_core::draw::mix(tools[0], tools[1], 0.5);
+    let at = [middle[0], behind + 0.45, low - 0.01];
+    let far = tools.iter().map(|t| sim_core::draw::norm(sim_core::draw::sub(*t, at))).fold(0.0, f64::max);
+    Some((at, far + 0.2))
 }
 
 /// The id of a carrying axis that a cylinder extending at `incline` (rad, above x in the x-z plane) pushes on: a rotary one
@@ -981,6 +1061,60 @@ impl Pneumatic {
     }
     fn rides(&self) -> bool {
         self.cylinders.iter().any(|c| !c.ride.along.is_empty())
+    }
+    /// What a hydraulic cylinder has on it: its tie rods, the manifold with the proportional valve, and steel pipes to both
+    /// ends; and the power unit with its two hoses, which hang from over the carriage to before its tank and lie on the floor where they are too long.
+    fn hydraulics(
+        &self,
+        k: usize,
+        oil: &Oil,
+        [bore, long, wide]: [f64; 3],
+        rot: sim_core::draw::M3,
+        tool: [f64; 3],
+        out: &mut Vec<sim_core::Part>,
+    ) {
+        use sim_core::draw::{add, apply, hanging, laid};
+        use sim_core::scene::{Part, Shape};
+        let at = |across: f64, along: f64, up: f64| add(tool, apply(&rot, [across, along, up]));
+        for (x, z) in [(-0.4, -0.4), (0.4, -0.4), (-0.4, 0.4), (0.4, 0.4)] {
+            let rod = Shape::Segment { to: at(x * wide, -long, z * wide), width: 0.2 * bore.max(0.02) };
+            out.push(Part::new("cylinder-shaft", rod, at(x * wide, 0.0, z * wide), [0.7; 3]).seen());
+        }
+        let half = 0.5 * wide;
+        // The manifold, the valve on it, its solenoid and its electronics.
+        let on = -0.5 * long;
+        let blocks = [
+            ("manifold", [0.05, 0.09, 0.035], on, half + 0.0175, [0.6, 0.62, 0.65]),
+            ("valve", [0.045, 0.075, 0.045], on, half + 0.0575, [0.16, 0.24, 0.4]),
+            ("solenoid", [0.04, 0.06, 0.04], on - 0.0675, half + 0.0575, [0.1; 3]),
+            ("electronics", [0.045, 0.1, 0.03], on - 0.02, half + 0.095, [0.12; 3]),
+        ];
+        for (id, size, along, up, color) in blocks {
+            out.push(Part::new(id, Shape::Box { size }, at(0.0, along, up), color).facing(rot).seen());
+        }
+        for end in [-0.5, 0.5] {
+            let port = on + end * (long - 0.018);
+            let out_at = half + 0.0175;
+            let way = [at(0.0, on + 0.09 * end, out_at), at(0.0, port, out_at), at(0.0, port, half)];
+            oil::pipework(out, &laid(&way, 0.02, 5), 0.01);
+        }
+        let Some((unit, length)) = self.unit.filter(|_| self.cylinders.iter().position(|o| o.oil.is_some()) == Some(k))
+        else {
+            return;
+        };
+        let from = oil.draw_unit(unit, out);
+        for ([from, over_lid, before], side) in from.into_iter().zip([-1.0, 1.0]) {
+            let start = at(side * 0.025, on + 0.02 * side, half + 0.0175);
+            // Over the carriage to behind the machine; from there free.
+            let over = add(tool, [0.12 + 0.02 * side, 0.12, 0.42]);
+            let edge = [tool[0] + 0.05 * side, unit[1] - 0.4, tool[2] + 0.38];
+            let mut way = vec![start, at(side * 0.09, on + 0.02 * side, half + 0.03), over];
+            let mut free = hanging(edge, before, length, 9);
+            free.iter_mut().for_each(|p| p[2] = p[2].max(unit[2] + 0.012));
+            way.extend(free);
+            way.extend([over_lid, from]);
+            oil::rubber(out, &laid(&way, 0.1, 4), 0.02);
+        }
     }
     fn of<'a>(&self, state: &'a [f64], k: usize) -> &'a [f64] {
         let at = self.n() + STATES * k;
@@ -1162,6 +1296,9 @@ impl Machine for Pneumatic {
     }
     fn rigid_motor_torque(&self, angle: &[f64], speed: &[f64], acc: &[f64], out: &mut [f64]) {
         self.inner.rigid_motor_torque(angle, speed, acc, out)
+    }
+    fn process_motor_torque(&self, angle: &[f64], speed: &[f64], out: &mut [f64]) {
+        self.inner.process_motor_torque(angle, speed, out)
     }
     fn rigid_tensions(&self, tool_pos: &[f64], tool_acc: &[f64], out: &mut Vec<f64>) {
         self.inner.rigid_tensions(self.own(tool_pos), self.own(tool_acc), out)
@@ -1353,6 +1490,13 @@ impl Machine for Pneumatic {
     fn modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
         self.inner.modes(self.own(tool_pose))
     }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(sim_core::Mode, Vec<f64>)> {
+        let mut modes = self.inner.mode_shapes(self.own(tool_pose));
+        for (_, shape) in modes.iter_mut().filter(|(_, shape)| !shape.is_empty()) {
+            shape.resize(self.state_len(), f64::NAN);
+        }
+        modes
+    }
     fn sway_modes(&self, tool_pose: &[f64]) -> Vec<sim_core::Mode> {
         self.inner.sway_modes(self.own(tool_pose))
     }
@@ -1388,7 +1532,7 @@ impl Machine for Pneumatic {
         });
         infos.splice(self.inner_base_signals..self.inner_base_signals, own.collect::<Vec<_>>());
         if self.rides() {
-            infos.push(SignalInfo::new(CARRIED, "cylinder", "quantity-loss-power", "W"));
+            infos.push(SignalInfo::new(CARRIED, &self.cylinders[0].key, "quantity-loss-power", "W"));
         }
         infos
     }
@@ -1433,6 +1577,10 @@ impl Machine for Pneumatic {
             }
             put("cylinder-rod", round(rod, long), x + 0.02 - 0.5 * long, 0.0, [0.85; 3], false);
             put("cylinder-plate", round(1.8 * rod, 0.008), x + 0.024, 0.0, [0.3, 0.32, 0.36], true);
+            if let Some(oil) = &c.oil {
+                self.hydraulics(k, oil, [bore, long, wide], rot, tool, &mut out.parts);
+                continue;
+            }
             let valve = 0.5 * wide + 0.012;
             put("valve", Shape::Box { size: [0.03, 0.05, 0.024] }, -0.5 * long, valve, [0.15, 0.35, 0.75], true);
             for end in [-0.5, 0.5] {
@@ -1461,6 +1609,9 @@ impl Machine for Pneumatic {
             out.push(sim_core::Arrow { pos, force: dir.map(|d| force * d), owner_key: "force-cylinder" });
         }
     }
+    fn stresses(&self, state: &[f64], torque: &[f64], parts: &mut [sim_core::Part]) {
+        self.inner.stresses(&state[..self.n()], torque, parts);
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         self.inner.scene_point(self.own(tool_pose))
     }
@@ -1487,6 +1638,9 @@ impl Machine for Pneumatic {
     }
     fn thermal_values(&self, id: &str) -> Option<(f64, f64)> {
         self.inner.thermal_values(id)
+    }
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.inner.behind_gearbox_efficiency(motor)
     }
     fn motor_linear(&self, motor: usize) -> bool {
         self.inner.motor_linear(motor)

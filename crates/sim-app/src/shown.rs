@@ -44,6 +44,11 @@ pub fn keys(parts: &[Part]) -> Vec<Key> {
     for (n, run) in belt::runs(parts).into_iter().enumerate() {
         belts.extend(run.into_iter().map(|i| (i, n)));
     }
+    // A cable's strips and a chain's links go by the first of them.
+    let mut led = std::collections::HashMap::new();
+    for run in crate::lines::runs(parts).into_iter().chain(crate::lines::chains(parts)) {
+        led.extend(run.iter().map(|i| (*i, run[0])));
+    }
     let (mut seen, mut last, mut last_belt) = (std::collections::HashMap::new(), None, 0);
     let mut keys: Vec<Key> = Vec::with_capacity(parts.len());
     for (i, part) in parts.iter().enumerate() {
@@ -55,6 +60,8 @@ pub fn keys(parts: &[Part]) -> Vec<Key> {
             ("belt", last_belt)
         } else if is_mark(part) {
             last.unwrap_or(own)
+        } else if let Some(first) = led.get(&i).filter(|first| **first < i) {
+            keys[*first]
         } else {
             last = Some(own);
             own
@@ -71,25 +78,42 @@ pub fn list(parts: &[Part], shown: &Shown) -> Vec<(Key, bool)> {
     drawn.map(|(_, key)| (key, shown.has(key))).collect()
 }
 
-/// Hides and shows the drawn parts as `State::shown` says.
+/// Whether a part is one of a storage rack's, which stand on either side of a crane.
+fn racked(part: &Part) -> bool {
+    matches!(part.id, "rack-post" | "rack-foot" | "rack-lace" | "rack-beam" | "rack-angle" | "tote")
+}
+
+/// From which side of the aisle (y of the scene: 1, -1) a camera at `at` that looks `ahead` (`parallel`: from far off) sees the
+/// crane only through a rack. 0: from none, there is no rack or it stands in the aisle or over it.
+fn through(parts: &[Part], at: Vec3, ahead: Vec3, parallel: bool) -> f64 {
+    let face = parts.iter().filter(|p| racked(p)).map(|p| p.pos[1].abs()).fold(f64::INFINITY, f64::min);
+    let across = f64::from(if parallel { ahead.z } else { -at.z });
+    if across.abs() > if parallel { 0.1 } else { face } { across.signum() } else { 0.0 }
+}
+
+/// Hides and shows the drawn parts as `State::shown` says, and leaves out the rack between the camera and its crane, as
+/// `hall::open_up` does with the walls.
 pub fn hide_parts(
     state: Res<State>,
+    camera: Single<&Transform, With<WorldCamera>>,
     mut visible: Query<&mut Visibility>,
     belts: Query<(Entity, &belt::Belt)>,
     mut hid: Local<bool>,
 ) {
-    if state.shown.all() && !*hid {
+    let parts = &state.drawn.parts;
+    let before = through(parts, camera.translation, *camera.forward(), state.overlays.ortho);
+    if state.shown.all() && before == 0.0 && !*hid {
         return;
     }
-    *hid = !state.shown.all();
+    *hid = !state.shown.all() || before != 0.0;
     let keys = keys(&state.drawn.parts);
     let mut set = |entity: Entity, on: bool| {
         if let Ok(mut visible) = visible.get_mut(entity) {
             visible.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         }
     };
-    for ((entity, _), key) in state.parts.iter().zip(&keys) {
-        set(*entity, state.shown.has(*key));
+    for (((entity, _), key), part) in state.parts.iter().zip(&keys).zip(parts) {
+        set(*entity, state.shown.has(*key) && !(racked(part) && part.pos[1] * before > 0.0));
     }
     for (entity, belt) in &belts {
         set(entity, belt.0.first().and_then(|i| keys.get(*i)).is_none_or(|key| state.shown.has(*key)));
@@ -99,6 +123,21 @@ pub fn hide_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Racks 0.6 m to either side of the aisle: from 5 m before the crane (z of the window, -y of the scene) the one at
+    /// y = -0.6 is in the way, from behind the other one; from 0.5 m off the middle, in the aisle, and without a rack none is.
+    /// From far off the camera's direction counts, not its place, and from straight above none is in the way.
+    #[test]
+    fn the_rack_before_the_crane_is_left_out() {
+        let part = |id, y| Part::new(id, Shape::Box { size: [0.1; 3] }, [2.0, y, 1.0], [0.5; 3]);
+        let parts = [part("mast", 0.0), part("rack-post", 0.6), part("tote", -0.8), part("rack-beam", -0.6)];
+        let from = |z: f32| through(&parts, Vec3::new(0.0, 2.0, z), Vec3::NEG_Y, false);
+        assert_eq!([from(5.0), from(-5.0), from(0.5), from(-0.5)], [-1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(through(&parts[..1], Vec3::Z * 5.0, Vec3::NEG_Z, false), 0.0);
+        let along = |ahead| through(&parts, Vec3::ZERO, ahead, true);
+        assert_eq!([along(Vec3::NEG_Z), along(Vec3::Z), along(Vec3::NEG_Y)], [-1.0, 1.0, 0.0]);
+        assert_eq!(parts.iter().filter(|p| racked(p)).count(), 3);
+    }
 
     /// A wheel's spoke goes with its wheel, a belt's strips and teeth are one, and of two belts each is its own.
     #[test]

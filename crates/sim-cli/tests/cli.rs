@@ -51,7 +51,7 @@ macro_rules! per_machine {
     machine_29 29,
     machine_30 30,
     machine_31 31,
-    machine_32 32);
+    machine_32 32, machine_33 33, machine_34 34, machine_35 35, machine_36 36);
         }
     };
     (@at $check:ident, $($test:ident $index:literal),*) => {
@@ -62,7 +62,7 @@ macro_rules! per_machine {
     };
 }
 
-const PER_MACHINE_TESTS: usize = 33;
+const PER_MACHINE_TESTS: usize = 37;
 
 #[test]
 fn every_machine_has_its_test() {
@@ -115,6 +115,41 @@ fn a_failing_verdict_exits_with_1_and_a_diverged_result_is_named() {
     let german = cli(&["verdicts", entry.id, "--set", &format!("{key}=20000"), "--lang", "de"]);
     assert!(text(&german.stderr).contains("nicht endlich"), "{}", text(&german.stderr));
     assert_eq!(cli(&["verdicts", entry.id, "--no-such-option"]).status.code(), Some(2));
+}
+
+/// `verdicts --numerics` gives every check its numerical error, `numerics` every figure's too, and a pass by less than
+/// that (half a thousandth, where an encoder's count alone may be worth one) is "undecided": exit code 1. Without it the
+/// error stream says that nobody looked.
+#[test]
+fn a_pass_by_less_than_its_numerical_error_is_undecided_and_exits_with_1() {
+    let entry = fewest_bounds();
+    let unchecked = cli(&["verdicts", entry.id]);
+    assert!(text(&unchecked.stderr).contains("Numerical error: not checked"), "{}", text(&unchecked.stderr));
+    let checked = cli(&["verdicts", entry.id, "--numerics"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+    assert!(!text(&checked.stderr).contains("not checked"), "{}", text(&checked.stderr));
+    let out = text(&checked.stdout);
+    let head = "check,motor,value,limit,result,numerical_error,numerical_order,unit,source,note";
+    assert_eq!(out.lines().next().unwrap(), head);
+    let rows: Vec<Vec<&str>> = out.lines().skip(1).map(|l| l.split(',').collect()).collect();
+    assert!(rows.iter().all(|r| r.len() == 10 && r[4] == "ok" && r[5].parse::<f64>().unwrap() >= 0.0), "{out}");
+    let settling: f64 = rows.iter().find(|r| r[0] == "settling").unwrap()[2].parse().unwrap();
+    let close = format!("ratings.settling_tolerance_m={}", 1.0005 * settling);
+    let plain = cli(&["verdicts", entry.id, "--set", &close]);
+    assert_eq!(plain.status.code(), Some(0), "without the study it passes");
+    for command in
+        [&["verdicts", entry.id, "--numerics", "--set", &close][..], &["numerics", entry.id, "--set", &close]]
+    {
+        let run = cli(command);
+        assert_eq!(run.status.code(), Some(1), "{command:?}: {}", text(&run.stderr));
+        let out = text(&run.stdout);
+        let row = out.lines().find(|l| l.starts_with("settling,")).unwrap();
+        assert!(row.contains(",undecided,") && !out.contains(",FAIL"), "{out}");
+        // The figures come before the checks: a motor's RMS torque, a linear one's force.
+        let unit = out.lines().find(|l| l.starts_with("rms_torque_nm,")).map(|l| l.rsplit(',').next().unwrap());
+        assert_eq!(unit.is_some_and(|u| ["N m", "N"].contains(&u)), command[0] == "numerics", "{out}");
+    }
+    assert_eq!(cli(&["verdicts", entry.id, "--worst", "--bands", "--numerics"]).status.code(), Some(2));
 }
 
 /// A cycle that fails as configured (motors held to 0.5 m/s): the optimiser's refusal names the failing check by its
@@ -417,7 +452,12 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
             }
         }
 
-        let out = cli(&["sweep", entry.id, "--from", "10", "--to", "100", "--count", "4"]);
+        // A mover that floats falls over without its loops, its weight above its magnets: below 50 Hz its swing never
+        // settles, and those frequencies are left out. It is swept above.
+        let floats = entry.config().get("mover.min_gap_m").is_ok();
+        let (from, to) = if floats { (60.0, 600.0) } else { (10.0, 100.0) };
+        let range = [from, to].map(|f| f.to_string());
+        let out = cli(&["sweep", entry.id, "--from", &range[0], "--to", &range[1], "--count", "4"]);
         assert!(out.status.success(), "{}", text(&out.stderr));
         let table = text(&out.stdout);
         assert!(table.lines().skip(1).all(|l| l.split(',').all(|v| v.parse::<f64>().is_ok_and(f64::is_finite))));
@@ -426,7 +466,7 @@ fn analyze_and_sweep_write_csv_for_every_machine() {
             entry,
             &entry.config(),
             0,
-            &sim_components::analysis::log_spaced(10.0, 100.0, 4),
+            &sim_components::analysis::log_spaced(from, to, 4),
             sim_components::analysis::default_sweep_amplitude(entry, &entry.config()).unwrap(),
         )
         .unwrap();
@@ -467,7 +507,9 @@ per_machine!(step_bode_and_tuning_write_csv_for_every_machine, step_bode_and_tun
 
 fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
     let gear_held = {
-        let axes = sim_components::Sim::new(entry, &entry.config()).unwrap().machine.axes().len();
+        let machine = sim_components::Sim::new(entry, &entry.config()).unwrap().machine;
+        let axes = machine.axes().len();
+        let first_mode = entry.config().f64s("start.pose").ok().and_then(|p| machine.modes(&p).first().map(|m| m.hz));
         let table = |args: &[&str]| {
             let out = cli(args);
             assert!(out.status.success(), "{}", text(&out.stderr));
@@ -528,6 +570,27 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
             // Kv / 2π: the linear motor axis's Kv 100 1/s (15.9 Hz) on its slower velocity loop of 6500 N s/m peaks a
             // little and reads 20.58 Hz with 1.2 % overshoot (19.66 Hz at 8000 N s/m, 28 November 2026).
             let highest = (1.4 * kv / std::f64::consts::TAU).clamp(20.0, 40.0);
+            // The tool on its gear's spring lifts the gain again before the gear's own resonance f1 (the motors held):
+            // |G| = 1 / (sqrt(1 + (f / fk)^2) (1 - (f / f1)^2)), fk = Kv / 2π. Where that never falls below -3 dB on the
+            // way up, the band ends above f1: with fk = 7.96 Hz and f1 = 22.3 Hz (the dual SCARA's second arm) the gain is
+            // 0.77 at its least, at 11 Hz, and passes 0.707 at 1.19 f1 = 26.5 Hz. (Measured 23.2 Hz.)
+            let (fk, f1) = (kv / std::f64::consts::TAU, first_mode.unwrap_or(f64::INFINITY));
+            let lifted = f1.is_finite()
+                && (1..100)
+                    .map(|i| f64::from(i) / 100.0)
+                    .all(|r| (1.0 + (r * f1 / fk).powi(2)).sqrt() * (1.0 - r * r) < std::f64::consts::SQRT_2);
+            let highest = if lifted { highest.max(1.2 * f1) } else { highest };
+            // A belt conveyor on its bed: the 0.5 mm sine at Kv 50 1/s asks 25 mm/s, 6.25 rad/s of its motor (0.08 m, i =
+            // 20), for which 0.15 N m s/rad give 0.94 N m; its bed and the goods held on the running belt take 1.2 N m. Only
+            // the integrator breaks it away, in what is left of the period: 1.8 Hz, and 8.8 Hz without the friction, which
+            // tells the loops' band there.
+            let friction = "effects.joint_friction=false";
+            let band = if band <= lowest && entry.config().bool("effects.joint_friction") == Ok(true) {
+                let free = table(&["tuning", entry.id, "--set", friction]);
+                free.lines().nth(i).unwrap().split(',').nth(4).unwrap().parse().unwrap()
+            } else {
+                band
+            };
             assert!(band > lowest && band < highest, "{}: {row}", entry.id);
         }
         // The margins of the config as it is: one row per motor and pose the cycle stops at (`margin_poses`), each loop
@@ -742,6 +805,10 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
             let kept = judged(true);
             let failed: Vec<_> = kept.iter().filter(over_the_cycle).filter(|v| !v.ok).collect();
             assert!(failed.is_empty(), "{}: the faster plan fails {failed:?}", entry.id);
+        } else if within.iter().any(|v| v.check == "belt-sag" && v.value > reserve * v.limit) {
+            // A belt conveyor's sag likewise: 0.89 % of the 1 % allowed within the axis limits, the faster plan keeps 0.8 % in
+            // its rigid model (5.99 s against 5.15 s; 3.30 s with 1.25 % allowed).
+            assert!(judged(true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
         } else if gears_bind {
             assert!(
                 fast < slow || hard < gentle,
@@ -778,11 +845,18 @@ fn sensitivity(entry: &'static sim_core::MachineEntry) {
         // The table that holds the payload: [mass], the rotary table's [table] or a platform's [platform]. An arm's
         // [arm] has one number beside its lists and its URDF (the palletiser's two more of its payload's swing, an effect
         // that is off), and the crank and cam machines' [mass] the payload alone: there the joints' [joint] comes along,
-        // or the screw press's [ram], whose joint is the nut.
+        // or the screw press's [ram], whose joint is the nut, or the belt conveyor's [belt].
         let cfg = entry.config();
         let group = payload_key(&cfg).split('.').next().unwrap();
         let numbers = cfg.leaves().iter().filter(|(p, v)| p.starts_with(&format!("{group}.")) && v.is_float()).count();
-        let other = if cfg.leaves().iter().any(|(p, _)| p.starts_with("joint.")) { "joint" } else { "ram" };
+        let has = |table: &str| cfg.leaves().iter().any(|(p, _)| p.starts_with(table));
+        let other = if has("joint.") {
+            "joint"
+        } else if has("ram.") {
+            "ram"
+        } else {
+            "belt"
+        };
         let groups: &[&str] = if group == "arm" || numbers < 2 { &[group, other] } else { &[group] };
         // From cold: the ranking and the bounds are judged here, nothing thermal, and the warm start runs every cycle once more.
         let cold = ["--set", "effects.thermal_warm_start=false"];
@@ -1060,7 +1134,15 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // a trace does not say when a payload comes and goes. And the encoders count without steps: their quantisation noise
         // is not replayed sample by sample (the linear motor's 1 um scale under its stiff velocity loop makes some 10 N of it).
         let no_payload = ["--set", "effects.payload=false", "--set", "effects.encoder_resolution=false"];
-        table(&[&["run", entry.id, "--cycle", "--time", "6.2", "--out", &trace], &no_payload[..]].concat());
+        // 6.2 s, or one pass where that is longer: the fit needs every axis in both directions (a belt conveyor's way back).
+        let mut pass = sim_components::Sim::new(entry, &empty).unwrap();
+        pass.command(sim_components::Command::StartCycle).unwrap();
+        while pass.control.cycle_passes() < 2 && pass.time() < 60.0 {
+            pass.step();
+        }
+        let time = f64::max(6.2, (pass.time() * 1e3).ceil() / 1e3);
+        let seconds = format!("{time:.3}");
+        table(&[&["run", entry.id, "--cycle", "--time", &seconds, "--out", &trace], &no_payload[..]].concat());
 
         let summary = table(&[&["replay", entry.id, "--trace", &trace, "--out", &overlay], &no_payload[..]].concat());
         // The overlay file is `overlay_csv`, which the app exports too.
@@ -1084,7 +1166,7 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             .skip(1)
             .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
             .collect();
-        assert_eq!((summary.len(), rows.len()), (sim.machine.motors().len(), 6201));
+        assert_eq!((summary.len(), rows.len()), (sim.machine.motors().len(), (time * 1e3).round() as usize + 1));
         for (k, motor) in summary.iter().enumerate() {
             // Per motor the overlay has measured and simulated torque, speed and following error.
             let largest = |column: usize| rows.iter().map(|r| r[1 + 6 * k + column].abs()).fold(0.0, f64::max);
@@ -1102,7 +1184,14 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         // Per axis four values; in the motors' coordinates four per motor, and no payload's factor without a payload; on
         // the SCARA and the arm then the links' values the trace tells apart.
         let (count, checked) = if per_axis {
-            (sim.machine.axes().len(), ["moved_mass_kg", "coulomb_friction_n"])
+            // An axis whose every move one way is over within the fit's window of twice 40 ms, or that stands, has none
+            // (a planar motor's lift of 1.5 mm in 73 ms, its idle tilt).
+            let fitted = sim.machine.axes().iter().zip(&measured.tool_rates).filter(|(axis, rates)| {
+                let slow = 0.05 * axis.max_vel;
+                let way = |sign: f64| rates[0].windows(80).any(|w| w.iter().all(|v| sign * v > slow));
+                way(1.0) && way(-1.0) || fit.iter().any(|r| r[1] == axis.id)
+            });
+            (fitted.count(), ["moved_mass_kg", "coulomb_friction_n"])
         } else {
             // Every machine's cycle fits: the four-arm delta's 60 ms lifts too, since the fit smooths over its lowest
             // mode's period (23 ms) instead of 40 ms (`identify::smoothing_span`).
@@ -1128,7 +1217,16 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             // values of every machine: (fitted − config) / error 0.16 RMS, at most 0.89 (the planar cable-driven platform); before
             // the errors took the difference row by row 0.22 RMS without the cable-driven platforms, the SCARA at 2.07, the cable-driven
             // platforms at 4.0 and 5.8, which a 1 % allowance hid.
-            assert!(config > 0.0 && error > 0.0 && (fitted - config).abs() < 3.0 * error, "{}: {row:?}", entry.id);
+            // (A mover that floats has no Coulomb friction to be found, on its axes or in its motors.)
+            let contacts = 0..sim.machine.friction_contacts().len();
+            let floats = row[0].starts_with("coulomb")
+                && cfg.f64("motor.friction_coulomb_nm").is_ok_and(|c| c == 0.0)
+                && contacts.into_iter().all(|i| sim.machine.friction_curve(i, 1.0, 1.0)[0] == 0.0);
+            assert!(
+                (config > 0.0 || floats) && error > 0.0 && (fitted - config).abs() < 3.0 * error,
+                "{}: {row:?}",
+                entry.id
+            );
         }
 
         // A file that is no trace is refused, in the chosen language.
@@ -1155,18 +1253,23 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         } else {
             &[]
         };
-        let frequencies = sim_components::analysis::log_spaced(50.0, 130.0, 30);
-        if sim_components::identify::resonance(
-            &sim_components::analysis::frequency_sweep(entry, &cfg, 0, &frequencies, 1.5).unwrap(),
-        )
-        .is_none()
-        {
+        let dip = |from: f64, count: usize| {
+            let frequencies = sim_components::analysis::log_spaced(from, 130.0, count);
+            sim_components::identify::resonance(
+                &sim_components::analysis::frequency_sweep(entry, &cfg, 0, &frequencies, 1.5).unwrap(),
+            )
+        };
+        if dip(50.0, 30).is_none() {
             return;
         }
+        // From 15 Hz where the machine's own resonance is lower (the four-arm delta's 27.4 Hz, since its arms are tube and
+        // hub and its gearboxes have one stiffness curve): the dip above 50 Hz is a nick of 1.4 times, no resonance.
+        let (from, count) = if dip(15.0, 50).is_some_and(|r| r.frequency < 50.0) { (15.0, 50) } else { (50.0, 30) };
+        let (first, points) = (from.to_string(), count.to_string());
         let sweep = file("sweep");
         let large = [&["--amplitude", "1.5"][..], linear].concat();
         table(
-            &[&["sweep", entry.id, "--from", "50", "--to", "130", "--count", "30", "--out", &sweep], &large[..]]
+            &[&["sweep", entry.id, "--from", &first, "--to", "130", "--count", &points, "--out", &sweep], &large[..]]
                 .concat(),
         );
         let fit = table(&[&["fit", entry.id, "--sweep", &sweep], &large[..]].concat());
@@ -1177,7 +1280,7 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
             entry.id
         );
         let (config, fitted): (f64, f64) = (fit[0][2].parse().unwrap(), fit[0][3].parse().unwrap());
-        assert!(config > 50.0 && config < 130.0 && (fitted / config - 1.0).abs() < 1e-3, "{}: {fit:?}", entry.id);
+        assert!(config > from && config < 130.0 && (fitted / config - 1.0).abs() < 1e-3, "{}: {fit:?}", entry.id);
         // The numbers of `fit_sweep`, which the app shows too.
         let measured = sim_components::identify::parse_sweep(&std::fs::read_to_string(&sweep).unwrap()).unwrap();
         let shared = sim_components::identify::fit_sweep(entry, &cfg, 0, &measured, 1.5).unwrap().unwrap();
@@ -1210,59 +1313,64 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
 }
 
 /// `--motor` and `--gearbox` name parts for every command; a part the catalogue does not have is refused in
-/// the chosen language.
-#[test]
-fn parts_are_named_on_the_command_line() {
-    for entry in MACHINES {
-        // A machine without a rated gearbox (a screw's or a linear motor's coupling of ratio 1) has no gearbox to exchange
-        // and no `gearbox-peak`: there the motor alone is named, and the use of its curve changes.
-        let geared = has_gearbox_ratings(&entry.config());
-        let ratio = |extra: &[&str]| -> f64 {
-            let out = cli(&[&["verdicts", entry.id], extra].concat());
-            assert_judged(&out);
-            let table = text(&out.stdout);
-            // The torque at the gearbox output over the use of the motor's curve: another motor or ratio changes it.
-            // Of the first motor the named parts reach: one with parts of its own (`[parts.<id>]`, the arm on a
-            // track's motor 1) keeps them.
-            let first = {
-                let cfg = entry.config();
-                let ids: Vec<&str> = (entry.build)(&cfg).unwrap().motors().iter().map(|m| m.id).collect();
-                let own = ids.iter().position(|id| cfg.get(&format!("parts.{id}")).is_err());
-                ids[own.unwrap_or(0)]
-            };
-            let value = |check: &str| {
-                let row = table.lines().find(|l| l.starts_with(&format!("{check},{first},")));
-                let row = row.or_else(|| table.lines().find(|l| l.starts_with(check))).unwrap();
-                row.split(',').nth(2).unwrap().parse::<f64>().unwrap()
-            };
-            if geared { value("gearbox-peak") / value("motor-peak") } else { value("motor-peak") }
+/// the chosen language. Judged by what the named part itself brings: the gearbox's peak torque and the motor's use of its
+/// curve, each on its own. (Until 25 December 2026 by the ratio of the two values, which falls together with the own parts'
+/// where both change alike: the SCARA's gearbox peak twice, 41.4 and 83.5 N m, and its motor's use 1.84 times, 0.0710 and
+/// 0.1308, 582.5 against 638.6.) One pass of the cycle, without the passes to the warm state: a machine the named parts cannot
+/// carry falls onto its stops, and is then slow to simulate (the platform on cranks 95 s a pass, over 10 min with them).
+fn named_parts_change_the_verdicts(entry: &sim_core::MachineEntry) {
+    // A machine without a rated gearbox (a screw's or a linear motor's coupling of ratio 1) has no gearbox to exchange
+    // and no `gearbox-peak`: there the motor alone is named, and the use of its curve changes.
+    let geared = has_gearbox_ratings(&entry.config());
+    let used = |extra: &[&str]| -> [f64; 2] {
+        let warm = entry.config().get("effects.thermal_warm_start").is_ok();
+        let cold: &[&str] = if warm { &["--set", "effects.thermal_warm_start=false"] } else { &[] };
+        let out = cli(&[&["verdicts", entry.id], extra, cold].concat());
+        assert_judged(&out);
+        let table = text(&out.stdout);
+        // Of the first motor the named parts reach: one with parts of its own (`[parts.<id>]`, the arm on a
+        // track's motor 1) keeps them.
+        let first = {
+            let cfg = entry.config();
+            let ids: Vec<&str> = (entry.build)(&cfg).unwrap().motors().iter().map(|m| m.id).collect();
+            let own = ids.iter().position(|id| cfg.get(&format!("parts.{id}")).is_err());
+            ids[own.unwrap_or(0)]
         };
-        // A linear motor machine (`[linear_motor]`, a track's movers) takes a linear motor, here Beckhoff's at its supply:
-        // the AL8042-0E, 460 N peak, on a mover twice as heavy with its 1.5 kg coil (2.55 against 1.25 kg), uses 0.199 of
-        // its peak where the own coil set uses 0.445 of 104.5 N (by hand 46.5 N x 2.04 / 460 N = 0.206). The AL8021-0E's
-        // 120 N are used 0.480, too close to the own 0.445 to tell the part from the noise.
-        let linear = sim_components::catalog::is_linear_motor(&entry.config());
-        let parts: &[&str] = if linear {
-            &["--motor", "AL8042-0E", "--supply", "beckhoff-400v"]
-        } else if geared {
-            &["--motor", "1FK2104-5AK", "--gearbox", "NRK070-04-7"]
-        } else {
-            &["--motor", "1FK2104-5AK"]
+        let value = |check: &str, column: usize| {
+            let row = table.lines().find(|l| l.starts_with(&format!("{check},{first},")));
+            let row = row.or_else(|| table.lines().find(|l| l.starts_with(check))).unwrap();
+            row.split(',').nth(column).unwrap().parse::<f64>().unwrap()
         };
-        let (own, named) = (ratio(&[]), ratio(parts));
-        assert!(named > 0.0 && (named / own - 1.0).abs() > 0.1, "{}: {own} and {named}", entry.id);
-        let (en, de) = (
-            cli(&["run", entry.id, "--motor", "1FK9999-0AA"]),
-            cli(&["run", entry.id, "--motor", "1FK9999-0AA", "--lang", "de"]),
-        );
-        assert_eq!(en.status.code(), Some(2));
-        assert!(
-            text(&en.stderr).contains("1FK9999-0AA")
-                && text(&de.stderr).contains("1FK9999-0AA")
-                && text(&en.stderr) != text(&de.stderr)
-        );
-    }
+        [value("motor-peak", 2), if geared { value("gearbox-peak", 3) } else { 0.0 }]
+    };
+    // A linear motor machine (`[linear_motor]`, a track's movers) takes a linear motor, here Beckhoff's at its supply:
+    // the AL8042-0E, 460 N peak, on a mover twice as heavy with its 1.5 kg coil (2.55 against 1.25 kg), uses 0.199 of
+    // its peak where the own coil set uses 0.445 of 104.5 N (by hand 46.5 N x 2.04 / 460 N = 0.206). The AL8021-0E's
+    // 120 N are used 0.480, too close to the own 0.445 to tell the part from the noise.
+    let linear = sim_components::catalog::is_linear_motor(&entry.config());
+    let parts: &[&str] = if linear {
+        &["--motor", "AL8042-0E", "--supply", "beckhoff-400v"]
+    } else if geared {
+        &["--motor", "1FK2104-5AK", "--gearbox", "NRK070-04-7"]
+    } else {
+        &["--motor", "1FK2104-5AK"]
+    };
+    let (own, named) = (used(&[]), used(parts));
+    let changed = |k: usize| named[k] > 0.0 && (named[k] / own[k] - 1.0).abs() > 0.1;
+    assert!(changed(0) && (!geared || changed(1)), "{}: {own:?} and {named:?}", entry.id);
+    let (en, de) = (
+        cli(&["run", entry.id, "--motor", "1FK9999-0AA"]),
+        cli(&["run", entry.id, "--motor", "1FK9999-0AA", "--lang", "de"]),
+    );
+    assert_eq!(en.status.code(), Some(2));
+    assert!(
+        text(&en.stderr).contains("1FK9999-0AA")
+            && text(&de.stderr).contains("1FK9999-0AA")
+            && text(&en.stderr) != text(&de.stderr)
+    );
 }
+
+per_machine!(parts_are_named_on_the_command_line, named_parts_change_the_verdicts);
 
 /// `run --disable-at` switches the drives off on the way: from then on no motor has current (a coasting rotor keeps its iron drag) and the axes do
 /// not go where the same run with the drives on takes them. A machine with holding brakes stands still when
@@ -1281,10 +1389,17 @@ fn a_run_can_disable_the_drives_on_the_way() {
             sim.machine.motors().iter().map(|m| sim.signal_index(&format!("motor.{}.torque", m.id)).unwrap()).collect();
         let positions: Vec<usize> =
             sim.machine.axes().iter().map(|a| sim.signal_index(&format!("axis.{}.position", a.id)).unwrap()).collect();
-        let (on, off) = (rows(&["--cycle"]), rows(&["--cycle", "--disable-at", "0.3"]));
-        // One row per millisecond: the same up to 0.3 s, then no torque.
-        assert_eq!(on[..=300], off[..=300], "{}", entry.id);
-        assert!(off[..=300].iter().any(|row| torques.iter().any(|&i| row[i] != 0.0)), "{}", entry.id);
+        let on = rows(&["--cycle"]);
+        // One row per millisecond. At 0.3 s, or at 0.1 s where every axis stands in a dwell then (the dual-arm SCARA's quills are
+        // down: without brakes they only sank, 3.4 mm in 0.7 s).
+        let speeds: Vec<usize> =
+            sim.machine.axes().iter().map(|a| sim.signal_index(&format!("axis.{}.velocity", a.id)).unwrap()).collect();
+        let at = if speeds.iter().all(|&i| on[300][i].abs() < 1e-2) { 100 } else { 300 };
+        let disabled = format!("{}", at as f64 * 1e-3);
+        let off = rows(&["--cycle", "--disable-at", &disabled]);
+        // The same up to then, and no torque after.
+        assert_eq!(on[..=at], off[..=at], "{}", entry.id);
+        assert!(off[..=at].iter().any(|row| torques.iter().any(|&i| row[i] != 0.0)), "{}", entry.id);
         // No current: what torque is left is the coasting rotor's iron drag (effects.iron_loss, `Drive::disabled_step`).
         let currents: Vec<usize> = sim
             .machine
@@ -1293,7 +1408,7 @@ fn a_run_can_disable_the_drives_on_the_way() {
             .map(|m| sim.signal_index(&format!("motor.{}.current", m.id)).unwrap())
             .collect();
         assert!(
-            off[301..].iter().all(|row| currents.iter().all(|&i| row[i] == 0.0)),
+            off[at + 1..].iter().all(|row| currents.iter().all(|&i| row[i] == 0.0)),
             "{}: current after disabling",
             entry.id
         );
@@ -1309,11 +1424,11 @@ fn a_run_can_disable_the_drives_on_the_way() {
             let apart = |a: &[f64], b: &[f64]| positions.iter().map(|&i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
             let (at_rest, free) = (
                 rows(&["--disable-at", "0.1"]),
-                rows(&["--cycle", "--disable-at", "0.3", "--set", "effects.holding_brake=false"]),
+                rows(&["--cycle", "--disable-at", &disabled, "--set", "effects.holding_brake=false"]),
             );
             let (held, released) = (apart(&at_rest[1000], &at_rest[0]), apart(&off[1000], &free[1000]));
             // The screw press stands at its dead centre then: nothing drives it on, brakes or none (0.2 mm in 0.7 s).
-            let driven = apart(&free[1000], &free[330]) > 1e-3;
+            let driven = apart(&free[1000], &free[at + 30]) > 1e-3;
             not_driven += u32::from(!driven);
             assert!(
                 held < 1e-4 && (released > 0.01 || !driven),
@@ -1840,17 +1955,14 @@ fn a_path_tolerance_shortens_a_rounded_path_and_the_deviation_is_reported() {
             end[1] + 0.1 * dz
         );
         std::fs::write(&path, pieces).unwrap();
-        // `analyze` ends its error stream with how the run was started (effects.thermal_warm_start, since 13 November):
-        // what it says before that line.
+        // `analyze` ends its error stream with how the run was started (effects.thermal_warm_start, since 13 November) and
+        // what the result leaves out: what it says before those lines.
         let said_before_start = |out: &Output| {
             let all = text(&out.stderr);
-            let (said, start) = all.trim_end().rsplit_once('\n').unwrap_or(("", all.trim_end()));
-            assert!(
-                start.starts_with("Thermal start: ") || start.starts_with("Thermischer Start: "),
-                "{}: {all:?}",
-                entry.id
-            );
-            said.to_string()
+            let start = ["Thermal start: ", "Thermischer Start: "].iter().find_map(|s| all.find(s));
+            let start = start.unwrap_or_else(|| panic!("{}: {all:?}", entry.id));
+            assert!(start == 0 || all[..start].ends_with('\n'), "{all:?}");
+            all[..start].trim_end().to_string()
         };
         let analysed = |extra: &[&str]| -> (f64, String) {
             let out = cli(&[&["analyze", entry.id, "--path", &path], extra].concat());
@@ -2369,7 +2481,7 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
         // its histogram where the machine has one (three plots before).
         let cfg = entry.config();
         let tr = sim_machines::translations("en", entry);
-        let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, false, &tr).unwrap();
+        let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, [false; 2], &tr).unwrap();
         let plots = made.blocks.iter().filter(|b| matches!(b, sim_components::report::Block::Plot(_))).count();
         let motors = sim_components::Sim::new(entry, &cfg).unwrap().machine.motors().len();
         assert!(plots >= 2 + motors && html.matches("<svg").count() == plots, "{}: {plots} plots", entry.id);
@@ -2429,12 +2541,12 @@ fn analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why() {
 }
 
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
-/// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 5e5 N, l the
-/// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 5e5) (as the machine's own
-/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.539537e6 N/m,
-/// sqrt(k / m) / (2 pi) = 122.2412 Hz; at x = 0.5 m, k = 1.026256e6 N/m, 65.8222 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
-/// k = 7.800780e5 N/m, 57.3870 Hz. Damping ratio 200 N s/m / (2 m w): 0.021700, 0.040299, 0.046223. (EA / L of the
-/// stretched length gave 122.2046, 65.8025 and 57.3698 Hz.)
+/// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 451250 N, l the
+/// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 451250) (as the machine's own
+/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.194639e6 N/m,
+/// sqrt(k / m) / (2 pi) = 116.1329 Hz; at x = 0.5 m, k = 9.262564e5 N/m, 62.5331 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
+/// k = 7.040660e5 N/m, 54.5194 Hz. Damping ratio 200 N s/m / (2 m w): 0.022841, 0.042419, 0.048654. (EA / L of the
+/// stretched length gives 116.0943, 62.5123 and 54.5013 Hz.)
 #[test]
 fn modes_write_the_resonances_over_the_stroke() {
     for entry in MACHINES {
@@ -2447,7 +2559,7 @@ fn modes_write_the_resonances_over_the_stroke() {
     let rows: Vec<Vec<f64>> =
         text(&out.stdout).lines().skip(1).map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect();
     for (row, by_hand) in
-        rows.iter().zip([[0.0, 122.2412, 0.021700], [0.5, 65.8222, 0.040299], [1.0, 57.3870, 0.046223]])
+        rows.iter().zip([[0.0, 116.1329, 0.022841], [0.5, 62.5331, 0.042419], [1.0, 54.5194, 0.048654]])
     {
         // To the table's rounding: 4 decimals in Hz, 5 in the damping ratio.
         assert!(
@@ -3446,7 +3558,7 @@ fn the_commissioning_commands_do_their_work() {
     assert!(text(&networks.stdout).lines().any(|l| l.starts_with("link_lowest,dip,")), "{}", text(&networks.stdout));
     // The bands: the last two columns, around the value.
     let few = ["--bands", "--samples", "2"];
-    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "1"]] {
+    for command in [&["electrics", first][..], &["accuracy", first, "--points", "2", "--repeats", "2"]] {
         let banded = cli(&[command, &few].concat());
         assert_judged(&banded);
         let out = text(&banded.stdout);
@@ -3719,8 +3831,11 @@ fn an_older_file_runs_and_is_upgraded_and_a_newer_one_is_refused() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-/// All loops together, the buckling of a slender rod under the machine's force (Euler's load falls with the square of the
-/// length: four times the share at twice the length), and full physics.
+/// All loops together, the buckling of a slender rod under the machine's force, and full physics. The rod by hand, on
+/// buckling curve c (alpha 0.49, plateau 0.2) as a solid round is: relative slenderness l = 400 per metre (length over the
+/// radius of gyration, 2.5 mm) x sqrt(355 / 210000) / pi = 5.2349 at 1 m and 10.470 at 2 m; phi = (1 + 0.49 (l - 0.2) + l^2) / 2
+/// and chi = 1 / (phi + sqrt(phi^2 - l^2)) = 0.033381 and 0.0087187: 3.829 times the share at twice the length (4 by Euler,
+/// without the curve's crookedness).
 #[test]
 fn loops_strength_and_full_physics_are_judged() {
     let entry = one_motor();
@@ -3743,7 +3858,8 @@ fn loops_strength_and_full_physics_are_judged() {
         let row = table.lines().find(|l| l.starts_with("strut-buckling,rod,")).unwrap();
         row.split(',').nth(2).unwrap().parse::<f64>().unwrap()
     };
-    assert!((judged(2.0) / judged(1.0) / 4.0 - 1.0).abs() < 1e-3);
+    let times = judged(2.0) / judged(1.0);
+    assert!((times / 3.829 - 1.0).abs() < 1e-3, "{times}");
     assert_eq!(cli(&["strength", entry.id]).status.code(), Some(2));
 
     let full = cli(&["full-physics", entry.id]);

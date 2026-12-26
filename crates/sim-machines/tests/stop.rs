@@ -2,32 +2,30 @@
 //! reports stops where the axes are fastest and where the energy is largest (no grid here), the worst of them with the
 //! longest tool distance, with finite figures.
 
+#[macro_use]
+mod per_machine;
+
 use sim_components::StopCategory;
 use sim_components::stop::{Moment, study};
-use sim_machines::MACHINES;
+use sim_core::MachineEntry;
 
-#[test]
-fn the_stop_study_reports_the_worst_stop_on_every_machine() {
-    std::thread::scope(|scope| {
-        for entry in MACHINES {
-            scope.spawn(move || {
-                let found = study(entry, &entry.config(), StopCategory::One, 0).unwrap();
-                let id = entry.id;
-                // Where an axis is fastest and the energy largest at the same moment, the stop there is named once.
-                let chosen = |s: &&sim_components::stop::Stop| matches!(s.moment, Moment::Fastest(_) | Moment::Energy);
-                assert!(!found.stops.is_empty() && found.stops.iter().all(|s| chosen(&s)), "{id}: {:?}", found.stops);
-                let worst = &found.stops[found.worst];
-                assert!(found.stops.iter().all(|s| s.tool_distance <= worst.tool_distance), "{id}: not the worst");
-                for s in &found.stops {
-                    let figures = [s.tool_distance, s.time, s.peak_deceleration, s.peak_dc_voltage, s.resistor_energy];
-                    assert!(figures.iter().chain(&s.axis_distance).all(|v| v.is_finite() && *v >= 0.0), "{id}: {s:?}");
-                }
-                assert!(worst.tool_distance > 0.0 && worst.time > 0.0, "{id}: {worst:?}");
-                assert!(found.verdicts.iter().all(|v| v.check != "stopping-distance"), "{id}: no rating, no verdict");
-            });
-        }
-    });
+fn the_stop_study_reports_the_worst_stop_on_every_machine(entry: &MachineEntry) {
+    let found = study(entry, &entry.config(), StopCategory::One, 0).unwrap();
+    let id = entry.id;
+    // Where an axis is fastest and the energy largest at the same moment, the stop there is named once.
+    let chosen = |s: &&sim_components::stop::Stop| matches!(s.moment, Moment::Fastest(_) | Moment::Energy);
+    assert!(!found.stops.is_empty() && found.stops.iter().all(|s| chosen(&s)), "{id}: {:?}", found.stops);
+    let worst = &found.stops[found.worst];
+    assert!(found.stops.iter().all(|s| s.tool_distance <= worst.tool_distance), "{id}: not the worst");
+    for s in &found.stops {
+        let figures = [s.tool_distance, s.time, s.peak_deceleration, s.peak_dc_voltage, s.resistor_energy];
+        assert!(figures.iter().chain(&s.axis_distance).all(|v| v.is_finite() && *v >= 0.0), "{id}: {s:?}");
+    }
+    assert!(worst.tool_distance > 0.0 && worst.time > 0.0, "{id}: {worst:?}");
+    assert!(found.verdicts.iter().all(|v| v.check != "stopping-distance"), "{id}: no rating, no verdict");
 }
+
+per_machine!(the_stop_study_reports_the_worst_stop_on_every_machine);
 
 /// The worst stop is judged against `ratings.max_stopping_distance_m` on a machine with an axis in m and against
 /// `ratings.max_stopping_angle_rad` on one without (the rotary table, in rad): never a rad distance against a metre limit.
@@ -125,6 +123,37 @@ fn a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance() {
     assert!(judged.value < judged.limit && !judged.ok, "{judged:?}");
     let link = found.verdicts.iter().find(|v| v.check == "stop-dc-link").unwrap();
     assert!(found.stops.iter().all(|s| !s.tripped) && link.value < link.limit && !link.ok, "{link:?}");
+}
+
+/// The whole cycle is studied, however long: the single axis goes 50 mm, waits for 65 s and only then runs at its cruise of
+/// 1 m/s (0.05 m at up to 5 m/s^2 are not enough for it: sqrt(5 * 0.05) = 0.5 m/s). By hand on an OFF3 ramp of 1 s from
+/// 314 rad/s: 314 * 0.02 / 5 = 1.256 m/s^2 at the carriage, 1 / (2 * 1.256) = 0.398 m. A study of the first minute alone found
+/// a quarter of it. Drives that trip in the pass leave the rest of it unseen, and nothing passes.
+#[test]
+fn a_cycle_of_over_a_minute_is_studied_to_its_end() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let text = entry.default_config.replacen(
+        "\n[[cycle.segment]]",
+        "\n[[cycle.segment]]\ntarget = [2.15]\ndwell_s = 65.0\npayload = false\n\n[[cycle.segment]]",
+        1,
+    );
+    let text = text.replace("pose = [0.1]", "pose = [2.1]").replace("\nstroke_m = 1.0", "\nstroke_m = 5.0");
+    let text = text.replace("target = [0.9]", "target = [2.9]").replace("target = [0.1]", "target = [2.1]");
+    let mut cfg = sim_components::load_config(entry, &text).unwrap();
+    for set in ["drive.off3_ramp_s = 1.0", "drive.ss1_time_s = 10.0"] {
+        cfg.set_text(set).unwrap();
+    }
+    sim_components::set_config_text(entry, &mut cfg, "ratings.max_stopping_distance_m = 10.0").unwrap();
+    let found = study(entry, &cfg, StopCategory::One, 0).unwrap();
+    let worst = &found.stops[found.worst];
+    assert!(found.whole && worst.at > 65.0, "{worst:?}");
+    assert!((worst.tool_distance - 0.398).abs() < 0.02 * 0.398, "{worst:?}");
+    let passes = |found: &sim_components::stop::Study| found.verdicts.iter().all(|v| v.ok);
+    assert!(passes(&found), "{:?}", found.verdicts);
+    // An undervoltage limit above the bus voltage trips the drive at once.
+    sim_components::set_config_text(entry, &mut cfg, "ratings.dc_link_undervoltage_v = 5000.0").unwrap();
+    let cut = study(entry, &cfg, StopCategory::One, 0).unwrap();
+    assert!(!cut.whole && !passes(&cut), "{:?}", cut.verdicts);
 }
 
 /// A machine that no longer travels but rings is followed until its swing stays within the standstill window, beyond the

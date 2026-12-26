@@ -118,30 +118,30 @@ impl PyConfig {
 #[pymethods]
 impl PyConfig {
     /// The default config of `machine`, or the config in `text` (TOML), or in the file at `path`. Instead of a
-    /// registered machine, `machine_file` names a machine file (docs/machine-files.md), as `sim-cli --machine-file`.
+    /// registered machine, `machine_file` names a machine file (docs/machine-files.md), as `sim-cli --machine-file`, and
+    /// `machine_text` is the text of one (TOML), checked the same.
     #[new]
-    #[pyo3(signature = (machine=None, text=None, path=None, *, machine_file=None))]
+    #[pyo3(signature = (machine=None, text=None, path=None, *, machine_file=None, machine_text=None))]
     fn new(
         py: Python<'_>,
         machine: Option<&str>,
         text: Option<&str>,
         path: Option<std::path::PathBuf>,
         machine_file: Option<std::path::PathBuf>,
+        machine_text: Option<String>,
     ) -> PyResult<Self> {
-        let entry = match (machine, machine_file) {
-            (Some(id), None) => self::machine(id)?,
-            (None, Some(file)) => sim_machines::load_file(&file).map_err(|e| {
-                let at = e.line.map_or(String::new(), |line| format!(":{line}"));
-                // The core's and the components' messages; any machine brings them.
-                let tr = texts(MACHINES[0]);
-                PyValueError::new_err(format!(
-                    "{}{at}: {}",
-                    e.file.display(),
-                    tr.tr_arg(e.error.key(), e.error.detail())
-                ))
-            })?,
-            _ => return Err(PyValueError::new_err("give machine or machine_file, one of them")),
+        let loaded = match (machine, machine_file, machine_text) {
+            (Some(id), None, None) => Ok(self::machine(id)?),
+            (None, Some(file), None) => sim_machines::load_file(&file),
+            (None, None, Some(text)) => sim_machines::load_as("machine.toml".as_ref(), text),
+            _ => return Err(PyValueError::new_err("give machine, machine_file or machine_text, one of them")),
         };
+        let entry = loaded.map_err(|e| {
+            let at = e.line.map_or(String::new(), |line| format!(":{line}"));
+            // The core's and the components' messages; any machine brings them.
+            let tr = texts(MACHINES[0]);
+            PyValueError::new_err(format!("{}{at}: {}", e.file.display(), tr.tr_arg(e.error.key(), e.error.detail())))
+        })?;
         let (text, source) = match (text, path) {
             (Some(_), Some(_)) => return Err(PyValueError::new_err("give text or path, not both")),
             (Some(text), None) => (Some(text.to_string()), Some("text".to_string())),
@@ -637,14 +637,15 @@ fn path_instead(
 /// "at_high_bound" and "at_low_bound" (per row the parameters at that bound there), and "runs", the cycles simulated.
 /// With `path` (and `path_file`, `time_optimal`, see `path_instead`) the path's run is judged in place of the cycle.
 ///
-/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad",
-/// "fixed", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
+/// Every table also has "unit" (of value and limit), "source" (where the limit comes from: "catalogue", "cad", "derived",
+/// "fixed", "chosen", "set", "not-stated", "estimate", "placeholder"; `marks::Source`) and "note" (ids joined by ";": a life
 /// above 1e6 h, a full DC link, a pass that fails within the bounds, ...; `marks::Note`). With `bands=True` also
 /// "nominal" (False: only a run at a bound brought the check up; its "value" and "limit" are NaN and its "ok" says
-/// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). `not_judged` lists the checks asked for
-/// and not judged.
+/// nothing) and "limit_low", "limit_high" (a limit with bounds of its own). With `numerics=True` also how far the
+/// numerics may have the value wrong ("numerical_error", "numerical_order", see `numerics`) and "undecided": its room to
+/// the limit is smaller; without, that is not checked. `not_judged` lists the checks asked for and not judged.
 #[pyfunction]
-#[pyo3(signature = (config, *, bands=false, samples=None, seed=1, worst=false, path=None, path_file=None, time_optimal=false))]
+#[pyo3(signature = (config, *, bands=false, samples=None, seed=1, worst=false, path=None, path_file=None, time_optimal=false, numerics=false))]
 #[allow(clippy::too_many_arguments)]
 fn verdicts(
     py: Python<'_>,
@@ -656,7 +657,11 @@ fn verdicts(
     path: Option<&str>,
     path_file: Option<&str>,
     time_optimal: bool,
+    numerics: bool,
 ) -> PyResult<Py<PyDict>> {
+    if numerics && worst {
+        return Err(PyValueError::new_err("numerics does not go together with worst"));
+    }
     if samples.is_some() && !bands {
         return Err(PyValueError::new_err("samples needs bands=True"));
     }
@@ -701,10 +706,13 @@ fn verdicts(
             let machine = (entry.build)(&cfg)?;
             let motors: Vec<&'static str> = machine.motors().iter().map(|m| m.id).collect();
             let bounded = if bands { bounds(&cfg)? } else { Vec::new() };
-            let found = match samples {
+            let mut found = match samples {
                 Some(n) => verdict_bands_sampled(entry, &cfg, &bounded, n, seed)?,
                 None => verdict_bands(entry, &cfg, &bounded)?,
             };
+            if numerics {
+                sim_components::numerics::study(entry, &cfg)?.mark(&mut found);
+            }
             let marks = verdict_marks(config, &cfg, &*machine, &found, bands)?;
             Ok((motors, found, marks))
         })
@@ -728,7 +736,57 @@ fn verdicts(
     if samples.is_some() {
         out.set_item("pass_share", PyArray1::from_vec(py, found.iter().map(|b| b.share).collect()))?;
     }
+    if numerics {
+        let of = |b: &sim_components::analysis::Band| b.numerical;
+        let error = found.iter().map(|b| of(b).map_or(f64::NAN, |n| n.error)).collect();
+        let order = found.iter().map(|b| of(b).and_then(|n| n.order).unwrap_or(f64::NAN)).collect();
+        let undecided = found.iter().map(|b| of(b).is_some_and(|n| n.undecided)).collect();
+        out.set_item("numerical_error", PyArray1::from_vec(py, error))?;
+        out.set_item("numerical_order", PyArray1::from_vec(py, order))?;
+        out.set_item("undecided", PyArray1::from_vec(py, undecided))?;
+    }
     set_marks(&out, marks)?;
+    Ok(out.unbind())
+}
+
+/// How far the numerics may have every figure and check of the cycle (or a path) wrong (`sim_components::numerics`), as
+/// `sim-cli numerics`: columns "figure", "motor" (None: the machine's), "value", "error", "sampling_error", "order" (NaN:
+/// it did not close in evenly), "unit", and of a check "limit", "ok" and "undecided" (its room to the limit is smaller
+/// than the error; NaN, None and None for a figure).
+#[pyfunction]
+#[pyo3(signature = (config, *, path=None, path_file=None, time_optimal=false))]
+fn numerics(
+    py: Python<'_>,
+    config: &PyConfig,
+    path: Option<&str>,
+    path_file: Option<&str>,
+    time_optimal: bool,
+) -> PyResult<Py<PyDict>> {
+    let entry = config.entry;
+    let cfg = path_instead(entry, config.cfg.clone(), path, path_file, time_optimal)?;
+    let (machine, found) = py
+        .detach(|| Ok(((entry.build)(&cfg)?, sim_components::numerics::study(entry, &cfg)?)))
+        .map_err(|e: ConfigError| config_error(entry, e))?;
+    let figures = found.figures.iter().map(|f| {
+        let unit = f.unit(f.motor.is_some_and(|k| machine.motor_linear(k))).to_string();
+        (f.id, f.motor, f.value, f64::NAN, None, None, f.numerical, unit)
+    });
+    let checks = found.checks.iter().map(|(v, n)| {
+        let unit = sim_components::marks::unit(&*machine, v);
+        (v.check, v.motor, v.value, v.limit, Some(v.ok), Some(n.undecided), *n, unit)
+    });
+    let rows: Vec<_> = figures.chain(checks).collect();
+    let out = PyDict::new(py);
+    out.set_item("figure", rows.iter().map(|r| r.0).collect::<Vec<_>>())?;
+    out.set_item("motor", rows.iter().map(|r| r.1.map(|k| machine.motors()[k].id)).collect::<Vec<_>>())?;
+    out.set_item("value", PyArray1::from_vec(py, rows.iter().map(|r| r.2).collect()))?;
+    out.set_item("limit", PyArray1::from_vec(py, rows.iter().map(|r| r.3).collect()))?;
+    out.set_item("ok", rows.iter().map(|r| r.4).collect::<Vec<_>>())?;
+    out.set_item("undecided", rows.iter().map(|r| r.5).collect::<Vec<_>>())?;
+    out.set_item("error", PyArray1::from_vec(py, rows.iter().map(|r| r.6.error).collect()))?;
+    out.set_item("sampling_error", PyArray1::from_vec(py, rows.iter().map(|r| r.6.sampling).collect()))?;
+    out.set_item("order", PyArray1::from_vec(py, rows.iter().map(|r| r.6.order.unwrap_or(f64::NAN)).collect()))?;
+    out.set_item("unit", rows.into_iter().map(|r| r.7).collect::<Vec<_>>())?;
     Ok(out.unbind())
 }
 
@@ -793,6 +851,36 @@ fn not_judged(py: Python<'_>, config: &PyConfig, judged: &Bound<'_, PyDict>, lan
     out.set_item("motor", found.iter().map(|n| n.motor.map(|k| ids[k])).collect::<Vec<_>>())?;
     out.set_item("reason", found.iter().map(|n| n.text(&tr)).collect::<Vec<_>>())?;
     out.set_item("gap", found.iter().map(|n| n.is_gap()).collect::<Vec<_>>())?;
+    Ok(out.unbind())
+}
+
+/// The physical effects the config has off (`full_physics::left_out`), so left out of every result with it: a dict of columns
+/// "effect", "size" and "unit" (how far it moves the tool at rest in m or rad, or its torque at the motor in N m or N; NaN and
+/// "" where only a run tells: `full_physics`), "share" (of the settling tolerance, or of the motor's rated torque; else NaN)
+/// and "text" (in `lang`). The largest share first.
+#[pyfunction]
+#[pyo3(signature = (config, *, lang="en"))]
+fn left_out(py: Python<'_>, config: &PyConfig, lang: &str) -> PyResult<Py<PyDict>> {
+    use sim_components::full_physics::Size;
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let found =
+        py.detach(|| sim_components::full_physics::left_out(entry, &cfg)).map_err(|e| config_error(entry, e))?;
+    let tr = translations(lang, entry);
+    let sizes: Vec<(f64, &str, f64)> = found
+        .iter()
+        .map(|l| match l.size {
+            None => (f64::NAN, "", f64::NAN),
+            Some(Size::Tool(size, share)) => (size, "m", share.unwrap_or(f64::NAN)),
+            Some(Size::Turn(size, share)) => (size, "rad", share.unwrap_or(f64::NAN)),
+            Some(Size::Torque(size, linear, share)) => (size, if linear { "N" } else { "N m" }, share),
+        })
+        .collect();
+    let out = PyDict::new(py);
+    out.set_item("effect", found.iter().map(|l| l.effect).collect::<Vec<_>>())?;
+    out.set_item("size", column(py, sizes.iter().map(|s| s.0)))?;
+    out.set_item("unit", sizes.iter().map(|s| s.1).collect::<Vec<_>>())?;
+    out.set_item("share", column(py, sizes.iter().map(|s| s.2)))?;
+    out.set_item("text", found.iter().map(|l| l.text(&tr)).collect::<Vec<_>>())?;
     Ok(out.unbind())
 }
 
@@ -931,7 +1019,8 @@ fn sizing(
     Ok(out.unbind())
 }
 
-/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing" or "chain")
+/// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain",
+/// "scale", "cable_chain", "buffer", "screw_bearing" or "rope")
 /// in place of the config's on its cycle, all else as it is, as `sim-cli search --part` tries them: the passing ones first,
 /// the lightest at the top. Columns "part_number" (the name for `parts.<kind>`), "maker", "mass_kg", "passes",
 /// "tightest_check", "tightest_utilisation", "refused" (why the machine does not take the part or cannot run with it, else
@@ -1577,8 +1666,9 @@ fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict
 /// The static positioning accuracy and repeatability (`sim_components::accuracy::study`), as `sim-cli accuracy` gives
 /// it: `points` targets per axis, each approached `repeats` times from each side, resting `dwell` seconds. Per axis and
 /// target the columns "axis", "target", "mean_up", "mean_down", "std_up", "std_down"; per axis "summary", a dict of
-/// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A); at the
-/// tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
+/// columns "axis", "reversal", "repeatability", "systematic", "mean_range", "accuracy" (ISO 230-2: B, R, E, M, A) and
+/// "repeatability_low" and "repeatability_high", between which R lies with 95 % confidence for this many repeats (as
+/// "tool_repeatability_interval" at the tool); at the tool "tool_accuracy", "tool_repeatability", "tool_direction_variation" (ISO 9283: AP, RP, vAP); and "verdicts", a
 /// dict of columns "check", "value", "limit", "ok" for the ratings the config has. With `bands` runs over what is
 /// uncertain, or with `report`, also "findings": the same figures as rows, as `safety` gives them.
 #[pyfunction]
@@ -1594,8 +1684,8 @@ fn accuracy(
     report: Option<&str>,
     lang: &str,
 ) -> PyResult<Py<PyDict>> {
-    if points < 2 || repeats < 1 || !(dwell > 0.0 && dwell.is_finite()) {
-        return Err(PyValueError::new_err("points must be at least 2, repeats at least 1 and dwell above 0"));
+    if points < 2 || repeats < 2 || !(dwell > 0.0 && dwell.is_finite()) {
+        return Err(PyValueError::new_err("points and repeats must be at least 2 and dwell above 0"));
     }
     let (entry, cfg) = (config.entry, config.cfg.clone());
     let axes: Vec<&'static str> = built(config)?.axes().iter().map(|a| a.id).collect();
@@ -1615,12 +1705,16 @@ fn accuracy(
     summary.set_item("axis", study.axes.iter().map(|r| axes[r.axis]).collect::<Vec<_>>())?;
     summary.set_item("reversal", column(py, study.axes.iter().map(|r| r.reversal)))?;
     summary.set_item("repeatability", column(py, study.axes.iter().map(|r| r.repeatability)))?;
+    for (k, name) in ["repeatability_low", "repeatability_high"].into_iter().enumerate() {
+        summary.set_item(name, column(py, study.axes.iter().map(|r| r.repeatability_interval[k])))?;
+    }
     summary.set_item("systematic", column(py, study.axes.iter().map(|r| r.systematic)))?;
     summary.set_item("mean_range", column(py, study.axes.iter().map(|r| r.mean_range)))?;
     summary.set_item("accuracy", column(py, study.axes.iter().map(|r| r.accuracy)))?;
     out.set_item("summary", summary)?;
     out.set_item("tool_accuracy", study.tool.accuracy)?;
     out.set_item("tool_repeatability", study.tool.repeatability)?;
+    out.set_item("tool_repeatability_interval", study.tool.repeatability_interval.to_vec())?;
     out.set_item("tool_direction_variation", study.tool.direction_variation)?;
     let verdicts = PyDict::new(py);
     verdicts.set_item("check", study.verdicts.iter().map(|v| v.check).collect::<Vec<_>>())?;
@@ -1863,12 +1957,13 @@ fn compare(py: Python<'_>, config: &PyConfig, effect: &str, signals: Option<Vec<
 }
 
 /// The sizing report a customer signs, written to `path` as `sim-cli report` writes it: PDF for a path ending in .pdf,
-/// HTML otherwise, in `lang`; `bands=True` adds the error bands. True where no check failed (with `bands`, in its worst
-/// case either): a check the config asks for that was not judged makes no failure, so True does not say every check
+/// HTML otherwise, in `lang`; `bands=True` adds the error bands, `numerics=True` the numerical error of every
+/// figure and check. True where no check failed (with `bands`, in its worst case either; with `numerics`, by more than its
+/// numerical error): a check the config asks for that was not judged makes no failure, so True does not say every check
 /// passed. The report lists those not judged; `not_judged` gives them.
 #[pyfunction]
-#[pyo3(signature = (config, path, *, bands=false, lang="en"))]
-fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &str) -> PyResult<bool> {
+#[pyo3(signature = (config, path, *, bands=false, lang="en", numerics=false))]
+fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &str, numerics: bool) -> PyResult<bool> {
     if !LANGUAGES.contains(&lang) {
         return Err(PyValueError::new_err(format!("unknown language: {lang}")));
     }
@@ -1877,8 +1972,16 @@ fn report(py: Python<'_>, config: &PyConfig, path: PathBuf, bands: bool, lang: &
     py.detach(|| -> Result<bool, String> {
         let tr = translations(&lang, entry);
         let source = config.source.clone().unwrap_or_else(|| tr.tr("report-default-config").to_string());
-        let report = sim_components::report::make(entry, &config.text, &source, &config.base, &config.cfg, bands, &tr)
-            .map_err(|e| tr.tr_arg(e.key(), e.detail()).to_string())?;
+        let report = sim_components::report::make(
+            entry,
+            &config.text,
+            &source,
+            &config.base,
+            &config.cfg,
+            [bands, numerics],
+            &tr,
+        )
+        .map_err(|e| tr.tr_arg(e.key(), e.detail()).to_string())?;
         let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         let bytes = if pdf { report.pdf() } else { report.html(&lang).into_bytes() };
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -2358,7 +2461,9 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
     m.add_function(wrap_pyfunction!(path_notes, m)?)?;
     m.add_function(wrap_pyfunction!(verdicts, m)?)?;
+    m.add_function(wrap_pyfunction!(numerics, m)?)?;
     m.add_function(wrap_pyfunction!(not_judged, m)?)?;
+    m.add_function(wrap_pyfunction!(left_out, m)?)?;
     m.add_function(wrap_pyfunction!(sizing, m)?)?;
     m.add_function(wrap_pyfunction!(search_parts, m)?)?;
     m.add_function(wrap_pyfunction!(sweep, m)?)?;

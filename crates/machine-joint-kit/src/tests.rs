@@ -1,6 +1,7 @@
 use super::*;
 use sim_components::analysis::{CycleLoad, Verdict};
 use sim_components::{Command, Sim};
+use sim_core::{Part, Scene, Shape};
 
 #[test]
 fn screw_axis_passes_the_standard_suite() {
@@ -34,9 +35,108 @@ fn palletiser_passes_the_standard_suite() {
 fn arm_on_track_passes_the_standard_suite() {
     sim_core::testkit::run_standard_suite(&ARM_ON_TRACK);
 }
+#[test]
+fn dual_scara_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&DUAL_SCARA);
+}
+#[test]
+fn stacker_crane_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&STACKER_CRANE);
+}
+#[test]
+fn belt_conveyor_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&BELT_CONVEYOR);
+}
+#[test]
+fn planar_motor_passes_the_standard_suite() {
+    sim_core::testkit::run_standard_suite(&PLANAR_MOTOR);
+}
+
+/// A joint that no weight loads stands at a side of its gear's play after a move, which its motor does not see: the level
+/// belt's drum half of 9 arcmin off, 1.308997e-3 rad x 0.08 m = 0.1047 mm (measured 0.105 mm either way). The slack given to
+/// setpoints is a tenth more, 0.1152 mm; at its floor of 0.1 mm a move from where the drum stands was refused at the range's end.
+#[test]
+fn a_joint_without_a_load_counts_half_its_gears_play_as_slack() {
+    let slack = (BELT_CONVEYOR.build)(&BELT_CONVEYOR.config()).unwrap().setpoint_slack();
+    let by_hand = 1.1 * (9.0 / 60.0f64).to_radians() / 2.0 * 0.08;
+    assert!((slack - by_hand).abs() < 1e-3 * by_hand, "{slack} m, {by_hand} by hand");
+}
+
+/// The racks drawn beside the stacker crane are where its cycle works: each load it lets go of lies on two angles of the rack
+/// (their tops at its underside to 1 cm, the crane's sway and sag, under its left and its right), and nothing it moves passes
+/// through a tote, a beam or a post on the way.
+#[test]
+fn the_stacker_crane_sets_its_loads_down_on_the_rack_and_passes_through_none_of_it() {
+    let cfg = STACKER_CRANE.config();
+    let mut machine = Sim::new(&STACKER_CRANE, &cfg).unwrap().machine;
+    let segments = cfg.array("cycle.segment").unwrap();
+    let targets: Vec<(Vec<f64>, bool)> = segments
+        .iter()
+        .map(|s| {
+            let at = s["target"].as_array().unwrap().iter();
+            let at = at.map(|v| v.as_float().or(v.as_integer().map(|i| i as f64)).unwrap()).collect();
+            (at, s["payload"].as_bool().unwrap())
+        })
+        .collect();
+    let (mut last, mut down): (Option<Part>, usize) = (None, 0);
+    // The load goes with the fork as the segment before left it; 40 poses to each.
+    let round = (0..targets.len()).map(|k| (&targets[k], &targets[(k + 1) % targets.len()]));
+    for (((from, held), (to, _)), share) in round.flat_map(|s| (0..40).map(move |i| (s, i as f64 / 40.0))) {
+        let at: Vec<f64> = from.iter().zip(to).map(|(a, b)| a + (b - a) * share).collect();
+        let (mut state, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+        machine.set_payload_attached(*held);
+        machine.equilibrium(&at, &mut state, &mut torque);
+        let mut scene = Scene::default();
+        machine.scene(&state, &mut scene);
+        let room = |p: &Part| {
+            let half = p.half_extent();
+            [0, 1, 2].map(|k| [p.pos[k] - half[k], p.pos[k] + half[k]])
+        };
+        let within = |a: &Part, b: &Part, by: f64| {
+            room(a).iter().zip(room(b)).all(|(a, b)| a[0] + by < b[1] && b[0] + by < a[1])
+        };
+        let of = |ids: &'static [&'static str]| scene.parts.iter().filter(move |p| ids.contains(&p.id));
+        for moved in of(&["payload", "fork", "fork-middle", "lift-carriage"]) {
+            for fixed in of(&["tote", "rack-beam", "rack-post"]) {
+                assert!(
+                    !within(moved, fixed, 2e-3),
+                    "{} in {} at {:?}, the crane at {:?}",
+                    moved.id,
+                    fixed.id,
+                    fixed.pos,
+                    at
+                );
+            }
+        }
+        let load = of(&["payload"]).next().cloned();
+        for brace in of(&["brace"]) {
+            let Shape::Segment { to, width } = brace.shape else { panic!("a brace is a bar") };
+            let near = load.as_ref().map_or(f64::MAX, |l| room(l)[0][0]);
+            assert!(
+                to[0].max(brace.pos[0]) + 0.5 * width < near,
+                "the load slides through a brace, the crane at {at:?}"
+            );
+        }
+        if let (Some(load), None) = (&last, &load) {
+            let [x, y, z] = room(load);
+            let under = of(&["rack-angle"]).filter(|a| {
+                let [ax, ay, az] = room(a);
+                ax[0] > x[0] - 0.02
+                    && ax[1] < x[1] + 0.02
+                    && ay[0] < y[1]
+                    && ay[1] > y[0]
+                    && (az[1] - z[0]).abs() < 0.01
+            });
+            assert_eq!(under.count(), 2, "nothing under the load let go of at {:?}", load.pos);
+            down += 1;
+        }
+        last = load;
+    }
+    assert_eq!(down, 2, "set down on the way");
+}
 
 /// Runs a machine's default cycle and judges it.
-fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
+pub fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
     let mut sim = sim_components::Sim::new(entry, cfg).unwrap();
     let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
     let verdicts = sim_components::analysis::verdicts(cfg, &load).unwrap();
@@ -46,7 +146,20 @@ fn judged(entry: &MachineEntry, cfg: &Config) -> (CycleLoad, Vec<Verdict>) {
 /// Each machine's default config passes every verdict of its own cycle: the defaults are a sized example.
 #[test]
 fn every_default_cycle_passes_its_verdicts() {
-    for entry in [&SCREW, &RACK, &LINEAR_MOTOR, &ROTARY_TABLE, &URDF_ARM, &SCARA, &PALLETISER, &ARM_ON_TRACK] {
+    for entry in [
+        &SCREW,
+        &RACK,
+        &LINEAR_MOTOR,
+        &ROTARY_TABLE,
+        &URDF_ARM,
+        &SCARA,
+        &PALLETISER,
+        &ARM_ON_TRACK,
+        &DUAL_SCARA,
+        &STACKER_CRANE,
+        &BELT_CONVEYOR,
+        &PLANAR_MOTOR,
+    ] {
         let (load, verdicts) = judged(entry, &entry.config());
         assert!(!load.tripped, "{}", entry.id);
         for v in verdicts {
@@ -62,11 +175,11 @@ fn rigid(entry: &MachineEntry) -> Config {
     cfg
 }
 
-fn value(verdicts: &[Verdict], check: &str) -> f64 {
+pub fn value(verdicts: &[Verdict], check: &str) -> f64 {
     verdicts.iter().find(|v| v.check == check).unwrap_or_else(|| panic!("no verdict {check}")).value
 }
 
-fn near(a: f64, b: f64, share: f64, what: &str) {
+pub fn near(a: f64, b: f64, share: f64, what: &str) {
     assert!((a / b - 1.0).abs() < share, "{what}: {a}, by hand {b}");
 }
 
@@ -427,7 +540,7 @@ fn the_screw_life_verdict_combines_the_nut_halves_means_over_the_measured_pass()
 /// that force over 0.97 (the peak comes while accelerating, where the pinion drives).
 #[test]
 fn the_gearbox_and_the_rack_carry_the_rack_losses() {
-    let mut cfg = RACK.config();
+    let mut cfg = hand_config(&RACK);
     cfg.set_text("effects.joint_elasticity = false").unwrap();
     let (_, force) = inertial_peak(&RACK, &cfg, 0.0, 0.0, "joint.1.force");
     let (_, torque) = inertial_peak(&RACK, &cfg, 0.0, 0.0, "gearbox.1.output_torque");
@@ -723,6 +836,11 @@ fn the_tool_space_cycles_pass_their_verdicts() {
 /// One steel tube of 60 x 4 mm, 0.8 m long and 4.5 kg, on a joint about y, lying along x: as a link that bends
 /// (effects.link_bending) it is a cantilever from its joint, with nothing at its tip.
 fn one_bending_link() -> Box<dyn Machine> {
+    one_link(true)
+}
+
+/// That link, bending or stiff.
+fn one_link(bends: bool) -> Box<dyn Machine> {
     let path = std::env::temp_dir().join(format!("joint-kit-test-one-link-{}.urdf", std::process::id()));
     std::fs::write(
         &path,
@@ -757,7 +875,7 @@ fn one_bending_link() -> Box<dyn Machine> {
         format!("arm.urdf_file = {:?}", path.to_str().unwrap()),
         "arm.gear_ratios = [120.0]".into(),
         "effects.payload = false".into(),
-        "effects.link_bending = true".into(),
+        format!("effects.link_bending = {bends}"),
         "link_bending.outer_diameter_m = [0.06]".into(),
         "link_bending.wall_m = [0.004]".into(),
         "link_bending.youngs_modulus_pa = 2.1e11".into(),
@@ -766,6 +884,31 @@ fn one_bending_link() -> Box<dyn Machine> {
         cfg.set_text(&edit).unwrap();
     }
     (URDF_ARM.build)(&cfg).unwrap()
+}
+
+/// The same tube level and stiff, with no bending effect: its weight m g L / 2 = 4.5 x 9.80665 x 0.4 = 17.652 N m at the joint
+/// over W = 9.24215e-6 m^3 is 1.90995 MPa, the exact beam's, pulled above and pressed below; none at its free end. Hanging
+/// down, 44.130 N on pi / 4 (60^2 - 52^2) = 703.7 mm^2 pull it with 0.06271 MPa at the joint.
+#[test]
+fn a_stiff_links_stress_needs_no_bending_effect() {
+    let m = one_link(false);
+    let shown = |q: f64| {
+        let (mut state, mut torque) = (Vec::new(), vec![0.0]);
+        m.equilibrium(&[q], &mut state, &mut torque);
+        let mut scene = sim_core::Scene::default();
+        m.scene(&state, &mut scene);
+        m.stresses(&state, &torque, &mut scene.parts);
+        let part = scene.parts.into_iter().find(|p| p.stress.is_some()).unwrap();
+        let sim_core::Shape::Segment { to, .. } = part.shape else { panic!() };
+        let [_, y, z] = part.strip(to).0;
+        let [joint, tip] = part.stress.unwrap().ends;
+        // What bending adds at the tube's top.
+        (joint[0], y[2] * joint[1] + z[2] * joint[2], y[2] * tip[1] + z[2] * tip[2])
+    };
+    let (pull, top, free) = shown(0.0);
+    near(top, 1.909_95e6, 1e-4, "level, at the joint");
+    assert!(pull.abs() < 1.0 && free.abs() < 1.0, "{pull} {free}");
+    near(shown(std::f64::consts::FRAC_PI_2).0, 0.062_71e6, 1e-3, "hanging, at the joint");
 }
 
 /// The one-way bend's Ritz pair over w = a xi^2 + b xi^3 (`arm::BentLink`) by hand: a cantilever of E I `ei`, its own
@@ -845,6 +988,30 @@ fn a_level_link_sags_under_its_weight_as_a_cantilever_does() {
     near(d1 + swing, exact, 1e-12, "the tip by hand");
     near(bend + swing, exact, 1e-9, "the tip");
     assert!((exact - 48.506e-6).abs() < 1e-9 && bend > 0.0);
+}
+
+/// The stress drawn over that tube: the pair's moment is the straight line nearest to the weight's parabola, E I (2 a + 6 b
+/// xi) / L^2 = q L^2 (5/12 - xi / 2), with q L^2 = 44.130 x 0.8 = 35.304 N m and W = I / 30 mm = 9.24215e-6 m^3: 1.59162
+/// MPa at the joint (the exact beam's 1/2 in place of 5/12 would be 1.91), -0.31832 MPa at the tip. Its lower side, towards
+/// which it bends, is pressed at the joint. Drawn ten times larger the deflection grows and the stress does not.
+#[test]
+fn a_level_links_stress_is_the_moment_over_its_section_modulus() {
+    let m = one_bending_link();
+    let (mut state, mut torque) = (Vec::new(), vec![0.0]);
+    m.equilibrium(&[0.0], &mut state, &mut torque);
+    for exaggeration in [1.0, 10.0] {
+        let mut scene = sim_core::Scene { exaggeration, ..Default::default() };
+        m.scene(&state, &mut scene);
+        let links: Vec<_> = scene.parts.iter().filter(|p| p.stress.is_some()).collect();
+        let [first, last] = [links[0], links[links.len() - 1]];
+        let edge = |part: &sim_core::Part, end: usize| part.stress.as_ref().unwrap().ends[end];
+        near(edge(first, 0)[1], -1.591_62e6, 1e-5, "at the joint");
+        near(edge(last, 1)[1], 0.318_32e6, 1e-4, "at the tip");
+        assert_eq!((edge(first, 0)[0], edge(first, 0)[3]), (0.0, 0.0));
+        let sim_core::Shape::Segment { to, .. } = first.shape else { panic!() };
+        let across = first.strip(to).0[1];
+        assert!(across[2] < -0.999, "{across:?}");
+    }
 }
 
 /// Two-way the tube's own weight bends its tip as the exact cantilever does, q L^4 / (8 E I) = 48.506 um: the pair's shapes
@@ -1131,29 +1298,35 @@ fn two_way_bending_keeps_the_six_axis_arms_energy() {
 /// The fastest rate of the six-axis arm linearised at rest (|A^200 x|^(1/200) of `shapes::linearised`), its links two-way in
 /// all directions, under gravity on its elastic gears with their mesh friction as a running simulation has it (`after_step`):
 /// inside what a classical Runge-Kutta step of 62.5 us / 4 holds on the negative real axis, 2.785 / 15.6 us = 1.78e5 1/s.
-/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.)
+/// (The gears' efficiency switch without mesh friction is a damper of at most J / h: `Gearbox::fit_switch`.) Without the
+/// effects of `by_hand` 1.055e5 1/s; until 25 December 2026 0.80e5 was read here, as a gear at exactly zero twist, where the two
+/// joints without load stand, showed no damper (a running one always had it). As shipped
+/// the gears' hysteresis stiffens them besides (`effects.gearbox_lost_motion`): 1.05e5 1/s.
 #[test]
 fn two_way_bending_leaves_the_arm_within_the_integrators_reach() {
-    let mut cfg = URDF_ARM.config();
-    for edit in ["effects.link_bending = true", "effects.link_bending_reaction = true", ALL_DIRECTIONS] {
-        cfg.set_text(edit).unwrap();
-    }
-    let mut m = (URDF_ARM.build)(&cfg).unwrap();
-    for pose in [[0.0; 6], [0.4, 0.9, -1.2, 0.3, 0.8, -0.5]] {
-        let (mut state, mut hold) = (Vec::new(), vec![0.0; 6]);
-        m.equilibrium(&pose, &mut state, &mut hold);
-        m.after_step(&mut state, sim_core::testkit::DT);
-        let (_, a) = sim_components::shapes::linearised(m.as_ref(), &pose);
-        let n = a.len().isqrt();
-        let (mut x, mut grown) = ((0..n).map(|i| 1.0 + 0.1 * i as f64).collect::<Vec<_>>(), 0.0);
-        for _ in 0..200 {
-            x = a.chunks(n).map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum()).collect();
-            let size = x.iter().map(|v| v * v).sum::<f64>().sqrt();
-            x.iter_mut().for_each(|v| *v /= size);
-            grown += size.ln() / 200.0;
+    let shipped = URDF_ARM.config();
+    let plain = sim_core::testkit::by_hand(URDF_ARM.config());
+    for (mut cfg, most) in [(plain, 1.1e5), (shipped, 1.78e5)] {
+        for edit in ["effects.link_bending = true", "effects.link_bending_reaction = true", ALL_DIRECTIONS] {
+            cfg.set_text(edit).unwrap();
         }
-        println!("{pose:?}: {} 1/s", grown.exp());
-        assert!(grown.exp() < 1.0e5, "{} 1/s at {pose:?}", grown.exp());
+        let mut m = (URDF_ARM.build)(&cfg).unwrap();
+        for pose in [[0.0; 6], [0.4, 0.9, -1.2, 0.3, 0.8, -0.5]] {
+            let (mut state, mut hold) = (Vec::new(), vec![0.0; 6]);
+            m.equilibrium(&pose, &mut state, &mut hold);
+            m.after_step(&mut state, sim_core::testkit::DT);
+            let (_, a) = sim_components::shapes::linearised(m.as_ref(), &pose);
+            let n = a.len().isqrt();
+            let (mut x, mut grown) = ((0..n).map(|i| 1.0 + 0.1 * i as f64).collect::<Vec<_>>(), 0.0);
+            for _ in 0..200 {
+                x = a.chunks(n).map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum()).collect();
+                let size = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+                x.iter_mut().for_each(|v| *v /= size);
+                grown += size.ln() / 200.0;
+            }
+            println!("{pose:?}: {} 1/s", grown.exp());
+            assert!(grown.exp() < most, "{} 1/s at {pose:?}", grown.exp());
+        }
     }
 }
 
@@ -1222,7 +1395,7 @@ fn the_arms_have_their_own_motor_per_joint() {
     let wrist = sim_components::catalog::motor_config(&URDF_ARM.config(), "5").unwrap();
     assert_eq!(wrist.f64("motor.rotor_inertia_kgm2").unwrap(), 5.6e-5);
     assert_eq!(wrist.f64("ratings.drive_rated_current_a").unwrap(), 2.3);
-    assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 40.0);
+    assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 34.0);
     let sim = Sim::new(&SCARA, &SCARA.config()).unwrap();
     assert_eq!(sim.control.drive_params_of(1).peak_torque, 15.0);
     assert_eq!(sim.control.drive_params_of(2).peak_torque, 7.5);
@@ -1932,7 +2105,7 @@ fn a_machine_built_at_rest_stays_there() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = SCREW.config();
+        let mut cfg = hand_config(&SCREW);
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -1983,9 +2156,10 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
     use sim_components::{Command, Sim};
     // The ring after the move, from 0.5 s after it (when the move's own transient has passed) over 3 s, and the held
     // mode at the move's end and start. Without the gears' mesh friction, which sticks the turret to its housing more
-    // and more as the ring dies away and so raises its frequency (5.60 Hz over the 3 s with it at Kp 0.4, Kv 50).
+    // and more as the ring dies away and so raises its frequency (5.60 Hz over the 3 s with it at Kp 0.4, Kv 50), nor the
+    // shaft's breaking away and the gear's drag, which hold the rotor as shipped (`by_hand`; 7.21 Hz over the 3 s).
     let ring = |edits: &[&str]| {
-        let mut cfg = PALLETISER.config();
+        let mut cfg = sim_core::testkit::by_hand(PALLETISER.config());
         cfg.set_text("effects.gearbox_mesh_friction = false").unwrap();
         for e in edits {
             cfg.set_text(e).unwrap();
@@ -2622,7 +2796,9 @@ fn the_guide_verdicts_judge_the_track_at_their_limits() {
 /// at poses along the whole track; the flange held while only the track moves needs the arm to move back by as much.
 #[test]
 fn the_track_is_a_given_axis_beside_the_tool_pose() {
-    let m = (ARM_ON_TRACK.build)(&tool_config(&ARM_ON_TRACK, ARM_ON_TRACK_TOOL_CONFIG)).unwrap();
+    let mut cfg = tool_config(&ARM_ON_TRACK, ARM_ON_TRACK_TOOL_CONFIG);
+    hand_values(&ARM_ON_TRACK).iter().for_each(|v| cfg.set_text(v).unwrap());
+    let m = (ARM_ON_TRACK.build)(&cfg).unwrap();
     let down = std::f64::consts::FRAC_PI_2;
     let (mut q, mut back) = ([0.0; 7], [0.0; 7]);
     for track in [0.3, 1.5, 2.8, 3.7] {
@@ -3298,4 +3474,33 @@ fn a_parallelogram_bar_of_its_own_moves_with_its_pin_and_turns_with_its_link() {
     let h = 1e-5;
     let change = (m.energy(&along(h)) - m.energy(&along(-h))) / (2.0 * h);
     assert!(change.abs() < 1e-6, "palletiser: the energy changes by {change} W");
+}
+
+/// h of M(q) q'' + h = Q from the mass matrix and the potential alone (Lagrange's equation, by central differences):
+/// h_i = sum_jk dM_ij/dq_k q_j' q_k' - 1/2 q'^T dM/dq_i q' + dV/dq_i. What a loss-free mechanism's `dynamics` has to say.
+pub fn lagrange_bias(m: &impl Mechanism, q: &[f64], qd: &[f64]) -> Vec<f64> {
+    let (n, step) = (q.len(), 1e-5);
+    let mass = |q: &[f64]| {
+        let (mut mass, mut bias) = (vec![0.0; n * n], vec![0.0; n]);
+        m.dynamics(q, qd, &mut mass, &mut bias);
+        mass
+    };
+    let moved = |k: usize, by: f64| -> Vec<f64> { (0..n).map(|i| q[i] + if i == k { by } else { 0.0 }).collect() };
+    let slope: Vec<Vec<f64>> = (0..n)
+        .map(|k| {
+            let (a, b) = (mass(&moved(k, step)), mass(&moved(k, -step)));
+            a.iter().zip(b).map(|(a, b)| (a - b) / (2.0 * step)).collect()
+        })
+        .collect();
+    (0..n)
+        .map(|i| {
+            let mut h = (m.potential(&moved(i, step)) - m.potential(&moved(i, -step))) / (2.0 * step);
+            for j in 0..n {
+                for k in 0..n {
+                    h += (slope[k][i * n + j] - 0.5 * slope[i][j * n + k]) * qd[j] * qd[k];
+                }
+            }
+            h
+        })
+        .collect()
 }

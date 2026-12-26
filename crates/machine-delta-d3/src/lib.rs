@@ -60,9 +60,26 @@ fn lowered(cfg: &mut Config, dz: f64) {
     cfg.set_text(&format!("cycle.segment = [{}]", segments.join(", "))).unwrap();
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 4] = [
+    "mass.upper_arm_kg = 0.9",
+    "mass.upper_arm_cg_m = 0.2",
+    "mass.upper_arm_inertia_kgm2 = 0.048",
+    "mass.forearm_rod_spin_inertia_kgm2 = 1.3e-5",
+];
+
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

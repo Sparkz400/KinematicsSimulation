@@ -42,12 +42,46 @@ pub struct Part {
     pub visual: bool,
     /// Of a motor: its positive torque turns the shaft against `angle` (`draw::motor`).
     pub reversed: bool,
+    /// Of a belt: how far apart its teeth are, m; 0 where nothing says so. Set by the simulation from the config
+    /// (`belt.tooth_pitch_m`), or by a machine that knows it otherwise.
+    pub pitch: f32,
+    /// How warm the part is above its surroundings, K, inside and at its surface, where that is simulated: a motor's
+    /// winding and housing, the same twice where the model has one temperature for it. Set like `heat`.
+    pub warmth: Option<[f32; 2]>,
+    /// What the material carries along the part, where the model knows it.
+    pub stress: Option<Box<Stress>>,
+}
+
+/// The stress over a long part (a box along its own x, a strip along itself): Pa, linear between its two ends and, as a
+/// beam has it, over the section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stress {
+    /// The section, which may be another than the one drawn: along the part's own y and z (`Part::strip`), m.
+    pub size: [f64; 2],
+    /// A tube or bar and not a box.
+    pub round: bool,
+    /// At either end: the pull along the part, what bending adds at the edge towards its y and at the one towards its z,
+    /// and the shear at the surface where it is twisted.
+    pub ends: [[f64; 4]; 2],
+}
+
+impl Stress {
+    /// The equivalent stress (von Mises), Pa, at `xi` along the part and `y`, `z` over half its section, -1 to 1:
+    /// sqrt(s^2 + 3 t^2), s = pull + y bend_y + z bend_z, the shear t growing from the middle to the surface.
+    pub fn at(&self, xi: f64, y: f64, z: f64) -> f64 {
+        let [pull, bend_y, bend_z, twist] =
+            std::array::from_fn(|k| self.ends[0][k] + (self.ends[1][k] - self.ends[0][k]) * xi);
+        let out = if self.round { y.hypot(z) } else { y.abs().max(z.abs()) };
+        (pull + y * bend_y + z * bend_z).hypot(3f64.sqrt() * twist * out)
+    }
 }
 
 impl Part {
     pub fn new(id: &'static str, shape: Shape, pos: [f64; 3], color: [f32; 3]) -> Self {
-        let (highlight, heat, visual, reversed) = (0.0, None, false, false);
-        Self { id, shape, pos, angle: 0.0, rot: UPRIGHT, color, highlight, heat, visual, reversed }
+        let (highlight, heat, visual, reversed, pitch) = (0.0, None, false, false, 0.0);
+        let (warmth, stress) = (None, None);
+        let (angle, rot) = (0.0, UPRIGHT);
+        Self { id, shape, pos, angle, rot, color, highlight, heat, visual, reversed, warmth, stress, pitch }
     }
     pub fn turned(mut self, angle: f64) -> Self {
         self.angle = angle;
@@ -60,6 +94,10 @@ impl Part {
     }
     pub fn highlighted(mut self, highlight: f32) -> Self {
         self.highlight = highlight;
+        self
+    }
+    pub fn stressed(mut self, stress: Option<Stress>) -> Self {
+        self.stress = stress.map(Box::new);
         self
     }
     /// Only to be seen (`Part::visual`).
@@ -119,7 +157,7 @@ impl Part {
     }
     /// Whether a strip is round: a rope, a hose, a rod.
     pub fn is_round(&self) -> bool {
-        self.is(&["cable", "rope", "sling", "hose", "wire", "rod", "forearm", "cylinder", "leg", "strut"])
+        self.is(&["cable", "rope", "sling", "hose", "pipe", "wire", "rod", "forearm", "cylinder", "leg", "strut"])
     }
     /// The least box along the scene's axes round a box, cylinder or plate, as half its edges; a strip's is of its `pos`
     /// alone.
@@ -173,6 +211,9 @@ impl Part {
             },
             visual: near.visual,
             reversed: near.reversed,
+            pitch: near.pitch,
+            warmth: near.warmth,
+            stress: near.stress.clone(),
         }
     }
 }
@@ -763,8 +804,9 @@ pub fn belt_through(
         let [x, front, z] = columns(faces);
         let angle = dot(way, z).atan2(dot(way, x));
         while next_tooth < c1 {
-            let pos = add(mix(a, b, (next_tooth - c0) / (c1 - c0)), front.map(|v| -0.001 * v));
-            let mark = Part::new("belt-tooth", Shape::Box { size: [0.004, width, 0.007] }, pos, tooth);
+            // Painted across the belt, a hair over its back and its front edge: it is some 3 mm thick.
+            let pos = add(mix(a, b, (next_tooth - c0) / (c1 - c0)), front.map(|v| -0.0002 * v));
+            let mark = Part::new("belt-tooth", Shape::Box { size: [0.004, width, 0.0034] }, pos, tooth);
             out.push(mark.facing(*faces).turned(angle));
             next_tooth += tooth_spacing;
         }
@@ -781,21 +823,21 @@ pub const MOTOR_PART: &str = "motor";
 pub fn drive_unit(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, pulley_angle: f64, motor: Motor) {
     crate::draw::motor(out, motor, &UPRIGHT, [centre[0], y + 0.015, centre[1]]);
     let at = |depth: f64| [centre[0], y + depth, centre[1]];
-    let spoke = |size, color| Part::new("pulley-spoke", Shape::Box { size }, at(-0.017), color).turned(pulley_angle);
+    let spoke = |size, color| Part::new("pulley-spoke", Shape::Box { size }, at(-0.0151), color).turned(pulley_angle);
     out.extend([
         Part::new("pulley", Shape::Cylinder { radius, length: 0.03 }, at(0.0), [0.55, 0.55, 0.6]).turned(pulley_angle),
-        spoke([1.8 * radius, 0.004, 0.22 * radius], [0.95, 0.95, 0.95]),
-        spoke([0.22 * radius, 0.004, 1.8 * radius], [0.2, 0.2, 0.2]),
+        spoke([1.8 * radius, 0.0006, 0.1 * radius], [0.95, 0.95, 0.95]),
+        spoke([0.1 * radius, 0.0006, 1.8 * radius], [0.2, 0.2, 0.2]),
     ]);
 }
 
 /// Draws a free-running pulley with a bar that shows its rotation.
 pub fn idler(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, angle: f64) {
-    let bar = Shape::Box { size: [1.7 * radius, 0.004, 0.25 * radius] };
+    let bar = Shape::Box { size: [1.7 * radius, 0.0006, 0.12 * radius] };
     out.extend([
         Part::new("idler", Shape::Cylinder { radius, length: 0.03 }, [centre[0], y, centre[1]], [0.5, 0.5, 0.55])
             .turned(angle),
-        Part::new("idler-bar", bar, [centre[0], y - 0.017, centre[1]], [0.9, 0.9, 0.9]).turned(angle),
+        Part::new("idler-bar", bar, [centre[0], y - 0.0151, centre[1]], [0.9, 0.9, 0.9]).turned(angle),
         // The axle it turns on, out behind it.
         Part::new(
             "idler-axle",
@@ -810,6 +852,17 @@ pub fn idler(out: &mut Vec<Part>, centre: [f64; 2], y: f64, radius: f64, angle: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By hand, halfway along where the ends' values are their means: pull 10, bending 40 towards y and 0 towards z, twist
+    /// 30. At the edge towards y the normal stress is 10 + 40 = 50 and the shear 30: sqrt(50^2 + 3 x 30^2) = 72.111; at
+    /// the other 10 - 40 = -30: sqrt(900 + 2700) = 60. In the middle only the pull is left, 10.
+    #[test]
+    fn the_equivalent_stress_over_a_section_by_hand() {
+        let stress = Stress { size: [0.1; 2], round: true, ends: [[0.0, 60.0, -10.0, 30.0], [20.0, 20.0, 10.0, 30.0]] };
+        for ([y, z], hand) in [([1.0, 0.0], 5200f64.sqrt()), ([-1.0, 0.0], 60.0), ([0.0, 0.0], 10.0)] {
+            assert!((stress.at(0.5, y, z) - hand).abs() < 1e-12, "{} at {y}, {z}", stress.at(0.5, y, z));
+        }
+    }
 
     /// By hand: a 0.2 m cube at the origin and a 0.1 m cube at (0.4, 0.3, 0): 0.25 m apart in x (0.4 - 0.1 - 0.05),
     /// 0.15 m in y, overlapping in z, so 0.29155 m apart. Moved to (0.12, 0, 0.02) they overlap by 0.03 m in x, the

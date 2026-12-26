@@ -52,6 +52,7 @@ param-damping_ratio = Dämpfungsgrad der vertikalen Balkenschwingung
 param-span_m = Stützweite zwischen den Stützen [m]
 param-carriage_at_zero_m = Schlitten von der linken Stütze bei x = 0 [m]
 param-bending_stiffness_nm2 = Biegesteifigkeit E I [N m²]
+param-section_modulus_m3 = Widerstandsmoment [m³]
 param-z_axis_bending_stiffness_nm2 = Biegesteifigkeit E I der Z-Achse [N m²]
 param-belt_offset_m = Abstand der Riementrume von der Z-Achse an der Klemme [m]
 

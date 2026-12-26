@@ -89,7 +89,7 @@ fn the_beams_vertical_mode_is_where_the_hand_value_has_it() {
 /// it off the middle (`weight_is_at_the_first_moment_at`), with the frame swaying and the Z axis leaning too.
 #[test]
 fn the_belt_riding_on_the_beam_is_in_its_momentum() {
-    let m = machine(ENTRY.config(), &["effects.beam_vertical_mode = true"]);
+    let m = machine(hand_config(), &["effects.beam_vertical_mode = true"]);
     let (mut s, mut hold) = (Vec::new(), [0.0; 2]);
     m.equilibrium(&[0.5, 0.25], &mut s, &mut hold);
     s[V..].iter_mut().for_each(|v| *v = 0.0);
@@ -97,9 +97,9 @@ fn the_belt_riding_on_the_beam_is_in_its_momentum() {
     let f = m.frame_momentum(&s).unwrap();
     assert!((f.linear[2] + 0.141_337_5).abs() < 1e-9, "{:?}", f.linear);
     let on = ["effects.beam_vertical_mode = true", "effects.frame_compliance = true", "effects.tool_flex = true"];
-    sim_core::testkit::frame_momentum_moves_its_first_moment(&machine(ENTRY.config(), &on));
+    sim_core::testkit::frame_momentum_moves_its_first_moment(&machine(hand_config(), &on));
     for pose in [[0.1, 0.2], [0.8, 0.4]] {
-        sim_core::testkit::weight_is_at_the_first_moment_at(&machine(ENTRY.config(), &on), &pose);
+        sim_core::testkit::weight_is_at_the_first_moment_at(&machine(hand_config(), &on), &pose);
     }
 }
 
@@ -141,8 +141,8 @@ fn the_z_axis_acceleration_drives_the_beam_through_its_mass() {
 /// k sag = (m_c + m_z + the belt's 0.29 kg) g.
 #[test]
 fn the_vertical_mode_rests_at_the_quasi_static_sag() {
-    let m = machine(ENTRY.config(), &["effects.beam_vertical_mode = true"]);
-    let quasi = machine(ENTRY.config(), &["effects.beam_sag = true"]);
+    let m = machine(hand_config(), &["effects.beam_vertical_mode = true"]);
+    let quasi = machine(hand_config(), &["effects.beam_sag = true"]);
     let (mut state, mut torque, mut other, mut other_torque) = (Vec::new(), [0.0; 2], Vec::new(), [0.0; 2]);
     for pose in [[0.5, 0.25], [0.0, 0.25], [0.8, 0.1]] {
         m.equilibrium(&pose, &mut state, &mut torque);
@@ -521,7 +521,8 @@ fn the_beam_is_stressed_as_by_hand_and_judged() {
         assert_eq!(checks, [("beam-deflection", 1e-4), ("beam-stress", 6e7)]);
     }
     assert!((sim_components::beam::span_moment(15.0 * 9.80665, 0.0, 1.3, 0.65) - 47.807).abs() < 1e-3);
-    let mut bare = ENTRY.config();
+    let mut bare = Config::parse(&ENTRY.default_config.replace("\nsection_modulus_m3 = 3.351e-5", "")).unwrap();
+    assert!(bare.get("beam.section_modulus_m3").is_err());
     for line in ["effects.beam_sag = true", "ratings.beam_max_stress_pa = 6e7"] {
         sim_components::set_config_text(&ENTRY, &mut bare, line).unwrap();
     }

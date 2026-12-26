@@ -15,8 +15,9 @@ below are about evidence first and code second.
 3. **No text for the user in code.** Every label, signal name and message has a key with a German *and* an English
    entry in the crate's `i18n/en.ftl` and `i18n/de.ftl`. The tests fail when one is missing.
 4. **Values belong in configs.** Machine parameters live in the machine's TOML config, with units in the key names,
-   each marked `[catalogue]` or `[estimate]`; an estimate gets a low and a high value in `[bounds]`. No magic
-   numbers for a machine in Rust code.
+   each marked with its source (`[catalogue]`, `[derived]`, `[chosen]`, `[estimate]`, ..., see
+   `docs/integrations.md`; a test refuses a number without); an estimate gets a low and a high value in `[bounds]`. No
+   magic numbers for a machine in Rust code.
 5. **No machine name outside its own crate**, except the registration list in `sim-machines`. Front ends and
    components work from what the machine supplies (signal list, axes, scene). `sim-machines/tests/architecture.rs`
    checks this and the direction of dependencies (a crate depends only on crates below it).
@@ -93,6 +94,9 @@ fast tests where the change touches what is compiled or tested (job `plan`), and
 label `macos` adds macOS to a pull request, the label `windows` the clippy, doctests and Python tests on Windows; set
 that one for a change to what differs there (`sim-app`, `sim-fmi`, `sim-opcua`, the file writer
 `crates/sim-core/src/files.rs`). On Mondays the job `deny` runs alone, for new advisories. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
+GitHub drops a job that no runner took within 15 minutes (macOS at busy times). It was not tested, so `ci-ok` stays red and
+says so by the job's name, apart from what failed; `rerun.yml` starts such jobs again every hour, up to 12 attempts, and only where
+nothing else in the run failed (`tools/rerun_without_runner.py`).
 The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see above).
 
 - `lint`: `cargo fmt --check` and clippy, without waiting for any test; red in the first minutes.
@@ -123,14 +127,15 @@ It never fails: shared runners differ by 10 to 20 % between runs. Since each run
 slowdown in steps of under 15 % passes unwarned here (the job `work` holds the total); compare against an older commit by hand on a quiet machine (`cargo
 bench -p sim-machines --bench simulate -- --save-baseline before`, then `-- --baseline before` after the change).
 
-`.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs by hand too, at a release: the
-dashboard's tests take hours.
+`.github/workflows/pages.yml` (docs, API docs, sizing page, validation dashboard) runs on main when a release is
+published, and by hand, not on every push: the dashboard's tests take hours.
 
 Others run by the clock or by hand only:
 
 - `fuzz.yml` (Mondays): cargo-fuzz on every reader of untrusted files, seeded from the repository's own.
 - `coverage.yml` (monthly): the lines the fast tests run, per crate in the summary, line by line in the artifact.
-- `mutants.yml` (by hand): changes the code of the files named and lists the changes no test notices.
+- `mutants.yml` (by hand): changes the code of the files named and lists the changes that none of their tests notices
+  (`tools/mutant_plan.py` finds which tests those are).
 - `packages.yml` (by hand, on the label `installers`, and in every release): builds the MSI, zip, .deb and tarballs,
   installs, upgrades, runs and removes them on clean systems.
 - `release.yml`: on main by hand the dry run of a release, on a tag the draft. How to release, and what must hold

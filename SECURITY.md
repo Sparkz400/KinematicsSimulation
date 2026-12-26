@@ -16,12 +16,10 @@ accepts only client certificates in its `trusted` folder (unless `--trust-all`),
 password or a user certificate (`--user`, `--user-cert`); without those, anonymous clients get in, and so does any
 client on the endpoint without security.
 
-Known residual risk: its OPC UA library, async-opcua 0.19.0, uses `rsa` 0.9, whose RSA decryption is not
-constant-time (RUSTSEC-2023-0071, the "Marvin" timing side channel). The server decrypts with its private key on
-every secured endpoint, in Sign as well as SignAndEncrypt mode, before it checks the client's certificate. Someone
-who can reach the port and time very many handshakes might recover the server's key. No async-opcua release avoids
-it yet (checked 14 November 2026). Keep the port off untrusted networks (loopback by default, a firewall that admits
-only the PLC otherwise), and replace the key with `--renew-certificate` when exposure is suspected. Details in
-[docs/plc.md](docs/plc.md#security).
+Up to version 1.2.0 its OPC UA library used `rsa` 0.9, whose RSA decryption is not constant-time (RUSTSEC-2023-0071, the
+"Marvin" timing side channel): someone who could reach the port and time very many handshakes might have recovered the
+server's key. Since 1.2.1 it uses `rsa` 0.10, which fixes that. A server that an older version ran on a network others
+could reach should get a new key with `--renew-certificate`. Keep the port off untrusted networks all the same
+(loopback by default, a firewall that admits only the PLC otherwise). Details in [docs/plc.md](docs/plc.md#security).
 
 The simulator is not a safety function. Its results must not be used as the only check before running a real machine.

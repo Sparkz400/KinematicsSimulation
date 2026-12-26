@@ -358,6 +358,8 @@ impl Subject<'_> {
                         named.set_text(&format!("parts.{key} = {value:?}")).ok()?;
                     }
                 }
+                // With the drives' own losses, which come with the drive named.
+                let resolved = catalog::resolve(self.entry, &named).ok()?;
                 Some(Proposal {
                     machine: self.entry.id,
                     sizes: made.sizes.clone(),
@@ -367,7 +369,7 @@ impl Subject<'_> {
                     gearbox: c.gearbox,
                     drive: c.drive,
                     supply: c.supply,
-                    standing: Standing::of(&config, load, judged),
+                    standing: Standing::of(&resolved, load, judged),
                     weight: c.cost + own,
                     price: c.price,
                     parts: c.parts,
@@ -480,17 +482,16 @@ pub fn judge(task: &Task, mut all: Vec<Proposal>, prices: bool) -> Design {
     Design { all, proposals, priced, front, near, surprise, ..Design::default() }
 }
 
-/// Designs a machine of each of `machines` for a task and compares them. Everything simulated is put into `seen` as it
-/// comes, so that a front end can show it, and keep it (`judge`) where the job is cancelled. `Err` only where a config cannot
-/// be read; a task no machine can do gives a `Design` that says why (`near`, `ruled_out`).
+/// Designs a machine of each of `machines` for a task and compares them. Everything simulated is given to `seen` as it
+/// comes, so that a front end can show it, judge it on the way (`judge`), and keep it where the job is cancelled. `Err`
+/// only where a config cannot be read; a task no machine can do gives a `Design` that says why (`near`, `ruled_out`).
 pub fn design(
     task: &Task,
     machines: &[(&'static MachineEntry, Config)],
     parts: &Parts,
     effort: Effort,
-    seen: &Mutex<Vec<Proposal>>,
+    seen: &dyn Fn(&[Proposal]),
 ) -> Result<Design, ConfigError> {
-    let add = |found: &[Proposal]| seen.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(found);
     let mut all: Vec<Proposal> = Vec::new();
     let mut ruled_out: Vec<(String, usize)> = Vec::new();
     let mut failed: Vec<(String, usize)> = Vec::new();
@@ -551,22 +552,22 @@ pub fn design(
         let mut own: Vec<(Values, Proposal)> = Vec::new();
         for (set, random) in &chosen {
             let found = subject.simulate(set, None, parts, &|_| true, None, *random);
-            add(&found);
+            seen(&found);
             own.extend(found.into_iter().map(|p| (set.clone(), p)));
         }
         if !own.iter().any(|(_, p)| p.meets(task))
             && let Some((set, _)) = chosen.first()
         {
-            slower(&subject, set, &mut own, parts, &add);
+            slower(&subject, set, &mut own, parts, seen);
         }
         for goal in [GOALS[0], GOALS[2]] {
-            refine(&subject, goal, None, &mut own, parts, effort.steps, &add);
+            refine(&subject, goal, None, &mut own, parts, effort.steps, seen);
         }
         // The fastest: driven to its limit, then other sizes with more room at that pace, and driven to theirs.
-        faster(&subject, &mut own, parts, &add);
+        faster(&subject, &mut own, parts, seen);
         if let Some(pace) = leader(task, GOALS[1], None, &own).map(|i| own[i].1.pace) {
-            refine(&subject, |p| [p.standing.utilisation(), p.cost()], Some(pace), &mut own, parts, effort.steps, &add);
-            faster(&subject, &mut own, parts, &add);
+            refine(&subject, |p| [p.standing.utilisation(), p.cost()], Some(pace), &mut own, parts, effort.steps, seen);
+            faster(&subject, &mut own, parts, seen);
         }
         all.extend(own.into_iter().map(|(_, p)| p));
         for (key, n) in subject.refused.into_inner().unwrap_or_else(|e| e.into_inner()) {

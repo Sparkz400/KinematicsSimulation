@@ -517,7 +517,8 @@ fn the_collision_bodies_are_boxes_of_the_scene() {
             let mut scene = sim_core::Scene::default();
             sim.machine.scene(&sim.state, &mut scene);
             let bodies = sim.machine.collision_bodies(&sim.state);
-            assert!(!bodies.is_empty(), "{}", entry.id);
+            // On the belt conveyor the goods are the only one.
+            assert!(!bodies.is_empty() || k % 2 == 1, "{}", entry.id);
             // A capsule is a drawn segment with half its width as radius, or lies in a drawn cylinder of its radius (the
             // winder's rolls), its round ends within the length.
             for capsule in sim.machine.collision_capsules(&sim.state) {
@@ -1203,7 +1204,8 @@ const GANTRY_SETTINGS: [&str; 3] = [
 
 fn gantry_with(cycle: &str) -> (&'static sim_core::MachineEntry, Config) {
     let entry = find("t-gantry").unwrap();
-    (entry, with(entry, &[GANTRY_SETTINGS[0], GANTRY_SETTINGS[1], GANTRY_SETTINGS[2], cycle]))
+    let cfg = with(entry, &[GANTRY_SETTINGS[0], GANTRY_SETTINGS[1], GANTRY_SETTINGS[2], cycle]);
+    (entry, sim_core::testkit::by_hand(cfg))
 }
 
 #[test]

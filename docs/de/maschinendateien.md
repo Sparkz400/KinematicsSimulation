@@ -57,7 +57,7 @@ funktioniert alles andere mit einer Maschinendatei so, wie es ist: die Parameter
 kann einen solchen Wert über seinen Pfad nennen (`radius_m = "geometry.pulley_radius_m"`); dann ändert eine Änderung
 des Werts die Maschine. Eine Zahl selbst bleibt fest.
 
-In `machines/` liegen vierzehn Dateien:
+In `machines/` liegen diese Dateien:
 
 | Datei | was sie ist |
 | ----- | ----------- |
@@ -70,11 +70,13 @@ In `machines/` liegen vierzehn Dateien:
 | `machines/rack-gantry.toml` | ein Zweiachsportal, X an Zahnstange und Ritzel, Y an einem Riemen |
 | `machines/planar-delta.toml` | der ebene Delta aus `crates/machine-delta-d2` als Koppelgetriebe mit zwei Armen ([unten](#koppelgetriebe-der-ebene-und-der-räumliche-delta)) |
 | `machines/delta-d3.toml` | der räumliche Delta aus `crates/machine-delta-d3` als Koppelgetriebe mit drei Armen |
+| `machines/scara.toml` | der SCARA aus `crates/machine-joint-kit`, Gelenk für Gelenk verschaltet (`joint`-Knoten), so dass seine Längen und Massen Werte sind |
 | `machines/scissor-lift.toml` | ein zweistufiger Scherenhubtisch an einem Kugelgewindetrieb ([unten](#ein-scherenhubtisch)) |
 | `machines/stepper-axis.toml` | die Netzliste der Einzelachse mit einem Schrittmotor an einem Antrieb ohne Rückführung (`motor.kind = "stepper"`, [Benutzerhandbuch](benutzerhandbuch.md#einen-schrittmotor-oder-einen-asynchronmotor-auslegen)) |
 | `machines/stepper-servo-axis.toml` | dieselbe Achse mit einem Schrittmotor, der über seinen Geber geregelt wird (`drive.stepper_control = "closed_loop"`), ein EMMT-ST von Festo aus dem Katalog |
 | `machines/pneumatic-axis.toml` | die Einzelachse mit einem pneumatischen Z an einem Schaltventil |
 | `machines/servo-pneumatic-axis.toml` | dieselbe mit Proportionalventil und Lageregler: Z ist eine Werkzeugachse, die überall anhält |
+| `machines/hydraulic-axis.toml` | eine Servo-X auf einer Zahnstange mit einem hydraulischen Z: ein ventilgesteuerter Zylinder mit Pumpe, Speicher und Druckbegrenzungsventil als Werkzeugachse (`medium = "oil"`) |
 | `machines/induction-lift.toml` | die Netzliste der Einzelachse als senkrechtes Hubwerk mit Asynchronmotor, feldorientiert (`motor.kind = "induction"`) |
 | `machines/dual-gantry.toml` | ein Portal mit zwei Antrieben: eine gierende Brücke auf zwei Zahnstangen, ihre Antriebe einfach, als Master/Slave oder kreuzgekoppelt im Gleichlauf |
 | `machines/portal-c.toml` | das Spindelportal mit einer C-Achse, die einen Greifer dreht, dessen Spitze der Werkzeugmittelpunkt ist |
@@ -201,45 +203,45 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 
 ```
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.09854,1.000,ok,1,not-stated,
-motor-thermal,a,0.4402,100.0,ok,K,not-stated,
-motor-s1,a,0.09923,1.270,ok,N m,estimate,
-motor-speed,a,200.4,420.0,ok,rad/s,estimate,
-drive-current,a,0.2206,3.000,ok,A,placeholder,
-drive-peak-current,a,0.8329,10.90,ok,A,placeholder,
-gearbox-radial-load,a,632.2,3800,ok,N,catalogue,
-gearbox-continuous,a,0.3775,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1914,6500,ok,rpm,catalogue,
-gearbox-peak,a,1.323,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476230,20000,ok,h,catalogue,
-gearbox-life,a,66496983836226,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1161,1.000,ok,1,placeholder,
-dc-link-energy,a,1.154,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,170.2,257.6,ok,V,not-stated,
-motor-peak,b,0.09335,1.000,ok,1,not-stated,
-motor-thermal,b,0.4622,100.0,ok,K,not-stated,
-motor-s1,b,0.1017,1.270,ok,N m,estimate,
-motor-speed,b,200.5,420.0,ok,rad/s,estimate,
-drive-current,b,0.2260,3.000,ok,A,placeholder,
-drive-peak-current,b,0.7889,10.90,ok,A,placeholder,
-gearbox-radial-load,b,637.5,3800,ok,N,catalogue,
-gearbox-continuous,b,0.3902,195.0,ok,N m,catalogue,
-gearbox-input-speed,b,1914,6500,ok,rpm,catalogue,
-gearbox-peak,b,1.224,312.0,ok,N m,catalogue,
-pulley-bearing-life,b,474956,20000,ok,h,catalogue,
-gearbox-life,b,60798241145371,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,b,0.1074,1.000,ok,1,placeholder,
-dc-link-energy,b,1.139,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,170.0,257.6,ok,V,not-stated,
-settling,,0.00001352,0.0001000,ok,m,not-stated,
-belt-tension,,347.0,1500,ok,N,placeholder,
-belt-least-tension,,228.6,0,ok,N,not-stated,
-guide-load,,107.9,2000,ok,N,placeholder,
-guide-life,,6789221,20000,ok,h,placeholder,life-above-1e6-h
-thermal-warm-start,,0.000006330,0.1000,ok,K,fixed,
+motor-peak,a,0.1012,1.000,ok,1,estimate,
+motor-thermal,a,0.4478,100.0,ok,K,estimate,
+motor-s1,a,0.1001,1.270,ok,N m,estimate,
+motor-speed,a,201.5,420.0,ok,rad/s,estimate,
+drive-current,a,0.2224,3.000,ok,A,placeholder,
+drive-peak-current,a,0.8558,10.90,ok,A,placeholder,
+gearbox-radial-load,a,632.1,3800,ok,N,catalogue,
+gearbox-continuous,a,0.3850,195.0,ok,N m,catalogue,
+gearbox-input-speed,a,1924,6500,ok,rpm,catalogue,
+gearbox-peak,a,1.367,312.0,ok,N m,catalogue,
+pulley-bearing-life,a,479237,20000,ok,h,catalogue,
+gearbox-life,a,61911468414193,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1207,1.000,ok,1,placeholder,
+dc-link-energy,a,1.081,6.205,ok,J,placeholder,
+dc-link-overvoltage,a,169.3,257.6,ok,V,estimate,
+motor-peak,b,0.08992,1.000,ok,1,estimate,
+motor-thermal,b,0.4481,100.0,ok,K,estimate,
+motor-s1,b,0.1001,1.270,ok,N m,estimate,
+motor-speed,b,201.5,420.0,ok,rad/s,estimate,
+drive-current,b,0.2225,3.000,ok,A,placeholder,
+drive-peak-current,b,0.7599,10.90,ok,A,placeholder,
+gearbox-radial-load,b,637.6,3800,ok,N,catalogue,
+gearbox-continuous,b,0.3812,195.0,ok,N m,catalogue,
+gearbox-input-speed,b,1924,6500,ok,rpm,catalogue,
+gearbox-peak,b,1.177,312.0,ok,N m,catalogue,
+pulley-bearing-life,b,478439,20000,ok,h,catalogue,
+gearbox-life,b,65345153957059,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1042,1.000,ok,1,placeholder,
+dc-link-energy,b,1.186,6.205,ok,J,placeholder,
+dc-link-overvoltage,b,170.6,257.6,ok,V,estimate,
+settling,,0.00001540,0.0001000,ok,m,fixed,
+belt-tension,,345.2,1805,ok,N,catalogue,
+belt-least-tension,,227.7,0,ok,N,chosen,
+guide-load,,107.9,23470,ok,N,catalogue,
+guide-life,,1380271965,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.000006646,0.1000,ok,K,fixed,
 ```
 
-Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 0,45 gegen dessen 1,28): nichts muss
+Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 0,45 gegen dessen 1,27): nichts muss
 gegen die Schwerkraft gehalten werden. Die Signale folgen den ids: `axis.y.position`, `motor.a.torque`, `belt.2.tension`, `power.guide_y`, ...
 
 ## Die Knoten
@@ -346,8 +348,9 @@ Ein Zylinder sitzt am Werkzeug (sein Gewicht gehört in den Körper der Achse, d
 sein Ventil: ein `[[cycle.segment]]` mit `valves = { <id> = "extend" }` (oder `"retract"`, `"centre"`) schaltet es, sobald
 das Segment angekommen ist, und `wait = ["<id>.extended"]` hält die Verweilzeit des Segments an, bis der Endlagensensor
 meldet. Er geht neben jedem Mechanismus einer Datei, dessen tragende Achsen linear sind. `machines/pneumatic-axis.toml` ist
-eine Servo-X mit einem pneumatischen Z, in `machines/servo-pneumatic-axis.toml` ist dieses Z eine Werkzeugachse; das
-Modell steht unter „Pneumatic cylinder“ und „Servo pneumatics“ in [model-reference.md](modellreferenz.md), das
+eine Servo-X mit einem pneumatischen Z, in `machines/servo-pneumatic-axis.toml` ist dieses Z eine Werkzeugachse, in
+`machines/hydraulic-axis.toml` ist Öl darin (`medium = "oil"` in seiner Tabelle); das Modell steht unter „Pneumatikzylinder“,
+„Servopneumatik“ und „Hydraulikzylinder“ in [model-reference.md](modellreferenz.md), das
 Beispiel in [mechanismen.md](mechanismen.md).
 
 ## Motoren, die sich unterscheiden
@@ -505,8 +508,9 @@ Datei des ebenen Delta nennt `[geometry]`, `[mass]` und `[workspace]` des Crates
 
 Das Modell ist das des Crates ([Modellreferenz](modellreferenz.md)): inverse Kinematik mit Ellbogen außen, direkte Kinematik als
 unterer Schnittpunkt zweier Kreise von Unterarmlänge um die Ellbogen, die Jacobi-Matrix J = J_x^-1 J_q der
-Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke mit einer Punktmasse an der Platte (die Masse jedes
-Unterarmpaars geteilt, der Anteil r am Ellbogen): M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit
+Beinbedingungen, und die Dynamik zweier Arme um ihre Gelenke und der Platte: mit `effects.forearm_inertia` jedes
+Unterarmpaar ein schlanker Stab dazwischen, aus (oder nicht genannt) seine Masse geteilt, der Anteil r am Ellbogen, und dann
+M(theta) theta'' = tau_gear + Q_g - m_nt J^T J_x^-1 w + tau_joint mit
 M = I_b 1 + m_nt J^T J. Das Gelenk jedes Arms ist ein `RotaryJoint`, elastisch oder starr (`effects.joint_elasticity`),
 sein Antriebsstrang aus der eigenen Konfiguration seines Motors ([oben](#motoren-die-sich-unterscheiden)), seine
 Lagerreibung und Anschläge aus `[joint]`. Ein Ziel außerhalb des Arbeitsraums, außer Reichweite, jenseits eines
@@ -688,6 +692,16 @@ Die 3D-Ansicht zeichnet jeden Riemenabschnitt um seine Räder, wie die Umschling
 zwischen den Rädern seiner Route und um jedes Rad innerhalb der Route in dessen Sinn, und um jede Motorscheibe zwischen
 dem Abschnitt, der dort endet, und dem, der dort beginnt (`geometry::contacts`, `geometry::arc`).
 
+**Achsen, die in der 3D-Ansicht aufeinander stehen.** Eine gerade Achse längs x mit einer längs y darauf und einer nach
+oben auf dieser werden gezeichnet, wie man eine Maschine baut, mit Platten dazwischen: der Balken längs x 0,28 m vor der
+Querschiene, die Achse nach oben 0,1 m neben dieser Schiene und ein Kopf mit Drehachsen so weit neben der Achse nach oben, wie er beim
+Drehen reicht [estimate]. Auf einer Linie, wie die Orte allein sie haben, gingen die Motoren des Werkzeugs durch den Balken. Das
+Werkzeug, seine Bahn und ein Tisch unter dem Werkstück (an `table_pivot_m`) sind gezeichnet, wo das Modell sie hat; das Modell
+kennt diese Abstände nicht. Über dem Motor einer Zahnstange an der ersten Achse liegt die Querschiene. Wo ein Riemen über
+mehrere der Achsen läuft (CoreXY, H-Bot), ist nur der untere Schlitten versetzt, unter die Querschiene. Bei einem Portal auf
+zwei Schienen stehen jeder Balken und der Motor seiner Zahnstange außerhalb der Schiene, auf jeder ein Schlitten der Brücke. Der Motor einer Spindel steht an dem Ende, an dem
+ihr Festlager ist (`fixed_bearing_at_m`), ohne eines vor dem Anfang des Wegs.
+
 **Eine sich neigende Achse** (`effects.tool_flex`, elastisches Modell): ein `lean`-Knoten ist ein Körper, der sich an
 seinem Wagen entlang einer waagrechten Achse neigt, wie die Z-Achse des T-Portals an ihrem X-Wagen. Sein Schwerpunkt
 weicht gegen die Führung um w zur Seite aus; die Führung gibt seitlich und im Kippen nach: mit h = `com_drop_m` weniger
@@ -732,7 +746,7 @@ Eigenform w des Balkens (`belt_on_beam`): ein Trum, das sich entlang der senkrec
 Wagen nach unten, eines, dessen Länge sich nur mit der Achse des Balkens ändert, kippt von der Scheibe seines Pfostens,
 ein Drittel seiner Masse in der kinetischen Energie und die Hälfte im Gewicht, im ersten Moment und im Impuls; ihr
 Gewicht biegt den Balken durch, ihre Trägheit steht in seiner Dämpfung. Die Datei des T-Portals: ihre Eigenform des
-Balkens in der Mitte 58,776 Hz (59,32 Hz vor dem 21. November), ihre Durchbiegung in Ruhe 60,33 µm (58,78), die
+Balkens in der Mitte 59,717 Hz, ihre Durchbiegung in Ruhe 53,72 µm, die
 Handwerte von `machine_file_lean_beam.rs`; die mitfahrenden Trume müssen zusammen ihre Länge halten (eine Datei, deren
 Trume das nicht tun, wird abgelehnt). Beides ist ihr Crate auf 1e-9, einzeln und zusammen, mit dem Versatz an und
 aus.
@@ -943,6 +957,25 @@ einfache Form.
 - Eine Datei über 100 MB und eine `.glb`, die mehr als 4 Millionen Dreiecke zeichnen würde, gezählt für jeden Ort, an dem
   ein Körper steht, oder mehr als 100 000 Knoten, mehr als 64-mal ineinander liegende Knoten oder mehr als 10 MB Text hat.
   Eine kleine Datei kann denselben Körper vielfach nennen; deshalb wird gezählt, bevor etwas vorbereitet wird.
+
+**Die Dateien der Hersteller.** Ein Teil, das keine dieser Dateien hat und das die Konfiguration aus dem Katalog nennt
+(`parts.motor`, `parts.gearbox` oder das eigene eines Motors unter `parts.<Motor>`), wird im CAD-Ordner des Benutzers gesucht.
+Er wird an einem angeklickten Teil eingestellt und in den Einstellungen der App gemerkt, nicht in der Konfiguration. Gelesen
+werden `.glb`, `.step`, `.stp` und `.stl`, auch in Ordnern darunter, sechs tief und höchstens 20 000; eine `.zip` muss entpackt
+sein. Eine Datei passt durch ihren Namen:
+
+- Die Bestellnummer steht ganz darin; Großschreibung und was zwischen ihren Zeichen steht, zählen nicht
+  (`1fk2104_4af00_0sb0.stp` für `1FK2104-4AF00-0SB0`).
+- Ein `x` im Namen steht für einen beliebigen Buchstaben oder eine Ziffer (`AM8052-xx0A.stp`).
+- Der Name darf an einem der Striche der Nummer früher enden oder nach der Nummer weitergehen, ab fünf Buchstaben und
+  Ziffern (`AM8052.step` für `AM8052-0F20`). Von mehreren gilt die mit den meisten gemeinsamen Zeichen.
+
+Ein Getriebe wird nach seiner Baugröße gesucht (`PLN070`). Die Datei eines Motors wird nach der `motor_shafts.csv` seines
+Herstellers ausgerichtet: Wellenende, Wellendicke und Flanschkante werden in jeder Richtung gesucht (bei STL auch in mm, m und
+Zoll) und müssen auf 12 % mit dem Katalog übereinstimmen; dann liegt die Flanschfläche auf dem Ende des gezeichneten Motors, und
+die Stecker stehen oben. Ein Motor ohne Zeile dort und jedes Getriebe wird mittig gesetzt und so gedreht, wie es am besten zum
+gezeichneten Teil passt, und abgelehnt, wo es doppelt oder halb so groß ist; welches Ende eines Getriebes sein Abtrieb ist, lässt
+sich so nicht erkennen, „Datei wählen …“ setzt es von Hand.
 
 CAD-Dateien von Herstellern dürfen meist nicht weitergegeben werden: Die Netze gehören neben die eigene Konfiguration,
 nicht in ein Repository, das veröffentlicht wird. Wo die Schlüssel fehlen, werden die Netze im eigenen Ordner

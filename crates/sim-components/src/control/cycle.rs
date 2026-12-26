@@ -1,6 +1,7 @@
 //! The limits judged over a whole cycle, kept by the time-optimal plan (`profile.time_optimal_cycle_limits`): the
-//! winding's settled temperature, S1, the drive's RMS current, the gearbox's mean torque and lives and the braking
-//! resistor's mean power. `path::plan_time_optimal` holds what binds at a point of the path; here the cycle it times is
+//! winding's settled temperature, S1, the drive's RMS current, the gearbox's mean torque and lives, the lives of the
+//! guides, screws and belt pulleys' and motors' bearings, the rises of the parts that warm and the braking resistor's
+//! mean power. `path::plan_time_optimal` holds what binds at a point of the path; here the cycle it times is
 //! judged as a whole and what each motor may give (`path::PlanLimits::cycle`) is lowered until it passes.
 //!
 //! The judgement is the verdicts' own (`analysis::verdicts`, with its loss and thermal models), on the load the rigid
@@ -13,7 +14,7 @@ use crate::control::CommandError;
 use crate::drive::DriveParams;
 use crate::path;
 use crate::path::PlanLimits;
-use sim_core::{AxisInfo, Config, ConfigError, Machine, RatingCheck};
+use sim_core::{AxisInfo, Config, ConfigError, Machine, RatingCheck, ThermalPart};
 
 /// Poses at times, as `Command::Trajectory` runs them.
 type Points = Vec<(f64, Vec<f64>)>;
@@ -34,6 +35,11 @@ const TORQUE_KEPT: f64 = 1.05;
 /// of the D4's first arm by 11.5 % on two lines without a stop.
 const GEAR_KEPT: f64 = 1.12;
 
+/// What the load of a belt pulley's bearing, a screw or a strain wave gear is raised by for its life, beside the swing of
+/// what accelerates it (`GEAR_KEPT`, which guides and screws take on that part alone: a load that only rests does not
+/// swing).
+const LIFE_KEPT: f64 = 1.02;
+
 /// The factors on the torque and on the gearboxes' output torque. A cycle that no budget brings within the limits with
 /// them (a load whose holding alone takes a motor close to its rating) is judged with 2 % before it is refused: so slow
 /// nothing swings, and the simulated torque of such a cycle was 1.6 % over the rigid one (the bare model let an arm
@@ -42,8 +48,11 @@ type Kept = [f64; 2];
 const KEPT: [Kept; 2] = [[TORQUE_KEPT, GEAR_KEPT], [1.02, 1.02]];
 
 /// The checks over the whole cycle that a motor's torque budget lowers (0) or its speed (1): heat and wear go with the
-/// torque, what is braked per move with the speed squared.
-const JUDGED: [(&str, usize); 9] = [
+/// torque, what is braked per move with the speed squared, and so does what a gearbox or guide takes of the power through
+/// it and of its viscous drag: the time the same heat allows is the shorter with a level speed. The lives go with the
+/// load and with how often the cycle runs: the torque lowers both. A check of no one motor (the guides', the parts')
+/// lowers them all.
+const JUDGED: [(&str, usize); 15] = [
     ("motor-thermal", 0),
     ("motor-s1", 0),
     ("drive-current", 0),
@@ -51,11 +60,18 @@ const JUDGED: [(&str, usize); 9] = [
     ("gearbox-life", 0),
     ("gearbox-gearing-life", 0),
     ("strain-wave-life", 0),
+    ("guide-life", 0),
+    ("screw-life", 0),
+    ("pulley-bearing-life", 0),
+    ("motor-bearing-life", 0),
+    ("gearbox-thermal", 1),
+    ("guide-thermal", 1),
     ("gearbox-thermal-speed", 1),
     ("braking-resistor-continuous", 1),
 ];
 
-/// The exponent of a strain wave gear's life in the torque (`transmission::StrainWave::damage_rate`).
+/// The exponent of a life in the load: a strain wave gear's in the torque (`transmission::StrainWave::damage_rate`), a
+/// ball bearing's, guide's and screw's in the force.
 const LIFE_EXPONENT: i32 = 3;
 
 /// The torque budget from which the search goes down, in peak torques: the parabola's top speed (`path::Place::budget`)
@@ -86,7 +102,8 @@ const READ_MOST: usize = 256;
 type Knob = (usize, Option<usize>);
 
 /// The load on the motors along planned poses, by the rigid model (`Machine::rigid_motor_torque`) with the machine's own
-/// friction (`Machine::steady_friction`) and the gearbox losses the plan itself counts with (`PlanLimits::gearbox`).
+/// friction (`Machine::steady_friction`), the process (`Machine::process_motor_torque`) and the gearbox losses the plan
+/// itself counts with (`PlanLimits::gearbox`).
 struct Tally<'a> {
     drives: Vec<&'a DriveParams>,
     limits: &'a PlanLimits,
@@ -96,10 +113,64 @@ struct Tally<'a> {
     slow: f64,
     steps: f64,
     motors: Vec<MotorSums>,
-    /// Per check of the machine's own (`Machine::rating_checks`) the sum of its value: a life's is its damage rate.
+    /// Per check of the machine's own (`Machine::rating_checks`) the sum of its value: a life's is its damage rate, that of
+    /// two halves that wear apart the sum of theirs, which is up to 2^(1/10) = 1.07 times what `analysis::paired_life`
+    /// makes of them.
     wear: Vec<(RatingCheck, f64)>,
     /// The DC link's account of the braking per motor, or the one of a shared link, with the stretch under way.
     links: Vec<Option<(LinkAccount, f64)>>,
+    /// Per guide of `Machine::rigid_guide_loads` its axis, its highest load and the sums of load^3 |v| and of |v|.
+    guides: Vec<(usize, f64, f64, f64)>,
+    /// Per motor where its belt pulley's radial load is among the machine's signals.
+    radial: Vec<Option<usize>>,
+    parts: Vec<Warmed>,
+}
+
+/// A part that warms (`Machine::thermal_parts`), with its resistance to ambient, K/W, and the sum of its loss, W.
+struct Warmed {
+    part: ThermalPart,
+    by: Heat,
+    resistance: f64,
+    loss: f64,
+}
+
+/// What a part's heat is worked out from: the gearbox of a motor, the guide of an axis, or the one a motor alone moves.
+enum Heat {
+    Gearbox(usize),
+    Axis(usize),
+    Carriage(usize),
+}
+
+/// The parts of `machine` that warm by their gearbox's or guide's loss, where the config judges their rises
+/// (`sim::heats`). The k-th guide is where the k-th friction contact is.
+fn warmed(cfg: &Config, machine: &dyn Machine) -> Result<Vec<Warmed>, ConfigError> {
+    let mut out = Vec::new();
+    if !crate::sim::heats(cfg)? {
+        return Ok(out);
+    }
+    let contacts = machine.friction_contacts();
+    let mut guides = 0;
+    for part in machine.thermal_parts() {
+        let by = match part.kind {
+            "gearbox" => {
+                machine.motors().iter().position(|m| part.id == format!("gearbox_{}", m.id)).map(Heat::Gearbox)
+            }
+            "guide" => {
+                guides += 1;
+                let on = contacts.get(guides - 1).map(|c| c.id);
+                let axis = |id: &str| machine.axes().iter().position(|a| id == format!("axis.{}", a.id));
+                on.map(|id| axis(id).map_or(Heat::Carriage(guides - 1), Heat::Axis))
+            }
+            _ => None,
+        };
+        let Some(by) = by else { continue };
+        let resistance = match machine.thermal_values(part.id) {
+            Some((own, _)) => own,
+            None => cfg.non_negative(&format!("thermal.{}_resistance_k_w", part.kind))?,
+        };
+        out.push(Warmed { part, by, resistance, loss: 0.0 });
+    }
+    Ok(out)
 }
 
 /// A motor's sums over the poses.
@@ -112,11 +183,15 @@ struct MotorSums {
     speed: f64,
     speed53: f64,
     gear: analysis::GearSums,
+    /// Of its belt pulley's radial load^3 |speed|.
+    radial3: f64,
 }
 
 impl<'a> Tally<'a> {
-    fn new(control: &'a Controller, machine: &dyn Machine, kept: Kept, slow: f64) -> Self {
+    fn new(cfg: &Config, control: &'a Controller, machine: &dyn Machine, kept: Kept, slow: f64) -> Self {
         let motors = machine.motors().len();
+        let infos = machine.signal_infos();
+        let axis = |id: &str| machine.axes().iter().position(|a| id == format!("axis.{}.guide_load", a.id));
         let room = |k| control.dc_link_room(k);
         let links: Vec<Option<f64>> = if control.drive_params().shared_dc_link {
             vec![(0..motors).map(room).sum()]
@@ -133,6 +208,14 @@ impl<'a> Tally<'a> {
             motors: vec![MotorSums::default(); motors],
             wear: Vec::new(),
             links: links.into_iter().map(|room| room.map(|r| (LinkAccount::new(r), 0.0))).collect(),
+            guides: infos.iter().filter_map(|s| Some((axis(&s.id)?, 0.0, 0.0, 0.0))).collect(),
+            radial: machine
+                .motors()
+                .iter()
+                .map(|m| infos.iter().position(|s| s.id == format!("pulley.{}.radial_load", m.id)))
+                .collect(),
+            // (The controller runs with this config: its keys have been read.)
+            parts: warmed(cfg, machine).unwrap_or_default(),
         }
     }
 
@@ -170,11 +253,56 @@ impl<'a> Tally<'a> {
         let [vel, acc] = rates(poses);
         let mut torque = vec![0.0; n];
         machine.rigid_motor_torque(&angles[1], &w, &alpha, &mut torque);
+        machine.process_motor_torque(&angles[1], &w, &mut torque);
         let mut steady = vec![0.0; n];
         if w.iter().any(|w| *w != 0.0) {
             machine.steady_friction(poses[1], &vel, &mut steady);
         }
         let mut power = vec![0.0; n];
+        // The friction behind a motor's gearbox: what the shaft's own does not account for.
+        let behind = |m: usize, steady: f64, w: f64| steady - self.limits.shaft_friction(m, w.abs()) * w.signum();
+        // (Of that the gearbox takes its share of what it passes on.)
+        let efficiency = |m: usize| self.limits.gearbox.get(m).copied().flatten().map_or(1.0, |g| g[3]);
+        for part in &mut self.parts {
+            part.loss += count
+                * match part.by {
+                    // Below, with what the gearbox passes on.
+                    Heat::Gearbox(_) => 0.0,
+                    Heat::Carriage(m) => behind(m, steady[m], w[m]) * w[m] * efficiency(m),
+                    // What the motors give for its guide with the axis moving alone.
+                    Heat::Axis(a) if vel[a] != 0.0 => {
+                        let alone: Vec<f64> = (0..vel.len()).map(|i| if i == a { vel[a] } else { 0.0 }).collect();
+                        let at = |side: f64| {
+                            let pose: Vec<f64> = poses[1].iter().zip(&alone).map(|(p, v)| p + side * dt * v).collect();
+                            let mut out = vec![0.0; n];
+                            machine.inverse(&pose, &mut out);
+                            out
+                        };
+                        let (before, after, mut friction) = (at(-1.0), at(1.0), vec![0.0; n]);
+                        machine.steady_friction(poses[1], &alone, &mut friction);
+                        let turned = |m: usize| (after[m] - before[m]) / (2.0 * dt);
+                        (0..n).map(|m| behind(m, friction[m], turned(m)) * turned(m) * efficiency(m)).sum()
+                    }
+                    Heat::Axis(_) => 0.0,
+                };
+        }
+        let mut loads = Vec::new();
+        if !self.guides.is_empty() {
+            machine.rigid_guide_loads(poses[1], &acc, &mut loads);
+        }
+        for ((axis, peak, cubed, way), [rest, moving]) in self.guides.iter_mut().zip(loads) {
+            let (load, v) = ((rest + gear_kept * moving.abs()).abs(), vel[*axis].abs());
+            (*peak, *cubed, *way) = (peak.max(load), *cubed + count * load.powi(3) * v, *way + count * v);
+        }
+        if self.radial.iter().any(Option::is_some) && w.iter().any(|w| *w != 0.0) {
+            // The belt as it stands at rest there: what accelerating adds to one side of a pulley it takes from the other.
+            let (mut state, mut hold, mut values) = (Vec::new(), vec![0.0; n], Vec::new());
+            machine.equilibrium(poses[1], &mut state, &mut hold);
+            machine.base_signals(&state, &hold, &mut values);
+            for ((sums, at), w) in self.motors.iter_mut().zip(&self.radial).zip(&w) {
+                sums.radial3 += at.map_or(0.0, |i| count * values[i].powi(3) * w.abs());
+            }
+        }
         for m in 0..n {
             let (p, speed) = (self.drives[m], w[m].abs());
             let gear = self.limits.gearbox.get(m).copied().flatten();
@@ -189,7 +317,9 @@ impl<'a> Tally<'a> {
             let shaft = inertia * alpha[m] + through + steady[m];
             let (current, heating) = p.steady_currents(kept * (shaft + p.iron_drag(w[m])), w[m]);
             let loss = p.resistance_at(p.rated_rise) * (heating / kept).powi(2);
-            power[m] = (shaft + p.iron_drag(w[m])) * w[m] + loss;
+            // The winding takes and feeds back at its own back-EMF constant, as the run's does (`Drive::winding_stepped`).
+            let emf = if p.ke > 0.0 { p.ke / p.kt } else { 1.0 };
+            power[m] = emf * (shaft + p.iron_drag(w[m])) * w[m] + loss;
             let sums = &mut self.motors[m];
             sums.torque2 += count * (kept * shaft).powi(2);
             sums.current2 += count * current * current;
@@ -198,9 +328,19 @@ impl<'a> Tally<'a> {
             sums.speed += count * speed;
             sums.speed53 += count * speed.powf(5.0 / 3.0);
             if gear.is_some() {
-                // The friction behind the gearbox is what the shaft's own does not account for.
-                let behind = steady[m] - self.limits.shaft_friction(m, speed) * w[m].signum();
+                let behind = behind(m, steady[m], w[m]);
                 sums.gear.add((gear_kept * ratio * (load + behind)).abs(), speed, count);
+            }
+            for part in self.parts.iter_mut().filter(|p| matches!(p.by, Heat::Gearbox(k) if k == m)) {
+                // What its teeth and those of a rack or screw behind it take of what they pass on, and the drag of its oil
+                // and bearings at the input.
+                let kept = efficiency * machine.behind_gearbox_efficiency(m);
+                // Behind them, the friction with what moves: as it brakes, the friction leaves less to pass back.
+                let passed = match (load + kept * behind(m, steady[m], w[m])) * w[m] {
+                    x if x > 0.0 => x * (1.0 / kept - 1.0),
+                    x => x * (kept - 1.0),
+                };
+                part.loss += count * (passed + self.limits.gearbox_drag(m, speed) * speed);
             }
         }
         self.steps += count;
@@ -215,7 +355,8 @@ impl<'a> Tally<'a> {
             *stretch += e;
         }
         let mut values = Vec::new();
-        machine.rigid_checks(poses[1], &vel, &acc, &mut values);
+        let swinging: Vec<f64> = acc.iter().map(|a| gear_kept * a).collect();
+        machine.rigid_checks(poses[1], &vel, &swinging, &mut values);
         if !values.is_empty() {
             if self.wear.is_empty() {
                 self.wear = machine.rating_checks().into_iter().map(|check| (check, 0.0)).collect();
@@ -258,6 +399,8 @@ impl<'a> Tally<'a> {
                     peak_dc_link_voltage: p.bus_voltage,
                     resistor_energy: link.as_ref().map_or(0.0, |(_, energy)| *energy),
                     dc_link_account: link.map(|(account, _)| account),
+                    radial_load_equivalent: self.radial[m]
+                        .map(|_| if sums.speed > 0.0 { LIFE_KEPT * (sums.radial3 / sums.speed).cbrt() } else { 0.0 }),
                     ..MotorLoad::default()
                 };
                 if self.limits.gearbox.get(m).copied().flatten().is_some() {
@@ -266,10 +409,18 @@ impl<'a> Tally<'a> {
                 load
             })
             .collect();
-        // A life whose rate the rigid model leaves out (not a number), or that takes two of them, is not judged here.
-        let lives = self.wear.into_iter().filter(|(c, sum)| c.life && c.pair.is_none() && sum.is_finite());
-        let checks = lives.map(|(check, sum)| (check, steps / sum / self.kept[0].powi(LIFE_EXPONENT))).collect();
-        CycleLoad { duration, motors, checks, undwelt: true, unmoved: true, ..CycleLoad::default() }
+        // A life whose rate the rigid model leaves out (not a number) is not judged here.
+        let lives = self.wear.into_iter().filter(|(c, sum)| c.life && sum.is_finite());
+        let checks = lives.map(|(check, sum)| (check, steps / sum / LIFE_KEPT.powi(LIFE_EXPONENT))).collect();
+        let guide = |(_, peak, cubed, way): &(usize, f64, f64, f64)| analysis::GuideLoad {
+            peak: *peak,
+            equivalent: if *way > 0.0 { (cubed / way).cbrt() } else { 0.0 },
+            speed: Some(way / steps),
+        };
+        let guides = self.guides.iter().map(guide).collect();
+        let part_rises =
+            self.parts.into_iter().map(|p| (p.part, self.kept[0] * p.resistance * p.loss / steps)).collect();
+        CycleLoad { duration, motors, checks, guides, part_rises, undwelt: true, unmoved: true, ..CycleLoad::default() }
     }
 }
 
@@ -307,7 +458,7 @@ fn of(knobs: &Knobs, knob: &Knob) -> Option<f64> {
 /// The budgets of the fastest cycle that keeps the limits over it, and its plan. `tops` is what the budgets are shares
 /// of, per motor torque and speed, `shared` whether the motors brake through one resistor. `first` is the plan without any, `plan`
 /// times the cycle under budgets and `load` gives the load of a plan, passed so many times slower. Where the first
-/// passes, that is it; where it fails even at a crawl (`CRAWL`), there is none. Else each knob whose check fails is
+/// passes, that is it; where what a crawl eases fails even there (`CRAWL`), there is none. Else each knob whose check fails is
 /// turned until the check uses its limit up (`AIM`), all at once: by the power law through its last two plans, the RMS
 /// law's square to begin with. What is returned has passed as a whole.
 fn search<T>(
@@ -320,26 +471,38 @@ fn search<T>(
     let motors = tops.len();
     let budgets = |knobs: &Knobs| -> Budgets {
         let budget = |m: usize| {
-            let share = |kind: usize| of(knobs, &(kind, Some(m))).or_else(|| of(knobs, &(kind, None)));
-            std::array::from_fn(|kind| share(kind).map_or(f64::INFINITY, |x| x * tops[m][kind]))
+            // The lower of the motor's own and the one of all motors.
+            let share = |kind: usize| {
+                of(knobs, &(kind, Some(m)))
+                    .unwrap_or(f64::INFINITY)
+                    .min(of(knobs, &(kind, None)).unwrap_or(f64::INFINITY))
+            };
+            std::array::from_fn(|kind| share(kind) * tops[m][kind])
         };
         if knobs.is_empty() { Vec::new() } else { (0..motors).map(budget).collect() }
     };
     // The config is the one the controller runs with: read before, so no key of it can fail here.
     let over = |load: &CycleLoad| over(cfg, load, shared).map_err(|_| CommandError { key: "error-config-invalid" });
     let passes = |used: &Knobs| used.iter().all(|(_, used)| *used <= 1.0);
+    // Whether the first plan passes at a crawl. Not asked of the belt pulleys' bearings, which a crawl may only harm: slow,
+    // their film is thin (`analysis::pulley_bearing_a_iso`), and a cycle a little slower than the first may still pass.
+    let crawls = |load: &mut dyn FnMut(&T, Kept, f64) -> CycleLoad, kept: Kept| -> Result<bool, CommandError> {
+        let mut slow = load(&first, kept, CRAWL);
+        slow.motors.iter_mut().for_each(|m| m.radial_load_equivalent = None);
+        Ok(passes(&over(&slow)?))
+    };
     let mut judged = (load(&first, KEPT[0], 1.0), KEPT[0]);
     let mut used = over(&judged.0)?;
     if passes(&used) {
         return Ok((Vec::new(), first));
     }
-    if !passes(&over(&load(&first, KEPT[0], CRAWL))?) {
+    if !crawls(&mut load, KEPT[0])? {
         judged = (load(&first, KEPT[1], 1.0), KEPT[1]);
         used = over(&judged.0)?;
         if passes(&used) {
             return Ok((Vec::new(), first));
         }
-        if !passes(&over(&load(&first, KEPT[1], CRAWL))?) {
+        if !crawls(&mut load, KEPT[1])? {
             return Err(NO_CYCLE);
         }
     }
@@ -464,7 +627,7 @@ impl Controller {
         // The first plan judged is the one without budgets.
         let mut unslowed = None;
         let load = |planned: &Vec<Points>, kept: Kept, slow: f64| {
-            let mut tally = Tally::new(self, machine, kept, slow);
+            let mut tally = Tally::new(cfg, self, machine, kept, slow);
             for (i, (segment, points)) in self.segments.iter().zip(planned).enumerate() {
                 if !points.is_empty() {
                     carry(machine, before(i).payload);
@@ -519,7 +682,7 @@ impl Controller {
     ) -> Result<Points, CommandError> {
         let first = plan(&Vec::new())?;
         search(cfg, (&self.tops(), self.drive_params().shared_dc_link), first, plan, |points, kept, slow| {
-            let mut tally = Tally::new(self, machine, kept, slow);
+            let mut tally = Tally::new(cfg, self, machine, kept, slow);
             tally.run(machine, points);
             tally.rest(machine, &points[points.len() - 1].1, analysis::TRAJECTORY_REST_S / self.profile_cycle);
             tally.finish(machine)

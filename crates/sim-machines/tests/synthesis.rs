@@ -7,7 +7,6 @@ use sim_components::task::{Task, task_config};
 use sim_components::why::standing;
 use sim_core::{Config, MachineEntry};
 use sim_machines::find;
-use std::sync::Mutex;
 
 fn found(task: &Task, entry: &'static MachineEntry, cfg: &Config, motors: &[&str], effort: Effort) -> Design {
     let parts = Parts {
@@ -16,7 +15,7 @@ fn found(task: &Task, entry: &'static MachineEntry, cfg: &Config, motors: &[&str
         gearboxes: None,
         prices: None,
     };
-    design(task, &[(entry, cfg.clone())], &parts, effort, &Mutex::default()).unwrap()
+    design(task, &[(entry, cfg.clone())], &parts, effort, &|_| {}).unwrap()
 }
 
 /// The best pulley of a belt axis: for a move that takes its time, the motor's torque is a (r m + J / r) with the
@@ -38,6 +37,10 @@ fn the_most_economical_pulley_of_a_belt_axis_is_the_root_of_inertia_over_mass() 
     {
         cfg.set_text(set).unwrap();
     }
+    // The copper loss alone: the drives' own (25 W and 10 W/A) would flatten the optimum below what the search resolves.
+    for set in ["cabinet.drive_loss_idle_w = 0.0", "cabinet.drive_loss_w_per_a = 0.0"] {
+        sim_components::set_config_text(entry, &mut cfg, set).unwrap();
+    }
     let motor = "1FK2104-5AF";
     let parts = catalog::Parts { motor, supply: "400v", ..Default::default() };
     let inertia = catalog::with_named(entry, &cfg, &parts).unwrap().f64("motor.rotor_inertia_kgm2").unwrap();
@@ -54,7 +57,7 @@ fn the_most_economical_pulley_of_a_belt_axis_is_the_root_of_inertia_over_mass() 
 const JOB: &str =
     "pick = [-0.15, 0.0, 0.0]\nplace = [0.15, 0.0, 0.0]\nlift_m = 0.025\ndwell_s = 0.035\npayload_kg = 1.0\n";
 
-/// Two dimensions of the three-arm delta free, the others fixed: the most economical one found is at most 2 % worse than the best of all
+/// Two dimensions of the three-arm delta free, the others fixed: the most economical one found is at most 1 % worse than the best of all
 /// 9 x 9 sizes tried one by one, with a fifth of the runs.
 #[test]
 fn two_dimensions_are_found_as_well_as_by_trying_all() {
@@ -63,6 +66,8 @@ fn two_dimensions_are_found_as_well_as_by_trying_all() {
     let task = Task::parse(&format!("{JOB}{fixed}")).unwrap();
     let cfg = catalog::resolve(entry, &entry.config()).unwrap();
     let motor = "1FK2105-4AF";
+    // The drive the search puts to the motor: its printed loss is in the energy.
+    let drive = catalog::paired_drive(motor, "400v");
     let tried: Vec<(f64, f64)> = (0..81).map(|k| (0.25 + 0.05 * (k % 9) as f64, 0.6 + 0.1 * (k / 9) as f64)).collect();
     let runs = std::thread::scope(|scope| {
         let jobs: Vec<_> = tried
@@ -75,7 +80,11 @@ fn two_dimensions_are_found_as_well_as_by_trying_all() {
                             [("geometry.upper_arm_m".to_string(), upper), ("geometry.forearm_m".to_string(), fore)];
                         let sized = retuned_for(entry, cfg, sized(entry, cfg, &sizes).ok()?).ok()?;
                         let mut with = task_config(entry, &sized, task).ok()?;
-                        for part in [format!("motor = {motor:?}"), "motor_supply = \"400v\"".into()] {
+                        for part in [
+                            format!("motor = {motor:?}"),
+                            "motor_supply = \"400v\"".into(),
+                            format!("drive = {drive:?}"),
+                        ] {
                             with.set_text(&format!("parts.{part}")).ok()?;
                         }
                         standing(entry, &with).ok().filter(|s| s.passes())
@@ -89,15 +98,13 @@ fn two_dimensions_are_found_as_well_as_by_trying_all() {
     let all = runs.iter().copied().fold(f64::INFINITY, f64::min);
     let effort = Effort { sets: 200, best: 5, random: 2, steps: 8, bands: false, ..Effort::default() };
     let result = found(&task, entry, &cfg, &[motor], effort);
-    let best = &result.all[result.proposals.unwrap()[2]];
-    println!(
-        "{} runs pass, best {all}; found {} at {:?} of {}",
-        runs.len(),
-        best.standing.energy,
-        best.sizes,
-        result.all.len()
-    );
-    assert!(runs.len() > 20 && best.standing.energy < 1.02 * all, "{} against {all}", best.standing.energy);
+    let saving = result.all[result.proposals.unwrap()[2]].standing.energy;
+    // At the pace the sizes were tried at: driven faster, the drives' losses run for a shorter time.
+    let at_pace = result.all.iter().filter(|p| p.pace == 1.0 && p.standing.passes());
+    let best = at_pace.min_by(|a, b| a.standing.energy.total_cmp(&b.standing.energy)).unwrap();
+    let energy = best.standing.energy;
+    println!("{} runs pass, best {all}; found {energy} at {:?} of {}", runs.len(), best.sizes, result.all.len());
+    assert!(runs.len() > 20 && energy < 1.01 * all && saving <= energy, "{saving}, {energy} against {all}");
 }
 
 /// A task the shipped machine does: what the search proposes does it too and is no worse at any of the three goals.
@@ -109,7 +116,9 @@ fn a_design_is_never_worse_than_the_machine_that_does_the_task_already() {
     let cfg = entry.config();
     let motor = "1FK2105-4AF";
     let mut shipped = task_config(entry, &cfg, &task).unwrap();
-    for part in [format!("motor = {motor:?}"), "motor_supply = \"400v\"".into()] {
+    // With the drive the search puts to the motor: its printed loss is in the energy.
+    let drive = catalog::paired_drive(motor, "400v");
+    for part in [format!("motor = {motor:?}"), "motor_supply = \"400v\"".into(), format!("drive = {drive:?}")] {
         shipped.set_text(&format!("parts.{part}")).unwrap();
     }
     let own = standing(entry, &shipped).unwrap();

@@ -17,10 +17,10 @@ fn hbot(levers: bool) -> ConfigMachine {
 
 /// By hand on machines/h-bot.toml at (x, y) = (0.37, 0.2) m, yaw 0: the runs along x lie at the bridge's ends (span_2
 /// and span_6 at -0.3 m, span_3 and span_7 at +0.3 m) and move with it along x, so their speed over ground has the
-/// lever times the yaw rate in its yaw column (`span_rows`), and the belt's mass matrix mu = 0.1 kg/m times L_s V' V of
+/// lever times the yaw rate in its yaw column (`span_rows`), and the belt's mass matrix mu = 0.08 kg/m times L_s V' V of
 /// those runs gets the yaw with it. Their lengths L = 0.15 + x, 0.15 + x, 1.15 - x, 1.15 - x add to 2.6 m, so the
-/// yaw's own entry grows by mu 0.3^2 2.6 = 0.0234 kg m^2; its coupling to x by mu 0.3 (-L_2 - L_3 + L_6 + L_7) = 0.0156
-/// (the runs' x speeds are +x, -x, -x, +x per unit speed of x) and to y by mu (-0.3) 2.6 = -0.078 (+y, -y, +y, -y). Without
+/// yaw's own entry grows by mu 0.3^2 2.6 = 0.01872 kg m^2; its coupling to x by mu 0.3 (-L_2 - L_3 + L_6 + L_7) = 0.01248
+/// (the runs' x speeds are +x, -x, -x, +x per unit speed of x) and to y by mu (-0.3) 2.6 = -0.0624 (+y, -y, +y, -y). Without
 /// the levers (every run as if the yaw did not move it) none of it is there.
 #[test]
 fn the_belts_runs_along_the_bridge_ride_its_yaw() {
@@ -37,7 +37,7 @@ fn the_belts_runs_along_the_bridge_ride_its_yaw() {
         assert_eq!(lever(&bare, id), 0.0);
     }
     let (a, b) = (with.runs_mass(&q, [0.0; 3]).0, bare.runs_mass(&q, [0.0; 3]).0);
-    for (row, hand) in [(2, 0.0234), (0, 0.0156), (1, -0.078)] {
+    for (row, hand) in [(2, 0.01872), (0, 0.01248), (1, -0.0624)] {
         for (got, name) in [(a[row][2] - b[row][2], "column"), (a[2][row] - b[2][row], "row")] {
             assert!((got - hand).abs() < 1e-9, "{name} {row} of the yaw: {got} against {hand}");
         }

@@ -431,6 +431,9 @@ pub trait Machine: Send {
     fn feedforward_torque_moving(&self, tool_pos: &[f64], _tool_vel: &[f64], tool_acc: &[f64], out: &mut [f64]) {
         self.feedforward_torque(tool_pos, tool_acc, out);
     }
+    /// Adds what the motors give against the process (a cut, a press force) at motor angles and speeds, which
+    /// `rigid_motor_torque` leaves out as a drive does not know it: for the plan that judges the cycle's load.
+    fn process_motor_torque(&self, _angle: &[f64], _speed: &[f64], _out: &mut [f64]) {}
     /// The motor torques of the same rigid, loss-free model at motor angles, speeds and accelerations: what fitting a
     /// trace in the motors' own coordinates needs (`identify::fit_joints`). By default through the tool: its pose by
     /// `forward`, its speed and acceleration by central differences along the motors' motion over ±0.1 ms, then
@@ -529,8 +532,10 @@ pub trait Machine: Send {
 
     /// What limits the time-optimal plan among the machine's own parts: per check of `rating_checks` (in its order) the
     /// value of its signal in the loss-free rigid model at a tool pose, speed and acceleration (a screw's speed, its
-    /// force, a rack's feed force), or NaN where the rigid model does not give it (a life, a sync error). The plan keeps
-    /// each value within its check's limit. Appends nothing where the machine does not tell (no row is planned).
+    /// force, a rack's feed force), or NaN where the rigid model does not give it (a sync error). A life's value is its
+    /// damage rate, 1/h, with the steady friction in the load, that of two halves (`RatingCheck::pair`) the sum of theirs.
+    /// The plan keeps each value within its
+    /// check's limit, a life over the whole cycle. Appends nothing where the machine does not tell (no row is planned).
     fn rigid_checks(&self, _tool_pos: &[f64], _tool_vel: &[f64], _tool_acc: &[f64], _out: &mut Vec<f64>) {}
     /// Kinetic plus potential energy, for the conservation check.
     fn energy(&self, state: &[f64]) -> f64;
@@ -748,6 +753,16 @@ pub trait Machine: Send {
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         self.resonance_hz(tool_pose).map(|hz| Mode { hz, damping: 0.0 }).into_iter().collect()
     }
+    /// `modes`, the same in the same order, each with its shape in the state as the machine's own problem has it:
+    /// positions only, in any scale, a rotor taken as held at zero. NaN for a coordinate that problem leaves out (a
+    /// link's bend beside the joints' modes): the shape says nothing of it. Empty for a mode the machine gives no shape
+    /// of, by default every one but `mode_shape`'s. For telling which mode of another model of the machine each one is
+    /// (`shapes::mode_views`).
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let own = self.mode_shape(tool_pose);
+        let shape = |m: &Mode| own.as_ref().filter(|(hz, _)| (hz - m.hz).abs() <= 1e-9 * m.hz);
+        self.modes(tool_pose).into_iter().map(|m| (m, shape(&m).map_or(Vec::new(), |(_, s)| s.clone()))).collect()
+    }
     /// The same modes as `modes` for small vibrations: where a joint's gearbox has hysteresis (`gearbox_lost_motion`),
     /// the stiffness it shows at a reversal is K1 + sigma, not the large-amplitude K1 `modes` uses. A shaper for the
     /// move's own swing takes `modes` (the twists of the move are far above the hysteresis loop); one for the residual
@@ -841,6 +856,9 @@ pub trait Machine: Send {
     /// or a guide pulls or pushes a part with, where it does. Those on the tool's body add up to its mass times what its
     /// acceleration has over gravity's.
     fn forces(&self, _state: &[f64], _torque: &[f64], _out: &mut Vec<crate::Arrow>) {}
+    /// Gives the scene's `parts` of `state` the stress in them (`Part::stress`) that follows from what moves and holds them
+    /// with the motors at `torque`, where `scene` alone, which knows no torque, could not.
+    fn stresses(&self, _state: &[f64], _torque: &[f64], _parts: &mut [crate::Part]) {}
     /// Where the scene draws the tool when it is at `tool_pose`, in scene coordinates, so that a front end can
     /// draw a path of the tool into the scene. `None` for a machine that has no such mapping.
     fn scene_point(&self, _tool_pose: &[f64]) -> Option<[f64; 3]> {
@@ -919,6 +937,12 @@ pub trait Machine: Send {
     /// and `thermal.<kind>_time_constant_s`; `None`: the config's.
     fn thermal_values(&self, _id: &str) -> Option<(f64, f64)> {
         None
+    }
+
+    /// What a rack, screw or worm behind motor `motor`'s gearbox passes on of what the gearbox gives it, where its loss is in
+    /// the gearbox's row of `loss_powers` (and so warms its part): 1 without one.
+    fn behind_gearbox_efficiency(&self, _motor: usize) -> f64 {
+        1.0
     }
 
     /// Where the 13 states of a platform that a broken rod or arm lets go start (`sim_components::loose`), and after them its rods', on
@@ -1021,7 +1045,7 @@ pub struct MachineEntry {
     /// (language code, translation file contents)
     pub i18n: &'static [(&'static str, &'static str)],
     /// What the app's simple mode offers for the machine, as TOML: the group of its card, the faults it lets the user
-    /// try and the sliders with the config values they set (`sim_app::simple::Offer`). Its card's texts are in `i18n`:
+    /// try and the sliders with the config values they set (`sim_components::simple::Offer`). Its card's texts are in `i18n`:
     /// `<key>-simple` the plain name, `<key>-simple-what` and `<key>-simple-for` a sentence each. "" where there is none
     /// (a machine file).
     pub simple: &'static str,

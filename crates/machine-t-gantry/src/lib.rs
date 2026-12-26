@@ -74,12 +74,35 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(TGantry::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 9] = [
+    "geometry.pulley_radius_m = 0.02",
+    "belt.stiffness_ea_n = 500000.0",
+    "belt.mass_kg_m = 0.1",
+    "tool_flex.z_axis_bending_stiffness_nm2 = 14000.0",
+    "beam.bending_stiffness_nm2 = 84000.0",
+    "beam.mass_kg_m = 3.5",
+    "ratings.belt_max_tension_n = 1500.0",
+    "ratings.guide_max_load_n = 2000.0",
+    "ratings.guide_dynamic_load_rating_n = 5000.0",
+];
+
+/// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
+pub fn hand_config() -> Config {
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
+    // It loses nothing, but the references have a straight beam; a config that wants it switches it on.
+    cfg.set_text("effects.beam_sag = false").unwrap();
     cfg.set_text("gearbox.damping_nm_s_rad = 0.0").unwrap();
     cfg.set_text("frame.damping_n_s_m = 0.0").unwrap();
     cfg.set_text("tool_flex.damping_n_s_m = 0.0").unwrap();
@@ -893,6 +916,15 @@ impl TGantry {
         (self.carriage() + self.m_z() + self.belt_on_beam().1) * self.g
     }
 
+    /// How far the carriage stands low on the beam in state `s`, m.
+    fn beam_low(&self, s: &[f64]) -> f64 {
+        match self.vertical() {
+            _ if !self.elastic => 0.0,
+            Some(_) => s[W],
+            None => self.sag(s[X]).0,
+        }
+    }
+
     /// With effects.beam_sag: how far the beam sags under the carriage at x, and its rate of change with x.
     fn sag(&self, x: f64) -> (f64, f64) {
         let Some(beam) = &self.beam else { return (0.0, 0.0) };
@@ -910,8 +942,13 @@ impl TGantry {
             None => (self.sag(s[X]).0, self.on_beam_weight()),
         };
         out.push(deflection);
-        let moment = sim_components::beam::span_moment(force, beam.own_weight, beam.span, beam.at(s[X]));
-        out.extend(beam.ratings.modulus.map(|w| moment / w));
+        out.extend(self.beam_stress(beam, force, s[X], beam.at(s[X])));
+    }
+
+    /// The beam's bending stress at its edges, `at` from its left post, Pa, with `force` on it under a carriage at `x`.
+    fn beam_stress(&self, beam: &Beam, force: f64, x: f64, at: f64) -> Option<f64> {
+        let moment = sim_components::beam::span_moment_at(force, beam.own_weight, beam.span, beam.at(x), at);
+        beam.ratings.modulus.map(|w| moment / w)
     }
 
     /// With effects.beam_vertical_mode (elastic model): the beam and its mode, whose deflection w is a state.
@@ -2122,9 +2159,12 @@ impl Machine for TGantry {
         if !self.elastic {
             return s[2..4].copy_from_slice(vel);
         }
-        s[V + X..V + X + 2].copy_from_slice(vel);
+        // On a sagging beam the Z axis takes up the slope the carriage rides along (`tool_state`).
+        let ride = if self.vertical().is_some() { 0.0 } else { self.sag(s[X]).1 * vel[0] };
+        let vel = [vel[0], vel[1] + ride];
+        s[V + X..V + X + 2].copy_from_slice(&vel);
         let mut rotors = [0.0; 2];
-        self.inverse(vel, &mut rotors);
+        self.inverse(&vel, &mut rotors);
         for k in 0..2 {
             (s[V + A + k], s[V + PA + k]) = (rotors[k] / self.gearbox.ratio, rotors[k]);
         }
@@ -2235,6 +2275,9 @@ impl Machine for TGantry {
     /// against the carriage (18.75, 30.68, 76.05 and 116.30 Hz at (0.9, 0.05)).
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         self.modal(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        self.modal(tool_pose)
     }
 
     /// With effects.belt_wrap: the wrap at each motor pulley, from where `scene` puts the wheels next to it, the carriage
@@ -2639,7 +2682,7 @@ impl Machine for TGantry {
 
     fn scene(&self, s: &[f64], out: &mut Scene) {
         use sim_core::draw::{self, ARC, UPRIGHT, facing, inclined, round_pulleys};
-        use sim_core::scene::{belt_along, drive_unit, idler};
+        use sim_core::scene::{Stress, belt_along, drive_unit, idler};
         use std::f64::consts::{PI, TAU};
         let (x, z, r, ratio) = (s[0], s[1], self.r, self.gearbox.ratio);
         let (sx, sz, span) = (self.axes[0].max, self.axes[1].max, self.span_min);
@@ -2666,22 +2709,29 @@ impl Machine for TGantry {
         out.arrows.clear();
         let post = Shape::Box { size: [0.06, 0.06, -beam_half - floor] };
         // The beam sags under the carriage, and what rides on it with it.
-        let w = match (&self.beam, self.vertical()) {
-            _ if !self.elastic => 0.0,
-            (_, Some(_)) => s[W],
-            _ => self.sag(x).0,
-        };
-        let drop = out.exaggeration * w;
+        let drop = out.exaggeration * self.beam_low(s);
         let low = |at: f64| -Self::beam_drop([span, end - span], cx, drop, at);
         let pieces = if self.beam.is_some() { BEAM_PIECES } else { 1 };
         let long = (end - 0.14) / pieces as f64;
+        let force = match (&self.beam, self.vertical()) {
+            (Some(beam), Some(_)) => beam.stiffness(x) * self.beam_low(s),
+            _ => self.on_beam_weight(),
+        };
+        // It hangs through: its upper edge is pressed, its lower one pulled.
+        let stress = |from: f64, to: f64| {
+            let beam = self.beam.as_ref()?;
+            let [a, b] = [from, to].map(|at| self.beam_stress(beam, force, x, at - span));
+            let ends = [a?, b?].map(|edge| [0.0, 0.0, -edge, 0.0]);
+            Some(Stress { size: [0.07, 2.0 * beam_half], round: false, ends })
+        };
         for k in 0..pieces {
             let (from, to) = (0.07 + k as f64 * long, 0.07 + (k + 1) as f64 * long);
             let (a, b) = (low(from), low(to));
             let rot = inclined((b - a).atan2(long));
             let mut along = |id, size: [f64; 2], y, z, color| {
                 let shape = Shape::Box { size: [long, size[0], size[1]] };
-                out.parts.push(part(id, shape, [0.5 * (from + to), y, z + 0.5 * (a + b)], color).facing(rot));
+                let part = part(id, shape, [0.5 * (from + to), y, z + 0.5 * (a + b)], color).facing(rot);
+                out.parts.push(part.stressed(if id == "beam" { stress(from, to) } else { None }));
             };
             along("beam", [0.07, 2.0 * beam_half], 0.045, 0.0, [0.62, 0.64, 0.68]);
             for z in [-0.065, 0.065] {
@@ -2903,9 +2953,9 @@ impl Machine for TGantry {
     /// What hangs from the carriage and moves through the work area: the Z axis, the flange and the payload, where
     /// `scene` draws them (unexaggerated), without drawing the rest: the live check asks for them every base step.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let sway = if self.elastic { s[Q] } else { 0.0 };
+        let (sway, low) = (if self.elastic { s[Q] } else { 0.0 }, self.beam_low(s));
         let mut boxes = sim_core::scene::scene_boxes(&self.hanging(s, 1.0).0, &["z-axis", "flange", "payload"]);
-        boxes.iter_mut().for_each(|b| b.centre[0] += sway);
+        boxes.iter_mut().for_each(|b| (b.centre[0], b.centre[2]) = (b.centre[0] + sway, b.centre[2] - low));
         boxes
     }
 }
@@ -2953,7 +3003,7 @@ fn cable_chain(parts: &mut Vec<Part>, end: f64, x: f64, cx: f64, beam_half: f64,
             let round = (along - lower) / radius;
             ([turn - radius * round.sin(), (low + high) / 2.0 - radius * round.cos()], -round)
         } else {
-            ([turn + along - lower - PI * radius, high], 0.0)
+            ([turn + along - lower - PI * radius, high], -PI)
         };
         Part::new("cable-chain", Shape::Box { size: [0.9 * pitch, width, height] }, [pos[0], depth, pos[1]], colour)
             .turned(angle)

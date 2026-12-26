@@ -57,15 +57,25 @@ fn config(entry: &MachineEntry, edit: &[&str]) -> Config {
     cfg
 }
 
+/// `cfg` with a cycle of more than ten moves cut to its first four, as in the tests of effects: three passes of a stacker
+/// crane's double cycle take 105 s.
+fn with_few_moves(mut cfg: Config) -> Config {
+    let segments = cfg.array("cycle.segment").unwrap().clone();
+    if segments.len() > 10 {
+        cfg.set("cycle.segment", toml::Value::Array(segments[..4].to_vec())).unwrap();
+    }
+    cfg
+}
+
 /// The machine's default config with one more cycle segment: a pass through the middle of the
 /// workspace without stopping. It gives every machine's cycle a corner that blending can round. Where a segment already
 /// ends in the middle (the cable robots'), or a machine of one axis would turn back there (the knife roll's, whose range
 /// goes to 400 degrees), the pass is halfway from the last segment's target to the first's instead: a stop that blending
 /// can leave out.
 fn with_via_point(entry: &MachineEntry) -> Config {
-    let cfg = entry.config();
+    let mut cfg = with_few_moves(entry.config());
+    let mut segments = cfg.array("cycle.segment").unwrap().clone();
     let machine = (entry.build)(&cfg).unwrap();
-    let segments = cfg.array("cycle.segment").unwrap();
     let target = |k: usize| -> Vec<f64> {
         segments[k]["target"].as_array().unwrap().iter().map(|v| v.as_float().unwrap()).collect()
     };
@@ -84,18 +94,26 @@ fn with_via_point(entry: &MachineEntry) -> Config {
     if (0..segments.len()).any(|k| at(&target(k))) || !between {
         middle = first.iter().zip(&last).map(|(f, l)| 0.5 * (f + l)).collect();
     }
-    let middle: Vec<String> = middle.iter().map(|m| format!("{m:?}")).collect();
-    let gripper = segments.last().unwrap().get("payload").unwrap().as_bool().unwrap();
-    let segment =
-        format!("\n[[cycle.segment]]\ntarget = [{}]\ndwell_s = 0.0\npayload = {gripper}\n", middle.join(", "));
-    Config::parse(&format!("{}{segment}", entry.default_config)).unwrap()
+    let mut pass = segments.last().unwrap().as_table().unwrap().clone();
+    pass.retain(|key, _| key == "payload");
+    pass.insert("target".into(), toml::Value::Array(middle.into_iter().map(toml::Value::Float).collect()));
+    pass.insert("dwell_s".into(), toml::Value::Float(0.0));
+    segments.push(toml::Value::Table(pass));
+    cfg.set("cycle.segment", toml::Value::Array(segments)).unwrap();
+    cfg
 }
 
-/// A long move of the first axis, the others staying where they start.
+/// A long move of the first axis, the others staying where they start: to 90 % of its range, or where the arm reaches no
+/// further there (the first of two SCARA arms) to the farthest tenth it does.
 fn long_move(sim: &Sim) -> Vec<f64> {
     let axis = &sim.machine.axes()[0];
     let mut target = sim.control.set_pos.clone();
-    target[0] = axis.min + 0.9 * (axis.max - axis.min);
+    for tenths in (1..=9).rev() {
+        target[0] = axis.min + 0.1 * f64::from(tenths) * (axis.max - axis.min);
+        if sim.machine.unreachable(&target, 0.0).is_none() {
+            break;
+        }
+    }
     target
 }
 
@@ -369,7 +387,7 @@ fn the_cycle_visits_every_segment_and_switches_the_payload() {
         let (mut last, mut sample) = (None, Vec::new());
         // The crane's pass takes 13 s shaped (7 s unshaped).
         let seconds = if SWINGING_LOAD.contains(&entry.id) { 14.0 } else { 8.0 };
-        sim.run(seconds, |s| {
+        let mut watch = |s: &Sim| {
             let now = s.control.cycle_segment();
             if now != last {
                 if let Some(i) = now {
@@ -380,7 +398,13 @@ fn the_cycle_visits_every_segment_and_switches_the_payload() {
             s.sample(&mut sample);
             payload_seen[sample[payload] as usize] = true;
             worst_error.iter_mut().zip(&s.control.tool_error).for_each(|(w, e)| *w = w.max(e.abs()));
-        });
+        };
+        sim.run(seconds, &mut watch);
+        // Or until the cycle starts over, where it takes longer (a belt conveyor's 5 m each way, a stacker crane's 35 s).
+        while sim.control.cycle_passes() < 2 && sim.time() < 60.0 {
+            sim.run(0.1, &mut watch);
+        }
+        let seconds = sim.time();
         // Every segment ran, and the cycle started over.
         assert!(
             visited.iter().all(|n| *n >= 1) && visited[0] >= 2,
@@ -406,7 +430,11 @@ fn the_cycle_visits_every_segment_and_switches_the_payload() {
         }
         // Stop ends the cycle after the segment under way.
         sim.command(Command::Stop).unwrap();
-        sim.run(3.0, |_| {});
+        let (mut left, segment) = (sim.control.cycle_segment(), sim.control.cycle_segment());
+        while sim.control.busy() && left == segment && sim.time() < seconds + 60.0 {
+            sim.step();
+            left = sim.control.cycle_segment().or(segment);
+        }
         assert!(!sim.control.busy(), "{}: the cycle did not stop", entry.id);
     });
 }
@@ -425,11 +453,12 @@ fn bad_commands_are_refused() {
     }
 }
 
-/// External setpoints are interpolated over the setpoint interval, so they never arrive as a step.
+/// External setpoints are interpolated over the setpoint interval, so they never arrive as a step (without the shaper,
+/// with which the stacker crane ships: it spreads them over half a period of the mast's sway).
 #[test]
 fn external_setpoints_are_interpolated() {
     for entry in MACHINES {
-        let mut sim = Sim::new(entry, &entry.config()).unwrap();
+        let mut sim = Sim::new(entry, &config(entry, &["effects.input_shaping = false"])).unwrap();
         let start = sim.control.set_pos.clone();
         let mut target = start.clone();
         target[0] += 0.002;
@@ -441,7 +470,8 @@ fn external_setpoints_are_interpolated() {
         });
         // 2 mm over 10 ms at a 1 ms profile cycle: ten steps of 0.2 mm.
         assert!((biggest_jump - 0.0002).abs() < 1e-9, "{}: setpoint jumped by {biggest_jump} m", entry.id);
-        assert!((sim.control.set_pos[0] - target[0]).abs() < 1e-12 && !sim.control.busy());
+        let left = (sim.control.set_pos[0] - target[0]).abs();
+        assert!(left < 1e-12 && !sim.control.busy(), "{}: {left} m left", entry.id);
     }
 }
 
@@ -519,7 +549,8 @@ fn the_same_run_twice_is_bit_identical() {
 fn halving_the_integration_step_changes_a_controlled_move_by_less_than_one_percent() {
     for entry in MACHINES {
         let run = |substeps: u32| {
-            let cfg = config(entry, &[&format!("sim.substeps = {substeps}"), "effects.velocity_feedforward = false"]);
+            let step = [&*format!("sim.substeps = {substeps}"), "sim.step_tolerance = 0.0"];
+            let cfg = config(entry, &[&step[..], &["effects.velocity_feedforward = false"]].concat());
             let mut sim = Sim::new(entry, &cfg).unwrap();
             let start = sim.control.set_pos[0];
             sim.command(Command::MoveTo(long_move(&sim))).unwrap_or_else(|e| panic!("{}: {}", entry.id, e.key));
@@ -559,15 +590,18 @@ fn every_effect_switch_changes_the_traces() {
         // switch matters; a weak drive and a low bus voltage (100 V at the winding), so that the torque and
         // voltage limits matter; a via point, so that corner blending matters.
         let mut base = with_via_point(entry);
-        // The pretension where there is a belt. The weak drive keeps half as much again as holding the start pose takes
-        // (0.3 N m on the gantries; the delta's arms need 0.52 N m held up, and with less they lie on their stops, where
-        // no motor turns fast enough to meet the voltage limit), and at least 0.3 / 3.8 of its peak torque (0.3 N m on
-        // the gantries' 3.8): enough to move an axis against its friction (a screw's preload drags with 0.34 N m).
+        // The pretension where there is a toothed belt (a conveyor's flat belt would slip on its drum for good).
+        // The weak drive keeps half as much again as holding the start pose takes (0.3 N m on the gantries; the
+        // delta's arms need 0.52 N m held up, and with less they lie on their stops, where no motor turns fast enough
+        // to meet the voltage limit), and at least 0.3 / 3.8 of its peak torque (0.3 N m on the gantries' 3.8): enough
+        // to move an axis against its friction (a screw's preload drags with 0.34 N m).
         let hold = {
             let machine = (entry.build)(&base).unwrap();
             let mut torque = vec![0.0; machine.motors().len()];
             machine.equilibrium(&base.f64s("start.pose").unwrap(), &mut Vec::new(), &mut torque);
-            torque.iter().fold(0.0f64, |m, t| m.max(t.abs()))
+            // Of the motors that take the common peak (a planar motor's lift has a peak of its own).
+            let common = |k: &usize| base.get(&format!("drive.{}.peak_torque_nm", k + 1)).is_err();
+            (0..torque.len()).filter(common).fold(0.0f64, |m, k| m.max(torque[k].abs()))
         };
         let peak = format!(
             "drive.peak_torque_nm = {:?}",
@@ -581,10 +615,11 @@ fn every_effect_switch_changes_the_traces() {
         let low = 81.65 * f64::min(1.0, 30.0 / kt);
         let low = if sim_components::catalog::is_linear_motor(&base) { low.min(0.58 * kt) } else { low };
         let bus = format!("drive.bus_voltage_v = {:?}", low.min(base.f64("drive.bus_voltage_v").unwrap()));
-        for e in ["belt.pretension_n = 20.0", peak.as_str(), bus.as_str()] {
-            if base.get(e.split(' ').next().unwrap()).is_ok() {
-                base.set_text(e).unwrap();
-            }
+        for e in [peak.as_str(), bus.as_str()] {
+            base.set_text(e).unwrap();
+        }
+        if base.get("belt.pretension_n").is_ok() && !(entry.build)(&base).unwrap().belt_sections().is_empty() {
+            base.set_text("belt.pretension_n = 20.0").unwrap();
         }
         let traces = |cfg: &Config| {
             let mut sim = Sim::new(entry, cfg).unwrap();
@@ -703,10 +738,18 @@ fn every_effect_switch_changes_the_traces() {
             "effects.gearbox_stiffness_curve" => ["gearbox.stiffness_k2_nm_rad", "gearbox.stiffness_k3_nm_rad"]
                 .iter()
                 .all(|k| base.f64(k).unwrap() == base.f64("gearbox.stiffness_nm_rad").unwrap()),
+            // Coils without iron: the torque constant at the highest current is the one at the rated current.
+            "effects.torque_saturation" => (0..=hold(&base).len()).all(|k| {
+                let of = |key: &str| base.f64(&if k == 0 { format!("motor.{key}") } else { format!("motor.{k}.{key}") });
+                match (of("torque_constant_nm_a"), of("torque_constant_at_max_current_nm_a")) {
+                    (Ok(rated), Ok(peak)) => rated == peak,
+                    _ => k > 0,
+                }
+            }),
             "effects.gravity" => unloaded,
             "effects.part_heating" | "effects.thermal_feedback" => cold,
             // The links' bending on a machine without links (the joint kit's slides and table).
-            "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending").is_err(),
+            "effects.link_bending" | "effects.link_bending_reaction" => base.get("link_bending.youngs_modulus_pa").is_err(),
             // The joint kit's common switches on a machine without a parallelogram rod (`arm::bar_springs`).
             "effects.bar_elasticity" | "effects.bar_rocking" => {
                 base.f64s("arm.bars_axial_stiffness_n_m").map_or(true, |k| k.iter().all(|k| *k == 0.0))
@@ -779,6 +822,8 @@ fn every_effect_switch_changes_the_traces() {
             ("effects.link_bending_reaction", &["effects.link_bending = true".into()]),
             ("effects.belt_pulley_conduction", &["effects.part_heating = true".into()]),
         ];
+        // Every switch without an effect, not the first alone.
+        let mut unchanged = Vec::new();
         for effect in effects {
             let (from, own);
             let reference = match through.iter().find(|(e, _)| *e == effect) {
@@ -794,8 +839,11 @@ fn every_effect_switch_changes_the_traces() {
             };
             let mut flipped = from.clone();
             flipped.set_text(&format!("{effect} = {}", !from.bool(&effect).unwrap())).unwrap();
-            assert!(differs(&flipped, reference), "{}: flipping {effect} changed nothing", entry.id);
+            if !differs(&flipped, reference) {
+                unchanged.push(effect);
+            }
         }
+        assert!(unchanged.is_empty(), "{}: flipping {unchanged:?} changed nothing", entry.id);
     });
 }
 
@@ -841,6 +889,9 @@ const UNREAD: &[(&str, &str)] = &[
 /// 540 V bus and drive currents replace the weak drive and the low bus: it uses 14 % of its torque and reaches 180 V of
 /// 661 V. The flying saw's 65 kg on the weak drive's 1.18 N m never get fast enough for the voltage limit: 72 V at most
 /// of 100 V. The disc cam's cycle takes 69 % of the weak drive's torque.
+/// A belt conveyor's friction stops it before its drive has to brake, and a planar motor's coils take more to hold the
+/// mover up than its axes brake with, on one link: no braking resistor ever burns. Nor does the planar motor's 48 V link
+/// limit it: its coils of 1.8 ohm take 6.6 V to hold the mover up and some 5 V to push it along x with the weak drive.
 const CANNOT_ACT: &[(&str, &str)] = &[
     // One reversing axis, and its pass takes 6 s: the segment with a via point comes after the test's 4 s.
     ("winder", "effects.corner_blending"),
@@ -851,6 +902,10 @@ const CANNOT_ACT: &[(&str, &str)] = &[
     ("flying-saw", "effects.voltage_limit"),
     ("flying-saw", "effects.field_weakening"),
     ("disc-cam", "effects.torque_limit"),
+    ("belt-conveyor", "effects.braking_resistor_heating"),
+    ("planar-motor", "effects.braking_resistor_heating"),
+    ("planar-motor", "effects.voltage_limit"),
+    ("planar-motor", "effects.field_weakening"),
 ];
 
 /// What one pass of the cycle looks like on the setpoint side.
@@ -951,7 +1006,7 @@ fn corner_blending_shortens_the_cycle_and_still_reaches_every_dwell() {
 #[test]
 fn blended_default_cycles_stay_within_the_axis_limits() {
     for entry in MACHINES {
-        let mut cfg = entry.config();
+        let mut cfg = with_few_moves(entry.config());
         cfg.set_text("effects.corner_blending = true").unwrap();
         cfg.set_text("profile.blend_time_s = 10.0").unwrap();
         let pass = cycle_pass(entry, &cfg);
@@ -1011,12 +1066,12 @@ fn changing_the_profile_cycle_on_the_way_does_not_move_the_setpoint() {
             // The cycle goes on to its end with the new profile cycle.
             let segment = sim.control.cycle_segment();
             sim.run(3.0, |_| {});
-            assert!(
-                sim.control.cycle_segment().is_some()
-                    && (sim.control.cycle_segment() != segment || sim.control.cycle_passes() > 1),
-                "{}",
-                entry.id
-            );
+            let on = |s: &Sim| s.control.cycle_segment() != segment || s.control.cycle_passes() > 1;
+            // A long move takes longer than that (a belt conveyor's 5 m at 1 m/s).
+            while !on(&sim) && sim.time() < 60.0 {
+                sim.step();
+            }
+            assert!(sim.control.cycle_segment().is_some() && on(&sim), "{}", entry.id);
         }
     });
 }
@@ -1055,7 +1110,8 @@ fn with_input_shaping_a_dwell_starts_when_the_setpoint_has_arrived() {
                 dwells += (now && !dwelling) as usize;
                 switches += (sim.control.payload_attached != attached) as usize;
                 (attached, dwelling) = (sim.control.payload_attached, now);
-                assert!(sim.time() < 60.0, "{}: the cycle does not go on", entry.id);
+                // Against a hang: two passes of a stacker crane's double cycle take 70 s.
+                assert!(sim.time() < 120.0, "{}: the cycle does not go on", entry.id);
             }
             let actions = if NO_GRIPPER.contains(&entry.id) { switches == 0 } else { switches >= 3 };
             assert!(dwells >= 4 && actions, "{}: {dwells} dwells, {switches} gripper actions", entry.id);
@@ -1085,8 +1141,15 @@ fn a_cycle_of_one_segment_is_analysed() {
 [[cycle.segment]]",
                 )
                 .unwrap();
-        let cfg = Config::parse(&text[..second]).unwrap();
-        let dwell = cfg.array("cycle.segment").unwrap()[0]["dwell_s"].as_float().unwrap();
+        let mut cfg = Config::parse(&text[..second]).unwrap();
+        // A pass of one segment is its dwell: 0.1 s where the machine only passes through its first place.
+        let mut segments = cfg.array("cycle.segment").unwrap().clone();
+        let dwell = segments[0]["dwell_s"].as_float().unwrap();
+        let dwell = if dwell > 0.0 { dwell } else { 0.1 };
+        segments[0]["dwell_s"] = dwell.into();
+        cfg.set("cycle.segment", segments.into()).unwrap();
+        // The stacker crane's shaper would run out behind the setpoint first.
+        cfg.set_text("effects.input_shaping = false").unwrap();
         let mut sim = Sim::new(entry, &cfg).unwrap();
         let load = sim_components::analysis::analyse_cycle(&mut sim).unwrap();
         assert!(
@@ -1249,8 +1312,9 @@ fn a_shared_dc_link_is_one_voltage_for_all_drives_of_a_machine() {
             continue;
         }
         let bus = entry.config().f64("drive.bus_voltage_v").unwrap();
+        // 1 V on the 540 V of a mains drive, as much of a lower one (48 V: 0.09 V; a planar motor's links part by 0.23 V).
         assert!(
-            apart > 1.0 && together == 0.0,
+            apart > bus / 540.0 && together == 0.0,
             "{}: links {apart} V apart when separate, {together} when shared",
             entry.id
         );
@@ -1401,7 +1465,7 @@ fn a_few_points_give_the_margins_of_the_belt_axis() {
 fn a_few_points_give_the_margins_of_a_loop_that_crosses_over_below_the_band() {
     let axis = sim_machines::find("single-axis").unwrap();
     let slow = ["drive.velocity_kp_nm_s_rad = 0.003", "drive.velocity_tn_s = 0.2", "drive.kv_1_s = 3.0"];
-    let cfg = config_of(&config_of(&axis.config(), &FRICTIONLESS), &slow);
+    let cfg = config_of(&config_of(&machine_single_axis::hand_config(), &FRICTIONLESS), &slow);
     a_few_points_give_the_margins_of_all(axis, cfg, &[("belt.damping_n_s_m".into(), 50.0, 400.0)]);
 }
 
@@ -1452,7 +1516,8 @@ fn a_few_points_give_the_margins_of_the_gantry_at_a_pose_of_its_cycle() {
 /// 20.98 dB (run, 16 November 2026), what `velocity_loop_margins` reports. Since 17 November the crane's Kv is 10 1/s for
 /// 30 (its position loop inside the travels' velocity loops of some 5 Hz, tuned for the elastic drives), which lags the
 /// hoist's loop less at its crossover: 48.44 Hz, 87.48 degrees, 21.273 dB, and with its own amplitude 50.5 Hz, 77.6
-/// degrees, 20.95 dB.
+/// degrees, 20.95 dB. Since 24 December 2026, with the hoist motor's own winding (1FK2105-6AF) and the current loop on it:
+/// 48.72 Hz, 88.16 degrees, 21.164 dB, and 50.97 Hz, 78.23 degrees, 20.824 dB.
 #[test]
 fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficiency_fade() {
     use sim_components::analysis::{
@@ -1462,11 +1527,11 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
         [("palletiser", "1", 0.86), ("arm-on-track", "5", 0.24), ("overhead-crane", "hoist", 0.66)]
     {
         let entry = sim_machines::find(id).unwrap();
-        let found = loop_amplitude(entry, &entry.config(), motor).unwrap();
+        let found = loop_amplitude(entry, &sim_core::testkit::by_hand(entry.config()), motor).unwrap();
         assert!((found - amplitude).abs() < 1e-9, "{id} motor {motor}: {found} N m");
     }
     let entry = sim_machines::find("overhead-crane").unwrap();
-    let cfg = entry.config();
+    let cfg = sim_core::testkit::by_hand(entry.config());
     let near = |m: &sim_components::analysis::LoopMargins, hz: f64, deg: f64, db: f64| {
         assert!(
             m.stable()
@@ -1477,9 +1542,9 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
         );
     };
     let old = loop_margins(&velocity_loop_response(entry, &cfg, 2, &loop_frequencies(&cfg).unwrap(), 0.32).unwrap());
-    near(&old, 48.44, 87.48, 21.273);
+    near(&old, 48.72, 88.16, 21.164);
     let margins = &velocity_loop_margins(entry, &cfg, &[]).unwrap()[0].1;
-    near(margins.last().unwrap(), 50.5, 77.6, 20.95);
+    near(margins.last().unwrap(), 50.97, 78.23, 20.824);
 }
 
 /// The loop is measured without the encoder's rounding (`Controller::unrounded_encoders`): the linear motor axis's 30 N
@@ -1488,7 +1553,8 @@ fn each_loop_is_measured_at_its_own_amplitude_and_the_hoist_without_the_efficien
 /// lie within 0.2 dB of the loop with counts 1e5 times finer, the speed still their difference per cycle (run, 25
 /// November 2026: 22.10 dB all three). An ideal encoder, the true speed without the difference's half-cycle lag, would
 /// read all three alike too, but 15.2 dB: hence the figure. Those at the velocity gain of 8000 N s/m; at the shipped
-/// 6500 since 26 November the margin is 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998).
+/// 6500 since 26 November the margin was 20 log10(8000 / 6500) = 1.80 dB more, 23.90 dB (run: 23.8998). Since 24
+/// December 2026 the motor is one maker's, its current loop 0.25 ms fast for 0.625 (Kp = L / T): 15.83 dB.
 #[test]
 fn the_loop_margins_do_not_read_the_encoder_counts() {
     use sim_components::analysis::velocity_loop_margins;
@@ -1496,7 +1562,7 @@ fn the_loop_margins_do_not_read_the_encoder_counts() {
     let margin =
         |edit: &[&str]| velocity_loop_margins(entry, &config(entry, edit), &[]).unwrap()[0].1[0].gain_margin_db;
     let fine = margin(&["drive.encoder_counts_per_rev = 6.2831853e11"]);
-    assert!((fine - 23.90).abs() < 0.02, "{fine} dB");
+    assert!((fine - 15.83).abs() < 0.02, "{fine} dB");
     for edit in [&[][..], &["effects.torque_ripple = false"]] {
         let found = margin(edit);
         assert!((found - fine).abs() < 0.2, "{edit:?}: {found} dB against {fine} dB with the finer counts");
@@ -1566,6 +1632,10 @@ mod across_the_bounds {
         mover_track: "mover-track",
         overhead_crane: "overhead-crane",
         toggle_press_screw: "toggle-press-screw",
+        dual_scara: "dual-scara",
+        stacker_crane: "stacker-crane",
+        belt_conveyor: "belt-conveyor",
+        planar_motor: "planar-motor",
         exct_30: "EXCT-30",
         t_gantry_conveyor: "t-gantry-conveyor",
         arm5_tool: "arm5-tool",
@@ -1615,7 +1685,10 @@ fn the_time_optimal_deviation_refuses_what_the_plan_refuses() {
 #[test]
 fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &["drive.torque_feedforward_model = \"inertia\""]);
+    let cfg = config(
+        entry,
+        &[&machine_single_axis::HAND_VALUES[..], &["drive.torque_feedforward_model = \"inertia\""]].concat(),
+    );
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let j = sim_components::control::rigid_inertias(sim.machine.as_ref(), &cfg.f64s("start.pose").unwrap())[0];
     let carried = if sim.control.payload_attached { 3.2e-5 } else { 0.0 };
@@ -1636,7 +1709,11 @@ fn the_constant_inertia_feedforward_is_j_times_the_motor_acceleration() {
 #[test]
 fn a_load_side_encoder_measures_the_following_error_at_the_load() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = config(entry, &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]);
+    let cfg = config(
+        entry,
+        &[&machine_single_axis::HAND_VALUES[..], &["effects.load_encoder = true", "drive.load_encoder_step = 1.0e-4"]]
+            .concat(),
+    );
     let n_position = (cfg.f64("drive.position_cycle_s").unwrap() / cfg.f64("sim.dt_s").unwrap()).round() as u64;
     let mut sim = Sim::new(entry, &cfg).unwrap();
     sim.command(Command::MoveTo(long_move(&sim))).unwrap();

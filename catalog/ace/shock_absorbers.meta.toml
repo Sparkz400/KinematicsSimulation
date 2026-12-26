@@ -1,0 +1,18 @@
+schema_version = 1
+class = "shock_absorber"
+key = ["part_number"]
+default_source = "mc33_mc64_2016"
+notes = '''
+Read by: parts.buffer (sim-components catalog/elements.rs); the check ace_absorbers_are_plausible.
+Self-compensating industrial shock absorbers MC33EUM to MC64EUM with their return spring; the last digit is the range of the effective mass (0 the softest).
+energy_per_hour_j is W4 without an oil tank. The force over the stroke is not printed: the simulator takes a linear damper that stops the energy per stroke for every mass up to the top of the range.
+'''
+
+[[sources]]
+id = "mc33_mc64_2016"
+document = 'ACE Stossdaempfer, Industrial Shock Absorbers MC33 to MC64, pages 50 to 53'
+date = "2016-08"
+locator = 'tables "Dimensions" and "Performance" of the MC33EUM, MC45EUM and MC64EUM'
+method = "script:tools/extract_ace_absorbers.py"
+url = "https://clcautomation.github.io/documents/pdf/ace/ft_mc33-a-mc64.pdf"
+retrieved = "2026-12-24"

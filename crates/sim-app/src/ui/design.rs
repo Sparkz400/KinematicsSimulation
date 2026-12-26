@@ -152,6 +152,9 @@ pub(super) fn run(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| job_bar(ui, model, JobRef::View(ViewJob::Design), 180.0, actions));
     let seen = model.views.seen.lock().map_or(0, |seen| seen.len());
     ui.weak(model.tr.tr_arg("ui-design-seen", &seen.to_string()));
+    if model.views.design_so_far {
+        ui.add(Label::new(RichText::new(model.tr.tr("ui-design-so-far")).color(ink(measured()))).wrap());
+    }
 }
 
 /// The answer of "why?": the sentences, and each of the first `most` changes with a button that makes it.

@@ -1,5 +1,6 @@
 """Physics checks of the part kinds added on 23 December 2026: stepper and induction motors, couplings, holding brakes, racks
-and pinions, valves, suction cups and ejectors, bearings and roller chains. Each takes the tables (path -> rows) and returns
+and pinions, valves, suction cups and ejectors, bearings and roller chains; and of 24 December 2026: linear encoders, cable
+chains, shock absorbers, screw bearings and wire ropes. Each takes the tables (path -> rows) and returns
 messages, as the checks of checks.py; checks.py runs them after its own (`PART_CHECKS`)."""
 
 import math
@@ -315,6 +316,128 @@ def siemens_24v_supplies_are_plausible(tables):
     return _each(path, tables[path], supply)
 
 
+def linear_encoders_are_plausible(tables):
+    """A step is far below the interpolation error or as fine as it, that below the accuracy grade; the grade is 0.5 to 15 um over
+    1 to 5 m, and HEIDENHAIN's part number has it (LIC-4113-3UM: +-3 um)."""
+    errors = []
+    for path in ("heidenhain/linear_encoders.csv", "renishaw/linear_encoders.csv"):
+        if not have(tables, path):
+            continue
+
+        def encoder(r):
+            grade, inner, step = (need(r, c) for c in ("accuracy_m", "interpolation_error_m", "measuring_step_m"))
+            if not step < inner < grade:
+                yield f"step {step:g}, interpolation error {inner:g}, accuracy {grade:g} m out of order"
+            if not inside(grade, 0.5e-6, 15e-6) or not inside(need(r, "accuracy_length_m"), 1, 5):
+                yield f"accuracy {grade:g} m over {r['accuracy_length_m']} m"
+            named = re.search(r"-(\d+)UM$", r["part_number"])
+            if named and not close(grade, int(named.group(1)) * 1e-6, 1e-6):
+                yield f"accuracy {grade:g} m, by its name {named.group(1)} um"
+            if not inside(need(r, "max_measuring_length_m"), 0.5, 40) or not inside(need(r, "max_speed_m_s"), 0.5, 100):
+                yield "measuring length or speed out of band"
+
+        errors += _each(path, tables[path], encoder)
+    return errors
+
+
+def igus_chains_are_plausible(tables):
+    """The part number has the bend radius in mm; a chain bends over 0.8 to 9 pitches, is wider outside than inside by at most
+    30 mm, and one inner width of a series has one mass. The B07.40 and the 08.50 are misprints (see the notes)."""
+    path = "igus/cable_chains.csv"
+    if not have(tables, path):
+        return []
+    mass = {}
+
+    def chain(r):
+        radius = need(r, "bend_radius_m")
+        if not close(radius, int(r["part_number"].split(".")[-2]) / 1e3, 1e-6):
+            yield f"bend radius {radius:g} m does not fit its number"
+        if not inside(radius / need(r, "pitch_m"), 0.8, 9):
+            yield f"bends over {radius / need(r, 'pitch_m'):.1f} pitches"
+        if not r["part_number"].startswith(("B07.40.", "08.50.")):
+            if not inside(need(r, "outer_width_m") - need(r, "inner_width_m"), 1e-3, 0.03):
+                yield f"inner width {r['inner_width_m']} m, outer width {r['outer_width_m']} m"
+        if mass.setdefault((r["series"], r["inner_width_m"]), need(r, "mass_kg_m")) != need(r, "mass_kg_m"):
+            yield "mass differs from that of the same chain with another bend radius"
+
+    return _each(path, tables[path], chain)
+
+
+def ace_absorbers_are_plausible(tables):
+    """The ranges 0 to 4 of a size share stroke, energy and return spring, rise and leave no gap; W3 over the stroke is a mean force of 6 to
+    35 kN, far above the return spring's; W4 is 40 to 500 strokes an hour."""
+    path = "ace/shock_absorbers.csv"
+    if not have(tables, path):
+        return []
+    size, last = {}, {}
+
+    def absorber(r):
+        name = r["part_number"].rsplit("-", 1)[0]
+        same = [r[c] for c in ("stroke_m", "energy_per_stroke_j", "energy_per_hour_j", "return_force_min_n", "return_force_max_n")]
+        if size.setdefault(name, same) != same:
+            yield "stroke, energy or return force differs from the same size's"
+        least, most, energy = (need(r, c) for c in ("min_effective_mass_kg", "max_effective_mass_kg", "energy_per_stroke_j"))
+        if not inside(most / least, 3, 5):
+            yield f"takes {least:g} to {most:g} kg"
+        if name in last and not last[name][0] < least <= last[name][1]:
+            yield f"its {least:g} kg leave a gap to the softer one's {last[name][1]:g} kg"
+        last[name] = least, most
+        force = energy / need(r, "stroke_m")
+        if not inside(force, 6e3, 35e3) or not 2 * need(r, "return_force_min_n") <= 6 * need(r, "return_force_max_n") < force:
+            yield f"W3 / s is {force:.3g} N"
+        if not inside(need(r, "energy_per_hour_j") / energy, 40, 500):
+            yield "energy per hour does not fit that per stroke"
+
+    return _each(path, tables[path], absorber)
+
+
+def skf_screw_bearings_are_plausible(tables):
+    """The name has bore and outside diameter in mm; C0 is 1.3 to 2.8 C, the fatigue load limit C0 / 27, the preload 2 to 8 % of C, and
+    by Hertz the stiffness goes with the cube root of the preload; the ring's volume in steel is 1.1 to 1.55 times the mass."""
+    path = "skf/screw_bearings.csv"
+    if not have(tables, path):
+        return []
+
+    def bearing(r):
+        d, outer = need(r, "bore_m"), need(r, "outside_diameter_m")
+        if r["part_number"].split()[1][:6] != f"{d * 1e3:03.0f}{outer * 1e3:03.0f}":
+            yield f"{d * 1e3:g} x {outer * 1e3:g} mm does not fit its name"
+        c, static, preload = (need(r, x) for x in ("dynamic_load_rating_n", "static_load_rating_n", "preload_n"))
+        if not inside(static / c, 1.3, 2.8):
+            yield f"C0 is {static / c:.2f} C"
+        if not inside(need(r, "fatigue_load_limit_n") / static, 0.036, 0.038):
+            yield f"fatigue load limit is {need(r, 'fatigue_load_limit_n') / static:.3f} C0"
+        if not inside(preload / c, 0.02, 0.08):
+            yield f"preload is {preload / c:.3f} C"
+        if not inside(need(r, "axial_stiffness_n_m") / preload ** (1 / 3), 35e6, 90e6):
+            yield "stiffness does not fit the preload"
+        solid = PI / 4 * (outer**2 - d**2) * need(r, "width_m") * 7850
+        if not inside(need(r, "mass_kg") / solid, 0.65, 0.9):
+            yield f"mass is {need(r, 'mass_kg') / solid:.2f} of a solid ring's"
+
+    return _each(path, tables[path], bearing)
+
+
+def certex_ropes_are_plausible(tables):
+    """EN 12385-4: the least breaking force is K d^2 R with one K per construction, within 1 %; the metal fills 45 to 59 % of the circle,
+    its strength is used to 77 to 91 %, and with core and grease the rope weighs 1.12 to 1.29 times the metal."""
+    path = "certex/wire_ropes.csv"
+    if not have(tables, path):
+        return []
+    factor = {"6x19M-FC": 0.307, "6x19M-WSC": 0.3625, "6x36WS-FC": 0.330, "6x36WS-IWRC": 0.3555, "6x7-WSC": 0.388}
+
+    def rope(r):
+        d, area, grade, force = (need(r, c) for c in ("diameter_m", "metallic_area_m2", "rope_grade_pa", "min_breaking_force_n"))
+        if not close(force, factor[r["construction"]] * d * d * grade, 0.01):
+            yield f"breaking force {force:g} N, K d^2 R = {factor[r['construction']] * d * d * grade:.4g}"
+        if not inside(area / (PI / 4 * d * d), 0.45, 0.59):
+            yield f"metal fills {area / (PI / 4 * d * d):.2f} of the circle"
+        if not inside(need(r, "mass_kg_m") / (area * 7850), 1.12, 1.29):
+            yield f"mass is {need(r, 'mass_kg_m') / (area * 7850):.2f} times the metal's"
+
+    return _each(path, tables[path], rope)
+
+
 PART_CHECKS = [
     stepper_motors_agree_with_their_own_physics,
     induction_motors_agree_with_their_own_physics,
@@ -326,4 +449,9 @@ PART_CHECKS = [
     schaeffler_bearings_are_plausible,
     iwis_chains_are_plausible,
     siemens_24v_supplies_are_plausible,
+    linear_encoders_are_plausible,
+    igus_chains_are_plausible,
+    ace_absorbers_are_plausible,
+    skf_screw_bearings_are_plausible,
+    certex_ropes_are_plausible,
 ]

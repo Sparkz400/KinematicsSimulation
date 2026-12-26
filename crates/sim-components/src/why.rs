@@ -109,7 +109,7 @@ pub fn time_shares(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Share>, Con
         if passes == 3 {
             break;
         }
-        if sim.time() > 600.0 {
+        if sim.time() > crate::analysis::LONGEST_RUN_S {
             return Err(refused("error-cycle-timeout"));
         }
         if !sim.control.enabled() {

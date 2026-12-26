@@ -102,6 +102,54 @@ def test_sessions_config_and_a_misspelt_key():
     assert ks.Config(GANTRY, text=text).leaves() == ks.Config(GANTRY).leaves()
 
 
+def test_the_users_own_machine_file_by_path_and_as_text(tmp_path, monkeypatch):
+    """A shipped machine file from the input folder (the working directory where none is set) and as text: the same machine
+    as `Config(machine_file=...)`, with `toml` as its config. An error in it names its line; nothing outside is read."""
+    shipped = ROOT / "machines" / "h-bot.toml"
+    text = shipped.read_text(encoding="utf-8")
+    inside, outside = tmp_path / "in", tmp_path / "out"
+    (inside / "mine").mkdir(parents=True)
+    outside.mkdir()
+    (inside / "mine" / "portal.toml").write_text(text, encoding="utf-8")
+    (outside / "portal.toml").write_text(text, encoding="utf-8")
+    (inside / "notes.txt").write_text(text, encoding="utf-8")
+    # A key misspelt: the line that reads it is named, by path and as text.
+    lines = text.splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("payload_kg"))
+    wrong = "\n".join([*lines[:at], lines[at].replace("payload_kg", "paylod_kg", 1), *lines[at + 1:]])
+    reads = 1 + next(i for i, line in enumerate(lines) if '"mass.payload_kg"' in line)
+    (inside / "wrong.toml").write_text(wrong, encoding="utf-8")
+    leak = {"machine": {"id": "x"}, "arm": {"urdf_file": str(outside / "secret.urdf")}}
+    (inside / "leak.json").write_text(json.dumps(leak), encoding="utf-8")
+
+    monkeypatch.delenv("KINEMATICS_SIM_MCP_IN_DIR", raising=False)
+    monkeypatch.chdir(inside)  # the default folder
+    want = ks.Config(machine_file=shipped).leaves()
+    call("create_session", name="path", machine_file="mine/portal.toml")
+    monkeypatch.chdir(outside)
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_IN_DIR", str(inside))
+    call("create_session", name="folder", machine_file="mine/portal.toml")
+    call("create_session", name="text", machine_toml=text)
+    for session in ("path", "folder", "text"):
+        assert server._sessions[session].leaves() == want
+    assert call("analyze_cycle", session="text")["motors"]
+    assert call("create_session", name="copy", copy_of="text")["machine"] == ks.Config(machine_file=shipped).machine
+
+    for args in ({"machine_file": "wrong.toml"}, {"machine_toml": wrong}):
+        error, said = calls(("create_session", {"name": "bad", **args}))[0]
+        assert error and f"toml:{reads}:" in said and "mass.payload_kg" in said, said
+    for name in ("../out/portal.toml", str(outside / "portal.toml"), "portal.toml", "notes.txt", ""):
+        error, said = calls(("create_session", {"name": "bad", "machine_file": name}))[0]
+        assert error and "a machine file has to be a .toml, .json, .urdf file" in said, said
+    named = f'[arm]\nurdf_file = {json.dumps(str(outside / "secret.urdf"))}\n'
+    for args in ({"machine_file": "leak.json"}, {"machine_toml": named}):
+        assert calls(("create_session", {"name": "bad", **args}))[0] == (True, f"Error executing tool create_session: {server.FILE_REFUSED}")
+    error, said = calls(("create_session", {"name": "bad", "machine": GANTRY, "machine_toml": text}))[0]
+    assert error and "give one of" in said
+    assert "bad" not in server._sessions
+    assert (inside / "mine" / "portal.toml").read_text(encoding="utf-8") == text
+
+
 def test_a_config_the_simulator_refuses_leaves_the_session_as_it_was():
     """Values of the right type the machine cannot have, a part there is not, and a table put in the place of a whole one."""
     call("create_session", name="s", machine=AXIS)
@@ -148,12 +196,18 @@ def test_describe_check_analyze_margins_accuracy(machine):
     margins = [r["margin_share"] for r in rows if r["ok"] and r["margin_share"] is not None]
     assert margins == sorted(margins)
     # Each row says where its limit comes from; what was not judged is listed, not counted as a pass.
-    assert all(r["source"] in ("catalogue", "cad", "fixed", "set", "not-stated", "estimate", "placeholder") for r in rows)
+    sources = ("catalogue", "cad", "derived", "fixed", "chosen", "set", "not-stated", "estimate", "placeholder")
+    assert all(r["source"] in sources for r in rows)
     assert [n["check"] for n in sizing["not_judged"]] == list(unjudged["check"])
     for r in rows:
         if r["margin_share"] is not None and r["limit"]:
             # The share of the limit left: |limit - value| / |limit|, to the 4 digits given.
             assert abs(r["margin_share"]) == pytest.approx(abs(r["limit"] - r["value"]) / abs(r["limit"]), rel=2e-3)
+    # A pass by less than what the numerics may have wrong is none; without `numerics` the answer says nobody looked.
+    assert "not checked" in sizing["undecided"]
+    studied = call("check_sizing", session=machine, top=500, numerics=True)
+    assert studied["undecided"] == [] and studied["passed"] == sizing["passed"]
+    assert all(r["numerical_error"] >= 0 for r in studied["rows"])
     top = call("check_sizing", session=machine, top=3)
     assert len(top["rows"]) == 3 and top["rows_left_out"] == sizing["row_count"] - 3
 

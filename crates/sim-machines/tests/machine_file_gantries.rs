@@ -34,24 +34,27 @@ fn machine(cfg: &Config) -> ConfigMachine {
     ConfigMachine::new(cfg, &Netlist::parse(cfg).unwrap()).unwrap()
 }
 
-/// The pinion of the racks (module 2, 30 teeth, 19.5283 degrees helix): pitch radius 31.8310 mm.
+/// What the belt motors turn per metre of X and Y: ratio 5 on 25 teeth of 5 mm, 5 / 19.8944 mm = 251.327 rad/m.
+const BELT: f64 = 5.0 / 0.0198944;
+
+/// The pinion of the racks (module 2, 27 teeth, 19.5283 degrees helix): pitch radius 28.6479 mm.
 fn pinion_radius() -> f64 {
-    0.002 * 30.0 / (2.0 * 19.5283f64.to_radians().cos())
+    0.002 * 27.0 / (2.0 * 19.5283f64.to_radians().cos())
 }
 
 /// The dual-drive gantry's load share by hand. Its bridge is driven at both ends, 0.6 m either side of its centre
-/// (B = 1.2 m), each rack behind ratio 10: a motor turns i / r = 10 / 0.0318310 = 314.159 rad per metre of its end.
+/// (B = 1.2 m), each rack behind ratio 10: a motor turns i / r = 10 / 0.0286479 = 349.065 rad per metre of its end.
 /// Accelerating along X at a = 2 m/s2 with the bridge kept square, the two ends' forces F1 + F2 carry everything that
 /// moves along X, and their moment (B / 2) (F2 - F1) turns the Y carriage (4 kg and the 1 kg payload) round the bridge's
 /// centre at its lever e = y - 0.4 m (Y's 0.8 m stroke in the middle of the bridge): F2 - F1 = 2 m e a / B, the lever
 /// rule (the nearer end takes more). At y = 0, 0.4 and 0.8 m, e = -0.4, 0 and 0.4 m: the torques differ by
-/// 2 * 5 * e * 2 / (1.2 * 314.159) = -0.0212207, 0 and 0.0212207 N m, and their sum stays (the rotors and pinions turn
+/// 2 * 5 * e * 2 / (1.2 * 349.065) = -0.0190986, 0 and 0.0190986 N m, and their sum stays (the rotors and pinions turn
 /// alike at every y). With effects.gantry_yaw off the bridge is held square by its guides and the two motors share
 /// equally.
 #[test]
 fn the_dual_gantry_shares_the_bridge_by_the_lever_rule() {
     let ratio = 10.0 / pinion_radius();
-    assert!(close(ratio, 314.159, 1e-5));
+    assert!(close(ratio, 349.065, 1e-5));
     for model in ["effects.belt_stretch = true", "effects.belt_stretch = false"] {
         let gantry = machine(&config("dual-gantry.toml", &[model]));
         let mut sums = Vec::new();
@@ -77,19 +80,19 @@ fn the_dual_gantry_shares_the_bridge_by_the_lever_rule() {
 }
 
 /// The dual-drive gantry's yaw frequency by hand. Each end's rack holds its end with the gearbox ([gearbox.mx1]:
-/// 35752.6 N m/rad at the pinion, r^2 / k = 0.0318310^2 / 35752.6 = 2.83394e-8 m/N) and the rack (1e8 N/m) in series:
-/// k_end = 1 / (2.83394e-8 + 1e-8) = 2.60829e7 N/m. Yawing by psi moves the ends by -/+ 0.6 psi, so the drives hold
-/// the yaw with 2 k_end 0.6^2 = 1.87797e7 N m/rad, the bridge's joints with 2e5 more. With the carriage in the middle
+/// 26814.4 N m/rad at the pinion, r^2 / k = 0.0286479^2 / 26814.4 = 3.06067e-8 m/N) and the rack (1e8 N/m) in series:
+/// k_end = 1 / (3.06067e-8 + 1e-8) = 2.46265e7 N/m. Yawing by psi moves the ends by -/+ 0.6 psi, so the drives hold
+/// the yaw with 2 k_end 0.6^2 = 1.77310e7 N m/rad, the bridge's joints with 2e5 more. With the carriage in the middle
 /// (no lever, so the yaw does not move along X) and the bridge's inertia raised to 20 kg m2 (and the Y belt stiffened)
-/// so that the yaw is the lowest mode: f = sqrt(1.89797e7 / 20) / 2 pi = 155.04 Hz.
+/// so that the yaw is the lowest mode: f = sqrt(1.79310e7 / 20) / 2 pi = 150.70 Hz.
 #[test]
 fn the_dual_gantry_yaws_at_the_frequency_of_its_inertia_and_its_ends() {
     let r = pinion_radius();
-    let end = 1.0 / (r * r / 35752.6 + 1.0 / 1e8);
-    assert!(close(end, 2.60829e7, 1e-5), "{end}");
+    let end = 1.0 / (r * r / 26814.4 + 1.0 / 1e8);
+    assert!(close(end, 2.46265e7, 1e-5), "{end}");
     let stiffness = 2.0 * end * 0.36 + 2.0e5;
     let hand = (stiffness / 20.0).sqrt() / TAU;
-    assert!(close(hand, 155.04, 1e-4), "{hand}");
+    assert!(close(hand, 150.70, 1e-4), "{hand}");
     let cfg = config("dual-gantry.toml", &["gantry.inertia_kgm2 = 20.0", "belt.stiffness_ea_n = 5.0e8"]);
     let hz = machine(&cfg).resonance_hz(&[1.5, 0.4]).unwrap();
     assert!(close(hz, hand, 1e-9), "{hz} Hz against {hand} by hand");
@@ -100,26 +103,26 @@ fn the_dual_gantry_yaws_at_the_frequency_of_its_inertia_and_its_ends() {
 }
 
 /// The dual-drive gantry's modes as shipped (J = 2.657 kg m2), every one with the pinions and the Y pulley held, by hand.
-/// x carries the bridge (14 kg), the Y carriage and payload (5 kg) and the Y belt's runs (its loop's 2.0 m, 0.2 kg, none
-/// of it on the pulley's lump along x): 19.2 kg on 2 k_end; the yaw J + 5 e^2 on 2 k_end 0.6^2 + 2e5 N m/rad; the Y
-/// carriage 5 kg on its belt's two sections, EA (1 + 300 / 5e5) (1 / (0.1 + y) + 1 / (1.9 - y)) (its runs' 0.2 kg all on
+/// x carries the bridge (14 kg), the Y carriage and payload (5 kg) and the Y belt's runs (its loop's 2.0 m, 0.16 kg, none
+/// of it on the pulley's lump along x): 19.16 kg on 2 k_end; the yaw J + 5 e^2 on 2 k_end 0.6^2 + 2e5 N m/rad; the Y
+/// carriage 5 kg on its belt's two sections, EA (1 + 300 / 451250) (1 / (0.1 + y) + 1 / (1.9 - y)) (its runs' 0.16 kg all on
 /// the pulley's lump). The carriage at e = y - 0.4 from the bridge's centre couples x and the yaw by 5 e. In the middle
-/// (e = 0): the Y belt 82.21 Hz, x 262.34 Hz and the yaw sqrt(1.89797e7 / 2.657) / 2 pi = 425.37 Hz; at the end y = 0.8
-/// (e = 0.4) the belt 71.56 Hz and the pair of x and the yaw from det(K - w^2 M) = 0 with M = [[19.2, 2], [2, 3.457]],
-/// 255.60 and 394.83 Hz. The Y belt's damping ratio is its two sections' 100 N s/m each over 2 m w; the yaw's and x's
+/// (e = 0): the Y belt 78.10 Hz, x 255.17 Hz and the yaw sqrt(1.79310e7 / 2.657) / 2 pi = 413.45 Hz; at the end y = 0.8
+/// (e = 0.4) the belt 67.98 Hz and the pair of x and the yaw from det(K - w^2 M) = 0 with M = [[19.16, 2], [2, 3.457]],
+/// 248.60 and 383.83 Hz. The Y belt's damping ratio is its two sections' 100 N s/m each over 2 m w; the yaw's and x's
 /// take the racks' and the joints' dampers, more than none. Before the file machine told its modes (`Machine::modes`),
 /// it gave its lowest alone, undamped.
 #[test]
 fn the_dual_gantry_reports_its_yaw_among_its_modes_by_hand() {
     let r = pinion_radius();
-    let end = 1.0 / (r * r / 35752.6 + 1.0 / 1e8);
+    let end = 1.0 / (r * r / 26814.4 + 1.0 / 1e8);
     let (k_x, k_yaw, j) = (2.0 * end, 2.0 * end * 0.36 + 2.0e5, 2.657);
     let m = machine(&config("dual-gantry.toml", &[]));
-    let belt = |y: f64| 5e5 * (1.0 + 300.0 / 5e5) * (1.0 / (0.1 + y) + 1.0 / (1.9 - y));
+    let belt = |y: f64| 451250.0 * (1.0 + 300.0 / 451250.0) * (1.0 / (0.1 + y) + 1.0 / (1.9 - y));
     for y in [0.4, 0.8] {
         let e = y - 0.4;
         // The x and yaw pair: a l^2 - b l + c = 0 for l = w^2.
-        let (m11, m12, m22) = (19.2, 5.0 * e, j + 5.0 * e * e);
+        let (m11, m12, m22) = (19.16, 5.0 * e, j + 5.0 * e * e);
         let (a, b, c) = (m11 * m22 - m12 * m12, k_x * m22 + k_yaw * m11, k_x * k_yaw);
         let root = (b * b - 4.0 * a * c).sqrt();
         let w_belt = (belt(y) / 5.0).sqrt();
@@ -141,8 +144,8 @@ fn the_dual_gantry_reports_its_yaw_among_its_modes_by_hand() {
         assert!(modes.iter().all(|mode| mode.damping > 0.0), "{modes:?}");
     }
     let middle: Vec<f64> = m.modes(&[1.5, 0.4]).iter().map(|mode| mode.hz).collect();
-    assert!((middle[0] - 82.21).abs() < 0.01 && (middle[1] - 262.34).abs() < 0.01, "{middle:?}");
-    assert!((middle[2] - 425.37).abs() < 0.01 && close(middle[2], (k_yaw / j).sqrt() / TAU, 1e-9), "{middle:?}");
+    assert!((middle[0] - 78.10).abs() < 0.01 && (middle[1] - 255.17).abs() < 0.01, "{middle:?}");
+    assert!((middle[2] - 413.45).abs() < 0.01 && close(middle[2], (k_yaw / j).sqrt() / TAU, 1e-9), "{middle:?}");
 }
 
 /// The H-bot's racking by hand (machines/h-bot.toml with effects.gantry_yaw on). Its belt pulls the bridge's ends along
@@ -247,7 +250,7 @@ fn the_corexy_cancels_what_racks_the_h_bot() {
 /// The C portal's tool centre point by hand. The gripper's tip is tool_m = [0.1, 0, -0.15] from the C axis on the Z
 /// slide, turned by C about the vertical: the slide stands at x = tip_x - 0.1 cos C, y = tip_y - 0.1 sin C,
 /// z = tip_z + 0.15. Along the cycle's carry, the tip from (0.3, 0.2, 0.05) to (0.7, 0.3, 0.05) while C turns from 0.5
-/// to 2.0708 rad, X and Y make up for C: the motors stand at 250 rad per metre of X and Y (belt, i 5, r 0.02 m),
+/// to 2.0708 rad, X and Y make up for C: the motors stand at 251.327 rad per metre of X and Y (belt, i 5, r 19.8944 mm),
 /// 2 pi / 0.01 = 628.319 per metre of Z (screw, lead 10 mm, coupling) and 20 per rad of C (ratio 20). The 3D view's
 /// tool point is the tip, on the straight line, and its tool part ends there.
 #[test]
@@ -258,7 +261,7 @@ fn the_c_portal_keeps_the_tip_on_its_line_while_c_turns() {
         let (x, y, z, c) = (0.3 + 0.4 * s, 0.2 + 0.1 * s, 0.05, 0.5 + (2.0708 - 0.5) * s);
         let mut motors = [0.0; 4];
         portal.inverse(&[x, y, z, c], &mut motors);
-        let hand = [250.0 * (x - 0.1 * c.cos()), 250.0 * (y - 0.1 * c.sin()), (z + 0.15) * TAU / 0.01, 20.0 * c];
+        let hand = [BELT * (x - 0.1 * c.cos()), BELT * (y - 0.1 * c.sin()), (z + 0.15) * TAU / 0.01, 20.0 * c];
         for k in 0..4 {
             assert!(close(motors[k], hand[k], 1e-12), "s = {s}: {motors:?} against {hand:?}");
         }
@@ -288,7 +291,7 @@ fn the_c_portal_keeps_the_tip_on_its_line_while_c_turns() {
 /// on a circle of radius 0.2 sin A, at C = 0 accelerating along y by 0.2 sin A * 4 m/s2. The spindle (4 kg and the 1 kg
 /// payload) rides on C 0.12 m from the pivot, on the circle's far side: it accelerates by only (0.2 - 0.12) sin A * 4,
 /// while the bridge, the carriages and the head go round with the axes. So the Y motor needs 5 * 0.12 sin A * 4 /
-/// 250 = 0.0054197 N m less than for the same acceleration of Y with the head standing still, and X and Z the same.
+/// 251.327 = 0.0053919 N m less than for the same acceleration of Y with the head standing still, and X and Z the same.
 #[test]
 fn the_five_axis_head_holds_its_tip_while_a_and_c_turn() {
     let entry = file("five-axis.toml");
@@ -297,7 +300,7 @@ fn the_five_axis_head_holds_its_tip_while_a_and_c_turn() {
         let mut motors = [0.0; 5];
         head.inverse(&[0.5, 0.25, -0.05, a, c], &mut motors);
         let (x, y, z) = (0.5 + 0.2 * a.sin() * c.sin(), 0.25 - 0.2 * a.sin() * c.cos(), -0.05 + 0.2 * a.cos());
-        let hand = [250.0 * x, 250.0 * y, z * TAU / 0.01, 50.0 * a, 50.0 * c];
+        let hand = [BELT * x, BELT * y, z * TAU / 0.01, 50.0 * a, 50.0 * c];
         for k in 0..5 {
             assert!(close(motors[k], hand[k], 1e-12), "A {a}, C {c}: {motors:?} against {hand:?}");
         }
@@ -307,8 +310,8 @@ fn the_five_axis_head_holds_its_tip_while_a_and_c_turn() {
     let tip = [0.5, 0.25, -0.05, a, 0.0];
     head.feedforward_torque_moving(&tip, &[0.0, 0.0, 0.0, 0.0, omega], &[0.0; 5], &mut turning);
     head.feedforward_torque_moving(&tip, &[0.0; 5], &[0.0, 0.2 * a.sin() * omega * omega, 0.0, 0.0, 0.0], &mut sliding);
-    let hand = -5.0 * 0.12 * a.sin() * omega * omega / 250.0;
-    assert!(close(hand, -0.0054197, 1e-4), "{hand}");
+    let hand = -5.0 * 0.12 * a.sin() * omega * omega / BELT;
+    assert!(close(hand, -0.0053919, 1e-4), "{hand}");
     assert!(close(turning[1] - sliding[1], hand, 1e-6), "{turning:?} against {sliding:?}: {hand}");
     assert!(close(turning[0], sliding[0], 1e-6) && close(turning[2], sliding[2], 1e-6), "{turning:?} {sliding:?}");
     // Tilting A lifts the spindle: held at A = 0.6 rad, A's motor carries 5 kg * g * 0.12 m * sin A / 50 (rigid,
@@ -347,7 +350,8 @@ fn the_gantry_and_rotary_files_pass_the_standard_suite() {
         let shipped = file(name);
         let mut configs = Vec::new();
         for elastic in [true, false] {
-            let mut cfg = shipped.config();
+            // The gearboxes' drag and lost motion and the shafts' stiction lose energy as well.
+            let mut cfg = sim_core::testkit::by_hand(shipped.config());
             for effect in [
                 "belt_damping",
                 "guide_friction",
@@ -518,7 +522,7 @@ fn rz(c: f64, [x, y, z]: [f64; 3]) -> [f64; 3] {
 /// to 2.5 rad while the tip runs straight on the workpiece from (0.6, 0.3, -0.1) to (0.45, 0.2, -0.12): at s = 0.5, w =
 /// (0.525, 0.25, -0.11), C = 1.5, w - p = (0.025, 0, 0.09), turned by C (0.025 cos 1.5, 0.025 sin 1.5, 0.09) =
 /// (0.0017684, 0.0249374, 0.09) and by A (0.0017684, 0.0249374 cos 0.3 - 0.09 sin 0.3, 0.0249374 sin 0.3 + 0.09 cos 0.3)
-/// = (0.0017684, -0.0027732, 0.0933498): q = (0.5017684, 0.2472268, 0.0933498). The motors stand at 250 rad per metre of X
+/// = (0.0017684, -0.0027732, 0.0933498): q = (0.5017684, 0.2472268, 0.0933498). The motors stand at 251.327 rad per metre of X
 /// and Y, 628.319 per metre of Z and 50 per rad of A and C. Back from the motors the tip is on the line again.
 #[test]
 fn a_table_table_tcp_keeps_the_tool_on_a_line_while_the_table_turns() {
@@ -539,7 +543,7 @@ fn a_table_table_tcp_keeps_the_tool_on_a_line_while_the_table_turns() {
         }
         let mut motors = [0.0; 5];
         table.inverse(&[w[0], w[1], w[2], a, c], &mut motors);
-        let hand = [250.0 * q[0], 250.0 * q[1], q[2] * TAU / 0.01, 50.0 * a, 50.0 * c];
+        let hand = [BELT * q[0], BELT * q[1], q[2] * TAU / 0.01, 50.0 * a, 50.0 * c];
         for k in 0..5 {
             assert!(close(motors[k], hand[k], 1e-12), "s = {s}: {motors:?} against {hand:?}");
         }
@@ -578,7 +582,7 @@ fn a_head_table_tcp_turns_the_tool_in_the_head_and_the_workpiece_on_the_table() 
     let q = [0.5119566, 0.2832785, 0.0842122];
     let mut motors = [0.0; 5];
     machine.inverse(&[w[0], w[1], w[2], a, c], &mut motors);
-    let hand = [250.0 * q[0], 250.0 * q[1], q[2] * TAU / 0.01, 50.0 * a, 50.0 * c];
+    let hand = [BELT * q[0], BELT * q[1], q[2] * TAU / 0.01, 50.0 * a, 50.0 * c];
     for k in 0..5 {
         assert!(close(motors[k], hand[k], 1e-6), "{motors:?} against {hand:?}");
     }

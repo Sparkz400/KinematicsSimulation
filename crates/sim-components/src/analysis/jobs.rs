@@ -1,0 +1,449 @@
+//! Runs on all cores, counted, and stopped where the job they belong to is cancelled.
+
+/// The most threads `on_all_cores` starts; 0: one per processor.
+static MAX_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Limits the threads the analyses run their cycles on to `count` (0: one per processor, as by default). The results
+/// do not depend on it, only the time they take.
+pub fn set_max_threads(count: usize) {
+    MAX_THREADS.store(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many threads `on_all_cores` starts at most: one per processor, or `set_max_threads`. For other work in parallel
+/// too, so that it keeps to the same share.
+pub fn threads() -> usize {
+    match MAX_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        count => count,
+    }
+}
+
+/// What `set_worker_start` was given.
+static WORKER_START: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Has every thread `on_all_cores` starts call `start` first: how a front end with a window ranks them below it. The
+/// first call counts.
+pub fn set_worker_start(start: fn()) {
+    let _ = WORKER_START.set(start);
+}
+
+/// Whether a window waits for this thread (`set_window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    No,
+    /// Its next frame does: what takes longer than a frame belongs in another thread.
+    Yes,
+    /// As `Yes`, and work that takes longer (`heavy`) panics: for tests.
+    Guarded,
+}
+
+thread_local! {
+    static WINDOW: std::cell::Cell<Window> = const { std::cell::Cell::new(Window::No) };
+}
+
+/// Says whether a window waits for this thread, and gives back what was said before.
+pub fn set_window(window: Window) -> Window {
+    WINDOW.replace(window)
+}
+
+/// Whether a window waits for this thread: work a caller elsewhere would wait for is then done in the background.
+pub fn on_window() -> bool {
+    WINDOW.get() != Window::No
+}
+
+/// At the start of work that takes longer than a frame of a window may: named and refused where the thread is guarded.
+#[track_caller]
+pub fn heavy(what: &str) {
+    assert!(WINDOW.get() != Window::Guarded, "{what} on the window's thread: the window stands still meanwhile");
+}
+
+thread_local! {
+    /// The job this thread works for (`with_progress`); `on_all_cores` hands it on to its worker threads.
+    static JOB: std::cell::RefCell<Option<std::sync::Arc<Progress>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The payload of the unwind that ends a cancelled job: it is raised with `resume_unwind`, so no panic message is
+/// printed, and `with_progress` turns it back into `Err(Cancelled)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+/// Puts a job in as this thread's current one and puts the previous one back when dropped, also when unwinding.
+struct JobGuard(Option<std::sync::Arc<Progress>>);
+
+impl JobGuard {
+    fn install(job: Option<std::sync::Arc<Progress>>) -> Self {
+        JobGuard(JOB.with(|slot| slot.replace(job)))
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        JOB.with(|slot| *slot.borrow_mut() = self.0.take());
+    }
+}
+
+pub(super) fn current_job() -> Option<std::sync::Arc<Progress>> {
+    JOB.with(|slot| slot.borrow().clone())
+}
+
+/// Runs `job` as the job `progress` describes: every batch of runs it starts (`on_all_cores`) is counted in `progress`
+/// and stops once `progress.cancel` is set, which ends `job` with `Err(Cancelled)`. A panic of `job` stays a panic.
+pub fn with_progress<T>(progress: &std::sync::Arc<Progress>, job: impl FnOnce() -> T) -> Result<T, Cancelled> {
+    let _guard = JobGuard::install(Some(progress.clone()));
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+        Ok(value) => Ok(value),
+        Err(payload) if payload.is::<Cancelled>() => Err(Cancelled),
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+thread_local! {
+    /// What `on_step` installed on this thread.
+    static ON_STEP: std::cell::Cell<Option<fn(f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Calls `hook` with the base step's length after every base step any simulation on this thread takes (`None`: no
+/// call): how a front end without threads (the browser module) tells how far a long analysis has got. It sees time
+/// simulated, not a share of a total, which a warm start does not know beforehand.
+pub fn on_step(hook: Option<fn(f64)>) {
+    ON_STEP.set(hook);
+}
+
+/// After a base step of `dt` (`Sim::step`).
+pub(crate) fn stepped(dt: f64) {
+    if let Some(hook) = ON_STEP.get() {
+        hook(dt);
+    }
+}
+
+/// Runs `work`, one long run on this thread, and counts the time it simulates in the current job as per cent of `whole`
+/// seconds. How many passes a warm start takes is not known beforehand: a run longer than thought stays at 99.
+pub fn in_per_cent<T>(whole: f64, work: impl FnOnce() -> T) -> T {
+    thread_local! {
+        /// The time simulated so far, and `whole`, s.
+        static TIME: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 1.0)) };
+    }
+    fn count(dt: f64) {
+        let (time, whole) = TIME.get();
+        TIME.set((time + dt, whole));
+        let share = |time: f64| (100.0 * time / whole).min(99.0) as usize;
+        if share(time + dt) > share(time)
+            && let Some(job) = current_job()
+        {
+            job.done.store(share(time + dt), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    struct Unhook(Option<fn(f64)>);
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            on_step(self.0);
+        }
+    }
+    let _before = Unhook(ON_STEP.get());
+    TIME.set((0.0, whole));
+    plan_steps(100);
+    on_step(Some(count));
+    work()
+}
+
+/// Ends the current job at once (an unwind to `with_progress`) where it was cancelled; does nothing outside a job. For
+/// the long loops that do not go through `on_all_cores`.
+pub fn check_cancelled() {
+    if current_job().is_some_and(|job| job.stopped()) {
+        std::panic::resume_unwind(Box::new(Cancelled));
+    }
+}
+
+/// Adds `count` planned steps to the current job's total (none outside a job), for sequential work.
+pub(crate) fn plan_steps(count: usize) {
+    if let Some(job) = current_job() {
+        job.total.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Counts one step of sequential work as done in the current job (none outside a job).
+pub(crate) fn step_done() {
+    if let Some(job) = current_job() {
+        job.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// `work(0..count)` on all processors, in the order of the index: for runs that do not depend on each other. Inside a
+/// job (`with_progress`) the runs are counted, no new run starts once the job is cancelled, and the call then ends the
+/// job with the `Cancelled` unwind.
+pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    heavy("on_all_cores");
+    let job = current_job();
+    plan_steps(count);
+    let cancelled = || job.as_ref().is_some_and(|job| job.stopped());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let worker = || -> Vec<(usize, T)> {
+        // A nested `on_all_cores` in a run sees the job from this worker thread, too.
+        let _guard = JobGuard::install(job.clone());
+        let mut done = Vec::new();
+        loop {
+            if cancelled() {
+                return done;
+            }
+            let run = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if run >= count {
+                return done;
+            }
+            done.push((run, work(run)));
+            step_done();
+        }
+    };
+    let threads = threads().min(count.max(1));
+    // One processor, or none known (WebAssembly, which cannot start threads): on this thread.
+    let mut runs: Vec<_> = if threads <= 1 {
+        worker()
+    } else {
+        std::thread::scope(|scope| {
+            let ranked = || {
+                WORKER_START.get().inspect(|start| start());
+                worker()
+            };
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(ranked)).collect();
+            // All joined before one is passed on: a worker left to the scope would replace the payload.
+            let joined: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+            let mut runs = Vec::new();
+            for result in joined {
+                match result {
+                    Ok(done) => runs.extend(done),
+                    Err(payload) if payload.is::<Cancelled>() => std::panic::resume_unwind(payload),
+                    Err(_) => panic!("a run of the cycle panicked"),
+                }
+            }
+            runs
+        })
+    };
+    if cancelled() {
+        std::panic::resume_unwind(Box::new(Cancelled));
+    }
+    runs.sort_by_key(|(run, _)| *run);
+    runs.into_iter().map(|(_, run)| run).collect()
+}
+
+/// `on_all_cores` up to the first run whose result is `enough`: the runs after it are stopped where they are and have no
+/// result. Those before it run to their end, so the first one that is enough is the same however the runs fall.
+pub fn on_all_cores_until<T: Send>(
+    count: usize,
+    work: impl Fn(usize) -> T + Sync,
+    enough: impl Fn(&T) -> bool + Sync,
+) -> Vec<Option<T>> {
+    let within = current_job();
+    let part = |_| std::sync::Arc::new(Progress { within: within.clone(), ..Progress::default() });
+    let parts: Vec<_> = (0..count).map(part).collect();
+    on_all_cores(count, |run| {
+        // Asked, not unwound: on one thread a run is stopped before it starts, and WebAssembly cannot unwind.
+        if parts[run].stopped() {
+            return None;
+        }
+        let found = with_progress(&parts[run], || work(run)).ok()?;
+        if enough(&found) {
+            parts[run + 1..].iter().for_each(|later| later.cancel.store(true, std::sync::atomic::Ordering::Relaxed));
+        }
+        Some(found)
+    })
+}
+
+/// A long measurement's progress, read from another thread: measurements done, measurements planned so far (the
+/// refinement adds to them), and a switch that stops it (`velocity_loop_responses` then answers `cancelled`).
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub done: std::sync::atomic::AtomicUsize,
+    pub total: std::sync::atomic::AtomicUsize,
+    pub cancel: std::sync::atomic::AtomicBool,
+    /// The job this one is a part of: stopping that stops this one.
+    within: Option<std::sync::Arc<Progress>>,
+}
+
+impl Progress {
+    /// Whether this job, or the one it is a part of, was stopped.
+    fn stopped(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed) || self.within.as_ref().is_some_and(|job| job.stopped())
+    }
+}
+
+/// The key of the error a cancelled measurement answers with (`ConfigError::Invalid`).
+pub const CANCELLED: &str = "cancelled";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    fn job() -> std::sync::Arc<Progress> {
+        std::sync::Arc::new(Progress::default())
+    }
+
+    /// A job's batch is counted: N planned, N done, the results as without a job.
+    #[test]
+    fn a_job_counts_its_runs() {
+        let progress = job();
+        let out = with_progress(&progress, || on_all_cores(40, |i| i * 2));
+        assert_eq!(out, Ok((0..40).map(|i| i * 2).collect::<Vec<_>>()));
+        assert_eq!((progress.total.load(Relaxed), progress.done.load(Relaxed)), (40, 40));
+    }
+
+    /// By hand: 1.5 s simulated of 4 s are 37 per cent, 5 s stay at 99; steps after it are not counted.
+    #[test]
+    fn a_long_run_is_counted_in_per_cent_of_its_time() {
+        let progress = job();
+        let done = || progress.done.load(Relaxed);
+        with_progress(&progress, || {
+            in_per_cent(4.0, || {
+                (0..3).for_each(|_| stepped(0.5));
+                assert_eq!((done(), progress.total.load(Relaxed)), (37, 100));
+                (0..7).for_each(|_| stepped(0.5));
+                assert_eq!(done(), 99);
+            });
+            progress.done.store(0, Relaxed);
+            stepped(4.0);
+        })
+        .unwrap();
+        assert_eq!(done(), 0);
+    }
+
+    /// Without a job nothing is counted or cancelled, and the job context is gone after `with_progress`.
+    #[test]
+    fn without_a_job_runs_are_as_before() {
+        assert_eq!(on_all_cores(10, |i| i + 1), (1..=10).collect::<Vec<_>>());
+        check_cancelled();
+        let progress = job();
+        with_progress(&progress, || ()).unwrap();
+        assert!(current_job().is_none());
+        assert_eq!(on_all_cores(3, |i| i), vec![0, 1, 2]);
+        assert_eq!(progress.total.load(Relaxed), 0);
+    }
+
+    /// The run number 5 cancels: the job ends with `Cancelled`, and far fewer than all 1000 runs were started (each
+    /// worker takes at most one more run after the flag is set, so not more than 6 plus the thread count).
+    #[test]
+    fn a_cancelled_job_stops_taking_runs() {
+        let progress = job();
+        let started = AtomicUsize::new(0);
+        let out = with_progress(&progress, || {
+            on_all_cores(1000, |i| {
+                started.fetch_add(1, Relaxed);
+                if i == 5 {
+                    progress.cancel.store(true, Relaxed);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            })
+        });
+        assert_eq!(out, Err(Cancelled));
+        let started = started.load(Relaxed);
+        assert!(started < 6 + threads() + 2, "{started} runs started");
+        assert!(progress.done.load(Relaxed) <= started && progress.done.load(Relaxed) < 1000);
+    }
+
+    /// A nested batch inside a run belongs to the job: its cancel ends the outer batch with `Cancelled`, too.
+    #[test]
+    fn a_nested_batch_is_cancelled_too() {
+        let progress = job();
+        let started = AtomicUsize::new(0);
+        let out = with_progress(&progress, || {
+            on_all_cores(4, |_| {
+                on_all_cores(500, |i| {
+                    started.fetch_add(1, Relaxed);
+                    if i == 3 {
+                        progress.cancel.store(true, Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                })
+            })
+        });
+        assert_eq!(out, Err(Cancelled));
+        assert!(started.load(Relaxed) < 4 * 500);
+    }
+
+    /// A job cancelled before it starts runs nothing.
+    #[test]
+    fn a_job_cancelled_before_its_start_runs_nothing() {
+        let progress = job();
+        progress.cancel.store(true, Relaxed);
+        let started = AtomicUsize::new(0);
+        let out = with_progress(&progress, || {
+            on_all_cores(50, |_| {
+                started.fetch_add(1, Relaxed);
+            })
+        });
+        assert_eq!((out, started.load(Relaxed)), (Err(Cancelled), 0));
+    }
+
+    /// A real panic in the job stays a panic (not `Cancelled`), whether it is in a run or in the job itself, and the
+    /// job context is restored.
+    #[test]
+    fn a_real_panic_stays_a_panic() {
+        let progress = job();
+        let in_job = std::panic::catch_unwind(|| with_progress(&progress, || -> u8 { panic!("model failed") }));
+        assert!(in_job.is_err_and(|p| !p.is::<Cancelled>()));
+        let in_run = std::panic::catch_unwind(|| {
+            with_progress(&progress, || {
+                on_all_cores(8, |i| {
+                    if i == 2 {
+                        panic!("run failed")
+                    }
+                })
+            })
+        });
+        assert!(in_run.is_err_and(|p| !p.is::<Cancelled>()));
+        assert!(current_job().is_none());
+    }
+
+    /// `check_cancelled` raises inside a cancelled job and is silent in a job that is not, and outside any.
+    #[test]
+    fn check_cancelled_raises_only_in_a_cancelled_job() {
+        check_cancelled();
+        let progress = job();
+        assert_eq!(with_progress(&progress, check_cancelled), Ok(()));
+        progress.cancel.store(true, Relaxed);
+        assert_eq!(with_progress(&progress, check_cancelled), Err(Cancelled));
+        check_cancelled();
+    }
+
+    /// The first run that is enough is the first in order, not in time, and those after it are stopped where they are; a
+    /// stopped job stops them all.
+    #[test]
+    fn the_runs_after_the_first_that_is_enough_are_stopped() {
+        let endless = || loop {
+            check_cancelled();
+            std::thread::yield_now();
+        };
+        let third = std::sync::atomic::AtomicBool::new(false);
+        let work = |run: usize| match run {
+            0 => 0,
+            // Slower than the third, which is enough, too: 50 ms were not under load, where it had not begun yet.
+            1 => {
+                while !third.load(Relaxed) {
+                    std::thread::yield_now();
+                }
+                1
+            }
+            2 => {
+                third.store(true, Relaxed);
+                2
+            }
+            _ => endless(),
+        };
+        assert_eq!(on_all_cores_until(4, work, |n| *n > 0), [Some(0), Some(1), Some(2), None]);
+        let progress = job();
+        let stop = progress.clone();
+        std::thread::spawn(move || stop.cancel.store(true, Relaxed));
+        let stopped = with_progress(&progress, || on_all_cores_until(2, |_| -> usize { endless() }, |_| true));
+        assert_eq!(stopped, Err(Cancelled));
+    }
+
+    /// Sequential work plans and counts its steps in the job.
+    #[test]
+    fn sequential_steps_are_counted_in_the_job() {
+        let progress = job();
+        with_progress(&progress, || {
+            plan_steps(3);
+            (0..3).for_each(|_| step_done());
+        })
+        .unwrap();
+        assert_eq!((progress.total.load(Relaxed), progress.done.load(Relaxed)), (3, 3));
+    }
+}

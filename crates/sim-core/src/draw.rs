@@ -220,25 +220,44 @@ pub fn led_round(a: V3, b: V3) -> Vec<V3> {
     (0..=steps).map(at).collect()
 }
 
-/// A smooth line through `points` (Catmull and Rom's), `pieces` from each to the next.
-pub fn smooth(points: &[V3], pieces: usize) -> Vec<V3> {
-    let Some(last) = points.last() else { return Vec::new() };
-    let at = |i: isize| points[i.clamp(0, points.len() as isize - 1) as usize];
-    let mut out = Vec::new();
-    for i in 0..points.len() as isize - 1 {
-        let [p, a, b, q] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-        for k in 0..pieces.max(1) {
-            let t = k as f64 / pieces.max(1) as f64;
-            out.push(std::array::from_fn(|c| {
-                let (m, n) = (0.5 * (b[c] - p[c]), 0.5 * (q[c] - a[c]));
-                let (t2, t3) = (t * t, t * t * t);
-                (2.0 * t3 - 3.0 * t2 + 1.0) * a[c]
-                    + (t3 - 2.0 * t2 + t) * m
-                    + (3.0 * t2 - 2.0 * t3) * b[c]
-                    + (t3 - t2) * n
-            }));
-        }
+/// A line laid through `points` as a cable or a hose lies: straight on its way from one to the next and, at each point
+/// between, in a bend that begins `bend` before it (or half way, where that is nearer) and ends as far behind it. It is a
+/// uniform cubic B-spline, so that its curvature has no jump anywhere. It begins and ends at the ends and passes a corner's
+/// point by at most 0.24 `bend`; the tightest radius of a square corner is 0.33 `bend`. In `pieces` from each point to the next.
+pub fn laid(points: &[V3], bend: f64, pieces: usize) -> Vec<V3> {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else { return Vec::new() };
+    if points.len() == 1 {
+        return vec![*first];
     }
+    // What pulls the line: every point, and one either side of it where its bend begins and ends.
+    let mut poles = vec![*first];
+    for way in points.windows(2) {
+        let share = (bend / norm(sub(way[1], way[0])).max(1e-9)).min(0.5);
+        poles.extend([mix(way[0], way[1], share), mix(way[1], way[0], share), way[1]]);
+    }
+    // One beyond either end, as far as the next is before it: the line then ends at the end itself, and straight.
+    let n = poles.len();
+    let beyond = |end: V3, next: V3| sub(scale(end, 2.0), next);
+    let pole = |i: isize| match i {
+        -1 => beyond(poles[0], poles[1]),
+        i if i as usize >= n => beyond(poles[n - 1], poles[n - 2]),
+        i => poles[i as usize],
+    };
+    let count = pieces.max(1) * (points.len() - 1);
+    let mut out: Vec<V3> = (0..count)
+        .map(|k| {
+            let t = k as f64 / count as f64 * (n - 1) as f64;
+            let (i, u) = (t.floor() as isize, t.fract());
+            let v = 1.0 - u;
+            let weights = [
+                v * v * v / 6.0,
+                (3.0 * u * u * u - 6.0 * u * u + 4.0) / 6.0,
+                (3.0 * v * v * v - 6.0 * v * v + 4.0) / 6.0,
+                u * u * u / 6.0,
+            ];
+            (0..4).fold([0.0; 3], |sum, j| add(sum, scale(pole(i - 1 + j as isize), weights[j])))
+        })
+        .collect();
     out.push(*last);
     out
 }
@@ -252,24 +271,62 @@ pub fn line(out: &mut Vec<Part>, id: &'static str, points: &[V3], width: f64, co
 pub const CABLE_COLOR: [f32; 3] = [0.95, 0.45, 0.05];
 pub const HOSE_COLOR: [f32; 3] = [0.15, 0.35, 0.75];
 
-/// A motor's cable through `points`, laid smoothly; only to be seen. [estimate] 9 mm thick, a servo motor's hybrid cable of
-/// some 1.5 mm2. It goes round the motors drawn so far.
+/// A motor's cable through `points`, laid in bends of some 5 cm; only to be seen. [estimate] 9 mm thick, a servo motor's
+/// hybrid cable of some 1.5 mm2, which may be bent to six times that where it stays. It goes round the motors drawn so far.
 pub fn motor_cable(out: &mut Vec<Part>, points: &[V3]) {
     let from = out.len();
-    let mut way = smooth(points, 6);
-    for motor in out.iter().filter(|p| p.id == MOTOR_PART) {
-        go_round(&mut way, motor);
+    let mut way = laid(points, 0.15, 6);
+    let before = way.clone();
+    let motors: Vec<&Part> = out.iter().filter(|p| p.id == MOTOR_PART).collect();
+    motors.iter().for_each(|motor| go_round(&mut way, motor));
+    if way != before {
+        ease(&mut way, &motors);
     }
     line(out, "motor-cable", &way, 0.009, CABLE_COLOR);
     out[from..].iter_mut().for_each(|p| p.visual = true);
-    // Its connector where it leaves the machine or goes into a chain.
-    if let Some(end) = points.last() {
-        out.push(Part::new("cable-plug", Shape::Box { size: [0.024, 0.024, 0.02] }, *end, [0.2, 0.21, 0.23]).seen());
+    // Its connector where it leaves the machine or goes into a chain, along the cable's end.
+    if let [.., before, end] = way[..] {
+        let plug = Part::new("cable-plug", Shape::Box { size: PLUG }, end, [0.2, 0.21, 0.23]);
+        out.push(plug.facing(facing(sub(end, before), [0.0, 0.0, 1.0])).seen());
     }
 }
 
-/// Leads what of a line runs through a box past its nearest side, 2 cm off where there is room, with as many points as before. The line may
-/// begin and end on the box.
+/// The size of a cable's connector, along the cable its own y. [estimate] an M17's coupling, 20 mm across: a cable that ends 1 cm
+/// over the floor, as the machines lay it, lies on it.
+pub const PLUG: V3 = [0.02, 0.05, 0.02];
+
+/// Rounds the corners a line got on its way round `motors`, and keeps it 8 mm off them all the same. Its ends, and how it
+/// leaves them, stay.
+fn ease(line: &mut [V3], motors: &[&Part]) {
+    const OFF: f64 = 0.008;
+    for _ in 0..12 {
+        let was = line.to_vec();
+        for k in 2..line.len().saturating_sub(2) {
+            let mut p = mix(was[k], mix(was[k - 1], was[k + 1], 0.5), 0.5);
+            for part in motors {
+                let Shape::Box { size } = part.shape else { continue };
+                let axes = part.axes();
+                // How deep a point is in the motor, and the way out by its nearest side.
+                let out = |q: V3| -> (f64, V3) {
+                    let own = axes.map(|a| dot(a, sub(q, part.pos)));
+                    let deep: V3 = std::array::from_fn(|i| 0.5 * size[i].abs() + OFF - own[i].abs());
+                    let side = (1..3).fold(0, |least, i| if deep[i] < deep[least] { i } else { least });
+                    (deep[side], scale(axes[side], deep[side] * own[side].signum()))
+                };
+                // The pieces to either side too: two points beside the motor may have its corner between them.
+                let on = [k - 1, k + 1].into_iter().flat_map(|n| (0..8).map(move |i| (n, 0.125 * i as f64)));
+                let deepest = on.map(|(n, share)| out(mix(p, was[n], share))).max_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, away)) = deepest.filter(|d| d.0 > 0.0) {
+                    p = add(p, away);
+                }
+            }
+            line[k] = p;
+        }
+    }
+}
+
+/// Leads what of a line runs through a box past its nearest side, 2 cm off where there is room, with as many points as
+/// before. The line may begin and end on the box.
 fn go_round(line: &mut [V3], part: &Part) {
     let Shape::Box { size } = part.shape else { return };
     let axes = part.axes();
@@ -332,7 +389,7 @@ fn go_round(line: &mut [V3], part: &Part) {
 /// A vacuum or air hose through `points`; only to be seen. [estimate] 8 mm outside, the common size for a small gripper.
 pub fn hose(out: &mut Vec<Part>, points: &[V3]) {
     let from = out.len();
-    line(out, "hose", &smooth(points, 6), 0.008, HOSE_COLOR);
+    line(out, "hose", &laid(points, 0.12, 6), 0.008, HOSE_COLOR);
     out[from..].iter_mut().for_each(|p| p.visual = true);
 }
 
@@ -533,6 +590,20 @@ pub fn limit_stop(out: &mut Vec<Part>, at: V3, towards: V3, foot: V3) {
     );
 }
 
+/// How high a `levelling_foot` is, m.
+pub const FOOT: f64 = 0.055;
+
+/// The levelling foot of a leg, its plate on the floor at `at` and its spindle up into the leg, which ends `FOOT` higher; only
+/// to be seen.
+pub fn levelling_foot(out: &mut Vec<Part>, at: V3) {
+    let up = facing([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    for (id, radius, low, high) in [("foot", 0.035, 0.0, 0.014), ("foot-spindle", 0.008, 0.014, FOOT + 0.01)] {
+        let shape = Shape::Cylinder { radius, length: high - low };
+        let part = Part::new(id, shape, add(at, [0.0, 0.0, 0.5 * (low + high)]), [0.1; 3]);
+        out.push(part.facing(up).seen());
+    }
+}
+
 /// A bearing block for a screw or shaft of `radius` that runs along the own y of `rot` through `at`; only to be seen.
 pub fn bearing_block(out: &mut Vec<Part>, rot: &M3, at: V3, radius: f64) {
     let size = [4.0 * radius, (1.6 * radius).max(0.012), 4.0 * radius];
@@ -651,9 +722,50 @@ mod tests {
         let hose = hanging([0.0; 3], [1.0, 0.0, 0.0], 1.2, 32);
         let long: f64 = hose.windows(2).map(|p| norm(sub(p[1], p[0]))).sum();
         assert!((long - 1.2).abs() < 1e-6 && hose[16][2] < -0.25, "{long} {:?}", hose[16]);
-        let through = [[0.0; 3], [0.1, 0.0, 0.2], [0.3, 0.1, 0.2]];
-        let laid = smooth(&through, 4);
-        assert!(near(laid[0], through[0]) && near(laid[4], through[1]) && near(laid[8], through[2]), "{laid:?}");
+    }
+
+    /// Up 1 m and along 1 m with bends of 0.1 m, 60 pieces each. The corner's pole and those 0.1 m either side of it: the line
+    /// passes at (0.1, 0) / 6 + 4 (0, 0) / 6 + (0, -0.1) / 6 from the corner, 0.1 sqrt(2) / 6 = 23.6 mm off. There its first
+    /// derivative is half of what lies between those two, 0.1 / sqrt(2), and its second 0.1 sqrt(2) square to it: a radius of
+    /// (0.1 / sqrt(2))^2 / (0.1 sqrt(2)) = 35.36 mm. A little to either side, 0.055 of a span off, the same formula has its
+    /// tightest: 33.04 mm. Its bend begins from nothing and has no jump: cut 20 times finer, the greatest step from one piece to
+    /// the next is 20 times smaller, where a corner or an arc set to a straight would keep its step.
+    #[test]
+    fn a_cable_lies_in_even_bends() {
+        let corner = [[0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
+        let way = laid(&corner, 0.1, 60);
+        assert_eq!(way.len(), 121);
+        assert!(near(way[0], [0.0; 3]) && near(way[120], [1.0, 0.0, 1.0]));
+        assert!(near(sub(way[60], [0.0, 0.0, 1.0]), [0.1 / 6.0, 0.0, -0.1 / 6.0]), "{:?}", way[60]);
+        let bends = |way: &[V3]| -> Vec<f64> {
+            let bend = |p: &[V3]| {
+                let (a, b) = (sub(p[1], p[0]), sub(p[2], p[1]));
+                2.0 * norm(cross(a, b)) / (norm(a) * norm(b) * norm(sub(p[2], p[0])))
+            };
+            way.windows(3).map(bend).collect()
+        };
+        // Finer, for the radii: a circle through three points reads the mean of what lies between them.
+        let fine = bends(&laid(&corner, 0.1, 1200));
+        let tightest = 1.0 / fine.iter().copied().fold(0.0, f64::max);
+        assert!((1.0 / fine[1199] - 0.1 * 0.125f64.sqrt()).abs() < 1e-4, "{} m", 1.0 / fine[1199]);
+        assert!((tightest - 0.03304).abs() < 1e-5, "{tightest} m");
+        let step = |bends: &[f64]| bends.windows(2).map(|b| (b[1] - b[0]).abs()).fold(0.0, f64::max);
+        let coarse = bends(&way);
+        let finer = step(&coarse) / step(&fine);
+        assert!(finer > 18.0 && finer < 25.0 && coarse[0] < 1e-6, "{finer}");
+    }
+
+    /// A cable that would run straight through a motor's housing, 0.1 m wide: it goes round it, never nearer than the 8 mm, and
+    /// nowhere turns by more than half a right angle from one piece to the next.
+    #[test]
+    fn a_cable_goes_round_a_motor_without_a_kink() {
+        let mut out = vec![Part::new(MOTOR_PART, Shape::Box { size: [0.1; 3] }, [0.0; 3], [0.5; 3])];
+        motor_cable(&mut out, &[[-0.4, 0.0, 0.01], [-0.2, 0.0, 0.01], [0.2, 0.0, 0.01], [0.4, 0.0, 0.01]]);
+        let way: Vec<V3> = out.iter().filter(|p| p.id == "motor-cable").map(|p| p.pos).collect();
+        assert_eq!(way.len(), 18);
+        assert!(way.iter().all(|p| p.iter().any(|v| v.abs() > 0.05 + 0.0079)), "{way:?}");
+        let turn = |p: &[V3]| dot(unit(sub(p[1], p[0])), unit(sub(p[2], p[1])));
+        assert!(way.windows(3).all(|p| turn(p) > 0.5f64.sqrt()), "{way:?}");
     }
 
     /// A motor whose shaft points along +x: its gearbox lies behind the output, its housing behind that, the hub at the far

@@ -18,7 +18,8 @@
 //! | `command.fault`                               | String  | write  | `PART:KIND[:SEVERITY[:START_S]]`: a fault, injected from now on (`sim-cli faults` lists them); the same text again is not a second fault, and an injected fault replaces the injected one of its part and kind that started before it (severity 0 clears it), the config's own faults stay; a refusal shows in `status.refused` |
 //! | `command.path_time_optimal`                   | Boolean | write  | plan the path as fast as the motors allow |
 //! | `command.run_path`                            | Boolean | write  | true plans `command.path` and runs it     |
-//! | `status.busy`                                 | Boolean | read   | a move, path or the cycle is under way    |
+//! | `status.busy`                                 | Boolean | read   | a move, path or the cycle is under way, or a path is being planned |
+//! | `status.planning`                             | Boolean | read   | a path is being planned, beside the loop  |
 //! | `status.refused`                              | String  | read   | key of the last refused command, or empty |
 //!
 //! An axis the PLC does not write stays where it is: `command.target.<axis id>` reads the planned position
@@ -29,6 +30,9 @@
 //! The path is planned from where the machine stands when `command.run_path` arrives, as
 //! `Sim::plan_path` plans it (format: see `sim_components::path`). A path that cannot be read is refused with
 //! `opcua-error-path-line`; one that cannot be planned or run with the key the planner or the controller gives.
+//! A thread of its own plans it on a copy of the simulation, so the loop keeps its beat however long that takes
+//! (`status.planning`). Until the path runs or is refused the machine counts as busy: a move, a setpoint, the cycle or
+//! another path is refused with `error-busy`, and what switches the drives off or stops the machine drops the plan.
 //!
 //! `status.refused` keeps a refusal until a command of the same kind (move, setpoint, cycle start, ...) is
 //! accepted. Accepted commands of another kind, such as a stream of setpoints, do not wipe it.
@@ -65,6 +69,7 @@
 //! | `status.overruns`            | UInt64  | read   | ticks that came more than a whole cycle late              |
 //! | `status.cycles`              | UInt64  | read   | ticks measured                                            |
 //! | `status.realtime_factor`     | Double  | read   | simulated time over wall-clock time                       |
+//! | `status.behind`              | Boolean | read   | the loop dropped simulated time in the last second: the machine runs in slow motion |
 //! | `status.steps`               | UInt64  | read   | simulation steps since the start                          |
 //! | `command.reset_pacing`       | Boolean | write  | true starts the measurement anew                          |
 //!
@@ -77,36 +82,44 @@
 //! | `status.client_write_std_s`, `status.client_read_std_s`   | Double | read  | standard deviation of the intervals    |
 //! | `status.client_write_max_s`, `status.client_read_max_s`   | Double | read  | largest interval                       |
 //!
+//! The values' quality (`supervise`): where the loop has not ticked for `STALLED`, every value it publishes turns
+//! `UncertainLastUsableValue` until it ticks again; where the simulation ended by itself, `BadDeviceFailure`, and after
+//! `LAST_WORDS` the server ends (`Link::failure`).
+//!
 //! Endpoints, certificates and users: see `Security`. docs/plc.md has the IEC 61131-3 type of every node.
 
 pub mod plcopen;
 
 use opcua::crypto::SecurityPolicy;
-use opcua::server::address_space::{AccessLevel, AddressSpace, VariableBuilder};
+use opcua::server::address_space::{AccessLevel, AddressSpace, NodeType, VariableBuilder};
 use opcua::server::diagnostics::NamespaceMetadata;
 use opcua::server::node_manager::memory::{
     InMemoryNodeManager, InMemoryNodeManagerBuilder, InMemoryNodeManagerImpl, InMemoryNodeManagerImplBuilder,
     SimpleNodeManagerBuilder, SimpleNodeManagerImpl,
 };
 use opcua::server::node_manager::{
-    MonitoredItemRef, MonitoredItemUpdateRef, ParsedReadValueId, RequestContext, ServerContext, WriteNode,
+    MonitoredItemRef, MonitoredItemUpdateRef, ParsedReadValueId, ParsedWriteValue, RequestContext, ServerContext,
+    WriteNode,
 };
 use opcua::server::{ANONYMOUS_USER_TOKEN_ID, CreateMonitoredItem, ServerBuilder, ServerHandle, ServerUserToken};
 use opcua::sync::RwLock;
 use opcua::types::{
-    DataTypeId, DataValue, MessageSecurityMode, MonitoringMode, NodeId, ObjectId, StatusCode, TimestampsToReturn,
-    Variant,
+    AttributeId, DataEncoding, DataTypeId, DataValue, MessageSecurityMode, MonitoringMode, NodeId, NumericRange,
+    ObjectId, ServerState, StatusCode, TimestampsToReturn, Variant,
 };
 use plcopen::{Axis, ERR_CRASH, ERR_DRIVES_OFF, ERR_REFUSED, FBS};
 use sim_components::cam::Cam;
-use sim_components::{Command, Sim};
+use sim_components::path::Piece;
+use sim_components::{Command, Sim, Snapshot};
 use sim_core::{Config, MachineEntry, Translations};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
+use tokio::task::{JoinError, JoinHandle};
 
 pub const NAMESPACE: &str = "urn:kinematics-simulation";
 
@@ -152,6 +165,56 @@ enum Input {
     ResetPacing,
     /// `Link::run_trajectory`.
     Trajectory(Vec<(f64, Vec<f64>)>),
+    /// The loop held up for that long, or without a time a panic in it: for the tests of `supervise`.
+    #[cfg(test)]
+    Fail(Option<Duration>),
+}
+
+/// So long without a tick of the loop, the values are marked as stale: longer than the ticks of a machine that is
+/// simulated slower than real time (some 0.3 s).
+const STALLED: Duration = Duration::from_secs(2);
+/// So long the server still answers after the simulation has ended by itself, with Bad values, before it ends too: a
+/// client that reads or is told once a second learns of it.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+/// So long `status.behind` stays true after simulated time was dropped.
+const BEHIND: Duration = Duration::from_secs(1);
+
+/// The poses at times of a planned path, or the key of the refusal.
+type Plan = Result<Vec<(f64, Vec<f64>)>, &'static str>;
+
+/// A path being planned beside the loop; dropped, the plan is not wanted any more.
+struct Planning {
+    plan: Receiver<Plan>,
+    _wanted: Arc<()>,
+}
+
+/// Plans `pieces` in a thread of its own, on a simulation of the same machine and config brought to where the running one
+/// is (`Sim::plan_path` has it from there). A plan cannot be stopped half-way: one that is dropped is computed to its
+/// end, and the next waits for it (`turn`), so that however often a PLC starts and stops one, a single thread computes.
+/// Not a blocking task of tokio's: the runtime would wait for it at the end of the process.
+fn plan_beside(
+    entry: &'static MachineEntry,
+    cfg: Config,
+    at: Snapshot,
+    (pieces, time_optimal): (Vec<Piece>, bool),
+    turn: Arc<Mutex<()>>,
+) -> Planning {
+    let ((answer, plan), wanted) = (channel(), Arc::new(()));
+    let still = Arc::downgrade(&wanted);
+    // Where the thread cannot start or panics, `answer` is dropped, and the loop refuses the path.
+    let _ = std::thread::Builder::new().name("plan".into()).spawn(move || {
+        let _turn = locked(&turn);
+        if still.strong_count() == 0 {
+            return;
+        }
+        let planned = || {
+            let mut sim = Sim::new(entry, &cfg).map_err(|e| e.key())?;
+            sim.restore(&at).map_err(|e| e.key())?;
+            sim.plan_path(&pieces, time_optimal).map_err(|e| e.key)
+        };
+        let _ = answer.send(planned());
+    });
+    Planning { plan, _wanted: wanted }
 }
 
 /// The loop's real-time pacing, measured from the wall-clock times of its ticks since the last reset.
@@ -290,6 +353,16 @@ impl ClientTiming {
 pub struct Timed {
     simple: SimpleNodeManagerImpl,
     clients: Arc<Mutex<ClientTiming>>,
+    /// What a write to each writable variable does.
+    writes: Mutex<HashMap<NodeId, WriteInput>>,
+}
+
+type WriteInput = Box<dyn Fn(DataValue) -> StatusCode + Send + Sync>;
+
+impl Timed {
+    fn on_write(&self, id: NodeId, input: impl Fn(DataValue) -> StatusCode + Send + Sync + 'static) {
+        locked(&self.writes).insert(id, Box::new(input));
+    }
 }
 
 #[async_trait::async_trait]
@@ -329,7 +402,27 @@ impl InMemoryNodeManagerImpl for Timed {
     ) -> Result<(), StatusCode> {
         // Before the write is carried out: `command.reset_pacing` clears what it is counted in.
         locked(&self.clients).record(context, Instant::now(), true);
-        self.simple.write(context, address_space, nodes_to_write).await
+        let mut space = address_space.write();
+        let types = context.type_tree.read();
+        let inputs = locked(&self.writes);
+        for write in nodes_to_write {
+            // Checked for the node and the user's rights with an empty value, which has no type: async-opcua (0.20) refuses
+            // a number of another type than the variable's, so a PLC's REAL or INT. Each input checks the type (`number`).
+            let asked = write.value();
+            let probe = ParsedWriteValue {
+                node_id: asked.node_id.clone(),
+                attribute_id: asked.attribute_id,
+                index_range: asked.index_range.clone(),
+                value: Variant::Empty.into(),
+            };
+            let status = match (space.validate_node_write(context, &probe, &*types), inputs.get(&asked.node_id)) {
+                (Err(refused), _) => refused,
+                (Ok(_), Some(input)) if asked.attribute_id == AttributeId::Value => input(asked.value.clone()),
+                _ => StatusCode::BadNotWritable,
+            };
+            write.set_status(status);
+        }
+        Ok(())
     }
 
     async fn create_value_monitored_items(
@@ -489,10 +582,16 @@ pub struct Link {
     pub clients: Arc<Mutex<ClientTiming>>,
     /// How many `command.fault` texts the simulation was given to inject (`Sim::inject`, taken or refused): a repeat is not one.
     pub injections: Arc<AtomicUsize>,
+    failure: Arc<Mutex<Option<String>>>,
     inputs: Sender<Input>,
 }
 
 impl Link {
+    /// Why the simulation or the server ended by itself; `None` while they run and after a stop that was asked for.
+    pub fn failure(&self) -> Option<String> {
+        locked(&self.failure).clone()
+    }
+
     /// Runs the poses at times `points` (`Command::Trajectory`) at the next tick; a refusal shows in `status.refused`.
     pub fn run_trajectory(&self, points: Vec<(f64, Vec<f64>)>) {
         let _ = self.inputs.send(Input::Trajectory(points));
@@ -546,6 +645,8 @@ pub async fn serve_secured(
     security: &Security,
 ) -> Result<Link, LinkError> {
     let sim = Sim::new(entry, cfg).map_err(|e| LinkError(e.key(), e.detail().into()))?;
+    // Worked out on first use, 0.6 s with two arms of four axes (0.63 to 0.76 s in the first path's tick): not in the loop.
+    sim.planner().setpoint_slack();
     // The PLCopen axes stream one setpoint per setpoint interval, counted in simulation steps.
     let interval = cfg.f64("profile.setpoint_interval_s").map_err(|e| LinkError(e.key(), e.detail().into()))?;
     let stream_steps = ((interval / sim.dt).round() as u64).max(1);
@@ -579,6 +680,7 @@ pub async fn serve_secured(
             )
             .build(context, space),
             clients,
+            writes: Mutex::default(),
         }
     };
     let mut builder = ServerBuilder::new();
@@ -615,6 +717,10 @@ pub async fn serve_secured(
     }
     let protect = |e: std::io::Error| LinkError("opcua-error-start", e.to_string());
     protect_private_key(pki_dir).map_err(protect)?;
+    // Where a person moves a client's certificate to: async-opcua makes these folders only with their first certificate.
+    for folder in ["trusted", "rejected"] {
+        std::fs::create_dir_all(pki_dir.join(folder)).map_err(protect)?;
+    }
     let (server, handle) = builder
         .application_name("sim-opcua")
         // Not the namespace URI: the application URI becomes namespace 1, and the same URI twice
@@ -648,22 +754,27 @@ pub async fn serve_secured(
     let axes: Vec<&'static str> = sim.machine.axes().iter().map(|a| a.id).collect();
     let axis_keys: Vec<&'static str> = sim.machine.axes().iter().map(|a| a.key).collect();
     let (inputs, inbox) = channel::<Input>();
+    // The variables the loop writes every tick, whose quality hangs on it: all a client cannot write but the nominal cycle.
+    let mut live: Vec<NodeId> = Vec::new();
     {
         let mut space = manager.address_space().write();
         let folder = node("simulator".into());
         space.add_folder(&folder, "simulator", labels.tr(entry.key), &NodeId::from(ObjectId::ObjectsFolder));
-        let add_to = |space: &mut opcua::server::address_space::AddressSpace,
-                      parent: &NodeId,
-                      id: &NodeId,
-                      name: &str,
-                      label: String,
-                      kind: DataTypeId,
-                      start: Variant,
-                      writable: bool| {
+        let mut add_to = |space: &mut opcua::server::address_space::AddressSpace,
+                          parent: &NodeId,
+                          id: &NodeId,
+                          name: &str,
+                          label: String,
+                          kind: DataTypeId,
+                          start: Variant,
+                          writable: bool| {
             let variable = VariableBuilder::new(id, name, label).data_type(kind).value(start).organized_by(parent);
             let access = if writable {
                 AccessLevel::CURRENT_READ | AccessLevel::CURRENT_WRITE
             } else {
+                if name != "status.cycle_s" {
+                    live.push(id.clone());
+                }
                 AccessLevel::CURRENT_READ
             };
             variable.access_level(access).user_access_level(access).insert(space);
@@ -723,6 +834,7 @@ pub async fn serve_secured(
             ("command.path_time_optimal", "opcua-path-time-optimal", DataTypeId::Boolean, Variant::from(false), true),
             ("command.run_path", "opcua-run-path", DataTypeId::Boolean, Variant::from(false), true),
             ("status.busy", "opcua-busy", DataTypeId::Boolean, Variant::from(false), false),
+            ("status.planning", "opcua-planning", DataTypeId::Boolean, Variant::from(false), false),
             ("status.refused", "opcua-refused", DataTypeId::String, Variant::from(""), false),
             ("status.cycle_s", "opcua-cycle-s", DataTypeId::Double, Variant::from(cycle.as_secs_f64()), false),
             ("status.cycle_period_s", "opcua-cycle-period", DataTypeId::Double, Variant::from(0.0), false),
@@ -731,6 +843,7 @@ pub async fn serve_secured(
             ("status.overruns", "opcua-overruns", DataTypeId::UInt64, Variant::from(0u64), false),
             ("status.cycles", "opcua-cycles", DataTypeId::UInt64, Variant::from(0u64), false),
             ("status.realtime_factor", "opcua-realtime-factor", DataTypeId::Double, Variant::from(0.0), false),
+            ("status.behind", "opcua-behind", DataTypeId::Boolean, Variant::from(false), false),
             ("status.steps", "opcua-steps", DataTypeId::UInt64, Variant::from(0u64), false),
             ("command.reset_pacing", "opcua-reset-pacing", DataTypeId::Boolean, Variant::from(false), true),
             ("status.client_writes", "opcua-client-writes", DataTypeId::UInt64, Variant::from(0u64), false),
@@ -748,7 +861,7 @@ pub async fn serve_secured(
     // Writes arrive on the server's tasks; they are queued for the simulation loop.
     let on_write =
         |name: String, convert: fn(&DataValue, usize) -> Option<Input>, index: usize, inputs: Sender<Input>| {
-            manager.inner().simple.add_write_callback(node(name), move |value, _| match convert(&value, index) {
+            manager.inner().on_write(node(name), move |value| match convert(&value, index) {
                 Some(input) => inputs.send(input).map_or(StatusCode::BadShutdown, |_| StatusCode::Good),
                 None => StatusCode::BadTypeMismatch,
             });
@@ -756,7 +869,7 @@ pub async fn serve_secured(
     // A trigger: true sends the input, false is a valid write that does nothing (a Boolean is accepted for every flag).
     let on_trigger = |name: &str, input: fn() -> Input| {
         let inputs = inputs.clone();
-        manager.inner().simple.add_write_callback(node(name.into()), move |value, _| match flag(&value) {
+        manager.inner().on_write(node(name.into()), move |value| match flag(&value) {
             Some(true) => inputs.send(input()).map_or(StatusCode::BadShutdown, |_| StatusCode::Good),
             Some(false) => StatusCode::Good,
             None => StatusCode::BadTypeMismatch,
@@ -785,17 +898,15 @@ pub async fn serve_secured(
     on_trigger("command.run_path", || Input::RunPath);
     // The client timing starts anew at once, in this write: the loop would count the writes that come before its tick.
     let (reset, timing) = (inputs.clone(), clients.clone());
-    manager.inner().simple.add_write_callback(node("command.reset_pacing".into()), move |value, _| {
-        match flag(&value) {
-            Some(on) => {
-                if on {
-                    *locked(&timing) = ClientTiming::default();
-                    return reset.send(Input::ResetPacing).map_or(StatusCode::BadShutdown, |_| StatusCode::Good);
-                }
-                StatusCode::Good
+    manager.inner().on_write(node("command.reset_pacing".into()), move |value| match flag(&value) {
+        Some(on) => {
+            if on {
+                *locked(&timing) = ClientTiming::default();
+                return reset.send(Input::ResetPacing).map_or(StatusCode::BadShutdown, |_| StatusCode::Good);
             }
-            None => StatusCode::BadTypeMismatch,
+            StatusCode::Good
         }
+        None => StatusCode::BadTypeMismatch,
     });
     for (i, axis) in plc.iter().enumerate() {
         for (name, start, writable) in axis.variables(true, (0.0, 0.0)) {
@@ -804,7 +915,7 @@ pub async fn serve_secured(
             }
             let inputs = inputs.clone();
             let (is_flag, is_text) = (matches!(start, Variant::Boolean(_)), matches!(start, Variant::String(_)));
-            manager.inner().simple.add_write_callback(node(format!("axis.{}.{name}", axes[i])), move |value, _| {
+            manager.inner().on_write(node(format!("axis.{}.{name}", axes[i])), move |value| {
                 let input = if is_flag {
                     flag(&value).map(|on| Input::AxisFlag(i, name.clone(), on))
                 } else if is_text {
@@ -822,8 +933,10 @@ pub async fn serve_secured(
 
     let pacing = Arc::new(Mutex::new(Pacing { cycle_s: cycle.as_secs_f64(), ..Default::default() }));
     let injections = Arc::new(AtomicUsize::new(0));
-    tokio::spawn(server.run_with(listener));
-    tokio::spawn(simulate(SimLoop {
+    let beat = Arc::new(Mutex::new(Instant::now()));
+    let failure = Arc::new(Mutex::new(None));
+    let serving = tokio::spawn(server.run_with(listener));
+    let simulation = SimLoop {
         sim,
         entry,
         cfg: cfg.clone(),
@@ -838,8 +951,80 @@ pub async fn serve_secured(
         pacing: pacing.clone(),
         clients: clients.clone(),
         injections: injections.clone(),
-    }));
-    Ok(Link { handle, namespace, pacing, clients, injections, inputs })
+        beat: beat.clone(),
+    };
+    // On a thread of its own, with the runtime's timer: a step that takes long, or a loop that is stuck, holds up none of
+    // the runtime's workers, so neither the server's answers nor `supervise`.
+    let simulation = tokio::task::spawn_blocking(|| tokio::runtime::Handle::current().block_on(simulate(simulation)));
+    tokio::spawn(supervise(simulation, serving, handle.clone(), live, beat, failure.clone()));
+    Ok(Link { handle, namespace, pacing, clients, injections, failure, inputs })
+}
+
+/// Watches the simulation and the server. The simulation ends by itself only by a defect (a panic): its last values must
+/// not pass for the machine's. They turn `BadDeviceFailure` ("a failure in the data source that generates the value", OPC
+/// UA Part 8), without a value; `LAST_WORDS` later the server ends, with why in `failure`, for the process to end with
+/// an error. While the loop is stuck (no tick for `STALLED`) they are `UncertainLastUsableValue` ("whatever was
+/// updating this value has stopped doing so"); the next tick writes them Good again.
+async fn supervise(
+    mut simulation: JoinHandle<()>,
+    mut serving: JoinHandle<Result<(), String>>,
+    handle: ServerHandle,
+    live: Vec<NodeId>,
+    beat: Arc<Mutex<Instant>>,
+    failure: Arc<Mutex<Option<String>>>,
+) {
+    let panicked = |e: JoinError| match e.try_into_panic() {
+        Ok(panic) => match panic.downcast::<String>() {
+            Ok(text) => *text,
+            Err(panic) => panic.downcast_ref::<&str>().map_or("panic".into(), |text| text.to_string()),
+        },
+        Err(e) => e.to_string(),
+    };
+    // Also where the runtime ends and drops this task: the loop's thread would go on.
+    let _ends_the_loop = handle.token().clone().drop_guard();
+    let mut stalled = false;
+    let why = loop {
+        tokio::select! {
+            end = &mut simulation => break end.map_or_else(panicked, |()| "the simulation ended".into()),
+            end = &mut serving => break match end {
+                Ok(Ok(())) => "the server ended".into(),
+                Ok(Err(e)) => e,
+                Err(e) => panicked(e),
+            },
+            _ = tokio::time::sleep(STALLED / 10) => {
+                let now = locked(&beat).elapsed() > STALLED;
+                if now && !stalled {
+                    mark(&handle, &live, StatusCode::UncertainLastUsableValue);
+                }
+                stalled = now;
+            }
+        }
+    };
+    if handle.token().is_cancelled() {
+        return;
+    }
+    *locked(&failure) = Some(why);
+    mark(&handle, &live, StatusCode::BadDeviceFailure);
+    handle.set_server_state(ServerState::Failed);
+    tokio::time::sleep(LAST_WORDS).await;
+    handle.cancel();
+}
+
+/// Gives the variables `nodes` the quality `status`: an uncertain one with the value it had and its time, a bad one without.
+fn mark(handle: &ServerHandle, nodes: &[NodeId], status: StatusCode) {
+    let Some(manager) = handle.node_managers().get_of_type::<InMemoryNodeManager<Timed>>() else { return };
+    let last = |space: &AddressSpace, id: &NodeId| match space.find(id) {
+        Some(NodeType::Variable(v)) if !status.is_bad() => {
+            v.value(TimestampsToReturn::Both, &NumericRange::None, &DataEncoding::Binary, 0.0)
+        }
+        // An empty value: async-opcua gives the status of a variable without any value as Good.
+        _ => Variant::Empty.into(),
+    };
+    let values: Vec<DataValue> = {
+        let space = manager.address_space().read();
+        nodes.iter().map(|id| DataValue { status: Some(status), ..last(&space, id) }).collect()
+    };
+    let _ = manager.set_values(handle.subscriptions(), nodes.iter().zip(values).map(|(id, v)| (id, None, v)));
 }
 
 struct SimLoop {
@@ -859,6 +1044,8 @@ struct SimLoop {
     pacing: Arc<Mutex<Pacing>>,
     clients: Arc<Mutex<ClientTiming>>,
     injections: Arc<AtomicUsize>,
+    /// When the loop last ticked (`supervise`).
+    beat: Arc<Mutex<Instant>>,
 }
 
 impl SimLoop {
@@ -916,8 +1103,15 @@ async fn simulate(mut s: SimLoop) {
     // The names of the variables published every tick, built once.
     let target_nodes: Vec<NodeId> = s.axes.iter().map(|axis| node(format!("command.target.{axis}"))).collect();
     let setpoint_nodes: Vec<NodeId> = s.axes.iter().map(|axis| node(format!("command.setpoint.{axis}"))).collect();
-    let [path_node, time_optimal_node, busy_node, refused_node] =
-        ["command.path", "command.path_time_optimal", "status.busy", "status.refused"].map(|n| node(n.into()));
+    let [path_node, time_optimal_node, busy_node, planning_node, refused_node, behind_node] = [
+        "command.path",
+        "command.path_time_optimal",
+        "status.busy",
+        "status.planning",
+        "status.refused",
+        "status.behind",
+    ]
+    .map(|n| node(n.into()));
     let pacing_nodes = [
         "status.cycle_period_s",
         "status.jitter_max_s",
@@ -943,6 +1137,11 @@ async fn simulate(mut s: SimLoop) {
     let mut texts_changed = vec![false; s.plc.len()];
     // Whether a PLCopen axis was powered at the last tick: switched off all together, the drives go off.
     let mut was_powered = false;
+    // The path being planned beside the loop (`plan_beside`), and whose turn it is to compute one.
+    let (mut planning, turn) = (None::<Planning>, Arc::new(Mutex::new(())));
+    let trajectory = Refusal::of(&Command::Trajectory(Vec::new()));
+    // When simulated time was last dropped.
+    let mut dropped: Option<Instant> = None;
     let mut last = Instant::now();
     let mut next = last;
     let mut owed = 0.0;
@@ -953,18 +1152,29 @@ async fn simulate(mut s: SimLoop) {
         next += s.cycle;
         let now = Instant::now();
         if next > now {
-            tokio::time::sleep(next - now).await;
-        } else {
-            // Behind (a machine the simulator runs slower than real time, such as a six-legged platform, or a loaded host): no
-            // sleep, but the runtime's other tasks get their turn. Without an await the loop held its worker for good
-            // and starved the tasks queued on it, the server's answers among them: no client got one, and tests hung.
-            tokio::task::yield_now().await;
-            if now - next > s.cycle {
-                next = now;
+            tokio::select! {
+                biased;
+                () = s.handle.token().cancelled() => break,
+                () = tokio::time::sleep(next - now) => {}
+            }
+        } else if now - next > s.cycle {
+            // Behind (a machine the simulator runs slower than real time, such as a six-legged platform, or a loaded host).
+            next = now;
+        }
+        // In the order they arrived, after the path that was being planned; `None` is a path to run, planned when its
+        // turn comes.
+        let (mut commands, mut planned) = (Vec::new(), false);
+        let answer = planning.as_ref().map(|p| p.plan.try_recv());
+        if let Some(plan) = answer.filter(|a| !matches!(a, Err(TryRecvError::Empty))) {
+            planning = None;
+            match plan.unwrap_or(Err("opcua-error-planning")) {
+                Ok(points) => {
+                    planned = true;
+                    commands.push(Some(Command::Trajectory(points)));
+                }
+                Err(key) => refused = Some((trajectory, key)),
             }
         }
-        // In the order they arrived; `None` is a path to run, planned when its turn comes.
-        let mut commands = Vec::new();
         let mut new_setpoint = false;
         for input in s.inbox.try_iter() {
             match input {
@@ -998,7 +1208,8 @@ async fn simulate(mut s: SimLoop) {
                 Input::AxisFlag(i, name, on) if name == "Power.Enable" => s.plc[i].power(on),
                 Input::AxisFlag(i, name, on) => {
                     if let Some(k) = FBS.iter().position(|fb| name.strip_suffix(".Execute") == Some(*fb)) {
-                        let (setpoint, busy) = (s.sim.control.external_setpoint()[i], s.sim.control.busy());
+                        let setpoint = s.sim.control.external_setpoint()[i];
+                        let busy = s.sim.control.busy() || planning.is_some();
                         plcopen::execute_in(&mut s.plc, i, k, on, setpoint, busy);
                     }
                 }
@@ -1012,6 +1223,10 @@ async fn simulate(mut s: SimLoop) {
                     *pacing = Pacing { cycle_s: pacing.cycle_s, ..Default::default() };
                 }
                 Input::Trajectory(points) => commands.push(Some(Command::Trajectory(points))),
+                #[cfg(test)]
+                Input::Fail(None) => panic!("a panic in the loop"),
+                #[cfg(test)]
+                Input::Fail(Some(time)) => std::thread::sleep(time),
             }
         }
         // The controller's drives are on while a PLCopen axis is powered and not in ErrorStop (also after MC_Reset),
@@ -1027,8 +1242,10 @@ async fn simulate(mut s: SimLoop) {
         if new_setpoint {
             commands.push(Some(Command::Setpoint(setpoint.clone())));
         }
-        let trajectory = Refusal::of(&Command::Trajectory(Vec::new()));
         for command in commands {
+            // The path planned till now comes first: it settled an older refusal when it was asked for, and one that came
+            // while it was planned is another command's.
+            let planned = std::mem::take(&mut planned);
             // The path written last, also later in the same write, planned from where the commands before
             // left the machine; refused like the trajectory it would become.
             let command = match command {
@@ -1038,21 +1255,37 @@ async fn simulate(mut s: SimLoop) {
                         refused = Some((trajectory, "opcua-error-path-line"));
                         continue;
                     }
-                    Ok(pieces) => match s.sim.plan_path(&pieces, time_optimal) {
-                        Ok(points) => Command::Trajectory(points),
-                        Err(e) => {
-                            refused = Some((trajectory, e.key));
-                            continue;
-                        }
-                    },
+                    // A machine under way refuses the path whatever its plan: not after planning it.
+                    Ok(_) if planning.is_some() || s.sim.control.busy() || s.plc.iter().any(Axis::moving) => {
+                        refused = Some((trajectory, "error-busy"));
+                        continue;
+                    }
+                    Ok(pieces) => {
+                        let path = (pieces, time_optimal);
+                        refused = refused.filter(|(kind, _)| *kind != trajectory);
+                        planning = Some(plan_beside(s.entry, s.cfg.clone(), s.sim.snapshot(), path, turn.clone()));
+                        continue;
+                    }
                 },
             };
             let kind = Refusal::of(&command);
+            // While a path is planned the machine stands where the plan starts: what would move it is refused, as while
+            // the path runs, and what stops it drops the plan (a stop of the cycle stops no path).
+            if planning.is_some() {
+                match command {
+                    Command::Disable | Command::Halt(_) => planning = None,
+                    Command::Enable | Command::Stop => {}
+                    _ => {
+                        refused = Some((kind, "error-busy"));
+                        continue;
+                    }
+                }
+            }
             match s.sim.command(command) {
                 Err(e) => refused = Some((kind, e.key)),
                 // Only a command of the same kind settles a refusal: a refused move stays to be read while
                 // setpoints stream on.
-                Ok(()) if refused.is_some_and(|(refused_kind, _)| refused_kind == kind) => refused = None,
+                Ok(()) if !planned && refused.is_some_and(|(refused_kind, _)| refused_kind == kind) => refused = None,
                 Ok(()) => {}
             }
         }
@@ -1063,6 +1296,9 @@ async fn simulate(mut s: SimLoop) {
         let due = owed + period;
         owed = f64::min(due, f64::max(0.1, 2.0 * s.cycle.as_secs_f64()));
         let lost = due - owed;
+        if lost > 0.0 {
+            dropped = Some(now);
+        }
         last = now;
         let steps_before = s.sim.step;
         while owed >= s.sim.dt {
@@ -1100,7 +1336,9 @@ async fn simulate(mut s: SimLoop) {
         }
         values.push((path_node.clone(), DataValue::new_now(path.as_str())));
         values.push((time_optimal_node.clone(), DataValue::new_now(time_optimal)));
-        values.push((busy_node.clone(), DataValue::new_now(s.sim.control.busy())));
+        values.push((busy_node.clone(), DataValue::new_now(s.sim.control.busy() || planning.is_some())));
+        values.push((planning_node.clone(), DataValue::new_now(planning.is_some())));
+        values.push((behind_node.clone(), DataValue::new_now(dropped.is_some_and(|at| at.elapsed() < BEHIND))));
         values.push((refused_node.clone(), DataValue::new_now(refused.map_or("", |(_, key)| key))));
         let pacing = locked(&s.pacing).clone();
         for (name, value) in pacing_nodes.iter().zip([
@@ -1144,6 +1382,7 @@ async fn simulate(mut s: SimLoop) {
         }
         let _ =
             manager.set_values(s.handle.subscriptions(), values.iter().map(|(id, value)| (id, None, value.clone())));
+        *locked(&s.beat) = Instant::now();
     }
 }
 
@@ -1192,6 +1431,74 @@ mod tests {
         }
         super::protect_private_key(&pki).unwrap();
         std::fs::remove_dir_all(&pki).unwrap();
+    }
+
+    /// The first machine's link on a free port, with its values as a client reads them (`read`).
+    async fn link(name: &str) -> super::Link {
+        let entry = sim_machines::MACHINES[0];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pki = std::env::temp_dir().join(format!("sim-opcua-{name}-{}", std::process::id()));
+        let labels = sim_machines::translations("en", entry);
+        let (cfg, cycle) = (entry.config(), Duration::from_millis(10));
+        super::serve_secured(entry, &cfg, &labels, listener, &pki, cycle, &Default::default()).await.unwrap()
+    }
+
+    fn read(link: &super::Link, name: &str) -> opcua::types::DataValue {
+        use super::*;
+        let manager = link.handle.node_managers().get_of_type::<InMemoryNodeManager<Timed>>().unwrap();
+        let space = manager.address_space().read();
+        let Some(NodeType::Variable(v)) = space.find(&NodeId::new(link.namespace, name.to_string())) else {
+            panic!("no {name}")
+        };
+        v.value(TimestampsToReturn::Both, &NumericRange::None, &DataEncoding::Binary, 0.0)
+    }
+
+    /// Waits until `done`, for a minute at most.
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(60), "not within a minute: {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A panic in the loop: its values turn Bad and carry no value any more, the nominal cycle and what a client writes
+    /// stay, and the server ends by itself and says why. With the simulation's handle dropped the last values stood
+    /// there as Good for ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_simulation_that_ends_turns_its_values_bad_and_ends_the_server() {
+        use opcua::types::{StatusCode, Variant};
+        let link = link("panic").await;
+        until("ticking", || read(&link, "signal.time").value.is_some_and(|t| t != Variant::Double(0.0))).await;
+        assert!(link.failure().is_none());
+        link.inputs.send(super::Input::Fail(None)).unwrap();
+        until("bad", || read(&link, "signal.time").status == Some(StatusCode::BadDeviceFailure)).await;
+        assert!(!link.handle.token().is_cancelled(), "ended before a client could see it");
+        for name in ["signal.time", "status.busy", "status.cycles"] {
+            let now = read(&link, name);
+            assert_eq!((now.status, now.value), (Some(StatusCode::BadDeviceFailure), Some(Variant::Empty)), "{name}");
+        }
+        assert!(read(&link, "status.cycle_s").status.is_none_or(|s| s.is_good()));
+        assert_eq!(link.failure().as_deref(), Some("a panic in the loop"));
+        until("ended", || link.handle.token().is_cancelled()).await;
+    }
+
+    /// The loop held up for longer than `STALLED`: its values turn uncertain and keep the last one; the next tick makes
+    /// them Good again, and the time dropped (all but the 0.1 s it makes up for) shows in `status.behind` for a second.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_loop_that_stands_still_marks_its_values_until_it_goes_on() {
+        use opcua::types::{StatusCode, Variant};
+        let link = link("stall").await;
+        until("ticking", || read(&link, "signal.time").value.is_some_and(|t| t != Variant::Double(0.0))).await;
+        link.inputs.send(super::Input::Fail(Some(super::STALLED + Duration::from_secs(2)))).unwrap();
+        let uncertain = Some(StatusCode::UncertainLastUsableValue);
+        until("uncertain", || read(&link, "signal.time").status == uncertain).await;
+        assert!(matches!(read(&link, "signal.time").value, Some(Variant::Double(t)) if t > 0.0));
+        let good = |name: &str| read(&link, name).status.is_none_or(|s| s.is_good());
+        until("good again", || good("signal.time") && good("status.behind")).await;
+        assert_eq!(read(&link, "status.behind").value, Some(Variant::Boolean(true)));
+        until("caught up", || read(&link, "status.behind").value == Some(Variant::Boolean(false))).await;
+        assert!(link.failure().is_none() && !link.handle.token().is_cancelled());
     }
 
     /// Every key the link shows has a German and an English entry.

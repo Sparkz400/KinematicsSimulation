@@ -31,6 +31,7 @@ error-delta-out-of-reach = Die Arme reichen nicht bis zum Ziel.
 error-delta-joint-stop = Ein Arm müsste für das Ziel über seinen Anschlag hinaus.
 error-delta-singularity = Das Ziel liegt zu nahe an einer Singularität der Kinematik.
 effect-hard_stops = Anschläge an den Enden des Winkelbereichs der Arme
+effect-forearm_inertia = Unterarme als starre Stäbe mit ihrer Trägheit (aus: an Ellbogen und Platte verteilt)
 group-axis-x = X-Achse
 group-axis-z = Z-Achse
 param-half_width_m = Halbe Breite

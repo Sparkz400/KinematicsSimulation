@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::cad_files::CadPick;
+use crate::field::Field;
 use crate::measure::{Anchor, Angle, Between, Measure, Reading};
 use crate::section::Section;
 use crate::shown::{Key, Shown};
@@ -250,6 +251,22 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     // In one row, since most machines have both always: what stands here covers the view.
     ui.horizontal_wrapped(|ui| {
+        if overlays.field != Field::Off {
+            let (factor, unit) = if overlays.field == Field::Stress { (1e-6, "MPa") } else { (1.0, "K") };
+            let id = overlays.field.id();
+            ui.label(tr(&format!("ui-legend-{id}"))).on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
+            if scene.parts.iter().any(|p| overlays.field.known(p)) {
+                let top = format!("{:.0} {}", overlays.field_top * factor, unit);
+                scale_bar(ui, "0", &top, sim_core::scene::heat_color);
+                ui.weak(tr("ui-legend-unknown"));
+            } else {
+                ui.colored_label(
+                    ink(planned()),
+                    format!("{} {}", sign(planned()), tr(&format!("ui-legend-{id}-none"))),
+                );
+            }
+            return;
+        }
         if scene.parts.iter().any(|p| p.heat.is_some()) {
             ui.label(tr("ui-legend-heat")).on_hover_text(tr("ui-legend-heat-hint"));
             scale_bar(ui, "0 %", "100 %", sim_core::scene::heat_color);
@@ -283,7 +300,14 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
 }
 
 /// The CAD file the picked part is drawn from in place of its simple shape: chosen, turned, taken away.
-pub fn cad_file(ui: &mut Ui, model: &Model, scene: &Scene, part: Key, actions: &mut Vec<Action>) {
+pub fn cad_file(
+    ui: &mut Ui,
+    model: &Model,
+    scene: &Scene,
+    library: Option<&crate::maker_cad::Library>,
+    part: Key,
+    actions: &mut Vec<Action>,
+) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     if model.views.machine_hidden() {
         return;
@@ -315,6 +339,31 @@ pub fn cad_file(ui: &mut Ui, model: &Model, scene: &Scene, part: Key, actions: &
         }
         if ui.small_button(tr("ui-mesh-remove")).clicked() {
             ask(CadPick::Remove(part));
+        }
+    });
+    // The maker's own model of the part the config names.
+    let named = crate::maker_cad::named(&model.config, &model.session.motors);
+    let count = scene.parts.iter().filter(|p| p.id == id).count();
+    let Some(named) = crate::maker_cad::of(&named, id, nth, count) else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(&named.number);
+        if let Some(page) = crate::maker_cad::page(&named.maker, &named.number) {
+            let hint = format!("{}\n{page}", tr("ui-cad-page-hint"));
+            if ui.small_button(tr("ui-cad-page")).on_hover_text(hint).clicked() {
+                ask(CadPick::Page(page));
+            }
+        }
+        if ui.small_button(tr("ui-cad-folder")).on_hover_text(tr("ui-cad-folder-hint")).clicked() {
+            ask(CadPick::Folder);
+        }
+        if let Some(library) = library {
+            let found = library.find(&named.number).filter(|_| entry.is_none());
+            let shown = found.unwrap_or(&library.dir).to_string_lossy().into_owned();
+            let key = if found.is_some() { "ui-cad-found" } else { "ui-cad-not-found" };
+            ui.label(RichText::new(tr(key)).small().color(dim())).on_hover_text(shown);
+            if ui.small_button(tr("ui-cad-folder-off")).clicked() {
+                ask(CadPick::NoFolder);
+            }
         }
     });
 }

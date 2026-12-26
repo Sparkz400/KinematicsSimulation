@@ -82,7 +82,7 @@ decides whether `Sim::spare` can be it.
 ### When `start_s` counts, and what a trip does to an analysis
 
 `start_s` is simulated time since `Sim::new` in `run`, `stop` and the app. In the cycle analyses (`verdicts`, MCP
-`analyze_cycle`), which measure the second pass and abort at 600 s (`analyse_cycle_with`, `analysis.rs:1365`), it counts
+`analyze_cycle`), which measure the second pass and abort at 600 s (`analyse_cycle_with`, `analysis/cycle.rs`), it counts
 the same (spike 5, 2026-12-12: the analysis does not restart the clock, it runs `StartCycle` and warm-up passes first), so
 a fault that is to be in the measured pass has `start_s` 0 or after the warm-up, and one that begins mid-way lands in a pass
 the analysis does not judge. A later phase may add a `from_measured_pass` switch; not built. A trip drops the cycle

@@ -19,16 +19,16 @@ fn entry() -> &'static MachineEntry {
 }
 
 /// The friction feedforward of the servo X passes through the cylinders' wrapper (which gave 0). By hand at 1 m/s with the
-/// 0.5 kg part held: the guide (15 N x (200 + 6 g) / (200 + 5.5 g) + 20 N s/m x 1 m/s) x 0.02 m / (5 x 0.95) = 0.148588 N m,
-/// the motor shaft at 250 rad/s 0.02 + 1e-4 x 250 = 0.045 N m.
+/// 0.5 kg part held: the guide (15 N x (200 + 6 g) / (200 + 5.5 g) + 20 N s/m x 1 m/s) x 19.8944 mm / (5 x 0.95) = 0.147804 N m,
+/// the motor shaft at 251.327 rad/s 0.02 + 1e-4 x 251.327 = 0.045133 N m.
 #[test]
 fn the_servo_x_s_friction_passes_through() {
-    let machine = (entry().build)(&entry().config()).unwrap();
+    let machine = (entry().build)(&sim_core::testkit::by_hand(entry().config())).unwrap();
     let (mut steady, mut planned) = ([0.0], [0.0]);
     machine.steady_friction(&[0.5], &[1.0], &mut steady);
     machine.planned_friction(&[0.5], &[1.0], &[0.0], 1e-3, &mut Vec::new(), &mut planned);
     for torque in [steady[0], planned[0]] {
-        assert!((torque - 0.193588).abs() < 1e-6, "{steady:?} {planned:?}");
+        assert!((torque - 0.192936).abs() < 1e-6, "{steady:?} {planned:?}");
     }
 }
 
@@ -146,6 +146,7 @@ fn halving_the_step_leaves_the_stroke_time() {
     let times = |substeps: u32| {
         let mut cfg = entry().config();
         cfg.set_text(&format!("sim.substeps = {substeps}")).unwrap();
+        cfg.set_text("sim.step_tolerance = 0.0").unwrap();
         let rows = run(&cfg, 3.0, &["cylinder.z.stroke_time_extend", "cylinder.z.stroke_time_retract"]);
         rows.last().unwrap().clone()
     };
@@ -169,14 +170,14 @@ fn a_cylinder_too_stiff_for_the_step_is_refused_in_a_file() {
 
 /// The cylinder laid along X (0 degrees), free of friction and of the part, the drives off and the brake open: what it
 /// pushes forwards the carriage gives way backwards. Along X the belt axis is rigid here (effects.belt_stretch off) and
-/// heavy: 5.5 kg of carriage (the 0.5 kg the rod moves among them), 0.26 kg of belt (2.6 m), and the rotor's 0.3e-4 kg
-/// m^2 through 5^2 and the pulley's 1e-4 kg m^2 over (0.02 m)^2 = 2.125 kg: 7.885 kg. The momentum stays 0, so when the
-/// rod has gone its 100 mm out the carriage has gone 100 * 0.5 / 7.885 = 6.341 mm back (in proportion to the 0.9 mm
+/// heavy: 5.5 kg of carriage (the 0.5 kg the rod moves among them), 0.208 kg of belt (2.6 m), and the rotor's 0.3e-4 kg
+/// m^2 through 5^2 and the pulley's 1e-4 kg m^2 over (19.8944 mm)^2 = 2.148 kg: 7.856 kg. The momentum stays 0, so when the
+/// rod has gone its 100 mm out the carriage has gone 100 * 0.5 / 7.856 = 6.365 mm back (in proportion to the 0.9 mm
 /// more that the end stops give way); without effects.cylinder_reaction it stands.
 #[test]
 fn a_cylinder_along_its_carriage_pushes_it_back() {
     let moved = |reaction: bool| {
-        let mut cfg = entry().config();
+        let mut cfg = sim_core::testkit::by_hand(entry().config());
         for change in [
             "cylinder_z.incline_deg = 0.0",
             "start.pose = [0.5]",
@@ -206,8 +207,38 @@ fn a_cylinder_along_its_carriage_pushes_it_back() {
     };
     let (back, rod) = moved(true);
     println!("{back} m, rod {rod} m");
-    assert!((rod - 0.1).abs() < 2e-3 && (back / (-rod * 0.5 / 7.885) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
+    assert!((rod - 0.1).abs() < 2e-3 && (back / (-rod * 0.5 / 7.856) - 1.0).abs() < 2e-3, "{back} m, rod {rod} m");
     assert!(moved(false).0.abs() < 1e-9);
+}
+
+/// A segment that gives a valve its command or waits for a sensor is arrived at, also with corner blending on and
+/// no dwell: blended over, the cylinder never got its command. The cylinder is out before the carriage leaves 0.3 m.
+#[test]
+fn a_segment_that_commands_a_valve_is_not_blended_over() {
+    for (given, way) in [("0.0", "blending"), ("0.05", "a dwell of 50 ms")] {
+        let mut cfg = entry().config();
+        cfg.set_text("effects.corner_blending = true").unwrap();
+        cfg.set_text(&format!(
+            "cycle.segment = [\
+             {{ target = [0.3], dwell_s = {given}, payload = true, valves = {{ z = 'extend' }}, wait = ['z.extended'] }}, \
+             {{ target = [0.9], dwell_s = 0.05, payload = true }}, \
+             {{ target = [0.1], dwell_s = 0.05, payload = true, valves = {{ z = 'retract' }}, wait = ['z.retracted'] }}]"
+        ))
+        .unwrap();
+        let mut sim = Sim::new(entry(), &cfg).unwrap();
+        let at = |id: &str| sim.signal_index(id).unwrap();
+        let (x, rod) = (at("axis.x.position"), at("cylinder.z.position"));
+        sim.command(Command::StartCycle).unwrap();
+        let (mut row, mut out) = (Vec::new(), None);
+        while sim.time() < 4.0 && out.is_none() {
+            sim.step();
+            assert!(sim.control.dwell_progress().is_none_or(|done| (0.0..=1.0).contains(&done)));
+            row.clear();
+            sim.sample(&mut row);
+            out = (row[x] > 0.35).then_some(row[rod]);
+        }
+        assert!(out.is_some_and(|out| out > 0.09), "with {way} the rod is {out:?} m out past the segment");
+    }
 }
 
 /// What the cylinder's pushes take out of the carriage is a row of its energy budget, which closes with them.
@@ -259,7 +290,43 @@ fn a_servo_pneumatic_axis_follows_its_setpoint_and_its_margins_tell_when_it_cann
     assert!(of(&hard, "cylinder-accuracy") > 5e-4);
 }
 
-/// The same axis on a frame that gives way along z (100 kg on 2.5e7 N/m, 80 Hz): the loop has its setpoint there too, and the
+/// The hydraulic Z (machines/hydraulic-axis.toml) passes every check, and the checks tell the faults of a design: on edges equal on both
+/// sides of a cylinder of 2:1 the hanging load sucks the cap side below ambient pressure going down, by hand: with q1 = (A1 / A2) q2,
+/// 100 bar - p1 = 4.31 p2 (gauge) and p2 A2 - p1 A1 = m g = 1079 N, p1 = -9.6 bar, which the oil cannot hold; and going up it asks the valve
+/// for more than it has. With an accumulator of next to nothing and a tenth of the pump the supply gives way. The pump's work over a
+/// cycle covers what the load took.
+#[test]
+fn a_hydraulic_axis_passes_and_its_checks_tell_a_wrong_valve_and_a_small_supply() {
+    let entry = file("hydraulic-axis.toml");
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
+    let failed: Vec<_> = verdicts(&cfg, &load).unwrap().into_iter().filter(|v| !v.ok).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    // The highest of a signal over a stroke down and up again.
+    let highest = |edits: &[&str], id: &str| {
+        let mut cfg = cfg.clone();
+        edits.iter().for_each(|e| cfg.set_text(e).unwrap());
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let at = sim.signal_infos().iter().position(|s| s.id == id).unwrap();
+        let (mut most, mut row) = (0f64, Vec::new());
+        for z in [0.17, 0.03] {
+            sim.command(Command::MoveTo(vec![0.1, z])).unwrap();
+            sim.run(1.2, |sim| {
+                sim.sample_base(&mut row);
+                most = most.max(row[at]);
+            });
+        }
+        most
+    };
+    let (suction, dip) = ("cylinder.z.suction", "cylinder.z.supply_dip");
+    let equal = highest(&["cylinder_z.valve_rod_share = 1.0", "cylinder_z.valve_flow_l_min = 12.0"], suction);
+    let small = highest(&["cylinder_z.pump_flow_l_min = 1.0", "cylinder_z.accumulator_volume_m3 = 0.0"], dip);
+    println!("suction {equal}, dip {small}");
+    assert_eq!((highest(&[], suction), highest(&[], dip)), (0.0, 0.0));
+    assert!(equal > 0.5 && small > 0.1, "suction {equal}, dip {small}");
+}
+
+/// The servo-pneumatic axis on a frame that gives way along z (100 kg on 2.5e7 N/m, 80 Hz): the loop has its setpoint there too, and the
 /// rod's momentum is the frame's. Halfway through a stroke of 80 mm it goes at its 0.3 m/s with 2.5 kg, so the frame's spring
 /// has taken an impulse of 0.75 N s, less what the frame itself still moves with (2 %); at the end the rod stands and it is
 /// 0 again. Without effects.cylinder_reaction the frame feels nothing.
@@ -306,11 +373,13 @@ fn a_servo_pneumatic_axis_pushes_the_frame_that_carries_it() {
 
 /// Its pushes on a frame that gives way along x and z and tilts are in the energy budget: on a frame the machine feels
 /// (effects.base_reaction) with what they do to it, on one it does not feel, whose energy no row has, without. To 1e-6 of the
-/// supply: the row itself is 6e-6 of it, so one left out or taken twice shows.
+/// supply: the row itself is 6e-6 of it, so one left out or taken twice shows. Without the servo X's drag, lost motion and
+/// stiction (`by_hand`): their losses over whole base steps leave 2.1e-6 open, 1.8e-7 with `sim.step_tolerance = 0`, 1.1e-7
+/// without the lost motion alone.
 #[test]
 fn the_energy_budget_closes_with_a_cylinder_on_a_frame_that_gives_way() {
     let entry = file("servo-pneumatic-axis.toml");
-    let shipped = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    let shipped = sim_core::testkit::by_hand(sim_components::catalog::resolve(entry, &entry.config()).unwrap());
     for felt in [false, true] {
         let mut cfg = shipped.clone();
         for change in [
@@ -377,19 +446,17 @@ fn a_cylinder_on_a_switching_valve_is_no_tool_axis() {
 /// machine files).
 #[test]
 fn every_key_of_the_cylinder_has_an_entry_in_every_language() {
+    use sim_components::pneumatic::{EFFECTS, TABLE, oil, servo};
     let entry = file("servo-pneumatic-axis.toml");
-    let sim = Sim::new(entry, &entry.config()).unwrap();
-    let mut keys: Vec<String> = sim
-        .signal_infos()
-        .into_iter()
-        .filter(|s| s.id.starts_with("cylinder."))
-        .flat_map(|s| [s.owner_key, s.quantity_key])
-        .collect();
-    keys.extend(sim.machine.rating_checks().iter().map(|c| format!("check-{}", c.check)));
-    keys.extend(sim_components::pneumatic::EFFECTS.map(|e| format!("effect-{e}")));
-    use sim_components::pneumatic::{TABLE, servo};
-    let table: toml::Table = [TABLE, servo::VALVE_TABLE, servo::LOOP_TABLE].concat().parse().unwrap();
-    keys.extend(table.keys().map(|k| format!("param-{k}")));
+    let mut keys: Vec<String> = EFFECTS.iter().chain(&oil::EFFECTS).map(|e| format!("effect-{e}")).collect();
+    for (entry, own) in [(entry, TABLE), (file("hydraulic-axis.toml"), oil::TABLE)] {
+        let sim = Sim::new(entry, &entry.config()).unwrap();
+        let signals = sim.signal_infos().into_iter().filter(|s| s.id.starts_with("cylinder."));
+        keys.extend(signals.flat_map(|s| [s.owner_key, s.quantity_key]));
+        keys.extend(sim.machine.rating_checks().iter().map(|c| format!("check-{}", c.check)));
+        let table: toml::Table = [own, servo::VALVE_TABLE, servo::LOOP_TABLE].concat().parse().unwrap();
+        keys.extend(table.keys().map(|k| format!("param-{k}")));
+    }
     keys.extend(["error-cylinder-unstable", "error-cylinder-turned", "error-cylinder-valve"].map(String::from));
     for lang in sim_machines::LANGUAGES {
         let tr = sim_machines::translations(lang, entry);

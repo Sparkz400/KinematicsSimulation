@@ -579,6 +579,12 @@ impl DriveParams {
         };
         // The switches below read as off where a config has none, as those above.
         let stall_current = if switched("iron_loss")? { cfg.positive("motor.stall_current_a")? } else { 0.0 };
+        // An induction motor's is its own value: its rated and static data do not tell it.
+        let induction_iron = match &motor {
+            Motor::Induction(_) if stall_current > 0.0 => Some(cfg.non_negative("motor.rated_iron_loss_w")?),
+            Motor::Induction(_) => Some(0.0),
+            _ => None,
+        };
         let rated_current = cfg.positive("motor.rated_current_a")?;
         let rated_rise = cfg.positive("motor.rated_temperature_rise_k")?;
         let magnet_coefficient =
@@ -627,17 +633,22 @@ impl DriveParams {
             // Copper at the rated rise; a rated current above the stall current (a misprint, see catalog) gives no iron loss.
             // With two nodes the iron heats the housing, whose rise the winding sees, (1 - s) R of the whole R: so it
             // takes 1 / (1 - s) the heat to bring the rated point to the rated rise (`settled_rise`).
-            iron_loss_rated: resistance
-                * (1.0 + COPPER * rated_rise)
-                * (stall_current * stall_current - rated_current * rated_current).max(0.0)
-                / thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share),
+            iron_loss_rated: induction_iron.unwrap_or(
+                resistance
+                    * (1.0 + COPPER * rated_rise)
+                    * (stall_current * stall_current - rated_current * rated_current).max(0.0)
+                    / thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share),
+            ),
             iron_drag_rated,
-            // An induction motor's rotor heats it too: at the rated point the copper loss of both brings it to its rated
-            // rise, as the stall current's alone would (Drive::thermal_current).
+            // An induction motor's rotor and iron heat it too: at the rated point the loss of all three brings it to its rated
+            // rise, as the stall current's alone would (Drive::thermal_current). With two nodes the winding sees (1 - s) of
+            // what heats the housing (`Drive::housing_loss`).
             stall_current: match &motor {
                 Motor::Induction(m) => {
                     let warm = resistance * (1.0 + COPPER * rated_rise);
-                    (m.rated_copper_loss(warm) / warm).sqrt()
+                    let [stator, rotor] = m.rated_copper_loss(warm);
+                    let seen = thermal_nodes.map_or(1.0, |n| 1.0 - n.winding_share);
+                    ((stator + seen * (rotor + induction_iron.unwrap_or(0.0))) / warm).sqrt()
                 }
                 _ if stall_current > 0.0 => stall_current,
                 _ => rated_current,
@@ -773,6 +784,11 @@ impl DriveParams {
     /// This is the heat the winding's thermal model takes (`Drive::iron_loss`, `iron_heating`); the power the shaft loses
     /// to the same losses follows the same law from the printed torque gap (`iron_drag`).
     pub fn iron_loss_at(&self, speed: f64) -> f64 {
+        if let Motor::Induction(m) = &self.motor {
+            // At the flux a plan runs it with: the rated one up to the rated frequency, then falling with 1 / speed.
+            let frequency = m.pole_pairs * speed.abs() / m.rated_frequency;
+            return self.iron_loss_rated * frequency.powf(1.5) / frequency.max(1.0).powi(2);
+        }
         if self.iron_loss_rated == 0.0 {
             0.0
         } else {
@@ -1556,6 +1572,8 @@ pub struct Drive {
     /// effects.motor_thermal_nodes 1 / (1 - s) of the one node's (`DriveParams::iron_loss_rated`): the heat that brings
     /// the winding to the rated rise through the housing, not a second measure of the motor's losses.
     pub iron_loss: f64,
+    /// An induction motor's part of `copper_loss` in the rotor's bars, W.
+    pub rotor_loss: f64,
     /// With a back-EMF constant other than the torque constant (`DriveParams::ke`): the electrical power the winding takes
     /// beyond the copper loss, the winding's stored energy and the shaft power over the last step, (kE - kt) i w, W. It
     /// is booked as a loss of its own in the energy budget (the magnets' and iron's, which the maker's two constants
@@ -1786,9 +1804,20 @@ impl Drive {
     /// current; for an induction motor, whose rotor is heated too, sqrt(copper loss / R_s).
     pub fn thermal_current(&self, p: &DriveParams) -> f64 {
         match p.motor {
-            Motor::Induction(_) => (self.copper_loss / self.winding_resistance(p)).sqrt(),
+            Motor::Induction(_) => ((self.copper_loss - self.rotor_part(p)) / self.winding_resistance(p)).sqrt(),
             _ => self.phase_current(),
         }
+    }
+
+    /// What heats the stator and housing from outside the winding, W: the iron loss, and with effects.motor_thermal_nodes
+    /// an induction motor's rotor, whose heat goes through the air gap and the bearings.
+    pub fn housing_loss(&self, p: &DriveParams) -> f64 {
+        self.iron_loss + self.rotor_part(p)
+    }
+
+    /// The rotor's share of the copper loss that does not heat the winding: none with one node, which takes it all.
+    fn rotor_part(&self, p: &DriveParams) -> f64 {
+        if p.thermal_nodes.is_some() { self.rotor_loss } else { 0.0 }
     }
 
     /// The speed the velocity loop measured at its last cycle, filtered.
@@ -2013,16 +2042,27 @@ impl Drive {
                 // axis has no more than the rest of the circle, so that no state needs more than U.
                 let lag = 1.0 - (-p.current_cycle * p.current_kp / fw.d_inductance).exp();
                 let free = steady_d + fw.d_inductance * lag * (wanted_d - self.d_current) / p.current_cycle;
-                let u_d = free.clamp(-max_voltage, max_voltage);
+                // The phase current's circle on the references, as a drive limits its current reference vector:
+                // i_q,ref within what the d setpoint leaves of it. The currents follow through the loop.
+                let q_most = (limit * limit - wanted_d * wanted_d).max(0.0).sqrt();
+                setpoint = setpoint.clamp(-q_most, q_most);
+                // Back towards less weakening while braking, that voltage adds to the reactance's: only what the q axis
+                // leaves of the circle goes there, at the least what holds i_d. With all of it the q axis had none against
+                // the back-EMF, and the braking current ran away past the limit.
+                let most = if wanted_d > self.d_current {
+                    let coupling = w * fw.d_inductance * self.d_current;
+                    let q_wanted = self.q_voltage_wanted(p, speed, setpoint - measured, coupling);
+                    let room = (max_voltage * max_voltage - q_wanted * q_wanted).max(0.0).sqrt();
+                    room.max(steady_d.abs()).min(max_voltage)
+                } else {
+                    max_voltage
+                };
+                let u_d = free.clamp(-most, most);
                 if u_d == free {
                     self.d_current += lag * (wanted_d - self.d_current);
                 } else {
                     self.d_current += (u_d - steady_d) * p.current_cycle / fw.d_inductance;
                 }
-                // The phase current's circle on the references, as a drive limits its current reference vector:
-                // i_q,ref within what the d setpoint leaves of it. The currents follow through the loop.
-                let q_most = (limit * limit - wanted_d * wanted_d).max(0.0).sqrt();
-                setpoint = setpoint.clamp(-q_most, q_most);
                 (w * fw.d_inductance * self.d_current, u_d)
             }
             None => {
@@ -2041,17 +2081,23 @@ impl Drive {
         self.d_voltage = u_d;
         let error = setpoint - measured;
         self.iron_loss = p.iron_loss_at(speed);
-        // The drive adds the back-EMF it expects at this speed, as real drives do. Without that the
-        // integrator would have to follow every speed change, at the slow pace of L / R.
-        let back_emf = p.back_emf(self.current, speed) + coupling;
         let gain = self.current_gain();
-        let wanted = gain * p.current_kp * error + self.current_integral + back_emf;
+        let wanted = self.q_voltage_wanted(p, speed, error, coupling);
         let limited = wanted.clamp(-q_voltage, q_voltage);
         self.voltage = delayed(&mut self.voltage_queue, limited, p.current_delay);
         // Anti-windup: the integrator stops while the bus voltage is used up.
         if wanted == limited {
             self.current_integral += gain * p.current_ki * error * p.current_cycle;
         }
+    }
+
+    /// The voltage the q axis's PI asks for before the limit, `coupling` the d current's reactance. The drive adds the
+    /// back-EMF it expects at this speed, as real drives do. Without that the integrator would have to follow every speed
+    /// change, at the slow pace of L / R.
+    fn q_voltage_wanted(&self, p: &DriveParams, speed: f64, error: f64, coupling: f64) -> f64 {
+        self.current_gain() * p.current_kp * error
+            + self.current_integral
+            + (p.back_emf(self.current, speed) + coupling)
     }
 
     /// The winding's resistance over the next base step: at the temperature the step starts with.
@@ -2107,6 +2153,13 @@ impl Drive {
         // A drive just enabled without the DC link simulated draws its winding's first L i^2 / 2 from the supply here.
         (self.power, self.copper_loss, self.shaft_power, self.discharge_power) =
             ((electrical + std::mem::take(&mut self.enable_energy)) / dt, copper / dt, work / dt, 0.0);
+        if matches!(p.motor, Motor::Induction(_)) {
+            // The converter feeds the iron loss too: a resistance beside the magnetizing branch, whose current is left out.
+            self.emf_loss = self.iron_loss;
+            self.power += self.iron_loss;
+            let stator = 3.0 * self.winding_resistance(p) * self.current * self.current;
+            self.rotor_loss = (self.copper_loss - stator).max(0.0);
+        }
         // A DC link of its own. A shared one is stepped once all drives have had this step (`shared_dc_link`).
         if p.dc_link && !p.shared_dc_link {
             self.own_dc_link(p);
@@ -2153,7 +2206,7 @@ impl Drive {
             0.0,
             if matches!(p.motor, Motor::Servo) { p.iron_loss_at(speed) } else { 0.0 },
         );
-        (self.torque, self.emf_loss) = (-drag, drag * speed);
+        (self.torque, self.emf_loss, self.rotor_loss) = (-drag, drag * speed, 0.0);
         self.warm(p);
         self.load_power_unit(p);
         if p.dc_link {
@@ -2192,7 +2245,8 @@ impl Drive {
     /// + P_iron R. With one node the iron loss (effects.iron_loss) adds to the copper loss.
     fn warm(&mut self, p: &DriveParams) {
         if p.heating {
-            let (heating, iron) = (p.iron_heating(self.copper_loss), p.iron_heating(self.iron_loss));
+            let iron = p.iron_heating(self.housing_loss(p));
+            let heating = p.iron_heating(self.copper_loss - self.rotor_part(p));
             let dt = p.current_cycle;
             match &p.thermal_nodes {
                 None => {
@@ -3222,6 +3276,44 @@ pub(crate) mod tests {
         }
     }
 
+    /// An abrupt stop from the top speed keeps to the motor's torque. The rack axis's 1FK2105-4AF (R 2.661 Ohm, L 34.89 mH
+    /// in both axes, 4 pole pairs, kE 1.1807 V s/rad, 1.0753 N m/A unsaturated, 15 N m at its 18 A) gets -15 N m while its
+    /// speed falls from 331 to 268 rad/s in 2.5 ms and its feedback lifts the DC link from 540 V to 612 V (sqrt(3/2) of it:
+    /// 661 V to 750 V for the winding), as recorded on the machine. By hand at the end, at 18 A and no d current: the
+    /// reactance takes 4 * 268 rad/s * 34.89 mH * 18 A = 673 V, the q axis 1.1807 * 268 - 2.661 * 18 = 269 V, together
+    /// 725 V. The inverter has the voltage to hold -15 N m, so it settles there and never gives more; the phase current
+    /// passes 18 A by 4 % while the d current of the higher speed is still leaving. With the d axis first on the voltage
+    /// circle on its way back to 0 the q axis had none against the back-EMF, and the current ran away to 25 A, 21 N m.
+    #[test]
+    fn an_abrupt_stop_from_the_top_speed_keeps_to_the_motors_current() {
+        let mut p = DriveParams {
+            kt: 1.07527,
+            ke: 1.1807,
+            resistance: 2.661,
+            inductance: 0.03489,
+            pole_pairs: 4.0,
+            field_weakening: Some(FieldWeakening { pole_pairs: 4.0, d_inductance: 0.03489 }),
+            saturation: 1.0 - 0.83333 / 1.07527,
+            max_current: 18.0,
+            peak_torque: 15.0,
+            current_kp: 139.6,
+            current_ki: 139.6 / 0.01311,
+            current_delay: 1,
+            ..params()
+        };
+        let mut d = Drive { torque_command: -15.0, ..Drive::default() };
+        let (mut current, mut torque) = (0.0f64, 0.0f64);
+        for step in 0..800 {
+            let fallen = (step as f64 / 40.0).min(1.0);
+            p.max_voltage = 661.0 + 89.0 * fallen;
+            d.current_loop(&p, 331.0 - 63.0 * fallen);
+            current = current.max(d.phase_current());
+            torque = torque.max(d.torque.abs());
+        }
+        assert!((d.torque + 15.0).abs() < 0.02 && d.d_current.abs() < 0.05, "{} N m, {} A", d.torque, d.d_current);
+        assert!(current <= 18.0 * 1.05 && torque <= 15.0 * 1.001, "{current} A, {torque} N m");
+    }
+
     /// The magnets' flux with the thermal nodes is 1 at the rated state: the housing then stands at (1 - s) of the
     /// winding's rated rise, 0.75 * 100 K = 75 K for s = 0.25 (the winding's rise 100 K was what the flux compared).
     #[test]
@@ -3413,7 +3505,7 @@ pub(crate) mod tests {
     }
 
     /// The voltage-limit torque of the d-q model against a hand calculation, for the 1FK2205-4AF as the catalogue puts it
-    /// on a 400 V line: kt = 6 N m / 4.7 A = 1.27660 N m/A, R = 2 Ohm (the config's estimate), 4 pole pairs, L_d = L_q =
+    /// on a 400 V line: kt = 6 N m / 4.7 A = 1.27660 N m/A, R = 2 Ohm (the estimate until 24 December 2026), 4 pole pairs, L_d = L_q =
     /// kt^2 / (2 * 4 * 13 N m) = 15.670 mH from Siemens' maximum short-circuit braking torque (`catalog::apply_motor`),
     /// 15.1 A, and the DC link of 540 V: the winding gets sqrt(3/2) * 540 = 661.38 V. At 600 rad/s the back-EMF alone,
     /// 765.96 V, is above it: without a d current no torque (and the old fade from 314.16 to 518.07 rad/s none either).

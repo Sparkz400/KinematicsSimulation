@@ -248,7 +248,7 @@ fn stiff_belt_converges_to_the_rigid_reference() {
     let travel = |edit: &[&str], substeps: u32| {
         let mut all = vec!["effects.gearbox_backlash = false"];
         all.extend(edit);
-        let m = machine(ENTRY.config(), &all);
+        let m = machine(sim_core::testkit::by_hand(ENTRY.config()), &all);
         let mut run = PulseRun::new(&m, DT, 1.0, 0.1);
         run.substeps = substeps;
         let start = run.tool_pos()[0];
@@ -1166,8 +1166,8 @@ fn a_bound_on_the_moved_mass_gives_the_hand_calculated_band_and_fails_the_verdic
 
     // The bounds of a config are read from its [bounds]; one on a value the config does not have is refused.
     assert!(bounds(&ENTRY.config()).unwrap().contains(&("friction_x.coulomb_n".to_string(), 10.0, 20.0)));
-    let typo =
-        Config::parse(&ENTRY.default_config.replace("[bounds]\n", "[bounds]\nmass.cariage_kg = [3.0, 5.0]\n")).unwrap();
+    let typo = Config::parse(&ENTRY.default_config.replace("\n[bounds]", "\n[bounds]\nmass.cariage_kg = [3.0, 5.0]\n"))
+        .unwrap();
     assert_eq!(bounds(&typo).unwrap_err().detail(), "mass.cariage_kg");
 }
 
@@ -1188,7 +1188,7 @@ fn a_float_key_written_whole_is_not_a_count() {
     set_config_text(&ENTRY, &mut cfg, "mass.carriage_kg=4.5").unwrap();
     assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
     // Hand calculation: the band [3.5, 5] around 4 is a fraction, which a count would refuse; set_bounded keeps 3.5.
-    let banded = whole.replace("[bounds]\n", "[bounds]\nmass.carriage_kg = [3.5, 5]\n");
+    let banded = whole.replace("\n[bounds]", "\n[bounds]\nmass.carriage_kg = [3.5, 5]\n");
     let mut cfg = load_config(&ENTRY, &banded).unwrap();
     assert!(bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 3.5, 5.0)));
     set_bounded(&mut cfg, "mass.carriage_kg", 3.5).unwrap();
@@ -1364,7 +1364,7 @@ fn the_optimiser_at_the_worst_corner_steps_back_to_a_setting_that_passes_there()
 /// puts into the DC link), within 3 % (the copper loss of the starts falls too, some 0.03 J).
 #[test]
 fn a_lower_acceleration_takes_the_hand_calculated_braking_energy_less_from_the_supply() {
-    use sim_components::analysis::supply_energy;
+    use sim_components::analysis::link_energy;
     let run = |a: f64| {
         let mut cfg = ideal_rigid();
         for e in [
@@ -1375,7 +1375,7 @@ fn a_lower_acceleration_takes_the_hand_calculated_braking_energy_less_from_the_s
             cfg.set_text(&e).unwrap();
         }
         let load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
-        (load.motors[0].energy_regenerated, supply_energy(&cfg, &load))
+        (load.motors[0].energy_regenerated, link_energy(&cfg, &load))
     };
     // The peak speed of the triangle: v^2 + (a^2/j) v - a d = 0.
     let kinetic = |a: f64| {
@@ -1434,13 +1434,13 @@ fn a_warm_path_pass_starts_from_the_machines_start_state() {
     assert_eq!(figures(&warm), figures(&second));
 }
 
-/// The energy from the supply (`supply_energy`, from the drives' sums) against the DC link's own books (the energy
+/// The energy from the supply (`link_energy`, from the drives' sums) against the DC link's own books (the energy
 /// budget): what the rectifier or line module drew from the line, less what the mains got back and what the capacitors
 /// hold more at the end. With the DC link and the regenerative supply (efficiency 0.98 both ways, the line module's loss
 /// counted on both) and with the DC link alone (the rectifier's loss on what it draws).
 #[test]
 fn the_supply_energy_closes_with_the_dc_links_books() {
-    use sim_components::analysis::supply_energy;
+    use sim_components::analysis::link_energy;
     for regenerative in [true, false] {
         let mut cfg = ideal_rigid();
         for e in [
@@ -1454,7 +1454,7 @@ fn the_supply_energy_closes_with_the_dc_links_books() {
         let budget = load.budget.as_ref().unwrap();
         let row = |id: &str| budget.rows.iter().filter(|r| r.id == id).map(|r| r.energy).sum::<f64>();
         let books = budget.supply - row("mains") - row("capacitors");
-        let ours = supply_energy(&cfg, &load);
+        let ours = link_energy(&cfg, &load);
         assert!(row("line_module") > 0.0 && (row("mains") > 0.0) == regenerative, "{:?}", budget.rows);
         assert!((ours - books).abs() < 1e-6 * books.abs(), "{regenerative}: {ours} J against the books' {books} J");
     }
@@ -1525,7 +1525,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
             cfg.set_text(&format!("{path} = {:?}", cfg.f64(path).unwrap() * factor)).unwrap();
         }
     };
-    let mut truth = ENTRY.config();
+    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
     scale(&mut truth, &["mass.carriage_kg", "mass.payload_kg"], 1.25);
     scale(&mut truth, &coulomb, 1.4);
     scale(&mut truth, &viscous, 1.3);
@@ -1533,7 +1533,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
     let trace = noisy_trace(&truth, &mut Noise(1), NOISE);
 
     // Stage 1, the rigid values. The lumped mass of the config: 6 kg plus pulley, rotor and belt.
-    let mut cfg = ENTRY.config();
+    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
     let fit = fit_rigid(&ENTRY, &cfg, &trace).unwrap()[0].clone().unwrap();
     let m_total = 6.0 + (1.0e-4 + 25.0 * 0.3e-4 + 0.1 * 2.6 * 0.02 * 0.02) / (0.02 * 0.02);
     assert!((fit.config[0] - m_total).abs() < 0.03 * m_total, "config mass {} kg, by hand {m_total} kg", fit.config[0]);
@@ -1968,6 +1968,68 @@ fn a_time_optimal_line_under_an_rms_limit_takes_the_hand_calculated_least_loss_t
     // Without the switch the plan takes what the motor gives.
     cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
     assert!(planned(&cfg, "line,0.9").1 < 0.8 * by_hand);
+}
+
+/// The guide's life as a limit over the cycle: the carriage's weight, F = 4 kg * 9.80665 m/s^2 = 39.227 N, rests on it
+/// all the way, so its life, (C / F)^3 * 50 km of travel (ball guides), is one of distance alone. At C = 373.6 N that is
+/// 9.5241^3 * 50 km = 43 197 km, and 20 000 h of it allow a mean speed of 43 197 000 m / 72 000 000 s = 0.59995 m/s: 0.8 m
+/// of line and its 0.3 s of rest take 1.3334 s, the line 1.0334 s. The plan aims 1 % below the limit (`cycle::AIM`): at
+/// most 2 % of the period slower, never quicker. Without the limit it takes under 0.8 s.
+#[test]
+fn a_time_optimal_line_under_a_guides_life_takes_the_hand_calculated_time() {
+    let mut cfg = ideal_rigid_quick();
+    cfg.set_text("ratings.guide_dynamic_load_rating_n = 373.6").unwrap();
+    let mean = (373.6 / (4.0 * 9.80665f64)).powi(3) * 50e3 / (20000.0 * 3600.0);
+    let by_hand = 0.8 / mean - 0.3;
+    assert!((by_hand - 1.0334).abs() < 1e-4, "{by_hand}");
+    let (points, time) = planned(&cfg, "line,0.9");
+    assert!(time > by_hand - 1e-3 && time < by_hand + 0.02 * (by_hand + 0.3), "{time} s, by hand {by_hand} s");
+    // The run keeps the life the plan was made for.
+    let load = sim_components::analysis::analyse_trajectory(&mut Sim::new(&ENTRY, &cfg).unwrap(), points).unwrap();
+    let life = sim_components::analysis::guide_life_h(&cfg, &load).unwrap();
+    assert!(life > 20000.0 && life < 20800.0, "{life} h");
+    cfg.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+    assert!(planned(&cfg, "line,0.9").1 < 0.8);
+}
+
+/// The gearbox's rise as a limit over the cycle. Behind the gearbox m = 4 kg + 1e-4 kg m^2 / (0.02 m)^2 = 4.25 kg speed up
+/// to v and brake again: at the efficiency 0.9 the teeth take 1/0.9 - 1 of the kinetic energy m v^2 / 2 on the way in and
+/// 1 - 0.9 of it on the way out, together 0.21111 of it. Through 1.5 K/W a rise D allows m v^2 / 2 * 0.21111 per period
+/// T + 0.3 s at D / 1.5 W. The least time for a top speed v is that of the trapezoid at the motor's full acceleration a,
+/// T = d / v + v / a. At D = 0.5 K and a = 0.8 * 0.5 N m * 5 / 0.02 m / 6.125 kg = 16.33 m/s^2: v = 0.946 m/s and
+/// T = 0.904 s. The plan keeps 5 % of the heat back (`cycle::TORQUE_KEPT`) and aims 1 % below.
+#[test]
+fn a_time_optimal_line_under_a_gearboxs_rise_takes_the_hand_calculated_time() {
+    let mut cfg = ideal_rigid_quick();
+    for e in [
+        "effects.part_heating = true",
+        "effects.gearbox_efficiency = true",
+        "drive.peak_torque_nm = 0.5",
+        "gearbox.efficiency = 0.9",
+        "thermal.gearbox_resistance_k_w = 1.5",
+        "thermal.gearbox_max_rise_k = 0.5",
+    ] {
+        cfg.set_text(e).unwrap();
+    }
+    let a = 0.8 * cfg.f64("drive.peak_torque_nm").unwrap() * 5.0 / 0.02 / 6.125;
+    let time_at = |v: f64| 0.8 / v + v / a;
+    // The top speed at which the heat is used up, by halving.
+    let top = |allowed: f64| {
+        let over = |v: f64| 1.5 * 0.5 * 4.25 * v * v * (1.0 / 0.9 - 0.9) > allowed * (time_at(v) + 0.3);
+        let (mut low, mut high) = (0.01, TOP);
+        for _ in 0..60 {
+            let v = 0.5 * (low + high);
+            if over(v) { high = v } else { low = v }
+        }
+        low
+    };
+    assert!(top(0.5) < 0.95 * TOP, "{} m/s", top(0.5));
+    let (least, kept) = (time_at(top(0.5)), time_at(top(0.5 * 0.99 / 1.05)));
+    let (points, time) = planned(&cfg, "line,0.9");
+    assert!(time > least && (time - kept).abs() < 0.015 * kept, "{time} s, by hand {kept} s ({least} s at the limit)");
+    let load = sim_components::analysis::analyse_trajectory(&mut Sim::new(&ENTRY, &cfg).unwrap(), points).unwrap();
+    let rise = load.part_rises[0].1;
+    assert!(rise < 0.5 && rise > 0.45, "{rise} K");
 }
 
 /// The shipped cycle timed time-optimal with the drive rated 0.16 A, too little for it at full speed: it runs slower,
@@ -2536,7 +2598,7 @@ fn the_scene_point_of_a_tool_pose_is_where_the_scene_draws_the_carriage() {
 fn holding_the_vertical_axis_is_all_gravity() {
     let by_hand = 6.0 * G * 0.02 / 5.0;
     assert!((by_hand - 0.235360).abs() < 1e-6);
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for edit in ["geometry.incline_deg = 90.0", "effects.torque_ripple = false", "effects.tooth_meshing = false"] {
         cfg.set_text(edit).unwrap();
     }
@@ -2577,7 +2639,7 @@ fn the_friction_curve_is_the_formula() {
 /// The rigid model tells none.
 #[test]
 fn the_carriage_mode_is_the_hand_calculated_one_at_two_places() {
-    let m = machine(ENTRY.config(), &[]);
+    let m = machine(hand_config(), &[]);
     for (x, hz, damping) in [(0.5, 65.8222, 0.040299), (0.1, 96.6813, 0.027436)] {
         let modes = m.modes(&[x]);
         assert!(
@@ -2588,7 +2650,7 @@ fn the_carriage_mode_is_the_hand_calculated_one_at_two_places() {
     }
     assert!(rigid(&[]).modes(&[0.5]).is_empty());
     // The clamp holds the belt at the pulley's height, the idler at the far end is as large as the pulley: half a turn.
-    let wraps = machine(ENTRY.config(), &["effects.belt_wrap = true"]).belt_wraps(&[0.3]);
+    let wraps = machine(hand_config(), &["effects.belt_wrap = true"]).belt_wraps(&[0.3]);
     assert!(wraps.len() == 1 && (wraps[0] - std::f64::consts::PI).abs() < 1e-12, "{wraps:?}");
 }
 
@@ -2726,7 +2788,7 @@ fn a_held_force_moves_the_base_and_the_tool_by_force_over_stiffness() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -2761,7 +2823,7 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
 /// than without.
 #[test]
 fn the_friction_feedforward_holds_the_guide_at_the_end_of_a_move() {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     cfg.set_text("effects.friction_feedforward = true").unwrap();
     cfg.set_text("drive.friction_feedforward_model = \"machine\"").unwrap();
     let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
@@ -2914,6 +2976,30 @@ fn the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps
     let free = with_gripper(&cup(63.0 / 60000.0), &["effects.belt_stretch = false"]);
     let unbound = optimise_cycle(&ENTRY, &free, 14).unwrap();
     assert!(found.after.duration > unbound.after.duration + 1e-3, "{:?} against {:?}", found.changes, unbound.changes);
+}
+
+/// The cup's check needs a part that was held: with the held samples gone, as in a run whose pick never came, there is no
+/// "gripper-hold" row of 0 N that passes, and the check is named as never held, a gap in the sign-off.
+#[test]
+fn a_part_that_was_never_held_does_not_pass_the_gripper_s_check() {
+    use sim_components::analysis::{analyse_cycle, verdicts};
+    let cup = "kind = \"vacuum\"\ncup_volume_m3 = 2.0e-5\ngenerator_flow_m3_s = 1.6666666666666666e-4\n\
+               vacuum_pa = 80000.0\nholding_pressure_pa = 60000.0\nvent_flow_m3_s = 6.666666666666667e-4\n\
+               release_pressure_pa = 10000.0\ncup_area_m2 = 1.0e-3\nfriction_coefficient = 0.5\n";
+    let cfg = with_gripper(cup, &[]);
+    let cfg = cfg.to_text().unwrap().replace("[ratings]\n", "[ratings]\ngripper_safety_factor = 1.0\n");
+    let cfg = Config::parse(&cfg).unwrap();
+    let mut load = analyse_cycle(&mut Sim::new(&ENTRY, &cfg).unwrap()).unwrap();
+    for held in [true, false] {
+        if !held {
+            load.held_accelerations.clear();
+        }
+        let rows = verdicts(&cfg, &load).unwrap();
+        assert_eq!(rows.iter().any(|v| v.check == "gripper-hold"), held);
+        let open = sim_components::marks::not_judged(&ENTRY, &cfg, rows.iter().map(|v| (v.check, v.motor))).unwrap();
+        let never = open.iter().find(|n| n.check == "gripper-hold");
+        assert_eq!(never.map(|n| (n.reason, n.is_gap())), (!held).then_some(("not-judged-never-held", true)));
+    }
 }
 
 /// A run stepped from outside with its plots limited (`Tally::limit_plots`, as `kinematics_sim.Sim` does) keeps of the

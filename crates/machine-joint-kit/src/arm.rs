@@ -59,7 +59,7 @@ const BUILTIN: [(&str, &str); 6] = [
     ("builtin:arm-on-track", include_str!("../urdf/arm-on-track.urdf")),
 ];
 
-const AXIS_IDS: [&str; 7] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7"];
+const AXIS_IDS: [&str; 8] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7", "j8"];
 /// The SCARA's tool axes in closed form.
 const SCARA_AXES: [(&str, &str); 4] = [("x", "axis-x"), ("y", "axis-y"), ("z", "axis-z"), ("c", "axis-tool-c")];
 
@@ -71,6 +71,8 @@ pub struct Arm {
     moving: Chain,
     /// Each body's inertial as built, which `set_link_change` changes from.
     built: Vec<Inertial>,
+    /// The number of its first motor among the machine's: 0 but for the second of two arms (`dual`).
+    first: usize,
     g: f64,
     /// The payload in the last body's frame (fixed to it), or on the swing's last body.
     payload: Inertial,
@@ -108,6 +110,8 @@ pub struct Arm {
     bending: Vec<BentLink>,
     /// `link_bending.outer_diameter_m`, per link after its joint, as it is drawn and checked for collisions; empty without.
     tubes: Vec<f64>,
+    /// The tubes' walls (`link_bending.wall_m`).
+    walls: Vec<f64>,
     /// effects.link_bending_reaction: the modes two-way (`Mechanism::flex_coupling`).
     reaction: bool,
     /// The bars that are bodies of their own (`bars`), after the chain's bodies in `with_bars`.
@@ -161,6 +165,9 @@ struct BentLink {
     second: bool,
     /// E I / L^3 int w''^2 (N/m) for a bend, G I_p / L (N m/rad) for a twist.
     stiffness: f64,
+    /// The surface's stress, Pa, for w'' = 1 in units of the tip's deflection over the length squared: E D / (2 L^2); a
+    /// twist's shear per radian of its tip, G D / (2 L).
+    edge: f64,
     damping_ratio: f64,
     kind: FlexKind,
 }
@@ -247,6 +254,11 @@ impl BentLink {
     /// A bend's w at xi along the link.
     fn shape_at(&self, xi: f64) -> f64 {
         xi * xi * (self.shape[0] + self.shape[1] * xi)
+    }
+    /// The stress at xi at the surface the link bends towards (`across`), Pa per unit of a bend's coordinate: that side is
+    /// pressed where the curvature w'' = 2 a + 6 b xi is positive.
+    fn stress_at(&self, xi: f64) -> f64 {
+        -self.edge * (2.0 * self.shape[0] + 6.0 * self.shape[1] * xi)
     }
     /// int w: what an evenly spread load drives a bend with.
     fn share(&self) -> f64 {
@@ -335,6 +347,10 @@ fn bent_links(cfg: &Config, chain: &Chain) -> Result<(Vec<BentLink>, bool), Conf
                 second: false,
                 // G I_p / L, I_p = 2 I of the tube.
                 stiffness: shear * 2.0 * second_moment / length,
+                edge: match kind {
+                    FlexKind::Twist => shear * outer[body] / (2.0 * length),
+                    _ => e * outer[body] / (2.0 * length * length),
+                },
                 damping_ratio,
                 kind: *kind,
             };
@@ -885,19 +901,20 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 /// The arm of `chain`, its joints' gear ratios `ratios`: `build`'s from the URDF file, a machine file's from its joints.
 pub fn build_chain(cfg: &Config, chain: Chain, ratios: Vec<f64>) -> Result<Box<dyn Machine>, ConfigError> {
-    let (arm, joints, axes) = assemble(cfg, chain, ratios)?;
+    let (arm, joints, axes) = assemble(cfg, chain, ratios, 0)?;
     machine(cfg, arm, joints, axes)
 }
 
 /// The arm, its motors' joints (each with its gear's lever and its unit) and its tool axes.
-type Assembled = (Arm, Vec<(RotaryJoint, Option<f64>, &'static str)>, Vec<AxisInfo>);
+pub type Assembled = (Arm, Vec<(RotaryJoint, Option<f64>, &'static str)>, Vec<AxisInfo>);
 
-fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assembled, ConfigError> {
+/// `first` the number of the arm's first motor among the machine's.
+pub fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>, first: usize) -> Result<Assembled, ConfigError> {
     let bars = bars(cfg, &mut chain)?;
     let u = chain.len();
     let coupling = coupling(cfg, u)?;
     let n = coupling.as_ref().map_or(u, |c| c[0].len());
-    if n == 0 || n > MOTOR_IDS.len() {
+    if n == 0 || first + n > MOTOR_IDS.len() {
         return Err(ConfigError::Invalid("arm.urdf_file".into()));
     }
     // The URDF joint that a motor joint is alone in, with its factor: its limits and its kind are the motor joint's.
@@ -923,7 +940,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
     if ratios.len() != n || ratios.iter().any(|x| !(*x > 0.0)) {
         return Err(ConfigError::Invalid("arm.gear_ratios".into()));
     }
-    let owns: Vec<Config> = (0..n).map(|k| motor_config(cfg, MOTOR_IDS[k])).collect::<Result<_, _>>()?;
+    let owns: Vec<Config> = (0..n).map(|k| motor_config(cfg, MOTOR_IDS[first + k])).collect::<Result<_, _>>()?;
     let rack = if cfg.get("rack").is_ok() { Some(RackPinion::from_config(cfg)?) } else { None };
     let screw = if rack.is_none() && prismatic.iter().any(|p| *p) { Some(BallScrew::from_config(cfg)?) } else { None };
     // The gearbox lives take a motor's speed through its own `gearbox.ratio` (`analysis::output_rpm`, the motor's table
@@ -1017,7 +1034,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
             joint.range = if factor > 0.0 { (low / factor, high / factor) } else { (high / factor, low / factor) };
         }
         let unit = if prismatic[k] { "m" } else { "rad" };
-        axes.push(axis(cfg, AXIS_IDS[k], JOINT_KEYS[k], unit, joint.range)?);
+        axes.push(axis(cfg, AXIS_IDS[first + k], JOINT_KEYS[first + k], unit, joint.range)?);
         joints.push((joint, lever, unit));
     }
     bar_springs(cfg, &mut joints)?;
@@ -1072,6 +1089,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
         moving,
         payload,
         swing,
+        first,
         g: gravity(cfg)?,
         attached: true,
         payload_share: 1.0,
@@ -1093,6 +1111,7 @@ fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>) -> Result<Assemble
         tool: Tool::Joints,
         bending,
         tubes: cfg.f64s("link_bending.outer_diameter_m").unwrap_or_default(),
+        walls: cfg.f64s("link_bending.wall_m").unwrap_or_default(),
         reaction,
         bars,
         rocking,
@@ -1205,6 +1224,10 @@ fn payload_about(in_tip: &Inertial, tip_rot: &M3) -> Inertial {
 const ROOM: usize = 10;
 
 impl Arm {
+    /// Whether a payload hangs on its flange.
+    pub fn carries(&self) -> bool {
+        self.attached && self.payload.mass > 0.0
+    }
     /// The dynamics of the chain `moving` and the bars, M_c and h_c over the chain's joints, taken to the mechanism's
     /// joints q (qm = T q): M = T^T M_c T, h = T^T h_c. A bar pinned before the rocking's first body (the crank) turns with
     /// the motor joint alone: it goes by the joints without the rocking, and by T without its column (`Rocking`).
@@ -2262,8 +2285,8 @@ impl Mechanism for Arm {
     fn passive_loss_row(&self) -> Option<(&'static str, &'static str)> {
         self.swing.map(|_| ("payload_swing", "group-payload-swing"))
     }
-    fn loss_row(&self) -> Option<(&'static str, &'static str)> {
-        self.rocking.as_ref().map(|_| ("bar_rocking", "group-bar-rocking"))
+    fn loss_row(&self) -> Option<[&'static str; 3]> {
+        self.rocking.as_ref().map(|_| ["bar_rocking", "group-bar-rocking", "quantity-damping-power"])
     }
     fn loss_power(&self, _q: &[f64], qd: &[f64]) -> f64 {
         let n = self.ratios.len();
@@ -2409,7 +2432,7 @@ impl Mechanism for Arm {
     fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut out = Vec::new();
         for k in 0..self.ratios.len() {
-            let (id, key) = (MOTOR_IDS[k], JOINT_KEYS[k]);
+            let (id, key) = (MOTOR_IDS[self.first + k], JOINT_KEYS[self.first + k]);
             match (self.prismatic[k], &self.screw, &self.strain_waves[k], &self.racks[k]) {
                 (_, _, _, Some((r, ..))) => out.extend([
                     r.signal_info(id, key),
@@ -2476,13 +2499,14 @@ impl Mechanism for Arm {
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut out = Vec::new();
         for k in 0..self.ratios.len() {
+            let at = self.first + k;
+            let id = MOTOR_IDS[at];
             if let Some((r, _, radial)) = &self.racks[k] {
-                let id = MOTOR_IDS[k];
-                out.extend(r.rating_checks(id, k));
+                out.extend(r.rating_checks(id, at));
                 out.extend(radial.map(|limit| RatingCheck {
                     check: "gearbox-radial-load",
                     signal: format!("rack.{id}.radial_load"),
-                    motor: Some(k),
+                    motor: Some(at),
                     limit,
                     life: false,
                     pair: None,
@@ -2491,8 +2515,8 @@ impl Mechanism for Arm {
                 continue;
             }
             match (self.prismatic[k], &self.screw, &self.strain_waves[k], self.required_life) {
-                (true, Some(s), ..) => out.extend(s.rating_checks(MOTOR_IDS[k], k, self.required_life)),
-                (false, _, Some(g), Some(life)) => out.push(g.rating_check(MOTOR_IDS[k], k, life)),
+                (true, Some(s), ..) => out.extend(s.rating_checks(id, at, self.required_life)),
+                (false, _, Some(g), Some(life)) => out.push(g.rating_check(id, at, life)),
                 _ => {}
             }
         }
@@ -2566,6 +2590,9 @@ impl Mechanism for Arm {
         if let Some((pos, force)) = held {
             out.push(sim_core::Arrow { pos, force, owner_key: "force-grip" });
         }
+    }
+    fn stresses(&self, moving: sim_components::chain::Moving, parts: &mut [Part]) {
+        self.link_stresses(moving, &mut parts.iter_mut().filter(|p| p.id == "link"));
     }
     fn solids(&self, q: &[f64], _: &[f64], _: &[f64], out: &mut Scene) {
         self.draw(q, &[], &[], &[], out);

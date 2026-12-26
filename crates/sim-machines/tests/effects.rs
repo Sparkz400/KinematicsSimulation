@@ -1,5 +1,8 @@
 //! The effect views on every machine: the parts of the motor torque add up to it, and the energy budget closes.
 
+#[macro_use]
+mod per_machine;
+
 use sim_components::analysis::{
     BUDGET_TOLERANCE, CycleLoad, ELECTRICAL_TOLERANCE, analyse_cycle, analyse_cycle_with, bounds, sensitivity, verdicts,
 };
@@ -71,35 +74,62 @@ fn configs(entry: &MachineEntry) -> Vec<(String, Config)> {
     // on 14 November 2026, 0.076 on the default config with its damping). The tripod's legs alike: utilisation 1.1e11 to
     // 2.0e11 undamped, 0.053 with 0.05 N m s/rad at each coupling (15 November 2026; the default config has 0.3).
     out.retain(|(name, _)| {
-        !(["scara", "hexapod", "tripod"].contains(&entry.id) && (name == "loss-free 2" || name == "loss-free 3"))
+        !(["scara", "dual-scara", "hexapod", "tripod"].contains(&entry.id)
+            && (name == "loss-free 2" || name == "loss-free 3"))
     });
+    // The elastic configs of the two machines whose magnets or coils are glued on keep a share of that bond's shipped damping,
+    // for on none at all it is the same undamped mode, which the velocity loops ring up (25 December 2026). The planar
+    // motor's took 187 J of copper in place of 0.1 J, and 3 % of the supply went into its integration; with a tenth the
+    // budget closes to 3e-9 J of 83 J. The linear motor's, at 1743 Hz, drove the motor into its force limit (utilisation 0.98
+    // to 1.02 for 0.43), a limit cycle whose supply moved with the step (40.8, 41.1, 41.0 and 40.9 J at 4, 8, 16 and 32
+    // sub-steps); with a tenth still, with half, the least of its [bounds], 35.896, 35.899 and 35.898 J at 4, 8 and 16.
+    let share = match entry.id {
+        "planar-motor" => 0.1,
+        "linear-motor-axis" => 0.5,
+        _ => 0.0,
+    };
+    if share > 0.0 {
+        let shipped = entry.config();
+        for (_, cfg) in out.iter_mut().filter(|(name, _)| name == "loss-free 2" || name == "loss-free 3") {
+            for key in ["gearbox", "gearbox.4", "gearbox.5", "gearbox.6"].map(|g| format!("{g}.damping_nm_s_rad")) {
+                if let Ok(damping) = shipped.f64(&key) {
+                    cfg.set(&key, toml::Value::Float(share * damping)).unwrap();
+                }
+            }
+        }
+    }
     if entry.id == machine_t_gantry::ENTRY.id {
         out.push(("EXCT-30".into(), sim_components::load_config(entry, machine_t_gantry::EXCT_30_CONFIG).unwrap()));
+    }
+    // A cycle of more than ten moves is cut to its first four: a stacker crane's double cycle takes 35 s, a dozen times over
+    // here, and its first four (reach out, lift, take in, travel and hoist together) load every drive as the rest do. Its
+    // whole cycle runs in its own verdicts.
+    for (_, cfg) in &mut out {
+        let moves = cfg.array("cycle.segment").cloned().unwrap_or_default();
+        if moves.len() > 10 {
+            cfg.set("cycle.segment", toml::Value::Array(moves[..4].to_vec())).unwrap();
+        }
     }
     out
 }
 
-/// Every config of `configs` on every machine, each cycle analysed on a thread of its own with `edits` on top:
+/// Every config of `configs` of the machine, each cycle analysed on a thread of its own with `edits` on top:
 /// (name, its load).
-fn analysed(edits: &[&str]) -> Vec<(String, CycleLoad)> {
-    analysed_where(edits, |_| true)
+fn analysed(entry: &MachineEntry, edits: &[&str]) -> Vec<(String, CycleLoad)> {
+    analysed_where(entry, edits, |_| true)
 }
 
 /// `analysed`, of the configs whose name `which` takes.
-fn analysed_where(edits: &[&str], which: impl Fn(&str) -> bool) -> Vec<(String, CycleLoad)> {
-    let runs: Vec<(String, Config, &MachineEntry)> = MACHINES
-        .iter()
-        .flat_map(|entry| {
-            configs(entry)
-                .into_iter()
-                .map(move |(name, cfg)| (format!("{} {name}", entry.id), with(&cfg, edits), *entry))
-        })
-        .filter(|(name, ..)| which(name))
+fn analysed_where(entry: &MachineEntry, edits: &[&str], which: impl Fn(&str) -> bool) -> Vec<(String, CycleLoad)> {
+    let runs: Vec<(String, Config)> = configs(entry)
+        .into_iter()
+        .map(|(name, cfg)| (format!("{} {name}", entry.id), with(&cfg, edits)))
+        .filter(|(name, _)| which(name))
         .collect();
     std::thread::scope(|scope| {
         let workers: Vec<_> = runs
             .iter()
-            .map(|(name, cfg, entry)| {
+            .map(|(name, cfg)| {
                 scope.spawn(move || (name.clone(), analyse_cycle(&mut Sim::new(entry, cfg).unwrap()).unwrap()))
             })
             .collect();
@@ -107,16 +137,12 @@ fn analysed_where(edits: &[&str], which: impl Fn(&str) -> bool) -> Vec<(String, 
     })
 }
 
-/// `check` on every config of `configs` on every machine, each on a thread of its own: (machine, config name, config).
-fn on_every_config(check: impl Fn(&MachineEntry, &str, Config) + Sync) {
-    let runs: Vec<(&MachineEntry, String, Config)> = MACHINES
-        .iter()
-        .flat_map(|entry| configs(entry).into_iter().map(move |(name, cfg)| (*entry, name, cfg)))
-        .collect();
+/// `check` on every config of `configs` of the machine, each on a thread of its own: (config name, config).
+fn on_every_config(entry: &MachineEntry, check: impl Fn(&str, Config) + Sync) {
     let check = &check;
     std::thread::scope(|scope| {
         let workers: Vec<_> =
-            runs.into_iter().map(|(entry, name, cfg)| scope.spawn(move || check(entry, &name, cfg))).collect();
+            configs(entry).into_iter().map(|(name, cfg)| scope.spawn(move || check(&name, cfg))).collect();
         workers.into_iter().for_each(|w| w.join().unwrap());
     });
 }
@@ -138,9 +164,8 @@ fn cold(cfg: &Config) -> Config {
 /// Δ capacitors + the work of the torques on the shafts, to within `ELECTRICAL_TOLERANCE` (1e-6) of the supply.
 /// The current is integrated with the mechanics, so what is left is the integration's error: measured at most 3.2e-7
 /// (single axis, loss-free, inclined), 1e-12 on the default configs.
-#[test]
-fn the_energy_budget_closes_on_every_machine_and_config() {
-    let results = analysed(&[]);
+fn the_energy_budget_closes_on_every_machine_and_config(entry: &MachineEntry) {
+    let results = analysed(entry, &[]);
     for (name, load) in &results {
         let budget = load.budget.as_ref().expect("every machine reports its losses");
         for row in &budget.rows {
@@ -171,6 +196,8 @@ fn the_energy_budget_closes_on_every_machine_and_config() {
         );
     }
 }
+
+per_machine!(the_energy_budget_closes_on_every_machine_and_config);
 
 /// With the gearboxes' mesh friction (effects.gearbox_mesh_friction) on every machine that has a gearbox, also where
 /// its shipped config leaves it off: the friction's work and its bristle's store go into the gearbox's loss row and the
@@ -210,21 +237,16 @@ fn the_energy_budget_closes_with_the_mesh_friction_on_every_gearbox() {
 /// With the efficiency of 0.98: 2 % of what is fed back and 1 / 0.98 - 1 = 2.04 % of what is drawn. A shared link nets
 /// the drives first, so it feeds back no more than that. The budget closes, its electrical side to `ELECTRICAL_TOLERANCE`; the
 /// two line module checks judge the mean and the highest power through it.
-#[test]
-fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
+fn the_regenerative_supply_feeds_back_what_the_motors_regenerate(entry: &MachineEntry) {
     // From cold: the line module's share is judged here, nothing thermal; the budget of a warm start closes in
     // `the_energy_budget_closes_on_every_machine_and_config`, and the warm start would run each cycle once more.
     // A link is shared where its config shares it: in "shared DC link", and in every config of a machine that ships one.
-    let shared: Vec<String> = MACHINES
-        .iter()
-        .flat_map(|e| {
-            configs(e)
-                .into_iter()
-                .filter(|(_, c)| c.bool("effects.shared_dc_link").unwrap_or(false))
-                .map(move |(n, _)| format!("{} {n}", e.id))
-        })
+    let shared: Vec<String> = configs(entry)
+        .into_iter()
+        .filter(|(_, c)| c.bool("effects.shared_dc_link").unwrap_or(false))
+        .map(|(n, _)| format!("{} {n}", entry.id))
         .collect();
-    for (name, load) in analysed(&["effects.regenerative_supply = true", "effects.thermal_warm_start = false"])
+    for (name, load) in analysed(entry, &["effects.regenerative_supply = true", "effects.thermal_warm_start = false"])
         .into_iter()
         .filter(|(name, _)| !name.contains("no DC link"))
     {
@@ -234,9 +256,13 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
         let efficiency = 0.98;
         let regenerated: f64 = load.motors.iter().map(|m| m.energy_regenerated).sum();
         if shared.contains(&name) {
+            // Nothing at all where the drives that hold a floating mover up take more than the others brake with: a planar
+            // motor of 1.13 kg stands on 11.1 N, some 25 W in its coils, and brakes with a few watts.
+            let copper: f64 = budget.rows.iter().filter(|r| r.id.starts_with("copper.")).map(|r| r.energy).sum();
+            let braking: f64 = load.motors.iter().map(|m| m.peak_regenerated_power).sum();
             assert!(
-                mains <= efficiency * regenerated + 1e-9 && mains > 0.0,
-                "{name}: {mains} J fed back of {regenerated} J"
+                mains <= efficiency * regenerated + 1e-9 && (mains > 0.0 || braking < copper / load.duration),
+                "{name}: {mains} J fed back of {regenerated} J, at most {braking} W beside {copper} J in the windings"
             );
         } else {
             // The budget starts a step later than the motors' figures (see `analyse_cycle`): to what one step at the line
@@ -280,7 +306,10 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
     }
 }
 
-/// Step-size convergence of the supply: the cycle with twice the integrator's sub-steps (`sim.substeps`, the base step
+per_machine!(the_regenerative_supply_feeds_back_what_the_motors_regenerate);
+
+/// Step-size convergence of the supply: the cycle with twice the integrator's sub-steps (`sim.substeps`, all taken:
+/// `sim.step_tolerance` 0; the base step
 /// and so the controller unchanged) draws the same energy to within 0.5 %, on every config, the loss-free ones
 /// included. Measured: at most 0.06 % (single axis, loss-free elastic, level: 0.4687 J against 0.4684 J).
 ///
@@ -292,14 +321,15 @@ fn the_regenerative_supply_feeds_back_what_the_motors_regenerate() {
 /// Compared with 16 sub-steps instead of 8: the single axis's loss-free elastic config, inclined. Nothing damps it and
 /// its gearbox knocks through the backlash, so one run can take another path: 20.925, 20.804, 20.924 and 20.925 J at 4,
 /// 8, 16 and 32 sub-steps; the run at 8 alone is off.
-#[test]
-fn the_supply_converges_with_the_integration_step_on_every_config() {
+fn the_supply_converges_with_the_integration_step_on_every_config(entry: &MachineEntry) {
     // From cold: the warm start would run each cycle once more and change nothing the step does. At 16 sub-steps only
     // the config compared there: run on every config, they took more than those at 4 and 8 together.
-    let (cold, chaotic) = ("effects.thermal_warm_start = false", "single-axis loss-free 3");
-    let (coarse, fine) = (analysed(&["sim.substeps = 4", cold]), analysed(&["sim.substeps = 8", cold]));
-    let finer = analysed_where(&["sim.substeps = 16", cold], |name| name == chaotic);
-    assert_eq!(finer.len(), 1);
+    let (cold, fixed) = ("effects.thermal_warm_start = false", "sim.step_tolerance = 0.0");
+    let chaotic = "single-axis loss-free 3";
+    let coarse = analysed(entry, &["sim.substeps = 4", cold, fixed]);
+    let fine = analysed(entry, &["sim.substeps = 8", cold, fixed]);
+    let finer = analysed_where(entry, &["sim.substeps = 16", cold, fixed], |name| name == chaotic);
+    assert_eq!(finer.len(), usize::from(entry.id == "single-axis"));
     let mut saturated = Vec::new();
     for ((name, a), (_, b)) in coarse.iter().zip(&fine) {
         let b = if name == chaotic { &finer[0].1 } else { b };
@@ -318,48 +348,42 @@ fn the_supply_converges_with_the_integration_step_on_every_config() {
     assert!(saturated.is_empty(), "{saturated:?}");
 }
 
+per_machine!(the_supply_converges_with_the_integration_step_on_every_config);
+
 /// At every step of a cycle the four parts of each motor's torque add up to the motor torque, to rounding: the
 /// rest is defined as what the other three leave.
-#[test]
-fn the_torque_parts_add_up_to_the_motor_torque() {
-    for entry in MACHINES {
-        for (name, cfg) in configs(entry) {
-            let mut sim = Sim::new(entry, &cfg).unwrap();
-            let parts: Vec<Vec<usize>> = sim
-                .machine
-                .motors()
-                .iter()
-                .map(|m| {
-                    TORQUE_PARTS
-                        .iter()
-                        .map(|p| sim.signal_index(&format!("motor.{}.torque_{p}", m.id)).unwrap())
-                        .collect()
-                })
-                .collect();
-            let torques: Vec<usize> = sim
-                .machine
-                .motors()
-                .iter()
-                .map(|m| sim.signal_index(&format!("motor.{}.torque", m.id)).unwrap())
-                .collect();
-            sim.command(Command::StartCycle).unwrap();
-            let mut sample = Vec::new();
-            for _ in 0..200 {
-                sim.run(0.005, |_| {});
-                sim.sample(&mut sample);
-                for (places, &torque) in parts.iter().zip(&torques) {
-                    let sum: f64 = places.iter().map(|&i| sample[i]).sum();
-                    assert!(
-                        (sum - sample[torque]).abs() < 1e-9 * sample[torque].abs().max(1.0),
-                        "{} {name}: parts {sum} N m, torque {} N m",
-                        entry.id,
-                        sample[torque]
-                    );
-                }
+fn the_torque_parts_add_up_to_the_motor_torque(entry: &MachineEntry) {
+    on_every_config(entry, |name, cfg| {
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let parts: Vec<Vec<usize>> = sim
+            .machine
+            .motors()
+            .iter()
+            .map(|m| {
+                TORQUE_PARTS.iter().map(|p| sim.signal_index(&format!("motor.{}.torque_{p}", m.id)).unwrap()).collect()
+            })
+            .collect();
+        let torques: Vec<usize> =
+            sim.machine.motors().iter().map(|m| sim.signal_index(&format!("motor.{}.torque", m.id)).unwrap()).collect();
+        sim.command(Command::StartCycle).unwrap();
+        let mut sample = Vec::new();
+        for _ in 0..200 {
+            sim.run(0.005, |_| {});
+            sim.sample(&mut sample);
+            for (places, &torque) in parts.iter().zip(&torques) {
+                let sum: f64 = places.iter().map(|&i| sample[i]).sum();
+                assert!(
+                    (sum - sample[torque]).abs() < 1e-9 * sample[torque].abs().max(1.0),
+                    "{} {name}: parts {sum} N m, torque {} N m",
+                    entry.id,
+                    sample[torque]
+                );
             }
         }
-    }
+    });
 }
+
+per_machine!(the_torque_parts_add_up_to_the_motor_torque);
 
 fn with(cfg: &Config, edits: &[&str]) -> Config {
     let mut cfg = cfg.clone();
@@ -385,7 +409,11 @@ fn a_direct_drive_has_no_gearbox_that_warms() {
             .collect::<Vec<_>>()
     };
     for entry in MACHINES {
-        let direct_drive = ratios(&entry.config()).iter().map(|key| format!("{key} = 1.0")).collect::<Vec<_>>();
+        let mut direct_drive = ratios(&entry.config()).iter().map(|key| format!("{key} = 1.0")).collect::<Vec<_>>();
+        // A gearbox named for one motor would bring its ratio back.
+        let named = entry.config().leaves().into_iter().map(|(key, _)| key);
+        let named = named.filter(|key| key.starts_with("parts.") && key.ends_with(".gearbox"));
+        direct_drive.extend(named.map(|key| format!("{key} = \"\"")));
         let direct_drive = with(&entry.config(), &direct_drive.iter().map(String::as_str).collect::<Vec<_>>());
         for (name, cfg) in configs(entry).into_iter().chain([("ratio 1".to_string(), direct_drive)]) {
             let machine = (entry.build)(&cfg).unwrap();
@@ -416,9 +444,8 @@ fn a_direct_drive_has_no_gearbox_that_warms() {
 /// With effects.part_heating a part settles where its thermal resistance times its mean loss over the measured pass
 /// puts it: R_th times its row of the energy budget over the cycle's duration. "gearbox-thermal" and "guide-thermal"
 /// judge the hottest of each kind against `thermal.<kind>_max_rise_k`. Without the effect neither is judged.
-#[test]
-fn the_part_thermal_verdicts_judge_where_the_parts_settle() {
-    on_every_config(|entry, name, cfg| {
+fn the_part_thermal_verdicts_judge_where_the_parts_settle(entry: &MachineEntry) {
+    on_every_config(entry, |name, cfg| {
         // The temperature feedback warms the parts too, so both are off here. From cold: with no part warming, no part
         // rise and no part's verdict can come up whatever the windings start at.
         let off = analyse_cycle_with(
@@ -475,10 +502,11 @@ fn the_part_thermal_verdicts_judge_where_the_parts_settle() {
     });
 }
 
+per_machine!(the_part_thermal_verdicts_judge_where_the_parts_settle);
+
 /// What the costly effect signals were split out for changes no number: the cheap loss powers are the `power.*`
 /// signals, and a cycle analysed without the effect views has every figure and verdict of the full one.
-#[test]
-fn the_cheap_signals_and_the_lean_analysis_change_no_number() {
+fn the_cheap_signals_and_the_lean_analysis_change_no_number(entry: &MachineEntry) {
     let same = |a: &CycleLoad, b: &CycleLoad| {
         let motors = a.motors.iter().zip(&b.motors).all(|(a, b)| {
             (
@@ -521,7 +549,7 @@ fn the_cheap_signals_and_the_lean_analysis_change_no_number() {
             )
             && a.part_rises == b.part_rises
     };
-    on_every_config(|entry, name, cfg| {
+    on_every_config(entry, |name, cfg| {
         let mut sim = Sim::new(entry, &cfg).unwrap();
         let losses: Vec<usize> = sim
             .machine
@@ -556,6 +584,8 @@ fn the_cheap_signals_and_the_lean_analysis_change_no_number() {
         assert_eq!(verdicts(&cfg, &full).unwrap(), verdicts(&cfg, &lean).unwrap(), "{} {name}", entry.id);
     });
 }
+
+per_machine!(the_cheap_signals_and_the_lean_analysis_change_no_number);
 
 /// The `[thermal]` values change nothing while effects.part_heating is off, so they get no runs then: no bounds for
 /// the bands and no rows in the sensitivity. With the effect on they have their bounds. The same for the line module's
@@ -722,7 +752,7 @@ fn a_switch_the_machine_does_not_model_is_refused_switched_on() {
             refused += usize::from(ours);
         }
     }
-    assert_eq!(refused, 5 * 4 + 3 * 3 + 2 + 4 * 2);
+    assert_eq!(refused, 5 * 4 + 3 * 3 + 2 + 8 * 2);
 }
 
 /// The cycle optimiser's second input shaper on the crane (`second_shaper_frequency`) is a swing the shaper acts on
@@ -749,20 +779,34 @@ fn the_cranes_second_shaper_is_its_upper_swing_not_the_bounce() {
     }
 }
 
-/// The margin across a gearbox's play (`play_margin`, the describing function's) on the five-bar's tool turn, whose
-/// loop hammers across its 1 arcmin play at 0.08 N m s/rad (650 Hz): there it reads -4.18 dB, at the shipped 0.033
-/// +3.56 dB, both saying the loop hammers from 0.0494 to 0.0497 (the loop gain is kv times the rest). That is the
-/// swing with the rotor's friction faded; the time run with the friction off (`backlash_hammering`, bisected: quiet at
-/// 0.04758, hammering at 0.04797) hammers within 5 % of it, quiet at 0.95 times it and hammering at 1.05 times. With
-/// the friction on it hammers only from 0.078 (the friction still damps a swing of some rad/s at the rotor). The arms'
-/// loops, whose play hardly opens, read 7.46 and 7.68 dB.
+/// The margin across a gearbox's play (`play_margin`) on the five-bar's tool turn, whose loop hammers across its 1 arcmin
+/// play at 0.08 N m s/rad: there it reads -4.86 dB, at 0.033 +2.82 dB (the gain and the 10 ms of integral time it was
+/// shipped with until 25 December 2026, which the figures below were worked out for), both saying the loop can hammer from
+/// 0.0457 (the loop gain is kv times the rest). Both with the rotor's friction at its high bound, 0.1 N m: with the
+/// config's 0.05 the loop at 0.08 swings under the test torque already, and nothing is measured. The time run from a kick
+/// with the friction off (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at
+/// 1.05 times. With the config's friction it hammers between 0.06 and 0.07 (the friction still damps a swing of some
+/// rad/s at the rotor). Until 25 December 2026 the margin was the describing function's kappa(A) on the gear's whole
+/// impedance, which put it at 0.049, and the loop hammered at 0.95 times that.
+///
+/// By hand, the first harmonic alone. At the rotor the gear is k = 8250.592 / 64 = 128.9 N m/rad with c = 5 / 64 =
+/// 0.0781 N m s/rad between J_m = 9.3e-6 + 6.7e-6 = 1.6e-5 and J_L = (2.0e-3 + 8.33e-3) / 64 = 1.614e-4 kg m2, the half
+/// play b = 8 * 1.4545e-4 = 1.164e-3 rad. Over a twist A sin t the flanks pass k (A sin t - b) + c w A cos t beyond b, as
+/// long as it pushes; its first harmonic over the twist's speed is the impedance N(A, w), and the loop reaches -1 at the
+/// gain g where 1 + g C / (J_m s + N J_L s / (N + J_L s)) = 0, C = L / P measured. The least g over A is 0.0413 at 490
+/// Hz, A = 1.4 b: at 500 Hz c w = 245 > k = 129, so the force has turned to a pull, and is cut, soon after the twist's
+/// peak, and the damper is lost over the closing half of the contact. (With the harmonics 3 to 7 of twist and force in
+/// the same balance the fold comes at 0.0436, 475 Hz: worked out beside this test, not in it.) Without the cut, N = kappa(A)
+/// (c + k / s), it is the 0.049 of before, the rotor alone at 426 Hz.
 #[test]
 fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
-    use sim_components::analysis::{backlash_hammering, velocity_loop_margins};
+    use sim_components::analysis::{backlash_hammering, velocity_loop_margins, velocity_loop_response};
     let entry = sim_machines::find("parallel-scara").unwrap();
     let at = |kv: f64, friction: bool| {
         let mut cfg = entry.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
+        cfg.set_text("drive.4.velocity_tn_s = 0.01").unwrap();
+        cfg.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
         if !friction {
             for key in ["joint_friction", "motor_friction", "gearbox_drag", "motor_stiction", "iron_loss"] {
                 cfg.set_text(&format!("effects.{key} = false")).unwrap();
@@ -775,18 +819,149 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
         let runs = velocity_loop_margins(entry, &at(kv, true), &[]).unwrap();
         runs.iter().map(|(_, m)| m[3].play_margin_db).fold(f64::INFINITY, f64::min)
     };
-    let (hammers, shipped) = (margin(0.08), margin(0.033));
-    assert!(hammers < 0.0 && shipped > 0.0, "{hammers} dB at 0.08, {shipped} dB at 0.033");
-    let onset = 0.033 * 10f64.powf(shipped / 20.0);
+    let (hammers, quiet) = (margin(0.08), margin(0.033));
+    assert!(hammers < 0.0 && quiet > 0.0, "{hammers} dB at 0.08, {quiet} dB at 0.033");
+    let onset = 0.033 * 10f64.powf(quiet / 20.0);
     assert!((onset / (0.08 * 10f64.powf(hammers / 20.0)) - 1.0).abs() < 0.01, "{onset}");
     assert_eq!(backlash_hammering(entry, &at(0.95 * onset, false), 3).unwrap(), None, "{onset}");
     assert!(backlash_hammering(entry, &at(1.05 * onset, false), 3).unwrap().is_some(), "{onset}");
+
+    type Cx = [f64; 2];
+    let mul = |a: Cx, b: Cx| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    let over = |a: Cx, b: Cx| {
+        let n = b[0] * b[0] + b[1] * b[1];
+        [(a[0] * b[0] + a[1] * b[1]) / n, (a[1] * b[0] - a[0] * b[1]) / n]
+    };
+    let (k, c, jm, jl): (f64, f64, f64, f64) = (8250.592 / 64.0, 5.0 / 64.0, 1.6e-5, 10.33e-3 / 64.0);
+    let mut closed = at(0.033, true);
+    closed.set_text("effects.gearbox_backlash = false").unwrap();
+    let band: Vec<f64> = (0..=40).map(|i| 380.0 + 8.0 * i as f64).collect();
+    let loop_ = velocity_loop_response(entry, &closed, 3, &band, 0.059).unwrap();
+    // The least gain at which L crosses the negative real axis at -1, over A / b, with the pull cut or not.
+    let first_harmonic = |cut: bool| {
+        let mut least = f64::INFINITY;
+        for step in 0..=100 {
+            let b = 1.0 - 0.75 * step as f64 / 100.0; // b / A
+            let at_gain: Vec<Cx> = loop_
+                .iter()
+                .map(|p| {
+                    let w = std::f64::consts::TAU * p.frequency;
+                    let (mut on_twist, mut on_speed) = (0.0, 0.0);
+                    for i in 0..720 {
+                        let (sin, cos) = (std::f64::consts::TAU * (i as f64 + 0.5) / 720.0).sin_cos();
+                        let beyond = (sin.abs() - b).max(0.0).copysign(sin);
+                        // Without the cut the damper's share is the spring's: c w kappa(A) on the speed.
+                        let force = k * beyond + if cut && beyond != 0.0 { c * w * cos } else { 0.0 };
+                        let force = if cut && force * sin < 0.0 { 0.0 } else { force };
+                        (on_twist, on_speed) = (on_twist + force * sin / 360.0, on_speed + force * cos / 360.0);
+                    }
+                    on_speed += if cut { 0.0 } else { on_twist / k * c * w };
+                    let n = [on_speed / w, -on_twist / w];
+                    let load = [0.0, jl * w];
+                    let gear = over(mul(n, load), [n[0], n[1] + load[1]]);
+                    over(over([p.re, p.im], p.plant), [gear[0], gear[1] + jm * w])
+                })
+                .collect();
+            for pair in at_gain.windows(2).filter(|l| l[0][1] < 0.0 && l[1][1] >= 0.0 && l[0][0] < 0.0) {
+                let share = pair[0][1] / (pair[0][1] - pair[1][1]);
+                least = least.min(-0.033 / (pair[0][0] + (pair[1][0] - pair[0][0]) * share));
+            }
+        }
+        least
+    };
+    let (cut, whole) = (first_harmonic(true), first_harmonic(false));
+    assert!((cut / 0.0413 - 1.0).abs() < 0.01 && (whole / 0.0495 - 1.0).abs() < 0.01, "{cut} and {whole} by hand");
+    assert!(cut < onset && onset < 1.12 * cut && onset < 0.95 * whole, "{onset} against {cut} and {whole} by hand");
+}
+
+/// The app's mode list and `modes --shapes` on the belt axis as shipped, its play, lost motion and guide friction on: list,
+/// shape and linearised resonance are of the gear in contact. By hand, the rotor held: the carriage m1 = 4 + 2 = 6 kg on
+/// the belt's two sections at x = 0.1 m, k1 = EA (1 + P / EA) (1 / 0.25 + 1 / 2.35) = 1.99835e6 N/m (EA 451250 N, P 300
+/// N), alone 91.850 Hz, what `modes` reports with the pulley held; the pulley with the belt's 0.08 kg/m on 2.6 m, m2 =
+/// 1e-4 / r_m^2 + 0.208 = 0.4610 kg (r_m = 0.0198944 / (1 + P / EA)), on the gearbox's k2 = 1e4 / r_m^2 = 2.52997e7 N/m.
+/// The lower root of m1 m2 w^4 - (k1 m2 + (k1 + k2) m1) w^2 + k1 k2 = 0 is 88.406 Hz, with the pulley moving x2 = 1 -
+/// m1 w^2 / k1 = 0.0736 m at its rim per metre of the carriage. Until 25 December 2026 the gear stood in its play and
+/// the guide's bristles held the carriage: 45.1 Hz at a damping ratio of 0.48.
+#[test]
+fn the_mode_list_shows_the_belt_axis_with_its_gear_in_contact() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    for on in ["gearbox_backlash", "gearbox_lost_motion", "guide_friction"] {
+        assert!(cfg.bool(&format!("effects.{on}")).unwrap(), "{on}");
+    }
+    let views = sim_components::shapes::mode_views(entry, &cfg, &[0.1]).unwrap();
+    let (mode, linear) = (&views[0], views[0].linear.unwrap());
+    assert!((mode.hz - 91.850).abs() < 0.01 && (linear.hz - 88.406).abs() < 0.02, "{} and {linear:?}", mode.hz);
+    let r_m = 0.0198944 / (1.0 + 300.0 / 451250.0);
+    // The state starts [x, pulley angle, motor angle]; the pulley's amplitude in the carriage's phase.
+    let (re, im) = (&mode.shape.re, &mode.shape.im);
+    let rim = r_m * (re[1] * re[0] + im[1] * im[0]) / (re[0] * re[0] + im[0] * im[0]);
+    assert!((rim - 0.0736).abs() < 5e-4 && re[2] == 0.0 && im[2] == 0.0, "{rim} at the rim, {re:?} {im:?}");
+}
+
+/// The app's mode list over every shipped machine and with the effects that add modes: a linearised mode beside a
+/// reported one is the same mode, within 5 % of its frequency, and no two rows show the same one (a symmetric machine's
+/// pair has two shapes); a row without one shows the machine's own shape at the row's frequency. Until 25 December 2026
+/// the oscillation nearest in frequency stood there: beside the H4's tool on its amplifier's spring (76.46 Hz) an arm's
+/// mode of 65.59 Hz, beside the URDF arm's 7.14 and 42.18 Hz 9.11 and 53.12 Hz (its gears wound up by the weight, on K2),
+/// beside the hexapod's pair of 176.81 Hz one shape twice. Two rows have none: the H4's tool on its amplifier alone,
+/// sqrt(k / I) / 2 pi with the slide held, and the belt conveyor's gear, reported with the belt fixed to the drum while the
+/// linearised belt creeps on it (72.4 Hz at a damping ratio of 0.23); with `belt_slip` off it has its partner.
+#[test]
+fn every_listed_mode_has_its_own_shape_or_none() {
+    let with = |id: &str, on: &[&str]| {
+        let entry = sim_machines::find(id).unwrap();
+        let mut cfg = entry.config();
+        on.iter().for_each(|on| cfg.set(&format!("effects.{on}"), true.into()).unwrap());
+        (entry, cfg)
+    };
+    let shipped = sim_machines::MACHINES.iter().map(|entry| (*entry, entry.config()));
+    let more = [
+        with("urdf-arm", &["link_bending"]),
+        with("urdf-arm", &["link_bending", "link_bending_reaction"]),
+        with("urdf-arm", &["base_compliance"]),
+        with("delta-h4", &["arm_bending"]),
+        with("overhead-crane", &["hook_block", "joint_elasticity"]),
+    ];
+    let (conveyor, mut fixed) = with("belt-conveyor", &[]);
+    fixed.set("effects.belt_slip", false.into()).unwrap();
+    let more = more.into_iter().chain([(conveyor, fixed)]);
+    for (entry, cfg) in shipped.chain(more) {
+        let views = sim_components::shapes::mode_views(entry, &cfg, &cfg.f64s("start.pose").unwrap()).unwrap();
+        let mut without = Vec::new();
+        for (i, v) in views.iter().enumerate() {
+            let what = format!("{}: {:.3} Hz, {:?}", entry.id, v.hz, v.linear);
+            assert!(v.has_shape() && v.shape.re.iter().any(|x| *x != 0.0), "{what}");
+            assert!((v.shape.hz / v.hz - 1.0).abs() <= 0.05, "{what}: a shape of {} Hz", v.shape.hz);
+            match v.linear {
+                Some(linear) => assert!((linear.hz / v.hz - 1.0).abs() <= 0.05, "{what}"),
+                None => without.push(v.hz),
+            }
+            // The cosine between two shapes, as complex vectors: 1 for one shape in any scale and phase.
+            let product = |a: &sim_components::shapes::ShownMode, b: &sim_components::shapes::ShownMode| {
+                let of = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+                (of(&a.re, &b.re) + of(&a.im, &b.im)).hypot(of(&a.re, &b.im) - of(&a.im, &b.re))
+            };
+            for other in &views[..i] {
+                let (a, b) = (&v.shape, &other.shape);
+                let same = product(a, b) / (product(a, a) * product(b, b)).sqrt();
+                assert!(same < 0.999, "{what} shows the shape of {:.3} Hz ({same})", other.hz);
+            }
+        }
+        let none: &[f64] = match entry.id {
+            "delta-h4" => &[76.456],
+            "belt-conveyor" if cfg.bool("effects.belt_slip").unwrap() => &[64.092],
+            _ => &[],
+        };
+        let as_told = without.len() == none.len() && without.iter().zip(none).all(|(a, b)| (a - b).abs() < 0.01);
+        assert!(as_told, "{}: {without:?}", entry.id);
+    }
 }
 
 /// The fit's twist of a train (`Machine::twist_at`) behind a screw whose stiffness follows the nut is the spring's where
-/// the nut is, the rotor's angle over the ratio: the screw axis (fixed-supported, fixed bearing at -0.1 m, root 21.2
-/// mm, E A = 2.06e11 pi 0.0212^2 / 4 = 7.2716e7 N) with 1 N m at the motor and the nut 0.1 and 0.3 m along twists more at
-/// 0.3 by i^2 T 0.2 / (E A) = 314.159^2 0.2 / 7.2716e7 = 2.7146e-4 rad, i = 2 pi / 0.02 m the motor's rad per metre.
+/// the nut is, the rotor's angle over the ratio: the screw axis (fixed-supported, fixed bearing at -0.1 m, root
+/// 21.744 mm, E A = 2.06e11 pi 0.021744^2 / 4 = 7.6496e7 N) with 1 N m at the motor and the nut 0.1 and 0.3 m along twists more at
+/// 0.3 by i^2 T 0.2 / (E A) = 314.159^2 0.2 / 7.6496e7 = 2.5804e-4 rad, i = 2 pi / 0.02 m the motor's rad per metre.
 /// The far end's spring (`twist`) has none of it.
 #[test]
 fn the_fits_twist_behind_a_screw_is_the_springs_at_the_nut() {
@@ -804,9 +979,9 @@ fn the_fits_twist_behind_a_screw_is_the_springs_at_the_nut() {
     };
     let ((ratio, near), (_, far)) = (twist(0.1), twist(0.3));
     assert!((ratio - std::f64::consts::TAU / 0.02).abs() < 1e-9 * ratio, "{ratio}");
-    let ea = 2.06e11 * std::f64::consts::PI * 0.0212f64.powi(2) / 4.0;
+    let ea = 2.06e11 * std::f64::consts::PI * 0.021744f64.powi(2) / 4.0;
     let by_hand = ratio * ratio * 0.2 / ea;
-    assert!((by_hand - 2.7146e-4).abs() < 1e-8, "{by_hand}");
+    assert!((by_hand - 2.5804e-4).abs() < 1e-8, "{by_hand}");
     assert!(((far - near) / by_hand - 1.0).abs() < 1e-6, "{} against {by_hand} by hand", far - near);
     let mut held = [0.0];
     m.twist(&[1.0], &[0.0], &mut held);

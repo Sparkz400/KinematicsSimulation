@@ -63,7 +63,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 26] = [
+const COMMON: [&str; 31] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -84,6 +84,11 @@ const COMMON: [&str; 26] = [
     "--ejector",
     "--bearing",
     "--chain",
+    "--scale",
+    "--cable-chain",
+    "--buffer",
+    "--screw-bearing",
+    "--rope",
     "--set",
     "--resize",
     "--fault",
@@ -92,13 +97,14 @@ const COMMON: [&str; 26] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 17] = [
+const FLAGS: [&str; 18] = [
     "--faces",
     "--known-frame",
     "--curve",
     "--cycle",
     "--time-optimal",
     "--bands",
+    "--numerics",
     "--worst",
     "--explain",
     "--axes",
@@ -114,7 +120,7 @@ const FLAGS: [&str; 17] = [
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
 const MOST: usize = 1_000_000_000;
 /// The parts of `[parts]` and the option that names each.
-const PART_OPTIONS: [(&str, &str); 16] = [
+const PART_OPTIONS: [(&str, &str); 21] = [
     ("motor", "--motor"),
     ("motor_supply", "--supply"),
     ("gearbox", "--gearbox"),
@@ -131,6 +137,11 @@ const PART_OPTIONS: [(&str, &str); 16] = [
     ("ejector", "--ejector"),
     ("bearing", "--bearing"),
     ("chain", "--chain"),
+    ("scale", "--scale"),
+    ("cable_chain", "--cable-chain"),
+    ("buffer", "--buffer"),
+    ("screw_bearing", "--screw-bearing"),
+    ("rope", "--rope"),
 ];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
@@ -367,6 +378,16 @@ fn judged(ok: bool) -> &'static str {
     if ok { "ok" } else { "FAIL" }
 }
 
+/// The result word of a row whose numerical error was asked for: a pass by less than it is none, and makes the exit code
+/// 1 as well.
+fn decided(ok: bool, numerical: Option<sim_components::numerics::Numerical>) -> &'static str {
+    if ok && numerical.is_some_and(|n| n.undecided) {
+        judged(false);
+        return "undecided";
+    }
+    judged(ok)
+}
+
 /// On the error stream, after a table of verdicts: that a result of it is not finite, and what to run to see the loop.
 fn tell_not_finite<'a>(tr: &Translations, verdicts: impl IntoIterator<Item = &'a sim_components::analysis::Verdict>) {
     if sim_components::analysis::any_not_finite(verdicts) {
@@ -421,7 +442,10 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         ],
         Some("transmission") => &["--key", "--from", "--to", "--count", "--gearboxes"],
         Some("compare-kinematics") => &["--machines", "--vendor", "--series", "--gearboxes", "--drives", "--rank-by"],
-        Some("verdicts") => &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal", "--explain"],
+        Some("verdicts") => {
+            &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal", "--explain", "--numerics"]
+        }
+        Some("numerics") => &["--path", "--time-optimal"],
         Some("sensitivity") => &["--delta", "--group", "--method", "--samples", "--seed", "--result"],
         Some("step") => &["--axis-index", "--size", "--time"],
         Some("bode") => &["--axis-index", "--from", "--to", "--count", "--amplitude"],
@@ -462,7 +486,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("fmu") => &["--binary", "--fmi", "--author", "--model-version", "--licence"],
         Some("aas") => &["--shell", "--binary", "--fmi"],
         Some("parameters") => &["--family"],
-        Some("report") => &["--bands", "--full-physics"],
+        Some("report") => &["--bands", "--numerics", "--full-physics"],
         Some("why") => &["--path", "--time-optimal"],
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
@@ -566,6 +590,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("sweep") => sweep(args, tr),
         Some("sensitivity") => sensitivity(args, tr),
         Some("verdicts") => verdicts(args, tr),
+        Some("numerics") => numerics(args, tr),
         Some("search") => search(args, tr),
         Some("transmission") => transmission(args, tr),
         Some("compare-kinematics") => compare_kinematics(args, tr),
@@ -2191,7 +2216,8 @@ fn significant(value: f64) -> String {
 /// instead (`verdict_worst`) and prints its value, its result and which parameters are at their high and which at
 /// their low bound there; the number of cycles it simulated goes to the error stream. Where the config has obstacles,
 /// the error stream first says what the cycle as planned keeps from them (`collision::check_cycle`), and the check
-/// "collision" judges the run.
+/// "collision" judges the run. `--numerics` adds how far the numerics may have each value wrong (`numerics::study`); a
+/// pass by less than that is "undecided".
 fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::analysis::{bounds, verdict_bands, verdict_bands_sampled, verdict_worst};
     let ((_, named), (entry, cfg)) = (named_config(args)?, machine_and_config(args)?);
@@ -2217,6 +2243,9 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     if args.flag("--explain") && args.flag("--bands") {
         return Err(Failure("cli-error-explain", String::new()));
+    }
+    if args.flag("--numerics") && args.flag("--worst") {
+        return Err(Failure("cli-error-numerics", String::new()));
     }
     if args.flag("--worst") {
         if !args.flag("--bands") || args.option("--samples").is_some() || args.option("--seed").is_some() {
@@ -2256,6 +2285,7 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         tell_not_finite(tr, worst.iter().map(|w| &w.verdict));
         let nominal = sim_components::analysis::verdict_bands(entry, &cfg, &[])?;
         tell_not_judged(tr, entry, &cfg, &nominal, &motors)?;
+        tell_left_out(tr, entry, &cfg)?;
         return out.flush().map_err(io);
     }
     // Whole numbers: at least one sample, and any seed from 0 on.
@@ -2270,10 +2300,14 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     if seed.is_some() && samples.is_none() {
         return Err(Failure("cli-error-missing-value", "--samples".into()));
     }
-    let bands = match samples {
+    let mut bands = match samples {
         Some(samples) => verdict_bands_sampled(entry, &cfg, &bounds(&cfg)?, samples, seed.unwrap_or(1) as u64)?,
         None => verdict_bands(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?,
     };
+    let numerics = args.flag("--numerics");
+    if numerics {
+        sim_components::numerics::study(entry, &cfg)?.mark(&mut bands);
+    }
     // The bands are many runs; the report is of the one run of the config as it is (nothing without faults).
     let mut sim = Sim::new(entry, &cfg)?;
     if !sim.injection.is_empty() {
@@ -2288,9 +2322,10 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let share = if samples.is_some() { ",pass_share" } else { "" };
     writeln!(
         out,
-        "check,motor,value,limit,result{}{share}{},unit,source,note",
+        "check,motor,value,limit,result{}{share}{}{},unit,source,note",
         if banded { ",low,high,worst_case" } else { "" },
-        if banded { ",limit_low,limit_high" } else { "" }
+        if banded { ",limit_low,limit_high" } else { "" },
+        if numerics { ",numerical_error,numerical_order" } else { "" }
     )
     .map_err(io)?;
     for band in &bands {
@@ -2309,11 +2344,17 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         };
         // A row only a run at a bound brought up has no value, limit or result of the config as it is.
         let nominal = if band.nominal {
-            format!("{},{},{}", significant(v.value), significant(v.limit), result(v.ok))
+            format!("{},{},{}", significant(v.value), significant(v.limit), decided(v.ok, band.numerical))
         } else {
             ",,".into()
         };
-        writeln!(out, "{},{motor},{nominal}{worst}{share}{limits}{}", v.check, marks(band, banded)).map_err(io)?;
+        let error = match (numerics, &band.numerical) {
+            (false, _) => String::new(),
+            (true, None) => ",,".into(),
+            (true, Some(n)) => format!(",{:.1e},{}", n.error, order(n)),
+        };
+        writeln!(out, "{},{motor},{nominal}{worst}{share}{limits}{error}{}", v.check, marks(band, banded))
+            .map_err(io)?;
     }
     if args.flag("--explain") {
         let load = analyse_cycle_with(&mut Sim::new(entry, &cfg)?, false).map_err(|e| Failure(e.key, String::new()))?;
@@ -2324,6 +2365,10 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     tell_not_finite(tr, bands.iter().map(|b| &b.verdict));
     tell_not_judged(tr, entry, &cfg, &bands, &motors)?;
+    tell_left_out(tr, entry, &cfg)?;
+    if !numerics {
+        eprintln!("{}", tr.tr("cli-verdicts-numerics-unchecked"));
+    }
     if !banded {
         let nominal: Vec<_> = bands.iter().map(|b| &b.verdict).collect();
         let resting = sim_components::marks::on_estimates(&origins, &ids, nominal);
@@ -2331,6 +2376,48 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
             eprintln!("{}", tr.tr_arg("cli-verdicts-on-estimates", &resting.join(", ")));
         }
     }
+    out.flush().map_err(io)
+}
+
+/// The order a figure closed in with, empty where it did not.
+fn order(n: &sim_components::numerics::Numerical) -> String {
+    n.order.map_or(String::new(), |p| format!("{p:.1}"))
+}
+
+/// `numerics <machine>`: how far the numerics may have every figure and check of the cycle (or a `--path`) wrong
+/// (`numerics::study`), one line each: its value, the error, the part of it that taking the figures at the steps leaves,
+/// and the order it closed in with. A check that would pass by less than its error is "undecided" (exit code 1).
+fn numerics(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let cfg = path_instead(args, entry, cfg)?;
+    let machine = (entry.build)(&cfg)?;
+    let id = |motor: Option<usize>| motor.map_or("", |k| machine.motors()[k].id);
+    let found = sim_components::numerics::study(entry, &cfg)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "figure,motor,value,limit,result,error,sampling_error,order,unit").map_err(io)?;
+    for f in &found.figures {
+        let unit = f.unit(f.motor.is_some_and(|k| machine.motor_linear(k)));
+        let (value, n) = (significant(f.value), &f.numerical);
+        writeln!(out, "{},{},{value},,,{:.1e},{:.1e},{},{unit}", f.id, id(f.motor), n.error, n.sampling, order(n))
+            .map_err(io)?;
+    }
+    for (v, n) in &found.checks {
+        writeln!(
+            out,
+            "{},{},{},{},{},{:.1e},{:.1e},{},{}",
+            v.check,
+            id(v.motor),
+            significant(v.value),
+            significant(v.limit),
+            decided(v.ok, Some(*n)),
+            n.error,
+            n.sampling,
+            order(n),
+            sim_components::marks::unit(&*machine, v)
+        )
+        .map_err(io)?;
+    }
+    eprintln!("{}", tr.tr("cli-numerics-read"));
     out.flush().map_err(io)
 }
 
@@ -2348,6 +2435,16 @@ fn tell_not_judged(
     for n in sim_components::marks::not_judged(entry, cfg, nominal)? {
         let motor = n.motor.map_or(String::new(), |k| format!(" ({})", motors[k].id));
         eprintln!("{}{motor}: {}", n.check, n.text(tr));
+    }
+    Ok(())
+}
+
+/// On the error stream: the effects of the real machine the config has off, with their size where it is known without a run.
+fn tell_left_out(tr: &Translations, entry: &MachineEntry, cfg: &Config) -> Result<(), Failure> {
+    use sim_components::full_physics::{left_out, left_out_lines};
+    let all = left_out(entry, cfg)?;
+    if !all.is_empty() {
+        eprintln!("{}:\n  {}", tr.tr("left-out-title"), left_out_lines(&all, tr).join("\n  "));
     }
     Ok(())
 }
@@ -2592,6 +2689,7 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
         .map_err(io)?;
     }
     out.flush().map_err(io)?;
+    tell_left_out(tr, entry, &cfg)?;
     if args.option("--points").is_some() {
         let mut out = output(args, "--points")?;
         writeln!(out, "motor,speed_rad_s,torque_nm,speed_unit,torque_unit").map_err(io)?;
@@ -2761,8 +2859,8 @@ fn tuning(args: &Args) -> Result<(), Failure> {
 /// motor's least phase margin, gain margin and margin across the play over them is named on stderr with its pose. A row whose
 /// loop is unstable, whose measurement is not valid or that hammers across its gearbox's play (`LoopMargins::stable`)
 /// says FAIL; one that hammers is named on stderr with the frequency and the torque's peak. The column before it is the
-/// describing function's gain margin across the play (`LoopMargins::play_margin_db`, dB; empty where no play acts on the
-/// loop), told and not judged.
+/// margin across the play (`LoopMargins::play_margin_db`, dB; empty where the play is not what limits the gain), told
+/// and not judged.
 fn margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::analysis::{bounds, velocity_loop_margins};
     let (entry, cfg) = machine_and_config(args)?;
@@ -2916,8 +3014,8 @@ fn modes(args: &Args) -> Result<(), Failure> {
 }
 
 /// `modes <machine> --shapes`: the modes at the start pose as the app's mode list has them (`shapes::mode_views`): per
-/// mode its frequency and damping as the machine reports them, those of the linearised model's mode its shape is of,
-/// where the shape comes from (`machine` or `linearised`), the share of its strain energy per kind of stiffness, and
+/// mode its frequency and damping as the machine reports them, those of the same mode in the linearised model (empty where
+/// it has none), where the shape comes from (`machine`, `linearised` or `none`), the share of its strain energy per kind of stiffness, and
 /// the shape itself, per entry of the state its real and imaginary part.
 fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Result<(), Failure> {
     let views = sim_components::shapes::mode_views(entry, cfg, &cfg.f64s("start.pose")?)?;
@@ -2929,7 +3027,11 @@ fn mode_shapes(args: &Args, entry: &'static MachineEntry, cfg: &Config) -> Resul
         let linear = v.linear.map_or(",".into(), |l| format!("{:.4},{:.5}", l.hz, l.damping));
         let stiffness: Vec<String> = v.stiffness.iter().map(|(kind, share)| format!("{kind}={share:.4}")).collect();
         let shape: String = v.shape.re.iter().zip(&v.shape.im).map(|(re, im)| format!(",{re:.6e},{im:.6e}")).collect();
-        let source = if v.from_machine { "machine" } else { "linearised" };
+        let source = match v.from_machine {
+            _ if !v.has_shape() => "none",
+            true => "machine",
+            false => "linearised",
+        };
         writeln!(out, "{},{:.4},{:.5},{linear},{source},{}{shape}", i + 1, v.hz, v.damping, stiffness.join(";"))
             .map_err(io)?;
     }
@@ -3113,6 +3215,9 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
         writeln!(out, "{}", row(worst, "worst".into())).map_err(io)?;
         eprintln!("{}", tr.tr_arg("cli-stop-worst", &format!("{:.4} s ({})", worst.at, moment(worst.moment))));
     }
+    if !study.whole {
+        eprintln!("{}", tr.tr("stop-pass-cut"));
+    }
     for v in &study.verdicts {
         let result = judged(v.ok);
         let detail = format!("{}: {} / {} {result}", v.check, significant(v.value), significant(v.limit));
@@ -3138,7 +3243,7 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     let settings = sim_components::accuracy::Settings {
         points: count("--points", defaults.points, 2)?,
-        repeats: count("--repeats", defaults.repeats, 1)?,
+        repeats: count("--repeats", defaults.repeats, 2)?,
         dwell_s,
     };
     if args.flag("--bands") || args.option("--report").is_some() {
@@ -3165,15 +3270,23 @@ fn accuracy(args: &Args, tr: &Translations) -> Result<(), Failure> {
             )
             .map_err(io)?;
         }
+        let [low, high] = r.repeatability_interval;
         let detail = format!(
-            "{} [{}]: B {:.3e}, R {:.3e}, E {:.3e}, M {:.3e}, A {:.3e}",
+            "{} [{}]: B {:.3e}, R {:.3e} (95 %: {low:.3e} … {high:.3e}), E {:.3e}, M {:.3e}, A {:.3e}",
             a.id, a.unit, r.reversal, r.repeatability, r.systematic, r.mean_range, r.accuracy
         );
         eprintln!("{}", tr.tr_arg("cli-accuracy-axis", &detail));
     }
     let t = &study.tool;
-    let detail = format!("AP {:.3e}, RP {:.3e}, vAP {:.3e}", t.accuracy, t.repeatability, t.direction_variation);
+    let [low, high] = t.repeatability_interval;
+    let detail = format!(
+        "AP {:.3e}, RP {:.3e} (95 %: {low:.3e} … {high:.3e}), vAP {:.3e}",
+        t.accuracy, t.repeatability, t.direction_variation
+    );
     eprintln!("{}", tr.tr_arg("cli-accuracy-tool", &detail));
+    for k in &study.unmeasured {
+        eprintln!("{}", tr.tr_arg("accuracy-unmeasured", axes[*k].id));
+    }
     for v in &study.verdicts {
         let result = judged(v.ok);
         let detail = format!("{}: {} / {} {result}", v.check, significant(v.value), significant(v.limit));
@@ -3289,13 +3402,21 @@ fn cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
 
 /// `report <machine> --out FILE`: the sizing report a customer signs (`sim_components::report`): the machine, plots of
 /// the cycle, every verdict with value, limit and margin, where each input comes from, and a sign-off block. PDF for a
-/// file ending in .pdf, HTML otherwise; `--bands` adds the error bands. The result goes to the error stream: every check
+/// file ending in .pdf, HTML otherwise; `--bands` adds the error bands, `--numerics` the numerical error. The result goes to the error stream: every check
 /// passes, some fail (exit code 1), or none fails and some were not judged (exit code 0; the report lists them).
 fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
     let (entry, text, file, named, cfg) = text_and_configs(args)?;
     let source = file.unwrap_or_else(|| tr.tr("report-default-config").to_string());
-    let mut report = sim_components::report::make(entry, &text, &source, &named, &cfg, args.flag("--bands"), tr)?;
+    let mut report = sim_components::report::make(
+        entry,
+        &text,
+        &source,
+        &named,
+        &cfg,
+        [args.flag("--bands"), args.flag("--numerics")],
+        tr,
+    )?;
     if args.flag("--full-physics") {
         use sim_components::report::Block;
         let found = practice::with_full_physics(entry, &text, &named, &cfg)?;

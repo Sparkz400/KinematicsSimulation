@@ -208,6 +208,30 @@ impl Trace {
 /// at the trace's first speed before its first row.
 pub const RUN_UP_S: f64 = 0.25;
 
+/// The longest a position setpoint may stand from one controller cycle to the next and still be read as one cycle's
+/// (`setpoint_cycle`), s: beyond it, setpoints that stand and step are the motion itself.
+const LONGEST_CYCLE_S: f64 = 0.01;
+
+/// How many rows each position setpoint of the trace stands for, and the first row (modulo that) with a new one: a
+/// trace recorded faster than its controller's cycle holds a staircase, whose changes all lie whole cycles apart. (1, 0)
+/// for a row per cycle.
+fn setpoint_cycle(trace: &Trace) -> (usize, usize) {
+    let new = |i: &usize| trace.motors.iter().any(|m| m.setpoint[*i] != m.setpoint[*i - 1]);
+    let changes: Vec<usize> = (1..trace.time.len()).filter(new).collect();
+    let gcd = |mut a: usize, mut b: usize| {
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let cycle = changes.windows(2).fold(0, |all, w| gcd(all, w[1] - w[0]));
+    // Behind the start, `replay` needs three rows.
+    if cycle < 2 || trace.time.len() < 4 * cycle || trace.time[cycle] - trace.time[0] > LONGEST_CYCLE_S {
+        return (1, 0);
+    }
+    (cycle, changes[0] % cycle)
+}
+
 /// Plays the position setpoints of a trace through the simulator and returns what the simulated drives
 /// did at the times of the trace's rows. The replay starts from the trace's own state, whatever the config's start pose:
 /// at rest at a pose before it, it runs up to the first row's position setpoint at the first row's measured speed, so a
@@ -221,7 +245,9 @@ pub const RUN_UP_S: f64 = 0.25;
 ///
 /// The setpoints become tool poses (the machine's forward transformation) and run with their speeds and accelerations
 /// as `Command::RatedTrajectory`, so the simulator's own controller makes the speed and torque feedforward from them, as
-/// it does for any path. With a row per profile cycle the position setpoints are reproduced exactly. Where the trace
+/// it does for any path. With a row per profile cycle, or several, the position setpoints are reproduced exactly: of rows that
+/// hold the same setpoint until the controller's next cycle, the first stands for them all (`setpoint_cycle`; taken as
+/// they are, the rows are a staircase whose slopes threw axes against their stops until 25 December 2026). Where the trace
 /// carries the tool's speed and acceleration setpoints (`Trace::tool_rates`, a file written by a run), those are the
 /// rates; a drive's trace has none, and they are derived from the rows (`slopes`: the quartic through the five rows
 /// around each that do not straddle a step of the jerk), which gives a planned motion's own. Slopes between rows were
@@ -233,6 +259,11 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
     // the rows before it, the last ones off by 4 N m of torque on a belt axis and 800 N m on a linear motor.
     let mut cfg = cfg.clone();
     cfg.set_text("profile.trajectory_spline = \"hermite\"")?;
+    // The rows are the drives' setpoints, behind the input shaper and the fieldbus: neither acts on them a second time.
+    let delayed = cfg.bool("effects.fieldbus_delay")?;
+    for effect in ["input_shaping", "fieldbus_delay", "fieldbus_jitter"] {
+        cfg.set_text(&format!("effects.{effect} = false"))?;
+    }
     let rows = trace.time.len();
     // The first row is the start, and carrying on behind the last one (below) takes three more.
     if rows < 4 {
@@ -247,17 +278,23 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
     // The trace's state at its first row: the position setpoint's pose, and the measured speed in tool units (the pose
     // 1 ms ahead at that speed).
     let first: Vec<f64> = trace.motors.iter().map(|m| m.setpoint[0]).collect();
-    let start = pose_of(&first);
+    let mut start = pose_of(&first);
     let ahead = pose_of(&trace.motors.iter().map(|m| m.setpoint[0] + 1e-3 * m.speed[0]).collect::<Vec<f64>>());
     let speed: Vec<f64> = ahead.iter().zip(&start).map(|(a, s)| (a - s) / 1e-3).collect();
     let step = trace.time[1] - trace.time[0];
+    // The first row's setpoint may be some rows old: the motion has gone on since.
+    let (cycle, phase) = setpoint_cycle(trace);
+    let age = ((cycle - phase) % cycle) as f64 * step;
+    start.iter_mut().zip(&speed).for_each(|(p, v)| *p += v * age);
     // A trace that starts at rest where the config's own machine stands at rest (its drives' setpoints those of the
     // first row: a trace written by a run of this config) is replayed from that very state, with no run-up: so it
     // replays onto itself to rounding, where the gear mesh sticks at rest too (an arm, a machine on cables).
     let at_rest = trace.motors.iter().all(|m| m.speed[0].abs() <= 1e-9);
     let own = Sim::new(entry, &cfg)?;
-    let same_start =
-        own.control.drives.iter().zip(&first).all(|(d, s)| (d.pos_set - s).abs() <= 1e-9 * s.abs().max(1.0));
+    // A drive writes its setpoint in whole encoder counts: one count off is the same place. Started elsewhere, the machine
+    // would stand on the other flank of its backlash once the run-up has taken the difference up.
+    let count = std::f64::consts::TAU / cfg.positive("drive.encoder_counts_per_rev")?;
+    let same_start = own.control.drives.iter().zip(&first).all(|(d, s)| (d.pos_set - s).abs() <= count);
     // Peak acceleration of the smootherstep: 15/8 of speed over time.
     let long =
         machine.axes().iter().zip(&speed).map(|(a, v)| 1.875 * v.abs() / (0.25 * a.max_acc)).fold(RUN_UP_S, f64::max);
@@ -300,13 +337,16 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
     // run-up, and row i follows at the run-up's end plus the time from row 1 to row i + 1. Without a run-up, row 1 is
     // commanded at once and row 0 is the machine at rest.
     let offset = if run_up == 0 { 0.0 } else { span + step };
-    points.extend((1..rows).map(|i| {
+    // The rate columns are the controller's: behind a fieldbus's delay the drives' positions come later.
+    let rated = !delayed && trace.tool_rates.len() == from.len() && trace.tool_rates.iter().all(|r| r[0].len() == rows);
+    // A run's own file played from its start meets the held rows at its own ticks only, with their rates: as it is.
+    let kept = |i: &usize| i % cycle == phase || (run_up == 0 && (rated || *i == 1));
+    points.extend((1..rows).filter(kept).map(|i| {
         let setpoint: Vec<f64> = trace.motors.iter().map(|m| m.setpoint[i]).collect();
         (offset + trace.time[i] - trace.time[1], pose_of(&setpoint))
     }));
-    let rated = trace.tool_rates.len() == from.len() && trace.tool_rates.iter().all(|r| r[0].len() == rows);
     let rate = |d: usize, i: usize| trace.tool_rates.iter().map(|r| r[d][i]).collect::<Vec<f64>>();
-    rates.extend((1..rows).map(|i| if rated { [rate(0, i), rate(1, i)] } else { Default::default() }));
+    rates.extend((1..rows).filter(kept).map(|i| if rated { [rate(0, i), rate(1, i)] } else { Default::default() }));
     // A trajectory ends at rest, a trace may end in motion. Two more points, carrying on with the last
     // rows' speed and acceleration, put the stop and the piece of curve that bends towards it behind
     // the last row.

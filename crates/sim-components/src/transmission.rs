@@ -216,9 +216,44 @@ impl BackDriven {
     }
 }
 
+/// The axial loads on two halves (ball sets) preloaded against each other under a force, [the half a positive one loads, the
+/// other]: see `BallScrew::nut_loads`.
+fn preloaded_halves(force: f64, preload: f64) -> [f64; 2] {
+    let (f, lift) = (force.abs(), 2f64.powf(1.5) * preload);
+    let loaded = if f >= lift { f } else { preload * (1.0 + f / lift).powf(1.5) };
+    if force >= 0.0 { [loaded, loaded - f] } else { [loaded - f, loaded] }
+}
+
 /// ISO 3408-5:2006's operating preload, a share of the preload the nut is made with: "reference data" 0.6, as the
 /// preload falls over the service life (7.1.3, Eq. (29) and its note).
 const OPERATING_PRELOAD: f64 = 0.6;
+
+/// The bearing that takes a ball screw's thrust, preloaded, in both directions (`BallScrew::bearing_loads`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThrustBearing {
+    /// The dynamic and static load rating of one direction, N.
+    pub dynamic_rating: f64,
+    pub static_rating: f64,
+    pub preload: f64,
+    /// The highest speed it runs at, r/min; 0 judges none.
+    pub max_speed_rpm: f64,
+}
+
+impl ThrustBearing {
+    /// The optional `[screw]` keys `bearing_dynamic_load_rating_n`, `bearing_static_load_rating_n`, `bearing_preload_n` and
+    /// `bearing_max_speed_rpm`, which a catalogue bearing (`parts.screw_bearing`) brings; none without the first.
+    fn from_config(cfg: &Config) -> Result<Option<Self>> {
+        if cfg.get("screw.bearing_dynamic_load_rating_n").is_err() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            dynamic_rating: cfg.positive("screw.bearing_dynamic_load_rating_n")?,
+            static_rating: cfg.positive("screw.bearing_static_load_rating_n")?,
+            preload: cfg.non_negative("screw.bearing_preload_n")?,
+            max_speed_rpm: cfg.non_negative("screw.bearing_max_speed_rpm")?,
+        }))
+    }
+}
 
 /// A ball screw: shaft, nut and the bearings that hold the shaft. The nut moves the load by `lead` per turn.
 ///
@@ -231,7 +266,7 @@ const OPERATING_PRELOAD: f64 = 0.6;
 /// r/min; 0 for none), and optionally `axial_damping_ratio` (the damping ratio of the mass behind the nut on the screw's
 /// axial spring, from the nut, the bearings and the guides: `Converter::apply_back`; 0 where it is absent). With
 /// effects.screw_stiffness_with_position (off where absent), `fixed_bearing_at_m`: the joint's travel at which the fixed
-/// bearing stands (`TravelCompliance`).
+/// bearing stands (`TravelCompliance`). The ratings of the bearing that takes the thrust are optional (`ThrustBearing`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BallScrew {
     pub lead: f64,
@@ -258,6 +293,8 @@ pub struct BallScrew {
     /// With effects.screw_stiffness_with_position: the joint's travel at the fixed bearing, m. None: the stiffness is
     /// the one at the position `converter` is given for the whole stroke.
     pub fixed_bearing_at: Option<f64>,
+    /// The bearing that takes the thrust, where the config has its ratings.
+    pub thrust: Option<ThrustBearing>,
 }
 
 /// An optional damping ratio, 0 where the key is absent (a config written before 20 November 2026), below 1.
@@ -333,6 +370,7 @@ impl BallScrew {
             } else {
                 None
             },
+            thrust: ThrustBearing::from_config(cfg)?,
         })
     }
 
@@ -432,10 +470,15 @@ impl BallScrew {
     /// load at which contact is lost under the operating load.
     /// Without preload the halves are the two directions of a screw with backlash.
     pub fn nut_loads(&self, force: f64) -> [f64; 2] {
-        let (f, preload) = (force.abs(), OPERATING_PRELOAD * self.preload);
-        let lift = 2f64.powf(1.5) * preload;
-        let loaded = if f >= lift { f } else { preload * (1.0 + f / lift).powf(1.5) };
-        if force >= 0.0 { [loaded, loaded - f] } else { [loaded - f, loaded] }
+        preloaded_halves(force, OPERATING_PRELOAD * self.preload)
+    }
+
+    /// The loads on the two ball sets of the thrust bearing under an axial force, N, as `nut_loads`: point contacts too, so
+    /// they share the force by the same law, with the whole preload (a bearing keeps it, where ISO 3408-5 lets the nut's
+    /// fall to 0.6). SKF (BU/P2 06570/2) counts the preload as axial load, each direction
+    /// apart, and lets the other set go at 2.8 times the preload, which is 2^1.5. None without its ratings.
+    pub fn bearing_loads(&self, force: f64) -> Option<[f64; 2]> {
+        self.thrust.map(|b| preloaded_halves(force, b.preload))
     }
 
     /// The share of each nut half's nominal life used per hour at an axial force and a screw speed (r/min), in the order
@@ -667,15 +710,36 @@ impl StrainWave {
 /// loads, `.damage_rate_pos`, and the other, `.damage_rate_neg`), from the joint's speed and force (signal
 /// `joint.<id>.force`). Checks: "screw-speed" (against `allowed_speed_rpm`), "screw-dn" (where `max_dn` is set),
 /// "screw-buckling" (|force| against `allowed_buckling_force`; pulling too, on the safe side), "screw-static" (against
-/// `allowed_static_force`) and "screw-life" (the halves' lives combined, against `required_life_h`, where set).
+/// `allowed_static_force`) and "screw-life" (the halves' lives combined, against `required_life_h`, where set). With the
+/// ratings of the thrust bearing also the load on its more loaded ball set and each set's share of life per hour,
+/// 60 |n| (F_i / C)^3 / 10^6 (ISO 281, P = F for a pure axial load), and the checks "screw-bearing-static" (that load against
+/// C0 over `static_safety_factor`), "screw-bearing-speed" and "screw-bearing-life".
 impl BallScrew {
     pub fn signal_infos(&self, id: &str, key: &'static str) -> Vec<SignalInfo> {
-        vec![
+        let mut out = vec![
             SignalInfo::new(format!("screw.{id}.speed"), key, "quantity-screw-speed", "rpm"),
             SignalInfo::new(format!("screw.{id}.dn"), key, "quantity-screw-dn", "mm rpm"),
             SignalInfo::new(format!("screw.{id}.damage_rate_pos"), key, "quantity-damage-rate-nut-pos", "1/h"),
             SignalInfo::new(format!("screw.{id}.damage_rate_neg"), key, "quantity-damage-rate-nut-neg", "1/h"),
-        ]
+        ];
+        if self.thrust.is_some() {
+            out.extend([
+                SignalInfo::new(format!("screw.{id}.bearing_load"), key, "quantity-screw-bearing-load", "N"),
+                SignalInfo::new(
+                    format!("screw.{id}.bearing_damage_pos"),
+                    key,
+                    "quantity-damage-rate-screw-bearing-pos",
+                    "1/h",
+                ),
+                SignalInfo::new(
+                    format!("screw.{id}.bearing_damage_neg"),
+                    key,
+                    "quantity-damage-rate-screw-bearing-neg",
+                    "1/h",
+                ),
+            ]);
+        }
+        out
     }
 
     /// Joint speed (m/s) and force (N) to the values of `signal_infos`.
@@ -683,6 +747,10 @@ impl BallScrew {
         let rpm = speed * self.ratio() * 60.0 / (2.0 * PI);
         out.extend([rpm, self.dn(rpm)]);
         out.extend(self.damage_rates(force, rpm));
+        if let (Some(b), Some(loads)) = (self.thrust, self.bearing_loads(force)) {
+            out.push(loads[0].max(loads[1]));
+            out.extend(loads.map(|f| 60.0 * rpm.abs() * (f / b.dynamic_rating).powi(3) / 1e6));
+        }
     }
 
     pub fn rating_checks(&self, id: &str, motor: usize, required_life_h: Option<f64>) -> Vec<RatingCheck> {
@@ -692,7 +760,7 @@ impl BallScrew {
             motor: Some(motor),
             limit,
             life,
-            pair: life.then(|| format!("screw.{id}.damage_rate_neg")),
+            pair: life.then(|| signal.replace("_pos", "_neg")),
             limit_keys: keys.iter().map(|k| format!("screw.{k}")).collect(),
         };
         let force = format!("joint.{id}.force");
@@ -728,6 +796,19 @@ impl BallScrew {
         if let Some(life) = required_life_h {
             let rests_on = ["dynamic_load_rating_n", "load_factor", "preload_n"];
             out.push(check("screw-life", &format!("screw.{id}.damage_rate_pos"), life, true, &rests_on));
+        }
+        if let Some(b) = self.thrust {
+            let rests_on = ["bearing_static_load_rating_n", "static_safety_factor", "bearing_preload_n"];
+            let load = format!("screw.{id}.bearing_load");
+            out.push(check("screw-bearing-static", &load, b.static_rating / self.static_safety, false, &rests_on));
+            if b.max_speed_rpm > 0.0 {
+                let speed = format!("screw.{id}.speed");
+                out.push(check("screw-bearing-speed", &speed, b.max_speed_rpm, false, &["bearing_max_speed_rpm"]));
+            }
+            if let Some(life) = required_life_h {
+                let rests_on = ["bearing_dynamic_load_rating_n", "bearing_preload_n"];
+                out.push(check("screw-bearing-life", &format!("screw.{id}.bearing_damage_pos"), life, true, &rests_on));
+            }
         }
         out
     }
@@ -898,6 +979,7 @@ mod tests {
             max_dn: 70000.0,
             axial_damping_ratio: 0.0,
             fixed_bearing_at: None,
+            thrust: None,
         }
     }
 
@@ -1005,6 +1087,35 @@ mod tests {
         };
         close(life(&[2000.0, -1000.0, 500.0]), 10_939.6, "unequal halves");
         close(life(&[0.0, 0.0]), 646_082.6, "equal halves");
+    }
+
+    /// The thrust bearing, by hand: SKF's BEAS 020052 (C 26 kN, C0 46.5 kN, preload 1650 N, lifted off at 2^1.5 x 1650 =
+    /// 4666.9 N). At 2000 N: 1650 (1 + 2000 / 4666.9)^1.5 = 2817.26 N on the loaded ball set, 817.26 N on the other; at 6000 N
+    /// the force on one set alone. At 1000 r/min and 2000 N: 60 1000 (2817.26 / 26000)^3 / 1e6 = 7.63329e-5 per hour and
+    /// 60 1000 (817.26 / 26000)^3 / 1e6 = 1.86342e-6: 1 / (D1^(10/9) + D2^(10/9))^0.9 = 12 912.9 h. Without the ratings a
+    /// screw has neither the signals nor the checks.
+    #[test]
+    fn the_thrust_bearing_is_judged_with_its_preload_by_hand() {
+        let bearing =
+            ThrustBearing { dynamic_rating: 26000.0, static_rating: 46500.0, preload: 1650.0, max_speed_rpm: 3400.0 };
+        let s = BallScrew { thrust: Some(bearing), ..screw() };
+        close(s.bearing_loads(2000.0).unwrap()[0], 2817.26, "loaded set");
+        close(s.bearing_loads(2000.0).unwrap()[1], 817.26, "other set");
+        assert_eq!(s.bearing_loads(-6000.0).unwrap(), [0.0, 6000.0]);
+        let mut out = Vec::new();
+        s.signals(1000.0 / 60.0 * 0.01, 2000.0, &mut out);
+        assert_eq!(out.len(), s.signal_infos("1", "joint-1").len());
+        close(out[4], 2817.26, "the bearing's load");
+        close(crate::analysis::paired_life([out[5], out[6]]), 12_912.9, "life");
+        let checks = s.rating_checks("1", 0, Some(20000.0));
+        let limit = |id: &str| checks.iter().find(|c| c.check == id).unwrap().limit;
+        assert_eq!(limit("screw-bearing-static"), 46500.0 / 2.0);
+        assert_eq!(limit("screw-bearing-speed"), 3400.0);
+        let life = checks.iter().find(|c| c.check == "screw-bearing-life").unwrap();
+        assert_eq!(life.pair.as_deref(), Some("screw.1.bearing_damage_neg"));
+        assert!(crate::analysis::AT_LEAST.contains(&life.check));
+        assert!(screw().rating_checks("1", 0, Some(1.0)).iter().all(|c| !c.check.starts_with("screw-bearing")));
+        assert_eq!(screw().signal_infos("1", "joint-1").len(), 4);
     }
 
     /// Module 2 mm, 30 teeth, 19.5283 degrees helix: r = 0.002 30 / (2 cos 19.5283) = 31.831 mm (100 mm travel per turn).

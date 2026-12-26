@@ -57,8 +57,8 @@ gearbox_efficiency = true
 # torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
 gearbox_mesh_friction = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: on in the delta
-# pickers D2 and D3, whose sizing was redone with them.
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here: nothing
+# is known of it, or a coupling has none (no_load_torque_nm is 0).
 gearbox_drag = false
 # The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
 # (motor.friction_breakaway_nm, friction_stribeck_rad_s).
@@ -162,7 +162,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -208,9 +208,10 @@ corner_tolerance_m = 0.0
 cycle_timing = "axis_limits"
 min_clearance_m = 0.0
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # The track's centre line (the coils' middle): two straights of 250 mm modules and two 180 degree curves.
 #   [catalogue] Beckhoff XTS AT2000-0250 motor module, 250 mm; its 180 degree curve, a clothoid, 267 mm across at the
@@ -244,17 +245,17 @@ return_law = "4-5-6-7"
 # tests and tools run its [[cycle.segment]]; on in flying.toml, and --set cam.run=true runs the index cycle.
 [cam]
 run = true
-ramp_s = 0.5
+ramp_s = 0.5 # [chosen] the cam's law
 
 [mass]
 # [catalogue] AT9014-0070-x550 mover: 651 g with its magnet plate (beckhoff.com); the plate's share [estimate] is
 # motor.rotor_inertia_kgm2, this the rest.
-mover_kg = 0.451
+mover_kg = 0.451 # [estimate] 0.651 kg less the estimated share
 # [catalogue] the 600 g the AT9014's life test carries (30,000 km at 1.5 m/s).
 payload_kg = 0.6
 # How far outside the centre line the mover's mass centre moves (the drawn mover sits 35 mm outside it): in a curve it
 # runs on the radius R + e, so its speed is v (1 + e k). 0 keeps the mass centre on the centre line.
-centre_offset_m = 0.0
+centre_offset_m = 0.0 # [chosen] the mass on the centre line
 
 [mover]
 # [catalogue] AT9014-x070: 70 mm along the track; the gap judged is the free space between two bodies.
@@ -323,10 +324,12 @@ cogging_nm = 1.0
 cogging_order = 523.6
 # Force constant, N/A: 30 N continuous at 3 A.
 torque_constant_nm_a = 10.0
-# The coil set under one mover: 9 W at the continuous force (a motor constant of 10 N per square root of a watt).
+# [estimate] The coil set under one mover: R i^2 = 9 W for all its phases at the continuous force (a motor constant of
+# 10 N per square root of a watt), so three times a phase's resistance, as the model's one winding has it.
 resistance_ohm = 1.0
 inductance_h = 0.002
-pole_pairs = 4.0
+# [derived] electrical radians per metre: 2 pi over the electrical period, two poles of 12 mm
+pole_pairs = 261.8
 d_inductance_h = 0.002
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
@@ -357,27 +360,27 @@ max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 30.0
 max_jerk_m_s3 = 2000.0
 
-[axis.s2]
+[axis.s2] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 30.0
 max_jerk_m_s3 = 2000.0
 
-[axis.s3]
+[axis.s3] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 30.0
 max_jerk_m_s3 = 2000.0
 
-[axis.s4]
+[axis.s4] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 30.0
 max_jerk_m_s3 = 2000.0
 
-[axis.s5]
+[axis.s5] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 30.0
 max_jerk_m_s3 = 2000.0
 
-[axis.s6]
+[axis.s6] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
 max_acceleration_m_s2 = 30.0
 max_jerk_m_s3 = 2000.0
@@ -385,27 +388,27 @@ max_jerk_m_s3 = 2000.0
 # One drive per mover: the power stages of the coils under it. [estimate] tuned as the linear motor axis, scaled to the
 # mover's mass; the 48 V supply [catalogue].
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
 # Below the linear motor axis's 100: at 100 the light mover's position loop reached 20.2 Hz with its feedforward, above
 # the 20 Hz the position loops of the machines are held to.
-kv_1_s = 80.0
-velocity_kp_nm_s_rad = 800.0
-velocity_tn_s = 0.02
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+kv_1_s = 80.0 # [chosen]
+velocity_kp_nm_s_rad = 800.0 # [chosen]
+velocity_tn_s = 0.02 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_model = "rigid"
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen]
+friction_feedforward_torque_nm = [0.0] # [chosen]
 friction_feedforward_model = "machine"
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
-load_encoder_step = 1.0e-6
+load_encoder_step = 1.0e-6 # [chosen]
 # [estimate] 6 V/A on 2 mH: 3000 rad/s; across the inductance's bounds (1.5 to 4 mH) the speed loop keeps at least
 # 42 degrees and 10 dB without friction (sim-cli margins); below 1.5 mH the 62.5 us current cycle leaves it unstable.
 current_kp_v_a = 6.0
@@ -417,34 +420,34 @@ peak_torque_nm = 100.0
 rated_torque_nm = 30.0
 rated_speed_rad_s = 4.0
 # sqrt(3/2) * 48 V / 10 N/A.
-no_load_speed_rad_s = 5.88
+no_load_speed_rad_s = 5.88 # [derived]
 max_speed_rad_s = 4.0
 # [estimate] a position measurement of 1 um: counts per 2 pi m.
 encoder_counts_per_rev = 6283185.3
-velocity_filter_s = 0.1e-3
-torque_filter_s = 0.1e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+velocity_filter_s = 0.1e-3 # [chosen]
+torque_filter_s = 0.1e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 # [estimate] A count of noise on the 1 um scale: at 4 the stiff loop of the light mover took the jog from 0.45 to 0.86 of
 # its peak force with effects.sensor_noise.
 encoder_noise_counts = 1.0
 current_noise_a = 0.01
-noise_seed = 1
+noise_seed = 1 # [chosen]
 fault_reaction = "off3"
-off1_ramp_s = 1.0
+off1_ramp_s = 1.0 # [chosen]
 off3_ramp_s = 0.1
 ss1_time_s = 0.5
 pulse_off_speed_rad_s = 0.02
-following_error_window_rad = 0.005
+following_error_window_rad = 0.005 # [chosen]
 standstill_window_rad = 0.0005
 standstill_time_s = 1.0
-blocked_speed_rad_s = 0.05
-blocked_time_s = 3.0
+blocked_speed_rad_s = 0.05 # [chosen]
+blocked_time_s = 3.0 # [chosen]
 torque_band = 0.0
 braking_module = false
 
 [ratings]
-settling_tolerance_m = 0.00003
+settling_tolerance_m = 0.00003 # [requirement] what the task allows
 # [catalogue] repeatability better than +-0.01 mm at standstill (AT20xx): how far off its station a standing mover may be.
 station_tolerance_m = 0.00001
 # [catalogue] 2 mm least distance between movers (AT20xx).
@@ -468,8 +471,8 @@ dc_link_overvoltage_v = 80.0
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] AT2000: 768 W rated per module.
 line_module_rated_power_w = 768.0
-line_module_max_power_w = 2300.0
-line_module_efficiency = 0.98
+line_module_max_power_w = 2300.0 # [derived] 48 A at 48 V
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -484,12 +487,12 @@ drive_max_current_time_s = 0.25
 
 # Six movers a product pitch of the cam apart (0.3 m plus the cam at k times the pitch), the first at the process start.
 [start]
-pose = [0.3, 0.6, 0.940636, 1.553169, 2.36553, 2.978063]
+pose = [0.3, 0.6, 0.940636, 1.553169, 2.36553, 2.978063] # [chosen] where the cycle starts
 
 # With cam.run = false: every mover on to take its product (0.3 m the odd ones, 0.25 m the even), and back with it
 # through a point it passes without stopping (0.1 m and 0.2 m from the start), so that the jog has a corner to blend, to
 # hand it over at the start.
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [0.425, 0.878116, 1.431233, 1.884349, 2.437465, 2.890582]
 dwell_s = 0.4
 payload = true
@@ -504,7 +507,7 @@ target = [0.125, 0.628116, 1.131233, 1.634349, 2.137465, 2.640582]
 dwell_s = 0.2
 payload = false
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 pivot_m = [0.0, 0.0, 0.0]
 mass_kg = 100.0
 inertia_x_kgm2 = 10.0
@@ -523,12 +526,12 @@ damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02
 
-[brake]
+[brake] # [estimate] a brake of this size
 engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 track.curve_radius_m = [0.125, 0.1335]
 track.clothoid_m = [0.0, 0.15]
 mass.mover_kg = [0.42, 0.48]
@@ -548,7 +551,6 @@ motor.torque_constant_nm_a = [9.5, 14.0]
 motor.resistance_ohm = [0.6, 1.6]
 motor.inductance_h = [0.0015, 0.004]
 motor.d_inductance_h = [0.0015, 0.004]
-motor.pole_pairs = [3.0, 5.0]
 motor.rated_current_a = [2.5, 3.5]
 motor.thermal_time_constant_s = [300.0, 900.0]
 motor.winding_resistance_share = [0.2, 0.5]

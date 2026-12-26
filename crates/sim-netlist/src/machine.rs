@@ -317,6 +317,8 @@ struct Direct {
     axis: usize,
     /// Where it acts across a yawing gantry's bridge, from its centre (0 elsewhere): its output travels with the yaw too.
     side: f64,
+    /// A screw's motor stands beyond the stroke's end, where the file has the fixed bearing (`fixed_bearing_at_m`).
+    beyond: bool,
     kind: DirectKind,
     /// Travel per radian of the gearbox's own output (screw, rack): the torque there is the force times it.
     lever: Option<f64>,
@@ -546,6 +548,8 @@ pub struct ConfigMachine {
     /// view (zero for the others), and the axis a rotary turns them about (zero for the others).
     dirs: Vec<[f64; 3]>,
     turn: Vec<[f64; 3]>,
+    /// How far apart the 3D view builds axes that stand on each other (`machine_scene.rs`).
+    stack: Option<Stack>,
     /// Per axis the stroke of its joint, where its hard stops are (with a tcp the tool's range is wider).
     stroke: Vec<f64>,
     gantry: Option<Gantry>,
@@ -683,19 +687,12 @@ impl ConfigMachine {
         &self,
         pos: &[f64],
         vel: &[f64],
-        mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
+        guide: impl FnMut(usize, &Lugre, f64, f64) -> f64,
         out: &mut [f64],
     ) {
         let (q, v, _) = self.joint_motion(pos, vel, &vec![0.0; pos.len()]);
-        let n = self.n();
-        let mut force = vec![0.0; n];
-        for (i, (g, scale)) in self.guides.iter().zip(self.load_scales_at(&q, &vec![0.0; self.n()])).enumerate() {
-            force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
-        }
-        let ((idlers, _), drag, gravity) = (self.idler_friction(&v), self.chain_drag(&v), self.gravity(&q));
-        let friction: Vec<f64> =
-            (0..n).map(|i| force[i] - idlers[i] + drag[i] + self.balance.drag(i, q[i], v[i])).collect();
-        let held: Vec<f64> = (0..n).map(|i| friction[i] - gravity[i]).collect();
+        let (friction, gravity) = (self.axis_friction(&q, &v, guide), self.gravity(&q));
+        let held: Vec<f64> = friction.iter().zip(&gravity).map(|(f, g)| f - g).collect();
         let (weight, passed) = (self.to_motors(&gravity), self.to_motors(&held));
         for (kk, out) in out.iter_mut().enumerate() {
             let pulley = self.pulley_angle(kk, &v);
@@ -704,6 +701,48 @@ impl ConfigMachine {
             // (-weight) is not friction, so it comes off again.
             *out = self.shafts[kk].torque(self.ratio[kk] * pulley) + passed[kk] * rotor / output + weight[kk];
         }
+    }
+
+    /// The friction of the guides (`guide`, see `friction_torques`), idlers and cable chains as forces on the axes at the
+    /// joints' places `q` and rates `v`.
+    fn axis_friction(&self, q: &[f64], v: &[f64], mut guide: impl FnMut(usize, &Lugre, f64, f64) -> f64) -> Vec<f64> {
+        let n = self.n();
+        let mut force = vec![0.0; n];
+        for (i, (g, scale)) in self.guides.iter().zip(self.load_scales_at(q, &vec![0.0; n])).enumerate() {
+            force[g.axis] += guide(i, &g.friction, v[g.axis], scale);
+        }
+        let ((idlers, _), drag) = (self.idler_friction(v), self.chain_drag(v));
+        (0..n).map(|i| force[i] - idlers[i] + drag[i] + self.balance.drag(i, q[i], v[i])).collect()
+    }
+
+    /// The signals of the screws, racks and strain wave gears under the forces `forces` on the axes at the rates `dq`.
+    fn passed_signals(&self, forces: &[f64], dq: &[f64]) -> Vec<(String, f64)> {
+        let passed = self.to_motors(forces);
+        let mut known: Vec<(String, f64)> = Vec::new();
+        for (kk, d) in self.direct.iter().enumerate() {
+            let Some(d) = d else { continue };
+            let motor = &self.motors[kk];
+            let (force, speed) = (self.ratio[kk] * passed[kk], self.pulley_angle(kk, dq));
+            known.push((format!("joint.{}.force", motor.id), force));
+            match &d.kind {
+                DirectKind::Screw(screw) => {
+                    let mut values = Vec::new();
+                    screw.signals(speed, force, &mut values);
+                    known.extend(screw.signal_infos(motor.id, motor.key).into_iter().map(|s| s.id).zip(values));
+                }
+                DirectKind::Rack(rack) => {
+                    let teeth = RackPinion::feed_force(force, speed, self.extra_efficiency[kk]);
+                    known.push((rack.signal_info(motor.id, motor.key).id, teeth));
+                    known.push((format!("rack.{}.radial_load", motor.id), rack.radial_load(teeth)));
+                }
+                DirectKind::Rotary(Some(gear)) => {
+                    let rate = gear.signal(force, speed * self.ratio[kk]);
+                    known.push((gear.signal_info(motor.id, motor.key).id, rate));
+                }
+                _ => {}
+            }
+        }
+        known
     }
 
     pub fn new(cfg: &Config, net: &Netlist) -> Result<Self, ConfigError> {
@@ -743,7 +782,7 @@ impl ConfigMachine {
             let own = &own[kk];
             let stroke = net.axes[axis].stroke;
             let free = ShaftFriction::NONE;
-            let mut joint = RotaryJoint::with(own, free, HardStop { stiffness: 0.0, damping: 0.0 }, (0.0, stroke))?;
+            let mut joint = RotaryJoint::with(own, free, HardStop::NONE, (0.0, stroke))?;
             let ratio = joint.ratio();
             // What the screw or rack moves at least: the bodies on its axis without their payload, shared with the
             // other drives of that axis (a gantry's). The mesh friction's bristle is capped by the lighter of it and the
@@ -836,9 +875,13 @@ impl ConfigMachine {
                 (gearbox, rotor_inertia, shaft, ripple, brake);
             (coupled[kk], extra_efficiency[kk]) = (coupling, extra);
             let side = net.gantry.as_ref().and_then(|g| g.drives[kk]).unwrap_or(0.0);
+            // Read here too: the screw itself has it only while its stiffness follows the nut.
+            let beyond = matches!(&d.transmission, Transmission::Screw { values }
+                if cfg.f64(&format!("{values}.fixed_bearing_at_m")).is_ok_and(|at| at > 0.5 * stroke));
             direct.push(Some(Direct {
                 axis,
                 side,
+                beyond,
                 spin,
                 kind,
                 lever,
@@ -1271,6 +1314,7 @@ impl ConfigMachine {
             bodies,
             dirs,
             turn,
+            stack: None,
             stroke: net.axes.iter().map(|a| a.stroke).collect(),
             gantry,
             tcp: net.tcp.clone(),
@@ -1347,6 +1391,7 @@ impl ConfigMachine {
         };
         machine.planes = (0..machine.sections.len()).map(|s| machine.section_plane(s)).collect();
         machine.routes = (0..machine.sections.len()).map(|s| machine.section_route(s)).collect();
+        machine.stack = machine.stacking();
         if machine.run_mass > 0.0 {
             for (span, ends) in machine.spans.iter().zip(machine.run_ends(&vec![0.0; machine.n()])) {
                 if let (Some(_), Some([(_, a), (_, b)])) = (&span.velocity, ends) {
@@ -1962,8 +2007,8 @@ impl ConfigMachine {
         if !b.general {
             return self.scene_at(q, &b.axes);
         }
-        let p = self.body_point(b, q);
-        [p[0], p[1] - 0.03, p[2] + 0.06]
+        let (p, from, off) = (self.body_point(b, q), scene_origin(), self.level(&b.axes));
+        std::array::from_fn(|k| p[k] + from[k] + off[k])
     }
     /// The frame's sway and its rate; zero without it.
     fn sway(&self, s: &[f64]) -> (f64, f64) {
@@ -3136,6 +3181,22 @@ impl ConfigMachine {
         lowest_mode(&mass, &stiffness)
     }
 
+    /// A shape over the coordinates of `mode_matrices` as a direction in the state, pulleys and rotors still.
+    fn in_state(&self, x: &[f64]) -> Vec<f64> {
+        let mut shape = vec![0.0; self.state_len()];
+        shape[..self.n()].copy_from_slice(&x[..self.n()]);
+        if self.frame.is_some() {
+            shape[self.frame_at()] = x[self.n()];
+        }
+        if self.lean.is_some() {
+            shape[self.lean_at()] = x[self.lean_row()];
+        }
+        if self.beam.is_some() {
+            shape[self.beam_at()] = x[self.beam_row()];
+        }
+        shape
+    }
+
     /// The mass and stiffness matrices of the modes at a pose (`belt_mode`), over the axes, the yaw, the frame, the lean
     /// and the beam; `None` in the rigid model.
     fn mode_matrices(&self, pose: &[f64]) -> Option<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
@@ -3289,8 +3350,13 @@ impl ConfigMachine {
         c
     }
 
-    /// Where the scene draws a pose: each axis runs from the origin along its incline in the x-z plane.
+    /// Where the 3D view draws what `moves` carry at the pose `q`: at `axes_at`, as far aside as its axis is built there.
     fn scene_at(&self, q: &[f64], moves: &[bool]) -> [f64; 3] {
+        let (p, off) = (self.axes_at(q, moves), self.level(moves));
+        std::array::from_fn(|k| p[k] + off[k])
+    }
+    /// Where the axes put a pose: each runs from the origin along its incline in the x-z plane.
+    fn axes_at(&self, q: &[f64], moves: &[bool]) -> [f64; 3] {
         let mut p = scene_origin();
         // Up by the incline, and across: the first axis along x, the others along y (`dirs`). A rotary axis turns
         // its table in place.
@@ -3312,7 +3378,7 @@ impl ConfigMachine {
     /// Where the scene draws the pulley of motor `kk` at the pose `q`: its `at_m` (from its body where it rides on one),
     /// else at the ends of the first axis, two by two further down.
     fn pulley_scene_at(&self, kk: usize, q: &[f64]) -> [f64; 3] {
-        self.pulley_place(kk, q, true)
+        self.mounted(self.pulley_body[kk], self.pulley_place(kk, q, true))
     }
 
     /// Where a motor's pulley stands: as the 3D view draws it (`drawn`), or as the wraps and the belt's runs have it. Without
@@ -3329,13 +3395,13 @@ impl ConfigMachine {
     }
 
     fn idler_scene_at(&self, d: &Idler, q: &[f64]) -> [f64; 3] {
-        self.seen_from(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q)
+        self.mounted(d.body, self.seen_from(d.body, d.drawn_at.or(d.at).unwrap_or_default(), q))
     }
 
     /// A place given from the body it rides on, where it rides on one.
     fn seen_from(&self, body: Option<usize>, at: [f64; 3], q: &[f64]) -> [f64; 3] {
         body.map_or(at, |b| {
-            let body = self.scene_at(q, &self.bodies[b].axes);
+            let body = self.axes_at(q, &self.bodies[b].axes);
             std::array::from_fn(|k| body[k] + at[k])
         })
     }
@@ -3389,7 +3455,7 @@ impl ConfigMachine {
         let at = match w {
             Waypoint::Pulley(kk) => self.pulley_scene_at(kk, q),
             Waypoint::Idler(d) => self.idler_scene_at(&self.idlers[d], q),
-            Waypoint::Body(_) => at,
+            Waypoint::Body(b) => sim_core::draw::add(at, self.level(&self.bodies[b].axes)),
         };
         (Wheel { centre: [at[plane[0]], at[plane[1]]], ..wheel }, at)
     }
@@ -4305,6 +4371,9 @@ impl Machine for ConfigMachine {
     /// frame's, the lean's and the beam's, with the pulleys and rotors held. Each mode's damping ratio is x^T C(w) x /
     /// (2 w), x its shape with x^T M x = 1 and C at its w (`mode_damping`), as the crates' `chain::matrix_modes` takes it.
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
+        self.mode_shapes(tool_pose).into_iter().map(|(mode, _)| mode).collect()
+    }
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
         let mut q = self.joints(tool_pose);
         self.sag_at_rest(&mut q);
         let Some((mass, stiffness)) = self.mode_matrices(&q) else { return Vec::new() };
@@ -4314,7 +4383,7 @@ impl Machine for ConfigMachine {
                 let w = w2.sqrt();
                 let c = self.mode_damping(&q, w, x.len());
                 let cx: f64 = (0..x.len()).map(|i| (0..x.len()).map(|l| x[i] * c[i][l] * x[l]).sum::<f64>()).sum();
-                Mode { hz: w / std::f64::consts::TAU, damping: cx / (2.0 * w) }
+                (Mode { hz: w / std::f64::consts::TAU, damping: cx / (2.0 * w) }, self.in_state(&x))
             })
             .collect()
     }
@@ -4337,19 +4406,7 @@ impl Machine for ConfigMachine {
             tool[b.vertical] -= x[self.beam_row()];
         }
         let largest = tool.iter().copied().max_by(|a, b| a.abs().total_cmp(&b.abs())).filter(|t| t.abs() > 0.0)?;
-        let mut shape = vec![0.0; self.state_len()];
-        for i in 0..n {
-            shape[i] = x[i] / largest;
-        }
-        if self.frame.is_some() {
-            shape[self.frame_at()] = x[n] / largest;
-        }
-        if self.lean.is_some() {
-            shape[self.lean_at()] = x[self.lean_row()] / largest;
-        }
-        if self.beam.is_some() {
-            shape[self.beam_at()] = x[self.beam_row()] / largest;
-        }
+        let shape = self.in_state(&x.iter().map(|x| x / largest).collect::<Vec<_>>());
         Some((w2.sqrt() / std::f64::consts::TAU, shape))
     }
 
@@ -4667,6 +4724,26 @@ impl Machine for ConfigMachine {
         out
     }
 
+    /// The screws', racks' and strain wave gears' values (`base_signals`) under the force the axes' masses take without
+    /// pulleys and rotors; NaN for the others.
+    fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
+        let checks = self.rating_checks();
+        if checks.is_empty() {
+            return;
+        }
+        let (q, dq, ddq) = self.joint_motion(pos, vel, acc);
+        let (mass, gravity, inertial) = (self.axis_mass(&q), self.gravity(&q), self.inertial(&q, &dq));
+        let friction = self.axis_friction(&q, &dq, |_, guide, v, scale| guide.steady(v, scale).iter().sum());
+        let rigid: Vec<f64> = (0..self.n()).map(|i| dot(&mass[i], &ddq) - gravity[i] - inertial[i]).collect();
+        let rubbed: Vec<f64> = rigid.iter().zip(&friction).map(|(f, r)| f + r).collect();
+        let (known, worn) = (self.passed_signals(&rigid, &dq), self.passed_signals(&rubbed, &dq));
+        let value = |c: &RatingCheck, signal: &str| {
+            let of = if c.life { &worn } else { &known };
+            of.iter().find(|(id, _)| id == signal).map_or(f64::NAN, |(_, v)| *v)
+        };
+        out.extend(checks.iter().map(|c| value(c, &c.signal) + c.pair.as_deref().map_or(0.0, |pair| value(c, pair))));
+    }
+
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.guides.iter().map(|g| FrictionContact { id: g.contact, owner_key: self.axes[g.axis].key }).collect()
     }
@@ -4749,6 +4826,10 @@ impl Machine for ConfigMachine {
             });
         }
         parts
+    }
+
+    fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
+        self.extra_efficiency[motor]
     }
 
     /// The rigid model has no belt stretch: it reports pretension, zero stretch and no slack. A section is taken to
@@ -4880,6 +4961,7 @@ impl Machine for ConfigMachine {
 
 #[path = "machine_scene.rs"]
 mod machine_scene;
+use machine_scene::Stack;
 
 #[cfg(test)]
 #[path = "wheel_sense_tests.rs"]

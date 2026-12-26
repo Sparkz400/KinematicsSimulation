@@ -141,15 +141,7 @@ impl Picture {
     }
 
     fn html(&self) -> String {
-        const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut data = String::with_capacity(self.bytes.len() * 4 / 3 + 4);
-        for three in self.bytes.chunks(3) {
-            let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
-            for i in 0..4 {
-                let letter = LETTERS[(n >> (18 - 6 * i)) as usize & 63];
-                data.push(if i > three.len() { '=' } else { letter as char });
-            }
-        }
+        let data = base64(&self.bytes);
         format!("<img alt=\"\" style=\"max-height:80px;max-width:320px\" src=\"data:{};base64,{data}\">", self.mime)
     }
 }
@@ -174,18 +166,19 @@ pub struct Report {
 }
 
 /// The source of each value of a config text, by dotted path, as its comments say: a comment line naming
-/// `[catalogue]`, `[estimate]`, `[cad]` or `[requirement]` (a choice such as a required life, no datum; any case) marks
-/// the keys right below it, up to a blank line or the next
-/// comment; a `[cad]` line, which the CAD tools write per key, marks only the key right below it. A tag in a comment
+/// `[catalogue]`, `[estimate]`, `[cad]`, `[derived]` (worked out of values with a source), `[chosen]` (a decision of the
+/// design) or `[requirement]` (a choice such as a required life, no datum; any case) marks the keys right below it, up to
+/// a blank line or the next comment; a `[cad]` line, which the CAD tools write per key, marks only the key right below it. A tag in a comment
 /// at the end of a key's line marks that key. One right above or after a table header marks every key of the table
-/// that has none of its own. A comment naming two tags gives both, "[catalogue] / [estimate]": which value is which
+/// that has none of its own; in a list of tables (`[[name]]`, the path without the place in the list) also of the ones
+/// after it, and a key that carries different tags in it has them all. A comment naming two tags gives both, "[catalogue] / [estimate]": which value is which
 /// is in its words. A comment that calls its values a placeholder ("Placeholder:", "Placeholders for a drive of this
 /// size", or the tag "[placeholder]") gives "[placeholder]". A switch (true or false, `effects.*`) is a choice, not a
 /// datum: it gets no source, though a comment above it may name a tag of the values it switches on.
 pub fn sources(text: &str) -> BTreeMap<String, String> {
     let tags = |comment: &str| {
         let lower = comment.to_lowercase();
-        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad", "requirement"]
+        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad", "derived", "chosen", "requirement"]
             .into_iter()
             .filter_map(|t| lower.find(&format!("[{t}]")).map(|at| (at, t)))
             .chain(lower.find("placeholder").map(|at| (at, "placeholder")))
@@ -193,23 +186,34 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
         found.sort();
         (!found.is_empty()).then(|| found.iter().map(|(_, t)| format!("[{t}]")).collect::<Vec<_>>().join(" / "))
     };
-    let (mut out, mut table, mut table_tag) = (BTreeMap::new(), Some(String::new()), None);
+    let open = |code: &str| code.matches('[').count() as i32 - code.matches(']').count() as i32;
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    let (mut table, mut table_tag, mut lists) = (String::new(), None, BTreeMap::new());
+    // The brackets still open of a list written over several lines.
+    let mut depth = 0;
     // The tags of the comment block just read (`Some(None)`: a block without one), and those the keys below carry.
     let (mut block, mut current): (Option<Option<String>>, Option<String>) = (None, None);
     for line in text.lines().map(str::trim) {
         let (code, comment) = line.split_once('#').map_or((line, ""), |(code, comment)| (code.trim(), comment));
-        if line.is_empty() {
+        if depth > 0 {
+            depth += open(code);
+        } else if line.is_empty() {
             (block, current) = (None, None);
         } else if code.is_empty() {
             // The tag nearest the key wins.
             block = Some(tags(comment).or(block.flatten()));
-        } else if code.starts_with("[[") {
-            // Arrays of tables (the cycle's segments) are the motion, not machine data.
-            (table, block, current) = (None, None, None);
+        } else if let Some(name) = code.strip_prefix("[[").and_then(|l| l.split(']').next()) {
+            let name = name.trim().to_string();
+            table_tag = tags(comment).or(block.flatten()).or_else(|| lists.get(&name).cloned());
+            if let Some(tag) = &table_tag {
+                lists.insert(name.clone(), tag.clone());
+            }
+            (table, block, current) = (name, None, None);
         } else if let Some(name) = code.strip_prefix('[').and_then(|l| l.split(']').next()) {
             (table, table_tag, block, current) =
-                (Some(name.trim().to_string()), tags(comment).or(block.flatten()), None, None);
-        } else if let (Some(table), Some((key, value))) = (&table, code.split_once('=')) {
+                (name.trim().to_string(), tags(comment).or(block.flatten()), None, None);
+        } else if let Some((key, value)) = code.split_once('=') {
+            depth = open(value);
             if let Some(found) = block.take() {
                 current = found;
             }
@@ -218,7 +222,10 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
             let switch = matches!(value.trim(), "true" | "false");
             if let (false, Some(t)) = (switch, tags(comment).or_else(|| current.clone()).or_else(|| table_tag.clone()))
             {
-                out.insert(path, t);
+                let tag = out.entry(path).or_insert_with(|| t.clone());
+                if !tag.contains(&t) {
+                    *tag = format!("{tag} / {t}");
+                }
             }
             if current.as_deref() == Some("[cad]") {
                 current = None;
@@ -228,24 +235,34 @@ pub fn sources(text: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The mark of a value in `sources`: its own, or that of the list or inline table it stands in.
+pub fn mark<'a>(sources: &'a BTreeMap<String, String>, path: &str) -> Option<&'a String> {
+    sources.get(path).or_else(|| mark(sources, path.rsplit_once('.')?.0))
+}
+
 /// The report of a config: `text` is the config file as read (for its comments), `source` names where it came from,
 /// `named` is the file with the parts named for this run in `[parts]` and not yet resolved, and `cfg` the config the
 /// run uses (`named`, resolved or not, with whatever was set on top). With `bands`, the error bands of `verdict_bands`
-/// over the config's `[bounds]` too.
+/// over the config's `[bounds]` too; with `numerics`, the numerical error of every figure and check (`numerics::study`),
+/// without it the words that it was not checked.
 pub fn make(
     entry: &MachineEntry,
     text: &str,
     source: &str,
     named: &Config,
     cfg: &Config,
-    bands: bool,
+    [bands, numerics]: [bool; 2],
     tr: &Translations,
 ) -> Result<Report, ConfigError> {
     let resolved = catalog::resolve(entry, cfg)?;
     let sim = Sim::new(entry, &resolved)?;
     let motors = sim.machine.motors().to_vec();
     let signals = sim.signal_infos();
-    let judged = verdict_bands(entry, &resolved, &if bands { bounds(&resolved)? } else { Vec::new() })?;
+    let mut judged = verdict_bands(entry, &resolved, &if bands { bounds(&resolved)? } else { Vec::new() })?;
+    let numerics = if numerics { Some(crate::numerics::study(entry, &resolved)?) } else { None };
+    if let Some(study) = &numerics {
+        study.mark(&mut judged);
+    }
     let rows = record_cycle(entry, &resolved)?;
     let t = |key: &str| tr.tr(key).to_string();
     let motor_name =
@@ -254,7 +271,7 @@ pub fn make(
     let unjudged = crate::marks::not_judged(entry, &resolved, nominal.iter().map(|v| (v.check, v.motor)))?;
     let counts = crate::marks::Counts::of(&judged, bands, unjudged.len());
     // A check not judged is no failure: the report says so and which (exit code and sign-off as before).
-    let passed = counts.fail == 0 && counts.fail_within_bounds == 0;
+    let passed = counts.fail == 0 && counts.fail_within_bounds == 0 && counts.undecided == 0;
 
     let mut blocks = vec![Block::Heading(t("report-machine"))];
     let summary = counts.text(tr);
@@ -455,6 +472,7 @@ pub fn make(
     let verdict_rows = judged.iter().filter(|b| b.nominal).map(|b| {
         let v = &b.verdict;
         let within = bands && v.ok && !b.ok;
+        let undecided = v.ok && b.numerical.is_some_and(|n| n.undecided);
         let capped = crate::marks::life_above_cap(v);
         let notes = crate::marks::notes(b, bands, tr).iter().map(|n| n.text(tr)).collect::<Vec<_>>().join("; ");
         (
@@ -464,14 +482,38 @@ pub fn make(
                 if capped { format!("> {:e}", crate::marks::LIFE_CAP_H) } else { number(v.value) },
                 number(v.limit),
                 if capped { "–".into() } else { margin(1.0 - utilisation(v)) },
-                if within { t("report-ok-fails-within-bounds") } else { result(v.ok) },
+                match (within, undecided) {
+                    (true, _) => t("report-ok-fails-within-bounds"),
+                    (_, true) => t("report-undecided"),
+                    _ => result(v.ok),
+                },
                 tr.tr(&origins.verdict(v, &ids).key()).to_string(),
                 notes,
             ],
-            !v.ok || within,
+            !v.ok || within || undecided,
         )
     });
     blocks.push(Block::Table(head, verdict_rows.collect()));
+
+    blocks.push(Block::Heading(t("report-numerics")));
+    if let Some(study) = &numerics {
+        blocks.push(Block::Text(t("report-numerics-text")));
+        let order = |n: &crate::numerics::Numerical| n.order.map_or("–".into(), |p| format!("{p:.1}"));
+        let error = |n: &crate::numerics::Numerical| format!("± {:.1e}", n.error);
+        let figures = study.figures.iter().map(|f| {
+            let unit = f.unit(f.motor.is_some_and(|k| sim.machine.motor_linear(k)));
+            let name = format!("{} [{unit}]", tr.tr(&f.key()));
+            (vec![name, motor_name(f.motor), number(f.value), error(&f.numerical), order(&f.numerical)], false)
+        });
+        let checks = study.checks.iter().map(|(v, n)| {
+            let name = check(&Band::of(v.clone()));
+            (vec![name, motor_name(v.motor), number(v.value), error(n), order(n)], n.undecided)
+        });
+        let head = ["report-quantity", "report-motor", "report-value", "report-numerical-error", "report-order"];
+        blocks.push(Block::Table(head.map(t).to_vec(), figures.chain(checks).collect()));
+    } else {
+        blocks.push(Block::Text(t("report-numerics-unchecked")));
+    }
     // The formulas, of a run of their own: the verdicts' keeps no figures.
     let load = crate::analysis::configured_cycle(entry, &resolved);
     if let Ok(load) = load {
@@ -493,6 +535,12 @@ pub fn make(
         });
         blocks
             .push(Block::Table(["report-check", "report-motor", "report-not-judged"].map(t).to_vec(), rows.collect()));
+    }
+    let left_out = crate::full_physics::left_out(entry, &resolved)?;
+    if !left_out.is_empty() {
+        blocks.push(Block::Text(format!("{}:", t("left-out-title"))));
+        let lines = crate::full_physics::left_out_lines(&left_out, tr);
+        blocks.extend(lines.into_iter().map(|line| Block::Text(format!("• {line}"))));
     }
     if !bands {
         let resting = crate::marks::on_estimates(&origins, &ids, &nominal);
@@ -595,9 +643,10 @@ pub fn parts_table(list: &[catalog::Part], tr: &Translations) -> Block {
 /// Where each value the run used comes from: set on top of the file, brought by a part named in `[parts]`, or the
 /// file's own comment tag (see `sources`), as `marks::Origins` tells it.
 fn provenance<'a>(origins: &'a crate::marks::Origins, tr: &'a Translations) -> impl Fn(&str) -> String + 'a {
-    use crate::marks::Origin;
+    use crate::marks::{Origin, Source};
     move |path: &str| match origins.of(path) {
         Origin::Set => tr.tr("report-source-set").to_string(),
+        Origin::Parts if origins.source(path) == Source::Derived => tr.tr("report-source-parts-derived").to_string(),
         Origin::Parts => tr.tr("report-source-parts").to_string(),
         Origin::Tag(tag) => tag,
         Origin::None => tr.tr("report-source-none").to_string(),
@@ -626,6 +675,20 @@ fn margin(share: f64) -> String {
 
 /// The time a browser told (`set_clock`), s since 1970.
 static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `bytes` in base64, as a data URL has them.
+pub fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut data = String::with_capacity(bytes.len() * 4 / 3 + 4);
+    for three in bytes.chunks(3) {
+        let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
+        for i in 0..4 {
+            let letter = LETTERS[(n >> (18 - 6 * i)) as usize & 63];
+            data.push(if i > three.len() { '=' } else { letter as char });
+        }
+    }
+    data
+}
 
 /// Tells the time, s since 1970, where the system has no clock to ask: a WebAssembly module, in which `SystemTime::now`
 /// ends the program. Everywhere else the system's clock is asked all the same.
@@ -1268,9 +1331,16 @@ base_compliance = false
 [ratings]
 # Placeholders for a drive of this size: the capacitors take the braking.
 dc_link_capacitance_uf = 110.0
-[[cycle.segment]]
-# [cad]
+[[cycle.segment]] # [chosen] the task
 g = 1
+scales = [
+    [1.0, 0.0],
+]
+h = 2
+[[cycle.segment]]
+g = 2 # [estimate]
+[bounds]
+i = 1
 ";
         let s = sources(text);
         let get = |path: &str| s.get(path).map(String::as_str);
@@ -1290,7 +1360,11 @@ g = 1
         assert_eq!(get("thermal.h"), Some("[estimate]"), "a tag after the header");
         assert_eq!(get("effects.base_compliance"), None, "a switch is no datum");
         assert_eq!(get("ratings.dc_link_capacitance_uf"), Some("[placeholder]"), "a comment calling it a placeholder");
-        assert_eq!(s.len(), 10, "nothing from the cycle's segments: {s:?}");
+        assert_eq!(get("cycle.segment.g"), Some("[chosen] / [estimate]"), "a list of tables: every tag of a key in it");
+        assert_eq!(get("cycle.segment.h"), Some("[chosen]"), "after a list over several lines");
+        assert_eq!(s.len(), 13, "{s:?}");
+        assert_eq!(mark(&s, "cycle.segment.h.share").unwrap(), "[chosen]", "in a list of inline tables: the list's");
+        assert_eq!(mark(&s, "belt.f"), None);
     }
 
     #[test]

@@ -1,74 +1,122 @@
 name: Mutation tests
 
 # Would a test notice? cargo-mutants changes the code one place at a time (a sign, a comparison, a function's result) and
-# runs the crate's tests: a change no test sees is "missed". By hand, before a release or after new physics. Without a list
-# of files some 11 000 changes, a night on twenty runners, ten at a time, so that pull requests still find one; a shard
+# runs the tests that cover the file: a change no test sees is "missed". Which tests those are, tools/mutant_plan.py finds: the
+# crate's own and the test files of sim-machines that name the module. (Until 24 December 2026 only the crate's own ran, and
+# modules tested in sim-machines were listed as if nothing tested them.) By hand, before a release or after new physics.
+# [estimate] A change takes two to four minutes (a build of the crate and of its tests, then these), so a job of 80 takes up to
+# five hours; ten jobs run at a time, so that pull requests still find a runner. The nine files below are 2353 changes in 33
+# jobs, up to 20 hours: name the files with a risk, not all (sim-core and what is new since 1.2.0 were 18 077 changes). A job
 # that is not done in time says so. Finds nothing wrong by itself: read the list of the missed ones in the summary.
 on:
   workflow_dispatch:
     inputs:
       what:
-        description: "Files, separated by blanks (crates/sim-components/src/step.rs); empty: sim-core and the modules of sim-components added since the last release"
-        default: ""
+        description: "Files of sim-core or sim-components, separated by blanks"
+        required: true
+        default: "crates/sim-components/src/linear.rs crates/sim-components/src/networks.rs crates/sim-components/src/safety.rs crates/sim-components/src/mimo.rs crates/sim-components/src/calibrate.rs crates/sim-components/src/learn.rs crates/sim-components/src/frame.rs crates/sim-components/src/full_physics.rs crates/sim-components/src/electrics.rs"
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # The toolchain action switches it off where nobody asks for it: every change then built the crate anew, 75 to 140 s.
+  CARGO_INCREMENTAL: "1"
+  # An input of the dispatch form: through the environment, not into the script's text.
+  WHAT: ${{ github.event.inputs.what }}
 
 jobs:
+  # Which tests cover each file, and its changes shared out to jobs.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-mutants@27.1.0
+      - id: plan
+        run: |
+          python tools/mutant_plan.py test
+          read -ra files <<< "$WHAT"
+          python tools/mutant_plan.py "${files[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
   mutants:
+    needs: plan
     strategy:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-13
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: "1.98.1"
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-nextest,cargo-mutants@27.1.0
       # A little under the job's limit, so that what is done by then is reported.
       - name: Mutants
         env:
-          # An input of the dispatch form: through the environment, not into the script's text.
-          WHAT: ${{ github.event.inputs.what }}
+          NAME: ${{ matrix.name }}
+          FILE: ${{ matrix.file }}
           SHARD: ${{ matrix.shard }}
+          PACKAGES: ${{ matrix.packages }}
+          TESTS: ${{ matrix.tests }}
+          SLOW: ${{ matrix.slow }}
         run: |
-          if [ -n "$WHAT" ]; then read -ra files <<< "$WHAT"
-          else
-            last=$(git describe --tags --abbrev=0 --match 'v*')
-            mapfile -t files < <(git ls-files 'crates/sim-core/src/*.rs'
-              git diff --name-only --diff-filter=A "$last" HEAD -- 'crates/sim-components/src/*.rs' | grep -v tests)
-          fi
-          printf '%s\n' "${files[@]}"
+          # Only these tests are built, not the ninety files of sim-machines.
           args=()
-          for file in "${files[@]}"; do args+=(--file "$file"); done
-          # Ends with 2 where a mutant was missed and 3 where one ran out of time: findings, not failures.
-          status=0
-          timeout 330m cargo mutants --in-place --shard "$SHARD/20" --test-tool nextest --profile quick "${args[@]}" -- --profile ci ||
-            status=$?
+          for test in $TESTS; do args+=("--cargo-arg=$test"); done
+          read -ra tests <<< "-p ${PACKAGES//,/ -p } $TESTS"
+          cargo nextest run --cargo-profile quick --no-run "${tests[@]}"
+          end=$((SECONDS + 330 * 60))
+          # Tries the changes with the tests of a nextest profile. The unchanged code first, by hand: cargo-mutants would try
+          # it with the tests of the changed crate alone. Ends with 2 where a change was missed and 3 where one ran out of
+          # time: findings, not failures.
+          try() {
+            local from=$SECONDS
+            cargo nextest run --cargo-profile quick --profile "$1" "${tests[@]}"
+            local most=$((60 + 5 * (SECONDS - from)))
+            status=0
+            timeout $((end > SECONDS ? end - SECONDS : 1)) cargo mutants --in-place --file "$FILE" --test-package "$PACKAGES" --test-tool nextest \
+              --profile quick --baseline skip --timeout $most "${args[@]}" "${@:2}" -- --profile "$1" --fail-fast || status=$?
+          }
+          try ci --shard "$SHARD"
+          # What the fast tests missed once more, with those too slow for a pull request.
+          if [ "$SLOW" = true ] && { [ $status = 2 ] || [ $status = 3 ]; }; then
+            again=()
+            while IFS=: read -r file line column _; do
+              again+=(--re "$file:$line:$column:")
+            done < <(cat mutants.out/missed.txt mutants.out/timeout.txt)
+            try full --iterate "${again[@]}"
+          fi
           for list in missed timeout; do
             [ -s "mutants.out/$list.txt" ] || continue
-            { echo "### Shard $SHARD, $list: $(wc -l < "mutants.out/$list.txt")"; echo '```'; cat "mutants.out/$list.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### $NAME, $list: $(wc -l < "mutants.out/$list.txt")"; echo '```'; cat "mutants.out/$list.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           done
           case $status in
             0 | 2 | 3) ;;
-            124) echo "::warning::shard $SHARD ran out of time: name fewer files" ;;
+            124) echo "::warning::$NAME ran out of time: the rest of its changes was not tried" ;;
             *) exit "$status" ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
-          name: mutants-${{ matrix.shard }}
-          path: mutants.out
+          name: mutants-${{ strategy.job-index }}
+          path: |
+            mutants.out
+            mutants.out.old
           retention-days: 30

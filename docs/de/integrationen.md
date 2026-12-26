@@ -13,12 +13,16 @@ englische Fassung ist [../integrations.md](../integrations.md).
 
 ## Woher ein Wert kommt
 
-Jeder Wert einer Konfiguration kann in einem Kommentar direkt darüber sagen, woher er kommt:
+Jeder Wert einer Konfiguration kann in einem Kommentar direkt darüber sagen, woher er kommt. Jede Zahl einer
+mitgelieferten Konfiguration tut es (der Test `every_number_says_where_it_comes_from`):
 
-- `# [catalogue] …` aus einem Herstellerdokument gelesen oder abgeleitet;
+- `# [catalogue] …` aus einem Herstellerdokument gelesen;
+- `# [derived] …` aus gedruckten Werten berechnet, mit der im Kommentar genannten Formel, etwa die Wicklung eines 1FK2;
 - `# [estimate] …` nicht veröffentlicht, unsere Schätzung (mit unterem und oberem Wert in `[bounds]`);
 - `# [cad] <Quelle>: m=…, COM=(…) m, I_com=[[…]] kg m2` von den Werkzeugen unten aus einem CAD-Modell berechnet;
-- `# [requirement] …` eine Wahl und keine Angabe, etwa `ratings.required_life_h`: ein Urteil darauf heißt `fixed`.
+- `# [chosen] …` eine Entscheidung der Konstruktion: Geometrie, Aufgabe, Grenzen und Verstärkungen der Maschine;
+- `# [requirement] …` was von der Maschine verlangt wird, etwa `ratings.required_life_h`: ein Urteil darauf heißt `fixed`;
+- das Wort „placeholder“ im Kommentar: ein Platzhalter, bis das Teil gewählt ist.
 
 Eine Markierung gilt für die Schlüssel direkt darunter, bis zu einer Leerzeile oder dem nächsten Kommentar, so dass
 eine Gruppe von Werten eine Markierung teilt; eine `[cad]`-Zeile, die die CAD-Werkzeuge je Schlüssel schreiben, gilt
@@ -26,8 +30,10 @@ nur für den Schlüssel darunter. Eine Markierung im Kommentar am Ende der Zeile
 Markierung direkt über oder hinter einer Tabellenüberschrift (`[mass]`) gilt für jeden Schlüssel der Tabelle ohne
 eigene. Stehen in einem Kommentarblock Markierungen auf mehreren Zeilen, zählt die dem Schlüssel nächste Zeile; nennt
 eine Zeile zwei („[catalogue] … its efficiency [estimate]“), werden beide angegeben, und ihr Wortlaut sagt, welcher
-Wert welcher ist. Ein Wert in einer Inline-Tabelle (`mass = { … }`) bekommt keine Markierung. Der Auslegungsbericht
-führt jede Eingabe mit ihrer Quelle auf.
+Wert welcher ist. Ein Wert in einer Inline-Tabelle (`mass = { … }`) bekommt keine Markierung. Eine
+Liste hat eine Markierung, eine Liste von Tabellen (`[[cycle.segment]]`) je Schlüssel alle, die er in der Liste
+hat. Der Auslegungsbericht führt jede Eingabe mit ihrer Quelle auf und zählt, wie viele Zahlen der
+Konfiguration welche haben (`counts`); neben einem Ergebnis stehen die Anzahlen je Quelle in `<Datei>.source.toml`.
 
 ## Rollen: welches Teil wohin gehört
 
@@ -49,8 +55,7 @@ Modelle nutzen heute nicht mehr davon (zum Beispiel wird `geometry.z_com_drop_m`
 gesetzt). Zwei Dinge überlassen die Werkzeuge Ihnen: `[bounds]` eines Werts, der nun aus dem CAD kommt, bleiben, wie
 sie waren, so dass `--bands` ihn weiter über den Bereich der alten Schätzung variiert (enger fassen oder entfernen);
 und die `upper_arm_*`-Werte des Deltas sind der Arm ohne Ellbogenblock, der in `mass.elbow_kg` steht: den
-Ellbogenblock nicht markieren, sonst zählt er doppelt. `delta-d3` ist nutzbar, sobald der Simulator diese Maschine
-registriert (`sim-cli list`).
+Ellbogenblock nicht markieren, sonst zählt er doppelt.
 
 ## (a) STEP-Dateien
 
@@ -169,7 +174,7 @@ Inhalt:
    negativ heißt überschritten. Die Werte sind die, die `sim-cli verdicts` ausgibt.
 4. **Fehlerbänder** (mit `--bands`): je Prüfung der niedrigste und höchste Wert mit jedem begrenzten Parameter auf
    seinen Grenzen und ob der ungünstigste Fall besteht.
-5. **Eingaben und ihre Quellen**: jeder Wert des Laufs mit `[catalogue]`, `[estimate]` oder `[cad]` aus den
+5. **Eingaben und ihre Quellen**: jeder Wert des Laufs mit seiner Markierung aus den
    Kommentaren, „Teil in [parts]“, wo ein aus dem Katalog benanntes Teil ihn gebracht hat, „für diesen Lauf gesetzt“, wo
    er von der Datei abweicht (`--set`, ein Teilename auf der Kommandozeile, eine Änderung in der App), „nicht
    angegeben“, wo die Datei nichts sagt.
@@ -204,7 +209,8 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `capability` | „Werkzeug kann“ | `capability` | `tool_capability` |
 | `cad` | „CAD-Datei…“ | `cad` | `export_cad` |
 | `line` | „Eine Linie aus mehreren Maschinen“ | `line` | `line_of_machines` |
-| `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `explain` | `check_sizing`, `explain_checks` |
+| `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
+| `numerics` | „Zyklus prüfen“, „numerischer Fehler“ | `numerics` | `check_sizing` |
 | `sensitivity` | „Empfindlichkeit“ | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | „Sprungantwort und Frequenzgang messen“ | `step` | `loop_response` |
 | `bode` | „Sprungantwort und Frequenzgang messen“ | `bode` | `loop_response` |
@@ -234,8 +240,8 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `fmu` | „FMU…“ | `fmu` | `export_fmu` |
 | `aas` | „Verwaltungsschale schreiben…“ | `aas` | `export_shell` |
 | `parameters` | „Antriebsparameter für die Inbetriebnahme“ | `parameters` | `drive_parameters` |
-| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | — macht eine Maschinendatei, und eine Sitzung hält eine der Maschinen von `list_machines` |
-| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — wie bei `urdf`; welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
+| `urdf` | „Öffnen…“ | `urdf_as_machine_file` | `create_session` |
+| `from-cad` | „Maschine aus einer CAD-Datei“ | `from_cad`, `cad_solids` | — welche Fläche ein Gelenk ist, wird mit dem Auge gewählt |
 | `tolerances` | „Posenfehler berechnen“ | `tolerances` | `tolerances` |
 | `safety` | „Abstand berechnen“ | `safety` | `safety_distance` |
 | `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |

@@ -41,9 +41,8 @@ motor_friction = true
 # The gearboxes lose gearbox.efficiency of what they pass, either way.
 gearbox_efficiency = true
 # The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
-# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load. Off here, as on the crank and
-# cam machines.
-gearbox_drag = false
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = true
 # The dancer's end stops at +-dancer.stroke_m.
 hard_stops = true
 # Each motor's holding brake (motor.brake_torque_nm), engaged while the drives are off: it keeps the rolls, and with
@@ -105,9 +104,10 @@ magnet_temperature = false
 # The drives watch their following error, their standstill and their torque limit; off by default.
 drive_monitoring = false
 
-[sim]
+[sim] # [chosen] the time step
 dt_s = 62.5e-6
 substeps = 4
+step_tolerance = 3.0e-3
 
 # [estimate] a biaxially oriented PET film: 4 GPa, 1390 kg/m^3. tension_n is the setpoint at the rewind's core (2.5
 # N/cm), taper the share it falls by towards a large roll (T0 (1 - k (1 - r_core / r))); damping_time_s the film's
@@ -211,12 +211,14 @@ friction_viscous_nm_s_rad = 3.0e-4
 friction_smoothing_rad_s = 0.5
 # [catalogue] static torque 6.5 N m over stall current 5.0 A
 torque_constant_nm_a = 1.3
-# [estimate] Siemens publishes neither for the 1FK2.
-resistance_ohm = 1.6
-inductance_h = 0.012
+# [derived] The 1FK2206-2AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
+# braking table (catalog/siemens/winding_derived.csv; Siemens prints neither value): the resistance within -9 / +17 %,
+# the inductance for the 4 pole pairs below.
+resistance_ohm = 3.375
+inductance_h = 0.03644
 # With effects.field_weakening [estimate]: pole pairs and the d-axis inductance (surface magnets: that of the q axis).
 pole_pairs = 4.0
-d_inductance_h = 0.012
+d_inductance_h = 0.03644
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance and its time constant.
 winding_resistance_share = 0.3
 winding_time_constant_s = 60.0
@@ -224,7 +226,7 @@ winding_time_constant_s = 60.0
 rated_current_a = 4.35
 thermal_time_constant_s = 1260.0
 rated_temperature_rise_k = 100.0
-start_temperature_rise_k = 0.0
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
 # [catalogue] the stall current: with effects.iron_loss the copper loss at it brings the winding to its rated rise.
 stall_current_a = 5.0
 # With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
@@ -241,12 +243,12 @@ max_acceleration_m_s2 = 4.0
 max_jerk_m_s3 = 40.0
 
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 125.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
-kv_1_s = 50.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+kv_1_s = 50.0 # [chosen]
 # [estimate] for the rewind on its core at the stretch shipped (1.1e-3 kg m^2 at the motor, 170 Hz); the unwind's, on its
 # full roll with ten times the inertia, is its own ([drive.unwind]). A roll's inertia at the motor changes 45-fold from
 # core to full: run elsewhere on the roll, the gains are set for the radii there (as the drive's speed controller is
@@ -259,27 +261,28 @@ torque_feedforward_factor = 1.0
 # radius), or "inertia", one moment of inertia per motor (the rigid model's at the start pose).
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: none recorded.
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen] none recorded
+friction_feedforward_torque_nm = [0.0] # [chosen] none recorded
 friction_feedforward_model = "characteristic"
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
 # sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
 overmodulation = false
 # With effects.load_encoder: the step of the load-side scale, m of web.
-load_encoder_step = 1.0e-6
-current_kp_v_a = 48.0
-current_tn_s = 5.0e-3
+load_encoder_step = 1.0e-6 # [chosen]
+current_kp_v_a = 145.8 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
+current_tn_s = 0.0108 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 # [catalogue] a 400 V line: 540 V DC link
 bus_voltage_v = 540.0
-# The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
-back_emf_constant_v_s_rad = 0.0
+# [derived] The back-EMF per speed of the one winding, out of the braking table as its resistance; 0: the torque
+# constant. A catalogue motor by name sets its own.
+back_emf_constant_v_s_rad = 1.4040
 # [catalogue] 1FK2206-2AF at 400 V: 18 N m maximum, 5.4 N m rated at 3000 r/min
 peak_torque_nm = 18.0
 rated_torque_nm = 5.4
 rated_speed_rad_s = 314.159
-# sqrt(3/2) * 540 V / 1.3 N m/A
-no_load_speed_rad_s = 508.75
+# sqrt(3/2) * 540 V / 1.404 V s/rad
+no_load_speed_rad_s = 471.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] a 22-bit encoder
 encoder_counts_per_rev = 4194304.0
 velocity_filter_s = 0.1e-3
@@ -291,13 +294,13 @@ current_noise_a = 0.01
 noise_seed = 1
 # On: one S120 Braking Module for the line-up (off: each axis brakes into a resistor of its own, an S210).
 braking_module = true
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
 fault_reaction = "off3"
-following_error_window_rad = 1.0
+following_error_window_rad = 1.0 # [chosen]
 # The highest speed the motor may turn at: its no-load speed, where the torque-speed curve ends.
-max_speed_rad_s = 508.75
-off1_ramp_s = 10.0
+max_speed_rad_s = 471.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
+off1_ramp_s = 10.0 # [chosen]
 # [estimate] A winder's quick stop: from the rated speed in 5 s, 63 rad/s^2 of the motor, 1 m/s^2 of web in the middle
 # of the roll; faster brakes the rolls apart on rolls of different radii (docs/mechanisms.md).
 off3_ramp_s = 5.0
@@ -321,7 +324,7 @@ dancer_max_travel_m = 0.04
 # [estimate] the largest load inertia over the rotor's a winder's drive is tuned for.
 max_inertia_ratio = 15.0
 # The axis in m: line position off target while dwelling.
-settling_tolerance_m = 0.001
+settling_tolerance_m = 0.001 # [requirement] what the task allows
 # [estimate] a planetary gearbox of this size: its limit for the average torque, its repeated peak torque and its input
 # speed.
 gearbox_rated_torque_nm = 60.0
@@ -353,9 +356,9 @@ braking_resistor_rated_rise_k = 200.0
 dc_link_overvoltage_v = 820.0  # [catalogue] the trip level of the S210 (400 V) and the S120
 dc_link_discharge_time_constant_s = 130.0
 # [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
-line_module_rated_power_w = 16000.0
-line_module_max_power_w = 35000.0
-line_module_efficiency = 0.98
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
 # [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
@@ -369,7 +372,7 @@ drive_chip_time_constant_s = 1.0
 drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
-[profile]
+[profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -401,7 +404,7 @@ trajectory_spline = "c2"
 up_acceleration_ratio = 1.0
 vertical_axis = ""
 
-[base]
+[base] # [estimate] a welded steel frame, no drawing behind it
 damping_ratio_rx = 0.02
 damping_ratio_ry = 0.02
 damping_ratio_rz = 0.02
@@ -426,9 +429,9 @@ tilt_stiffness_z_nm_rad = 0.0
 # At the roll's start (the unwind full, the rewind on its core), 3 m forward, the weight taken off the dancer, and back
 # with it hung on again.
 [start]
-pose = [2.0]
+pose = [2.0] # [chosen] where the cycle starts
 
-[[cycle.segment]]
+[[cycle.segment]] # [chosen] the task
 target = [5.0]
 dwell_s = 0.3
 payload = false
@@ -445,7 +448,7 @@ engage_delay_s = 0.03
 release_delay_s = 0.06
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
-[bounds]
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
 # The wound roll's density: the film's, less the air entrained between its layers (up to a tenth).
 web.density_kg_m3 = [1250.0, 1400.0]
 web.modulus_pa = [3.5e9, 5.0e9]
@@ -468,10 +471,10 @@ brake.engage_delay_s = [0.01, 0.06]
 brake.release_delay_s = [0.03, 0.15]
 motor.friction_coulomb_nm = [0.04, 0.16]
 motor.friction_viscous_nm_s_rad = [1.5e-4, 6.0e-4]
-motor.resistance_ohm = [1.2, 2.4]
-motor.inductance_h = [0.009, 0.015]
+motor.resistance_ohm = [3.072, 3.951]
+motor.inductance_h = [0.02915, 0.03826]
 motor.pole_pairs = [3.0, 5.0]
-motor.d_inductance_h = [0.009, 0.015]
+motor.d_inductance_h = [0.02915, 0.03826]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]

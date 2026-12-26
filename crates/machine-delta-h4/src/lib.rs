@@ -150,9 +150,26 @@ fn lowered(cfg: &mut Config, dz: f64) {
     cfg.set_text(&format!("cycle.segment = [{}]", segments.join(", "))).unwrap();
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 4] = [
+    "mass.upper_arm_kg = 1.4",
+    "mass.upper_arm_cg_m = 0.25",
+    "mass.upper_arm_inertia_kgm2 = 0.117",
+    "mass.forearm_rod_spin_inertia_kgm2 = 1.8e-5",
+];
+
+/// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
+/// before `sim_core::testkit::by_hand` came, are in the tests' hand calculations.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -2759,6 +2776,33 @@ impl Machine for H4 {
     /// effects.amplifier_compliance), lowest first.
     fn modes(&self, tool_pose: &[f64]) -> Vec<Mode> {
         self.modes_with(tool_pose, false)
+    }
+
+    /// The arms' modes leave the tool out where it is on the amplifier's spring (`modes_at`), whose own mode holds the
+    /// slide (`amplifier_mode`).
+    fn mode_shapes(&self, tool_pose: &[f64]) -> Vec<(Mode, Vec<f64>)> {
+        let mut out: Vec<(Mode, Vec<f64>)> = Vec::new();
+        for (hz, damping, v) in self.modes_at(tool_pose, false) {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[..4].copy_from_slice(&v[..4]);
+            if self.amplifier.is_some() {
+                shape[self.turn_at()] = f64::NAN;
+            }
+            if self.bending.is_some() {
+                for k in 0..4 {
+                    shape[self.bend_at() + k] = v[4 + k] - v[k];
+                    shape[self.bend_at() + 8 + k] = v[8 + k];
+                }
+            }
+            out.push((Mode { hz, damping }, shape));
+        }
+        out.extend(self.amplifier_mode().map(|mode| {
+            let mut shape = vec![0.0; self.state_len()];
+            shape[self.turn_at()] = 1.0;
+            (mode, shape)
+        }));
+        out.sort_by(|a, b| a.0.hz.total_cmp(&b.0.hz));
+        out
     }
 
     /// `modes` with the gearboxes' hysteresis stiffness added (K1 + sigma): the frequencies of a small ringing. The

@@ -435,23 +435,67 @@ const STOP_REACH: f64 = 2.0;
 /// while, a cylinder only at the face (`HardStop::substeps_at_the_face`).
 pub const STOP_SUBSTEPS: u32 = 16;
 
-/// End stops of an axis whose stroke runs from 0 to `stroke`: a spring and a damper at both ends that act
-/// only beyond it.
-#[derive(Debug, Clone)]
-pub struct HardStop {
+/// A shock absorber ahead of a stop, over its own stroke (m): the return spring (N/m) and an orifice taken as a linear
+/// damper (N s/m). shortcut: a self-compensating absorber's force stays nearer to constant than a linear damper's, whose
+/// peak is up to twice as high for the same energy; take the maker's force over stroke once one prints it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Buffer {
+    pub stroke: f64,
     pub stiffness: f64,
     pub damping: f64,
 }
 
+impl Buffer {
+    /// The damping that stops `energy` (J) within `stroke` for every mass up to `mass` (kg): on a linear damper c alone a
+    /// mass m that comes at v goes m v / c far, and m v = sqrt(2 E m).
+    pub fn damping_for(energy: f64, mass: f64, stroke: f64) -> f64 {
+        (2.0 * energy * mass).sqrt() / stroke
+    }
+
+    /// The optional keys `hard_stop.buffer_*`, which a catalogue shock absorber (`parts.buffer`) brings; none without a
+    /// stroke.
+    fn from_config(cfg: &Config) -> Result<Option<Self>> {
+        if cfg.get("hard_stop.buffer_stroke_m").is_err() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            stroke: cfg.positive("hard_stop.buffer_stroke_m")?,
+            stiffness: cfg.non_negative("hard_stop.buffer_stiffness_n_m")?,
+            damping: cfg.non_negative("hard_stop.buffer_damping_n_s_m")?,
+        }))
+    }
+}
+
+/// End stops of an axis whose stroke runs from 0 to `stroke`: a spring and a damper at both ends that act
+/// only beyond it; with a `Buffer` that first, and the stop itself beyond the buffer's stroke.
+#[derive(Debug, Clone)]
+pub struct HardStop {
+    pub stiffness: f64,
+    pub damping: f64,
+    pub buffer: Option<Buffer>,
+}
+
 impl HardStop {
+    /// No stops.
+    pub const NONE: Self = Self { stiffness: 0.0, damping: 0.0, buffer: None };
+
     pub fn from_config(cfg: &Config) -> Result<Self> {
         let (stiffness, damping) =
             (cfg.positive("hard_stop.stiffness_n_m")?, cfg.non_negative("hard_stop.damping_n_s_m")?);
-        Ok(if cfg.bool("effects.hard_stops")? {
-            Self { stiffness, damping }
-        } else {
-            Self { stiffness: 0.0, damping: 0.0 }
-        })
+        let buffer = Buffer::from_config(cfg)?;
+        Ok(if cfg.bool("effects.hard_stops")? { Self { stiffness, damping, buffer } } else { Self::NONE })
+    }
+
+    /// The springs' force on an axis `beyond` the stroke, and the damping that acts there.
+    fn spring_and_damping(&self, beyond: f64) -> (f64, f64) {
+        match self.buffer {
+            None => (-self.stiffness * beyond, self.damping),
+            Some(b) => {
+                let past = beyond - beyond.clamp(-b.stroke, b.stroke);
+                let solid = if past == 0.0 { 0.0 } else { self.damping };
+                (-b.stiffness * beyond - self.stiffness * past, b.damping + solid)
+            }
+        }
     }
 
     /// How far a position is beyond the stroke: negative below 0, positive above the stroke.
@@ -462,12 +506,15 @@ impl HardStop {
     /// Force of the stops on the axis. They push back, they never hold on.
     pub fn force(&self, pos: f64, vel: f64, stroke: f64) -> f64 {
         let beyond = Self::beyond(pos, stroke);
-        let force = -self.stiffness * beyond - self.damping * vel;
+        let (spring, damping) = self.spring_and_damping(beyond);
+        let force = spring - damping * vel;
         if force * beyond < 0.0 { force } else { 0.0 }
     }
 
     pub fn energy(&self, pos: f64, stroke: f64) -> f64 {
-        0.5 * self.stiffness * Self::beyond(pos, stroke).powi(2)
+        let beyond = Self::beyond(pos, stroke).abs();
+        let (ahead, stiffness) = self.buffer.map_or((0.0, 0.0), |b| (b.stroke, b.stiffness));
+        0.5 * stiffness * beyond.powi(2) + 0.5 * self.stiffness * (beyond - ahead).max(0.0).powi(2)
     }
 
     /// Whether an axis at `pos` moving at `vel` meets a stop within a base step `dt` (s): in one already, or nearer to
@@ -493,7 +540,7 @@ impl HardStop {
 
     /// Power the stops take, W: what the axis loses to them less what their springs store.
     pub fn loss_power(&self, pos: f64, vel: f64, stroke: f64) -> f64 {
-        -(self.force(pos, vel, stroke) + self.stiffness * Self::beyond(pos, stroke)) * vel
+        -(self.force(pos, vel, stroke) - self.spring_and_damping(Self::beyond(pos, stroke)).0) * vel
     }
 }
 
@@ -1767,8 +1814,9 @@ impl Gearbox {
     /// `torque_arm` of a gear whose springs are those of the nut's place already (`at`), without the place's own force.
     fn torque_here(&self, [rotor_angle, rotor_speed, out_angle, out_speed]: [f64; 4], arm: f64) -> GearTorque {
         let (twist, e) = self.beyond(rotor_angle, out_angle);
-        // In the backlash the flanks are apart; without play they touch at zero twist too, where the hysteresis holds.
-        if e == 0.0 && (self.has_play() || self.hysteresis == 0.0) {
+        // In the backlash the flanks are apart; without play they touch at zero twist too, where the damper
+        // and the hysteresis act.
+        if e == 0.0 && self.has_play() {
             return GearTorque { output: 0.0, rotor: 0.0 };
         }
         let rate = rotor_speed / self.ratio - out_speed;
@@ -2264,8 +2312,33 @@ mod tests {
         assert!((g.loss_power(twist, -250.0, 0.0, -50.0) - (2.0 / 0.9 - 2.0) * 50.0).abs() < 1e-9);
         let g = Gearbox { damping: 5.0, half_backlash: 0.0, ..gearbox() };
         assert!((g.loss_power(5.0 * 1e-4, 5.0, 0.0, 0.0) - 5.0).abs() < 1e-9);
-        let stop = HardStop { stiffness: 1e6, damping: 200.0 };
+        let stop = HardStop { stiffness: 1e6, damping: 200.0, ..HardStop::NONE };
         assert!((stop.loss_power(1.001, 0.1, 1.0) - 2.0).abs() < 1e-9 && stop.loss_power(0.5, 0.1, 1.0) == 0.0);
+    }
+
+    /// A shock absorber (ACE MC3325EUM-1: 23.2 mm, 155 J, up to 40 kg) by hand. c = sqrt(2 155 40) / 0.0232 = 4799.8 N s/m.
+    /// Without its spring a mass m that comes at v stops after m v / c: 40 kg with 155 J (2.7839 m/s) after 23.2 mm, its
+    /// whole stroke, 10 kg with 155 J (5.5678 m/s) after half of it, 11.6 mm; the solid stop behind it is not met. Past the
+    /// stroke, at 24.2 mm, it is: 1 mm of its 1e6 N/m and the spring's 3879.3 N/m of 24.2 mm push with 1093.88 N.
+    #[test]
+    fn a_shock_absorber_stops_its_energy_within_its_stroke_by_hand() {
+        let damping = Buffer::damping_for(155.0, 40.0, 0.0232);
+        assert!((damping - 4799.8).abs() < 0.1, "{damping}");
+        let absorber = Buffer { stroke: 0.0232, stiffness: 0.0, damping };
+        let stop = HardStop { stiffness: 1e6, damping: 200.0, buffer: Some(absorber) };
+        for (mass, way) in [(40.0_f64, 0.0232), (10.0, 0.0116)] {
+            let (mut x, mut v, dt, mut taken) = (1.0, (2.0 * 155.0 / mass).sqrt(), 1e-6, 0.0);
+            for _ in 0..200_000 {
+                taken += stop.loss_power(x, v, 1.0) * dt;
+                let mid = v + stop.force(x, v, 1.0) / mass * dt / 2.0;
+                (x, v) = (x + mid * dt, v + stop.force(x + mid * dt / 2.0, mid, 1.0) / mass * dt);
+            }
+            assert!((x - 1.0 - way).abs() < 1e-5 && (taken - 155.0).abs() < 0.5, "{mass} kg: {x}, {taken} J");
+        }
+        let sprung = HardStop { buffer: Some(Buffer { stiffness: 3879.3, ..absorber }), ..stop };
+        assert!((sprung.force(1.0242, 0.0, 1.0) + 1093.88).abs() < 0.01, "{}", sprung.force(1.0242, 0.0, 1.0));
+        let stored = 0.5 * 3879.3 * 0.0242f64.powi(2) + 0.5 * 1e6 * 1e-6;
+        assert!((sprung.energy(1.0242, 1.0) - stored).abs() < 1e-9);
     }
 
     #[test]
@@ -2377,6 +2450,17 @@ preload_n = 200.0
         assert!((t.output - 1e4 * 1e-4).abs() < 1e-9 && (t.rotor - t.output / 5.0).abs() < 1e-12);
         assert!((g.static_twist(1.0) - (1e-4 + 4e-4)).abs() < 1e-15);
         assert!((g.torque(5.0 * g.static_twist(-2.0), 0.0, 0.0, 0.0).output + 2.0).abs() < 1e-9);
+    }
+
+    /// A gear without play passes its damper's torque at zero twist too: by hand c (w_r / i - w_o) = 0.2 (5 / 5 - 0.4) =
+    /// 0.12 N m at the output, 0.024 at the rotor. Until 25 December 2026 it was 0 at exactly that twist, where a gear
+    /// without load stands, and the linear model there had no damping from it. With play the flanks are apart.
+    #[test]
+    fn a_gear_without_play_damps_at_zero_twist() {
+        let g = Gearbox { damping: 0.2, half_backlash: 0.0, ..gearbox() };
+        let t = g.torque(0.0, 5.0, 0.0, 0.4);
+        assert!((t.output - 0.12).abs() < 1e-15 && (t.rotor - 0.024).abs() < 1e-15, "{} {}", t.output, t.rotor);
+        assert_eq!(Gearbox { half_backlash: 4e-4, ..g }.torque(0.0, 5.0, 0.0, 0.4).output, 0.0);
     }
 
     /// By hand: a strain wave gear that lets go at 0.4 N m at the motor, M = 2 N m at its output, turned on against a held output. Its spring
@@ -3422,14 +3506,14 @@ preload_n = 200.0
     /// stops, it is not.
     #[test]
     fn the_step_is_cut_at_a_stop_and_while_resting_in_it() {
-        let stop = HardStop { stiffness: 1e6, damping: 200.0 };
+        let stop = HardStop { stiffness: 1e6, damping: 200.0, ..HardStop::NONE };
         let (stroke, dt) = (1.0, 1e-3);
         let cut = |pos: f64, vel: f64| stop.substeps(pos, vel, stroke, dt);
         assert_eq!(cut(0.999, 1.0), STOP_SUBSTEPS);
         assert_eq!(cut(0.5, 1.0), 1);
         assert_eq!(cut(1.001, 0.0), STOP_SUBSTEPS);
         assert_eq!(cut(1.05, 0.0), STOP_SUBSTEPS);
-        assert_eq!(HardStop { stiffness: 0.0, damping: 0.0 }.substeps(0.999, 1.0, stroke, dt), 1);
+        assert_eq!(HardStop::NONE.substeps(0.999, 1.0, stroke, dt), 1);
         // A cylinder's at the face alone: 1 mm inside at 0.4 m/s it could be out in two steps and a half; at 0.6 m/s in
         // less than two; at 2.6 m/s the damper takes 520 of the spring's 1000 N 1 mm inside, whatever the step.
         let face = |pos: f64, vel: f64, dt: f64| stop.substeps_at_the_face(pos, vel, stroke, dt);

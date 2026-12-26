@@ -2,7 +2,9 @@
 //! on the link before, the parallelogram's bars, the flange and what it carries.
 
 use super::*;
+use sim_components::chain::Moving;
 use sim_core::draw::{self, Motor, apply, compose, mix, scale, unit};
+use sim_core::scene::Stress;
 
 const LINK: [f32; 3] = [0.2, 0.22, 0.26];
 const FRAME: [f32; 3] = [0.62, 0.64, 0.68];
@@ -199,7 +201,7 @@ impl Arm {
         let (tip_rot, tip) = self.chain.tip(&full);
         let shapes = if d.is_empty() { Vec::new() } else { self.amplitudes(&q, d) };
         let amounts: Vec<_> =
-            self.bending.iter().zip(shapes).map(|(l, x)| (*l, l.tip(), l.tip_turn(), k * x)).collect();
+            self.bending.iter().zip(&shapes).map(|(l, x)| (*l, l.tip(), l.tip_turn(), k * x)).collect();
         let bend = self.bent(&frames, tip, &amounts);
         let ends = self.link_ends(&full);
         self.ground(&frames, out);
@@ -227,9 +229,37 @@ impl Arm {
                 }
                 moved(&on, p)
             };
+            // Its own axes, along it and the way its joint bends it, and the stress its bending and twist make in it.
+            let axes = own.iter().find_map(|(l, ..)| {
+                let side = match l.kind {
+                    FlexKind::Bend => l.across,
+                    FlexKind::BendAcross => cross(l.across, l.dir),
+                    _ => return None,
+                };
+                let columns = [l.dir, side, cross(l.dir, side)].map(|v| mul(&on.0, mul(&frames[l.body].0, v)));
+                Some(std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r])))
+            });
+            let load = |xi: f64| {
+                let mut load = [0.0; 4];
+                for (l, x) in self.bending.iter().zip(&shapes).filter(|(l, _)| l.body + 1 == i) {
+                    match l.kind {
+                        FlexKind::Twist => load[3] += l.edge * x,
+                        FlexKind::Bend => load[1] += l.stress_at(xi) * x,
+                        _ => load[2] += l.stress_at(xi) * x,
+                    }
+                }
+                load
+            };
             for j in 0..pieces {
-                let [a, b] = [j, j + 1].map(|j| spot(j as f64 / pieces as f64));
-                out.parts.push(Part::new("link", Shape::Segment { to: b, width }, a, LINK));
+                let ends = [j, j + 1].map(|j| j as f64 / pieces as f64);
+                let [a, b] = ends.map(spot);
+                let mut part = Part::new("link", Shape::Segment { to: b, width }, a, LINK);
+                if let Some(axes) = axes {
+                    part = part.facing(axes);
+                }
+                let stress = Stress { size: [width; 2], round: true, ends: ends.map(load) };
+                part = part.stressed((!own.is_empty()).then_some(stress));
+                out.parts.push(part);
             }
         }
         self.failures.iter().flat_map(|f| &f.fallen).for_each(|(_, piece)| piece.draw(&mut out.parts));
@@ -239,7 +269,7 @@ impl Arm {
             plugs.push((on, plug));
             out.labels.push(Label {
                 pos: add(plug[1], [0.0, 0.0, 0.04]),
-                owner_key: MOTOR_KEYS[m],
+                owner_key: MOTOR_KEYS[self.first + m],
                 value: rotor_speeds[m] * 60.0 / TAU,
                 unit_key: "unit-rpm",
                 decimals: 0,
@@ -350,6 +380,66 @@ impl Arm {
         }
     }
 
+    /// The stress in the drawn `links` whose tubes `link_bending` names: at both ends
+    /// what holds the bodies behind that place against their weight, moves them and stands against what pushes on the tool
+    /// (force and moment, Newton-Euler), over the tube's section; a straight line between, as if the link's own weight sat at
+    /// its end. With `effects.link_bending` the links' own swinging has set it (`draw`). Not for an arm whose bars share the
+    /// links' load, nor a broken one.
+    pub(crate) fn link_stresses(&self, moving: Moving, links: &mut dyn Iterator<Item = &mut Part>) {
+        if !self.bending.is_empty() || !self.bars.is_empty() || self.cut().is_some() {
+            return;
+        }
+        let Moving { q, qd, qdd, push, .. } = moving;
+        const STEP: f64 = 1e-5;
+        let at = |t: f64| {
+            let place: Vec<f64> = (0..q.len()).map(|k| q[k] + t * qd[k] + 0.5 * t * t * qdd[k]).collect();
+            let speed: Vec<f64> = (0..q.len()).map(|k| qd[k] + t * qdd[k]).collect();
+            // The payload an arm has gripped is part of its last body.
+            self.bodies(&place, &speed)
+        };
+        let (before, now, after) = (at(-STEP), at(0.0), at(STEP));
+        let spun = |b: &BodyState| {
+            mul(&b.rot, mul(&b.inertial.inertia, mul(&sim_components::rigid::transpose(&b.rot), b.spin)))
+        };
+        // Per body its centre, and the force and the moment about it that move and hold it.
+        let needs: Vec<[V3; 3]> = (0..now.len())
+            .map(|i| {
+                let rate = |a: V3, b: V3| scale(sub(b, a), 0.5 / STEP);
+                let lift = add(rate(before[i].velocity, after[i].velocity), [0.0, 0.0, self.g]);
+                [now[i].com, scale(lift, now[i].inertial.mass), rate(spun(&before[i]), spun(&after[i]))]
+            })
+            .collect();
+        let (full, first) = (self.full(q), usize::from(self.track.is_some()));
+        let (tool, places) = (self.chain.tip(&full).1, self.link_ends(&full));
+        for ((i, [from, to]), part) in places.into_iter().enumerate().skip(first).zip(links) {
+            let Some(body) = i.checked_sub(1) else { continue };
+            let [outer, wall] = [&self.tubes, &self.walls].map(|v| v.get(body).copied().unwrap_or(0.0));
+            let ([x, y, z], length) = Part::new("link", Shape::Segment { to, width: outer }, from, LINK).strip(to);
+            if outer <= 0.0 || wall <= 0.0 || length < 1e-6 {
+                continue;
+            }
+            let inner = (outer - 2.0 * wall).max(0.0);
+            let area = 0.25 * std::f64::consts::PI * (outer * outer - inner * inner);
+            let modulus = 2.0 * sim_components::beam::tube_second_moment(outer, wall) / outer;
+            // At `place` with the bodies from the `first` on behind it.
+            let load = |place: V3, first: usize| {
+                let start = (scale(push, -1.0), cross(sub(tool, place), scale(push, -1.0)));
+                let (force, moment) = needs[first..].iter().fold(start, |(f, m), [com, force, turn]| {
+                    (add(f, *force), add(m, add(cross(sub(*com, place), *force), *turn)))
+                });
+                // The side towards the arm's foot gives the other `force` and `moment`: pulled where they point back at it.
+                [
+                    -dot(force, x) / area,
+                    dot(moment, z) / modulus,
+                    -dot(moment, y) / modulus,
+                    0.5 * dot(moment, x) / modulus,
+                ]
+            };
+            let ends = [load(from, body), load(to, body + 1)];
+            part.stress = Some(Box::new(Stress { size: [outer; 2], round: true, ends }));
+        }
+    }
+
     /// The way of the cables from the floor to the first link: over the foot, or on a track along a cable chain beside the bed
     /// to the carriage.
     fn cable_foot(&self, at: V3, out: &mut Vec<Part>) -> Vec<V3> {
@@ -421,6 +511,8 @@ impl Arm {
                 way.pop();
             }
             way.extend([*out_of, *plug]);
+            // From the motor on, its connector then lies at the foot.
+            way.reverse();
             draw::motor_cable(out, &way);
         }
         if hose {

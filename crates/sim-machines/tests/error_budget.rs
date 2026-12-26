@@ -113,8 +113,8 @@ fn heat_and_pitch_are_the_growth_and_the_table_at_the_place() {
 }
 
 /// The screw axis on end, empty, at rest at x: the nut carries 15 kg * 9.81 m/s^2 on three springs in series, the shaft over
-/// a = x + 0.1 m from its bearing (E A = 206 GPa * pi (21.2 mm)^2 / 4 = 7.272e7 N), the nut 3.5e8 and the bearing 7.5e8 N/m. At
-/// 0.7 m: 147.1 N * (11.0 + 2.86 + 1.33) nm/N = 2.23 um, of which the shaft has 72 %. The run's bar and the second way both
+/// a = x + 0.1 m from its bearing (E A = 206 GPa * pi (21.744 mm)^2 / 4 = 7.650e7 N), the nut 2.889e8 and the bearing 7.5e8 N/m. At
+/// 0.7 m: 147.1 N * (10.46 + 3.46 + 1.33) nm/N = 2.24 um, of which the shaft has 69 %. The run's bar and the second way both
 /// give it, and with all three half as stiff again a third goes.
 #[test]
 fn the_screw_s_bar_has_its_shaft() {
@@ -124,8 +124,8 @@ fn the_screw_s_bar_has_its_shaft() {
     cfg.set_text("slide.incline_deg = 90.0").unwrap();
     let found = budget(entry, &cfg).unwrap();
     let m = of(&found, "error-at-rest");
-    let ea = 2.06e11 * std::f64::consts::PI * 0.0212f64.powi(2) / 4.0;
-    let hand = 15.0 * 9.81 * ((m.pose[0] + 0.1) / ea + 1.0 / 3.5e8 + 1.0 / 7.5e8);
+    let ea = 2.06e11 * std::f64::consts::PI * 0.021744f64.powi(2) / 4.0;
+    let hand = 15.0 * 9.81 * ((m.pose[0] + 0.1) / ea + 1.0 / 2.889e8 + 1.0 / 7.5e8);
     let screw = bar(m, "error-screw");
     for value in [screw.value, screw.calculated.unwrap()] {
         assert!((value / hand - 1.0).abs() < 0.01, "{value:e} against {hand:e} at {:?}", m.pose);

@@ -5,7 +5,7 @@ use super::*;
 use sim_components::Sim;
 
 fn scara(edits: &[&str]) -> ParallelScara {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -107,7 +107,8 @@ fn centre_by_hand(d: &ParallelScara, y: f64) -> f64 {
     0.5 * (lo + hi)
 }
 
-/// An acceleration of 10 m/s^2 along x at the centre, 500 mm in front of the shoulders (y = -0.5), at rest. By hand:
+/// The lumped model (effects.forearm_inertia off): an acceleration of 10 m/s^2 along x at the centre, 500 mm in front of
+/// the shoulders (y = -0.5), at rest. By hand:
 /// both arms at t = 1.42898 degrees (`centre_by_hand`); A = e + L_a cos t = 0.499876 m, B = y + L_a sin t = -0.490025 m,
 /// so the forearms u_1 = (-A, B), u_2 = (A, B) and the elbows' motion c_1' = (-L_a sin t, -L_a cos t), c_2' =
 /// (L_a sin t, -L_a cos t), D = u_i . c_i' = A L_a sin t - B L_a cos t = 0.200935 m^2 for both. The arms turn as
@@ -122,6 +123,7 @@ fn centre_by_hand(d: &ParallelScara, y: f64) -> f64 {
 #[test]
 fn an_acceleration_along_x_at_the_centre_takes_the_hand_calculated_torque() {
     let d = scara(&[
+        "effects.forearm_inertia = false",
         "effects.joint_friction = false",
         "effects.motor_friction = false",
         "effects.torque_ripple = false",
@@ -159,6 +161,21 @@ fn an_acceleration_along_x_at_the_centre_takes_the_hand_calculated_torque() {
     let plate = mul(&j, [rates[2], rates[3]]);
     assert!((plate[0] - a).abs() < 1e-9 && plate[1].abs() < 1e-9, "{plate:?}");
     assert!(rates[N_RIGID + 1].abs() < 1e-12 && rates[N_RIGID + 4].abs() < 1e-12, "{rates:?}");
+}
+
+/// The same with the forearms as rods (effects.forearm_inertia). A slender rod of mass m whose ends accelerate at a_e and
+/// a_p takes m (2 a_e + a_p) / 6 at the one and m (2 a_p + a_e) / 6 at the other, m / 6 = 0.1 kg. t_1'' = -24.8774 rad/s^2
+/// as there; arm 1's elbow accelerates by c_1' t_1'', c_1' = (-L_a sin t, -L_a cos t) = (-0.0099750, -0.399876) m: along x
+/// by 0.24816 m/s^2, as arm 2's, along y against it. The plate's force along x: (12.78 - 0.4) 10 + 2 0.1 (20 + 0.24816) =
+/// 127.850 N, at arm 1 -D X / (2 A) = -25.6957; the arm itself (0.064 + 0.16 0.4) t_1'' = -3.18431; the rod's end at the
+/// elbow 0.1 (2 L_a^2 t_1'' - 0.0099750 10) = -0.80605. Together -29.6861 N m (lumped -30.462), at the motor over 20 plus
+/// the rotor's -0.119412: -1.60372 N m.
+#[test]
+fn the_forearms_as_rods_take_the_hand_calculated_torque() {
+    let d = lossless(&["effects.joint_elasticity = false"]);
+    let mut torque = [0.0; 4];
+    d.feedforward_torque(&[0.0, -0.5, 0.1, 0.0], &[10.0, 0.0, 0.0, 0.0], &mut torque);
+    assert!((torque[0] + 1.60372).abs() < 2e-5 && (torque[0] + torque[1]).abs() < 1e-9, "{torque:?}");
 }
 
 /// Every rate of an equilibrium state is nothing: below 1e-9, but the elastic stroke's and turn's rotor accelerations,
@@ -275,32 +292,39 @@ fn the_default_cycle_passes_its_verdicts() {
 }
 
 /// The tool turn's velocity loop at 0.08 N m s/rad hammers from flank to flank of its gearbox's 1 arcmin play, which
-/// the small-signal measurement inside the play does not see: there it reads 78.2 degrees and 10.54 dB, but after the
-/// swept kick at rest (`backlash_hammering`) the loop keeps swinging at 650 Hz with 0.77 N m peak of the 1.95 N m the
-/// motor has (`sim-cli margins`, run 21 November 2026), so `velocity_loop_margins` calls it not stable at the start
-/// pose. At 0.1 it hammers at 705 to 710 Hz, the 710 Hz the config's note found in a traverse, hardest (2.61 N m) with
-/// the payload on, alike at the start and over the pick with the tool turned by 90 degrees (1.20 N m without the payload,
-/// 24 December 2026; the pick was 0.02 N m ahead before); at the shipped 0.033, and at 0.06, it does not at any of the
-/// cycle's poses.
+/// the small-signal measurement inside the play does not see where the rotor's friction is at its high bound, 0.1 N m:
+/// there it reads 74.7 degrees and 11.55 dB, but after the swept kick at rest (`backlash_hammering`) the loop keeps
+/// swinging at 690 Hz with 1.38 N m peak of the 1.95 N m the motor has (`sim-cli margins`, run 25 December 2026), so
+/// `velocity_loop_margins` calls it not stable at the start pose. With the config's 0.05 N m the test torque alone sets it
+/// off and the measurement is not valid, since 24 December, when the gear's drag and the shaft's breaking away, which
+/// damped it at rest, left the measurement. At 0.1 it hammers at 680 Hz, hardest (2.39 N m) with the payload on, alike
+/// at the start and over the pick with the tool turned by 90 degrees (1.45 N m at most without the payload); at the
+/// 0.025, and at 0.06, it does not at any of the cycle's poses. All that behind the drive's shared speed filter, 0.1 ms,
+/// with 40 ms; nor does the shipped loop, behind a filter of its own.
 #[test]
 fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
     use sim_components::analysis::{backlash_hammering, margin_payloads, velocity_loop_margins};
     let at = |kv: f64| {
         let mut cfg = ENTRY.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
+        cfg.set_text("drive.4.velocity_filter_s = 0.1e-3").unwrap();
+        cfg.set_text("drive.4.velocity_tn_s = 0.04").unwrap();
         cfg
     };
-    let m = velocity_loop_margins(&ENTRY, &at(0.08), &[]).unwrap()[0].1[3];
+    let mut sealed = at(0.08);
+    sealed.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
+    let m = velocity_loop_margins(&ENTRY, &sealed, &[]).unwrap()[0].1[3];
     let h = m.hammering.expect("0.08 hammers");
     assert!(m.valid && m.gain_margin_db > 0.0 && !m.stable(), "{m:?}");
     // The start pose's run (the first).
-    assert!((h.frequency_hz - 650.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
+    assert!((h.frequency_hz - 690.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
     let h = backlash_hammering(&ENTRY, &at(0.1), 3).unwrap().expect("0.1 hammers");
     let payload_on = margin_payloads(&at(0.1)).unwrap()[h.pose];
-    assert!((h.frequency_hz - 710.0).abs() < 15.0 && (h.torque_nm - 2.61).abs() < 0.05 && payload_on, "{h:?}");
-    for kv in [0.033, 0.06] {
+    assert!((h.frequency_hz - 675.0).abs() < 15.0 && (h.torque_nm - 2.41).abs() < 0.05 && payload_on, "{h:?}");
+    for kv in [0.025, 0.06] {
         assert_eq!(backlash_hammering(&ENTRY, &at(kv), 3).unwrap(), None, "{kv}");
     }
+    assert_eq!(backlash_hammering(&ENTRY, &ENTRY.config(), 3).unwrap(), None, "as shipped");
 }
 
 /// Friction feedforward from the machine's own model, by hand, on the tool turn (motor 4) in its cruise at 30 rad/s
@@ -314,7 +338,7 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();
@@ -344,12 +368,14 @@ fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_ca
 
 /// The arm's first moment about its joint (`arm_moment`): the tube's m c, `mass.upper_arm_kg` and `upper_arm_cg_m`, and
 /// the elbow's l_a (m_elbow + share m_pair). Shipped, the uniform tube of the configured inertia, 1.2 kg x 0.2 m = 3 I /
-/// (2 l_a) = 0.24 kg m, plus 0.4 (0.4 + 0.6667 x 0.6) = 0.320016 kg m; 2 kg at 0.3 m gives 0.6 for the tube's part.
+/// (2 l_a) = 0.24 kg m, plus 0.4 (0.4 + 0.6667 x 0.6) = 0.320016 kg m (lumped); 2 kg at 0.3 m gives 0.6 for the tube's part.
 #[test]
 fn the_arm_tubes_first_moment_takes_its_mass_and_centre_where_given() {
     let elbow = 0.4 * (0.4 + 0.6667 * 0.6);
-    close(scara(&[]).arm_moment, 1.5 * 0.064 / 0.4 + elbow, 1e-12, "the uniform tube");
-    close(scara(&["mass.upper_arm_kg = 2.0", "mass.upper_arm_cg_m = 0.3"]).arm_moment, 0.6 + elbow, 1e-12, "m c");
+    let lumped = "effects.forearm_inertia = false";
+    close(scara(&[lumped]).arm_moment, 1.5 * 0.064 / 0.4 + elbow, 1e-12, "the uniform tube");
+    let other = scara(&[lumped, "mass.upper_arm_kg = 2.0", "mass.upper_arm_cg_m = 0.3"]);
+    close(other.arm_moment, 0.6 + elbow, 1e-12, "m c");
 }
 
 /// The forearms are rods: in the frame momentum their mass is at their middles, whatever share of their inertia the
@@ -434,7 +460,7 @@ fn the_rest_sag_takes_the_screw_where_it_is_softest_on_the_stroke() {
 /// sqrt(7.98703e5) / 2 pi = 142.2 Hz. Found two ways: from the model's own accelerations (the carriage moved 1 um from
 /// where its rotor is: m a = -K dx), and the reported modes.
 ///
-/// The plane's two at the centre (y = -0.5, `an_acceleration_along_x_at_the_centre_takes_the_hand_calculated_torque`
+/// The plane's two of the lumped model (effects.forearm_inertia off) at the centre (y = -0.5, `an_acceleration_along_x_at_the_centre_takes_the_hand_calculated_torque`
 /// has A, B, D): J = D J_x^-1 = [[-D / 2A, D / 2A], [D / 2B, D / 2B]], so the arms turning against each other move the
 /// plate along x, M_x = I_b + m_nt D^2 / (2 A^2) = 0.192003 + 12.78 x 0.080791 = 1.22451 kg m2, and together along y,
 /// M_y = I_b + m_nt D^2 / (2 B^2) = 1.26643 kg m2; each on its gearbox's 106570.15 N m/rad: 46.95 Hz along x, 46.17 Hz
@@ -442,7 +468,7 @@ fn the_rest_sag_takes_the_screw_where_it_is_softest_on_the_stroke() {
 #[test]
 fn the_carriage_rings_on_its_screw_at_the_hand_calculated_frequency() {
     // One screw stiffness for the stroke, the far end's, as `stroke_stiffness_by_hand`.
-    let d = lossless(&["effects.screw_stiffness_with_position = false"]);
+    let d = lossless(&["effects.screw_stiffness_with_position = false", "effects.forearm_inertia = false"]);
     // Each extra axis six states: the stroke's coupling has a Maxwell arm (`Gearbox::arm`), and so all of them a place.
     assert_eq!(d.state_len(), N_ELASTIC + 12);
     assert_eq!(scara(&["effects.joint_elasticity = false"]).state_len(), N_RIGID + 6);
@@ -480,7 +506,7 @@ fn the_carriage_rings_on_its_screw_at_the_hand_calculated_frequency() {
     close(x_hz, 46.95, 1e-3, "along x by hand");
     close(y_hz, 46.17, 1e-3, "along y by hand");
     // The shipped damping (the loss-free config has none), the far end's stiffness.
-    let d = scara(&["effects.screw_stiffness_with_position = false"]);
+    let d = scara(&["effects.screw_stiffness_with_position = false", "effects.forearm_inertia = false"]);
     let modes = d.modes(&pose);
     let found: Vec<f64> = modes.iter().map(|m| m.hz).collect();
     assert_eq!(found.len(), 4, "{found:?}");

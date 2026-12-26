@@ -11,7 +11,7 @@ use super::*;
 use sim_components::Sim;
 
 fn handler(edits: &[&str]) -> WaferHandler {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -511,8 +511,8 @@ fn the_energy_closes_with_the_screw_stiffness_following_the_nut() {
     }
 }
 
-/// With a hysteresis in the gears and the lift's coupling (`gearbox.hysteresis_rad` 1e-3, which the coupling takes from
-/// [gearbox]; the standard suite cannot tell, it never commits the gears' states) the default cycle's budget closes as
+/// With a hysteresis in the gears and the lift's coupling (`hysteresis_rad` 1e-3 in [gearbox] and in the coupling's
+/// [gearbox.3]; the standard suite cannot tell, it never commits the gears' states) the default cycle's budget closes as
 /// without it: the hysteresis's state behind the screw lives on the gear's own twist (`Gearbox::at`), and the work the
 /// nut's place does on it is booked as stored. Measured: 6.4e-6 J of 48.13 J unaccounted (4.7e-6 J without the hysteresis,
 /// 5.1e-6 J on the twist through gear and screw before 21 November), the gearbox rows 1.7e-3 J more.
@@ -521,7 +521,9 @@ fn the_budget_closes_with_a_hysteresis_behind_the_screw() {
     let budget = |hysteresis: bool| {
         let mut cfg = ENTRY.config();
         if hysteresis {
-            cfg.set_text("gearbox.hysteresis_rad = 1e-3").unwrap();
+            for key in ["gearbox", "gearbox.3"] {
+                cfg.set_text(&format!("{key}.hysteresis_rad = 1e-3")).unwrap();
+            }
             assert!(WaferHandler::new(&cfg).unwrap().lift.joint.gearbox.hysteresis > 0.0);
         }
         let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

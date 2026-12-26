@@ -27,6 +27,64 @@ use sim_app::film::Timing;
 /// Yaw and pitch of the two sides, in the pictures' names.
 const SIDES: [(&str, f32, f32); 2] = [("front", START_YAW, START_PITCH), ("back", START_YAW + 2.6, 0.45)];
 
+/// How long each of Bevy's systems and passes took, where the app is built with `--features bevy/trace`.
+mod spans {
+    use bevy::log::tracing::{Subscriber, field, span};
+    use bevy::log::tracing_subscriber::{Layer, Registry, layer::Context, registry::LookupSpan};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    static TOOK: Mutex<Option<HashMap<String, (f64, usize)>>> = Mutex::new(None);
+
+    /// Since the last call: name, ms in all, calls; the longest first.
+    pub fn take() -> Vec<(String, f64, usize)> {
+        let took = TOOK.lock().unwrap().replace(HashMap::new()).unwrap_or_default();
+        let mut took: Vec<_> = took.into_iter().map(|(name, (ms, calls))| (name, ms, calls)).collect();
+        took.sort_by(|a, b| b.1.total_cmp(&a.1));
+        took
+    }
+
+    struct Name(String);
+    struct Begun(Instant);
+
+    impl field::Visit for Name {
+        fn record_debug(&mut self, field: &field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "name" {
+                self.0 = format!("{} {value:?}", self.0);
+            }
+        }
+    }
+
+    pub struct Clock;
+
+    impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Clock {
+        fn on_new_span(&self, of: &span::Attributes<'_>, id: &span::Id, ctx: Context<'_, S>) {
+            let mut name = Name(of.metadata().name().to_string());
+            of.record(&mut name);
+            ctx.span(id).unwrap().extensions_mut().insert(name);
+        }
+
+        fn on_enter(&self, id: &span::Id, ctx: Context<'_, S>) {
+            ctx.span(id).unwrap().extensions_mut().replace(Begun(Instant::now()));
+        }
+
+        fn on_exit(&self, id: &span::Id, ctx: Context<'_, S>) {
+            let span = ctx.span(id).unwrap();
+            let of = span.extensions();
+            let (Some(Begun(at)), Some(Name(name))) = (of.get(), of.get()) else { return };
+            if let Some(took) = TOOK.lock().unwrap().as_mut() {
+                let sum = took.entry(name.clone()).or_default();
+                *sum = (sum.0 + at.elapsed().as_secs_f64() * 1e3, sum.1 + 1);
+            }
+        }
+    }
+
+    pub fn layer(_: &mut bevy::app::App) -> Option<Box<dyn Layer<Registry> + Send + Sync>> {
+        Some(Box::new(Clock))
+    }
+}
+
 struct Studio(App);
 
 impl Studio {
@@ -39,6 +97,7 @@ impl Studio {
                 .build()
                 .disable::<WinitPlugin>()
                 .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .set(bevy::log::LogPlugin { custom_layer: spans::layer, ..default() })
                 .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() }),
         );
         add_app(&mut app, model);
@@ -54,11 +113,11 @@ impl Studio {
         self.0.world_mut().resource_mut::<State>()
     }
 
-    /// Frames until `done`, for a minute at most.
+    /// Frames until `done`, for ten minutes at most: the safety study gives way to all else that runs.
     fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
         let start = std::time::Instant::now();
         while !done(self) {
-            assert!(start.elapsed().as_secs() < 60, "{what}: not within a minute");
+            assert!(start.elapsed().as_secs() < 600, "{what}: not within ten minutes");
             self.0.update();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -89,6 +148,22 @@ impl Studio {
         (0..3).for_each(|_| self.0.update());
     }
 
+    /// What the view is made of: how many meshes are drawn, how many different ones (equal ones are drawn in one go), and
+    /// their triangles.
+    fn counted(&mut self) -> String {
+        let world = self.0.world_mut();
+        let mut drawn = world.query::<(&Mesh3d, &InheritedVisibility)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let (mut count, mut triangles, mut known) = (0, 0, std::collections::HashSet::new());
+        for (mesh, _) in drawn.iter(world).filter(|(_, seen)| seen.get()) {
+            count += 1;
+            known.insert(mesh.id());
+            let of = |m: &Mesh| m.try_indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+            triangles += meshes.get(&mesh.0).map_or(0, of);
+        }
+        format!("{count} meshes, {} different, {triangles} triangles", known.len())
+    }
+
     /// Prints how long `count` frames of the running machine take until the graphics card is done with each, and the card's
     /// own time for them, pass by pass, which other work on the processor does not change.
     fn pace(&mut self, count: usize) {
@@ -102,10 +177,23 @@ impl Studio {
         };
         (0..60).for_each(|_| _ = frame());
         let started = std::time::Instant::now();
+        spans::take();
         let mut took: Vec<f64> = (0..count).map(|_| frame()).collect();
+        let median = |of: &[f64]| {
+            let mut of = of.to_vec();
+            of.sort_by(f64::total_cmp);
+            of[of.len() / 2]
+        };
+        // Whether it gets slower as it runs.
+        let quarters: Vec<String> = took.chunks(count.div_ceil(4)).map(|q| format!("{:.2}", median(q))).collect();
         took.sort_by(f64::total_cmp);
-        self.state().model.set_paused(true);
         println!("frames: median {:.2} ms, 95 % within {:.2} ms", took[count / 2], took[count * 95 / 100]);
+        println!("by quarters of the run: {} ms", quarters.join(", "));
+        println!("{}", frames::text(self.0.world().resource(), "newest frames, ms", &|key| key.to_string()));
+        for (what, ms, calls) in spans::take().into_iter().take(45) {
+            println!("{:9.3} ms {:6.1} x {what}", ms / count as f64, calls as f64 / count as f64);
+        }
+        self.state().model.set_paused(true);
         let passes = self.0.world().resource::<DiagnosticsStore>().iter();
         let mut passes: Vec<(f64, &str)> = passes // Not those of a pass that no longer runs.
             .filter(|d| d.measurement().is_some_and(|m| m.time > started))
@@ -119,7 +207,8 @@ impl Studio {
 
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
-/// `ortho`, `low`, `medium`, `high`.
+/// `ortho`, `light`, `stress`, `warmth`, `blur`, `steady`, `rays`, `low`, `medium`, `high`,
+/// `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
@@ -146,6 +235,15 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "reach" => overlays.reach = true,
             "ability" => overlays.ability = Some(sim_components::ability::Quantity::Force),
             "ortho" => overlays.ortho = true,
+            "stress" => overlays.field = Field::Stress,
+            "warmth" => overlays.field = Field::Temperature,
+            "settled" => overlays.field = Field::Settled,
+            "blur" => overlays.blur = true,
+            "steady" => overlays.steady = true,
+            "rays" => overlays.rays = true,
+            // The caller's: it is the panels', not the view's.
+            "light" => (),
+            "around" => overlays.around = hall::Surroundings::named(value),
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
@@ -200,13 +298,22 @@ fn every_machine_from_two_sides() {
         if let Some(words) = &shows {
             let mut state = studio.state();
             let state = &mut *state;
+            state.panels.light = words.split(';').any(|w| w == "light");
             show(words, &mut state.overlays, &mut state.shown, &state.model.scene.parts);
+            if state.overlays.around.fence {
+                let model = &mut state.model;
+                model.views.start(sim_app::search_views::ViewJob::Safety, model.entry, &model.config, &model.inputs);
+                studio.until("the fence's distance", |s| hall::distance(&s.state().model).is_some());
+            }
         }
+        // For what only a moving machine has: motion blur, edges smoothed over time.
+        let paused = env("SIM_PICTURES_MOVING").is_none();
+        studio.state().model.set_paused(paused);
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{}-{side}.png", stem(&name)));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
-            println!("{}", path.display());
+            println!("{}: {}", path.display(), studio.counted());
             if let Some(count) = frames {
                 studio.pace(count);
             }
@@ -229,5 +336,38 @@ fn every_machine_from_two_sides() {
             println!("{said:?} in {:.1} s", started.elapsed().as_secs_f64());
             said.unwrap();
         }
+    }
+}
+
+/// Live ray tracing switched on and off, with all that stands against it coming and going, on a running machine: no error
+/// of the graphics card (which ends the app). On a card that cannot trace rays the view is drawn as ever.
+#[test]
+#[ignore = "draws on the graphics card; run by hand"]
+fn ray_tracing_comes_and_goes() {
+    let mut studio = Studio::of(Model::new(MACHINES[0], "en"), false);
+    studio.until("the first scene", |s| s.state().bounds.is_some());
+    studio.state().model.set_paused(false);
+    let section = section::Section { axis: 1, at: 0.0, before: false };
+    let turns: [(&str, fn(&mut ui::Overlays, section::Section)); 10] = [
+        ("on", |o, _| o.rays = true),
+        ("the tool's view", |o, _| o.tool_view = true),
+        ("over time", |o, _| (o.steady, o.blur) = (true, true)),
+        ("a section", |o, s| o.section = Some(s)),
+        ("whole again", |o, _| o.section = None),
+        ("parallel", |o, _| o.ortho = true),
+        ("perspective", |o, _| (o.ortho, o.steady) = (false, false)),
+        ("high", |o, _| o.quality = Quality::High),
+        ("off", |o, _| o.rays = false),
+        ("on again, see-through", |o, _| (o.rays, o.xray, o.reach) = (true, true, true)),
+    ];
+    for (what, turn) in turns {
+        turn(&mut studio.state().overlays, section);
+        (0..20).for_each(|_| studio.0.update());
+        let state = studio.state();
+        println!("{what}: traced {}", live::on(&state));
+        assert_eq!(
+            live::on(&state),
+            state.can_trace && state.overlays.rays && !state.overlays.ortho && state.overlays.section.is_none()
+        );
     }
 }

@@ -30,7 +30,15 @@ fn sizing_matches_the_command_line_verdicts() {
     // Labels come from the translations, not the check ids.
     assert!(json.contains("Winding rise"), "{json}");
     // Each row says its unit, its limit's source and its notes; the summary and the checks not judged come along.
-    for key in ["\"unit\":", "\"source\":", "\"note_ids\":", "\"capped\":", "\"summary\":", "\"not_judged\":["] {
+    for key in [
+        "\"unit\":",
+        "\"source\":",
+        "\"note_ids\":",
+        "\"capped\":",
+        "\"summary\":",
+        "\"not_judged\":[",
+        "\"left_out\":[{",
+    ] {
         assert!(json.contains(key), "{key} missing in {json}");
     }
 }
@@ -266,7 +274,7 @@ fn machine_files_are_listed_handed_in_and_run() {
     assert_eq!(figures("upload:mine.toml\nen\n"), shipped);
     assert!(handle(3, "upload:mine.toml\nen\n").unwrap().contains("\"radius\":"));
     // A misspelt key in the file: refused, by file, line and key.
-    let broken = text.replacen("[sim]\n", "[sim]\nno_such_key = 1\n", 1);
+    let broken = text.replacen("\n[sim]", "\n[sim]\nno_such_key = 1\n", 1);
     let line = broken.lines().position(|l| l.starts_with("no_such_key")).unwrap() + 1;
     let error = handle(4, &format!("broken.toml\nen\n{broken}")).unwrap_err();
     assert!(error.contains(&format!("broken.toml:{line}")) && error.contains("no_such_key"), "{error}");
@@ -754,7 +762,10 @@ fn changes_keep_the_comments_and_make_the_share_link() {
     let answer =
         json(&handle(9, &format!("{}\nen\n\n---\nmass.payload_kg = 3.5\ndrive.kv_1_s = 40", first())).unwrap());
     let text = answer["config"].as_str().unwrap();
-    assert!(text.contains("payload_kg = 3.5\n") && text.contains("kv_1_s = 40.0\n"), "{text}");
+    assert!(
+        text.contains("payload_kg = 3.5 # [chosen] the task\n") && text.contains("kv_1_s = 40.0 # [chosen]\n"),
+        "{text}"
+    );
     for line in entry.default_config.lines().filter(|l| l.starts_with('#')) {
         assert!(text.contains(line), "{line}");
     }
@@ -782,12 +793,14 @@ fn changes_keep_the_comments_and_make_the_share_link() {
     assert_eq!(answer["compact"], false, "{answer}");
 }
 
-/// The module built for the browser against the native numbers (WebAssembly's libm against the platform's maths
-/// library, amplified by the simulation): the cycle time and what sums over the pass (the scopes' RMS) to 4 significant
-/// digits, 1e-4; a peak, the highest of one base step, to 3, 1e-3 (measured 16 November 2026: up to 5.2e-4, the
-/// first machine's motor-peak of motor b, 0.12161 against 0.12154); a value near 0 to 1e-3 of its limit (the warm start's
-/// change, 1e-5 K against a limit of 0.1 K); a margin to 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and
-/// passes. CI's job `wasm` builds the module before the tests, so it runs there.
+/// The module built for the browser against the native numbers (WebAssembly's libm against the platform's maths library,
+/// amplified by the simulation). Since the simulation takes whole steps where its error allows and shafts break away from
+/// rest (25 December 2026), rounding alone decides now and then for a step more or less, on one platform too: with 1e-10 to 1e-6 kg
+/// more or less payload the CoreXY's peak following error lies between 9.208 and 9.220 mrad, and a belt gantry's warm
+/// start leaves 0.03 to 0.26 mK. So: the cycle time to 1e-4; the scopes' RMS to 3e-4, their peaks, one base step's
+/// value, to 3e-3; a check's value to 1e-3 of it or of its limit, the warm start's to 5e-3 of its 0.1 K; a margin to
+/// 1e-3. Runs the built `sim_wasm.wasm` in Node; without either (no wasm build, no Node) it says so and passes. CI's job
+/// `wasm` builds the module before the tests, so it runs there.
 #[test]
 fn the_wasm_build_agrees_with_the_native_numbers() {
     let target =
@@ -800,7 +813,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
     let script = [
         "const [file, kind, text] = process.argv.slice(1);",
         // The page's import: the last seconds simulated it was told go to stderr.
-        "let told = 0; const env = { progress: (s) => { told = s; }, now: () => 86400 * 366 };",
+        "let told = 0; const env = { progress: (s) => { told = s; }, early: () => {}, now: () => 86400 * 366 };",
         "WebAssembly.instantiate(require('fs').readFileSync(file), { env }).then(({ instance: { exports: w } }) => {",
         "const bytes = new TextEncoder().encode(text), ptr = w.alloc(bytes.length);",
         "new Uint8Array(w.memory.buffer, ptr, bytes.length).set(bytes);",
@@ -825,8 +838,8 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
             }
         }
     };
-    let close = |a: f64, b: f64, scale: f64, digits: i32, what: &str| {
-        let tolerance = 10f64.powi(-digits) * a.abs().max(b.abs()).max(scale) + 1e-12;
+    let close = |a: f64, b: f64, scale: f64, share: f64, what: &str| {
+        let tolerance = share * a.abs().max(b.abs()).max(scale) + 1e-12;
         assert!((a - b).abs() <= tolerance, "{what}: wasm {a}, native {b}");
     };
     for id in [first(), "file:corexy.toml"] {
@@ -835,7 +848,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         // The page's clock: here 366 days after 1 January 1970.
         assert!(wasm["made_with"].as_str().unwrap().contains("1971-01-02T00:00:00Z"), "{}", wasm["made_with"]);
         let native = json(&handle(2, &request).unwrap());
-        close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 4, "cycle_s");
+        close(wasm["cycle_s"].as_f64().unwrap(), native["cycle_s"].as_f64().unwrap(), 0.0, 1e-4, "cycle_s");
         // The page heard how far it got: at least the measured cycle, less the 0.5 s between two reports. (How many
         // passes run before it depends on the machine's warm start, so no more is asked.)
         let cycle = native["cycle_s"].as_f64().unwrap();
@@ -845,14 +858,21 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         for (w, n) in wv.iter().zip(nv) {
             assert_eq!(w["check"], n["check"]);
             let what = format!("{id} {} {}", w["check"], w["motor"]);
-            let limit = n["limit"].as_f64().unwrap_or(0.0).abs();
+            let near = if n["check"] == "thermal-warm-start" { 5.0 } else { 1.0 };
+            let limit = near * n["limit"].as_f64().unwrap_or(0.0).abs();
             for key in ["value", "limit"] {
-                let (a, b) = (w[key].as_f64().unwrap_or(0.0), n[key].as_f64().unwrap_or(0.0));
-                close(a, b, limit, 3, &format!("{what} {key}"));
+                // A life goes with the load to the power of 3 to 10, and beyond 1e6 h the results only say so.
+                let most = if n["check"].as_str().unwrap().ends_with("-life") { 1e6 } else { f64::INFINITY };
+                let [a, b] = [w, n].map(|v| v[key].as_f64().unwrap_or(0.0).min(most));
+                close(a, b, limit, 1e-3, &format!("{what} {key}"));
             }
             let (wm, nm) = (w["margin"].as_f64().unwrap_or(0.0), n["margin"].as_f64().unwrap_or(0.0));
-            assert!((wm - nm).abs() <= 1e-3, "{what} margin: wasm {wm}, native {nm}");
+            assert!((wm - nm).abs() <= near * 1e-3, "{what} margin: wasm {wm}, native {nm}");
         }
+        // A machine that passes as it is ends "Make it work" at its first run: the others stop without an unwind, which the
+        // module cannot do.
+        let fixed = in_wasm(16, &request).unwrap();
+        assert!(fixed["config"].is_string(), "{fixed}");
         let (wasm, native) = (in_wasm(10, &request).unwrap(), json(&handle(10, &request).unwrap()));
         for (wm, nm) in wasm["motors"].as_array().unwrap().iter().zip(native["motors"].as_array().unwrap()) {
             for (i, name) in sim_wasm::SCOPE_SIGNALS.iter().enumerate() {
@@ -862,8 +882,8 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
                     (peak, (xs.iter().map(|x| x * x).sum::<f64>() / xs.len().max(1) as f64).sqrt())
                 };
                 let ((wp, wr), (np, nr)) = (stats(&wm["data"][i]), stats(&nm["data"][i]));
-                close(wp, np, 0.0, 3, &format!("{id} {} {name} peak", nm["id"]));
-                close(wr, nr, 0.0, 4, &format!("{id} {} {name} rms", nm["id"]));
+                close(wp, np, 0.0, 3e-3, &format!("{id} {} {name} peak", nm["id"]));
+                close(wr, nr, 0.0, 3e-4, &format!("{id} {} {name} rms", nm["id"]));
             }
         }
     }
@@ -876,4 +896,249 @@ fn a_path_of_robot_moves_is_read_like_a_path_file() {
     let entry = sim_machines::MACHINES[1];
     let request = |path: &str| figures(&format!("{}\nen path\n\n---\n{path}", entry.id));
     assert_eq!(request("movel,0.5\nmovel,0.2\n"), request("line,0.5\nline,0.2\n"));
+}
+
+/// Of the machines `with` something the one with the shortest cycle: for the tests that run it many times.
+fn quickest(with: impl Fn(&sim_core::Config) -> bool) -> &'static sim_core::MachineEntry {
+    let time = |m: &'static sim_core::MachineEntry| {
+        let cfg = m.config();
+        with(&cfg).then(|| sim_components::simple::planned(m, &cfg)).flatten()
+    };
+    let timed = sim_machines::MACHINES.iter().filter_map(|m| Some((*m, time(m)?)));
+    timed.min_by(|a, b| a.1.total_cmp(&b.1)).expect("such a machine").0
+}
+
+/// The error bands of the page are those of `sim-cli verdicts --bands`, row for row; without `[bounds]` it says so.
+#[test]
+fn the_error_bands_are_the_command_lines() {
+    use sim_components::analysis::{bounds, verdict_bands};
+    let entry = quickest(|cfg| bounds(cfg).is_ok_and(|b| !b.is_empty()));
+    // Two bounds are enough to compare.
+    let kept: Vec<_> = bounds(&entry.config()).unwrap().into_iter().take(2).collect();
+    let with = |bounds: &[(String, f64, f64)]| {
+        let mut table: toml::Table = entry.default_config.parse().unwrap();
+        table.remove("bounds");
+        let lines: Vec<String> =
+            bounds.iter().map(|(path, low, high)| format!("{path} = [{low:?}, {high:?}]")).collect();
+        format!("{table}\n[bounds]\n{}", lines.join("\n"))
+    };
+    let cfg = sim_components::load_config(entry, &with(&kept)).unwrap();
+    let answer = json(&handle(12, &format!("{}\nen\n{}", entry.id, with(&kept))).unwrap());
+    let native = verdict_bands(entry, &cfg, &kept).unwrap();
+    let rows = answer["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), native.len());
+    for (row, band) in rows.iter().zip(&native) {
+        assert_eq!(row["check"], band.verdict.check);
+        assert_eq!((row["low"].as_f64(), row["high"].as_f64()), (Some(band.low), Some(band.high)));
+        assert_eq!(row["ok"], band.ok);
+    }
+    assert!(rows.iter().any(|r| r["low"] != r["high"]), "no value moved a check");
+    let none = handle(12, &format!("{}\nen\n{}", entry.id, with(&[]))).unwrap_err();
+    assert!(none.contains("[bounds]"), "{none}");
+}
+
+/// The motor search ranks as `sim-cli search`, and the lines of a row put its parts into the config, which then gives the
+/// row's result.
+#[test]
+fn the_motor_search_is_the_command_lines_and_its_parts_can_be_used() {
+    use sim_components::catalog::{Options, Parts, motor_articles_for, search};
+    let entry = quickest(|cfg| Parts::of(cfg).is_ok_and(|p| p.supply == "400v"));
+    let cfg = entry.config();
+    let supply = Parts::of(&cfg).unwrap().supply;
+    // All articles that begin as the first does but for its last characters: a handful.
+    let first = motor_articles_for(supply)[0];
+    let series = &first[..first.len() - 5];
+    let request = format!("{}\nen series={series}\n", entry.id);
+    let answer = json(&handle(13, &request).unwrap());
+    let native = search(entry, &cfg, &[supply], &|a| a.starts_with(series), &Options::default()).unwrap();
+    let rows = answer["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), native.len());
+    for (row, c) in rows.iter().zip(&native) {
+        assert_eq!((row["motor"].as_str(), row["ok"].as_bool()), (Some(c.article), Some(c.passes())));
+    }
+    let row = rows.iter().find(|r| !r["share"].is_null()).expect("one that ran");
+    let set: Vec<&str> = row["set"].as_array().unwrap().iter().filter_map(|l| l.as_str()).collect();
+    let used = json(&handle(9, &format!("{}\nen\n\n---\n{}", entry.id, set.join("\n"))).unwrap());
+    let again = json(&handle(2, &format!("{}\nen\n{}", entry.id, used["config"].as_str().unwrap())).unwrap());
+    let passes = again["verdicts"].as_array().unwrap().iter().all(|v| v["ok"] == true);
+    assert_eq!(row["ok"], passes, "{row}");
+    assert!(handle(13, &format!("{}\nen series=no-such\n", entry.id)).unwrap_err().contains("no-such"));
+    assert!(handle(13, &format!("{}\nen supply=12v\n", entry.id)).unwrap_err().contains("12v"));
+}
+
+/// The report is a whole PDF: its head and end as the format has them, and base64 worked out by hand (RFC 4648: "f", "fo",
+/// "foo" are "Zg==", "Zm8=", "Zm9v").
+#[test]
+fn the_report_is_a_pdf_in_base64() {
+    use sim_components::report::base64;
+    assert_eq!([b"f".as_slice(), b"fo", b"foo"].map(base64), ["Zg==", "Zm8=", "Zm9v"]);
+    let answer = json(&handle(14, &format!("{}\nde\n", quickest(|_| true).id)).unwrap());
+    let pdf = answer["pdf"].as_str().unwrap();
+    // "%PDF-1" is six bytes: whole groups of three.
+    assert!(pdf.starts_with(&base64(b"%PDF-1")), "{}", &pdf[..20]);
+    assert!(pdf.len() > 10_000);
+}
+
+/// The numerical study in the sizing check: row for row `numerics::study`, of the cycle and of a path, with how long its own
+/// run was told before; without it the answer says that nothing was checked.
+#[test]
+fn the_numerical_study_is_the_command_lines() {
+    let entry = quickest(|_| true);
+    let cfg = sim_components::catalog::resolve(entry, &entry.config()).unwrap();
+    assert!(json(&handle(2, &format!("{}\nen\n", entry.id)).unwrap())["numerics"].is_null());
+    let start = cfg.f64s("start.pose").unwrap();
+    let to: Vec<String> = start.iter().map(|x| format!("{:?}", x + 0.05)).collect();
+    let path = format!("line,{}", to.join(","));
+    let on_path = sim_components::sim::with_path(&cfg, "", &path, false).unwrap();
+    for (options, cfg) in [("", &cfg), (" path", &on_path)] {
+        sim_wasm::told_early();
+        let answer = json(&handle(2, &format!("{}\nen numerics{options}\n\n---\n{path}", entry.id)).unwrap());
+        let native = sim_components::numerics::study(entry, cfg).unwrap();
+        let rows = answer["numerics"].as_array().unwrap();
+        assert_eq!(rows.len(), native.figures.len() + native.checks.len());
+        let figures = native.figures.iter().map(|f| (f.id, f.value, f.numerical));
+        let checks = native.checks.iter().map(|(v, n)| (v.check, v.value, *n));
+        for (row, (id, value, n)) in rows.iter().zip(figures.chain(checks)) {
+            assert_eq!(row["id"], id);
+            assert!(!row["label"].as_str().unwrap().starts_with("figure-"), "{row}");
+            let finite = |x: f64| Some(x).filter(|x| x.is_finite());
+            assert_eq!((row["value"].as_f64(), row["error"].as_f64()), (finite(value), finite(n.error)), "{id}");
+            assert_eq!((row["order"].as_f64(), row["undecided"].as_bool()), (n.order, Some(n.undecided)), "{id}");
+        }
+        for v in answer["verdicts"].as_array().unwrap() {
+            let of = native.checks.iter().find(|(c, _)| v["check"] == c.check).unwrap();
+            assert!(v["undecided"] == false || of.1.undecided, "{v}");
+        }
+        let told: Vec<_> = sim_wasm::told_early().iter().map(|t| json(t)).collect();
+        assert!(told.last().unwrap()["run_s"].is_number(), "{told:?}");
+    }
+}
+
+/// The simple mode hears of the first pass before the answer: the same words for it, never green, with a cycle time near
+/// the final one.
+#[test]
+fn the_first_pass_is_told_before_the_answer() {
+    let entry = quickest(|_| true);
+    sim_wasm::told_early();
+    let answer = json(&handle(2, &format!("{}\nen\n", entry.id)).unwrap());
+    let told = sim_wasm::told_early();
+    let [rough] = &told[..] else { panic!("{told:?}") };
+    let rough = &json(rough)["rough"];
+    assert_ne!(rough["light"], "green");
+    let time = |of: &serde_json::Value| -> f64 {
+        let shown = of["figures"]["shown"][0][1].as_str().unwrap();
+        shown.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let (first, last) = (time(rough), time(&answer["simple"]));
+    assert!((first - last).abs() <= 0.02 * last + 0.01, "{first} {last}");
+}
+
+/// "Make it work" tells the first setting that works before it has looked for a better one: a config that passes, and what
+/// was changed.
+#[test]
+fn the_first_setting_that_works_is_told_before_the_answer() {
+    let entry = one_motor_with_faults();
+    let mut config = String::new();
+    for kind in ["weight", "time"] {
+        let ask = |change: &str| {
+            json(&handle(15, &format!("{}\nen\n{config}\n---\n{change}", entry.id)).unwrap())["config"].clone()
+        };
+        let dials = sim_components::simple::Offer::of(entry).dials(entry, &entry.config());
+        let d = dials.iter().find(|d| d.kind == kind).unwrap();
+        config =
+            ask(&format!("dial {} {}", d.slider, if kind == "time" { d.min } else { d.max })).as_str().unwrap().into();
+    }
+    sim_wasm::told_early();
+    let last = json(&handle(16, &format!("{}\nen\n{config}", entry.id)).unwrap());
+    let told = sim_wasm::told_early();
+    let [first] = &told[..] else { panic!("{told:?}") };
+    let first = json(first);
+    assert!(!first["lines"].as_array().unwrap().is_empty());
+    assert_ne!(first["config"], config.as_str());
+    assert_ne!(first["config"], last["config"]);
+    for found in [&first, &last] {
+        let request = format!("{}\nen\n{}", entry.id, found["config"].as_str().unwrap());
+        assert_ne!(json(&handle(2, &request).unwrap())["simple"]["light"], "red", "{}", found["lines"]);
+    }
+}
+
+/// A machine of one motor with a fault to try in the simple mode: the quickest to judge many times.
+fn one_motor_with_faults() -> &'static sim_core::MachineEntry {
+    sim_machines::MACHINES
+        .iter()
+        .filter(|m| (m.build)(&m.config()).is_ok_and(|built| built.motors().len() == 1))
+        .find(|m| !sim_components::simple::Offer::of(m).faults.is_empty())
+        .expect("a machine with a fault to try")
+}
+
+/// The simple mode: a slider moved writes its value, a fault goes in and comes out again, the light follows, and "Make it
+/// work" gives a config that passes. A slider is kept within its range.
+#[test]
+fn the_simple_mode_sets_breaks_judges_and_repairs() {
+    let entry = one_motor_with_faults();
+    let ask =
+        |config: &str, change: &str| json(&handle(15, &format!("{}\nen\n{config}\n---\n{change}", entry.id)).unwrap());
+    let started = ask("", "start");
+    let config = started["config"].as_str().unwrap();
+    let dial = |view: &serde_json::Value, i: usize| view["dials"][i].clone();
+    for i in 0..started["dials"].as_array().unwrap().len() {
+        let d = dial(&started, i);
+        let max = d["max"].as_f64().unwrap();
+        let moved = ask(config, &format!("dial {} {}", d["slider"], 10.0 * max));
+        let now = dial(&moved, i)["value"].as_f64().unwrap();
+        assert!((now - max).abs() < 1e-6 * max, "{d}: {now}");
+        assert!(!d["label"].as_str().unwrap().starts_with("simple-"), "{d}");
+    }
+    let light = |config: &str| {
+        json(&handle(2, &format!("{}\nen\n{config}", entry.id)).unwrap())["simple"]["light"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_ne!(light(config), "red", "the machine as this mode starts it does its task");
+    let broken = ask(config, "fault 0 on");
+    assert_eq!(broken["faults"][0]["on"], true);
+    let broken = broken["config"].as_str().unwrap();
+    assert_ne!(light(broken), "green");
+    let whole = ask(broken, "fault 0 off");
+    assert_eq!(whole["faults"][0]["on"], false);
+    let fixed = json(&handle(16, &format!("{}\nen\n{broken}", entry.id)).unwrap());
+    let repaired = fixed["config"].as_str().unwrap();
+    assert_ne!(light(repaired), "red");
+    assert!(!fixed["lines"].as_array().unwrap().is_empty());
+    for bad in ["dial 99 1", "dial 0 much", "fault 99 on", "nonsense"] {
+        assert!(handle(15, &format!("{}\nen\n\n---\n{bad}", entry.id)).unwrap_err().contains(bad), "{bad}");
+    }
+}
+
+/// Every text the page asks the app for by key is there in both languages, and every key it uses is one the module hands
+/// out: a missing one would stand on the page as its key.
+#[test]
+fn every_text_the_page_uses_is_there() {
+    let page = include_str!("../web/index.html");
+    let app = page.split("const APP_TEXTS = [").nth(1).unwrap().split(']').next().unwrap();
+    let app: Vec<&str> = app.split('"').skip(1).step_by(2).collect();
+    let mut used: Vec<&str> = ["data-t=\"", "data-tp=\"", "data-ta=\"", "data-th=\"", "tr(\""]
+        .iter()
+        .flat_map(|before| page.split(before).skip(1).filter_map(|rest| rest.split_once('"')))
+        .filter(|(_, rest)| !rest.trim_start().starts_with('+')) // a key put together: "simple-use-" + use
+        .map(|(key, _)| key)
+        .collect();
+    used.extend(&app);
+    for lang in ["en", "de"] {
+        let texts = json(
+            &handle(
+                7,
+                &format!(
+                    "{lang}\n{}\nquantity-torque\nquantity-torque-command\nquantity-speed\nquantity-speed-command",
+                    app.join("\n")
+                ),
+            )
+            .unwrap(),
+        );
+        for key in &used {
+            let text = texts[key].as_str().unwrap_or_else(|| panic!("{key}: not handed out"));
+            assert_ne!(text, *key, "{lang}: no text");
+        }
+    }
 }

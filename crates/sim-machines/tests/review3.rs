@@ -40,6 +40,22 @@ fn a_path_from_an_end_of_a_stroke_is_run() {
                     .collect()
             })
             .collect();
+        // A mover at the end of its tilt has its corners in the floor at the middle height: such a face has one other axis at
+        // an end of its own instead, the first with which it is within reach.
+        let faces: Vec<Vec<f64>> = faces
+            .into_iter()
+            .enumerate()
+            .map(|(f, face)| {
+                let moved =
+                    (0..axes.len()).filter(|k| *k != f / 2).flat_map(|k| [axes[k].min, axes[k].max].map(|v| (k, v)));
+                let others =
+                    moved.map(|(k, v)| face.iter().enumerate().map(|(i, p)| if i == k { v } else { *p }).collect());
+                std::iter::once(face.clone())
+                    .chain(others)
+                    .find(|p: &Vec<f64>| machine.unreachable(p, 0.0).is_none())
+                    .unwrap_or(face)
+            })
+            .collect();
         // Seven axes and more (the arm on a track) have 128 corners and more, each a run of seconds: there too the faces'
         // middles, 2 n poses, each at the end of one stroke, which is what the scenario needs.
         let few = axes.len() <= 6;
@@ -130,6 +146,11 @@ fn a_stream_of_setpoints_at_the_speed_limit_is_followed() {
             if jitter > 0 && cfg.get("effects.dc_link").is_ok() {
                 cfg.set_text("effects.dc_link = false").unwrap();
             }
+            // The input shaper (on in the stacker crane) turns the stream's start into its impulses' steps, 0.645, 1.894 and
+            // 2.5 m/s over the mast's half swings, as it should: not the timing asked here.
+            if cfg.get("effects.input_shaping").is_ok() {
+                cfg.set_text("effects.input_shaping = false").unwrap();
+            }
             let mut sim = Sim::new(entry, &cfg).unwrap();
             let axis = sim.machine.axes()[0].clone();
             // From near the low end of the axis, 5 % of it in (on the gantries 50 mm from their start at 0.1 m).
@@ -161,6 +182,14 @@ fn a_stream_of_setpoints_at_the_speed_limit_is_followed() {
                     }
                 }
             }
+            // Twice as far as the axis may go in one interval is still refused, back the way it came (ahead an arm may be out
+            // of its reach, the dual SCARA is, and that is refused by another name). Asked while the stream runs: where it breaks
+            // off the plan stands within an interval, and the drive brakes from full speed as hard as it can, which charged
+            // the rack axis's DC link (0.95 m/s, 5.7 kW of braking resistor) to its trip at 820 V within 8 ms.
+            let mut jump = target.clone();
+            jump[0] -= 2.0 * axis.max_vel * interval;
+            let refused = sim.command(Command::Setpoint(jump)).err().map(|e| e.key);
+            assert_eq!(refused, Some("error-setpoint-too-far"), "{}", entry.id);
             sim.run(2.0 * interval, |_| {});
             assert_eq!(sim.control.planned_pos()[0], target[0], "{}: the stream ends elsewhere", entry.id);
             if jitter == 0 {
@@ -171,14 +200,6 @@ fn a_stream_of_setpoints_at_the_speed_limit_is_followed() {
                     entry.id
                 );
             }
-            // Twice as far as the axis may go in one interval is still refused.
-            target[0] += 2.0 * axis.max_vel * interval;
-            assert_eq!(
-                sim.command(Command::Setpoint(target)).err().map(|e| e.key),
-                Some("error-setpoint-too-far"),
-                "{}",
-                entry.id
-            );
         }
     }
 }
@@ -200,6 +221,7 @@ fn a_pass_share_below_one_never_shows_as_one() {
             limit_high: 1.0,
             ok: false,
             share: passed / runs,
+            numerical: None,
         }
         .share_shown(decimals)
     };

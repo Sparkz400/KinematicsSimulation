@@ -4,7 +4,7 @@
 use super::*;
 
 fn h4(edits: &[&str]) -> H4 {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -516,14 +516,14 @@ fn on_a_coupled_base_the_four_arm_delta_keeps_its_energy_and_budget() {
 /// integrators then carry almost nothing; without the feedforward they carry the friction.
 #[test]
 fn the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing() {
-    let m = (ENTRY.build)(&ENTRY.config()).unwrap();
+    let m = (ENTRY.build)(&hand_config()).unwrap();
     let mut out = [0.0; 4];
     m.steady_friction(&[0.0, 0.0, -0.95, 0.0], &[0.0, 0.0, -0.5, 0.0], &mut out);
     for f in out {
         assert!((f - 0.225393).abs() < 1e-5, "{out:?}");
     }
     let cruise = |model: bool| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         cfg.set_text("effects.friction_feedforward = true").unwrap();
         let source = if model { "machine" } else { "characteristic" };
         cfg.set_text(&format!("drive.friction_feedforward_model = \"{source}\"")).unwrap();

@@ -275,7 +275,9 @@ impl Cores {
         let [stiffness, damping] = self.spring;
         let pull = stiffness * (angle - rest);
         let held = pull.clamp(-most, most);
-        let damped = if held == pull { damping * rate } else { 0.0 };
+        // (A step that slid ends exactly at the limit: going further out from there is sliding on, which no damper holds.)
+        let sliding = held != pull || (pull.abs() >= most * (1.0 - 1e-9) && pull * rate > 0.0);
+        let damped = if sliding { 0.0 } else { damping * rate };
         [held + damped, 0.5 * held * held / stiffness, damped * rate]
     }
 
@@ -1624,16 +1626,13 @@ impl Machine for Winder {
             let output = [centre, 0.5 * width + 0.055, 0.0];
             draw::motor(&mut out.parts, motor, &UPRIGHT, output);
             let plug = motor.plug(&UPRIGHT, output);
-            let over = |y: f64, z: f64| [centre, wall + y, z];
-            let way = [
-                plug[0],
-                plug[1],
-                over(-0.03, top - 0.02),
-                over(0.02, top + 0.03),
-                over(0.03, top - 0.1),
-                over(0.03, bottom),
-            ];
-            draw::motor_cable(&mut out.parts, &way);
+            // Its cable goes into a connector in the wall and from there down behind it to the floor.
+            let (through, height) = (centre + 0.11, plug[1][2] + 0.03);
+            let at = |y: f64, z: f64| [through, wall + y, z];
+            draw::motor_cable(&mut out.parts, &[plug[0], plug[1], at(-0.09, height), at(-0.035, height)]);
+            let behind = [at(0.01, height), at(0.045, height), at(0.045, height - 0.1), at(0.03, bottom + 0.15)];
+            let floor = [at(0.05, bottom + 0.01), at(0.25, bottom + 0.01)];
+            draw::motor_cable(&mut out.parts, &[&behind[..], &floor[..]].concat());
             out.parts.push(seen("bracket", [0.12, 0.29, 0.02], [centre, wall - 0.155, -0.062], grey));
         }
         out.parts.extend(self.dancer_parts(e.y));

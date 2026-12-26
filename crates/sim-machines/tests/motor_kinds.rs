@@ -3,6 +3,7 @@
 
 use sim_components::Sim;
 use sim_components::analysis::{BUDGET_TOLERANCE, ELECTRICAL_TOLERANCE, Verdict, analyse_cycle, verdicts};
+use sim_components::drive::{DriveParams, Motor};
 use sim_core::{Config, MachineEntry};
 use sim_machines::load_file;
 use std::path::Path;
@@ -189,6 +190,50 @@ fn the_induction_lift_runs_its_cycle_field_oriented() {
     assert!(v.iter().all(|v| v.check != "motor-s1" && v.check != "stepper-synchronism"));
 }
 
+/// At the name plate's point the induction motor settles at its rated rise whatever heats it: its stator's and its rotor's
+/// copper and 60 W of iron. With one node all of it is the winding's; with two, s = 0.3 of the resistance in the winding, the
+/// winding sees 0.7 of what the rotor and the iron give the housing. Half the iron then takes 0.7 * 30 W R off its rise.
+#[test]
+fn an_induction_motor_s_iron_and_rotor_heat_it_to_its_rated_rise() {
+    let entry = file("induction-lift.toml");
+    for nodes in [false, true] {
+        let mut cfg = entry.config();
+        cfg.set_text("motor.rated_iron_loss_w = 60.0").unwrap();
+        cfg.set_text(&format!("effects.motor_thermal_nodes = {nodes}")).unwrap();
+        let p = DriveParams::from_config(&cfg, 1.0, 1.0).unwrap();
+        let Motor::Induction(m) = &p.motor else { unreachable!() };
+        let warm = p.resistance_at(p.rated_rise);
+        let [stator, rotor] = m.rated_copper_loss(warm);
+        assert!(stator > 0.0 && rotor > 0.0 && p.iron_loss_rated == 60.0);
+        let (winding, housing) = if nodes { (stator, rotor + 60.0) } else { (stator + rotor, 60.0) };
+        let current = (winding / warm).sqrt();
+        assert!((p.settled_rise(current, housing) - p.rated_rise).abs() < 1e-9, "{}", p.settled_rise(current, housing));
+        // K per W of the winding's own loss, and what the resistance's rise feeds back on top.
+        let seen = if nodes { stator + 0.7 * (rotor + 60.0) } else { stator + rotor + 60.0 };
+        let less = p.rated_rise * if nodes { 0.7 } else { 1.0 } * 30.0 / seen;
+        let q = p.rated_rise / (1.0 + 0.0039 * p.rated_rise) * winding / seen;
+        let wanted = p.rated_rise - less / (1.0 - 0.0039 * q);
+        assert!((p.settled_rise(current, housing - 30.0) - wanted).abs() < 1e-9, "{wanted}");
+    }
+}
+
+/// A catalogue motor brings its own iron loss, a fifth of its printed losses (51.70 W), and less stator resistance with it.
+#[test]
+fn a_named_induction_motor_brings_its_iron_loss() {
+    let entry = file("induction-lift.toml");
+    let named = |iron: bool| {
+        let mut cfg = entry.config();
+        cfg.set_text(&format!("effects.iron_loss = {iron}")).unwrap();
+        sim_components::set_config_text(entry, &mut cfg, "parts.motor = \"1LE1003-0EB4\"").unwrap();
+        sim_components::catalog::resolve(entry, &cfg).unwrap()
+    };
+    let (without, with) = (named(false), named(true));
+    let iron = with.f64("motor.rated_iron_loss_w").unwrap();
+    let stator = |cfg: &Config| cfg.f64("motor.resistance_ohm").unwrap();
+    assert!((iron - 51.70).abs() < 0.01, "{iron}");
+    assert!(stator(&with) < stator(&without));
+}
+
 /// The same lift laid flat as a conveyor and run open loop on V/f (drive.induction_control = "vf"): the cycle runs, the
 /// converter following the plan's speed with the slip compensated, and nothing holds the position, so the carriage
 /// stops off its targets by what the slip and the speed ramps leave. (Its warm start, "thermal-warm-start", settles 0.4 K
@@ -215,9 +260,10 @@ fn the_induction_axis_runs_its_cycle_on_v_f() {
 /// (`Sim::advance_with_windings`, one drive's pulses off while another's are on). Coasting, its magnets' detent acts as
 /// with the drives disabled: the drive's torque is -T_d sin(4 N (theta - theta_0)) at the rotor's angle (the iron's
 /// drag is nil on this motor), and the work on the shaft each step is the detent potential's fall over it, to 1e-6 of
-/// the 10.6 mJ it gave and took over the coast. Before 22 November the stepper coasted on the iron's drag alone, no work
-/// done. The books are as with the detent off, to a thousandth of the detent's work (5.1e-6 J apart): the 5.3 mJ they
-/// leave open either way (of 20.5 J lost) are the servos' OFF1 ramps', with X a servo too (and 2.8e-5 J without a trip).
+/// the 11.1 mJ it gave and took over the coast. Before 22 November the stepper coasted on the iron's drag alone, no work
+/// done. The books are as with the detent off, to a thousandth of the detent's work (1.5e-6 J apart): the 0.75 mJ
+/// they leave open either way (of 20.6 J lost) are the servos' OFF1 ramps'. Without the gearboxes' drag and lost motion and
+/// the shafts' stiction (`by_hand`), whose losses over whole base steps differ by more between the two runs.
 #[test]
 fn a_tripped_stepper_coasts_on_its_detent_while_the_others_ramp() {
     let (off_torque, off_work, moved, open) = tripped_stepper_on_the_portal(true);
@@ -232,7 +278,7 @@ fn a_tripped_stepper_coasts_on_its_detent_while_the_others_ramp() {
 fn tripped_stepper_on_the_portal(detent: bool) -> (f64, f64, f64, f64) {
     use sim_components::{Command, Sim};
     let entry = file("xyz-portal.toml");
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for off in ["dc_link", "holding_brake", "winding_heating"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }
@@ -334,7 +380,7 @@ fn tripped_stepper_on_the_portal(detent: bool) -> (f64, f64, f64, f64) {
 fn the_steppers_detent_neither_appears_nor_vanishes_at_a_disable_or_an_enable() {
     use sim_components::{Command, Sim};
     let entry = file("stepper-axis.toml");
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     for off in ["dc_link", "guide_friction", "motor_friction", "belt_damping", "winding_heating"] {
         cfg.set_text(&format!("effects.{off} = false")).unwrap();
     }

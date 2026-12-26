@@ -2,7 +2,7 @@
 //! (`sim_components::mimo`) on whole machines.
 
 use sim_components::analysis::{Progress, analyse_cycle, velocity_loop_margins, velocity_loop_responses, verdicts};
-use sim_components::full_physics::{Kind, Off, full, kind, study};
+use sim_components::full_physics::{Kind, Off, Size, full, kind, left_out, left_out_lines, study};
 use sim_components::{Sim, mimo};
 use sim_core::Config;
 use sim_machines::{MACHINES, find};
@@ -41,12 +41,62 @@ fn every_switch_of_every_config_is_physics_or_a_choice() {
     assert!(seen > 1000, "{seen}");
 }
 
+/// What the T-gantry's results leave out, by hand, with its carriage in the middle of the beam: the sag 110.148 N * (1.3 m)^3 /
+/// (48 * 93842 N m2) = 53.72 um (`the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei` with the shipped belt of 0.08 kg/m, 0.232
+/// kg of it hanging on the carriage, and the shipped profile), 54 % of the settling tolerance
+/// of 100 um; the drag 0.125 N m of 1.27 N m; the stiction 0.03 - 0.02 N m; the lost motion (1.454e-4 + 1.454e-4) / 2 rad at
+/// each of the two pulleys of 19.8944 mm, which move the tool by r / sqrt(2) a rad each: 4.09 um. Switched on, an effect is no
+/// longer named; one that is a choice never is.
+#[test]
+fn what_a_result_leaves_out_is_named_with_its_size() {
+    let entry = find("t-gantry").unwrap();
+    let mut cfg = entry.config();
+    let middle = toml::toml! { segment = [{ target = [0.5, 0.25], dwell_s = 0.1, payload = true }] };
+    cfg.set("cycle.segment", middle["segment"].clone()).unwrap();
+    for off in ["beam_sag", "gearbox_drag", "motor_stiction", "gearbox_lost_motion"] {
+        cfg.set_text(&format!("effects.{off} = false")).unwrap();
+    }
+    let found = left_out(entry, &cfg).unwrap();
+    let size = |name: &str| found.iter().find(|l| l.effect == name).and_then(|l| l.size);
+    let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 1e-3, "{a} {b}");
+    let Some(Size::Tool(sag, Some(share))) = size("beam_sag") else { panic!("{found:?}") };
+    near(sag, 53.724e-6);
+    near(share, 0.53724);
+    let Some(Size::Tool(lost, _)) = size("gearbox_lost_motion") else { panic!("{found:?}") };
+    near(lost, 2.0 * 1.454e-4 * 0.0198944 / 2f64.sqrt());
+    for (name, torque) in [("gearbox_drag", 0.125), ("motor_stiction", 0.01)] {
+        let Some(Size::Torque(t, false, share)) = size(name) else { panic!("{found:?}") };
+        near(t, torque);
+        near(share, torque / 1.27);
+    }
+    assert!(found.iter().all(|l| kind(l.effect) == Some(Kind::Physics)));
+    let tr = sim_machines::translations("en", entry);
+    assert!(left_out_lines(&found, &tr)[0].contains("53.72 µm at the tool at rest (54 % of the settling tolerance)"));
+    cfg.set_text("effects.beam_sag = true").unwrap();
+    assert!(left_out(entry, &cfg).unwrap().iter().all(|l| l.effect != "beam_sag"));
+}
+
+/// A cylinder's axis stands where its valve holds it, not where the motors put the tool: the lost motion of the hydraulic axis's
+/// one gearbox, (1.454e-4 + 1.454e-4) / 2 rad on the pinion of 0.002 * 30 / (2 cos 19.5283 deg) = 31.8310 mm, moves the tool
+/// by 4.62823 um. (With the cylinder's 0.14 m of stroke counted as play it said 140000 um.)
+#[test]
+fn a_cylinders_stroke_is_no_lost_motion() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/hydraulic-axis.toml");
+    let entry = sim_machines::load_file(&file).unwrap_or_else(|e| panic!("{e}"));
+    let mut cfg = entry.config();
+    cfg.set_text("effects.gearbox_lost_motion = false").unwrap();
+    let found = left_out(entry, &cfg).unwrap();
+    let size = found.iter().find(|l| l.effect == "gearbox_lost_motion").and_then(|l| l.size);
+    let Some(Size::Tool(lost, _)) = size else { panic!("{found:?}") };
+    assert!((lost / 4.62823e-6 - 1.0).abs() < 1e-3, "{lost} m");
+}
+
 /// One motor on one belt: S is one number, so its peak and the margins of its one eigenvalue are the single loop's own,
 /// measured there with another set of frequencies.
 #[test]
 fn one_loop_together_is_the_loop_alone() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
     cfg.set_text("effects.gearbox_backlash = false").unwrap();
     let together = mimo::margins(entry, &cfg).unwrap();
     let alone = velocity_loop_margins(entry, &cfg, &[]).unwrap();
@@ -88,7 +138,8 @@ fn what_stays_off_stays_off_for_the_reason_told() {
 }
 
 /// The study's two columns are the verdicts of the config and of the full one, run here on their own; the effects come
-/// ranked; a value that is missing is named, and what is a choice stays as it was.
+/// ranked; a value that is missing is named, and what is a choice stays as it was. A verdict that turned is marked, one that
+/// did not is not.
 #[test]
 fn the_study_sets_the_cycle_against_the_full_one() {
     let entry = find("single-axis").unwrap();
@@ -98,14 +149,28 @@ fn the_study_sets_the_cycle_against_the_full_one() {
     let judged = |cfg: &Config| {
         let mut sim = Sim::new(entry, cfg).unwrap();
         let load = analyse_cycle(&mut sim).unwrap();
-        verdicts(cfg, &load).unwrap()
+        (verdicts(cfg, &load).unwrap(), [load.duration, load.path_error_rms, load.motors[0].rms_torque])
     };
-    let (before, after) = (judged(&cfg), judged(&all.config));
+    let ((before, was), (after, now)) = (judged(&cfg), judged(&all.config));
+    let motor = (entry.build)(&cfg).unwrap().motors()[0].id;
+    let figures = [("full_cycle_time", ""), ("full_path_error_rms", ""), ("full_rms_torque", motor)];
+    for (((quantity, of), was), now) in figures.into_iter().zip(was).zip(now) {
+        let row = found.get(quantity, of).unwrap();
+        assert_eq!((row.before, row.value), (Some(was), now), "{quantity}");
+    }
     assert!(before.iter().zip(&after).any(|(a, b)| a.value != b.value));
     for v in &after {
         let row = found.rows.iter().find(|r| r.check && r.quantity == v.check).unwrap();
         assert!(row.value == v.value && row.ok == Some(v.ok), "{}", v.check);
-        assert_eq!(row.before, before.iter().find(|b| b.check == v.check).map(|b| b.value), "{}", v.check);
+        let was = before.iter().find(|b| b.check == v.check);
+        assert_eq!(row.before, was.map(|b| b.value), "{}", v.check);
+        let turned = match was.map(|b| b.ok) {
+            None => "full-new",
+            Some(was) if was == v.ok => "",
+            Some(true) => "full-fails-now",
+            Some(false) => "full-passes-now",
+        };
+        assert_eq!(row.note, turned, "{}", v.check);
     }
     let shares: Vec<f64> = found.rows.iter().filter(|r| r.quantity == "full_effect_share").map(|r| r.value).collect();
     assert_eq!(shares.len(), all.on.len());

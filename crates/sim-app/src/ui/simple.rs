@@ -5,7 +5,7 @@
 
 use super::*;
 use sim_app::model::{Outcome, Verdicts};
-use sim_app::simple::{Dial, Figures, GROUPS, Light, Offer, decimal, explained, fault_key};
+use sim_app::simple::{Dial, Figures, GROUPS, Light, Offer, decimal, energy, explained, fault_key};
 
 /// What the simple mode keeps between frames, besides what it shows of the config (`Model::simple`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -246,15 +246,6 @@ fn machine_card(ui: &mut Ui, model: &Model, entry: &'static MachineEntry, shown:
     response
 }
 
-/// How many decimals a slider's value has: enough to tell a hundredth of its range apart.
-fn decimals(dial: &Dial) -> usize {
-    match dial.max - dial.min {
-        range if range >= 50.0 => 0,
-        range if range >= 5.0 => 1,
-        _ => 2,
-    }
-}
-
 /// A number of the simple mode to type or drag, written and read with the language's decimal mark.
 fn number_field<'a>(model: &'a Model, value: &'a mut f64, decimals: usize) -> DragValue<'a> {
     drag(value).custom_formatter(move |x, _| decimal(&model.tr, x, decimals))
@@ -267,7 +258,7 @@ fn task(ui: &mut Ui, model: &Model, dials: &[Dial], actions: &mut Vec<Action>) {
     }
     for dial in dials {
         let tr = |suffix: &str| model.tr.tr(&format!("simple-slider-{}{suffix}", dial.kind)).to_string();
-        let decimals = decimals(dial);
+        let decimals = dial.decimals();
         let mut value = dial.value;
         ui.push_id(("dial", dial.slider), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -338,44 +329,17 @@ fn figure(ui: &mut Ui, model: &Model, width: f32, value: String, key: &str) {
     shown.response.on_hover_text(model.tr.tr(&format!("{key}-hint")));
 }
 
-/// An energy in the unit a layperson meets: Wh, or J where it is less than a tenth of one.
-fn energy(model: &Model, joules: f64) -> String {
-    if joules.abs() < 360.0 {
-        format!(
-            "{} {}",
-            decimal(&model.tr, joules, if joules.abs() < 10.0 { 1 } else { 0 }),
-            model.tr.tr("simple-unit-j")
-        )
-    } else {
-        format!("{} {}", decimal(&model.tr, joules / 3600.0, 2), model.tr.tr("simple-unit-wh"))
-    }
-}
-
 /// The big figures, two in a row, and what the yearly cost is worked out from.
 fn figures(ui: &mut Ui, model: &Model, panels: PanelState, figures: Figures, actions: &mut Vec<Action>) {
     let look = panels.look;
     let (mut price, mut hours) = (look.price.unwrap_or(PRICE), look.hours.unwrap_or(HOURS));
     let parts = model.simple.shown.as_ref().is_some_and(|s| s.offer.parts > 0.0);
-    let off = match figures.off_target {
-        Some((m, false)) => {
-            let places = if m < 1e-3 {
-                3
-            } else if m < 1e-2 {
-                2
-            } else {
-                0
-            };
-            format!("{} {}", decimal(&model.tr, m * 1e3, places), "mm")
-        }
-        Some((rad, true)) => format!("{} °", decimal(&model.tr, rad.to_degrees(), 3)),
-        None => model.tr.tr("simple-not-measured").to_string(),
-    };
     let shown = [
         (format!("{} {}", decimal(&model.tr, figures.cycle_s, 2), "s"), "simple-figure-time"),
         (decimal(&model.tr, figures.per_hour, 0), if parts { "simple-figure-parts" } else { "simple-figure-cycles" }),
-        (energy(model, figures.energy_j), "simple-figure-energy"),
+        (energy(&model.tr, figures.energy_j), "simple-figure-energy"),
         (format!("{} €", decimal(&model.tr, figures.cost_per_year(hours, price), 0)), "simple-figure-cost"),
-        (off, "simple-figure-accuracy"),
+        (figures.off_target_text(&model.tr), "simple-figure-accuracy"),
     ];
     for row in shown.chunks(2) {
         let width = (ui.available_width() - 8.0 * (row.len() - 1) as f32) / row.len() as f32;
@@ -404,12 +368,20 @@ fn figures(ui: &mut Ui, model: &Model, panels: PanelState, figures: Figures, act
     }
 }
 
-/// A result in words: the light with its sentences, the way out where something fails, and the figures.
-fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, actions: &mut Vec<Action>) {
+/// A result in words: the light with its sentences, the way out where something fails, and the figures. A `rough` one says
+/// that it is, and leaves what builds on the result to the final one.
+fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, rough: bool, actions: &mut Vec<Action>) {
+    if rough {
+        ui.add(Label::new(RichText::new(model.tr.tr("simple-rough")).color(ink(measured()))).wrap());
+        ui.horizontal(|ui| job_bar(ui, model, JobRef::Analysis(Analysis::Cycle), 120.0, actions));
+        ui.add_space(4.0);
+    }
+    let nothing_wrong = [model.tr.tr("simple-rough-ok").to_string()];
+    let sentences = if rough && found.light != Light::Red { &nothing_wrong[..] } else { &found.sentences };
     ui.horizontal_top(|ui| {
         lamps(ui, model, Some(found.light));
         ui.vertical(|ui| {
-            for (i, sentence) in found.sentences.iter().enumerate() {
+            for (i, sentence) in sentences.iter().enumerate() {
                 let text =
                     if i == 0 { RichText::new(sentence).size(sized(16.0)).strong() } else { RichText::new(sentence) };
                 let mut lines = explained(&model.tr, sentence);
@@ -423,7 +395,7 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
             }
         });
     });
-    if found.light == Light::Red && model.job_progress(JobRef::Fix).is_none() {
+    if found.light == Light::Red && !rough && model.job_progress(JobRef::Fix).is_none() {
         let button = egui::Button::new(RichText::new(model.tr.tr("simple-fix")).size(sized(15.0)));
         let button = wide(ui, button.stroke(Stroke::new(1.0, measured())), 32.0);
         if button.on_hover_text(model.tr.tr("simple-fix-hint")).clicked() {
@@ -444,6 +416,9 @@ fn verdict(ui: &mut Ui, model: &Model, panels: PanelState, found: &Verdicts, act
         return;
     };
     figures(ui, model, panels, shown, actions);
+    if rough {
+        return;
+    }
     let why = sim_app::search_views::ViewJob::Why;
     if model.views.running(why) {
         ui.horizontal(|ui| job_bar(ui, model, JobRef::View(why), 180.0, actions));
@@ -491,12 +466,16 @@ fn result(ui: &mut Ui, model: &Model, panels: PanelState, outcome: &Outcome, act
         ui.add_space(4.0);
     }
     if fixing {
-        ui.add(Label::new(tr("simple-fixing")).wrap());
+        ui.add(Label::new(tr(if model.refining() { "simple-refining" } else { "simple-fixing" })).wrap());
         ui.horizontal(|ui| job_bar(ui, model, JobRef::Fix, 180.0, actions));
-        return;
+        if !model.refining() {
+            return;
+        }
+        ui.add_space(4.0);
     }
     let waiting = match outcome {
-        Outcome::Done(found) => return verdict(ui, model, panels, found, actions),
+        Outcome::Done(found) => return verdict(ui, model, panels, found, false, actions),
+        Outcome::Rough(found) => return verdict(ui, model, panels, found, true, actions),
         Outcome::Running => "simple-running",
         Outcome::None => "simple-no-result",
         Outcome::Changed => "simple-changed",
