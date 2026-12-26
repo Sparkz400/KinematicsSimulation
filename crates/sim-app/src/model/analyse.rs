@@ -5,9 +5,9 @@ use super::*;
 use crate::design::{StandForm, TakeOver};
 use crate::runs::RunKind;
 use sim_components::analysis::{
-    Cancelled, OptimiseOptions, SWEEP_POINTS, StepResponse, analyse_cycle_telling, analyse_trajectory, bandwidth,
+    Cancelled, OptimiseOptions, SWEEP_POINTS, StepResponse, analyse_cycle_recorded, analyse_trajectory, bandwidth,
     bounds, closed_loop_response, compare_effect, frequency_sweep, in_per_cent, left_out, log_spaced, modes_along,
-    on_window, optimise_cycle_with, record_cycle, sensitivity, step_response, verdict_bands, verdict_bands_sampled,
+    on_window, optimise_cycle_with, sensitivity, step_response, verdict_bands, verdict_bands_sampled,
     verdict_worst_and_bands, verdicts, with_progress,
 };
 use sim_components::identify::{
@@ -428,7 +428,7 @@ fn judged_run(
 
 /// The configured cycle of `config`: its load, its checks and the two as a judged run (its samples as the analysis
 /// measures it, with the path error the analysis found). `refused` words a config the cycle refuses; `rough` is given
-/// the load of the first pass on the way (`analyse_cycle_telling`).
+/// the load of the first pass on the way (`analyse_cycle_recorded`).
 fn judged_cycle(
     entry: &'static MachineEntry,
     config: &Config,
@@ -437,21 +437,11 @@ fn judged_cycle(
     rough: &mut dyn FnMut(CycleLoad),
 ) -> Result<(CycleLoad, Vec<Verdict>, Option<Run>), Message> {
     let mut sim = Sim::new(entry, config).map_err(refused)?;
-    let (load, rows) = std::thread::scope(|scope| {
-        let rows = scope.spawn(|| record_cycle(entry, config));
-        (
-            analyse_cycle_telling(&mut sim, true, rough),
-            rows.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-        )
-    });
-    let load = load.map_err(|e| (e.key, String::new()))?;
+    let (load, rows) = analyse_cycle_recorded(&mut sim, true, rough).map_err(|e| (e.key, String::new()))?;
     let verdicts = verdicts(config, &load).map_err(refused)?;
-    // A trip has diagnostic peaks and failed limits, but no complete
-    // cycle to save, compare, or draw as an operating envelope.
-    let rows = match rows {
-        Err(ConfigError::Part("error-drive-tripped", _)) if load.tripped => return Ok((load, verdicts, None)),
-        result => result.map_err(refused)?,
-    };
+    if load.tripped {
+        return Ok((load, verdicts, None));
+    }
     let run = judged_run(RunKind::Cycle, &config_label(entry, config, tr), &mut sim, entry, &rows, &verdicts, tr);
     let run = Run { off_path: load.path_error_series.clone(), ..run };
     Ok((load, verdicts, Some(run)))

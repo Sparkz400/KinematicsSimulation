@@ -26,8 +26,29 @@ fn an_interrupted_cycle_is_not_a_completed_recording() {
         r#"fault = [{ part = "guide", kind = "friction", severity = 1.0, start_s = 0.5 }]"#,
     )
     .unwrap();
+    let (load, trace) =
+        sim_components::analysis::analyse_cycle_recorded(&mut Sim::new(entry, &cfg).unwrap(), true, &mut |_| {})
+            .unwrap();
+    assert!(load.tripped && trace.is_empty());
     let recorded = sim_components::analysis::record_cycle(entry, &cfg);
     assert!(matches!(recorded, Err(sim_core::ConfigError::Part("error-drive-tripped", _))));
+}
+
+#[test]
+fn recording_during_analysis_keeps_the_same_clock_and_every_channel() {
+    use sim_components::analysis::{analyse_cycle_recorded, record_cycle};
+    for id in ["single-axis", "t-gantry"] {
+        let entry = sim_machines::find(id).unwrap();
+        let cfg = entry.config();
+        let expected = record_cycle(entry, &cfg).unwrap();
+        let mut sim = Sim::new(entry, &cfg).unwrap();
+        let (load, rows) = analyse_cycle_recorded(&mut sim, true, &mut |_| {}).unwrap();
+        assert!(!load.tripped);
+        assert_eq!(rows.len(), expected.len());
+        for (i, (a, b)) in rows.iter().zip(&expected).enumerate() {
+            assert!(a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits()), "{id} sample {i}");
+        }
+    }
 }
 
 #[test]
