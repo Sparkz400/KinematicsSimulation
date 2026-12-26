@@ -806,6 +806,8 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
         let mut cfg = entry.config();
         cfg.set_text(&format!("drive.4.velocity_kp_nm_s_rad = {kv}")).unwrap();
         cfg.set_text("drive.4.velocity_tn_s = 0.01").unwrap();
+        // The drives' shared filter, not the turn's own 1.2 ms it ships with since 26 December 2026.
+        cfg.set_text("drive.4.velocity_filter_s = 0.1e-3").unwrap();
         cfg.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
         if !friction {
             for key in ["joint_friction", "motor_friction", "gearbox_drag", "motor_stiction", "iron_loss"] {
