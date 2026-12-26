@@ -14,13 +14,14 @@ pub const KEPT: usize = 600;
 /// What a frame's time is split into, by the text key of each: from one frame's start to the next one's; the work on the
 /// window's thread, and of that taking in what the simulation sent, the panels, and moving and drawing the scene; and
 /// the renderer's thread, which works on the frame before meanwhile and waits there for the screen.
-pub const PARTS: [&str; 6] = [
+pub const PARTS: [&str; 7] = [
     "ui-frames-whole",
     "ui-frames-window",
     "ui-frames-news",
     "ui-frames-panels",
     "ui-frames-scene",
     "ui-frames-render",
+    "ui-frames-input",
 ];
 
 /// The shares of the frames that took no longer than the columns' values, and those columns' text keys.
@@ -30,8 +31,8 @@ pub const SHARES: [(f64, &str); 4] =
 /// The newest frames' times per part (`PARTS`), ms.
 #[derive(Resource, Default)]
 pub struct FrameTimes {
-    rows: VecDeque<[f64; 6]>,
-    now: [f64; 6],
+    rows: VecDeque<[f64; PARTS.len()]>,
+    now: [f64; PARTS.len()],
     started: Option<Instant>,
     mark: Option<Instant>,
     /// The renderer's last frame, in µs, written by its thread; it stays 0 without one.
@@ -62,14 +63,16 @@ pub fn late_frames(ms: impl Iterator<Item = f64>) -> (usize, usize) {
     (count, worst)
 }
 
-/// Ignore single stalls. Once reduced, keep the same render targets until
-/// the run pauses to avoid alternating allocations and visible changes.
+/// Ignore single stalls. There are at most two transitions until the run
+/// pauses. In particular, never resize in response to a single slow redraw.
 #[derive(Default)]
 pub struct Adaptive {
     running: bool,
     consecutive: usize,
     recent: u32,
     pub reduced: bool,
+    settle: usize,
+    pub scaled: bool,
 }
 
 impl Adaptive {
@@ -80,17 +83,40 @@ impl Adaptive {
             // The interval ending at the first running frame belongs to the
             // paused view (possibly a long export or a window resize).
             self.running = true;
-        } else if !self.reduced {
+        } else if self.settle > 0 {
+            self.settle -= 1;
+        } else if !self.scaled {
             self.consecutive = if ms > BUDGET_MS * 1.1 { self.consecutive + 1 } else { 0 };
             // Some views stay just below the first threshold with occasional fast
             // frames. Count 5 % overruns in a rolling 30-frame mask as well.
             self.recent = ((self.recent << 1) | u32::from(ms > 17.5)) & ((1 << 30) - 1);
-            self.reduced = self.consecutive >= 12 || self.recent.count_ones() >= 24;
+            if self.consecutive >= 12 || self.recent.count_ones() >= 24 {
+                // First drop the reflection and supersampling. Ignore the
+                // next 30 frames (pipeline change). Only sustained overload
+                // after that warrants a smaller target (64% of the pixels).
+                self.scaled = self.reduced;
+                self.reduced = true;
+                self.settle = 30;
+                self.recent = 0;
+                self.consecutive = 0;
+            }
         }
     }
 }
 
+/// Covers early returns from picking and dragging, including a missed pick.
+pub struct Input<'a>(&'a mut f64, Instant);
+
+impl Drop for Input<'_> {
+    fn drop(&mut self) {
+        *self.0 += self.1.elapsed().as_secs_f64() * 1e3;
+    }
+}
+
 impl FrameTimes {
+    pub fn input(&mut self) -> Input<'_> {
+        Input(&mut self.now[6], Instant::now())
+    }
     /// Forgets the frames so far.
     pub fn clear(&mut self) {
         self.rows.clear();
@@ -101,7 +127,7 @@ impl FrameTimes {
     }
 
     /// Per part the times of `SHARES`; `None` without a frame.
-    pub fn table(&self) -> Option<[[f64; 4]; 6]> {
+    pub fn table(&self) -> Option<[[f64; 4]; PARTS.len()]> {
         (!self.rows.is_empty()).then(|| {
             std::array::from_fn(|part| {
                 let mut times: Vec<f64> = self.rows.iter().map(|row| row[part]).collect();
@@ -134,7 +160,7 @@ fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>) {
         let over = times.rows.len().saturating_sub(KEPT);
         times.rows.drain(..over);
     }
-    times.now = [0.0; 6];
+    times.now = [0.0; PARTS.len()];
 }
 
 fn mark(mut times: ResMut<FrameTimes>) {
@@ -250,12 +276,26 @@ mod tests {
         assert!(!a.reduced);
     }
 
+    #[test]
+    fn scaling_only_after_a_second_sustained_overload() {
+        let mut a = Adaptive::default();
+        for _ in 0..(1 + 12 + 30 + 11) {
+            a.observe(true, 23.0);
+            assert!(!a.scaled);
+        }
+        assert!(a.reduced);
+        a.observe(true, 23.);
+        assert!(a.scaled);
+        a.observe(false, 23.);
+        assert!(!a.scaled && !a.reduced);
+    }
+
     /// The middle pair is 50 and 51. The 95th and 99th samples are 95 and 99.
     #[test]
     fn the_shares_are_of_the_sorted_times() {
         let mut times = FrameTimes::default();
         assert!(times.table().is_none());
-        times.rows.extend((1..=100).rev().map(|ms| [f64::from(ms); 6]));
+        times.rows.extend((1..=100).rev().map(|ms| [f64::from(ms); PARTS.len()]));
         assert_eq!(times.table().unwrap()[0], [50.5, 95.0, 99.0, 100.0]);
         times.clear();
         assert_eq!(times.len(), 0);

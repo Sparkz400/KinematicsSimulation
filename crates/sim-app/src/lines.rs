@@ -86,6 +86,7 @@ struct Way {
     jacket: Jacket,
     /// The radius it is drawn with, and how much of it is to be seen (`thin`).
     drawn: (f32, f32),
+    sides: usize,
 }
 
 /// A line on screen: its entity and mesh, its two fittings, and what it was last drawn from.
@@ -149,6 +150,7 @@ impl Kit {
             radius: 1.0,
             jacket: Jacket::Rope,
             drawn: (1.0, 1.0),
+            sides: 14,
         };
         let _still = meshes.add(mesh(&still, &Transform::IDENTITY));
         Self { jackets, fittings: fittings.into(), _still }
@@ -206,7 +208,7 @@ pub fn sync_lines(
             let free = |end: Option<&Vec3>| end.is_some_and(|e| plugs.iter().all(|p| p.distance(*e) > 0.01));
             let fitted = [free(points.first()), free(points.last())];
             let radius = look::size_of(&parts[run[0]]).x / 2.0;
-            wanted.push((run, Way { points, colours, radius, jacket, drawn: (radius, 1.0) }, fitted));
+            wanted.push((run, Way { points, colours, radius, jacket, drawn: (radius, 1.0), sides: 14 }, fitted));
         }
         for run in chains(parts).into_iter().filter(own) {
             // Where its links' colour means something, the cables' own would seem to as well.
@@ -221,6 +223,7 @@ pub fn sync_lines(
         }
     }
     for (_, way, _) in &mut wanted {
+        way.sides = seen.sides(&way.points, way.radius);
         way.drawn = seen.line(way.points[way.points.len() / 2], way.radius);
     }
     let kit = kit.get_or_insert_with(|| Kit::new(&textures, &mut meshes, &mut materials));
@@ -277,7 +280,7 @@ fn mesh(way: &Way, frame: &Transform) -> Mesh {
     let mut line = Solid::new(Vec3::Y);
     let (radius, share) = way.drawn;
     let colours: Vec<Color> = way.colours.iter().map(|c| c.with_alpha(share)).collect();
-    line.sweep(&rings(&way.points, &colours, way.jacket != Jacket::Rope), radius, 14);
+    line.sweep(&rings(&way.points, &colours, way.jacket != Jacket::Rope), radius, way.sides);
     line.moved(back(frame)).mesh()
 }
 
@@ -347,7 +350,14 @@ fn carried(parts: &[Part], run: &[usize]) -> impl Iterator<Item = Way> {
         let [r, g, b] = colour;
         let jacket = if colour == sim_core::draw::HOSE_COLOR { Jacket::Hose } else { Jacket::Cable };
         let radius = (0.5 * thick).min(0.6 * half.y);
-        Way { colours: vec![Color::srgb(r, g, b); points.len() - 1], points, radius, jacket, drawn: (radius, 1.0) }
+        Way {
+            colours: vec![Color::srgb(r, g, b); points.len() - 1],
+            points,
+            radius,
+            jacket,
+            drawn: (radius, 1.0),
+            sides: 14,
+        }
     })
 }
 
@@ -385,6 +395,7 @@ mod tests {
             radius: 0.003,
             jacket: Jacket::Rope,
             drawn: (0.003, 1.0),
+            sides: 14,
         };
         let before = frame(&way(0.0), Quat::IDENTITY);
         let now = frame(&way(0.02), before.rotation);

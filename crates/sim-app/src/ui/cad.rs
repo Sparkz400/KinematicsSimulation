@@ -24,6 +24,17 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
         }
     });
     let Some(work) = &model.views.cad else { return };
+    if work.replacement.is_some() {
+        ui.colored_label(ink(noted()), tr("ui-cad-changed"));
+        ui.horizontal_wrapped(|ui| {
+            for (key, accept) in [("ui-cad-keep", false), ("ui-cad-replace", true)] {
+                if ui.button(tr(key)).clicked() {
+                    actions.push(Action::Cad(CadAction::Replace(accept)));
+                }
+            }
+        });
+        return;
+    }
     let mut plan = work.plan.clone();
     ui.horizontal_wrapped(|ui| {
         let mut shown = model.views.cad_shown;
@@ -55,6 +66,29 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
         );
     }
     ui.separator();
+    if !work.matches.pairs.is_empty() || work.matches.truncated {
+        egui::CollapsingHeader::new(format!("{} ({})", tr("ui-cad-mates"), work.matches.pairs.len())).show(ui, |ui| {
+            ui.weak(tr("ui-cad-mates-hint"));
+            if work.matches.truncated {
+                ui.colored_label(ink(noted()), tr("ui-cad-mates-limit"));
+            }
+            egui::ScrollArea::vertical().max_height(210.).show(ui, |ui| {
+                for m in &work.matches.pairs {
+                    ui.horizontal_wrapped(|ui| {
+                        for (s, f) in [m.shaft, m.bore] {
+                            let solid = &work.model.solids[s];
+                            let button =
+                                ui.selectable_label(work.picked == Some((s, f)), format!("{} [{s}/{f}]", solid.name));
+                            if button.on_hover_text(solid.path.join("/")).clicked() {
+                                actions.push(Action::Cad(CadAction::Inspect(s, f)));
+                            }
+                        }
+                        ui.monospace(format!("Δr {:+.1} µm · L {:.2} mm", m.radial_clearance * 1e6, m.overlap * 1e3));
+                    });
+                }
+            });
+        });
+    }
     picked(ui, model, work, &mut plan, actions);
     ui.separator();
     joints(ui, model, work, &mut plan, actions);

@@ -17,6 +17,7 @@
 //! release` and nothing else at work.
 
 use super::*;
+mod visual;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::render::RenderPlugin;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
@@ -110,14 +111,18 @@ impl Studio {
         println!("window {}x{}", window.0, window.1);
         let window = Window { resolution: window.into(), ..default() };
         let mut app = App::new();
-        app.add_plugins(
-            DefaultPlugins
-                .build()
-                .disable::<WinitPlugin>()
-                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
-                .set(bevy::log::LogPlugin { custom_layer: spans::layer, ..default() })
-                .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() }),
-        );
+        // The global logger (and the timing layer) outlives the first app.
+        static LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let plugins = DefaultPlugins
+            .build()
+            .disable::<WinitPlugin>()
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() });
+        app.add_plugins(if LOGGING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            plugins.disable::<bevy::log::LogPlugin>()
+        } else {
+            plugins.set(bevy::log::LogPlugin { custom_layer: spans::layer, ..default() })
+        });
         add_app(&mut app, model);
         if timed {
             app.add_plugins(RenderDiagnosticsPlugin);
@@ -315,12 +320,7 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
     }
 }
 
-#[test]
-#[ignore = "draws on the graphics card; run by hand"]
-fn every_machine_from_two_sides() {
-    let env = |name: &str| std::env::var(name).ok();
-    let out = std::path::PathBuf::from(env("SIM_PICTURES").expect("SIM_PICTURES names the folder for the pictures"));
-    std::fs::create_dir_all(&out).unwrap();
+fn subjects() -> Vec<(String, Option<String>)> {
     let files = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines");
     let mut files: Vec<String> =
         std::fs::read_dir(files).unwrap().map(|f| f.unwrap().path().to_string_lossy().into_owned()).collect();
@@ -329,6 +329,16 @@ fn every_machine_from_two_sides() {
     let stem = |f: &str| std::path::Path::new(f).file_stem().unwrap().to_string_lossy().into_owned();
     let mut subjects: Vec<(String, Option<String>)> = MACHINES.iter().map(|m| (m.id.to_string(), None)).collect();
     subjects.extend(files.into_iter().map(|f| (format!("machines/{}.toml", stem(&f)), Some(f))));
+    subjects
+}
+
+#[test]
+#[ignore = "draws on the graphics card; run by hand"]
+fn every_machine_from_two_sides() {
+    let env = |name: &str| std::env::var(name).ok();
+    let out = std::path::PathBuf::from(env("SIM_PICTURES").expect("SIM_PICTURES names the folder for the pictures"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut subjects = subjects();
     let wanted = env("SIM_PICTURES_OF");
     let wanted: Option<Vec<&str>> = wanted.as_deref().map(|w| w.split(',').collect());
     subjects.retain(|(name, _)| wanted.as_ref().is_none_or(|w| w.contains(&name.as_str())));
@@ -346,18 +356,33 @@ fn every_machine_from_two_sides() {
         env("SIM_PICTURES_FRAMES").map(|n| n.parse::<std::num::NonZeroUsize>().expect("positive frame count").get());
     let size = env("SIM_PICTURES_SIZE").unwrap_or("1920x1080".into());
     let size = size.split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]).expect("WIDTHxHEIGHT");
+    let names = subjects.iter().map(|(name, _)| picture_name(name)).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), subjects.len(), "a machine file would overwrite a built-in picture");
     for (name, file) in subjects {
+        let picture = picture_name(&name);
         let entry = MACHINES.iter().copied().find(|m| m.id == name).unwrap_or(MACHINES[0]);
-        let mut model = Model::new(entry, "en");
-        if let Some(file) = &file {
-            model.open_config(file);
-        }
+        // The interactive open runs in the background. A fixed pose or a
+        // parameter override must already refer to the requested machine.
+        let mut model = if let Some(file) = &file {
+            let opened = Model::of_start_file(file, "en");
+            assert_eq!(&opened.file, file, "could not load {file}");
+            opened
+        } else {
+            Model::new(entry, "en")
+        };
         model.set_at_start(&sets).unwrap();
+        if at == 0.0 {
+            model.set_paused(true);
+        }
+        println!("subject {picture}");
         let mut studio = Studio::of(model, frames.is_some());
         studio.until("the first scene", |s| s.state().bounds.is_some());
-        studio.state().model.set_paused(false);
-        studio.state().model.command(sim_components::Command::StartCycle);
-        studio.until("the cycle", |s| s.state().model.scene.time >= at);
+        assert!(at.is_finite() && at >= 0.0);
+        if at > 0.0 {
+            studio.state().model.set_paused(false);
+            studio.state().model.command(sim_components::Command::StartCycle);
+            studio.until("the cycle", |s| s.state().model.scene.time >= at);
+        }
         studio.state().model.set_paused(true);
         if let Some(words) = &shows {
             let mut state = studio.state();
@@ -374,7 +399,7 @@ fn every_machine_from_two_sides() {
         let paused = env("SIM_PICTURES_MOVING").is_none();
         studio.state().model.set_paused(paused);
         for (side, yaw, pitch) in SIDES {
-            let path = out.join(format!("{}-{side}.png", stem(&name)));
+            let path = out.join(format!("{picture}-{side}.png"));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
             if frames.is_some() && env("SIM_PICTURES_TIMING_ONLY").is_some() {
@@ -386,7 +411,7 @@ fn every_machine_from_two_sides() {
                 studio.pace(count);
             }
             let Some(how) = &export else { continue };
-            let path = out.join(format!("{}-{side}-{how}.png", stem(&name)));
+            let path = out.join(format!("{picture}-{side}-{how}.png"));
             let what = match how.as_str() {
                 "traced" => {
                     shoot::What::Traced { at, paths: env("SIM_PICTURES_PATHS").map_or(256, |n| n.parse().unwrap()) }
@@ -438,6 +463,18 @@ fn ray_tracing_comes_and_goes() {
             state.can_trace && state.overlays.rays && !state.overlays.ortho && state.overlays.section.is_none()
         );
     }
+}
+
+/// A machine file and a registered machine can have the same stem.
+fn picture_name(name: &str) -> String {
+    name.strip_prefix("machines/")
+        .and_then(|f| f.strip_suffix(".toml"))
+        .map_or_else(|| name.to_owned(), |id| format!("file-{id}"))
+}
+
+#[test]
+fn picture_names_preserve_both_kinds_of_machine() {
+    assert_ne!(picture_name("axis"), picture_name("machines/axis.toml"));
 }
 
 /// Keep one real renderer and window model alive while cycling the registry.

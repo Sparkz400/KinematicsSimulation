@@ -74,6 +74,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--rounds", type=int, default=4)
-    parser.add_argument("--machines", type=int, default=38)
+    parser.add_argument("--machines", type=int, default=37)
     args = parser.parse_args()
     print(json.dumps(read_run(args.folder, args.rounds, args.machines), indent=2, allow_nan=False))

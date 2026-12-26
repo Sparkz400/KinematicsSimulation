@@ -154,6 +154,45 @@ pub(super) fn from_cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let bytes = sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| Failure(e.key, format!("{path} {}", e.detail)))?;
     model.skipped.iter().for_each(|(key, what)| eprintln!("{}: {what}", tr.tr(key)));
+    if let Some(tol) = args.number("--mates-m")? {
+        if args.flag("--faces") || args.option("--plan").is_some() {
+            return Err(Failure("cli-error-conflict", "--mates-m / --faces / --plan".into()));
+        }
+        if !tol.is_finite() || tol <= 0. {
+            return Err(Failure("cli-error-bad-argument", "--mates-m".into()));
+        }
+        let matches = sim_machines::cad_machine::mates::find(&model, tol);
+        let mut out = output(args, "--out")?;
+        writeln!(
+            out,
+            "shaft,shaft_path,shaft_face,bore,bore_path,bore_face,radial_clearance_m,overlap_m,offset_m,tilt_rad,status"
+        )
+        .map_err(io)?;
+        let name = |i: usize| {
+            let solid = &model.solids[i];
+            let path = solid.path.iter().chain([&solid.name]).cloned().collect::<Vec<_>>().join("/");
+            super::project::field(&path)
+        };
+        for m in &matches.pairs {
+            let ((s, f), (b, g)) = (m.shaft, m.bore);
+            writeln!(
+                out,
+                "{s},{},{f},{b},{},{g},{},{},{},{},candidate",
+                name(s),
+                name(b),
+                m.radial_clearance,
+                m.overlap,
+                m.offset,
+                m.tilt
+            )
+            .map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        if matches.truncated {
+            return Err(Failure("cli-error-mates-limit", String::new()));
+        }
+        return Ok(());
+    }
     let Some(plan) = args.option("--plan") else {
         let mut out = output(args, "--out")?;
         let quoted = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));

@@ -17,6 +17,7 @@ const WRITES: &[(&str, &[&str])] = &[
     ("learn", &["--table"]),
     ("measure", &["--plan"]),
     ("optimise", &["--pareto"]),
+    ("search", &["--alternatives"]),
 ];
 /// Commands that would write outside the bundle or run another one.
 const NOT_BUNDLED: [&str; 4] = ["bundle", "rerun", "upgrade", "project"];

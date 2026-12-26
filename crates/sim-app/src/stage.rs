@@ -100,7 +100,7 @@ pub fn suit_card(card: Option<Res<RenderAdapterInfo>>, mut state: ResMut<State>)
 
 /// The background's colour, which the floor fades into.
 pub fn backdrop(light: bool) -> Color {
-    if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(58, 67, 79) }
+    if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(34, 45, 59) }
 }
 
 /// The floor's material: Bevy's own, with the machine's mirror image over it.
@@ -220,13 +220,16 @@ pub fn studio(light: bool) -> Image {
         (Vec3::new(-1.0, 0.1, 0.5), Vec2::new(0.05, 0.6), 8.0),
         (Vec3::new(1.0, 0.25, 0.25), Vec2::new(0.13, 0.5), 8.0),
     ];
-    let (room, bounce) = if light { (0.42, 0.3) } else { (0.1, 0.16) };
+    // Prepare each softbox once, not six times for every cubemap texel.
+    let boxes = boxes.map(|(towards, half, lamp)| {
+        let normal = towards.normalize();
+        let across = normal.cross(Vec3::Y).normalize_or(Vec3::X);
+        (normal, across, across.cross(normal), half, lamp)
+    });
+    let (room, bounce) = if light { (0.42, 0.30) } else { (0.065, 0.13) };
     cubemap(128, |d| {
         let mut bright = room * (1.0 + 0.5 * d.y) + bounce * (-d.y).max(0.0).sqrt();
-        for (towards, half, lamp) in boxes {
-            let normal = towards.normalize();
-            let across = normal.cross(Vec3::Y).normalize_or(Vec3::X);
-            let up = across.cross(normal);
+        for (normal, across, up, half, lamp) in boxes {
             let facing = d.dot(normal);
             if facing > 0.0 {
                 let p = d / facing;
@@ -236,8 +239,9 @@ pub fn studio(light: bool) -> Image {
                 bright += lamp * middle * edge(x, half.x) * edge(y, half.y);
             }
         }
-        // The softboxes a hair cool, the room neutral.
-        [bright * 0.985, bright, bright * 1.02]
+        // The floor bounces neutral light. The overhead softbox is cool.
+        let sky = 0.045 * d.y.max(0.0);
+        [bright * (1.0 - sky), bright, bright * (1.0 + sky)]
     })
 }
 
@@ -443,7 +447,12 @@ pub fn fit_picture(
         if state.posed.is_some() || (state.overlays.steady && state.overlays.can_steady()) || live::on(&state) {
             1.0
         } else {
-            effective(&state).oversize()
+            let quality = effective(&state);
+            if quality == Quality::Medium && state.overlays.quality == Quality::High && state.adaptive.scaled {
+                0.8
+            } else {
+                quality.oversize()
+            }
         };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
@@ -670,7 +679,13 @@ pub fn light_stage(
         };
         world.insert((
             ScreenSpaceAmbientOcclusion { quality_level, ..default() },
-            ContactShadows { linear_steps: 12, thickness: 0.01 * size.min(3.0), length: 0.04 * size.min(3.0) },
+            // Keep the contact band short on fine assemblies. More samples
+            // for close inspection, without raising the moving medium cost.
+            ContactShadows {
+                linear_steps: if quality == Quality::High { 20 } else { 12 },
+                thickness: 0.006 * size.min(3.0),
+                length: 0.034 * size.min(3.0),
+            },
         ));
     }
     clear.0 = backdrop(light);
@@ -683,12 +698,13 @@ pub fn light_stage(
     if let Some(mut floor) = floors.get_mut(&stage.floor) {
         floor.base.base_color = floor_colour(light);
         (floor.extension.backdrop, floor.extension.pool) = (backdrop(light).to_linear().to_vec4(), now.pool.into());
-        floor.extension.strength = if quality == Quality::High { Vec4::new(0.16, 0.012, 0.0, 0.0) } else { Vec4::ZERO };
+        floor.extension.strength =
+            if quality == Quality::High { Vec4::new(0.145, 0.009, 0.0, 0.0) } else { Vec4::ZERO };
     }
 }
 
 fn floor_colour(light: bool) -> Color {
-    if light { Color::srgb(0.66, 0.68, 0.71) } else { Color::srgb(0.21, 0.235, 0.27) }
+    if light { Color::srgb(0.66, 0.68, 0.71) } else { Color::srgb(0.165, 0.192, 0.23) }
 }
 
 /// Sorts what is see-through pixel by pixel, where such bodies stand in one another: drawn one body after the other, the

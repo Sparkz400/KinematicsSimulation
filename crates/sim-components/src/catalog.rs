@@ -2521,7 +2521,8 @@ pub struct Candidate {
 
 impl Candidate {
     pub fn passes(&self) -> bool {
-        self.result.as_ref().is_some_and(|(_, verdicts)| verdicts.iter().all(|v| v.ok))
+        self.refused.is_empty()
+            && self.result.as_ref().is_some_and(|(_, verdicts)| !verdicts.is_empty() && verdicts.iter().all(|v| v.ok))
     }
 
     /// The check closest to (or furthest beyond) its limit, with value over limit (`analysis::utilisation`: for a
@@ -3503,7 +3504,7 @@ pub struct ElementCandidate {
 
 impl ElementCandidate {
     pub fn passes(&self) -> bool {
-        self.refused.is_empty() && self.verdicts.iter().all(|v| v.ok)
+        self.refused.is_empty() && !self.verdicts.is_empty() && self.verdicts.iter().all(|v| v.ok)
     }
 
     /// The check nearest to its limit and how much of the limit it takes.

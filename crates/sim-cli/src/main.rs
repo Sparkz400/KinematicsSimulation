@@ -441,6 +441,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--drives",
             "--rank-by",
             "--prices",
+            "--alternatives",
             "--part",
             "--weights",
             "--robust",
@@ -510,7 +511,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
         Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
-        Some("from-cad") => &["--faces", "--plan"],
+        Some("from-cad") => &["--faces", "--plan", "--mates-m"],
         Some("learn") => &["--source", "--gain", "--cutoff-hz", "--passes", "--curve", "--table"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
@@ -1914,7 +1915,8 @@ fn cell(names: &[&str]) -> String {
 /// (`catalog::search_elements`), one row each, those that pass first, the lightest at the top.
 fn search_part(args: &Args, kind: &str) -> Result<(), Failure> {
     // Of the motor search only: beside a part they would be left out without a word.
-    const MOTORS: [&str; 10] = [
+    const MOTORS: [&str; 11] = [
+        "--alternatives",
         "--vendor",
         "--series",
         "--gearboxes",
@@ -1997,6 +1999,42 @@ fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
     }
     rank_by(&mut found, &by);
+    if let Some(file) = args.option("--alternatives") {
+        if args.option("--out") == Some(file) {
+            return Err(Failure("cli-error-conflict", "--out --alternatives".into()));
+        }
+        let shortlist = sim_components::search::alternatives(&found, prices.is_some());
+        let mut out = output(args, "--alternatives")?;
+        writeln!(
+            out,
+            "rank,axis,motor,gearbox,drive,supply,installed_mass_kg,energy_j,cycle_s,price,max_normalized_gap,estimated"
+        )
+        .map_err(io)?;
+        for a in &shortlist {
+            let c = &found[a.index];
+            let f = c.figures.as_ref().unwrap();
+            let price = c.price.map_or(String::new(), |p| p.to_string());
+            writeln!(
+                out,
+                "{},{},{},{},{},{},{},{},{},{},{},{}",
+                a.index + 1,
+                project::field(&c.axis),
+                project::field(c.article),
+                project::field(&c.gearbox),
+                project::field(c.drive),
+                project::field(c.supply),
+                c.cost,
+                f.energy_j,
+                f.cycle_s,
+                price,
+                a.regret,
+                project::field(&f.estimated.join(" "))
+            )
+            .map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        eprintln!("{}", tr.tr_arg("cli-search-alternatives", &shortlist.len().to_string()));
+    }
     let on_front = front(&found);
     let robust = robust.map(|top| robust_ranking(entry, &cfg, &duties, &found, top));
     if let Some((_, changed)) = &robust {

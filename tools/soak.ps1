@@ -27,7 +27,7 @@ $settings = @{
     SIM_PICTURES_WINDOW = '1440x900'
     RUST_LOG = 'error'
 }
-if (-not $Machines) { $settings.Remove('SIM_SOAK_MACHINES') }
+if (-not $Machines) { $settings['SIM_SOAK_MACHINES'] = $null }
 foreach ($key in $settings.Keys) {
     $old[$key] = [Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key, $settings[$key])

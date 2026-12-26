@@ -926,7 +926,10 @@ fn corners(part: &Part) -> [Vec3; 8] {
         let (low, high) = extent(part);
         return std::array::from_fn(|i| Vec3::select(BVec3::new(i & 1 > 0, i >> 1 & 1 > 0, i >> 2 > 0), high, low));
     }
-    let t = part_transform(part);
+    box_corners(part_transform(part))
+}
+
+fn box_corners(t: Transform) -> [Vec3; 8] {
     std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
 
@@ -1561,7 +1564,14 @@ fn sync_scene(
                 (stand::beams(&scene.parts, reach, floor), stand::junctions(&scene.parts, reach, floor))
             };
             if !beams.is_empty() || !junctions.is_empty() {
-                state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
+                state.outline.extend(
+                    beams.iter().flat_map(|(at, size)| box_corners(Transform::from_translation(*at).with_scale(*size))),
+                );
+                // Include the end boxes of the supply cables, including the
+                // overhang of lids and feet, even in a three-quarter view.
+                state.outline.extend(
+                    junctions.iter().flat_map(|j| box_corners(j.place.with_scale(j.size + Vec3::new(0.04, 0., 0.008)))),
+                );
                 let (still, rooms) = stand::fixed(&scene.parts, reach).unwrap_or_default();
                 let held: Vec<Part> = still.iter().map(|&i| scene.parts[i].clone()).collect();
                 let mut whole = stand::whole(&beams, &held, &rooms, floor);
@@ -1699,7 +1709,9 @@ fn sync_scene(
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
         let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
-        let fades = fades.remove(&index).unwrap_or(1.0) * share;
+        // Sight glass. Keep a measurement or alarm opaque on it.
+        let opacity = if meaning.is_none() && look::is(part, &["glass"]) { 0.52 } else { 1.0 };
+        let fades = fades.remove(&index).unwrap_or(1.0) * share * opacity;
         let (color, mode) = if cad && state.overlays.xray {
             (own.with_alpha(0.18), AlphaMode::Blend)
         } else if fades < 1.0 {
@@ -1802,7 +1814,7 @@ fn orbit_camera(
         Res<AccumulatedMouseMotion>,
         Res<AccumulatedMouseScroll>,
     ),
-    clock: Res<Time<Real>>,
+    (clock, mut times): (Res<Time<Real>>, ResMut<frames::FrameTimes>),
     mut contexts: EguiContexts,
     mut ray_cast: MeshRayCast,
     (parents, cad, belts): (Query<&ChildOf>, Query<(), With<CadPart>>, Query<&belt::Belt>),
@@ -1819,6 +1831,7 @@ fn orbit_camera(
     // When and where the last click was, for a double click; and where the tool was when the camera last went with it.
     (mut last_click, mut led): (Local<Option<(f64, Vec2)>>, Local<Option<Vec3>>),
 ) {
+    let _input = times.input();
     let (mut camera, lens, seen_from) = camera.into_inner();
     let [left, top, right, bottom] = state.view_rect;
     // Over the view, but not over the controls that float on it, nor while a panel's control is being dragged.
@@ -2036,6 +2049,7 @@ fn orbit_camera(
     }
     let before = state.orbit;
     let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
+    let auto_turn = state.overlays.turntable && !state.moved && tool.is_none();
     let beside = hall::framed(state);
     let orbit = &mut state.orbit;
     // A drag turns or pans only where it started over the view: one from a panel or a control passing over the view
@@ -2075,11 +2089,11 @@ fn orbit_camera(
         turning && motion.delta != Vec2::ZERO || orbit.target != before.target || orbit.distance != before.distance;
     if right > left && bottom > top {
         let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
-        if state.fit || (!state.moved && *last_view != (size, ortho)) {
+        if state.fit || (auto_turn && !state.moved) || (!state.moved && *last_view != (size, ortho)) {
             let room = if state.posed.is_some() { [24.0; 2] } else { OVERLAY_ROOM };
             let free = room.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
             if let Some(framed) =
-                orbit::frame(&[&state.outline[..], &beside].concat(), rotation, size.x / size.y, free, ortho)
+                orbit::frame(state.outline.iter().chain(&beside), rotation, size.x / size.y, free, ortho)
             {
                 // Going with the tool, the tool stays in the middle.
                 (orbit.target, orbit.distance) = (tool.unwrap_or(framed.0), framed.1);
@@ -2225,7 +2239,7 @@ fn panels(
     mut state: ResMut<State>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
-    (view_picture, tool_view, times): (Res<ViewPicture>, Res<ToolView>, Res<frames::FrameTimes>),
+    (view_picture, tool_view, mut times): (Res<ViewPicture>, Res<ToolView>, ResMut<frames::FrameTimes>),
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut lettering: Local<Lettering>,
@@ -2451,6 +2465,7 @@ fn panels(
 
     if state.ask.is_none() && state.desk.left.is_empty() {
         let view = (state.overlays, state.measure.is_some());
+        let _input = times.input();
         keys::pressed(ctx, &state.model, state.panels, state.timeline, view, span, &mut actions);
     }
     if let Some(draft) = state.desk.left.first() {

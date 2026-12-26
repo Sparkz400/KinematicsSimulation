@@ -285,3 +285,50 @@ Eigenschaft im jeweiligen Modell. Für Aussagen über eine bestimmte Maschine si
 | Dauerlauf testen | Speicher und Bildzeiten bei wiederholtem Maschinenwechsel, großen CAD-Dateien, offenen Plots und paralleler Optimierung vergleichen. | Einzelne Lastläufe durchgeführt. Mehrstündiger Speichertest mit CAD-Wechsel und Optimierung steht aus. |
 | Schnittstellen prüfen | Echte Herstellerexporte importieren, SPS-Zyklusjitter messen und dieselbe Referenzfahrt in FMU, CLI, Python und App vergleichen. | CLI und Python für Vergleich, Nachfahren, Messung und Reglerreserve verglichen. Weitere Herstellerexporte, SPS-Jitter und gemeinsamer FMU-Lauf offen. |
 | Bedienabläufe absichern | Dateidialoge, Kontextmenüs, getrenntes Plotfenster, Tastatursteuerung und Skalierung auf mehreren Monitoren testen. | Ausgewählte Fenster-, Qualitäts-, Maus- und Diagrammtests. Keine reale Mehrmonitorabnahme. |
+
+## Nachprüfung mit den kombinierten Parametergrenzen
+
+Am T-Portal unterschritt auch der Zwischenwert 0,031 beim gemeinsamen Ändern von Riemendämpfung,
+Zugsteifigkeit und Getriebesteifigkeit die Phasenvorgabe (33,95°). Mit 0,029 ergeben sich 35,55° und
+9,31 dB als Minima in 2.136 bzw. 2.492 Motorprüfungen der beiden Varianten.
+Beim Spindel-Hexapod bestanden die 1.836 Einzelprüfungen mit 0,36. Bei gleichzeitiger Änderung von axialer
+Dämpfung, Muttersteifigkeit und Plattformmasse ergaben sich sieben Unterschreitungen, davon die größte
+an Bein 5 mit 5,03 dB. Mit 0,32 ergeben sich 57,62° und 6,96 dB über 2.124 Prüfungen. Die Abweichung im
+Stillstand steigt von 1,273 auf 1,405 µm bei 50 µm Vorgabe. Das sind simulierte diskrete Kombinationen.
+Zwischen den Punkten kann ein anderes Minimum liegen.
+
+## Erstkontakt und Rechenbeispiele
+
+Eine Querverschiebung von 9 µm bei 0,5 m/s verschiebt den Kontakt um 18 µs von 0,86 auf 0,860018 s.
+Im alten Lauf erschien er erst bei 0,8600625 s. Das neue Verfahren halbiert bei erkanntem Eintritt das
+Zeitintervall 20-mal, wertet Maschinengeometrie und Hindernisbewegung neu aus und wählt unter mehreren
+Treffern den frühesten. Der Handfall stimmt auf 5 ns. Das ist die Prüftoleranz des geradlinigen Falls.
+Die Zustände werden zwischen zwei Stützstellen linear interpoliert. Ein vollständiger Durchtritt zwischen
+zwei freien Abtastungen bleibt möglich. 51 Prüfungen zu Kontakt, Zustand, Architektur und Laufaufwand bestanden.
+
+Die 14 Bauteilbeispiele liegen in `examples/component-study.toml`. Zehn Tests prüfen die Gleichungen und
+Grenzfälle der Bauteil- und Balkenrechnung. Das Beispiel mit `component single-axis` wurde über `bundle`
+und `rerun` wiederholt. Null abweichende Zahlen in beiden Ergebnisdateien. Der Herkunftsnachweis wird separat
+geschrieben und wurde von diesem Zahlenvergleich ausgenommen.
+
+## Bildprüfung
+
+Zweimal je 118 Aufnahmen bei 1440 × 900 Fenstergröße, Qualitätsstufe Mittel, simulierte Zeit null,
+37 registrierte Modelle und 22 Dateien aus zwei Blickrichtungen. Die zweite Bildserie lag bei höchstens
+0,135 RMS und einem maximalen Unterschied von 1 in den Zellenwerten (8 Bit). Vor dieser Überarbeitung
+waren die äußeren Anschlusskästen des Hexapods angeschnitten.
+Die Prüfung verwendet ein Raster von 20 × 15 Zellen mit mittlerem RGB und lokalem Kontrast. Die Grenzwerte
+2 RMS und 32 pro Einzelwert sind gewählte Schwellen für eine Bildkontrolle. Geometrie, Maßhaltigkeit
+und Farbtreue brauchen eigene Prüfungen.
+
+```powershell
+cargo test --profile quick --locked -p sim-app --bin sim-app --no-run
+# $exe bezeichnet das so gebaute Testprogramm
+pwsh tools/render-check.ps1 -Executable $exe -OutputDirectory views
+pwsh tools/render-check.ps1 -Executable $exe -OutputDirectory speed -Frames 600 -Subjects 't-gantry,hexapod' -Adaptive -MaxP99Ms 16.67
+```
+
+Der zweite Aufruf prüft die gewählte Grenze auf dem jeweiligen Rechner. Die maximale Wartezeit beim
+Ansichtswechsel kann zusätzlich mit `-MaxSetupMs` begrenzt werden. `-Candidate` schreibt nach einer beabsichtigten
+Änderung eine separate Datei `candidate.csv`. Die geprüfte Referenz in `tools/render-reference.csv` bleibt dabei
+unverändert.

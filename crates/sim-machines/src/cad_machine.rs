@@ -3,6 +3,8 @@
 //! machine file with a mesh per link. What was picked is a small TOML file (`Plan`), which the app writes and the command
 //! line reads, so that a changed CAD file can be taken again.
 
+pub mod mates;
+
 use crate::urdf::chain_as_machine_file;
 use sim_components::cad::{Shell, glb};
 use sim_components::rigid::{Body, Chain, IDENTITY, Inertial, M3, V3, about, add, cross, dot, matmul, mul, transpose};
@@ -133,8 +135,11 @@ pub fn upright(up: usize) -> M3 {
 pub fn inertial(solid: &Solid, weight: Weight) -> Result<Inertial, ConfigError> {
     let refuse = || invalid(format!("part {}", solid.name));
     // The volume of a solid whose surface has gaps is nothing to multiply a density with.
-    let sound = solid.closed && solid.volume > 0.0;
-    match weight {
+    let sound = solid.closed && solid.volume > 0.0 && solid.volume.is_finite();
+    if solid.closed && !sound {
+        return Err(refuse());
+    }
+    let body = match weight {
         Weight::Density(d) if sound && d > 0.0 => {
             Ok(Inertial { mass: d * solid.volume, com: solid.com, inertia: solid.inertia.map(|r| r.map(|v| d * v)) })
         }
@@ -148,7 +153,7 @@ pub fn inertial(solid: &Solid, weight: Weight) -> Result<Inertial, ConfigError> 
                 std::array::from_fn(|i| f64::from(points().map(|p| p[i]).fold(from, f)))
             };
             let (low, high) = (end(f32::min, f32::INFINITY), end(f32::max, f32::NEG_INFINITY));
-            if points().next().is_none() {
+            if points().next().is_none() || points().flatten().any(|v| !v.is_finite()) {
                 return Err(refuse());
             }
             let size = sub(high, low);
@@ -159,7 +164,8 @@ pub fn inertial(solid: &Solid, weight: Weight) -> Result<Inertial, ConfigError> 
             Ok(Inertial { mass: m, com: std::array::from_fn(|i| 0.5 * (low[i] + high[i])), inertia })
         }
         _ => Err(refuse()),
-    }
+    }?;
+    body.physically_possible().then_some(body).ok_or_else(refuse)
 }
 
 impl Plan {
@@ -177,6 +183,9 @@ impl Plan {
             // The base carries nothing that moves: its parts are only drawn, and need no mass.
             if part.link > 0 {
                 *link = link.merged(&inertial(solid, part.weight)?, &IDENTITY, [0.0; 3]);
+                if !link.physically_possible() {
+                    return Err(invalid(format!("part {} link", part.name)));
+                }
             }
         }
         Ok(links)

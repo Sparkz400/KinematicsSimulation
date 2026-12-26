@@ -225,6 +225,37 @@ pub(crate) fn step_done() {
     }
 }
 
+/// Split a mutable array into whole rows without per-pixel locks. Shares
+/// the analysis budget but not the outer job's step counter. Nested jobs
+/// keep their worker and small buffers do not pay for thread creation.
+pub fn in_rows<T: Send>(data: &mut [T], width: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    assert!(width > 0 && data.len().is_multiple_of(width));
+    if data.is_empty() {
+        return;
+    }
+    let height = data.len() / width;
+    let slots = Slots::take(height.min(threads()).min(data.len().div_ceil(16384)));
+    if slots.0 <= 1 {
+        let _worker = Worker(WORKING.replace(true));
+        work(0, data);
+        return;
+    }
+    let rows = height.div_ceil(slots.0);
+    std::thread::scope(|scope| {
+        let mut bands = data.chunks_mut(rows * width);
+        let first = bands.next().unwrap();
+        for (i, band) in bands.enumerate() {
+            let work = &work;
+            scope.spawn(move || {
+                let _worker = Worker(WORKING.replace(true));
+                work((i + 1) * rows, band);
+            });
+        }
+        let _worker = Worker(WORKING.replace(true));
+        work(0, first);
+    });
+}
+
 /// `work(0..count)` on all processors, in the order of the index: for runs that do not depend on each other. Inside a
 /// job (`with_progress`) the runs are counted, no new run starts once the job is cancelled, and the call then ends the
 /// job with the `Cancelled` unwind.
