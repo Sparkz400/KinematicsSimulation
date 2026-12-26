@@ -6995,3 +6995,7 @@ Adaptive playback now starts at native resolution on Medium when High would supe
 In two 2,400-frame runs at a 3840 × 2160 window size the counts above 1/60 s were 0 and 68.
 These trials include concurrent workspace tests. The audit also records setup waits and
 the slower runs with other GPU work in progress.
+
+Three subsequent runs without concurrent builds or tests met the 16.67 ms target on all
+7,200 warmed frames of the T-gantry and hexapod. The maximum measured frame time was
+7.96 ms. GPU waits before warm-up still reached 1.64 s. The audit reports these separately.

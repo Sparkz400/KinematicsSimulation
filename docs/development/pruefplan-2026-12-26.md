@@ -594,3 +594,22 @@ T-Portal vorn der Median vom dritten zum letzten Viertel von 5,08 auf 15,78 ms. 
 GPU-Pässe meldeten 2,18 ms, der Render-Thread im p99 dagegen 35,02 ms. Die zweite
 Reduktion auf 2512 × 1486 konnte diese Verzögerung nicht verhindern. Die unabhängige
 Wartezeit vor dem Aufwärmen betrug maximal 804,92 und 1.142,74 ms.
+
+## Dreifache Wiederholung ohne parallele Builds und Tests
+
+Derselbe Aufruf mit `-Adaptive -MaxP99Ms 16.67` lief anschließend dreimal in Folge.
+Vor und nach jedem Lauf meldete die Grafikkarte 0 bis 1 % Auslastung. Nach 60 Aufwärmbildern
+wurden je Perspektive und Durchlauf 600 Bilder gemessen. In allen zwölf Reihen betrug die
+3D-Auflösung bei Messbeginn und Messende 3140 × 1858 im 3840 × 2160 großen Fenster.
+
+| Ansicht | p99 in ms, Lauf 1 | Lauf 2 | Lauf 3 | Maximum aller Bilder in ms |
+|---|---:|---:|---:|---:|
+| T-Portal vorn | 5,96 | 5,80 | 5,86 | 7,34 |
+| T-Portal hinten | 6,76 | 6,83 | 6,52 | 7,72 |
+| Hexapod vorn | 5,83 | 6,02 | 5,78 | 6,66 |
+| Hexapod hinten | 6,27 | 6,56 | 6,29 | 7,96 |
+
+Alle 7.200 Bilder lagen innerhalb von 1/60 s. Die vor dem Aufwärmen separat gemessene
+GPU-Wartezeit lag zwischen 106,48 und 1.636,94 ms. Der größte Wert trat beim Wechsel
+zur Rückansicht des Hexapods auf. Für die Wartezeit beim Wechsel, andere Hardware oder
+Rechner unter gleichzeitiger Last lässt sich aus dieser Serie keine 60-Hz-Garantie ableiten.
