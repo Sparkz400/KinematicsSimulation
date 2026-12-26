@@ -332,3 +332,18 @@ Der zweite Aufruf prüft die gewählte Grenze auf dem jeweiligen Rechner. Die ma
 Ansichtswechsel kann zusätzlich mit `-MaxSetupMs` begrenzt werden. `-Candidate` schreibt nach einer beabsichtigten
 Änderung eine separate Datei `candidate.csv`. Die geprüfte Referenz in `tools/render-reference.csv` bleibt dabei
 unverändert.
+
+## Kurbelhexapod
+
+Mit 0,10 Nm s/rad verletzten 6 von 3744 Einzelprüfungen die Phasengrenze. Das Minimum
+lag bei 34,89° ohne Nutzlast und Reibung bei 2 Nm s/rad Getriebedämpfung.
+Mit 0,090 bestanden alle 4512 Zeilen einschließlich der gemeinsamen Ecken von Getriebedämpfung,
+Kurbelträgheit und Plattformmasse. Die kleinsten Reserven betrugen 37,19° und 9,75 dB.
+Der nominelle Haltefehler steigt von 255 auf 286,8 µm bei geschätzter Grenze von 1000 µm,
+der Winkelfehler von 95,42 auf 97,21 µrad bei 2000 µrad. Die numerische Schätzung des
+neuen Laufs beträgt 5,1 µm bzw. 0,097 µrad. Das Raster belegt die geprüften Fälle.
+
+```text
+sim-cli margins hexapod-rotary --corners gearbox.damping_nm_s_rad,crank.inertia_kgm2,mass.platform_kg
+sim-cli verdicts hexapod-rotary --numerics
+```

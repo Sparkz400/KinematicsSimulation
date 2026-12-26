@@ -1659,7 +1659,7 @@ has the tables of the delta picker D3 for its drives (`[parts]`, `[effects]`, `[
 `[profile]`, `[sim]`, `[joint]` for each crank's bearing and stops, `[gearbox]`, `[motor]`, `[drive]`, `[ratings]`,
 `[bounds]`, `[base]`, `[brake]`) with the same meanings; one motor, gearbox and drive per crank, all alike: the
 1FT2104-5AF on an S210 6SL3210-5HE10-8UF0 and the SP100-04-50 (ratio 50, 106570 N m/rad, 0.54 kg cm² at the input,
-catalogue; backlash 2.25 arcmin, estimate). `drive.velocity_kp_nm_s_rad` 0.10 (tuned with `sim-cli margins hexapod-rotary --bands`: 44.7° and 10.7 dB at the start pose, 36.6° and 9.1 dB with the friction and the drag off, over the poses the cycle stops at at least 36.1° and 9.0 dB, 25 December 2026), `velocity_tn_s` 0.05; `profile.vertical_axis` "z". The tool pose, `start.pose` and the
+catalogue; backlash 2.25 arcmin, estimate). `drive.velocity_kp_nm_s_rad` 0.090 (37.19° and 9.75 dB minimum over 4512 rows of the single bounds and joint extremes of gearbox damping, crank inertia and platform mass, 26 December 2026), `velocity_tn_s` 0.05; `profile.vertical_axis` "z". The tool pose, `start.pose` and the
 targets are x, y, z (m), rx, ry, rz (rad, a rotation vector), as on the hexapod; `[axis.x]` to `[axis.z]` 0.3 m/s,
 4 m/s², 40 m/s³, `[axis.rx]` to `[axis.rz]` 0.6 rad/s, 5 rad/s², 100 rad/s³ (estimates; the linear jerk reaches the acceleration in
 0.1 s, a swing of the platform's lowest mode on the gearboxes, some 10 Hz). `joint.min_angle_deg`,
