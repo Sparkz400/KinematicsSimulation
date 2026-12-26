@@ -2173,6 +2173,8 @@ figure-radial-equivalent-n = Äquivalente Radiallast
 figure-radial-peak-n = Spitzenkraft an der Riemenscheibe
 figure-wrap-rad = Kleinster Umschlingungswinkel
 
+error-joint-beyond-stop = Für diese Position müsste ein Gelenk über seinen Anschlag hinausfahren.
+unit-s = s
 group-coupling = Wellenanbau
 budget-coupling = Arbeit an den Anbauten
 error-coupled-domain = Anbau außerhalb des Modellbereichs. Weg, Druck, Temperatur, Schädigung und Zeitschritt prüfen.

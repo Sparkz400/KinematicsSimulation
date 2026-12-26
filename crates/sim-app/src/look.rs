@@ -318,9 +318,9 @@ const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 impl Solids {
     #[cfg(test)]
-    pub(crate) fn retained(&self) -> (usize,usize) {
+    pub(crate) fn retained(&self) -> (usize, usize) {
         assert!(self.entries.len() <= 256 && self.bytes <= CACHE_BYTES);
-        (self.entries.len(),self.bytes)
+        (self.entries.len(), self.bytes)
     }
 
     /// The meshes of the pieces of a part so drawn; none for one that is not drawn by itself (`Design::Belt`).

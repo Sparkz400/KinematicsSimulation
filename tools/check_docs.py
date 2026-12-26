@@ -196,16 +196,43 @@ def messages(text):
 
 
 def language_errors():
-    for folder in sorted((DOCS.parent / "crates").glob("*/i18n")):
-        path, twin = folder / "en.ftl", folder / "de.ftl"
+    crates = DOCS.parent / "crates"
+    known = set()
+    # Include secondary resources such as import.de.ftl and detect a file
+    # missing in either direction. The runtime reads one message per line.
+    pairs = {(f.parent, f.name[:-6]) for f in crates.glob("*/i18n/*.ftl")
+             if f.name.endswith(("en.ftl", "de.ftl"))}
+    for folder, prefix in sorted(pairs):
+        path, twin = folder / (prefix + "en.ftl"), folder / (prefix + "de.ftl")
         try:
             en, de = (messages(p.read_text(encoding="utf-8")) for p in (path, twin))
         except (ValueError, OSError) as exc:
             yield twin, 0, str(exc)
             continue
+        known.update(en.keys() & de.keys())
+        for file in (path,twin):
+            for i, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                if not re.match(r"^[a-z][\w-]*[ \t]*=[ \t]*\S",line):
+                    yield file, i, "empty or invalid single-line translation"
         for key in sorted(en.keys() | de.keys()):
             if en.get(key) != de.get(key):
                 yield twin, 0, f"{key}: missing message or different variables ({en.get(key)} / {de.get(key)})"
+
+
+    # Equality of the two tables alone misses an absent key on both sides.
+    literal = re.compile(r'"((?:ui|error|cli-error|report|group|resolution|fmi|signal|param|figure)-[a-z][a-z0-9_-]*[a-z0-9])"')
+    direct = re.compile(r'\b(?:tr|tr_arg|Failure)\(\s*"([a-z][a-z0-9_-]*-[a-z0-9_-]+)"')
+    for file in sorted(crates.glob("*/src/**/*.rs")):
+        text = file.read_text(encoding="utf-8")
+        # Translation parser unit tests use their own tiny in-memory catalogue.
+        if file == crates / "sim-core/src/i18n.rs":
+            text = text.partition("#[cfg(test)]")[0]
+        for key in sorted((set(literal.findall(text)) | set(direct.findall(text))) - known):
+            # One command name and a dispatcher sentinel that requests usage.
+            if key not in {"error-budget", "cli-usage"}:
+                yield file, 1 + text[:text.index(f'"{key}"')].count("\n"), f"unknown message {key}"
 
 
 def main():

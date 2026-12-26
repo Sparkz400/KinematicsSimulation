@@ -2173,6 +2173,8 @@ figure-radial-equivalent-n = Equivalent radial load
 figure-radial-peak-n = Peak pulley force
 figure-wrap-rad = Minimum wrap
 
+error-joint-beyond-stop = This position would move a joint beyond its stop.
+unit-s = s
 group-coupling = Shaft attachment
 budget-coupling = Work transferred to attachments
 error-coupled-domain = Attachment outside its model range. Check travel, pressure, temperature, damage and time step.
