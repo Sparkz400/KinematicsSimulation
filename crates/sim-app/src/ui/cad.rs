@@ -83,7 +83,10 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
                                 actions.push(Action::Cad(CadAction::Inspect(s, f)));
                             }
                         }
-                        ui.monospace(format!("Δr {:+.1} µm · L {:.2} mm", m.radial_clearance * 1e6, m.overlap * 1e3));
+                        let clearance =
+                            model.tr.tr_arg("ui-cad-mates-clearance", &format!("{:+.1}", m.radial_clearance * 1e6));
+                        let overlap = model.tr.tr_arg("ui-cad-mates-overlap", &format!("{:.2}", m.overlap * 1e3));
+                        ui.monospace(format!("{clearance} · {overlap}"));
                     });
                 }
             });

@@ -275,11 +275,12 @@ impl Studio {
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
 /// `ortho`, `light`, `stress`, `warmth`, `blur`, `steady`, `rays`, `low`, `medium`, `high`,
+/// `engagement`, `axial`, `inset=top`, `explode=motor:0,y,0.1` (offset in metres),
 /// `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
-        let part = || {
+        let part = |value: &str| {
             let (id, nth) = value.split_once(':').unwrap_or((value, "0"));
             let id = parts.iter().map(|p| p.id).find(|p| *p == id).unwrap_or_else(|| panic!("no part {id}"));
             (id, nth.parse().unwrap())
@@ -291,8 +292,23 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
                 let axis = "xyz".find(axis).unwrap();
                 overlays.section = Some(section::Section { axis, at: at.parse().unwrap(), before });
             }
-            "only" => *shown = shown::Shown::alone(part()),
-            "hide" => shown.show(part(), false),
+            "only" => *shown = shown::Shown::alone(part(value)),
+            "hide" => shown.show(part(value), false),
+            "engagement" => overlays.engagement = true,
+            "axial" => overlays.axial = true,
+            "inset" => {
+                let views = ["oblique", "front", "right", "top"];
+                overlays.inset_view = views.iter().position(|v| *v == value).expect("inset view") as u8;
+                overlays.tool_view = true;
+            }
+            "explode" => {
+                let [key, axis, distance]: [&str; 3] =
+                    value.split(',').collect::<Vec<_>>().try_into().expect("part,axis,metres");
+                let axis = ["x", "y", "z"].iter().position(|v| *v == axis).expect("axis");
+                let metres: f64 = distance.parse().expect("offset in metres");
+                assert!(metres.is_finite());
+                overlays.explode = Some(mechanism::Explode { key: part(key), axis, metres });
+            }
             "xray" => overlays.xray = true,
             "forces" => overlays.forces = true,
             "travel" => overlays.travel = true,
@@ -489,7 +505,15 @@ fn repeated_machine_changes_in_one_renderer() {
     };
     let seconds = Duration::from_secs(read("SIM_SOAK_SECONDS", 50) as u64);
     let repeat = read("SIM_SOAK_ROUNDS", 4);
-    let machines = &MACHINES[..read("SIM_SOAK_MACHINES", MACHINES.len())];
+    let selected = std::env::var("SIM_SOAK_OF").ok();
+    let machines = match selected.as_deref().filter(|s| !s.is_empty()) {
+        Some(ids) => ids
+            .split(',')
+            .map(|id| MACHINES.iter().copied().find(|m| m.id == id).expect("registered machine"))
+            .collect::<Vec<_>>(),
+        None => MACHINES[..read("SIM_SOAK_MACHINES", MACHINES.len())].to_vec(),
+    };
+    let machines = &machines[..];
     sim_components::analysis::set_max_threads(2);
     let start = Instant::now();
     let mut studio = Studio::of(Model::new(machines[0], "en"), false);

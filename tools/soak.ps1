@@ -7,10 +7,12 @@ param(
     [ValidateRange(1, 86400)][int]$Seconds = 50,
     [ValidateRange(1, 500)][int]$Rounds = 4,
     [ValidateRange(0, 1000)][int]$Machines = 0,
+    [string]$Subjects = '',
     [ValidateRange(1, 600)][int]$SampleSeconds = 5,
     [ValidateRange(256, 262144)][int]$PrivateLimitMiB = 8192
 )
 $ErrorActionPreference = 'Stop'
+if ($Subjects -and $Machines) { throw 'Choose -Subjects or -Machines.' }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $work = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../crates/sim-app')).Path
@@ -24,6 +26,7 @@ $settings = @{
     SIM_SOAK_SECONDS = $Seconds
     SIM_SOAK_ROUNDS = $Rounds
     SIM_SOAK_MACHINES = $Machines
+    SIM_SOAK_OF = $Subjects
     SIM_PICTURES_WINDOW = '1440x900'
     RUST_LOG = 'error'
 }

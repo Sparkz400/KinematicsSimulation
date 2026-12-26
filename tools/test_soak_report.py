@@ -23,6 +23,20 @@ class SoakTest(unittest.TestCase):
         self.assertEqual(report["peak"]["private_bytes"], 1000)
         self.assertEqual(report["median_paired_change"]["meshes"], 0)
 
+    def test_largest_private_growth_names_the_two_process_samples(self):
+        # Warm round 2 has 12 and 114 bytes. Round 3 has 14 and
+        # 118, so the largest positive change is +104 in 1 s.
+        result = summarize(self.rows, self.samples, 3, 2)
+        step = result["largest_private_growth"][0]
+        self.assertEqual(step, dict(begin_ms=4800, end_ms=5800, private_bytes=104, working_bytes=0))
+
+    def test_a_bad_clock_or_invalid_mark_cannot_confirm_the_run(self):
+        for key, value in [("elapsed_s", "nan"), ("analysis", "t"), ("load_ms", "-1"), ("images", "-1")]:
+            with self.subTest(key=key):
+                rows = [*self.rows[:-1], {**self.rows[-1], key: value}]
+                with self.assertRaises(ValueError):
+                    summarize(rows, self.samples, 3, 2)
+
     def test_incomplete_or_incomparable_run(self):
         with self.assertRaises(ValueError):
             summarize(self.rows, self.samples[:-1], 3, 2)

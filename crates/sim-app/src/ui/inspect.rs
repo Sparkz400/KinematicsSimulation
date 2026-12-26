@@ -56,7 +56,7 @@ pub fn rows(ui: &mut Ui, model: &Model, overlays: Overlays, looked: &Looked, ope
                 if peak > 0.0 {
                     ui.colored_label(ink(measured()), tr("ui-axial-pull"));
                     ui.colored_label(ink(planned()), tr("ui-axial-push"));
-                    ui.monospace(format!("|σ| ≤ {:.3} MPa", peak / 1e6));
+                    ui.monospace(model.tr.tr_arg("ui-axial-range", &format!("{:.3}", peak / 1e6)));
                 } else {
                     ui.weak(tr("ui-axial-none"));
                 }
@@ -202,7 +202,8 @@ pub fn said(model: &Model, between: Between, reading: &Reading) -> Vec<String> {
     if let Some((xy, bearing, inclination)) = reading.direction() {
         let heading = bearing.map_or("–".to_string(), |angle| format!("{angle:+.2}°"));
         lines.push(format!(
-            "XY {} {unit} · {} {heading} · {} {inclination:+.2}°",
+            "{} {} {unit} · {} {heading} · {} {inclination:+.2}°",
+            model.tr.tr("ui-measure-plane"),
             mm(xy),
             model.tr.tr("ui-measure-heading"),
             model.tr.tr("ui-measure-slope")

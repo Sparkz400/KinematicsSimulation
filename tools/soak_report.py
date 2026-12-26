@@ -26,6 +26,14 @@ def summarize(rows, samples, rounds, machines):
         raise ValueError("need a warm-up round and at least two complete measured rounds")
     if any(b["elapsed_ms"] <= a["elapsed_ms"] for a, b in zip(samples, samples[1:])):
         raise ValueError("memory sample clock")
+    if any(v < 0 for sample in samples for v in sample.values()):
+        raise ValueError("negative process counter")
+    # Keep real sampling times. The renderer and sampler start separately.
+    # A jump on a machine switch cannot be assigned to either scene.
+    growth = [dict(begin_ms=a["elapsed_ms"], end_ms=b["elapsed_ms"],
+                   private_bytes=b["private_bytes"]-a["private_bytes"],
+                   working_bytes=b["working_bytes"]-a["working_bytes"])
+              for a, b in zip(samples, samples[1:]) if b["private_bytes"] > a["private_bytes"]]
     order = [r["machine"] for r in rows[:machines]]
     if len(set(order)) != machines:
         raise ValueError("duplicate machine")
@@ -34,6 +42,10 @@ def summarize(rows, samples, rounds, machines):
     for i, row in enumerate(rows):
         if int(row["round"]) != 1 + i // machines or row["machine"] != order[i % machines]:
             raise ValueError("machine order or round changed")
+        if row["analysis"] not in ("true", "false") or any(int(row[k]) < 0 for k in ("meshes", "images", "materials")):
+            raise ValueError("invalid analysis state or resource counter")
+        if not math.isfinite(float(row["load_ms"])) or float(row["load_ms"]) < 0:
+            raise ValueError("invalid load time")
         times = [float(row[key]) for key in ("median_ms", "p95_ms", "p99_ms", "max_ms")]
         if not all(math.isfinite(x) and x >= 0 for x in times) or times != sorted(times):
             raise ValueError("invalid frame times")
@@ -62,6 +74,7 @@ def summarize(rows, samples, rounds, machines):
                 for k in ("load_ms", "median_ms", "p95_ms", "p99_ms")},
              "max_ms": max(float(r["max_ms"]) for r in rows[i:i + machines])}
             for i in range(0, len(rows), machines)],
+        "largest_private_growth": sorted(growth, key=lambda x: -x["private_bytes"])[:5],
         "warm_round_medians": [
             {k: median(s[k] for s in warm[i:i + machines]) for k in warm[0]}
             for i in range(0, len(warm), machines)],

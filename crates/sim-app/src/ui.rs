@@ -2954,7 +2954,8 @@ fn sankey(ui: &mut Ui, model: &Model) {
             );
             let mut text = format!("{label} · {}", model.tr.tr_arg("ui-effects-flow-energy", &short(*energy)));
             if duration > 0.0 && duration.is_finite() {
-                text.push_str(&format!(" · {} W", short(*energy / duration)));
+                let power = model.tr.tr_arg("ui-effects-flow-power", &short(*energy / duration));
+                text.push_str(&format!(" · {power}"));
             }
             if supply > 0.0 {
                 text.push_str(&format!(" · {} %", short(100.0 * energy / supply)));
@@ -2991,7 +2992,7 @@ fn sankey(ui: &mut Ui, model: &Model) {
             Grid::new("mean-power").striped(true).show(ui, |ui| {
                 for item in items {
                     ui.label(format!("{} · {}", model.tr.tr(&item.owner_key), model.tr.tr(&item.quantity_key)));
-                    ui.monospace(format!("{} W", short(item.energy / duration)));
+                    ui.monospace(model.tr.tr_arg("ui-effects-flow-power", &short(item.energy / duration)));
                     ui.end_row();
                 }
             });
