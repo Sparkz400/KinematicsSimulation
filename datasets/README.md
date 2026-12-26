@@ -9,6 +9,7 @@ checked against more than the simulator's own output. Each dataset is a folder `
 | `README.md` | What a reader needs to use the data: settings, test moves, anything odd. |
 | one file per recording | The trace as the drive's tool exported it (CSV of Startdrive, TwinCAT Scope, CODESYS, ...). Keep the export as it is; the mapping converts it. |
 | one mapping per format | A TOML file that names the signals and their units ([template/map.toml](template/map.toml)). |
+| `validation.toml` (optional) | Declare `validation = "validation.toml"` in `[dataset]`. Version 1 assigns one `fit`, `selection` or `check` role to every mapped recording. See the [ISW protocol](isw-ball-screw-axis/validation.toml). |
 | `machine.toml` (optional) | The measured machine as a config of one of the simulator's machines, named by `machine.config`. |
 
 Nothing else goes in the folder; the checker refuses files no recording names. Start from
