@@ -1429,13 +1429,24 @@ fn loops_keep_their_margins(names: &[&str], across: Option<bool>) {
 fn a_few_points_give_the_margins_of_all(entry: &MachineEntry, cfg: Config, bounds: &[(String, f64, f64)]) {
     use sim_components::analysis::{Progress, judged_loop_margins, loop_margins, velocity_loop_responses};
     let runs = judged_loop_margins(entry, &cfg, bounds).unwrap();
-    // As configured the first, the bounds the last (the cycle's other poses are between them).
-    let found = std::iter::once(&runs[0]).chain(&runs[runs.len() - 2 * bounds.len()..]);
-    let at =
-        |(path, low, high): &(String, f64, f64)| [low, high].map(|v| config_of(&cfg, &[format!("{path} = {v:?}")]));
-    let configs: Vec<Config> = std::iter::once(cfg.clone()).chain(bounds.iter().flat_map(at)).collect();
+    // Compare the same physical cases. Equal endpoints denote one run. Counting two took
+    // the preceding cycle pose instead, sometimes with the payload released.
+    let mut configs = vec![cfg.clone()];
+    let mut found = vec![&runs[0]];
+    assert!(runs[0].0.is_empty());
+    for (path, low, high) in bounds {
+        for value in std::iter::once(low).chain((high != low).then_some(high)) {
+            let name = format!("{path}={value:?}");
+            let mut matching = runs.iter().filter(|(run, _)| run == &name);
+            found.push(matching.next().unwrap_or_else(|| panic!("missing margin case {name}")));
+            assert!(matching.next().is_none(), "duplicate margin case {name}");
+            configs.push(config_of(&cfg, &[format!("{path} = {value:?}")]));
+        }
+    }
     let whole = velocity_loop_responses(entry, &configs, &Progress::default()).unwrap();
-    for ((run, found), whole) in found.zip(&whole) {
+    assert_eq!(found.len(), whole.len());
+    for ((run, found), whole) in found.into_iter().zip(&whole) {
+        assert_eq!(found.len(), whole.len());
         for (motor, (m, points)) in found.iter().zip(whole).enumerate() {
             let w = loop_margins(points);
             assert!(
