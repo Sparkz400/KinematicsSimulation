@@ -232,6 +232,7 @@ pub struct Sim {
     /// The periodic and position-dependent disturbances of the faults (`disturb`), set at the start of every step; their work is the
     /// budget's row `fault`.
     loads: crate::disturb::Loads,
+    pub(crate) coupling: crate::coupling::Network,
     /// The tool's pose, speed and push force at a stage of the integration (`tool_push_stage`), as long as the axes.
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
@@ -390,6 +391,8 @@ pub struct Contact {
 /// between steps (payload, brakes, dwelling, the parts' temperatures, its `memory`) is set again from it.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
+    #[serde(default)]
+    coupling: crate::coupling::Memory,
     control: Controller,
     state: Vec<f64>,
     /// `Machine::memory`: the gearboxes' hysteresis anchors, a tool-space arm's last inverse solution. Without them a
@@ -923,6 +926,7 @@ impl Sim {
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
+        let coupling = crate::coupling::Network::new(cfg, machine.as_ref(), &state, dt / f64::from(substeps))?;
         let mut sim = Self {
             guide_law: crate::analysis::guide_life_law(cfg),
             strength,
@@ -931,7 +935,8 @@ impl Sim {
             grasp,
             grips,
             rk: Rk4::new(state.len()),
-            rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES),
+            rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES + coupling.len()),
+            coupling,
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
             windings: Default::default(),
@@ -1100,6 +1105,11 @@ impl Sim {
         spare.equilibrium(&start, &mut at, &mut torque);
         let build = || (entry.build)(cfg);
         let strength = strength_of(cfg, spare.as_ref(), &at)?;
+        let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, dt / f64::from(substeps))?;
+        // Never reinterpret stored elastic energy as another attachment.
+        if !network.compatible(&self.coupling) {
+            return Err(ConfigError::Invalid("coupling".into()));
+        }
         let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
         // A time-optimal cycle is timed anew, by a controller of its own.
         // The same one where the config differs in its faults alone: the controller plans on the machine without them.
@@ -1185,7 +1195,7 @@ impl Sim {
         }
         self.rk = Rk4::new(self.state.len());
         // The sizes the states have had stay (`Rk4::error`): a reload that changes nothing is to change no step.
-        let fresh = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES);
+        let fresh = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES + self.coupling.len());
         let old = std::mem::replace(&mut self.rk_joint, fresh);
         if old.most.len() == self.rk_joint.most.len() {
             self.rk_joint.most = old.most;
@@ -1284,6 +1294,7 @@ impl Sim {
     /// Everything but the machine, to go back to with `restore`: a copy, as long as the simulation's state takes to copy.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
+            coupling: self.coupling.memory.clone(),
             control: self.control.clone(),
             state: self.state.clone(),
             memory: self.machine.memory(),
@@ -1323,7 +1334,8 @@ impl Sim {
     /// (a belt tooth jump's loss) reads as the machine has it until the next step: sample before restoring if the
     /// signals at the snapshot are wanted.
     pub fn restore(&mut self, s: &Snapshot) -> Result<(), ConfigError> {
-        if s.state.len() != self.state.len()
+        if !self.coupling.accepts(&s.coupling)
+            || s.state.len() != self.state.len()
             || s.memory.len() != self.machine.memory().len()
             || s.torque.len() != self.torque.len()
             || !self.control.same_shape(&s.control)
@@ -1333,6 +1345,7 @@ impl Sim {
         {
             return Err(ConfigError::Invalid("snapshot".into()));
         }
+        self.coupling.memory.clone_from(&s.coupling);
         self.control = s.control.clone();
         self.state.clone_from(&s.state);
         self.torque.clone_from(&s.torque);
@@ -1645,7 +1658,7 @@ impl Sim {
                 self.machine.motor_state(&self.state, angle, speed);
                 angle.clone()
             });
-            if self.pushes.is_empty() && !disturbed && self.cuts == 1 {
+            if self.pushes.is_empty() && !disturbed && self.coupling.empty() && self.cuts == 1 {
                 sim_core::advance(
                     self.machine.as_ref(),
                     &mut self.rk,
@@ -1666,6 +1679,13 @@ impl Sim {
                         (d.shaft_power, d.emf_loss) = (work, -work);
                     }
                 }
+            }
+        }
+        if !self.coupling.empty() {
+            let at = self.state.len() + WINDING_STATES * self.torque.len();
+            self.coupling.accept(&self.joint[at..]);
+            if !self.coupling.valid() {
+                self.pick_refused = Some("error-coupled-domain");
             }
         }
         self.refined_steps += u64::from(self.cuts > 1);
@@ -2049,6 +2069,11 @@ impl Sim {
     /// As machine_torque, reusing the buffer when sampling every integration step.
     pub(crate) fn machine_torque_into(&self, out: &mut Vec<f64>) {
         out.clone_from(&self.torque);
+        if !self.coupling.empty() {
+            let (mut angle, mut speed) = (vec![0.; out.len()], vec![0.; out.len()]);
+            self.machine.motor_state(&self.state, &mut angle, &mut speed);
+            self.coupling.react(&angle, &speed, self.time(), out);
+        }
         // (Pushes at the tool are the machine's own force, not torques at its motors.)
         if !self.loads.is_empty() {
             let (mut angle, mut speed) = (vec![0.0; out.len()], vec![0.0; out.len()]);
@@ -2107,7 +2132,9 @@ impl Sim {
     /// every stage of the integration, and the work they take out of the machine integrated with it (as with the
     /// windings, whose entries rest at zero here).
     fn advance_pushed(&mut self) {
+        let time = self.time();
         let Self {
+            coupling,
             machine,
             rk_joint,
             joint,
@@ -2129,7 +2156,10 @@ impl Sim {
         let n = state.len();
         joint.clear();
         joint.extend_from_slice(state);
-        joint.resize(n + WINDING_STATES * torque.len() + STEP_ENTRIES, 0.0);
+        let at = WINDING_STATES * torque.len();
+        joint.resize(n + at, 0.0);
+        coupling.append(joint);
+        joint.extend([0.; STEP_ENTRIES]);
         let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
             PUSH_SUBSTEPS * machine.push_substeps().max(1)
         } else {
@@ -2161,6 +2191,9 @@ impl Sim {
                         (rest[last], given) = (rest[last] + taken, given + by);
                     }
                     (rest[last - 3], rest[last - 2]) = (1.0, given);
+                    if !coupling.empty() {
+                        coupling.rates(&y[n + at..], &mut rest[at..], angle, speed, time + after, stage);
+                    }
                     machine.derivatives(mech, stage, dmech);
                 },
                 joint,
@@ -2444,7 +2477,9 @@ impl Sim {
     /// motor torque follows the winding current within the step, and the electrical power, the copper loss and the
     /// shaft's work come from the same stages as the motion. The core's integrator sees one state vector.
     fn advance_with_windings(&mut self) {
+        let time = self.time();
         let Self {
+            coupling,
             machine,
             control,
             state,
@@ -2483,6 +2518,7 @@ impl Sim {
             relaxing.extend(own.map(|r| Relaxing { entry: at + r.entry, ..r }));
         }
         // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
+        coupling.append(joint);
         joint.extend([0.0; STEP_ENTRIES]);
         let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
             PUSH_SUBSTEPS * machine.push_substeps().max(1)
@@ -2492,7 +2528,7 @@ impl Sim {
         let most = *substeps * finer.max(*cuts);
         // Whole where the error allows it (`Rk4::error`); a step in which something touches or the machine asks for finer
         // ones (`Machine::substeps_wanted`) never.
-        let tries = *step_tolerance > 0.0 && most == *substeps && most > 1 && pushes.is_empty();
+        let tries = coupling.empty() && *step_tolerance > 0.0 && most == *substeps && most > 1 && pushes.is_empty();
         let mut parts = if tries && *whole { 1 } else { most };
         if tries {
             step_start.clone_from(joint);
@@ -2550,6 +2586,17 @@ impl Sim {
                             (dwindings[work], given) = (dwindings[work] + taken, given + by);
                         }
                         (dwindings[work - 3], dwindings[work - 2]) = (1.0, given);
+                        if !coupling.empty() {
+                            let at = WINDING_STATES * drives.len();
+                            coupling.rates(
+                                &windings[at..],
+                                &mut dwindings[at..],
+                                angle,
+                                speed,
+                                time + after,
+                                stage_torque,
+                            );
+                        }
                         machine.derivatives(mech, stage_torque, dmech);
                     },
                     joint,
@@ -2687,6 +2734,7 @@ impl Sim {
             let of = |(id, quantity, unit)| SignalInfo::new(id, "group-gripper", quantity, unit);
             out.extend(crate::grasp::SIGNALS.map(of));
         }
+        self.coupling.signals(&mut out);
         out
     }
 
@@ -2707,6 +2755,11 @@ impl Sim {
         out.push(self.contact_force + self.workpiece_force);
         if self.grips {
             out.extend(self.grasp.as_ref().map_or([0.0; crate::grasp::SIGNALS.len()], |g| g.signals()));
+        }
+        if !self.coupling.empty() {
+            let (mut angle, mut speed) = (vec![0.; self.torque.len()], vec![0.; self.torque.len()]);
+            self.machine.motor_state(&self.state, &mut angle, &mut speed);
+            self.coupling.channels(Some((&angle, &speed, self.time())), |_, _, _, _, x| out.push(x));
         }
     }
 

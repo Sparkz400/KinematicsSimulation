@@ -25,6 +25,7 @@ pub mod charts;
 pub mod collision;
 pub mod control;
 pub mod conveyor;
+mod coupling;
 pub mod dataset;
 pub mod design;
 pub mod diagnose;
