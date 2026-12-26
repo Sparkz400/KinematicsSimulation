@@ -71,6 +71,7 @@ pub(super) fn line(args: &Args, tr: &Translations) -> Result<(), Failure> {
             let mut full = Running::new(&line, line.seed).map_err(wrong)?;
             while full.time() < seconds {
                 full.step();
+                full.check()?;
             }
             Some(full)
         }

@@ -70,7 +70,10 @@ fn a_two_link_arm_at_a_right_angle_by_hand() {
     close(fast.along[0], l2 * w2, 1e-5);
     close(fast.along[1], l1 * w1.min(w2), 1e-5);
     let push = at(&sim, &pose, Quantity::Force);
-    let (t1, t2) = (limit[0].torque * i1, limit[1].torque * i2);
+    // The strain wave gears pass on 0.75 at 67 N m; what their running torque takes of that loss is friction, the rest the
+    // teeth's: with 0.2 N m of it 1 / (1 / 0.75 - 0.2 i / 67).
+    let teeth = |i: f64| 1.0 / (1.0 / 0.75 - i * 0.2 / 67.0);
+    let (t1, t2) = (teeth(i1) * limit[0].torque * i1, teeth(i2) * limit[1].torque * i2);
     close(push.along[0], (t1 / l2).min(t2 / l2), 1e-5);
     close(push.along[1], t1 / l1, 1e-5);
     // Stretched out it cannot go along the arm: the body is flat, and the text can say so.
@@ -99,9 +102,8 @@ fn the_least_acceleration_is_the_worst_directions() {
             continue;
         }
         let limit = limits(&sim);
-        let peak: Vec<f64> = limit.iter().map(|l| l.torque).collect();
         let Some(quick) = body(&*sim.machine, &pose, &limit, Quantity::Acceleration) else { continue };
-        close(quick.least, worst_acceleration(&*sim.machine, &pose, &peak), 1e-4);
+        close(quick.least, worst_acceleration(&*sim.machine, &pose, &limit), 1e-4);
         seen += 1;
     }
     assert!(seen >= 10, "{seen} machines");
@@ -199,7 +201,13 @@ fn table(hold: [f64; 2], compliance: Option<[f64; 2]>) -> Body {
     let motor = |id| MotorInfo { id, key: id };
     let table = Table { axes: vec![axis("x"), axis("y")], motors: vec![motor("x"), motor("y")], hold, compliance };
     let quantity = if compliance.is_some() { Quantity::Stiffness } else { Quantity::Force };
-    body(&table, &[0.0; 2], &[Limit { speed: 1.0, torque: 10.0 }; 2], quantity).unwrap()
+    body(
+        &table,
+        &[0.0; 2],
+        &[Limit { speed: 1.0, torque: 10.0, efficiency: 1.0, rotor: 0.0, attached: 0.0 }; 2],
+        quantity,
+    )
+    .unwrap()
 }
 
 /// Motors of 10 N m, a metre a radian. The one along y carries 2 N m: it can push on with 8 N and back with 12 N; the
@@ -239,4 +247,39 @@ fn a_drives_own_speed_limit_counts() {
     cfg.set("drive.max_speed_rad_s", 300.0.into()).unwrap();
     assert_eq!(cfg.f64("drive.no_load_speed_rad_s").unwrap(), 420.0);
     assert_eq!(limits(&Sim::new(entry, &cfg).unwrap())[0].speed, 300.0);
+}
+
+/// The single axis behind a drive of 5 A at most: 0.45 N m/A less what saturation takes there, (1 - 0.40 / 0.45) (5 / 9.5)^2
+/// = 3.08 %, are 2.1807 N m of the motor's 3.8, as the check motor-peak has it. The teeth of the 5:1 pass on 1 / (1 / 0.95 -
+/// 5 * 0.125 / 195) = 0.9529 (its running torque of 0.125 N m is the rest of the 0.95 at 195 N m), and on the pulley's 19.8944 mm
+/// that pushes with 2.1807 * 5 * 0.9529 / 0.0198944 = 522.3 N; with the config's 10.9 A the motor's peak is the limit, 910.1 N.
+/// The rotor takes its torque before the teeth: a = T / (J k + (M / k) / 0.9529), k = 5 / 0.0198944 1/m, J = 0.3e-4 kg m^2 and
+/// M the rest of the model's own moved mass.
+#[test]
+fn a_drives_current_and_the_gearbox_limit_what_the_axis_pushes_with() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    let along = |cfg: &sim_core::Config, quantity| {
+        let sim = Sim::new(entry, cfg).unwrap();
+        at(&sim, &[0.5], quantity).along[0]
+    };
+    close(along(&cfg, Quantity::Force), 910.06, 1e-4);
+    cfg.set("ratings.drive_max_current_a", 5.0.into()).unwrap();
+    close(along(&cfg, Quantity::Force), 522.27, 1e-4);
+    let machine = (entry.build)(&cfg).unwrap();
+    let (mut still, mut moving, k) = ([0.0], [0.0], 5.0 / 0.0198944);
+    machine.feedforward_torque(&[0.5], &[0.0], &mut still);
+    machine.feedforward_torque(&[0.5], &[1.0], &mut moving);
+    let (rigid, rotor) = (moving[0] - still[0], 0.3e-4 * k);
+    assert!(rigid * k > 7.875 && rigid * k < 8.5, "{}", rigid * k);
+    close(along(&cfg, Quantity::Acceleration), 2.18075 / (rotor + (rigid - rotor) / 0.9529), 1e-4);
+}
+
+/// The carriage on a screw of 20 mm lead: 15 N m * 2 pi / 0.02 m = 4712.4 N of a screw without loss, 0.9 of it on this one, whose
+/// coupling loses nothing.
+#[test]
+fn a_screws_loss_is_not_pushed_with() {
+    let entry = find("screw-axis").unwrap();
+    let sim = Sim::new(entry, &entry.config()).unwrap();
+    close(at(&sim, &start(&sim), Quantity::Force).along[0], 4241.2, 1e-4);
 }

@@ -314,7 +314,8 @@ impl<'a> Tally<'a> {
                 x if x < 0.0 => load * efficiency,
                 _ => load,
             };
-            let shaft = inertia * alpha[m] + through + steady[m];
+            let beside = self.limits.attached.get(m).map_or(0.0, |more| more * alpha[m]);
+            let shaft = inertia * alpha[m] + through + steady[m] + beside;
             let (current, heating) = p.steady_currents(kept * (shaft + p.iron_drag(w[m])), w[m]);
             let loss = p.resistance_at(p.rated_rise) * (heating / kept).powi(2);
             // The winding takes and feeds back at its own back-EMF constant, as the run's does (`Drive::winding_stepped`).

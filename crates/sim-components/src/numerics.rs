@@ -354,7 +354,7 @@ fn integrate(
     let fixed = fixed.map(|n| fixed_config(cfg, n)).transpose()?;
     let mut sim = Sim::new(entry, fixed.as_ref().unwrap_or(cfg))?;
     sim.tally_stride = stride;
-    analyse_cycle_with(&mut sim, false).map(Arc::new).map_err(|e| ConfigError::Invalid(e.key.into()))
+    analyse_cycle_with(&mut sim, false).map(Arc::new).map_err(|e| sim.told(e))
 }
 
 /// Automatic refinement at unchanged controller clocks. Retain two prior

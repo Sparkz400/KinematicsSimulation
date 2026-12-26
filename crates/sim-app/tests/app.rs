@@ -239,7 +239,7 @@ fn editing_a_parameter_reaches_the_running_simulation() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let keys: Vec<&str> = model.messages.iter().map(|m| m.0).collect();
-    assert!(keys.contains(&"error-config-missing") && keys.contains(&"error-config-invalid"), "{keys:?}");
+    assert!(keys.contains(&"error-config-unknown") && keys.contains(&"error-config-invalid"), "{keys:?}");
     let before = model.history.len();
     wait_for_data(&mut model);
     let start = Instant::now();
@@ -4457,7 +4457,7 @@ fn values_set_at_start_change_the_config_and_the_run() {
     let mut model = Model::new(entry, "en");
     assert_eq!(
         model.set_at_start(&["mass.payload_kg = 3.0".into(), "mass.nope_kg = 1.0".into()]),
-        Err(("error-config-missing", "mass.nope_kg".to_string()))
+        Err(("error-config-unknown", "mass.nope_kg".to_string()))
     );
     assert_eq!(model.config.f64("mass.payload_kg").unwrap(), 2.0);
     assert_eq!(
@@ -4489,8 +4489,8 @@ fn the_panel_field_sets_any_key_and_refuses_as_the_command_line_does() {
         let (key, detail) = model.messages.last().unwrap();
         model.tr.tr_arg(key, detail).to_string()
     };
-    assert_eq!(model.messages.last().unwrap(), &("error-config-missing", "mass.nope_kg".to_string()));
-    assert_eq!(shown(&model), "Configuration value is missing: mass.nope_kg");
+    assert_eq!(model.messages.last().unwrap(), &("error-config-unknown", "mass.nope_kg".to_string()));
+    assert_eq!(shown(&model), "Configuration has a value this machine does not know: mass.nope_kg");
     model.set_value("mass.payload_kg = \"heavy\"");
     assert_eq!(model.messages.last().unwrap(), &("error-config-type", "mass.payload_kg".to_string()));
     model.set_value("mass.payload_kg");
@@ -4498,7 +4498,8 @@ fn the_panel_field_sets_any_key_and_refuses_as_the_command_line_does() {
     model.set_language("de");
     model.set_value("mass.nope_kg = 1.0");
     assert!(
-        shown(&model).ends_with(": mass.nope_kg") && shown(&model) != "Configuration value is missing: mass.nope_kg"
+        shown(&model).ends_with(": mass.nope_kg")
+            && shown(&model) != "Configuration has a value this machine does not know: mass.nope_kg"
     );
     model.set_value("mass.carriage_kg = -1.0");
     answered(&mut model, &|model| model.config.f64("mass.carriage_kg").unwrap() == 4.0);
@@ -5204,7 +5205,8 @@ fn the_path_is_coloured_by_the_analysis_values_and_its_worst_point_is_their_maxi
 /// other, which is m a_z / 6 at the carriage and, of the three rods' on the plate a third each (their carriages' add up to
 /// 3 a_z), m a_z / 6 again. Its weight lies half on each end: (r / i) [carriage + m / 2 + (plate + payload + 3 m / 2) / 3] g.
 /// The worst direction is along the row, so the largest acceleration in every direction is
-/// (T_peak - weight torque) / |row|.
+/// (T_peak - weight torque) / |row|. All but the rotor's share of M, J_rotor i^2 / r^2, goes through the gearbox's teeth and
+/// asks for 1 / eta of its torque: their loss 1 / eta = 1 / efficiency - i T_drag / T_at, the drag's own part being friction.
 #[test]
 fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre() {
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.column_incline_deg").is_ok()).unwrap();
@@ -5228,10 +5230,13 @@ fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_l
     let (carriage, plate) = (get("mass.carriage_kg"), get("mass.plate_kg") + get("mass.payload_kg"));
     let (m_c, m_p) = (carriage + rods / 3.0, plate + rods);
     let rotor = get("motor.rotor_inertia_kgm2") + get("gearbox.inertia_at_input_kgm2");
-    let big_m = m_c + (get("pulley.inertia_kgm2") + rotor * ratio * ratio) / (r * r);
-    let across = big_m * e / s + 2.0 / 3.0 * m_p * s / e;
-    let row = r / ratio * across.hypot(big_m + m_p / 3.0 + rods / 3.0);
-    let weight = r / ratio * (carriage + 0.5 * rods + (plate + 1.5 * rods) / 3.0) * 9.80665;
+    let asks = 1.0 / get("gearbox.efficiency")
+        - ratio * get("gearbox.no_load_torque_nm") / get("gearbox.efficiency_torque_nm");
+    let own = rotor * ratio * ratio / (r * r);
+    let big_m = own + asks * (m_c + get("pulley.inertia_kgm2") / (r * r));
+    let across = big_m * e / s + asks * 2.0 / 3.0 * m_p * s / e;
+    let row = r / ratio * across.hypot(big_m + asks * (m_p + rods) / 3.0);
+    let weight = asks * r / ratio * (carriage + 0.5 * rods + (plate + 1.5 * rods) / 3.0) * 9.80665;
     let hand_acceleration = (get("drive.peak_torque_nm") - weight) / row;
     let shown = slice.acceleration[centre];
     assert!((shown / hand_acceleration - 1.0).abs() < 1e-6, "{shown} m/s2 against {hand_acceleration} by hand");

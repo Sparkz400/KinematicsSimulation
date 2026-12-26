@@ -107,15 +107,16 @@ sim-cli COMMAND MACHINE [options]
 
 Rules that are easy to trip over:
 
-- `--set` only changes values that exist. A misspelt key is refused and the nearest key is named where one is close (`Configuration value is missing: mass.cariage_kg (did you mean mass.carriage_kg?)`), and so is a value of the wrong type. A value out of range is shown with its path and value, and with the limit where a mass, radius, stiffness, damping, payload or other shared reading of the config refused it (`Configuration value is out of range: mass.payload_kg = -5 (must not be negative)`, or `(must be above 0)`, or the finite-number limit of at most 1e15); a check made elsewhere shows the value only.
+- `--set` only changes values that exist. A misspelt key is refused and the nearest key is named where one is close (`Configuration has a value this machine does not know: mass.cariage_kg (did you mean mass.carriage_kg?)`), and so is a value of the wrong type. A value out of range is shown with its path and value, and with the limit where a mass, radius, stiffness, damping, payload or other shared reading of the config refused it (`Configuration value is out of range: mass.payload_kg = -5 (must not be negative)`, or `(must be above 0)`, or the finite-number limit of at most 1e15); a check made elsewhere shows the value only.
 - `--motor`, `--supply` and `--gearbox` need a `[parts]` table in the config. All three shipped configs have one.
-- Every option except `--cycle`, `--time-optimal`, `--bands` and `--worst` takes a value. An option without its value is refused (`This option needs a value: --time`), and so is an option the command does not know, such as a misspelt one (`This command has no such option: --cylce`). A number has to be finite: `--time inf` is refused.
+- Every option except `--cycle`, `--time-optimal`, `--bands` and `--worst` takes a value. An option without its value is refused (`This option needs a value: --time`), and so is an option the command does not know, such as a misspelt one (`This command has no such option: --cylce`). A number has to be finite: `--time inf` is refused. A value may also follow an equals sign: `--time=0.5`.
+- A word the command does not take is refused, with the option it was near (`run single-axis cycle`: `did you mean --cycle?`); a command judges one machine at a time. So is a file whose ending does not say what is written into it: a report ends in `.pdf`, `.html` or `.htm`, a table is CSV text and not `.xlsx`.
 - `--cycle`, `--move`, `--trajectory` and `--path` exclude each other (`Only one of these options can be given at a time: --cycle --move`).
-- A config file may only have keys that the machine's default config has: a misspelt key is refused (`Configuration has a value this machine does not know: mass.cariage_kg`). The exceptions are `[bounds]`, which has its own check, and `ratings.pulley_max_torque_nm`.
+- A config file may only have keys that the machine's default config has: a misspelt key is refused (`Configuration has a value this machine does not know: mass.cariage_kg`, after the file and the line). The exceptions are `[bounds]`, which has its own check, and `ratings.pulley_max_torque_nm`.
 - Numbers are checked when a config is read. NaN and infinity are refused for every value, a negative number where the quantity cannot be negative (a payload, a damping, a backlash, the belt pretension), and a start pose outside the axis ranges. The message names the key: `Configuration value is out of range: gearbox.backlash_rad`.
 - A failure prints one line on the error stream and exits with code 2.
 - `sim-cli help` lists the commands, one to a line, in the language of `--lang`; `sim-cli help COMMAND` (or `sim-cli COMMAND --help`) prints the options of one command, `sim-cli help options` those every command takes, `sim-cli help paths` the path file formats and `sim-cli help units` the units of the columns. A call with wrong or missing arguments names the help of its command. `sim-cli --version` (or `-V`) prints the version and the git commit.
-- Exit codes: 0 when the command ran and everything it judged passes, 1 when it ran and printed a failing row (`FAIL` in the result column of `verdicts`, `margins`, `report`'s checks, `replay --tolerance` and `fit --within`, or among the verdicts `stop` and `accuracy` print on the error stream), 2 for a usage or config error. The table is printed in full before the code is 1, so a script can read the rows and test the code. The overhead crane's default config fails `residual-sway` on purpose, so `verdicts` exits 1 on it.
+- Exit codes: 0 when the command ran and everything it judged passes, 1 when it ran and printed a failing row (`FAIL` in the result column of `verdicts`, `margins`, `report`'s checks, `replay --tolerance` and `fit --within`, or among the verdicts `stop` and `accuracy` print on the error stream) or `analyze` ran into a trip of the drives and its figures end there, 2 for a usage or config error. The table is printed in full before the code is 1, so a script can read the rows and test the code. The overhead crane's default config fails `residual-sway` on purpose, so `verdicts` exits 1 on it.
 - A result that is not finite (an unstable loop gives `inf` or `nan`, and so does a winding that heats up without end) is named on the error stream after the table: run `sim-cli margins MACHINE` to measure the loops.
 - If the axis limits ask more of a motor than the drive data allows, commands that start a simulation directly (`run`) print a warning on the error stream and carry on:
 
@@ -194,7 +195,7 @@ The simulator starts the cycle, lets the first pass go by, and measures the seco
 | `radial_load_peak_n` | N | Highest pull of the belt on a pulley shaft. Machine-wide |
 | `guide_load_peak_n` | N | Highest load on the guide with the highest equivalent load. Machine-wide. Empty, with the three guide columns, where the model puts no load across any guide (a vertical axis without an overhang, as the induction lift: it read 0 and both lives `inf` until 14 December 2026); the error stream says so, and `guide-load` and `guide-life` are not judged |
 | `guide_life_km` | km | L10 = (C / P)³ · 50 km for that guide. Empty without `ratings.guide_dynamic_load_rating_n` |
-| `mains_energy_j` | J | With `effects.regenerative_supply`: energy the line module fed back into the mains over the pass (after its efficiency). 0 without |
+| `mains_energy_j` | J | With `effects.regenerative_supply`: energy the line module fed back into the mains over the pass (after its efficiency); what is drawn is not in it (`energy_in_j`). 0 without |
 | `guide_life_h` | h | `guide_life_km` over the mean speed of that guide's axis. Machine-wide |
 | `pulley_bearing_life_h` | h | Rating life of the bearing that takes the belt's pull on this motor's pulley shaft: (C / P)³ · 10⁶ / (60 n), C = `ratings.pulley_bearing_load_rating_n`, P the cubic mean of the radial load weighted with the speed, n the pulley's mean speed in r/min; times ISO 281's a_ISO for lubrication and contamination where the config has the four values it needs |
 | `gearbox_life_h` | h | Life of the gearbox's planet bearings by Siemens' formula, 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3). Empty without `ratings.gearbox_rated_torque_nm` and `gearbox_reference_speed_rpm` (the EXCT-30 has no gearbox) |
@@ -266,7 +267,7 @@ ratings.gearbox_reference_speed_rpm`), no axis
 of the kind (`settling` on the six-axis arm, which has no axis in m), no dwell in the pass (`settling` on a conveyor
 config, whose grip follows the belt: until 14 December 2026 it read 0 against the tolerance, ok), no motion of the
 setpoint (`tracking`), no two own parts to check (`self-collision`), or judged only by `sim-cli stop`
-(`stopping-distance` and, with the DC link simulated, `stop-dc-link`, where the config rates the stop). A check none of
+(`stopping-distance`, `brake-work` and, with the DC link simulated, `stop-dc-link`, where the config rates the stop). A check none of
 whose ratings the config has is not asked for and not listed; nor is `gearbox-life` for a strain wave gear, which
 `strain-wave-life` judges. A check not judged is no failure: the exit code stays 0 for it, and where it could be judged
 here and is not (a rating missing, or judged by `sim-cli stop` alone) `report` says "no check fails, N not judged" in
@@ -2011,7 +2012,7 @@ a,1.640000,0.661676,...,2.050e-4,1.040e-4,2.050e-4,0.000e0,...
 
 Other ways to give a path:
 
-- `--trajectory FILE`: poses at times, CSV with the time in seconds and one position per axis per line. Lines that do not start with a number are skipped. The first time has to be 0 and the first pose where the setpoint stands, on each axis within the machine's setpoint slack (`Machine::setpoint_slack`: 0.1 mm on the gantries, 2.3 mm on the delta); times have to rise; every pose has to lie within the travel range, except near the start (see the limits below); the path ends at rest. The controller runs a cubic curve through the points.
+- `--trajectory FILE`: poses at times, CSV with the time in seconds and one position per axis per line; semicolons between the values and commas in the decimals, as Excel writes them in German, are read too. Lines that do not start with a number are skipped. The first time has to be 0 and the first pose where the setpoint stands, on each axis within the machine's setpoint slack (`Machine::setpoint_slack`: 0.1 mm on the gantries, 2.3 mm on the delta); times have to rise; every pose has to lie within the travel range, except near the start (see the limits below); the path ends at rest. The controller runs a cubic curve through the points.
 - `sim-cli run MACHINE --path FILE` or `--trajectory FILE` writes all signals instead of the analysis.
 
 Limits for this task:
@@ -2063,22 +2064,24 @@ Stop the cycle (or a path, `--path FILE`) at many moments and see how far the ma
 
 ```text
 $ sim-cli stop t-gantry --category 1 --points 3
-moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
-grid,0.0000,0.000001,0.0000,true,0.188,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025596,0.0684,true,47.570,false,179.89,0.0000,false,0.025596,0.000145
-fastest_x,2.0800,0.026142,0.0691,true,48.302,false,179.97,0.0000,false,0.026141,0.000146
-grid,4.0527,0.000237,0.0052,true,18.046,false,182.58,0.0000,false,0.000060,0.000236
-fastest_z,4.4120,0.006424,0.0311,true,32.386,false,156.20,0.0000,false,0.000114,0.006424
-worst,2.0800,0.026142,0.0691,true,48.302,false,179.97,0.0000,false,0.026141,0.000146
-Worst stop: triggered at 2.0800 s (fastest_x)
-Stop verdict: stop-dc-link: 182.6 / 257.6 ok
+moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m],...
+grid,0,0.000129,0,true,6.210,false,155.14,0.0000,false,0.000006,0.000129,...
+grid,2.0263125,0.025675,0.0684375,true,44.940,false,179.81,0.0000,false,0.025674,0.000197,...
+fastest_x,2.08,0.026195,0.069125,true,46.938,false,179.93,0.0000,false,0.026194,0.000196,...
+energy,2.087,0.026229,0.0690625,true,44.151,false,179.91,0.0000,false,0.026229,0.000194,...
+grid,4.0526875,0.000239,0.00525,true,17.363,false,183.95,0.0000,false,0.000062,0.000238,...
+fastest_z,4.412,0.006442,0.0310625,true,17.296,false,156.24,0.0000,false,0.000068,0.006441,...
+worst,2.087,0.026229,0.0690625,true,44.151,false,179.91,0.0000,false,0.026229,0.000194,...
+Worst stop: triggered at 2.0870 s (energy)
+Stop verdict: stop-dc-link: 184.0 / 257.6 ok
 ```
 
 - The stop categories are those of IEC 60204-1 as a servo drive makes them (`--category`, 0 without it): **0** takes the torque off at once (STO, as `--disable-at`): the axes coast until the holding brakes hold. **1** brakes every drive on its quick-stop ramp (`drive.off3_ramp_s`, the time from the rated speed), with its torque and current limits and the DC link and braking chopper acting as in any move; once all stand the brakes engage and the torque goes off, or when `drive.ss1_time_s` (0.5 s) runs out first. **2** brakes the planned motion at the axes' acceleration limits along the direction it moves and holds there with the torque on.
 - The moments: where each axis is fastest (`fastest_x`), where the kinetic plus potential energy is largest (`energy`), and `--points` moments evenly over the pass (`grid`, 20 by default). The last row repeats the worst, the stop that took the tool farthest.
 - Per stop: how far the tool got from where it was at the trigger (the farthest, over the axes in metres) and each axis, the time until every axis stays below 10 mm/s (a turning one below 0.01 rad/s; `safety.standstill_speed_m_s`, `_rad_s`) or only swings by less than 1 mm (1 mrad; `safety.standstill_window_m`, `_rad`) on its belt and brake, the peak deceleration over 1 ms, whether an axis went into its hard stop, the DC link's peak voltage, the energy the braking resistor took, and whether a drive tripped on overvoltage (it then coasts, as in category 0).
 - `stopping-distance` judges the worst against `ratings.max_stopping_distance_m`, which you add to `[ratings]` in a config file (`--config`), and fails when any stop runs into an axis's end stop (its distance is cut short there) or has not stood still within its horizon (column `stood`: three times the longer of its drives' longest OFF3 ramp from their speeds at the trigger plus the brakes' engagement delay, and the longest of its axes' speed over acceleration limit, a category 2 stop's braking; at least 3 s; then 0.1 s more, for which every axis has to stay slow); `stop-dc-link` (with `effects.dc_link`) fails when a stop trips a drive or has not ended.
-- A hanging axis falls while its brake engages: switch on `effects.brake_delay` (off by default) and the brakes take `brake.engage_delay_s` (0.03 s, an estimate) to hold and `brake.release_delay_s` (0.06 s) to let go. On the T-gantry in category 0 (`sim-cli stop t-gantry --points 3 --set effects.brake_delay=true`) the worst stop then takes the tool 31.0 mm instead of 9.5 mm, and stopped where Z is fastest it goes 8.6 mm instead of 1.4 mm.
+- `brake-work` judges, per motor, the most work its holding brake took in one stop by slipping (columns `<motor>_brake_work[J]`: its torque times the angle it slipped, so what the axis, its rotor and its load still had in them when it engaged, and what gravity adds until it stands) against `ratings.brake_max_work_j`, the permissible friction work of the brake's data sheet. No table in the catalogue prints it: without the key the work is given and the check is not judged.
+- An axis coasts, and a hanging one falls, while its brake engages: a stop counts `brake.engage_delay_s` (0.03 s, an estimate) whatever `effects.brake_delay` says (off by default, for the simulation), and says so. On the T-gantry in category 0 (`sim-cli stop t-gantry --points 3`) the worst stop takes the tool 27.6 mm, with brakes that hold at once (`--set brake.engage_delay_s=0`) 8.9 mm; stopped where Z is fastest it goes 7.4 mm and 1.4 mm. A brake without a delay in the config is named.
 - **The worst stop within the bounds** (`--worst`): the payload from none to full, and friction, brake torque and brake delay between their `[bounds]`, each alone at its low and its high end, then all that made it worse together. A holding brake without bounds of its own counts down to 80 % of its torque (`safety.brake_torque_low_share`). One row per figure instead of one per stop, and which values gave the longest and the farthest stop (the five that matter most by name). A search, no proof. `--bands` draws everything uncertain `--samples` times (20) between its bounds and adds each row's lowest and highest value; `--report FILE` writes the rows as .pdf or .html.
 - One stop at a time: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` writes every signal around it. From Python `ks.Sim(config).stop(1)` stops a stepped simulation, `enable()` switches it on again; the FMU's input `command.stop_category` says how `command.enable` turning false stops the drives; over OPC UA writing 0, 1 or 2 to `command.stop_category` stops the machine.
 - What it does not know: category 2 brakes along the direction of motion, not along a curved path; no jerk limit in a stop; the brakes have one delay for all; nothing has been compared with a measured stop yet (see [validation](validation.md#stops-and-brake-delays)).
@@ -2090,7 +2093,7 @@ longest stop within the bounds of payload, friction and brakes (as `stop --worst
 times of the device, the safety controller and the drives, and gives the distance after ISO 13855 for a light curtain, a scanner, a two-hand
 control or a guard with an interlock. `safety.edition` chooses the 2010 edition or the 2024 one, as far as public sources give its formulas.
 With `safety.curtain_top_m` and `safety.hazard_height_m` it also judges reaching over a curtain's upper edge and takes the larger distance;
-without them the result says that this is open. A guard whose openings are not given counts with 0.85 m, an arm's length; without openings
+without them the result says that this is open; without the hazard's height alone it takes the height that asks for most and says so. A guard whose openings are not given counts with 0.85 m, an arm's length; without openings
 write `safety.guard_reach_m = 0.0`. With `safety.distance_m` it checks a distance as mounted. On an axis that gravity pulls it also
 compares the holding brake with its load. The keys are in [`[safety]`](config-reference.md#safety-wiring-and-cabinet).
 
@@ -2148,7 +2151,7 @@ what the parts give under load is in `verdicts` and `error-budget`, and with a `
 cable, its voltage drop and what the cable leaves of the motor's torque at speed, the supply's current, the fuse, the supply cable, and how
 warm the cabinet gets, with the fan or cooler it needs where that is too warm. The line current is what the simulated rectifiers draw; without a
 simulated DC link each drive counts by itself, as its rectifier gives nothing back. The breaker is chosen for the RMS current, for its instant trip and
-for the warmth of its bimetal over the pass. Also judged: the motor cable's length against the drive's limit, the motors' torque in their air
+for the warmth of its bimetal over the pass. Also judged: the motor cable's length against the drive's limit, the motors' continuous (S1) torque and warmth in their air
 and altitude, the current at switching on, the short circuit at the cabinet, how soon a fault to earth is switched off, and the cable that
 survives it. The distortion of the line current is given with and without a choke. Lengths, way of laying, supply and cabinet are in
 [`[wiring]` and `[cabinet]`](config-reference.md#safety-wiring-and-cabinet). Drives of the catalogue count with their printed loss, others with
@@ -3450,10 +3453,10 @@ in a file, and an arm of joints grows and shrinks at its last joint.
 ### What the tool can do in a pose
 
 "More…" on the view has "Tool can": speed, acceleration, force or stiffness. The blue body around the tool reaches as far in every
-direction as the motors can at their highest speed and peak torque in that pose; the pale ellipse is the textbook's. A sentence says
+direction as the motors can in that pose at their highest speed and the highest torque they and their drives give (the drive's highest current counts), less what the gearing loses; the pale ellipse is the textbook's. A sentence says
 how the ways compare. A flat body is a weak direction, and near a singularity the body collapses. `sim-cli capability <machine>
---pose 0.2,0.4` writes the same numbers. The body tells what the motors could do for a moment: gearbox, belt and heat are the
-verdicts' matter. Cable robots show speed and stiffness only.
+--pose 0.2,0.4` writes the same numbers. The body tells what the motors could do for a moment, without friction: what gearbox and belt
+may carry and the heat are the verdicts' matter. Cable robots show speed and stiffness only.
 
 ### Guided lessons
 
@@ -3473,7 +3476,7 @@ recalculated by a test. A lesson is a file in `lessons/` with its texts in the a
 
 ![The corner path on the T-gantry coloured by its path error, the worst point read out](images/app-coloured-path.png)
 
-**Workspace map by acceleration** (Path tab). The map, for every machine that tells the condition number of its kinematics (the deltas, the parallel SCARA, the arms in tool space, the hexapod, the cable robots; the linear delta since 15 November 2026), is coloured by the condition number or by the largest acceleration the motors can give the tool there in its worst direction: with T = A a + g the rigid model's motor torques, motor k holds |g_k| + |A_k . d| a up to its peak torque, so the acceleration in every direction is the smallest (T_peak,k - |g_k|) / |A_k| (the weight is held). Dark where the machine does best, light where it does worst, for both. The pointer shows both numbers. `sim-cli workspace MACHINE [--z V] [--points N]` writes the map as CSV: the first two axes, condition number, whether the machine goes there, acceleration in m/s². `--report FILE.pdf` (or .html) writes the share of the travel range reached, the worst condition number and the least acceleration; Python has `workspace`, MCP `workspace_map`. The slice is at `--z`, the value of the third axis in its unit (a `--z` outside its range is refused), named on the error stream (`Workspace map: the slice at ry = 0.0000 rad` on the tripod). The two columns carry the axes' ids, with the unit where it is not m: `x,y` on a machine moving its tool in x, y and z, `z,rx_rad` on the tripod, whose map is its height against a tilt (before 13 December 2026 those columns were called x and y, and `--z` a height). The map's other axes (beyond the first three) stand at the middle of their ranges, as the app's (`shapes::slice_pose`). At the linear delta's centre both numbers are those of the hand calculation (`the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre`).
+**Workspace map by acceleration** (Path tab). The map, for every machine that tells the condition number of its kinematics (the deltas, the parallel SCARA, the arms in tool space, the hexapod, the cable robots; the linear delta since 15 November 2026), is coloured by the condition number or by the largest acceleration the motors can give the tool there in its worst direction: with T = A a + g the rigid model's motor torques, motor k holds |g_k| + |A_k . d| a, over what its gearing passes on, up to the highest torque it and its drive give, so the acceleration in every direction is the smallest (T_peak,k - |g_k|) / |A_k| (the weight is held). Dark where the machine does best, light where it does worst, for both. The pointer shows both numbers. `sim-cli workspace MACHINE [--z V] [--points N]` writes the map as CSV: the first two axes, condition number, whether the machine goes there, acceleration in m/s². `--report FILE.pdf` (or .html) writes the share of the travel range reached, the worst condition number and the least acceleration; Python has `workspace`, MCP `workspace_map`. The slice is at `--z`, the value of the third axis in its unit (a `--z` outside its range is refused), named on the error stream (`Workspace map: the slice at ry = 0.0000 rad` on the tripod). The two columns carry the axes' ids, with the unit where it is not m: `x,y` on a machine moving its tool in x, y and z, `z,rx_rad` on the tripod, whose map is its height against a tilt (before 13 December 2026 those columns were called x and y, and `--z` a height). The map's other axes (beyond the first three) stand at the middle of their ranges, as the app's (`shapes::slice_pose`). At the linear delta's centre both numbers are those of the hand calculation (`the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre`).
 
 ![The linear delta's workspace map by the acceleration in the worst direction](images/app-workspace-acceleration.png)
 
@@ -3621,7 +3624,23 @@ sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
   `motor`, `radius_m` (m/rad, or 1 for a linear motor), `mass_kg`, `stiffness_n_m` and
   `damping_ns_m`. Every entry in `[coupling.effects]` has an `enabled` switch. Omit unused elements.
   Reaction torque acts at every integration stage, including coasting. Changing an attachment or
-  the layout of an explicit field path requires reopening the model.
+  the layout of an explicit field path requires reopening the model. The equations are in the
+  [model reference](model-reference.md#shaft-attachments).
+- An attachment starts in static equilibrium: an `alignment.offset_m` or a charged cylinder gives no
+  torque step at t = 0.
+- `modes` lists the attachments' own frequencies with the rotors held, `linearise`, `margins` and
+  `coupled-margins` have their states, and the plan, the feedforward and `capability` their inertia.
+  The brake checks and `safety` add the steady load of a cylinder and of `grip.external_n`. Friction, drag and
+  the generator are left to the drives' loops: neither the plan nor the feedforward knows them.
+  The acceleration and workspace maps leave attachments out.
+- The times of `grip` (`close_s`, `release_s`) count from the start of each pass of the cycle, warm-up passes
+  included, or from the start of a path. `release_s` must be at least `close_s` + 2 `ramp_s`. A grip
+  still closed when its pass ends opens within `ramp_s`. With `carry_over = true` it stays closed until its `release_s`,
+  into the next pass. A pass that ends before `close_s` is an error.
+- `damage` needs `specific_sliding`: how far the flanks slide per metre they roll (no unit, 0 to 10; 0 at the pitch
+  point, larger towards tip and root). `max_wear_m` and `max_damage` are optional limits for
+  the wear depth and the damage index over `ratings.required_life_h`: `verdicts` judges `attachment-wear` and
+  `attachment-damage` against them, and lists them as not judged without a limit.
 - In the app, enable axial forces for the signed force in each `[[field_path]]`. Specify the
   ordered `parts`, their zero-based occurrence `indices`, and a series `force_signal` in N.
   Only use an equal through-force where there is no intervening branch, inertia or external load.
@@ -3631,9 +3650,13 @@ sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
   locates the samples. The configured length enters the equation.
 - Inspect `coupling.0.valid`, the net shaft work and the cycle energy balance. The attachment's
   work includes energy stored and passed on. Summing its internal losses into that balance again
-  would double count. A failed temperature, pressure, volume or damage check stays flagged.
-  Reduce the step and repeat near reversals, impacts or stiff contacts. The initial frequency
-  screen alone cannot guarantee convergence.
+  would double count. `coupling.0.stored` and the loss signals close the attachment's own ledger.
+- Stiff parts are integrated in finer steps by themselves, up to 256 parts of a step. A stiffer one is
+  refused with `error-coupled-step`. A run that leaves the range of a temperature, pressure, volume or damage index,
+  that makes energy from nothing or comes to a value that is no number has no result: every
+  command ends with exit code 2 and names the attachment, the value and its range. `run` keeps the rows up to there.
+  Machines without attachments have the last two checks as well.
+  Reduce the step and repeat near reversals, impacts or stiff contacts: a stable run is not yet an exact one.
 - For each nominal cycle figure and check, read `numerical_method` and `sampling_error` beside
   the value and its unit. `unchanged` means equal sampled runs. `richardson` uses the observed
   order, `spread` uses the observed variation and `unresolved` means the runs could not decide.

@@ -298,6 +298,8 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("part-placed", &["ratings.part_place_tolerance_m"]),
     ("brake-holds-alone", &["motor.brake_torque_nm"]),
     ("brake-reserve", &["motor.brake_torque_nm"]),
+    ("attachment-wear", &["ratings.required_life_h"]),
+    ("attachment-damage", &["ratings.required_life_h"]),
     ("stand-first-mode", &["ratings.stand_min_frequency_hz"]),
     ("strut-buckling", &["strength.strut"]),
     ("strut-tension", &["strength.strut"]),
@@ -343,6 +345,7 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("drive-trip", &[]),
     ("stopping-distance", &["ratings.max_stopping_distance_m"]),
     ("stop-dc-link", &["ratings.dc_link_overvoltage_v"]),
+    ("brake-work", &["ratings.brake_max_work_j"]),
 ];
 
 /// The unit of the value and the limit of each check `analysis::verdicts` makes itself, as the CSV writes it ("1": a
@@ -386,6 +389,8 @@ pub const UNITS: &[(&str, &str)] = &[
     ("part-placed", "m"),
     ("brake-holds-alone", "N m"),
     ("brake-reserve", "N m"),
+    ("attachment-wear", "m"),
+    ("attachment-damage", "1"),
     ("stand-first-mode", "Hz"),
     ("strut-buckling", "1"),
     ("strut-tension", "1"),
@@ -424,6 +429,7 @@ pub const UNITS: &[(&str, &str)] = &[
     ("drive-trip", "1"),
     ("stopping-distance", "m"),
     ("stop-dc-link", "V"),
+    ("brake-work", "J"),
 ];
 
 /// The unit of a verdict's value and limit: `UNITS`, m/s for "motor-speed" of a linear motor, and for a machine's own
@@ -596,7 +602,9 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 ///   guide's moment ratings are missing: the row is then of the force alone;
 /// - "self-collision" where the machine has no two parts not joined at its start pose and the config has its limit,
 ///   `profile.min_clearance_m` (which every config that runs has);
-/// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop: they are
+/// - "attachment-wear" and "attachment-damage" of a shaft attachment with `damage` but without the limit or the life;
+/// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop, and per braked
+///   motor "brake-work" where it rates the brake's (`ratings.brake_max_work_j`): they are
 ///   judged by `sim-cli stop` (`stop::study`) alone.
 ///
 /// A check none of whose ratings the config has is not listed: it is not asked for.
@@ -703,6 +711,17 @@ pub fn not_judged<'a>(
             detail: String::new(),
         });
     }
+    for (i, motor, limits) in crate::coupling::wear_limits(cfg, machine.as_ref())? {
+        let checks = [("attachment-wear", "max_wear_m"), ("attachment-damage", "max_damage")];
+        for ((check, key), limit) in checks.into_iter().zip(limits) {
+            let detail = match limit {
+                None => format!("coupling.{i}.effects.damage.{key}"),
+                Some(_) if cfg.get("ratings.required_life_h").is_err() => "ratings.required_life_h".into(),
+                Some(_) => continue,
+            };
+            out.push(NotJudged { check, motor: Some(motor), reason: "not-judged-missing", detail });
+        }
+    }
     let stop_rated =
         ["ratings.max_stopping_distance_m", "ratings.max_stopping_angle_rad"].iter().any(|k| cfg.get(k).is_ok());
     if stop_rated {
@@ -716,6 +735,16 @@ pub fn not_judged<'a>(
             out.push(NotJudged {
                 check: "stop-dc-link",
                 motor: None,
+                reason: "not-judged-stop-only",
+                detail: String::new(),
+            });
+        }
+    }
+    for (k, motor) in machine.motors().iter().enumerate() {
+        if crate::catalog::motor_config(cfg, motor.id)?.get("ratings.brake_max_work_j").is_ok() {
+            out.push(NotJudged {
+                check: "brake-work",
+                motor: Some(k),
                 reason: "not-judged-stop-only",
                 detail: String::new(),
             });

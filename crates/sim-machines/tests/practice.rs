@@ -397,20 +397,95 @@ fn bounded(entry: &MachineEntry, line: &str) -> Config {
     sim_components::load_config(entry, &text).unwrap()
 }
 
+/// The single axis of the hand values with every loss off, so that its holding brake alone stops it.
+fn braked_alone(mut cfg: Config) -> Config {
+    machine_single_axis::HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    let effects: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
+    for effect in effects {
+        let on = ["payload", "gravity", "holding_brake", "velocity_feedforward", "torque_feedforward"];
+        cfg.set(&format!("effects.{effect}"), on.contains(&effect.as_str()).into()).unwrap();
+    }
+    cfg
+}
+
+/// The mass that axis moves with this payload, rotor and pulleys with it: the force it takes to accelerate at 1 m/s^2.
+fn moved_mass(cfg: &Config, payload: f64) -> f64 {
+    let mut cfg = cfg.clone();
+    cfg.set("mass.payload_kg", payload.into()).unwrap();
+    let machine = (find("single-axis").unwrap().build)(&cfg).unwrap();
+    let (mut still, mut moving) = ([0.0], [0.0]);
+    machine.feedforward_torque(&[0.5], &[0.0], &mut still);
+    machine.feedforward_torque(&[0.5], &[1.0], &mut moving);
+    (moving[0] - still[0]) * 250.0
+}
+
+/// What the holding brake takes by slipping is all the energy there is to take: lying, m v^2 / 2 of what moves (about 8 kg at
+/// 1 m/s, 4 J); upright what the 4 + 2 kg give on the way down as well, 6 * 9.80665 * d for the d the stop travels, and
+/// less it on the way up. It is judged against ratings.brake_max_work_j where the config has it, else said to be unjudged.
+#[test]
+fn a_brake_s_work_is_the_energy_it_stops() {
+    let entry = find("single-axis").unwrap();
+    let zero = sim_components::StopCategory::Zero;
+    for incline in [0.0f64, 90.0] {
+        let mut cfg = braked_alone(entry.config());
+        cfg.set("geometry.incline_deg", incline.into()).unwrap();
+        let mass = moved_mass(&cfg, 2.0);
+        let study = sim_components::stop::study(entry, &cfg, zero, 0).unwrap();
+        for stop in &study.stops {
+            let (v, d) = (stop.trigger_rates[0], stop.tool_distance);
+            let hand = 0.5 * mass * v * v - 6.0 * 9.80665 * incline.to_radians().sin() * d * v.signum();
+            let work = stop.brake_work[0].unwrap();
+            assert!(
+                v.abs() > 0.7 && (work - hand).abs() < 0.01 * hand,
+                "{incline}: {work} J, by hand {hand}: {stop:?}"
+            );
+        }
+        let most = study.stops.iter().map(|s| s.brake_work[0].unwrap()).fold(0.0, f64::max);
+        assert!(study.verdicts.iter().all(|v| v.check != "brake-work"));
+        let found = |cfg: &Config| sim_components::stop::findings(entry, cfg, zero, 0, false).unwrap();
+        let bare = found(&cfg);
+        let row = bare.rows.iter().find(|r| r.quantity == "stop_brake_work").unwrap();
+        assert_eq!((row.value, row.limit, row.ok), (most, None, None));
+        let note = |f: &Findings, key: &str| f.notes.iter().find(|n| n.0 == key).map(|n| n.1.clone());
+        assert_eq!(note(&bare, "stop-no-brake-work-limit").as_deref(), Some("m"), "{}", bare.csv());
+        assert_eq!(note(&bare, "stop-brake-delay-counted").as_deref(), Some("brake.engage_delay_s = 0.03"));
+        for (share, ok) in [(1.01, true), (0.99, false)] {
+            set_config_text(entry, &mut cfg, &format!("ratings.brake_max_work_j = {}", share * most)).unwrap();
+            let judged = found(&cfg);
+            let row = judged.rows.iter().find(|r| r.quantity == "stop_brake_work").unwrap();
+            assert_eq!((row.value, row.ok), (most, Some(ok)), "{}", judged.csv());
+            assert_eq!(note(&judged, "stop-no-brake-work-limit"), None);
+        }
+    }
+}
+
+/// A brake without a delay is counted as holding at once, and the study says that it lacks one; an axis without a brake has
+/// neither to say. The switch on is the config's own word: nothing to say either.
+#[test]
+fn a_stop_says_what_it_takes_for_the_brake_s_delay() {
+    let entry = find("single-axis").unwrap();
+    let said = |texts: &[&str]| {
+        let mut cfg = braked_alone(entry.config());
+        texts.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
+        sim_components::stop::with_brake_delay(entry, &cfg).unwrap().1
+    };
+    assert_eq!(
+        said(&["brake.engage_delay_s = 0.0"]),
+        Some(("stop-brake-no-delay", "brake.engage_delay_s".to_string()))
+    );
+    assert_eq!(said(&["effects.holding_brake = false"]), None);
+    assert_eq!(said(&["effects.brake_delay = true"]), None);
+}
+
 /// The single axis stopped by its holding brake alone (category 0, every loss off): M = 1 N m on the motor is 1 * 5 / 0.02 =
 /// 250 N on the carriage. Moved: 4 kg + 2 kg + ((0.3e-4 + the belt's and pulleys' share) kg m^2) * (5 / 0.02)^2, taken here
 /// from the model's own inertia for the config's and for the heaviest payload. The worst within the bounds is the heaviest
 /// payload, 4 kg, with the brake at 0.8 of its torque and the longest delay, 60 ms in place of 30: t = delay + (v - 0.01) m / F.
+/// The switch effects.brake_delay is off, as shipped: a stop takes the delay all the same, and says so.
 #[test]
 fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = bounded(entry, "mass.payload_kg = [1.0, 4.0]");
-    machine_single_axis::HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
-    let effects: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
-    for effect in effects {
-        let on = ["payload", "holding_brake", "brake_delay", "velocity_feedforward", "torque_feedforward"];
-        cfg.set(&format!("effects.{effect}"), on.contains(&effect.as_str()).into()).unwrap();
-    }
+    let cfg = braked_alone(bounded(entry, "mass.payload_kg = [1.0, 4.0]"));
     let zero = sim_components::StopCategory::Zero;
     let nominal = sim_components::stop::study(entry, &cfg, zero, 0).unwrap();
     let case = sim_components::stop::worst_case(entry, &cfg, zero, 0, &nominal).unwrap();
@@ -419,16 +494,7 @@ fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
     assert!((case.longest.trigger_rates[0].abs() - 1.).abs() < 0.01);
     assert_eq!(case.longest.held_share, 1.);
     assert!((case.longest.brake_after.unwrap() - 0.06).abs() < 0.0001);
-    // The force it takes to accelerate at 1 m/s^2 is the moved mass.
-    let mass = |payload: f64| {
-        let mut cfg = cfg.clone();
-        cfg.set("mass.payload_kg", payload.into()).unwrap();
-        let machine = (entry.build)(&cfg).unwrap();
-        let (mut still, mut moving) = ([0.0], [0.0]);
-        machine.feedforward_torque(&[0.5], &[0.0], &mut still);
-        machine.feedforward_torque(&[0.5], &[1.0], &mut moving);
-        (moving[0] - still[0]) * 250.0
-    };
+    let mass = |payload: f64| moved_mass(&cfg, payload);
     assert!(mass(2.0) > 7.875 && mass(2.0) < 8.5 && (mass(4.0) - mass(2.0) - 2.0).abs() < 1e-9, "{}", mass(2.0));
     let hand = |payload: f64, brake: f64, delay: f64| delay + 0.99 * mass(payload) / (250.0 * brake);
     let as_it_is = nominal.stops.iter().map(|s| s.time).fold(0.0, f64::max);

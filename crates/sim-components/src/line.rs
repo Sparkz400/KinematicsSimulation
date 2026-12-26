@@ -1126,6 +1126,11 @@ impl Running {
         }
     }
 
+    /// Refuses the line's run once one of its machines' has no result (`Sim::check`).
+    pub fn check(&self) -> Result<(), ConfigError> {
+        self.placed.iter().try_for_each(|p| p.sim.check())
+    }
+
     /// What the line came to so far.
     pub fn outcome(&mut self) -> Outcome {
         let time = self.time();

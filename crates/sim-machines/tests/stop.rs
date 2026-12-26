@@ -224,7 +224,8 @@ fn a_cycle_of_over_a_minute_is_studied_to_its_end() {
 
 /// A machine that no longer travels but rings is followed until its swing stays within the standstill window, beyond the
 /// time a travelling one gets (3.1 s here): the Delta H4 with twice its largest payload inertia and its least friction and
-/// damping turns its tool to and fro by more than 1 mrad for 3.7 s. It was `ended: false`, as at the machine's worst corner
+/// damping, its brakes holding at once (30 ms more of the drives damp it to 3.0 s), turns its tool to and fro by more than
+/// 1 mrad for 3.7 s. It was `ended: false`, as at the machine's worst corner
 /// (3.004 s), where `safety` gave no distance.
 #[test]
 fn a_ringing_tool_is_followed_until_it_stands() {
@@ -242,6 +243,7 @@ fn a_ringing_tool_is_followed_until_it_stands() {
         "motor.friction_viscous_nm_s_rad = 1.2e-4",
         "motor.friction_breakaway_nm = 0.05",
         "gearbox.no_load_torque_nm = 0.7",
+        "brake.engage_delay_s = 0.0",
     ] {
         cfg.set_text(edit).unwrap();
     }

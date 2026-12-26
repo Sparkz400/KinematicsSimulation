@@ -1,10 +1,17 @@
-# Open in the round for 1.2.1
+# Open after 1.2.1
 
 What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chosen or left out, with its size, is in
 [estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left to run or decide (state of
-26 December 2026). What the round did is in the last section of [PROGRESS.md](PROGRESS.md).
+26 December 2026, `main` at d3f1ff17; 1.2.1 was released that day). What each round did is in
+[PROGRESS.md](PROGRESS.md).
 
-## Open from this round and the one for 1.2.0
+## Before the next version
+
+- Run "Packages" and "Publish Python" by hand: the files for Linux on ARM64 and the wheel for macOS on Intel were never
+  built. The first arm64 .deb has no published one to upgrade from.
+- Run "Fuzz" by hand: its targets `files`, `bundle`, `plcopen` and `glb` took a few hundred changed files each on Windows, without the sanitizer; they ran on no runner yet.
+
+## Open from the rounds for 1.2.0 and 1.2.1
 
 - Measure the revised T-gantry gain on hardware. The 0.029 N m s/rad setting kept at least 35.55° and 9.31 dB
   in both supplied variants over the individual active bounds and the eight belt and gearbox corners.

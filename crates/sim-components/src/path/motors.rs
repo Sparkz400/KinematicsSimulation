@@ -61,6 +61,9 @@ pub struct PlanLimits {
     /// nothing binds. No entry: none.
     #[serde(default)]
     pub cycle: Vec<[f64; 2]>,
+    /// Per motor the inertia its shaft attachments (`[[coupling]]`) add to the rigid model's, kg m^2; no entry: none.
+    #[serde(default)]
+    pub attached: Vec<f64>,
 }
 
 /// What `speed_kept_of` takes of one motor's loop and drive: the loop's integral gain (N m per rad), the share of the
@@ -128,6 +131,7 @@ impl PlanLimits {
             speed_kept: SPEED_KEPT,
             loops: Vec::new(),
             cycle: Vec::new(),
+            attached: Vec::new(),
         }
     }
 
@@ -146,7 +150,7 @@ impl PlanLimits {
         }
         let trains = machine.trains(pose);
         let jerks = crate::control::motor_jerks(machine, pose);
-        crate::control::rigid_inertias(machine, pose)
+        crate::control::inertias_with(machine, pose, &self.attached)
             .iter()
             .zip(&self.loops)
             .enumerate()
@@ -517,8 +521,13 @@ fn motor_limits<'a>(
             let dir = &piece.at(piece.length() * i as f64 / 8.0)[1];
             for m in 0..hold.len() {
                 vel.push((turn.iter().map(|per_axis| per_axis[m]).collect(), drives[m].max_speed));
+                let more = plan.attached.get(m).copied().unwrap_or(0.0);
                 rows.push((
-                    per_acc.iter().map(|per_axis| per_axis[m] - hold[m]).collect::<Vec<f64>>(),
+                    per_acc
+                        .iter()
+                        .zip(&turn)
+                        .map(|(per_axis, turn)| per_axis[m] - hold[m] + more * turn[m])
+                        .collect::<Vec<f64>>(),
                     hold[m].abs(),
                     m,
                 ));

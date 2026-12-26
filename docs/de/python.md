@@ -19,7 +19,7 @@ einen MCP-Server für LLM-Clients ([MCP-Server](../mcp.md), englisch).
 pip install kinematics-sim
 ```
 
-Auf PyPI liegen die Wheels jeder Release für Windows, Linux (x86-64) und macOS (Apple Silicon); das Extra `mcp`
+Auf PyPI liegen die Wheels jeder Release für Windows, Linux (x86-64) und macOS (Apple Silicon), nach 1.2.1 auch für Linux auf ARM64 und macOS auf Intel; das Extra `mcp`
 gibt es dort ab 1.1.0. Für den Stand des Repositorys wird das Wheel dort gebaut und installiert:
 
 ```bash
@@ -110,7 +110,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `global_sensitivity(cfg, method="morris", samples=None, seed=1, groups=None, results=None)` | alle Werte aus `[bounds]` zugleich, je Ergebnis nach Einfluss geordnet: `result`, `rank`, `parameter` und `mu_star`, `mu`, `sigma` (Morris) oder `first`, `first_low`, `first_high`, `total`, `total_low`, `total_high` (Sobol) | `sim-cli sensitivity --method morris\|sobol` |
 | `replay(cfg, trace_file=, map_file=None)` | die Sollwerte eines Traces durch den Simulator: je Motor Moment und Schleppfehler auseinander (Effektivwert, Spitze) und `overlay`, gemessen und simuliert nebeneinander | `sim-cli replay [--out DATEI]` |
 | `compare(cfg, effect=, signals=None)` | der Zyklus mit `effects.<effect>` an und aus: `time`, `<id>.on`, `<id>.off` und `differences` (`signal`, `unit`, `peak_difference`, `rms_difference`) | `sim-cli compare [--differences DATEI]` |
-| `report(cfg, path, bands=False, lang="en", numerics=False)` | der Auslegungsbericht als PDF (ein Pfad auf .pdf) oder HTML; gibt zurück, ob jede Prüfung bestand | `sim-cli report` |
+| `report(cfg, path, bands=False, lang="en", numerics=False)` | der Auslegungsbericht als PDF (ein Pfad auf .pdf) oder HTML (.html, .htm); gibt zurück, ob jede Prüfung bestand | `sim-cli report` |
 | `check_dataset(path)` | was einen Datensatz-Ordner vom Veröffentlichen abhält, ein Text je Problem; leer: bereit | `sim-cli check-dataset` |
 | `fmu(cfg, path, binaries=[...], fmi=2, lang="en")` | die Maschine als FMU nach FMI 2.0 oder 3.0 ([FMI](fmi.md)) mit den genannten sim-fmi-Binärdateien (`cargo build -p sim-fmi --release` baut die dieser Plattform) | `sim-cli fmu [--binary DATEI]` |
 | `diagnose(cfg, report=None, lang="en")` | welches Signal die Einträge `[[fault]]` der Konfiguration am besten zeigt und wo darin man hinsehen muss, aus dem Zyklus mit ihnen und ohne sie: `signals`, `place`, `expected`, `sentences`; eine Aufzeichnung wird nicht gelesen | `sim-cli diagnose` |

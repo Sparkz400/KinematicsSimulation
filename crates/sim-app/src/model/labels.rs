@@ -238,7 +238,9 @@ pub(super) const SENSITIVITY_KEYS: [&str; 6] = [
 pub(super) const OPTIMISED_KEYS: [&str; 3] = ["ui-analysis-setting", "ui-analysis-before", "ui-analysis-after"];
 
 /// Every check a cycle can be judged by (`verdicts`); each has a label "check-<name>".
-pub const CHECKS: [&str; 104] = [
+pub const CHECKS: [&str; 106] = [
+    "attachment-damage",
+    "attachment-wear",
     "balancer-stroke",
     "balancer-rope",
     "brake-holds-alone",

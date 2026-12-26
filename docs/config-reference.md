@@ -157,7 +157,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `frame_stretch` | the crank and cam machines (read by the toggle press) | on | The press frame stretches under the press force, a spring in series with the part (`frame.stretch_stiffness_n_m`): the ram stops short of the links' bottom by F / k, signal `frame.deflection`, check `frame-deflection` |
 | `hard_stops` | T E S | on | Spring-damper stops beyond both ends of each stroke |
 | `holding_brake` | T E S | on | Motor holding brakes that act while the drives are disabled, in the elastic and in the rigid model |
-| `brake_delay` | T E S | off | The holding brakes engage `brake.engage_delay_s` after they are asked to hold (the torque off, or the end of a category 1 stop) and release `brake.release_delay_s` after they are asked to let go; a hanging axis sags while its brake engages. Off: at once, as before. Optional in a config file (off) |
+| `brake_delay` | T E S | off | The holding brakes engage `brake.engage_delay_s` after they are asked to hold (the torque off, or the end of a category 1 stop) and release `brake.release_delay_s` after they are asked to let go; a hanging axis sags while its brake engages. Off: at once in the simulation; the studies `stop` and `safety` and the mains outage of `networks` count the delay all the same and say so. Optional in a config file (off) |
 | `temperature` | T E S | off | Scale factors on friction and belt stiffness, set by hand in `[temperature]`; not used while `thermal_feedback` is on |
 
 **Drive and control**
@@ -981,6 +981,7 @@ What the parts allow. `sim-cli verdicts` judges a cycle against these. **A ratin
 | `settling_tolerance_m` | T E S | m | How far the tool's place (its axes in m) may be from its target in the second half of a dwell | `settling` | choice |
 | `max_stopping_distance_m` | none | m | How far the tool may travel after a stop at the worst moment of the cycle or path (`sim-cli stop`: the farthest it gets from where it was at the trigger, over the axes in m). Fails too where a stop has not ended within its horizon (see the model reference). Any config may add it | `stopping-distance` (in `sim-cli stop`, not in `verdicts`) | – |
 | `max_stopping_angle_rad` | none | rad | As `max_stopping_distance_m` on a machine without an axis in m (the tool distance is then in rad). Any config may add it | `stopping-distance` (in `sim-cli stop`) | – |
+| `brake_max_work_j` | none | J | The work a holding brake may take by slipping in one emergency stop, from its data sheet (permissible friction or switching work; `ratings.<motor>.brake_max_work_j` for one motor's own). No table in `catalog/` prints it, so without the key the work is given and not judged. Any config may add it | `brake-work` (in `sim-cli stop`, not in `verdicts`) | – |
 | `max_positioning_error_m` / `max_positioning_error_rad` | none | m / rad | The largest positioning accuracy A of the axes in m (`sim-cli accuracy`); on a machine without an axis in m the axes in rad against the `_rad` key. 0 or absent: not judged. Any config may add it | `positioning-accuracy` | – |
 | `max_repeatability_m` / `max_repeatability_rad` | none | m / rad | The largest repeatability R, chosen as the positioning limit above | `positioning-repeatability` | – |
 | `settling_tolerance_rad` | arms, table, D4, cable-spatial | rad | How far the tool's turn (its axes in rad: an arm's joints or orientation, the SCARA's and the D4's c, the table) may be from its target then, apart from the place: metres and radians are not added. Any config may add it | `settling-angle` | arm 3 mrad in joints, 5 mrad in tool space; SCARA 1 mrad (2 in tool space); table 0.2 mrad; palletiser and D4 5 mrad; cable-spatial 2 mrad; estimates |
@@ -2502,7 +2503,7 @@ names it with its value. `--bands` draws the estimates between the bounds of the
 | `safety.field_height_m` | 0.3 | Height of a scanner's field over the floor, at most 1 m and at least 15 (d - 0.05 m) |
 | `safety.guard_reach_m` | 0.85 | How far a hand reaches through the guard's opening (ISO 13857); the default is an arm to the shoulder, for openings of 40 to 120 mm. 0: no openings |
 | `safety.curtain_top_m` | 0.0 | Height of a light curtain's upper edge over the floor, at least 0.9; 0: not given, reaching over it is not judged and the result says so |
-| `safety.hazard_height_m` | – | Height of the hazard zone's upper edge; left out, the height that asks for most |
+| `safety.hazard_height_m` | 0.0 | Height of the hazard zone's upper edge; 0: not given, the height that asks for most counts and the result says so |
 | `safety.supplement_z_m` | 0.0 | What the makers of the device and of the measuring instrument ask for on top |
 | `safety.device_response_s`, `safety.controller_response_s`, `safety.drive_response_s` | 0.015, 0.03, 0.01 | Response times, added to the machine's own stop |
 | `safety.stop_category` | 1 | 0, 1 or 2 (IEC 60204-1), as `sim-cli stop --category` |

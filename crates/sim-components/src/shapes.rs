@@ -3,6 +3,7 @@
 //! and the envelope of traces. For the app's views and `sim-cli modes --shapes` and `workspace`. No machine is named:
 //! everything comes through the `Machine` interface and the config.
 
+use crate::ability::{Limit, limits, turns};
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
 
 /// A complex number as [re, im].
@@ -357,7 +358,10 @@ pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result
     crate::analysis::heavy("mode_views");
     let machine = build(entry, config)?;
     let told = machine.mode_shapes(pose);
-    if told.is_empty() {
+    let resolved = crate::catalog::resolve(entry, config)?;
+    // A shaft attachment's: it moves nothing of the machine's own, so it has no shape.
+    let attached = crate::attachment_modes(&resolved, machine.as_ref())?;
+    if told.is_empty() && attached.is_empty() {
         return Ok(Vec::new());
     }
     let modes: Vec<sim_core::Mode> = told.iter().map(|(mode, _)| *mode).collect();
@@ -366,7 +370,6 @@ pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result
     // from too: at rest a gear with play passes nothing, one with lost motion next to nothing, one a weight has wound up
     // is on K2 or K3 (the URDF arm's lowest mode at 9.1 Hz for 7.1), and a stuck guide is a spring to ground. The H4's
     // amplifier keeps its play: its `modes` leave it out of the arms' modes, as the play does.
-    let resolved = crate::catalog::resolve(entry, config)?;
     let mut engaged = crate::linear::in_motion(&resolved)?;
     if resolved.bool("effects.gearbox_stiffness_curve").is_ok() {
         engaged.set("effects.gearbox_stiffness_curve", false.into())?;
@@ -410,7 +413,17 @@ pub fn mode_views(entry: &MachineEntry, config: &Config, pose: &[f64]) -> Result
             stiffness: shares.next().unwrap_or_default(),
         }
     });
-    Ok(views.collect())
+    let mut views: Vec<ModeView> = views.collect();
+    views.extend(attached.iter().map(|mode| ModeView {
+        hz: mode.hz,
+        damping: mode.damping,
+        linear: None,
+        from_machine: false,
+        shape: ShownMode { pose: pose.to_vec(), hz: mode.hz, re: vec![0.0; n], im: vec![0.0; n] },
+        stiffness: Vec::new(),
+    }));
+    views.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+    Ok(views)
 }
 
 /// The shape `x` of the linearised model as a `ShownMode`, scaled by how far it moves the tool (see `mode_views`).
@@ -482,10 +495,11 @@ fn shares(
 }
 
 /// The largest acceleration the motors can give the tool at `pose` in its worst direction, m/s^2: with T = A a + g the
-/// rigid model's motor torques (`Machine::feedforward_torque`, linear in the acceleration a of the axes in metres) and
-/// `peak` each motor's peak torque, motor k holds |g_k| + |A_k . d| a <= peak_k for a direction d; its worst is d along
-/// its row A_k, so a = min over k of (peak_k - |g_k|) / |A_k|. 0 where a motor cannot even hold the tool there.
-pub fn worst_acceleration(machine: &dyn Machine, pose: &[f64], peak: &[f64]) -> f64 {
+/// rigid model's motor torques (`Machine::feedforward_torque`, linear in the acceleration a of the axes in metres), over
+/// what the gearing passes on (`Limit`), and T_k the highest torque of motor k, it holds |g_k| + |A_k . d| a <= T_k for a
+/// direction d; its worst is d along its row A_k, so a = min over k of (T_k - |g_k|) / |A_k|. 0 where a motor cannot even
+/// hold the tool there.
+pub fn worst_acceleration(machine: &dyn Machine, pose: &[f64], limits: &[Limit]) -> f64 {
     let (axes, motors) = (machine.axes(), machine.motors().len());
     let mut hold = vec![0.0; motors];
     machine.feedforward_torque(pose, &vec![0.0; axes.len()], &mut hold);
@@ -495,13 +509,13 @@ pub fn worst_acceleration(machine: &dyn Machine, pose: &[f64], peak: &[f64]) -> 
         let mut acc = vec![0.0; axes.len()];
         acc[j] = 1.0;
         machine.feedforward_torque(pose, &acc, &mut torque);
-        (0..motors).for_each(|k| rows[k] += (torque[k] - hold[k]).powi(2));
+        let turns = turns(machine, pose, j);
+        for (k, limit) in limits.iter().enumerate() {
+            rows[k] += limit.asks(torque[k] - hold[k], turns[k]).powi(2);
+        }
     }
-    (0..motors)
-        .filter(|&k| rows[k] > 0.0)
-        .map(|k| (peak.get(k).copied().unwrap_or(0.0) - hold[k].abs()) / rows[k].sqrt())
-        .fold(f64::INFINITY, f64::min)
-        .max(0.0)
+    let motor = |(k, limit): (usize, &Limit)| (limit.torque - limit.asks(hold[k], 0.0).abs()) / rows[k].sqrt();
+    limits.iter().enumerate().filter(|(k, _)| rows[*k] > 0.0).map(motor).fold(f64::INFINITY, f64::min).max(0.0)
 }
 
 /// A horizontal slice through what the machine reaches, at height `z` of its third axis (`workspace_slice`).
@@ -515,7 +529,7 @@ pub struct Slice {
     pub n: usize,
     /// Per node, row after row (j outer): the condition number (`Machine::condition`; `INFINITY` out of reach of the
     /// kinematics), whether the machine goes there (`Machine::unreachable` has nothing against it), and the largest
-    /// acceleration in the worst direction (`worst_acceleration`, with each motor's `peak` torque; NaN out of reach).
+    /// acceleration in the worst direction (`worst_acceleration`, with each motor's limits; NaN out of reach).
     pub condition: Vec<f64>,
     pub goes: Vec<bool>,
     pub acceleration: Vec<f64>,
@@ -535,7 +549,7 @@ pub fn slice_pose(machine: &dyn Machine, z: f64) -> Option<Vec<f64>> {
 
 /// The slice at `z` with `n` nodes a side (see `Slice`); the axes beyond the third at the middle of their ranges
 /// (`slice_pose`, which also says when there is none).
-pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) -> Option<Slice> {
+pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, limits: &[Limit]) -> Option<Slice> {
     crate::analysis::heavy("workspace_slice");
     let mut pose = slice_pose(machine, z)?;
     let axes = machine.axes();
@@ -551,7 +565,7 @@ pub fn workspace_slice(machine: &dyn Machine, z: f64, n: usize, peak: &[f64]) ->
             slice.condition.push(condition);
             slice.goes.push(machine.unreachable(&pose, 0.0).is_none());
             slice.acceleration.push(if condition.is_finite() {
-                worst_acceleration(machine, &pose, peak)
+                worst_acceleration(machine, &pose, limits)
             } else {
                 f64::NAN
             });
@@ -570,8 +584,8 @@ pub struct Workspace {
     pub limit: f64,
 }
 
-/// The slice at `z` (the middle of the third axis's range without it) with `n` nodes a side, each motor at its own drive's
-/// peak torque. Refused for a machine without a map (`slice_pose`) and for a `z` outside the third axis's range.
+/// The slice at `z` (the middle of the third axis's range without it) with `n` nodes a side, each motor at its
+/// own limits (`ability::limits`). Refused for a machine without a map (`slice_pose`) and for a `z` outside the third axis's range.
 pub fn workspace(entry: &MachineEntry, cfg: &Config, z: Option<f64>, n: usize) -> Result<Workspace, ConfigError> {
     let sim = crate::Sim::new(entry, cfg)?;
     let none = || ConfigError::Part("workspace-none", entry.id.to_string());
@@ -581,8 +595,7 @@ pub fn workspace(entry: &MachineEntry, cfg: &Config, z: Option<f64>, n: usize) -
     if !(third.min..=third.max).contains(&z) {
         return Err(ConfigError::Part("workspace-z", format!("z {z}, {} to {}", third.min, third.max)));
     }
-    let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
-    let slice = workspace_slice(sim.machine.as_ref(), z, n, &peak).ok_or_else(none)?;
+    let slice = workspace_slice(sim.machine.as_ref(), z, n, &limits(&sim)).ok_or_else(none)?;
     Ok(Workspace { slice, z, axes, limit: cfg.f64("ratings.max_condition_number").unwrap_or(10.0) })
 }
 

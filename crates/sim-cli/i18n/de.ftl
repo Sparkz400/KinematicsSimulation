@@ -1,7 +1,15 @@
 cli-error-unknown-machine = Unbekannte Maschine: { $arg }
+cli-error-no-machine = Dieser Befehl braucht eine Maschine mit ihrem Namen oder --machine-file DATEI. `sim-cli list` nennt die Maschinen, `sim-cli help { $arg }` die Optionen.
+cli-error-surplus = Dieses Wort ist eines mehr, als der Befehl nimmt: { $arg }
+cli-error-ending = Die Endung der Datei passt nicht zu dem, was hineingeschrieben wird: { $arg }
+cli-error-choice = Dieser Wert ist keiner von denen, die es gibt: { $arg }
+cli-error-one-per-axis = Je Achse der Maschine wird ein Wert gebraucht: { $arg }
+cli-error-trajectory = Diese Zeile der Trajektorie ist nicht lesbar. Sie nimmt die Zeit in Sekunden und je Achse eine Position, mit Kommas dazwischen, oder mit Semikolons, wo die Dezimalzahlen ein Komma haben: { $arg }
+cli-error-config-is-machine = Diese Datei ist eine eigene Maschine und keine Konfiguration einer anderen; mit --machine-file anstelle der Maschine angeben: { $arg }
+cli-error-motor-index = --motor nimmt die Nummer eines der Motoren, eine ganze Zahl von 0 bis { $arg }
 cli-error-bad-argument = Dieses Argument ist nicht lesbar: { $arg }
 cli-error-unknown-option = Diese Option kennt der Befehl nicht: { $arg }
-cli-error-missing-value = Dieser Option fehlt ihr Wert: { $arg }
+cli-error-missing-value = Diese Option wird gebraucht, mit einem Wert dahinter: { $arg }
 cli-error-conflict = Von diesen Optionen kann nur eine zugleich angegeben werden: { $arg }
 cli-error-io = Dateifehler: { $arg }
 cli-error-empty-trace = Kein Messwert in dieser Aufzeichnung, nur eine Kopfzeile oder nichts: { $arg }
@@ -45,6 +53,7 @@ cli-part-capsule = Kapsel { $arg }
 cli-run-clearance = Lauf: kleinster Abstand zu den Hindernissen { $arg } mm
 cli-run-contact = Lauf: erste Berührung eines Hindernisses (Name: Zeit, Geschwindigkeit des Werkzeugs, Lage) { $arg }
 cli-run-impact = Lauf: größte Kontaktkraft, Kontaktkraft jetzt und Aufprallenergie { $arg }
+cli-modes-attached = Die Eigenfrequenzen der Wellenanbauten bei gehaltenen Rotoren sind dabei: { $arg }
 cli-run-fault = Lauf: die Antriebe haben abgeschaltet (Überwachung: Motor, Zeit; Störreaktion je Motor) { $arg }
 cli-run-stopping = Lauf: Anhalteweg je Achse ab der Abschaltung (die Maschine stand um) { $arg }
 cli-fault-line = Fehler: konfiguriert (Teil Art, Schwere jetzt ab Start) { $arg }
@@ -53,6 +62,7 @@ cli-fault-from = ab
 cli-fault-not-begun = Fehler: der Lauf endete, bevor er begann
 cli-fault-undetected = Fehler: keine Antriebsüberwachung hat ausgelöst
 cli-fault-detected = Fehler: erkannt durch (Überwachung: Motor, Zeit nach seinem Start; Anhalteweg je Achse, die Maschine stand um) { $arg }
+cli-analyze-tripped = Die Antriebe haben nach { $arg } s abgeschaltet: Die Zahlen enden dort und gelten nicht für einen ganzen Durchlauf (sim-cli verdicts nennt den Grund)
 cli-thermal-start-cold = Thermischer Start: kalt (Teile und Wicklungen bei den Temperaturen, mit denen der Lauf begann)
 cli-thermal-start-warm = Thermischer Start: warm, bei den Übertemperaturen, auf die der Zyklus einschwingt; größte Änderung einer Übertemperatur im gemessenen Durchlauf { $arg } K
 cli-thermal-start-unsettled = Thermischer Start: warm, aber in den Warmdurchläufen NICHT konvergiert, auch nicht über eine Periode von bis zu 3 Durchläufen; größte Änderung einer Übertemperatur im gemessenen Durchlauf { $arg } K
@@ -77,6 +87,13 @@ cli-sensitivity-zero = Nicht eingeordnet: { $arg } ist 0 und hat keinen Bereich 
 cli-sensitivity-runs = Für die globale Empfindlichkeit simulierte Zyklen: { $arg }
 cli-measure-first = Diese zuerst messen: { $arg }
 cli-hint-nearest = (meinten Sie { $arg }?)
+cli-hint-help = (`sim-cli help { $arg }` sagt, was er nimmt)
+cli-hint-list = (`sim-cli list` nennt die Maschinen; eine in einer Datei wird mit --machine-file DATEI angegeben)
+cli-hint-machine-file = (diese Maschine ist eine Datei: --machine-file { $arg })
+cli-hint-one-machine = (eine Maschine auf einmal: den Befehl für jede einmal geben)
+cli-hint-axis-index = (--axis nennt ein Bauteil des Katalogs; eine Achse der Maschine wird mit ihrer Nummer angegeben: --axis-index { $arg })
+cli-hint-set = (--set nimmt SCHLÜSSEL=WERT, etwa --set mass.payload_kg=3)
+cli-hint-version = (eine Konfiguration beginnt mit der Zeile format_version = { $arg })
 cli-hint-value = = { $arg }
 cli-hint-positive = = { $arg } (muss größer als 0 sein)
 cli-hint-non-negative = = { $arg } (darf nicht negativ sein)
@@ -593,6 +610,7 @@ cli-help-options-30 = --cable-chain NAME  Aus dem Katalog: Energiekette.
 cli-help-options-31 = --buffer NAME  Aus dem Katalog: Stoßdämpfer vor den Endanschlägen.
 cli-help-options-32 = --screw-bearing NAME  Aus dem Katalog: Lager für die Axialkraft einer Kugelgewindespindel.
 cli-help-options-33 = --rope NAME  Aus dem Katalog: Drahtseil, wo die Maschine ihre Last an Seilen trägt.
+cli-help-options-34 = Der Wert jeder Option darf auch hinter einem Gleichheitszeichen stehen: --time=0.5.
 cli-help-search-15 = --alternatives DATEI  Pareto-Auswahl nach Einbaumasse, Energie und Zykluszeit. Mit Preisliste zählt auch der Preis und nur vollständig bepreiste Varianten werden verglichen.
 cli-search-alternatives = Varianten mit vollständigen Zielwerten auf der Pareto-Front der bestandenen Prüfungen { $arg }. Die letzte Kennzahl misst die größte normierte Abweichung vom jeweils besten Wert.
 cli-help-search-14 = --part ART  Probiert statt der Motoren jedes Bauteil dieser Art im Katalog: coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable_chain, buffer, screw_bearing oder rope.

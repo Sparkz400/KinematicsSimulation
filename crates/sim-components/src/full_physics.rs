@@ -254,7 +254,7 @@ type Judged = (CycleLoad, Vec<Verdict>);
 
 fn run(entry: &MachineEntry, cfg: &Config) -> Result<Judged, ConfigError> {
     let mut sim = Sim::new(entry, cfg)?;
-    let load = analyse_cycle_with(&mut sim, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
     let judged = verdicts(cfg, &load)?;
     Ok((load, judged))
 }

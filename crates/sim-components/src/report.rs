@@ -544,7 +544,7 @@ pub fn make(
     if let Some(study) = &numerics {
         blocks.push(Block::Text(t("report-numerics-text")));
         let mut run = Sim::new(entry, &resolved)?;
-        let detailed = crate::analysis::analyse_cycle(&mut run).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+        let detailed = crate::analysis::analyse_cycle(&mut run).map_err(|e| run.told(e))?;
         blocks.push(Block::Text(t("audit-formulas")));
         if let Some(b) = detailed.budget {
             let mut rows = Vec::new();
@@ -1010,10 +1010,18 @@ fn rgb(c: (f64, f64, f64)) -> String {
     format!("rgb({},{},{})", (c.0 * 255.0) as u8, (c.1 * 255.0) as u8, (c.2 * 255.0) as u8)
 }
 
+/// The endings a report's file may have: PDF, and HTML under both its names.
+pub const ENDINGS: [&str; 3] = [".pdf", ".html", ".htm"];
+
 impl Report {
-    /// The file `path` is to hold: a PDF by its ending, else HTML. A logo a PDF cannot take is refused.
+    /// The file `path` is to hold: a PDF or HTML by its ending, any other refused (a .docx that holds HTML opens
+    /// nowhere). A logo a PDF cannot take is refused.
     pub fn file(&self, path: &str, lang: &str) -> Result<Vec<u8>, ConfigError> {
-        if !path.to_lowercase().ends_with(".pdf") {
+        let ending = path.to_lowercase();
+        if !ENDINGS.iter().any(|e| ending.ends_with(e)) {
+            return Err(ConfigError::Part("error-report-ending", path.into()));
+        }
+        if !ending.ends_with(".pdf") {
             return Ok(self.html(lang).into_bytes());
         }
         if self.blocks.iter().any(|b| matches!(b, Block::Picture(p) if p.pdf().is_none())) {

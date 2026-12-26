@@ -16,6 +16,15 @@ libfuzzer-sys = "=0.4.13"
 sim-core = { path = "../crates/sim-core" }
 sim-components = { path = "../crates/sim-components" }
 sim-machines = { path = "../crates/sim-machines" }
+sim-fmi = { path = "../crates/sim-fmi" }
+sim-opcua = { path = "../crates/sim-opcua" }
+# For the target glb alone, of Bevy what its reader works with: all of Bevy (the crate sim-app) does not compile on the
+# pinned nightly (E0391 in wesl 0.6.0).
+bevy = { version = "=0.20.1", default-features = false, features = ["bevy_mesh"], optional = true }
+gltf = { version = "=1.4.1", default-features = false, optional = true }
+
+[features]
+glb = ["dep:bevy", "dep:gltf"]
 
 [workspace]
 
@@ -81,6 +90,35 @@ bench = false
 [[bin]]
 name = "tables"
 path = "fuzz_targets/tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "files"
+path = "fuzz_targets/files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bundle"
+path = "fuzz_targets/bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plcopen"
+path = "fuzz_targets/plcopen.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "glb"
+path = "fuzz_targets/glb.rs"
+required-features = ["glb"]
 test = false
 doc = false
 bench = false

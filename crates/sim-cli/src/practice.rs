@@ -110,7 +110,7 @@ pub(super) fn calibrate(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let Some(path) = args.option("--poses") else {
         if args.option("--plan").is_none() {
-            return Err(Failure("cli-usage", String::new()));
+            return Err(Failure("cli-error-missing-value", "--plan | --poses".into()));
         }
         let table = calibration::plan(entry, &cfg, args.whole("--plan", 40, 5, 10_000)?)?;
         let mut out = output(args, "--out")?;
@@ -136,7 +136,7 @@ pub(super) fn measure(args: &Args, tr: &Translations) -> Result<(), Failure> {
         return Ok(());
     }
     let motors = machine.motors().to_vec();
-    let path = args.option("--trace").ok_or(Failure("cli-usage", String::new()))?;
+    let path = args.option("--trace").ok_or(Failure("cli-error-missing-value", "--plan | --trace".into()))?;
     let fit = load_trace(args, path, &motors, tr)?.trace;
     let checks: Vec<(String, Trace)> = args
         .options("--check")
@@ -272,7 +272,7 @@ pub(super) fn from_cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let plan = Plan::parse(&read(plan)?)?;
     let target = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
     if Path::new(target).extension().is_none_or(|e| e != "toml") {
-        return Err(Failure("cli-error-bad-argument", format!("--out {target} (.toml)")));
+        return Err(Failure("cli-error-ending", format!("--out {target} (.toml)")));
     }
     let id = Path::new(target).file_stem().and_then(|s| s.to_str()).unwrap_or("machine");
     let built = plan.build(&model, id)?;

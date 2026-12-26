@@ -189,8 +189,8 @@ The model calls `create_session {"name": "heavier", "machine": "t-gantry"}` and 
 `set_config_values {"session": "heavier", "values": {"mass.paylod_kg": 3.5}}` with a typo. The server refuses:
 
 ```text
-Error executing tool set_config_values: nothing was changed. mass.paylod_kg: Configuration value is missing:
-mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
+Error executing tool set_config_values: nothing was changed. mass.paylod_kg: Configuration has a value this
+machine does not know: mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
 ```
 
 It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavier"}`:
@@ -256,7 +256,7 @@ An agent with a shell (Claude Code, Cursor, Codex) can run `sim-cli` from a [rel
 - **Exit codes:** 0 when the command ran and everything it judged passes; 1 when it ran and printed a failing row
   (`verdicts`, `margins`, `stop`, `accuracy`, `report`): the table is whole, read it for which check says `FAIL`, and
   do not treat the 1 as a crash; 2 for a refused option, config, key or value, with one line on the error stream saying
-  what (`Configuration value is missing: mass.paylod_kg`, `This command has no such option: --band`). A result that is
+  what (`Configuration has a value this machine does not know: mass.paylod_kg`, `This command has no such option: --band`). A result that is
   `inf` or `nan` comes with a note on the error stream: the loop is unstable, `sim-cli margins MACHINE` measures it.
 - **Values:** `--set path=value` (repeatable, dotted path as in the [config reference](config-reference.md), a misspelt
   key is refused), `--config FILE` for a whole config, `--motor ARTICLE`, `--gearbox`, `--drive` for catalogue parts.

@@ -272,7 +272,7 @@ pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleL
     if let Some((_, load)) = kept().iter().find(|(k, _)| *k == key) {
         return Ok(load.clone());
     }
-    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = cycle_of(entry, cfg)?;
     let load = Arc::new(load);
     let mut kept = kept();
     kept.truncate(KEPT_CYCLES - 1);
@@ -280,12 +280,18 @@ pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleL
     Ok(load)
 }
 
+/// The cycle of `cfg` in a run of its own.
+fn cycle_of(entry: &MachineEntry, cfg: &Config) -> Result<CycleLoad, ConfigError> {
+    let mut sim = Sim::new(entry, cfg)?;
+    analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))
+}
+
 /// The cycle of a config, judged; `configured`: the config as it is, not one a search changed (`configured_cycle`).
 fn judged(entry: &MachineEntry, cfg: &Config, configured: bool) -> Result<Vec<Verdict>, ConfigError> {
     if configured {
         return verdicts(cfg, &*configured_cycle(entry, cfg)?);
     }
-    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = cycle_of(entry, cfg)?;
     verdicts(cfg, &load)
 }
 

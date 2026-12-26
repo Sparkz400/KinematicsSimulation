@@ -19,7 +19,7 @@ an MCP server for LLM clients: [MCP server and coding agents](mcp.md).
 pip install kinematics-sim
 ```
 
-PyPI has the wheels of each release for Windows, Linux (x86-64) and macOS (Apple silicon); the extra `mcp` is
+PyPI has the wheels of each release for Windows, Linux (x86-64) and macOS (Apple silicon), after 1.2.1 also for Linux on ARM64 and macOS on Intel; the extra `mcp` is
 there from 1.1.0 on. For the state of the repository, build the wheel there and install it:
 
 ```bash
@@ -111,7 +111,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `global_sensitivity(cfg, method="morris", samples=None, seed=1, groups=None, results=None)` | all values of `[bounds]` at once, ranked per result: `result`, `rank`, `parameter`, and `mu_star`, `mu`, `sigma` (Morris) or `first`, `first_low`, `first_high`, `total`, `total_low`, `total_high` (Sobol') | `sim-cli sensitivity --method morris\|sobol` |
 | `replay(cfg, trace_file=, map_file=None)` | a trace's setpoints through the simulator: per motor torque and following error apart (RMS, peak), and `overlay`, measured and simulated side by side | `sim-cli replay [--out FILE]` |
 | `compare(cfg, effect=, signals=None)` | the cycle with `effects.<effect>` on and off: `time`, `<id>.on`, `<id>.off`, and `differences` (`signal`, `unit`, `peak_difference`, `rms_difference`) | `sim-cli compare [--differences FILE]` |
-| `report(cfg, path, bands=False, lang="en", numerics=False)` | the sizing report as PDF (a path ending in .pdf) or HTML; returns whether every check passed | `sim-cli report` |
+| `report(cfg, path, bands=False, lang="en", numerics=False)` | the sizing report as PDF (a path ending in .pdf) or HTML (.html, .htm); returns whether every check passed | `sim-cli report` |
 | `check_dataset(path)` | what keeps a dataset folder from being published, one text per problem; empty: ready | `sim-cli check-dataset` |
 | `fmu(cfg, path, binaries=[...], fmi=2, lang="en")` | the machine as an FMI 2.0 or 3.0 FMU ([FMI](fmi.md)) carrying the sim-fmi binaries named (`cargo build -p sim-fmi --release` builds the one of this platform) | `sim-cli fmu [--binary FILE]` |
 | `diagnose(cfg, report=None, lang="en")` | which signal shows the config's `[[fault]]` entries best and where in it to look, from the cycle with them and without them: `signals`, `place`, `expected`, `sentences`; no recording is read | `sim-cli diagnose` |

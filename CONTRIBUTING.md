@@ -47,6 +47,18 @@ release built incrementally: after a change only what changed is compiled again.
 (`cargo install cargo-nextest --locked`) runs the tests of all binaries at once; its settings are in
 `.config/nextest.toml`. It does not run doctests, hence the second line.
 
+Cargo never deletes what an older state of the code built: `target/` grows to tens of gigabytes. To make room, while no
+build is running (`--dry-run` only says how much it is):
+
+```
+cargo clean --workspace --profile quick
+cargo clean --profile quick
+```
+
+The first drops what the crates of this repository built in that profile, old and new, and keeps the dependencies, whose build
+is the long one; the second drops the whole profile. `dev` (what `cargo check` writes) and `release` go the same way. Cargo's own
+collection of the old files alone (`cargo clean gc`, nightly) covers its download cache, not `target/`.
+
 Its default profile runs the fast tests: it leaves out every test that takes over 20 s, written into its filter by
 `tools/slow_tests.py` from the timings of a full run. A pull request and a push to main run fewer in CI (profile `ci`:
 none that took over 5 s on a runner either). Every test (the profile `full` locally, `ci-full` in CI; hours) runs in
@@ -100,8 +112,9 @@ fast tests where the change touches what is compiled or tested (job `plan`), and
 label `macos` adds macOS to a pull request, the label `windows` the clippy, doctests and Python tests on Windows; set
 that one for a change to what differs there (`sim-app`, `sim-fmi`, `sim-opcua`, the file writer
 `crates/sim-core/src/files.rs`). On Mondays the job `deny` runs alone, for new advisories. The one check main requires is `ci-ok`, green when every job passed or was left out on purpose.
-GitHub drops a job that no runner took within 15 minutes (macOS at busy times). It was not tested, so `ci-ok` stays red and
-says so by the job's name, apart from what failed; `rerun.yml` starts such jobs again every hour, up to 12 attempts, and only where
+GitHub drops a job that no runner took within 15 minutes (macOS at busy times). It was not tested, so `ci-ok` is not green: it
+ends at its step "NOT TESTED: no runner", names the job, and says so apart from what failed. Where that job was the build, the
+tests of its platform are left out (job `archives`) instead of failing without their binaries; `rerun.yml` starts such jobs again every hour, up to 12 attempts, and only where
 nothing else in the run failed (`tools/rerun_without_runner.py`).
 The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see above).
 
@@ -122,7 +135,7 @@ The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see ab
   it; more than a tenth above it fails, on any runner. `sh tools/work.sh` does the same locally. A change that needs more
   work on purpose, or saves some, writes the file anew with `UPDATE_WORK=1 sh tools/work.sh`; the pull request says why.
 
-The jobs that run the archive wait for `build`, but run even when the other platform's build failed.
+The jobs that run the archive wait for `build` and `archives`, but run even when the other platform's build failed.
 
 `.github/workflows/bench.yml` runs the Criterion benchmarks of `crates/sim-machines/benches` (one step and one pass of
 the default cycle per machine, building and changing a simulation, a time-optimal plan, a search on one and on all

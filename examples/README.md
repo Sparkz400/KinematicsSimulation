@@ -117,22 +117,24 @@ sim-cli stop t-gantry --points 3
 ```
 
 ```text
-moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
-grid,0.0000,0.000001,0.0000,true,0.194,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.009300,0.3133,true,147.255,false,155.27,0.0000,false,0.009136,0.001829
-fastest_x,2.0800,0.009400,0.3139,true,147.079,false,160.49,0.0000,false,0.009243,0.001814
-grid,4.0527,0.000120,0.0026,true,32.937,false,224.01,0.0000,false,0.000115,0.000117
-fastest_z,4.4120,0.001385,0.0058,true,129.311,false,155.14,0.0000,false,0.000450,0.001385
-worst,2.0800,0.009400,0.3139,true,147.079,false,160.49,0.0000,false,0.009243,0.001814
+moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m],...
+grid,0,0.002003,0.0333125,true,67.753,false,155.14,0.0000,false,0.000082,0.002001,...
+grid,2.0263125,0.027421,0.243875,true,128.973,false,155.18,0.0000,false,0.026935,0.005166,...
+fastest_x,2.08,0.027646,0.244,true,120.832,false,155.17,0.0000,false,0.027168,0.005144,...
+energy,2.087,0.027634,0.2439375,true,121.549,false,155.17,0.0000,false,0.027156,0.005143,...
+grid,4.0526875,0.000641,0.0055625,true,30.073,false,183.96,0.0000,false,0.000093,0.000641,...
+fastest_z,4.412,0.007377,0.032375,true,98.949,false,155.15,0.0000,false,0.000260,0.007377,...
+worst,2.08,0.027646,0.244,true,120.832,false,155.17,0.0000,false,0.027168,0.005144,...
 Worst stop: triggered at 2.0800 s (fastest_x)
-Stop verdict: stop-dc-link: 224.0 / 257.6 ok
+Stop verdict: stop-dc-link: 184.0 / 257.6 ok
 ```
 
-`tool_distance` is how far the tool travels after the trigger: 9.4 mm at worst, in 0.31 s, with no end stop hit
-(`hard_stop` false) and the DC link at most 224 V against its 258 V trip level. `z_distance` is the hanging axis's
-fall. `--category 1` brakes on the drives' quick-stop ramp first, `--category 2` brakes and holds; `--set
-effects.brake_delay=true` adds the brakes' engage time (the worst stop then takes 30.9 mm, [user
-guide](../docs/user-guide.md)).
+`tool_distance` is how far the tool travels after the trigger: 27.6 mm at worst, in 0.24 s, with no end stop hit
+(`hard_stop` false) and the DC link at most 184 V against its 258 V trip level. `z_distance` is the hanging axis's
+fall. The further columns are each axis's speed at the trigger, when the brakes held, the gearboxes' peaks and the
+work each brake took. 30 ms of the way are the brakes' engagement time, which every stop counts (with brakes that hold
+at once, `--set brake.engage_delay_s=0`, 8.9 mm). `--category 1` brakes on the drives' quick-stop ramp first,
+`--category 2` brakes and holds ([user guide](../docs/user-guide.md)).
 
 ## Where does the energy go?
 

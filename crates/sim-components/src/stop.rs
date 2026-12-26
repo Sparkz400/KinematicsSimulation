@@ -7,6 +7,7 @@
 use crate::analysis::Verdict;
 use crate::control::{Command, StopCategory};
 use crate::finding::{Finding, Findings};
+use crate::mech::BRAKE_DEFLECTION_RAD;
 use crate::practice;
 use crate::sim::{Sim, Snapshot};
 use sim_core::{Config, ConfigError, MachineEntry};
@@ -70,12 +71,15 @@ pub struct Stop {
     pub tripped: bool,
     /// Per motor, None if the machine supplies no gearbox output torque.
     pub gear: Vec<Option<GearPeak>>,
+    /// Per motor what its holding brake took by slipping, J: its torque times the angle it slipped; None without one.
+    pub brake_work: Vec<Option<f64>>,
 }
 
 /// The stops of `study`, in the order of their moments, the index of the one with the longest tool distance, whether the
 /// pass was seen to its end (else the drives switched off in it, and what comes after was not looked at), and the
 /// verdicts on the worst: `stopping-distance` against `ratings.max_stopping_distance_m` (where the config has it) and, with the
-/// DC link simulated, `stop-dc-link`, its peak voltage against the trip level, failed when a stop tripped a drive. Both
+/// DC link simulated, `stop-dc-link`, its peak voltage against the trip level, failed when a stop tripped a drive; and
+/// per motor `brake-work`, the most its holding brake took in one stop, against `ratings.brake_max_work_j`. All
 /// fail when a stop did not end within its horizon (`Stop::ended`), its figures being cut short, and when the pass did not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Study {
@@ -145,6 +149,38 @@ pub(crate) fn standstill(cfg: &Config, axes: &[sim_core::AxisInfo]) -> Result<Ve
     axes.iter().map(of).collect()
 }
 
+/// `cfg` with its parts put in, as a stop is reckoned: a holding brake takes its `brake.engage_delay_s`, whether or not
+/// effects.brake_delay has the simulation count it. With it what to say of that: a translation key and its argument.
+pub fn with_brake_delay(
+    entry: &MachineEntry,
+    cfg: &Config,
+) -> Result<(Config, Option<(&'static str, String)>), ConfigError> {
+    let mut cfg = crate::catalog::resolve(entry, cfg)?;
+    let brake = |(path, torque): &(String, toml::Value)| {
+        path.starts_with("motor.")
+            && path.ends_with(".brake_torque_nm")
+            && torque.as_float().is_some_and(|torque| torque > 0.0)
+    };
+    if !cfg.bool("effects.holding_brake").unwrap_or(false) || !cfg.leaves().iter().any(brake) {
+        return Ok((cfg, None));
+    }
+    let key = "brake.engage_delay_s";
+    let delay = if cfg.get(key).is_ok() { cfg.non_negative(key)? } else { 0.0 };
+    if delay == 0.0 {
+        return Ok((cfg, Some(("stop-brake-no-delay", key.into()))));
+    }
+    if cfg.bool("effects.brake_delay").unwrap_or(false) {
+        return Ok((cfg, None));
+    }
+    let switch = "effects.brake_delay";
+    cfg.set_within(switch, true.into(), &cfg.clone(), &[switch])?;
+    // The switch asks for both; how late a brake lets go is no part of a stop.
+    if cfg.get("brake.release_delay_s").is_err() {
+        crate::catalog::set_or_add(&mut cfg, "brake.release_delay_s", 0.0)?;
+    }
+    Ok((cfg, Some(("stop-brake-delay-counted", format!("{key} = {delay}")))))
+}
+
 /// A run of the config's cycle or path, from its start.
 pub(crate) fn started(entry: &MachineEntry, cfg: &Config) -> Result<Sim, ConfigError> {
     let mut sim = Sim::new(entry, cfg)?;
@@ -174,7 +210,9 @@ pub(crate) fn passed(sim: &Sim) -> bool {
 
 /// The config's cycle, or its `[path]` (`sim::with_path`), run once whatever its length; stops of `category` triggered at the moments where
 /// each tool axis is fastest, where the energy is largest, and at `grid` moments evenly over the pass (from its start).
+/// The holding brakes take their engagement delay whatever effects.brake_delay says (`with_brake_delay`).
 pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: usize) -> Result<Study, ConfigError> {
+    let cfg = &with_brake_delay(entry, cfg)?.0;
     // The pass: until the cycle starts again, or the path has run.
     let mut sim = started(entry, cfg)?;
     let axes = sim.machine.axes().to_vec();
@@ -184,6 +222,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
     let mut energy = (f64::NEG_INFINITY, 0u64);
     while passing(&sim)? {
         sim.step();
+        sim.check()?;
         if sim.step % every == 0 {
             crate::analysis::check_cancelled();
             sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
@@ -226,6 +265,14 @@ pub fn study(entry: &MachineEntry, cfg: &Config, category: StopCategory, grid: u
         let ok = whole && stops.iter().all(|s| !s.tripped && s.ended);
         verdicts.push(Verdict { check: "stop-dc-link", motor: None, value, limit: p.overvoltage, ok });
     }
+    for (k, motor) in sim.machine.motors().iter().enumerate() {
+        let limit = crate::catalog::motor_config(cfg, motor.id)?.positive("ratings.brake_max_work_j");
+        let work = stops.iter().filter_map(|s| s.brake_work.get(k).copied().flatten()).reduce(f64::max);
+        if let (Ok(limit), Some(value)) = (limit, work) {
+            let ok = value <= limit && whole && stops.iter().all(|s| !s.hard_stop && s.ended);
+            verdicts.push(Verdict { check: "brake-work", motor: Some(k), value, limit, ok });
+        }
+    }
     Ok(Study { stops, worst, whole, verdicts })
 }
 
@@ -238,6 +285,7 @@ fn stops_at(
 ) -> Result<(Vec<Stop>, crate::drive::DriveParams), ConfigError> {
     let mut sim = started(entry, cfg)?;
     let slow = standstill(cfg, sim.machine.axes())?;
+    let brakes = brakes(cfg, sim.machine.motors())?;
     let mut kept: Vec<Snapshot> = Vec::new();
     // Each moment: kept on the run again, then stopped from.
     crate::analysis::plan_steps(2 * moments.len());
@@ -245,6 +293,7 @@ fn stops_at(
         while sim.step < *step {
             sim.step();
         }
+        sim.check()?;
         crate::analysis::check_cancelled();
         kept.push(sim.snapshot());
         crate::analysis::step_done();
@@ -254,12 +303,24 @@ fn stops_at(
         .zip(&kept)
         .map(|((_, moment), at)| {
             crate::analysis::check_cancelled();
-            let stopped = stop(&mut sim, at, *moment, category, &slow);
+            let stopped = stop(&mut sim, at, *moment, category, &slow, &brakes);
             crate::analysis::step_done();
             stopped
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok((stops, sim.control.drive_params().clone()))
+}
+
+/// Per motor the key and the value of its holding brake's torque; None without a brake (`HoldingBrake::from_config`).
+fn brakes(cfg: &Config, motors: &[sim_core::MotorInfo]) -> Result<Vec<Option<(String, f64)>>, ConfigError> {
+    let on = cfg.bool("effects.holding_brake").unwrap_or(false);
+    let of = |motor: &sim_core::MotorInfo| {
+        let torque = crate::catalog::motor_config(cfg, motor.id)?.f64("motor.brake_torque_nm").unwrap_or(0.0);
+        let own = format!("motor.{}.brake_torque_nm", motor.id);
+        let key = if cfg.get(&own).is_ok() { own } else { "motor.brake_torque_nm".into() };
+        Ok((on && torque > 0.0).then_some((key, torque)))
+    };
+    motors.iter().map(of).collect()
 }
 
 /// One stop of `category` from `at`, followed until the machine stands, at most for its horizon: `HORIZON_FACTOR` times
@@ -267,8 +328,15 @@ fn stops_at(
 /// tool axis's speed over its acceleration limit (a category 2 stop's), at least `SHORTEST_HORIZON_S`, plus the time
 /// it has to stand; and up to `RINGING_HORIZON_S` while every axis that moves has turned round and only swings. A stop
 /// still moving then is not `ended`.
-fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, slow: &[[f64; 2]]) -> Stop {
-    sim.restore(at).expect("a snapshot of this simulation");
+fn stop(
+    sim: &mut Sim,
+    at: &Snapshot,
+    moment: Moment,
+    category: StopCategory,
+    slow: &[[f64; 2]],
+    brakes: &[Option<(String, f64)>],
+) -> Result<Stop, ConfigError> {
+    sim.restore(at)?;
     let axes = sim.machine.axes().to_vec();
     let metres: Vec<bool> = if axes.iter().any(|a| a.unit == "m") {
         axes.iter().map(|a| a.unit == "m").collect()
@@ -319,6 +387,7 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     sample(sim, 0.0, &mut peaks);
     let mut result = Stop {
         gear: peaks,
+        brake_work: brakes.iter().map(|b| b.as_ref().map(|_| 0.0)).collect(),
         trigger_rates: rate.clone(),
         held_share,
         brake_after,
@@ -341,14 +410,29 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let mut stands: Vec<Standstill> = slow.iter().map(|[v, window]| Standstill::new(*v, *window)).collect();
     let mut swings = false;
     let mut away = vec![0.0; axes.len()];
+    // How far each brake has given way since it holds; beyond what its torque takes it slips (`mech::HoldingBrake`).
+    let mut given = vec![0.0; brakes.len()];
+    let (mut angle, mut turning) = (vec![0.0; brakes.len()], vec![0.0; brakes.len()]);
     while still < STANDING_S && (steps as f64) * sim.dt < if swings { horizon.max(RINGING_HORIZON_S) } else { horizon }
     {
         sim.step();
+        sim.check()?;
         steps += 1;
         sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
         sample(sim, steps as f64 * sim.dt, &mut result.gear);
         if result.brake_after.is_none() && sim.control.brake_engaged() {
             result.brake_after = Some(steps as f64 * sim.dt);
+        }
+        if sim.plant_brake() {
+            sim.machine.motor_state(&sim.state, &mut angle, &mut turning);
+            for (k, brake) in brakes.iter().enumerate() {
+                let (Some((key, torque)), Some(work)) = (brake, &mut result.brake_work[k]) else { continue };
+                let moved = given[k] + turning[k] * sim.dt;
+                given[k] = moved.clamp(-BRAKE_DEFLECTION_RAD, BRAKE_DEFLECTION_RAD);
+                *work += sim.plant_value(key).unwrap_or(*torque) * (moved - given[k]).abs();
+            }
+        } else {
+            given.fill(0.0);
         }
         for ((delta, x), x0) in away.iter_mut().zip(&pose).zip(&from) {
             *delta = x - x0;
@@ -397,7 +481,7 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
         result.tripped |= drives.iter().any(|d| d.tripped);
     }
     result.ended = still >= STANDING_S;
-    result
+    Ok(result)
 }
 
 /// The longest and the farthest stop found within the bounds.
@@ -416,10 +500,11 @@ pub struct WorstCase {
     pub farthest: Stop,
 }
 
-/// What a stop depends on, with its bounds: the config's `[bounds]`, the brakes' delays among them where they are simulated
-/// (effects.brake_delay), the payload from none (a thousandth, on a machine that takes no 0) to its highest, and a holding
+/// What a stop depends on, with its bounds: the config's `[bounds]`, the brakes' delays among them where there is a brake
+/// (`with_brake_delay`), the payload from none (a thousandth, on a machine that takes no 0) to its highest, and a holding
 /// brake's torque, where it has no bounds, from `safety.brake_torque_low_share` of it.
 pub fn stop_bounds(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(String, f64, f64)>, ConfigError> {
+    let cfg = &with_brake_delay(entry, cfg)?.0;
     let machine = (entry.build)(cfg)?;
     let on = |effect: &str| cfg.bool(&format!("effects.{effect}")).unwrap_or(false);
     let mut all = crate::analysis::bounds_and(cfg, |path| path.starts_with("brake.") && on("brake_delay"))?;
@@ -458,7 +543,7 @@ pub fn worst_case(
     grid: usize,
     nominal: &Study,
 ) -> Result<WorstCase, ConfigError> {
-    let cfg = &crate::catalog::resolve(entry, cfg)?;
+    let cfg = &with_brake_delay(entry, cfg)?.0;
     let sim = Sim::new(entry, cfg)?;
     let bounds = stop_bounds(entry, cfg)?;
     let figures = |stops: &[Stop]| -> Result<([Stop; 2], bool), ConfigError> {
@@ -560,7 +645,7 @@ pub(crate) fn findings_named(
     worst: bool,
 ) -> Result<Findings, ConfigError> {
     let study = study(entry, cfg, category, grid)?;
-    let resolved = crate::catalog::resolve(entry, cfg)?;
+    let (resolved, delay) = with_brake_delay(entry, cfg)?;
     let machine = (entry.build)(&resolved)?;
     let axes = machine.axes();
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
@@ -585,6 +670,23 @@ pub(crate) fn findings_named(
         let row = Finding::new("stop_dc_link", "", link.value, "V");
         found.rows.push(Finding { limit: Some(link.limit), ok: Some(link.ok), ..row });
         found.rows.push(Finding::new("stop_resistor_energy", "", most(&|s| s.resistor_energy), "J"));
+    }
+    let mut unrated = Vec::new();
+    for (k, motor) in machine.motors().iter().enumerate() {
+        let works = study.stops.iter().filter_map(|s| s.brake_work.get(k).copied().flatten());
+        let Some(most) = works.reduce(f64::max) else { continue };
+        let row = Finding::new("stop_brake_work", motor.id, most, "J");
+        let judged = study.verdicts.iter().find(|v| v.check == "brake-work" && v.motor == Some(k));
+        found.rows.push(match judged {
+            Some(v) => Finding { limit: Some(v.limit), ok: Some(v.ok), ..row },
+            None => {
+                unrated.push(motor.id);
+                row
+            }
+        });
+    }
+    if !unrated.is_empty() {
+        found.note("stop-no-brake-work-limit", unrated.join(", "));
     }
     for motor in gear_findings(&study, named, &resolved, machine.motors())? {
         if motor.limit.is_none() {
@@ -626,6 +728,9 @@ pub(crate) fn findings_named(
     }
     if !ended {
         found.note(if study.whole { "safety-not-stopped" } else { "stop-pass-cut" }, "");
+    }
+    if let Some((key, detail)) = delay {
+        found.note(key, detail);
     }
     practice::assumed(&mut found, cfg, STANDSTILL);
     Ok(found)

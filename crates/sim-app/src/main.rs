@@ -2578,7 +2578,7 @@ fn panels(
             Action::Draw(what) => draw(state, what),
             Action::OpenAssembly(carrier, upright) => {
                 let picked = desk::dialog().add_filter("toml", &["toml"]).pick_file();
-                match picked.map(std::fs::read_to_string) {
+                match picked.map(sim_core::files::read_to_string) {
                     Some(Ok(part)) => draw(state, Draw::Insert(part, carrier, upright)),
                     Some(Err(e)) => model.messages.push(("ui-file-unreadable", e.to_string())),
                     None => {}

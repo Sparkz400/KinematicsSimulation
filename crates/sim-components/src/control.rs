@@ -2,6 +2,7 @@
 //! per motor. It works on any machine through the machine interface.
 
 use crate::conveyor::{Conveyor, Pass, Planned};
+use crate::coupling::Attached;
 use crate::drive::{Drive, DriveMode, DriveParams, Motor, WINDING_STATES, quantise, shared_dc_link};
 use crate::fault::{self, Fault, Monitor, Watch};
 use crate::path::{self, Piece};
@@ -462,6 +463,9 @@ pub struct Controller {
     /// Each motor's moment of inertia in the rigid model at the start pose, for the constant-inertia torque
     /// feedforward (`rigid_inertias`); empty while no drive uses it.
     inertias: Vec<f64>,
+    /// What the shaft attachments (`[[coupling]]`) add to it, which the machine's own model does not know of.
+    #[serde(default)]
+    attached: Attached,
     /// effects.load_encoder: the step of the load-side scales (`drive.load_encoder_step`, in the tool axes' units, 0
     /// ideal) on which the position loops close; `None` off, on the motor encoders.
     load_encoder: Option<f64>,
@@ -566,6 +570,13 @@ pub fn rigid_inertias(machine: &dyn Machine, pose: &[f64]) -> Vec<f64> {
             moved[k] - rest[k]
         })
         .collect()
+}
+
+/// `rigid_inertias` with what the shaft attachments `attached` add to each motor's (none given: none).
+pub(crate) fn inertias_with(machine: &dyn Machine, pose: &[f64], attached: &[f64]) -> Vec<f64> {
+    let mut out = rigid_inertias(machine, pose);
+    out.iter_mut().zip(attached).for_each(|(inertia, more)| *inertia += more);
+    out
 }
 
 /// Per motor the most jerk (motor units per s^3) the axes' jerk limits give it at a tool pose: sum over the axes of
@@ -678,6 +689,7 @@ impl Controller {
             clock: 0.0,
             history: Default::default(),
             inertias: Vec::new(),
+            attached: Attached::default(),
             load_encoder: None,
             cam: None,
             cam_master: 0.0,
@@ -739,6 +751,7 @@ impl Controller {
         // another pose; a machine built at rest moved 1.2 um in its first 0.2 s while its drives settled.
         let (mut hold, mut ff) = (vec![0.0; motors], vec![0.0; motors]);
         machine.equilibrium(at.unwrap_or(&self.set_pos), &mut Vec::new(), &mut hold);
+        hold.iter_mut().zip(&self.attached.start).for_each(|(hold, more)| *hold += more);
         self.torque_feedforward(machine, &self.set_pos, &self.set_vel, &self.set_acc, &vec![0.0; motors], &mut ff);
         // A winding that was warm stays warm, and a DC link keeps its charge. The current that holds the load comes
         // out of that charge (L i^2 / 2); below the bus level the rectifier makes it up at the next step. Without the DC
@@ -849,8 +862,9 @@ impl Controller {
         };
         let ss1_time =
             if cfg.get("drive.ss1_time_s").is_ok() { cfg.positive("drive.ss1_time_s")? } else { f64::INFINITY };
+        let attached = Attached::new(cfg, machine)?;
         let inertias = if motor_params.iter().any(|p| p.precontrol.constant_inertia) {
-            rigid_inertias(machine, &cfg.f64s("start.pose")?)
+            inertias_with(machine, &cfg.f64s("start.pose")?, &attached.inertia)
         } else {
             Vec::new()
         };
@@ -1129,7 +1143,7 @@ impl Controller {
         let start_pose = cfg.f64s("start.pose")?;
         let trains = machine.trains(&start_pose);
         let jerks = motor_jerks(machine, &start_pose);
-        let speed_kept = rigid_inertias(machine, &start_pose)
+        let speed_kept = inertias_with(machine, &start_pose, &attached.inertia)
             .iter()
             .zip(&motor_params)
             .enumerate()
@@ -1162,6 +1176,7 @@ impl Controller {
             speed_kept,
             loops,
             cycle: Vec::new(),
+            attached: attached.inertia.clone(),
         };
         // A path through via points has to be one the planner times, from where the segment before ends (timed as fast as
         // the motors allow: `cycle_budgets`).
@@ -1235,7 +1250,7 @@ impl Controller {
         (self.fault_settings, self.monitoring) = (fault_settings, monitoring);
         (self.brake_delays, self.ss1_time) = (brake_delays, ss1_time);
         self.watch.resize(self.motor_params.len(), Watch::default());
-        (self.inertias, self.load_encoder) = (inertias, load_encoder);
+        (self.inertias, self.attached, self.load_encoder) = (inertias, attached, load_encoder);
         self.blend_time = blend_time;
         (self.path_tolerance, self.cycle_time_optimal, self.plan_limits) =
             (path_tolerance, cycle_time_optimal, plan_limits);
@@ -2159,7 +2174,7 @@ impl Controller {
         let moves = crate::disturb::jacobian(machine, &angle);
         let train = crate::disturb::compliance(machine, &angle, f.axis).map_or(0.0, |c| c[f.axis][f.axis]);
         let fixed = train + 1.0 / f.stiffest;
-        let inertias = rigid_inertias(machine, at);
+        let inertias = inertias_with(machine, at, &self.attached.inertia);
         Some(press::margin_deg(f.gain, dead, |w| {
             // The force on the axis comes to each motor through its travel per radian, and its give back the same way.
             let mut out = [fixed, 0.0];
@@ -2371,6 +2386,11 @@ impl Controller {
     /// The limits the time-optimal plan keeps beside the motors' (`path::PlanLimits`), as the config gives them.
     pub fn plan_limits(&self) -> &path::PlanLimits {
         &self.plan_limits
+    }
+
+    /// What the shaft attachments (`[[coupling]]`) add to what the machine's own model knows.
+    pub(crate) fn attached(&self) -> &Attached {
+        &self.attached
     }
 
     /// Motor k's DC link room above the bus, J: 1/2 C (U_threshold^2 - U_bus^2) of its own ratings; None without them.
@@ -3120,6 +3140,8 @@ impl Controller {
         for (k, torque) in out.iter_mut().enumerate() {
             if self.motor_params[k].precontrol.constant_inertia {
                 *torque = self.inertias[k] * motor_acc[k];
+            } else {
+                *torque += self.attached.inertia.get(k).copied().unwrap_or(0.0) * motor_acc[k];
             }
         }
     }

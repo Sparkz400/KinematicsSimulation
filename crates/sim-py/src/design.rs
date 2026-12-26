@@ -93,8 +93,8 @@ pub(super) fn explain(py: Python<'_>, config: &PyConfig, lang: &str) -> PyResult
     let tr = translations(lang, entry);
     let (machine, load, verdicts) = py
         .detach(|| -> Result<_, ConfigError> {
-            let load = analysis::analyse_cycle_with(&mut Sim::new(entry, &cfg)?, false)
-                .map_err(|e| ConfigError::Part(e.key, String::new()))?;
+            let mut sim = Sim::new(entry, &cfg)?;
+            let load = analysis::analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
             let verdicts = analysis::verdicts(&cfg, &load)?;
             Ok(((entry.build)(&cfg)?, load, verdicts))
         })
@@ -776,8 +776,11 @@ pub(super) fn line(
         py.detach(|| {
             while full.time() < seconds {
                 full.step();
+                full.check().map_err(|e| words.tr_arg(e.key(), e.detail()))?;
             }
-        });
+            Ok::<_, String>(())
+        })
+        .map_err(PyValueError::new_err)?;
         out.set_item("full", table(&[full.outcome()])?)?;
         out.set_item("clearance_m", full.nearest.as_ref().map(|n| n.clearance))?;
         said.extend(full.sentences(&words));

@@ -40,7 +40,7 @@ The desktop app starts in a **simple mode** for people who know little about dri
 | Crank and cam | Servo press, toggle press (crank or ball screw), rotary knife, flying saw, disc cam, indexing table (Geneva drive, cam index drive) |
 | Other | Overhead crane with a swinging load, planar and spatial cable robots, winder with dancer, linear-motor mover track (independent movers on a closed loop), planar motor with a floating mover, storage and retrieval machine (stacker crane), driven belt conveyor, scissor lift |
 
-Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-oriented) and pneumatic cylinders. New machines can be described in a [machine file](docs/machine-files.md) without writing code.
+Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-oriented), pneumatic cylinders and hydraulic cylinders. New machines can be described in a [machine file](docs/machine-files.md) without writing code.
 
 ## Getting started
 

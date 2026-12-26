@@ -103,6 +103,7 @@ pub fn time_shares(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Share>, Con
     let mut now = (Cause::Jerk, None);
     loop {
         sim.step();
+        sim.check()?;
         let count = sim.control.cycle_passes();
         passes += (count != last) as usize;
         last = count;

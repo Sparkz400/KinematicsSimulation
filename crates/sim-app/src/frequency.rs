@@ -77,7 +77,8 @@ impl LoopResponse {
 pub fn measure(entry: &MachineEntry, config: &Config, progress: &Progress) -> Result<Response, ConfigError> {
     let cfg = &sim_components::catalog::resolve(entry, config)?;
     let curves = velocity_loop_responses(entry, std::slice::from_ref(cfg), progress)?.remove(0);
-    let modes = (entry.build)(cfg)?.modes(&cfg.f64s("start.pose")?).iter().map(|m| m.hz).collect();
+    let modes = sim_components::all_modes(cfg, (entry.build)(cfg)?.as_ref(), &cfg.f64s("start.pose")?)?;
+    let modes = modes.iter().map(|m| m.hz).collect();
     let margins = curves
         .iter()
         .enumerate()

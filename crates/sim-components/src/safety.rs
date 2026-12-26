@@ -144,8 +144,9 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
     let invalid = |key: &str| ConfigError::Invalid(key.into());
     let mounted = of("distance_m")?;
     let top = of("curtain_top_m")?;
+    // 0 is none given, as for the curtain's own height: the height that asks for most then counts.
+    let hazard = Some(of("hazard_height_m")?).filter(|height| *height > 0.0);
     let over = if device == Device::LightCurtain && top > 0.0 {
-        let hazard = cfg.get("safety.hazard_height_m").is_ok().then(|| of("hazard_height_m")).transpose()?;
         Some(reaching_over(top, hazard).ok_or_else(|| invalid("safety.curtain_top_m"))?)
     } else {
         None
@@ -173,7 +174,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
         response += t;
     }
     let stops = stop::study(entry, cfg, category, grid)?;
-    let resolved = crate::catalog::resolve(entry, cfg)?;
+    let (resolved, delay) = stop::with_brake_delay(entry, cfg)?;
     let machine = (entry.build)(&resolved)?;
     let unit = if machine.axes().iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     let longest = stops.stops.iter().max_by(|a, b| a.time.total_cmp(&b.time)).ok_or_else(|| invalid("cycle"))?;
@@ -204,8 +205,9 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
     if mounted > 0.0 {
         found.rows.push(Finding::new("mounted_distance", "", mounted, "m").at_least(needed));
     }
+    let attached = crate::coupling::Attached::new(&resolved, &*machine)?.steady;
     for (k, torque) in crate::analysis::torque_at_rest(&*machine).into_iter().enumerate() {
-        let motor = &machine.motors()[k];
+        let (motor, torque) = (&machine.motors()[k], torque + attached[k]);
         if let Some(limit) = crate::analysis::brake_limit(&resolved, motor.id)?.filter(|limit| torque > 1e-3 * limit) {
             let unit = if machine.motor_linear(k) { "N" } else { "N m" };
             found.rows.push(Finding::new("brake_load", motor.id, torque, unit).at_most(limit));
@@ -220,12 +222,17 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
     if let Some(case) = &case {
         stop::note_worst(&mut found, case);
     }
+    if let Some((key, detail)) = delay {
+        found.note(key, detail);
+    }
+    if over.is_some() && hazard.is_none() {
+        found.note("safety-hazard-height", "");
+    }
     if device == Device::LightCurtain && over.is_none() {
         found.note("safety-reach-over-open", "");
     }
     // What the device does not use is not named.
     let own: &[&str] = match device {
-        Device::LightCurtain if over.is_some() => &["detection_capability_m", "hazard_height_m"],
         Device::LightCurtain => &["detection_capability_m"],
         Device::Scanner => &["detection_capability_m", "field_height_m"],
         Device::TwoHand => &[],
@@ -234,6 +241,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config, grid: usize, worst: bool) -> Re
     let common = [
         "device",
         "edition",
+        "supplement_z_m",
         "stop_category",
         "standstill_speed_m_s",
         "standstill_speed_rad_s",

@@ -2,7 +2,7 @@
 
 Deutsche Fassung: [Eine Version installieren](de/installation.md).
 
-Each [release](https://github.com/Sparkz400/KinematicsSimulation/releases) has a Windows zip and MSI, a Linux tarball and .deb, a macOS tarball, FMUs and `SHA256SUMS`. Check a download with `sha256sum -c SHA256SUMS --ignore-missing`, and that the release workflow built it from the release's own tag:
+Each [release](https://github.com/Sparkz400/KinematicsSimulation/releases) has a Windows zip and MSI, a Linux tarball and .deb (from the version after 1.2.1 on for x86-64 and for ARM64), a macOS tarball, FMUs and `SHA256SUMS`. Check a download with `sha256sum -c SHA256SUMS --ignore-missing`, and that the release workflow built it from the release's own tag:
 
 ```sh
 gh attestation verify FILE --repo Sparkz400/KinematicsSimulation --source-ref refs/tags/v<version>
@@ -24,6 +24,8 @@ The .deb and the tarball need glibc 2.39 or newer: Debian 13, Ubuntu 24.04 and w
 sudo apt install ./kinematics-simulation_<version>_amd64.deb
 sudo apt remove kinematics-simulation
 ```
+
+On an ARM64 machine (`uname -m` says `aarch64`) take `kinematics-simulation_<version>_arm64.deb` or `kinematics-simulation-<version>-linux-arm64.tar.gz`; releases up to 1.2.1 have neither. The FMUs of a release have no library for Linux on ARM64: FMI 2.0 has one folder for Linux of 64 bits, and it holds the x86-64 one.
 
 ## macOS
 

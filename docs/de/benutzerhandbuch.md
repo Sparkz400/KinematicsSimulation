@@ -110,15 +110,16 @@ sim-cli COMMAND MACHINE [options]
 
 Regeln, über die man leicht stolpert:
 
-- `--set` ändert nur Werte, die es gibt. Ein falsch geschriebener Schlüssel wird abgelehnt und der nächste Schlüssel genannt, wo einer nahe liegt (`Konfigurationswert fehlt: mass.cariage_kg (meinten Sie mass.carriage_kg?)`), ein Wert vom falschen Typ ebenso. Ein Wert außerhalb des Bereichs wird mit Pfad und Wert gezeigt, und mit der Grenze, wo eine Masse, ein Radius, eine Steifigkeit, Dämpfung, Nutzlast oder ein anderes gemeinsames Lesen der Konfiguration ihn abgelehnt hat (`Konfigurationswert liegt außerhalb des gültigen Bereichs: mass.payload_kg = -5 (darf nicht negativ sein)`, oder `(muss größer als 0 sein)`, oder die Grenze der endlichen Zahl vom Betrag höchstens 1e15); eine Prüfung an anderer Stelle zeigt nur den Wert.
+- `--set` ändert nur Werte, die es gibt. Ein falsch geschriebener Schlüssel wird abgelehnt und der nächste Schlüssel genannt, wo einer nahe liegt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg (meinten Sie mass.carriage_kg?)`), ein Wert vom falschen Typ ebenso. Ein Wert außerhalb des Bereichs wird mit Pfad und Wert gezeigt, und mit der Grenze, wo eine Masse, ein Radius, eine Steifigkeit, Dämpfung, Nutzlast oder ein anderes gemeinsames Lesen der Konfiguration ihn abgelehnt hat (`Konfigurationswert liegt außerhalb des gültigen Bereichs: mass.payload_kg = -5 (darf nicht negativ sein)`, oder `(muss größer als 0 sein)`, oder die Grenze der endlichen Zahl vom Betrag höchstens 1e15); eine Prüfung an anderer Stelle zeigt nur den Wert.
 - `--motor`, `--supply` und `--gearbox` brauchen eine Tabelle `[parts]` in der Konfiguration. Alle drei mitgelieferten Konfigurationen haben eine.
-- Jede Option außer `--cycle`, `--time-optimal`, `--bands` und `--worst` erwartet einen Wert. Eine Option ohne ihren Wert wird abgelehnt (`Dieser Option fehlt ihr Wert: --time`), ebenso eine Option, die der Befehl nicht kennt, etwa eine falsch geschriebene (`Diese Option kennt der Befehl nicht: --cylce`). Eine Zahl muss endlich sein: `--time inf` wird abgelehnt.
+- Jede Option außer `--cycle`, `--time-optimal`, `--bands` und `--worst` erwartet einen Wert. Eine Option ohne ihren Wert wird abgelehnt (`Dieser Option fehlt ihr Wert: --time`), ebenso eine Option, die der Befehl nicht kennt, etwa eine falsch geschriebene (`Diese Option kennt der Befehl nicht: --cylce`). Eine Zahl muss endlich sein: `--time inf` wird abgelehnt. Ein Wert darf auch hinter einem Gleichheitszeichen stehen: `--time=0.5`.
+- Ein Wort, das der Befehl nicht nimmt, wird abgelehnt, mit der Option, der es nahe kommt (`run single-axis cycle`: `meinten Sie --cycle?`); ein Befehl beurteilt eine Maschine auf einmal. Ebenso eine Datei, deren Endung nicht zu ihrem Inhalt passt: Ein Bericht endet auf `.pdf`, `.html` oder `.htm`, eine Tabelle ist CSV-Text und kein `.xlsx`.
 - `--cycle`, `--move`, `--trajectory` und `--path` schließen einander aus (`Von diesen Optionen kann nur eine zugleich angegeben werden: --cycle --move`).
-- Eine Konfigurationsdatei darf nur Schlüssel enthalten, die die Standardkonfiguration der Maschine hat: Ein falsch geschriebener Schlüssel wird abgelehnt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg`). Ausgenommen sind `[bounds]`, das seine eigene Prüfung hat, und `ratings.pulley_max_torque_nm`.
+- Eine Konfigurationsdatei darf nur Schlüssel enthalten, die die Standardkonfiguration der Maschine hat: Ein falsch geschriebener Schlüssel wird abgelehnt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg`, hinter der Datei und der Zeile). Ausgenommen sind `[bounds]`, das seine eigene Prüfung hat, und `ratings.pulley_max_torque_nm`.
 - Zahlen werden beim Lesen der Konfiguration geprüft. NaN und unendlich werden für jeden Wert abgelehnt, eine negative Zahl dort, wo die Größe nicht negativ sein kann (eine Nutzlast, eine Dämpfung, ein Spiel, die Vorspannung des Riemens), und eine Startpose außerhalb der Verfahrbereiche. Die Meldung nennt den Schlüssel: `Konfigurationswert liegt außerhalb des gültigen Bereichs: gearbox.backlash_rad`.
 - Ein Fehler gibt eine Zeile auf der Fehlerausgabe aus; der Befehl endet mit dem Code 2.
 - `sim-cli help` listet die Befehle, einen je Zeile, in der Sprache von `--lang`; `sim-cli help BEFEHL` (oder `sim-cli BEFEHL --help`) gibt die Optionen eines Befehls aus, `sim-cli help options` die, die jeder Befehl kennt, `sim-cli help paths` die Formate der Pfaddateien und `sim-cli help units` die Einheiten der Spalten. Ein Aufruf mit falschen oder fehlenden Argumenten nennt die Hilfe seines Befehls. `sim-cli --version` (oder `-V`) gibt die Version und den Git-Commit aus.
-- Beendigungscodes: 0, wenn der Befehl lief und alles besteht, was er beurteilt; 1, wenn er lief und eine durchgefallene Zeile ausgegeben hat (`FAIL` in der Ergebnisspalte von `verdicts`, `margins`, bei den Prüfungen von `report`, `replay --tolerance` und `fit --within`, oder unter den Urteilen, die `stop` und `accuracy` auf der Fehlerausgabe ausgeben); 2 bei einem Aufruf- oder Konfigurationsfehler. Die Tabelle wird vollständig ausgegeben, bevor der Code 1 ist; ein Skript kann also die Zeilen lesen und den Code prüfen. Die Standardkonfiguration des Brückenkrans fällt bei `residual-sway` absichtlich durch, `verdicts` endet bei ihr also mit 1.
+- Beendigungscodes: 0, wenn der Befehl lief und alles besteht, was er beurteilt; 1, wenn er lief und eine durchgefallene Zeile ausgegeben hat (`FAIL` in der Ergebnisspalte von `verdicts`, `margins`, bei den Prüfungen von `report`, `replay --tolerance` und `fit --within`, oder unter den Urteilen, die `stop` und `accuracy` auf der Fehlerausgabe ausgeben) oder wenn bei `analyze` die Antriebe abschalteten und die Zahlen dort enden; 2 bei einem Aufruf- oder Konfigurationsfehler. Die Tabelle wird vollständig ausgegeben, bevor der Code 1 ist; ein Skript kann also die Zeilen lesen und den Code prüfen. Die Standardkonfiguration des Brückenkrans fällt bei `residual-sway` absichtlich durch, `verdicts` endet bei ihr also mit 1.
 - Ein Ergebnis, das nicht endlich ist (eine instabile Regelung ergibt `inf` oder `nan`, ebenso eine Wicklung, die ohne Ende heißer wird), wird nach der Tabelle auf der Fehlerausgabe genannt: `sim-cli margins MASCHINE` misst die Regelkreise.
 - Verlangen die Achsgrenzwerte mehr von einem Motor, als die Antriebsdaten zulassen, geben Befehle, die unmittelbar eine Simulation starten (`run`), eine Warnung auf der Fehlerausgabe aus und laufen weiter:
 
@@ -199,7 +200,7 @@ Der Simulator startet den Zyklus, lässt den ersten Durchlauf verstreichen und m
 | `radial_load_peak_n` | N | Größte Radialkraft des Riemens auf eine Scheibenwelle. Gilt für die ganze Maschine |
 | `guide_load_peak_n` | N | Größte Führungsbelastung, und zwar der Führung mit der höchsten äquivalenten Belastung. Gilt für die ganze Maschine. Leer, mit den drei Führungsspalten, wo das Modell keine Last quer auf eine Führung legt (eine senkrechte Achse ohne Überhang wie der Induktionslift: bis zum 14. Dezember 2026 stand dort 0 und beide Lebensdauern `inf`); der Fehlerkanal sagt es, und `guide-load` und `guide-life` werden nicht bewertet |
 | `guide_life_km` | km | L10 = (C / P)³ · 50 km für diese Führung. Leer ohne `ratings.guide_dynamic_load_rating_n` |
-| `mains_energy_j` | J | Mit `effects.regenerative_supply`: Energie, die das Line Module über den Durchlauf ins Netz zurückgespeist hat (nach seinem Wirkungsgrad). Ohne 0 |
+| `mains_energy_j` | J | Mit `effects.regenerative_supply`: Energie, die das Line Module über den Durchlauf ins Netz zurückgespeist hat (nach seinem Wirkungsgrad); die Aufnahme steht nicht darin (`energy_in_j`). Ohne 0 |
 | `guide_life_h` | h | `guide_life_km` geteilt durch die mittlere Geschwindigkeit der Achse dieser Führung. Für die ganze Maschine |
 | `pulley_bearing_life_h` | h | Nominelle Lebensdauer des Lagers, das den Riemenzug an der Scheibenwelle dieses Motors trägt: (C / P)³ · 10⁶ / (60 n), C = `ratings.pulley_bearing_load_rating_n`, P das mit der Drehzahl gewichtete kubische Mittel der Radialkraft, n die mittlere Drehzahl der Scheibe in 1/min; mal dem a_ISO der ISO 281 für Schmierung und Verschmutzung, wo die Konfiguration die vier Werte dafür hat |
 | `gearbox_life_h` | h | Lebensdauer der Planetenlager des Getriebes nach der Formel von Siemens, 20000 h · (n2B / n2) · (M2N / M2eq)^(10/3). Leer ohne `ratings.gearbox_rated_torque_nm` und `gearbox_reference_speed_rpm` (die EXCT-30 hat kein Getriebe) |
@@ -277,7 +278,7 @@ Nennmoment eines Getriebes, aber ohne `gearbox_reference_speed_rpm`, wie die des
 `gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm`), keine Achse dieser Art (`settling` beim sechsachsigen Arm, der keine Achse in m
 hat), keine Verweilzeit im Durchlauf (`settling` in einer Förderband-Konfiguration, deren Griff dem Band folgt: bis zum
 14. Dezember 2026 stand dort 0 gegen die Toleranz, bestanden), keine Bewegung des Sollwerts (`tracking`), keine zwei
-eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet (`stopping-distance` und, mit
+eigenen Teile zum Prüfen (`self-collision`), oder nur von `sim-cli stop` bewertet (`stopping-distance`, `brake-work` und, mit
 simuliertem Zwischenkreis, `stop-dc-link`, wo die Konfiguration den Halt bewertet). Eine Prüfung, von deren Nenngrößen
 die Konfiguration keine hat, wird nicht gefragt und nicht genannt; ebenso wenig `gearbox-life` bei einem
 Wellgetriebe, das `strain-wave-life` bewertet. Eine nicht bewertete Prüfung ist kein Fehlschlag: Der Exit-Code bleibt
@@ -2065,7 +2066,7 @@ a,1.640000,0.661676,...,2.050e-4,1.040e-4,2.050e-4,0.000e0,...
 
 Andere Wege, eine Bahn vorzugeben:
 
-- `--trajectory FILE`: Posen zu Zeitpunkten, als CSV mit der Zeit in Sekunden und einer Position je Achse pro Zeile. Zeilen, die nicht mit einer Zahl beginnen, werden übersprungen. Die erste Zeit muss 0 sein, und die erste Pose muss dort liegen, wo der Sollwert steht, auf jeder Achse innerhalb des Spielraums der Maschine (`Machine::setpoint_slack`: 0,1 mm bei den Portalen, 2,3 mm beim Delta); die Zeiten müssen steigen; jede Pose muss im Verfahrbereich liegen, außer nahe dem Anfang (siehe die Grenzen unten); die Bahn endet im Stillstand. Die Steuerung legt eine kubische Kurve durch die Punkte.
+- `--trajectory FILE`: Posen zu Zeitpunkten, als CSV mit der Zeit in Sekunden und einer Position je Achse pro Zeile; Semikolons zwischen den Werten und Dezimalkommas, wie Excel sie auf Deutsch schreibt, werden auch gelesen. Zeilen, die nicht mit einer Zahl beginnen, werden übersprungen. Die erste Zeit muss 0 sein, und die erste Pose muss dort liegen, wo der Sollwert steht, auf jeder Achse innerhalb des Spielraums der Maschine (`Machine::setpoint_slack`: 0,1 mm bei den Portalen, 2,3 mm beim Delta); die Zeiten müssen steigen; jede Pose muss im Verfahrbereich liegen, außer nahe dem Anfang (siehe die Grenzen unten); die Bahn endet im Stillstand. Die Steuerung legt eine kubische Kurve durch die Punkte.
 - `sim-cli run MACHINE --path FILE` oder `--trajectory FILE` schreibt alle Signale statt der Analyse.
 
 Grenzen bei dieser Aufgabe:
@@ -2118,22 +2119,24 @@ Den Zyklus (oder eine Bahn, `--path DATEI`) an vielen Zeitpunkten anhalten und s
 
 ```text
 $ sim-cli stop t-gantry --category 1 --points 3
-moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
-grid,0.0000,0.000001,0.0000,true,0.188,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.025596,0.0684,true,47.570,false,179.89,0.0000,false,0.025596,0.000145
-fastest_x,2.0800,0.026142,0.0691,true,48.302,false,179.97,0.0000,false,0.026141,0.000146
-grid,4.0527,0.000237,0.0052,true,18.046,false,182.58,0.0000,false,0.000060,0.000236
-fastest_z,4.4120,0.006424,0.0311,true,32.386,false,156.20,0.0000,false,0.000114,0.006424
-worst,2.0800,0.026142,0.0691,true,48.302,false,179.97,0.0000,false,0.026141,0.000146
-Ungünstigster Stopp: ausgelöst bei 2.0800 s (fastest_x)
-Bewertung des Stopps: stop-dc-link: 182.6 / 257.6 ok
+moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m],...
+grid,0,0.000129,0,true,6.210,false,155.14,0.0000,false,0.000006,0.000129,...
+grid,2.0263125,0.025675,0.0684375,true,44.940,false,179.81,0.0000,false,0.025674,0.000197,...
+fastest_x,2.08,0.026195,0.069125,true,46.938,false,179.93,0.0000,false,0.026194,0.000196,...
+energy,2.087,0.026229,0.0690625,true,44.151,false,179.91,0.0000,false,0.026229,0.000194,...
+grid,4.0526875,0.000239,0.00525,true,17.363,false,183.95,0.0000,false,0.000062,0.000238,...
+fastest_z,4.412,0.006442,0.0310625,true,17.296,false,156.24,0.0000,false,0.000068,0.006441,...
+worst,2.087,0.026229,0.0690625,true,44.151,false,179.91,0.0000,false,0.026229,0.000194,...
+Ungünstigster Stopp: ausgelöst bei 2.0870 s (energy)
+Bewertung des Stopps: stop-dc-link: 184.0 / 257.6 ok
 ```
 
 - Die Stoppkategorien sind die der IEC 60204-1, wie ein Servoantrieb sie ausführt (`--category`, ohne Angabe 0): **0** nimmt das Moment sofort weg (STO, wie `--disable-at`): die Achsen trudeln aus, bis die Haltebremsen halten. **1** bremst jeden Antrieb an seiner Schnellhalterampe (`drive.off3_ramp_s`, die Zeit ab Nenndrehzahl) mit seinen Moment- und Stromgrenzen, Zwischenkreis und Bremschopper wirken wie bei jeder Fahrt; stehen alle, fallen die Bremsen ein und das Moment geht weg, oder wenn `drive.ss1_time_s` (0,5 s) vorher abläuft. **2** bremst die geplante Bewegung mit den Beschleunigungsgrenzen der Achsen in ihrer Fahrtrichtung ab und hält dort mit Moment.
 - Die Zeitpunkte: wo jede Achse am schnellsten ist (`fastest_x`), wo die kinetische plus potentielle Energie am größten ist (`energy`), und `--points` Zeitpunkte gleichmäßig über den Durchlauf (`grid`, ohne Angabe 20). Die letzte Zeile wiederholt den ungünstigsten, den Stopp, nach dem das Werkzeug am weitesten kam.
 - Je Stopp: wie weit das Werkzeug von dort kam, wo es beim Auslösen war (das Weiteste, über die Achsen in Metern), und jede Achse, die Zeit, bis jede Achse unter 10 mm/s bleibt (eine drehende unter 0,01 rad/s; `safety.standstill_speed_m_s`, `_rad_s`) oder nur noch um weniger als 1 mm (1 mrad; `safety.standstill_window_m`, `_rad`) an Riemen und Bremse schwingt, die größte Verzögerung über 1 ms, ob eine Achse in ihren Endanschlag fuhr, die höchste Zwischenkreisspannung, die Energie im Bremswiderstand und ob ein Antrieb auf Überspannung abschaltete (er trudelt dann aus wie in Kategorie 0).
 - `stopping-distance` beurteilt den ungünstigsten gegen `ratings.max_stopping_distance_m`, das man in einer Konfigurationsdatei unter `[ratings]` ergänzt (`--config`), und fällt durch, wenn ein Stopp an den Endanschlag einer Achse fährt (der Weg wird dort verkürzt) oder innerhalb seines Horizonts (Spalte `stood`: dreimal das Längere aus der längsten AUS3-Rampe der Antriebe von ihren Drehzahlen beim Auslösen plus der Einfallverzögerung der Bremsen und der längsten Geschwindigkeit durch Beschleunigungsgrenze einer Achse, dem Bremsen eines Stopps der Kategorie 2; mindestens 3 s; dann 0,1 s mehr, die jede Achse langsam bleiben muss) nicht zum Stehen kommt; `stop-dc-link` (mit `effects.dc_link`) fällt durch, wenn ein Stopp einen Antrieb abschaltet oder nicht endet.
-- Eine hängende Achse fällt, solange ihre Bremse einfällt: mit `effects.brake_delay` (voreingestellt aus) brauchen die Bremsen `brake.engage_delay_s` (0,03 s, geschätzt) zum Halten und `brake.release_delay_s` (0,06 s) zum Lüften. Am T-Portal in Kategorie 0 (`sim-cli stop t-gantry --points 3 --set effects.brake_delay=true`) kommt das Werkzeug beim ungünstigsten Stopp dann 31,0 mm statt 9,5 mm weit, angehalten dort, wo Z am schnellsten ist, 8,6 mm statt 1,4 mm.
+- `brake-work` beurteilt je Motor die größte Arbeit, die seine Haltebremse in einem Stopp durch Rutschen aufnahm (Spalten `<motor>_brake_work[J]`: ihr Moment mal dem Winkel, um den sie rutschte, also was in Achse, Rotor und Last beim Einfallen noch steckte und was die Schwerkraft bis zum Stand dazugibt), gegen `ratings.brake_max_work_j`, die zulässige Reibarbeit aus dem Datenblatt der Bremse. Keine Tabelle im Katalog nennt sie: ohne den Schlüssel wird die Arbeit genannt und nicht beurteilt.
+- Eine Achse trudelt, und eine hängende fällt, solange ihre Bremse einfällt: Ein Stopp zählt `brake.engage_delay_s` (0,03 s, geschätzt) mit, was auch immer `effects.brake_delay` sagt (voreingestellt aus, für die Simulation), und nennt das. Am T-Portal in Kategorie 0 (`sim-cli stop t-gantry --points 3`) kommt das Werkzeug beim ungünstigsten Stopp 27,6 mm weit, mit Bremsen, die sofort halten (`--set brake.engage_delay_s=0`), 8,9 mm; angehalten dort, wo Z am schnellsten ist, 7,4 mm und 1,4 mm. Eine Bremse ohne Verzögerung in der Konfiguration wird genannt.
 - **Der schlimmste Stopp innerhalb der Grenzen** (`--worst`): die Nutzlast von null bis voll, dazu Reibung, Bremsmoment und Bremsverzögerung zwischen ihren `[bounds]`, jedes einzeln am unteren und am oberen Ende, dann alles Ungünstige zusammen. Eine Haltebremse ohne eigene Grenzen zählt bis hinunter zu 80 % ihres Moments (`safety.brake_torque_low_share`). Dann kommt eine Zeile je Größe statt einer je Stopp, und welche Werte den längsten und den weitesten Stopp ergaben (die fünf wichtigsten mit Namen). Eine Suche, kein Beweis. `--bands` zieht alles Unsichere `--samples`-mal (20) zwischen seinen Grenzen und nennt je Zeile den kleinsten und größten Wert; `--report DATEI` schreibt die Zeilen als .pdf oder .html.
 - Ein einzelner Stopp: `sim-cli run t-gantry --cycle --stop-at 5.076 --stop-category 1` schreibt alle Signale um ihn herum. Aus Python hält `ks.Sim(config).stop(1)` eine schrittweise Simulation an, `enable()` schaltet sie wieder ein; der FMU-Eingang `command.stop_category` sagt, wie `command.enable` auf false die Antriebe anhält; über OPC UA hält 0, 1 oder 2 in `command.stop_category` die Maschine an.
 - Was es nicht kennt: Kategorie 2 bremst in Fahrtrichtung, nicht entlang einer gekrümmten Bahn; keine Ruckbegrenzung im Stopp; eine Verzögerung für alle Bremsen; noch nichts ist mit einem gemessenen Stopp verglichen (siehe [Validierung](validierung.md#stopps-und-bremsverzögerungen)).
@@ -2145,7 +2148,7 @@ längsten Halt innerhalb der Grenzen von Nutzlast, Reibung und Bremsen (wie `sto
 Reaktionszeiten von Schutzeinrichtung, Sicherheitssteuerung und Antrieben dazu und nennt den Abstand nach ISO 13855 für Lichtgitter, Scanner,
 Zweihandschaltung oder verriegelte Schutztür. `safety.edition` wählt die Ausgabe 2010 oder 2024, diese soweit öffentliche Quellen ihre Formeln
 nennen. Mit `safety.curtain_top_m` und `safety.hazard_height_m` beurteilt es auch das Übergreifen der Oberkante und nimmt den größeren Abstand;
-ohne sie sagt das Ergebnis, dass das offen ist. Ein Zaun ohne Angabe zu seinen Öffnungen zählt mit 0,85 m, einer Armlänge; hat er keine,
+ohne sie sagt das Ergebnis, dass das offen ist; fehlt nur die Höhe der Gefahrstelle, nimmt es die ungünstigste und sagt das. Ein Zaun ohne Angabe zu seinen Öffnungen zählt mit 0,85 m, einer Armlänge; hat er keine,
 schreiben Sie `safety.guard_reach_m = 0.0`. Mit `safety.distance_m` prüft es einen Abstand, wie er eingebaut ist. Zieht die Schwerkraft an einer
 Achse, vergleicht es auch die Haltebremse mit ihrer Last. Die Schlüssel stehen in [`[safety]`](../config-reference.md#safety-wiring-and-cabinet).
 
@@ -2204,7 +2207,7 @@ Spannungsabfall und was die Leitung vom Moment bei Drehzahl übrig lässt, Netzs
 Lüfter oder Kühlgerät, wo es zu warm ist. Der Netzstrom ist das, was die simulierten Gleichrichter ziehen; ohne simulierten Zwischenkreis zählt
 jeder Antrieb für sich, weil sein Gleichrichter nichts zurückgibt. Der Leitungsschutzschalter wird nach dem Effektivstrom, nach seiner Sofortauslösung
 und nach der Wärme seines Bimetalls über den Durchlauf gewählt. Beurteilt werden auch die Länge der Motorleitung gegen die Grenze des
-Antriebs, das Moment der Motoren in ihrer Luft und Höhe, der Strom beim Einschalten, der Kurzschluss am Schrank, wie schnell ein Erdschluss
+Antriebs, das Dauermoment (S1) und die Wärme der Motoren in ihrer Luft und Höhe, der Strom beim Einschalten, der Kurzschluss am Schrank, wie schnell ein Erdschluss
 abgeschaltet ist und welche Leitung ihn übersteht. Die Verzerrung des Netzstroms steht mit und ohne Drossel da. Längen, Verlegeart, Netz und
 Schrank stehen in [`[wiring]` und `[cabinet]`](../config-reference.md#safety-wiring-and-cabinet). Umrichter aus dem Katalog zählen mit ihrer
 gedruckten Verlustleistung, andere mit 25 W und 10 W je Ampere (dieselben Verluste stecken in der Energie aus dem Netz und in `supply-power`), ein Gleichrichter oder Line
@@ -3539,10 +3542,10 @@ stehen allein in einer Datei, und ein Arm aus Gelenken wächst und schrumpft an 
 ### Was das Werkzeug in einer Lage kann
 
 „Mehr…“ an der Ansicht hat „Werkzeug kann“: Geschwindigkeit, Beschleunigung, Kraft oder Steifigkeit. Der blaue Körper um das Werkzeug reicht in
-jede Richtung so weit, wie die Motoren es in dieser Lage mit höchster Drehzahl und Spitzenmoment können; die blasse Ellipse ist die
-des Lehrbuchs. Ein Satz vergleicht die Richtungen. Ein flacher Körper heißt: eine schwache Richtung; nahe einer Singularität fällt der
+jede Richtung so weit, wie die Motoren es in dieser Lage mit höchster Drehzahl und dem höchsten Moment können, das sie und ihre Antriebe
+geben (der größte Strom des Antriebs zählt), abzüglich der Verluste im Getriebe; die blasse Ellipse ist die des Lehrbuchs. Ein Satz vergleicht die Richtungen. Ein flacher Körper heißt: eine schwache Richtung; nahe einer Singularität fällt der
 Körper zusammen. `sim-cli capability <maschine> --pose 0.2,0.4` schreibt dieselben Zahlen. Der Körper zeigt, was die Motoren für einen
-Augenblick könnten: Getriebe, Riemen und Wärme sind Sache der Prüfurteile. Seilroboter zeigen nur Geschwindigkeit und Steifigkeit.
+Augenblick könnten, ohne Reibung: Was Getriebe und Riemen tragen dürfen und die Wärme sind Sache der Prüfurteile. Seilroboter zeigen nur Geschwindigkeit und Steifigkeit.
 
 ### Geführte Lektionen
 
@@ -3563,7 +3566,7 @@ eine Lektion behauptet, rechnet ein Test nach. Eine Lektion ist eine Datei in `l
 
 ![Der Eckpfad am T-Portal, gefärbt nach seinem Bahnfehler, der schlechteste Punkt ausgelesen](../images/app-coloured-path.png)
 
-**Arbeitsraumkarte nach Beschleunigung** (Reiter Bahn). Die Karte, für jede Maschine, die die Konditionszahl ihrer Kinematik angibt (die Deltas, der parallele SCARA, die Arme im Werkzeugraum, der Hexapod, die Seilroboter; das Linear-Delta seit dem 15. November 2026), wird nach der Konditionszahl oder nach der größten Beschleunigung gefärbt, die die Motoren dem Werkzeug dort in der ungünstigsten Richtung geben können: Mit T = A a + g den Motormomenten des starren Modells hält Motor k |g_k| + |A_k . d| a bis zu seinem Spitzenmoment, die Beschleunigung in jeder Richtung ist also das kleinste (T_Spitze,k - |g_k|) / |A_k| (das Gewicht wird gehalten). Dunkel, wo die Maschine am besten ist, hell, wo am schlechtesten, für beide. Der Zeiger zeigt beide Zahlen. `sim-cli workspace MASCHINE [--z V] [--points N]` schreibt die Karte als CSV: die ersten beiden Achsen, Konditionszahl, ob die Maschine dorthin fährt, Beschleunigung in m/s². `--report DATEI.pdf` (oder .html) schreibt den erreichten Anteil des Verfahrbereichs, die schlechteste Konditionszahl und die kleinste Beschleunigung; in Python ist es `workspace`, über MCP `workspace_map`. Der Schnitt liegt bei `--z`, dem Wert der dritten Achse in ihrer Einheit (ein `--z` außerhalb ihres Bereichs wird abgewiesen), auf dem Fehlerkanal genannt (`Arbeitsraumkarte: der Schnitt bei ry = 0.0000 rad` am Tripod). Die beiden Spalten tragen die Kennungen der Achsen, mit der Einheit, wo sie nicht m ist: `x,y` an einer Maschine, die ihr Werkzeug in x, y und z bewegt, `z,rx_rad` am Tripod, dessen Karte seine Höhe über einer Neigung ist (vor dem 13. Dezember 2026 hießen diese Spalten x und y, und `--z` war eine Höhe). Die übrigen Achsen der Karte (nach den ersten drei) stehen in der Mitte ihres Bereichs, wie in der App (`shapes::slice_pose`). In der Mitte des Linear-Deltas sind beide Zahlen die der Handrechnung (`the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre`).
+**Arbeitsraumkarte nach Beschleunigung** (Reiter Bahn). Die Karte, für jede Maschine, die die Konditionszahl ihrer Kinematik angibt (die Deltas, der parallele SCARA, die Arme im Werkzeugraum, der Hexapod, die Seilroboter; das Linear-Delta seit dem 15. November 2026), wird nach der Konditionszahl oder nach der größten Beschleunigung gefärbt, die die Motoren dem Werkzeug dort in der ungünstigsten Richtung geben können: Mit T = A a + g den Motormomenten des starren Modells hält Motor k |g_k| + |A_k . d| a, geteilt durch das, was sein Getriebe weitergibt, bis zum höchsten Moment, das er und sein Antrieb geben, die Beschleunigung in jeder Richtung ist also das kleinste (T_Spitze,k - |g_k|) / |A_k| (das Gewicht wird gehalten). Dunkel, wo die Maschine am besten ist, hell, wo am schlechtesten, für beide. Der Zeiger zeigt beide Zahlen. `sim-cli workspace MASCHINE [--z V] [--points N]` schreibt die Karte als CSV: die ersten beiden Achsen, Konditionszahl, ob die Maschine dorthin fährt, Beschleunigung in m/s². `--report DATEI.pdf` (oder .html) schreibt den erreichten Anteil des Verfahrbereichs, die schlechteste Konditionszahl und die kleinste Beschleunigung; in Python ist es `workspace`, über MCP `workspace_map`. Der Schnitt liegt bei `--z`, dem Wert der dritten Achse in ihrer Einheit (ein `--z` außerhalb ihres Bereichs wird abgewiesen), auf dem Fehlerkanal genannt (`Arbeitsraumkarte: der Schnitt bei ry = 0.0000 rad` am Tripod). Die beiden Spalten tragen die Kennungen der Achsen, mit der Einheit, wo sie nicht m ist: `x,y` an einer Maschine, die ihr Werkzeug in x, y und z bewegt, `z,rx_rad` am Tripod, dessen Karte seine Höhe über einer Neigung ist (vor dem 13. Dezember 2026 hießen diese Spalten x und y, und `--z` war eine Höhe). Die übrigen Achsen der Karte (nach den ersten drei) stehen in der Mitte ihres Bereichs, wie in der App (`shapes::slice_pose`). In der Mitte des Linear-Deltas sind beide Zahlen die der Handrechnung (`the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre`).
 
 ![Die Arbeitsraumkarte des Linear-Deltas nach der Beschleunigung in der ungünstigsten Richtung](../images/app-workspace-acceleration.png)
 
@@ -3717,7 +3720,23 @@ sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
   `stiffness_n_m` und `damping_ns_m`. Jeder Eintrag unter `[coupling.effects]` hat einen Schalter
   `enabled`. Ungenutzte Elemente können entfallen. Das Reaktionsmoment wirkt in jeder
   Integrationsstufe, auch im Auslauf. Nach Änderungen der Wellenlast oder der Zuordnung eines
-  Feldpfads die Maschine neu öffnen.
+  Feldpfads die Maschine neu öffnen. Die Gleichungen stehen in der
+  [Modellreferenz](modellreferenz.md#wellenanbauten).
+- Ein Anbau beginnt im statischen Gleichgewicht: Ein `alignment.offset_m` oder ein geladener Zylinder
+  gibt bei t = 0 keinen Momentensprung.
+- `modes` führt die Eigenfrequenzen der Anbauten bei gehaltenen Rotoren auf, `linearise`, `margins`
+  und `coupled-margins` haben ihre Zustände, Planung, Vorsteuerung und `capability` ihre Trägheit.
+  Die Prüfungen der Bremsen und `safety` zählen die ständige Last eines Zylinders und von `grip.external_n` dazu.
+  Reibung, Widerstand und Generator bleiben den Regelkreisen der Antriebe überlassen: Weder die Planung noch die
+  Vorsteuerung kennt sie. Die Karten der Beschleunigung und des Arbeitsraums lassen Anbauten weg.
+- Die Zeiten von `grip` (`close_s`, `release_s`) zählen ab dem Beginn jedes Zyklusdurchlaufs, auch beim
+  Warmlaufen, oder ab dem Beginn einer Bahn. `release_s` muss mindestens `close_s` + 2 `ramp_s` sein. Ein
+  Griff, der am Ende seines Durchlaufs noch geschlossen ist, öffnet in `ramp_s`. Mit `carry_over = true` bleibt er bis zu seinem
+  `release_s` geschlossen, in den nächsten Durchlauf hinein. Endet ein Durchlauf vor `close_s`, ist das ein Fehler.
+- `damage` braucht `specific_sliding`: wie weit die Flanken je abgerolltem Meter gleiten (ohne Einheit,
+  0 bis 10; 0 im Wälzpunkt, größer zu Kopf und Fuß hin). `max_wear_m` und `max_damage` sind freiwillige Grenzen
+  für Verschleißtiefe und Schadenssumme über `ratings.required_life_h`: `verdicts` beurteilt danach
+  `attachment-wear` und `attachment-damage` und führt sie ohne Grenze als nicht beurteilt auf.
 - Für die vorzeichenbehaftete Kraft jedes `[[field_path]]` in der App die Axialkräfte einschalten.
   Die Reihenfolge der `parts`, ihre ab null gezählten `indices` und das Seriensignal `force_signal`
   in N angeben. Eine durchgehend gleiche Kraft setzt voraus, dass dazwischen keine Verzweigung,
@@ -3728,9 +3747,15 @@ sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
   Abtastpunkte. In die Gleichung geht die konfigurierte Länge ein.
 - `coupling.0.valid`, die Nettoarbeit an der Welle und die Energiebilanz des Zyklus prüfen.
   Die Wellenarbeit enthält gespeicherte und weitergegebene Energie. Das erneute Addieren der
-  inneren Verluste würde sie doppelt zählen. Verletzte Temperatur-, Druck-, Volumen- oder
-  Schadensgrenzen bleiben markiert. Bei Richtungswechseln, Stößen und steifen Kontakten mit
-  kleinerer Schrittweite wiederholen. Die anfängliche Frequenzprüfung allein garantiert keine Konvergenz.
+  inneren Verluste würde sie doppelt zählen. `coupling.0.stored` und die Verlustsignale schließen die
+  eigene Bilanz des Anbaus.
+- Steife Teile werden von selbst in feineren Schritten gerechnet, bis zu 256 Teile eines Schritts. Ein
+  steiferes wird mit `error-coupled-step` abgelehnt. Ein Lauf, der den Bereich einer Temperatur, eines Drucks, eines Volumens
+  oder der Schadenssumme verlässt, Energie aus dem Nichts gewinnt oder auf einen Wert kommt, der keine Zahl ist, hat kein
+  Ergebnis: Jeder Befehl endet mit Rückgabewert 2 und nennt den Anbau, den Wert und seinen Bereich. `run`
+  behält die Zeilen bis dahin. Die letzten beiden Prüfungen gelten auch für Maschinen ohne Anbau.
+  Bei Richtungswechseln, Stößen und steifen Kontakten mit kleinerer Schrittweite wiederholen: Ein stabiler Lauf
+  ist noch kein genauer.
 - Bei jeder Kennzahl und Prüfung des Nennzyklus `numerical_method` und `sampling_error` neben
   Wert und Einheit lesen. `unchanged` bedeutet gleiche Stichproben. `richardson` verwendet die
   beobachtete Ordnung, `spread` die beobachtete Streuung. Bei `unresolved` erlauben die Läufe

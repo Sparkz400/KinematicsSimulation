@@ -388,6 +388,7 @@ mod tests {
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            worn: Vec::new(),
             held: Vec::new(),
             impacts: Vec::new(),
             radial_load_peak: None,

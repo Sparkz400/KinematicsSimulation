@@ -87,7 +87,7 @@ fn the_c_functions_hand_back_json() {
 fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half_a_second() {
     for entry in sim_machines::MACHINES {
         let view = handle(3, &format!("{}\nen\n", entry.id)).unwrap();
-        assert!(view.contains("\"radius\":"), "{view}");
+        assert!(view.contains("\"low\":["), "{view}");
         let mut sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
         sim.command(sim_components::Command::StartCycle).unwrap();
         for seconds in [0.0, 0.5] {
@@ -106,7 +106,8 @@ fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half
             let drawn: usize = scene.parts.iter().map(records).sum();
             assert_eq!(head[5] as usize, drawn, "{}", entry.id);
             let samples = head[7] as usize * sim_wasm::sample_len(sim.machine.motors().len());
-            let obstacles = head[6] as usize * sim_wasm::RECORD;
+            // Obstacles and the arrows of forces and torques.
+            let obstacles = (head[6] + head[8]) as usize * sim_wasm::RECORD;
             assert_eq!(parts.len(), sim_wasm::RECORD * drawn + obstacles + samples, "{}", entry.id);
             assert_eq!(head[6] as usize, scene.obstacles.len(), "{}", entry.id);
             let mut parts = parts[..sim_wasm::RECORD * drawn].as_chunks::<{ sim_wasm::RECORD }>().0;
@@ -118,10 +119,20 @@ fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half
                 parts = rest;
                 let r = &own[0];
                 let column = |c: usize| (r[1 + 4 * c..4 + 4 * c].iter().map(|v| v * v).sum::<f32>()).sqrt() as f64;
-                let (mesh, centre, lengths) = match &part.shape {
-                    sim_core::Shape::Box { size } => (0.0, part.pos, size.map(f64::abs)),
+                // A profile's and a plate's own axes are turned in turn, for the mesh's y to be the long or the thin one.
+                let turn = |mut lengths: [f64; 3]| {
+                    let up = (0..3).find(|k| {
+                        (0..3).all(|c| {
+                            (column(c) - lengths[(k + 2 + c) % 3].abs().max(1e-6)).abs() < 1e-4 * (1.0 + column(c))
+                        })
+                    });
+                    lengths.rotate_left((up.expect("another size") + 2) % 3);
+                    lengths
+                };
+                let (round, centre, lengths) = match &part.shape {
+                    sim_core::Shape::Box { size } => (None, part.pos, turn(*size)),
                     sim_core::Shape::Cylinder { radius, length } | sim_core::Shape::Screw { radius, length, .. } => {
-                        (1.0, part.pos, [2.0 * radius, *length, 2.0 * radius])
+                        (Some(true), part.pos, [2.0 * radius, *length, 2.0 * radius])
                     }
                     sim_core::Shape::Prism { outline, length } => {
                         // Between them the triangles reach as far along the plate's own x as its corners do.
@@ -142,18 +153,21 @@ fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half
                         let length = (0..3).map(|i| (to[i] - part.pos[i]).powi(2)).sum::<f64>().sqrt();
                         let middle = std::array::from_fn(|i| (part.pos[i] + to[i]) / 2.0);
                         match part.is_round() {
-                            true => (1.0, middle, [*width, length, *width]),
-                            false => (0.0, middle, [length, *width, part.thickness(*width)]),
+                            true => (Some(true), middle, [*width, length, *width]),
+                            false => (Some(false), middle, turn([length, *width, part.thickness(*width)])),
                         }
                     }
                 };
                 let what = format!("{} {} at {seconds} s", entry.id, part.id);
-                assert_eq!(r[0], mesh, "{what}");
+                let boxes = [sim_wasm::BOX_MESH, sim_wasm::PROFILE_MESH, sim_wasm::PLATE_MESH, sim_wasm::MOTOR_MESH];
+                assert!(round.is_none_or(|round| round != boxes.contains(&r[0])), "{what}: mesh {}", r[0]);
+                assert!(r[20..24].iter().all(|v| v.is_finite() && *v >= 0.0) && r[20] <= 1.0 && r[21] <= 1.0, "{what}");
                 for i in 0..3 {
                     assert!((r[13 + i] as f64 - centre[i]).abs() < 1e-5, "{what}: {r:?}");
                     assert!((column(i) - lengths[i].max(1e-6)).abs() < 1e-5 * (1.0 + lengths[i]), "{what}: {r:?}");
                 }
-                assert_eq!(&r[17..20], &sim_core::scene::part_color(part.color, part.highlight, part.heat), "{what}");
+                let own = sim_wasm::own_color(part);
+                assert_eq!(&r[17..20], &sim_core::scene::part_color(own, part.highlight, part.heat), "{what}");
             }
         }
     }
@@ -166,17 +180,17 @@ fn the_frame_draws_the_native_scene_of_every_machine_at_the_start_and_after_half
 #[test]
 fn records_and_bounds_by_hand() {
     use sim_core::scene::{Part, Shape};
+    let alone = sim_wasm::Among::default();
     let mut out = Vec::new();
     let part = Part::new("x", Shape::Box { size: [0.2, 0.4, 0.6] }, [1.0, 2.0, 3.0], [0.5, 0.5, 0.5]);
-    sim_wasm::record(&part.turned(std::f64::consts::FRAC_PI_2), &mut out);
+    sim_wasm::record(&part.turned(std::f64::consts::FRAC_PI_2), &alone, &mut out);
     let strip = Part::new("belt", Shape::Segment { to: [3.0, 0.0, 4.0], width: 0.02 }, [0.0; 3], [0.1, 0.1, 0.1]);
-    sim_wasm::record(&strip, &mut out);
+    sim_wasm::record(&strip, &alone, &mut out);
     // A wheel of radius 0.1 m and length 0.03 m drawn upright at (1, -3, 2), laid flat: at (1, 2, 3), its axis (the
     // mesh's y column) along -z, its x column along x and its z column along +y.
-    let mut wheel =
-        Part::new("idler", Shape::Cylinder { radius: 0.1, length: 0.03 }, [1.0, -3.0, 2.0], [0.5, 0.5, 0.5]);
+    let mut wheel = Part::new("drum", Shape::Cylinder { radius: 0.1, length: 0.03 }, [1.0, -3.0, 2.0], [0.5, 0.5, 0.5]);
     wheel.lay_flat();
-    sim_wasm::record(&wheel, &mut out);
+    sim_wasm::record(&wheel, &alone, &mut out);
     let expected: [[f32; 20]; 3] = [
         [0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.4, 0.0, 0.0, -0.6, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 1.0, 0.5, 0.5, 0.5],
         [0.0, 3.0, 0.0, 4.0, 0.0, 0.0, 0.02, 0.0, 0.0, -0.0032, 0.0, 0.0024, 0.0, 1.5, 0.0, 2.0, 1.0, 0.1, 0.1, 0.1],
@@ -189,6 +203,163 @@ fn records_and_bounds_by_hand() {
     let (lo, hi) = sim_wasm::bounds(&out[..sim_wasm::RECORD]);
     let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
     assert!(near(lo, [0.7, 1.8, 2.9]) && near(hi, [1.3, 2.2, 3.1]), "{lo:?} {hi:?}");
+}
+
+/// What a part is drawn as goes by its kind: a level bar 40 mm square and 1 m long is a profile, its long side the mesh's y; a
+/// plate 10 mm thin has its thin side there and bolts of 0.09 × 100 = 9 mm; a rod of radius 5 mm has balls of 1.7 × 5 = 8.5
+/// mm; a pulley takes the pitch of the belt it stands among; a warm motor is matt paint in the colour of its warmth.
+#[test]
+fn parts_are_drawn_as_what_they_are() {
+    use sim_core::scene::{Part, Shape};
+    let grey = [0.7; 3];
+    let mut belt = Part::new("belt", Shape::Segment { to: [1.0, 0.0, 0.0], width: 0.02 }, [0.0; 3], [0.1; 3]);
+    belt.pitch = 0.008;
+    let among = sim_wasm::Among::of(&[belt.clone()]);
+    let of = |id: &'static str, shape: Shape, change: fn(&mut Part)| {
+        let mut part = Part::new(id, shape, [0.0; 3], grey);
+        change(&mut part);
+        let mut out = Vec::new();
+        sim_wasm::record(&part, &among, &mut out);
+        assert_eq!(out.len(), sim_wasm::RECORD);
+        out
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    let bar = of("beam", Shape::Box { size: [1.0, 0.04, 0.04] }, |_| {});
+    // Its x, 1 m, as the mesh's y (the second column); its own z and y beside it.
+    assert!(
+        bar[0] == sim_wasm::PROFILE_MESH && near(bar[5], 1.0) && near(bar[3], 0.04) && near(bar[10], 0.04),
+        "{bar:?}"
+    );
+    let plate = of("plate", Shape::Box { size: [0.2, 0.1, 0.01] }, |_| {});
+    assert!(plate[0] == sim_wasm::PLATE_MESH && near(plate[7], 0.01) && near(plate[22], 0.009), "{plate:?}");
+    let rod = of("rod", Shape::Cylinder { radius: 0.005, length: 0.3 }, |_| {});
+    assert!(rod[0] == sim_wasm::ROD_MESH && near(rod[22], 0.0085) && rod[20] == 1.0, "{rod:?}");
+    let pulley = of("pulley", Shape::Cylinder { radius: 0.03, length: 0.025 }, |_| {});
+    assert!(pulley[0] == sim_wasm::PULLEY_MESH && near(pulley[23], 0.008), "{pulley:?}");
+    let motor = of("motor", Shape::Box { size: [0.08, 0.14, 0.08] }, |p| p.heat = Some(0.5));
+    assert!(motor[0] == sim_wasm::MOTOR_MESH && motor[20..22] == [0.0, 0.6], "{motor:?}");
+    assert_eq!(motor[17..20], sim_core::scene::part_color(grey, 0.0, Some(0.5)));
+    let rope = of("rope", Shape::Segment { to: [0.0, 0.0, 2.0], width: 0.006 }, |_| {});
+    assert!(rope[0] == sim_wasm::LINE_MESH && near(rope[7], 2.0) && near(rope[22], 0.003), "{rope:?}");
+    // Near black, an arm is drawn in slate, or it is a hole in the picture; a rope stays dark, a blue its own.
+    let coloured = |id, color| sim_wasm::own_color(&Part::new(id, Shape::Box { size: [0.1; 3] }, [0.0; 3], color));
+    assert_eq!(coloured("upper-arm", [0.15, 0.16, 0.18]), [0.29, 0.36, 0.46]);
+    assert_eq!(coloured("rope", [0.15; 3]), [0.15; 3]);
+    assert_eq!(coloured("upper-arm", [0.1, 0.1, 0.3]), [0.1, 0.1, 0.3]);
+}
+
+/// By hand, on a machine 3 m across, drawn 3 / 1.5 = 2 times as large. A force of 90 N along +z is 0.1 log10(1 + 90 / 10) × 2 =
+/// 0.2 m long, its shaft 2 × 4.5 = 9 mm thick (half); one of 1 N, 0.1 log10(1.1) × 2 = 8.28 mm, has a shaft of a tenth of
+/// that. A torque of 10 N m on a motor 60 × 100 × 80 mm at the origin, whose shaft points along -y: round the point 36 mm
+/// (0.36 × 100) towards the shaft, 0.62 × hypot(60, 80) = 62 mm out, and 2 pi (0.125 + 0.625 × log10(100) / 3) = 3.4034 rad
+/// round it; the other way for a motor that turns the other way.
+#[test]
+fn arrows_by_hand() {
+    use sim_core::scene::{Arrow, Part, Shape};
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    let large = sim_wasm::arrow_scale([0.0; 3], [1.0, 2.0, 2.0]);
+    assert!((large - 2.0).abs() < 1e-12);
+    let mut out = Vec::new();
+    let mut arrow = Arrow { pos: [1.0, 2.0, 3.0], force: [0.0, 0.0, 90.0], owner_key: "x" };
+    sim_wasm::record_force(&arrow, 4, large, &mut out);
+    assert_eq!(out.len(), sim_wasm::RECORD);
+    assert_eq!(out[0], sim_wasm::FORCE_MESH);
+    assert!(near(out[5], 0.0) && near(out[6], 0.0) && near(out[7], 0.2) && out[13..16] == [1.0, 2.0, 3.0], "{out:?}");
+    assert!(out[17..20] == [90.0, 4.0, 0.0] && near(out[22], 0.009), "{out:?}");
+    out.clear();
+    arrow.force = [0.0, 0.0, 1.0];
+    sim_wasm::record_force(&arrow, 0, large, &mut out);
+    assert!(near(out[7], 0.008_279) && near(out[22], 0.000_828), "{out:?}");
+    out.clear();
+    let mut motor = Part::new("motor", Shape::Box { size: [0.06, 0.1, 0.08] }, [0.0; 3], [0.5; 3]);
+    sim_wasm::record_torque(&motor, 1, 10.0, large, &mut out);
+    assert!(out[0] == sim_wasm::TORQUE_MESH && near(out[14], -0.036) && near(out[6], -1.0), "{out:?}");
+    // Out along x, on along the mesh's z: its x, its axis and its z turn right-handed (x × -y = -z, so z = y' × x).
+    let [x, y, z] = [1, 5, 9].map(|at| [out[at], out[at + 1], out[at + 2]].map(f64::from));
+    let on = sim_core::draw::cross(y, x);
+    assert!((0..3).all(|i| (on[i] - z[i]).abs() < 1e-6) && (sim_core::draw::norm(x) - 0.062).abs() < 1e-6, "{out:?}");
+    assert!(out[17..19] == [10.0, 1.0] && near(out[19], 3.403_392), "{out:?}");
+    out.clear();
+    motor.reversed = true;
+    sim_wasm::record_torque(&motor, 1, 10.0, large, &mut out);
+    assert!(near(out[19], -3.403_392), "{out:?}");
+}
+
+/// The view's arrows are the native scene's forces over 0.5 N, in their order and size, and the turning motors' torques; the
+/// page gets a name for each force, in its language.
+#[test]
+fn the_view_has_the_scenes_forces_and_the_motors_torques() {
+    let mut forces = 0;
+    for entry in sim_machines::MACHINES {
+        handle(3, &format!("{}\nen\n", entry.id)).unwrap();
+        let mut sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
+        sim.command(sim_components::Command::StartCycle).unwrap();
+        let frame = unsafe { std::slice::from_raw_parts(sim_wasm::frame(0.2), sim_wasm::frame_len()) };
+        sim.run(0.2, |_| {});
+        let mut scene = sim_core::Scene::default();
+        sim.scene(&mut scene);
+        let from = sim_wasm::HEAD + sim_wasm::RECORD * (frame[5] + frame[6]) as usize;
+        let arrows = &frame[from..from + sim_wasm::RECORD * frame[8] as usize];
+        let (own, torques): (Vec<&[f32; sim_wasm::RECORD]>, Vec<_>) =
+            arrows.as_chunks::<{ sim_wasm::RECORD }>().0.iter().partition(|r| r[0] == sim_wasm::FORCE_MESH);
+        let names = json(&handle(17, &format!("{}\nde\n", entry.id)).unwrap());
+        let tr = sim_machines::translations("de", entry);
+        let sizes = scene.arrows.iter().map(|a| (a, sim_core::draw::norm(a.force))).filter(|(_, f)| *f > 0.5);
+        assert_eq!(own.len(), sizes.clone().count(), "{}", entry.id);
+        for (r, (arrow, force)) in own.iter().zip(sizes) {
+            assert_eq!(r[17], force as f32, "{}", entry.id);
+            assert_eq!(names[r[18] as usize], tr.tr(arrow.owner_key), "{}", entry.id);
+        }
+        for r in &torques {
+            assert_eq!(r[17], sim.control.drives[r[18] as usize].torque as f32, "{}", entry.id);
+        }
+        forces += own.len();
+    }
+    assert!(forces > 0);
+}
+
+/// The view's camera, worked out by the page's own script in Node; without Node it says so and passes. By hand, the field
+/// of view 0.8 rad, t = tan(0.4) = 0.422793:
+/// - looking along -x (yaw 0, pitch 0) from 5 m, the picture's right is +y and its up +z; (0, 1, 0) lies at 1 / (5 t) =
+///   0.473045 of half the height, half of that across a picture twice as wide; the camera stands at (5, 0, 0);
+/// - a cube of side 2 seen so in a picture as wide as high: its near face, 1 m nearer, needs 1 + 1 / t = 3.365224 m, with
+///   the margin of 8 % 3.634442; half as wide as high, 1 + 2 / t = 5.730448, 6.188884;
+/// - a drag by half the picture's height moves what is 5 m off by 5 t: the camera's middle goes by -2.113967 along y;
+/// - zooming in at a point of the picture leaves what lies there where it is;
+/// - the lamp's map: straight from above, a point 1 m over the middle of a map 2 m wide and 4 m deep lies at depth -1/4;
+/// - a box from (0, -1, -1) to (2, 1, 1) holds a tool at (2, 0.5, unknown); one at (2, -3, 0) widens it to 3 m either way in y;
+/// - a machine of 1 m radius stands on a grid of 0.1 m, one of 5 m on 1 m.
+#[test]
+fn the_camera_by_hand() {
+    let page = include_str!("../web/index.html");
+    let script = page.split("<script id=\"camera\">").nth(1).unwrap().split("</script>").next().unwrap();
+    let test = r#"
+        const near = (a, b, what) => { if (!(Math.abs(a - b) < 1e-5)) throw new Error(`${what}: ${a}, not ${b}`); };
+        const camera = { yaw: 0, pitch: 0, zoom: 1, pan: [0, 0, 0], fitted: 5 }, m = new Float64Array(16), eye = [0, 0, 0];
+        const seen = (p, aspect) => {
+          cameraMatrix(m, eye, camera, camera.pan, aspect, 0.1, 100);
+          const at = [0, 1, 2, 3].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+          return at.slice(0, 3).map((v) => v / at[3]);
+        };
+        near(seen([0, 1, 0], 1)[0], 0.473045, "right"); near(seen([0, 1, 0], 2)[0], 0.236523, "wide"); near(seen([0, 0, 1], 2)[1], 0.473045, "up");
+        near(eye[0], 5, "eye"); near(seen([4.9, 0, 0], 1)[2], -1, "near"); near(seen([-95, 0, 0], 1)[2], 1, "far");
+        near(fitDistance([-1, -1, -1], [1, 1, 1], camera, 1), 3.634442, "fit"); near(fitDistance([-1, -1, -1], [1, 1, 1], camera, 0.5), 6.188884, "fit, upright");
+        panCamera(camera, 1, 0); near(camera.pan[1], -2.113967, "pan"); near(camera.pan[0], 0, "pan"); near(seen([0, 0, 0], 1)[0], 1, "pan follows");
+        Object.assign(camera, { yaw: 0.7, pitch: 0.4, pan: [0.1, 0.2, 0.3] });
+        const [right, up] = cameraAxes(camera), k = 5 * Math.tan(0.4), p = camera.pan.map((v, i) => v + k * (0.5 * 1.6 * right[i] - 0.3 * up[i]));
+        near(seen(p, 1.6)[0], 0.5, "before"); zoomCamera(camera, 0.4, 0.5, -0.3, 1.6); near(camera.zoom, 0.4, "zoom");
+        near(seen(p, 1.6)[0], 0.5, "under the pointer, across"); near(seen(p, 1.6)[1], -0.3, "under the pointer, up");
+        zoomCamera(camera, 1e9); near(camera.zoom, 20, "the most");
+        flatCamera(m, [0, 0, 1], [1, 2, 3], 2, 4); near(m[10] * 4 + m[14], -0.25, "depth"); near(m[0] * 3 + m[4] * 2 + m[8] * 4 + m[12], 1, "edge");
+        const fit = { centre: [1, 0, 0], low: [0, -1, -1], high: [2, 1, 1] };
+        if (reachOut(fit, [9, 2, 0.5, NaN], 1) || !reachOut(fit, [9, 2, -3, 0], 1)) throw new Error("reach");
+        near(fit.low[1], -3, "reach"); near(fit.high[1], 3, "reach"); near(fit.high[0], 2, "reach");
+        near(gridCell(1), 0.1, "grid"); near(gridCell(5), 1, "grid");
+    "#;
+    match std::process::Command::new("node").args(["-e", &format!("{script}\n{test}")]).output() {
+        Ok(out) => assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr)),
+        Err(e) => eprintln!("skipped: no node ({e})"),
+    }
 }
 
 /// The cycle time in the 3D view's legend is a pass from one start of the cycle to the next, which is the pass the
@@ -272,7 +443,7 @@ fn machine_files_are_listed_handed_in_and_run() {
     assert!(loaded.starts_with("{\"id\":\"upload:mine.toml\""), "{loaded}");
     assert!(handle(0, "en").unwrap().contains("\"id\":\"upload:mine.toml\""));
     assert_eq!(figures("upload:mine.toml\nen\n"), shipped);
-    assert!(handle(3, "upload:mine.toml\nen\n").unwrap().contains("\"radius\":"));
+    assert!(handle(3, "upload:mine.toml\nen\n").unwrap().contains("\"low\":"));
     // A misspelt key in the file: refused, by file, line and key.
     let broken = text.replacen("\n[sim]", "\n[sim]\nno_such_key = 1\n", 1);
     let line = broken.lines().position(|l| l.starts_with("no_such_key")).unwrap() + 1;
@@ -480,7 +651,7 @@ fn samples_keep_every_peak_of_the_steps() {
     let ptr = sim_wasm::frame(0.5);
     let frame = unsafe { std::slice::from_raw_parts(ptr, sim_wasm::frame_len()) };
     assert_eq!(frame[7], 500.0);
-    let at = sim_wasm::HEAD + sim_wasm::RECORD * (frame[5] + frame[6]) as usize;
+    let at = sim_wasm::HEAD + sim_wasm::RECORD * (frame[5] + frame[6] + frame[8]) as usize;
     let samples: Vec<&[f32]> = frame[at..].chunks(size).collect();
     assert_eq!(samples.len(), 500);
     assert!((samples[0][0] - 0.001).abs() < 1e-6 && (samples[499][0] - 0.5).abs() < 1e-6);
@@ -509,7 +680,7 @@ fn obstacles_are_drawn() {
     let want = [2.0, 0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.5, 0.2, 0.06, 1.0];
     assert!(out[..17].iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-7), "{out:?}");
     assert_eq!(&out[17..20], &[0.55, 0.57, 0.62]);
-    assert_eq!(&out[37..40], &[0.9, 0.15, 0.1]);
+    assert_eq!(&out[sim_wasm::RECORD + 17..sim_wasm::RECORD + 20], &[0.9, 0.15, 0.1]);
     let entry = sim_machines::MACHINES[1];
     let cfg = entry.default_config.replacen(
         "\nobstacles = []",
@@ -1118,7 +1289,7 @@ fn every_text_the_page_uses_is_there() {
     let page = include_str!("../web/index.html");
     let app = page.split("const APP_TEXTS = [").nth(1).unwrap().split(']').next().unwrap();
     let app: Vec<&str> = app.split('"').skip(1).step_by(2).collect();
-    let mut used: Vec<&str> = ["data-t=\"", "data-tp=\"", "data-ta=\"", "data-th=\"", "tr(\""]
+    let mut used: Vec<&str> = ["data-t=\"", "data-tp=\"", "data-ta=\"", "data-th=\"", "data-tl=\"", "tr(\""]
         .iter()
         .flat_map(|before| page.split(before).skip(1).filter_map(|rest| rest.split_once('"')))
         .filter(|(_, rest)| !rest.trim_start().starts_with('+')) // a key put together: "simple-use-" + use

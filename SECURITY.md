@@ -22,4 +22,8 @@ server's key. Since 1.2.1 it uses `rsa` 0.10, which fixes that. A server that an
 could reach should get a new key with `--renew-certificate`. Keep the port off untrusted networks all the same
 (loopback by default, a firewall that admits only the PLC otherwise). Details in [docs/plc.md](docs/plc.md#security).
 
+Files from others (configs, machine files, CAD, traces, bundles) are read by the project's own readers, which are fuzzed every
+week (`.github/workflows/fuzz.yml`). A file over 1 GB, or a text such as a config over 256 MB, is refused by the app and
+`sim-cli` before it is read.
+
 The simulator is not a safety function. Its results must not be used as the only check before running a real machine.

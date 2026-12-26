@@ -529,6 +529,8 @@ pub struct ConfigMachine {
     /// what a screw or rack puts on its efficiency (1 for none), which thermal feedback keeps.
     coupled: Vec<bool>,
     extra_efficiency: Vec<f64>,
+    /// `Machine::behind_gearbox_efficiency`.
+    behind: Vec<f64>,
     /// Per axis: the inertia a rotary turns with it and its payload's (0 on a straight axis), kg m^2.
     turned: Vec<(f64, f64)>,
     /// With effects.belt_wrap: per belt motor the wheels before and after its pulley along the belt (`belt_wraps`).
@@ -892,7 +894,11 @@ impl ConfigMachine {
         for (gear, _) in gears.iter_mut().zip(&direct).filter(|(_, d)| d.is_none()) {
             gear.loose.end = sim_core::LooseEnd::Pulley;
         }
+        let configured: Vec<f64> = gears.iter().map(|g| g.efficiency).collect();
         let worms = worm_stages(cfg, net, &mut gears, &extra_efficiency)?;
+        // A worm stage takes the place of the gearbox, whose own efficiency is then divided out, as on the kit's table.
+        let behind = worms.iter().zip(&extra_efficiency).zip(&configured);
+        let behind = behind.map(|((w, extra), eta)| w.map_or(*extra, |w| extra * w.efficiency * extra / eta)).collect();
         // With a tcp the tool's range is where its tip can be whatever the head's angles: the strokes shifted by the tool
         // turned by the head, per direction by the most and the least of it over the rotaries' strokes (sampled, 13
         // angles each). Beyond that a pose may still be reachable at some angles (`unreachable` judges it).
@@ -1375,6 +1381,7 @@ impl ConfigMachine {
             direct,
             coupled,
             extra_efficiency,
+            behind,
             turned,
             wraps,
             clockwise: (
@@ -4829,7 +4836,7 @@ impl Machine for ConfigMachine {
     }
 
     fn behind_gearbox_efficiency(&self, motor: usize) -> f64 {
-        self.extra_efficiency[motor]
+        self.behind[motor]
     }
 
     /// The rigid model has no belt stretch: it reports pretension, zero stretch and no slack. A section is taken to

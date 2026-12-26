@@ -583,7 +583,10 @@ impl Model {
                 let sim = Sim::new(entry, &config)?;
                 // At the configured start pose, where the tool stands: the plan at rest is the motors' pose by the
                 // rigid kinematics, off it by the belt's stretch (46 um in Z on the shipped gantry's belts).
-                let modes = modes_along(sim.machine.as_ref(), &config.f64s("start.pose")?, axis, MODE_POINTS);
+                let mut modes = modes_along(sim.machine.as_ref(), &config.f64s("start.pose")?, axis, MODE_POINTS);
+                let resolved = sim_components::catalog::resolve(entry, &config)?;
+                let attached = sim_components::attachment_modes(&resolved, sim.machine.as_ref())?;
+                sim_components::join_modes(&attached, modes.iter_mut().map(|m| &mut m.1));
                 Ok(Tuning { axis, step, bandwidth: bandwidth(&response), response, modes })
             };
             measure().map_err(|e| (e.key(), e.detail().to_string()))
@@ -706,7 +709,7 @@ impl Model {
             // As the command line reads them (`import::decode`): a file saved by Excel starts with a byte order mark,
             // or is UTF-16, which read as text gave "error-trace-column: time".
             let read = |file: &str| {
-                std::fs::read(file)
+                sim_core::files::read(file)
                     .map(|bytes| decode(&bytes))
                     .map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))
             };

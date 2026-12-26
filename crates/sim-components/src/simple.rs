@@ -573,6 +573,7 @@ fn remedy(check: &str) -> &'static [&'static str] {
         | "positioning-repeatability"
         | "stopping-distance"
         | "stop-dc-link"
+        | "brake-work"
         | "thermal-warm-start"
         | "inertia-ratio"
         | "effector-direction"
@@ -852,7 +853,7 @@ pub type Judged = Result<(CycleLoad, Vec<Verdict>), ConfigError>;
 
 pub fn judge(entry: &MachineEntry, cfg: &Config) -> Judged {
     let mut sim = Sim::new(entry, cfg)?;
-    let load = analyse_cycle_with(&mut sim, false).map_err(|e| invalid(e.key))?;
+    let load = analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
     let verdicts = verdicts(cfg, &load)?;
     Ok((load, verdicts))
 }

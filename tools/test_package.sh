@@ -80,6 +80,7 @@ case "$1" in
     name=$(basename "$2" .tar.gz)
     version=${name#kinematics-simulation-}
     version=${version%-linux-x64}
+    version=${version%-linux-arm64}
     version=${version%-macos-universal}
     folder=$(mktemp -d)
     trap 'rm -rf "$folder"' EXIT

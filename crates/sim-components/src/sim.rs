@@ -1,6 +1,7 @@
 //! A machine, its controller and the integrator, stepped together. Every front end runs this.
 
 use crate::control::{Command, CommandError, Controller, LimitViolation, check_limits, in_range};
+use crate::coupling::{Outside, What};
 use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Relaxing, Rk4, Scene, SignalInfo,
     TEMPERATURE_PREFIX, ThermalPart,
@@ -197,6 +198,23 @@ fn tool_push_stage(
 /// with, the work a fault's load torque and that the obstacles' pushes took out of the machine (J).
 const STEP_ENTRIES: usize = 4;
 
+/// How often the machine's energy is looked at, s (`Sim::watch`): a run that diverges grows by powers of ten in it.
+const WATCH_S: f64 = 1e-3;
+/// What it may have gained in that time beyond the drives' work: a share of what went to and fro, for a coarse step's
+/// error, and a floor, J, for what no book holds (a cylinder's air).
+const WATCH_SHARE: f64 = 0.5;
+const WATCH_FLOOR_J: f64 = 100.0;
+
+/// The machine's energy at the last look, less all that was given to it by hand, and since then the drives' work, net and
+/// both ways as sizes, J.
+#[derive(Default)]
+struct Watched {
+    outside: Option<Outside>,
+    had: Option<f64>,
+    work: [f64; 2],
+    steps: u32,
+}
+
 // Per drive in the integrated state: winding current, and since the start of the step the electrical energy, the
 // copper loss and the work on the shaft; then a stepper's or an induction motor's further states.
 use crate::drive::{Held, WINDING_STATES};
@@ -233,6 +251,10 @@ pub struct Sim {
     /// budget's row `fault`.
     loads: crate::disturb::Loads,
     pub(crate) coupling: crate::coupling::Network,
+    /// The attachments' states that relax over the coming step, by their place among them (`Network::begin`).
+    coupled_relaxing: Vec<Relaxing>,
+    /// The machine's energy against what it is given (`watch`).
+    watched: Watched,
     /// The tool's pose, speed and push force at a stage of the integration (`tool_push_stage`), as long as the axes.
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
@@ -927,7 +949,7 @@ impl Sim {
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
-        let coupling = crate::coupling::Network::new(cfg, machine.as_ref(), &state, dt / f64::from(substeps))?;
+        let coupling = crate::coupling::Network::new(cfg, machine.as_ref(), &state, &torque, dt / f64::from(substeps))?;
         let mut sim = Self {
             guide_law: crate::analysis::guide_life_law(cfg),
             strength,
@@ -938,6 +960,8 @@ impl Sim {
             rk: Rk4::new(state.len()),
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES + coupling.len()),
             coupling,
+            coupled_relaxing: Vec::new(),
+            watched: Watched::default(),
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
             windings: Default::default(),
@@ -1112,7 +1136,7 @@ impl Sim {
         spare.equilibrium(&start, &mut at, &mut torque);
         let build = || (entry.build)(cfg);
         let strength = strength_of(cfg, spare.as_ref(), &at)?;
-        let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, dt / f64::from(substeps))?;
+        let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, &torque, dt / f64::from(substeps))?;
         // Never reinterpret stored elastic energy as another attachment.
         // Routes bind to the signal layout and part order at construction.
         if self.sound.get("field_path").ok() != cfg.get("field_path").ok()
@@ -1207,6 +1231,7 @@ impl Sim {
             self.control.motors_shifted(&after);
         }
         self.rk = Rk4::new(self.state.len());
+        self.watched = Watched::default();
         // The sizes the states have had stay (`Rk4::error`): a reload that changes nothing is to change no step.
         let fresh = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES + self.coupling.len());
         let old = std::mem::replace(&mut self.rk_joint, fresh);
@@ -1358,14 +1383,12 @@ impl Sim {
         {
             return Err(ConfigError::Invalid("snapshot".into()));
         }
-        self.coupling.memory.clone_from(&s.coupling);
-        if !self.coupling.empty() {
-            if !self.coupling.valid() {
-                self.pick_refused = Some("error-coupled-domain");
-            } else if self.pick_refused == Some("error-coupled-domain") {
-                self.pick_refused = None;
-            }
+        if self.outside().is_some_and(|o| self.pick_refused == Some(o.key())) {
+            self.pick_refused = None;
         }
+        self.watched = Watched::default();
+        self.coupling.memory.clone_from(&s.coupling);
+        self.pick_refused = self.outside().map(|o| o.key()).or(self.pick_refused);
         self.control = s.control.clone();
         self.state.clone_from(&s.state);
         self.torque.clone_from(&s.torque);
@@ -1433,11 +1456,75 @@ impl Sim {
         if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
             l.origin = Some(self.step);
         }
-        if matches!(command, Command::StartCycle) && self.coupling.valid() {
+        if matches!(command, Command::StartCycle) && self.outside().is_none() {
             self.pick_refused = None;
         }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
-        self.control.command(command, planner)
+        // (A cycle's pass begins as the controller counts it, in `step`.)
+        let path = matches!(command, Command::Trajectory(_) | Command::RatedTrajectory(..));
+        let stops = matches!(command, Command::Stop | Command::Disable | Command::Halt(_));
+        self.control.command(command, planner)?;
+        if path {
+            self.coupling.pass_begins(self.time(), false);
+        } else if stops {
+            self.coupling.pass_stops();
+        }
+        Ok(())
+    }
+
+    /// Puts the attachments' nodes at `rises` (`Network::rises`).
+    pub(crate) fn warm_attachments(&mut self, rises: &[f64]) {
+        let [angle, speed, ..] = &mut self.motor_buffers;
+        self.machine.motor_state(&self.state, angle, speed);
+        self.coupling.warm(rises, angle, speed);
+    }
+
+    /// What left the range its model holds in, the machine's state or an attachment's; from then on the run has no
+    /// result.
+    pub fn outside(&self) -> Option<crate::coupling::Outside> {
+        // (A runaway attachment takes the machine with it: it is the one to name.)
+        self.coupling.outside().or(self.watched.outside)
+    }
+
+    /// Refuses a run whose state has left the range its model holds in (`outside`). Asked by every study that steps a
+    /// simulation, before it says anything about the run.
+    pub fn check(&self) -> Result<(), ConfigError> {
+        self.outside().map_or(Ok(()), |o| Err(o.error()))
+    }
+
+    /// The error a command or an analysis of this run ended with, with what left its range where that is why.
+    pub fn told(&self, e: CommandError) -> ConfigError {
+        self.check().err().filter(|own| own.key() == e.key).unwrap_or(ConfigError::Part(e.key, String::new()))
+    }
+
+    /// The machine's state after a step: numbers, and no more energy than it was given since the last look, every
+    /// `WATCH_S`. A model integrated in steps too long for it makes energy from nowhere, and ever more of it.
+    fn watch(&mut self) {
+        if self.watched.outside.is_some() {
+            return;
+        }
+        if let Some(x) = self.state.iter().find(|x| !x.is_finite()) {
+            self.watched.outside = Some(Outside::new(What::Number, None, *x, [f64::NAN; 2]));
+            return;
+        }
+        for power in self.control.drives.iter().map(|d| d.shaft_power * self.dt) {
+            self.watched.work[0] += power;
+            self.watched.work[1] += power.abs();
+        }
+        self.watched.steps += 1;
+        if (self.watched.steps as f64) * self.dt < WATCH_S {
+            return;
+        }
+        let given = self.payload_energy + self.fault_energy - self.crash_energy - self.coupling.work();
+        let has = self.machine.energy(&self.state) - given;
+        let [net, gross] = std::mem::take(&mut self.watched.work);
+        self.watched.steps = 0;
+        if let Some(had) = self.watched.had.replace(has) {
+            let (made, most) = (has - had - net, WATCH_SHARE * gross + WATCH_FLOOR_J);
+            if !(made <= most) {
+                self.watched.outside = Some(Outside::new(What::Energy, None, made, [f64::NAN, most]));
+            }
+        }
     }
 
     /// Puts motor `k`'s drive in `mode`: torque or speed setpoints from an outside controller (`Controller::set_drive_mode`).
@@ -1608,6 +1695,13 @@ impl Sim {
             }
         }
         self.unmirror_model();
+        if !self.coupling.empty() {
+            if self.control.cycle_passes() != before {
+                self.coupling.pass_begins(self.time(), true);
+            } else if !self.control.busy() {
+                self.coupling.pass_ends(self.time(), self.control.fault.is_some());
+            }
+        }
         // (A setpoint is part of the machine's memory: after what the model gives back.)
         let c = &self.control;
         // With what is added to it (a step response, a learned correction), as the motors' loops have it.
@@ -1664,8 +1758,16 @@ impl Sim {
         }
         self.pushes();
         let disturbed = !self.loads.is_empty();
+        let coupled = if self.coupling.empty() {
+            1
+        } else {
+            let times = [self.time(), self.dt, self.dt / f64::from(self.substeps)];
+            let relaxing = &mut self.coupled_relaxing;
+            self.coupling.begin(self.machine.as_ref(), &self.state, &self.torque, times, relaxing)
+        };
         self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
             .max(self.least_cuts)
+            .max(coupled)
             .clamp(1, sim_core::MOST_CUTS);
         self.step_losses.clear();
         if self.control.enabled() {
@@ -1703,10 +1805,10 @@ impl Sim {
         }
         if !self.coupling.empty() {
             let at = self.state.len() + WINDING_STATES * self.torque.len();
-            self.coupling.accept(&self.joint[at..]);
-            if !self.coupling.valid() {
-                self.pick_refused = Some("error-coupled-domain");
-            }
+            let [angle, speed, ..] = &mut self.motor_buffers;
+            self.machine.motor_state(&self.state, angle, speed);
+            let end = (self.step + 1) as f64 * self.dt;
+            self.coupling.accept(&self.joint[at..], angle, speed, end);
         }
         self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
@@ -1756,6 +1858,8 @@ impl Sim {
                 part.rise += (1.0 - (-self.dt / part.time_constant).exp()) * (settled - part.rise);
             }
         }
+        self.watch();
+        self.pick_refused = self.outside().map(|o| o.key()).or(self.pick_refused);
         self.step += 1;
         crate::analysis::stepped(self.dt);
     }
@@ -2155,6 +2259,7 @@ impl Sim {
         let time = self.time();
         let Self {
             coupling,
+            coupled_relaxing: relaxing,
             machine,
             rk_joint,
             joint,
@@ -2179,6 +2284,7 @@ impl Sim {
         let at = WINDING_STATES * torque.len();
         joint.resize(n + at, 0.0);
         coupling.append(joint);
+        relaxing.iter_mut().for_each(|r| r.entry += n + at);
         joint.extend([0.; STEP_ENTRIES]);
         let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
             PUSH_SUBSTEPS * machine.push_substeps().max(1)
@@ -2189,7 +2295,7 @@ impl Sim {
         let h = *dt / substeps as f64;
         let [pos, vel, force] = tool_buffers;
         for _ in 0..substeps {
-            rk_joint.step(
+            rk_joint.step_relaxing(
                 |y, dy| {
                     let (mech, (dmech, rest)) = (&y[..n], dy.split_at_mut(n));
                     machine.motor_state(mech, angle, speed);
@@ -2219,6 +2325,7 @@ impl Sim {
                 },
                 joint,
                 h,
+                relaxing,
             );
             if *cuts > 1 {
                 add_losses(machine.as_ref(), &joint[..n], stage, h / *dt, step_losses);
@@ -2231,6 +2338,11 @@ impl Sim {
     /// The pristine model gets the command.
     pub fn plant_brake(&self) -> bool {
         self.injection.brake_override().unwrap_or_else(|| self.control.brake_engaged())
+    }
+
+    /// A number of the config as the faults have changed it in the plant (`plant_edits`); `None` where none has.
+    pub(crate) fn plant_value(&self, key: &str) -> Option<f64> {
+        self.rebuild.as_ref()?.last.iter().find(|edit| edit.0 == key)?.1.first().copied()
     }
 
     /// With a fault of a config value, the plant as the faults give it now (`plant_edits`): rebuilt from the config with them,
@@ -2501,6 +2613,7 @@ impl Sim {
         let time = self.time();
         let Self {
             coupling,
+            coupled_relaxing,
             machine,
             control,
             state,
@@ -2539,6 +2652,8 @@ impl Sim {
             relaxing.extend(own.map(|r| Relaxing { entry: at + r.entry, ..r }));
         }
         // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
+        let coupled = joint.len();
+        relaxing.extend(coupled_relaxing.iter().map(|r| Relaxing { entry: coupled + r.entry, ..*r }));
         coupling.append(joint);
         joint.extend([0.0; STEP_ENTRIES]);
         let finer = if *tool_push && pushes.iter().any(|p| !p.held) {

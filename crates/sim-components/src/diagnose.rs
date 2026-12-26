@@ -154,6 +154,7 @@ fn record(entry: &MachineEntry, cfg: &Config) -> Result<(Run, Sim), ConfigError>
             travel.push(now);
         }
     }
+    sim.check()?;
     let tripped_s = sim.control.fault.as_ref().map(|f| f.time);
     Ok((Run { rows, travel, tripped_s }, sim))
 }

@@ -477,6 +477,7 @@ fn run(
                     sim.command(Command::Disable).map_err(|e| tr.tr(e.key).to_string())?;
                 }
                 sim.step();
+                sim.check().map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             }
             Ok((ids, columns, sim.pick_refused.map(|why| tr.tr(why).to_string())))
         })
@@ -525,7 +526,8 @@ fn analyze(
                 Some(points) => analyse_trajectory_with(&mut sim, points, false),
                 None => analyse_cycle_with(&mut sim, false),
             }
-            .map_err(|e| tr.tr(e.key).to_string())?;
+            .map_err(|e| sim.told(e))
+            .map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             Ok((motors, load))
         })
         .map_err(PyValueError::new_err)?;
@@ -1752,8 +1754,14 @@ fn modes(py: Python<'_>, config: &PyConfig, axis_index: usize, points: usize) ->
     let rows = py
         .detach(|| -> Result<_, ConfigError> {
             let (sim, pose) = (Sim::new(entry, &cfg)?, cfg.f64s("start.pose")?);
-            let rows = sim_components::analysis::modes_along(sim.machine.as_ref(), &pose, i, points);
-            let small = sim_components::analysis::small_amplitude_along(sim.machine.as_ref(), &pose, i, &rows);
+            let mut rows = sim_components::analysis::modes_along(sim.machine.as_ref(), &pose, i, points);
+            let mut small = sim_components::analysis::small_amplitude_along(sim.machine.as_ref(), &pose, i, &rows);
+            let attached = sim_components::attachment_modes(
+                &sim_components::catalog::resolve(entry, &cfg)?,
+                sim.machine.as_ref(),
+            )?;
+            let places = rows.iter_mut().map(|r| &mut r.1).chain(small.iter_mut().flatten());
+            sim_components::join_modes(&attached, places);
             Ok((rows, small))
         })
         .map_err(|e| config_error(entry, e))?;
@@ -2146,6 +2154,7 @@ fn fault_run<'py>(
             }
             for _ in 0..steps as u64 {
                 sim.step();
+                sim.check().map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             }
             Ok(sim)
         })
@@ -2279,6 +2288,7 @@ impl PySim {
         }
         for _ in 0..steps as u64 {
             self.sim.step();
+            self.sim.check().map_err(|e| PyValueError::new_err(texts(self.entry).tr_arg(e.key(), e.detail())))?;
             self.tally.step(&self.sim);
         }
         self.signal_dict(py)

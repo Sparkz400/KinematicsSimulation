@@ -93,6 +93,11 @@ pub fn study(
     if how.samples == 0 {
         return Ok(base);
     }
+    // A stop counts the brakes' delay, so its bounds count too.
+    let cfg = match what {
+        Study::Safety | Study::Stop(_) => stop::with_brake_delay(entry, &cfg)?.0,
+        _ => cfg,
+    };
     // The worst case is searched for once; the samples only stop as they are.
     banded(base, &cfg, how.samples, how.seed, |cfg| one(cfg, false))
 }

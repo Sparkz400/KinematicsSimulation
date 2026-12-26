@@ -194,6 +194,13 @@ fn a_worm_gear_in_a_file_drives_as_the_joint_kits_table() {
         for change in [&format!("effects.belt_stretch = {elastic}"), "effects.motor_friction = false"] {
             from_file.set_text(change).unwrap();
         }
+        // What it passes on beside the gearbox of the config, whose place the worm takes.
+        let share = |cfg: &Config, machine: &dyn sim_core::Machine| {
+            sim_components::mech::Gearbox::configured_efficiency(cfg).unwrap() * machine.behind_gearbox_efficiency(0)
+        };
+        let (kit_share, own) = (share(&kit, (find("rotary-table").unwrap().build)(&kit).unwrap().as_ref()), &from_file);
+        let file_share = share(own, sim_netlist::build(own).unwrap().as_ref());
+        assert!(close(kit_share, eta, 1e-9) && close(file_share, eta, 1e-9), "{kit_share} {file_share}");
         let kit = (find("rotary-table").unwrap().build)(&kit).unwrap();
         let from_file = sim_netlist::build(&from_file).unwrap();
         let file_state = |s: &[f64]| {

@@ -1,7 +1,15 @@
 cli-error-unknown-machine = Unknown machine: { $arg }
+cli-error-no-machine = This command needs a machine by its name, or --machine-file FILE. `sim-cli list` names the machines, `sim-cli help { $arg }` the options.
+cli-error-surplus = This word is one more than the command takes: { $arg }
+cli-error-ending = The ending of the file does not go with what is written into it: { $arg }
+cli-error-choice = This value is none of those that can be given: { $arg }
+cli-error-one-per-axis = One value is needed for each axis of the machine: { $arg }
+cli-error-trajectory = This line of the trajectory cannot be read. It takes the time in seconds and one position per axis, with commas between them, or with semicolons where the decimals have a comma: { $arg }
+cli-error-config-is-machine = This file is a machine of its own, not a config of another machine; give it with --machine-file in place of the machine: { $arg }
+cli-error-motor-index = --motor takes the number of one of the motors, a whole number from 0 to { $arg }
 cli-error-bad-argument = Cannot read this argument: { $arg }
 cli-error-unknown-option = This command has no such option: { $arg }
-cli-error-missing-value = This option needs a value: { $arg }
+cli-error-missing-value = This option is needed, with a value after it: { $arg }
 cli-error-conflict = Only one of these options can be given at a time: { $arg }
 cli-error-io = File error: { $arg }
 cli-error-empty-trace = No sample in this trace, only a header or nothing: { $arg }
@@ -45,6 +53,7 @@ cli-part-capsule = capsule { $arg }
 cli-run-clearance = Run: least clearance to the obstacles { $arg } mm
 cli-run-contact = Run: first contact with an obstacle (name: time, speed of the tool, pose) { $arg }
 cli-run-impact = Run: largest contact force, contact force now and impact energy { $arg }
+cli-modes-attached = The own frequencies of the shaft attachments, with the rotors held, are among them: { $arg }
 cli-run-fault = Run: the drives tripped (monitor: motor, time; fault reaction per motor) { $arg }
 cli-run-stopping = Run: stopping distance per axis from the trip (the machine stood at) { $arg }
 cli-fault-line = Fault: configured (part kind, severity now from start) { $arg }
@@ -53,6 +62,7 @@ cli-fault-from = from
 cli-fault-not-begun = Fault: the run ended before it began
 cli-fault-undetected = Fault: no drive monitor tripped on it
 cli-fault-detected = Fault: caught by (monitor: motor, time after its start; stopping distance per axis, the machine stood at) { $arg }
+cli-analyze-tripped = The drives switched off after { $arg } s: the figures end there and are not those of a whole pass (sim-cli verdicts names the reason)
 cli-thermal-start-cold = Thermal start: cold (the parts and windings at the temperatures the run began with)
 cli-thermal-start-warm = Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass { $arg } K
 cli-thermal-start-unsettled = Thermal start: warm, but NOT converged within the warm passes, nor over a period of up to 3 passes; largest change of a rise over the measured pass { $arg } K
@@ -77,6 +87,13 @@ cli-sensitivity-zero = Not ranked: { $arg } is 0 and has no range in [bounds] (-
 cli-sensitivity-runs = Cycles simulated for the global sensitivity: { $arg }
 cli-measure-first = Measure these first: { $arg }
 cli-hint-nearest = (did you mean { $arg }?)
+cli-hint-help = (`sim-cli help { $arg }` says what it takes)
+cli-hint-list = (`sim-cli list` names the machines; one in a file goes with --machine-file FILE)
+cli-hint-machine-file = (this machine is a file: --machine-file { $arg })
+cli-hint-one-machine = (one machine at a time: give the command once for each)
+cli-hint-axis-index = (--axis names a part of the catalogue; one of the machine's axes goes by its number: --axis-index { $arg })
+cli-hint-set = (--set takes KEY=VALUE, as in --set mass.payload_kg=3)
+cli-hint-version = (a config starts with the line format_version = { $arg })
 cli-hint-value = = { $arg }
 cli-hint-positive = = { $arg } (must be above 0)
 cli-hint-non-negative = = { $arg } (must not be negative)
@@ -593,6 +610,7 @@ cli-help-options-30 = --cable-chain NAME  A catalogue cable chain.
 cli-help-options-31 = --buffer NAME  A catalogue shock absorber ahead of the end stops.
 cli-help-options-32 = --screw-bearing NAME  A catalogue bearing that takes the thrust of a ball screw.
 cli-help-options-33 = --rope NAME  A catalogue wire rope, where the machine hangs its load on ropes.
+cli-help-options-34 = The value of any option may also follow an equals sign: --time=0.5.
 cli-help-search-15 = --alternatives FILE  Pareto alternatives by installed mass, energy and cycle time. With a price list, include price and compare only fully priced configurations.
 cli-search-alternatives = Passing Pareto alternatives with complete objectives { $arg }. The last metric is the largest normalized gap from the best value of each objective.
 cli-help-search-14 = --part KIND  Tries every coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable_chain, buffer, screw_bearing or rope of the catalogue instead of motors.

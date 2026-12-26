@@ -172,7 +172,7 @@ pub fn study(
 }
 
 fn text_of(file: &str) -> Result<String, Message> {
-    let bytes = std::fs::read(file.trim()).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
+    let bytes = sim_core::files::read(file.trim()).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
     Ok(decode(&bytes))
 }
 

@@ -1,7 +1,6 @@
 //! The search for the fastest cycle that passes, its energy against its time, and the lifts over obstacles.
 
 use super::*;
-use crate::control::CommandError;
 use crate::sim::Sim;
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
 
@@ -769,9 +768,8 @@ fn optimise_from(
         // Said by what stops it: the config (its own error), or the cycle that does not run (its key).
         None => {
             let changed = build(&start)?;
-            let why =
-                |e: CommandError| ConfigError::Invalid(format!("the cycle as configured does not run: {}", e.key));
-            verdicts(&changed, &analyse_cycle_with(&mut Sim::new(entry, &changed)?, false).map_err(why)?)?;
+            let mut sim = Sim::new(entry, &changed)?;
+            verdicts(&changed, &analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?)?;
             return Err(ConfigError::Invalid("the cycle as configured cannot be judged".into()));
         }
     };

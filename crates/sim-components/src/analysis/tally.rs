@@ -121,6 +121,8 @@ pub struct Tally {
     /// `Sim::fault_energy` when the measurement began and after the last step counted.
     fault: (f64, f64),
     coupling: (f64, f64),
+    /// The shaft attachments' wear and damage at the start (`Network::worn`).
+    worn: Vec<crate::coupling::Worn>,
     supply: f64,
     copper: Vec<f64>,
     /// What each servo winding took beyond copper, shaft and stored energy where its back-EMF constant is not its torque
@@ -311,6 +313,7 @@ impl Tally {
             pushed: (sim.obstacle_energy, sim.obstacle_energy),
             fault: (sim.fault_energy, sim.fault_energy),
             coupling: (sim.coupling.work(), sim.coupling.work()),
+            worn: sim.coupling.worn(),
             losses,
             energies,
             supply: 0.0,
@@ -812,6 +815,11 @@ impl Tally {
             belt_tooth_jumps: (!self.jumps.is_empty())
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
             held_alone: Vec::new(),
+            worn: (self.worn.iter().zip(sim.coupling.worn()))
+                .map(|(&(motor, from, limits), (_, to, _))| {
+                    (motor, [0, 1].map(|q| (to[q] - from[q]) / duration * 3600.0), limits)
+                })
+                .collect(),
             held: Vec::new(),
             impacts: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),

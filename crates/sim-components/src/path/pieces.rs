@@ -58,17 +58,24 @@ pub fn parse(text: &str) -> Result<Vec<Piece>, String> {
     Ok(pieces)
 }
 
-/// Reads a path given as poses at times: per line the time in seconds and one position per axis. Lines that
-/// do not start with a number (a header, comments) are skipped. The error is the line that cannot be read.
+/// Reads a path given as poses at times: per line the time in seconds and one position per axis, with commas between
+/// them, or with semicolons and then a comma or a point in the decimals (a spreadsheet's export). Lines that
+/// do not start with a number (a header, comments) are skipped. The error is the line that cannot be read, behind its
+/// number.
 pub fn parse_trajectory(text: &str) -> Result<Vec<(f64, Vec<f64>)>, String> {
     let mut points = Vec::new();
-    for line in text.lines() {
-        let mut fields = line.split(',').map(|f| f.trim().parse::<f64>());
-        let Some(Ok(time)) = fields.next() else { continue };
-        let pose: Vec<f64> = fields.collect::<Result<_, _>>().map_err(|_| line.to_string())?;
-        if !time.is_finite() || pose.iter().any(|v| !v.is_finite()) {
-            return Err(line.to_string());
+    // A spreadsheet's file may start with a byte order mark.
+    for (n, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        // A line of numbers kept apart by something else (blanks) is no header, nor is one that starts with "nan".
+        let digits = line.trim_start().trim_start_matches(['+', '-', '.']).starts_with(|c: char| c.is_ascii_digit());
+        if !digits && line.split([',', ';']).next().is_none_or(|f| f.trim().parse::<f64>().is_err()) {
+            continue;
         }
+        let bad = || format!("{}: {}", n + 1, line.chars().take(200).collect::<String>());
+        let row = if line.contains(';') { line.replace(',', ".").replace(';', ",") } else { line.to_string() };
+        let mut fields = row.split(',').map(|f| f.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(bad));
+        let time = fields.next().ok_or_else(bad)??;
+        let pose: Vec<f64> = fields.collect::<Result<_, _>>()?;
         points.push((time, pose));
     }
     Ok(points)

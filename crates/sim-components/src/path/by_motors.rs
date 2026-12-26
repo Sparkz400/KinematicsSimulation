@@ -553,6 +553,14 @@ pub(super) fn piece_places(
         let mut rows: Vec<[f64; 5]> = (0..motors)
             .map(|m| [per_acc[m] - hold[m], per_speed[m] - hold[m], hold[m], -torque[m], torque[m]])
             .collect();
+        // What turns with the shafts beside the machine (`PlanLimits::attached`): I alpha, alpha = theta' a + theta'' v^2.
+        if limits.attached.iter().any(|i| *i != 0.0) {
+            let (far, here, back) = (angles(BEND_STEP), angles(0.0), angles(-BEND_STEP));
+            for (m, inertia) in limits.attached.iter().enumerate() {
+                rows[m][0] += inertia * (ahead[m] - behind[m]) / (2.0 * TURN_STEP);
+                rows[m][1] += inertia * (far[m] - 2.0 * here[m] + back[m]) / (BEND_STEP * BEND_STEP);
+            }
+        }
         // The speeds 1 and 2 along the path: the tool at v p' and p'' v^2 (and the same twice over, four times the second).
         let (twice, four): (Vec<f64>, Vec<f64>) =
             (d1.iter().map(|x| 2.0 * x).collect(), d2.iter().map(|x| 4.0 * x).collect());
@@ -592,6 +600,7 @@ pub(super) fn piece_places(
             let (far, here, back) = (angles(BEND_STEP), angles(0.0), angles(-BEND_STEP));
             for m in (0..motors).filter_map(|m| Some((m, gearbox(m)?))).collect::<Vec<_>>() {
                 let (m, [ratio, inertia, rated, efficiency]) = m;
+                let inertia = inertia + limits.attached.get(m).copied().unwrap_or(0.0);
                 let turn = (ahead[m] - behind[m]) / (2.0 * TURN_STEP);
                 let bend = (far[m] - 2.0 * here[m] + back[m]) / (BEND_STEP * BEND_STEP);
                 let [c, d, e, ..] = rows[m];

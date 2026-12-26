@@ -581,7 +581,7 @@ impl CableChain {
 // Holding brake
 
 /// A brake at its full torque has given way by this angle.
-const BRAKE_DEFLECTION_RAD: f64 = 1e-3;
+pub(crate) const BRAKE_DEFLECTION_RAD: f64 = 1e-3;
 /// A released brake forgets its deflection this fast.
 const BRAKE_RELEASE_S: f64 = 1e-3;
 /// A slipping brake forgets this fast what it is deflected beyond its full torque. Well above the integration

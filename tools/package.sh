@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Builds the binaries (Cargo.toml's profile `ship`) and packs them into
-# dist/kinematics-simulation-<version>-linux-x64.tar.gz with README, licences, docs, the three example configs and
+# dist/kinematics-simulation-<version>-linux-x64.tar.gz (linux-arm64 on an ARM machine) with README, licences, docs, the three example configs and
 # THIRD-PARTY-LICENSES.md (see tools/package.ps1).
 # On macOS: kinematics-simulation-<version>-macos-universal.tar.gz, each binary built for arm64 and x86_64 and joined
 # with lipo (needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin`),
@@ -21,7 +21,7 @@ if [ "$(uname -s)" = Darwin ]; then
   platform=macos-universal
   fmi=libsim_fmi.dylib
 else
-  platform=linux-x64
+  case "$(uname -m)" in aarch64 | arm64) platform=linux-arm64 ;; *) platform=linux-x64 ;; esac
   fmi=libsim_fmi.so
 fi
 
@@ -67,7 +67,8 @@ tar -C "$root/dist" -czf "$root/dist/$name.tar.gz" "$name"
 echo "$root/dist/$name.tar.gz"
 
 # The Debian package from the same folder: /opt/kinematics-simulation, the programs linked into /usr/bin, a menu entry.
-if [ "$platform" = linux-x64 ] && command -v dpkg-deb >/dev/null; then
+if [ "$platform" != macos-universal ] && command -v dpkg-deb >/dev/null; then
+  arch=$(dpkg --print-architecture)
   # In a temporary folder: on a Windows drive under WSL every file is mode 777, which dpkg-deb refuses.
   deb=$(mktemp -d)
   chmod 755 "$deb"
@@ -92,13 +93,13 @@ EOF
   cat > "$deb/DEBIAN/control" <<EOF
 Package: kinematics-simulation
 Version: $(echo "$version" | tr '-' '~')
-Architecture: amd64
+Architecture: $arch
 Maintainer: Kinematics Simulation
 Depends: libc6 (>= $glibc), libasound2t64 | libasound2, libudev1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libvulkan1
 Description: Physics simulator of belt-driven gantries
  Desktop app, command-line tool, OPC UA server and FMI 2.0 library.
 EOF
-  dpkg-deb --root-owner-group --build "$deb" "$root/dist/kinematics-simulation_$(echo "$version" | tr '-' '~')_amd64.deb"
+  dpkg-deb --root-owner-group --build "$deb" "$root/dist/kinematics-simulation_$(echo "$version" | tr '-' '~')_$arch.deb"
   rm -rf "$deb"
 else
   echo "no .deb: built on Linux with dpkg-deb only" >&2

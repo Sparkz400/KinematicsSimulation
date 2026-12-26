@@ -39,7 +39,7 @@ veröffentlicht es auf GitHub Pages.
 
 Das Profil `wasm` (Wurzel-`Cargo.toml`) ist das Release-Profil mit Link-Time-Optimierung und einer Codegen-Einheit: am
 T-Portal etwa 5 % schneller und 10 % kleiner als `--release` (14. November 2026). Kein wasm-bindgen, kein wasm-opt und
-keine JavaScript-Werkzeuge; `cargo` ist das einzige Bauwerkzeug. Das Modul hat 13.260.294 Byte (24. Dezember 2026,
+keine JavaScript-Werkzeuge; `cargo` ist das einzige Bauwerkzeug. Das Modul hat 15.265.665 Byte (26. Dezember 2026,
 mit den eingebauten Maschinendateien und dem Katalog; die Seite übersetzt es einmal für ihre drei Worker).
 
 ## Geschwindigkeit
@@ -83,7 +83,7 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 | 0 | Sprache | jede Maschine: `[{"id", "name", "file", "of"}]`, die eingebauten (mit `use`, `plain` und `what`: Gruppe, schlichter Name und Satz ihrer Karte in der einfachen Ansicht), dann die Maschinendateien unter ihrem eigenen `[machine]`-Namen (übersetzt, wo der Name ein Übersetzungsschlüssel ist, sonst wie die Datei ihn schreibt); `of` ist die eingebaute Maschine, deren Namen eine Datei trägt (die Seite schreibt „Dateiform der eingebauten Maschine“ dazu), sonst null |
 | 1 | Maschine | `{"config"}`: die Standardkonfiguration (einer Maschinendatei: die Datei) |
 | 2 | Maschine, Sprache und Optionen, Konfiguration | die Auslegungsprüfung: `machine`, `cycle_s`, `tripped`, `warnings`, die maschinenweiten Spalten von `sim-cli analyze`, `motors` (jede Spalte je Motor von `sim-cli analyze` unter ihrem Namen, `points` die Arbeitspunkte, `curve` der Umriss der Spitzenkennlinie, `s1` der Dauerbetrieb), `verdicts` (Prüfung, Beschriftung, Motor, Wert, Grenze, Reserve, ok, `undecided`), `numerics` (null: nicht geprüft; mit der Option `numerics` die Zeilen von `sim-cli numerics`: `id`, `label`, `motor`, `unit`, `value`, `error`, `sampling_error`, `order`, `undecided`) und bei einem Zyklus `simple`: das Ergebnis in den Worten der einfachen Ansicht (`light`, `sentences`, `estimates`, `figures`). Vorab: `{"rough"}`, `simple` allein aus dem ersten Durchlauf, und mit `numerics` `{"run_s"}`, die vom eigenen Lauf simulierten Sekunden |
-| 3 | Maschine, Sprache und Optionen, Konfiguration | startet die 3D-Ansicht: `{"dt_s", "centre", "radius", "motors", "sample"}` |
+| 3 | Maschine, Sprache und Optionen, Konfiguration | startet die 3D-Ansicht: `{"dt_s", "low", "high", "motors", "sample"}`: Grundschritt, die Ecken des Quaders um die Szene in der Startpose, die Motoren und die Zahlen je Probe |
 | 4 | Dateiname, Sprache, Maschinendatei (TOML, oder JSON nach der Endung `.json` des Namens) | `{"id", "name", "config"}`: die Datei geprüft wie von `sim-cli --machine-file` (ein Fehler nennt Datei und Zeile; eine JSON-Datei wird zuerst in TOML gewandelt wie von `sim_machines::load_file`) |
 | 5 | Maschine, Sprache und Optionen, Konfiguration | `{"motor", "amplitude_nm", "points": [[Frequenz Hz, Verstärkung rad/s je N m, Phase °]], "note"}` wie `sim-cli sweep`; `note` nennt die ausgelassenen Frequenzen (die Maschine ist dorthin gedriftet, wo ihr Modell keine Antwort hat, oder nie eingeschwungen), leer, wo keine war |
 | 6 | Maschine, Sprache und Optionen, Konfiguration, `---`, Aufzeichnung, eine Zeile `%%%`, Zuordnungsdatei, eine Zeile `%%%`, gemessener Frequenzgang (jedes darf leer sein, nicht Aufzeichnung und Frequenzgang zugleich) | `{"rows": [[Größe, von, Konfiguration, angepasst, Standardfehler]], "advice", "units"}` wie `sim-cli fit`: die Aufzeichnung in den Spalten des Simulators oder über die Zuordnungsdatei (`--map`); Option `stiffness` (`stiffness-key=` für einen anderen Schlüssel als den der Riemen) wie `--stiffness`; der Frequenzgang mit `motor=K`, `amplitude=NM` wie `--sweep` |
@@ -97,6 +97,7 @@ Modul (`file:corexy.toml`) oder eine von der Seite übergebene (`upload:<Dateina
 | 14 | Maschine, Sprache und Optionen, Konfiguration | `{"pdf"}`: der Bericht von `sim-cli report` in base64 |
 | 15 | Maschine, Sprache, Konfiguration, `---`, eine Änderung oder nichts | was die einfache Ansicht von einer Konfiguration zeigt: `config` ihr Text, `dials` (`slider`, `label`, `hint`, `unit`, `value`, `min`, `max`, `decimals`), `faults` (`label`, `on`), `hidden` die Werte, die beide nicht zeigen. Die Änderung: `start` (eine Konfiguration, die noch die der Maschine ist, wird die, mit der diese Ansicht beginnt), `dial N WERT`, `fault N on` oder `off` |
 | 16 | Maschine, Sprache, Konfiguration | „Mach, dass es klappt“: `{"config", "lines"}`, eine Einstellung, die jede Prüfung besteht, und was dafür geändert wurde; `config` ist null, wo keine gefunden wurde, mit dem, was stattdessen zu ändern ist. Vorab in derselben Form: die erste Einstellung, die klappt, während nach einer besseren gesucht wird |
+| 17 | Maschine, Sprache | die Namen der bisherigen Kräfte der Ansicht in der Reihenfolge der Nummern, die ihre Pfeile tragen: `["Riemenkraft", …]` |
 
 Optionen: `path` fährt den Pfad nach `---` (Format: `sim_components::path`, die Datei von `sim-cli --path`) ab der
 Startpose statt des Zyklus, in den Achsgrenzen oder mit `time-optimal` so schnell, wie die Motoren können (Anfragen 2
@@ -210,15 +211,16 @@ im Modul dessen, der den Link öffnet.
 
 ## 3D-Ansicht, Verläufe und Spur
 
-Anfrage 3 stellt die Maschine ruhend in ihre Startpose, startet Zyklus oder Pfad und antwortet Grundschritt, Kugel um die
+Anfrage 3 stellt die Maschine ruhend in ihre Startpose, startet Zyklus oder Pfad und antwortet Grundschritt, Quader um die
 Szene für die Kamera, die Motoren und die Zahlen je Probe. Dann rechnet `frame(seconds)` die Simulation um so viele
 Sekunden weiter (ganze Grundschritte) und gibt einen Zeiger auf `frame_len()` 32-Bit-Gleitkommazahlen zurück, kein JSON:
 
 | Zahlen | was |
 | --- | --- |
-| 8, der Kopf | Simulationszeit (s), Zykluszeit (s, der letzte ganze Durchlauf von einem Beginn des Zyklus bis zum nächsten; NaN vor dem ersten), x, y, z des Werkzeugs in der Szene (m; NaN, wo die Maschine keine Abbildung hat), Anzahl der Teile, der Hindernisse, der Proben |
-| 20 je Teil | das Netz (0: Würfel der Kantenlänge 1, 1: Zylinder mit Durchmesser und Länge 1 entlang y, 3: der halbe Würfel, entlang y geschnitten; alle mit der Mitte im Ursprung; eine Platte beliebigen Umrisses, etwa eine Kurvenscheibe, braucht einen Eintrag je Dreieck), die 4×4-Matrix, die das Netz auf das Teil bringt (spaltenweise, Szenenkoordinaten, z nach oben), die Farbe (Rot, Grün, Blau in 0..1) |
-| 20 je Hindernis | wie ein Teil, Netz 2: der Würfel durchscheinend, auf den Quader des Hindernisses gestreckt; grau, rot, solange ein Teil es berührt |
+| 9, der Kopf | Simulationszeit (s), Zykluszeit (s, der letzte ganze Durchlauf von einem Beginn des Zyklus bis zum nächsten; NaN vor dem ersten), x, y, z des Werkzeugs in der Szene (m; NaN, wo die Maschine keine Abbildung hat), Anzahl der Teile, der Hindernisse, der Proben, der Pfeile |
+| 24 je Teil | das Netz (jedes von der Größe 1 um den Ursprung, runde entlang y: 0 Quader, 1 Zylinder, 3 halber Quader, entlang y geschnitten, 4 Kabel, 5 Spindel, 6 Nutenprofil, 7 Platte mit Schrauben, 8 Motor, 9 runder Motor, 10 Riemenscheibe, 11 Stange mit Kugelköpfen, 12 Getriebe; eine Platte beliebigen Umrisses, etwa eine Kurvenscheibe, braucht einen Eintrag je Dreieck), die 4×4-Matrix, die das Netz auf das Teil bringt (spaltenweise, Szenenkoordinaten, z nach oben), die Farbe (Rot, Grün, Blau in 0..1), wie metallisch und wie rau es ist (0..1), das Maß seiner Fase, Schrauben oder Kugeln (m) und die Steigung seines Gewindes oder die Teilung seiner Zähne (m) |
+| 24 je Hindernis | wie ein Teil, Netz 2: der Würfel durchscheinend, auf den Quader des Hindernisses gestreckt; grau, rot, solange ein Teil es berührt |
+| 24 je Pfeil | wie ein Teil, Netz 13: eine Kraft, an der Stelle der Farbe ihre Größe (N) und die Nummer ihres Namens (Anfrage 17); Netz 14: das Moment eines Motors, dort das Moment (N m), der Motor und der Winkel, um den der Pfeil um die Welle geht (rad) |
 | `sample` je Probe | eine je Millisekunde seit dem letzten Bild: Zeit, x, y, z des Werkzeugs, sein Abstand von der Planposition (m), dann je Motor kleinster und größter Wert von Moment, Momentensollwert (N m), Drehzahl, Drehzahlsollwert (rad/s) und Schleppfehler (rad) über die Grundschritte dieser Millisekunde |
 
 `frame` lehnt eine Zeit ab, die nicht endlich, kleiner als 0 oder größer als 60 s ist: Es gibt null zurück und lässt den
@@ -227,17 +229,34 @@ Seite auf.)
 
 Die Matrix trägt die Form des Teils mit seiner Lage: Ein Riementrum ändert seine Länge, während die Maschine fährt, und
 die Zahl der Riemenstreifen kann sich von einem Bild zum nächsten ändern; die Seite zeichnet also, was das Bild enthält.
-Die Farben sind die der Desktop-App (`scene::part_color`).
+Die Farben sind die der Desktop-App (`scene::part_color`; Grautöne nahe Schwarz sind aufgehellt, sonst ist ein dunkler Arm ein
+Loch im Bild), ebenso die Arten der Details: Welches Netz und welche Oberfläche ein Teil bekommt, sagen die Wörter seiner Kennung.
 
-Die Seite zeichnet mit WebGL2 ohne Bibliothek. Das einfache Mausrad scrollt die Seite (ein Hinweis über der Ansicht sagt, wie man zoomt). Maus: Ziehen dreht,
+Die Seite zeichnet mit WebGL2 ohne Bibliothek: die Teile als gefasten Stahl, Lack, Gummi oder Kunststoff unter einer Lampe
+und dem Licht eines Studios, auf einem Boden mit Raster (die Weite steht in der Legende: eine Zehnerpotenz), mit den Schatten
+der Lampe, weicher, je weiter sie fallen, und einer Abdunklung, wo ein Teil dicht über dem Boden steht. Teile eines Netzes
+sind ein Zeichenaufruf. Eine Maschine mit mehr als 300.000 Dreiecken (60.000 auf dem Touchscreen) wird mit gröberen Netzen
+gezeichnet. Die Seite zeichnet nur, wenn sich etwas geändert hat: ein Bild der Maschine, die Kamera, die Größe, das
+Farbschema; nicht, solange sie verdeckt, aus dem Blick gescrollt oder angehalten ist. Gezeichnet werden höchstens zwei Pixel
+auf einen der Seite und drei Millionen insgesamt.
+
+„Kräfte und Drehmomente“ zeigt die Pfeile der App: die Kräfte über 0,5 N, die die Szene nennt (Riemen, Stangen, Seile,
+Gelenke, Führungen, Werkzeug), und um jede Motorwelle ihr Drehmoment ab 0,01 N m, in der Richtung, in der es die Welle dreht.
+Sie wachsen mit dem Logarithmus des Werts, und was einen verdeckt, lässt ihn durchscheinen. Jeder Wert steht unter dem Bild.
+
+Das einfache Mausrad scrollt die Seite (ein Hinweis über der Ansicht sagt, wie man zoomt). Maus: Ziehen dreht,
 Umschalt + Ziehen oder Ziehen mit rechter oder mittlerer Taste verschiebt, Strg + Mausrad (auf dem Mac Cmd; eine
 Pinch-Geste auf dem Trackpad wirkt ebenso) zoomt um den Zeiger, die Tasten „+“ und „−“ zoomen um die Mitte, ein
-Doppelklick oder „Einpassen“ passt die Ansicht neu ein. Touch: Senkrechtes Wischen scrollt die Seite, seitliches Wischen
+Doppelklick oder „Einpassen“ passt die Ansicht neu ein. Das Bild
+wird weiter, wo das Werkzeug den Quader der Startpose verlässt, solange die Kamera nicht bewegt wurde. Tasten, solange die
+Ansicht den Fokus hat: Pfeile drehen, Umschalt + Pfeile verschieben, „+“ und „-“ zoomen, 0 oder Pos1 passt ein, die Leertaste
+hält an und fährt fort. Touch: Senkrechtes Wischen scrollt die Seite, seitliches Wischen
 dreht die Maschine um die Hochachse, zwei Finger zoomen (Pinch), verschieben seitlich und kippen
 die Ansicht beim Ziehen nach oben oder unten (zwei Finger scrollen die Seite nie; ein senkrechtes Verschieben gibt es auf dem Touchscreen nicht mehr, an seiner
 Stelle wird gekippt). Anhalten/Weiter und Neustart (mit
 Konfiguration, Bewegung und Pfad aus dem Editor). Die Legende zeigt Simulationszeit, Zykluszeit und Werkzeugposition;
-ein orangefarbener Würfel markiert das Werkzeug. Die Spur ist der Weg des Werkzeugs, ein Punkt je Millisekunde, gefärbt
+eine orangefarbene Kugel markiert das Werkzeug. Wünscht das System weniger Bewegung, startet die Ansicht angehalten, und die
+Kamera springt, statt zu gleiten. Ohne WebGL2 steht an der Stelle des Bildes eine Meldung; Verläufe und Analysen laufen trotzdem. Die Spur ist der Weg des Werkzeugs, ein Punkt je Millisekunde, gefärbt
 nach seinem Abstand von der Planposition (die Spur „Schleppfehler“ der App) auf einer festen, auf der Seite eingestellten Skala: blau bei keinem, gelb bei
 der Hälfte, rot beim eingestellten Wert (2 mm, solange nicht geändert), magenta darüber. Die letzten 40.000 Punkte
 bleiben.
@@ -274,7 +293,9 @@ Posen, auch zeitoptimal, die Ansicht steht, wo ein nativer Lauf des Pfads steht,
 abgelehnt. Das Bild: für eine unendliche, eine NaN-, eine negative und eine zu lange Zeit abgelehnt und danach wieder
 laufend. Für die 3D-Ansicht: das Bild jeder Maschine gegen ihre Szene aus einer nativen Simulation, in der Startpose und
 nach 0,5 s ihres Zyklus (Netz, Mitte, Streckung entlang jeder Achse und Farbe jedes Teils, die Werkzeugposition), zwei
-Datensätze, ein Begrenzungsquader und der Datensatz eines Hindernisses von Hand gerechnet, ein Hindernis der
+Datensätze, ein Begrenzungsquader, der Datensatz eines Hindernisses, die Pfeile einer Kraft und eines Moments, Netz und
+Oberfläche jeder Art von Teil und die Mathematik der Kamera (das eigene Skript der Seite, in Node) von Hand gerechnet, die
+Pfeile jeder Maschine gegen die Kräfte ihrer Szene und die Momente ihrer Antriebe, ein Hindernis der
 Konfiguration im Bild, die Zykluszeit der Ansicht gegen die der Auslegungsprüfung und die Proben von 0,5 s (500 bei 1 ms,
 mit dem größten Moment und dem kleinsten Schleppfehler eines nativen Laufs Schritt für Schritt). Die Spalten von
 `analyze` der Auslegungsprüfung gegen die native Analyse, die Ecken der Drehmoment-Drehzahl-Kennlinie von Hand, der
@@ -311,6 +332,12 @@ Motoren, einer eingesetzt; der Bericht gespeichert; eine Maschinendatei aus dem 
 einfache Ansicht in beiden Sprachen mit gerissenem Riemen, repariert von „Mach, dass es klappt“. Mit gerissenem Riemen und
 12 kg antwortete das nach zwei Minuten, dass auch beim langsamsten Tempo nicht alles hält. Nicht probiert: ein anderer
 Browser, ein Telefon.
+
+Die 3D-Ansicht wurde am 26. Dezember 2026 im kopflosen Chrome mit Software-WebGL (SwiftShader) angesehen: ein Portal, ein Arm,
+ein Delta und ein Seilroboter, hell und dunkel, 1100 und 375 Pixel breit, in beiden Sprachen, ohne Fehler in der Konsole.
+Angehalten zeichnete sie in 1 s nichts; laufend hielt das T-Portal Echtzeit und legte in 3 s keinen neuen Puffer an; Drehen,
+Verschieben, Zoomen am Zeiger, eine Pinch-Geste (alle als künstliche Ereignisse) und die Tasten bewegten die Kamera, und ein
+verlorener WebGL-Kontext kam zurück. Nicht probiert: eine echte Grafikkarte, ein echtes Telefon, ein anderer Browser.
 
 Die Seite selbst lief im kopflosen Chrome (puppeteer-core mit dem installierten Chrome, 14. November 2026): das T-Portal
 in Echtzeit mit seinen Verläufen, die Prüfung bestanden bei 6,080 s Zyklus; auf Deutsch die CoreXY-Maschinendatei mit

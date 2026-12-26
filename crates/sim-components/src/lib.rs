@@ -112,6 +112,7 @@ pub mod wear;
 pub mod why;
 
 pub use control::{Command, CommandError, Controller, LimitViolation, StopCategory, check_limits};
+pub use coupling::{Outside, What, Worn, all_modes, attachment_modes, join_modes};
 pub use drive::DriveMode;
 pub use sim::{Contact, Sim, Snapshot, config_hint, load_config, schema, set_config, set_config_text};
 

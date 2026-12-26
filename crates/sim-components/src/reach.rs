@@ -41,7 +41,7 @@ pub fn reach(entry: &MachineEntry, cfg: &Config) -> Result<Option<Reach>, Config
     let sim = crate::Sim::new(entry, cfg)?;
     let machine = sim.machine.as_ref();
     let ranges: Vec<[f64; 2]> = machine.axes().iter().map(|a| [a.min, a.max]).collect();
-    let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
+    let limits = crate::ability::limits(&sim);
     let told = machine.condition(&middle(&ranges)).is_some();
     let limit = cfg.f64("ratings.max_condition_number").unwrap_or(10.0);
     // A machine is one thread's: each piece of the work builds its own.
@@ -59,7 +59,7 @@ pub fn reach(entry: &MachineEntry, cfg: &Config) -> Result<Option<Reach>, Config
                 // On the edge itself rounding may say out of reach: then as a little further in.
                 let on = |p: &Vec<f64>| Some((machine.condition(p).filter(|c| c.is_finite())?, p.clone()));
                 let (condition, pose) = on(pose).or_else(|| on(inside)).unwrap_or((f64::INFINITY, inside.clone()));
-                (condition, worst_acceleration(machine.as_ref(), &pose, &peak))
+                (condition, worst_acceleration(machine.as_ref(), &pose, &limits))
             };
             found.poses[range].iter().map(at).collect()
         });

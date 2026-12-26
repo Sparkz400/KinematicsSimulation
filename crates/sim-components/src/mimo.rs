@@ -313,6 +313,7 @@ fn column(
             }
         }
     }
+    sim.check()?;
     let n = seen.len() as f64;
     let mut out = Vec::new();
     for i in 0..motors {
@@ -355,7 +356,7 @@ pub fn margins(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Vec<f64>, bool
             };
             Ok(frequencies.iter().copied().zip(columns.chunks(motors).map(matrix)).collect())
         };
-        let modes = (entry.build)(&at)?.modes(&pose);
+        let modes = crate::all_modes(&at, (entry.build)(&at)?.as_ref(), &pose)?;
         let own = modes.iter().map(|m| m.hz).filter(|f| (lowest..=highest).contains(f));
         let mut points = measure(&band.iter().copied().chain(own).collect::<Vec<_>>())?;
         let sort = |points: &mut Vec<(f64, Option<Matrix>)>| points.sort_by(|a, b| a.0.total_cmp(&b.0));
