@@ -454,9 +454,13 @@ fn analyse_and_record(
     heavy("analyse_cycle");
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
+    // Static corners and the impact calculation evaluate other poses.
+    // Restore the starting inverse before the first controller step.
+    let kept = sim.machine.memory();
     let held_alone = held_alone(sim);
     let held = torque_at_rest(&*sim.machine);
     let impacts = impacts(sim);
+    sim.machine.set_memory(&kept);
     let first = &mut |load| {
         first(CycleLoad { held_alone: held_alone.clone(), held: held.clone(), impacts: impacts.clone(), ..load })
     };

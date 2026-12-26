@@ -35,9 +35,24 @@ fn an_interrupted_cycle_is_not_a_completed_recording() {
 }
 
 #[test]
+fn checking_a_different_pose_does_not_seed_the_running_inverse() {
+    let entry = sim_machines::find("palletiser").unwrap();
+    let sim = Sim::new(entry, &entry.config()).unwrap();
+    let before = sim.machine.memory();
+    let mut target = sim.control.planned_pos().to_vec();
+    target[0] += 0.01;
+    let rest = vec![0.; target.len()];
+    let mut values = Vec::new();
+    sim.machine.rigid_checks(&target, &rest, &rest, &mut values);
+    let after = sim.machine.memory();
+    assert!(!values.is_empty() && !before.is_empty() && before.len() == after.len());
+    assert!(before.iter().zip(after).all(|(a, b)| a.to_bits() == b.to_bits()));
+}
+
+#[test]
 fn recording_during_analysis_keeps_the_same_clock_and_every_channel() {
     use sim_components::analysis::{analyse_cycle_recorded, record_cycle};
-    for id in ["single-axis", "t-gantry"] {
+    for id in ["single-axis", "t-gantry", "palletiser"] {
         let entry = sim_machines::find(id).unwrap();
         let cfg = entry.config();
         let expected = record_cycle(entry, &cfg).unwrap();
