@@ -2809,7 +2809,7 @@ Separators (comma, semicolon, tab) and a decimal comma are recognised, and so ar
 sim-cli identify --trace trace.csv --map map.toml --out report.csv --overlay compare.csv
 ```
 
-fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
+fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S --step-to S --motor-inertia KGM2` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
 
 ### How exact is my model?
 
@@ -3572,3 +3572,18 @@ sim-cli why single-axis --set mass.payload_kg=30 --responses trials.csv --out cy
 * `--mates-m` gives a search tolerance in metres. Inspect the indicated shaft and bore in the CAD tab. Axial overlap and radial clearance are geometric evidence only. A matching pair could also be fixed. A changed geometry prompts before discarding assignments. Check the STEP units and any box approximation for an open solid.
 * `history FOLDER [BASE]` compares today's resolved parameters, by default to the first variant. An empty field marks an absent input. The project log is separate and in file order. It does not reconstruct past files. The app shows the differences under the variant table. Missing ratings and checks left to a separate stop study can leave a result open. An offer with open requirements does not pass.
 * `--responses` compares the same failed check and motor across completed single-change trials. Review both limits, the individual check and the whole cycle. For the 30 kg example increasing jerk from 100 to 120 m/s³ reduces the dwell error from 109.08 to 21.35 µm, but the cycle still fails. This measures a response in the model. It cannot prove the cause of an observed fault.
+
+### Signal contract and inspection views
+
+~~~text
+sim-cli run single-axis --channels signals.toml --every 16 --time 0.1 --out samples.csv
+sim-cli run single-axis --expect-channels signals.toml --every 16 --time 0.1 --out repeat.csv
+~~~
+
+The TOML file binds ordered signal IDs, units, label keys, the resolved configuration hash, base step, stride and sampling period. A mismatch stops the second command before it opens the output. Index zero is time. Output indices match the FMI value references, with independent time implicit in FMI 2. A communication step can cover multiple base steps. A matching interface establishes compatibility. Use the source record and a bundle to identify the build, inputs and commands.
+
+Open the additional view controls for the following inspections.
+
+* Use **Engagement** to see a rotating witness, belt wraps and the geometric pitch point. Tooth ticks require a known tooth count. These are schematic indicators. Flank shape and local contact pressure are outside this display.
+* **Load path** draws paired axial stress arrows at the member ends. Tension points outwards and compression inwards. Forces in N and moments use the separate force overlay. The thermal and stress keys grow brighter with increasing values. Grey indicates no model data. The energy diagram gives average power in W over the analysed cycle, including returned energy. Percentages require positive net supply.
+* **Pull out** translates a group along an axis. A reference line indicates the installed position. Measurements restore that position. The section can follow the tool at a signed offset. The inset follows the same simulated instant from four directions. The mode view can hold a selected phase. Azimuth runs from +x towards +y. Vertical lines have no azimuth. Mesh measurements are subject to tessellation and displayed deformation.

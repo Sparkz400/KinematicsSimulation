@@ -5616,3 +5616,59 @@ fn every_change_of_the_run_store_changes_its_version() {
     store.clear();
     changed(&store, "clear");
 }
+
+/// A 2 s braking cycle returns 12 J at the shaft. With 2 J of winding
+/// loss the grid receives 10 J. A 0 J net cycle has no percentage scale.
+#[test]
+fn braking_energy_does_not_draw_a_negative_bar_or_divide_by_zero() {
+    let mut model = Model::new(MACHINES[1], "en");
+    model.set_paused(true);
+    model.run_analysis(Analysis::Cycle);
+    wait_for_analysis(&mut model);
+    let load = &mut model.cycle_report.as_mut().unwrap().0;
+    load.duration = 2.;
+    let budget = load.budget.as_mut().unwrap();
+    budget.supply = -10.;
+    budget.shaft_work = -12.;
+    let row = |id: &str, energy| sim_components::analysis::BudgetRow {
+        id: id.to_string(),
+        owner_key: "budget-supply".into(),
+        quantity_key: "budget-unaccounted".into(),
+        energy,
+    };
+    budget.rows = vec![row("copper.A", 2.), row("energy.load", -12.)];
+    let [first, second, third] = model.budget_flows().unwrap();
+    let sum = |c: &[(String, f64)]| c.iter().map(|(_, e)| e).sum::<f64>();
+    assert!(first.iter().chain(&second).chain(&third).all(|(_, e)| *e >= 0.));
+    assert_eq!([sum(&first), sum(&second), sum(&third)], [12., 12., 0.]);
+    model.cycle_report.as_mut().unwrap().0.budget.as_mut().unwrap().supply = 0.;
+    assert_eq!(model.budget_table().unwrap()[1][2], "–");
+}
+
+/// Compare the app's delivered samples to the integration clock behind
+/// run --every. No UI pacing or wall time enters the comparison.
+#[test]
+fn app_channel_contract_matches_the_base_clock_on_every_machine() {
+    for &entry in MACHINES {
+        let cfg = entry.config();
+        let mut runner = Runner::new(entry, &cfg).unwrap();
+        let mut model = sim_components::Sim::new(entry, &cfg).unwrap();
+        let stride = (1e-3 / model.dt).round().max(1.0) as u64;
+        let signals = runner.sim.signal_infos();
+        assert_eq!(signals, model.signal_infos());
+        let contract = sim_components::provenance::channels(entry, &cfg, &signals, runner.sim.dt, stride).unwrap();
+        let mut events = Vec::new();
+        runner.advance(4.0 * contract["period_s"].as_float().unwrap(), &mut events);
+        let mut samples = events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None });
+        let mut row = Vec::new();
+        for _ in 0..4 {
+            for _ in 0..stride {
+                model.step();
+            }
+            model.sample(&mut row);
+            assert_eq!(row.len(), signals.len());
+            assert_eq!(samples.next(), Some(&row), "{}", entry.id);
+        }
+        assert!(samples.next().is_none());
+    }
+}

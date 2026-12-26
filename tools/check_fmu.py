@@ -18,7 +18,7 @@ MACHINE is a registered machine's id, or a machine file (.toml or .json) that `s
    gives the outputs of `sim-cli run --path FILE --time-optimal`.
 Exits 1 on any failure.
 """
-import argparse, os, shutil, subprocess, sys, tempfile
+import argparse, os, shutil, subprocess, sys, tempfile, tomllib
 import numpy as np
 from fmpy import extract, read_model_description, simulate_fmu
 from fmpy.fmi2 import FMU2Slave
@@ -65,12 +65,28 @@ for m in logs:
 with tempfile.TemporaryDirectory() as d:
     out = os.path.join(d, "cli.csv")
     machine = ["--machine-file", a.machine] if a.machine.endswith((".toml", ".json")) else [a.machine]
-    cmd = [os.path.abspath(a.cli), "run", *machine, "--time", str(a.stop), "--every", "1", "--out", out]
+    channels = os.path.join(d, "channels.toml")
+    cmd = [os.path.abspath(a.cli), "run", *machine, "--time", str(a.stop), "--every", "1",
+           "--channels", channels, "--out", out]
     if a.config:
         cmd[2 + len(machine):2 + len(machine)] = ["--config", a.config]
     subprocess.run(cmd, check=True)
+    with open(channels, "rb") as stream:
+        contract = tomllib.load(stream)
+    # The FMU exchanges setpoints at a communication point. The CLI
+    # here emits *every* internal step, often 16 samples per exchange.
+    samples = step / contract["period_s"]
+    if not np.isfinite(samples) or samples < 1 or not np.isclose(samples, round(samples), atol=1e-10, rtol=0):
+        sys.exit("FMU communication step does not span whole CLI base steps")
+    # FMI 2 leaves the independent variable implicit. Check all remaining
+    # value references, not just the outputs found in both data sets.
+    requested = [(s["column"], s["id"], s["unit"]) for s in contract["signal"] if v3 or s["column"]]
+    exposed = [(v.valueReference, v.name, v.unit or "") for v in md.modelVariables
+               if v.causality in ("output", "independent")]
+    if sorted(requested) != sorted(exposed):
+        sys.exit(f"FMU signal contract mismatch: {sorted(set(requested) ^ set(exposed))[:5]}")
     cli = np.genfromtxt(out, delimiter=",", names=True, deletechars="")
-cols = {n.split("[")[0]: n for n in cli.dtype.names}
+cols = {n.rsplit("[", 1)[0]: n for n in cli.dtype.names}
 rows = np.searchsorted(cli[cols["time"]], fmu["time"] - 1e-9)
 if not np.allclose(cli[cols["time"]][rows], fmu["time"], atol=1e-9):
     print("time grids differ"); sys.exit(1)

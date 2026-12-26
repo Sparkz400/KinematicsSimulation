@@ -14,6 +14,50 @@ use toml::{Table, Value};
 
 static BUILT: OnceLock<(Option<&str>, bool)> = OnceLock::new();
 
+/// Digital twin handoff. Index 0 is time, implicit in FMI 2 and explicit
+/// in FMI 3. The other indices are both CSV positions and value references.
+/// Translation keys keep the interface independent of the display language.
+pub fn channels(
+    entry: &MachineEntry,
+    cfg: &Config,
+    signals: &[sim_core::SignalInfo],
+    dt: f64,
+    every: u64,
+) -> Result<Table, ConfigError> {
+    let mut out = Table::new();
+    let sample = dt * every as f64;
+    let invalid = || ConfigError::Invalid("signal".into());
+    if !sample.is_finite()
+        || sample <= 0.0
+        || every > i64::MAX as u64
+        || signals.first().is_none_or(|s| s.id != "time" || s.unit != "s")
+    {
+        return Err(invalid());
+    }
+    out.insert("format".into(), Value::String("kinematics-signals-v1".into()));
+    out.insert("machine".into(), Value::String(entry.id.to_string()));
+    out.insert("config_sha256".into(), Value::String(config_hash(cfg)));
+    out.insert("step_s".into(), Value::Float(dt));
+    out.insert("stride".into(), Value::Integer(every as i64));
+    out.insert("period_s".into(), Value::Float(sample));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = Vec::with_capacity(signals.len());
+    for (i, s) in signals.iter().enumerate() {
+        if s.id.is_empty() || !seen.insert(&s.id) {
+            return Err(invalid());
+        }
+        let mut row = Table::new();
+        row.insert("column".into(), Value::Integer(i as i64));
+        row.insert("id".into(), Value::String(s.id.clone()));
+        row.insert("unit".into(), Value::String(s.unit.clone()));
+        row.insert("owner_key".into(), Value::String(s.owner_key.clone()));
+        row.insert("quantity_key".into(), Value::String(s.quantity_key.clone()));
+        rows.push(Value::Table(row));
+    }
+    out.insert("signal".into(), Value::Array(rows));
+    Ok(out)
+}
+
 /// A front end says once at its start which source it was built from (`sim_build`): the commit, and whether the source
 /// had been changed since.
 pub fn built_from(commit: Option<&'static str>, modified: bool) {

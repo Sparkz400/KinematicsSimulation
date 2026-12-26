@@ -402,6 +402,8 @@ fn tell_not_finite<'a>(tr: &Translations, verdicts: impl IntoIterator<Item = &'a
 fn command_options(command: Option<&str>) -> &'static [&'static str] {
     match command {
         Some("run") => &[
+            "--channels",
+            "--expect-channels",
             "--move",
             "--cycle",
             "--trajectory",
@@ -806,7 +808,7 @@ fn names_part(assignment: &str) -> bool {
     assignment.trim_start().starts_with("parts.")
 }
 
-fn start(args: &Args, tr: &Translations) -> Result<Sim, Failure> {
+fn start(args: &Args, tr: &Translations) -> Result<(Sim, &'static MachineEntry, Config), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let mut sim = Sim::new(entry, &cfg)?;
     for v in &sim.limit_violations {
@@ -834,7 +836,7 @@ fn start(args: &Args, tr: &Translations) -> Result<Sim, Failure> {
     if let Some(command) = command {
         sim.command(command).map_err(|e| Failure(e.key, String::new()))?;
     }
-    Ok(sim)
+    Ok((sim, entry, cfg))
 }
 
 /// With `--path FILE` (and `--time-optimal`) of `verdicts`, `search` and `optimise`: the config with that path in place
@@ -3348,7 +3350,7 @@ fn diagnose(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// obstacles, the error stream says what the motion keeps from them as planned before the run, and the least clearance
 /// and first contact of the run after it.
 fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    let mut sim = start(args, tr)?;
+    let (mut sim, entry, cfg) = start(args, tr)?;
     let not_negative = |name: &str| -> Result<Option<f64>, Failure> {
         let value = args.number(name)?;
         match value {
@@ -3364,8 +3366,39 @@ fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let disable_at = not_negative("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let stop_at = not_negative("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let category = stop_category(args, "--stop-category")?;
+    let signals = sim.signal_infos();
+    if args.option("--channels").is_some() || args.option("--expect-channels").is_some() {
+        let map = sim_components::provenance::channels(entry, &cfg, &signals, sim.dt, every)?;
+        if let Some(path) = args.option("--expect-channels") {
+            let expected =
+                read(path)?.parse::<toml::Table>().map_err(|e| Failure("cli-error-channels", format!("{path} {e}")))?;
+            if expected != map {
+                let key = map
+                    .keys()
+                    .chain(expected.keys())
+                    .find(|k| map.get(*k) != expected.get(*k))
+                    .map_or("", String::as_str);
+                let mut detail = key.to_owned();
+                if key == "signal"
+                    && let Some(rows) = expected.get(key).and_then(toml::Value::as_array)
+                    && let Some(actual) = map.get(key).and_then(toml::Value::as_array)
+                    && let Some(i) = rows.iter().zip(actual).position(|(a, b)| a != b)
+                {
+                    detail = format!("signal[{i}] {}", signals[i].id);
+                }
+                return Err(Failure("cli-error-channels", format!("{path} {detail}")));
+            }
+        }
+        if let Some(path) = args.option("--channels") {
+            if args.option("--out") == Some(path) || args.option("--expect-channels") == Some(path) {
+                return Err(Failure("cli-error-bad-argument", path.to_string()));
+            }
+            let text = toml::to_string(&map).map_err(|e| Failure("cli-error-channels", e.to_string()))?;
+            write_file(path, text.as_bytes())?;
+        }
+    }
     let mut out = output(args, "--out")?;
-    let header: Vec<String> = sim.signal_infos().iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
+    let header: Vec<String> = signals.iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
     writeln!(out, "{}", header.join(",")).map_err(io)?;
     let mut sample = Vec::new();
     for step in 0..=(seconds / sim.dt).round() as u64 {

@@ -128,9 +128,12 @@ def test_run_returns_numpy_arrays_like_the_cli():
     assert all(isinstance(v, np.ndarray) and v.dtype == np.float64 for v in data.values())
     rows = cli("run", FIRST, "--cycle", "--time", "0.5", "--every", "16")
     assert len(rows) == len(data["time"])
-    first = list(rows[0])[5]  # e.g. an axis position column "axis.x.position[m]"
-    signal = first.split("[")[0]
-    np.testing.assert_allclose(data[signal], [float(r[first]) for r in rows], rtol=1e-8, atol=1e-12)
+    columns = [f"{name}[{unit}]" for name, unit in zip(names, ks.signals(cfg)["unit"], strict=True)]
+    assert list(rows[0]) == columns
+    for name, column in zip(names, columns, strict=True):
+        expected = np.array([float(r[column]) for r in rows])
+        assert np.isfinite(expected).all() and np.isfinite(data[name]).all(), name
+        np.testing.assert_allclose(data[name], expected, rtol=1e-8, atol=1e-12, err_msg=name)
 
 
 def test_run_motion_arguments():

@@ -4018,3 +4018,38 @@ fn a_report_holds_full_physics_and_what_it_was_made_with() {
     }
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn channel_contract_checks_every_column_before_opening_output() {
+    let dir = std::env::temp_dir().join(format!("sim-channels-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let map = dir.join("signals.toml");
+    let file = map.to_string_lossy();
+    let id = MACHINES[1].id;
+    let run = |flag: &str, every: &str| cli(&["run", id, "--time", "0.003", "--every", every, flag, &file]);
+    let first = run("--channels", "16");
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let mut contract = std::fs::read_to_string(&map).unwrap().parse::<toml::Table>().unwrap();
+    assert_eq!(contract["period_s"].as_float().unwrap(), contract["step_s"].as_float().unwrap() * 16.);
+    let header = contract["signal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            assert_eq!(row["column"].as_integer().unwrap(), i as i64);
+            format!("{}[{}]", row["id"].as_str().unwrap(), row["unit"].as_str().unwrap())
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_eq!(text(&first.stdout).lines().next().unwrap(), header);
+    let same = run("--expect-channels", "16");
+    assert!(same.status.success() && first.stdout == same.stdout);
+    assert_eq!(run("--expect-channels", "8").status.code(), Some(2));
+    contract.get_mut("signal").unwrap().as_array_mut().unwrap()[1]["unit"] = toml::Value::String("invalid".into());
+    std::fs::write(&map, toml::to_string(&contract).unwrap()).unwrap();
+    let bad = run("--expect-channels", "16");
+    assert!(bad.stdout.is_empty() && bad.status.code() == Some(2) && text(&bad.stderr).contains("signal[1]"));
+    std::fs::remove_file(map).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

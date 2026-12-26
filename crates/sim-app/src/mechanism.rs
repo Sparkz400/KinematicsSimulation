@@ -1,0 +1,213 @@
+//! Display-only kinematics. All offsets are applied to a fresh copy of the
+//! scene. Neither the solver nor collision tests see displaced geometry.
+use crate::*;
+use std::f32::consts::TAU;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Explode {
+    pub key: shown::Key,
+    pub axis: usize,
+    pub metres: f64,
+}
+
+impl Explode {
+    /// Move every member of one pickable unit. In particular keep strips
+    /// joined, with both ends translated, and leave the spans unchanged.
+    pub fn apply(self, parts: &mut [Part]) -> Option<(Vec3, Vec3)> {
+        if self.axis >= 3 || !self.metres.is_finite() {
+            return None;
+        }
+        let keys = shown::keys(parts);
+        let mut line = None;
+        for (p, key) in parts.iter_mut().zip(keys) {
+            if key != self.key {
+                continue;
+            }
+            let origin = part_transform(p).translation;
+            p.pos[self.axis] += self.metres;
+            if let Shape::Segment { to, .. } = &mut p.shape {
+                to[self.axis] += self.metres;
+            }
+            line.get_or_insert((origin, part_transform(p).translation));
+        }
+        line
+    }
+}
+
+/// A tooth index from a real transverse pitch on the pitch circle.
+/// Keep the detail view bounded, even with arbitrary input files.
+fn count(part: &Part) -> Option<usize> {
+    let Shape::Cylinder { radius, .. } = part.shape else { return None };
+    let n = TAU * radius as f32 / part.pitch;
+    ((2.0..=512.0).contains(&n.round()) && (n - n.round()).abs() < 1e-3).then_some(n.round() as usize)
+}
+
+/// The direction from a pinion to a matching rack face. Work in the
+/// rack's own coordinates so a vertical feed works as well as a horizontal
+/// one. Do not assign a contact to a distant or nonparallel rack.
+fn rack_normal(part: &Part, rack: &Part) -> Option<Vec3> {
+    let Shape::Box { size } = rack.shape else { return None };
+    let Shape::Cylinder { radius, length } = part.shape else { return None };
+    let delta = to_bevy(part.pos) - to_bevy(rack.pos);
+    let [along, y, z] = rack.axes().map(to_bevy);
+    if delta.dot(along).abs() > size[0] as f32 * 0.5 {
+        return None;
+    }
+    let axis = to_bevy(part.axes()[1]);
+    for (n, i, side, j) in [(y, 1, z, 2), (z, 2, y, 1)] {
+        let d = delta.dot(n);
+        if axis.dot(side).abs() > 0.9999
+            && delta.dot(side).abs() < 0.5 * (size[j] + length) as f32
+            && (d.abs() - (0.5 * size[i] + radius) as f32).abs() < 1e-5
+        {
+            return Some(-d.signum() * n);
+        }
+    }
+    None
+}
+
+fn witness(part: &Part, parts: &[Part], ink: &mut Gizmos<measure::OnTop>) {
+    let Shape::Cylinder { radius, length } = part.shape else { return };
+    let [x, axis, z] = part.axes().map(to_bevy);
+    let r = radius as f32;
+    let centre = to_bevy(part.pos) - axis * (0.5 * length as f32);
+    let radial = |a: f32| x * a.cos() + z * a.sin();
+    let pitch = palette(ui::measured());
+    let contact = palette(ui::planned());
+    ink.linestrip((0..=64).map(|k| centre + r * radial(TAU * k as f32 / 64.)), pitch.with_alpha(0.82));
+    // The asymmetric witness shows direction even on a rotationally
+    // symmetric mesh. Phase comes from the simulated shaft angle.
+    ink.line(centre, centre + x * r, contact);
+    ink.line(centre + x * r, centre + x * r * 0.8 + z * r * 0.1, contact);
+    if !part.is(&["pinion"]) {
+        return;
+    }
+    if let Some(teeth) = count(part) {
+        for i in 0..teeth {
+            let at = r * radial(TAU * i as f32 / teeth as f32);
+            ink.line(centre + at * 0.9, centre + at, pitch);
+        }
+    }
+    if let Some(normal) = parts.iter().filter(|p| p.id == "rack").find_map(|rack| rack_normal(part, rack)) {
+        let at = centre + r * normal;
+        let tangent = axis.cross(normal);
+        ink.line(at - r * 0.3 * tangent, at + r * 0.3 * tangent, contact);
+        ink.line(at - r * 0.2 * normal, at + r * 0.2 * normal, contact);
+    }
+}
+
+/// Pair of traction arrows: the section's signed axial stress acts on
+/// opposite outward normals. These are not forces inferred from the
+/// drawn outline (e.g. a tube's bore can be unknown).
+fn traction(part: &Part, peak: f64, ink: &mut Gizmos<measure::OnTop>) {
+    let Some(stress) = &part.stress else { return };
+    let (a, b) = match part.shape {
+        Shape::Box { size } => {
+            let p = to_bevy(part.pos);
+            let d = to_bevy(part.axes()[0]) * (size[0] as f32 * 0.5);
+            (p - d, p + d)
+        }
+        Shape::Segment { to, .. } => (to_bevy(part.pos), to_bevy(to)),
+        _ => return,
+    };
+    let Some(axis) = (b - a).try_normalize() else { return };
+    let side = axis.any_orthonormal_vector();
+    for (i, outward) in [-axis, axis].into_iter().enumerate() {
+        let value = stress.ends[i][0];
+        if value == 0. || !value.is_finite() {
+            continue;
+        }
+        let dir = outward * value.signum() as f32;
+        let base = if i == 0 { a.lerp(b, 0.28) } else { a.lerp(b, 0.72) };
+        let length = a.distance(b) * 0.25 * (value.abs() / peak) as f32;
+        let end = base + dir * length;
+        let colour = palette(if value > 0. { ui::measured() } else { ui::planned() });
+        ink.line(base, end, colour);
+        for wing in [-side, side] {
+            ink.line(end, end + (wing * 0.12 - dir * 0.28) * length, colour);
+        }
+    }
+}
+
+pub fn axial_peak(parts: &[Part]) -> f64 {
+    parts
+        .iter()
+        .filter_map(|p| p.stress.as_ref())
+        .flat_map(|s| s.ends.iter())
+        .map(|r| r[0].abs())
+        .filter(|v| v.is_finite())
+        .fold(0., f64::max)
+}
+
+pub fn draw(state: &State, ink: &mut Gizmos<measure::OnTop>) {
+    let parts = &state.drawn.parts;
+    if let Some((a, b)) = state.exploded {
+        ink.line(a, b, palette(ui::planned()));
+        ink.sphere(Isometry3d::from_translation(a), 0.004 * marks::scale(state.bounds), palette(ui::planned()));
+    }
+    let overlay = state.overlays;
+    if !overlay.engagement && !overlay.axial {
+        return;
+    }
+    let keys = shown::keys(parts);
+    let peak = if overlay.axial { axial_peak(parts) } else { 0. };
+    let visible = |i: usize| state.shown.has(keys[i]);
+    for (i, part) in parts.iter().enumerate() {
+        if !visible(i) {
+            continue;
+        }
+        if overlay.engagement && part.is(&["pinion", "pulley", "idler", "rotor", "drum"]) {
+            witness(part, parts, ink);
+        }
+        if peak > 0.0 {
+            traction(part, peak, ink);
+        }
+    }
+    if overlay.engagement {
+        for run in belt::runs(parts).into_iter().filter(|run| visible(run[0])) {
+            let (points, _) = belt::points(&run, parts);
+            for (i, p) in parts.iter().enumerate().filter(|(_, p)| p.is(&["pulley", "idler"])) {
+                if visible(i)
+                    && let Some((k, _)) = belt::wrap(&points, p)
+                {
+                    let colour = palette(ui::planned());
+                    ink.line(to_bevy(p.pos), points[k], colour);
+                    ink.linestrip(points[k - 1..=k + 1].iter().copied(), colour);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pitch_is_arc_length_and_the_rack_has_to_be_at_the_pitch_circle() {
+        // Diameter 60 mm, 30 teeth. Pitch = pi*60/30 mm. A rack
+        // 20 mm deep and centred at z=-40 mm touches at z=-30 mm.
+        let p = Part::new("pinion-gear", Shape::Cylinder { radius: 0.03, length: 0.02 }, [0.; 3], [0.; 3]).pinion(30.);
+        assert!((p.pitch - 0.002 * std::f32::consts::PI).abs() < 1e-9);
+        assert_eq!(count(&p), Some(30));
+        let mut rack = Part::new("rack", Shape::Box { size: [0.5, 0.02, 0.02] }, [0., 0., -0.04], [0.; 3]);
+        assert_eq!(rack_normal(&p, &rack), Some(Vec3::NEG_Y));
+        rack.pos[2] -= 0.01;
+        assert_eq!(rack_normal(&p, &rack), None);
+    }
+    #[test]
+    fn explosion_keeps_a_whole_belt_together_and_leaves_the_shaft_alone() {
+        let segment =
+            |x| Part::new("belt", Shape::Segment { to: [x + 1., 0., 0.], width: 0.025 }, [x, 0., 0.], [0.; 3]);
+        let mut parts = [
+            segment(0.),
+            segment(1.),
+            Part::new("shaft", Shape::Cylinder { radius: 0.02, length: 0.04 }, [0.; 3], [0.; 3]),
+        ];
+        let displacement = Explode { key: ("belt", 0), axis: 2, metres: 0.2 };
+        assert!(displacement.apply(&mut parts).is_some());
+        assert_eq!(parts[1].pos, [1., 0., 0.2]);
+        let Shape::Segment { to, .. } = parts[0].shape else { panic!() };
+        assert_eq!(to, parts[1].pos);
+        assert_eq!(parts[2].pos, [0.; 3]);
+    }
+}

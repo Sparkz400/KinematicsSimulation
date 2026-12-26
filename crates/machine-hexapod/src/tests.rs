@@ -345,14 +345,52 @@ fn the_default_cycle_keeps_its_figures() {
         3.8263980047527136e-6,
         2.4858241773264025e-5,
     ];
-    assert_figures("hexapod", &cycle_figures(&ENTRY), &BEFORE, 1e-3);
+    // 26 December 2026: retain all 30 earlier values at the former gain.
+    // 0.32 removes the combined-corner gain-margin violation. The nominal
+    // peak path error rises from 8.484 to 8.745 µm. Same tolerance for both.
+    let mut previous = ENTRY.config();
+    previous.set_text("drive.velocity_kp_nm_s_rad=0.36").unwrap();
+    assert_figures("hexapod", &cycle_figures(previous), &BEFORE, 1e-3);
+    const RETUNED: [f64; 30] = [
+        1.0069284605655067,
+        0.30208786898600726,
+        12.661392943979859,
+        1.1140894318270276,
+        0.6706727557403372,
+        0.24813294054633103,
+        4.272222070021199,
+        0.24146124454337606,
+        1.12891291859744,
+        0.4745571729667485,
+        30.85887334239439,
+        4.277683116396131,
+        0.9732882226606403,
+        0.4355322316291119,
+        29.974625855078443,
+        3.3581276736023056,
+        0.8817201187499555,
+        0.34844408321002446,
+        20.44548192517746,
+        0.6825549080940911,
+        1.108158146060473,
+        0.3589589990558158,
+        15.197673644158593,
+        0.9671698687707001,
+        8.745483787236222e-06,
+        2.1658137547989636e-06,
+        1.1827454447298219e-05,
+        1.3457058948282667e-05,
+        3.9170003262964984e-06,
+        2.560986292031868e-05,
+    ];
+    assert_figures("hexapod", &cycle_figures(ENTRY.config()), &RETUNED, 1e-3);
 }
 
 /// The default cycle's key figures: per motor its peak and RMS torque and the energy it drew and fed back, then the
 /// tool's path error (peak, RMS), tracking error, and the same of its turn.
-fn cycle_figures(entry: &MachineEntry) -> Vec<f64> {
-    let cfg = sim_core::testkit::by_hand(entry.config());
-    let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+fn cycle_figures(config: sim_core::Config) -> Vec<f64> {
+    let cfg = sim_core::testkit::by_hand(config);
+    let mut sim = sim_components::Sim::new(&ENTRY, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let mut out: Vec<f64> =
         load.motors.iter().flat_map(|m| [m.peak_torque, m.rms_torque, m.energy_in, m.energy_regenerated]).collect();

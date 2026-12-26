@@ -3662,3 +3662,18 @@ sim-cli why single-axis --set mass.payload_kg=30 --responses trials.csv --out cy
 * `--mates-m` gibt die Suchtoleranz in Metern an. Die vorgeschlagenen Wellen und Bohrungen lassen sich im CAD-Reiter anwählen. Überdeckung und Radialspiel sind geometrische Hinweise. Auch eine feste Verbindung kann so aussehen. Bei geänderter Geometrie fragt die App vor dem Verwerfen der Zuordnungen nach. STEP-Einheiten und die Quadernäherung bei offenen Körpern prüfen.
 * `history ORDNER [BASIS]` vergleicht die aktuell wirksamen Parameter mit der angegebenen oder der ersten Variante. Ein leeres Feld bedeutet, dass der Eintrag fehlt. Das Änderungsprotokoll folgt separat in Dateireihenfolge. Frühere Dateistände werden daraus nicht rekonstruiert. Die App zeigt Unterschiede unter der Variantentabelle. Fehlende Kennwerte und separate Stoppnachweise können das Urteil offen lassen. Bei offenen Anforderungen gilt ein Angebot nicht als bestanden.
 * `--responses` vergleicht dieselbe verletzte Prüfung am selben Motor in abgeschlossenen Einzelversuchen. Beide Grenzwerte, die einzelne Prüfung und das Zyklusergebnis beachten. Im Beispiel mit 30 kg reduziert eine Erhöhung des Rucks von 100 auf 120 m/s³ den Haltefehler von 109,08 auf 21,35 µm. Der Zyklus fällt weiterhin durch. Das zeigt die Wirkung im Modell. Die Ursache eines realen Fehlers ist damit nicht bewiesen.
+
+### Signalvertrag und Prüfansichten
+
+~~~text
+sim-cli run single-axis --channels signals.toml --every 16 --time 0.1 --out samples.csv
+sim-cli run single-axis --expect-channels signals.toml --every 16 --time 0.1 --out repeat.csv
+~~~
+
+Die TOML-Datei hält Signalreihenfolge, Einheiten, Übersetzungsschlüssel, Hash der aufgelösten Konfiguration, Grundschritt, Schrittzahl und Abtastperiode fest. Bei einer Abweichung bricht der zweite Befehl vor dem Öffnen der Ausgabe ab. Index null steht für die Zeit. Die Ausgangsindizes entsprechen den FMI-Wertreferenzen. Bei FMI 2 ist die unabhängige Zeit implizit. Ein Kommunikationsschritt kann mehrere Grundschritte umfassen. Der Vergleich prüft die Schnittstelle. Programmstand, Eingabedateien und Befehle lassen sich mit Herkunftsnachweis und Archiv belegen.
+
+Die folgenden Prüfungen stehen in den erweiterten Ansichtsoptionen.
+
+* **Eingriff** zeigt Drehmarke, Riemenumlenkung und geometrischen Wälzpunkt. Teilstriche setzen eine bekannte Zähnezahl voraus. Die Anzeige ist schematisch. Flankenform und örtliche Kontaktpressung lassen sich daraus nicht ablesen.
+* **Kraftfluss** zeigt axiale Spannungen an den Stabenden mit Pfeilpaaren. Zug weist nach außen, Druck nach innen. Kräfte in N und Momente erscheinen über die separate Kraftanzeige. Die Skalen für Wärme und Spannung werden mit steigenden Werten heller. Grau steht für fehlende Modelldaten. Das Energiediagramm zeigt mittlere Leistungen in W über den untersuchten Zyklus einschließlich Rückspeisung. Prozentangaben erfordern positiven Nettobezug.
+* **Herausziehen** verschiebt eine Gruppe entlang einer Achse. Eine Bezugslinie markiert die Einbaulage. Bei einer Messung steht die Gruppe wieder dort. Der Schnitt folgt auf Wunsch dem Werkzeug mit vorzeichenbehaftetem Abstand. Das Zusatzbild zeigt denselben Zeitpunkt aus vier wählbaren Richtungen. In der Eigenformansicht lässt sich die Phase festhalten. Der Azimut zählt von +x nach +y und entfällt bei senkrechten Strecken. Netzauflösung und dargestellte Verformung beeinflussen die Messung.

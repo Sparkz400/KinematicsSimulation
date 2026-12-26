@@ -9,7 +9,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, Mater
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
-use sim_app::facets::triangles;
+
 use sim_app::slice::slice;
 use std::collections::{HashMap, HashSet};
 
@@ -25,6 +25,13 @@ pub struct Section {
 }
 
 impl Section {
+    pub fn follow(&mut self, tool: [f64; 3], offset: f64) {
+        let at = tool[self.axis] + offset;
+        if at.is_finite() {
+            self.at = at;
+        }
+    }
+
     /// Through the middle of the machine, open towards the viewer in front of it.
     pub fn through(bounds: Option<(Vec3, Vec3)>, axis: usize) -> Self {
         let (low, high) = Self::range(bounds, axis);
@@ -212,9 +219,49 @@ pub fn cut_parts(
     *last = Some(now);
 }
 
+/// Local bounds stay valid while a part moves. Include slice's 1e-5
+/// corner bias and transform roundoff to keep grazing cuts.
+#[derive(Clone, Copy)]
+struct Bounds {
+    centre: Vec3,
+    extent: Vec3,
+}
+
+impl Bounds {
+    fn of(body: &Mesh) -> Option<Self> {
+        let vertices = body.try_attribute(Mesh::ATTRIBUTE_POSITION).ok()?.as_float3()?;
+        let first = Vec3::from(*vertices.first()?);
+        let (lo, hi) = vertices.iter().fold((first, first), |(lo, hi), v| {
+            let p = Vec3::from(*v);
+            (lo.min(p), hi.max(p))
+        });
+        Some(Self { centre: (lo + hi) * 0.5, extent: (hi - lo) * 0.5 })
+    }
+
+    fn misses(self, plane: Vec4) -> bool {
+        let n = plane.truncate();
+        let limit = n.abs().dot(self.extent) + 2e-5 * n.length() * (self.centre.abs() + self.extent).length();
+        (n.dot(self.centre) - plane.w).abs() > limit
+    }
+}
+
+/// Stream the triangles into the section instead of copying the entire CAD mesh.
+fn cap(mesh: &Mesh, own: Vec4) -> Vec<[Vec3; 3]> {
+    if let Ok(listed) = mesh.triangles() {
+        return slice(listed.map(|t| t.vertices), own.truncate(), own.w);
+    }
+    if mesh.primitive_topology() == PrimitiveTopology::TriangleList
+        && mesh.try_indices().is_err()
+        && let Some(data) = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok().and_then(|v| v.as_float3())
+    {
+        return slice(data.as_chunks::<3>().0.iter().map(|t| t.map(Vec3::from)), own.truncate(), own.w);
+    }
+    Vec::new()
+}
+
 /// Gives every part cut the faces the plane leaves of it, once the parts are where this picture has them. A small part in a
 /// large one (a bolt in its beam) is drawn over it: its face lies a hair nearer.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn cap_parts(
     state: Res<State>,
     cuts: Res<Cuts>,
@@ -225,13 +272,18 @@ fn cap_parts(
     mut faces: Query<(&Mesh3d, &mut GlobalTransform, &mut MeshMaterial3d<CutMaterial>), (With<Face>, Without<Halved>)>,
     // Per part its face, if it is cut at all, and what that was made of: the mesh and where the plane was in the part's axes.
     mut made: Local<HashMap<Entity, (Option<Entity>, AssetId<Mesh>, Vec4)>>,
+    mut boxes: Local<HashMap<AssetId<Mesh>, Option<Bounds>>>,
 ) {
     let Some(section) = state.overlays.section else {
         changes.clear();
+        boxes.clear();
         return made.clear();
     };
     let changed: HashSet<_> =
         changes.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
+    if !boxes.is_empty() {
+        boxes.retain(|id, _| !changed.contains(id) && meshes.contains(*id));
+    }
     made.retain(|part, _| parts.contains(*part));
     let plane = section.plane();
     for (part, Mesh3d(mesh), place, halved) in &parts {
@@ -252,7 +304,8 @@ fn cap_parts(
             continue;
         }
         let Some(body) = meshes.get(mesh) else { continue };
-        let cut = slice(triangles(body).into_iter(), own.truncate(), own.w);
+        let bounds = boxes.entry(mesh.id()).or_insert_with(|| Bounds::of(body));
+        let cut = if bounds.is_some_and(|b| b.misses(own)) { Vec::new() } else { cap(body, own) };
         let known = known.and_then(|(face, ..)| *face);
         if cut.is_empty() {
             known.into_iter().for_each(|face| commands.entity(face).despawn());
@@ -283,5 +336,62 @@ fn cap_parts(
             }
         };
         made.insert(part, (Some(entity), mesh.id(), own));
+    }
+}
+
+#[cfg(test)]
+mod section_follow_tests {
+    use super::*;
+    #[test]
+    fn broad_phase_keeps_grazing_and_oblique_sections() {
+        let bounds = Bounds { centre: Vec3::new(0.0, 0.0, 3.0), extent: Vec3::ONE };
+        // x+y+z ranges from 0 to 6. The test must also work for
+        // unnormalised normals under a nonuniform scale.
+        for scale in [0.01, 1., 25.] {
+            assert!(!bounds.misses(Vec4::new(1., 1., 1., 6.00001) * scale));
+            assert!(!bounds.misses(Vec4::new(1., 1., 1., 0.) * scale));
+            assert!(bounds.misses(Vec4::new(1., 1., 1., 6.001) * scale));
+            assert!(bounds.misses(Vec4::new(1., 1., 1., -0.01) * scale));
+        }
+    }
+
+    #[test]
+    fn section_and_inset_follow_the_same_tool() {
+        let tool = [0.35, -0.5, 0.12];
+        for (axis, coordinate) in tool.iter().enumerate() {
+            let mut s = Section::through(None, axis);
+            s.follow(tool, 0.001);
+            assert!((s.at - coordinate - 0.001).abs() < 1e-14);
+            let mut point = tool;
+            point[axis] += 0.001;
+            let p = s.plane();
+            assert!((p.truncate().dot(to_bevy(point)) - p.w).abs() < 1e-6);
+        }
+        let target = to_bevy(tool);
+        for view in 0..4 {
+            let camera = inset_camera(target, view);
+            let forward = camera.rotation * Vec3::NEG_Z;
+            assert!(target.distance(camera.translation + forward * TOOL_VIEW_FROM.length()) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn measurement_direction_handles_vertical_and_coincident_points() {
+        let mut r = crate::measure::Reading {
+            from: Vec3::ZERO,
+            to: Vec3::new(3., 5., -4.),
+            distance: 50_f32.sqrt(),
+            angle: None,
+            apart: None,
+            overlap: false,
+        };
+        // 3-4-5 triangle in plan, rise 5 gives 45°. Bevy z points towards -y.
+        let (xy, az, el) = r.direction().unwrap();
+        assert_eq!(xy, 5.);
+        assert!((az.unwrap() - 53.1301).abs() < 0.0001 && (el - 45.).abs() < 0.0001);
+        r.to = Vec3::NEG_Y;
+        assert_eq!(r.direction(), Some((0., None, -90.)));
+        r.to = r.from;
+        assert_eq!(r.direction(), None);
     }
 }

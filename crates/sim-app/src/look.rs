@@ -129,6 +129,7 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
         Shape::Prism { .. } => cut_of(part),
         Shape::Screw { lead, .. } => Design::Screw(*lead as f32),
         Shape::Cylinder { .. } if is(part, &["motor"]) => Design::RoundMotor,
+        Shape::Cylinder { .. } if is(part, &["pinion"]) => Design::Round,
         Shape::Cylinder { .. } if is(part, &["gearbox", "gear"]) => Design::Gearbox,
         Shape::Cylinder { .. } if is(part, &["pulley", "idler"]) && size.y < 1.5 * size.x => {
             Design::Pulley(crate::belt::pitch_on(part, parts))

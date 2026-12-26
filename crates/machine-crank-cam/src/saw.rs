@@ -242,7 +242,9 @@ impl Mechanism for FlyingSaw {
         out.parts.push(block("rack", [-0.3, y, 0.29], [end, y + 0.025, 0.31], [0.4, 0.4, 0.42]));
         let pinion = Shape::Cylinder { radius, length: 0.025 };
         let place = [x, y + 0.0125, 0.31 + radius];
-        out.parts.push(Part::new("pinion-gear", pinion, place, [0.55, 0.55, 0.6]).turned(-x / radius));
+        out.parts.push(
+            Part::new("pinion-gear", pinion, place, [0.55, 0.55, 0.6]).pinion(self.rack.teeth).turned(-x / radius),
+        );
         let at = [x, y + 0.026, 0.31 + radius];
         let gearbox = [0.045, 0.06];
         // From the gearbox's top up, whatever the pinion's radius.

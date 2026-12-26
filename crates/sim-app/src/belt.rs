@@ -48,7 +48,7 @@ fn pitch(part: &Part) -> f32 {
 
 /// The middle of the round piece of a belt that runs on `part`, a pulley, as its place among the belt's points and how long
 /// the belt is up to there.
-fn wrap(points: &[Vec3], part: &Part) -> Option<(usize, f32)> {
+pub(crate) fn wrap(points: &[Vec3], part: &Part) -> Option<(usize, f32)> {
     let Shape::Cylinder { radius, .. } = part.shape else { return None };
     let (centre, axis) = (to_bevy(part.pos), to_bevy(part.axes()[1]));
     let on = |p: &Vec3| {
@@ -68,7 +68,7 @@ fn wrap(points: &[Vec3], part: &Part) -> Option<(usize, f32)> {
 }
 
 /// The points a run of strips goes through, and its width.
-fn points(run: &[usize], parts: &[Part]) -> (Vec<Vec3>, f32) {
+pub(crate) fn points(run: &[usize], parts: &[Part]) -> (Vec<Vec3>, f32) {
     let (mut points, mut width) = (vec![to_bevy(parts[run[0]].pos)], 0.0);
     for &k in run {
         if let Shape::Segment { to, width: w } = &parts[k].shape {

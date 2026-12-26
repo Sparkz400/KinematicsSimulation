@@ -35,9 +35,12 @@ pub fn slice(body: impl Iterator<Item = [Vec3; 3]>, normal: Vec3, at: f32) -> Ve
             flat(corners[alone] + (corners[other] - corners[alone]) * share)
         };
         let (a, b) = (to((alone + 1) % 3), to((alone + 2) % 3));
+        if outline.len() == MOST {
+            return Vec::new();
+        }
         outline.push(if side[alone] { [a, b] } else { [b, a] });
     }
-    if outline.is_empty() || outline.len() > MOST {
+    if outline.is_empty() {
         return Vec::new();
     }
     // Cut into bands at every corner of the outline: in a band its pieces run from edge to edge beside each other.

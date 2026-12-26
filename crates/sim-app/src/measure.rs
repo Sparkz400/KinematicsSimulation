@@ -77,6 +77,17 @@ pub enum Angle {
 }
 
 impl Reading {
+    /// Plan length, azimuth from +x towards +y and elevation from the xy
+    /// plane in degrees. No azimuth for a vertical line or angles at zero.
+    pub fn direction(&self) -> Option<(f32, Option<f32>, f32)> {
+        let [x, y, z] = self.along();
+        let xy = x.hypot(y);
+        if self.overlap || !xy.is_finite() || !z.is_finite() || (xy == 0.0 && z == 0.0) {
+            return None;
+        }
+        Some((xy, (xy > 0.0).then(|| y.atan2(x).to_degrees()), z.atan2(xy).to_degrees()))
+    }
+
     /// The way from the first to the second along the scene's x, y and z.
     pub fn along(&self) -> [f32; 3] {
         let way = self.to - self.from;

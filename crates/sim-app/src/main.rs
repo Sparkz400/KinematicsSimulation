@@ -22,6 +22,7 @@ mod loop_view;
 mod maker_cad;
 mod marks;
 mod measure;
+mod mechanism;
 mod motion;
 mod orbit;
 mod person;
@@ -117,6 +118,7 @@ struct State {
     can_trace: bool,
     /// Which parts are drawn, and the measuring tool while it is taken with what it reads.
     shown: shown::Shown,
+    exploded: Option<(Vec3, Vec3)>,
     measure: Option<measure::Measure>,
     reading: Option<measure::Reading>,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
@@ -161,6 +163,7 @@ struct State {
     /// The CAD file drawn in place of the machine, and which of its axes is up: another, and the view is framed anew.
     cad_drawn: Option<(std::time::Instant, usize)>,
     mode_sent: bool,
+    phase_sent: Option<f64>,
     /// The effect (its config path) the compare switch picks, and the run with it switched while compared, drawn
     /// by `ghost_parts`.
     compare_effect: String,
@@ -693,6 +696,7 @@ fn add_app(app: &mut App, model: Model) {
             overlays: ui::Overlays::default(),
             can_trace: false,
             shown: Default::default(),
+            exploded: None,
             measure: None,
             reading: None,
             quality_picked: false,
@@ -721,6 +725,7 @@ fn add_app(app: &mut App, model: Model) {
             line_drawn: false,
             cad_drawn: None,
             mode_sent: false,
+            phase_sent: None,
             compare_effect: String::new(),
             ghost: None,
             ghost_job: None,
@@ -1061,6 +1066,7 @@ fn draw_paths(
     mut edge: Gizmos<TrailEdge>,
     mut top: Gizmos<measure::OnTop>,
 ) {
+    mechanism::draw(&state, &mut top);
     if let Some((_, middle, width)) = state.floor {
         let flat = Isometry3d::new(middle, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         if state.overlays.grid {
@@ -1211,6 +1217,16 @@ fn trail_range(points: &[TrailPoint], by: ui::TrailColor) -> Option<(f64, f64)> 
     values.fold(None, |range, v| Some(range.map_or((v, v), |(low, high): (f64, f64)| (low.min(v), high.max(v)))))
 }
 
+fn inset_camera(tool: Vec3, view: u8) -> Transform {
+    let (from, up) = match view {
+        1 => (Vec3::Z, Vec3::Y),
+        2 => (Vec3::X, Vec3::Y),
+        3 => (Vec3::Y, Vec3::NEG_Z),
+        _ => (TOOL_VIEW_FROM.normalize(), Vec3::Y),
+    };
+    Transform::from_translation(tool + from * TOOL_VIEW_FROM.length()).looking_at(tool, up)
+}
+
 /// The tool view's camera in front of the tool of the scene the view shows, looking at it; switched off with the
 /// view, and where the scene has no tool.
 fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), With<ToolCamera>>) {
@@ -1221,7 +1237,7 @@ fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), 
         camera.is_active = on;
     }
     if let Some(tool) = tool.filter(|_| on) {
-        *transform = Transform::from_translation(tool + TOOL_VIEW_FROM).looking_at(tool, Vec3::Y);
+        *transform = inset_camera(tool, state.overlays.inset_view);
     }
 }
 
@@ -1434,6 +1450,11 @@ fn sync_scene(
     state.trail_points.extend(news.trail);
     state.trail_points.drain(..state.trail_points.len().saturating_sub(sim_app::session::TRAIL));
     let mode = state.overlays.mode && state.has_mode;
+    let phase = state.overlays.mode_phase.filter(|_| mode);
+    if phase != state.phase_sent {
+        state.model.session.send(Request::ModePhase(phase));
+        state.phase_sent = phase;
+    }
     if mode != state.mode_sent {
         state.model.session.send(Request::Mode(mode));
         state.mode_sent = mode;
@@ -1471,6 +1492,16 @@ fn sync_scene(
         state.panels.part = None;
     }
     state.drawn = picture(state);
+    state.exploded = state
+        .overlays
+        .explode
+        .filter(|_| state.measure.is_none() && !state.model.views.machine_hidden())
+        .and_then(|offset| offset.apply(&mut state.drawn.parts));
+    if let (Some(section), Some(offset), Some(tool)) =
+        (&mut state.overlays.section, state.overlays.section_offset, state.drawn.tool)
+    {
+        section.follow(tool, offset);
+    }
     if state.overlays.field == Field::Settled {
         state.model.settle(&mut state.drawn);
     }
@@ -2431,7 +2462,7 @@ fn panels(
         shown.response.rect
     });
     // The tool view in the view's bottom right corner, above the timeline.
-    let tool_picture = (state.overlays.tool_view && !recording && !simple).then(|| {
+    let tool_picture = (state.overlays.tool_view && state.drawn.tool.is_some() && !recording && !simple).then(|| {
         let above = timeline.map_or(view_bottom, |t| t.top()) - 8.0;
         let area = egui::Area::new("tool-view".into())
             .pivot(egui::Align2::RIGHT_BOTTOM)
@@ -2608,6 +2639,7 @@ fn panels(
             }
             Action::Overlays(overlays) => state.overlays = overlays,
             Action::Section => {
+                state.overlays.section_offset = None;
                 let on = state.overlays.section.is_none();
                 state.overlays.section = on.then(|| section::Section::through(state.bounds, 1));
             }
@@ -3262,6 +3294,8 @@ fn set_timeline(state: &mut State, mut timeline: ui::Timeline) {
 /// one before says nothing about it.
 fn forget_run(state: &mut State) {
     state.mode_sent = false;
+    state.phase_sent = None;
+    state.overlays.explode = None;
     end_ghost(state);
     state.trail_points.clear();
 }
@@ -3571,6 +3605,8 @@ fn developer_hooks(
                 trail,
                 tube: has("tube"),
                 tool_view: has("toolview"),
+                engagement: has("engagement"),
+                axial: has("axial"),
                 ability: sim_components::ability::Quantity::ALL.into_iter().find(|q| has(q.key())),
                 controls: has("controls"),
                 triad: has("triad"),

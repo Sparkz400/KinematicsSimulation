@@ -253,7 +253,7 @@ impl ConfigMachine {
         let frame = running(e);
         let from = |p: V3, off: V3| add(p, apply(&frame, off));
         match d.kind {
-            DirectKind::Rack(_) => {
+            DirectKind::Rack(ref rack) => {
                 // The rack stands with the guide, the pinion rolls on it with the carriage, the motor behind it: outside, of
                 // a gantry's two both, clear of the bridge.
                 let r = d.lever.unwrap_or(0.03).abs();
@@ -266,7 +266,12 @@ impl ConfigMachine {
                 );
                 let centre = from(here, [0.0, out_by * 0.04, r]);
                 let wheel = Shape::Cylinder { radius: r, length: 0.025 };
-                out.parts.push(Part::new("pinion-gear", wheel, centre, [0.55, 0.55, 0.6]).facing(frame).turned(-shaft));
+                out.parts.push(
+                    Part::new("pinion-gear", wheel, centre, [0.55, 0.55, 0.6])
+                        .facing(frame)
+                        .pinion(rack.teeth)
+                        .turned(-shaft),
+                );
                 let outward = frame.map(|[x, y, z]| [out_by * x, out_by * y, z]);
                 let unit = Motor { reversed: !near, ..housing };
                 motor(&mut out.parts, unit, &outward, from(centre, [0.0, out_by * 0.013, 0.0]));

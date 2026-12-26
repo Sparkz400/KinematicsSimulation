@@ -24,6 +24,7 @@ pub enum Request {
     /// The mode `mode_scene` shows: one picked from the mode list (`insight::mode_views`), or `None` for the one the
     /// machine gives (`Machine::mode_shape`).
     ModeShape(Option<crate::insight::ShownMode>),
+    ModePhase(Option<f64>),
     Quit,
 }
 
@@ -286,6 +287,7 @@ impl Runner {
             | Request::Exaggeration(_)
             | Request::Mode(_)
             | Request::ModeShape(_)
+            | Request::ModePhase(_)
             | Request::Quit => {}
         }
     }
@@ -538,6 +540,7 @@ impl Driver {
         let (mut paused, mut speed, mut owed, mut exaggeration) = (false, 1.0, 0.0, 1.0);
         // When the mode started showing; meanwhile the simulation waits.
         let mut mode: Option<Instant> = None;
+        let mut phase_seconds = None;
         let mut picked: Option<crate::insight::ShownMode> = None;
         let (mut last, mut last_scene) = (Instant::now(), Instant::now() - Duration::from_secs(1));
         // The simulated time the next scene is due.
@@ -559,6 +562,10 @@ impl Driver {
                     Ok(Request::Exaggeration(factor)) => exaggeration = factor.clamp(1.0, 1.0e4),
                     Ok(Request::Mode(on)) => mode = if on { mode.or(Some(Instant::now())) } else { None },
                     Ok(Request::ModeShape(shape)) => picked = shape,
+                    Ok(Request::ModePhase(phase)) => {
+                        phase_seconds =
+                            phase.filter(|p| p.is_finite()).map(|p| p.rem_euclid(360.0) / (360.0 * MODE_SHOWN_HZ))
+                    }
                     Ok(Request::Reconfigure(cfg)) => configs.push(cfg),
                     Ok(other) => runner.handle(other, &mut batch),
                     Err(TryRecvError::Empty) => break,
@@ -586,7 +593,12 @@ impl Driver {
             runner.advance(until - runner.sim.time(), &mut batch);
             if now - last_scene > Duration::from_millis(8) {
                 let swinging = mode.and_then(|since| {
-                    mode_scene(&runner.sim, exaggeration, since.elapsed().as_secs_f64(), picked.as_ref())
+                    mode_scene(
+                        &runner.sim,
+                        exaggeration,
+                        phase_seconds.unwrap_or_else(|| since.elapsed().as_secs_f64()),
+                        picked.as_ref(),
+                    )
                 });
                 batch.push(Event::Scene(swinging.unwrap_or_else(|| runner.scene(exaggeration))));
                 last_scene = now;
