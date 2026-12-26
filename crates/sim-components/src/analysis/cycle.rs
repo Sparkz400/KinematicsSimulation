@@ -653,15 +653,14 @@ pub fn compare_configs(entry: &MachineEntry, on: &Config, off: &Config) -> Resul
     if signals != b.signal_infos() {
         return Err(ConfigError::Part("error-comparison-signals", String::new()));
     }
-    let (with, without) = if std::thread::available_parallelism().is_err() {
-        (record_pass(a), record_pass(b))
-    } else {
-        std::thread::scope(|scope| {
-            let with = scope.spawn(|| record_pass(a));
-            let without = record_pass(b);
-            (with.join().expect("a run of the cycle panicked"), without)
-        })
-    };
+    // A Sim is Send but not Sync. Each index moves out exactly one simulation.
+    let pair = [a, b].map(|sim| std::sync::Mutex::new(Some(sim)));
+    let mut runs = super::on_all_cores(2, |i| {
+        let sim = pair[i].lock().unwrap().take().unwrap();
+        record_pass(sim)
+    })
+    .into_iter();
+    let (with, without) = (runs.next().unwrap(), runs.next().unwrap());
     Ok(Comparison { signals, on: with?, off: without? })
 }
 

@@ -2,10 +2,8 @@
 //! in the 3D view are coloured by, the path's values, and the cycle run with its bounded values at their bounds, kept
 //! as traces. Nothing here draws.
 
-use sim_components::analysis::Progress;
 pub use sim_components::shapes::*;
 use sim_core::{Config, ConfigError, MachineEntry};
-use std::sync::atomic::Ordering::Relaxed;
 
 /// What the workspace map colours each place by.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -164,8 +162,8 @@ pub fn bound_configs(entry: &MachineEntry, config: &Config) -> Result<Vec<Config
 }
 
 /// The bounds runs of `config`'s cycle (`BandRuns`), each recorded as `analysis::record_cycle` records the cycle, on all
-/// processors. `progress` counts the runs; a cancel ends the job (`check_cancelled`) between two rounds of them.
-pub fn band_runs(entry: &MachineEntry, config: &Config, progress: &Progress) -> Result<BandRuns, ConfigError> {
+/// processors. The shared batch counts the runs in the current job and propagates cancellation.
+pub fn band_runs(entry: &MachineEntry, config: &Config) -> Result<BandRuns, ConfigError> {
     use sim_components::analysis::record_cycle;
     let configs = bound_configs(entry, config)?;
     let machine = build(entry, config)?;
@@ -199,20 +197,8 @@ pub fn band_runs(entry: &MachineEntry, config: &Config, progress: &Progress) -> 
     // Thin once on the worker, not on every frame. Reserve at least the four extremes per run.
     let per_run = (MOST_POINTS / configs.len().max(1)).max(4);
     let threads = sim_components::analysis::threads();
-    progress.total.store(configs.len(), Relaxed);
     for chunk in configs.chunks(threads) {
-        sim_components::analysis::check_cancelled();
-        let recorded: Vec<Result<Vec<Vec<f64>>, ConfigError>> = std::thread::scope(|scope| {
-            let run = |cfg| {
-                crate::threads::give_way();
-                record_cycle(entry, cfg)
-            };
-            let runs: Vec<_> = chunk.iter().map(|cfg| scope.spawn(move || run(cfg))).collect();
-            runs.into_iter()
-                .map(|run| run.join().unwrap_or_else(|_| Err(ConfigError::Invalid("bounds".into()))))
-                .collect()
-        });
-        progress.done.fetch_add(chunk.len(), Relaxed);
+        let recorded = sim_components::analysis::on_all_cores(chunk.len(), |i| record_cycle(entry, &chunk[i]));
         for rows in recorded {
             let rows = rows?;
             for (trace, &i) in traces.iter_mut().zip(&traced) {

@@ -439,3 +439,69 @@ fn ray_tracing_comes_and_goes() {
         );
     }
 }
+
+/// Keep one real renderer and window model alive while cycling the registry.
+/// A fresh process per machine would hide retained meshes, textures or jobs.
+/// Run through tools/soak.ps1, which also samples process memory and handles.
+#[test]
+#[ignore = "wall-clock endurance test on a GPU"]
+fn repeated_machine_changes_in_one_renderer() {
+    use std::time::{Duration, Instant};
+    let read = |key: &str, default: usize| {
+        std::env::var(key).map_or(default, |v| v.parse::<std::num::NonZeroUsize>().expect("positive integer").get())
+    };
+    let seconds = Duration::from_secs(read("SIM_SOAK_SECONDS", 50) as u64);
+    let repeat = read("SIM_SOAK_ROUNDS", 4);
+    let machines = &MACHINES[..read("SIM_SOAK_MACHINES", MACHINES.len())];
+    sim_components::analysis::set_max_threads(2);
+    let start = Instant::now();
+    let mut studio = Studio::of(Model::new(machines[0], "en"), false);
+    let card = studio.0.world().resource::<RenderDevice>().clone();
+    println!(
+        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis"
+    );
+    for round in 1..=repeat {
+        for &entry in machines {
+            let switch = Instant::now();
+            if round > 1 || entry.id != machines[0].id {
+                switch_machine(&mut studio.state(), entry);
+            }
+            studio.until("load", |s| s.state().model.opening().is_none() && s.state().bounds.is_some());
+            assert_eq!(studio.state().model.entry.id, entry.id);
+            studio.state().overlays.planned = true;
+            studio.state().model.set_paused(false);
+            studio.state().model.command(Command::StartCycle);
+            studio.until("first sample", |s| s.state().model.scene.time > 0.0);
+            let load_ms = switch.elapsed().as_secs_f64() * 1e3;
+            let begin = Instant::now();
+            let mut took = Vec::new();
+            studio.state().model.run_analysis(Analysis::Cycle);
+            while begin.elapsed() < seconds {
+                let frame = Instant::now();
+                studio.0.update();
+                card.poll(PollType::wait_indefinitely()).unwrap();
+                took.push(frame.elapsed().as_secs_f64() * 1e3);
+                // Leave the GPU available for interactive work between samples.
+                std::thread::sleep(Duration::from_millis(80).saturating_sub(frame.elapsed()));
+            }
+            took.sort_by(f64::total_cmp);
+            let (median, p95, p99) = frame_times(&took);
+            let world = studio.0.world();
+            let model = &world.resource::<State>().model;
+            let scene = model.scene.time;
+            assert!(scene > 0. && scene.is_finite() && !model.history.is_empty(), "{}", entry.id);
+            println!(
+                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{}",
+                start.elapsed().as_secs_f64(),
+                entry.id,
+                took.len(),
+                took.last().unwrap(),
+                model.history.len(),
+                world.resource::<Assets<Mesh>>().len(),
+                world.resource::<Assets<Image>>().len(),
+                world.resource::<Assets<StandardMaterial>>().len(),
+                model.cycle_report.is_some()
+            );
+        }
+    }
+}

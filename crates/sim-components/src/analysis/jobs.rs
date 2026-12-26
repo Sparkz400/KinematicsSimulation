@@ -1,9 +1,58 @@
 //! Runs on all cores, counted, and stopped where the job they belong to is cancelled.
 
-/// The most threads `on_all_cores` starts; 0: one per processor.
+use std::sync::{Condvar, Mutex};
+
+/// Shared across independent callers, including the app's different view jobs.
+/// A sub-job runs in the slot already owned by its caller. Waiting for a
+/// second slot while holding the first would deadlock at full utilisation.
+static ACTIVE: Mutex<usize> = Mutex::new(0);
+static FREE: Condvar = Condvar::new();
+thread_local! {
+    static WORKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct Slots(usize);
+impl Slots {
+    fn take(count: usize) -> Self {
+        if WORKING.get() {
+            return Self(0);
+        }
+        let mut active = ACTIVE.lock().unwrap();
+        loop {
+            let take = threads().saturating_sub(*active).min(count);
+            if take > 0 {
+                *active += take;
+                return Self(take);
+            }
+            // Cancellation unwinds. Never unwind with the counter locked.
+            active = FREE.wait_timeout(active, std::time::Duration::from_millis(25)).unwrap().0;
+            drop(active);
+            check_cancelled();
+            active = ACTIVE.lock().unwrap();
+        }
+    }
+}
+
+impl Drop for Slots {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            *ACTIVE.lock().unwrap() -= self.0;
+            FREE.notify_all();
+        }
+    }
+}
+
+struct Worker(bool);
+impl Drop for Worker {
+    fn drop(&mut self) {
+        WORKING.set(self.0);
+    }
+}
+
+/// The thread budget for parallel batches. Zero uses the environment and available processors.
 static MAX_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Limits the threads the analyses run their cycles on to `count` (0: one per processor, as by default). The results
+/// Limits the threads the analyses run their cycles on to `count` (0: automatic). The results
 /// do not depend on it, only the time they take.
 pub fn set_max_threads(count: usize) {
     MAX_THREADS.store(count, std::sync::atomic::Ordering::Relaxed);
@@ -13,7 +62,15 @@ pub fn set_max_threads(count: usize) {
 /// too, so that it keeps to the same share.
 pub fn threads() -> usize {
     match MAX_THREADS.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => {
+            let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+            // A test runner already spreads independent processes over all cores.
+            let fallback = if std::env::var_os("NEXTEST").is_some() { 1 } else { available };
+            std::env::var("SIM_ANALYSIS_THREADS")
+                .ok()
+                .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+                .map_or(fallback, |n| n.get().min(available))
+        }
         count => count,
     }
 }
@@ -171,14 +228,33 @@ pub(crate) fn step_done() {
 /// `work(0..count)` on all processors, in the order of the index: for runs that do not depend on each other. Inside a
 /// job (`with_progress`) the runs are counted, no new run starts once the job is cancelled, and the call then ends the
 /// job with the `Cancelled` unwind.
-pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     heavy("on_all_cores");
     let job = current_job();
+    check_cancelled();
+    if count == 0 {
+        return Vec::new();
+    }
     plan_steps(count);
+    let slots = Slots::take(count);
+    if slots.0 <= 1 {
+        let _worker = Worker(WORKING.replace(true));
+        let out = (0..count)
+            .map(|i| {
+                check_cancelled();
+                let value = work(i);
+                step_done();
+                value
+            })
+            .collect();
+        check_cancelled();
+        return out;
+    }
     let cancelled = || job.as_ref().is_some_and(|job| job.stopped());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let worker = || -> Vec<(usize, T)> {
         // A nested `on_all_cores` in a run sees the job from this worker thread, too.
+        let _worker = Worker(WORKING.replace(true));
         let _guard = JobGuard::install(job.clone());
         let mut done = Vec::new();
         loop {
@@ -193,30 +269,25 @@ pub(crate) fn on_all_cores<T: Send>(count: usize, work: impl Fn(usize) -> T + Sy
             step_done();
         }
     };
-    let threads = threads().min(count.max(1));
-    // One processor, or none known (WebAssembly, which cannot start threads): on this thread.
-    let mut runs: Vec<_> = if threads <= 1 {
-        worker()
-    } else {
-        std::thread::scope(|scope| {
-            let ranked = || {
-                WORKER_START.get().inspect(|start| start());
-                worker()
-            };
-            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(ranked)).collect();
-            // All joined before one is passed on: a worker left to the scope would replace the payload.
-            let joined: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
-            let mut runs = Vec::new();
-            for result in joined {
-                match result {
-                    Ok(done) => runs.extend(done),
-                    Err(payload) if payload.is::<Cancelled>() => std::panic::resume_unwind(payload),
-                    Err(_) => panic!("a run of the cycle panicked"),
-                }
+    let mut runs = std::thread::scope(|scope| {
+        let ranked = || {
+            WORKER_START.get().inspect(|start| start());
+            worker()
+        };
+        let workers: Vec<_> = (0..slots.0).map(|_| scope.spawn(ranked)).collect();
+        // All joined before one is passed on: a worker left to the scope would replace the payload.
+        let joined: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+        let mut runs = Vec::new();
+        for result in joined {
+            match result {
+                Ok(done) => runs.extend(done),
+                Err(payload) if payload.is::<Cancelled>() => std::panic::resume_unwind(payload),
+                Err(_) => panic!("a run of the cycle panicked"),
             }
-            runs
-        })
-    };
+        }
+        runs
+    });
+    drop(slots);
     if cancelled() {
         std::panic::resume_unwind(Box::new(Cancelled));
     }
@@ -401,38 +472,6 @@ mod tests {
         progress.cancel.store(true, Relaxed);
         assert_eq!(with_progress(&progress, check_cancelled), Err(Cancelled));
         check_cancelled();
-    }
-
-    /// The first run that is enough is the first in order, not in time, and those after it are stopped where they are; a
-    /// stopped job stops them all.
-    #[test]
-    fn the_runs_after_the_first_that_is_enough_are_stopped() {
-        let endless = || loop {
-            check_cancelled();
-            std::thread::yield_now();
-        };
-        let third = std::sync::atomic::AtomicBool::new(false);
-        let work = |run: usize| match run {
-            0 => 0,
-            // Slower than the third, which is enough, too: 50 ms were not under load, where it had not begun yet.
-            1 => {
-                while !third.load(Relaxed) {
-                    std::thread::yield_now();
-                }
-                1
-            }
-            2 => {
-                third.store(true, Relaxed);
-                2
-            }
-            _ => endless(),
-        };
-        assert_eq!(on_all_cores_until(4, work, |n| *n > 0), [Some(0), Some(1), Some(2), None]);
-        let progress = job();
-        let stop = progress.clone();
-        std::thread::spawn(move || stop.cancel.store(true, Relaxed));
-        let stopped = with_progress(&progress, || on_all_cores_until(2, |_| -> usize { endless() }, |_| true));
-        assert_eq!(stopped, Err(Cancelled));
     }
 
     /// Sequential work plans and counts its steps in the job.

@@ -626,9 +626,8 @@ impl Model {
     /// (`insight::band_runs`); the answer comes with `poll`.
     pub fn trace_bands(&mut self) {
         let (entry, config) = (self.entry, self.config.clone());
-        self.insight.band_job = Some(Job::spawn(move |progress| {
-            let runs =
-                crate::insight::band_runs(entry, &config, progress).map_err(|e| (e.key(), e.detail().to_string()));
+        self.insight.band_job = Some(Job::spawn(move |_| {
+            let runs = crate::insight::band_runs(entry, &config).map_err(|e| (e.key(), e.detail().to_string()));
             runs.map(|runs| (config, runs))
         }));
     }

@@ -23,7 +23,6 @@ use sim_components::why::{self, Answer};
 use sim_components::{Command, Sim};
 use sim_core::{Config, ConfigError, MachineEntry, Translations, upgrade};
 use sim_machines::MACHINES;
-use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 /// The search's options beyond those of `Inputs` (supply, series, gearbox series, axes), as `sim-cli search` takes them,
@@ -499,7 +498,7 @@ pub fn default_distance(axis: &sim_core::AxisInfo) -> f64 {
 
 /// The move map of `MapInputs`: from each node of the grid a short move (`short_move`) along `axis` by `distance` (a
 /// tenth of its travel where 0), backwards where forwards would leave the travel. The moves share the processors.
-pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: &Progress) -> Result<MoveMap, Message> {
+pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs) -> Result<MoveMap, Message> {
     let resolved = catalog::resolve(entry, config).map_err(refused)?;
     let machine = (entry.build)(&resolved).map_err(refused)?;
     let axes = machine.axes();
@@ -518,39 +517,11 @@ pub fn move_map(entry: &MachineEntry, config: &Config, m: &MapInputs, progress: 
             (from, to)
         })
         .collect();
-    let results = on_cores(poses.len(), progress, |k| short_move(entry, config, &poses[k].0, &poses[k].1, m.axis).ok())
-        .ok_or(("ui-job-cancelled", String::new()))?;
+    let results = sim_components::analysis::on_all_cores(poses.len(), |k| {
+        short_move(entry, config, &poses[k].0, &poses[k].1, m.axis).ok()
+    });
     let (torque, error) = results.into_iter().map(|r| r.unwrap_or((f64::NAN, f64::NAN))).unzip();
     Ok(MoveMap { axes: m.plane, x, y, n, torque, error, axis: m.axis, distance })
-}
-
-/// `work` for 0..count on every processor, the results in order, counted in `progress`; `None` where it was cancelled
-/// (no new run starts then).
-pub(crate) fn on_cores<T: Send>(count: usize, progress: &Progress, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
-    progress.total.fetch_add(count, Relaxed);
-    let threads = sim_components::analysis::threads().min(count.max(1));
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    crate::threads::give_way();
-                    let mut done = Vec::new();
-                    loop {
-                        let k = next.fetch_add(1, Relaxed);
-                        if k >= count || progress.cancel.load(Relaxed) {
-                            return done;
-                        }
-                        done.push((k, work(k)));
-                        progress.done.fetch_add(1, Relaxed);
-                    }
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    });
-    out.sort_by_key(|(k, _)| *k);
-    (out.len() == count).then(|| out.into_iter().map(|(_, t)| t).collect())
 }
 
 /// The computations of these views beside the analysis panel's, each in a thread of its own.
@@ -689,7 +660,7 @@ impl Views {
         let job = Job::spawn(move |progress| match kind {
             ViewJob::Sweep => ratio_sweep(entry, &config, &inputs.search).map(Done::Sweep),
             ViewJob::Kinematics => compare(entry, &config, &inputs).map(Done::Kinematics),
-            ViewJob::Map => move_map(entry, &config, &inputs.map, progress).map(Done::Map),
+            ViewJob::Map => move_map(entry, &config, &inputs.map).map(Done::Map),
             ViewJob::Why => why::answer(entry, &config).map(Done::Why).map_err(refused),
             ViewJob::ErrorBudget => budget(entry, &config).map(Done::ErrorBudget).map_err(refused),
             ViewJob::Learn => learn(entry, &config, inputs.learn)
