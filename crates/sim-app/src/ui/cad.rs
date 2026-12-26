@@ -66,6 +66,47 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
         );
     }
     ui.separator();
+    if !work.connections.edges.is_empty() || work.connections.truncated {
+        use sim_machines::cad_machine::mates::Kind;
+        egui::CollapsingHeader::new(format!("{} ({})", tr("ui-cad-connections"), work.connections.edges.len())).show(
+            ui,
+            |ui| {
+                ui.weak(tr("ui-cad-connections-hint"));
+                if work.connections.truncated {
+                    ui.colored_label(ink(noted()), tr("ui-cad-mates-limit"));
+                }
+                egui::ScrollArea::vertical().id_salt("connections").max_height(210.).show(ui, |ui| {
+                    for e in &work.connections.edges {
+                        ui.horizontal_wrapped(|ui| {
+                            let group = work.connections.component[e.solids[0]];
+                            let label = tr(match e.kind {
+                                Kind::Coaxial => "ui-cad-coaxial",
+                                Kind::Plane => "ui-cad-plane-pair",
+                                Kind::Shoulder => "ui-cad-shoulder",
+                                Kind::Interference => "ui-cad-interference",
+                            });
+                            ui.label(format!("#{group} · {label} (×{})", e.evidence));
+                            for pair in [e.cylinders, e.planes].into_iter().flatten() {
+                                for (s, f) in e.solids.into_iter().zip(pair) {
+                                    let solid = &work.model.solids[s];
+                                    if ui
+                                        .selectable_label(
+                                            work.picked == Some((s, f)),
+                                            format!("{} [{s}/{f}]", solid.name),
+                                        )
+                                        .on_hover_text(solid.path.join("/"))
+                                        .clicked()
+                                    {
+                                        actions.push(Action::Cad(CadAction::Inspect(s, f)));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+            },
+        );
+    }
     if !work.matches.pairs.is_empty() || work.matches.truncated {
         egui::CollapsingHeader::new(format!("{} ({})", tr("ui-cad-mates"), work.matches.pairs.len())).show(ui, |ui| {
             ui.weak(tr("ui-cad-mates-hint"));

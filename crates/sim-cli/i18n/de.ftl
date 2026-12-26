@@ -477,6 +477,7 @@ cli-help-from-cad-2 = Ohne Plan: die Körper der Datei mit Volumen und Schwerpun
 cli-help-from-cad-3 = --faces  Stattdessen jede runde oder ebene Fläche mit der Gelenkachse, die sie ergibt.
 cli-help-from-cad-4 = --plan DATEI  Gelenke, und welcher Körper mit welcher Dichte oder Masse zu welchem Glied gehört (TOML; auch die App schreibt sie).
 cli-help-from-cad-6 = --mates-m M  Koaxiale Zylinderpaare bei einer Suchtoleranz in Metern. Flächen, Baugruppenpfade, Radialspiel, Überdeckung, Versatz und Winkel sind geometrische Hinweise.
+cli-help-from-cad-7 = --connections-m M  Gruppiert mögliche Verbindungen aus Zylinderpaaren und gegenüberliegenden Ebenen mit Überdeckung. Suchtoleranz in Metern.
 cli-error-mates-limit = Die Suche nach Zylinderpaaren hat die Rechengrenze erreicht. Die Liste ist unvollständig.
 cli-help-from-cad-5 = --out DATEI  Mit --plan: die Maschinendatei; die Netze der Glieder kommen in einen Ordner daneben.
 cli-help-brief-tolerances = Wie weit das Werkzeug durch Fertigungs- und Montagetoleranzen danebensteht.

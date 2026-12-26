@@ -2,6 +2,16 @@
 //! They suggest where to inspect a joint. A coaxial pair alone cannot tell
 //! a fixed fit, a sliding fit and a bearing apart.
 
+mod graph;
+use graph::connect;
+pub use graph::{Edge, Graph, Kind};
+
+pub fn assembly(model: &Model, tolerance: f64) -> (Matches, Graph) {
+    let matches = find(model, tolerance);
+    let graph = connect(model, tolerance, &matches);
+    (matches, graph)
+}
+
 use super::{Face, Model, Surface, V3, cross, dot, sub};
 
 #[derive(Debug, Clone)]
@@ -135,6 +145,53 @@ pub fn find(model: &Model, tolerance: f64) -> Matches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shoulder_and_bore_join_occurrences_but_not_edge_contacts() {
+        use sim_components::step::Solid;
+        let face = |x: f32, z: f32, sign: f64| Face {
+            surface: Surface::Plane { origin: [0., 0., f64::from(z)], normal: [0., 0., sign] },
+            positions: vec![[x, 0., z], [x + 1., 0., z], [x, 1., z]],
+            normals: vec![[0., 0., sign as f32]; 3],
+            triangles: vec![[0, 1, 2]],
+        };
+        let solid = |faces| Solid {
+            faces,
+            name: "repeat".into(),
+            path: vec![],
+            color: None,
+            volume: 0.,
+            com: [0.; 3],
+            inertia: [[0.; 3]; 3],
+            closed: false,
+        };
+        // Plane 0 faces 1 across 10 µm. Plane 2 only touches 0's vertex.
+        // 3 has overlapping boxes but disjoint triangles. 4 misses by 1 mm.
+        let model = Model {
+            solids: vec![
+                solid(vec![face(0., 0., 1.), round(0.01, 0., 1., 0.)]),
+                solid(vec![face(0.25, 1e-5, -1.), round(0.01002, 0., -1., 0.)]),
+                solid(vec![face(1., 0., -1.)]),
+                solid(vec![{
+                    let mut f = face(0.6, 0., -1.);
+                    for p in &mut f.positions {
+                        p[1] += 0.6;
+                    }
+                    f
+                }]),
+                solid(vec![face(0., 1e-3, -1.)]),
+                solid(vec![round(0.00999, 0., -1., 0.)]),
+            ],
+            ..Model::default()
+        };
+        let result = connect(&model, 30e-6, &find(&model, 30e-6));
+        assert_eq!(result.component, [0, 0, 2, 3, 4, 0]);
+        assert_eq!(result.edges.len(), 2);
+        assert_eq!(result.edges[0].kind, Kind::Shoulder);
+        assert_eq!(result.edges[1].kind, Kind::Interference);
+        assert!(!result.truncated);
+        assert!(connect(&model, f64::NAN, &Matches::default()).truncated);
+    }
 
     fn round(r: f64, offset: f64, sign: f32, z: f32) -> Face {
         let x = (r + offset) as f32;

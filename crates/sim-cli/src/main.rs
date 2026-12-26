@@ -529,7 +529,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
         Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
-        Some("from-cad") => &["--faces", "--plan", "--mates-m"],
+        Some("from-cad") => &["--faces", "--plan", "--mates-m", "--connections-m"],
         Some("learn") => &["--source", "--gain", "--cutoff-hz", "--passes", "--curve", "--table"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
