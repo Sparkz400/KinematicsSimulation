@@ -171,30 +171,38 @@ fn paths(state: &State, visible: impl Fn(usize) -> bool, ink: &mut Gizmos<measur
             let (a, b) = (at(pair[0]), at(pair[1]));
             let Some(axis) = (b - a).try_normalize() else { continue };
             let span = a.distance(b);
-            let side = axis.any_orthonormal_vector();
+            let eye = state.orbit.rotation() * Vec3::Z;
+            let side = eye.cross(axis).try_normalize().unwrap_or_else(|| axis.any_orthonormal_vector());
             let scale = marks::scale(state.bounds);
-            if thermal && path.rise_k.is_some() {
-                // Sample at the physical station, not the vertex number.
-                let cells = (96. * span / length).ceil() as usize;
-                for i in 0..cells {
-                    let t = i as f32 / cells as f32;
-                    let step = 1. / cells as f32;
-                    let xi = (start + (t + 0.5 * step) * span) / length;
-                    let rise = path.temperature(f64::from(xi)).unwrap();
-                    let [r, g, blue] = field::field_color(rise as f32 / overlay.field_top);
-                    let color = Color::srgb(r, g, blue);
-                    for lane in -2..=2 {
-                        let offset = side * (lane as f32 * scale * 0.0015);
-                        ink.line(a.lerp(b, t) + offset, a.lerp(b, t + step) + offset, color);
-                    }
+            let heat = thermal && path.rise_k.is_some();
+            if heat {
+                // Screen-facing gradient ribbons use the same material scale as the legend.
+                let cells = ((96. * span / length).ceil() as usize).max(1);
+                for lane in -2..=2 {
+                    let offset = side * (lane as f32 * scale * 0.0015);
+                    ink.linestrip_gradient((0..=cells).map(|i| {
+                        let t = i as f32 / cells as f32;
+                        let xi = ((start + t * span) / length).clamp(0., 1.);
+                        let rise = path.temperature(f64::from(xi)).unwrap();
+                        let [r, g, b1] = field::field_color(rise as f32 / overlay.field_top);
+                        (a.lerp(b, t) + offset, Color::srgb(r, g, b1))
+                    }));
                 }
             }
             if overlay.axial
                 && let Some(n) = path.force_n.filter(|x| *x != 0.)
             {
                 let color = palette(if n > 0. { ui::measured() } else { ui::planned() });
+                // Keep the force arrow clear of the temperature ribbon, including
+                // where both lie along the same segment.
+                let r = (span * 0.12).min(scale * 0.022);
+                let offset = if heat { side * (0.012 * scale + 0.5 * r) } else { Vec3::ZERO };
+                if heat {
+                    ink.line(a, a + offset, color);
+                    ink.line(b, b + offset, color);
+                }
+                let (a, b) = (a + offset, b + offset);
                 let tip = a.lerp(b, 0.5);
-                let r = (span * 0.12).min(scale * 0.028);
                 ink.line(a, b, color);
                 for sign in [-1., 1.] {
                     ink.line(tip, tip + (sign * side * 0.5 - axis * n.signum() as f32) * r, color);

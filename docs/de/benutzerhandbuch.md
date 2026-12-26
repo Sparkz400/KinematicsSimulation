@@ -3702,6 +3702,7 @@ sim-cli run single-axis --config axis-load.toml --cycle --time 0.1 --channels ch
 sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
 ```
 
+- Mit `--errors errors.csv` jeden ausgegebenen Signalwert zu seinem Zeitpunkt beim eingestellten Schritt und bei drei festen Auflösungen vergleichen. Das erfasst den Einfluss der Integration. Spitzen zwischen den Abtastpunkten und Modellfehler bleiben offen.
 - `inventory --missing` vergleicht Zahlen mit der registrierten Vorlage einschließlich
   optionaler Beispiele. Es liest auch unvollständige Dateien. Ein Vergleich ohne Befund
   sagt für sich genommen nichts darüber aus, ob das Modell alle relevanten Effekte enthält.

@@ -3610,6 +3610,7 @@ sim-cli run single-axis --config axis-load.toml --cycle --time 0.1 --channels ch
 sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
 ```
 
+- Add `--errors errors.csv` to compare each emitted signal at its own instant at the configured step and at three fixed resolutions. This measures integration sensitivity. Peaks between samples and model bias remain outside its scope.
 - `inventory --missing` compares numeric entries to the registered template, including optional
   examples. It can read an incomplete file. A clean comparison alone says nothing about whether
   the chosen model includes every relevant effect. Construction checks required effect parameters.

@@ -411,6 +411,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("run") => &[
             "--channels",
             "--expect-channels",
+            "--errors",
             "--move",
             "--cycle",
             "--trajectory",
@@ -841,7 +842,11 @@ fn names_part(assignment: &str) -> bool {
     assignment.trim_start().starts_with("parts.")
 }
 
-fn start(args: &Args, tr: &Translations) -> Result<(Sim, &'static MachineEntry, Config), Failure> {
+fn start(
+    args: &Args,
+    tr: &Translations,
+    trace: &mut Option<sim_components::numerics::Trace>,
+) -> Result<(Sim, &'static MachineEntry, Config), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let mut sim = Sim::new(entry, &cfg)?;
     for v in &sim.limit_violations {
@@ -866,6 +871,9 @@ fn start(args: &Args, tr: &Translations) -> Result<(Sim, &'static MachineEntry, 
         _ => None,
     };
     tell_plan(tr, planned, sim.min_clearance);
+    if args.option("--errors").is_some() {
+        *trace = Some(sim_components::numerics::Trace::new(entry, &cfg, command.as_ref())?);
+    }
     if let Some(command) = command {
         sim.command(command).map_err(|e| Failure(e.key, String::new()))?;
     }
@@ -3404,7 +3412,15 @@ fn diagnose(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// obstacles, the error stream says what the motion keeps from them as planned before the run, and the least clearance
 /// and first contact of the run after it.
 fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    let (mut sim, entry, cfg) = start(args, tr)?;
+    let mut trace = None;
+    let (mut sim, entry, cfg) = start(args, tr, &mut trace)?;
+    if let Some(path) = args.option("--errors")
+        && ["--out", "--channels", "--expect-channels", "--config", "--path"]
+            .iter()
+            .any(|k| args.option(k) == Some(path))
+    {
+        return Err(Failure("cli-error-bad-argument", path.into()));
+    }
     let not_negative = |name: &str| -> Result<Option<f64>, Failure> {
         let value = args.number(name)?;
         match value {
@@ -3451,27 +3467,69 @@ fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
             write_file(path, text.as_bytes())?;
         }
     }
+    let mut error_file = trace.as_ref().map(|_| output(args, "--errors")).transpose()?;
+    if let Some(file) = &mut error_file {
+        writeln!(file, "time_s,signal,unit,value,integration_error,method,empirical_validation").map_err(io)?;
+    }
+    let mut errors = Vec::new();
     let mut out = output(args, "--out")?;
     let header: Vec<String> = signals.iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
     writeln!(out, "{}", header.join(",")).map_err(io)?;
     let mut sample = Vec::new();
-    for step in 0..=(seconds / sim.dt).round() as u64 {
+    let last = (seconds / sim.dt).round() as u64;
+    for step in 0..=last {
         if step % every == 0 {
             sim.sample(&mut sample);
+            if let (Some(study), Some(file)) = (&mut trace, &mut error_file) {
+                study.sample(&sim, &sample, &mut errors);
+                for ((s, v), n) in signals.iter().zip(&sample).zip(&errors) {
+                    writeln!(
+                        file,
+                        "{},{},{},{v},{},{},not_evaluated",
+                        sim.time(),
+                        project::field(&s.id),
+                        project::field(&s.unit),
+                        n.error,
+                        n.method()
+                    )
+                    .map_err(io)?;
+                }
+                if errors.iter().any(|n| n.undecided) {
+                    judged(false);
+                }
+            }
             for (i, v) in sample.iter().enumerate() {
                 write!(out, "{}{v:.9e}", if i == 0 { "" } else { "," }).map_err(io)?;
             }
             writeln!(out).map_err(io)?;
         }
+        if step == last {
+            break;
+        }
+        let mut apply = |command: Command| {
+            if let Some(study) = &mut trace {
+                study.command(&command)?;
+            }
+            sim.command(command)
+        };
         if Some(step) == disable_at {
-            sim.command(Command::Disable).map_err(|e| Failure(e.key, String::new()))?;
+            apply(Command::Disable).map_err(|e| Failure(e.key, String::new()))?;
         }
         if Some(step) == stop_at {
-            sim.command(Command::Halt(category)).map_err(|e| Failure(e.key, String::new()))?;
+            apply(Command::Halt(category)).map_err(|e| Failure(e.key, String::new()))?;
         }
         sim.step();
+        if let Some(study) = &mut trace {
+            study.step();
+        }
+    }
+    if let Some(mut file) = error_file {
+        file.flush().map_err(io)?;
     }
     tell_run(tr, &sim);
+    if sim.pick_refused == Some("error-coupled-domain") {
+        judged(false);
+    }
     out.flush().map_err(io)
 }
 

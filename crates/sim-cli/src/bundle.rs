@@ -17,7 +17,7 @@ const WRITES: &[(&str, &[&str])] = &[
     ("learn", &["--table"]),
     ("measure", &["--plan"]),
     ("optimise", &["--pareto"]),
-    ("run", &["--channels"]),
+    ("run", &["--channels", "--errors"]),
     ("verdicts", &["--evidence"]),
     ("search", &["--alternatives"]),
     ("why", &["--responses"]),

@@ -141,6 +141,7 @@ cli-help-run-10 = --stop-at SEKUNDEN  Hält die Maschine dann an.
 cli-help-run-11 = --stop-category 0|1|2  Die Kategorie dieses Halts.
 cli-help-run-12 = --channels DATEI  Signalvertrag für den digitalen Zwilling als TOML mit Konfigurationshash, Zeitraster, Spalten und Einheiten.
 cli-help-run-13 = --expect-channels DATEI  Bei abweichendem Signalvertrag vor der Ausgabe abbrechen.
+cli-help-run-14 = --errors FILE  Jeden Ausgabewert zum gleichen Zeitpunkt bei drei festen Integrationsschrittweiten vergleichen. Spitzen zwischen Abtastpunkten bleiben offen.
 cli-error-channels = Signalvertrag passt nicht zu diesem Lauf. { $arg }
 cli-help-analyze-1 = sim-cli analyze MASCHINE [OPTIONEN]
 cli-help-analyze-2 = --trajectory DATEI  Untersucht die Lagen zu Zeiten aus DATEI statt des Zyklus.

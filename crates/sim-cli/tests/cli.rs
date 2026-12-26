@@ -3849,6 +3849,39 @@ fn own_folder(name: &str) -> std::path::PathBuf {
 /// A result says what it was made with; a bundle of it, as a zip and as a folder, gives the same figures again; one
 /// figure changed in it is found; and a bundle that reaches out of itself is refused.
 #[test]
+fn trace_errors_follow_the_command_and_every_emitted_channel() {
+    let path = own_folder("trace-error").join("errors.csv");
+    let dest = path.to_str().unwrap();
+    let args = ["run", one_motor().id, "--cycle", "--time", "0.012", "--every", "2", "--disable-at", "0.007"];
+    let result = cli(&[&args[..], &["--errors", dest]].concat());
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    assert_eq!(cli(&args).stdout, result.stdout);
+    let csv = std::fs::read_to_string(path).unwrap();
+    let output = text(&result.stdout);
+    let mut rows = csv.lines().skip(1);
+    for line in output.lines().skip(1) {
+        let t = line.split(',').next().unwrap().parse::<f64>().unwrap();
+        for (i, column) in line.split(',').enumerate() {
+            let row = rows.next().unwrap();
+            let fields: Vec<_> = row.split(',').collect();
+            let val = fields[3].parse::<f64>().unwrap();
+            // The trace prints nine decimals in scientific notation.
+            assert!((fields[0].parse::<f64>().unwrap() - t).abs() <= 1e-9);
+            assert!((val - column.parse::<f64>().unwrap()).abs() <= 1e-9 * val.abs());
+            assert!(fields[4].parse::<f64>().unwrap() >= 0.);
+            assert_eq!(fields[6], "not_evaluated");
+            // The base clock is identical, so time has exactly zero dispersion.
+            if i == 0 {
+                assert_eq!(fields[1], "time");
+                assert_eq!(fields[4], "0");
+                assert_eq!(fields[5], "unchanged");
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
 fn bundle_does_not_overwrite_explicit_results_with_stdout() {
     let path = own_folder("bundle-overlap").join("case");
     let dest = path.to_str().unwrap();

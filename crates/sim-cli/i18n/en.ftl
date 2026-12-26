@@ -141,6 +141,7 @@ cli-help-run-10 = --stop-at SECONDS  Stops the machine then.
 cli-help-run-11 = --stop-category 0|1|2  The category of that stop.
 cli-help-run-12 = --channels FILE  Digital twin signal contract in TOML with config hash, clocks, columns and units.
 cli-help-run-13 = --expect-channels FILE  Refuse an incompatible signal contract before writing output.
+cli-help-run-14 = --errors FILE  Compare every output at the same instant with three fixed integration steps. This does not cover peaks between samples.
 cli-error-channels = Signal contract does not match this run. { $arg }
 cli-help-analyze-1 = sim-cli analyze MACHINE [OPTIONS]
 cli-help-analyze-2 = --trajectory FILE  Analyses the poses at times in FILE instead of the cycle.

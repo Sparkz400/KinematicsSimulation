@@ -286,20 +286,73 @@ fn base_steps(cfg: &Config) -> Result<i64, ConfigError> {
     Ok(n as i64)
 }
 
+/// Three fixed internal intervals with identical control clocks and
+/// setpoints. A pointwise comparison does not estimate unsampled peaks.
+pub struct Trace {
+    runs: [Sim; 3],
+    samples: [Vec<f64>; 3],
+}
+
+impl Trace {
+    pub fn new(entry: &MachineEntry, cfg: &Config, command: Option<&crate::Command>) -> Result<Self, ConfigError> {
+        let n = base_steps(cfg)?;
+        let build = |factor: i64| -> Result<Sim, ConfigError> {
+            let fixed = fixed_config(cfg, n * factor)?;
+            let mut sim = Sim::new(entry, &fixed)?;
+            if let Some(cmd) = command {
+                sim.command(cmd.clone()).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+            }
+            Ok(sim)
+        };
+        Ok(Self { runs: [build(1)?, build(2)?, build(4)?], samples: Default::default() })
+    }
+
+    pub fn command(&mut self, command: &crate::Command) -> Result<(), crate::CommandError> {
+        for sim in &mut self.runs {
+            sim.command(command.clone())?;
+        }
+        Ok(())
+    }
+
+    pub fn step(&mut self) {
+        for sim in &mut self.runs {
+            sim.step();
+        }
+    }
+
+    /// The observed integration error at one output instant. A refused
+    /// command or a failed domain makes the comparison indeterminate.
+    pub fn sample(&mut self, nominal: &Sim, out: &[f64], errors: &mut Vec<Numerical>) {
+        let mut valid = nominal.pick_refused.is_none();
+        for (sim, row) in self.runs.iter().zip(&mut self.samples) {
+            sim.sample(row);
+            valid &= sim.pick_refused.is_none() && sim.time() == nominal.time() && row.len() == out.len();
+        }
+        errors.clear();
+        errors.extend(out.iter().enumerate().map(|(i, &y)| {
+            let steps = if valid && y.is_finite() { self.samples.each_ref().map(|r| r[i]) } else { [f64::NAN; 3] };
+            compare(y, steps, y)
+        }));
+    }
+}
+
+fn fixed_config(cfg: &Config, n: i64) -> Result<Config, ConfigError> {
+    let mut changed = cfg.clone();
+    changed.set("sim.substeps", n.into())?;
+    if cfg.get("sim.step_tolerance").is_ok() {
+        changed.set("sim.step_tolerance", 0.0.into())?;
+    }
+    Ok(changed)
+}
+
 fn integrate(
     entry: &MachineEntry,
     cfg: &Config,
     fixed: Option<i64>,
     stride: u64,
 ) -> Result<Arc<CycleLoad>, ConfigError> {
-    let mut changed = cfg.clone();
-    if let Some(n) = fixed {
-        changed.set("sim.substeps", n.into())?;
-        if cfg.get("sim.step_tolerance").is_ok() {
-            changed.set("sim.step_tolerance", 0.0.into())?;
-        }
-    }
-    let mut sim = Sim::new(entry, &changed)?;
+    let fixed = fixed.map(|n| fixed_config(cfg, n)).transpose()?;
+    let mut sim = Sim::new(entry, fixed.as_ref().unwrap_or(cfg))?;
     sim.tally_stride = stride;
     analyse_cycle_with(&mut sim, false).map(Arc::new).map_err(|e| ConfigError::Invalid(e.key.into()))
 }
