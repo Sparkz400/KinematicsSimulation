@@ -584,22 +584,28 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    /// Peak and RMS of (on - off) of one signal over the rows both runs have. Where one pass is longer (an effect
-    /// that changes the timing, such as corner blending), the rest of it is not compared.
+    /// The matching samples on the first run's clock, in the time range both runs cover.
+    pub fn matches(&self) -> impl Iterator<Item = crate::trace::TimeMatch> + '_ {
+        let time = |row: &Vec<f64>| row.first().copied().unwrap_or(f64::NAN);
+        crate::trace::time_matches(self.on.iter().map(time), self.off.iter().map(time))
+    }
+
+    /// Peak and RMS of (on - off). Neither is defined without a shared sample.
     pub fn difference(&self, signal: usize) -> (f64, f64) {
-        let (mut peak, mut sum, mut n) = (0f64, 0.0, 0usize);
-        for (a, b) in self.on.iter().zip(&self.off) {
-            let d = a[signal] - b[signal];
-            (peak, sum, n) = (peak.max(d.abs()), sum + d * d, n + 1);
-        }
-        (peak, if n > 0 { (sum / n as f64).sqrt() } else { 0.0 })
+        let value = |row: &[f64]| row.get(signal).copied().unwrap_or(f64::NAN);
+        let errors = self.matches().map(|m| value(&self.on[m.row]) - m.value(|i| value(&self.off[i])));
+        let (rms, peak) = crate::trace::residual_stats(errors);
+        (peak, rms)
     }
 }
 
 /// Runs the configured cycle and keeps every signal once per millisecond over its second pass, as `analyse_cycle`
 /// measures it, with the time counted from the start of that pass.
 pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>, ConfigError> {
-    let mut sim = Sim::new(entry, cfg)?;
+    record_pass(Sim::new(entry, cfg)?)
+}
+
+fn record_pass(mut sim: Sim) -> Result<Vec<Vec<f64>>, ConfigError> {
     let refused = |e: CommandError| ConfigError::Invalid(e.key.into());
     sim.command(Command::StartCycle).map_err(refused)?;
     let every = ((1e-3 / sim.dt).round() as u64).max(1);
@@ -607,6 +613,16 @@ pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>,
         (0, sim.control.cycle_passes(), None, Vec::new(), Vec::new());
     loop {
         sim.step();
+        if let Some(key) = sim.pick_refused {
+            return Err(ConfigError::Part(key, String::new()));
+        }
+        if sim.step.is_multiple_of(4096) {
+            check_cancelled();
+        }
+        // A trip may leave an empty or truncated pass. Neither can be used as a cycle.
+        if !sim.control.enabled() || sim.control.fault.is_some() {
+            return Err(ConfigError::Part("error-drive-tripped", String::new()));
+        }
         let now = sim.control.cycle_passes();
         if now != last {
             passes += 1;
@@ -620,14 +636,10 @@ pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>,
         if sim.time() > LONGEST_RUN_S {
             return Err(refused(CommandError { key: "error-cycle-timeout" }));
         }
-        if let Some(first) = start.filter(|first| (sim.step - first) % every == 0) {
+        if let Some(first) = start.filter(|first| (sim.step - first).is_multiple_of(every)) {
             sim.sample(&mut sample);
             sample[0] = (sim.step - first) as f64 * sim.dt;
             rows.push(sample.clone());
-        }
-        // Tripped drives never finish the cycle.
-        if !sim.control.enabled() {
-            break;
         }
     }
     Ok(rows)
@@ -636,13 +648,17 @@ pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>,
 /// The cycle of `on` against that of `off`: both run on simulations of their own; they are expected to be of the same
 /// machine, with the same signals.
 pub fn compare_configs(entry: &MachineEntry, on: &Config, off: &Config) -> Result<Comparison, ConfigError> {
-    let signals = Sim::new(entry, on)?.signal_infos();
+    let (a, b) = (Sim::new(entry, on)?, Sim::new(entry, off)?);
+    let signals = a.signal_infos();
+    if signals != b.signal_infos() {
+        return Err(ConfigError::Part("error-comparison-signals", String::new()));
+    }
     let (with, without) = if std::thread::available_parallelism().is_err() {
-        (record_cycle(entry, on), record_cycle(entry, off))
+        (record_pass(a), record_pass(b))
     } else {
         std::thread::scope(|scope| {
-            let with = scope.spawn(|| record_cycle(entry, on));
-            let without = record_cycle(entry, off);
+            let with = scope.spawn(|| record_pass(a));
+            let without = record_pass(b);
             (with.join().expect("a run of the cycle panicked"), without)
         })
     };

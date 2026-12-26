@@ -6942,3 +6942,26 @@ December. All hand calculations are in [validation](../validation.md), what is l
   their own (`hand_config`, `testkit::by_hand`). Replaying a trace in whole encoder counts starts where the machine
   stands at rest: the synthetic belt axis' worst torque error fell from 5.2 to 2.7 % and its data set was recorded anew.
 - **Not done:** a comparison with any machine beyond the ISW bench.
+
+## 26 December 2026 — Measurements, operating points and frame times
+
+The [review and test plan](pruefplan-2026-12-26.md) records the three measured replays, the remaining sign error
+after the constant-speed run and two graphics settings on two machines. The cursor measurements now require
+continuous finite samples and use constant auxiliary space. Plots and saved figures break at gaps. Torque-speed
+plots keep paired extrema of both axes. The bounds worker computes their sample and updates the envelope in place.
+Trace residuals and RMS points count paired samples. The graphics test reports the median, p95, p99, worst frame
+and count over 1/60 s. No physical parameters were fitted in this round.
+
+The continuation uses the merged tree of `perfekt`. Cycle comparisons align timestamps, report coverage and reject
+trips. Measurement studies reject repeated data, report absolute and signed errors and use the motor's own units.
+The ISW protocol checks the original clock before replay, then the resampled output separately. The directional
+error remains. No independent validation of a second machine was possible with these files.
+
+Stops record the first brake action, trigger rates, held load and each gearbox's peak and time. Only an applicable
+emergency rating can confirm a stop load. The pose and bound sweep reproduces both T-gantry shortfalls. A vertical
+axis with 0.361 A available exercises the slow planner's 2 % allowance in simulation. The historical SCARA hammering
+test now fixes the filter used for its hand reference. A separate test checks the current filter.
+
+Scope zoom returns to source samples. Hollow diamonds preserve the closest recorded clearance to each displayed
+limit. X-ray marks the tool path through parts, 1:1 resets exaggeration and optional adaptive quality reduces
+render load during playback. `SIM_PICTURES_WINDOW` sets the actual benchmark window independently of export size.

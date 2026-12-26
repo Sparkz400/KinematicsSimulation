@@ -7,6 +7,20 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ## [Unreleased]
 
+### Added
+
+- Cycle-wide velocity-loop margin checks at individual parameter bounds with `margins --all-poses` and Python.
+- Gearbox peak loads, trigger conditions and brake timing in stop studies. Emergency ratings are checked where known.
+- Source-clock and replay analysis for the ISW measurements, including signed bias and recording identity.
+- Zoom to original scope samples, markers at the closest operating points, X-ray tool samples and adaptive quality.
+
+### Fixed
+
+- A tripped drive or disjoint clocks could give a misleading cycle comparison. Comparisons now use the shared
+  time interval and preserve timestamp precision. Cursor measurements and plotted lines respect missing data.
+- Linear drives use force and linear displacement units in replay results and tolerances. Mixed machines expose
+  both sets of columns. A measurement cannot validate itself by reusing its own recording.
+
 ## [1.2.1] - 2026-12-26
 
 ### Added

@@ -121,6 +121,7 @@ struct State {
     reading: Option<measure::Reading>,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
     quality_picked: bool,
+    adaptive: frames::Adaptive,
     /// The end of an axis being pulled in the view (`Model::stroke_handles`) and the stroke it has there, m.
     pull: Option<(sim_app::model::Handle, f64)>,
     /// The tabs shown and the check picked.
@@ -251,6 +252,12 @@ const OVERLAY_ROOM: [f32; 2] = [56.0, 112.0];
 /// test to the plan's drawn before it and was never seen.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct PlanLine;
+
+/// Dark edging separates the actual path from metal and the planned line.
+/// It remains depth tested so that solid parts still occlude the path.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct TrailEdge;
+const TRAIL_EDGE: Color = Color::srgb(0.035, 0.07, 0.11);
 
 /// How far behind the plan's line is drawn: its depth times 1 less this, a hair, so that it hides nothing else.
 const PLAN_BEHIND: f32 = 1e-3;
@@ -451,6 +458,7 @@ fn main() -> AppExit {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
+    state.overlays.adaptive = stored.adaptive.unwrap_or(false);
     state.overlays.blur = stored.motion_blur.unwrap_or(false);
     state.overlays.steady = stored.steady_edges.unwrap_or(false);
     state.overlays.rays = stored.ray_tracing.unwrap_or(false);
@@ -599,6 +607,7 @@ fn settings_of(state: &State) -> Settings {
         lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
+        adaptive: Some(state.overlays.adaptive),
         motion_blur: Some(state.overlays.blur),
         steady_edges: Some(state.overlays.steady),
         ray_tracing: Some(state.overlays.rays),
@@ -687,6 +696,7 @@ fn add_app(app: &mut App, model: Model) {
             measure: None,
             reading: None,
             quality_picked: false,
+            adaptive: Default::default(),
             pull: None,
             panels: ui::PanelState::default(),
             themed: false,
@@ -728,6 +738,7 @@ fn add_app(app: &mut App, model: Model) {
         .add_plugins(EguiPlugin::default())
         .init_gizmo_group::<PathGizmos>()
         .init_gizmo_group::<PlanLine>()
+        .init_gizmo_group::<TrailEdge>()
         .init_gizmo_group::<measure::OnTop>()
         .init_resource::<Solids>()
         .init_resource::<cad_view::Dressed>()
@@ -810,6 +821,7 @@ fn setup(
     // The panels get a camera of their own: the 3D view is a picture among them (`ViewPicture`).
     egui_settings.auto_create_primary_context = false;
     gizmo_configs.config_mut::<PlanLine>().0.depth_bias = PLAN_BEHIND;
+    gizmo_configs.config_mut::<TrailEdge>().0.depth_bias = PLAN_BEHIND * 0.5;
     gizmo_configs.config_mut::<measure::OnTop>().0.depth_bias = -1.0;
     commands.insert_resource(Shapes {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
@@ -1019,10 +1031,33 @@ fn arrow_length(force: f32) -> f32 {
     0.1 * (1.0 + force / 10.0).log10()
 }
 
+/// In X-ray view mark actual samples through occluding parts, never drawing a
+/// chord across a bend. Bound the work even on an hour-long recorded path.
+fn xray_samples(points: &[TrailPoint], span: f32, top: &mut Gizmos<measure::OnTop>) {
+    let radius = span * 0.003;
+    let mut last: Option<Vec3> = None;
+    for sample in points.iter().rev().step_by(points.len().div_ceil(512).max(1)) {
+        let p = to_bevy(sample.at);
+        if last.is_some_and(|q| p.distance_squared(q) < (radius * 5.).powi(2)) {
+            continue;
+        }
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            top.line(p - radius * axis, p + radius * axis, palette(ui::measured()));
+        }
+        last = Some(p);
+    }
+}
+
 /// The way of a cycle's last seconds in the 3D view (the paths that stay are `trail`'s); where they are
 /// switched on, a grid on the floor and where the plan has the tool and had it (`marks` draws the force arrows); a box around the part
 /// picked by a click; and the obstacles of the config with the clearance to the nearest.
-fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>) {
+fn draw_paths(
+    state: Res<State>,
+    mut gizmos: Gizmos,
+    mut plan: Gizmos<PlanLine>,
+    mut edge: Gizmos<TrailEdge>,
+    mut top: Gizmos<measure::OnTop>,
+) {
     if let Some((_, middle, width)) = state.floor {
         let flat = Isometry3d::new(middle, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         if state.overlays.grid {
@@ -1114,26 +1149,40 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         // The coloured path is the travelled one, as its analysis ran it: the live trail would only cover it.
         return;
     }
+    let mut through = |points: &[TrailPoint]| {
+        if state.overlays.xray
+            && !line
+            && let Some((low, high)) = state.bounds
+        {
+            xray_samples(points, (high - low).length(), &mut top);
+        }
+    };
     if state.model.trail.is_none() {
         // No path is run: the tool's way of the last seconds, which fades towards its end.
         let recent = marks::recent(&state.recorded);
         let points = trail_until(&recent, Some(state.drawn.time));
+        through(points);
         let by = Some(state.overlays.trail).filter(|by| *by == ui::TrailColor::Speed);
         let range = by.and_then(|by| trail_range(&recent, by)).map(|range| ui::trail_scale(state.overlays, range));
         let count = points.len().max(1) as f32;
+        let opacity = |i: usize| (3. * i as f32 / count).min(1.);
+        edge.linestrip_gradient(
+            points.iter().enumerate().map(|(i, p)| (to_bevy(p.at), TRAIL_EDGE.with_alpha(opacity(i)))),
+        );
         gizmos.linestrip_gradient(points.iter().enumerate().map(|(i, p)| {
             let color = range.map_or(palette(ui::measured()), |(low, high)| {
                 let [r, g, b] = ui::trail_color(((p.speed - low) / (high - low).max(1e-12)) as f32);
                 Color::srgb(r, g, b)
             });
-            (to_bevy(p.at), color.with_alpha((3.0 * i as f32 / count).min(1.0)))
+            (to_bevy(p.at), color.with_alpha(opacity(i)))
         }));
         if state.overlays.planned {
-            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.35));
+            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.8));
         }
         return;
     }
     let points = trail_until(&state.trail_points, Some(state.drawn.time));
+    through(points);
     // Scrubbed: the tool's error at that moment as an arrow from the path to the tool, as many times longer as the
     // deflections are drawn, so that its direction across or along the path shows.
     if let (Some(_), Some(p)) = (state.timeline.time, points.last()) {

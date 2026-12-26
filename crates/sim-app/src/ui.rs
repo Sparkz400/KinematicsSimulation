@@ -360,6 +360,7 @@ pub struct Overlays {
     pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+    pub adaptive: bool,
     /// Moving parts are blurred as by an open shutter, and teeth and threads too fast to follow drawn as their mean (`motion`).
     pub blur: bool,
     /// The edges are smoothed over the last pictures (TAA) and not within one.
@@ -1105,6 +1106,17 @@ pub fn view_controls(
                 actions.push(Action::Panels(PanelState { over: Some(Over::Export), ..view.panels }));
             }
             export::progress(ui, model, view.shooting, actions);
+            if model.exaggeration != 1.0 {
+                let factor = numbers::shown(&model.exaggeration.to_string());
+                let label = model.tr.tr_arg("ui-view-real-scale", &factor);
+                if ui
+                    .button(RichText::new(label).color(ink(planned())))
+                    .on_hover_text(tr("ui-view-exaggeration-hint"))
+                    .clicked()
+                {
+                    actions.push(Action::Exaggeration(1.));
+                }
+            }
             let mut shown = overlays;
             let label = |quality: Quality| tr(&format!("ui-view-quality-{}", quality.id()));
             // A list does not go to the next row by itself as a button does: in a narrow view it ran over the panel beside.
@@ -1119,6 +1131,8 @@ pub fn view_controls(
                     for quality in Quality::ALL {
                         ui.selectable_value(&mut shown.quality, quality, label(quality));
                     }
+                    ui.separator();
+                    ui.checkbox(&mut shown.adaptive, tr("ui-view-adaptive")).on_hover_text(tr("ui-view-adaptive-hint"));
                 })
                 .response;
             named(list, &tr("ui-view-quality")).on_hover_text(tr("ui-view-quality-hint"));

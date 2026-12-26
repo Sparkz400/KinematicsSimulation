@@ -97,13 +97,14 @@ const COMMON: [&str; 31] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 18] = [
+const FLAGS: [&str; 19] = [
     "--faces",
     "--known-frame",
     "--curve",
     "--cycle",
     "--time-optimal",
     "--bands",
+    "--all-poses",
     "--numerics",
     "--worst",
     "--explain",
@@ -450,7 +451,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("step") => &["--axis-index", "--size", "--time"],
         Some("bode") => &["--axis-index", "--from", "--to", "--count", "--amplitude"],
         Some("tuning") => &["--size", "--amplitude"],
-        Some("margins") => &["--bands"],
+        Some("margins") => &["--bands", "--all-poses"],
         Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
         Some("workspace") => &["--z", "--points", "--report"],
@@ -608,7 +609,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("fit") => fit(args, tr),
         Some("identify") => identify(args, tr),
         Some("check-dataset") => check_dataset(args, tr),
-        Some("compare") => compare(args),
+        Some("compare") => compare(args, tr),
         Some("fmu") => fmu(args),
         Some("aas") => aas(args),
         Some("parameters") => parameters(args, tr),
@@ -988,40 +989,51 @@ fn upgrade(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// of the trace. With `--tolerance NAME=LIMIT,...` (the names are the table's columns) the twin is judged instead: one
 /// row per motor and limit, `motor,quantity,value,limit,result`, exit code 1 where a value is above its limit.
 fn replay(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    const QUANTITIES: [&str; 4] =
-        ["torque_rms_nm", "torque_peak_nm", "following_error_rms_rad", "following_error_peak_rad"];
+    use sim_components::trace::residual_names;
+    let (entry, cfg) = machine_and_config(args)?;
+    let machine = (entry.build)(&cfg)?;
+    let motors = machine.motors().to_vec();
+    let linear: Vec<_> = (0..motors.len()).map(|k| machine.motor_linear(k)).collect();
+    let names: Vec<_> = [false, true].into_iter().filter(|l| linear.contains(l)).flat_map(residual_names).collect();
     let limits = match args.option("--tolerance") {
         None => None,
         Some(text) => {
             let bad = || Failure("cli-error-bad-argument", format!("--tolerance {text}"));
-            let mut limits = [None; 4];
+            let mut limits = std::collections::BTreeMap::new();
             for part in text.split(',') {
                 let (name, value) = part.split_once('=').ok_or_else(bad)?;
-                let at = QUANTITIES.iter().position(|q| *q == name.trim()).ok_or_else(bad)?;
-                limits[at] =
-                    Some(value.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(bad)?);
+                let name = name.trim();
+                let limit = value.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(bad)?;
+                if !names.contains(&name) || limits.insert(name, limit).is_some() {
+                    return Err(bad());
+                }
+            }
+            if linear.iter().any(|&l| !residual_names(l).iter().any(|n| limits.contains_key(n))) {
+                return Err(bad());
             }
             Some(limits)
         }
     };
-    let (entry, cfg) = machine_and_config(args)?;
-    let machine = (entry.build)(&cfg)?;
-    let motors = machine.motors().to_vec();
     let measured = load_trace(args, trace_file(args)?, &motors, tr)?.trace;
     let simulated = sim_components::trace::replay(entry, &cfg, &measured)?;
     match limits {
         None => {
-            println!("motor,torque_rms_nm,torque_peak_nm,following_error_rms_rad,following_error_peak_rad");
-            for (motor, d) in motors.iter().zip(differences(&measured, &simulated)) {
-                println!("{},{:.6e},{:.6e},{:.6e},{:.6e}", motor.id, d[0], d[1], d[2], d[3]);
+            println!("motor,{}", names.join(","));
+            for ((motor, &l), d) in motors.iter().zip(&linear).zip(differences(&measured, &simulated)) {
+                let own = residual_names(l);
+                let cells = names
+                    .iter()
+                    .map(|n| own.iter().position(|q| q == n).map(|k| format!("{:.6e}", d[k])).unwrap_or_default())
+                    .collect::<Vec<_>>();
+                println!("{},{}", motor.id, cells.join(","));
             }
         }
         Some(limits) => {
             println!("motor,quantity,value,limit,result");
-            for (motor, d) in motors.iter().zip(differences(&measured, &simulated)) {
-                for (q, name) in QUANTITIES.iter().enumerate() {
+            for ((motor, &l), d) in motors.iter().zip(&linear).zip(differences(&measured, &simulated)) {
+                for (q, name) in residual_names(l).into_iter().enumerate() {
                     // A difference that is not a number is no pass.
-                    if let Some(limit) = limits[q] {
+                    if let Some(&limit) = limits.get(name) {
                         println!("{},{name},{:.6e},{limit:.6e},{}", motor.id, d[q], judged(d[q] <= limit));
                     }
                 }
@@ -2865,13 +2877,19 @@ fn margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::analysis::{bounds, velocity_loop_margins};
     let (entry, cfg) = machine_and_config(args)?;
     let motors = (entry.build)(&cfg)?.motors().to_vec();
-    let runs = velocity_loop_margins(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?;
+    let sweep = args.flag("--all-poses");
+    let runs = if sweep {
+        sim_components::analysis::margin_sweep(entry, &cfg, &bounds(&cfg)?)?
+    } else {
+        velocity_loop_margins(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?
+    };
     let mut out = output(args, "--out")?;
     writeln!(out, "run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_frequency_hz,play_margin_db,result")
         .map_err(io)?;
     for (run, margins) in &runs {
         for (motor, m) in motors.iter().zip(margins) {
-            let result = judged(m.stable());
+            let result =
+                judged(if sweep { m.meets_targets(&sim_components::tune::Targets::default()) } else { m.stable() });
             if let Some(h) = m.hammering {
                 let at = format!("{:.0} Hz, {:.2} N m", h.frequency_hz, h.torque_nm);
                 let run = if run.is_empty() { String::new() } else { format!("{run}, ") };
@@ -2895,7 +2913,11 @@ fn margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
     }
     // The poses' runs come first (`velocity_loop_margins`): where over them each margin is least.
-    let poses = runs.iter().take_while(|(run, _)| run.is_empty() || run.starts_with("start.pose=")).count();
+    let poses = if sweep {
+        runs.len()
+    } else {
+        runs.iter().take_while(|(run, _)| run.is_empty() || run.starts_with("start.pose=")).count()
+    };
     for (k, motor) in motors.iter().enumerate().filter(|_| poses > 1) {
         let least = |of: fn(&sim_components::analysis::LoopMargins) -> f64, unit: &str| {
             let (value, run) = runs[..poses]
@@ -3175,9 +3197,19 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let category = stop_category(args, "--category")?;
     let points = args.whole("--points", 20, 0, 10_000)?;
     let study = sim_components::stop::study(entry, &cfg, category, points)?;
-    let axes = (entry.build)(&cfg)?.axes().to_vec();
+    let machine = (entry.build)(&cfg)?;
+    let axes = machine.axes();
+    let (_, named) = named_config(args)?;
+    let gears = sim_components::stop::gear_findings(&study, &named, &cfg, machine.motors())?;
     let mut out = output(args, "--out")?;
-    let distances: Vec<String> = axes.iter().map(|a| format!("{}_distance[{}]", a.id, a.unit)).collect();
+    let mut distances: Vec<String> = axes.iter().map(|a| format!("{}_distance[{}]", a.id, a.unit)).collect();
+    distances.extend(axes.iter().map(|a| format!("{}_trigger_rate[{}/s]", a.id, a.unit)));
+    distances.extend(["held_share[1]".to_string(), "brake_after[s]".to_string()]);
+    let gear_columns: Vec<_> = gears.iter().map(|g| machine.motors().iter().position(|m| m.id == g.of)).collect();
+    for gear in &gears {
+        distances.push(format!("{}_gearbox_peak[Nm]", gear.of));
+        distances.push(format!("{}_gearbox_peak_after[s]", gear.of));
+    }
     // As `stop::study` measures: over the axes in m, or over all of them where none is (then rad).
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     writeln!(
@@ -3188,9 +3220,20 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     )
     .map_err(io)?;
     let row = |s: &Stop, moment: String| {
-        let axes: Vec<String> = s.axis_distance.iter().map(|d| format!("{d:.6}")).collect();
+        let mut axes: Vec<String> = s.axis_distance.iter().map(|d| format!("{d:.6}")).collect();
+        axes.extend(s.trigger_rates.iter().map(|rate| rate.to_string()));
+        axes.push(s.held_share.to_string());
+        axes.push(s.brake_after.map(|v| v.to_string()).unwrap_or_default());
+        for &column in &gear_columns {
+            if let Some(peak) = column.and_then(|k| s.gear.get(k).copied().flatten()) {
+                axes.push(format!("{:.9e}", peak.torque));
+                axes.push(format!("{:.9e}", peak.after));
+            } else {
+                axes.extend([String::new(), String::new()]);
+            }
+        }
         format!(
-            "{moment},{:.4},{:.6},{:.4},{},{:.3},{},{:.2},{:.4},{},{}",
+            "{moment},{},{:.6},{},{},{:.3},{},{:.2},{:.4},{},{}",
             s.at,
             s.tool_distance,
             s.time,
@@ -3217,6 +3260,20 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     if !study.whole {
         eprintln!("{}", tr.tr("stop-pass-cut"));
+    }
+    for gear in &gears {
+        if let (Some(limit), Some(ok)) = (gear.limit, gear.ok) {
+            let detail = format!(
+                "stop-gearbox-peak ({}): {} / {} N m {}",
+                gear.of,
+                significant(gear.value),
+                significant(limit),
+                judged(ok)
+            );
+            eprintln!("{}", tr.tr_arg("cli-stop-verdict", &detail));
+        } else {
+            eprintln!("{}", tr.tr_arg("stop-no-gear-limit", &gear.of));
+        }
     }
     for v in &study.verdicts {
         let result = judged(v.ok);
@@ -3481,7 +3538,7 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// `compare <machine> --effect NAME`: the cycle run with `effects.NAME` on and with it off (`compare_effect`). Writes
 /// every signal, or those `--signal ID` names (it may repeat), once per millisecond of the measured pass, on and off
 /// side by side; `--differences FILE` the peak and the RMS of on less off per signal.
-fn compare(args: &Args) -> Result<(), Failure> {
+fn compare(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let effect = args.option("--effect").ok_or(Failure("cli-error-missing-value", "--effect".into()))?;
     let found = sim_components::analysis::compare_effect(entry, &cfg, effect)?;
@@ -3499,11 +3556,26 @@ fn compare(args: &Args) -> Result<(), Failure> {
     let header: Vec<String> =
         chosen.iter().map(|&i| &found.signals[i]).map(|s| format!("{0}.on[{1}],{0}.off[{1}]", s.id, s.unit)).collect();
     writeln!(out, "time[s],{}", header.join(",")).map_err(io)?;
-    for (on, off) in found.on.iter().zip(&found.off) {
-        let cells: Vec<String> = chosen.iter().map(|&i| format!("{:.9e},{:.9e}", on[i], off[i])).collect();
-        writeln!(out, "{:.4},{}", on[0], cells.join(",")).map_err(io)?;
+    let mut matched = 0;
+    let mut span = [0.0; 2];
+    for at in found.matches() {
+        if matched == 0 {
+            span[0] = found.on[at.row][0];
+        }
+        span[1] = found.on[at.row][0];
+        matched += 1;
+        let on = &found.on[at.row];
+        let cells: Vec<String> =
+            chosen.iter().map(|&i| format!("{:.9e},{:.9e}", on[i], at.value(|j| found.off[j][i]))).collect();
+        writeln!(out, "{},{}", on[0], cells.join(",")).map_err(io)?;
     }
     out.flush().map_err(io)?;
+    if matched == 0 {
+        return Err(Failure("cli-no-overlap", String::new()));
+    }
+    let coverage =
+        format!("{matched} / {} (on), {} (off), {} … {} s", found.on.len(), found.off.len(), span[0], span[1]);
+    eprintln!("{}", tr.tr_arg("cli-compare-coverage", &coverage));
     if args.option("--differences").is_some() {
         let mut out = output(args, "--differences")?;
         writeln!(out, "signal,unit,peak_difference,rms_difference").map_err(io)?;

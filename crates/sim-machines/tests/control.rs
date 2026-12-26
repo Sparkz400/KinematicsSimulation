@@ -1985,6 +1985,38 @@ fn the_margins_at_a_pose_follow_the_payload_the_cycle_has_there() {
     assert_ne!(run, loaded);
 }
 
+/// With two poses, two friction states and one uncertain parameter there are
+/// 2*2*(1+2) cases. Rebuild the unloaded upper endpoint in isolation.
+#[test]
+fn the_margin_sweep_crosses_poses_loads_bounds_and_friction() {
+    use sim_components::analysis::{margin_sweep, velocity_loop_margins};
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    let runs = margin_sweep(entry, &cfg, &[("mass.payload_kg".into(), 1., 2.)]).unwrap();
+    assert_eq!(runs.len(), 12);
+    let at = &runs
+        .iter()
+        .find(|r| r.0 == "friction=off start.pose=[0.9] effects.payload=false mass.payload_kg=2.0")
+        .unwrap()
+        .1[0];
+    let single = config_of(
+        &cfg,
+        &[
+            "start.pose = [0.9]",
+            "cycle.segment = []",
+            "effects.payload = false",
+            "mass.payload_kg = 2.0",
+            "effects.guide_friction = false",
+            "effects.motor_friction = false",
+        ],
+    );
+    let one = velocity_loop_margins(entry, &single, &[]).unwrap()[0].1[0];
+    assert_eq!(at.phase_margin_deg, one.phase_margin_deg);
+    assert_eq!(at.gain_margin_db, one.gain_margin_db);
+    let weak = sim_components::analysis::LoopMargins { phase_margin_deg: 31.7, gain_margin_db: 7., ..one };
+    assert!(weak.stable() && !weak.meets_targets(&Default::default()));
+}
+
 /// The friction feedforward (`Machine::steady_friction`) against the rigid model itself, the gearbox's loss on the weight
 /// in it: at a steady speed along each axis, both ways, the loss-free feedforward plus `steady_friction` leaves the tool
 /// no acceleration, to 1 % of what the loss-free one alone leaves (the loss on the speed's own torques, which some

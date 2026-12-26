@@ -439,7 +439,10 @@ fn judged_cycle(
     let mut sim = Sim::new(entry, config).map_err(refused)?;
     let (load, rows) = std::thread::scope(|scope| {
         let rows = scope.spawn(|| record_cycle(entry, config));
-        (analyse_cycle_telling(&mut sim, true, rough), rows.join().unwrap_or_else(|_| Ok(Vec::new())))
+        (
+            analyse_cycle_telling(&mut sim, true, rough),
+            rows.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        )
     });
     let (load, rows) = (load.map_err(|e| (e.key, String::new()))?, rows.map_err(refused)?);
     let verdicts = verdicts(config, &load).map_err(refused)?;

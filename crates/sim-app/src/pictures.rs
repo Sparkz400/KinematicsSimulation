@@ -12,7 +12,8 @@
 //! picture as the export does too (`shoot`), beside the window's: `still`, `clear` (without a background), `bare` (without
 //! marks), `traced` (by the ray tracer, `SIM_PICTURES_PATHS=256` paths a pixel) or `film` (half a second of it as PNG files),
 //! `SIM_PICTURES_SIZE=3840x2160` as large. `SIM_PICTURES_FRAMES=600` tells instead how long so many frames of the moving
-//! machine take in a window of 2560 x 1440, as fast as the graphics card draws them; run it with `--cargo-profile
+//! machine take. Set SIM_PICTURES_TIMING_ONLY=1 to skip the PNG readback for these measurements.
+//! The benchmark runs in a window of 2560 x 1440 (override with `SIM_PICTURES_WINDOW=3840x2160`). Run with `--cargo-profile
 //! release` and nothing else at work.
 
 use super::*;
@@ -87,9 +88,26 @@ mod spans {
 
 struct Studio(App);
 
+use crate::frames::frame_times;
+
+#[test]
+fn frame_times_use_the_middle_pair_and_the_nearest_rank() {
+    // Of 1 to 20 ms, half fall on either side of 10.5 ms; 19 of 20 finish within 19 ms.
+    let times: Vec<_> = (1..=20).map(f64::from).collect();
+    assert_eq!(frame_times(&times), (10.5, 19.0, 20.0));
+    assert_eq!(frame_times(&times[..1]), (1.0, 1.0, 1.0));
+    let times: Vec<_> = (1..=101).map(f64::from).collect();
+    assert_eq!(frame_times(&times), (51.0, 96.0, 100.0));
+}
+
 impl Studio {
     fn of(model: Model, timed: bool) -> Self {
         let window: (u32, u32) = if timed { (2560, 1440) } else { (1800, 1000) };
+        let window = std::env::var("SIM_PICTURES_WINDOW").map_or(window, |size| {
+            let (w, h) = size.split_once('x').expect("WIDTHxHEIGHT");
+            (w.parse().unwrap(), h.parse().unwrap())
+        });
+        println!("window {}x{}", window.0, window.1);
         let window = Window { resolution: window.into(), ..default() };
         let mut app = App::new();
         app.add_plugins(
@@ -138,6 +156,9 @@ impl Studio {
             state.seen == Some(state.orbit)
         });
         (0..12).for_each(|_| self.0.update());
+        if std::env::var_os("SIM_PICTURES_TIMING_ONLY").is_some() && std::env::var_os("SIM_PICTURES_FRAMES").is_some() {
+            return;
+        }
         let world = self.0.world_mut();
         let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone();
         let RenderTarget::Image(picture) = target else { panic!("the view is drawn into the window") };
@@ -167,29 +188,70 @@ impl Studio {
     /// Prints how long `count` frames of the running machine take until the graphics card is done with each, and the card's
     /// own time for them, pass by pass, which other work on the processor does not change.
     fn pace(&mut self, count: usize) {
-        self.state().model.set_paused(false);
         let card = self.0.world().resource::<RenderDevice>().clone();
-        let mut frame = || {
+        // Camera setup and optional readback queue several unmetered frames.
+        // Account for their GPU work separately before starting the moving view.
+        let queued = std::time::Instant::now();
+        card.poll(PollType::wait_indefinitely()).unwrap();
+        println!("setup GPU wait {:.2} ms", queued.elapsed().as_secs_f64() * 1e3);
+        self.state().model.set_paused(false);
+        let frame = |app: &mut App| {
             let started = std::time::Instant::now();
-            self.0.update();
+            app.update();
             card.poll(PollType::wait_indefinitely()).unwrap();
             started.elapsed().as_secs_f64() * 1e3
         };
-        (0..60).for_each(|_| _ = frame());
+        let mut transition = None;
+        let warm: Vec<_> = (1..=60)
+            .map(|index| {
+                let time = frame(&mut self.0);
+                if transition.is_none() && self.state().adaptive.reduced {
+                    transition = Some(index);
+                }
+                time
+            })
+            .collect();
+        let reduced_at_start = self.state().adaptive.reduced;
+        // A short benchmark must not report a screenshot readback as its worst UI frame.
+        // The UI's start-to-start samples end one frame earlier than the GPU waits.
+        self.0.world_mut().resource_mut::<frames::FrameTimes>().clear();
+        let t0 = self.state().model.scene.time;
+        let speed = self.state().model.speed;
         let started = std::time::Instant::now();
         spans::take();
-        let mut took: Vec<f64> = (0..count).map(|_| frame()).collect();
+        let mut took: Vec<f64> = (0..count).map(|_| frame(&mut self.0)).collect();
+        let elapsed = started.elapsed().as_secs_f64();
+        let progress = self.state().model.scene.time - t0;
+        let lag = elapsed * speed - progress;
+        let (warming_late, warming_streak) = frames::late_frames(warm.iter().copied());
+        let (slowest, warming_max) = warm.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+        println!(
+            "warm-up: slowest frame {}, first reduced frame {transition:?}, frame times in ms {warm:.2?}",
+            slowest + 1
+        );
+        println!(
+            "warm-up: max {warming_max:.2} ms, over 1/60 s: {warming_late}/60, longest late streak {warming_streak}, reduced {reduced_at_start}"
+        );
+        let (late, streak) = frames::late_frames(took.iter().copied());
+        println!(
+            "wall {elapsed:.4} s, scene {progress:.4} s, requested {speed}x, lag {lag:.4} s, longest late streak {streak}, reduced {}",
+            self.state().adaptive.reduced
+        );
         let median = |of: &[f64]| {
             let mut of = of.to_vec();
             of.sort_by(f64::total_cmp);
-            of[of.len() / 2]
+            frame_times(&of).0
         };
         // Whether it gets slower as it runs.
         let quarters: Vec<String> = took.chunks(count.div_ceil(4)).map(|q| format!("{:.2}", median(q))).collect();
         took.sort_by(f64::total_cmp);
-        println!("frames: median {:.2} ms, 95 % within {:.2} ms", took[count / 2], took[count * 95 / 100]);
+        let (median, p95, p99) = frame_times(&took);
+        let worst = took[count - 1];
+        println!(
+            "frames: median {median:.2} ms, 95 % within {p95:.2} ms, 99 % within {p99:.2} ms, max {worst:.2} ms, over 1/60 s: {late}/{count}"
+        );
         println!("by quarters of the run: {} ms", quarters.join(", "));
-        println!("{}", frames::text(self.0.world().resource(), "newest frames, ms", &|key| key.to_string()));
+        println!("{}", frames::text(self.0.world().resource(), "UI start intervals, ms", &|key| key.to_string()));
         for (what, ms, calls) in spans::take().into_iter().take(45) {
             println!("{:9.3} ms {:6.1} x {what}", ms / count as f64, calls as f64 / count as f64);
         }
@@ -247,6 +309,7 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
+            "adaptive" => overlays.adaptive = true,
             _ => panic!("SIM_PICTURES_SHOW: {what}?"),
         }
     }
@@ -279,7 +342,8 @@ fn every_machine_from_two_sides() {
     });
     let sets: Vec<String> = env("SIM_PICTURES_SET").map_or(vec![], |s| s.split(';').map(str::to_string).collect());
     let (shows, export) = (env("SIM_PICTURES_SHOW"), env("SIM_PICTURES_EXPORT"));
-    let frames: Option<usize> = env("SIM_PICTURES_FRAMES").map(|n| n.parse().unwrap());
+    let frames =
+        env("SIM_PICTURES_FRAMES").map(|n| n.parse::<std::num::NonZeroUsize>().expect("positive frame count").get());
     let size = env("SIM_PICTURES_SIZE").unwrap_or("1920x1080".into());
     let size = size.split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]).expect("WIDTHxHEIGHT");
     for (name, file) in subjects {
@@ -313,7 +377,11 @@ fn every_machine_from_two_sides() {
             let path = out.join(format!("{}-{side}.png", stem(&name)));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
-            println!("{}: {}", path.display(), studio.counted());
+            if frames.is_some() && env("SIM_PICTURES_TIMING_ONLY").is_some() {
+                println!("{name}-{side}: {}", studio.counted());
+            } else {
+                println!("{}: {}", path.display(), studio.counted());
+            }
             if let Some(count) = frames {
                 studio.pace(count);
             }

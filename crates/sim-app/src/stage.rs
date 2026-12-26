@@ -37,6 +37,20 @@ pub enum Quality {
     High,
 }
 
+fn effective(state: &State) -> Quality {
+    if state.adaptive.reduced
+        && state.overlays.adaptive
+        && state.overlays.quality == Quality::High
+        && !state.model.paused
+        && state.posed.is_none()
+        && !live::on(state)
+    {
+        Quality::Medium
+    } else {
+        state.overlays.quality
+    }
+}
+
 impl Quality {
     pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
 
@@ -401,8 +415,10 @@ pub fn light_rooms(
 /// display scale of 200 % twice as many, or the lines were half as wide there.
 pub fn line_widths(lines: &mut GizmoConfigStore, scale: f32) {
     lines.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0 * scale;
+    lines.config_mut::<measure::OnTop>().0.line.width = 3.0 * scale;
     lines.config_mut::<PathGizmos>().0.line.width = 5.0 * scale;
-    lines.config_mut::<PlanLine>().0.line.width = 7.0 * scale;
+    lines.config_mut::<TrailEdge>().0.line.width = 5.5 * scale;
+    lines.config_mut::<PlanLine>().0.line.width = 8.5 * scale;
 }
 
 /// The 3D view's picture as large as the panels leave it room (`State::view_rect`), and the mirror's half as large.
@@ -427,7 +443,7 @@ pub fn fit_picture(
         if state.posed.is_some() || (state.overlays.steady && state.overlays.can_steady()) || live::on(&state) {
             1.0
         } else {
-            state.overlays.quality.oversize()
+            effective(&state).oversize()
         };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
@@ -457,8 +473,7 @@ pub fn follow_mirror(
     let (from, lens) = view.into_inner();
     let (mut transform, mut projection, mut camera) = mirror.into_inner();
     let floor = state.floor.map(|(_, middle, _)| middle.y);
-    let on =
-        state.overlays.quality == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
+    let on = effective(&state) == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
     if camera.is_active != on {
         camera.is_active = on;
     }
@@ -491,7 +506,7 @@ fn sun_from(aside: Vec2) -> Transform {
 /// sharp where its part stands on the floor and soft further up.
 pub fn sway(state: Res<State>, mut lamps: Query<(&DirectionalLight, &mut Transform), With<Lamp>>) {
     let Some(posed) = &state.posed else { return };
-    let count = state.overlays.quality.lamps();
+    let count = effective(&state).lamps();
     let all = (posed.of.max(1) * count) as f32;
     let mut main = lamps.iter_mut().filter(|(light, _)| light.shadow_maps_enabled);
     for i in 0..count {
@@ -547,7 +562,7 @@ pub fn light_stage(
     mut clear: ResMut<ClearColor>,
     mut last: Local<Option<SetFor>>,
 ) {
-    let (quality, light, ortho) = (state.overlays.quality, state.panels.light, state.overlays.ortho);
+    let (quality, light, ortho) = (effective(&state), state.panels.light, state.overlays.ortho);
     let size = state.bounds.map_or(1.0, |(low, high)| (high - low).length());
     let away =
         state.seen.as_ref().unwrap_or(&state.orbit).distance + if ortho { ortho_back(state.bounds) } else { 0.0 };

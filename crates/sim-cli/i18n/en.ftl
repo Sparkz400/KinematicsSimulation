@@ -216,9 +216,12 @@ cli-help-bode-6 = --amplitude M  Amplitude of the position sine.
 cli-help-tuning-1 = sim-cli tuning MACHINE [OPTIONS]
 cli-help-tuning-2 = --size M  Size of the step.
 cli-help-tuning-3 = --amplitude M  Amplitude of the position sine.
+cli-compare-coverage = Shared samples { $arg }
+cli-no-overlap = No shared sample.
 cli-help-margins-1 = sim-cli margins MACHINE [OPTIONS]
 cli-help-margins-2 = --bands  Also measures with the config's [bounds] at their limits (up to 80 s).
-cli-help-margins-3 = Exit code 1 where a loop is unstable or hammers across the gearbox's play.
+cli-help-margins-3 = --all-poses  Measures bounds at each cycle pose, also without friction. Requires the tuning margins of 35° and 6 dB.
+cli-help-margins-4 = Exit code 1 where a loop is unstable or hammers across the gearbox's play.
 cli-help-tune-1 = sim-cli tune MACHINE [OPTIONS]
 cli-help-tune-2 = --phase-margin DEG  Least phase margin over the cycle's poses, 35 by default.
 cli-help-tune-3 = --gain-margin DB  Least gain margin over the cycle's poses, 6 by default.
@@ -246,7 +249,7 @@ cli-help-workspace-4 = --report FILE  Also as a report (.pdf or .html): how much
 cli-help-replay-1 = sim-cli replay MACHINE --trace FILE [OPTIONS]
 cli-help-replay-2 = --trace FILE  The drive trace (CSV).
 cli-help-replay-3 = --map FILE  Which column of the trace is which signal.
-cli-help-replay-4 = --tolerance NAME=LIMIT,...  Judges the replay: the largest allowed torque_rms_nm, torque_peak_nm, following_error_rms_rad, following_error_peak_rad, one row per limit given.
+cli-help-replay-4 = --tolerance NAME=LIMIT,...  Judges the replay: the largest allowed torque_rms_nm, torque_peak_nm, following_error_rms_rad, following_error_peak_rad, one row per limit given. Linear motors use force_rms_n, force_peak_n, following_error_rms_m and following_error_peak_m.
 cli-help-replay-5 = Exit code 1 where a row says FAIL.
 cli-help-fit-1 = sim-cli fit MACHINE [OPTIONS]   or   sim-cli fit [MACHINE] --dataset DIR --report DIR
 cli-help-fit-2 = --trace FILE  Fits the rigid values from a drive trace (CSV).

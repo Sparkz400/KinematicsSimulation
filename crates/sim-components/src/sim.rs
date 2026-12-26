@@ -1991,20 +1991,26 @@ impl Sim {
     /// acceleration they command, its friction and so its loss) is to be sampled with these, or the losses booked and
     /// those the motion had part ways while a part touches an obstacle.
     pub fn machine_torque(&self) -> Vec<f64> {
-        let mut out = self.torque.clone();
+        let mut out = Vec::new();
+        self.machine_torque_into(&mut out);
+        out
+    }
+
+    /// As machine_torque, reusing the buffer when sampling every integration step.
+    pub(crate) fn machine_torque_into(&self, out: &mut Vec<f64>) {
+        out.clone_from(&self.torque);
         // (Pushes at the tool are the machine's own force, not torques at its motors.)
         if !self.loads.is_empty() {
             let (mut angle, mut speed) = (vec![0.0; out.len()], vec![0.0; out.len()]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            self.loads.clone().forces(self.machine.as_ref(), &self.state, &angle, &speed, &mut out);
+            self.loads.clone().forces(self.machine.as_ref(), &self.state, &angle, &speed, out);
         }
         if !self.pushes.is_empty() && !self.tool_push {
             let motors = out.len();
             let (mut angle, mut speed) = (vec![0.0; motors], vec![0.0; motors]);
             self.machine.motor_state(&self.state, &mut angle, &mut speed);
-            push_torques(&self.pushes, &self.push_from, &angle, &speed, self.dt, &mut out);
+            push_torques(&self.pushes, &self.push_from, &angle, &speed, self.dt, out);
         }
-        out
     }
 
     /// The disturbances of the faults over the coming step (`disturb`): the eccentric loads (`Drive::faults`, the share of the motor's

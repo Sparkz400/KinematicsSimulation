@@ -29,49 +29,51 @@ pub struct Measure {
 }
 
 impl Measure {
-    /// Of the samples (time, value) in order of time; `None` where a cursor is not among them.
+    /// Integrate the linear segments clipped to the cursors. Both cursors and everything
+    /// between them must be covered by finite samples. Never bridge a missing value.
     pub fn of(samples: impl Iterator<Item = [f64; 2]>, cursors: [f64; 2]) -> Option<Self> {
-        let [from, to] = [cursors[0].min(cursors[1]), cursors[0].max(cursors[1])];
-        // The samples between the cursors, with the values where these cut the lines.
-        let mut between: Vec<[f64; 2]> = Vec::new();
-        let mut before: Option<[f64; 2]> = None;
-        let mut whole = false;
-        for sample in samples.filter(|s| s[1].is_finite()) {
-            let cut = |time: f64| match before {
-                Some([t, v]) if sample[0] > t => Some(v + (sample[1] - v) * (time - t) / (sample[0] - t)),
-                _ => (sample[0] == time).then_some(sample[1]),
-            };
-            if between.is_empty() && sample[0] >= from {
-                between.push([from, cut(from)?]);
-            }
-            if !between.is_empty() {
-                if sample[0] >= to {
-                    between.push([to, cut(to)?]);
-                    whole = true;
-                    break;
-                }
-                between.push(sample);
-            }
-            before = Some(sample);
-        }
-        if !whole {
+        if !cursors.into_iter().all(f64::is_finite) {
             return None;
         }
-        let (first, last) = (between[0][1], between[between.len() - 1][1]);
-        let values = || between.iter().map(|p| p[1]);
+        let [from, to] = [cursors[0].min(cursors[1]), cursors[0].max(cursors[1])];
+        let mut samples = samples.peekable();
+        let mut before = None;
+        while samples.peek().is_some_and(|s| s[0] < from) {
+            before = samples.next();
+        }
+        let &[t, value] = samples.peek()?;
+        let first = if t == from {
+            samples.next();
+            value
+        } else {
+            let [prev, v] = before?;
+            v + (value - v) * ((from - prev) / (t - prev))
+        };
+        if !first.is_finite() {
+            return None;
+        }
+        let (mut time, mut last, mut min, mut max) = (from, first, first, first);
         let (mut integral, mut squares) = (0.0, 0.0);
-        for pair in between.windows(2) {
-            let ([t, a], [u, b]) = (pair[0], pair[1]);
-            integral += (a + b) / 2.0 * (u - t);
-            squares += (a * a + a * b + b * b) / 3.0 * (u - t);
+        while time < to {
+            let [t, v] = samples.next()?;
+            if !t.is_finite() || t <= time || !v.is_finite() {
+                return None;
+            }
+            let dt = t.min(to) - time;
+            let end = if t > to { last + (v - last) * (dt / (t - time)) } else { v };
+            integral += (last + end) / 2.0 * dt;
+            squares += (last * last + last * end + end * end) / 3.0 * dt;
+            min = min.min(end);
+            max = max.max(end);
+            (time, last) = (t, end);
         }
         let span = to - from;
         let at = if cursors[0] <= cursors[1] { [first, last] } else { [last, first] };
         Some(Self {
             at,
             slope: (span > 0.0).then(|| (last - first) / span),
-            min: values().fold(f64::INFINITY, f64::min),
-            max: values().fold(f64::NEG_INFINITY, f64::max),
+            min,
+            max,
             mean: if span > 0.0 { integral / span } else { first },
             rms: if span > 0.0 { (squares / span).sqrt() } else { first.abs() },
             integral,
@@ -161,6 +163,8 @@ struct Ask {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Worked {
     pub trace: Arc<Trace>,
+    // Keep formula values with their own clock as the live window moves on.
+    raw: Arc<[[f64; 2]]>,
     pub unit: String,
 }
 
@@ -183,6 +187,12 @@ pub struct ScopeMath {
     rest: Option<(Instant, Duration)>,
 }
 
+impl Worked {
+    pub(crate) fn detail(&self, view: [f64; 2]) -> Option<Trace> {
+        Trace::detail(self.raw.len(), view, |t| self.raw.partition_point(|p| p[0] < t), |i| self.raw[i])
+    }
+}
+
 impl ScopeMath {
     /// What formula `i` comes to, as last worked out.
     pub fn worked(&self, i: usize) -> Option<&Worked> {
@@ -202,11 +212,12 @@ fn work(ask: &Ask, rows: &History, signals: &[SignalInfo]) -> Found {
             continue;
         };
         let values = parsed.over(rows);
-        let samples = || rows.iter().zip(&values).map(|(row, v)| [row[0], *v]).filter(|s| s[1].is_finite());
+        let samples = || rows.iter().zip(&values).map(|(row, v)| [row[0], *v]);
         let mut line = History::new(rows.len());
         samples().for_each(|s| line.push(&s));
         let trace = Arc::new(Thinned::default().trace(&line, 1, 0));
-        found.formulas.push(Some(Worked { trace, unit: parsed.unit }));
+        let raw = if rows.len() > 2 * crate::runs::PLOT_BUCKETS { samples().collect() } else { Arc::default() };
+        found.formulas.push(Some(Worked { trace, raw, unit: parsed.unit }));
         if let Some(cursors) = ask.cursors {
             found.measures.push((LineOf::Formula(i), Measure::of(samples(), cursors)));
         }
@@ -258,6 +269,39 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursors_do_not_interpolate_across_missing_samples() {
+        for missing in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let samples = [[0.0, 0.0], [1.0, missing], [2.0, 4.0], [3.0, 6.0]];
+            let measure = |at| Measure::of(samples.into_iter(), at);
+            assert_eq!(measure([0.0, 3.0]), None);
+            assert_eq!(measure([1.5, 2.5]), None);
+            assert_eq!(measure([0.0, 0.5]), None);
+            assert_eq!(measure([1.0, 1.0]), None);
+            assert_eq!(measure([2.0, 3.0]).unwrap().integral, 5.0);
+            assert_eq!(measure([0.0, 0.0]).unwrap().mean, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_formula_undefined_inside_the_cursors_has_no_integral() {
+        let mut rows = History::new(3);
+        for time in [0.0, 1.0, 2.0] {
+            rows.push(&[time]);
+        }
+        let ask = Ask {
+            view: (0, 0, 0, 0),
+            formulas: vec![Formula { name: "ratio".into(), text: "1 / (time - 1)".into(), comma: false }],
+            cursors: Some([0.0, 2.0]),
+            lines: vec![],
+        };
+        let found = work(&ask, &rows, &[SignalInfo::new("time", "owner", "time", "s")]);
+        let trace = &found.formulas[0].as_ref().unwrap().trace;
+        assert_eq!(trace.segments().collect::<Vec<_>>(), [&[[0.0, -1.0]], &[[2.0, 1.0]]]);
+        assert_eq!(trace.stats.unwrap().rms, 1.0);
+        assert_eq!(found.measures, [(LineOf::Formula(0), None)]);
+    }
 
     /// By hand: 5 s at 1 kHz over 500 pixels are 10 samples a column, of which two stay; a single sample's peak stays with
     /// its time and value, the ends stay, and a second later the peak is the same point. Zoomed to a tenth, the samples in

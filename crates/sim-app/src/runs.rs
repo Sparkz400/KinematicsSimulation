@@ -113,6 +113,25 @@ impl History {
         (0..self.len).map(|i| self.row(i))
     }
 
+    /// Interpolate a continuous signal at the displayed scene's timestamp.
+    /// No end extension, no look-ahead at an exact sample, no bridging a gap.
+    pub fn value_at(&self, time: f64, column: usize) -> Option<f64> {
+        if !time.is_finite() {
+            return None;
+        }
+        let i = self.first_at(time);
+        let b = self.get(i)?;
+        let y = *b.get(column)?;
+        let value = if b[0] == time {
+            y
+        } else {
+            let a = self.get(i.checked_sub(1)?)?;
+            let x = *a.get(column)?;
+            x + (y - x) * ((time - a[0]) / (b[0] - a[0]))
+        };
+        value.is_finite().then_some(value)
+    }
+
     /// The first sample whose time (column 0) is at or after `time`.
     pub fn first_at(&self, time: f64) -> usize {
         let (mut low, mut high) = (0, self.len);
@@ -150,6 +169,7 @@ struct Stretch {
 
 impl Stretch {
     fn of([time, value]: [f64; 2]) -> Self {
+        let value = if value.is_finite() { value } else { f64::NAN };
         Self { low: [time, value], high: [time, value], squares: value * value }
     }
 
@@ -166,7 +186,57 @@ impl Stretch {
 pub struct Trace {
     /// Every sample where there are few, else the lowest and highest of each stretch, as `plot_line` has them.
     pub points: Vec<[f64; 2]>,
+    /// Points after gaps begin new lines, even when thinning removed the missing samples.
+    breaks: Vec<usize>,
+    /// Window statistics over the finite samples.
     pub stats: Option<Stats>,
+}
+
+impl Trace {
+    /// Recover original samples once the interval fits in the point budget.
+    /// Include a neighbour at each edge, so lines can be clipped correctly.
+    pub(crate) fn detail(
+        n: usize,
+        view: [f64; 2],
+        first: impl Fn(f64) -> usize,
+        at: impl Fn(usize) -> [f64; 2],
+    ) -> Option<Self> {
+        if n <= 2 * PLOT_BUCKETS || !view[0].is_finite() || !view[1].is_finite() || view[0] >= view[1] {
+            return None;
+        }
+        let start = first(view[0]).saturating_sub(1);
+        let end = (first(view[1].next_up()) + 1).min(n);
+        if end.saturating_sub(start) > 2 * PLOT_BUCKETS + 2 {
+            return None;
+        }
+        let mut line = Self { points: Vec::with_capacity(end.saturating_sub(start)), ..Default::default() };
+        let mut gap = false;
+        for i in start..end {
+            let point = at(i);
+            if point[1].is_finite() {
+                if gap && !line.points.is_empty() {
+                    line.breaks.push(line.points.len());
+                }
+                line.points.push(point);
+            }
+            gap = !point[1].is_finite();
+        }
+        Some(line)
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = &[[f64; 2]]> {
+        let mut start = 0;
+        self.breaks
+            .iter()
+            .copied()
+            .chain([self.points.len()])
+            .map(move |end| {
+                let segment = &self.points[start..end];
+                start = end;
+                segment
+            })
+            .filter(|s| !s.is_empty())
+    }
 }
 
 /// Works out a signal's `Trace` over a window that moves on with the samples, from what is new in it alone: a minute
@@ -237,7 +307,30 @@ impl Thinned {
         let (min, max, squares) = stretches().fold((f64::INFINITY, f64::NEG_INFINITY, 0.0), |(min, max, sum), s| {
             (min.min(s.low[1]), max.max(s.high[1]), sum + s.squares)
         });
-        Trace { points, stats: (n > 0).then(|| Stats { min, max, rms: (squares / n as f64).sqrt() }) }
+        let mut breaks = Vec::new();
+        let (squares, count) = if squares.is_nan() {
+            // Only a trace with gaps needs the original times of missing samples.
+            points.retain(|p| p[1].is_finite());
+            let (mut sum, mut count, mut gap) = (0.0, 0, false);
+            for row in rows.iter().skip(from) {
+                let v = row[signal];
+                if v.is_finite() {
+                    if gap {
+                        let at = points.partition_point(|p| p[0] < row[0]);
+                        if at > 0 && at < points.len() && breaks.last() != Some(&at) {
+                            breaks.push(at);
+                        }
+                    }
+                    sum += v * v;
+                    count += 1;
+                }
+                gap = !v.is_finite();
+            }
+            (sum, count)
+        } else {
+            (squares, n)
+        };
+        Trace { points, breaks, stats: (count > 0).then(|| Stats { min, max, rms: (squares / count as f64).sqrt() }) }
     }
 }
 
@@ -636,23 +729,16 @@ pub struct Aligned {
 pub fn align(a: &Run, b: &Run, channel: Channel) -> Option<Aligned> {
     let (va, vb) = (a.channel(channel)?, b.channel(channel)?);
     let (ta, tb) = (a.time(), b.time());
-    let end = *tb.last()?;
     let mut out = Aligned { time: Vec::new(), a: Vec::new(), b: Vec::new(), difference: Vec::new() };
-    let mut j = 0;
-    for (&t, &x) in ta.iter().zip(va.iter()).take_while(|(t, _)| **t <= end) {
-        while j + 1 < tb.len() && tb[j + 1] < t {
-            j += 1;
-        }
-        let y = match tb.get(j + 1) {
-            Some(&t1) if t1 > tb[j] => vb[j] + (vb[j + 1] - vb[j]) * ((t - tb[j]) / (t1 - tb[j])).clamp(0.0, 1.0),
-            _ => vb[j],
-        };
-        out.time.push(t);
+    for at in sim_components::trace::time_matches(ta.iter().copied(), tb.iter().copied()) {
+        let x = va[at.row];
+        let y = at.value(|i| vb[i]);
+        out.time.push(ta[at.row]);
         out.a.push(x);
         out.b.push(y);
         out.difference.push(x - y);
     }
-    Some(out)
+    (!out.time.is_empty()).then_some(out)
 }
 
 /// How many runs the store keeps; the oldest goes for a newer one.
@@ -815,6 +901,39 @@ pub fn scaled_speeds(chart: &TorqueSpeed, factor: f64) -> TorqueSpeed {
 
 #[cfg(test)]
 mod tests {
+    /// A signed torque goes through zero midway. A later missing
+    /// value cannot invalidate the exact sample just before it.
+    #[test]
+    fn scene_overlays_use_displayed_time_even_on_rewind() {
+        let mut history = super::History::new(4);
+        for row in [[0., -4.], [1., 4.], [2., f64::NAN], [3., 8.]] {
+            history.push(&row);
+        }
+        for t in [-1., 1.5, 2., 4., f64::NAN] {
+            assert_eq!(history.value_at(t, 1), None);
+        }
+        for (t, v) in [(1., 4.), (0.5, 0.), (0.25, -2.), (0., -4.)] {
+            assert_eq!(history.value_at(t, 1), Some(v));
+        }
+    }
+
+    /// t=102 is a gap and 103 falls between the bucket extrema.
+    #[test]
+    fn zoom_reads_raw_samples_at_their_exact_times() {
+        let calls = std::cell::Cell::new(0);
+        let sample = |i: usize| {
+            calls.set(calls.get() + 1);
+            [i as f64, if i == 102 { f64::NAN } else { (i % 10) as f64 }]
+        };
+        let first = |t: f64| t.ceil() as usize;
+        let trace = super::Trace::detail(60000, [101., 104.], first, sample).unwrap();
+        assert_eq!(
+            trace.segments().collect::<Vec<_>>(),
+            [&[[100., 0.], [101., 1.]][..], &[[103., 3.], [104., 4.], [105., 5.]][..]]
+        );
+        assert_eq!(calls.get(), 6);
+        assert!(super::Trace::detail(60000, [0., 59999.], first, sample).is_none());
+    }
     use super::*;
 
     /// Followed frame by frame, a trace is what it is worked out from the whole window at once, with samples that are no
@@ -844,8 +963,14 @@ mod tests {
             assert_eq!((drawn(f64::min, f64::INFINITY), drawn(f64::max, f64::NEG_INFINITY)), (min, max));
             let stats = trace.stats.unwrap();
             assert_eq!((stats.min, stats.max), (min, max));
-            let rms = (values().map(|v| v * v).sum::<f64>() / values().count() as f64).sqrt();
-            assert!((stats.rms - rms).abs() < 1e-12 || (stats.rms.is_nan() && rms.is_nan()));
+            let finite = || values().filter(|v| v.is_finite());
+            let rms = (finite().map(|v| v * v).sum::<f64>() / finite().count() as f64).sqrt();
+            assert!((stats.rms - rms).abs() < 1e-12);
+            for segment in trace.segments() {
+                let block = |t: f64| ((t * 1000.0).round() as u64 + 971) / 977;
+                assert_eq!(block(segment[0][0]), block(segment.last().unwrap()[0]));
+                assert!(segment.iter().all(|p| p[1].is_finite()));
+            }
             sizes.insert(followed.every);
         }
         assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [1, 4, 8, 16]);

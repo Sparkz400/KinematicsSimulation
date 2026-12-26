@@ -298,10 +298,11 @@ def bode(
 def tuning(config: Config, *, size: float = 0.001, amplitude: float = 0.0005) -> dict[str, Any]:
     """Per axis: axis, rise_time_s, overshoot, settling_time_s, bandwidth_hz (NaN where none below 200 Hz)."""
 
-def margins(config: Config, *, bands: bool = False) -> dict[str, Any]:
+def margins(config: Config, *, bands: bool = False, all_poses: bool = False) -> dict[str, Any]:
     """Per run and motor the velocity loop's margins: run, motor, crossover_hz, phase_margin_deg, gain_margin_db,
     peak_sensitivity, peak_frequency_hz, ok. crossover_hz and phase_margin_deg are NaN without a gain crossover in the
-    band (not measurable; ok then judges the gain margin alone)."""
+    band (not measurable; ok then judges the gain margin alone). With all_poses, test both endpoints of each
+    bound at each cycle pose, also without friction. ok then includes the tuning targets, stable remains separate."""
 
 def faults(config: Config) -> dict[str, list[Any]]:
     """Every part and kind of fault the machine takes: part, kind, ok (the config takes it) and reason (why not, else "").
@@ -412,10 +413,13 @@ def global_sensitivity(
 def replay(
     config: Config, *, trace_file: str | PathLike[str], map_file: str | PathLike[str] | None = None
 ) -> dict[str, Any]:
-    """A trace's setpoints through the simulator: per motor the torque and following error apart, and overlay."""
+    """Replay the setpoints and return the overlay and per-motor residuals. Rotary limits use torque_*_nm
+    and following_error_*_rad, linear ones force_*_n and following_error_*_m. In mixed machines
+    inapplicable RMS and peak cells are NaN."""
 
 def compare(config: Config, *, effect: str, signals: Sequence[str] | None = None) -> dict[str, Any]:
-    """The cycle with effects.<effect> on and off: time, <id>.on, <id>.off, and differences."""
+    """Compare both runs at the covered on-run timestamps. Returns time, <id>.on, <id>.off,
+    differences, matched_samples, on_samples and off_samples."""
 
 def why(config: Config, *, lang: Literal["en", "de"] = "en") -> dict[str, Any]:
     """Where the cycle's time goes ("shares"), how it stands ("base"), the single changes that help most ("levers", each

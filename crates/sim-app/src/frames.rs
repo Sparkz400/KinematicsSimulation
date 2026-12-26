@@ -38,6 +38,58 @@ pub struct FrameTimes {
     render: Arc<AtomicU64>,
 }
 
+/// Median and nearest-rank percentiles. Shared with the GPU benchmark.
+pub fn frame_times(sorted: &[f64]) -> (f64, f64, f64) {
+    let count = sorted.len();
+    let median = (sorted[(count - 1) / 2] + sorted[count / 2]) / 2.;
+    let percentile = |p: usize| sorted[(count * p).div_ceil(100) - 1];
+    (median, percentile(95), percentile(99))
+}
+
+pub const BUDGET_MS: f64 = 1000. / 60.;
+
+pub fn late_frames(ms: impl Iterator<Item = f64>) -> (usize, usize) {
+    let (mut count, mut streak, mut worst) = (0, 0, 0);
+    for t in ms {
+        if t > BUDGET_MS {
+            count += 1;
+            streak += 1;
+            worst = worst.max(streak);
+        } else {
+            streak = 0;
+        }
+    }
+    (count, worst)
+}
+
+/// Ignore single stalls. Once reduced, keep the same render targets until
+/// the run pauses to avoid alternating allocations and visible changes.
+#[derive(Default)]
+pub struct Adaptive {
+    running: bool,
+    consecutive: usize,
+    recent: u32,
+    pub reduced: bool,
+}
+
+impl Adaptive {
+    fn observe(&mut self, enabled: bool, ms: f64) {
+        if !enabled {
+            *self = Self::default();
+        } else if !self.running {
+            // The interval ending at the first running frame belongs to the
+            // paused view (possibly a long export or a window resize).
+            self.running = true;
+        } else if !self.reduced {
+            self.consecutive = if ms > BUDGET_MS * 1.1 { self.consecutive + 1 } else { 0 };
+            // Some views stay just below the first threshold with occasional fast
+            // frames. Count 5 % overruns in a rolling 30-frame mask as well.
+            self.recent = ((self.recent << 1) | u32::from(ms > 17.5)) & ((1 << 30) - 1);
+            self.reduced = self.consecutive >= 12 || self.recent.count_ones() >= 24;
+        }
+    }
+}
+
 impl FrameTimes {
     /// Forgets the frames so far.
     pub fn clear(&mut self) {
@@ -54,7 +106,8 @@ impl FrameTimes {
             std::array::from_fn(|part| {
                 let mut times: Vec<f64> = self.rows.iter().map(|row| row[part]).collect();
                 times.sort_by(f64::total_cmp);
-                SHARES.map(|(share, _)| times[((times.len() - 1) as f64 * share).ceil() as usize])
+                let (median, p95, p99) = frame_times(&times);
+                [median, p95, p99, times[times.len() - 1]]
             })
         })
     }
@@ -65,12 +118,18 @@ impl FrameTimes {
 }
 
 /// A frame begins: the one before is complete.
-fn begin(mut times: ResMut<FrameTimes>) {
+fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>) {
     let times = &mut *times;
     let now = Instant::now();
     if let Some(started) = times.started.replace(now) {
         times.now[0] = now.duration_since(started).as_secs_f64() * 1e3;
         times.now[5] = times.render.load(Relaxed) as f64 / 1e3;
+        let enabled = state.overlays.adaptive
+            && state.overlays.quality == stage::Quality::High
+            && !state.model.paused
+            && state.posed.is_none()
+            && !live::on(&state);
+        state.adaptive.observe(enabled, times.now[0]);
         times.rows.push_back(times.now);
         let over = times.rows.len().saturating_sub(KEPT);
         times.rows.drain(..over);
@@ -138,6 +197,8 @@ pub fn show(ui: &mut egui::Ui, times: &FrameTimes, tr: &dyn Fn(&str) -> String) 
             ui.end_row();
         }
     });
+    let (late, streak) = late_frames(times.rows.iter().map(|r| r[0]));
+    ui.weak(format!("{} {late}/{} · {} {streak}", tr("ui-frames-late"), times.len(), tr("ui-frames-streak")));
 }
 
 /// The same table for the terminal.
@@ -155,14 +216,47 @@ pub fn text(times: &FrameTimes, title: &str, tr: &dyn Fn(&str) -> String) -> Str
 mod tests {
     use super::*;
 
-    /// By hand: of 1 to 100 ms half took up to 51 (the first at or past the middle), 95 % up to 96, 99 % up to 100 and
-    /// the worst 100.
+    #[test]
+    fn stalls_are_counted_in_time_order_and_quality_recovers_at_rest() {
+        assert_eq!(late_frames([18., BUDGET_MS, 20., 22., 17., 10., 19.].into_iter()), (5, 3));
+        let mut a = Adaptive::default();
+        a.observe(true, 2000.); // A pause cannot use up one of the twelve frames.
+        for _ in 0..11 {
+            a.observe(true, 20.);
+        }
+        assert!(!a.reduced);
+        a.observe(true, 20.);
+        a.observe(true, 8.);
+        assert!(a.reduced);
+        a.observe(false, 20.);
+        assert!(!a.reduced);
+    }
+
+    #[test]
+    fn sustained_small_overruns_reduce_quality_but_vsync_jitter_does_not() {
+        let mut a = Adaptive::default();
+        for i in 0..600 {
+            a.observe(true, if i % 2 == 0 { 17. } else { 18. });
+        }
+        assert!(!a.reduced);
+        a.observe(false, 0.);
+        a.observe(true, 2000.);
+        for i in 0..30 {
+            a.observe(true, if i % 5 == 0 { 16. } else { 18. });
+            assert_eq!(a.reduced, i == 29);
+        }
+        a.observe(false, 20.);
+        a.observe(true, 18.);
+        assert!(!a.reduced);
+    }
+
+    /// The middle pair is 50 and 51. The 95th and 99th samples are 95 and 99.
     #[test]
     fn the_shares_are_of_the_sorted_times() {
         let mut times = FrameTimes::default();
         assert!(times.table().is_none());
         times.rows.extend((1..=100).rev().map(|ms| [f64::from(ms); 6]));
-        assert_eq!(times.table().unwrap()[0], [51.0, 96.0, 100.0, 100.0]);
+        assert_eq!(times.table().unwrap()[0], [50.5, 95.0, 99.0, 100.0]);
         times.clear();
         assert_eq!(times.len(), 0);
     }

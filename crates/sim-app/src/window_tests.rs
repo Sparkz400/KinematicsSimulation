@@ -625,6 +625,12 @@ fn a_drag_that_starts_on_a_panel_does_not_turn_the_camera() {
     let exaggerate = slider.rect.center();
     d.drag(MouseButton::Left, Vec2::new(exaggerate.x, exaggerate.y), Vec2::new(300.0, 100.0), 10);
     d.wait("the slider moved", |d| d.state().model.exaggeration > 1.0);
+    d.settle();
+    let model = &d.state().model;
+    let label =
+        model.tr.tr_arg("ui-view-real-scale", &sim_app::numbers::shown(&model.exaggeration.to_string())).to_string();
+    d.click(Role::Button, &label);
+    d.wait("true scale", |d| d.state().model.exaggeration == 1.0);
     assert_eq!((d.state().orbit.yaw, d.state().orbit.pitch), (yaw, pitch));
 }
 
@@ -1398,7 +1404,9 @@ fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
     let store = d.app.world().resource::<GizmoConfigStore>();
     let (planned, travelled) =
         (store.config::<PlanLine>().0, store.config::<bevy::gizmos::config::DefaultGizmoConfigGroup>().0);
-    assert!(planned.depth_bias > travelled.depth_bias && planned.line.width > travelled.line.width);
+    let edge = store.config::<TrailEdge>().0;
+    assert!(planned.depth_bias > edge.depth_bias && edge.depth_bias > travelled.depth_bias);
+    assert!(planned.line.width > edge.line.width && edge.line.width > travelled.line.width);
     // The other palette is of the lines already drawn too, with the machine at a stand.
     d.state_mut().model.set_paused(true);
     d.state_mut().overlays.trail = ui::TrailColor::Plain;
@@ -1407,13 +1415,14 @@ fn a_path_from_a_file_is_planned_run_and_drawn_as_two_lines() {
         d.state_mut().themed = false;
         d.frames(100);
         let color = |of: &trail::LineOf| match of {
-            trail::LineOf::Travelled => ui::measured(),
-            _ => ui::planned(),
+            trail::LineOf::Travelled => palette(ui::measured()),
+            trail::LineOf::Edge => TRAIL_EDGE,
+            _ => palette(ui::planned()),
         };
         let world = d.app.world_mut();
         let mut lines = world.query::<(&Gizmo, &trail::LineOf)>();
         let assets = world.resource::<Assets<GizmoAsset>>();
-        let drawn = lines.iter(world).map(|(line, of)| (assets.get(&line.handle).unwrap(), palette(color(of))));
+        let drawn = lines.iter(world).map(|(line, of)| (assets.get(&line.handle).unwrap(), color(of)));
         let drawn: Vec<_> = drawn.map(|(line, color)| (line.buffer().strip_colors[0].with_alpha(1.0), color)).collect();
         assert!(drawn.len() > 1);
         drawn.iter().for_each(|(own, color)| assert_eq!(*own, LinearRgba::from(*color), "{distinct}"));

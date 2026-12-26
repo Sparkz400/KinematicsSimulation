@@ -302,7 +302,7 @@ const FRICTION_SWITCHES: [&str; 5] = [
 
 /// `cfg` with the friction off as `FRICTION_SWITCHES` say (the motors' and the first other kind the config has), or None
 /// where it is off already.
-fn without_friction(cfg: &Config) -> Result<Option<Config>, ConfigError> {
+pub(crate) fn without_friction(cfg: &Config) -> Result<Option<Config>, ConfigError> {
     let other = FRICTION_SWITCHES[1..].iter().find(|key| cfg.bool(key).is_ok());
     let mut off = cfg.clone();
     let mut changed = false;

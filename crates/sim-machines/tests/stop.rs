@@ -9,6 +9,42 @@ use sim_components::StopCategory;
 use sim_components::stop::{Moment, study};
 use sim_core::MachineEntry;
 
+/// NRK050-02-3 prints 11 N m continuous, 17.5 peak, 22.5 in an emergency.
+/// The largest magnitude among -21, 22.5 and 12 is exactly at the emergency limit.
+/// A hand-defined replacement, even one of the same ratio, has no published limit.
+#[test]
+fn gearbox_stops_use_the_emergency_column_and_never_the_cycle_rating() {
+    use sim_components::stop::{GearPeak, gear_findings};
+    let entry = sim_machines::find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    let mut found = study(entry, &cfg, StopCategory::One, 4).unwrap();
+    assert!(found.stops.iter().any(|s| s.gear[0].is_some_and(|p| p.torque > 0.0 && p.after >= 0.0)));
+    let machine = (entry.build)(&cfg).unwrap();
+    let row = |study: &sim_components::stop::Study, cfg: &sim_core::Config| {
+        let resolved = sim_components::catalog::resolve(entry, cfg).unwrap();
+        gear_findings(study, cfg, &resolved, machine.motors()).unwrap().remove(0)
+    };
+    assert_eq!(row(&found, &cfg).ok, None);
+    cfg.set_text("parts.gearbox = \"NRK050-02-3\"").unwrap();
+    found.stops.truncate(3);
+    for (s, torque) in found.stops.iter_mut().zip([21., 22.5, 12.]) {
+        s.gear[0] = Some(GearPeak { torque, after: 0.1 });
+        s.ended = true;
+        s.hard_stop = false;
+    }
+    let peak = row(&found, &cfg);
+    assert_eq!((peak.value, peak.limit, peak.ok), (22.5, Some(22.5), Some(true)));
+    let mut partial = found.clone();
+    partial.stops[1].gear.clear();
+    assert_ne!(row(&partial, &cfg).ok, Some(true));
+    found.stops[0].gear[0].as_mut().unwrap().torque = 22.51;
+    assert_eq!(row(&found, &cfg).ok, Some(false));
+    found.stops[0].gear[0].as_mut().unwrap().torque = 1.;
+    found.stops[0].ended = false;
+    assert_eq!(row(&found, &cfg).ok, Some(false));
+    assert_eq!(sim_components::catalog::emergency_torque(&cfg, "m", 5.), None);
+}
+
 fn the_stop_study_reports_the_worst_stop_on_every_machine(entry: &MachineEntry) {
     let found = study(entry, &entry.config(), StopCategory::One, 0).unwrap();
     let id = entry.id;

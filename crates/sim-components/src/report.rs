@@ -152,6 +152,7 @@ pub struct Plot {
     pub x_label: String,
     pub y_label: String,
     /// Name, points, and whether they are drawn as dots (operating points) rather than a line.
+    /// A non-finite point breaks the line without starting a new series.
     pub series: Vec<(String, Vec<[f64; 2]>, bool)>,
 }
 
@@ -319,36 +320,46 @@ pub fn make(
     blocks.push(Block::Heading(t("report-cycle")));
     blocks.push(Block::Text(t("report-cycle-text")));
     let column = |id: String| signals.iter().position(|s| s.id == id);
-    let series = |quantity: &str| -> Vec<(String, Vec<[f64; 2]>, bool)> {
-        motors
-            .iter()
-            .filter_map(|m| {
-                column(format!("motor.{}.{quantity}", m.id))
-                    .map(|c| (m.id.to_string(), rows.iter().map(|r| [r[0], r[c]]).collect(), false))
-            })
-            .collect()
-    };
-    blocks.push(Block::Plot(Plot {
-        title: t("report-plot-torque"),
-        x_label: "t [s]".into(),
-        y_label: "M [N m]".into(),
-        series: series("torque"),
-    }));
-    blocks.push(Block::Plot(Plot {
-        title: t("report-plot-speed"),
-        x_label: "t [s]".into(),
-        y_label: "n [1/min]".into(),
-        series: series("speed")
-            .into_iter()
-            .map(|(n, p, d)| (n, p.iter().map(|q| [q[0], q[1] * 60.0 / std::f64::consts::TAU]).collect(), d))
-            .collect(),
-    }));
+    // Keep forces separate from shaft torques, including mixed machines.
+    let load_axis = |linear| if linear { "F [N]" } else { "M [N m]" };
+    let speed_axis = |linear| if linear { "v [m/s]" } else { "n [1/min]" };
+    let speed_scale = |linear| if linear { 1. } else { 60. / std::f64::consts::TAU };
+    for linear in [false, true] {
+        let series = |quantity: &str, scale: f64| -> Vec<(String, Vec<[f64; 2]>, bool)> {
+            motors
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| sim.machine.motor_linear(*k) == linear)
+                .filter_map(|(_, m)| {
+                    column(format!("motor.{}.{quantity}", m.id))
+                        .map(|c| (m.id.to_string(), rows.iter().map(|r| [r[0], r[c] * scale]).collect(), false))
+                })
+                .collect()
+        };
+        let loads = series("torque", 1.);
+        if loads.is_empty() {
+            continue;
+        }
+        blocks.push(Block::Plot(Plot {
+            title: t(if linear { "report-plot-force" } else { "report-plot-torque" }),
+            x_label: "t [s]".into(),
+            y_label: load_axis(linear).into(),
+            series: loads,
+        }));
+        blocks.push(Block::Plot(Plot {
+            title: t(if linear { "report-plot-velocity" } else { "report-plot-speed" }),
+            x_label: "t [s]".into(),
+            y_label: speed_axis(linear).into(),
+            series: series("speed", speed_scale(linear)),
+        }));
+    }
     // Per motor its operating points against its own drive's torque-speed chart (`charts::torque_speed`), the points in
     // four quarters of the cycle's time, with the RMS point; then the tool's error, the torque split and the utilisation.
     let columns: Vec<Vec<f64>> = (0..signals.len()).map(|i| rows.iter().map(|r| r[i]).collect()).collect();
-    let rpm = 60.0 / std::f64::consts::TAU;
-    let in_rpm = |line: &[[f64; 2]]| line.iter().map(|p| [p[0] * rpm, p[1]]).collect::<Vec<_>>();
     for (k, m) in motors.iter().enumerate() {
+        let linear = sim.machine.motor_linear(k);
+        let rpm = speed_scale(linear);
+        let in_rpm = |line: &[[f64; 2]]| line.iter().map(|p| [p[0] * rpm, p[1]]).collect::<Vec<_>>();
         let drive = sim.control.drive_params_of(k);
         let get = |name: &str| column(format!("motor.{}.{name}", m.id)).map(|c| columns[c].as_slice());
         let (Some(speed), Some(torque)) = (get("speed"), get("torque")) else { continue };
@@ -360,6 +371,10 @@ pub fn make(
                 (format!("{}–{} %", q * 25, (q + 1) * 25), points, true)
             })
             .collect();
+        let samples: Vec<_> = speed.iter().zip(torque).map(|(&w, &t)| [w, t]).collect();
+        for (name, [w, tau]) in chart.closest(&samples) {
+            series.push((format!("{} · {}", t("charts-nearest"), t(name)), vec![[w * rpm, tau]], true));
+        }
         let [w, rms] = charts::rms_point(speed, torque);
         series.push((t("charts-rms-point"), vec![[w * rpm, rms]], true));
         for (key, lines) in
@@ -374,9 +389,14 @@ pub fn make(
             }
         }
         blocks.push(Block::Plot(Plot {
-            title: format!("{} · {} ({:.0} V)", motor_name(Some(k)), t("report-plot-curve"), chart.dc_voltage),
-            x_label: "n [1/min]".into(),
-            y_label: "M [N m]".into(),
+            title: format!(
+                "{} · {} ({:.0} V)",
+                motor_name(Some(k)),
+                t(if linear { "report-plot-force-curve" } else { "report-plot-curve" }),
+                chart.dc_voltage
+            ),
+            x_label: speed_axis(linear).into(),
+            y_label: load_axis(linear).into(),
             series,
         }));
     }
@@ -421,9 +441,13 @@ pub fn make(
                 })
                 .collect();
             blocks.push(Block::Plot(Plot {
-                title: format!("{} · {}", motor_name(Some(k)), t("charts-torque-split")),
+                title: format!(
+                    "{} · {}",
+                    motor_name(Some(k)),
+                    t(if sim.machine.motor_linear(k) { "charts-force-split" } else { "charts-torque-split" })
+                ),
                 x_label: "t [s]".into(),
-                y_label: "M [N m]".into(),
+                y_label: load_axis(sim.machine.motor_linear(k)).into(),
                 series,
             }));
         }
@@ -790,7 +814,8 @@ fn tick(value: f64, step: f64) -> String {
 
 fn marks(plot: &Plot, w: f64, h: f64) -> Vec<Mark> {
     let (left, right, top, bottom) = (52.0, w - 10.0, 34.0, h - 40.0);
-    let all = || plot.series.iter().flat_map(|s| s.1.iter());
+    let valid = |p: &[f64; 2]| p[0].is_finite() && p[1].is_finite();
+    let all = || plot.series.iter().flat_map(|s| s.1.iter()).filter(|p| valid(p));
     let range = |i: usize| {
         let (lo, hi) = all().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[i]), hi.max(p[i])));
         if lo.is_finite() && hi > lo {
@@ -829,15 +854,18 @@ fn marks(plot: &Plot, w: f64, h: f64) -> Vec<Mark> {
         let color = COLORS[i.min(COLORS.len() - 1)];
         // At most about 800 points a series: a cycle sampled each millisecond would make the PDF large for nothing. The
         // lowest and highest of each stretch stay, so that a peak one sample wide still shows.
-        let shown: Vec<[f64; 2]> = if *dots {
-            points.iter().step_by((points.len() / 800).max(1)).map(at).collect()
-        } else {
-            peak_keeping(points.len(), |i| points[i], 400).iter().map(at).collect()
-        };
         if *dots {
-            out.extend(shown.into_iter().map(|p| Mark::Dot(p, color)));
+            out.extend(charts::scatter(points, 800).iter().filter(|p| valid(p)).map(|p| Mark::Dot(at(p), color)));
         } else {
-            out.push(Mark::Line(shown, color, 1.0));
+            for segment in points.split(|p| !valid(p)).filter(|s| !s.is_empty()) {
+                if let [point] = segment {
+                    out.push(Mark::Dot(at(point), color));
+                } else {
+                    let buckets = (400 * segment.len() / points.len()).max(1);
+                    let shown = peak_keeping(segment.len(), |i| segment[i], buckets);
+                    out.push(Mark::Line(shown.iter().map(at).collect(), color, 1.0));
+                }
+            }
         }
         out.push(Mark::Line(vec![[legend, h - 6.0], [legend + 14.0, h - 6.0]], color, 2.0));
         out.push(Mark::Text([legend + 18.0, h - 3.5], name.clone(), 7.0, 0.0));
@@ -1289,6 +1317,35 @@ impl std::fmt::Write for Bytes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_splits_the_saved_line_but_not_its_legend() {
+        let points = vec![[0., 0.], [1., 1.], [f64::NAN; 2], [3., 1.], [4., 0.]];
+        let plot = Plot {
+            title: String::new(),
+            x_label: String::new(),
+            y_label: String::new(),
+            series: vec![("signal".into(), points, false)],
+        };
+        let svg = plot.svg();
+        assert_eq!(svg.matches("signal").count(), 1);
+        assert_eq!(svg.matches("stroke-width=\"1\"").count(), 2);
+        assert!(!svg.contains("NaN"));
+    }
+
+    #[test]
+    fn exported_dots_keep_an_isolated_peak() {
+        let mut points = vec![[0.0, 0.0]; 1600];
+        points[1] = [1.0, 1.0];
+        let plot = Plot {
+            title: String::new(),
+            x_label: String::new(),
+            y_label: String::new(),
+            series: vec![(String::new(), points, true)],
+        };
+        // Both axes run from 0 to 1, so the one peak reaches the top right of the plot.
+        assert!(marks(&plot, 720.0, 300.0).iter().any(|m| matches!(m, Mark::Dot([710.0, 34.0], _))));
+    }
 
     /// The ids of an `error-cycle-fails-already` detail become the labels, each once, joined by "; "; a linear motor's speed
     /// has its own unit, and an id with no label stays as it is.

@@ -169,6 +169,15 @@ impl LoopMargins {
     }
 }
 
+impl LoopMargins {
+    /// The same acceptance rule as tuning. Stability alone is insufficient.
+    pub fn meets_targets(&self, targets: &crate::tune::Targets) -> bool {
+        self.stable()
+            && (self.phase_margin_deg.is_nan() || self.phase_margin_deg >= targets.phase_margin_deg)
+            && self.gain_margin_db >= targets.gain_margin_db
+    }
+}
+
 /// Margins from an open-loop response, between neighbouring points interpolated linearly in log |L| and in the
 /// unwrapped phase. Points too far apart (more than 180 degrees of phase between them) can miss a sharp resonance.
 /// A point without a measurement (NaN) makes the margins not valid (and NaN).
@@ -502,7 +511,7 @@ pub fn velocity_loop_margins(
     cfg: &Config,
     bounds: &[(String, f64, f64)],
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
-    margins_of(entry, cfg, bounds, true)
+    margins_of(entry, cfg, bounds, true, None)
 }
 
 /// `velocity_loop_margins` without the margin across the play (`play_margin_db` NaN), which is told and not judged and
@@ -513,7 +522,36 @@ pub fn judged_loop_margins(
     cfg: &Config,
     bounds: &[(String, f64, f64)],
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
-    margins_of(entry, cfg, bounds, false)
+    margins_of(entry, cfg, bounds, false, None)
+}
+
+/// All cycle poses with the payload at arrival, each at nominal and at both
+/// ends of each individual bound. Repeat without friction as the tuner does.
+/// Only one pose's response histories need to be resident at a time.
+pub fn margin_sweep(
+    entry: &MachineEntry,
+    cfg: &Config,
+    bounds: &[(String, f64, f64)],
+) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
+    let mut out = Vec::new();
+    let off = crate::tune::without_friction(cfg)?;
+    for (prefix, config) in std::iter::once(("", cfg)).chain(off.as_ref().map(|c| ("friction=off ", c))) {
+        for (index, (pose, payload)) in margin_states(config)?.into_iter().enumerate() {
+            check_cancelled();
+            let at = at_pose(config, &pose, payload)?;
+            let name = pose_name(&pose, payload);
+            for (bound, margins) in margins_of(entry, &at, bounds, true, Some(index))? {
+                out.push((format!("{prefix}{name} {bound}").trim_end().to_owned(), margins));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn pose_name(pose: &[f64], payload: bool) -> String {
+    let text: Vec<String> = pose.iter().map(|x| format!("{x}")).collect();
+    let off = if payload { "" } else { " effects.payload=false" };
+    format!("start.pose=[{}]{off}", text.join(" "))
 }
 
 fn margins_of(
@@ -521,16 +559,17 @@ fn margins_of(
     cfg: &Config,
     bounds: &[(String, f64, f64)],
     told: bool,
+    only_pose: Option<usize>,
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
     let mut runs = vec![(String::new(), cfg.clone())];
-    let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
-    for (pose, &payload) in poses.iter().zip(&payloads).skip(1) {
-        let text: Vec<String> = pose.iter().map(|x| format!("{x}")).collect();
-        let off = if payload { "" } else { " effects.payload=false" };
-        runs.push((format!("start.pose=[{}]{off}", text.join(" ")), at_pose(cfg, pose, payload)?));
+    if only_pose.is_none() {
+        for (pose, payload) in margin_states(cfg)?.into_iter().skip(1) {
+            runs.push((pose_name(&pose, payload), at_pose(cfg, &pose, payload)?));
+        }
     }
+    let pose_count = runs.len();
     for (path, low, high) in bounds {
         for value in [low, high] {
             let mut changed = cfg.clone();
@@ -644,7 +683,7 @@ fn margins_of(
         .into_iter()
         .enumerate()
         .map(|(run, (name, _))| {
-            let pose = if run < poses.len() { run } else { 0 };
+            let pose = only_pose.unwrap_or(if run < pose_count { run } else { 0 });
             let margins = (0..motors).map(|motor| LoopMargins {
                 hammering: starts[run].hammering.get(motor).copied().flatten().map(|h| Hammering { pose, ..h }),
                 ..measured[as_measured[run * motors + motor]].0

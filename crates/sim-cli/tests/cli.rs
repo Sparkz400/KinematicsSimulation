@@ -1170,7 +1170,17 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         for (k, motor) in summary.iter().enumerate() {
             // Per motor the overlay has measured and simulated torque, speed and following error.
             let largest = |column: usize| rows.iter().map(|r| r[1 + 6 * k + column].abs()).fold(0.0, f64::max);
-            let value = |column: usize| motor[column].parse::<f64>().unwrap();
+            // Mixed machines have two sets of four columns. Only the matching units may have a value.
+            let offset = if motor.len() == 9 {
+                let linear = sim.machine.motor_linear(k);
+                let unused = if linear { 1..5 } else { 5..9 };
+                assert!(motor[unused].iter().all(String::is_empty));
+                if linear { 4 } else { 0 }
+            } else {
+                assert_eq!(motor.len(), 5);
+                0
+            };
+            let value = |column: usize| motor[column + offset].parse::<f64>().unwrap();
             for (rms, peak, measured) in [(value(1), value(2), largest(0)), (value(3), value(4), largest(4))] {
                 assert!(
                     rms < 0.005 * measured && peak < 0.05 * measured,
@@ -2155,7 +2165,7 @@ fn compare(entry: &'static sim_core::MachineEntry) {
         assert_eq!(lines.len(), 1 + found.on.len().min(found.off.len()));
         let (on, off) = (&found.on[100], &found.off[100]);
         let (t, p) = (place(&torque), place(&position));
-        assert_eq!(lines[101], format!("{:.4},{:.9e},{:.9e},{:.9e},{:.9e}", on[0], on[t], off[t], on[p], off[p]));
+        assert_eq!(lines[101], format!("{},{:.9e},{:.9e},{:.9e},{:.9e}", on[0], on[t], off[t], on[p], off[p]));
         let (peak, rms) = found.difference(t);
         let written = std::fs::read_to_string(&differences).unwrap();
         assert_eq!(written.lines().nth(1).unwrap(), format!("{torque},{torque_unit},{peak:.6e},{rms:.6e}"));
@@ -3580,13 +3590,20 @@ fn the_commissioning_commands_do_their_work() {
 
     let plan = cli(&["measure", first, "--plan", &file("runs")]);
     assert!(plan.status.success(), "{}", text(&plan.stderr));
-    // The shorter run alone, for both: how well a match does is tested where it is computed.
+    // A copy of the shorter run cannot serve as its own check.
     let (way, trace, new) = (file("runs/check-tool.csv"), file("check.csv"), file("new.toml"));
     // Driven empty, as the instructions say.
     let heavier = ["--set", "mass.carriage_kg=5", "--set", "effects.payload=false"];
     let ran = cli(&[&["run", first], &heavier[..], &["--trajectory", &way, "--out", &trace]].concat());
     assert!(ran.status.success(), "{}", text(&ran.stderr));
-    let matched = cli(&["measure", first, "--trace", &trace, "--check", &trace, "--write", &new]);
+    let reused = cli(&["measure", first, "--trace", &trace, "--check", &trace, "--write", &new]);
+    assert_eq!(reused.status.code(), Some(2));
+    assert!(!std::path::Path::new(&new).exists());
+    let fit = file("training.csv");
+    let training = file("runs/fit-tool.csv");
+    let ran = cli(&[&["run", first], &heavier[..], &["--trajectory", &training, "--out", &fit]].concat());
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let matched = cli(&["measure", first, "--trace", &fit, "--check", &trace, "--write", &new]);
     assert_judged(&matched);
     let config = sim_core::Config::parse(&std::fs::read_to_string(&new).unwrap()).unwrap();
     assert!((config.f64("mass.carriage_kg").unwrap() - 5.0).abs() < 0.05, "{}", text(&matched.stdout));

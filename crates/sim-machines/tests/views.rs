@@ -9,6 +9,42 @@ use sim_components::analysis::{compare_configs, compare_effect};
 use sim_core::{Config, MachineEntry, Scene};
 use sim_machines::MACHINES;
 
+#[test]
+fn an_interrupted_cycle_is_not_a_completed_recording() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let mut cfg = edited(
+        entry,
+        &[
+            "effects.drive_monitoring = true",
+            "drive.torque_band = 0.05",
+            "drive.torque_feedforward_model = \"inertia\"",
+        ],
+    );
+    sim_components::set_config_text(
+        entry,
+        &mut cfg,
+        r#"fault = [{ part = "guide", kind = "friction", severity = 1.0, start_s = 0.5 }]"#,
+    )
+    .unwrap();
+    let recorded = sim_components::analysis::record_cycle(entry, &cfg);
+    assert!(matches!(recorded, Err(sim_core::ConfigError::Part("error-drive-tripped", _))));
+}
+
+#[test]
+fn cycle_comparisons_require_overlap_and_interpolate_in_time() {
+    use sim_components::analysis::Comparison;
+    let mut c = Comparison {
+        signals: vec![],
+        on: vec![vec![0., 10.], vec![1., 5.], vec![2., 4.], vec![3., 9.]],
+        off: vec![vec![0.5, 1.], vec![2.5, 5.]],
+    };
+    // The second signal is 2t. Only t = 1 and 2 overlap. Errors 3 and 0.
+    assert_eq!(c.difference(1), (3., 4.5_f64.sqrt()));
+    c.off.clear();
+    let (peak, rms) = c.difference(1);
+    assert!(peak.is_nan() && rms.is_nan());
+}
+
 fn edited(entry: &MachineEntry, edits: &[&str]) -> Config {
     let mut cfg = entry.config();
     for edit in edits {
@@ -394,4 +430,24 @@ fn a_shipped_machine_shows_the_stress_in_its_rods() {
         assert!((1e4..5e8).contains(&top), "{}: {top} Pa", entry.id);
     }
     assert_eq!(rods, 18);
+}
+
+/// A direct linear drive's speed is the translator's velocity. Multiplying
+/// it by 60/(2 pi) would invent an angular speed and change the plotted number.
+#[test]
+fn the_linear_report_keeps_force_and_velocity_in_si_units() {
+    use sim_components::report::{Block, make};
+    let entry = sim_machines::find("mover-track").unwrap();
+    let cfg = entry.config();
+    let tr = sim_machines::translations("en", entry);
+    let report = make(entry, entry.default_config, "", &cfg, &cfg, [false, false], &tr).unwrap();
+    let plots: Vec<_> =
+        report.blocks.iter().filter_map(|b| if let Block::Plot(p) = b { Some(p) } else { None }).collect();
+    let speeds = plots.iter().find(|p| p.y_label == "v [m/s]").unwrap();
+    let curve = plots.iter().find(|p| p.y_label == "F [N]" && p.x_label == "v [m/s]").unwrap();
+    let fastest = |points: &[[f64; 2]], k: usize| points.iter().map(|p| p[k].abs()).fold(0., f64::max);
+    let top = fastest(&speeds.series[0].1, 1);
+    assert!(top > 0.);
+    assert_eq!(top, curve.series[..4].iter().map(|s| fastest(&s.1, 0)).fold(0., f64::max));
+    assert!(plots.iter().all(|p| p.y_label != "M [N m]" && p.y_label != "n [1/min]"));
 }

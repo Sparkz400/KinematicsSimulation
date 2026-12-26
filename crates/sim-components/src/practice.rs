@@ -82,7 +82,7 @@ pub fn study(
         Study::Safety => safety::study(entry, cfg, how.stops, worst),
         Study::Stop(category) => {
             let category = category.map_or_else(|| stop_category(cfg), Ok)?;
-            stop::findings(entry, cfg, category, how.stops, worst)
+            stop::findings_named(entry, named, cfg, category, how.stops, worst)
         }
         Study::Electrics => electrics::study(entry, named, cfg),
         Study::Networks => networks::study(entry, named, cfg),
@@ -141,7 +141,17 @@ pub fn banded(
     for run in runs {
         let run = run?;
         for row in &mut out.rows {
-            let Some(other) = run.get(row.quantity, &row.of) else { continue };
+            let other = run.get(row.quantity, &row.of);
+            if row.quantity == "stop_gearbox_peak" && other.and_then(|r| r.ok).is_none() {
+                if row.ok == Some(true) {
+                    row.ok = None;
+                }
+                let note = ("stop-gear-sample-missing", row.of.clone());
+                if !out.notes.contains(&note) {
+                    out.notes.push(note);
+                }
+            }
+            let Some(other) = other else { continue };
             let [low, high] = row.band.unwrap_or([row.value; 2]);
             // A run without a number (a stop that did not end) has no band to give: it shows as the highest.
             let highest = if high.is_nan() || other.value.is_nan() { f64::NAN } else { high.max(other.value) };

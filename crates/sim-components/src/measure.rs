@@ -213,6 +213,7 @@ fn changes(
     values: &[Value],
     measured: &Trace,
     now: &Trace,
+    diagnostics: Option<&mut Findings>,
 ) -> Result<Vec<Option<[f64; 2]>>, TraceError> {
     // Slopes over five rows each way: a setpoint recorded in steps of the bus's resolution is not smooth from row to row.
     const H: usize = 5;
@@ -286,6 +287,33 @@ fn changes(
             inverse_of(&gram, &trial).is_some_and(|inv| (0..trial.len()).all(|a| (0.999..=WEAK).contains(&inv[a][a])));
         if apart { trial } else { chosen }
     });
+    if let Some(report) = diagnostics {
+        // The fit uses the whole inverse Gram matrix. A pairwise cosine
+        // explains similar responses but is not a confidence interval.
+        let label = |j: usize| match &values[j] {
+            Value::Mass(path) => path.clone(),
+            Value::Constant(k) => format!("offset.{}", motors[*k]),
+            Value::Motor(Some(k), i) => format!("motor.{}.{}", motors[*k], KEYS[*i]),
+            Value::Motor(None, i) => format!("motor.{}", KEYS[*i]),
+        };
+        let mut omitted = Vec::new();
+        for j in (0..n).filter(|j| !of.contains(j)) {
+            omitted.push(label(j));
+            if let Some(&k) =
+                of.iter().filter(|_| live(j)).max_by(|&&a, &&b| gram[j][a].abs().total_cmp(&gram[j][b].abs()))
+            {
+                report.rows.push(Finding::new(
+                    "sensitivity_cosine",
+                    format!("{} / {}", label(j), label(k)),
+                    gram[j][k].clamp(-1., 1.),
+                    "1",
+                ));
+            }
+        }
+        if !omitted.is_empty() {
+            report.note("measure-omitted", omitted.join(", "));
+        }
+    }
     let mut out = vec![None; n];
     let Some(inverse) = inverse_of(&gram, &of) else { return Ok(out) };
     let right: Vec<f64> = of.iter().map(|&j| dot(&slopes[j], &off) / norm[j]).collect();
@@ -393,9 +421,24 @@ pub fn evaluate(
     fit: &Trace,
     checks: &[(String, Trace)],
 ) -> Result<Matched, TraceError> {
+    let count = (entry.build)(&catalog::resolve(entry, cfg)?)?.motors().len();
+    for trace in std::iter::once(fit).chain(checks.iter().map(|(_, t)| t)) {
+        trace.validate(count)?;
+    }
     let fit = &one_per_setpoint(fit);
     let checks: Vec<(String, Trace)> = checks.iter().map(|(name, t)| (name.clone(), one_per_setpoint(t))).collect();
     let checks = &checks[..];
+    for (i, (name, check)) in checks.iter().enumerate() {
+        // Compare the channels actually used, independently of paths, clock origins
+        // and optional controller columns. A copied run cannot validate its own fit.
+        if name.trim().is_empty()
+            || name == "fit"
+            || check.motors == fit.motors
+            || checks[..i].iter().any(|(n, t)| n == name || t.motors == check.motors)
+        {
+            return Err(TraceError { key: "error-measure-duplicate", detail: name.clone() });
+        }
+    }
     let mut cfg = catalog::resolve(entry, cfg)?;
     // The runs are driven empty; the cycle at the end has its payload again.
     let loaded = cfg.bool("effects.payload") == Ok(true);
@@ -447,9 +490,10 @@ pub fn evaluate(
     let mut errors = vec![None; values.len()];
     let mut left = vec![0.0; motors.len()];
     // Again from the corrected model, as long as it helps: the torques are not quite linear in the values.
-    for _ in 0..6 {
+    let mut found = Findings::new("measure-title");
+    for iteration in 0..6 {
         check_cancelled();
-        let found = changes(entry, &config, &motors, &values, fit, &closest)?;
+        let found = changes(entry, &config, &motors, &values, fit, &closest, (iteration == 0).then_some(&mut found))?;
         let mut trial = config.clone();
         let mut constant = left.clone();
         for (value, change) in values.iter().zip(&found) {
@@ -475,7 +519,6 @@ pub fn evaluate(
         (config, closest) = (cfg.clone(), first.clone());
     }
 
-    let mut found = Findings::new("measure-title");
     let unit = |k: usize, rotary: &'static str, line: &'static str| if linear[k] { line } else { rotary };
     let mut worst = vec![[0.0f64; 2]; motors.len()];
     let mut rejected = false;
@@ -487,10 +530,19 @@ pub fn evaluate(
         let (b, a) = (differences(measured, &before), differences(measured, &after));
         for (k, id) in motors.iter().enumerate() {
             let of = format!("{name} {id}");
-            let top = peak(&measured.motors[k].torque);
+            let top = measured.motors[k].torque.iter().map(|v| v.abs()).fold(0., f64::max);
+            if top == 0.0 {
+                return Err(TraceError { key: "error-measure-zero", detail: of });
+            }
             let load = unit(k, "N m", "N");
             let mut row = |f: Finding| found.rows.push(f);
+            let observed = &measured.motors[k].torque;
+            let predicted = &after.motors[k].torque;
+            let bias = predicted.iter().zip(observed).map(|(p, y)| p - y).sum::<f64>() / observed.len() as f64;
             row(Finding::new("torque_peak", of.clone(), top, load));
+            row(Finding::new("torque_rms_residual", of.clone(), a[k][0], load));
+            row(Finding::new("torque_peak_residual", of.clone(), a[k][1], load));
+            row(Finding::new("torque_bias", of.clone(), bias, load));
             row(Finding::new("torque_off_before", of.clone(), 100.0 * b[k][0] / top, "%"));
             // Only a recording the values were not taken from can say that the model got better; half a percent of the
             // peak is noise.
@@ -556,7 +608,7 @@ pub fn evaluate(
         config.set("effects.payload", true.into())?;
         found.note("measure-empty", "");
     }
-    // Whether the cycle's reserve covers it: twice the RMS error, some 95 % of what the torque is off by.
+    // Whether the cycle's reserve covers it: twice the RMS error, a design allowance without a coverage probability.
     let mut sim = Sim::new(entry, &config)?;
     if let Ok(load) = analyse_cycle_with(&mut sim, false) {
         for (k, id) in motors.iter().enumerate() {
@@ -569,6 +621,8 @@ pub fn evaluate(
             );
         }
         found.note("measure-reserve", "");
+    } else {
+        found.note("measure-no-reserve", "");
     }
     let said = if rejected {
         "measure-rejected"

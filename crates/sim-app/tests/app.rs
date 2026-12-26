@@ -5240,6 +5240,24 @@ fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_l
     assert!(model.workspace_slice(41).is_some());
 }
 
+#[test]
+fn operating_points_keep_single_sample_extremes_on_both_axes() {
+    let mut model = Model::new(MACHINES[0], "en");
+    let mut points = vec![[0.0, 0.0]; 8000];
+    points[1] = [3.0, 99.0];
+    points[3] = [-87.0, 4.0];
+    points[5] = [71.0, 5.0];
+    points[7] = [1.0, -93.0];
+    let runs = sim_app::insight::BandRuns { runs: 1, traces: vec![], points: vec![points] };
+    model.insight.band_runs = Some((model.config.clone(), runs));
+    let all = model.band_points(usize::MAX);
+    let thin = model.band_points(4000);
+    assert!(thin[0].len() <= 4000);
+    for i in [1, 3, 5, 7] {
+        assert!(thin[0].contains(&all[0][i]), "lost {:?}", all[0][i]);
+    }
+}
+
 /// The bands over the cycle's traces on the machine with the fewest bounds, all but one of its bounds closed to the
 /// config's own value, so that two runs are left (the kept bound at its low and at its high value): at each millisecond
 /// the band is the lower and the higher of the two runs' traces, recorded here by hand as the analysis records a cycle,
@@ -5296,11 +5314,21 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
     assert_eq!(plots.len(), runs.traces.len());
     let (_, _, stretches) = plots.iter().find(|(title, ..)| title.contains("Torque")).unwrap();
     assert!(stretches.len() <= sim_app::model::BAND_BUCKETS && stretches.iter().all(|s| s[2] <= s[3]));
-    // Thinned before scaling: every n-th point of the whole cloud, n = ceil(len / 100).
+    // The sample drawn still contains paired speed and torque at the extremes of both runs.
     let (all, thin) = (model.band_points(usize::MAX), model.band_points(100));
     assert!(all[0].len() > 100 && thin[0].len() <= 100);
-    let every = all[0].len().div_ceil(100);
-    assert!(thin[0].iter().enumerate().all(|(i, p)| *p == all[0][i * every]));
+    assert!(thin[0].iter().all(|p| all[0].contains(p)));
+    let speed = signals.iter().position(|s| s.id == torque.signal.id.replace(".torque", ".speed")).unwrap();
+    for run in [&low_run, &high_run] {
+        for column in [speed, i] {
+            for sign in [-1.0, 1.0] {
+                let peak = run.iter().map(|r| r[column] * sign).fold(f64::NEG_INFINITY, f64::max);
+                assert!(run.iter().any(
+                    |r| r[column] * sign == peak && all[0].contains(&[r[speed] * model.motor_speed_scale(0), r[i]])
+                ));
+            }
+        }
+    }
 }
 
 /// A kept run without setpoint signals has only the drives' following error as its tool error: the comparison table

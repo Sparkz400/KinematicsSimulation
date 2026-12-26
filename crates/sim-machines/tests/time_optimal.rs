@@ -65,6 +65,49 @@ fn keeps_its_verdicts(entry: &'static MachineEntry) {
     assert!(failed.is_empty(), "{}: {failed:?}", entry.id);
 }
 
+/// A 4 kg vertical carriage with a 19.8944 mm pulley, ratio 5 and 0.45 N m/A
+/// needs 4*9.81*0.0198944/(5*0.45) = 0.347 A just to hold. Even an
+/// infinitely slow cycle cannot pass at 105 % of that, but it can at 102 %.
+/// The complete simulation still has the elastic belt, current loop,
+/// backlash, winding heating, settling and the machine's own checks.
+#[test]
+fn a_vertical_cycle_needing_the_two_percent_allowance_passes_in_simulation() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("profile.cycle_timing", "time_optimal".into()).unwrap();
+    cfg.set_text("geometry.incline_deg = 90.0").unwrap();
+    for off in [
+        "payload",
+        "guide_friction",
+        "motor_friction",
+        "gearbox_efficiency",
+        "gearbox_drag",
+        "motor_stiction",
+        "torque_ripple",
+        "iron_loss",
+        "torque_saturation",
+        "belt_mass",
+        "friction_feedforward",
+        "tooth_meshing",
+    ] {
+        cfg.set_text(&format!("effects.{off} = false")).unwrap();
+    }
+    let limit = 0.361;
+    cfg.set("ratings.drive_rated_current_a", limit.into()).unwrap();
+    let holding = 4. * 9.81 * 0.0198944 / (5. * 0.45);
+    assert!(1.02 * holding < limit && limit < 1.05 * holding);
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let load = analyse_cycle_with(&mut sim, false).unwrap();
+    assert!(load.unslowed.is_some_and(|first| first < load.duration));
+    let checks = verdicts(&cfg, &load).unwrap();
+    let current = checks.iter().find(|v| v.check == "drive-current").unwrap();
+    assert!(current.value > holding && current.value <= limit);
+    assert!(checks.iter().any(|v| v.check == "motor-thermal"));
+    assert!(checks.iter().any(|v| v.check == "settling"));
+    let failed: Vec<_> = checks.iter().filter(|v| !v.ok).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
 /// Asked for 1.3 times the hours its shortest-lived guide, screw, pulley bearing or gear lasts at full speed, a cycle runs
 /// slower and lasts them in the simulation: the plan's prediction of the lives, against the run it is made for. On the
 /// linear delta (belts and guides), the platform on screws, the screw axis and the arm on strain wave gears. The belt

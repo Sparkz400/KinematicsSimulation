@@ -414,6 +414,11 @@ fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
     let zero = sim_components::StopCategory::Zero;
     let nominal = sim_components::stop::study(entry, &cfg, zero, 0).unwrap();
     let case = sim_components::stop::worst_case(entry, &cfg, zero, 0, &nominal).unwrap();
+    assert_eq!(case.longest.time, case.time);
+    assert_eq!(case.farthest.tool_distance, case.distance);
+    assert!((case.longest.trigger_rates[0].abs() - 1.).abs() < 0.01);
+    assert_eq!(case.longest.held_share, 1.);
+    assert!((case.longest.brake_after.unwrap() - 0.06).abs() < 0.0001);
     // The force it takes to accelerate at 1 m/s^2 is the moved mass.
     let mass = |payload: f64| {
         let mut cfg = cfg.clone();
@@ -523,6 +528,22 @@ fn a_rectifier_of_its_own_takes_nothing_back() {
 
 /// The rows of a study with bands: what the config has lies between the lowest and the highest, a time the config gives is
 /// not varied while one left to the defaults lies within their bounds (10 to 30 ms), and the same seed gives the same band.
+#[test]
+fn an_unrated_stop_in_a_sample_cannot_confirm_the_nominal_rating() {
+    use sim_components::{finding::Finding, practice::banded};
+    let cfg = bounded(find("single-axis").unwrap(), "mass.payload_kg = [1.0, 3.0]");
+    let trial = |value: f64, known: bool| {
+        let mut findings = Findings::new("stop-title");
+        let row = Finding::new("stop_gearbox_peak", "m", value, "N m");
+        findings.rows.push(if known { row.at_most(22.5) } else { row });
+        findings
+    };
+    for (value, wanted) in [(21., None), (23., Some(false))] {
+        let out = banded(trial(value, true), &cfg, 2, 1, |_| Ok(trial(20., false))).unwrap();
+        assert_eq!(out.rows[0].ok, wanted);
+    }
+}
+
 #[test]
 fn bands_hold_what_the_config_gives() {
     let entry = find("single-axis").unwrap();
@@ -718,9 +739,26 @@ fn the_measured_runs_bring_the_model_to_the_machine() {
         real.set(key, (of(&cfg, key) + of(&cfg, "motor.friction_coulomb_nm")).into()).unwrap();
     }
     let [fit, check] = recorded(entry, &cfg, &real);
+    let mut renamed = fit.clone();
+    renamed.time.iter_mut().for_each(|t| *t += 1.);
+    assert!(
+        matches!(evaluate(entry, &cfg, &fit, &[("renamed".into(), renamed)]),Err(e) if e.key=="error-measure-duplicate")
+    );
+    let mut short = check.clone();
+    short.motors[0].torque.pop();
+    assert!(matches!(evaluate(entry, &cfg, &fit, &[("short".into(), short)]),Err(e) if e.key=="error-trace-shape"));
     let matched = evaluate(entry, &cfg, &fit, &[("check".into(), check.clone())]).unwrap();
     let value = |q: &str, of: &str| matched.findings.get(q, of).unwrap().value;
     let (before, after) = (value("torque_off_before", "check m"), value("torque_off_after", "check m"));
+    // A fixed transmission reflects carriage mass and rotor inertia into
+    // proportional acceleration torques. No single run can separate them.
+    let pair = matched.findings.rows.iter().find(|r| {
+        r.quantity == "sensitivity_cosine" && r.of.contains("rotor_inertia") && r.of.contains("mass.carriage_kg")
+    });
+    assert!(pair.is_some_and(|r| (r.value - 1.).abs() < 1e-8), "{}", matched.findings.csv());
+    let rms = value("torque_rms_residual", "check m");
+    assert!((rms / value("torque_peak", "check m") * 100. - after).abs() < 1e-10);
+    assert!(rms <= value("torque_peak_residual", "check m") && value("torque_bias", "check m").abs() <= rms);
     assert!(before > 1.0 && after < 0.05 * before, "{before} {after}\n{}", matched.findings.csv());
     for key in ["mass.carriage_kg", "motor.friction_coulomb_nm"] {
         let (is, was) = (of(&matched.config, key), of(&real, key));

@@ -216,9 +216,12 @@ cli-help-bode-6 = --amplitude M  Amplitude des Lagesinus.
 cli-help-tuning-1 = sim-cli tuning MASCHINE [OPTIONEN]
 cli-help-tuning-2 = --size M  Größe des Sprungs.
 cli-help-tuning-3 = --amplitude M  Amplitude des Lagesinus.
+cli-compare-coverage = Gemeinsame Abtastpunkte { $arg }
+cli-no-overlap = Kein gemeinsamer Abtastpunkt.
 cli-help-margins-1 = sim-cli margins MASCHINE [OPTIONEN]
 cli-help-margins-2 = --bands  Misst auch mit den [bounds] der Konfiguration an ihren Grenzen (bis 80 s).
-cli-help-margins-3 = Code 1, wo ein Regelkreis instabil ist oder über das Getriebespiel hämmert.
+cli-help-margins-3 = --all-poses  Misst die Grenzen an jeder Zyklusposition, auch ohne Reibung. Verlangt die Einstellreserven von 35° und 6 dB.
+cli-help-margins-4 = Code 1, wo ein Regelkreis instabil ist oder über das Getriebespiel hämmert.
 cli-help-tune-1 = sim-cli tune MASCHINE [OPTIONEN]
 cli-help-tune-2 = --phase-margin GRAD  Kleinste Phasenreserve über die Posen des Zyklus, standardmäßig 35.
 cli-help-tune-3 = --gain-margin DB  Kleinste Amplitudenreserve über die Posen des Zyklus, standardmäßig 6.
@@ -246,7 +249,7 @@ cli-help-workspace-4 = --report DATEI  Auch als Bericht (.pdf oder .html): wie v
 cli-help-replay-1 = sim-cli replay MASCHINE --trace DATEI [OPTIONEN]
 cli-help-replay-2 = --trace DATEI  Die Antriebsaufzeichnung (CSV).
 cli-help-replay-3 = --map DATEI  Welche Spalte der Aufzeichnung welches Signal ist.
-cli-help-replay-4 = --tolerance NAME=GRENZE,...  Beurteilt den Nachlauf: die größte erlaubte torque_rms_nm, torque_peak_nm, following_error_rms_rad, following_error_peak_rad, eine Zeile je angegebene Grenze.
+cli-help-replay-4 = --tolerance NAME=GRENZE,...  Beurteilt den Nachlauf: die größte erlaubte torque_rms_nm, torque_peak_nm, following_error_rms_rad, following_error_peak_rad, eine Zeile je angegebene Grenze. Bei Linearmotoren gelten force_rms_n, force_peak_n, following_error_rms_m und following_error_peak_m.
 cli-help-replay-5 = Code 1, wo eine Zeile FAIL sagt.
 cli-help-fit-1 = sim-cli fit MASCHINE [OPTIONEN]  oder  sim-cli fit [MASCHINE] --dataset ORDNER --report ORDNER
 cli-help-fit-2 = --trace DATEI  Passt die Starrkörperwerte an eine Antriebsaufzeichnung (CSV) an.
