@@ -200,6 +200,7 @@ cli-help-verdicts-7 = --time-optimal  Mit --path: so schnell, wie die Motoren er
 cli-help-verdicts-8 = --explain  Dazu je Prüfung die Formel von Wert und Grenze mit den Zahlen dieses Zyklus.
 cli-help-verdicts-9 = --numerics  Dazu, wie weit die Numerik jeden Wert verfälscht haben kann; ein kleinerer Abstand ist unentschieden (help numerics).
 cli-help-verdicts-10 = Code 1, wo eine Zeile FAIL oder undecided sagt; ein Ergebnis, das nicht endlich ist, wird auf stderr genannt.
+cli-help-verdicts-11 = --evidence DATEI schreibt einen TOML-Prüfnachweis mit --numerics. Auch offene Prüfungen führen zu Code 1.
 cli-help-sensitivity-1 = sim-cli sensitivity MASCHINE [OPTIONEN]
 cli-help-sensitivity-2 = --delta ANTEIL  Lokal: jeder Parameter um so viel niedriger und höher, standardmäßig 0,2.
 cli-help-sensitivity-3 = --method morris|sobol  Global: stattdessen über die ganzen Grenzen.

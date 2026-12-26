@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod bundle;
 mod design;
+mod evidence;
 mod help;
 mod line;
 mod practice;
@@ -452,9 +453,17 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         ],
         Some("transmission") => &["--key", "--from", "--to", "--count", "--gearboxes"],
         Some("compare-kinematics") => &["--machines", "--vendor", "--series", "--gearboxes", "--drives", "--rank-by"],
-        Some("verdicts") => {
-            &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal", "--explain", "--numerics"]
-        }
+        Some("verdicts") => &[
+            "--bands",
+            "--samples",
+            "--seed",
+            "--worst",
+            "--path",
+            "--time-optimal",
+            "--explain",
+            "--numerics",
+            "--evidence",
+        ],
         Some("numerics") => &["--path", "--time-optimal", "--converge"],
         Some("component") => &["--study"],
         Some("uncertainty") => &["--sigma", "--correlation"],
@@ -2351,7 +2360,14 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     if args.flag("--explain") && args.flag("--bands") {
         return Err(Failure("cli-error-explain", String::new()));
     }
-    if args.flag("--numerics") && args.flag("--worst") {
+    let evidence = args.option("--evidence");
+    if let Some(path) = evidence
+        && args.option("--out").is_some_and(|csv| path == csv || path == format!("{csv}.source.toml"))
+    {
+        return Err(Failure("cli-error-bad-argument", path.to_string()));
+    }
+    let numerics = args.flag("--numerics") || evidence.is_some();
+    if numerics && args.flag("--worst") {
         return Err(Failure("cli-error-numerics", String::new()));
     }
     if args.flag("--worst") {
@@ -2411,7 +2427,6 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some(samples) => verdict_bands_sampled(entry, &cfg, &bounds(&cfg)?, samples, seed.unwrap_or(1) as u64)?,
         None => verdict_bands(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?,
     };
-    let numerics = args.flag("--numerics");
     if numerics {
         sim_components::numerics::study(entry, &cfg)?.mark(&mut bands);
     }
@@ -2483,7 +2498,20 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
             eprintln!("{}", tr.tr_arg("cli-verdicts-on-estimates", &resting.join(", ")));
         }
     }
-    out.flush().map_err(io)
+    out.flush().map_err(io)?;
+    if let Some(path) = evidence {
+        evidence::Evidence {
+            entry,
+            config: &cfg,
+            named: &named,
+            text: &text,
+            origins: &origins,
+            machine: &*machine,
+            motors: &ids,
+        }
+        .write(path, args, &bands, tr)?;
+    }
+    Ok(())
 }
 
 /// The order a figure closed in with, empty where it did not.

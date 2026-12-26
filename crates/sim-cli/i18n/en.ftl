@@ -200,6 +200,7 @@ cli-help-verdicts-7 = --time-optimal  With --path: as fast as the motors allow.
 cli-help-verdicts-8 = --explain  Adds each check's formulas of value and limit with this cycle's numbers.
 cli-help-verdicts-9 = --numerics  Adds how far the numerics may have each value wrong; a pass by less is undecided (help numerics).
 cli-help-verdicts-10 = Exit code 1 where a row says FAIL or undecided; a result that is not finite is named on stderr.
+cli-help-verdicts-11 = --evidence FILE writes a TOML record including --numerics. Open checks also give exit code 1.
 cli-help-sensitivity-1 = sim-cli sensitivity MACHINE [OPTIONS]
 cli-help-sensitivity-2 = --delta FRACTION  Local: each parameter that much lower and higher, 0.2 by default.
 cli-help-sensitivity-3 = --method morris|sobol  Global: over the whole of the bounds instead.

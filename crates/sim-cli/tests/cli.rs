@@ -139,6 +139,59 @@ fn fault_campaign_preserves_refusals_and_baseline() {
 }
 
 #[test]
+fn evidence_keeps_a_failed_check_its_units_and_its_numerical_error_together() {
+    let entry = fewest_bounds();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("verdict-evidence.toml");
+    let file = path.to_str().unwrap();
+    // The settling error of this moving axis is nonzero. A 1 pm
+    // tolerance has to fail, even if other checks have missing ratings.
+    let run = cli(&["verdicts", entry.id, "--evidence", file, "--set", "ratings.settling_tolerance_m=1e-12"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run.stderr));
+    let report: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    assert_eq!(report["status"].as_str(), Some("failed"));
+    assert!(report["date"].is_str());
+    assert_eq!(report["empirical_validation"].as_str(), Some("not_evaluated"));
+    assert_eq!(report["scope"].as_str(), Some("nominal"));
+    assert!(report["not_judged"].is_array() && report["unbounded"].is_array());
+    assert_eq!(report["config_sha256"].as_str().unwrap().len(), 64);
+    let rows = report["verdict"].as_array().unwrap();
+    assert_eq!(rows.len(), text(&run.stdout).lines().count() - 1);
+    let v = rows.iter().find(|row| row["check"].as_str() == Some("settling")).unwrap();
+    assert_eq!(v["result"].as_str(), Some("FAIL"));
+    assert_eq!(v["limit"].as_float(), Some(1e-12));
+    assert!(v["value"].as_float().unwrap() > 1e-12);
+    assert!(v["numerical_error"].as_float().unwrap() >= v["sampling_error"].as_float().unwrap());
+    assert!(v["unit"].is_str() && v["limit_source"].is_str());
+    for more in [&["--out", file][..], &["--bands", "--worst"]] {
+        let mut args = vec!["verdicts", entry.id, "--evidence", file];
+        args.extend(more);
+        assert_eq!(cli(&args).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn bundled_evidence_dates_the_manifest_and_compares_the_verdicts() {
+    let dir = own_folder("evidence");
+    let path = dir.join("run");
+    let out = path.to_str().unwrap();
+    let made = cli(&["bundle", out, "verdicts", fewest_bounds().id, "--evidence", "record.toml"]);
+    assert!(matches!(made.status.code(), Some(0 | 1)), "{}", text(&made.stderr));
+    let read = |file: &str| std::fs::read_to_string(path.join(file)).unwrap().parse::<toml::Table>().unwrap();
+    assert!(read("bundle.toml")["date"].is_str());
+    let file = "results/record.toml";
+    let mut record = read(file);
+    assert!(!record.contains_key("date"));
+    let again = cli(&["rerun", out]);
+    assert!(again.status.success() && text(&again.stdout).contains("record.toml,same,0,"), "{}", text(&again.stdout));
+    record.insert("status".into(), "edited".into());
+    std::fs::write(path.join(file), record.to_string()).unwrap();
+    let tampered = cli(&["rerun", out]);
+    assert_eq!(tampered.status.code(), Some(1));
+    assert!(text(&tampered.stdout).contains("record.toml,different,"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn balance_file_reports_both_residuals_and_the_momentum_origin() {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("balance.csv");
     let run = cli(&["analyze", one_belt_axis().id, "--balance", path.to_str().unwrap()]);
