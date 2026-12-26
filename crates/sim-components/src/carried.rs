@@ -107,6 +107,87 @@ fn away(p: [f64; 3], [a, b]: &[&Arrow; 2]) -> f64 {
     norm(sub(to, scale(way, share)))
 }
 
+/// One declared series path. A branch needs a separate measured or
+/// simulated force channel. Proximity does not establish a connection.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Route {
+    source: String,
+    parts: Vec<String>,
+    indices: Vec<usize>,
+    force_signal: Option<String>,
+    thermal: Option<Conductor>,
+    #[serde(skip)]
+    force: Option<usize>,
+    #[serde(skip)]
+    ends: Option<[usize; 2]>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Conductor {
+    from: String,
+    to: String,
+    reference_k: f64,
+    length_m: f64,
+    conductivity_w_m_k: f64,
+    area_m2: f64,
+    heat_w_m: f64,
+}
+
+impl Route {
+    fn places(&self, parts: &[Part]) -> Option<Vec<usize>> {
+        self.parts
+            .iter()
+            .zip(&self.indices)
+            .map(|(id, &n)| parts.iter().enumerate().filter(|(_, p)| p.id == id).nth(n).map(|(i, _)| i))
+            .collect()
+    }
+    pub fn read(cfg: &Config, infos: &[sim_core::SignalInfo], parts: &[Part]) -> Result<Vec<Self>, ConfigError> {
+        let mut routes: Vec<Self> = crate::stand::list(cfg, "field_path")?;
+        for (i, p) in routes.iter_mut().enumerate() {
+            let invalid = || ConfigError::Invalid(format!("field_path[{i}]"));
+            if p.parts.len() < 2
+                || p.parts.len() != p.indices.len()
+                || p.source.trim().is_empty()
+                || p.places(parts).is_none()
+                || (p.force_signal.is_none() && p.thermal.is_none())
+            {
+                return Err(invalid());
+            }
+            let signal =
+                |id: &str, unit: &str| infos.iter().position(|s| s.id == id && s.unit == unit).ok_or_else(invalid);
+            p.force = p.force_signal.as_ref().map(|s| signal(s, "N")).transpose()?;
+            if let Some(t) = &p.thermal {
+                if [t.length_m, t.conductivity_w_m_k, t.area_m2].iter().any(|x| !x.is_finite() || *x <= 0.)
+                    || t.heat_w_m < 0.
+                    || t.reference_k < 0.
+                    || !t.curvature().is_finite()
+                {
+                    return Err(invalid());
+                }
+                p.ends = Some([signal(&t.from, "K")?, signal(&t.to, "K")?]);
+            }
+        }
+        Ok(routes)
+    }
+    pub fn evaluate(&self, parts: &[Part], values: &[f64]) -> Option<sim_core::scene::FieldPath> {
+        let force_n = self.force.and_then(|i| values.get(i).copied()).filter(|x| x.is_finite());
+        let rise_k = self.ends.zip(self.thermal.as_ref()).and_then(|([a, b], t)| {
+            let row = [values.get(a)? - t.reference_k, values.get(b)? - t.reference_k, t.curvature()];
+            row.iter().all(|x| x.is_finite()).then_some(row)
+        });
+        Some(sim_core::scene::FieldPath { parts: self.places(parts)?, force_n, rise_k })
+    }
+}
+
+impl Conductor {
+    // -k A T'' = q with specified end temperatures and insulated sides.
+    fn curvature(&self) -> f64 {
+        self.heat_w_m * self.length_m.powi(2) / (2. * self.conductivity_w_m_k * self.area_m2)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

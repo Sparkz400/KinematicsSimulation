@@ -112,6 +112,18 @@ fn traction(part: &Part, peak: f64, ink: &mut Gizmos<measure::OnTop>) {
     };
     let Some(axis) = (b - a).try_normalize() else { return };
     let side = axis.any_orthonormal_vector();
+    // Do not join the wrong signs across a zero of the axial stress.
+    let [u, v] = stress.ends.map(|row| row[0]);
+    if u.is_finite() && v.is_finite() && (u != 0. || v != 0.) {
+        let colour = |value: f64| palette(if value > 0. { ui::measured() } else { ui::planned() });
+        if u * v < 0. {
+            let at = a.lerp(b, (u / (u - v)) as f32);
+            ink.line(a, at, colour(u));
+            ink.line(at, b, colour(v));
+        } else {
+            ink.line(a, b, colour(u + v));
+        }
+    }
     for (i, outward) in [-axis, axis].into_iter().enumerate() {
         let value = stress.ends[i][0];
         if value == 0. || !value.is_finite() {
@@ -139,6 +151,62 @@ pub fn axial_peak(parts: &[Part]) -> f64 {
         .fold(0., f64::max)
 }
 
+/// Follow only declared serial connections. One chevron per link
+/// indicates the positive direction of the recorded force channel.
+fn paths(state: &State, visible: impl Fn(usize) -> bool, ink: &mut Gizmos<measure::OnTop>) {
+    let scene = &state.drawn;
+    let overlay = state.overlays;
+    let thermal = overlay.field == Field::Temperature;
+    for path in &scene.paths {
+        let at = |i: usize| to_bevy(scene.parts[i].pos);
+        if path.parts.iter().any(|&i| i >= scene.parts.len() || !visible(i)) {
+            continue;
+        }
+        let length = path.parts.windows(2).map(|w| at(w[0]).distance(at(w[1]))).sum::<f32>();
+        if length <= 0. || !length.is_finite() {
+            continue;
+        }
+        let mut start = 0.;
+        for pair in path.parts.windows(2) {
+            let (a, b) = (at(pair[0]), at(pair[1]));
+            let Some(axis) = (b - a).try_normalize() else { continue };
+            let span = a.distance(b);
+            let side = axis.any_orthonormal_vector();
+            let scale = marks::scale(state.bounds);
+            if thermal && path.rise_k.is_some() {
+                // Sample at the physical station, not the vertex number.
+                let cells = (96. * span / length).ceil() as usize;
+                for i in 0..cells {
+                    let t = i as f32 / cells as f32;
+                    let step = 1. / cells as f32;
+                    let xi = (start + (t + 0.5 * step) * span) / length;
+                    let rise = path.temperature(f64::from(xi)).unwrap();
+                    let [r, g, b] = field::field_color(rise as f32 / overlay.field_top);
+                    let color = Color::srgb(r, g, b);
+                    for lane in -2..=2 {
+                        let offset = side * (lane as f32 * scale * 0.0015);
+                        ink.line(a.lerp(b, t) + offset, a.lerp(b, t + step) + offset, color);
+                    }
+                }
+            }
+            if overlay.axial
+                && let Some(n) = path.force_n.filter(|x| *x != 0.)
+            {
+                let color = palette(if n > 0. { ui::measured() } else { ui::planned() });
+                let tip = a.lerp(b, 0.5);
+                let r = (span * 0.12).min(scale * 0.028);
+                ink.line(a, b, color);
+                for sign in [-1., 1.] {
+                    ink.line(tip, tip + (sign * side * 0.5 - axis * n.signum() as f32) * r, color);
+                }
+                ink.sphere(Isometry3d::from_translation(a), 0.0025 * scale, color);
+                ink.sphere(Isometry3d::from_translation(b), 0.0025 * scale, color);
+            }
+            start += span;
+        }
+    }
+}
+
 pub fn draw(state: &State, ink: &mut Gizmos<measure::OnTop>) {
     let parts = &state.drawn.parts;
     if let Some((a, b)) = state.exploded {
@@ -146,12 +214,13 @@ pub fn draw(state: &State, ink: &mut Gizmos<measure::OnTop>) {
         ink.sphere(Isometry3d::from_translation(a), 0.004 * marks::scale(state.bounds), palette(ui::planned()));
     }
     let overlay = state.overlays;
-    if !overlay.engagement && !overlay.axial {
+    if !overlay.engagement && !overlay.axial && (state.drawn.paths.is_empty() || overlay.field != Field::Temperature) {
         return;
     }
     let keys = shown::keys(parts);
     let peak = if overlay.axial { axial_peak(parts) } else { 0. };
     let visible = |i: usize| state.shown.has(keys[i]);
+    paths(state, visible, ink);
     for (i, part) in parts.iter().enumerate() {
         if !visible(i) {
             continue;

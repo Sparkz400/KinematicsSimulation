@@ -260,6 +260,7 @@ pub struct Sim {
     sound: Config,
     /// What the drawn rods and ropes carry their force over.
     sections: crate::carried::Sections,
+    paths: Vec<crate::carried::Route>,
     /// With faults and a controller that does not know of them: the machine built without them, which the controller
     /// plans with (feedforward, friction it expects, the torque it watches). Never stepped: it is given what the machine
     /// keeps between steps (`mirror_model`).
@@ -963,6 +964,7 @@ impl Sim {
             rebuild,
             sound: sound(cfg),
             sections: crate::carried::Sections::new(cfg)?,
+            paths: vec![],
             model,
             pick_refused: None,
             limit_violations,
@@ -1010,6 +1012,11 @@ impl Sim {
             }
         }
         sim.strength.iter().try_for_each(|s| s.check_signals(&sim.signal_infos()))?;
+        if cfg.get("field_path").is_ok() {
+            let mut scene = Scene::default();
+            sim.scene(&mut scene);
+            sim.paths = crate::carried::Route::read(cfg, &sim.signal_infos(), &scene.parts)?;
+        }
         Ok(sim)
     }
 
@@ -1107,6 +1114,9 @@ impl Sim {
         let strength = strength_of(cfg, spare.as_ref(), &at)?;
         let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, dt / f64::from(substeps))?;
         // Never reinterpret stored elastic energy as another attachment.
+        if self.sound.get("field_path").ok() != cfg.get("field_path").ok() {
+            return Err(ConfigError::Invalid("field_path".into()));
+        }
         if !network.compatible(&self.coupling) {
             return Err(ConfigError::Invalid("coupling".into()));
         }
@@ -2823,7 +2833,7 @@ impl Sim {
     pub fn scene(&self, out: &mut Scene) {
         out.tool = None;
         self.machine.scene(&self.state, out);
-        let torque: Vec<f64> = self.control.drives.iter().map(|d| d.torque).collect();
+        let torque = self.machine_torque();
         self.machine.stresses(&self.state, &torque, &mut out.parts);
         let own = out.arrows.len();
         self.machine.forces(&self.state, &torque, &mut out.arrows);
@@ -2856,6 +2866,16 @@ impl Sim {
             out.parts.iter_mut().filter(|p| p.id == "belt" && p.pitch == 0.0).for_each(|p| p.pitch = pitch as f32);
         }
         self.conveyor_scene(out);
+        out.paths.clear();
+        if !self.paths.is_empty() {
+            let mut values = Vec::new();
+            self.sample(&mut values);
+            for route in &self.paths {
+                if let Some(path) = route.evaluate(&out.parts, &values) {
+                    out.paths.push(path);
+                }
+            }
+        }
     }
 
     /// With `[conveyor]`: the belt as a band under the grip poses, slats across it that run with it, and the parts on

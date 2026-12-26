@@ -73,3 +73,28 @@ fn coupled_cycle_has_a_shaft_work_ledger() {
         work
     );
 }
+
+#[test]
+fn series_route_uses_live_force_and_steady_heat_equation() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let text = format!("{}\n{}", entry.default_config, include_str!("../../../examples/coupling.toml"));
+    let cfg = load_config(entry, &text).unwrap();
+    let mut sim = Sim::new(entry, &cfg).unwrap();
+    let mut scene = sim_core::Scene::default();
+    sim.scene(&mut scene);
+    let path = &scene.paths[0];
+    assert_eq!(path.parts.len(), 3);
+    // 20 W/m along 0.5 m, kA=0.05 W m/K. Centre rise = qL²/(8kA) = 12.5 K.
+    assert_eq!(path.temperature(0.), Some(0.));
+    assert_eq!(path.temperature(1.), Some(0.));
+    assert_eq!(path.peak(), Some(12.5));
+    sim.command(Command::StartCycle).unwrap();
+    sim.run(0.04, |_| {});
+    let mut sample = vec![];
+    sim.sample(&mut sample);
+    sim.scene(&mut scene);
+    let k = sim.signal_index("coupling.0.force").unwrap();
+    assert_eq!(scene.paths[0].force_n, Some(sample[k]));
+    let wrong = load_config(entry, &text.replace("coupling.0.force", "coupling.0.work")).unwrap();
+    assert!(Sim::new(entry, &wrong).is_err());
+}

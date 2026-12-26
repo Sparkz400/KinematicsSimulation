@@ -1663,7 +1663,15 @@ fn sync_scene(
     let belt_cut = marks::belt_cut(state);
     let field = if line { Field::Off } else { state.overlays.field };
     if field != Field::Off {
-        state.overlays.field_top = field.top(&scene.parts, state.overlays.field_top);
+        let mut high = state.overlays.field_top;
+        if field == Field::Temperature {
+            for path in &scene.paths {
+                if let Some(t) = path.peak() {
+                    high = high.max(t as f32)
+                }
+            }
+        }
+        state.overlays.field_top = field.top(&scene.parts, high);
     }
     let eye = state.orbit.target + state.orbit.rotation() * Vec3::Z * state.orbit.distance;
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {

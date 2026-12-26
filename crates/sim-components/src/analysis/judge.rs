@@ -46,6 +46,7 @@ pub fn any_not_finite<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> bo
 pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "validity",
     "coupling",
+    "field_path",
     // The strength of struts, welds, bolts and the stand (`strength`).
     "strength",
     "strength.strut",

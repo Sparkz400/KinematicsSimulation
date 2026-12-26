@@ -23,3 +23,12 @@ grip = { enabled=true, mass_kg=0.05, normal_n=10.0, friction=0.5, stiffness_n_m=
 stops = { enabled=true, lower_m=-2.0, upper_m=2.0, hertz_n_m15=100000.0, damping_s_m=0.1 }
 alignment = { enabled=true, offset_m=0.00001, angle_rad=0.001, eccentricity_m=0.00002, pitch_m=0.1 }
 damage = { enabled=true, hardness_pa=1e9, area_m2=0.0001, archard=1e-6, reference_n=50.0, exponent=3.0, cycles=1000000.0, pitch_m=0.02 }
+
+# [chosen] Schematic anchors for the attachment. Force is signed along
+# the declared series path. The thermal example assumes insulated sides.
+[[field_path]]
+source = "Synthetic homogeneous conductor and series force path"
+parts = ["motor", "pulley", "clamp"]
+indices = [0, 0, 0]
+force_signal = "coupling.0.force"
+thermal = { from="coupling.0.contact", to="coupling.0.support", reference_k=300.0, length_m=0.5, conductivity_w_m_k=50.0, area_m2=0.001, heat_w_m=20.0 }
