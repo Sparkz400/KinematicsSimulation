@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod bundle;
 mod design;
 mod evidence;
+mod export;
 mod help;
 mod line;
 mod practice;
@@ -639,6 +640,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
         Some("capability" | "cad") => &["--pose"],
+        Some("export") => &["--path", "--time-optimal", "--time", "--every"],
         Some("linearise") => &["--pose", "--friction"],
         Some("error-budget") => &[],
         Some("tolerances") => &["--poses", "--samples", "--seed", "--report"],
@@ -786,15 +788,19 @@ fn check_endings(args: &Args) -> Result<(), Failure> {
     match out {
         Some(path) if document && !ends(path, &ENDINGS) => return refused("--out", path, &ENDINGS.join(", ")),
         Some(path) if !document && (ends(path, &ENDINGS) || ends(path, &[".docx", ".xlsx", ".xls", ".ods"])) => {
+            let exported = export::endings();
             let takes = match args.positional(0) {
-                Some("cad") => ".step, .stp, .glb",
+                Some("cad") => ".step, .stp, .glb, .3mf",
+                Some("export") => &exported,
                 Some("linearise") => ".m, .py",
                 Some("fmu") => ".fmu",
                 Some("aas") => ".aasx",
-                Some("upgrade" | "urdf") => ".toml",
-                _ => ".csv",
+                Some("upgrade" | "urdf" | "from-cad") => ".toml",
+                _ => ".csv, .xlsx",
             };
-            return refused("--out", path, takes);
+            if !(export::is_workbook(path) && takes.contains(".xlsx")) {
+                return refused("--out", path, takes);
+            }
         }
         _ => {}
     }
@@ -866,6 +872,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("stand") => design::stand(args, tr),
         Some("capability") => design::capability(args, tr),
         Some("cad") => cad(args, tr),
+        Some("export") => export::export(args, tr),
         Some("linearise") => linearise(args, tr),
         Some("error-budget") => precision::error_budget(args, tr),
         Some("learn") => precision::learn(args, tr),
@@ -1934,9 +1941,13 @@ fn write_file(path: &str, bytes: &[u8]) -> Result<(), Failure> {
     file.write_all(bytes).and_then(|()| file.flush()).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))
 }
 
-/// Where the CSV goes: the file named by `option`, or standard output.
+/// Where the CSV goes: the file named by `option` (a workbook where it ends in .xlsx), or standard output.
 fn output(args: &Args, option: &str) -> Result<Box<dyn Write>, Failure> {
     match args.option(option) {
+        Some(path) if export::is_workbook(path) => {
+            let name = args.positional(0).unwrap_or("table").into();
+            Ok(Box::new(export::Table { path: path.into(), name, csv: Vec::new() }))
+        }
         Some(path) => Atomic::create(path),
         None => Ok(Box::new(std::io::stdout().lock())),
     }
@@ -4116,14 +4127,14 @@ fn linearise(args: &Args, tr: &Translations) -> Result<(), Failure> {
     write!(out, "{text}").and_then(|()| out.flush()).map_err(io)
 }
 
-/// `cad <machine> --out FILE.step|.glb [--pose V1,V2,...]`: the machine as it is drawn (`sim_components::cad`), at the
+/// `cad <machine> --out FILE.step|.glb|.3mf [--pose V1,V2,...]`: the machine as it is drawn (`sim_components::cad`), at the
 /// pose or at the start.
 fn cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let path = args.option("--out").ok_or(Failure("cli-error-missing-value", "--out".into()))?;
     let scene = sim_components::cad::drawn(entry, &cfg, pose_option(args, entry, &cfg)?.as_deref())?;
     let file = sim_components::cad::file(path, entry.id, &scene)
-        .ok_or_else(|| Failure("cli-error-ending", format!("--out {path} (.step, .stp, .glb)")))?;
+        .ok_or_else(|| Failure("cli-error-ending", format!("--out {path} (.step, .stp, .glb, .3mf)")))?;
     write_file(path, &file)?;
     eprintln!("{}", tr.tr_arg("cad-written", path));
     Ok(())

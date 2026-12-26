@@ -486,8 +486,18 @@ def line(
     line, the text of the line with the fewest machines, or None, and sentences."""
 
 def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> None:
-    """Writes the machine as it is drawn to a .step, .stp or .glb file: envelope bodies by name and in place, not a
+    """Writes the machine as it is drawn to a .step, .stp, .glb or .3mf file: envelope bodies by name and in place, not a
     manufacturing drawing."""
+
+def export(
+    config: Config, out: str | PathLike[str], *, path: str | None = None, path_file: str | None = None,
+    time_optimal: bool = False, time: float | None = None, every: int | None = None, lang: Literal["en", "de"] = "en",
+) -> None:
+    """Writes the machine, its cycle or its results for another program, by the ending of `out`: .xlsx (`analyze`, `verdicts`,
+    `parts` and `run`, a sheet each), .3mf, .xml (MuJoCo), .urdf, .zip (a ROS 2 package), .yaml (a ROS 2 JointTrajectory),
+    .src (KUKA KRL), .mod (ABB RAPID) or .nc, .ngc, .gcode. `path` (the text of a path or program, `path_file` its name) goes
+    in place of the cycle; `time` (2 s) and `every` (16 steps) are `run`'s, for .xlsx alone. What a format cannot hold is
+    refused with the reason. Test a robot program at low speed on the real cell."""
 
 def linearise(
     config: Config, *, pose: Sequence[float] | None = None, friction: Literal["none", "stuck"] = "none",

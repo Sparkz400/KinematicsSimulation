@@ -708,6 +708,8 @@ pub enum Action {
     /// The sizing report goes to a file the system's dialog asks for.
     ExportReport,
     ExportCad,
+    /// The machine or its cycle for MuJoCo, ROS 2 or a robot (`sim_components::export`).
+    ExportFor,
     /// The "Export FMU" dialog opens; what it describes goes to a file the system's dialog asks for.
     OpenFmu,
     ExportFmu(sim_app::model::Package),
@@ -3213,6 +3215,9 @@ fn config(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut Vec<Act
         job_bar(ui, model, JobRef::Report, 110.0, actions);
         if ui.button(tr("ui-cad-export")).on_hover_text(tr("ui-cad-export-hint")).clicked() {
             actions.push(Action::ExportCad);
+        }
+        if ui.button(tr("ui-export-for")).on_hover_text(tr("ui-export-for-hint")).clicked() {
+            actions.push(Action::ExportFor);
         }
         if ui.button(tr("ui-fmu-export")).on_hover_text(tr("ui-fmu-export-hint")).clicked() {
             actions.push(Action::OpenFmu);

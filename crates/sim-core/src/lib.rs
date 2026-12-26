@@ -7,9 +7,11 @@ pub mod files;
 pub mod i18n;
 pub mod integrate;
 pub mod machine;
+pub mod model;
 pub mod scene;
 pub mod testkit;
 pub mod upgrade;
+pub mod zip;
 
 pub use config::{Bound, Config, ConfigError, ConfigHint};
 pub use i18n::Translations;

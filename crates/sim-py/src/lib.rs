@@ -6,6 +6,7 @@
 //! Every long call releases the GIL, so Python threads can run several at once.
 
 mod design;
+mod export;
 mod insight;
 mod practice;
 
@@ -2524,6 +2525,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::profile_choices, m)?)?;
     m.add_function(wrap_pyfunction!(design::capability, m)?)?;
     m.add_function(wrap_pyfunction!(design::cad, m)?)?;
+    m.add_function(wrap_pyfunction!(export::export, m)?)?;
     m.add_function(wrap_pyfunction!(design::linearise, m)?)?;
     m.add_function(wrap_pyfunction!(design::error_budget, m)?)?;
     m.add_function(wrap_pyfunction!(design::learn, m)?)?;

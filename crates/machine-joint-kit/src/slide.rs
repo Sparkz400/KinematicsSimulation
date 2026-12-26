@@ -142,6 +142,16 @@ impl Slide {
 }
 
 impl Mechanism for Slide {
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Model};
+        let axis = [self.incline.cos(), 0.0, self.incline.sin()];
+        let mut bodies = vec![Body::sliding("carriage", None, self.mass, AxisJoint { axis, ..Default::default() })];
+        let payload = self.payload_share * self.payload;
+        if payload > 0.0 {
+            bodies.push(Body::payload(0, payload, [0.0; 3], [[0.0; 3]; 3]));
+        }
+        Ok(Model { gravity: self.g, bodies, ..Default::default() })
+    }
     fn linear_motor(&self, _: usize) -> bool {
         matches!(self.drive, Drive::Linear(..))
     }

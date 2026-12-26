@@ -1749,7 +1749,7 @@ fn first_mistakes_are_refused_with_what_was_meant() {
         ("report", "--out", "x"),
         ("workspace", "--report", "x.txt"),
         ("verdicts", "--out", "x.pdf"),
-        ("run", "--out", "x.xlsx"),
+        ("run", "--out", "x.ods"),
     ] {
         refused(&[command, id, option, file], &format!("{option} {file} (."));
         assert!(!std::path::Path::new(file).exists(), "{file}");
@@ -1758,6 +1758,30 @@ fn first_mistakes_are_refused_with_what_was_meant() {
     let step = |args: &[&str]| cli(&[&["step"], args].concat()).stdout;
     let answer = step(&[id, "--size=0.01"]);
     assert!(!answer.is_empty() && answer == step(&["--size", "0.01", id]));
+}
+
+/// `export` by the file's ending: a workbook with the tables of four commands, one command's own table as a workbook, and
+/// the options and endings it does not take.
+#[test]
+fn export_writes_what_the_ending_says() {
+    let id = one_belt_axis().id;
+    let path = |name: &str| format!("{}/{name}", env!("CARGO_TARGET_TMPDIR"));
+    let sheets = |path: &str| {
+        let files = sim_core::zip::unzip(&std::fs::read(path).unwrap()).unwrap();
+        let book = &files.iter().find(|(n, _)| n == "xl/workbook.xml").unwrap().1;
+        let book = String::from_utf8(book.clone()).unwrap();
+        book.split("<sheet name=\"").skip(1).map(|s| s.split('"').next().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let (all, one, model) = (path("export-all.xlsx"), path("export-one.xlsx"), path("export.xml"));
+    assert!(cli(&["export", id, "--out", &all, "--time", "0.05"]).status.success());
+    assert_eq!(sheets(&all), ["analyze", "verdicts", "parts", "run"]);
+    assert!(cli(&["analyze", id, "--out", &one]).status.success());
+    assert_eq!(sheets(&one), ["analyze"]);
+    assert!(cli(&["export", id, "--out", &model]).status.success());
+    assert!(std::fs::read_to_string(&model).unwrap().contains("<mujoco"));
+    refused(&["export", id], "--out");
+    refused(&["export", id, "--out", "x.dwg"], ".xlsx, .3mf, .xml");
+    refused(&["export", id, "--out", &model, "--time", "1"], "--time");
 }
 
 /// The errors of a config or trajectory file name the file and, where there is one, the line; a machine file given as a

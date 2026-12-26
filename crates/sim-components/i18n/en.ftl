@@ -2244,3 +2244,22 @@ coupled-slip = Relative slip
 coupled-mode = Modal displacement
 coupled-rate = Modal speed
 coupled-valid = Within model range
+
+# Exports for other programs (export)
+error-export-no-bodies = This machine has no tree of rigid bodies to write: its bodies form closed chains (legs, rods), hang on ropes or belts, or follow a cam or track. It is refused rather than written as another machine.
+error-export-coupled = This machine cannot be written as rigid bodies on single joints: linked joints, bars beside the arm, a weight balancer, a swinging payload or a broken part would be missing from the file.
+error-export-delta-pose = With all arms level the rods do not reach the platform's centre: the model has no pose to start from.
+error-export-tree = A URDF holds a tree of links only. This machine is a closed chain, which without its closing joints would be another machine. MuJoCo's format (.xml) holds it.
+error-export-follows = The cycle follows a conveyor or a cam: its motion is not in the points alone, so it cannot be written as a program.
+error-export-acts = The cycle does something a file of points and waits cannot hold: { $arg }
+error-export-no-pass = The cycle has no pass to write: no segments, no end, or a pose the machine cannot reach.
+error-export-spline = The path has a smooth curve through via points, for which there is no statement here. Set corners_m on the cycle segment: lines with rounded corners.
+error-export-arc = An arc of the path cannot be written as a circle through points of the tool.
+error-export-robot-axes = A robot program needs the tool axes x, y, z, with or without rx, ry, rz or c. This machine has { $arg }. An arm in joint space becomes one in tool space with kinematics.tool_space = true.
+error-export-gcode-axes = G-code moves the axes x, y, z, a, b and c. This machine has { $arg }.
+export-program-source = Written by KinematicsSimulation from { $arg }.
+export-program-test = WARNING: test this program on the real cell at low speed, step by step, before it runs in automatic. The simulation knows nothing of your cell, tool or safety zones.
+export-program-units = Units: { $arg }.
+export-program-frame = Frame: the machine's own coordinates, z up. Set { $arg } so that they match the real cell; a turn of zero means a tool parallel to that frame.
+export-program-gripper = Gripper: { $arg } closes and opens it. No sensor is asked; assign the output to your wiring.
+export-program-load = Speeds and accelerations are the simulated machine's. Set load data and limits for your robot.

@@ -2843,10 +2843,26 @@ fn panels(
                 let picked = desk::dialog()
                     .add_filter("STEP", &["step", "stp"])
                     .add_filter("GLB", &["glb"])
+                    .add_filter("3MF", &["3mf"])
                     .set_file_name(format!("{}.step", model.entry.id))
                     .save_file();
                 if let Some(path) = picked {
                     model.export_cad(&path.display().to_string());
+                }
+            }
+            Action::ExportFor => {
+                let picked = desk::dialog()
+                    .add_filter("MuJoCo", &["xml"])
+                    .add_filter("URDF", &["urdf"])
+                    .add_filter("ROS 2", &["zip"])
+                    .add_filter("JointTrajectory", &["yaml", "yml"])
+                    .add_filter("KUKA KRL", &["src"])
+                    .add_filter("ABB RAPID", &["mod"])
+                    .add_filter("G-code", &["nc", "ngc", "gcode"])
+                    .set_file_name(format!("{}.xml", model.entry.id))
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_for(&path.display().to_string());
                 }
             }
             Action::OpenFmu => model.open_fmu(),

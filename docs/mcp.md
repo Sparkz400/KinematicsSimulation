@@ -110,7 +110,8 @@ environment) and no `args` does the same.
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
 | `find_part` | Every catalogue part of one kind (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the session's on its cycle, the passing ones first, the lightest at the top; why the machine does not take one, and what is estimated |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
-| `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
+| `export_cad` | The machine's bodies as STEP, GLB or 3MF, into the output folder |
+| `export_for` | The machine, its cycle or its results for Excel, MuJoCo, ROS 2, KUKA KRL, ABB RAPID or G-code, by the file's ending, into the output folder |
 | `linear_model` | The mechanics as a linear model for MATLAB (.m) or Python (.py), into the output folder |
 | `error_budget` | What the tool's error is made of at the worst stop and in the worst moment of a move, and what one change would bring |
 | `learn_cycle` | A repeated cycle's error learnt away pass by pass, the checks judged with the correction |

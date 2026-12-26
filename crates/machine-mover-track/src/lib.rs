@@ -1081,6 +1081,9 @@ impl Machine for MoverTrack {
     fn motor_linear(&self, motor: usize) -> bool {
         self.inner.motor_linear(motor)
     }
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        self.inner.rigid_model()
+    }
     fn inverse(&self, tool: &[f64], motors: &mut [f64]) {
         self.inner.inverse(tool, motors)
     }

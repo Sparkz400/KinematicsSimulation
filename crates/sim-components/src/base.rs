@@ -1209,6 +1209,9 @@ impl Machine for Based {
     fn frame_momentum(&self, state: &[f64]) -> Option<FrameMomentum> {
         self.inner.frame_momentum(&state[..self.n()])
     }
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        self.inner.rigid_model()
+    }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
     }

@@ -208,6 +208,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `stand` | „Gestell und Träger“ | `stand`, `profile_choices` | `stand_and_profiles` |
 | `capability` | „Werkzeug kann“ | `capability` | `tool_capability` |
 | `cad` | „CAD-Datei…“ | `cad` | `export_cad` |
+| `export` | „Für andere Programme…“ | `export` | `export_for` |
 | `line` | „Eine Linie aus mehreren Maschinen“ | `line` | `line_of_machines` |
 | `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — Dateiexport einzelner Eingaben | — vollständige Liste über die CLI | — kein Sammelabruf der Eingaben |

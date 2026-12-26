@@ -58,7 +58,7 @@ def test_the_tools_are_listed_with_descriptions():
         "list_machines", "describe_machine", "create_session", "list_sessions", "get_config", "set_config_values",
         "config_diff", "check_sizing", "analyze_cycle", "run_path", "find_motor", "find_part", "optimise_cycle", "loop_margins",
         "positioning_accuracy", "sensitivity", "write_report", "export_fmu", "list_faults", "inject_fault", "clear_faults",
-        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "linear_model", "error_budget", "learn_cycle", "export_shell",
+        "explain_checks", "why_this_cycle_time", "best_order_and_place", "design_machine", "line_of_machines", "check_project", "export_cad", "export_for", "linear_model", "error_budget", "learn_cycle", "export_shell",
         "tolerances", "safety_distance", "stopping_time", "performance_level", "cables_and_cabinet", "supply_networks", "made_with", "stability_of_all_loops", "strength_of_parts", "full_physics", "calibrate_geometry",
         "tool_capability", "stand_and_profiles",
         "run_with_faults", "diagnose_faults", "signals_of_run", "effect_on_and_off", "parts_list", "workspace_map",
@@ -721,6 +721,14 @@ def test_linear_model_writes_a_script_and_names_its_states(tmp_path, monkeypatch
     assert "Friction: stuck" in text and "sys = ss(A, B, C, D" in text and r["inputs"] == ["motor.m.torque"]
     refused, why = calls(("linear_model", {"session": AXIS, "file_name": "axis.exe"}))[0]
     assert refused and ".py" in str(why)
+
+
+def test_export_for_writes_a_model_and_refuses_what_does_not_fit(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMATICS_SIM_MCP_OUT_DIR", str(tmp_path))
+    r = call("export_for", session=AXIS, file_name="axis.xml")
+    assert "<mujoco" in Path(r["written"]).read_text(encoding="utf-8")
+    refused, why = calls(("export_for", {"session": AXIS, "file_name": "axis.src"}))[0]
+    assert refused and "x, y, z" in str(why)
 
 
 def test_the_error_is_taken_apart_and_learnt_away():

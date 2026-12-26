@@ -110,7 +110,7 @@ Rules that are easy to trip over:
 - `--set` only changes values that exist. A misspelt key is refused and the nearest key is named where one is close (`Configuration has a value this machine does not know: mass.cariage_kg (did you mean mass.carriage_kg?)`), and so is a value of the wrong type. A value out of range is shown with its path and value, and with the limit where a mass, radius, stiffness, damping, payload or other shared reading of the config refused it (`Configuration value is out of range: mass.payload_kg = -5 (must not be negative)`, or `(must be above 0)`, or the finite-number limit of at most 1e15); a check made elsewhere shows the value only.
 - `--motor`, `--supply` and `--gearbox` need a `[parts]` table in the config. All three shipped configs have one.
 - Every option except `--cycle`, `--time-optimal`, `--bands` and `--worst` takes a value. An option without its value is refused (`This option needs a value: --time`), and so is an option the command does not know, such as a misspelt one (`This command has no such option: --cylce`). A number has to be finite: `--time inf` is refused. A value may also follow an equals sign: `--time=0.5`.
-- A word the command does not take is refused, with the option it was near (`run single-axis cycle`: `did you mean --cycle?`); a command judges one machine at a time. So is a file whose ending does not say what is written into it: a report ends in `.pdf`, `.html` or `.htm`, a table is CSV text and not `.xlsx`.
+- A word the command does not take is refused, with the option it was near (`run single-axis cycle`: `did you mean --cycle?`); a command judges one machine at a time. So is a file whose ending does not say what is written into it: a report ends in `.pdf`, `.html` or `.htm`, a table in `.csv` or, as an Excel workbook, in `.xlsx`.
 - `--cycle`, `--move`, `--trajectory` and `--path` exclude each other (`Only one of these options can be given at a time: --cycle --move`).
 - A config file may only have keys that the machine's default config has: a misspelt key is refused (`Configuration has a value this machine does not know: mass.cariage_kg`, after the file and the line). The exceptions are `[bounds]`, which has its own check, and `ratings.pulley_max_torque_nm`.
 - Numbers are checked when a config is read. NaN and infinity are refused for every value, a negative number where the quantity cannot be negative (a payload, a damping, a backlash, the belt pretension), and a start pose outside the axis ranges. The message names the key: `Configuration value is out of range: gearbox.backlash_rad`.
@@ -873,10 +873,38 @@ message repeats them.
 ### The machine as a CAD file
 
 `sim-cli cad delta-d3 --out delta.step` writes the bodies the 3D view draws, boxes and cylinders by name, in place and in colour, as a
-STEP assembly in mm (AP214, z up); `--out delta.glb` writes the same as GLB in m. `--pose 0,0.1,-0.8` puts the tool elsewhere than at the
+STEP assembly in mm (AP214, z up); `--out delta.glb` writes the same as GLB in m, `--out delta.3mf`
+as 3MF in mm with closed meshes, names and colours. `--pose 0,0.1,-0.8` puts the tool elsewhere than at the
 start. The app's button CAD file… (tab Config file) writes the machine as it stands on the screen, Python has `cad`, MCP `export_cad`.
 The bodies are envelopes for planning the room the machine takes, **not a manufacturing drawing**; the file says so too. Toothed belts
 and webs are strips 4 mm thick, ropes and rods are round.
+
+### The machine and its cycle for other programs
+
+`sim-cli export MACHINE --out FILE` writes the file its ending names. `--path FILE` puts a path or program in place of the cycle. A machine
+or a motion the format cannot hold is refused with the reason. In the app it is the button For other programs… (tab Config file; without
+the workbook), in Python `export`, over MCP `export_for`.
+
+| Ending | For | What is in it |
+|---|---|---|
+| `.xlsx` | Excel, LibreOffice | The tables of `analyze`, `verdicts`, `parts` and `run` (`--time`, `--every`), a sheet each: real numbers, units in the frozen header row. Any other command's `--out FILE.xlsx` writes its one table |
+| `.3mf` | 3D printing, CAD | The bodies the 3D view draws, as `cad` writes them |
+| `.xml` | MuJoCo (MJCF) | Bodies with mass, centre of mass and inertia, joints with limits, motors with gear and torque limit, damping, dry friction and rotor inertia |
+| `.urdf`, `.zip` | ROS 2 | The same as a URDF with a `ros2_control` block; the package adds `package.xml`, a launch file, joint limits and controllers |
+| `.yaml` | ROS 2 | The cycle or path as a JointTrajectory, a point every 10 ms with positions and velocities |
+| `.src`, `.mod`, `.nc` (`.ngc`, `.gcode`) | KUKA KRL, ABB RAPID, G-code | Points, speeds, blending, waits and gripper outputs; the header names the units, the frame and what to check |
+
+What to know before you use them:
+
+- **Test a robot program at low speed on the real cell, with the tool, base and payload set there.** The controller plans its own
+  accelerations, so its time differs from the simulated one. The robot itself is not in the file, and neither is a check that it reaches
+  the points or the speeds: a KUKA stops at a `$VEL.CP` above its own `$VEL_MA.CP`.
+- MuJoCo and ROS get rigid bodies. Belt and gearbox elasticity, backlash, the control loops and the supply stay here.
+- A delta has closed chains. MuJoCo gets them as `equality` constraints; a URDF is a tree and cannot hold them, so it is refused. Every
+  machine without a rigid model of its bodies (hexapod, tripod, cable robot and others) is refused by both.
+- A robot program needs a tool moved in x, y, z. Jobs with conveyor tracking, cams, splines, pressing or signals to wait for are refused.
+- We have loaded the MuJoCo files in MuJoCo and the workbooks in openpyxl. We have not opened the files in Excel, ROS 2, a KUKA, an ABB or a
+  CNC control.
 
 ### The machine as an Asset Administration Shell
 

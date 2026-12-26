@@ -113,7 +113,7 @@ Regeln, über die man leicht stolpert:
 - `--set` ändert nur Werte, die es gibt. Ein falsch geschriebener Schlüssel wird abgelehnt und der nächste Schlüssel genannt, wo einer nahe liegt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg (meinten Sie mass.carriage_kg?)`), ein Wert vom falschen Typ ebenso. Ein Wert außerhalb des Bereichs wird mit Pfad und Wert gezeigt, und mit der Grenze, wo eine Masse, ein Radius, eine Steifigkeit, Dämpfung, Nutzlast oder ein anderes gemeinsames Lesen der Konfiguration ihn abgelehnt hat (`Konfigurationswert liegt außerhalb des gültigen Bereichs: mass.payload_kg = -5 (darf nicht negativ sein)`, oder `(muss größer als 0 sein)`, oder die Grenze der endlichen Zahl vom Betrag höchstens 1e15); eine Prüfung an anderer Stelle zeigt nur den Wert.
 - `--motor`, `--supply` und `--gearbox` brauchen eine Tabelle `[parts]` in der Konfiguration. Alle drei mitgelieferten Konfigurationen haben eine.
 - Jede Option außer `--cycle`, `--time-optimal`, `--bands` und `--worst` erwartet einen Wert. Eine Option ohne ihren Wert wird abgelehnt (`Dieser Option fehlt ihr Wert: --time`), ebenso eine Option, die der Befehl nicht kennt, etwa eine falsch geschriebene (`Diese Option kennt der Befehl nicht: --cylce`). Eine Zahl muss endlich sein: `--time inf` wird abgelehnt. Ein Wert darf auch hinter einem Gleichheitszeichen stehen: `--time=0.5`.
-- Ein Wort, das der Befehl nicht nimmt, wird abgelehnt, mit der Option, der es nahe kommt (`run single-axis cycle`: `meinten Sie --cycle?`); ein Befehl beurteilt eine Maschine auf einmal. Ebenso eine Datei, deren Endung nicht zu ihrem Inhalt passt: Ein Bericht endet auf `.pdf`, `.html` oder `.htm`, eine Tabelle ist CSV-Text und kein `.xlsx`.
+- Ein Wort, das der Befehl nicht nimmt, wird abgelehnt, mit der Option, der es nahe kommt (`run single-axis cycle`: `meinten Sie --cycle?`); ein Befehl beurteilt eine Maschine auf einmal. Ebenso eine Datei, deren Endung nicht zu ihrem Inhalt passt: Ein Bericht endet auf `.pdf`, `.html` oder `.htm`, eine Tabelle auf `.csv` oder, als Excel-Arbeitsmappe, auf `.xlsx`.
 - `--cycle`, `--move`, `--trajectory` und `--path` schließen einander aus (`Von diesen Optionen kann nur eine zugleich angegeben werden: --cycle --move`).
 - Eine Konfigurationsdatei darf nur Schlüssel enthalten, die die Standardkonfiguration der Maschine hat: Ein falsch geschriebener Schlüssel wird abgelehnt (`Die Konfiguration enthält einen Wert, den diese Maschine nicht kennt: mass.cariage_kg`, hinter der Datei und der Zeile). Ausgenommen sind `[bounds]`, das seine eigene Prüfung hat, und `ratings.pulley_max_torque_nm`.
 - Zahlen werden beim Lesen der Konfiguration geprüft. NaN und unendlich werden für jeden Wert abgelehnt, eine negative Zahl dort, wo die Größe nicht negativ sein kann (eine Nutzlast, eine Dämpfung, ein Spiel, die Vorspannung des Riemens), und eine Startpose außerhalb der Verfahrbereiche. Die Meldung nennt den Schlüssel: `Konfigurationswert liegt außerhalb des gültigen Bereichs: gearbox.backlash_rad`.
@@ -891,10 +891,39 @@ Fehlermeldung wiederholt sie.
 ### Die Maschine als CAD-Datei
 
 `sim-cli cad delta-d3 --out delta.step` schreibt die Körper, die die 3D-Ansicht zeichnet: Quader und Zylinder mit Namen, Lage und Farbe, als
-STEP-Baugruppe in mm (AP214, z nach oben); `--out delta.glb` schreibt dasselbe als GLB in m. `--pose 0,0.1,-0.8` stellt das Werkzeug woanders hin
+STEP-Baugruppe in mm (AP214, z nach oben); `--out delta.glb` schreibt dasselbe als GLB in m, `--out delta.3mf`
+als 3MF in mm mit geschlossenen Netzen, Namen und Farben. `--pose 0,0.1,-0.8` stellt das Werkzeug woanders hin
 als an den Start. Der Knopf CAD-Datei… der App (Reiter Konfigurationsdatei) schreibt die Maschine, wie sie auf dem Schirm steht; in Python ist es `cad`, über
 MCP `export_cad`. Die Körper sind Hüllen für den Einbauraum, **keine Fertigungszeichnung**; das steht auch in der Datei. Zahnriemen und
 Bahnen sind Streifen von 4 mm Dicke, Seile und Stangen sind rund.
+
+### Die Maschine und ihr Zyklus für andere Programme
+
+`sim-cli export MASCHINE --out DATEI` schreibt die Datei, die ihre Endung nennt. `--path DATEI` setzt einen Weg oder ein Programm an die Stelle
+des Zyklus. Eine Maschine oder Bewegung, die das Format nicht fasst, wird mit dem Grund abgelehnt. In der App ist es der Knopf Für andere
+Programme… (Reiter Konfigurationsdatei; ohne die Arbeitsmappe), in Python `export`, über MCP `export_for`.
+
+| Endung | Für | Was darin steht |
+|---|---|---|
+| `.xlsx` | Excel, LibreOffice | Die Tabellen von `analyze`, `verdicts`, `parts` und `run` (`--time`, `--every`), je ein Blatt: echte Zahlen, Einheiten in der fixierten Kopfzeile. `--out DATEI.xlsx` eines anderen Befehls schreibt dessen eine Tabelle |
+| `.3mf` | 3D-Druck, CAD | Die Körper der 3D-Ansicht, wie `cad` sie schreibt |
+| `.xml` | MuJoCo (MJCF) | Körper mit Masse, Schwerpunkt und Trägheit, Gelenke mit Grenzen, Motoren mit Übersetzung und Momentgrenze, Dämpfung, trockene Reibung und Rotorträgheit |
+| `.urdf`, `.zip` | ROS 2 | Dasselbe als URDF mit `ros2_control`-Block; das Paket fügt `package.xml`, eine Startdatei, Gelenkgrenzen und Regler hinzu |
+| `.yaml` | ROS 2 | Zyklus oder Weg als JointTrajectory, alle 10 ms ein Punkt mit Positionen und Geschwindigkeiten |
+| `.src`, `.mod`, `.nc` (`.ngc`, `.gcode`) | KUKA KRL, ABB RAPID, G-Code | Punkte, Geschwindigkeiten, Überschleifen, Wartezeiten und Greiferausgänge; der Kopf nennt Einheiten, Bezugssystem und was zu prüfen ist |
+
+Was Sie vorher wissen sollten:
+
+- **Testen Sie ein Roboterprogramm zuerst langsam an der echten Zelle, mit dort eingestelltem Werkzeug, Basis und Last.** Die Steuerung plant
+  ihre Beschleunigungen selbst, ihre Zeit weicht also von der simulierten ab. Der Roboter selbst steht nicht in der Datei, und ob er die
+  Punkte und Geschwindigkeiten erreicht, ist nicht geprüft: Eine KUKA hält bei einem `$VEL.CP` über ihrem eigenen `$VEL_MA.CP` an.
+- MuJoCo und ROS bekommen starre Körper. Nachgiebigkeit von Riemen und Getriebe, Spiel, Regelkreise und Versorgung bleiben hier.
+- Ein Delta hat geschlossene Ketten. MuJoCo bekommt sie als `equality`-Bedingungen; ein URDF ist ein Baum und fasst sie nicht, daher wird es
+  abgelehnt. Jede Maschine ohne starres Modell ihrer Körper (Hexapod, Tripod, Seilroboter und andere) lehnen beide ab.
+- Ein Roboterprogramm braucht ein Werkzeug, das in x, y, z fährt. Aufträge mit Bandverfolgung, Kurvenscheiben, Splines, Pressen oder
+  Warten auf Signale werden abgelehnt.
+- Die MuJoCo-Dateien haben wir in MuJoCo geladen, die Arbeitsmappen in openpyxl. In Excel, ROS 2, einer KUKA-, ABB- oder CNC-Steuerung haben
+  wir die Dateien nicht geöffnet.
 
 ### Die Maschine als Verwaltungsschale
 

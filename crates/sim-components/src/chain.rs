@@ -693,6 +693,11 @@ pub trait Mechanism: Send {
     fn substeps_wanted(&self, _q: &[f64], _qd: &[f64], _dt: f64) -> u32 {
         1
     }
+    /// As `Machine::rigid_model`: the bodies, one with an axis joint per joint of the mechanism and in their order; the
+    /// joint machine adds the joints' names and ranges, their friction and the motors.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        Err("error-export-no-bodies")
+    }
     fn set_payload_attached(&mut self, attached: bool);
     /// As `Machine::set_payload_share`: the share of the payload carried, told after every `set_payload_attached`.
     /// Ignored by default: the payload comes and goes as a step.
@@ -2119,6 +2124,31 @@ impl<M: Mechanism> JointMachine<M> {
 }
 
 impl<M: Mechanism> Machine for JointMachine<M> {
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        if !self.balance.is_empty() {
+            return Err("error-export-coupled");
+        }
+        let mut model = self.mechanism.rigid_model()?;
+        let mut at = Vec::new();
+        for (k, body) in model.bodies.iter_mut().enumerate() {
+            let sim_core::model::Joint::Axis(joint) = &mut body.joint else { continue };
+            let own = at.len();
+            let drive = &self.joints[own].drive;
+            joint.machine_axis = self.axes_are_joints.then_some(own);
+            joint.name = if self.axes_are_joints { self.axes[own].id.into() } else { format!("j{}", own + 1) };
+            joint.range = Some(drive.range);
+            (joint.viscous, joint.coulomb) = (drive.friction.viscous, drive.friction.coulomb);
+            at.push(k);
+        }
+        let motor = |(k, j): (usize, &JointSpec)| sim_core::model::Motor {
+            per: vec![(at[k], j.drive.ratio())],
+            inertia: j.drive.rotor_inertia,
+            viscous: j.drive.shaft.viscous,
+            coulomb: j.drive.shaft.coulomb,
+        };
+        model.motors = self.joints.iter().enumerate().map(motor).collect();
+        Ok(model)
+    }
     fn speed_momenta(
         &self,
         s: &[f64],

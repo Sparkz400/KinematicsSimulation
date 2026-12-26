@@ -1867,6 +1867,41 @@ impl TGantry {
 }
 
 impl Machine for TGantry {
+    /// The carriage on the beam and the Z axis on it, the pulleys and idlers with the belt lumped on them at the joints;
+    /// each motor turns with both (`inverse`). The frame, the beam and the Z axis stay stiff.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Model, Motor};
+        if !self.balance.is_empty() {
+            return Err("error-export-coupled");
+        }
+        let joint = |k: usize, axis: [f64; 3], guide: &Lugre| AxisJoint {
+            name: self.axes[k].id.into(),
+            axis,
+            range: Some((self.axes[k].min, self.axes[k].max)),
+            machine_axis: Some(k),
+            inertia: 2.0 * self.j_pulley / (self.r * self.r) + self.m_idlers[k],
+            viscous: if guide.on { guide.viscous } else { 0.0 },
+            coulomb: if guide.on { guide.coulomb } else { 0.0 },
+            ..Default::default()
+        };
+        let x = joint(0, [1.0, 0.0, 0.0], &self.friction_x);
+        let z = joint(1, [0.0, 0.0, 1.0], &self.friction_z);
+        let mut bodies = vec![
+            Body::sliding("carriage", None, self.m_carriage, x),
+            Body::sliding("z-axis", Some(0), self.m_z_axis, z),
+        ];
+        if self.payload() > 0.0 {
+            bodies.push(Body::payload(1, self.payload(), [0.0; 3], [[0.0; 3]; 3]));
+        }
+        let k = self.gearbox.ratio / self.r;
+        let motor = |i: usize, z: f64| Motor {
+            per: vec![(0, k), (1, z * k)],
+            inertia: self.j_rotor,
+            viscous: self.shaft[i].viscous,
+            coulomb: self.shaft[i].coulomb,
+        };
+        Ok(Model { gravity: self.g, bodies, motors: vec![motor(0, 1.0), motor(1, -1.0)], ..Default::default() })
+    }
     /// In the tool pose's frame (x along the beam, z up; the tool's tip at the height z, so the carriage and the belt's
     /// plane `z_tool_drop` up and the Z axis's centre of mass z_tool_drop - z_com_drop over the tip). Summed up from the
     /// carriage's level and moved there at the end: the carriage with the

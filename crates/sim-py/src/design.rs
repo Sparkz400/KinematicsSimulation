@@ -407,14 +407,14 @@ pub(super) fn learn(
     Ok(out.unbind())
 }
 
-/// Writes the machine as it is drawn to `path`, as `sim-cli cad`: STEP or GLB by the ending.
+/// Writes the machine as it is drawn to `path`, as `sim-cli cad`: STEP, GLB or 3MF by the ending.
 #[pyfunction]
 #[pyo3(signature = (config, path, *, pose=None))]
 pub(super) fn cad(config: &PyConfig, path: &str, pose: Option<Vec<f64>>) -> PyResult<()> {
     let entry = config.entry;
     let scene = sim_components::cad::drawn(entry, &config.cfg, pose.as_deref()).map_err(|e| config_error(entry, e))?;
     let file = sim_components::cad::file(path, entry.id, &scene)
-        .ok_or_else(|| PyValueError::new_err(format!("{path}: .step, .stp or .glb")))?;
+        .ok_or_else(|| PyValueError::new_err(format!("{path}: .step, .stp, .glb or .3mf")))?;
     sim_core::files::write_atomic(std::path::Path::new(path), file).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 

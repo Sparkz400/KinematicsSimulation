@@ -161,7 +161,8 @@ fn no_machine_name_outside_its_crate() {
 
 /// What a machine that wraps another may leave to the trait's default, with the reason: the default is built from
 /// methods the wrapper does forward, or asks both machines. The mass matrix and the momenta are asked by the base alone, of
-/// the machine it carries; the cylinders are on the base.
+/// the machine it carries; the cylinders are on the base. A rigid model of the machine alone would be without its cylinders,
+/// so the default refuses it.
 const NOT_FORWARDED: &[(&str, &str)] = &[
     ("*", "signals"),
     ("*", "adopt_state"),
@@ -171,6 +172,7 @@ const NOT_FORWARDED: &[(&str, &str)] = &[
     ("Based", "speed_momenta"),
     ("Pneumatic", "speed_mass"),
     ("Pneumatic", "speed_momenta"),
+    ("Pneumatic", "rigid_model"),
 ];
 
 /// The names of the methods in the block that opens at `from`, up to the brace that closes it at the line's start.

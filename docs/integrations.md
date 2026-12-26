@@ -198,6 +198,7 @@ is in here.
 | `stand` | "Stand and beam" | `stand`, `profile_choices` | `stand_and_profiles` |
 | `capability` | "Tool can" | `capability` | `tool_capability` |
 | `cad` | "CAD file…" | `cad` | `export_cad` |
+| `export` | "For other programs…" | `export` | `export_for` |
 | `line` | "A line of several machines" | `line` | `line_of_machines` |
 | `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — batch export of individual inputs | — use the CLI for the full input inventory | — no bulk inventory tool |

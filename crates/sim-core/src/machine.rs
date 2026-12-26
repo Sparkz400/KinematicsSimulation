@@ -396,6 +396,12 @@ pub trait Machine: Send {
         Vec::new()
     }
 
+    /// The machine as rigid bodies on joints for the files other programs read, or the key of the reason why not: a
+    /// closed chain without a model of its own is refused, never given as an open one.
+    fn rigid_model(&self) -> Result<crate::model::Model, &'static str> {
+        Err("error-export-no-bodies")
+    }
+
     fn axes(&self) -> &[AxisInfo];
     fn motors(&self) -> &[MotorInfo];
     /// Whether motor `motor` is a linear motor: its angle, speed and torque signals are then m, m/s and N, and the

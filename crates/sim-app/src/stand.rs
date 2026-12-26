@@ -71,7 +71,7 @@ fn hangs(parts: &[Part], still: &[usize], rooms: &[Room], floor: f32) -> (f32, b
 }
 
 /// How high over the floor an axis is set up whose lowest part is a bar that lies along: no axis is run on the bare floor.
-/// [estimate] the height of the shipped single axis's own posts, 0.355 m, rounded.
+/// [estimate] the height of the posts a shipped belt axis brings, 0.355 m, rounded.
 const BENCH: f32 = 0.35;
 
 /// Where the floor is: under everything the machine reaches; but a machine that stands on a fixed part of its own, with

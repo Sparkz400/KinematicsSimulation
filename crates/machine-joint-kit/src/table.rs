@@ -86,6 +86,23 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 }
 
 impl Mechanism for Table {
+    /// Only the inertia about the axis is known, and nothing else moves the table. As a flat disc's: half of it about
+    /// the other two, on the mass such a disc has.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Joint, Model};
+        let disc = |inertia: f64| {
+            let half = 0.5 * inertia;
+            let mass = 2.0 * inertia / (self.radius * self.radius);
+            Body::payload(0, mass, [0.0; 3], [[half, 0.0, 0.0], [0.0, half, 0.0], [0.0, 0.0, inertia]])
+        };
+        let joint = Joint::Axis(AxisJoint { axis: [0.0, 0.0, 1.0], ..Default::default() });
+        let mut bodies = vec![Body { name: "table".into(), parent: None, joint, payload: false, ..disc(self.inertia) }];
+        let payload = self.payload_share * self.payload;
+        if payload > 0.0 {
+            bodies.push(disc(payload));
+        }
+        Ok(Model { bodies, ..Default::default() })
+    }
     /// The table, fixture and workpiece turning about z, and the motor's rotor about its own axis (`rotor_axis`).
     fn frame_momentum(&self, _q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
         let turning = self.inertia + self.payload_share * self.payload;

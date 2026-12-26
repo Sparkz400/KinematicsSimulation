@@ -488,6 +488,21 @@ impl Model {
         });
     }
 
+    /// Writes the machine or its cycle for another program (`sim_components::export`), by the ending.
+    pub fn export_for(&mut self, path: &str) {
+        let (entry, config, tr, path) = (self.entry, self.config.clone(), self.tr.clone(), path.to_string());
+        self.write_soon(move || {
+            vec![match sim_components::export::file(&path, entry, &config, &tr) {
+                None => ("ui-export-for-failed", path),
+                Some(Err(e)) => refusal(e),
+                Some(Ok(bytes)) => match sim_core::files::write_atomic(std::path::Path::new(&path), bytes) {
+                    Ok(()) => ("ui-fmu-written", path),
+                    Err(e) => ("ui-export-for-failed", format!("{path}: {e}")),
+                },
+            }]
+        });
+    }
+
     /// Writes the mechanics as a linear model at the start pose (`sim_components::linear`), MATLAB or Python by the ending.
     pub fn export_linear(&mut self, path: &str, friction: sim_components::linear::Friction) {
         let (entry, config, tr, path) = (self.entry, self.config.clone(), self.tr.clone(), path.to_string());

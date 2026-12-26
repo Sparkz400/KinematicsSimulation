@@ -1950,6 +1950,29 @@ impl Arm {
 }
 
 impl Mechanism for Arm {
+    /// The URDF's chain with the payload on its last body. The links stay stiff, as in the rigid model.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Joint, Model};
+        if self.coupling.is_some() || !self.bars.is_empty() || self.swing.is_some() || self.cut().is_some() {
+            return Err("error-export-coupled");
+        }
+        let body = |(k, b): (usize, &sim_components::rigid::Body)| Body {
+            name: b.name.clone(),
+            parent: k.checked_sub(1),
+            rot: b.origin_rot,
+            pos: b.origin_pos,
+            mass: b.inertial.mass,
+            com: b.inertial.com,
+            inertia: b.inertial.inertia,
+            joint: Joint::Axis(AxisJoint { axis: b.axis, sliding: b.prismatic, ..Default::default() }),
+            payload: false,
+        };
+        let mut bodies: Vec<Body> = self.moving.bodies.iter().enumerate().map(body).collect();
+        if let Some(Inertial { mass, com, inertia }) = self.extra() {
+            bodies.push(Body::payload(bodies.len() - 1, mass, com, inertia));
+        }
+        Ok(Model { gravity: self.g, bodies, ..Default::default() })
+    }
     fn as_it_is(&self) -> Option<Self> {
         Some(self.clone())
     }

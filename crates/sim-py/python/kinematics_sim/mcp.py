@@ -1082,11 +1082,28 @@ async def linear_model(
 async def export_cad(
     session: str, file_name: str, pose: list[float] | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
-    """Writes the machine as a STEP (.step) or GLB (.glb) file into the server's output folder, at a pose or at the start:
+    """Writes the machine as a STEP (.step), GLB (.glb) or 3MF (.3mf) file into the server's output folder, at a pose or at the start:
     boxes and cylinders by name and in place, for planning the room it takes."""
-    path = str(_output_file(file_name, (".step", ".stp", ".glb")))
+    path = str(_output_file(file_name, (".step", ".stp", ".glb", ".3mf")))
     await _call(ctx, "cad", ks.cad, _config(session), path, pose=pose)
     return {"written": path, "notes": "Envelope bodies, not a manufacturing drawing."}
+
+
+@_tool
+async def export_for(
+    session: str, file_name: str, path: str | None = None, path_file: str | None = None, time_optimal: bool = False,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Writes the machine, its cycle or its results for another program into the server's output folder, by the ending:
+    .xlsx (load, checks, parts and time series), .xml (MuJoCo model), .urdf, .zip (ROS 2 package), .yaml (ROS 2
+    JointTrajectory), .src (KUKA KRL), .mod (ABB RAPID), .nc, .ngc or .gcode. `path`: the text of a path or program in place
+    of the cycle, `path_file` its name. What a format cannot hold is refused with the reason."""
+    endings = (".xlsx", ".3mf", ".xml", ".urdf", ".zip", ".yaml", ".yml", ".src", ".mod", ".nc", ".ngc", ".gcode")
+    out = str(_output_file(file_name, endings))
+    await _call(ctx, "export", ks.export, _config(session), out, path=path, path_file=path_file, time_optimal=time_optimal)
+    robot = out.lower().endswith((".src", ".mod", ".nc", ".ngc", ".gcode"))
+    return {"written": out, "notes": "Test the program at low speed on the real cell before it is used."
+            if robot else "The file's own notes say what the format leaves out."}
 
 
 @_tool

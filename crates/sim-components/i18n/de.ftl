@@ -2244,3 +2244,22 @@ coupled-slip = Relativschlupf
 coupled-mode = Modale Verschiebung
 coupled-rate = Modale Geschwindigkeit
 coupled-valid = Im Modellbereich
+
+# Exporte für andere Programme (export)
+error-export-no-bodies = Diese Maschine hat keinen Baum starrer Körper zum Schreiben: Ihre Körper bilden geschlossene Ketten (Beine, Stäbe), hängen an Seilen oder Riemen oder folgen einer Kurve oder Bahn. Sie wird abgelehnt und nicht als eine andere Maschine geschrieben.
+error-export-coupled = Diese Maschine lässt sich nicht als starre Körper an einzelnen Gelenken schreiben: Gekoppelte Gelenke, Stangen neben dem Arm, ein Gewichtsausgleich, eine pendelnde Nutzlast oder ein gebrochenes Teil würden in der Datei fehlen.
+error-export-delta-pose = Bei waagerechten Armen reichen die Stäbe nicht bis zur Mitte der Plattform: Das Modell hat keine Lage zum Anfangen.
+error-export-tree = Eine URDF-Datei fasst nur einen Baum von Gliedern. Diese Maschine ist eine geschlossene Kette, die ohne ihre schließenden Gelenke eine andere Maschine wäre. Das Format von MuJoCo (.xml) fasst sie.
+error-export-follows = Der Zyklus folgt einem Förderband oder einer Kurvenscheibe: Seine Bewegung steckt nicht allein in den Punkten, deshalb lässt er sich nicht als Programm schreiben.
+error-export-acts = Der Zyklus tut etwas, das eine Datei aus Punkten und Wartezeiten nicht fasst: { $arg }
+error-export-no-pass = Der Zyklus hat keinen Durchlauf zum Schreiben: keine Abschnitte, kein Ende oder eine Lage, die die Maschine nicht erreicht.
+error-export-spline = Der Weg hat eine glatte Kurve durch Zwischenpunkte, für die es hier keine Anweisung gibt. Setze corners_m am Zyklusabschnitt: Geraden mit gerundeten Ecken.
+error-export-arc = Ein Bogen des Wegs lässt sich nicht als Kreis durch Punkte des Werkzeugs schreiben.
+error-export-robot-axes = Ein Roboterprogramm braucht die Werkzeugachsen x, y, z, mit oder ohne rx, ry, rz oder c. Diese Maschine hat { $arg }. Ein Arm im Gelenkraum wird mit kinematics.tool_space = true zu einem im Werkzeugraum.
+error-export-gcode-axes = G-Code bewegt die Achsen x, y, z, a, b und c. Diese Maschine hat { $arg }.
+export-program-source = Geschrieben von KinematicsSimulation aus { $arg }.
+export-program-test = WARNUNG: Dieses Programm an der echten Zelle mit kleiner Geschwindigkeit und Schritt für Schritt testen, bevor es im Automatikbetrieb läuft. Die Simulation kennt weder Zelle noch Werkzeug noch Schutzbereiche.
+export-program-units = Einheiten: { $arg }.
+export-program-frame = Koordinaten: die der Maschine, z nach oben. { $arg } so setzen, dass sie zur echten Zelle passen; Drehung null heißt ein Werkzeug parallel zu diesen Koordinaten.
+export-program-gripper = Greifer: { $arg } schließt und öffnet ihn. Kein Sensor wird abgefragt; den Ausgang der eigenen Verdrahtung zuordnen.
+export-program-load = Geschwindigkeiten und Beschleunigungen sind die der simulierten Maschine. Lastdaten und Grenzen für den eigenen Roboter setzen.

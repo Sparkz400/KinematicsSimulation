@@ -658,6 +658,35 @@ impl SingleAxis {
 }
 
 impl Machine for SingleAxis {
+    /// Carriage and payload on the inclined rail; the pulleys with the belt lumped on them move with the carriage.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Model, Motor};
+        if !self.balance.is_empty() {
+            return Err("error-export-coupled");
+        }
+        let joint = AxisJoint {
+            name: self.axes[0].id.into(),
+            axis: [self.incline.cos(), 0.0, self.incline.sin()],
+            range: Some((self.axes[0].min, self.axes[0].max)),
+            machine_axis: Some(0),
+            inertia: self.j_pulley / (self.r * self.r),
+            viscous: if self.friction.on { self.friction.viscous } else { 0.0 },
+            coulomb: if self.friction.on { self.friction.coulomb } else { 0.0 },
+            ..Default::default()
+        };
+        let mut bodies = vec![Body::sliding("carriage", None, self.m_carriage, joint)];
+        let payload = self.payload_share * self.m_payload;
+        if payload > 0.0 {
+            bodies.push(Body::payload(0, payload, [0.0; 3], [[0.0; 3]; 3]));
+        }
+        let motor = Motor {
+            per: vec![(0, self.gearbox.ratio / self.r)],
+            inertia: self.j_rotor,
+            viscous: self.shaft.viscous,
+            coulomb: self.shaft.coulomb,
+        };
+        Ok(Model { gravity: self.g_along.hypot(self.g_normal), bodies, motors: vec![motor], ..Default::default() })
+    }
     /// In the axis's frame: x along it, z across it (gravity has g sin(incline) along -x and g cos(incline) along -z).
     /// The carriage, its payload and the chain's moving run along x, the pulley and the rotor turning about y,
     /// positive as x grows.
