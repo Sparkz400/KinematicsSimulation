@@ -75,8 +75,8 @@ jobs:
           cd release
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-          # Windows zip and MSI, Linux tarball and .deb, macOS tarball, three FMUs.
-          test "$(wc -l < SHA256SUMS)" = 8 || { echo "8 files expected"; exit 1; }
+          # Windows zip and MSI, Linux tarball and .deb, macOS tarball, three FMUs each with what it was made from (.source.toml).
+          test "$(wc -l < SHA256SUMS)" = 11 || { echo "11 files expected"; exit 1; }
           echo "The dry run of $GITHUB_SHA. No file of it is a release." > ../DRY-RUN.txt
       # A dry run signs a note instead: its files must never pass for a release's.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
