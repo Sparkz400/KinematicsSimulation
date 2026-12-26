@@ -33,7 +33,7 @@ pub enum Quality {
     /// through several bodies in its right order.
     #[default]
     Medium,
-    /// With softer shadows, drawn at twice the size, and the machine mirrored in the floor.
+    /// With softer shadows, drawn at 1.5 times each dimension, and the machine mirrored in the floor.
     High,
 }
 

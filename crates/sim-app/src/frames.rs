@@ -70,6 +70,7 @@ pub struct Adaptive {
     running: bool,
     consecutive: usize,
     recent: u32,
+    hitches: u64,
     pub reduced: bool,
     settle: usize,
     pub scaled: bool,
@@ -90,7 +91,14 @@ impl Adaptive {
             // Some views stay just below the first threshold with occasional fast
             // frames. Count 5 % overruns in a rolling 30-frame mask as well.
             self.recent = ((self.recent << 1) | u32::from(ms > 17.5)) & ((1 << 30) - 1);
-            if self.consecutive >= 12 || self.recent.count_ones() >= 24 {
+            // The 4K run also showed frequent groups of only one to
+            // three late frames. Count substantial misses across a second
+            // at 60 Hz. Require one in each outer quarter of the window,
+            // so that a single short burst cannot trigger a resize.
+            self.hitches = ((self.hitches << 1) | u64::from(ms > 20.)) & ((1 << 60) - 1);
+            let recurring =
+                self.hitches.count_ones() >= 6 && self.hitches >> 45 != 0 && self.hitches & ((1 << 15) - 1) != 0;
+            if self.consecutive >= 12 || self.recent.count_ones() >= 24 || recurring {
                 // First drop the reflection and supersampling. Ignore the
                 // next 30 frames (pipeline change). Only sustained overload
                 // after that warrants a smaller target (64% of the pixels).
@@ -98,6 +106,7 @@ impl Adaptive {
                 self.reduced = true;
                 self.settle = 30;
                 self.recent = 0;
+                self.hitches = 0;
                 self.consecutive = 0;
             }
         }
@@ -273,6 +282,31 @@ mod tests {
         }
         a.observe(false, 20.);
         a.observe(true, 18.);
+        assert!(!a.reduced);
+    }
+
+    #[test]
+    fn repeated_hitches_in_two_windows_count_but_a_single_burst_does_not() {
+        let mut a = Adaptive::default();
+        a.observe(true, 2000.);
+        for i in 0..120 {
+            a.observe(true, if i < 10 { 22. } else { 10. });
+        }
+        assert!(!a.reduced);
+        for scaled in [false, true] {
+            for i in 1..=60 {
+                a.observe(true, if i % 10 == 0 { 22. } else { 10. });
+            }
+            assert!(a.reduced);
+            assert_eq!(a.scaled, scaled);
+            for _ in 0..30 {
+                a.observe(true, 10.);
+            }
+        }
+        a.observe(false, 0.);
+        for i in 0..180 {
+            a.observe(true, if i % 30 == 0 { 30. } else { 10. });
+        }
         assert!(!a.reduced);
     }
 
