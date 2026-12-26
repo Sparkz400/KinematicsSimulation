@@ -169,6 +169,11 @@ fn a_recording_goes_to_the_users_folder() {
     assert!(at.starts_with(d.folder()) && at.is_dir(), "{}", at.display());
     assert!(!std::path::Path::new("recordings").exists());
     set_recording(&mut d.state_mut(), false);
+    // Stopped before the first frame. No external process should be
+    // launched, and the window must receive the writer's answer.
+    d.wait("empty recording finished", |d| d.state().encodings.is_empty());
+    assert!(d.messages().contains(&"ui-video-empty"), "{:?}", d.messages());
+    assert!(!at.with_file_name("frames_to_mp4.py").exists());
     let file = d.folder().join("a file");
     std::fs::write(&file, "x").unwrap();
     d.state_mut().desk.set_folder(Some(file.join("below").display().to_string()));

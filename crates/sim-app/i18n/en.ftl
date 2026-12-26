@@ -714,6 +714,7 @@ ui-film-failed = The picture or video could not be made: { $arg }
 ui-film-ending = A video's file ends in .mp4, .webm or .png (numbered pictures), not { $arg }
 ui-film-no-ffmpeg = No ffmpeg was found, which makes the video file. Install it (ffmpeg.org) or choose it, or take numbered pictures.
 ui-video-saved = Video saved: { $arg }
+ui-video-empty = No frames were captured. No video was saved.
 ui-video-frames = No Blender found to make the video; the frames are in { $arg }
 ui-video-failed = Blender could not make the video; the frames are in { $arg }
 ui-video-refused = Recording failed: { $arg }
