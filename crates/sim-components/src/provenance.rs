@@ -216,8 +216,10 @@ pub fn omissions(reference: &Config, supplied: &Config) -> Vec<String> {
                     for (i, item) in items.iter().enumerate() {
                         walk(&format!("{path}[{i}]"), a.get(i).unwrap_or(&a[0]), Some(item), out);
                     }
-                    if items.is_empty() && !a[0].is_table() {
-                        out.push(path.to_string());
+                    if a.iter().all(|v| v.is_float() || v.is_integer() || v.is_array()) {
+                        for i in items.len()..a.len() {
+                            out.push(format!("{path}[{i}]"));
+                        }
                     }
                 } else {
                     out.push(path.to_string());

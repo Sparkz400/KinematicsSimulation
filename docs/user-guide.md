@@ -3595,3 +3595,59 @@ Open the additional view controls for the following inspections.
 * Use **Engagement** to see a rotating witness, belt wraps and the geometric pitch point. Tooth ticks require a known tooth count. These are schematic indicators. Flank shape and local contact pressure are outside this display.
 * **Load path** draws paired axial stress arrows at the member ends. Tension points outwards and compression inwards. Forces in N and moments use the separate force overlay. The thermal and stress keys grow brighter with increasing values. Grey indicates no model data. The energy diagram gives average power in W over the analysed cycle, including returned energy. Percentages require positive net supply.
 * **Pull out** translates a group along an axis. A reference line indicates the installed position. Measurements restore that position. The section can follow the tool at a signed offset. The inset follows the same simulated instant from four directions. The mode view can hold a selected phase. Azimuth runs from +x towards +y. Vertical lines have no azimuth. Mesh measurements are subject to tessellation and displayed deformation.
+
+## Shaft attachments, force paths and numerical evidence
+
+Start with the [single axis](../crates/machine-single-axis/default.toml). Append the
+[attachment example](../examples/coupling.toml) to a copy and save it as `axis-load.toml`.
+The example deliberately uses synthetic parameters. Check the actual geometry, material,
+support, excitation, duty and temperature range before replacing an actual load. A load
+already present on the machine would count twice.
+
+```sh
+sim-cli inventory single-axis --config axis-load.toml --missing
+sim-cli run single-axis --config axis-load.toml --cycle --time 0.1 --channels channels.toml --out trace.csv
+sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
+```
+
+- `inventory --missing` compares numeric entries to the registered template, including optional
+  examples. It can read an incomplete file. A clean comparison alone says nothing about whether
+  the chosen model includes every relevant effect. Construction checks required effect parameters.
+- Add a `[[validity]]` table for each documented calibration interval. Give `path`, inclusive
+  `min` and `max`, and a nonempty `source`. Use the config's units. These are validity limits.
+  The intervals in `[bounds]` describe input variation. An out-of-range resolved value stops the run.
+- Each `[[coupling]]` connects one additional load to a motor counted from zero. Specify `source`,
+  `motor`, `radius_m` (m/rad, or 1 for a linear motor), `mass_kg`, `stiffness_n_m` and
+  `damping_ns_m`. Every entry in `[coupling.effects]` has an `enabled` switch. Omit unused elements.
+  Reaction torque acts at every integration stage, including coasting. Changing an attachment or
+  the layout of an explicit field path requires reopening the model.
+- In the app, enable axial forces for the signed force in each `[[field_path]]`. Specify the
+  ordered `parts`, their zero-based occurrence `indices`, and a series `force_signal` in N.
+  Only use an equal through-force where there is no intervening branch, inertia or external load.
+  The temperature view also accepts a homogeneous bar with insulated sides, uniform heat per metre
+  and two absolute end temperatures in K. The colour shows the rise above `reference_k`.
+  It is a steady one-dimensional solution at the current end temperatures. The drawn centreline
+  locates the samples. The configured length enters the equation.
+- Inspect `coupling.0.valid`, the net shaft work and the cycle energy balance. The attachment's
+  work includes energy stored and passed on. Summing its internal losses into that balance again
+  would double count. A failed temperature, pressure, volume or damage check stays flagged.
+  Reduce the step and repeat near reversals, impacts or stiff contacts. The initial frequency
+  screen alone cannot guarantee convergence.
+- For each nominal cycle figure and check, read `numerical_method` and `sampling_error` beside
+  the value and its unit. `unchanged` means equal sampled runs. `richardson` uses the observed
+  order, `spread` uses the observed variation and `unresolved` means the runs could not decide.
+  `not_evaluated` indicates absent evidence. `run_has_uncertain_inputs` refers to the whole run.
+  `empirical_validation` requires separate measured data. A stable numerical value can still
+  describe the wrong machine.
+
+Use `bundle` and `rerun` for repeatable CLI runs. Keep the input tree self-contained.
+The manifest records input checksums and a time for dated outputs. Project operations are limited
+to `check`, `history` and `offer`. Preserve the original bundle independently to detect tampering.
+For concurrent native analyses, set `SIM_ANALYSIS_THREADS` per process and
+`SIM_ANALYSIS_TOTAL_THREADS` consistently across processes sharing the temporary directory.
+
+For STEP assemblies, `sim-cli from-cad assembly.step --connections-m 0.0001` groups solid
+occurrences connected by candidate cylinder pairs or overlapping opposing faces. The smallest
+solid index names a group. Inspect the contributing faces in the CAD tab. Axial stops, radial
+interference and plane contacts are hypotheses. Confirm the joints, limits and load paths before
+building a machine. Truncated searches report an incomplete result.

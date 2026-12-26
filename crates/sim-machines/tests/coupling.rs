@@ -31,6 +31,9 @@ fn rejects_missing_wrong_and_unstable_parameters() {
     let source = include_str!("../../../examples/coupling.toml");
     for (good, bad) in [
         ("mass_kg = 0.3", "mass_kg = 0"),
+        ("bristle_n_m=5000.0", "bristle_n_m=1e20"),
+        ("modal_mass_kg=0.05", "modal_mass_kg=1e-20"),
+        ("ramp_s=0.01", "ramp_s=1e-12"),
         ("transition_m_s=0.1", "transition_m_s=0"),
         ("sliding_n=2.0", "sliding_n=5.0"),
         ("ripple=0.1", "ripple=1.0"),

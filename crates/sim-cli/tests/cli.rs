@@ -3849,6 +3849,16 @@ fn own_folder(name: &str) -> std::path::PathBuf {
 /// A result says what it was made with; a bundle of it, as a zip and as a folder, gives the same figures again; one
 /// figure changed in it is found; and a bundle that reaches out of itself is refused.
 #[test]
+fn bundle_does_not_overwrite_explicit_results_with_stdout() {
+    let path = own_folder("bundle-overlap").join("case");
+    let dest = path.to_str().unwrap();
+    let made = cli(&["bundle", dest, "run", one_motor().id, "--time", "0.001", "--out", "output.csv"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert!(std::fs::read_to_string(path.join("results/2-output.csv")).unwrap().contains("time[s]"));
+    assert!(cli(&["rerun", dest]).status.success());
+}
+
+#[test]
 fn a_bundle_runs_again_and_a_changed_figure_is_found() {
     let folder = own_folder("bundle");
     let file = |name: &str| folder.join(name).display().to_string();

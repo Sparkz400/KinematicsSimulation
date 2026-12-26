@@ -1359,6 +1359,13 @@ impl Sim {
             return Err(ConfigError::Invalid("snapshot".into()));
         }
         self.coupling.memory.clone_from(&s.coupling);
+        if !self.coupling.empty() {
+            if !self.coupling.valid() {
+                self.pick_refused = Some("error-coupled-domain");
+            } else if self.pick_refused == Some("error-coupled-domain") {
+                self.pick_refused = None;
+            }
+        }
         self.control = s.control.clone();
         self.state.clone_from(&s.state);
         self.torque.clone_from(&s.torque);
@@ -1426,7 +1433,7 @@ impl Sim {
         if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
             l.origin = Some(self.step);
         }
-        if matches!(command, Command::StartCycle) {
+        if matches!(command, Command::StartCycle) && self.coupling.valid() {
             self.pick_refused = None;
         }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
@@ -2205,6 +2212,7 @@ impl Sim {
                     }
                     (rest[last - 3], rest[last - 2]) = (1.0, given);
                     if !coupling.empty() {
+                        coupling.observe(&y[n + at..]);
                         coupling.rates(&y[n + at..], &mut rest[at..], angle, speed, time + after, stage);
                     }
                     machine.derivatives(mech, stage, dmech);
@@ -2605,6 +2613,7 @@ impl Sim {
                         }
                         if !coupling.empty() {
                             let at = WINDING_STATES * drives.len();
+                            coupling.observe(&windings[at..]);
                             coupling.rates(
                                 &windings[at..],
                                 &mut dwindings[at..],

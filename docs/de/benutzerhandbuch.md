@@ -3687,3 +3687,66 @@ Die folgenden Prüfungen stehen in den erweiterten Ansichtsoptionen.
 * **Eingriff** zeigt Drehmarke, Riemenumlenkung und geometrischen Wälzpunkt. Teilstriche setzen eine bekannte Zähnezahl voraus. Die Anzeige ist schematisch. Flankenform und örtliche Kontaktpressung lassen sich daraus nicht ablesen.
 * **Kraftfluss** zeigt axiale Spannungen an den Stabenden mit Pfeilpaaren. Zug weist nach außen, Druck nach innen. Kräfte in N und Momente erscheinen über die separate Kraftanzeige. Die Skalen für Wärme und Spannung werden mit steigenden Werten heller. Grau steht für fehlende Modelldaten. Das Energiediagramm zeigt mittlere Leistungen in W über den untersuchten Zyklus einschließlich Rückspeisung. Prozentangaben erfordern positiven Nettobezug.
 * **Herausziehen** verschiebt eine Gruppe entlang einer Achse. Eine Bezugslinie markiert die Einbaulage. Bei einer Messung steht die Gruppe wieder dort. Der Schnitt folgt auf Wunsch dem Werkzeug mit vorzeichenbehaftetem Abstand. Das Zusatzbild zeigt denselben Zeitpunkt aus vier wählbaren Richtungen. In der Eigenformansicht lässt sich die Phase festhalten. Der Azimut zählt von +x nach +y und entfällt bei senkrechten Strecken. Netzauflösung und dargestellte Verformung beeinflussen die Messung.
+
+## Wellenlasten, Kraftpfade und numerische Nachweise
+
+Als Ausgangspunkt dient die [Einzelachse](../../crates/machine-single-axis/default.toml).
+An eine Kopie das [Lastbeispiel](../../examples/coupling.toml) anhängen und als
+`axis-load.toml` speichern. Das Beispiel verwendet synthetische Parameter. Für eine reale
+Last zuerst Geometrie, Material, Lagerung, Anregung, Einsatzprofil und Temperaturbereich
+prüfen. Eine bereits in der Maschine enthaltene Last würde doppelt zählen.
+
+```sh
+sim-cli inventory single-axis --config axis-load.toml --missing
+sim-cli run single-axis --config axis-load.toml --cycle --time 0.1 --channels channels.toml --out trace.csv
+sim-cli verdicts single-axis --config axis-load.toml --evidence checks.toml
+```
+
+- `inventory --missing` vergleicht Zahlen mit der registrierten Vorlage einschließlich
+  optionaler Beispiele. Es liest auch unvollständige Dateien. Ein Vergleich ohne Befund
+  sagt für sich genommen nichts darüber aus, ob das Modell alle relevanten Effekte enthält.
+  Der Modellaufbau prüft die Pflichtparameter der Effekte.
+- Für jedes dokumentierte Kalibrierintervall eine Tabelle `[[validity]]` mit `path`,
+  einschließlich geltenden Grenzen `min` und `max` und einer Quellenangabe `source`
+  ergänzen. Es gelten die Einheiten der Konfiguration. Diese Grenzen beschreiben die Gültigkeit.
+  Die Intervalle in `[bounds]` beschreiben die Eingabestreuung. Ein aufgelöster Wert außerhalb
+  des Gültigkeitsbereichs stoppt den Lauf.
+- Jede Tabelle `[[coupling]]` verbindet eine zusätzliche Last mit einem ab null gezählten Motor.
+  Erforderlich sind `source`, `motor`, `radius_m` (m/rad, bei einem Linearmotor 1), `mass_kg`,
+  `stiffness_n_m` und `damping_ns_m`. Jeder Eintrag unter `[coupling.effects]` hat einen Schalter
+  `enabled`. Ungenutzte Elemente können entfallen. Das Reaktionsmoment wirkt in jeder
+  Integrationsstufe, auch im Auslauf. Nach Änderungen der Wellenlast oder der Zuordnung eines
+  Feldpfads die Maschine neu öffnen.
+- Für die vorzeichenbehaftete Kraft jedes `[[field_path]]` in der App die Axialkräfte einschalten.
+  Die Reihenfolge der `parts`, ihre ab null gezählten `indices` und das Seriensignal `force_signal`
+  in N angeben. Eine durchgehend gleiche Kraft setzt voraus, dass dazwischen keine Verzweigung,
+  Trägheit oder äußere Last wirkt. Die Temperaturansicht unterstützt einen homogenen Stab mit
+  isoliertem Mantel, gleichmäßiger Wärmezufuhr pro Meter und zwei absoluten Endtemperaturen in K.
+  Die Farbe zeigt die Erhöhung gegenüber `reference_k`. Die Lösung ist eindimensional und stationär
+  bei den aktuellen Endtemperaturen. Die gezeichnete Mittellinie bestimmt die Position der
+  Abtastpunkte. In die Gleichung geht die konfigurierte Länge ein.
+- `coupling.0.valid`, die Nettoarbeit an der Welle und die Energiebilanz des Zyklus prüfen.
+  Die Wellenarbeit enthält gespeicherte und weitergegebene Energie. Das erneute Addieren der
+  inneren Verluste würde sie doppelt zählen. Verletzte Temperatur-, Druck-, Volumen- oder
+  Schadensgrenzen bleiben markiert. Bei Richtungswechseln, Stößen und steifen Kontakten mit
+  kleinerer Schrittweite wiederholen. Die anfängliche Frequenzprüfung allein garantiert keine Konvergenz.
+- Bei jeder Kennzahl und Prüfung des Nennzyklus `numerical_method` und `sampling_error` neben
+  Wert und Einheit lesen. `unchanged` bedeutet gleiche Stichproben. `richardson` verwendet die
+  beobachtete Ordnung, `spread` die beobachtete Streuung. Bei `unresolved` erlauben die Läufe
+  keine Entscheidung. `not_evaluated` kennzeichnet einen fehlenden Nachweis.
+  `run_has_uncertain_inputs` gilt für den gesamten Lauf. Für `empirical_validation` braucht es
+  unabhängige Messdaten. Ein numerisch stabiler Wert kann eine andere Maschine beschreiben.
+
+Für wiederholbare CLI-Läufe `bundle` und `rerun` verwenden. Alle Eingaben im Projektverzeichnis
+halten. Das Manifest enthält Eingabeprüfsummen und einen Zeitpunkt für datierte Ausgaben. Für
+Projekte stehen `check`, `history` und `offer` zur Verfügung. Das Originalarchiv für den Vergleich
+gegen Änderungen unabhängig aufbewahren. Für parallele native Analysen `SIM_ANALYSIS_THREADS` je
+Prozess und `SIM_ANALYSIS_TOTAL_THREADS` einheitlich für Prozesse im gleichen temporären
+Verzeichnis setzen.
+
+Bei STEP-Baugruppen gruppiert `sim-cli from-cad assembly.step --connections-m 0.0001`
+Körpervorkommen über mögliche Zylinderpaare und überlappende Gegenflächen. Der kleinste
+Körperindex bezeichnet die Gruppe. Die beteiligten Flächen im CAD-Reiter prüfen. Axiale
+Anschläge, radiale Überschneidungen und ebene Kontakte bleiben Hypothesen. Vor dem Modellaufbau
+Gelenke, Grenzen und Kraftpfade bestätigen. Bei vorzeitigem Suchende meldet das Werkzeug die
+unvollständige Auswertung.

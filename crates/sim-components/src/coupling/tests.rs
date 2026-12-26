@@ -20,6 +20,21 @@ fn close(a: f64, b: f64) {
 }
 
 #[test]
+fn failed_pressure_at_an_intermediate_stage_is_latched() {
+    let p = port();
+    let mut values = vec![0.; p.size()];
+    p.initial(&mut values);
+    let mut network = Network { ports: vec![p], memory: Memory { values: values.clone(), ..Memory::default() } };
+    network.observe(&values);
+    assert!(network.valid());
+    let mut collapsed = values.clone();
+    collapsed[PRESSURE] = 0.;
+    network.observe(&collapsed);
+    network.accept(&values);
+    assert!(!network.valid());
+}
+
+#[test]
 fn breakaway_and_sliding_store_only_recoverable_energy() {
     let p = port().effects.friction.unwrap();
     // 0.4 mm at 5000 N/m holds 2 N at rest. At 1 m/s the
@@ -30,7 +45,7 @@ fn breakaway_and_sliding_store_only_recoverable_energy() {
     close(zd, 0.);
     close(w, 2.2);
     let (f, zd, w) = p.slide(0.0004, -1.);
-    close(f * (-1.) - 2. * zd, w);
+    close(-f - 2. * zd, w);
     assert!(w > 0. && zd < 0.);
 }
 

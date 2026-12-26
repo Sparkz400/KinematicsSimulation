@@ -211,12 +211,23 @@ pub(super) fn bundle(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     let place = Workplace::new()?;
     let mut told: Vec<String> = Vec::new();
+    let mut reserved = std::collections::BTreeSet::from([OUTPUT.to_string(), MESSAGES.to_string()]);
     for (i, word) in words.iter().enumerate() {
         let option = if i > 0 && words[i - 1].starts_with("--") { words[i - 1].as_str() } else { "" };
         let path = Path::new(word);
         let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         if writes(command, option) {
-            told.push(format!("{RESULTS}{name}"));
+            let mut target = name.clone();
+            for n in 2.. {
+                let key = target.to_lowercase();
+                let side = format!("{key}.source.toml");
+                if !reserved.contains(&key) && !reserved.contains(&side) {
+                    reserved.extend([key, side]);
+                    break;
+                }
+                target = format!("{n}-{name}");
+            }
+            told.push(format!("{RESULTS}{target}"));
         } else if i > 0 && !word.starts_with("--") && path.exists() && sim_machines::find(word).is_none() {
             let mut own = name.clone();
             for n in 2.. {
@@ -285,6 +296,14 @@ fn apart(old: &[u8], new: &[u8]) -> (usize, f64) {
         let text = String::from_utf8_lossy(bytes).into_owned();
         text.split([',', ' ', '\n', '\r', '\t', '"']).filter(|w| !w.is_empty()).map(str::to_string).collect()
     };
+    // Preserve empty fields, quoting and record boundaries. A token
+    // comparison is useful for the size of a change, never for equality.
+    fn normalized(bytes: &[u8]) -> impl Iterator<Item = u8> + '_ {
+        bytes.iter().enumerate().filter_map(|(i, &b)| (b != b'\r' || bytes.get(i + 1) != Some(&b'\n')).then_some(b))
+    }
+    if normalized(old).eq(normalized(new)) {
+        return (0, 0.);
+    }
     let (old, new) = (words(old), words(new));
     let (mut count, mut largest) = (old.len().abs_diff(new.len()), 0.0_f64);
     if count > 0 {
@@ -293,12 +312,13 @@ fn apart(old: &[u8], new: &[u8]) -> (usize, f64) {
     for (a, b) in old.iter().zip(&new).filter(|(a, b)| a != b) {
         count += 1;
         let share = match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(a), Ok(b)) if a == b => 0.,
             (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() => (a - b).abs() / a.abs().max(b.abs()),
             _ => f64::INFINITY,
         };
         largest = largest.max(share);
     }
-    (count, largest)
+    if count == 0 { (1, f64::INFINITY) } else { (count, largest) }
 }
 
 /// Whether a word of a bundle's command leaves the bundle, itself or by the file it assigns to a setting: an early word
@@ -438,6 +458,8 @@ mod tests {
         assert_eq!(apart(b"a,1.0,2.0\n", b"a,1.0,2.0\r\n"), (0, 0.0));
         assert_eq!(apart(b"a,1.0,2.0\n", b"a,1.0,2.5\n"), (1, 0.2));
         assert_eq!(apart(b"a,1.0\n", b"a,1.0,2.5\n"), (1, f64::INFINITY));
+        assert_eq!(apart(b"a,,3\n", b"a,3,\n"), (1, f64::INFINITY));
+        assert_eq!(apart(b"1,2\n3,4", b"1,2,3,4"), (1, f64::INFINITY));
         assert_eq!(apart(b"ok,1.0\n", b"FAIL,1.0\n"), (1, f64::INFINITY));
     }
 

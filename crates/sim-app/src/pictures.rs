@@ -392,6 +392,10 @@ fn every_machine_from_two_sides() {
     subjects.retain(|(name, _)| wanted.as_ref().is_none_or(|w| w.contains(&name.as_str())));
     assert!(!subjects.is_empty(), "no machine of {wanted:?}");
     let at: f64 = env("SIM_PICTURES_AT").map_or(1.0, |t| t.parse().unwrap());
+    if let Some(config) = env("SIM_PICTURES_CONFIG") {
+        assert_eq!(subjects.len(), 1, "one machine per explicit config");
+        subjects[0].1 = Some(config);
+    }
     let near = env("SIM_PICTURES_NEAR");
     let near = near.as_deref().map(|n| {
         let mut of = n.split(':');
@@ -414,6 +418,9 @@ fn every_machine_from_two_sides() {
         let mut model = if let Some(file) = &file {
             let opened = Model::of_start_file(file, "en");
             assert_eq!(&opened.file, file, "could not load {file}");
+            if env("SIM_PICTURES_CONFIG").is_some() {
+                assert_eq!(opened.entry.id, name);
+            }
             opened
         } else {
             Model::new(entry, "en")

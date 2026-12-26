@@ -210,7 +210,8 @@ impl Port {
     }
 
     fn prepare(&mut self, machine: &dyn Machine, h: f64) -> Result<(), ConfigError> {
-        if self.motor >= machine.motors().len()
+        if ![self.radius_m, self.mass_kg, self.stiffness_n_m, self.damping_ns_m].iter().all(|v| v.is_finite())
+            || self.motor >= machine.motors().len()
             || self.source.trim().is_empty()
             || !pos(self.radius_m)
             || (machine.motor_linear(self.motor) && self.radius_m != 1.)
@@ -236,13 +237,26 @@ impl Port {
         if e.modes.len() > 64 {
             return Err(bad("modes"));
         }
+        for mode in &e.modes {
+            mode.validate()?;
+        }
         e.modes.retain(|p| p.enabled);
         if e.damage.is_some() && e.mesh.is_none() {
             return Err(bad("damage.mesh"));
         }
         let mut fastest = (self.stiffness_n_m / self.mass_kg).sqrt().max(self.damping_ns_m / self.mass_kg);
+        if let Some(p) = &e.friction {
+            fastest = fastest.max((p.bristle_n_m / self.mass_kg).sqrt()).max(p.viscous_ns_m / self.mass_kg);
+        }
+        if let Some(p) = &e.belt {
+            let curvature = PI.powi(2) / (2. * p.length_m);
+            let tangent = curvature * (p.pretension_n + 1.5 * curvature * p.stiffness_n_m * p.bow_m.powi(2));
+            fastest = fastest
+                .max((tangent / p.modal_mass_kg).sqrt())
+                .max(p.damping_ns_m / p.modal_mass_kg)
+                .max(((self.stiffness_n_m + 2. * p.stiffness_n_m) / self.mass_kg).sqrt());
+        }
         for m in &e.modes {
-            m.validate()?;
             let k = m.stiffness();
             if k <= 0. {
                 return Err(bad("modes"));
@@ -287,7 +301,7 @@ impl Port {
             if p.release_s - p.close_s < 2. * p.ramp_s {
                 return Err(bad("grip"));
             }
-            fastest = fastest.max((p.stiffness_n_m * (1. / self.mass_kg + 1. / p.mass_kg)).sqrt());
+            fastest = fastest.max((p.stiffness_n_m * (1. / self.mass_kg + 1. / p.mass_kg)).sqrt()).max(1. / p.ramp_s);
         }
         if e.stops.as_ref().is_some_and(|p| p.lower_m >= p.upper_m) {
             return Err(bad("stops"));
@@ -585,9 +599,14 @@ impl Network {
     pub fn work(&self) -> f64 {
         self.slices(&self.memory.values).map(|(_, s)| s[WORK]).sum()
     }
-    pub fn accept(&mut self, values: &[f64]) {
+    // Also check intermediate RK evaluations. A temporarily collapsed
+    // chamber, for example, must not look valid after a pressure rebound.
+    pub fn observe(&mut self, values: &[f64]) {
         let invalid = !self.slices(values).all(|(p, s)| p.valid(s));
         self.memory.invalid |= invalid;
+    }
+    pub fn accept(&mut self, values: &[f64]) {
+        self.observe(values);
         let n = self.len();
         self.memory.values.copy_from_slice(&values[..n]);
     }
@@ -649,7 +668,7 @@ impl Network {
             if e.grip.is_some() {
                 emit(i, "slip", "slip", "m", s[X] - s[OBJECT] - s[GRASP])
             }
-            for (m, mode) in s[MODES..].chunks_exact(2).enumerate() {
+            for (m, mode) in s[MODES..].as_chunks::<2>().0.iter().enumerate() {
                 emit(i, &format!("mode_{m}"), "mode", "m", mode[0]);
                 emit(i, &format!("rate_{m}"), "rate", "m/s", mode[1]);
             }
