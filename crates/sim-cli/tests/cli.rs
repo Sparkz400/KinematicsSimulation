@@ -117,6 +117,118 @@ fn a_failing_verdict_exits_with_1_and_a_diverged_result_is_named() {
     assert_eq!(cli(&["verdicts", entry.id, "--no-such-option"]).status.code(), Some(2));
 }
 
+/// The full campaign keeps unavailable sensor faults and reports the
+/// individual brake and clock faults. No scenario issues a safety release.
+#[test]
+fn fault_campaign_preserves_refusals_and_baseline() {
+    let run = cli(&["faults", "single-axis", "--campaign", "--category", "1"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = text(&run.stdout);
+    for marker in [
+        ",reference,",
+        "brake,stuck_open,",
+        "brake,engages_late,",
+        "fieldbus,plc_jitter,",
+        "fieldbus,frame_jitter,",
+        "encoder_freeze,",
+        "error-fault-needs-",
+    ] {
+        assert!(out.contains(marker), "{marker} in {out}");
+    }
+    assert!(out.lines().all(|l| !l.ends_with(",ok")));
+}
+
+#[test]
+fn balance_file_reports_both_residuals_and_the_momentum_origin() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("balance.csv");
+    let run = cli(&["analyze", "single-axis", "--balance", path.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = std::fs::read_to_string(path).unwrap();
+    for id in ["total,,J,", "electrical,,J,", "momentum_change,x,N s,", "external_impulse,rz,N m s,"] {
+        assert!(out.contains(id), "{out}");
+    }
+}
+
+/// Ambiguous scope must not silently discard a category or corner.
+#[test]
+fn gear_envelope_refuses_conflicting_requests() {
+    let id = fewest_bounds().id;
+    for args in [
+        vec!["stop", id, "--gear-envelope", "--category", "0"],
+        vec!["stop", id, "--corners", "x,y"],
+        vec!["margins", id, "--corners", "x,y"],
+    ] {
+        assert_eq!(cli(&args).status.code(), Some(2));
+    }
+}
+
+/// The first-order study gives a signed effect for each input and refuses
+/// integer or unknown inputs, or a correlation outside [-1,1].
+#[test]
+fn uncertainty_requires_explicit_continuous_inputs() {
+    let entry = fewest_bounds();
+    let run = cli(&[
+        "uncertainty",
+        entry.id,
+        "--sigma",
+        "drive.velocity_kp_nm_s_rad=0.00001",
+        "--sigma",
+        "drive.kv_1_s=0.01",
+        "--correlation",
+        "drive.velocity_kp_nm_s_rad,drive.kv_1_s=-0.5",
+    ]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = text(&run.stdout);
+    assert!(out.contains("cycle_s,s,") && out.contains(",linearised") && out.contains("margin:"), "{out}");
+    for input in ["sim.substeps=1", "unknown=1", "drive.kv_1_s=-1"] {
+        assert_eq!(cli(&["uncertainty", entry.id, "--sigma", input]).status.code(), Some(2));
+    }
+    assert_eq!(
+        cli(&[
+            "uncertainty",
+            entry.id,
+            "--sigma",
+            "drive.kv_1_s=1",
+            "--sigma",
+            "drive.velocity_kp_nm_s_rad=0.01",
+            "--correlation",
+            "drive.velocity_kp_nm_s_rad,drive.kv_1_s=1.1"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+}
+
+/// The requested number of substeps overrides the tagged file. Inventory lists individual
+/// coordinates, including a zero, with no silent collapse into the first.
+#[test]
+fn inventory_is_of_the_resolved_inputs() {
+    let entry = fewest_bounds();
+    let run = cli(&["inventory", entry.id, "--set", "sim.substeps=7"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = text(&run.stdout);
+    assert!(out.contains("sim.substeps,7,set,") && out.contains("start.pose[0],"), "{out}");
+}
+
+/// The finest fixed mesh must be one of 4, 8, 16, 32 times the specified
+/// two substeps. No unresolved check can pass. Near-zero relative tolerance
+/// is intentionally much finer than the encoder floor.
+#[test]
+fn refinement_target_is_checked_and_reported_for_every_row() {
+    let entry = fewest_bounds();
+    for invalid in ["0", "-1", "1", "NaN"] {
+        assert_eq!(cli(&["numerics", entry.id, "--converge", invalid]).status.code(), Some(2));
+    }
+    let run = cli(&["numerics", entry.id, "--set", "sim.substeps=2", "--converge", "1e-10"]);
+    let out = text(&run.stdout);
+    assert_eq!(run.status.code(), Some(1), "{out} {}", text(&run.stderr));
+    let rows = out.lines().skip(1).map(|l| l.split(',').collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert!(!rows.is_empty() && rows.iter().all(|r| r.len() == 12 && r[9] == "64"), "{out}");
+    assert!(rows.iter().any(|r| r[11] == "unresolved"));
+    assert!(rows.iter().all(|r| r[11] == "within" || r[4] != "ok"));
+}
+
 /// `verdicts --numerics` gives every check its numerical error, `numerics` every figure's too, and a pass by less than
 /// that (half a thousandth, where an encoder's count alone may be worth one) is "undecided": exit code 1. Without it the
 /// error stream says that nobody looked.

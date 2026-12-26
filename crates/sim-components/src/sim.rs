@@ -499,12 +499,14 @@ fn warm_start(cfg: &Config) -> Result<bool, ConfigError> {
     Ok(cfg.get("effects.thermal_warm_start").is_ok() && cfg.bool("effects.thermal_warm_start")?)
 }
 
+pub(crate) const MAX_SUBSTEPS: i64 = 1000;
+
 /// The base step, its sub-steps and the error up to which it is taken whole (`Sim::step_tolerance`; a config without the
 /// key, one written before 24 December 2026, never does).
 fn timing(cfg: &Config) -> Result<(f64, u32, f64), ConfigError> {
     let substeps = cfg.positive("sim.substeps")?;
     // The configs ship 2 to 4; a huge count (1e30 saturated to 4e9 a step) made every step hang.
-    if substeps.fract() != 0.0 || substeps > 1000.0 {
+    if substeps.fract() != 0.0 || substeps > MAX_SUBSTEPS as f64 {
         return Err(ConfigError::Invalid("sim.substeps".into()));
     }
     let key = "sim.step_tolerance";

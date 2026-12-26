@@ -134,6 +134,7 @@ pub struct Tally {
     /// The work of the motor torques on the mechanics, as the drives integrated it.
     work: f64,
     pub(super) budget_skip: u64,
+    impulse: Option<Impulse>,
     /// Per heated part the energy it lost since the measurement began, while the parts warm (effects.part_heating).
     heat: Vec<f64>,
     /// Whether the effect views (torque breakdown, energy budget) are added up: they need the machine's
@@ -320,6 +321,11 @@ impl Tally {
             line_loss: 0.0,
             work: 0.0,
             budget_skip: 0,
+            impulse: if views && sim.tally_stride == 1 {
+                sim.machine.frame_momentum(&sim.state).map(Impulse::new)
+            } else {
+                None
+            },
             heat: vec![0.0; if sim.part_heating { sim.heated.len() } else { 0 }],
             views,
             machine_signals,
@@ -606,6 +612,13 @@ impl Tally {
             }
         }
         if self.steps >= self.budget_skip {
+            if let Some(acc) = &mut self.impulse {
+                if let Some(f) = sim.machine.frame_momentum(&sim.state) {
+                    acc.advance(f, self.dt);
+                } else {
+                    self.impulse = None;
+                }
+            }
             for (k, (&i, lost)) in self.losses.iter().zip(&mut self.lost).enumerate() {
                 let finer = sim.step_losses.get(k).filter(|_| self.sudden[k]);
                 *lost += finer.unwrap_or(&self.machine_signals[i]) * self.dt;
@@ -939,7 +952,7 @@ impl Tally {
         // With the DC link simulated the supply is what the rectifier drew, counted on its own: that the capacitors,
         // the resistor, the line module and the drives account for it is the check of `electrical_unaccounted`.
         let supply = if p.dc_link { self.drawn } else { self.supply };
-        Some(EnergyBudget { supply, rows, shaft_work: self.work })
+        Some(EnergyBudget { supply, rows, shaft_work: self.work, impulse: self.impulse })
     }
 }
 

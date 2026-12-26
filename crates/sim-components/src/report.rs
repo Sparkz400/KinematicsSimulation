@@ -272,7 +272,8 @@ pub fn make(
     let unjudged = crate::marks::not_judged(entry, &resolved, nominal.iter().map(|v| (v.check, v.motor)))?;
     let counts = crate::marks::Counts::of(&judged, bands, unjudged.len());
     // A check not judged is no failure: the report says so and which (exit code and sign-off as before).
-    let passed = counts.fail == 0 && counts.fail_within_bounds == 0 && counts.undecided == 0;
+    let mut passed = !nominal.is_empty() && counts.fail == 0 && counts.fail_within_bounds == 0 && counts.undecided == 0;
+    let missing = unjudged.iter().filter(|n| n.is_gap()).count();
 
     let mut blocks = vec![Block::Heading(t("report-machine"))];
     let summary = counts.text(tr);
@@ -293,6 +294,23 @@ pub fn make(
     ));
     let origins = crate::marks::Origins::new(entry, text, named, &resolved)?;
     let source_of = provenance(&origins, tr);
+    let inputs = crate::provenance::inventory(text, resolved.table(), Some(&origins));
+    let uncertain =
+        inputs.iter().filter(|v| !v.value.is_bool() && !v.path.starts_with("bounds.") && v.source.uncertain()).count();
+    let outside = inputs.iter().filter(|v| matches!(v.coverage(), "invalid" | "outside")).collect::<Vec<_>>();
+    blocks.push(Block::Heading(t("audit-title")));
+    blocks.push(Block::Text(t("audit-method")));
+    let coverage = [("audit-uncertain", uncertain), ("audit-outside", outside.len()), ("report-not-judged", missing)];
+    blocks.push(Block::Table(
+        vec![t("report-item"), t("audit-count")],
+        coverage.into_iter().map(|(key, n)| (vec![t(key), n.to_string()], n > 0)).collect(),
+    ));
+    for input in outside {
+        blocks.push(Block::Text(format!("{} = {} ({})", input.path, input.value, t("audit-outside"))));
+    }
+    if missing > 0 || uncertain > 0 || numerics.is_none() {
+        blocks.push(Block::Text(t("audit-open")));
+    }
     let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
     // Resolving empties `[parts]`: its names come from `named`.
     let parts =
@@ -522,18 +540,89 @@ pub fn make(
     blocks.push(Block::Heading(t("report-numerics")));
     if let Some(study) = &numerics {
         blocks.push(Block::Text(t("report-numerics-text")));
+        let mut run = Sim::new(entry, &resolved)?;
+        let detailed = crate::analysis::analyse_cycle(&mut run).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+        blocks.push(Block::Text(t("audit-formulas")));
+        if let Some(b) = detailed.budget {
+            let mut rows = Vec::new();
+            for (id, value, limit) in b.closure() {
+                let decided = value.is_finite() && limit.is_some();
+                let ok = decided && limit.is_some_and(|max| value.abs() <= max);
+                passed &= ok;
+                let label = t(if id == "total" { "audit-total" } else { "audit-electrical" });
+                let word = if decided { result(ok) } else { t("report-undecided") };
+                rows.push((
+                    vec![label, format!("{value:.4e} J"), limit.map_or("–".into(), |v| format!("{v:.4e} J")), word],
+                    !ok,
+                ));
+            }
+            blocks.push(Block::Table(
+                ["report-quantity", "report-value", "report-limit", "report-result"].map(t).to_vec(),
+                rows,
+            ));
+            let fixed = !resolved.bool("effects.base_compliance").unwrap_or(false);
+            if let Some(p) = b.impulse {
+                let reaction = p.to_support(fixed);
+                let rows = ["x", "y", "z", "rx", "ry", "rz"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, axis)| {
+                        let unit = if k < 3 { "N s" } else { "N m s" };
+                        (
+                            vec![
+                                format!("{axis} [{unit}]"),
+                                format!("{:.4e}", p.change[k]),
+                                format!("{:.4e}", p.external[k]),
+                                reaction.map_or("–".into(), |j| format!("{:.4e}", j[k])),
+                            ],
+                            false,
+                        )
+                    })
+                    .collect();
+                blocks.push(Block::Table(
+                    ["report-quantity", "audit-momentum", "audit-external", "audit-support"].map(t).to_vec(),
+                    rows,
+                ));
+            } else {
+                blocks.push(Block::Text(t("audit-no-momentum")));
+            }
+        } else {
+            passed = false;
+            blocks.push(Block::Text(t("audit-no-budget")));
+        }
         let order = |n: &crate::numerics::Numerical| n.order.map_or("–".into(), |p| format!("{p:.1}"));
         let error = |n: &crate::numerics::Numerical| format!("± {:.1e}", n.error);
         let figures = study.figures.iter().map(|f| {
             let unit = f.unit(f.motor.is_some_and(|k| sim.machine.motor_linear(k)));
             let name = format!("{} [{unit}]", tr.tr(&f.key()));
-            (vec![name, motor_name(f.motor), number(f.value), error(&f.numerical), order(&f.numerical)], false)
+            let n = f.numerical;
+            let missing = n.undecided || !n.error.is_finite();
+            passed &= !missing;
+            let status = t(if missing {
+                "report-undecided"
+            } else if n.confirmed() {
+                "audit-richardson"
+            } else {
+                "audit-spread"
+            });
+            (
+                vec![name, motor_name(f.motor), number(f.value), error(&f.numerical), order(&f.numerical), status],
+                missing,
+            )
         });
         let checks = study.checks.iter().map(|(v, n)| {
             let name = check(&Band::of(v.clone()));
-            (vec![name, motor_name(v.motor), number(v.value), error(n), order(n)], n.undecided)
+            let status = if n.undecided { t("report-undecided") } else { result(v.ok) };
+            (vec![name, motor_name(v.motor), number(v.value), error(n), order(n), status], n.undecided || !v.ok)
         });
-        let head = ["report-quantity", "report-motor", "report-value", "report-numerical-error", "report-order"];
+        let head = [
+            "report-quantity",
+            "report-motor",
+            "report-value",
+            "report-numerical-error",
+            "report-order",
+            "report-result",
+        ];
         blocks.push(Block::Table(head.map(t).to_vec(), figures.chain(checks).collect()));
     } else {
         blocks.push(Block::Text(t("report-numerics-unchecked")));
@@ -613,12 +702,7 @@ pub fn make(
         roles,
         ["report-name", "report-company", "report-date", "report-signature"].map(t).to_vec(),
     ));
-    Ok(Report {
-        title: format!("{} – {}", t("report-title"), tr.tr(entry.key)),
-        blocks,
-        passed,
-        not_judged: unjudged.iter().filter(|n| n.is_gap()).count(),
-    })
+    Ok(Report { title: format!("{} – {}", t("report-title"), tr.tr(entry.key)), blocks, passed, not_judged: missing })
 }
 
 /// A study's `blocks` as a report of its own: `title` a key, `of` what it was made with, where it is of one machine's config.

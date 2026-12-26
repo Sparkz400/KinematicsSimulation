@@ -11,7 +11,7 @@ use toml::Value;
 
 /// The options of a command that name a file or folder it writes, beside `--out`, `--write` and `--report`.
 const WRITES: &[(&str, &[&str])] = &[
-    ("analyze", &["--points", "--breakdown", "--budget"]),
+    ("analyze", &["--points", "--breakdown", "--budget", "--balance"]),
     ("compare", &["--differences"]),
     ("identify", &["--overlay"]),
     ("learn", &["--table"]),

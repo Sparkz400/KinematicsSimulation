@@ -631,6 +631,198 @@ pub(crate) fn findings_named(
     Ok(found)
 }
 
+/// A single-fault stop comparison against the same machine and stop
+/// settings. Refusals (e.g. no holding brake) and interrupted passes
+/// remain in the output, rather than silently shrinking the test set.
+pub struct Scenario {
+    pub part: String,
+    pub kind: String,
+    pub outcome: Result<Study, ConfigError>,
+}
+
+/// Generate full-severity single faults at the start of the simulation.
+/// PLC jitter alternates an overrun and normal scheduling in equal windows
+/// of one slow PLC period. The separate bus jitter uses the config's own
+/// delay distribution. No invented measurements or probabilities.
+pub fn campaign(
+    entry: &MachineEntry,
+    cfg: &Config,
+    category: StopCategory,
+    grid: usize,
+) -> Result<Vec<Scenario>, ConfigError> {
+    let sim = Sim::new(entry, cfg)?;
+    if cfg.get("fault").is_ok_and(|v| v.as_array().is_none_or(|a| !a.is_empty())) {
+        return Err(ConfigError::Invalid("fault".into()));
+    }
+    let mut cases =
+        vec![(String::new(), "reference"), ("fieldbus".into(), "frame_jitter"), ("fieldbus".into(), "plc_jitter")];
+    for part in crate::inject::drive_parts(sim.machine.as_ref()) {
+        for kind in part.kinds {
+            if part.id == "brake"
+                || part.id == "fieldbus"
+                || part.id == "load_encoder"
+                || matches!(
+                    kind,
+                    "encoder_freeze" | "encoder_noise" | "encoder_offset" | "current_gain" | "temperature_sensor_high"
+                )
+            {
+                cases.push((part.id.clone(), kind));
+            }
+        }
+    }
+    let run = |part: &str, kind: &str| {
+        let mut changed = cfg.clone();
+        match kind {
+            "reference" => {}
+            "frame_jitter" => {
+                cfg.positive("profile.fieldbus_jitter_cycles")?;
+                changed.set("effects.fieldbus_jitter", true.into())?;
+            }
+            _ => {
+                let mut fault = toml::Table::new();
+                fault.insert("part".into(), part.into());
+                fault.insert("severity".into(), 1.0.into());
+                if kind == "plc_jitter" {
+                    let slow = crate::inject::law(cfg, "plc_slow_cycles_at_full")?;
+                    let period = 2. * slow.round() * cfg.positive("drive.position_cycle_s")?;
+                    fault.insert("pattern".into(), "intermittent".into());
+                    fault.insert("period_s".into(), period.into());
+                    fault.insert("duty".into(), 0.5.into());
+                    fault.insert("kind".into(), "plc_slow".into());
+                } else {
+                    fault.insert("kind".into(), kind.into());
+                }
+                crate::sim::set_config(entry, &mut changed, "fault", toml::Value::Array(vec![fault.into()]))?;
+            }
+        }
+        study(entry, &changed, category, grid)
+    };
+    Ok(crate::analysis::on_all_cores(cases.len(), |i| {
+        let (part, kind) = &cases[i];
+        Scenario { part: part.clone(), kind: kind.to_string(), outcome: run(part, kind) }
+    }))
+}
+
+/// Largest observed output torque of one motor. `complete` also requires
+/// every motion and stop to finish without running into an end stop.
+/// A missing emergency rating is never replaced with the cyclic rating.
+#[derive(Debug, Clone)]
+pub struct GearEnvelope {
+    pub motor: String,
+    pub triggers: usize,
+    pub complete: bool,
+    pub peak: Option<GearPeak>,
+    pub trigger_s: f64,
+    pub category: u8,
+    pub settings: Vec<(String, f64)>,
+    pub limit_at_peak: Option<f64>,
+    /// Smallest limit minus torque over all triggers. Can be elsewhere
+    /// than the largest torque if the gearbox ratio changes.
+    pub reserve: Option<f64>,
+}
+
+impl GearEnvelope {
+    pub fn passed(&self) -> Option<bool> {
+        if self.reserve.is_some_and(|r| r < 0.) {
+            Some(false)
+        } else if !self.complete || self.peak.is_none() {
+            None
+        } else {
+            self.reserve.map(|r| r >= 0.)
+        }
+    }
+}
+
+/// Search the full trigger grid and the speed and energy maxima of each
+/// changed motion, in all three categories. Never reuse nominal trigger times
+/// as a proxy for the peak of a different load or a delayed brake.
+pub fn gear_envelope(
+    entry: &MachineEntry,
+    named: &Config,
+    cfg: &Config,
+    grid: usize,
+    bounds: &[(String, f64, f64)],
+    crossed: &[String],
+) -> Result<Vec<GearEnvelope>, ConfigError> {
+    let cfg = &crate::catalog::resolve(entry, cfg)?;
+    let mut cases = crate::analysis::endpoint_cases(bounds, crossed)?;
+    cases.insert(0, Vec::new());
+    let machine = (entry.build)(cfg)?;
+    let mut out: Vec<_> = machine
+        .motors()
+        .iter()
+        .map(|m| GearEnvelope {
+            motor: m.id.into(),
+            triggers: 0,
+            complete: true,
+            peak: None,
+            trigger_s: 0.,
+            category: 0,
+            settings: vec![],
+            limit_at_peak: None,
+            reserve: None,
+        })
+        .collect();
+    let mut limits_known = vec![true; out.len()];
+    let mut any = vec![false; out.len()];
+    // Bound memory independently of the size of the parameter design.
+    for batch in (0..3 * cases.len()).collect::<Vec<_>>().chunks(crate::analysis::threads()) {
+        let studies = crate::analysis::on_all_cores(batch.len(), |i| {
+            let job = batch[i];
+            let mut changed = cfg.clone();
+            for (key, value) in &cases[job / 3] {
+                crate::analysis::set_bounded(&mut changed, key, *value)?;
+            }
+            let category = StopCategory::from_number((job % 3) as u8).unwrap();
+            let found = study(entry, &changed, category, grid)?;
+            Ok::<_, ConfigError>((changed, found))
+        });
+        for (&job, result) in batch.iter().zip(studies) {
+            let (changed, found) = result?;
+            for (k, row) in out.iter_mut().enumerate() {
+                let own = crate::catalog::motor_config(&changed, &row.motor)?;
+                let limit = own
+                    .f64("gearbox.ratio")
+                    .ok()
+                    .and_then(|r| crate::catalog::emergency_torque(named, &row.motor, r))
+                    .filter(|v| v.is_finite() && *v > 0.);
+                limits_known[k] &= limit.is_some();
+                row.complete &= found.whole && !found.stops.is_empty();
+                for s in &found.stops {
+                    row.triggers += 1;
+                    row.complete &= s.ended && !s.hard_stop;
+                    let Some(peak) = s.gear.get(k).copied().flatten() else {
+                        row.complete = false;
+                        continue;
+                    };
+                    any[k] = true;
+                    if !peak.torque.is_finite() || !peak.after.is_finite() {
+                        row.complete = false;
+                        continue;
+                    }
+                    if let Some(max) = limit {
+                        let reserve = max - peak.torque;
+                        row.reserve = Some(row.reserve.map_or(reserve, |r| r.min(reserve)));
+                    }
+                    if row.peak.is_none_or(|p| peak.torque > p.torque) {
+                        row.peak = Some(peak);
+                        row.trigger_s = s.at;
+                        row.category = (job % 3) as u8;
+                        row.settings = cases[job / 3].clone();
+                        row.limit_at_peak = limit;
+                    }
+                }
+            }
+        }
+    }
+    for (row, known) in out.iter_mut().zip(limits_known) {
+        if !known && row.reserve.is_some_and(|r| r >= 0.) {
+            row.reserve = None;
+        }
+    }
+    Ok(out.into_iter().zip(any).filter_map(|(row, seen)| seen.then_some(row)).collect())
+}
+
 /// One row per gearbox. The governing trigger can differ from the farthest stop.
 /// The limit is a manufacturer's emergency torque, not a permitted repetitive load.
 pub fn gear_findings(

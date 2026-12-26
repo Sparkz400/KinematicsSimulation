@@ -127,6 +127,8 @@ pub struct BudgetRow {
 /// Where the energy drawn from the supply over the measured pass went (see `analyse_cycle`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnergyBudget {
+    /// Impulses over precisely the interval used for energy accounting.
+    pub impulse: Option<super::Impulse>,
     /// Energy from the supply. Without the DC link simulated, what the drives drew less what they fed back; with it,
     /// what the rectifier (or the line module) drew from the line into the DC link.
     pub supply: f64,
@@ -137,6 +139,17 @@ pub struct EnergyBudget {
 }
 
 impl EnergyBudget {
+    /// Signed residuals against the same relative tolerances as the
+    /// machine suite. A vanishing reference has no relative judgement.
+    pub fn closure(&self) -> [(&'static str, f64, Option<f64>); 2] {
+        let scale = self.supply.abs();
+        let limit = |tol: f64| (scale > 0. && scale.is_finite()).then_some(scale * tol);
+        [
+            ("total", self.unaccounted(), limit(BUDGET_TOLERANCE)),
+            ("electrical", self.electrical_unaccounted(), limit(ELECTRICAL_TOLERANCE)),
+        ]
+    }
+
     /// What the rows leave of the supply. Below `BUDGET_TOLERANCE` of the supply on every shipped machine and
     /// config (`the_energy_budget_closes_on_every_machine_and_config`).
     pub fn unaccounted(&self) -> f64 {

@@ -9,6 +9,36 @@ use sim_components::StopCategory;
 use sim_components::stop::{Moment, study};
 use sim_core::MachineEntry;
 
+/// Three categories times the two endpoints and the nominal. Check the
+/// selected maximum and its time against all nine independent studies.
+/// There is no emergency rating on the hand-entered gearbox.
+#[test]
+fn gear_envelope_counts_all_categories_and_recomputes_each_motion() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    let key = "drive.velocity_kp_nm_s_rad";
+    let x = cfg.f64(key).unwrap();
+    let row = sim_components::stop::gear_envelope(entry, &cfg, &cfg, 0, &[(key.into(), 0.99 * x, 1.01 * x)], &[])
+        .unwrap()
+        .remove(0);
+    let mut peaks = Vec::new();
+    for gain in [x, 0.99 * x, 1.01 * x] {
+        let mut changed = cfg.clone();
+        changed.set(key, gain.into()).unwrap();
+        for n in 0..3 {
+            for s in study(entry, &changed, StopCategory::from_number(n).unwrap(), 0).unwrap().stops {
+                let p = s.gear[0].unwrap();
+                peaks.push((p.torque, n, s.at, p.after));
+            }
+        }
+    }
+    assert_eq!(row.triggers, peaks.len());
+    let p = row.peak.unwrap();
+    assert!(peaks.contains(&(p.torque, row.category, row.trigger_s, p.after)));
+    assert!(peaks.iter().all(|v| v.0 <= p.torque));
+    assert_eq!(row.passed(), None);
+}
+
 /// NRK050-02-3 prints 11 N m continuous, 17.5 peak, 22.5 in an emergency.
 /// The largest magnitude among -21, 22.5 and 12 is exactly at the emergency limit.
 /// A hand-defined replacement, even one of the same ratio, has no published limit.

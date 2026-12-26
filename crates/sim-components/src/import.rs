@@ -95,6 +95,9 @@ fn name_and_unit(header: &str) -> (String, String) {
 
 /// Seconds per unit of time; `None` for a unit that is not one.
 fn seconds_per(unit: &str) -> Option<f64> {
+    if unit.trim() == "Ms" {
+        return Some(1e6);
+    }
     match normal(unit).as_str() {
         "" | "s" | "sec" => Some(1.0),
         "ms" => Some(1e-3),
@@ -569,9 +572,15 @@ impl Signal {
     /// The factor from the signal's unit to rad, rad/s or N m.
     fn factor(&self, unit: &str, quantity: Quantity) -> Result<f64, TraceError> {
         let unknown = || bad("error-import-unit", format!("{}: {unit}", self.signal));
+        let compact: String = unit.chars().filter(|c| !c.is_whitespace() && *c != '·' && *c != '*').collect();
+        // Preserve the case of SI prefixes before accepting legacy
+        // lower-case headings. A count scale never overrides a conflicting
+        // physical dimension such as torque in an angle column.
         let per_rev = |angle: &str| -> Result<f64, TraceError> {
             match angle {
                 "rad" => Ok(TAU),
+                "nm" | "mnm" | "unm" | "knm" | "nmm" | "rpm" | "s" | "ms" | "min" | "a" | "v" | "hz" => Err(unknown()),
+                _ if angle.contains('/') => Err(unknown()),
                 "deg" => Ok(360.0),
                 "rev" | "r" | "u" | "turn" | "turns" | "1" => Ok(1.0),
                 _ => self.per_rev.ok_or_else(|| bad("error-import-per-rev", format!("{}: {unit}", self.signal))),
@@ -585,11 +594,17 @@ impl Signal {
                     "rpm" => ("rev", "min"),
                     _ => u.split_once('/').ok_or_else(unknown)?,
                 };
+                if time.is_empty() || angle.is_empty() {
+                    return Err(unknown());
+                }
+                let time = compact.split_once('/').map_or(time, |(_, t)| t);
                 Ok(TAU / per_rev(angle)? / seconds_per(time).ok_or_else(unknown)?)
             }
             Quantity::Torque => match u.as_str() {
                 "nm" => Ok(1.0),
-                "mnm" => Ok(1e-3),
+                "mnm" if compact.starts_with('M') => Ok(1e6),
+                "mnm" | "nmm" => Ok(1e-3),
+                "unm" => Ok(1e-6),
                 "knm" => Ok(1e3),
                 "%" => {
                     Ok(self.reference.ok_or_else(|| bad("error-import-reference", format!("{}: %", self.signal)))?
@@ -599,6 +614,8 @@ impl Signal {
                     Ok(self.reference.ok_or_else(|| bad("error-import-reference", format!("{}: ‰", self.signal)))?
                         / 1000.0)
                 }
+                "rpm" | "rad" | "deg" | "hz" | "mm" | "m" | "s" | "ms" => Err(unknown()),
+                _ if u.contains('/') => Err(unknown()),
                 // Any other unit (A, a raw count) only with a scale that turns it into N m.
                 _ if self.scale != 1.0 => Ok(1.0),
                 _ => Err(unknown()),
@@ -762,6 +779,18 @@ mod tests {
         close(s("").factor("%", Quantity::Torque).unwrap(), 0.02);
         close(s("").factor("‰", Quantity::Torque).unwrap(), 0.002);
         close(s("").factor("N m", Quantity::Torque).unwrap(), 1.0);
+        // One MN·m = 10^6 N·m, one mN·m = 10^-3 N·m. The SI
+        // prefix alone changes the conversion by nine orders of magnitude.
+        close(s("").factor("MN·m", Quantity::Torque).unwrap(), 1e6);
+        close(s("").factor("mN·m", Quantity::Torque).unwrap(), 1e-3);
+        close(s("").factor("N mm", Quantity::Torque).unwrap(), 1e-3);
+        close(s("").factor("µN m", Quantity::Torque).unwrap(), 1e-6);
+        // A scale turns measured current into torque. It cannot turn a
+        // known velocity into torque, or a torque channel into a position.
+        assert!(s("").factor("N m", Quantity::Angle).is_err());
+        let signed = Signal { scale: -1., ..s("") };
+        assert!(signed.factor("rad/s", Quantity::Torque).is_err());
+        assert!(s("").factor("rad/", Quantity::Speed).is_err());
         let bare = Signal { per_rev: None, ..s("") };
         assert_eq!(bare.factor("LU", Quantity::Angle).unwrap_err().key, "error-import-per-rev");
         assert_eq!(bare.factor("A", Quantity::Torque).unwrap_err().key, "error-import-unit");

@@ -1,6 +1,7 @@
 """Hand checks for the independent replay analysis. Run with python tools/test_validate_replay.py."""
 import math
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,20 @@ from validate_replay import evaluate, run, source_statistics, statistics_of
 
 
 class ReplayTest(unittest.TestCase):
+    def test_winding_bounds_use_the_same_three_phases_as_the_motor(self):
+        # The model uses the three-phase equivalent. 3 x 0.12 ohm and
+        # 3 x 3.1 mH at nominal. Apply the same conversion to both ends
+        # of each estimated interval. Tolerance only for decimal rounding.
+        path = Path(__file__).resolve().parents[1] / "datasets/isw-ball-screw-axis/machine.toml"
+        with path.open("rb") as f:
+            cfg = tomllib.load(f)
+        for key, phase in [("resistance_ohm", (.10, .12, .15)),
+                           ("d_inductance_h", (.0025, .0031, .0037))]:
+            with self.subTest(key=key):
+                lo, hi = cfg["bounds"]["motor"][key]
+                for actual, single in zip((lo, cfg["motor"][key], hi), phase):
+                    self.assertAlmostEqual(actual, 3 * single, delta=1e-14)
+
     def test_signed_errors_and_scale(self):
         result = statistics_of([(0, 1, 4), (1, 2, -2)])
         self.assertEqual(result["bias"], -0.5)

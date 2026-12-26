@@ -3591,3 +3591,23 @@ Grenzen bei dieser Aufgabe:
 - Der Basis-Zeitschritt `sim.dt_s` lässt sich im laufenden Betrieb nicht ändern.
 - Die Mausbedienung hat kein Mensch geprüft. Bildschirmfotos des Fensters in beiden Sprachen wurden geprüft.
 - Nur für den Desktop.
+
+## Ein Ergebnis prüfen und reproduzieren
+
+```text
+sim-cli inventory single-axis --out inputs.csv
+sim-cli numerics single-axis --converge 0.01 --out convergence.csv
+sim-cli uncertainty single-axis --sigma drive.kv_1_s=0.01 --sigma drive.velocity_kp_nm_s_rad=0.00001 --correlation drive.kv_1_s,drive.velocity_kp_nm_s_rad=-0.5
+sim-cli analyze single-axis --balance balance.csv
+sim-cli report single-axis --numerics --out study.pdf
+sim-cli faults single-axis --campaign --category 1
+sim-cli stop single-axis --gear-envelope --points 8
+sim-cli margins t-gantry --corners belt.damping_n_s_m,belt.stiffness_ea_n,gearbox.stiffness_nm_rad
+```
+
+* `inventory` zeigt nach der Katalogauflösung einzelne Zahlen und Schalter einschließlich Listenindizes. Die Kennzeichnung einer Liste gilt für alle Elemente. Die Spalten `low` und `high` enthalten die hinterlegten Grenzen einzelner Eingaben. Auch ein Wert darin kann falsch sein. Für den Quellbestand im Arbeitsverzeichnis `cargo run -p sim-components --example source_inventory > inputs.jsonl` ausführen. Die Datei enthält Zahlenwerte, Anmerkungen, zu prüfende Codezeilen und das gepflegte Verzeichnis der Annahmen. Die Codetreffer müssen fachlich eingeordnet werden.
+* `numerics --converge 0.01` belässt die Reglertakte und halbiert den Integrationsschritt für Mechanik und Elektrik. Das Verfahren vergleicht drei aufeinanderfolgende Stufen, prüft zusätzlich die Auswertung jeder zweiten Probe und gibt den feinsten Lauf aus. Es endet bei einer Fehlerschätzung von höchstens 1 % je Ergebnis und eindeutiger Grenzwertentscheidung. Bei null muss der absolute Fehler null sein. Höchstens fünf Halbierungen und 1000 Teilschritte sind möglich. Eine offene Zeile führt zu Status 1. Die Richardson-Extrapolation setzt eine konsistente Ordnung nahe vier voraus. Die alternativ verwendete Streuung der Läufe und die Untergrenze für den Geber sind empirische Anhaltspunkte.
+* `uncertainty` erwartet vorgegebene Standardabweichungen in den Einheiten der Schlüssel. Die Zahlen oben dienen nur als Beispiel. Fehlende Korrelationen sind null. Aus der Korrelationsmatrix R und den vorzeichenbehafteten Änderungen g je Standardabweichung folgt die Standardunsicherheit √(gᵀRg). Widersprüchliche Matrizen werden abgewiesen. Jede Spalte nutzt die zentrale Differenz bei einer halben Standardabweichung. `slope_change` zeigt den Unterschied zur Differenz bei einer ganzen Standardabweichung, `curvature` die Verschiebung des Mittelpunkts. Bei Sprüngen, Kontaktwechseln und fast verschwindender Steigung kann die Näherung unzuverlässig sein. Zusätzlich eine Parameterreihe rechnen. Fehlende Antworten bleiben offen.
+* `--balance` zeigt Energiereste, Impuls- und Drehimpulsänderungen und den aus äußeren Kräften und Schwerkraft abgeleiteten Impuls auf das Auflager. Bezugspunkt ist der Maschinenursprung. Bei Massenaustausch oder nachgiebiger Basis entfällt die Auswertung für das feste Auflager. Der Rest des ersten Massenmoments vergleicht ∫p dt mit der Änderung von ∑mr. Weder der Auflagerimpuls noch ein kleiner Rest validiert die reale Maschine unabhängig.
+* `faults --campaign` simuliert Bremsen, ausgewählte Geber- und Sensorfehler sowie Busfehler einzeln mit voller Stärke ab Start. Die intermittierende SPS wechselt zwischen gleich langen Phasen mit langsamer und normaler Verarbeitung. Der Telegrammjitter folgt der Konfiguration. Die Ausgabe enthält auch abgewiesene Fälle. `stop --gear-envelope` prüft alle drei Stoppkategorien an Geschwindigkeits- und Energiemaxima sowie auf dem angegebenen Raster. `--bands` ergänzt Einzelgrenzen, `--corners` gemeinsame Eckpunkte von zwei bis sechs gewählten Parametern. Höchstes beobachtetes Drehmoment und kleinste Reserve können in verschiedenen Läufen auftreten. Fehlende Notfallgrenzen bleiben offen.
+* `margins --corners` prüft die Einzelgrenzen, gewählten Eckpunkte, Posen und Lastzustände mit konfigurierter und abgeschalteter Reibung. `tune --bands` prüft die Verstärkungen nach der nominellen Suche und senkt sie bei Bedarf. `tune --corners` ergänzt die gemeinsamen Eckpunkte. Die Aussage gilt für die untersuchten Zustände. Zum reproduzierbaren Archivieren `bundle` nutzen und das Archiv mit `rerun` prüfen. Für eine begrenzte automatische Parallelisierung vor dem Prozessstart `SIM_ANALYSIS_THREADS` auf eine positive ganze Zahl setzen. Die Desktop-App legt ihr eigenes Limit fest.

@@ -3503,3 +3503,23 @@ Limits for this task:
 - The base time step `sim.dt_s` cannot be changed while running.
 - The mouse handling was not checked by a person. Screenshots of the window in both languages were.
 - Desktop only.
+
+## Check a result and reproduce it
+
+```text
+sim-cli inventory single-axis --out inputs.csv
+sim-cli numerics single-axis --converge 0.01 --out convergence.csv
+sim-cli uncertainty single-axis --sigma drive.kv_1_s=0.01 --sigma drive.velocity_kp_nm_s_rad=0.00001 --correlation drive.kv_1_s,drive.velocity_kp_nm_s_rad=-0.5
+sim-cli analyze single-axis --balance balance.csv
+sim-cli report single-axis --numerics --out study.pdf
+sim-cli faults single-axis --campaign --category 1
+sim-cli stop single-axis --gear-envelope --points 8
+sim-cli margins t-gantry --corners belt.damping_n_s_m,belt.stiffness_ea_n,gearbox.stiffness_nm_rad
+```
+
+* `inventory` lists individual numbers and switches, including list indices, after catalogue resolution. Tags on a list apply to every element. The columns `low` and `high` are the declared bounds of scalar inputs. A value within them can still be wrong. To audit the source files, run `cargo run -p sim-components --example source_inventory > inputs.jsonl` in a checkout. The records cover numerical inputs, annotations, candidate code lines for review and the maintained register of assumptions. Code hits require human interpretation.
+* `numerics --converge 0.01` keeps the controller clocks and halves the mechanical and electrical integration step. It compares three successive levels, checks the effect of taking every second sample and reports the finest run. The stopping target is an estimated error of at most 1 % for every result and an unambiguous limit decision. A zero needs zero absolute error. At most five halvings and 1000 substeps are allowed. An unresolved row gives exit code 1. Richardson extrapolation requires a consistent order near four. The alternative spread of runs and the encoder floor are empirical indicators.
+* `uncertainty` takes user-supplied standard deviations in the units of the keys. The numbers above only illustrate the syntax. Omitted correlations are zero. With the correlation matrix R and signed responses g per standard deviation, the standard uncertainty is √(gᵀRg). The program rejects inconsistent matrices. Each column uses the central difference at half a standard deviation. Compare it with the difference at a full standard deviation in `slope_change` and check the midpoint shift in `curvature`. Discontinuities, contact changes and nearly flat derivatives can make this approximation unreliable. Use a sweep as well. A missing response stays unresolved.
+* `--balance` reports energy residuals, changes in momentum and angular momentum, and the impulse on the support derived from external forces and gravity. The frame origin defines the moments. A changing mass or compliant base prevents a fixed-frame support result. The first-moment residual compares ∫p dt with the change in ∑mr. Neither the support impulse nor a small residual independently validates a real machine.
+* `faults --campaign` runs each brake, selected encoder and sensor failures and bus faults separately, at full severity from startup. The intermittent PLC case alternates equal windows of slow and normal service. Frame jitter uses the configuration. The output retains refusals. `stop --gear-envelope` repeats all three stop categories at velocity and energy maxima and on the specified grid. Add `--bands` for individual bounds and `--corners` for simultaneous endpoints of two to six selected parameters. The largest observed torque and least reserve can occur in different runs. Missing emergency ratings remain undecided.
+* `margins --corners` includes the individual bounds, the named corners, all poses and payload states, with friction as configured and also off. `tune --bands` verifies and, if necessary, reduces gains after the nominal search. `tune --corners` adds the joint endpoints to that verification. The results only cover the evaluated states. For a reproducible archive use `bundle` and verify it with `rerun`. To limit automatic parallelism set `SIM_ANALYSIS_THREADS` to a positive integer before starting the process. The desktop app sets its own budget.

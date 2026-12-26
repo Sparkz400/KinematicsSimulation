@@ -6,6 +6,64 @@ use sim_core::{Config, ConfigError, MachineEntry};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+/// Individual endpoints, followed by every joint endpoint of two to six
+/// named parameters. A finite design of experiments, not an enclosure of
+/// the interior. Empty selection requests individual endpoints only.
+pub fn endpoint_cases(
+    bounds: &[(String, f64, f64)],
+    crossed: &[String],
+) -> Result<Vec<Vec<(String, f64)>>, ConfigError> {
+    let bad = || ConfigError::Invalid("bounds".into());
+    if !crossed.is_empty() && !(2..=6).contains(&crossed.len()) {
+        return Err(bad());
+    }
+    let mut cases = Vec::new();
+    for (name, lo, hi) in bounds {
+        if !lo.is_finite() || !hi.is_finite() || lo > hi {
+            return Err(bad());
+        }
+        cases.push(vec![(name.clone(), *lo)]);
+        if lo != hi {
+            cases.push(vec![(name.clone(), *hi)]);
+        }
+    }
+    let mut axes = Vec::new();
+    for key in crossed {
+        let b = bounds.iter().find(|b| b.0 == *key).ok_or_else(|| ConfigError::Invalid(key.clone()))?;
+        if axes.contains(&b) || b.1 == b.2 {
+            return Err(ConfigError::Invalid(key.clone()));
+        }
+        axes.push(b);
+    }
+    if !axes.is_empty() {
+        for mask in 0..(1usize << axes.len()) {
+            cases.push(
+                axes.iter()
+                    .enumerate()
+                    .map(|(i, b)| (b.0.clone(), if mask & (1 << i) == 0 { b.1 } else { b.2 }))
+                    .collect(),
+            );
+        }
+    }
+    Ok(cases)
+}
+
+#[test]
+fn endpoint_design_keeps_every_sign_combination() {
+    // Three pairs individually, then 2^3 simultaneous combinations.
+    let b = ["x", "y", "z"].map(|k| (k.to_owned(), -1., 1.));
+    let names = ["x", "y", "z"].map(String::from);
+    let cases = endpoint_cases(&b, &names).unwrap();
+    assert_eq!(cases.len(), 14);
+    let codes = cases[6..]
+        .iter()
+        .map(|c| c.iter().enumerate().fold(0usize, |s, (i, p)| s + (usize::from(p.1 > 0.) << i)))
+        .collect::<Vec<_>>();
+    assert_eq!(codes, (0..8).collect::<Vec<_>>());
+    assert!(endpoint_cases(&b, &["x".into(), "x".into()]).is_err());
+    assert!(endpoint_cases(&b, &["x".into(), "missing".into()]).is_err());
+}
+
 /// The low and high bound of every uncertain parameter of a config, as (path, low, high).
 ///
 /// The table `[bounds]` mirrors the config: where the config has `[friction_x] coulomb_n = 15.0`, it has

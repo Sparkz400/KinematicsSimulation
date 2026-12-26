@@ -11,7 +11,7 @@ use sim_machines::project;
 use std::path::Path;
 
 /// A field of a CSV line, quoted where it must be: names and notes are the user's.
-fn field(text: &str) -> String {
+pub(super) fn field(text: &str) -> String {
     if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.into() }
 }
 

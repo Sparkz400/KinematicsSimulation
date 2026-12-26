@@ -104,6 +104,7 @@ pub mod tolerances;
 pub mod trace;
 pub mod transmission;
 pub mod tune;
+pub mod uncertainty;
 pub mod wear;
 pub mod why;
 
