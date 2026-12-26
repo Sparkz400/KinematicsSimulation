@@ -330,6 +330,8 @@ pub struct Sim {
     /// switch, on or off: the signals are there with it.
     pub grasp: Option<crate::grasp::Grasp>,
     grips: bool,
+    /// Scratch for localising a first contact. Always filled before use.
+    approach_state: Vec<f64>,
     /// Per obstacle the clearance after the last step (`check_obstacles`).
     gaps: Vec<f64>,
     /// The obstacles' pushes over the step under way, and the motor angles they are linear about.
@@ -363,7 +365,10 @@ fn add_losses(machine: &dyn Machine, state: &[f64], torque: &[f64], share: f64, 
     sums.iter_mut().zip(now).for_each(|(sum, power)| *sum += share * power);
 }
 
-/// The first contact of a run with an obstacle: when (the end of the base step that found it, s), at which tool pose,
+/// First contact detected at a step boundary, localised inside that step by
+/// bisection on the interpolated machine state and the obstacle trajectory.
+/// Time in seconds and pose refer to the same point on the contact side.
+/// This does not detect a crossing entirely between two clear samples. Also
 /// how fast the tool went into it (the length of its speed vector at the start of that step, before a push braked it,
 /// axis units per second; for a moving obstacle how fast the two came together, m/s) and which obstacle. With
 /// effects.crash, from then on: the largest force of the obstacles on the machine (N) and the impact energy, the most
@@ -979,6 +984,7 @@ impl Sim {
             workpiece,
             workpiece_force: 0.0,
             gaps: Vec::new(),
+            approach_state: Vec::new(),
             pushes: Vec::new(),
             push_from: Vec::new(),
             on_workpiece: false,
@@ -1620,14 +1626,9 @@ impl Sim {
                 model.set_valve(k, command);
             }
         }
-        // The tool's speed before the step, the impact's if it finds the first contact (its push may brake the tool in
-        // the step already, where it acts at the tool).
-        let approach = (self.contact.is_none() && !self.obstacles.is_empty()).then(|| {
-            let n = self.machine.axes().len();
-            let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
-            self.machine.tool_state(&self.state, &mut pos, &mut vel);
-            vel.iter().map(|v| v * v).sum::<f64>().sqrt()
-        });
+        if self.contact.is_none() && !self.obstacles.is_empty() {
+            self.approach_state.clone_from(&self.state);
+        }
         self.pushes();
         let disturbed = !self.loads.is_empty();
         self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
@@ -1693,7 +1694,7 @@ impl Sim {
             self.loads.stage(self.machine.as_mut(), &self.state, self.dt, &angle, &speed, &mut rest);
         }
         if !self.obstacles.is_empty() {
-            self.check_obstacles(approach.unwrap_or(0.0));
+            self.check_obstacles();
         }
         if self.own_parts.has_pairs() {
             self.look_at_own_parts();
@@ -1731,33 +1732,80 @@ impl Sim {
         self.own_at = Some(now);
     }
 
-    /// The clearance to the obstacles after a base step, which obstacles a part touches, and the first contact, the tool
-    /// at `speed` before the step.
-    fn check_obstacles(&mut self, speed: f64) {
+    /// Re-evaluate the actual body geometry, including the motion of the
+    /// obstacle. An initial overlap has time zero. If several touch in the
+    /// same step, the earliest contact wins, not the deepest penetration.
+    fn first_hit(&self, obstacle: usize, end: f64) -> (f64, f64) {
+        use crate::collision::Bodies;
+        let mut object = self.obstacles[obstacle].clone();
+        let mut trial = self.approach_state.clone();
+        let mut gap = |f: f64| {
+            for ((x, &a), &b) in trial.iter_mut().zip(&self.approach_state).zip(&self.state) {
+                *x = a + (b - a) * f;
+            }
+            object.move_to(end - (1. - f) * self.dt);
+            if object.away {
+                return f64::INFINITY;
+            }
+            Bodies::of(self.machine.as_ref(), &trial).gap(&object.aabb).map_or(f64::INFINITY, |g| g.2)
+        };
+        let start = gap(0.);
+        if start <= 0. {
+            return (0., start);
+        }
+        let mut lo = 0.0;
+        let mut hi = 1.0;
+        // Resolution of 2^-20 of the base step on the interpolant.
+        for _ in 0..20 {
+            let f = (lo + hi) * 0.5;
+            if gap(f) <= 0. {
+                hi = f;
+            } else {
+                lo = f;
+            }
+        }
+        (hi, start)
+    }
+
+    fn check_obstacles(&mut self) {
         let bodies = crate::collision::Bodies::of(self.machine.as_ref(), &self.state);
-        let mut nearest = (f64::INFINITY, 0);
-        let before = std::mem::take(&mut self.gaps);
-        // The step counter moves on after this check.
-        let time = (self.step + 1) as f64 * self.dt;
-        for (k, obstacle) in self.obstacles.iter_mut().enumerate() {
-            obstacle.move_to(time);
+        // The step counter moves on after this check. Retain the gap buffer.
+        let end = (self.step + 1) as f64 * self.dt;
+        self.gaps.clear();
+        for obstacle in &mut self.obstacles {
+            obstacle.move_to(end);
             let gap = bodies.gap(&obstacle.aabb).filter(|_| !obstacle.away).map_or(f64::INFINITY, |g| g.2);
             obstacle.contact = gap <= 0.0;
-            if gap < nearest.0 {
-                nearest = (gap, k);
-            }
             self.gaps.push(gap);
         }
-        self.clearance = nearest.0;
-        self.least_clearance = self.least_clearance.min(nearest.0);
-        if nearest.0 <= 0.0 && self.contact.is_none() {
+        self.clearance = self.gaps.iter().copied().fold(f64::INFINITY, f64::min);
+        self.least_clearance = self.least_clearance.min(self.clearance);
+        if self.clearance > 0. || self.contact.is_some() {
+            return;
+        }
+        let hit = self
+            .gaps
+            .iter()
+            .enumerate()
+            .filter(|(_, gap)| **gap <= 0.)
+            .map(|(i, _)| (i, self.first_hit(i, end)))
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0));
+        if let Some((obstacle, (f, start))) = hit {
             let n = self.machine.axes().len();
-            let (mut pos, mut vel) = (vec![0.0; n], vec![0.0; n]);
-            self.machine.tool_state(&self.state, &mut pos, &mut vel);
-            let closing = before.get(nearest.1).map_or(speed, |was| (was - nearest.0) / self.dt);
-            let speed = if self.obstacles[nearest.1].motion.is_some() { closing } else { speed };
-            let (peak_force, impact_energy) = (self.contact_force, 0.0);
-            self.contact = Some(Contact { time, pose: pos, speed, obstacle: nearest.1, peak_force, impact_energy });
+            let (mut pose, mut vel) = (vec![0.; n], vec![0.; n]);
+            self.machine.tool_state(&self.approach_state, &mut pose, &mut vel);
+            let speed = if self.obstacles[obstacle].motion.is_some() && start.is_finite() {
+                ((start - self.gaps[obstacle]) / self.dt).max(0.)
+            } else {
+                vel.iter().map(|v| v * v).sum::<f64>().sqrt()
+            };
+            for (a, &b) in self.approach_state.iter_mut().zip(&self.state) {
+                *a += (b - *a) * f;
+            }
+            self.machine.tool_state(&self.approach_state, &mut pose, &mut vel);
+            let time = end - (1. - f) * self.dt;
+            self.contact =
+                Some(Contact { time, pose, speed, obstacle, peak_force: self.contact_force, impact_energy: 0. });
         }
     }
 

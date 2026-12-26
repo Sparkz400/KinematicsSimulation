@@ -403,7 +403,10 @@ kv_1_s = 50.0 # [chosen]
 # 0.1 (the delta picker's 0.25 scaled by the inertia at the motor) left the legs' friction holding the platform
 # 0.17 mm off at the dwells. 0.36, not 0.4 (22 December 2026): with screw.axial_damping_ratio at its low bound 0.4 kept
 # 5.5 dB friction off at the start pose and 4.95 dB at the worst pose of the cycle, 0.36 keeps 6.06 dB at the worst.
-velocity_kp_nm_s_rad = 0.36
+# 26 December: 0.36 gave 5.03 dB on leg 5 with damping ratio 0.02,
+# nut stiffness 389 MN/m and platform mass 20 kg combined. With 0.32 the
+# 2124 checks of all single bounds and these corners give >=57.62° and 6.96 dB.
+velocity_kp_nm_s_rad = 0.32
 velocity_tn_s = 0.03
 velocity_feedforward_factor = 1.0
 torque_feedforward_factor = 1.0

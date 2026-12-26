@@ -1582,9 +1582,11 @@ The hexapod's config ([`machine-hexapod/default.toml`](../crates/machine-hexapod
 ball screw axis (`[parts]`, `[effects]`, `[thermal]`, `[thermal_feedback]`, `[profile]`, `[sim]`, `[screw]`, `[gearbox]`
 here a coupling of ratio 1, `[motor]`, `[drive]`, `[ratings]`, `[bounds]`, `[start]`, `[[cycle.segment]]`) with the same
 meanings; one motor, coupling, screw and drive per leg, all alike. The screw is a 25 x 10 (`lead_m` 0.01, `length_m`
-0.35, estimates, bounded as the axis's); `drive.velocity_kp_nm_s_rad` 0.36 (tuned with `sim-cli margins hexapod`: 112.5 Hz, 102.1 degrees, 8.72 dB, since 22 December 2026, so that the screw's
-least damping keeps 6 dB without friction, where 0.4 kept 5.5 at the start pose; with 0.4, on 21 November, with the
-screw's damping and its stiffness at the nut: 127.7 Hz, 100.0 degrees, 7.78 dB, across the bounds at least 90.1 degrees and 7.48 dB, the same on 28 November, at the poses the cycle stops at without the payload at least 86.0 degrees and 7.64 dB; 145 Hz, 89 degrees, 10.6 dB before: the coupling's damper bridging its own spring, not the screw's too, 60e59797, and the screw's stiffness at the nut, ddd3bbc9); `profile.vertical_axis` "z". The tool pose, `start.pose` and the targets are x, y, z (m), rx,
+0.35, estimates, bounded as the axis's); `drive.velocity_kp_nm_s_rad` 0.32. On 26 December the minimum over
+2,124 motor checks was 57.62° and 6.96 dB. The sweep includes each bound, the eight combinations of axial damping,
+nut stiffness and platform mass, cycle stop poses, and runs with and without friction. At the previous gain of 0.36,
+leg 5 gave 5.03 dB when three low limits coincided. The nominal dwell error rose from 1.273 to 1.405 µm.
+`profile.vertical_axis` "z". The tool pose, `start.pose` and the targets are x, y, z (m), rx,
 ry, rz (rad, a rotation vector); `[axis.x]`, `[axis.y]`, `[axis.z]` take `max_velocity_m_s`, `max_acceleration_m_s2`,
 `max_jerk_m_s3` (0.2, 3, 100, estimates), `[axis.rx]`, `[axis.ry]`, `[axis.rz]` the same in rad (0.8, 10, 400,
 estimates). Its own effect: `rotor_gyroscopic` (off as shipped, since on it moves the default cycle's peak torques by up to 0.034 %; each leg's rotor, spinning along its leg, turns with it and pushes the platform by the couple F = J i q' (u × u') / L at its joint, which does no work; off, the spin is in the frame's momentum only; a config without the key has it off). Effects as on the ball screw axis: `joint_elasticity` (each leg's coupling, screw, nut and bearings
