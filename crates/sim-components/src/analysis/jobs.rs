@@ -11,18 +11,68 @@ thread_local! {
     static WORKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-struct Slots(usize);
+// Empty lock files outlive the worker, the lock itself cannot. Never
+// unlink a busy slot, which would let a second process lock a new inode.
+// All processes sharing the temp directory compete for the same CPUs.
+struct Slots(usize, Vec<std::fs::File>);
+
+#[cfg(not(target_family = "wasm"))]
+fn claim(dir: &std::path::Path, limit: usize, wanted: usize) -> std::io::Result<Vec<std::fs::File>> {
+    use std::fs::{OpenOptions, TryLockError};
+    let mut held = Vec::new();
+    let start = std::process::id() as usize % limit;
+    for offset in 0..limit {
+        if held.len() == wanted {
+            break;
+        }
+        let slot = (start + offset) % limit;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join(format!("kinematics-worker-{slot}.lock")))?;
+        match file.try_lock() {
+            Ok(()) => held.push(file),
+            Err(TryLockError::WouldBlock) => (),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    Ok(held)
+}
+
+fn reserve(wanted: usize) -> Slots {
+    #[cfg(target_family = "wasm")]
+    return Slots(wanted, Vec::new());
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        let limit = std::env::var("SIM_ANALYSIS_TOTAL_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<std::num::NonZeroUsize>().ok())
+            .map_or(cpus, |n| n.get().min(cpus));
+        let locks = sim_core::files::place(&std::env::temp_dir()).and_then(|dir| claim(&dir, limit, wanted));
+        // A sandboxed rerun or read-only host still has a serial path.
+        match locks {
+            Ok(locks) => Slots(locks.len(), locks),
+            Err(_) => Slots(1, Vec::new()),
+        }
+    }
+}
 impl Slots {
     fn take(count: usize) -> Self {
         if WORKING.get() {
-            return Self(0);
+            return Self(0, Vec::new());
         }
         let mut active = ACTIVE.lock().unwrap();
         loop {
             let take = threads().saturating_sub(*active).min(count);
             if take > 0 {
-                *active += take;
-                return Self(take);
+                let held = reserve(take);
+                if held.0 > 0 {
+                    *active += held.0;
+                    return held;
+                }
             }
             // Cancellation unwinds. Never unwind with the counter locked.
             active = FREE.wait_timeout(active, std::time::Duration::from_millis(25)).unwrap().0;
@@ -36,6 +86,7 @@ impl Slots {
 impl Drop for Slots {
     fn drop(&mut self) {
         if self.0 != 0 {
+            self.1.clear();
             *ACTIVE.lock().unwrap() -= self.0;
             FREE.notify_all();
         }
@@ -374,6 +425,33 @@ pub const CANCELLED: &str = "cancelled";
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn simultaneous_processes_do_not_reuse_a_slot() {
+        const PROBE: &str = "SIM_TEST_CPU_LOCK_PROBE";
+        if let Some(dir) = std::env::var_os(PROBE) {
+            let available = claim(std::path::Path::new(&dir), 2, 2).unwrap();
+            assert_eq!(available.len(), 1);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("worker-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = claim(&dir, 2, 1).unwrap();
+        assert_eq!(held.len(), 1);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(PROBE, &dir)
+            .arg("simultaneous_processes_do_not_reuse_a_slot")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+        drop(held);
+        assert_eq!(claim(&dir, 2, 2).unwrap().len(), 2);
+        for i in 0..2 {
+            std::fs::remove_file(dir.join(format!("kinematics-worker-{i}.lock"))).unwrap()
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     fn job() -> std::sync::Arc<Progress> {
         std::sync::Arc::new(Progress::default())
