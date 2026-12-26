@@ -693,6 +693,7 @@ left-out-motor-share = seines Bemessungsmoments
 left-out-others = Ohne Größe, weil nur ein Lauf sie zeigt (sim-cli full-physics): { $arg }
 report-not-judged-text = Prüfungen, nach denen die Konfiguration fragt, die aber nicht bewertet wurden. Sie sind kein Durchfallen, aber auch kein Bestehen.
 report-on-estimates = Diese Prüfungen bestehen oder fallen an einer Grenze, die eine Schätzung, ein Platzhalter oder ein Wert ohne Herkunftsangabe ist: { $arg }. Ob sie auch mit den unsicheren Werten auf ihren Grenzen halten, zeigt nur ein Bericht mit Fehlerbändern (--bands); ein Wert ohne Grenzen in [bounds] wird nur mit seinem eigenen Wert geprüft.
+source-dataset = Datensatz
 source-catalogue = Katalog
 source-cad = CAD
 source-derived = aus belegten Werten berechnet

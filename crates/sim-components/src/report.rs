@@ -179,11 +179,12 @@ pub struct Report {
 pub fn sources(text: &str) -> BTreeMap<String, String> {
     let tags = |comment: &str| {
         let lower = comment.to_lowercase();
-        let mut found: Vec<(usize, &str)> = ["catalogue", "estimate", "cad", "derived", "chosen", "requirement"]
-            .into_iter()
-            .filter_map(|t| lower.find(&format!("[{t}]")).map(|at| (at, t)))
-            .chain(lower.find("placeholder").map(|at| (at, "placeholder")))
-            .collect();
+        let mut found: Vec<(usize, &str)> =
+            ["catalogue", "source", "estimate", "cad", "derived", "chosen", "requirement"]
+                .into_iter()
+                .filter_map(|t| lower.find(&format!("[{t}]")).map(|at| (at, t)))
+                .chain(lower.find("placeholder").map(|at| (at, "placeholder")))
+                .collect();
         found.sort();
         (!found.is_empty()).then(|| found.iter().map(|(_, t)| format!("[{t}]")).collect::<Vec<_>>().join(" / "))
     };

@@ -693,6 +693,7 @@ left-out-motor-share = of its rated torque
 left-out-others = Without a size, as only a run tells (sim-cli full-physics): { $arg }
 report-not-judged-text = Checks the configuration asks for that were not judged. They are no failure, and no pass either.
 report-on-estimates = These checks pass or fail on a limit that is an estimate, a placeholder or a value no tag names: { $arg }. Whether they hold with the uncertain values at their bounds shows only in a report with error bands (--bands); a value without bounds in [bounds] is tested at its own value only.
+source-dataset = dataset
 source-catalogue = catalogue
 source-cad = CAD
 source-derived = derived from stated values

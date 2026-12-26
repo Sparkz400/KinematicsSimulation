@@ -18,39 +18,39 @@ simulator = "screw-axis"
 kind = "single ball screw axis, linear direct drive below the table (idle in these recordings)"
 transmission = "ball screw Steinmeyer 3526/40.40.6,3E, 40 mm, lead 40 mm (estimate: not stated by the source), spindle 1800 mm, motor coupled directly"
 mounting = "horizontal (estimate: not stated by the source)"
-travel_per_motor_rev_m = 0.04
-payload_kg = 0.0
+travel_per_motor_rev_m = 0.04 # [estimate]
+payload_kg = 0.0 # [estimate]
 config = "machine.toml"
 
 [drive]
 vendor = "Siemens, loops on dSPACE"
 family = "SINAMICS S120, speed and position loops on a dSPACE DS1006 at 4 kHz and 1 kHz"
-position_cycle_s = 1e-3
+position_cycle_s = 1e-3 # [source]
 
 [motor]
 family = "1FT7 High Dynamic, water cooled"
-rated_torque_nm = 38.0
-rotor_inertia_kg_m2 = 2.07e-3
+rated_torque_nm = 38.0 # [catalogue]
+rotor_inertia_kg_m2 = 2.07e-3 # [catalogue]
 
 [[recording]]
 file = "s-profile-v300.csv"
 map = "map.toml"
 test = "cycle"
-sample_time_s = 1e-3
+sample_time_s = 1e-3 # [source]
 notes = "Source file Validation/SProfile/SPP_v300_xS10_xE700_a1000.mat: 10 mm to 700 mm and back, 0.3 m/s, 1 m/s2, 100 m/s3. Recorded 2022-08."
 
 [[recording]]
 file = "sine-a100-v100.csv"
 map = "map.toml"
 test = "friction-map"
-sample_time_s = 1e-3
+sample_time_s = 1e-3 # [source]
 notes = "Source file Validation/SineTrajectory/Sine_xS250_t20_A100_v100_f0-1.mat: a sine of 100 mm about 250 mm at 0.1 Hz (0.063 m/s peak), 21 s. Starts in motion: the first 10 ms jerk the axis (34 N m). Recorded 2022-08."
 
 [[recording]]
 file = "constant-speed-v100.csv"
 map = "map.toml"
 test = "friction-map"
-sample_time_s = 1e-3
+sample_time_s = 1e-3 # [source]
 notes = "Source file const_v_100.mat: 0 to 700 mm and back at 0.1 m/s, one point of the source's Stribeck map. Recorded 2022-06."
 
 # From C. Hinze et al., "Replication Data for: Robust mu parameterization with low tuning complexity of cascaded control
@@ -61,19 +61,19 @@ notes = "Source file const_v_100.mat: 0 to 700 mm and back at 0.1 m/s, one point
 file = "velocity-sweep-s0.csv"
 test = "frequency-response"
 # The source's 4 kHz, from which the response is computed.
-sample_time_s = 2.5e-4
+sample_time_s = 2.5e-4 # [source]
 notes = "Source file Identification/VelocitySweeps/vel_sweep_s_0_dir_pos.mat (DaRUS-3252, CC BY 4.0): the table near 0 mm moving up. Torque to speed, Welch over 8192 samples at 4 kHz, five frequencies averaged, 15 to 250 Hz."
 
 [[recording]]
 file = "velocity-sweep-s350.csv"
 test = "frequency-response"
 # The source's 4 kHz, from which the response is computed.
-sample_time_s = 2.5e-4
+sample_time_s = 2.5e-4 # [source]
 notes = "Source file Identification/VelocitySweeps/vel_sweep_s_350_dir_pos.mat (DaRUS-3252, CC BY 4.0): the table near 350 mm moving up."
 
 [[recording]]
 file = "velocity-sweep-s700.csv"
 test = "frequency-response"
 # The source's 4 kHz, from which the response is computed.
-sample_time_s = 2.5e-4
+sample_time_s = 2.5e-4 # [source]
 notes = "Source file Identification/VelocitySweeps/vel_sweep_s_700_dir_neg.mat (DaRUS-3252, CC BY 4.0): the table near 700 mm moving down."

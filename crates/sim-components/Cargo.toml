@@ -19,3 +19,4 @@ workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+proc-macro2.workspace = true
