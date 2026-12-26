@@ -1,0 +1,11 @@
+part_number,vendor,series,kind,category,performance_level,sil,pfh_per_h,mission_time_s,response_time_s,off_delay_min_s,off_delay_max_s,mass_kg
+3SK1111-1AB30,siemens,3SK1,safety relay,4,e,3,1.7e-9,630720000,0.01,,,0.226
+3SK1111-2AB30,siemens,3SK1,safety relay,4,e,3,1.7e-9,630720000,0.01,,,0.208
+3SK1112-1BB40,siemens,3SK1,safety relay,4,e,3,1.0e-9,630720000,0.04,,,0.141
+3SK1120-1AB40,siemens,3SK1,safety relay,4,e,3,1.3e-9,630720000,0.04,,,0.147
+3SK1121-1AB40,siemens,3SK1,safety relay,4,e,3,2.5e-9,630720000,0.04,,,0.24096
+3SK1121-1CB41,siemens,3SK1,safety relay,4,e,3,3.7e-9,630720000,0.04,0.05,3,0.246
+3SK1121-1CB42,siemens,3SK1,safety relay,4,e,3,3.7e-9,630720000,0.04,0.5,30,0.244
+3SK1121-1CB44,siemens,3SK1,safety relay,4,e,3,3.7e-9,630720000,0.04,5,300,0.26825
+3SK1122-1AB40,siemens,3SK1,safety relay,4,e,3,1.3e-9,630720000,0.04,,,0.18575
+3SK1122-1CB41,siemens,3SK1,safety relay,4,e,3,1.5e-9,630720000,0.04,0.05,3,0.168

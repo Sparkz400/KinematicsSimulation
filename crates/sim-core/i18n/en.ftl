@@ -35,4 +35,7 @@ error-config-part-cable-chain = The catalogue has no such part: cable chain { $a
 error-config-part-buffer = The catalogue has no such part: shock absorber { $arg }
 error-config-part-screw-bearing = The catalogue has no such part: screw bearing { $arg }
 error-config-part-rope = The catalogue has no such part: wire rope { $arg }
+error-config-part-pulley = The catalogue has no such part: timing belt pulley { $arg }
+error-config-part-safety-device = The catalogue has no such part: protective device { $arg }
+error-config-part-safety-relay = The catalogue has no such part: safety relay { $arg }
 error-config-part-no-place = This machine has no place for this part: { $arg }

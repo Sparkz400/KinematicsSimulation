@@ -35,4 +35,7 @@ error-config-part-cable-chain = Der Katalog kennt dieses Bauteil nicht: Energiek
 error-config-part-buffer = Der Katalog kennt dieses Bauteil nicht: Stoßdämpfer { $arg }
 error-config-part-screw-bearing = Der Katalog kennt dieses Bauteil nicht: Spindellager { $arg }
 error-config-part-rope = Der Katalog kennt dieses Bauteil nicht: Drahtseil { $arg }
+error-config-part-pulley = Der Katalog kennt dieses Bauteil nicht: Zahnriemenscheibe { $arg }
+error-config-part-safety-device = Der Katalog kennt dieses Bauteil nicht: Schutzeinrichtung { $arg }
+error-config-part-safety-relay = Der Katalog kennt dieses Bauteil nicht: Sicherheitsschaltgerät { $arg }
 error-config-part-no-place = An dieser Maschine gibt es keinen Platz für dieses Bauteil: { $arg }

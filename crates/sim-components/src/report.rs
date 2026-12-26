@@ -714,7 +714,8 @@ pub fn study(
     Report { title: format!("{}: {machine}", tr.tr(title)), blocks, passed: true, not_judged: 0 }
 }
 
-/// The parts list as a report's part: the table with each line's price, and the total or the parts the price list lacks.
+/// The parts list as a report's part: the table with each line's price (and CO2, where the list has it), and the
+/// totals or the parts the price list lacks.
 pub fn parts_blocks(list: &[catalog::Part], prices: Option<&catalog::PriceList>, tr: &Translations) -> Vec<Block> {
     if list.is_empty() {
         return vec![Block::Text(tr.tr("report-parts-none").to_string())];
@@ -725,9 +726,16 @@ pub fn parts_blocks(list: &[catalog::Part], prices: Option<&catalog::PriceList>,
         for ((row, _), part) in rows.iter_mut().zip(list) {
             row.push(prices.of(part).map_or("–".into(), |price| format!("{price:.2}")));
         }
+        if prices.has_co2 {
+            head.push(tr.tr("report-co2").to_string());
+            for ((row, _), part) in rows.iter_mut().zip(list) {
+                row.push(prices.co2_kg(part).map_or("–".into(), number));
+            }
+        }
     }
     let said = prices.map(|prices| Block::Text(prices.total_text(list, tr)));
-    [Block::Text(tr.tr("report-parts-text").to_string()), table].into_iter().chain(said).collect()
+    let emitted = prices.and_then(|prices| prices.co2_text(list, tr)).map(Block::Text);
+    [Block::Text(tr.tr("report-parts-text").to_string()), table].into_iter().chain(said).chain(emitted).collect()
 }
 
 /// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.

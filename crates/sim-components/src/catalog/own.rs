@@ -26,9 +26,9 @@ struct Kind {
 }
 
 /// How many of `KINDS`, the first ones, a maker the catalogue does not have can bring.
-const NEW_KINDS: usize = 24;
+const NEW_KINDS: usize = 29;
 
-const KINDS: [Kind; 28] = [
+const KINDS: [Kind; 34] = [
     Kind {
         begins: "motors_",
         like: "beckhoff/motors_am8000.csv",
@@ -198,6 +198,41 @@ const KINDS: [Kind; 28] = [
         key: &["part_number"],
     },
     Kind {
+        begins: "electric_cylinders.csv",
+        like: "festo/electric_cylinders.csv",
+        schema: schema!("electric_cylinder"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "safety_devices.csv",
+        like: "sick/safety_devices.csv",
+        schema: schema!("safety_component"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "safety_relays.csv",
+        like: "siemens/safety_relays.csv",
+        schema: schema!("safety_component"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "timing_pulleys.csv",
+        like: "optibelt/timing_pulleys.csv",
+        schema: schema!("timing_pulley"),
+        part: None,
+        key: &["part_number"],
+    },
+    Kind {
+        begins: "worm_gearboxes.csv",
+        like: "wittenstein/worm_gearboxes.csv",
+        schema: schema!("worm_gearbox"),
+        part: None,
+        key: &["size", "motor_frame", "ratio"],
+    },
+    Kind {
         begins: "belt_axes.csv",
         like: "bahr/belt_axes.csv",
         schema: schema!("belt_axis"),
@@ -205,6 +240,13 @@ const KINDS: [Kind; 28] = [
         key: &["series", "size"],
     },
     // Of these the catalogue's own tables take rows, and no other maker's is read.
+    Kind {
+        begins: "torque_motors_",
+        like: "siemens/torque_motors_1fw3.csv",
+        schema: schema!("torque_motor"),
+        part: None,
+        key: &["part_number"],
+    },
     Kind {
         begins: "belts.csv",
         like: "megadyne/belts.csv",
@@ -387,6 +429,11 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
     let get = |column: &str| row.get(column).and_then(|v| v.parse::<f64>().ok());
     let need = |column: &str| get(column).ok_or_else(|| format!("{column}: \"\""));
     let say = |ok: bool, what: String| if ok { Ok(()) } else { Err(what) };
+    // A slip of ms for s, or a level for a probability: PL a ends at 1e-4 per hour.
+    let safe = |response: f64, pfh: f64| {
+        say(response < 1.0, format!("response_time_s = {response}"))?;
+        say(pfh < 1e-4, format!("pfh_per_h = {pfh}"))
+    };
     let close = |a: f64, b: f64, by: f64| (a - b).abs() <= by * b.abs();
     if row.get("vendor").is_some_and(|v| v != maker) {
         return Err(format!("vendor = {}", row["vendor"]));
@@ -571,6 +618,66 @@ fn plausible(kind: &Kind, maker: &str, row: &HashMap<String, String>) -> Result<
                 need(column)?;
             }
             need("pole_pairs")?;
+        }
+        "electric_cylinders.csv" => {
+            let (lead, force) = (need("lead_m")?, need("max_force_n")?);
+            let efficiency = force * lead / (std::f64::consts::TAU * need("max_input_torque_nm")?);
+            say(
+                (0.1..1.0).contains(&efficiency),
+                format!("max_force_n = {force}: F lead / (2 pi max_input_torque_nm) = {efficiency:.2}"),
+            )?;
+            say(["ball", "lead"].contains(&row["screw"].as_str()), format!("screw = {}", row["screw"]))?;
+            for column in [
+                "screw_diameter_m",
+                "stroke_min_m",
+                "stroke_max_m",
+                "max_speed_m_s",
+                "max_acceleration_m_s2",
+                "moved_mass_at_zero_stroke_kg",
+                "moved_mass_per_stroke_kg_m",
+                "inertia_at_zero_stroke_kgm2",
+                "inertia_per_stroke_kgm2_m",
+            ] {
+                need(column)?;
+            }
+        }
+        "safety_devices.csv" => {
+            let (finest, coarsest) = (need("resolution_min_m")?, need("resolution_max_m")?);
+            say(finest <= coarsest, format!("resolution_min_m = {finest}, resolution_max_m = {coarsest}"))?;
+            let known = ["light curtain", "laser scanner"].contains(&row["kind"].as_str());
+            say(known, format!("kind = {}", row["kind"]))?;
+            safe(need("response_time_s")?, need("pfh_per_h")?)?;
+        }
+        "safety_relays.csv" => safe(need("response_time_s")?, need("pfh_per_h")?)?,
+        "timing_pulleys.csv" => {
+            let (d, by_teeth) =
+                (need("pitch_diameter_m")?, need("teeth")? * need("tooth_pitch_m")? / std::f64::consts::PI);
+            say(close(d, by_teeth, 5e-3), format!("pitch_diameter_m = {d}, z p / pi = {by_teeth:.5}"))?;
+            need("belt_width_m")?;
+        }
+        "worm_gearboxes.csv" => {
+            need("max_output_torque_nm")?;
+            need("torsional_stiffness_nm_rad")?;
+            let efficiency = need("efficiency_full_load")?;
+            say((0.1..1.0).contains(&efficiency), format!("efficiency_full_load = {efficiency}"))?;
+        }
+        "torque_motors_" => {
+            let (m0, i0, peak) = (need("static_torque_nm")?, need("stall_current_a")?, need("max_torque_nm")?);
+            say(peak > m0, format!("max_torque_nm = {peak}, static_torque_nm = {m0}"))?;
+            let kt = need("torque_constant_nm_a")?;
+            say(close(kt, m0 / i0, 0.2), format!("torque_constant_nm_a = {kt}, {m0} / {i0}"))?;
+            for column in [
+                "rated_torque_nm",
+                "rated_current_a",
+                "rated_speed_rad_s",
+                "max_current_a",
+                "max_speed_mechanical_rad_s",
+                "max_speed_inverter_rad_s",
+                "rotor_inertia_kgm2",
+                "mass_kg",
+            ] {
+                need(column)?;
+            }
         }
         _ => {}
     }

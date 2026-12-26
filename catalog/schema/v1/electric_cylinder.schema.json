@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:electric_cylinder",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "electric_cylinder",
+  "description": "An electric cylinder: a screw drive in a housing with a piston rod, without its motor. Torques, speed and inertia at the screw's shaft.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string"
+    },
+    "screw": {
+      "type": "string",
+      "description": "\"ball\" or \"lead\" (a sliding screw)."
+    },
+    "lead_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Travel per revolution of the screw."
+    },
+    "screw_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Nominal diameter of the screw."
+    },
+    "stroke_min_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "stroke_max_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "max_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "Highest feed force; it can fall with the stroke (buckling), see the notes."
+    },
+    "max_input_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Torque at the shaft for max_force_n, losses included."
+    },
+    "max_shaft_radial_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N",
+      "description": "Highest radial force on the drive shaft."
+    },
+    "max_speed_m_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m/s"
+    },
+    "max_speed_longest_stroke_m_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m/s",
+      "description": "Highest speed at the longest stroke, where the maker lowers it with the stroke."
+    },
+    "max_input_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "max_acceleration_m_s2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m/s2"
+    },
+    "backlash_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Reversing backlash, a maximum in new condition."
+    },
+    "repeatability_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "no_load_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Torque to turn the shaft without load, at no_load_torque_speed_rad_s."
+    },
+    "no_load_torque_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "mass_at_zero_stroke_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "mass_per_stroke_kg_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg/m"
+    },
+    "moved_mass_at_zero_stroke_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg",
+      "description": "Moved mass (piston rod, nut) at no stroke; moved_mass_per_stroke_kg_m adds to it."
+    },
+    "moved_mass_per_stroke_kg_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg/m"
+    },
+    "inertia_at_zero_stroke_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2",
+      "description": "J0: inertia at the shaft with no stroke and no payload, the moved mass included as the maker counts it."
+    },
+    "inertia_per_stroke_kgm2_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2/m",
+      "description": "JH: added per metre of stroke."
+    },
+    "inertia_per_payload_m2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m2",
+      "description": "JL: added per kilogram of payload, (lead / 2 pi)^2; kg m2 per kg."
+    }
+  }
+}

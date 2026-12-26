@@ -345,7 +345,7 @@ cli-help-report-4 = --numerics  Adds the numerical error of every figure and che
 cli-help-report-5 = --full-physics  Adds the cycle with every physical effect on (sim-cli help full-physics).
 cli-help-report-6 = Exit code 1 where a check fails (the report is written all the same).
 cli-help-parts-1 = sim-cli parts MACHINE [OPTIONS]
-cli-help-parts-2 = --prices FILE  Your price list (part_number,price): adds the price of each line and says the total.
+cli-help-parts-2 = --prices FILE  Your price list (part_number,price, with co2_kg too if you have it): adds the price and the CO2 of each line and says the totals.
 cli-help-parts-3 = One line per part the config names in [parts]; the weight and the price are those of all its pieces.
 cli-help-parts-4 = --report FILE  Also as a report (.pdf or .html).
 cli-help-fmu-1 = sim-cli fmu MACHINE --out FILE.fmu [OPTIONS]
@@ -610,10 +610,13 @@ cli-help-options-30 = --cable-chain NAME  A catalogue cable chain.
 cli-help-options-31 = --buffer NAME  A catalogue shock absorber ahead of the end stops.
 cli-help-options-32 = --screw-bearing NAME  A catalogue bearing that takes the thrust of a ball screw.
 cli-help-options-33 = --rope NAME  A catalogue wire rope, where the machine hangs its load on ropes.
-cli-help-options-34 = The value of any option may also follow an equals sign: --time=0.5.
+cli-help-options-34 = --pulley NAME  A catalogue timing belt pulley on the shaft that drives the belt.
+cli-help-options-35 = --safety-device NAME  A catalogue light curtain or safety laser scanner, for safety and performance.
+cli-help-options-36 = --safety-relay NAME  A catalogue safety relay, for safety and performance.
+cli-help-options-37 = The value of any option may also follow an equals sign: --time=0.5.
 cli-help-search-15 = --alternatives FILE  Pareto alternatives by installed mass, energy and cycle time. With a price list, include price and compare only fully priced configurations.
 cli-search-alternatives = Passing Pareto alternatives with complete objectives { $arg }. The last metric is the largest normalized gap from the best value of each objective.
-cli-help-search-14 = --part KIND  Tries every coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable_chain, buffer, screw_bearing or rope of the catalogue instead of motors.
+cli-help-search-14 = --part KIND  Tries every coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable_chain, buffer, screw_bearing, rope, pulley, safety_device or safety_relay of the catalogue instead of motors.
 cli-help-brief-networks = The mains and the 24 V network over time: dip, outage, short circuit, brakes.
 cli-help-networks-1 = sim-cli networks MACHINE [OPTIONS]
 cli-help-networks-2 = Settings stand in [mains], [supply_24v] and [wiring] of the config or come with --set.

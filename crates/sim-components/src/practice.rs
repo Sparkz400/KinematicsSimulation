@@ -89,7 +89,15 @@ pub fn study(
         Study::Accuracy(settings) => accuracy::findings(entry, cfg, settings),
         Study::Performance => performance::study(cfg),
     };
-    let base = one(&cfg, how.worst)?;
+    let mut base = one(&cfg, how.worst)?;
+    if matches!(what, Study::Safety) {
+        // The catalogue has the shortest a device can be set to and a relay's typical time: the distance rests on both.
+        for (kind, note) in [("safety_device", "safety-device-fastest"), ("safety_relay", "safety-relay-typical")] {
+            let part =
+                named.get(&format!("parts.{kind}")).ok().and_then(|v| v.as_str()).filter(|name| !name.is_empty());
+            part.into_iter().for_each(|name| base.note(note, name));
+        }
+    }
     if how.samples == 0 {
         return Ok(base);
     }

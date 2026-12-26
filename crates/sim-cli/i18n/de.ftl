@@ -345,7 +345,7 @@ cli-help-report-4 = --numerics  Fügt den numerischen Fehler jeder Größe und P
 cli-help-report-5 = --full-physics  Ergänzt den Zyklus mit allen physikalischen Effekten (sim-cli help full-physics).
 cli-help-report-6 = Code 1, wo eine Prüfung durchfällt (der Bericht wird trotzdem geschrieben).
 cli-help-parts-1 = sim-cli parts MASCHINE [OPTIONEN]
-cli-help-parts-2 = --prices DATEI  Ihre Preisliste (part_number,price): fügt den Preis jeder Zeile hinzu und nennt die Summe.
+cli-help-parts-2 = --prices DATEI  Ihre Preisliste (part_number,price, dazu co2_kg, wenn Sie es haben): fügt Preis und CO2 jeder Zeile hinzu und nennt die Summen.
 cli-help-parts-3 = Eine Zeile je Bauteil, das die Konfiguration in [parts] nennt; Gewicht und Preis gelten für alle Stück zusammen.
 cli-help-parts-4 = --report DATEI  Auch als Bericht (.pdf oder .html).
 cli-help-fmu-1 = sim-cli fmu MASCHINE --out DATEI.fmu [OPTIONEN]
@@ -610,10 +610,13 @@ cli-help-options-30 = --cable-chain NAME  Aus dem Katalog: Energiekette.
 cli-help-options-31 = --buffer NAME  Aus dem Katalog: Stoßdämpfer vor den Endanschlägen.
 cli-help-options-32 = --screw-bearing NAME  Aus dem Katalog: Lager für die Axialkraft einer Kugelgewindespindel.
 cli-help-options-33 = --rope NAME  Aus dem Katalog: Drahtseil, wo die Maschine ihre Last an Seilen trägt.
-cli-help-options-34 = Der Wert jeder Option darf auch hinter einem Gleichheitszeichen stehen: --time=0.5.
+cli-help-options-34 = --pulley NAME  Aus dem Katalog: Zahnriemenscheibe auf der Welle, die den Riemen antreibt.
+cli-help-options-35 = --safety-device NAME  Aus dem Katalog: Lichtvorhang oder Sicherheits-Laserscanner, für safety und performance.
+cli-help-options-36 = --safety-relay NAME  Aus dem Katalog: Sicherheitsschaltgerät, für safety und performance.
+cli-help-options-37 = Der Wert jeder Option darf auch hinter einem Gleichheitszeichen stehen: --time=0.5.
 cli-help-search-15 = --alternatives DATEI  Pareto-Auswahl nach Einbaumasse, Energie und Zykluszeit. Mit Preisliste zählt auch der Preis und nur vollständig bepreiste Varianten werden verglichen.
 cli-search-alternatives = Varianten mit vollständigen Zielwerten auf der Pareto-Front der bestandenen Prüfungen { $arg }. Die letzte Kennzahl misst die größte normierte Abweichung vom jeweils besten Wert.
-cli-help-search-14 = --part ART  Probiert statt der Motoren jedes Bauteil dieser Art im Katalog: coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable_chain, buffer, screw_bearing oder rope.
+cli-help-search-14 = --part ART  Probiert statt der Motoren jedes Bauteil dieser Art im Katalog: coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain, scale, cable_chain, buffer, screw_bearing, rope, pulley, safety_device oder safety_relay.
 cli-help-brief-networks = Netz und 24-V-Netz über der Zeit: Einbruch, Ausfall, Kurzschluss, Bremsen.
 cli-help-networks-1 = sim-cli networks MASCHINE [OPTIONEN]
 cli-help-networks-2 = Einstellungen stehen in [mains], [supply_24v] und [wiring] der Konfiguration oder kommen mit --set.

@@ -224,7 +224,7 @@ const NOTES: [&str; 33] = [
 ];
 
 /// The names of `[parts]`; a motor of the search goes into the first three, its drive and axis into two more.
-pub const PARTS: [&str; 21] = sim_components::catalog::PART_KEYS;
+pub const PARTS: [&str; 24] = sim_components::catalog::PART_KEYS;
 
 pub(super) const SENSITIVITY_KEYS: [&str; 6] = [
     "ui-analysis-parameter",

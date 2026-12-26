@@ -130,6 +130,12 @@ const TABLES: &[(&str, &str)] = &tables![
     "festo/belt_axes_egc.csv",
     "festo/belt_axes_elga.csv",
     "rexroth/belt_axes_ckr.csv",
+    "festo/electric_cylinders.csv",
+    "sick/safety_devices.csv",
+    "siemens/safety_relays.csv",
+    "optibelt/timing_pulleys.csv",
+    "siemens/torque_motors_1fw3.csv",
+    "wittenstein/worm_gearboxes.csv",
     "catalog.toml",
 ];
 
@@ -403,6 +409,9 @@ fn unknown(what: &str, name: &str) -> ConfigError {
         "buffer" => "error-config-part-buffer",
         "screw_bearing" => "error-config-part-screw-bearing",
         "rope" => "error-config-part-rope",
+        "pulley" => "error-config-part-pulley",
+        "safety_device" => "error-config-part-safety-device",
+        "safety_relay" => "error-config-part-safety-relay",
         _ => "error-config-part-axis",
     };
     ConfigError::Part(key, name.into())
@@ -484,6 +493,11 @@ pub fn motor_articles_for(supply: &str) -> Vec<&'static str> {
             None => motor_articles(),
         },
     }
+}
+
+/// The Siemens torque motors the supply "s120" runs, a row per winding and shaft (`torque_motors_1fw3.csv`).
+fn torque_motors() -> Vec<Row> {
+    rows(table("siemens/torque_motors_1fw3.csv"))
 }
 
 /// What a motor brings into a config, from whichever catalogue file has it.
@@ -648,6 +662,28 @@ fn motor_data(article: &str, supply: &str) -> Result<MotorData, ConfigError> {
                 force_constant: None,
                 linear: None,
                 emf_constant: emf_constant(number(&sheet, "voltage_constant_v_s_rad"), article, 0.0),
+            });
+        }
+        if let Some(m) = torque_motors().into_iter().find(|r| r["part_number"] == article) {
+            let get = |column: &str| number(&m, column).ok_or_else(missing);
+            return Ok(MotorData {
+                rotor_kgm2: get("rotor_inertia_kgm2")?,
+                brake: None,
+                static_torque: get("static_torque_nm")?,
+                stall_current: get("stall_current_a")?,
+                max_torque: get("max_torque_nm")?,
+                max_current: get("max_current_a")?,
+                rated_current: get("rated_current_a")?,
+                rated_torque: get("rated_torque_nm")?,
+                rated_speed: get("rated_speed_rad_s")?,
+                max_speed: get("max_speed_mechanical_rad_s")?.min(get("max_speed_inverter_rad_s")?),
+                thermal_seconds: number(&m, "thermal_time_constant_s"),
+                winding: number(&m, "phase_resistance_20c_ohm").zip(number(&m, "phase_inductance_h")),
+                pole_pairs: number(&m, "poles").map(|p| p / 2.0),
+                mass: get("mass_kg")?,
+                force_constant: None,
+                linear: None,
+                emf_constant: emf_constant(number(&m, "voltage_constant_v_s_rad"), article, 0.0),
             });
         }
         let m = motor_manuals()
@@ -1558,6 +1594,13 @@ pub fn estimated_gearbox_data(cfg: &Config, name: &str) -> Vec<&'static str> {
             (Some("reference_output_speed_rad_s"), "gearbox_reference_speed_rpm"),
             (None, "pulley_bearing_load_rating_n"),
         ];
+        if mechanics::is_worm(&g) {
+            out.push("worm-rated-torque");
+            // A table with `[worm]` is driven back at the worm's own efficiency; every other machine at the driving one.
+            if cfg.get("table.gear").is_err() {
+                out.push("worm-back-driving");
+            }
+        }
         if kept.iter().any(|(column, rating)| {
             column.is_none_or(|c| number(&g.row, c).is_none()) && cfg.f64(&format!("ratings.{rating}")).is_ok()
         }) {
@@ -1588,6 +1631,12 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     let held_by_cap = cfg.f64("drive.peak_torque_nm").is_ok_and(|peak| peak >= pulley_allowed(cfg) * (1.0 - 1e-12));
     let get = |column: &str| number(&gearbox.row, column);
     let need = |column: &str| get(column).ok_or_else(|| unknown("gearbox", name));
+    let worm = mechanics::is_worm(&gearbox);
+    // No rated torque is printed for a worm gearbox: the largest one of the cycle stands for it, and the estimates say so.
+    let rated = need(if worm { "max_output_torque_nm" } else { "rated_output_torque_nm" })?;
+    if worm {
+        mechanics::apply_worm(cfg, name, need("efficiency_full_load")?)?;
+    }
     let curve = get("stiffness_k1_nm_rad").zip(get("stiffness_k2_nm_rad")).zip(get("stiffness_k3_nm_rad"));
     let curve = curve.zip(get("stiffness_t1_nm")).zip(get("stiffness_t2_nm"));
     set(cfg, "gearbox.ratio", need("ratio")?)?;
@@ -1618,19 +1667,18 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     let (speed, stated) = ("ratings.gearbox_reference_speed_rpm", "ratings.gearbox_life_reference_torque_nm");
     if let Some(n2b) = get("reference_output_speed_rad_s") {
         set_or_add(cfg, speed, in_unit(n2b, 30.0 / PI))?;
-        set_or_add(cfg, stated, need("rated_output_torque_nm")?)?;
+        set_or_add(cfg, stated, rated)?;
     } else if cfg.get(speed).is_ok()
         && cfg.get(stated).is_err()
         && let Ok(rated) = cfg.f64("ratings.gearbox_rated_torque_nm")
     {
         set_or_add(cfg, stated, rated)?;
     }
-    for (rating, column) in
-        [("gearbox_rated_torque_nm", "rated_output_torque_nm"), ("gearbox_max_torque_nm", "max_output_torque_nm")]
-    {
-        if cfg.f64(&format!("ratings.{rating}")).is_ok() {
-            set(cfg, &format!("ratings.{rating}"), need(column)?)?;
-        }
+    if cfg.f64("ratings.gearbox_rated_torque_nm").is_ok() {
+        set(cfg, "ratings.gearbox_rated_torque_nm", rated)?;
+    }
+    if cfg.f64("ratings.gearbox_max_torque_nm").is_ok() {
+        set(cfg, "ratings.gearbox_max_torque_nm", need("max_output_torque_nm")?)?;
     }
     // The speed and the radial force are empty for a maker that does not print them: the config's value stays then.
     for (rating, column, factor) in [
@@ -1647,7 +1695,6 @@ pub fn apply_gearbox(cfg: &mut Config, name: &str) -> Result<(), ConfigError> {
     if let Some(speed) = get("rated_input_speed_rad_s") {
         set_or_add(cfg, "ratings.gearbox_rated_input_speed_rpm", in_unit(speed, 30.0 / PI))?;
     }
-    let rated = need("rated_output_torque_nm")?;
     set_if_present(cfg, "gearbox.efficiency_torque_nm", rated)?;
     // The life check of a strain wave gear (Harmonic Drive's formula) rates it at this torque and life.
     if strain_wave(&gearbox.row) {
@@ -2065,7 +2112,8 @@ fn axis_weight(cfg: &Config, axis: &AxisData) -> f64 {
 /// read for its ratings) the carriage stays.
 ///
 /// A mechanical axis (`mech_axes`): ball screws by part number and guide sets as "<part number>x<carriages>", joined by
-/// "+" (e.g. "R25-20K4-FSC+HGH25CAx4"), as `mechanics::apply_mech_axis` puts them in.
+/// "+" (e.g. "R25-20K4-FSC+HGH25CAx4"), or an electric cylinder ("ESBF-BS-40-10P"), as `mechanics::apply_mech_axis` puts
+/// them in.
 pub fn apply_axis(cfg: &mut Config, name: &str, entry: Option<&MachineEntry>) -> Result<(), ConfigError> {
     let Some(axis) = axis_data(name) else {
         let guide_before = guide_feedforward(cfg);
@@ -2263,7 +2311,7 @@ impl<'a> Parts<'a> {
 
     /// Whether a named part changes what the machine moves, so that the velocity loop is retuned for it.
     fn moves(&self) -> bool {
-        let turns = ["coupling", "brake", "pinion", "chain", "cable_chain"];
+        let turns = ["coupling", "brake", "pinion", "chain", "cable_chain", "pulley"];
         !(self.motor.is_empty() && self.gearbox.is_empty() && self.belt.is_empty() && self.axis.is_empty())
             || turns.iter().any(|kind| !self.element(kind).is_empty())
     }
@@ -3049,11 +3097,17 @@ fn direct_drive_ratio(entry: &MachineEntry, cfg: &Config, article: &str, supply:
 }
 
 /// The motors a config's machine can take at a supply: a linear motor machine (`is_linear_motor`) the linear motors
-/// of the supply (`linear_motor_articles_for`), one with stepper or induction motors those of the catalogue
+/// of the supply (`linear_motor_articles_for`), a rotary table without a gear the torque motors as well, one with stepper or induction motors those of the catalogue
 /// (`other_motor_articles`), every other the rotary ones (`motor_articles_for`).
 pub fn articles_for(cfg: &Config, supply: &str) -> Vec<&'static str> {
     match motor_kind(cfg) {
         "servo" if is_linear_motor(cfg) => linear_motor_articles_for(supply),
+        // Torque motors are for a table they turn without a gear, and are tried there only.
+        "servo" if supply == "s120" && cfg.get("table.gear").is_ok() && cfg.f64("gearbox.ratio") == Ok(1.0) => {
+            let mut out = motor_articles_for(supply);
+            out.extend(torque_motors().iter().map(|r| r["part_number"]));
+            out
+        }
         "servo" => motor_articles_for(supply),
         // Their voltage is on their row: the same ones at every supply.
         kind => other_motor_articles(kind),
@@ -3165,14 +3219,24 @@ pub fn is_date(text: &str) -> bool {
 
 /// The user's prices by part number (`--prices`): a CSV `part_number,price` with the header, `#` notes and blank lines
 /// passed over as the catalogue's tables are; or `part_number,price,currency,date`, with one currency for the whole list
-/// (a sum of two is none) and per price the day it was given (YYYY-MM-DD). No shipped table has a price
-/// (`docs/catalogue.md`).
+/// (a sum of two is none) and per price the day it was given (YYYY-MM-DD). After either, `co2_kg` (kg of CO2 equivalent of
+/// one piece) or `co2_kg,co2_kg_per_kg` (the second per kg of the part's weight, one of the two per line); a line with one may
+/// leave its price empty. No shipped table has a price or a CO2 figure (`docs/catalogue.md`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PriceList {
     prices: HashMap<String, f64>,
     /// "EUR"; "" where the list does not say.
     pub currency: String,
     dates: HashMap<String, String>,
+    /// The header has a column for CO2: only then it is asked for.
+    pub has_co2: bool,
+    co2: HashMap<String, Co2>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Co2 {
+    PerPiece(f64),
+    PerKg(f64),
 }
 
 impl PriceList {
@@ -3183,22 +3247,39 @@ impl PriceList {
         let (at, header) = lines.next().unwrap_or((0, ""));
         let columns = ["part_number", "price", "currency", "date"];
         let named = header.trim_start_matches('\u{feff}').split(',').map(str::trim).collect::<Vec<_>>();
-        if named != columns[..2] && named != columns {
+        let priced = if named.starts_with(&columns) { 4 } else { 2 };
+        let co2 = ["co2_kg", "co2_kg_per_kg"];
+        let more = named.get(priced..).unwrap_or(&[]);
+        if !named.starts_with(&columns[..priced]) || !co2.starts_with(more) {
             return Err((at + 1, "cli-error-prices-header", header.to_string()));
         }
-        let mut list = Self::default();
+        let mut list = Self { has_co2: !more.is_empty(), ..Self::default() };
+        let mut seen = std::collections::HashSet::new();
         for (i, line) in lines {
             let fields: Vec<&str> = line.split(',').map(str::trim).collect();
             if fields.len() != named.len() || fields[0].is_empty() {
                 return Err((i + 1, "cli-error-prices-fields", line.to_string()));
             }
             let part = fields[0];
-            let price = fields[1].parse::<f64>().ok().filter(|p| *p > 0.0 && p.is_finite());
-            let price = price.ok_or_else(|| (i + 1, "cli-error-prices-value", format!("{part}: {}", fields[1])))?;
-            if list.prices.insert(part.to_string(), price).is_some() {
+            if !seen.insert(part) {
                 return Err((i + 1, "cli-error-prices-duplicate", part.to_string()));
             }
-            if let [_, _, currency, date] = fields[..] {
+            let above_zero = |text: &str| text.parse::<f64>().ok().filter(|v| *v > 0.0 && v.is_finite());
+            let emitted: Vec<(usize, &str)> =
+                fields[priced..].iter().copied().enumerate().filter(|(_, text)| !text.is_empty()).collect();
+            if let [(per, text), ref second @ ..] = emitted[..] {
+                let value = above_zero(text).filter(|_| second.is_empty());
+                let wrong = || (i + 1, "cli-error-prices-co2", format!("{part}: {}", fields[priced..].join(", ")));
+                let per = if per == 0 { Co2::PerPiece } else { Co2::PerKg };
+                list.co2.insert(part.to_string(), per(value.ok_or_else(wrong)?));
+                if fields[1..priced].iter().all(|field| field.is_empty()) {
+                    continue;
+                }
+            }
+            let price = above_zero(fields[1]);
+            let price = price.ok_or_else(|| (i + 1, "cli-error-prices-value", format!("{part}: {}", fields[1])))?;
+            list.prices.insert(part.to_string(), price);
+            if let [_, _, currency, date] = fields[..priced] {
                 let code = currency.len() == 3 && currency.bytes().all(|b| b.is_ascii_uppercase());
                 if !code || !(list.currency.is_empty() || list.currency == currency) {
                     return Err((i + 1, "cli-error-prices-currency", format!("{part}: {currency}")));

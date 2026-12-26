@@ -1,6 +1,7 @@
 //! The machine elements of the catalogue that one name in `[parts]` puts into a config beside the motor, the gearbox and
 //! the belt: couplings, holding brakes, pinions and racks, pneumatic valves, suction cups and ejectors, bearings,
-//! roller chains, linear encoders, cable chains, shock absorbers, screw bearings and wire ropes. A part for which the config has no place is refused, with the key that says so.
+//! roller chains, linear encoders, cable chains, shock absorbers, screw bearings, wire ropes, timing belt pulleys, and the
+//! protective device and the safety relay of the safety study. A part for which the config has no place is refused, with the key that says so.
 
 use super::mechanics::tables_with;
 use super::{Row, in_unit, number, own, rows, set, set_if_present, set_or_add, table, table_names, unknown};
@@ -20,7 +21,7 @@ const fn element(key: &'static str, begins: &'static str, per_motor: bool) -> El
 }
 
 /// The kinds, in the order they go into a config.
-pub const ELEMENTS: [Element; 14] = [
+pub const ELEMENTS: [Element; 17] = [
     element("coupling", "couplings", true),
     element("brake", "holding_brakes", true),
     element("pinion", "pinions_", false),
@@ -35,6 +36,9 @@ pub const ELEMENTS: [Element; 14] = [
     element("buffer", "shock_absorbers", false),
     element("screw_bearing", "screw_bearings", false),
     element("rope", "wire_ropes", false),
+    element("pulley", "timing_pulleys", false),
+    element("safety_device", "safety_devices", false),
+    element("safety_relay", "safety_relays", false),
 ];
 
 /// The keys that tell the table of a rack from the others, and that of a pneumatic cylinder.
@@ -56,6 +60,9 @@ const ROPES: [[&str; 3]; 2] = [
     ["rope.ea_n", "rope.mass_per_m_kg_m", "rope.breaking_load_n"],
     ["cable.ea_n", "cable.mass_per_m_kg", "cable.breaking_load_n"],
 ];
+
+/// What a config with a toothed belt's pulley has.
+const PULLEY_KEYS: [&str; 3] = ["geometry.pulley_radius_m", "pulley.inertia_kgm2", "belt.tooth_pitch_m"];
 
 /// Ambient pressure an ejector's vacuum, printed as a share of it, is taken of, Pa.
 const AMBIENT_PA: f64 = 101_325.0;
@@ -123,6 +130,9 @@ pub fn estimated_element_data(kind: &str, name: &str) -> Vec<&'static str> {
         "buffer" => out.push("buffer-damping"),
         "screw_bearing" => out.push("screw-bearing-seat"),
         "rope" => out.extend(["rope-modulus", "rope-damping"]),
+        "pulley" => out.extend(["pulley-inertia", "pulley-profile"]),
+        "safety_device" => out.push("safety-device-response"),
+        "safety_relay" => out.push("safety-relay-response"),
         _ => {}
     }
     out
@@ -142,6 +152,9 @@ pub fn has_place(cfg: &Config, kind: &str) -> bool {
         "buffer" => cfg.get("hard_stop.stiffness_n_m").is_ok(),
         "screw_bearing" => cfg.get("screw.bearing_stiffness_n_m").is_ok(),
         "rope" => ROPES.iter().any(|keys| cfg.get(keys[0]).is_ok()),
+        "pulley" => PULLEY_KEYS.iter().all(|key| cfg.get(key).is_ok()),
+        // Every machine can stand behind a light curtain.
+        "safety_device" | "safety_relay" => true,
         _ => false,
     }
 }
@@ -202,6 +215,9 @@ pub(super) fn apply(
         "cable_chain" => cable_chain(cfg, &need, &refuse, entry),
         "buffer" => buffer(cfg, &need, &refuse),
         "screw_bearing" => screw_bearing(cfg, &need, &refuse),
+        "pulley" => pulley(cfg, &row, &need, &refuse),
+        "safety_device" => safety_device(cfg, &row, &need),
+        "safety_relay" => safety_relay(cfg, &need),
         _ => rope(cfg, &row, &need, &refuse),
     }
 }
@@ -536,4 +552,50 @@ fn rope(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), C
     set(cfg, ea, in_unit(need("metallic_area_m2")? * modulus, 1.0))?;
     set_or_add(cfg, mass, need("mass_kg_m")?)?;
     set(cfg, breaking, need("min_breaking_force_n")?)
+}
+
+/// A timing belt pulley on every motor's shaft: half its pitch diameter as the radius, half its teeth in mesh, and as inertia
+/// that of a disc of its weight and pitch diameter, m r^2 / 2 [estimate]: no maker of `timing_pulleys` prints one, and a
+/// pulley with a web or arms has more of its weight at the rim. It has to have the belt's pitch and take its width.
+fn pulley(cfg: &mut Config, row: &Row, need: Need, refuse: Refuse) -> Result<(), ConfigError> {
+    if let Some(key) = PULLEY_KEYS.into_iter().find(|key| cfg.get(key).is_err()) {
+        return Err(refuse(key.into()));
+    }
+    let (pitch, own) = (need("tooth_pitch_m")?, cfg.positive("belt.tooth_pitch_m")?);
+    if (own - pitch).abs() > 1e-3 * pitch {
+        return Err(refuse(format!("belt.tooth_pitch_m = {own}, {pitch}")));
+    }
+    let width = in_unit(need("belt_width_m")?, 1e3);
+    if let Some(belt) = cfg.f64("ratings.belt_width_mm").ok().filter(|belt| *belt > width + 1e-9) {
+        return Err(refuse(format!("ratings.belt_width_mm = {belt}, {width}")));
+    }
+    let radius = in_unit(need("pitch_diameter_m")? / 2.0, 1.0);
+    let guide_before = super::guide_feedforward(cfg);
+    set(cfg, "geometry.pulley_radius_m", radius)?;
+    if let Some(mass) = number(row, "mass_kg") {
+        set(cfg, "pulley.inertia_kgm2", in_unit(0.5 * mass * radius * radius, 1.0))?;
+    }
+    set_if_present(cfg, "ratings.belt_teeth_in_mesh", need("teeth")? / 2.0)?;
+    super::move_guide_share(cfg, guide_before)
+}
+
+/// The protective device of the safety study (`safety`, `performance`): what it is, its detection capability (the config's,
+/// brought within what a scanner can be set to), its response time, the supplement Z its manual asks for, and its PFHd.
+fn safety_device(cfg: &mut Config, row: &Row, need: Need) -> Result<(), ConfigError> {
+    let device = if row.get("kind") == Some(&"laser scanner") { "scanner" } else { "light-curtain" };
+    cfg.set_text_within(&format!("safety.device = \"{device}\""), &cfg.clone(), &["safety.device"])?;
+    let detects = crate::practice::number(cfg, "safety.detection_capability_m", 0.0)?;
+    let detects = detects.clamp(need("resolution_min_m")?, need("resolution_max_m")?);
+    set_or_add(cfg, "safety.detection_capability_m", detects)?;
+    set_or_add(cfg, "safety.device_response_s", need("response_time_s")?)?;
+    if let Some(supplement) = number(row, "distance_supplement_m") {
+        set_or_add(cfg, "safety.supplement_z_m", supplement)?;
+    }
+    set_or_add(cfg, "stop_input.pfh_per_h", need("pfh_per_h")?)
+}
+
+/// The safety relay between the device and the drives: its response time and its PFHd.
+fn safety_relay(cfg: &mut Config, need: Need) -> Result<(), ConfigError> {
+    set_or_add(cfg, "safety.controller_response_s", need("response_time_s")?)?;
+    set_or_add(cfg, "stop_logic.pfh_per_h", need("pfh_per_h")?)
 }

@@ -2,10 +2,11 @@
 
 use super::elements;
 use super::mechanics::{
-    gearbox_name, guide_set, guide_weight, magnet_track_weight, mech_axis_parts, screw_row, screw_weight,
+    cylinder_row, cylinder_weight, estimated_axis_data, gearbox_name, guide_set, guide_weight, magnet_track_weight,
+    mech_axis_parts, screw_row, screw_weight,
 };
 use super::{
-    ELEMENTS, Parts, PriceList, Row, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of,
+    Co2, ELEMENTS, Parts, PriceList, Row, axis_data, axis_weight, gearbox_mass, motor_config, motor_mass_for, part_of,
     profile, rows, table, table_names,
 };
 use sim_core::{Config, ConfigError, MachineEntry};
@@ -48,10 +49,31 @@ impl PriceList {
         self.prices.get(&part.name).map(|price| price * part.count)
     }
 
+    /// The CO2 equivalent of all pieces of a line, kg; `None` where the list lacks it, or gives it per kg of a part whose
+    /// weight the catalogue does not have.
+    pub fn co2_kg(&self, part: &Part) -> Option<f64> {
+        match *self.co2.get(&part.name)? {
+            Co2::PerPiece(kg) => Some(kg * part.count),
+            Co2::PerKg(share) => Some(share * part.mass_kg?),
+        }
+    }
+
     /// The price of the whole list, or the parts it lacks.
     pub fn total(&self, list: &[Part]) -> Result<f64, Vec<String>> {
-        let missing: Vec<String> = list.iter().filter(|p| self.of(p).is_none()).map(|p| p.name.clone()).collect();
-        if missing.is_empty() { Ok(list.iter().filter_map(|p| self.of(p)).sum()) } else { Err(missing) }
+        sum(list, |p| self.of(p))
+    }
+
+    /// The CO2 equivalent of the whole list, kg, or the parts without one.
+    pub fn co2_total(&self, list: &[Part]) -> Result<f64, Vec<String>> {
+        sum(list, |p| self.co2_kg(p))
+    }
+
+    /// `co2_total` in words; `None` for a list without a column for it.
+    pub fn co2_text(&self, list: &[Part], tr: &sim_core::Translations) -> Option<String> {
+        self.has_co2.then(|| match self.co2_total(list) {
+            Ok(total) => tr.tr_arg("parts-co2-total", &format!("{total:.1}")),
+            Err(missing) => tr.tr_arg("parts-co2-missing", &missing.join(", ")),
+        })
     }
 
     /// `total` in words.
@@ -61,6 +83,12 @@ impl PriceList {
             Err(missing) => tr.tr_arg("parts-unpriced", &missing.join(", ")),
         }
     }
+}
+
+/// The sum over the list, or the names of the parts without a value: a missing one never counts as 0.
+fn sum(list: &[Part], of: impl Fn(&Part) -> Option<f64>) -> Result<f64, Vec<String>> {
+    let missing: Vec<String> = list.iter().filter(|p| of(p).is_none()).map(|p| p.name.clone()).collect();
+    if missing.is_empty() { Ok(list.iter().filter_map(of).sum()) } else { Err(missing) }
 }
 
 /// Names with how many, each name once, in the order they first come up; "" is no part.
@@ -100,6 +128,7 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
                     "motor" => super::estimated_data(name, supply, ""),
                     "drive" => super::estimated_data("", supply, name),
                     "gearbox" => super::estimated_gearbox_data(resolved, name),
+                    "axis" => estimated_axis_data(name),
                     _ => elements::estimated_element_data(kind, name),
                 };
                 lines.push(Part { kind, name: name.into(), count, mass_kg, table, own, estimated });
@@ -125,6 +154,7 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
     if let Some(pieces) = mech_axis_parts(shared.axis) {
         for ((name, count), written) in pieces.iter().zip(shared.axis.split('+')) {
             let screw = screw_row(name).map(|r| screw_weight(resolved, &r));
+            let screw = screw.or_else(|| cylinder_row(name).and_then(|r| cylinder_weight(resolved, &r)));
             let mass = screw.or_else(|| guide_set(written).map(|(r, n)| guide_weight(resolved, &r, n)));
             add("axis", name, *count, mass, "");
         }
@@ -152,6 +182,7 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
                 };
                 racks.iter().map(|rack| (travel(rack) / length).ceil().max(1.0)).sum()
             }
+            "pulley" => motors,
             "valve" => super::mechanics::tables_with(resolved, &elements::VALVE_KEYS).len() as f64,
             "bearing" => motors,
             // One at each end of every axis in metres, and an encoder beside each.
@@ -237,18 +268,18 @@ fn table_of(kind: &str, name: &str, supply: &str) -> (&'static str, bool) {
             let starts = |prefixes: &[&str]| prefixes.iter().any(|p| base.starts_with(p));
             match kind {
                 "motor"
-                    if starts(&["motors_", "linear_motors_"])
+                    if starts(&["motors_", "linear_motors_", "torque_motors_"])
                         && (maker != "siemens"
                             || base.contains("_s120") == (supply == "s120")
-                            || starts(&["linear"])) =>
+                            || starts(&["linear", "torque"])) =>
                 {
                     find(&number)
                 }
                 "drive" if starts(&["drives_", "converters_", "motor_modules_"]) => find(&number),
-                "gearbox" if starts(&["gearbox_"]) && base != "gearbox_mass.csv" => {
+                "gearbox" if starts(&["gearbox_", "worm_gearboxes."]) && base != "gearbox_mass.csv" => {
                     find(&|r| gearbox_name(r) == name.strip_suffix("-r").unwrap_or(name))
                 }
-                "axis" if starts(&["ball_screws.", "linear_guides."]) => find(&number),
+                "axis" if starts(&["ball_screws.", "linear_guides.", "electric_cylinders."]) => find(&number),
                 "axis" if starts(&["belt_axes.", "belt_axes_"]) => find(&|r| size(r) == name),
                 "beam" | "profile" if matches!(base, "profiles.csv" | "strut_profiles.csv") => {
                     find(&|r| r["profile"] == name)

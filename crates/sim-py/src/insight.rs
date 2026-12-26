@@ -153,8 +153,8 @@ pub(super) fn workspace(
 /// The catalogue parts the config names, as `sim-cli parts`: columns "part", "part_number", "count", "maker", "mass_kg" (of
 /// all pieces, NaN where the catalogue has none), "table", "estimated" (lists of what the maker does not print), and with
 /// a price list (`prices`, the text of a file part_number,price; else the one of `use_catalog(extra=...)`) "price" (of
-/// all pieces, NaN where it is missing). `result["total"]`: "mass_kg" of the parts that have one, "mass_missing", and with
-/// prices "price" (None where one is missing), "currency" and "price_missing".
+/// all pieces, NaN where it is missing) and, where the list has the column, "co2_kg" (alike). `result["total"]`:
+/// "mass_kg" of the parts that have one, "mass_missing", and with prices "price" (None where one is missing), "currency" and "price_missing", with CO2 "co2_kg" and "co2_missing".
 #[pyfunction]
 #[pyo3(signature = (config, *, prices=None, report=None, lang="en"))]
 pub(super) fn parts(
@@ -192,6 +192,12 @@ pub(super) fn parts(
         total.set_item("price", sum.as_ref().ok())?;
         total.set_item("currency", &prices.currency)?;
         total.set_item("price_missing", sum.err().unwrap_or_default())?;
+        if prices.has_co2 {
+            out.set_item("co2_kg", column(py, list.iter().map(|p| prices.co2_kg(p).unwrap_or(f64::NAN))))?;
+            let sum = prices.co2_total(&list);
+            total.set_item("co2_kg", sum.as_ref().ok())?;
+            total.set_item("co2_missing", sum.err().unwrap_or_default())?;
+        }
     }
     out.set_item("total", total)?;
     Ok(out.unbind())

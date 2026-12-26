@@ -65,7 +65,7 @@ fn texts(lang: &str, entry: &MachineEntry) -> Translations {
 struct Args(Vec<String>);
 
 /// Options every command takes, each with a value.
-const COMMON: [&str; 31] = [
+const COMMON: [&str; 34] = [
     "--machine-file",
     "--config",
     "--catalog",
@@ -91,6 +91,9 @@ const COMMON: [&str; 31] = [
     "--buffer",
     "--screw-bearing",
     "--rope",
+    "--pulley",
+    "--safety-device",
+    "--safety-relay",
     "--set",
     "--resize",
     "--fault",
@@ -126,7 +129,7 @@ const FLAGS: [&str; 22] = [
 /// The largest count any option takes: far more than a run could use, and exact as an f64.
 const MOST: usize = 1_000_000_000;
 /// The parts of `[parts]` and the option that names each.
-const PART_OPTIONS: [(&str, &str); 21] = [
+const PART_OPTIONS: [(&str, &str); 24] = [
     ("motor", "--motor"),
     ("motor_supply", "--supply"),
     ("gearbox", "--gearbox"),
@@ -148,6 +151,9 @@ const PART_OPTIONS: [(&str, &str); 21] = [
     ("buffer", "--buffer"),
     ("screw_bearing", "--screw-bearing"),
     ("rope", "--rope"),
+    ("pulley", "--pulley"),
+    ("safety_device", "--safety-device"),
+    ("safety_relay", "--safety-relay"),
 ];
 /// The commands whose word is a file or folder and not a machine.
 const TAKES_FILE: [&str; 8] =
@@ -4164,25 +4170,28 @@ fn report(args: &Args, tr: &Translations) -> Result<(), Failure> {
 }
 
 /// `parts <machine>`: the catalogue parts the config names (`catalog::parts_list`) as CSV; with `--prices FILE` the price
-/// of each line, and on the error stream the total, or the parts the list lacks.
+/// of each line (and its CO2, where the file has it), and on the error stream the total, or the parts the list lacks.
 fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
     let prices = own_price_list(args)?;
     let list = sim_components::catalog::parts_list(entry, &named, &cfg)?;
     let mut out = output(args, "--out")?;
+    let with_co2 = prices.as_ref().filter(|l| l.has_co2);
     writeln!(
         out,
-        "part,part_number,count,maker,mass_kg,table,estimated{}",
-        if prices.is_some() { ",price" } else { "" }
+        "part,part_number,count,maker,mass_kg,table,estimated{}{}",
+        if prices.is_some() { ",price" } else { "" },
+        if with_co2.is_some() { ",co2_kg" } else { "" }
     )
     .map_err(io)?;
     for p in &list {
         let mass = p.mass_kg.map_or(String::new(), |m| format!("{m:.2}"));
         let price = prices.as_ref().map(|l| l.of(p).map_or(String::new(), |v| format!("{v:.2}")));
         let price = price.map_or(String::new(), |v| format!(",{v}"));
+        let co2 = with_co2.map_or(String::new(), |l| l.co2_kg(p).map_or(",".into(), |v| format!(",{v:.2}")));
         writeln!(
             out,
-            "{},{},{},{},{mass},{},{}{price}",
+            "{},{},{},{},{mass},{},{}{price}{co2}",
             p.kind,
             p.name,
             p.count,
@@ -4196,6 +4205,9 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         eprintln!("{}", tr.tr("cli-parts-none"));
     } else if let Some(prices) = &prices {
         eprintln!("{}", prices.total_text(&list, tr));
+        if let Some(text) = prices.co2_text(&list, tr) {
+            eprintln!("{text}");
+        }
     }
     out.flush().map_err(io)?;
     study_report(args, "report-parts", sim_components::report::parts_blocks(&list, prices.as_ref(), tr), tr)

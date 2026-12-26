@@ -222,7 +222,10 @@ def sizing(
 
 def search_parts(
     config: Config,
-    kind: Literal["coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain"],
+    kind: Literal[
+        "coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain", "scale", "cable_chain",
+        "buffer", "screw_bearing", "rope", "pulley", "safety_device", "safety_relay",
+    ],
 ) -> dict[str, Any]:
     """Every catalogue part of a kind in place of the config's on its cycle, passing first, the lightest at the top:
     part_number, maker, mass_kg, passes, tightest_check, tightest_utilisation, refused and estimated."""
@@ -328,8 +331,8 @@ def parts(
     config: Config, *, prices: str | None = None, report: str | None = None, lang: Literal["en", "de"] = "en"
 ) -> dict[str, Any]:
     """The catalogue parts the config names: part, part_number, count, maker, mass_kg (of all pieces, NaN where unknown),
-    table, estimated (what the maker does not print), with `prices` (a price list's text) price; and total (mass_kg,
-    mass_missing, price, currency, price_missing; price None where one is missing)."""
+    table, estimated (what the maker does not print), with `prices` (a price list's text) price and, where it has CO2, co2_kg; and total (mass_kg,
+    mass_missing, price, currency, price_missing, co2_kg, co2_missing; price and co2_kg None where one is missing)."""
 
 def transmission(
     config: Config, *, key: Literal["gearbox.ratio", "geometry.pulley_radius_m"] = "gearbox.ratio",

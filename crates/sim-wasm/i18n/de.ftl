@@ -162,6 +162,9 @@ web-part-cable_chain = Energiekette (Katalog)
 web-part-buffer = Stoßdämpfer (Katalog)
 web-part-screw_bearing = Spindellager (Katalog)
 web-part-rope = Drahtseil (Katalog)
+web-part-pulley = Zahnriemenscheibe (Katalog)
+web-part-safety_device = Schutzeinrichtung (Katalog)
+web-part-safety_relay = Sicherheitsschaltgerät (Katalog)
 # The analyses beside the sizing check, what belongs to an earlier config, and Cancel.
 web-stale = Die Konfiguration oder die Bewegung wurde seither geändert: Dies ist das Ergebnis der früheren. Bitte neu starten.
 web-stale-view = Die 3D-Ansicht und ihre Diagramme laufen mit der Konfiguration vor Ihrer Änderung. „Neustart“ nimmt die neue.

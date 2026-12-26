@@ -1,0 +1,25 @@
+schema_version = 1
+class = "worm_gearbox"
+key = ["size", "motor_frame", "ratio"]
+default_source = "vh_vs_vt"
+notes = '''
+Read by: the choice of a gearbox by name (sim-components catalog/mechanics.rs); the check wittenstein_worm_gearboxes_are_plausible.
+V-Drive Advanced worm gearboxes VH+ (hollow shaft), VS+ (solid shaft) and VT+ (flange), MF, 1- and 2-stage.
+One row per size, ratio and clamping hub. A value printed once for a table or once per number of stages is repeated.
+max_output_torque: T2alpha at n1 = 500 r/min (at most 10 % of F2QMax). No separate rated torque is printed; the maker asks to be
+  contacted for continuous duty. constant_backlash_output_torque: T2Servo. emergency_stop_output_torque: T2Not (1000 times).
+rated_input_speed: n1N, permitted average input speed at 20 degC. no_load_torque: T012 at 3000 r/min and 20 degC.
+efficiency_full_load: at n1 = 500 r/min. backlash_reduced is not offered for the ratio 4.
+torsional_stiffness: Ct21 in N m/arcmin times 10800/pi. The VT+ sheets print no lateral force. Service life: over 20000 h.
+Kept as printed, where the row in 10^-3 in lb s2 differs from the one in kg cm2 by more than its rounding: VH+050MF hub 24, ratios
+  4 and 7; VH+100MF hub 48, ratio 10; VS+080MF hub 24, ratio 50; VT+100MF hub 48, ratio 10.
+'''
+
+[[sources]]
+id = "vh_vs_vt"
+document = 'WITTENSTEIN alpha, Technical data / Dimension sheets VH+ / VS+ / VT+, ALPHA-ADVANCED-LINE-VH-VS-VT.PDF, file id 3247, search VH+ in the download centre (extract of the alpha Advanced Line catalogue)'
+date = "2025-11-26"
+locator = 'the 13 tables MF 1- / 2-stage, printed pages 252 ff. (every second one); edition date: Last-Modified of the file on the download server, the document prints none'
+method = "script:tools/extract_wittenstein_worm.py"
+url = "https://www.wittenstein-group.com/en-us/services/downloads"
+retrieved = "2026-12-26"

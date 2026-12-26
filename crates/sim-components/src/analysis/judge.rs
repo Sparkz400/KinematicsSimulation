@@ -440,7 +440,10 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "parts.buffer",
     "parts.screw_bearing",
     "parts.rope",
-    // What the last four bring: the shock absorber ahead of an end stop, what the cables in a chain weigh and how tight
+    "parts.pulley",
+    "parts.safety_device",
+    "parts.safety_relay",
+    // What the shock absorber, the cable chain and the screw bearing bring: the shock absorber ahead of an end stop, what the cables in a chain weigh and how tight
     // they bend, and the ratings of the bearing that takes a screw's thrust.
     "hard_stop.buffer_stroke_m",
     "hard_stop.buffer_stiffness_n_m",

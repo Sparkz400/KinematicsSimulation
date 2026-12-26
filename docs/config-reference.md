@@ -96,6 +96,9 @@ Parts by name from the catalogue. The catalogue values of a named part replace t
 | `buffer` | in none | A shock absorber ahead of the end stops, e.g. `"MC3325EUM-1"` ([`ace/shock_absorbers.csv`](../catalog/ace/shock_absorbers.csv)): `hard_stop.buffer_*` |
 | `screw_bearing` | in none | The thrust bearing of `[screw]`, e.g. `"BEAS 020052-2RS"` ([`skf/screw_bearings.csv`](../catalog/skf/screw_bearings.csv)): `screw.bearing_*` |
 | `rope` | in none | The wire rope of a crane or cable robot, e.g. `"S14-6-1770"` ([`certex/wire_ropes.csv`](../catalog/certex/wire_ropes.csv)): stiffness, mass and breaking load |
+| `pulley` | in none | The timing belt pulley on the motors' shafts, e.g. `"ZRS-26-5M-25"` ([`optibelt/timing_pulleys.csv`](../catalog/optibelt/timing_pulleys.csv)): `geometry.pulley_radius_m`, `pulley.inertia_kgm2`, `ratings.belt_teeth_in_mesh` |
+| `safety_device` | in none | The light curtain or laser scanner of `safety` and `performance`, e.g. `"MICS3-AAAZ90AZ1P01"` ([`sick/safety_devices.csv`](../catalog/sick/safety_devices.csv)): `safety.device`, `detection_capability_m`, `device_response_s`, `supplement_z_m`, `stop_input.pfh_per_h` |
+| `safety_relay` | in none | The safety relay of the same, e.g. `"3SK1121-1AB40"` ([`siemens/safety_relays.csv`](../catalog/siemens/safety_relays.csv)): `safety.controller_response_s`, `stop_logic.pfh_per_h` |
 
 With `motor.kind` `"stepper"` or `"induction"`, `motor` names one of [`festo/stepper_motors.csv`](../catalog/festo/stepper_motors.csv) or [`siemens/induction_motors_1le1003.csv`](../catalog/siemens/induction_motors_1le1003.csv), whatever `motor_supply` says; a motor of another kind is refused. What each part sets and what it leaves to an estimate: [the catalogue](catalogue.md#couplings-brakes-pinions-valves-and-the-rest).
 
