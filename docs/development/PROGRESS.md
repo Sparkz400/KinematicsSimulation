@@ -6965,3 +6965,27 @@ test now fixes the filter used for its hand reference. A separate test checks th
 Scope zoom returns to source samples. Hollow diamonds preserve the closest recorded clearance to each displayed
 limit. X-ray marks the tool path through parts, 1:1 resets exaggeration and optional adaptive quality reduces
 render load during playback. `SIM_PICTURES_WINDOW` sets the actual benchmark window independently of export size.
+
+## 26 December 2026 — Numerical evidence and renderer endurance
+
+The [audit](pruefplan-2026-12-26.md) maps the 107 checks to their implementation and limits.
+`verdicts --evidence` combines the nominal error study, the sources of the limits, missing checks and
+the effective configuration identity. A repeated bundle compares the whole record, including failed or
+open checks. An interrupted cycle retains the diagnostic peaks in the app without entering the run store.
+Paused machines stop sending duplicate scenes.
+
+The controller sweeps cover both T-gantries and both hexapods with individual limits and selected
+joint corners. The component studies use explicit material inputs. They are separate calculations driven by
+the cycle. The first graphics endurance run covered 148 scenes in 7,430 seconds. Private memory increased
+by 419 MiB in the median paired comparison between rounds two and four. The audit gives the sampling method,
+the cases that exceeded the 50 second analysis window and the repeat commands.
+
+The one-pass recorder now uses the configured trajectory. Static and rigid-body checks restore the
+kinematic solver state. Every recorded sample matched separate runs for the palletiser, dual SCARA
+and stacker crane. The independent FMU check covered 101 time points each for the T-gantry,
+single axis, EXCT-30 and H-bot. The largest observed absolute difference was 5 × 10⁻¹⁰ in the
+respective output units. Restoring each saved FMU state reproduced it bit for bit.
+
+For repeatable still images the test harness uses the film clock. Timing runs keep the live simulation.
+The benchmark records the dimensions and scale of the 3D target after setup, after warm-up and at
+the end of the run. The window dimensions alone include the panels and hide adaptive resolution changes.

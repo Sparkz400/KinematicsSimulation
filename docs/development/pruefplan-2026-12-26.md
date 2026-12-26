@@ -321,6 +321,20 @@ Die Prüfung verwendet ein Raster von 20 × 15 Zellen mit mittlerem RGB und loka
 2 RMS und 32 pro Einzelwert sind gewählte Schwellen für eine Bildkontrolle. Geometrie, Maßhaltigkeit
 und Farbtreue brauchen eigene Prüfungen.
 
+Ein späterer Vergleich überschritt bei der Transportbahn vorn mit RMS 2,110 die Grenze.
+Das Pausieren nach dem Start des Simulations-Threads garantiert keinen festen Zeitpunkt.
+Bei der Bahn führt bereits eine geringe Erwärmung zum Wechsel der Materialdarstellung.
+Die Standbilder verwenden jetzt dieselbe Uhr wie der Filmexport, bei Zeit null mit einer
+zusätzlichen Prüfung am gezeichneten Zustand. Damit entsprach die Frontansicht wieder
+bytegenau dem ersten PNG. Alle 118 Ansichten blieben innerhalb der ursprünglichen Grenzen
+mit höchstens 0,126 RMS und einer lokalen Differenz von höchstens 2 Stufen.
+
+Bei aktiver Werkzeugkamera speichert der Bildtest beide Ansichten aus demselben Bildschritt.
+Die Datei mit der Endung `.inset.png` enthält die Nahansicht. Die Zeitmessung verwendet
+weiterhin die laufende Simulation. In `timings.csv` stehen die tatsächlichen Abmessungen
+der 3D-Textur und die Skalierungsfaktoren nach der Einrichtung, nach 60 Aufwärmbildern und
+am Ende. Die Fenstergröße schließt die Bedienfelder ein.
+
 ```powershell
 cargo test --profile quick --locked -p sim-app --bin sim-app --no-run
 # $exe bezeichnet das so gebaute Testprogramm
@@ -347,3 +361,208 @@ neuen Laufs beträgt 5,1 µm bzw. 0,097 µrad. Das Raster belegt die geprüften 
 sim-cli margins hexapod-rotary --corners gearbox.damping_nm_s_rad,crank.inertia_kgm2,mass.platform_kg
 sim-cli verdicts hexapod-rotary --numerics
 ```
+
+## Zuordnung der 107 Arbeitspunkte
+
+Die erste Bestandsaufnahme oben beschreibt den damaligen Stand. Diese Übersicht bezieht die nachfolgenden
+Änderungen ein. Zu jedem Bereich stehen die nachprüfbare Funktion und ihre Aussagegrenze nebeneinander.
+Die [Bedienbeispiele](../de/benutzerhandbuch.md#ein-ergebnis-prüfen-und-reproduzieren) und die
+[Bauteildaten](../../examples/component-study.toml) gehören dazu.
+
+| Punkte | Prüfung oder Funktion | Aussagegrenze |
+|---|---|---|
+| 001–002 | `inventory` löst die Eingaben auf. Das Beispielprogramm `source_inventory` erfasst zusätzlich Quelltexte und das Annahmenverzeichnis. | Eine gemeinsame Quellenangabe gilt für alle Elemente einer Liste. Fundstellen im Code brauchen fachliche Sichtung. |
+| 003–004 | `verdicts --evidence` führt Grenzwertquellen, abgeschaltete Effekte, fehlende Prüfungen und Ergebnisstatus zusammen. Eingabe- und Modellprüfungen fangen unzulässige Kombinationen ab. | Eine Streubreite belegt keinen experimentell bestätigten Gültigkeitsbereich. |
+| 005–007 | `numerics --converge` verfeinert die Integration. Fehlende und mehrdeutige Zuordnungen bestätigen kein Bestehen. | Schätzung für die erfassten Zyklusgrößen und Prüfungen. Ereignisse zwischen zwei Abtastungen können fehlen. |
+| 008–011 | `analyze --balance`, Handrechnungen, Importtest mit Vorsätzen und physikalischen Dimensionen. | Die Lagerreaktion ergibt sich aus der Bilanz. Beim Massenaustausch oder bewegten Bezugssystem entfällt sie. |
+| 012–014 | `uncertainty` prüft die Korrelationsmatrix und vergleicht lokale Empfindlichkeiten bei zwei Schrittweiten. | Standardabweichungen und Korrelationen erfordern Eingabedaten. Schaltpunkte können die lineare Näherung verletzen. |
+| 015–018 | `report --numerics`, `bundle`, `rerun`, Prüfnachweis und offene Projektfreigaben. | Ein reproduzierter Rechenlauf bestätigt die Reproduzierbarkeit. Für eine Bestätigung am Gerät braucht es unabhängige Messungen. |
+| 019–023 | `friction`, `mesh` und `span` berechnen Haften, Gleiten, Losbrechen, Flankenspiel, Hysterese, Eingriffssteifigkeit und Trumschwingungen. | Die 14 Zusatzrechnungen verwenden den Zyklus als Eingabe. Sie verändern seine Bewegung nicht. |
+| 024–026 | `cantilever` und `rotor` berechnen Biegung, Torsion, höhere Moden, Kreiselmoment und Kräftepaar. | Kleine Balkenverformung, gleichförmiger Querschnitt und starrer Rotor im jeweiligen Modell. |
+| 027–030 | `thermal_pair`, `bearing`, `electric` für temperaturabhängige Werkstoffwerte, Wärmeleitung und Verlustanteile. | Der Wärmeübergang gilt für zwei nach außen isolierte Körper. Elektrische Verluste beziehen sich auf den angegebenen Betriebspunkt. |
+| 031–032 | `gas`, `oil`, `grip` für Kammerzustände, Leckage und Schlupf nach Lastwechsel. | Vorzeichen, Absolutdruck, Dampfdruck und Greifweg beachten. |
+| 033–034 | Eingrenzung des Erstkontakts und `stop` für Feder, Dämpfer, Hub und Rückprall. | Die 5 ns sind die Prüftoleranz des geradlinigen Handfalls. Ein vollständig übersprungener Kontakt bleibt möglich. |
+| 035–038 | `fit`, `wear`, Trägheitsprüfung, Einheiten- und Grenzfalltests. | Die Lebensdauerrechnung braucht eine geeignete Wöhlerlinie und Lastamplitude. |
+| 039–043 | `margins` und `tune` mit Einzelgrenzen, gemeinsamen Ecken und verfeinerter Resonanzsuche. Die vier Reglerraster sind oben angegeben. | Die gemeinsamen Ecken betreffen die benannten Parameter. Das Raster schließt tiefere Minima dazwischen nicht aus. |
+| 044–050 | `stop --gear-envelope` über Auslöser und Kategorien. `faults --campaign` für Bremsen, Sensoren, Verzögerungen und zeitweilig langsame SPS. | Unbekannte Nothaltwerte und nicht berechenbare Szenarien bleiben sichtbar. Ein realer Bremsversuch steht aus. |
+| 051–057 | Materialdarstellung, Kontaktverschattung, indirektes Licht, Spiegelungen sowie projizierte Breite und Segmentzahl von Leitungen. | Bildvergleich und Geometrietests prüfen Änderungen. Materialdaten und Licht sind für die Darstellung gewählt. |
+| 058–062 | Zahnteilung und Umlenkung, Drehmarken, verschobene Baugruppen, werkzeuggeführter Schnitt und Zug- oder Druckrichtung. | Die Explosionsansicht ändert nur die Darstellung. Axialpfeile setzen eine angegebene Normalspannung voraus. |
+| 063–066 | Mittlere Leistung und Verluste, Temperatur- und Spannungsfarben, gehaltene Modenphase und markierte kritische Punkte. | Farben beziehen sich auf die verfügbaren Bauteilwerte. Eine kontinuierliche räumliche Feldlösung fehlt. |
+| 067–072 | Maßstab 1:1, Winkel und Projektionen, synchrones Zweitbild, mitfahrende Kamera und Farbskala mit wachsender Helligkeit. | Die Helligkeitsprüfung erfasst auch ausgeblendete Farbkanäle. Für die individuelle Wahrnehmung bleibt eine Nutzerprüfung sinnvoll. |
+| 073–075 | Zwei Ansichten pro Modell und Datei, Bild- und Filmexport, Kurvenzoom und technische Beschriftung. | 37 registrierte Modelle und 22 Maschinendateien ergeben 118 Bilder. Die zusätzliche Funktion im Testregister kontrolliert die Vollständigkeit. |
+| 076–082 | Aufwärmen, getrennte Messung des Ansichtswechsels und der Bildzeiten, Wiederverwendung von Licht und Geometrie, adaptive Qualität, Detailstufen und Vorprüfung der Schnittgeometrie. | Der Test wartet auf die GPU. Fensterpräsentation und Bildschirmübertragung sind ausgenommen. |
+| 083–087 | Gemeinsames Threadlimit, verschachtelte Aufträge, SIMD für Bilddaten, GPU-Ausgabe und ruhende Simulation bei Pause. | Der Grenzwert gilt im jeweiligen Prozess. Der direkte Exportpfad setzt passende Bildformate voraus. |
+| 088–092 | Dauerlauf, Speicherproben, Bildzeitgrenzen, Ladezeit und interne Eingabemessung. | Die Eingabezeit endet in der Anwendung. Die Verzögerung bis zur sichtbaren Ausgabe erfordert einen externen Messaufbau. |
+| 093–095 | Motor- und Getriebesuche mit Alternativen nach Energie, Masse, Zeit sowie Kosten bei vorhandenen Preisen. | Die Pareto-Auswahl gilt für die geprüften Kandidaten. Fehlende Preise sind keine Nullpreise. |
+| 096–098 | STEP-Baugruppen, Plausibilität des Trägheitstensors und Vorschläge für gleichachsige Zylinderpaare. | Die Geometrie allein bestimmt weder die Gelenkart noch das mechanische Spiel. |
+| 099–100 | Kanalvertrag für Zeittakt, Einheiten und Reihenfolge sowie Verbesserung der Identifikation und Prüfung gegen die drei ISW-Fahrten. | Die Vorzeichenabweichung beim Halten bleibt eine offene Messfrage. |
+| 101–103 | Variantenhistorie, Antworten auf einzelne Parameteränderungen und Berichte mit Formeln und Annahmen. | Eine beobachtete Empfindlichkeit kann mehrere Ursachen haben. |
+| 104–107 | Kanalvergleiche zwischen App, CLI, Python und FMU, Bedienfunktionen, Sprachschlüssel, Platzhalter und Handbuchoptionen. | Die automatischen Prüfungen vergleichen Struktur und Ergebnisse. Die sprachliche Qualität und die Handhabung auf anderen Geräten benötigen eigene Abnahmen. |
+
+## Parameterbestand und Wiederholung
+
+Der Lauf von `source_inventory` erfasste 38.222 einzelne Eingaben aus 248 Dateien.
+Davon waren 4.749 Schalter und 8.986 Einträge von Grenzintervallen. Die verbleibenden 24.487
+Zahlen verteilen sich auf folgende Herkunftsangaben. Auch Vektoren zählen je Element.
+
+| Herkunft | Anzahl |
+|---|---:|
+| Schätzung | 12.046 |
+| Gewählte Größe | 7.484 |
+| Katalog | 2.324 |
+| Platzhalter | 1.064 |
+| Ohne zugeordnete Quelle | 879 |
+| Herleitung | 471 |
+| Festwert | 217 |
+| CAD | 2 |
+
+3.988 Schätzwerte lagen in einem zugeordneten Intervall, 8.058 hatten kein zugeordnetes
+Einzelintervall. Die Zählung umfasst auch Beispiele, Metadaten und mehrfach verwendete Werte.
+Sie misst weder die Zahl unabhängiger Parameter noch den Einfluss auf ein bestimmtes Ergebnis.
+In den untersuchten `default.toml` gab es keine Zahl ohne zugeordnete Herkunft.
+Für die ISW-Spindelachse waren zwei nominelle Wicklungswerte und ihre Intervalle unterschiedlich
+bezogen. Die Intervallgrenzen wurden auf denselben Dreiphasenbezug wie die Nennwerte umgerechnet.
+Anschließend lag keine Zahl außerhalb ihres zugeordneten Intervalls.
+
+Die erste Wiederholung eines gebündelten Prüfnachweises meldete bei unveränderten Ergebnissen
+eine Abweichung im Erstellungszeitpunkt. Das Bündel führt die Zeit im Manifest. Der Vergleich prüft
+die gesamte Nachweisdatei einschließlich des Ergebnisstatus. Ein absichtlich geänderter Status
+führt im Regressionstest zu einer Abweichung.
+
+## Dauerlauf mit Maschinenwechsel
+
+Am 26. Dezember lief der Renderer 7.430 Sekunden in einem Prozess bei 1440 × 900. Viermal
+alle 37 registrierten Modelle mit je 50 Sekunden Bildlauf und einer parallel gestarteten Zyklusanalyse.
+Der Test wartet nach jedem Bild auf die GPU und lässt mindestens 80 ms zwischen zwei Bildanfängen.
+Er prüft den Betrieb bei wechselnder Last. Nebenbei liefen weitere Rechnungen und Builds.
+Die 81.177 Bilder belegen keine Bildrate von 60 Hz. Die längste gemessene Bildzeit betrug 1.773 ms.
+
+| Runde | Median Ladezeit in ms | Median private MiB nach Warmlauf | Median Handles | Median Threads |
+|---|---:|---:|---:|---:|
+| 1 | 56,3 | – | – | – |
+| 2 | 139,2 | 1.798 | 475 | 35 |
+| 3 | 49,6 | 2.092 | 476 | 35 |
+| 4 | 68,8 | 2.389 | 477 | 35 |
+
+Für den Speicher zählt zunächst der Median der Messungen in der zweiten Hälfte jeder Szene.
+Der Median der **paarweisen** Differenzen für dieselbe Maschine von Runde zwei bis vier lag
+bei +419 MiB privatem Speicher und −167 MiB residentem Speicher. Gleichzeitig änderten sich
+die Anzahlen um +2 Meshes, 0 Bilder, 0 Materialien und einen Handle im Median. Der größte gemessene
+private Speicherbedarf lag bei 2.604 MiB. Diese Zähler können nicht zwischen Reserven des Treibers,
+Speicherpools und verlorenen Zuteilungen unterscheiden.
+
+144 der 148 Hintergrundanalysen lagen innerhalb der 50 Sekunden vor. Offen blieben das Regalbediengerät
+in den Runden zwei und vier sowie der Palettierer und der Doppel-SCARA in Runde vier.
+
+```powershell
+pwsh tools/soak.ps1 -Executable $exe -OutputDirectory endurance
+python tools/soak_report.py endurance
+pwsh tools/soak.ps1 -Executable $exe -OutputDirectory repeat -Rounds 3 -Subjects 'stacker-crane,palletiser,dual-scara' -Seconds 120 -SampleSeconds 2
+python tools/soak_report.py repeat --rounds 3 --machines 3
+```
+
+Nach dem Programmstart lagen die drei größten Zunahmen zwischen zwei Prozessproben bei
+204,5 MiB (151 bis 156 s), 241,0 MiB (3.110 bis 3.115 s) und 264,2 MiB (5.968 bis 5.973 s).
+Die Unterschiede im residenten Speicher betrugen im selben Zeitraum −58,6, −16,8 und +7,4 MiB.
+Die Messung erfasst keine einzelnen Allokationen. Die beiden Uhren für Prozess und Renderer starten
+leicht versetzt. Deshalb ist eine eindeutige Zuordnung zu einer Baugruppe aus dieser Tabelle nicht möglich.
+
+Im zweiten Versuch liefen neun Szenen mit 9.950 Bildern über 1.085 s. Acht Analysen lagen nach
+120 Sekunden vor. Beim Regalbediengerät fehlte das Ergebnis in Runde zwei. Von Runde zwei bis drei
+beträgt der Median der paarweisen Änderungen +19,7 MiB privat und +13,6 MiB resident. Die Mediane für
+Handles, Threads, Meshes, Bilder und Materialien blieben gleich. Mit drei Modellen und kürzerer Laufzeit
+ist das kein Entlastungsnachweis für den längeren Test. Die einzelnen CLI-Aufrufe `analyze` dauerten
+unter Last 47,0 s für das Regalbediengerät, 12,1 s für den Palettierer und 7,1 s für den Doppel-SCARA.
+Diese Aufrufe enthalten keine laufende Darstellung.
+
+Beide Dauerläufe liegen vor der Zusammenlegung von Kurvenaufzeichnung und Lastrechnung.
+Für eine vorgegebene Bahn von 1,2 s einschließlich Ruhezeit hatte die getrennte Aufzeichnung den
+Standardzyklus bis 2,201 s geliefert. Die Gegenprobe vergleicht jetzt die tatsächliche Bahn mit
+der Zeitreihe und prüft das Ende auf einen Abtastschritt. Bei wiederholten Zyklen bleibt das
+Aufnahmefenster der zweite Durchlauf. Die thermische Rechnung kann weitere Durchläufe erfordern.
+
+## Rückwirkung der Diagnose auf die Bewegung
+
+Beim Palettierer unterschieden sich beim ersten Vergleich der getrennten und gemeinsamen
+Aufzeichnung 137 von 196 Kanälen. Eine Kontrollrechnung mit einer um 10 mm verschobenen
+Prüfposition änderte den Startwert der nächsten inversen Kinematik, obwohl die Maschine
+stillstand. Deshalb wird der gespeicherte Zustand nach der statischen Vorprüfung, der
+Stoßberechnung und der Prüfung der Sollbewegung wiederhergestellt.
+
+Ein erneuter Vergleich aller Abtastwerte ergab in diesen drei Fällen bitweise Übereinstimmung.
+Die Zeiten sind Einzelmessungen unter wechselnder Rechnerlast im Profil `quick`.
+
+| Modell | Zeitpunkte | Kanäle | Getrennt in s | Gemeinsam in s |
+|---|---:|---:|---:|---:|
+| Palettierer | 5.994 | 196 | 15,72 | 10,92 |
+| Doppel-SCARA | 2.642 | 378 | 7,07 | 5,22 |
+| Regalbediengerät | 35.325 | 152 | 49,13 | 31,66 |
+
+Die Prüfung in `crates/sim-machines/tests/views.rs` vergleicht dauerhaft die Einzelachse,
+das T-Portal und den Palettierer und kontrolliert den unveränderten Speicher der Kinematik.
+
+## Renderlast bei gleichzeitigem Build
+
+Lokaler Test mit Ryzen 7 9800X3D, GeForce RTX 5080, 3840 × 2160 Fenster, automatischer
+Qualitätswahl ab Stufe Hoch und geplanter Bahn. Nach 60 Aufwärmbildern wurden je Ansicht
+600 Bilder mit Warten auf die GPU gemessen. Nebenher liefen Python-Tests und die letzten
+Workspace-Tests. Beim Übergang zum Hexapod begann die Übersetzung der Release-Abhängigkeiten
+für die Dokumentationstests. Eine Prozessormessung während des Builds ergab 100 % Auslastung.
+
+| Ansicht | GPU-Wartezeit vor Aufwärmen in ms | Median in ms | p95 in ms | p99 in ms | Maximum in ms | Über 1/60 s | Längste Folge |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| T-Portal vorn | 332,65 | 7,61 | 13,87 | 19,14 | 24,38 | 8 | 1 |
+| T-Portal hinten | 1.966,94 | 7,93 | 12,27 | 14,42 | 17,77 | 1 | 1 |
+| Hexapod vorn | 83,42 | 14,33 | 40,03 | 48,82 | 58,22 | 237 | 56 |
+| Hexapod hinten | 99,34 | 21,25 | 45,48 | 57,35 | 80,17 | 383 | 83 |
+
+Die 3D-Textur maß anfangs 4710 × 2787 und nach dem Aufwärmen 3140 × 1858. Beim
+Hexapod sank sie während der Messung weiter auf 2512 × 1486. Drei von vier Ansichten
+verfehlten den p99-Grenzwert von 16,67 ms. Die Werte der GPU-Zeitstempel allein beim
+Hexapod lagen bei 2,04 und 2,93 ms. Die Ende-zu-Ende-Zeit für ein Bild enthält auch CPU-Arbeit
+und Warten. Die kleinere Textur konnte die langen Verzögerungen unter Last nicht ausgleichen.
+Die internen Eingabezeiten lagen im p99 bei 0,18, 0,10, 0,55 und 1,23 ms.
+
+Beim separaten Exporttest unter Last entstand das erste PNG kurz vor Ablauf des Zeitlimits,
+die Rückmeldung kam innerhalb der 60 s nicht mehr an. Beim zweiten Versuch mit demselben
+Zeitlimit je Auftrag wurden das deckende und das transparente Bild sowie zwei unterschiedliche
+Filmbilder bei 320 × 180 geprüft. Der Test dauerte insgesamt 69,83 s.
+
+Die 4K-Exporte wurden gesondert mit dem GPU-Testprogramm erstellt. Zwei Standbilder des
+Hexapods bei 0,5 s mit je 64 Abtastungen benötigten 16,2 und 11,2 s. Die Werkzeugkamera
+lieferte zusätzlich 520 × 360 Pixel je Fensteransicht. Beim T-Portal wurden ab 0,5 s von
+beiden Seiten je 15 Bilder mit 30 Bildern/s und 16 Abtastungen je Bild exportiert.
+Die beiden Aufträge dauerten 35,3 und 29,0 s. Bei allen 32 Ausgabedateien wurden das Format
+3840 × 2160 und die Prüfsummen aller PNG-Blöcke kontrolliert. In jeder Bildfolge gab es
+15 unterschiedliche Dateien.
+
+## Wiederkehrende Verzögerungen
+
+Auch nach Abschluss des Builds verfehlten alle vier Ansichten die p99-Grenze. Das System
+war weiterhin anderweitig ausgelastet. Beim T-Portal traten höchstens drei langsame Bilder
+hintereinander auf. Die ursprüngliche Umschaltung auf eine kleinere Textur reagierte darauf
+nicht. Die neue Regel berücksichtigt zusätzlich mindestens sechs Bilder über 20 ms unter
+den letzten 60 mit je einem Treffer im ersten und letzten Viertel. Das ist eine gewählte
+Regel für die Darstellung. Ein einzelner kurzer Block von zehn langsamen Bildern löst
+im Regressionstest keinen Wechsel aus. Ein Aussetzer pro zehn Bilder löst ihn aus.
+
+| Ansicht vor der Änderung | Median in ms | p99 in ms | Über 1/60 s | Laufende Auflösung am Ende |
+|---|---:|---:|---:|---|
+| T-Portal vorn | 10,53 | 22,86 | 76/600 | 3140 × 1858 |
+| T-Portal hinten | 10,74 | 26,72 | 101/600 | 3140 × 1858 |
+| Hexapod vorn | 13,31 | 47,28 | 88/600 | 3140 × 1858 |
+| Hexapod hinten | 13,49 | 26,57 | 202/600 | 3140 × 1858 |
+
+| Ansicht nach der Änderung | Median in ms | p99 in ms | Über 1/60 s | Laufende Auflösung am Ende |
+|---|---:|---:|---:|---|
+| T-Portal vorn | 14,21 | 26,61 | 74/600 | 2512 × 1486 |
+| T-Portal hinten | 14,36 | 49,98 | 153/600 | 2512 × 1486 |
+| Hexapod vorn | 16,10 | 47,86 | 26/600 | 3140 × 1858 |
+| Hexapod hinten | 8,26 | 12,52 | 0/600 | 3140 × 1858 |
+
+Unmittelbar vor und nach diesem Lauf lag die GPU-Auslastung bereits bei 100 bzw. 99 %.
+Die Gegenprobe belegt den Wechsel der Auflösung auch beim T-Portal. Sie erlaubt keinen
+belastbaren Vergleich der Geschwindigkeit. 253 von 2.400 Bildern lagen über 1/60 s.
+Die längste Einzelzeit betrug 336,44 ms, die größte vorab aufgelaufene GPU-Wartezeit
+2.690,72 ms. Drei Ansichten überschritten die gewählte p99-Grenze. Eine gleichmäßige
+Wiedergabe mit 60 Hz ist unter diesen Bedingungen nicht nachgewiesen.
