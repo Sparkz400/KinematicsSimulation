@@ -1137,9 +1137,9 @@ fn every_machine_with_a_payload_mass_carries_the_share_taken_over() {
             let expected = if STEP.contains(&entry.id) { empty[k] } else { 0.5 * (empty[k] + full[k]) };
             let energy = k + 1 == empty.len();
             let what = if energy { "energy".to_string() } else { format!("motor {k}") };
-            // The energy's own difference, and the rounding of its sum of parts.
-            let tolerance =
-                if energy { 1e-9 * (full[k] - empty[k]).abs() + 1e-12 * empty[k].abs() } else { 1e-9 * spread };
+            // The energy's own difference or the torques' largest, and the rounding of the figure's sum of parts.
+            let difference = if energy { (full[k] - empty[k]).abs() } else { spread };
+            let tolerance = 1e-9 * difference + 1e-12 * empty[k].abs();
             assert!(
                 (half[k] - expected).abs() <= tolerance,
                 "{}: {what} {} half way, {expected} expected ({} without, {} with)",
