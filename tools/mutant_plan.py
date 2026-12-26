@@ -159,10 +159,11 @@ def test():
     assert covering("f", sources, {}) == (["--lib"], "")
     listed = "| (binary_id(=sim-machines::learn) & test(=x))\n| (binary_id(=sim-machines::line) & test(=y))"
     assert [slow("sim_components", a, listed) for a in (["--lib", "--test=learn"], ["--test=lin"], ["--lib"])] == [True, False, False]
-    # This repository's: ability has no unit test, frame's are in path.
+    # This repository's: ability has no unit test, only files that name it, its own first; frame's are in path.
     files = [f"crates/sim-components/src/{m}.rs" for m in ("ability", "frame")]
     rows, jobs, bare = plan(files, 100, lambda files: dict.fromkeys(files, 250))
-    assert [r[3] for r in rows] == ["--test=ability", "--lib --test=frame"] and not bare
+    ability, frame = (r[3].split() for r in rows)
+    assert ability[0] == "--test=ability" and frame == ["--lib", "--test=frame"] and not bare
     assert [j["shard"] for j in jobs] == ["0/3", "1/3", "2/3"] * 2 and jobs[0]["packages"] == "sim-components,sim-machines"
 
 

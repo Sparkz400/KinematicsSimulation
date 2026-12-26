@@ -71,6 +71,14 @@ jobs:
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libwayland-dev libvulkan-dev
 
+      # The first run on this runner was shut down while the programs were linked at once: most likely out of memory.
+      - name: Swap for the link
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          sudo fallocate -l 12G /swap-link && sudo chmod 600 /swap-link
+          sudo mkswap /swap-link && sudo swapon /swap-link
+          free -h; df -h /
+
       - name: Build
         shell: bash
         run: |
